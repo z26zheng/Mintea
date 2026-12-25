@@ -43,7 +43,7 @@ export function AccountRow({
   const usage = account.type === 'credit' && !account.is_asset && hasCardLimit(account) && Number.isSafeInteger(cents)
     ? `${formatCardUsage(isOwed ? BigInt(cents) : 0n, BigInt(account.limit_cents))} used`
     : null;
-  const broken = needsReconnect(account);
+  const connectionNotice = account.institution?.unsupported ? 'Unsupported' : needsReconnect(account) ? 'Needs attention' : null;
   const mark = marks[account.type] ?? marks.other;
   const subtitle = [
     subtitleOverride ?? accountSubtitle(account),
@@ -68,8 +68,8 @@ export function AccountRow({
           <Text className={`min-w-0 flex-1 ${detail}`}>{subtitle}</Text>
           {!account.is_asset && cents > 0 ? <Text className={detail}>{isOwed ? 'Owed' : 'Credit'}</Text> : null}
         </View>
-        {broken || account.is_hidden || !account.include_in_net_worth ? <View className="flex-row flex-wrap items-center gap-x-2 gap-y-1">
-          {broken ? <Badge label="Reconnect" tone="warning" /> : null}
+        {connectionNotice || account.is_hidden || !account.include_in_net_worth ? <View className="flex-row flex-wrap items-center gap-x-2 gap-y-1">
+          {connectionNotice ? <Badge label={connectionNotice} tone="warning" /> : null}
           {account.is_hidden ? <Badge label="Hidden" /> : null}
           {!account.include_in_net_worth ? <Badge label="Excluded from net worth" /> : null}
         </View> : null}

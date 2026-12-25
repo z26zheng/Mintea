@@ -7,6 +7,7 @@ import { bankReviewStatus } from '../apps/mintea/components/settings/bankReviewS
 import { sameSettingsConnection } from '../apps/mintea/components/settings/settingsDrafts.ts';
 import * as mutations from '../apps/mintea/components/settings/settingsMutations.ts';
 import * as deadlines from '../apps/mintea/lib/requestDeadline.ts';
+import { assessConnection } from '../packages/core/src/domain/connectionHealth.ts';
 
 function bankAction(file, component) {
   const source = readFileSync(new URL(`../apps/mintea/components/settings/${file}.tsx`, import.meta.url), 'utf8');
@@ -15,6 +16,7 @@ function bankAction(file, component) {
   });
   const queryClient = new QueryClient({ defaultOptions: { mutations: { networkMode: 'online', retry: false } } });
   const requests = [];
+  const routes = [];
   const signals = [];
   const slots = [];
   let cursor = 0;
@@ -43,7 +45,6 @@ function bankAction(file, component) {
     'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
     'react-native': { Platform: { OS: 'web' }, Text: 'Text', View: 'View' },
     'expo-router': {},
-    '../../lib/routeModal': { useRouteModal: () => () => {} },
     '@expo/vector-icons/Ionicons': {},
     '@tanstack/react-query': {
       onlineManager,
@@ -57,7 +58,7 @@ function bankAction(file, component) {
     },
     '@mintea/core': {
       queryKeys: { plaidItems: ['plaid-items'] },
-      assessConnection: () => ({ label: 'Connected' }),
+      assessConnection,
       normalizePlaidPhoneNumber: (phone) => phone,
       disconnectPlaidItem: (_client, id, mode, _options, signal) => {
         requests.push([id, mode]); signals.push(signal); return reply?.(signal);
@@ -69,9 +70,10 @@ function bankAction(file, component) {
     },
     '../../lib/auth': { useAuth: () => ({ client, sessionScope, session: { user: { id: 'reader' } } }) },
     '../../lib/requestDeadline': deadlines,
-    '../../lib/routeModal': { useRouteModal: () => {} },
+    '../../lib/routeModal': { useRouteModal: () => (...args) => routes.push(args) },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../ui': { Button: 'Button', ErrorNotice: 'ErrorNotice' },
+    '../PlaidLink': { LinkAccountButton: 'LinkAccountButton' },
     './bankReviewState': { bankReviewStatus },
     './DisconnectBank': { DisconnectBank: 'DisconnectBank' },
     './settingsDrafts': { sameSettingsConnection },
@@ -86,7 +88,7 @@ function bankAction(file, component) {
       if (found) return found;
     }
   }
-  return { queryClient, requests, signals, operation: () => operation, setReply: (next) => { reply = next; },
+  return { queryClient, requests, routes, signals, operation: () => operation, setReply: (next) => { reply = next; },
     changeSession() { sessionScope = {}; },
     find: (props, ...args) => { cursor = 0; return find(loaded[component](props), ...args); } };
 }
@@ -116,9 +118,35 @@ test('a pending bank phone save allows local exit and can only clear its submitt
   bank.queryClient.clear();
 });
 
-const item = { id: 'bank-item', owner_user_id: 'reader' };
+const item = { id: 'bank-item', owner_user_id: 'reader', household_id: 'household', status: 'good' };
 const review = { id: 'bank-review', state: 'pending', kind: 'transfer_removal' };
 const disconnected = { removed: true, mode: 'keep', accountsKept: 1, accountsRemoved: 0 };
+
+test('the owner of an unsupported bank can open import without sending a destination to it', () => {
+  const bank = bankAction('BankSettings', 'Bank');
+  const unsupported = { ...item, status: 'error', error_code: 'ITEM_NOT_SUPPORTED' };
+  const fallback = () => 'connections heading';
+  const props = { item: unsupported, verifiedStatus: true, fallback };
+  const opener = {};
+  const button = bank.find(props, 'Button', 'Import statements');
+  assert.equal(button.disabled, false);
+  button.onPress({ currentTarget: opener });
+  assert.deepEqual(bank.routes, [['/import', opener, fallback]]);
+  assert.equal(bank.find(props, 'LinkAccountButton', 'Reconnect'), undefined);
+  assert.ok(bank.find(props, 'Button', 'Disconnect'));
+
+  assert.equal(bank.find({ ...props, verifiedStatus: false }, 'Button', 'Import statements').disabled, true);
+  assert.equal(bank.find({ ...props, refreshing: true }, 'Button', 'Import statements').disabled, true);
+  assert.equal(bank.find({ ...props, pendingMode: 'keep' }, 'Button', 'Import statements'), undefined);
+  assert.ok(bank.find({ ...props, pendingMode: 'keep' }, 'Button', 'Finish disconnection'));
+  assert.equal(bank.find({ ...props, item: { ...unsupported, owner_user_id: 'another-member' } },
+    'Button', 'Import statements'), undefined);
+
+  const signIn = { item: { ...item, status: 'login_required', error_code: 'ITEM_LOGIN_REQUIRED' }, verifiedStatus: true };
+  assert.ok(bank.find(signIn, 'LinkAccountButton', 'Reconnect'));
+  assert.equal(bank.find(signIn, 'Button', 'Import statements'), undefined);
+  bank.queryClient.clear();
+});
 
 test('refreshing a reviewed bank leaves local exit available while preventing a competing review action', async () => {
   const bank = bankAction('PlaidActivityReviews', 'ReviewCard');

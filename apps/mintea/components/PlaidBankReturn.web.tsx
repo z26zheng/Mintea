@@ -34,10 +34,11 @@ export function PlaidBankReturn() {
   // A newly linked account can remount this screen during the final refresh.
   const finishing = phase === 'finishing';
   const resuming = activeHere && (phase === 'preparing' || phase === 'open');
+  const canImport = checked && !loadingHousehold && phase === 'idle';
   const message = finishing ? 'Checking the result with your bank…'
     : resuming ? 'Continue in Plaid to finish connecting your bank.'
     : !checked ? 'Checking your bank connection…'
-    : error ?? 'This link is no longer active. Check your saved connections before trying again.';
+    : error ?? 'This bank connection link is no longer active.';
   return (
     <Screen scroll>
       <View className="mx-auto w-full max-w-lg px-4 py-12">
@@ -53,6 +54,14 @@ export function PlaidBankReturn() {
           ) : (
             <Button label="Review bank connections" disabled={finishing} onPress={connections} />
           )}
+          {canImport ? (
+            <>
+              <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
+                Check for a saved connection first. If you import a statement, choose the matching existing account and review the transactions.
+              </Text>
+              <Button label="Import statements" variant="secondary" onPress={() => router.replace('/import')} />
+            </>
+          ) : null}
         </Card>
       </View>
     </Screen>

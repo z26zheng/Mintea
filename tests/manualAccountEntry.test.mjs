@@ -7,6 +7,8 @@ import ts from 'typescript';
 import { canConfirmManualAccountBalance, isManualAccountCurrency, manualAccountContribution, manualActivityAccounts, parseManualAccountAmount, manualAccountAmountInput, reviewAccountEdits, reviewManualCardLimit } from '../packages/core/src/domain/manualAccounts.ts';
 
 import { hasCardLimit } from '../packages/core/src/domain/cardUsage.ts';
+import { needsReconnect } from '../packages/core/src/domain/accounts.ts';
+import { isUnsupportedBankConnection } from '../packages/core/src/domain/connectionHealth.ts';
 import { formatExactMoney, formatMoney } from '../packages/core/src/domain/money.ts';
 import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
 import * as modalRouteFocus from '../apps/mintea/lib/modalRouteFocus.ts';
@@ -1274,7 +1276,7 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', sibl
       accountsWithInstitutionsQuery: () => ({ queryKey: ['accounts'] }), profileQuery: () => ({ queryKey: ['profile'] }),
       canReconcileManualAccount: (row, viewerId) => row.type === 'depository' && row.is_asset && row.owner_user_id === viewerId,
       canConfirmManualAccountBalance,
-      formatMoney, hasCardLimit, isManualAccountCurrency, manualAccountAmountInput, manualActivityAccounts, reviewAccountEdits, reviewManualCardLimit,
+      formatMoney, hasCardLimit, isManualAccountCurrency, manualAccountAmountInput, manualActivityAccounts, needsReconnect, reviewAccountEdits, reviewManualCardLimit,
       removeReviewedManualAccount: removeManual,
       saveManualCardAccount: (_, basis, patch) => writes.push({ basis, patch }),
       saveManualAccount: (_, basis, patch) => {
@@ -1410,6 +1412,36 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', sibl
     },
   };
 }
+
+test('account details send an unsupported connection to import and keep sign-in recovery for other errors', () => {
+  const { attachInstitutions } = load('../../packages/core/src/db/accounts.ts', {
+    '../domain/connectionHealth': { isUnsupportedBankConnection },
+  });
+  const account = { is_manual: false, plaid_item_id: 'private-bank' };
+  const connection = { id: account.plaid_item_id, status: 'error', error_code: 'ITEM_NOT_SUPPORTED' };
+  const [unsupported] = attachInstitutions([account], [connection]);
+  assert.equal(unsupported.institution.unsupported, true);
+  assert.equal(Object.hasOwn(unsupported.institution, 'errorCode'), false);
+
+  const editor = manualCardEditor('viewer', unsupported, 'web');
+  const view = editor.render();
+  assert.ok(view('Choose the matching existing account and review the transactions before importing.'));
+  assert.equal(view('Reconnect'), undefined);
+  view('Import statements').onPress({ currentTarget: {} });
+  assert.deepEqual(editor.opened, ['/import']);
+  assert.equal(manualCardEditor('viewer', { ...unsupported, is_hidden: true }).render()('Import statements'), undefined);
+
+  const [authError] = attachInstitutions([account], [{ ...connection, error_code: 'ITEM_LOGIN_REQUIRED', status: 'login_required' }]);
+  const ownerView = manualCardEditor('viewer', authError).render();
+  assert.equal(ownerView('Import statements'), undefined);
+  assert.equal(ownerView('Reconnect').itemId, account.plaid_item_id);
+
+  const [redacted] = attachInstitutions([account], [{ ...connection, error_code: null }]);
+  const familyView = manualCardEditor('other-owner', redacted).render();
+  assert.ok(familyView('Only the connection owner can manage it.'));
+  assert.equal(familyView('Import statements'), undefined);
+  assert.equal(familyView('Reconnect'), undefined);
+});
 
 test('account details can close while loading or offline, with or without navigation history', () => {
   for (const platform of ['ios', 'android', 'web']) {

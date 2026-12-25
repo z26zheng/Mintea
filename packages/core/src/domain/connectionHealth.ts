@@ -19,8 +19,8 @@ export type ConnectionHealth = {
   label: string;
   /** One sentence on what is wrong, in the user's terms. */
   detail: string;
-  /** Present when the user can fix it by re-authenticating with the bank. */
-  action: 'reconnect' | null;
+  /** Recovery option, if one is available. */
+  action: 'reconnect' | 'import-statement' | null;
 };
 
 /** Past this, a connection that reports success is still not trustworthy. */
@@ -55,8 +55,6 @@ const ERROR_COPY: Record<string, string> = {
     'Your bank asked for more information than was provided. Reconnect to finish.',
   USER_PERMISSION_REVOKED:
     'Access was revoked at the bank. Reconnect to restore it.',
-  ITEM_NOT_SUPPORTED:
-    'Your bank no longer supports this connection. Reconnecting may not help.',
 };
 
 /** Which statuses the user can resolve by re-authenticating. */
@@ -67,6 +65,10 @@ const RECONNECTABLE = new Set([
   'error',
 ]);
 
+export function isUnsupportedBankConnection(item: Pick<PlaidItemRow, 'status' | 'error_code'>): boolean {
+  return item.status !== 'good' && item.error_code === 'ITEM_NOT_SUPPORTED';
+}
+
 export function assessConnection(
   item: Pick<
     PlaidItemRow,
@@ -74,7 +76,14 @@ export function assessConnection(
   >,
   now: Date,
 ): ConnectionHealth {
-  const reconnect = RECONNECTABLE.has(item.status) ? ('reconnect' as const) : null;
+  if (isUnsupportedBankConnection(item)) {
+    return {
+      severity: 'critical',
+      label: 'Unsupported',
+      detail: 'Your bank no longer supports syncing through this connection.',
+      action: 'import-statement',
+    };
+  }
 
   if (item.status !== 'good') {
     const copy =
@@ -93,7 +102,7 @@ export function assessConnection(
               ? 'Revoked'
               : 'Error',
       detail: copy,
-      action: reconnect,
+      action: RECONNECTABLE.has(item.status) ? 'reconnect' : null,
     };
   }
 

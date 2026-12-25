@@ -39,6 +39,16 @@ test('translates a Plaid error code into something actionable', () => {
   assert.equal(health.action, 'reconnect');
 });
 
+test('an unsupported bank connection offers statement import', () => {
+  const health = assessConnection(item({ status: 'error', error_code: 'ITEM_NOT_SUPPORTED' }), NOW);
+  assert.deepEqual(health, {
+    severity: 'critical',
+    label: 'Unsupported',
+    detail: 'Your bank no longer supports syncing through this connection.',
+    action: 'import-statement',
+  });
+});
+
 test('falls back to the bank message rather than swallowing an unknown code', () => {
   const health = assessConnection(
     item({

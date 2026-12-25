@@ -6,6 +6,7 @@ import test from 'node:test';
 import ts from 'typescript';
 
 import { localSessionId } from '../apps/mintea/lib/authSession.ts';
+import { bankConnectionsHref } from '../apps/mintea/lib/bankConnectionNavigation.ts';
 import * as callback from '../apps/mintea/lib/plaidWebCallback.ts';
 import { createWebPlaidLauncher } from '../apps/mintea/lib/webPlaidLink.ts';
 
@@ -25,9 +26,9 @@ const accepted = origin + '/link/oauth';
 const receivedRedirectUri = accepted + '?oauth_state_id=synthetic-state';
 
 function compile(file) {
-  const input = readFileSync(new URL('../apps/mintea/lib/' + file + '.ts', import.meta.url), 'utf8');
+  const input = readFileSync(new URL('../apps/mintea/' + file, import.meta.url), 'utf8');
   const { outputText } = ts.transpileModule(input, {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
   });
   const load = new Function('require', 'exports', 'process', 'window', outputText);
   return (modules, browser, env) => {
@@ -36,8 +37,78 @@ function compile(file) {
     return exports;
   };
 }
-const connectModule = compile('usePlaidConnect');
-const flowModule = compile('useWebPlaidFlow');
+const connectModule = compile('lib/usePlaidConnect.ts');
+const flowModule = compile('lib/useWebPlaidFlow.ts');
+const returnModule = compile('components/PlaidBankReturn.web.tsx');
+
+test('an expired browser return keeps connection review and opens import without a destination', () => {
+  const routes = [];
+  const received = [];
+  const consumed = { current: false };
+  let checked = false;
+  let clearIntent = 0;
+  let effect;
+  const flow = {
+    householdId: 'private-household', loadingHousehold: true, phase: 'idle', activeHere: false,
+    start: (options) => {
+      received.push(options.receivedRedirectUri);
+      flow.phase = 'preparing';
+      flow.activeHere = true;
+    },
+  };
+  const node = (type, props) => ({ type, props });
+  const { PlaidBankReturn } = returnModule({
+    react: {
+      useEffect: (next) => { effect = next; }, useRef: () => consumed,
+      useState: () => [checked, (next) => { checked = next; }],
+    },
+    'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
+    'react-native': { Text: 'Text', View: 'View' },
+    'expo-router': { useIsFocused: () => true, useRouter: () => ({ replace: (route) => routes.push(route) }) },
+    '../lib/bankConnectionNavigation': { bankConnectionsHref, bankConnectionIntent: { clear: () => { clearIntent++; } } },
+    '../lib/plaidWebReturn': { clearPlaidWebAttempt: () => assert.fail('Return cleanup belongs to the resumed flow') },
+    '../lib/plaidWebStartup': { takeInitialPlaidWebReturn: () => receivedRedirectUri },
+    '../lib/useWebPlaidFlow': { useWebPlaidFlow: () => flow },
+    './ui': { Button: 'Button', Card: 'Card', Screen: 'Screen' },
+  }, {}, {});
+  function render() {
+    const actions = new Map();
+    const copy = [];
+    function visit(entry) {
+      if (Array.isArray(entry)) return entry.forEach(visit);
+      if (typeof entry === 'string') copy.push(entry);
+      if (entry?.type === 'Button') actions.set(entry.props.label, entry.props);
+      if (entry?.props) visit(entry.props.children);
+    }
+    visit(PlaidBankReturn());
+    effect();
+    return { actions, copy: copy.join(' ') };
+  }
+
+  const importLabel = 'Import statements';
+  assert.equal(render().actions.has(importLabel), false);
+  assert.deepEqual(received, []);
+  flow.loadingHousehold = false;
+  assert.equal(render().actions.has(importLabel), false);
+  assert.deepEqual(received, [receivedRedirectUri]);
+  assert.equal(render().actions.has(importLabel), false);
+  flow.phase = 'open';
+  assert.equal(render().actions.has(importLabel), false);
+  flow.phase = 'finishing';
+  assert.equal(render().actions.has(importLabel), false);
+  flow.activeHere = false;
+  flow.phase = 'idle';
+  flow.error = 'This bank connection expired or was already used.';
+  const { actions, copy } = render();
+  assert.match(copy, /connection expired.*Check for a saved connection first.*matching existing account/);
+  assert.deepEqual([...actions.keys()], ['Review bank connections', importLabel]);
+  actions.get(importLabel).onPress();
+  assert.deepEqual(routes, ['/import']);
+  actions.get('Review bank connections').onPress();
+  assert.deepEqual(routes[1], bankConnectionsHref);
+  assert.equal(clearIntent, 1);
+  assert.deepEqual(received, [receivedRedirectUri]);
+});
 
 function storage() {
   const entries = new Map();

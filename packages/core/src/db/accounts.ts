@@ -16,6 +16,7 @@ import type { AccountWithInstitution } from '../domain/accounts';
 import { readAccountPages } from '../domain/accountPages';
 import { ensurePageReadActive, readExportPages } from '../domain/exportPages';
 import { isAssetType } from '../domain/accounts';
+import { isUnsupportedBankConnection } from '../domain/connectionHealth';
 import { manualAccountContribution } from '../domain/manualAccounts';
 import { isValidIsoDate, toIsoDateInTimeZone, type IsoDate } from '../domain/dates';
 
@@ -92,6 +93,7 @@ export function attachInstitutions(
             logo: item.institution_logo,
             phoneNumber: item.plaid_phone_number,
             status: item.status,
+            unsupported: isUnsupportedBankConnection(item),
             errorMessage: item.error_message,
             lastSyncedAt: item.last_synced_at,
           }
