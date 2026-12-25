@@ -666,15 +666,19 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
     </Screen>
   );
 
+  const setupNotice = setupError || setupPaused ? (
+    <ErrorNotice message={setupPaused ? 'Reconnect to check your household currency.' : 'Could not load your household currency.'}
+      onRetry={reloadSetup} />
+  ) : null;
   if (statementCreation && (completed || !statement)) return (
     <Screen maxWidth="5xl">
       <ModalHeader title="Add account from statement" closeDisabled={create.isPending || completed} onClose={exit.close} />
       {exit.confirmation}
-      {completed || (statementSuggestion === undefined && !setupError) ? (
+      {completed || (!setupNotice && (statementSuggestion === undefined || profile.isPending)) ? (
         <Text role="status" accessibilityLiveRegion="polite" className="px-4 py-3 text-sm text-ink-600 dark:text-ink-300">
           {completed ? 'Returning to Import…' : 'Checking statement setup…'}
         </Text>
-      ) : <ErrorNotice message="Account access changed. Return to the statement to try again." />}
+      ) : setupNotice ?? <ErrorNotice message="Account access changed. Return to the statement to try again." />}
     </Screen>
   );
 
@@ -730,10 +734,7 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
       <ScrollView ref={saveFocus.scroll} contentContainerClassName={statement ? 'gap-[12px] p-[12px] pb-16 sm:p-4' : 'gap-3 p-4 pb-16'} keyboardShouldPersistTaps="handled"
         automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
         keyboardDismissMode={formKeyboardDismissMode(Platform.OS)}>
-        {setupError || setupPaused ? (
-          <ErrorNotice message={setupPaused ? 'Reconnect to check your household currency.' : 'Could not load your household currency.'}
-            onRetry={reloadSetup} />
-        ) : null}
+        {setupNotice}
         {currency && !canUseCurrency ? <ErrorNotice message={`${currency} isn’t supported for manual balances. Choose an account currency with two decimal places.`} /> : null}
         {creationScope && waitsForRecovery ? <Text accessibilityLiveRegion="polite" className="text-sm text-ink-600 dark:text-ink-300">
           Checking for an earlier account save…
