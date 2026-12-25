@@ -622,6 +622,23 @@ async function checkLedger({ client, readers, memberAgain, service }, signal) {
     return writing;
   }
   const rowsNamed = (description) => owner.from('transactions').select('id,account_id,amount_cents').eq('description', description).then(resultData);
+  const { prepareCsvImport } = await source('import');
+  const bankDestination = await account(owner, householdId, 'Private statement fixture account', 'private');
+  const statementDescription = 'Fictional purchase reviewed for a private account';
+  const statement = {
+    accountId: bankDestination.id, currency: 'USD', rows: [{ line: 2, date, description: statementDescription, amountCents: -500 }],
+    bankStatement: { format: 'simplefin', readerId: readers.owner.id, requestId: randomUUID(), destination: bankDestination },
+  };
+  const statementPreview = await prepareCsvImport(owner, statement, undefined, signal);
+  assert.deepEqual(statementPreview.plan.toImport.map(({ line }) => line), [2]);
+  const statementRace = await writeWhileChangingSharing(bankDestination.id, 'family', () => prepareCsvImport(owner, statement, {
+    approved: [2], reviewedPossible: [], reviewedPending: [], overrides: [],
+  }, signal));
+  assert.match(statementRace.error?.message ?? '', /destination account changed/);
+  assert.deepEqual(await rowsNamed(statementDescription), []);
+  assert.deepEqual(resultData(await member.from('transactions').select('id').eq('description', statementDescription)), []);
+  console.log('Passed the concurrent Family visibility change during a reviewed SimpleFIN import.');
+
   async function assertNoCapture(input, openingBalance) {
     assert.deepEqual(await rowsNamed(input.description), []);
     assert.deepEqual(await balance(), openingBalance);

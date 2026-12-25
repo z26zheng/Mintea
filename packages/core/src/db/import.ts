@@ -9,6 +9,13 @@ export type CsvImportInput = {
   accountId: string;
   currency: string;
   rows: ParsedRow[];
+  bankStatement?: {
+    format: 'simplefin' | 'ofx' | 'qfx';
+    readerId: string;
+    requestId: string;
+    destination: Pick<AccountRow, 'name' | 'owner_user_id' | 'household_id' | 'visibility' | 'type' |
+      'is_manual' | 'plaid_item_id' | 'plaid_account_id'>;
+  };
 };
 
 export type CsvReviewedCategory = {
@@ -59,7 +66,24 @@ export async function prepareCsvImport(
     } : {}),
   };
   const categoryReview = approval?.categoryReview;
-  const request = approval && categoryReview?.assignments.length
+  const statement = input.bankStatement;
+  if (statement && categoryReview?.assignments.length) throw new Error('Review transaction categories after importing the statement.');
+  const request = statement ? client.rpc('import_reviewed_bank_statement', {
+    ...args,
+    p_format: statement.format,
+    p_reader_id: statement.readerId,
+    p_request_id: statement.requestId,
+    p_destination: {
+      name: statement.destination.name,
+      owner_user_id: statement.destination.owner_user_id,
+      household_id: statement.destination.household_id,
+      visibility: statement.destination.visibility,
+      type: statement.destination.type,
+      is_manual: statement.destination.is_manual,
+      plaid_item_id: statement.destination.plaid_item_id,
+      plaid_account_id: statement.destination.plaid_account_id,
+    },
+  }) : approval && categoryReview?.assignments.length
     ? client.rpc('import_reviewed_csv_transactions_v4', {
       ...args,
       p_approved_lines: approval.approved,
@@ -84,6 +108,9 @@ export async function prepareCsvImport(
   const { data, error } = await (signal ? request.abortSignal(signal) : request).single();
   if (signal?.aborted) throw new Error('Import canceled.');
   if (error) {
+    if (statement && ['PGRST202', '42883'].includes(error.code)) {
+      throw new Error('Reviewed statement imports are currently unavailable. Your import was not saved.');
+    }
     if (categoryReview?.assignments.length && ['PGRST202', '42883'].includes(error.code)) {
       throw new Error('Reviewed categories are currently unavailable. Your import was not saved.');
     }

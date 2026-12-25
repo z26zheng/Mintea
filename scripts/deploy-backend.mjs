@@ -463,7 +463,39 @@ export const releasedSchemaSql = `
         or has_function_privilege('anon', rpc.oid, 'EXECUTE') or has_function_privilege('service_role', rpc.oid, 'EXECUTE')
         or exists (select 1 from pg_catalog.pg_proc other
           where other.pronamespace = rpc.pronamespace and other.proname = rpc.proname and other.oid <> rpc.oid)
-    ) as credit_review_guard
+    ) as credit_review_guard,
+    exists (
+      select 1 from supabase_migrations.schema_migrations where version = '20261224120000'
+    ) and exists (
+      select 1 from pg_catalog.pg_proc rpc
+      where rpc.oid = to_regprocedure('public.import_reviewed_bank_statement(uuid,text,jsonb,text,uuid,uuid,jsonb,integer[],integer[],integer[],integer[])')
+        and rpc.prokind = 'f' and not rpc.prosecdef and rpc.proretset and rpc.prorettype = 'record'::regtype
+        and rpc.provolatile = 'v' and rpc.pronargdefaults = 4 and rpc.provariadic = 0
+        and rpc.proargnames = array['p_account_id','p_currency','p_rows','p_format','p_reader_id','p_request_id','p_destination',
+          'p_approved_lines','p_reviewed_possible_lines','p_override_lines','p_reviewed_pending_lines',
+          'new_lines','exact_match_lines','possible_match_lines','pending_match_lines','pending_match_deadlines','inserted_count','preview_changed']
+        and ('search_path=""' = any(rpc.proconfig)) is true
+        and has_function_privilege('authenticated', rpc.oid, 'EXECUTE')
+        and not has_function_privilege('anon', rpc.oid, 'EXECUTE') and not has_function_privilege('service_role', rpc.oid, 'EXECUTE')
+        and not exists (select 1 from pg_catalog.pg_proc other where other.pronamespace = rpc.pronamespace
+          and other.proname = rpc.proname and other.oid <> rpc.oid)
+    ) and exists (
+      select 1 from pg_catalog.pg_class relation
+      where relation.oid = to_regclass('mintea_statement_import.receipts') and relation.relkind = 'r' and relation.relrowsecurity
+        and has_schema_privilege('authenticated', relation.relnamespace, 'USAGE')
+        and not has_schema_privilege('authenticated', relation.relnamespace, 'CREATE')
+        and has_table_privilege('authenticated', relation.oid, 'SELECT') and has_table_privilege('authenticated', relation.oid, 'INSERT')
+        and not has_table_privilege('authenticated', relation.oid, 'UPDATE, DELETE, TRUNCATE')
+        and not has_any_column_privilege('authenticated', relation.oid, 'UPDATE')
+        and not exists (select 1 from (values ('anon'), ('service_role')) as role(name)
+          where has_schema_privilege(role.name, relation.relnamespace, 'USAGE, CREATE')
+            or has_table_privilege(role.name, relation.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE')
+            or has_any_column_privilege(role.name, relation.oid, 'SELECT, INSERT, UPDATE'))
+        and exists (select 1 from pg_catalog.pg_policy policy where policy.polrelid = relation.oid
+          and policy.polname = 'statement_receipts_reader' and policy.polcmd = 'r')
+        and exists (select 1 from pg_catalog.pg_policy policy where policy.polrelid = relation.oid
+          and policy.polname = 'statement_receipts_insert' and policy.polcmd = 'a')
+    ) as statement_import_guard
   from (values ('public.capture_manual_transaction(uuid,text,text,uuid,text,date,bigint,text,text,uuid,uuid[],uuid,text,text)')) as capture(rpc)
 `;
 
@@ -517,6 +549,9 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
   }
   if (schema[0].credit_review_guard !== true) {
     throw new Error('Could not verify the private credit review dates and RPCs. Keep the current workers in place.');
+  }
+  if (schema[0].statement_import_guard !== true) {
+    throw new Error('Could not verify the reviewed bank statement RPC and receipts. Keep the current workers in place.');
   }
   deployWorkers(run, deploy, expected);
   await waitForRelease(() => check(clientFunctions, expected), 9, wait);
