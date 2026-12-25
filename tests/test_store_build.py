@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import plistlib
 import runpy
+import sys
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -362,6 +363,15 @@ class TestStoreBuild(unittest.TestCase):
                 product.mkdir()
                 info = {**ios_info(identifier, widget=widget), "CFBundleExecutable": product.stem}
                 (product / "Info.plist").write_bytes(plistlib.dumps(info))
+                localized = product / "fr.lproj/InfoPlist.strings"
+                localized.parent.mkdir()
+                localized.write_bytes(plistlib.dumps({"CFBundleDisplayName": info["CFBundleDisplayName"]},
+                                                     fmt=plistlib.FMT_BINARY))
+                if not widget:
+                    for bundle in ("PlugIns/MinteaWidget.appex", "Frameworks/ReceiptText.framework"):
+                        nested = product / bundle / "fr.lproj/InfoPlist.strings"
+                        nested.parent.mkdir(parents=True)
+                        nested.write_bytes(plistlib.dumps({"CFBundleDisplayName": nested.parent.parent.stem}))
                 entitlements = {"application-identifier": f"{TEAM}.{identifier}",
                                 "com.apple.developer.team-identifier": TEAM}
                 profile = ios_profile(identifier)
@@ -384,6 +394,28 @@ class TestStoreBuild(unittest.TestCase):
                     "check_ios_executable": lambda path: self.assertEqual(path, product / product.stem),
                 }):
                     check(product, identifier, BUILD, TEAM, widget=widget)
+                    if not widget:
+                        for key in ("CFBundleDisplayName", "CFBundleName"):
+                            localized.write_bytes(plistlib.dumps({key: "Old name"}, fmt=plistlib.FMT_BINARY))
+                            with self.subTest(key=key), self.assertRaisesRegex(
+                                SystemExit, rf"localized iOS app name must match Mintea .*{key}"
+                            ):
+                                check(product, identifier, BUILD, TEAM)
+
+    @unittest.skipUnless(sys.platform == "darwin", "Requires Apple's plutil for OpenStep strings")
+    def test_ios_localized_names_read_utf16_openstep_strings(self):
+        check = script["check_ios_localized_names"]
+        with TemporaryDirectory() as directory:
+            app = Path(directory)
+            localized = app / "Base.lproj/InfoPlist.strings"
+            localized.parent.mkdir()
+            localized.write_bytes('"NSCameraUsageDescription" = "Appareil photo";\n'.encode("utf-16"))
+            base = app / "InfoPlist.strings"
+            base.write_bytes('"CFBundleName" = "Mintea";\n'.encode("utf-16"))
+            check(app)
+            base.write_bytes('"CFBundleName" = "Old name";\n'.encode("utf-16"))
+            with self.assertRaisesRegex(SystemExit, "localized iOS app name must match Mintea .*CFBundleName"):
+                check(app)
 
     def test_ios_plaid_expected_link_uses_the_shared_config_and_approved_signing_team(self):
         check = script["expected_ios_plaid_link"]

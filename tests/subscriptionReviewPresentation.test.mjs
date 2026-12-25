@@ -52,14 +52,16 @@ function reviewer({ initialExpanded, browseActive, compact = false } = {}) {
         if (!(slot in state)) state[slot] = typeof initial === 'function' ? initial() : initial;
         return [state[slot], (next) => { state[slot] = typeof next === 'function' ? next(state[slot]) : next; }];
       },
-      useEffect() {}, useMemo(compute) { return compute(); }, useRef(current) { return { current }; },
+      useEffect() {}, useId: () => 'subscription-renewals', useMemo(compute) { return compute(); }, useRef(current) { return { current }; },
     },
     'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
     'react-native': { Pressable: 'Pressable', Text: 'Text', View: 'View' },
     '@mintea/core': { ANNUAL_RENEWAL_REVIEW_DAYS, SUBSCRIPTION_REVIEW_DAYS, addBillDays, canRecordBillCancellation,
       formatCompactDate, formatExactMoney, formatFullDate, formatMoney, formatMonthLabel, formatShortDate, subscriptionCalendarMonths },
     '../lib/theme': { useTheme: () => ({ colors: {} }) },
-    '../lib/useInlineFocus': { useInlineFocus: () => ({ target: () => () => {}, request: (key) => focusRequests.push(key) }) },
+    '../lib/useInlineFocus': { useInlineFocus: () => ({
+      target: (_key, ref) => (node) => { if (ref) ref.current = node; }, request: (key) => focusRequests.push(key),
+    }) },
     './RecurringBills': { BILL_CADENCE_LABELS: { annual: 'Annual', monthly: 'Monthly' }, canOpenBillSavings: (item) => !item.plan.cancellation_effective_date,
       useCompactBillRows: () => compact,
       BillScheduleRows: 'BillScheduleRows' },
@@ -78,7 +80,7 @@ function reviewer({ initialExpanded, browseActive, compact = false } = {}) {
   return {
     log, focusRequests,
     render({ value = bill(), complete = true, ended = false, overlap = false, annual = true, savings = {}, firstVisit = false, spending,
-      duplicates = [], extra = [], savedAgenda, paymentReview } = {}) {
+      duplicates = [], extra = [], savedAgenda, paymentReview, ambiguousRenewalReview, initialAmbiguousRenewal, renewalTrigger } = {}) {
       position = 0;
       const elements = [];
       function visit(element) {
@@ -94,6 +96,7 @@ function reviewer({ initialExpanded, browseActive, compact = false } = {}) {
       for (const item of extra) current.rows.push(...agenda(item, { complete, reviewed }).rows);
       if (spending) visit(exports.SubscriptionSpendingReview({
         history: spending, busy: false, onOpenPayment: (id) => log.push(['charge', id]), paymentReview,
+        ambiguousRenewalReview, initialAmbiguousRenewal, renewalTrigger,
       }));
       else visit(exports.SubscriptionReview({
         agenda: current, today: TODAY, busy: false,
@@ -165,6 +168,41 @@ test('posted spending offers a separate review for detected renewals before they
   page = view.render({ spending, paymentReview });
   page.find('Button', 'Review Annual music · $25.00 USD · Posted December 21, 2026 · Due December 27, 2026').onPress();
   assert.deepEqual(view.log, [['review', 'renewal']]);
+});
+
+test('posted spending keeps ambiguous renewals in a compact inspection list separate from confirmation', () => {
+  const view = reviewer();
+  const spending = { incomplete: false, ambiguous: false, months: [] };
+  const events = ['2026-12-15', '2026-11-15', '2026-10-15', '2026-09-15'].map((date) => ({
+    bill: bill(), date, nominalDate: date.replace('-15', '-12'), hasAmbiguousDetectedPayments: true,
+  }));
+  const ambiguousRenewalReview = { events, open: (event) => view.log.push(['inspect', event.date, event.nominalDate]) };
+  const collapsed = view.render({ spending, ambiguousRenewalReview });
+  assert.match(collapsed.text, /4 renewals with possible matches/);
+  assert.doesNotMatch(collapsed.text, /Annual music/);
+  collapsed.find('Pressable').onPress();
+  let page = view.render({ spending, ambiguousRenewalReview });
+  const toggle = page.find('Pressable', '4 renewals with possible matches');
+  assert.equal(toggle.accessibilityState.expanded, false);
+  toggle.onPress();
+  page = view.render({ spending, ambiguousRenewalReview });
+  assert.equal(page.find('Pressable', '4 renewals with possible matches')['aria-controls'], 'subscription-renewals');
+  assert.match(page.text, /Verified totals exclude these possible matches/);
+  assert.doesNotMatch(page.text, /September 15|Confirm a posted payment/);
+  page.find('Button', 'Show more renewals').onPress();
+  page = view.render({ spending, ambiguousRenewalReview });
+  page.find('Pressable', 'View possible matches for Annual music · Due September 15, 2026 · Originally due September 12, 2026').onPress();
+  assert.deepEqual(view.log, [['inspect', '2026-09-15', '2026-09-12']]);
+  assert.deepEqual(view.focusRequests, ['annual/2026-09-12']);
+  assert.doesNotMatch(view.render({ spending }).text, /possible matches|Annual music/);
+
+  const renewalTrigger = { current: null };
+  const returning = reviewer().render({ spending, ambiguousRenewalReview, renewalTrigger,
+    initialAmbiguousRenewal: { billId: 'annual', date: '2026-09-15', nominalDate: '2026-09-12' } });
+  const restored = returning.find('Pressable', 'View possible matches for Annual music · Due September 15, 2026 · Originally due September 12, 2026');
+  const control = {};
+  restored.ref(control);
+  assert.equal(renewalTrigger.current, control);
 });
 
 test('the public cancellation guide remains in the subscription list when nothing is tracked', () => {
