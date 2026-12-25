@@ -71,6 +71,14 @@ export function isUnsupportedBankConnection(item: Pick<PlaidItemRow, 'status' | 
   return item.status !== 'good' && unsupportedBankError(item.error_code);
 }
 
+export function isBalanceRefreshUnsupported(item: Pick<PlaidItemRow, 'status' | 'error_code'>): boolean {
+  return item.status === 'error' && item.error_code === 'BALANCE_REFRESH_UNSUPPORTED';
+}
+
+export const BALANCE_REFRESH_UNAVAILABLE_LABEL = 'Balance refresh unavailable';
+export const BALANCE_REFRESH_UNAVAILABLE_DETAIL =
+  'Plaid can’t refresh balances through this connection. Transactions may still update. Check your bank for current balances.';
+
 /** Only fixed messages leave the SDK callback. */
 export function plaidLinkExitMessage(code: unknown): string {
   if (unsupportedBankError(code)) return 'Plaid can’t sync this bank. You can import a statement from your bank.';
@@ -110,7 +118,7 @@ export function assessConnection(
     return {
       severity: expiring ? 'warning' : 'critical',
       label: expiring ? 'Expiring soon' : 'Needs attention',
-      detail: expiring ? 'Access to bank updates is expiring soon.' : 'This bank stopped sharing updates.',
+      detail: expiring ? 'Access to bank updates is expiring soon.' : 'Some updates from this bank may be unavailable.',
       action: null,
     };
   }
@@ -120,6 +128,15 @@ export function assessConnection(
       label: 'Unsupported',
       detail: 'Your bank no longer supports syncing through this connection.',
       action: 'import-statement',
+    };
+  }
+
+  if (isBalanceRefreshUnsupported(item)) {
+    return {
+      severity: 'warning',
+      label: BALANCE_REFRESH_UNAVAILABLE_LABEL,
+      detail: BALANCE_REFRESH_UNAVAILABLE_DETAIL,
+      action: null,
     };
   }
 

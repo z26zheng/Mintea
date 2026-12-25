@@ -4,6 +4,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import {
   accountDisplayBalance,
   accountSubtitle,
+  BALANCE_REFRESH_UNAVAILABLE_LABEL,
   needsReconnect,
   type AccountWithInstitution,
 } from '@mintea/core';
@@ -38,7 +39,8 @@ export function AccountRow({
 }) {
   const { isDark } = useTheme();
   const { cents, isOwed } = accountDisplayBalance(account);
-  const connectionNotice = account.institution?.unsupported ? 'Unsupported' : needsReconnect(account) ? 'Needs attention' : null;
+  const connectionNotice = account.institution?.balanceRefreshUnsupported ? BALANCE_REFRESH_UNAVAILABLE_LABEL
+    : account.institution?.unsupported ? 'Unsupported' : needsReconnect(account) ? 'Needs attention' : null;
   const mark = marks[account.type] ?? marks.other;
   const subtitle = [
     subtitleOverride ?? accountSubtitle(account),

@@ -4,7 +4,7 @@ import { registerHooks } from 'node:module';
 import { createClient } from '@supabase/supabase-js';
 import { collectPlaidTransactionDelta } from '../supabase/functions/_shared/plaidTransactionDelta.ts';
 import { plaidTransactionCurrency } from '../supabase/functions/_shared/plaidTransactionCurrency.ts';
-import { readPlaidConsent } from '../supabase/functions/_shared/plaidConsent.ts';
+import { isPermanentPlaidCoverageError, readPlaidConsent, readPlaidItemErrorCode } from '../supabase/functions/_shared/plaidConsent.ts';
 import { plaidAccountRefreshFeedback, plaidConnectionRefreshFeedback, syncIssueNotice } from '../packages/core/src/domain/plaidSync.ts';
 
 const corePrefix = new URL('../packages/core/src/', import.meta.url).href;
@@ -177,6 +177,53 @@ test('a verified Link return does not repeat consent verification when transacti
   assert.equal(plaidConnectionRefreshFeedback({ pendingHistory: 1 }, options).afterReconnect, true);
 });
 
+test('a confirmed coverage loss survives a failed refresh response and ends reconnect verification', async () => {
+  const coverageLoss = {
+    connectionsAttempted: 1, transactionsFailed: 1, reconnectVerified: false, unsupportedConnections: 1,
+  };
+  const client = createClient('https://local.example.test', 'synthetic-key', {
+    auth: { persistSession: false, autoRefreshToken: false },
+    global: { fetch: async () => Response.json(coverageLoss, { status: 502 }) },
+  });
+  const outcome = await syncPlaidItem(client, 'sample-item', { afterReconnect: true });
+  const feedback = plaidConnectionRefreshFeedback(outcome, { afterReconnect: true });
+  assert.equal(feedback.afterReconnect, false);
+  assert.equal(feedback.notice.kind, 'unsupported');
+  assert.equal(feedback.notice.action, 'connections');
+  assert.match(feedback.notice.message, /statement import/);
+
+  const balanceFailure = plaidAccountRefreshFeedback({ balanceRefreshesFailed: 1, unsupportedConnections: 1 });
+  assert.equal(balanceFailure.balancesUnresolved, true);
+  assert.equal(balanceFailure.notice.kind, 'unsupported');
+});
+
+test('balance-only coverage loss advises checking the bank and keeps the last recorded balance warning until refreshed', () => {
+  const balanceOnly = { connectionsAttempted: 2, transactionsSynced: 2,
+    balanceRefreshesFailed: 1, unsupportedConnections: 1, unsupportedBalanceConnections: 1 };
+  const previous = plaidAccountRefreshFeedback(balanceOnly);
+  assert.equal(previous.notice.kind, 'balances');
+  assert.equal(previous.notice.action, null);
+  assert.equal(previous.balancesUnresolved, true);
+  assert.match(previous.notice.message, /Transactions may still update\. Check your bank for current balances/);
+  assert.doesNotMatch(previous.notice.message, /reconnect|statement/i);
+
+  const skipped = plaidAccountRefreshFeedback({ connectionsAttempted: 2, balanceRefreshes: 1, balanceRefreshesSkipped: 1 }, previous);
+  const partial = plaidAccountRefreshFeedback({ connectionsAttempted: 2, balanceRefreshes: 2, balanceRefreshesPartial: 1 }, skipped);
+  assert.deepEqual(partial, skipped);
+  assert.equal(partial.notice.action, null);
+  assert.match(partial.notice.message, /last recorded amounts.*Check your bank/);
+  const complete = plaidAccountRefreshFeedback({ connectionsAttempted: 2, balanceRefreshes: 2 }, partial);
+  assert.equal(complete.notice, null);
+  assert.equal(complete.balancesUnresolved, false);
+
+  const mixed = syncIssueNotice({ ...balanceOnly, unsupportedConnections: 2 });
+  assert.equal(mixed.kind, 'unsupported');
+  assert.equal(mixed.action, 'connections');
+  assert.match(mixed.message, /stopped syncing and others couldn’t refresh balances/);
+  assert.equal(plaidConnectionRefreshFeedback({ ...balanceOnly, reconnectVerified: true }, { afterReconnect: true }).afterReconnect, false);
+  assert.equal(plaidConnectionRefreshFeedback(balanceOnly, { afterReconnect: true }).afterReconnect, true);
+});
+
 test('the client retains successful Link verification from a non-2xx transaction refresh', async () => {
   const requests = [];
   const verifiedFailure = {
@@ -307,4 +354,18 @@ test('consent recovery needs the same provider Item and a confirmed healthy resp
   assert.equal(readPlaidConsent(healthy, 'other-bank'), null);
   assert.equal(readPlaidConsent({ ...healthy, error: { error_code: 'ITEM_LOGIN_REQUIRED' } }, 'bank'), null);
   assert.equal(readPlaidConsent({ item_id: 'bank' }, 'bank'), null);
+});
+
+test('reconnect uses permanent error codes only from the expected Item', () => {
+  for (const error_code of ['ITEM_NOT_SUPPORTED', 'INSTITUTION_NO_LONGER_SUPPORTED']) {
+    const item = { item_id: 'bank', error: { error_code } };
+    assert.equal(isPermanentPlaidCoverageError(readPlaidItemErrorCode(item, 'bank')), true);
+    assert.equal(readPlaidItemErrorCode(item, 'another-bank'), null);
+  }
+  for (const error_code of ['INSTITUTION_NOT_RESPONDING', 'PRODUCTS_NOT_SUPPORTED', 'ITEM_LOGIN_REQUIRED']) {
+    const item = { item_id: 'bank', error: { error_code } };
+    assert.equal(readPlaidItemErrorCode(item, 'bank'), error_code);
+    assert.equal(isPermanentPlaidCoverageError(error_code), false);
+  }
+  assert.equal(readPlaidItemErrorCode({ item_id: 'bank', error: 'ITEM_NOT_SUPPORTED' }, 'bank'), null);
 });
