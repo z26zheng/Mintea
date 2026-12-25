@@ -425,7 +425,8 @@ export function canReviewBillPaymentMatch(event: BillEvent, account?: BillAccoun
   const plan = event.bill.plan;
   if (!plan || plan.state !== 'tracked' || !isReviewedBillPaymentAccount(plan, account)) return false;
   if (event.reviewedPaymentMatch) return true;
-  if (isDetectedSubscription(plan) && !event.reviewableDetectedPayment) return false;
+  const expectedAmount = reviewedOccurrenceAmount(plan, event.nominalDate);
+  if (isDetectedSubscription(plan) && event.reviewableDetectedPayment?.amountCents !== expectedAmount) return false;
   // Removal appends this payment to the list so inference cannot reattach it.
   if ((event.override?.ignored_payment_ids?.length ?? 0) >= BILL_IGNORED_PAYMENT_LIMIT) return false;
   const due = event.override?.moved_date ?? event.nominalDate;
@@ -434,7 +435,7 @@ export function canReviewBillPaymentMatch(event: BillEvent, account?: BillAccoun
   if (event.status === 'expected') return true;
   return event.status === 'posted' && Boolean(event.paymentId) &&
     (!event.override || event.override.status === 'expected') &&
-    event.amountCents === occurrenceMatchAmount(plan, event.nominalDate) &&
+    event.amountCents === expectedAmount &&
     Math.abs(dayNumber(event.date) - dayNumber(due)) <= 7;
 }
 
@@ -898,10 +899,14 @@ function isDetectedSubscription(plan: BillPlanRow) {
   return plan.classification === 'subscription' && Boolean(plan.source_payment_id);
 }
 
-function occurrenceMatchAmount(plan: BillPlanRow, nominalDate: IsoDate): number {
-  const period = isManualSubscription(plan)
+function reviewedOccurrenceAmount(plan: BillPlanRow, nominalDate: IsoDate): number {
+  const period = plan.classification === 'subscription'
     ? plan.subscription_price_history?.find(({ before }) => nominalDate < before) : undefined;
   return period?.amount_cents ?? plan.amount_cents;
+}
+
+function occurrenceMatchAmount(plan: BillPlanRow, nominalDate: IsoDate): number {
+  return isManualSubscription(plan) ? reviewedOccurrenceAmount(plan, nominalDate) : plan.amount_cents;
 }
 
 function reviewedPaymentMatchesAmount(plan: BillPlanRow, match: ReviewedBillPaymentMatch) {
@@ -1411,8 +1416,9 @@ export function buildRecurringWorkspace({
       }
       events.push(event);
       if (renewalPayments.length && event.status === 'expected') {
+        const reviewAmount = reviewedOccurrenceAmount(plan, nominalDate);
         const candidates = renewalPayments.filter((payment) =>
-          payment.amountCents === expectedAmount && !override?.ignored_payment_ids.includes(payment.id) &&
+          payment.amountCents === reviewAmount && !override?.ignored_payment_ids.includes(payment.id) &&
           Math.abs(dayNumber(payment.date) - dayNumber(date)) <= 7 &&
           (linkedPayees.has(payment.payee) || priorRenewals.some((prior) => prior.nominalDate < nominalDate &&
             prior.payment.date < payment.date && prior.payment.payee === payment.payee)));

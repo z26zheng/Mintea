@@ -43,11 +43,15 @@ const STRONG = 'text-base font-semibold text-ink-900 dark:text-ink-50 web:[overf
 const CHANGED = 'This bill or payment changed. Close this review and check the latest due date.';
 const SAME_ACCOUNT = 'Your account changed. Close this review and refresh Bills.';
 
+function amountUnderReview(event: BillEvent) {
+  return event.reviewableDetectedPayment?.amountCents ?? event.amountCents;
+}
+
 function matchesDate(row: Payment, event: BillEvent, today: string) {
   const due = event.override?.moved_date ?? event.nominalDate;
   return row.bill_id === event.bill.plan?.id && row.nominal_date === event.nominalDate &&
     row.plan_revision === event.bill.plan.updated_at && row.occurrence_revision === (event.override?.updated_at ?? null) &&
-    row.amount_cents === event.amountCents && row.payment_date <= today &&
+    row.amount_cents === amountUnderReview(event) && row.payment_date <= today &&
     row.payment_date >= addBillDays(due, -7) && row.payment_date <= addBillDays(due, 7);
 }
 
@@ -121,15 +125,18 @@ export function BillPaymentDialog({ scope, event, latest, today, visible, refres
     };
   }, [authorized]);
 
-  const choices = detectedPayment
-    ? (candidates.data ?? []).filter((row) => row.payment_id === detectedPayment.id && row.payment_date === detectedPayment.date &&
-        row.amount_cents === detectedPayment.amountCents)
-    : candidates.data ?? [];
+  const choices = candidates.data ?? [];
+  const [firstChoice] = choices;
+  // The calendar offers detected renewals only when one debit qualifies.
+  // A fresh response can include a second posting while the calendar is unchanged.
+  const detectedChoiceChanged = !remove && detectedPayment && candidates.data &&
+    (choices.length !== 1 || !firstChoice || firstChoice.payment_id !== detectedPayment.id ||
+      firstChoice.payment_date !== detectedPayment.date || firstChoice.amount_cents !== detectedPayment.amountCents);
   const unavailable = !remove && (candidates.isError || candidates.isPaused);
   const reading = !remove && (candidates.isPending || candidates.isFetching || candidates.isPlaceholderData);
-  const stale = !current || (payment && (!matchesDate(payment, event, today) ||
+  const stale = !current || detectedChoiceChanged || (payment && (!matchesDate(payment, event, today) ||
     (!remove && !choices.some((row) => sameChoice(row, payment)))));
-  const amount = formatMoney(event.amountCents, { currency: event.bill.currency });
+  const amount = formatMoney(amountUnderReview(event), { currency: event.bill.currency });
   const due = formatFullDate(event.override?.moved_date ?? event.nominalDate);
   const canConfirm = authorized && !state && !stale && !reading && !unavailable && !refreshing && !payment?.indistinguishable;
 

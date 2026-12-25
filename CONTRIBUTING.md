@@ -276,6 +276,11 @@ the result sends no new write. Remove the match and verify the ignored
 debit, reopened date, unchanged ledger and unchanged balance. Share the
 account and verify a stale private review cannot be applied.
 
+For a detected subscription, post a second exact debit after preview and
+verify both stale and refreshed confirmations fail while both debits qualify.
+Hide the competing debit, then confirm and replay the remaining match. The
+receipt stays private and confirmation leaves the ledger and balance unchanged.
+
 ### E2E testing
 
 There is no automated E2E harness yet (Playwright for web is the likely first
