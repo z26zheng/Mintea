@@ -63,10 +63,6 @@ export function BudgetSummary({
   const readableWidth = available / scale;
   const splitStarter = starter && readableWidth >= 720;
   const pairStarterActions = readableWidth >= 280;
-  const shortStarterActions = pairStarterActions && readableWidth < 400;
-  const starterButton = pairStarterActions && !splitStarter
-    ? shortStarterActions ? 'flex-1 !px-1' : 'flex-1 !px-3'
-    : '!px-3';
   const heroWidth = amountWidth || Math.max(0, available - 32);
   const fontSize = Math.max(16, Math.min(width >= 640 ? 44 : 34,
     Math.floor(heroWidth / (Math.max(1, formatted.length) * 0.6 * scale))));
@@ -82,6 +78,24 @@ export function BudgetSummary({
       : 'Only categories with monthly limits';
   const toggle = (panel: 'activity' | 'calculation') => setOpen((current) => current === panel ? null : panel);
   const evidenceControl = starter ? `${control} !px-2` : control;
+  const postedDate = postedThrough && !future
+    ? <Text className="text-xs text-ink-600 dark:text-ink-400">Through {postedThrough}</Text> : null;
+  const transactionsControl = transactions.length > 0 ? (
+    <Pressable accessibilityRole="button" accessibilityState={{ expanded: open === 'activity' }}
+      aria-expanded={open === 'activity'} aria-controls={activityId} onPress={() => toggle('activity')} className={evidenceControl}>
+      <Text className="text-sm font-semibold text-mint-800 dark:text-mint-300">
+        {open === 'activity' ? 'Hide transactions' : `View transactions (${transactions.length})`}
+      </Text>
+    </Pressable>
+  ) : null;
+  const calculationControl = (
+    <Pressable accessibilityRole="button" accessibilityLabel="Budget calculation" accessibilityState={{ expanded: open === 'calculation' }}
+      aria-expanded={open === 'calculation'} aria-controls={calculationId} onPress={() => toggle('calculation')}
+      className={`${evidenceControl} min-w-11 flex-row items-center gap-1.5`}>
+      <Text className="min-w-0 shrink text-sm font-semibold text-ink-700 dark:text-ink-200 web:[overflow-wrap:anywhere]">Calculation</Text>
+      <Ionicons name={open === 'calculation' ? 'chevron-up' : 'chevron-down'} size={14} color={colors.textMuted} accessible={false} />
+    </Pressable>
+  );
 
   return (
     <Card className="overflow-hidden rounded-[22px]">
@@ -96,13 +110,14 @@ export function BudgetSummary({
               <Text accessibilityRole="header" aria-level={2} className="text-2xl font-semibold tracking-tight text-white">
                 Start with one limit
               </Text>
-              <View className={`gap-2 ${pairStarterActions ? 'flex-row flex-wrap' : ''}`}>
-                <Button ref={capTrigger} label={shortStarterActions ? 'Monthly cap' : 'Set monthly cap'}
-                  accessibilityLabel="Set monthly cap" className={`${starterButton} border border-mint-200/40`}
-                  onPress={onCap} />
-                {canAdd ? <Button label={shortStarterActions ? 'Category limit' : 'Add a category limit'}
-                  accessibilityLabel="Add a category limit" variant="secondary"
-                  className={starterButton} onPress={onAdd} /> : null}
+              <View className={`items-start gap-2 ${pairStarterActions ? 'flex-row flex-wrap' : ''}`}>
+                <Button ref={capTrigger} label="Set monthly cap" className="border border-mint-200/40 !px-3" onPress={onCap} />
+                {canAdd ? <Pressable accessibilityRole="button" accessibilityLabel="Add a category limit" onPress={onAdd}
+                  className="min-h-12 min-w-11 max-w-full justify-center rounded-2xl border border-mint-100/30 px-3 py-2.5 hover:bg-white/10 active:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-200">
+                  <Text className="shrink text-center text-sm font-semibold text-mint-100 web:[overflow-wrap:anywhere]">
+                    {splitStarter ? 'Add a category limit' : 'Category limit'}
+                  </Text>
+                </Pressable> : null}
               </View>
             </>
           ) : (
@@ -148,53 +163,53 @@ export function BudgetSummary({
           ) : null}
         </View>
 
-        <View className={starter ? `justify-center bg-mint-50/50 dark:bg-ink-900 ${splitStarter ? 'min-w-0 flex-1 py-3' : ''}` : undefined}>
-          <View className={starter
-            ? `pt-3 ${splitStarter ? 'px-6' : 'px-4'}`
-            : `gap-y-2 px-4 pt-3 sm:px-6 ${rowLayout ? '' : 'flex-row gap-x-3 sm:gap-x-6'}`}>
-            <View className={starter ? 'flex-row flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5' : cell}>
-              <View className="max-w-full gap-0.5">
-                <Text className={muted}>{future ? 'Posted activity' : postedLabel(cap.spentCents, activityQualifier)}{starter ? ' · USD' : ''}</Text>
-                {postedThrough && !future && (starter || rowLayout) ? <Text className="text-xs text-ink-600 dark:text-ink-400">Through {postedThrough}</Text> : null}
+        {starter ? (
+          <View className={`justify-center bg-mint-50/50 dark:bg-ink-900 ${splitStarter ? 'min-w-0 flex-1 px-6 py-3' : 'px-4 pb-1 pt-3'}`}>
+            <View className="flex-row flex-wrap items-center justify-between gap-x-2 gap-y-1">
+              <View className="min-w-0 max-w-full gap-0.5">
+                <Text className={muted}>{future ? 'Posted activity' : postedLabel(cap.spentCents, activityQualifier)} · USD</Text>
+                <View className={readableWidth >= 320 ? 'flex-row flex-wrap items-baseline gap-x-2 gap-y-0.5' : 'gap-0.5'}>
+                  <Text className={`${figure} !text-xl`}>{activityValue}</Text>
+                  {postedDate}
+                </View>
               </View>
-              <Text className={starter ? `${figure} !text-xl` : figure}>{activityValue}</Text>
-              {postedThrough && !future && !starter && !rowLayout ? <Text className="text-xs text-ink-600 dark:text-ink-400">Through {postedThrough}</Text> : null}
+              {calculationControl}
             </View>
-            {!starter ? <>
-              <View className={cell}>
-                <Text className={muted}>Monthly cap</Text>
-                <Text className={figure}>{capStatus}</Text>
+            {transactionsControl ? <View className="-ml-2 self-start">{transactionsControl}</View> : null}
+          </View>
+        ) : <View>
+          <View className={`gap-y-2 px-4 pt-3 sm:px-6 ${rowLayout ? '' : 'flex-row gap-x-3 sm:gap-x-6'}`}>
+            <View className={cell}>
+              <View className="max-w-full gap-0.5">
+                <Text className={muted}>{future ? 'Posted activity' : postedLabel(cap.spentCents, activityQualifier)}</Text>
+                {rowLayout ? postedDate : null}
               </View>
-              <View className={cell}>
-                <Text className={muted}>Category limits</Text>
-                <Text className={figure}>{planned}</Text>
-              </View>
-            </> : null}
+              <Text className={figure}>{activityValue}</Text>
+              {!rowLayout ? postedDate : null}
+            </View>
+            <View className={cell}>
+              <Text className={muted}>Monthly cap</Text>
+              <Text className={figure}>{capStatus}</Text>
+            </View>
+            <View className={cell}>
+              <Text className={muted}>Category limits</Text>
+              <Text className={figure}>{planned}</Text>
+            </View>
           </View>
 
-          <View className={`flex-row flex-wrap gap-x-1 ${starter ? `pb-1 ${splitStarter ? 'px-4' : 'px-2'}` : 'gap-y-1 px-2 py-2 sm:px-4'}`}>
-            {transactions.length > 0 ? <Pressable accessibilityRole="button" accessibilityState={{ expanded: open === 'activity' }}
-              aria-expanded={open === 'activity'} aria-controls={activityId} onPress={() => toggle('activity')} className={evidenceControl}>
-              <Text className="text-sm font-semibold text-mint-800 dark:text-mint-300">
-                {open === 'activity' ? 'Hide transactions' : `View transactions (${transactions.length})`}
-              </Text>
-            </Pressable> : null}
-            {!starter ? <Pressable ref={capTrigger} accessibilityRole="button"
+          <View className="flex-row flex-wrap gap-x-1 gap-y-1 px-2 py-2 sm:px-4">
+            {transactionsControl}
+            <Pressable ref={capTrigger} accessibilityRole="button"
               accessibilityLabel={capError ? 'Retry loading the monthly cap' : `${hasCap ? 'Edit' : 'Set'} monthly cap`}
               accessibilityState={{ disabled: capLoading }} disabled={capLoading} onPress={onCap} className={`${control} disabled:opacity-50`}>
               <Text className="text-sm font-semibold text-mint-800 dark:text-mint-300">{capError ? 'Retry cap' : hasCap ? 'Edit cap' : 'Set cap'}</Text>
-            </Pressable> : null}
-            {!starter && canAdd ? <Pressable accessibilityRole="button" accessibilityLabel="Add a category limit" onPress={onAdd} className={control}>
+            </Pressable>
+            {canAdd ? <Pressable accessibilityRole="button" accessibilityLabel="Add a category limit" onPress={onAdd} className={control}>
               <Text className="text-sm font-semibold text-mint-800 dark:text-mint-300">Add limit</Text>
             </Pressable> : null}
-            <Pressable accessibilityRole="button" accessibilityLabel="Budget calculation" accessibilityState={{ expanded: open === 'calculation' }}
-              aria-expanded={open === 'calculation'} aria-controls={calculationId} onPress={() => toggle('calculation')}
-              className={`${evidenceControl} flex-row items-center gap-1.5`}>
-              <Text className="text-sm font-semibold text-ink-700 dark:text-ink-200">Calculation</Text>
-              <Ionicons name={open === 'calculation' ? 'chevron-up' : 'chevron-down'} size={14} color={colors.textMuted} accessible={false} />
-            </Pressable>
+            {calculationControl}
           </View>
-        </View>
+        </View>}
       </View>
 
       <View nativeID={activityId} className={open === 'activity' ? undefined : 'hidden'}>

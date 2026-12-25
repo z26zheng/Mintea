@@ -16,13 +16,14 @@ const action = 'min-h-11 min-w-11 max-w-full flex-row items-center justify-cente
 const actionLabel = 'min-w-0 shrink text-sm font-medium text-ink-700 dark:text-ink-200 web:[overflow-wrap:anywhere]';
 
 export function BudgetPlanToolbar({
-  panel, onPanel, filter, onFilter, onOptions, changing,
+  panel, onPanel, filter, onFilter, onOptions, tools, changing,
 }: {
   panel: Panel;
   onPanel: (value: Panel) => void;
   filter: string;
   onFilter?: (() => void) | undefined;
   onOptions: () => void;
+  tools?: { sectionId: string; onPress: () => void };
   changing: boolean;
 }) {
   const { colors } = useTheme();
@@ -53,7 +54,7 @@ export function BudgetPlanToolbar({
           );
         })}
       </View>
-      <View className={`min-w-0 max-w-full flex-row flex-wrap items-center gap-1 ${stacked && showFilter ? 'justify-between' : 'justify-end'}`}>
+      <View className={`min-w-0 max-w-full flex-row flex-wrap items-center gap-1 ${stacked && (showFilter || tools) ? 'justify-between' : 'justify-end'}`}>
         {showFilter ? (
           <Pressable accessibilityRole="button" accessibilityLabel={`Filter categories, ${filtered ? filter : 'All categories'}`} onPress={onFilter}
             className={`${action} ${ring} ${filtered ? 'bg-mint-50 dark:bg-mint-950' : ''}`}>
@@ -63,6 +64,11 @@ export function BudgetPlanToolbar({
             </Text>
           </Pressable>
         ) : null}
+        {tools ? <Pressable accessibilityRole="button" accessibilityLabel="Budget tools" aria-controls={tools.sectionId}
+          onPress={tools.onPress} className={`${action} ${ring}`}>
+          <Text className={actionLabel}>Budget tools</Text>
+          <DecorativeIcon name="arrow-down-outline" size={15} color={colors.textMuted} />
+        </Pressable> : null}
         <Pressable accessibilityRole="button" accessibilityLabel="More plan options"
           onPress={onOptions} disabled={changing} accessibilityState={{ disabled: changing }}
           className={`${action} ${ring} ${changing ? 'opacity-50' : ''}`}>

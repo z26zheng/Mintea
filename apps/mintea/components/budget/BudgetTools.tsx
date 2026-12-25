@@ -1,5 +1,5 @@
 import { useId, useRef, useState, type ComponentProps, type Ref } from 'react';
-import { Keyboard, Platform, Pressable, Text, View, useWindowDimensions, type TextInput } from 'react-native';
+import { Keyboard, Platform, Pressable, Text, View, useWindowDimensions, type LayoutChangeEvent, type TextInput } from 'react-native';
 import { formatMoney, isPlanningAmount, parseBudgetAmount, previewBudgetPurchase } from '@mintea/core';
 
 import { decimalFormAmount } from '../../lib/formKeyboard';
@@ -55,7 +55,7 @@ function Comparison({ label, before, after, over = false }: {
 }
 
 export function BudgetTools({
-  visible, expanded, onExpanded, categories, budget, today, unavailable, onTargets, onSavings, savingsTrigger, onCheckCash,
+  visible, expanded, onExpanded, categories, budget, today, unavailable, onTargets, onSavings, savingsTrigger, onCheckCash, section,
 }: {
   visible: boolean;
   expanded: boolean;
@@ -68,6 +68,7 @@ export function BudgetTools({
   onSavings?: (() => void) | undefined;
   savingsTrigger?: Ref<View>;
   onCheckCash?: (amountCents: number) => void;
+  section?: { id: string; heading: Ref<Text>; onLayout: (event: LayoutChangeEvent) => void };
 }) {
   const { colors } = useTheme();
   const { width, fontScale } = useWindowDimensions();
@@ -118,8 +119,10 @@ export function BudgetTools({
   const showPurchase = visible && (categories.length > 0 || expanded);
   if (!showPurchase && !onTargets && !onSavings) return null;
 
-  return (
+  const card = (
     <Card className="overflow-hidden rounded-[22px]">
+      {section ? <Text ref={section.heading} tabIndex={-1} accessibilityRole="header" aria-level={2}
+        className="px-4 pt-3 text-base font-semibold text-ink-900 dark:text-ink-50">Budget tools</Text> : null}
       <View className={`gap-1 p-1.5 ${stacked ? '' : 'flex-row'}`}>
         {showPurchase ? <BudgetAction trigger={focus.target('toggle')} stacked={stacked} expanded={expanded} controls={contentId}
           icon={expanded ? 'close-circle-outline' : 'bag-handle-outline'} label={expanded ? 'Hide purchase preview' : 'Test a purchase'}
@@ -230,4 +233,5 @@ export function BudgetTools({
       ) : null}
     </Card>
   );
+  return <View nativeID={section?.id} onLayout={section?.onLayout}>{card}</View>;
 }
