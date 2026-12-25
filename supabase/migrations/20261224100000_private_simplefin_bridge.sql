@@ -115,11 +115,16 @@ begin
     end if;
   end if;
 
+  -- Report only whether a setup attempt is still in flight or needs review.
+  -- A one-time provider token may have been consumed even if the grant was
+  -- never saved. Never return a provisional connection ID to a client.
   return jsonb_build_object(
     'eligible', membership in ('owner','member'),
     'connectionId', case when current_link.envelope is not null then current_link.connection_id end,
     'refreshAfter', current_link.refresh_after
-  );
+  ) || case when current_link.claiming_until is not null then
+    jsonb_build_object('claimState', case when current_link.claiming_until > moment then 'pending' else 'unconfirmed' end)
+  else '{}'::jsonb end;
 end
 $$;
 

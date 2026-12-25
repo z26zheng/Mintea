@@ -26,7 +26,10 @@ export type SimplefinPreviewAccount = {
 };
 
 export type SimplefinSnapshot = { accounts: SimplefinPreviewAccount[]; skippedPendingCount: number; warnings: SimplefinWarning[] };
-export type SimplefinStatus = { enabled: boolean; connectionId: string | null; refreshAfter: string | null };
+export type SimplefinStatus = {
+  enabled: boolean; connectionId: string | null; refreshAfter: string | null;
+  claimState?: 'pending' | 'unconfirmed';
+};
 export type SimplefinScope = { ownerId: string; householdId: string };
 export type SimplefinAction = { action: 'status' } | { action: 'claim'; setupToken: string } |
   { action: 'read' | 'forget'; connectionId: string };
@@ -102,20 +105,23 @@ function checkedSnapshot(value: unknown): SimplefinSnapshot | null {
 
 function checkedReply(value: unknown, action: SimplefinAction['action']): SimplefinResult | null {
   if (!isRecord(value)) return null;
-  const { enabled, connectionId, refreshAfter } = value;
+  const { enabled, connectionId, refreshAfter, claimState } = value;
   if (typeof enabled !== 'boolean' || (connectionId !== null && !validUuid(connectionId)) ||
+      (claimState !== undefined && (action !== 'status' || connectionId !== null ||
+        (claimState !== 'pending' && claimState !== 'unconfirmed'))) ||
       (refreshAfter !== null && !validInstant(refreshAfter)) || (!connectionId && refreshAfter !== null)) return null;
   const snapshot = action === 'read' ? checkedSnapshot(value.snapshot) : null;
   if (action === 'read' && (!enabled || !connectionId || !snapshot)) return null;
   if (action === 'claim' && (!enabled || !connectionId)) return null;
   if (action === 'forget' && connectionId !== null) return null;
-  return { enabled, connectionId, refreshAfter, snapshot };
+  return { enabled, connectionId, refreshAfter, snapshot, ...(claimState ? { claimState } : {}) };
 }
 
 function failedReply(action: SimplefinAction['action'], payload: unknown): SimplefinClientError {
   const code = isRecord(payload) && typeof payload.code === 'string' ? payload.code : '';
   if (Object.hasOwn(failureCopy, code)) {
-    return new SimplefinClientError(failureCopy[code], action === 'read' || code === 'invalid_response');
+    return new SimplefinClientError(failureCopy[code], action === 'read' || code === 'invalid_response' ||
+      (action === 'claim' && code !== 'invalid_setup_token'));
   }
   return new SimplefinClientError(action === 'status' ? 'Could not check your SimpleFIN connection.' :
     'Could not confirm what SimpleFIN completed. Check the connection before continuing.', action !== 'status');

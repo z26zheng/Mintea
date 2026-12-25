@@ -118,9 +118,9 @@ export function SimplefinConnection({ disabled, onChoose, onBusyChange, destinat
   }
 
   return (
-    <View className="gap-2 rounded-xl border border-ink-200 bg-white/60 p-3 dark:border-ink-800 dark:bg-ink-900/70">
+    <View className="gap-2 border-t border-ink-200 pt-4 dark:border-ink-800">
       <Text accessibilityRole="header" aria-level={3} className={balanceHeading}>SimpleFIN Bridge</Text>
-      <Text className={detail}>Already use SimpleFIN? Review recent transactions through this separate paid service. OFX/QFX file import is free.</Text>
+      {!visible ? <Text className={detail}>For existing subscribers to this separate paid service. File imports are free.</Text> : null}
       {!visible || householdChanged ? <Button label="Open SimpleFIN" variant="secondary" disabled={disabled || !ready || !focused} onPress={open} />
         : <>
           {householdId && ownerId ? <ConnectionPanel key={panel.revision}
@@ -217,11 +217,16 @@ function ConnectionPanel({ client, scope, signal, isCurrent, disabled, onBusyCha
     <View className="gap-3">
       {notice ? notice.error ? <ErrorNotice message={notice.message} /> :
         <Text accessibilityLiveRegion="polite" className={detail}>{notice.message}</Text> : null}
-      {!result ? <Button label="Check connection" variant="secondary" onPress={() => void run({ action: 'status' })}
+      {result?.claimState ? <Text accessibilityLiveRegion="polite" className={detail}>
+        {result.claimState === 'pending'
+          ? 'Setup may still be finishing. Wait a minute, then check the connection. Don’t submit the token again.'
+          : 'Mintea couldn’t confirm setup. Revoke the previous authorization in SimpleFIN before creating a new token.'}
+      </Text> : null}
+      {!result || result.claimState === 'pending' ? <Button label="Check connection" variant="secondary" onPress={() => void run({ action: 'status' })}
         disabled={stopped} loading={busy === 'status'} /> : null}
       {result && !result.enabled ? <Text className={detail}>SimpleFIN is currently unavailable in this workspace.</Text> : null}
-      {result?.enabled && !connectionId ? <>
-        <PublicResourceLink href={bridge} label="Manage an existing SimpleFIN account" />
+      {result?.enabled && !connectionId && result.claimState !== 'pending' ? <>
+        {Platform.OS === 'web' ? <PublicResourceLink href={bridge} label="Manage an existing SimpleFIN account" /> : null}
         <Text className={detail}>Mintea saves encrypted read-only access until you disconnect. Only you can request a preview. No transfers or automatic imports.</Text>
         <Field label="One-time SimpleFIN setup token" value={token} onChangeText={setToken} secureTextEntry
           autoComplete="off" textContentType="none" autoCapitalize="none" autoCorrect={false}
@@ -231,17 +236,19 @@ function ConnectionPanel({ client, scope, signal, isCurrent, disabled, onBusyCha
       </> : null}
       {connectionId ? <>
         {result.enabled ? <View className="gap-2">
-          <Text className={detail}>Preview 30 days of posted transactions, at most once an hour. You can review multiple accounts from the same preview. Leaving Import clears it.</Text>
+          <Text className={detail}>{snapshot
+            ? 'Review all accounts from this preview before leaving Import. Balances stay unchanged.'
+            : 'Preview 30 days of posted transactions. Each attempt uses the hourly refresh, even if interrupted. You can still import files.'}</Text>
           {destinationCurrencies?.length === 0 ? <Text className={detail}>Add a manual bank or card account of your own before previewing.</Text> : null}
-          <Button label={snapshot ? 'Refresh preview' : 'Preview transactions'} variant="secondary"
+          {!waiting || !snapshot ? <Button label={snapshot ? 'Refresh preview' : 'Preview transactions'} variant="secondary"
             disabled={stopped || waiting || confirmForget || destinationCurrencies?.length === 0} loading={busy === 'read'}
-            onPress={() => void run({ action: 'read', connectionId })} />
+            onPress={() => void run({ action: 'read', connectionId })} /> : null}
           {waiting ? <Text className={detail}>Refresh available {new Date(refreshTime).toLocaleString()}.</Text> : null}
         </View> : null}
         {confirmForget ? <View className="gap-2 rounded-lg border border-ink-200 p-3 dark:border-ink-700">
           <Text accessibilityRole="header" aria-level={4} className={balanceHeading}>Forget this connection?</Text>
           <Text className={detail}>Mintea will remove its saved access. Revoke the token in SimpleFIN to stop access at the provider.</Text>
-          <PublicResourceLink href={bridge} label="Manage access in SimpleFIN" />
+          {Platform.OS === 'web' ? <PublicResourceLink href={bridge} label="Manage access in SimpleFIN" /> : null}
           <View className="flex-row flex-wrap gap-2">
             <Button label="Keep connection" variant="secondary" disabled={stopped} onPress={() => setConfirmForget(false)} />
             <Button label="Forget connection" variant="danger" disabled={stopped}

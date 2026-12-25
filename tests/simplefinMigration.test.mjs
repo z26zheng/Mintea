@@ -32,9 +32,11 @@ test('SimpleFIN checks a live owner, serializes provider requests, and removes a
     }
     const { connectionId: expired } = await call('begin');
     await assert.rejects(call('begin'), changed);
-    assert.deepEqual(await call('status'), empty);
+    assert.deepEqual(await call('status'), { ...empty, claimState: 'pending' });
+    assert.deepEqual(await call('status', { actor: member, device: sibling }), empty);
     await db.exec("update mintea_bridge.connections set claiming_until = now() - interval '1 second'");
     await assert.rejects(call('finish', { id: expired, vault: envelope }), changed);
+    assert.deepEqual(await call('status'), { ...empty, claimState: 'unconfirmed' });
     const { connectionId: id } = await call('begin');
     assert.notEqual(id, expired);
     await assert.rejects(call('finish', { id: expired, vault: envelope }), changed);

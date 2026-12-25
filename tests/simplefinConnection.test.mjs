@@ -52,6 +52,7 @@ test('SimpleFIN replaces server error text and requires explicit status recovery
 
   const invalidPayloads = [
     { ...status, refreshAfter: '2026-02-31T11:00:00.000Z' },
+    { ...status, claimState: 'unconfirmed' },
     { ...status, connectionId: 'raw provider data' },
     { ...status, snapshot: { accounts: [{ ...account, balanceCents: 1.5 }], skippedPendingCount: 0, warnings: [] } },
   ];
@@ -244,6 +245,26 @@ test('tokens are cleared immediately and a lost claim reply only offers an expli
   app.press('Check connection');
   await app.settle();
   assert.deepEqual(requests, ['status', 'claim', 'status']);
+});
+
+test('a provisional setup never accepts a second token until status resolves the original attempt', async () => {
+  const attempts = [];
+  const app = harness(async (_name, { body }) => {
+    attempts.push(body.action);
+    return ok({ ...status, connectionId: null, claimState: attempts.length === 1 ? 'pending' : 'unconfirmed' });
+  });
+  app.render();
+  app.press('Open SimpleFIN');
+  app.render();
+  await app.settle();
+  assert.equal(app.ui.field, undefined);
+  assert.equal(app.ui.buttons.has('Connect SimpleFIN'), false);
+  assert.match(app.ui.text.join(' '), /Wait a minute/);
+  app.press('Check connection');
+  await app.settle();
+  assert.deepEqual(attempts, ['status', 'status']);
+  assert.match(app.ui.text.join(' '), /Revoke the previous authorization/);
+  assert.equal(app.ui.field.value, '');
 });
 
 test('a backgrounded preview aborts and its late reply never reaches a reopened or switched session', async () => {

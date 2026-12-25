@@ -74,13 +74,15 @@ function changed(): never {
 }
 
 function status(record: RecordValue, available: boolean, expected?: string | null) {
-  const { eligible, connectionId, refreshAfter } = record;
+  const { eligible, connectionId, refreshAfter, claimState } = record;
   if (typeof eligible !== 'boolean' || (connectionId !== null && !isUuid(connectionId)) ||
+      (claimState !== undefined && (connectionId !== null || expected !== undefined ||
+        (claimState !== 'pending' && claimState !== 'unconfirmed'))) ||
       (expected !== undefined && expected !== connectionId) ||
       (refreshAfter !== null && (!connectionId || typeof refreshAfter !== 'string' || !Number.isFinite(Date.parse(refreshAfter))))) {
     changed();
   }
-  return { enabled: available && eligible, connectionId, refreshAfter };
+  return { enabled: available && eligible, connectionId, refreshAfter, ...(claimState ? { claimState } : {}) };
 }
 
 function preview(data: SimplefinSnapshot) {

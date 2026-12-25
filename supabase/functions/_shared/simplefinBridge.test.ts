@@ -39,14 +39,14 @@ const response = (accounts: unknown[], errlist: unknown[] = [], errors: string[]
   Response.json({ accounts, errlist, errors, connections: [{ extra: 'secret' }] });
 
 Deno.test('claims a setup token exactly once and puts decoded access credentials in Basic Auth', async () => {
-  const claimed = await claimSimplefinSetupToken(tokenFor(claimUrl), { fetch: async (input, init) => {
+  const claimed = await claimSimplefinSetupToken(tokenFor(claimUrl), { fetch: (input, init) => {
     equal(String(input), claimUrl);
     equal([init?.method, init?.redirect, init?.cache, init?.body], ['POST', 'error', 'no-store', '']);
     equal(new Headers(init?.headers).get('authorization'), null);
-    return new Response('https://synthetic-user:synthetic-secret%3Avalue@bridge.simplefin.org/simplefin/\n');
+    return Promise.resolve(new Response('https://synthetic-user:synthetic-secret%3Avalue@bridge.simplefin.org/simplefin/\n'));
   } });
   equal(claimed, { ...access, password: 'synthetic-secret:value' });
-  await readSimplefinAccounts(claimed, { timeZone: 'America/Los_Angeles', now, fetch: async (input, init) => {
+  await readSimplefinAccounts(claimed, { timeZone: 'America/Los_Angeles', now, fetch: (input, init) => {
     const url = new URL(String(input));
     equal([url.origin, url.pathname, url.username, url.password, init?.method, init?.redirect],
       ['https://bridge.simplefin.org', '/simplefin/accounts', '', '', 'GET', 'error']);
@@ -54,13 +54,13 @@ Deno.test('claims a setup token exactly once and puts decoded access credentials
       ['version', '2'], ['start-date', String(at('2026-02-09T08:00:00Z'))], ['end-date', String(at('2026-03-10T07:30:01Z'))],
     ]);
     equal(new Headers(init?.headers).get('authorization'), 'Basic ' + btoa('synthetic-user:synthetic-secret:value'));
-    return response([]);
+    return Promise.resolve(response([]));
   } });
 });
 
 Deno.test('rejects unapproved hosts, paths, userinfo, ports, query and fragment before calling fetch', async () => {
   let calls = 0;
-  const fetch: typeof globalThis.fetch = async () => { calls++; return new Response(); };
+  const fetch: typeof globalThis.fetch = () => { calls++; return Promise.resolve(new Response()); };
   for (const url of [
     'http://bridge.simplefin.org/simplefin/claim/token',
     'https://bridge.simplefin.org.evil.test/simplefin/claim/token',
@@ -90,15 +90,15 @@ Deno.test('never follows redirects or accepts a claimed URL on an unintended roo
     'https://synthetic-user:synthetic-secret@bridge.simplefin.org:443/simplefin',
     'https://synthetic-user:synthetic-secret@bridge.simplefin.org/other/../simplefin',
   ]) await rejects(() => claimSimplefinSetupToken(tokenFor(claimUrl), {
-    fetch: async () => new Response(url),
+    fetch: () => Promise.resolve(new Response(url)),
   }), 'invalid_response');
-  await rejects(() => readSimplefinAccounts(access, { timeZone: 'UTC', now, fetch: async (_input, init) => {
+  await rejects(() => readSimplefinAccounts(access, { timeZone: 'UTC', now, fetch: (_input, init) => {
     equal(init?.redirect, 'error');
-    return Response.redirect('https://evil.test/other');
+    return Promise.resolve(Response.redirect('https://evil.test/other'));
   } }), 'unavailable');
   const beta = 'https://beta-bridge.simplefin.org/simplefin';
   const claimed = await claimSimplefinSetupToken(tokenFor(beta + '/claim/synthetic-token'), {
-    fetch: async () => new Response(beta.replace('https://', 'https://synthetic-user:synthetic-secret@')),
+    fetch: () => Promise.resolve(new Response(beta.replace('https://', 'https://synthetic-user:synthetic-secret@'))),
   });
   equal(claimed.host, 'beta-bridge.simplefin.org');
 });
@@ -107,13 +107,13 @@ Deno.test('normalizes signed exact cents, timezone, pending, duplicate records a
   const duplicate = sample();
   const raw = sample();
   raw.transactions.push({ ...raw.transactions[0] });
-  const result = await readSimplefinAccounts(access, { timeZone: 'America/Los_Angeles', now, fetch: async () => response([
+  const result = await readSimplefinAccounts(access, { timeZone: 'America/Los_Angeles', now, fetch: () => Promise.resolve(response([
     raw, duplicate, { ...sample(), conn_id: 'connection-b', transactions: [] },
   ], [
     { code: 'con.auth', msg: 'bank detail', conn_id: 'secret' },
     { code: 'act.missingdata', msg: 'bank detail', account_id: 'secret' },
     { code: 'act.future', msg: 'bank detail' }, { code: 'act.future', msg: 'bank detail' },
-  ], ['Approaching quota for bank detail']) });
+  ], ['Approaching quota for bank detail'])) });
   const account = {
     id: 'account-a', connectionId: 'connection-a', name: 'Checking ••••', currency: 'USD',
     balanceCents: -1234, availableBalanceCents: 2, balanceDate: '2026-03-08',
@@ -139,7 +139,7 @@ Deno.test('rejects inconsistent source IDs, unsafe amounts, unknown currencies a
     [{ ...raw, 'balance-date': 253402300800 }],
     [{ ...raw, transactions: [{ ...raw.transactions[0], posted: 123.45 }] }],
   ]) await rejects(() => readSimplefinAccounts(access, { timeZone: 'UTC', now,
-    fetch: async () => response(accounts) }), 'invalid_response');
+    fetch: () => Promise.resolve(response(accounts)) }), 'invalid_response');
   await rejects(() => readSimplefinAccounts(access, { timeZone: 'nowhere', now }), 'invalid_calendar');
   await rejects(() => readSimplefinAccounts(access, { timeZone: 'UTC', now: new Date(NaN) }), 'invalid_calendar');
 });
@@ -147,27 +147,27 @@ Deno.test('rejects inconsistent source IDs, unsafe amounts, unknown currencies a
 Deno.test('discards upstream error bodies and bounds streaming, cancellation and deadlines', async () => {
   let calls = 0;
   await rejects(() => claimSimplefinSetupToken(tokenFor(claimUrl), {
-    fetch: async () => { calls++; return new Response('synthetic-secret bank detail', { status: 403 }); },
+    fetch: () => { calls++; return Promise.resolve(new Response('synthetic-secret bank detail', { status: 403 })); },
   }), 'claim_denied');
   equal(calls, 1);
   for (const [status, code] of [[403, 'access_denied'], [402, 'payment_required'], [429, 'rate_limited']] as const) {
     await rejects(() => readSimplefinAccounts(access, { timeZone: 'UTC', now,
-      fetch: async () => new Response('synthetic-secret bank detail', { status }) }), code);
+      fetch: () => Promise.resolve(new Response('synthetic-secret bank detail', { status })) }), code);
   }
-  await rejects(() => claimSimplefinSetupToken(tokenFor(claimUrl), { fetch: async () => new Response('x'.repeat(4097)) }),
+  await rejects(() => claimSimplefinSetupToken(tokenFor(claimUrl), { fetch: () => Promise.resolve(new Response('x'.repeat(4097))) }),
     'response_too_large');
   const cancelled = new AbortController();
   cancelled.abort(new Error('synthetic-secret'));
   await rejects(() => claimSimplefinSetupToken(tokenFor(claimUrl), {
-    signal: cancelled.signal, fetch: async () => { calls++; return new Response(); },
+    signal: cancelled.signal, fetch: () => { calls++; return Promise.resolve(new Response()); },
   }), 'cancelled');
   equal(calls, 1);
   await rejects(() => claimSimplefinSetupToken(tokenFor(claimUrl), { timeoutMs: 20,
-    fetch: async () => new Promise<Response>(() => {}) }), 'timeout');
+    fetch: () => new Promise<Response>(() => {}) }), 'timeout');
   let streamCancelled = false;
   await rejects(() => claimSimplefinSetupToken(tokenFor(claimUrl), { timeoutMs: 20,
-    fetch: async () => new Response(new ReadableStream<Uint8Array>({
+    fetch: () => Promise.resolve(new Response(new ReadableStream<Uint8Array>({
       cancel() { streamCancelled = true; },
-    })) }), 'timeout');
+    }))) }), 'timeout');
   equal(streamCancelled, true);
 });

@@ -69,6 +69,18 @@ Deno.test('Bridge limits input and checks the signed-in owner before contacting 
   await rejects(() => execute(scope, read, never, null, { fetch: never }), 503);
 });
 
+Deno.test('An interrupted Bridge setup returns only its recovery state, even after a rollout pause', async () => {
+  for (const state of ['pending', 'unconfirmed']) {
+    const result = await execute(scope, { action: 'status' }, () =>
+      Promise.resolve({ eligible: true, connectionId: null, refreshAfter: null, claimState: state, envelope: 'hidden' }), null);
+    check(!result.enabled && 'claimState' in result && result.claimState === state && !('envelope' in result));
+  }
+  for (const record of [{ connectionId, claimState: 'pending' }, { connectionId: null, claimState: 'unknown' }]) {
+    await rejects(() => execute(scope, { action: 'status' }, () =>
+      Promise.resolve({ ...record, eligible: true, refreshAfter: null }), null), 409);
+  }
+});
+
 Deno.test('Bridge claims once, previews only on demand, and permits forget while disabled', async () => {
   const key = await requestKey();
   const calls: Operation[] = [];
