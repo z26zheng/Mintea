@@ -1869,7 +1869,7 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
                 submitBehavior="submit"
                 blurOnSubmit={false}
                 autoCorrect={false}
-                placeholder={layout.showAddLabel ? 'Search transactions' : 'Search'}
+                placeholder={layout.showAddLabel && !shortLandscape ? 'Search transactions' : 'Search'}
                 placeholderTextColor={colors.textMuted}
                 maxLength={160}
                 autoCapitalize="none"

@@ -3185,6 +3185,7 @@ test('short landscape keeps the Activity search and scopes on a second row with 
     assert.deepEqual(entryActions.props.children.filter(Boolean).map(({ props }) => props.accessibilityLabel),
       ['Add transaction', 'Refresh transactions', 'Import transactions']);
     assert.ok(screen.find(({ type }) => type === 'ProfileShortcut'));
+    assert.equal(screen.action('Search transactions').props.placeholder, 'Search');
     const refinements = find('transaction-refinements');
     assert.match(refinements.props.className, /flex-row flex-wrap/);
     assert.ok([...elements(refinements)].includes(screen.action('Needs review')));

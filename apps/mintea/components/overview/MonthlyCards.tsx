@@ -24,7 +24,9 @@ export function LeafContours({ quiet = false }: { quiet?: boolean } = {}) {
       className={quiet ? 'absolute -right-2 -top-8 opacity-[0.14] dark:opacity-[0.22]' : 'absolute bottom-0 right-0 opacity-20'}>
       <Svg width={quiet ? 152 : 240} height={quiet ? 133 : 210} viewBox="0 0 240 210" aria-hidden={true}>
         {Array.from({ length: 15 }, (_, i) => (
-          <Path key={i} d={`M ${-90 + i * 14} 254 Q ${178 + i * 6} ${272 - i * 9}, 272 ${-80 + i * 15}`}
+          <Path key={i} d={quiet
+            ? `M 78 170 Q ${209 - i * 7} ${164 - i * 8}, 264 -24`
+            : `M ${-90 + i * 14} 254 Q ${178 + i * 6} ${272 - i * 9}, 272 ${-80 + i * 15}`}
             stroke={quiet ? '#169562' : '#82EDAC'} fill="none" strokeWidth={quiet ? 1.35 : 0.85} />
         ))}
       </Svg>

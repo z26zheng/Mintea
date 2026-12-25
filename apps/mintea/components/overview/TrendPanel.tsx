@@ -357,7 +357,7 @@ export function TrendPanel({
             {singleBalance ? `Recorded ${formatFullDate(singleBalance.date)}` : 'Current total'}
           </Text>
           <Money cents={singleBalance?.cents ?? summary?.netCents ?? null} currency={currency} size="xl"
-            className="tracking-[-1px] sm:!text-[42px] sm:!leading-[52px]" />
+            className="tracking-[-1px] sm:!text-[2.625rem] sm:!leading-[3.25rem]" />
           <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
             {partialSingleBalance ? `History covers ${partialSingleBalance.coverage.coveredAccounts} of ${partialSingleBalance.coverage.eligibleAccounts} accounts on ${formatFullDate(partialSingleBalance.date)}.`
               : singleBalance ? 'A second balance date starts the trend.'
