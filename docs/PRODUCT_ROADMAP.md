@@ -158,7 +158,7 @@ after changes to sign-in, navigation or saved drafts.
 
 ## What works in the development branch
 
-At `6e26c457`, the local PostgreSQL 17 upgrade through 19, 209 and 234 migrations reached contract `20261225080000`. It retained seven accounts, 303 transactions, 2,708 balance observations and the sum of balances. All 61 local API scenarios passed. Separate simulations exercised SimpleFIN, credit, bills, savings and bank callbacks. The [custom site](https://mintea-ai.app/) serves the current production project. The new client, database rollout, hosted authentication checks and signed store builds remain pending. Physical checks are deferred. [Verification log](PRODUCT_REVIEW.md#current-release-candidate)
+At `76e12f62`, the local PostgreSQL 17 upgrade through 19, 209 and 234 migrations reached contract `20261225080000`. It retained seven accounts, 303 transactions, 2,708 balance observations and the sum of balances. All 61 local API scenarios passed. Separate simulations exercised SimpleFIN, credit, bills, savings and bank callbacks. The [custom site](https://mintea-ai.app/) serves the current production project. The new client, database rollout, hosted authentication checks and signed store builds remain pending. Physical checks are deferred. [Verification log](PRODUCT_REVIEW.md#current-release-candidate)
 
 | Area | Implemented locally | Remaining work |
 |---|---|---|

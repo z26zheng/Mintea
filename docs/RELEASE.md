@@ -319,7 +319,7 @@ migrations and the exact build revision on the schema and Edge Functions.
 
 ## Rehearsal and verification
 
-The populated PostgreSQL 17 rehearsal for `6e26c457` reached 234 migrations
+The populated PostgreSQL 17 rehearsal for `76e12f62` reached 234 migrations
 through `20261225080000`. It retained seven accounts, 303 transactions,
 2,708 balance observations and the sum of balances. All 61 local API
 scenarios passed, along with simulated credit, bills, savings, SimpleFIN
