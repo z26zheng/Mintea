@@ -6,6 +6,7 @@ import { useAuth } from './auth';
 import { localSessionId } from './authSession';
 import { plaidReceivedUri, plaidWebCallbackPath } from './plaidWebCallback';
 import { claimPlaidWebAttempt, clearPlaidWebAttempt, readPlaidWebAttemptId, savePlaidWebAttempt } from './plaidWebReturn';
+import { withRequestDeadline } from './requestDeadline';
 import { httpsSiteOrigin } from './siteUrl.js';
 import { usePlaidConnect } from './usePlaidConnect';
 import { createWebPlaidLauncher } from './webPlaidLink';
@@ -43,6 +44,7 @@ export function useWebPlaidFlow() {
     if (!userId || !monitor || connect.isBusy || plaid.getSnapshot() !== 'idle') return false;
 
     const resuming = receivedRedirectUri !== undefined;
+    if (!resuming && !itemId && !connect.canLinkNewBank()) return false;
     const origin = window.location.origin;
     const login = localSessionId(session);
     // The phone verification flow can use the original in-page Link only.
@@ -79,10 +81,10 @@ export function useWebPlaidFlow() {
       return stillHere() &&
         current.revision === accessRevision && current.status === 'ready' && expiresAt > Date.now();
     };
-    async function authorize() {
+    async function authorize(signal?: AbortSignal) {
       const changed = () => new Error('This bank connection is no longer active. Start a new connection.');
       if (!canPresent()) throw changed();
-      const token = await readActiveToken(true, scope);
+      const token = await readActiveToken(true, scope, signal);
       if (!canPresent()) throw changed();
       return token;
     }
@@ -105,6 +107,7 @@ export function useWebPlaidFlow() {
           }
           expiresAt = attempt.expiresAt;
           options.itemId = attempt.itemId;
+          if (!options.itemId && !connect.canLinkNewBank()) return null;
           await authorize();
           return canPresent() ? attempt.token : null;
         }
@@ -137,7 +140,9 @@ export function useWebPlaidFlow() {
         const current = monitor.getSnapshot();
         if (current.status !== 'ready') return;
         if (current.revision !== accessRevision) {
-          try { await readActiveToken(true, scope); } catch { return; }
+          try {
+            await withRequestDeadline((signal) => readActiveToken(true, scope, signal), 'Could not verify the saved bank connection.');
+          } catch { return; }
         }
         const latest = monitor.getSnapshot();
         if (stillHere() && latest.status === 'ready' && current.revision === latest.revision) onLinked();

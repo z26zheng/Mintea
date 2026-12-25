@@ -7,7 +7,7 @@ import { onlineManager, useIsMutating, useMutation, useQuery, useQueryClient } f
 import {
   assessConnection, formatFullDate, formatPlaidPhoneNumber, normalizePlaidPhoneNumber,
   plaidItemsQuery, profileQuery, queryKeys, disconnectPlaidItem, fetchPlaidDisconnectProgress, fetchPlaidItems, type PlaidDisconnectMode,
-  tryToIsoDateInTimeZone, updatePlaidItemPhone, type BankConnection,
+  tryToIsoDateInTimeZone, updatePlaidItemPhone, type BankConnection, type PlaidExchangeStatus,
 } from '@mintea/core';
 
 import { useAuth } from '../../lib/auth';
@@ -15,9 +15,11 @@ import { bankConnectionLabels } from '../../lib/bankConnectionLabels';
 import { bankConnectionIntent } from '../../lib/bankConnectionNavigation';
 import { useRouteModal } from '../../lib/routeModal';
 import { withQueryDeadline, withRequestDeadline } from '../../lib/requestDeadline';
+import { usePlaidExchangeReview, type PlaidExchangeReview } from '../../lib/usePlaidConnect';
 import { Button, Card, Divider, ErrorNotice, Field, Skeleton } from '../ui';
 import { PlaidConnectOptions, PlaidConnectionFeedback } from '../PlaidConnectOptions';
 import { LinkAccountButton } from '../PlaidLink';
+import { statementAccountGuidance } from '../PlaidLinkFailure';
 import { ConnectionDetail } from '../ConnectionHealth';
 import { RefreshFeedback, useAccountRefresh } from '../AccountRefresh';
 import { SettingsDisclosure, SettingsHeading, type SettingsPanelProps } from './SettingsLinks';
@@ -259,8 +261,16 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
   phoneDrafts: SettingsDrafts['bankPhones'];
   onPhoneDraft: (id: string, draft?: BankPhoneDraft, expected?: BankPhoneDraft) => void;
 }) {
-  const { client, session } = useAuth();
+  const { client, session, isCurrentSession } = useAuth();
   const focused = useIsFocused();
+  const { review: exchangeReview, store: exchange, checkStatus: checkExchangeStatus } = usePlaidExchangeReview();
+  const [checkedExchange, setCheckedExchange] = useState<{
+    store: typeof exchange; review: PlaidExchangeReview | null; status: PlaidExchangeStatus;
+  } | null>(null);
+  const [exchangeCheckError, setExchangeCheckError] = useState<{ store: typeof exchange; message: string } | null>(null);
+  const checked = checkedExchange?.store === exchange ? checkedExchange : null;
+  const [checkingExchange, setCheckingExchange] = useState<typeof exchange>(undefined);
+  const checkingExchangeRef = useRef<typeof exchange>(undefined);
   const connectionsHeading = useRef<Text>(null);
   const importButton = useRef<View>(null);
   const openModal = useRouteModal();
@@ -268,6 +278,7 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
     queryFn: ({ signal }) => withQueryDeadline(signal, (current) => fetchPlaidItems(client, current), 'Could not load bank connections.'),
     networkMode: 'always', retry: false,
   });
+  const { refetch: refetchItems } = items;
   const progress = useQuery({
     queryKey: ['plaid-disconnect-progress', session?.user.id],
     queryFn: ({ signal }) => withQueryDeadline(signal, (current) => fetchPlaidDisconnectProgress(client, current), 'Could not check bank disconnections.'),
@@ -308,6 +319,40 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
   // Let Settings focus the selected disclosure after a pending read settles.
   const waitingForBankTarget = Boolean(incoming && !settled && !unavailable);
 
+  async function checkExchange() {
+    if (!exchange || exchangeReview?.phase === 'exchanging' || exchange.read() !== exchangeReview ||
+        checkingExchangeRef.current === exchange || !householdId || items.isFetching || !isCurrentSession()) return;
+    checkingExchangeRef.current = exchange;
+    setCheckingExchange(exchange);
+    setCheckedExchange(null);
+    setExchangeCheckError(null);
+    try {
+      const status = await checkExchangeStatus();
+      if (!isCurrentSession() || exchange.read() !== exchangeReview) return;
+      if (status === 'legacy') {
+        setExchangeCheckError({ store: exchange, message: 'This version of the bank service cannot check an interrupted connection. You can still review saved connections.' });
+        return;
+      }
+      const review = exchange.observe(exchangeReview, status);
+      const refreshed = await refetchItems({ cancelRefetch: false });
+      if (!isCurrentSession() || review === undefined || exchange.read() !== review) return;
+      if (!refreshed.isSuccess || refreshed.isPaused || refreshed.isPlaceholderData ||
+          refreshed.data.some((item) => item.household_id !== householdId)) throw new Error('Could not verify saved connections.');
+      setCheckedExchange({ store: exchange, review, status });
+    } catch {
+      if (isCurrentSession()) setExchangeCheckError({ store: exchange, message: 'Could not check the latest bank connection. Try checking again.' });
+    } finally {
+      if (checkingExchangeRef.current === exchange) {
+        checkingExchangeRef.current = undefined;
+        setCheckingExchange(undefined);
+      }
+    }
+  }
+
+  useLayoutEffect(() => {
+    if (focused && topic === 'connections') void refetchItems({ cancelRefetch: false });
+  }, [focused, refetchItems, topic]);
+
   useLayoutEffect(() => {
     if (!focused || topic !== 'connections') {
       setArrivalBank(null);
@@ -320,6 +365,7 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
   }, [focused, incoming, incomingBank, settled, topic, unavailable]);
 
   const canSync = verifiedStatus && !!visibleItems?.some((item) => item.owner_user_id === userId && !pendingModes.has(item.id));
+  const canImport = !busy && (topic !== 'connections' || (settled && items.isFetchedAfterMount));
   const refresh = useAccountRefresh(canSync);
   return (
     <View className="gap-3">
@@ -336,18 +382,10 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
             <Text className="text-sm leading-5 text-ink-600 dark:text-ink-400">
               You can keep tracking accounts manually. You choose which accounts to share.
             </Text>
-            <PlaidConnectOptions primaryLabel="Connect a bank" />
+            <PlaidConnectOptions primaryLabel="Connect a bank" statementHelp={false} />
           </SettingsDisclosure>
         </Card>
       ) : null}
-      <Card className="gap-2 p-4">
-        <Text className="font-semibold text-ink-900 dark:text-ink-50">Other ways to bring in transactions</Text>
-        <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
-          Import CSV, OFX, QFX or CAMT.053 files for free. If you already use SimpleFIN Bridge, open Import to manage your read-only connection.
-        </Text>
-        <Button ref={importButton} label="Import statements or manage SimpleFIN" variant="secondary" disabled={busy}
-          onPress={() => openModal('/import', importButton.current, () => connectionsHeading.current)} />
-      </Card>
       <View ref={topic === 'connections' && !bankTarget && !waitingForBankTarget ? targetRef : undefined} tabIndex={-1}
         className="min-h-11 flex-row flex-wrap items-center justify-between gap-2">
         <SettingsHeading ref={connectionsHeading}>Connections</SettingsHeading>
@@ -390,6 +428,43 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
         ) : (
           <Text className="px-1 text-sm leading-5 text-ink-600 dark:text-ink-400">No banks connected.</Text>
         )}
+      {exchangeReview || topic === 'connections' ? (
+        <Card className="gap-2 p-4">
+          <SettingsHeading>Review the latest bank connection</SettingsHeading>
+          <Text accessibilityLiveRegion="polite" className="text-sm leading-5 text-ink-600 dark:text-ink-300">
+            {exchangeReview?.phase === 'exchanging' ? 'Mintea is checking the result with your bank.'
+              : exchangeReview?.phase === 'saved' ? 'The bank connection was saved. Check its accounts and sync status above.'
+                : exchangeReview ? 'A bank connection may still finish after this check. Check the saved connections before reconnecting or importing the same account.'
+                  : checked?.status === 'none' ? 'This check found no evidence of an unfinished attempt. Look for the bank in your saved connections above.'
+                    : 'If a bank connection was interrupted, check its latest status and review your saved connections.'}
+          </Text>
+          {exchangeCheckError && exchangeCheckError.store === exchange ? <ErrorNotice message={exchangeCheckError.message} /> : null}
+          {exchangeReview?.phase !== 'exchanging' ? <Button label="Check bank connections" variant="secondary"
+            disabled={busy || items.isFetching || !householdId} loading={!!exchange && checkingExchange === exchange} onPress={() => void checkExchange()} /> : null}
+          {exchangeReview && checked?.review === exchangeReview ? <Button
+            label={checked.status === 'none' ? 'I’ve reviewed the connections' : 'Continue to connect a different bank'} variant="ghost"
+            disabled={busy || !settled} onPress={() => {
+              if (!settled || !isCurrentSession() || exchange?.read() !== exchangeReview) return;
+              exchange.acknowledge(exchangeReview, checked.status);
+              setCheckedExchange(null);
+              if (checked.status !== 'none') onTopic('connect');
+            }} /> : null}
+        </Card>
+      ) : null}
+      <Card className="gap-2 p-4">
+        <SettingsHeading>Can’t find your bank?</SettingsHeading>
+        <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
+          Download a CSV, OFX, QFX or CAMT.053 statement from your bank and import it for free.
+        </Text>
+        <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">{statementAccountGuidance}</Text>
+        <Button ref={importButton} label="Import statements" variant="secondary" disabled={!canImport}
+          onPress={() => {
+            if (canImport && isCurrentSession()) openModal('/import', importButton.current, () => connectionsHeading.current);
+          }} />
+        <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
+          Already use SimpleFIN Bridge? You can manage it in Import.
+        </Text>
+      </Card>
     </View>
   );
 }

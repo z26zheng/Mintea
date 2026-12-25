@@ -96,7 +96,8 @@ function bankPanel() {
     './settingsCatalog': { settingsTopics: { connect: { label: 'Connect a bank', icon: 'add' } } },
     './settingsDrafts': {}, './DisconnectBank': {}, './PlaidActivityReviews': { PlaidActivityReviews: 'ActivityReviews' },
     '../PlaidConnectOptions': { PlaidConnectOptions: 'PlaidConnectOptions', PlaidConnectionFeedback: 'ConnectionFeedback' },
-    '../PlaidLink': {}, '../ConnectionHealth': {},
+    '../PlaidLink': {}, '../PlaidLinkFailure': { statementAccountGuidance: 'Choose the matching account.' }, '../ConnectionHealth': {},
+    '../../lib/usePlaidConnect': { usePlaidExchangeReview: () => ({ review: null }) },
   };
   const loaded = {};
   new Function('exports', 'require', outputText)(loaded, (name) => {

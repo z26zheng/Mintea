@@ -15,7 +15,7 @@ const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
     context,
   );
 } });
-const { createLinkToken, exchangePublicToken, syncPlaidItem } = await import('../packages/core/src/plaid/index.ts');
+const { createLinkToken, exchangePublicToken, fetchPlaidExchangeStatus, syncPlaidItem } = await import('../packages/core/src/plaid/index.ts');
 hooks.deregister();
 
 const fakeTransaction = (transaction_id, amount = 1) => ({ transaction_id, amount });
@@ -144,24 +144,58 @@ test('the client retains successful Link verification from a non-2xx transaction
   assert.deepEqual(requests, [{ itemId: 'sample-item', afterReconnect: true }, { itemId: 'sample-item' }]);
 });
 
-test('Link requests can pin the original reader even after the default credential changes', async () => {
+test('Link requests can pin the original reader and pass cancellation to token creation, exchange, and sync', async () => {
   const requests = [];
+  const signals = [];
   const client = createClient('https://local.example.test', 'synthetic-key', {
     accessToken: async () => 'other-reader',
     global: { fetch: async (url, init) => {
       requests.push([new URL(url).pathname, new Headers(init.headers).get('Authorization'), JSON.parse(init.body)]);
+      signals.push(init.signal);
       return Response.json({});
     } },
   });
   const reader = 'launch-reader';
-  await createLinkToken(client, { platform: 'android', itemId: 'original-bank' }, reader);
-  await exchangePublicToken(client, { publicToken: 'synthetic', phoneNumber: '+15550100000' }, reader);
-  await syncPlaidItem(client, 'original-bank', { afterReconnect: true }, reader);
+  const createLink = new AbortController();
+  const exchange = new AbortController();
+  const sync = new AbortController();
+  await createLinkToken(client, { platform: 'android', itemId: 'original-bank' }, reader, createLink.signal);
+  await exchangePublicToken(client, { publicToken: 'synthetic', phoneNumber: '+15550100000' }, reader, exchange.signal);
+  await syncPlaidItem(client, 'original-bank', { afterReconnect: true }, reader, sync.signal);
   assert.deepEqual(requests, [
     ['/functions/v1/plaid-link-token', 'Bearer launch-reader', { platform: 'android', itemId: 'original-bank' }],
     ['/functions/v1/plaid-exchange', 'Bearer launch-reader', { publicToken: 'synthetic', phoneNumber: '+15550100000' }],
     ['/functions/v1/plaid-sync', 'Bearer launch-reader', { itemId: 'original-bank', afterReconnect: true }],
   ]);
+  assert.deepEqual(signals, [createLink.signal, exchange.signal, sync.signal]);
+});
+
+test('the read-only Plaid status uses the current reader and recognizes only the known legacy reply', async () => {
+  const requests = [];
+  let reply;
+  const client = createClient('https://local.example.test', 'synthetic-key', {
+    accessToken: async () => 'replacement-reader',
+    global: { fetch: async (url, init) => {
+      requests.push([new URL(url).pathname, new Headers(init.headers).get('Authorization'), JSON.parse(init.body), init.signal]);
+      return reply;
+    } },
+  });
+  const { signal } = new AbortController();
+  const check = () => fetchPlaidExchangeStatus(client, 'reviewing-reader', signal);
+  for (const status of ['pending', 'uncertain', 'none']) {
+    reply = Response.json({ status });
+    assert.equal(await check(), status);
+  }
+  const oldReply = { error: 'Restart Plaid Link to connect this bank.' };
+  reply = Response.json(oldReply, { status: 400 });
+  assert.equal(await check(), 'legacy');
+  for (const [body, status] of [[oldReply, 500], [{ error: 'Unexpected response' }, 400],
+    [{ status: 'other' }, 200], [{ status: 'none', itemId: 'unexpected' }, 200]]) {
+    reply = Response.json(body, { status });
+    await assert.rejects(check(), /Could not check the latest bank connection/);
+  }
+  assert.ok(requests.every(([path, bearer, body, requestSignal]) => path === '/functions/v1/plaid-exchange' &&
+    bearer === 'Bearer reviewing-reader' && Object.keys(body).length === 1 && body.action === 'status' && requestSignal === signal));
 });
 
 test('final page validation declines changed batches with a missing or regressed cursor', async () => {

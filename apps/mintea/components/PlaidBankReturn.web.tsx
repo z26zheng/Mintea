@@ -11,7 +11,7 @@ import { Button, Card, Screen } from './ui';
 export function PlaidBankReturn() {
   const router = useRouter();
   const focused = useIsFocused();
-  const { start, phase, error, cancel, activeHere, loadingHousehold, householdId } = useWebPlaidFlow();
+  const { start, phase, error, reviewConnections, exchangePending, connectionSaved, cancel, activeHere, loadingHousehold, householdId } = useWebPlaidFlow();
   const consumed = useRef(false);
   const [checked, setChecked] = useState(false);
   function connections() {
@@ -32,12 +32,13 @@ export function PlaidBankReturn() {
   }, [focused, householdId, loadingHousehold, phase, start]);
 
   // A newly linked account can remount this screen during the final refresh.
-  const finishing = phase === 'finishing';
+  const finishing = phase === 'finishing' || exchangePending;
   const resuming = activeHere && (phase === 'preparing' || phase === 'open');
-  const canImport = checked && !loadingHousehold && phase === 'idle';
+  const canImport = checked && Boolean(householdId) && !loadingHousehold && phase === 'idle' && !exchangePending && !reviewConnections && !connectionSaved;
   const message = finishing ? 'Checking the result with your bank…'
     : resuming ? 'Continue in Plaid to finish connecting your bank.'
     : !checked ? 'Checking your bank connection…'
+    : connectionSaved ? 'Bank connection saved. Review its accounts and sync status.'
     : error ?? 'This bank connection link is no longer active.';
   return (
     <Screen scroll>
@@ -54,6 +55,11 @@ export function PlaidBankReturn() {
           ) : (
             <Button label="Review bank connections" disabled={finishing} onPress={connections} />
           )}
+          {reviewConnections && phase === 'idle' ? (
+            <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
+              Check for a saved connection before adding or importing the same account.
+            </Text>
+          ) : null}
           {canImport ? (
             <>
               <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">

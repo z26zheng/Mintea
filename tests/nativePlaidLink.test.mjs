@@ -199,6 +199,7 @@ test('the native button keeps its original options across renders and drops resu
       usePlaidConnect: () => {
         const reader = activeReader;
         return {
+          canLinkNewBank: () => true,
           readActiveToken: async () => {
             assert.equal(activeReader, reader);
             return reader;

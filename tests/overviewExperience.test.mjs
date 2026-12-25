@@ -25,6 +25,7 @@ import * as plot from '../apps/mintea/lib/plot.ts';
 import * as savingsRates from '../apps/mintea/components/reports/savingsRatePresentation.ts';
 import * as modalRouteFocus from '../apps/mintea/lib/modalRouteFocus.ts';
 import * as todayBalanceStatus from '../apps/mintea/lib/todayBalanceStatus.ts';
+import * as deadlines from '../apps/mintea/lib/requestDeadline.ts';
 import { focusNativeSetting } from '../apps/mintea/components/settings/nativeSettingsFocus.ts';
 
 const account = (id, extra = {}) => ({ id, name: id, currency: 'USD', include_in_net_worth: true, is_asset: true, type: 'depository', ...extra });
@@ -676,7 +677,8 @@ test('first-account setup keeps manual and budget actions available while bank a
     'expo-router': { useRouter: () => router }, 'react-native': { Text: pass, View: pass },
     '../../lib/auth': { useAuth: () => ({ session: { user: { id: 'self' } } }) },
     '../../lib/bankConnectionNavigation': { bankConnectionsHref, bankConnectionIntent: { clear: empty } },
-    '../PlaidLink': { LinkAccountButton: ({ label, beforeLink, description }) => createElement('div', null, beforeLink, label, description) }, '../ui': ui,
+    '../PlaidLink': { LinkAccountButton: ({ label, beforeLink, description, statementHelp }) => createElement('div', null,
+      beforeLink, label, description, statementHelp ? 'Can’t find your bank?' : null) }, '../ui': ui,
   });
   const { Welcome, AccountSetupCard } = loadOverview('Welcome.tsx', {
     'expo-router': { useRouter: () => router }, 'react-native': {
@@ -711,7 +713,7 @@ test('first-account setup keeps manual and budget actions available while bank a
   actions.get('Review bank connections')();
   assert.deepEqual(routes.at(-1), bankConnectionsHref);
   assert.doesNotMatch(render({ data: [{ household_id: 'old-home', owner_user_id: 'self' }], isSuccess: true }), /Connect a bank with Plaid/);
-  assert.match(render({ data: [], isSuccess: true }), /Add manual account.*Connect a bank with Plaid.*Optional.*Open Budget/);
+  assert.match(render({ data: [], isSuccess: true }), /Add manual account.*Connect a bank with Plaid.*Optional.*Can’t find your bank\?.*Open Budget/);
   assert.match(render({ data: [], isSuccess: true }), /Add your first account.*Import statements.*Credit center shortcut/);
   assert.doesNotMatch(render({ data: [], isSuccess: true }), /Skip for now/);
 
@@ -741,7 +743,7 @@ test('first-account setup keeps manual and budget actions available while bank a
   assert.match(renderSetup({ data: [], isSuccess: true }), /Add manual account.*Import statements.*Connect a bank with Plaid.*Add real estate.*Skip for now/);
 });
 
-test('new Plaid Link failures offer direct fallbacks and flag an uncertain connection before account creation', async () => {
+test('Plaid offers a free statement route and checks uncertain exchanges before letting the reader add or import', async () => {
   for (const platform of ['web', 'ios']) {
     const actions = new Map();
     const modals = [];
@@ -751,6 +753,7 @@ test('new Plaid Link failures offer direct fallbacks and flag an uncertain conne
     let slot = 0;
     let phase = 'idle';
     let persisted = false;
+    const sessionScope = {};
     const heading = { focus() {} };
     const manualHref = { pathname: '/account/new', params: { recordActivity: '1' } };
     const connectionsHref = { pathname: '/(tabs)/settings', params: { section: 'banks', task: 'connections' } };
@@ -777,8 +780,9 @@ test('new Plaid Link failures offer direct fallbacks and flag an uncertain conne
         if (!persisted) throw new Error('Exchange response lost');
         return { itemId: 'existing-bank' };
       } },
-      './auth': { useAuth: () => ({ session: { user: { id: 'reader' } } }) },
+      './auth': { useAuth: () => ({ session: { user: { id: 'reader' } }, sessionScope, isCurrentSession: () => true }) },
       './authSession': { localSessionId: empty },
+      './requestDeadline': deadlines,
       './ui': { Button: ({ label, ...props }) => { actions.set(label, props); return createElement('button', null, label); } },
       '../lib/accountAccessBoundary': { useAccountAccess: () => ({ monitor: {} }) },
       '../lib/bankConnectionNavigation': { bankConnectionsHref: connectionsHref,
@@ -808,7 +812,16 @@ test('new Plaid Link failures offer direct fallbacks and flag an uncertain conne
       return renderToStaticMarkup(createElement(LinkAccountButton, { alternatives, ...props }));
     };
     const hook = connect.usePlaidConnect();
-    assert.match(render({ beforeLink }), /Add manual account.*Import statements.*Connect an account/);
+    const discover = render({ beforeLink, statementHelp: true });
+    assert.match(discover, /Add manual account.*Import statements.*Connect an account.*Can’t find your bank\?/);
+    assert.equal(actions.get('Can’t find your bank?').expanded, false);
+    assert.equal(actions.has('Import a statement'), false);
+    actions.get('Can’t find your bank?').onPress();
+    assert.match(render({ beforeLink, statementHelp: true }), /CSV, OFX, QFX or CAMT\.053.*for free.*existing account that matches the statement.*Import a statement/);
+    assert.equal(actions.get('Can’t find your bank?').expanded, true);
+    const statementOpener = {};
+    actions.get('Import a statement').onPress({ currentTarget: statementOpener });
+    assert.deepEqual(modals.pop().slice(0, 2), ['/import', statementOpener]);
     hook.failToOpen();
     const failed = render({ beforeLink });
     assert.match(failed, /Add manual account.*Import statements.*Connect an account.*Plaid Link could not open.*You can continue without a bank connection/);
@@ -831,26 +844,32 @@ test('new Plaid Link failures offer direct fallbacks and flag an uncertain conne
     assert.doesNotMatch(render({ itemId: 'existing-bank' }), /Add manual account|Import statements|Review bank connections/);
 
     assert.equal(await hook.complete('test-public-token'), null);
-    const unconfirmed = render({ beforeLink });
-    assert.match(unconfirmed, /Could not confirm whether this bank connection was saved.*Review bank connections.*Check for a saved connection.*Add manual account.*Import statements/);
-    assert.equal(unconfirmed.match(/Add manual account/g)?.length, 1);
-    assert.equal(unconfirmed.match(/Import statements/g)?.length, 1);
+    const unconfirmed = render({ beforeLink, statementHelp: true });
+    assert.match(unconfirmed, /Could not confirm whether this bank connection was saved.*Review bank connections.*Check for a saved connection/);
+    assert.doesNotMatch(unconfirmed, /Add manual account|Import a statement|Import statements|Can’t find your bank|Connect an account/);
     const accounts = render({ alternatives: undefined });
     assert.match(accounts, /Review bank connections.*Check for a saved connection/);
     assert.doesNotMatch(accounts, /Add manual account|Import statements/);
     actions.get('Review bank connections').onPress();
     assert.deepEqual(navigation, ['clear', connectionsHref]);
 
+    const uncertain = connect.usePlaidExchangeReview();
+    uncertain.store.acknowledge(uncertain.review, 'none');
     persisted = true;
     let authorizations = 0;
     assert.equal(await hook.complete('test-public-token', {}, async () => {
       if (authorizations++) throw new Error('Access changed');
       return 'test-access-token';
     }), null);
-    assert.match(render({ beforeLink }), /The bank connection was saved.*Review bank connections/);
+    const saved = render({ beforeLink, statementHelp: true });
+    assert.match(saved, /The bank connection was saved.*Review bank connections/);
+    assert.doesNotMatch(saved, /Add manual account|Import a statement|Import statements|Can’t find your bank|Connect an account/);
 
     if (platform === 'ios') {
       hook.reset();
+      assert.match(render({ beforeLink }), /The bank connection was saved.*Review bank connections/);
+      const savedReview = connect.usePlaidExchangeReview();
+      savedReview.store.acknowledge(savedReview.review, 'none');
       phase = 'restart';
       assert.match(render({ beforeLink }), /Add manual account.*Import statements.*Connect an account.*Restart Mintea to connect a bank/);
       assert.equal(actions.get('Connect an account').disabled, true);

@@ -6,7 +6,7 @@ import { normalizePlaidPhoneNumber } from '@mintea/core';
 import { LinkAccountButton } from './PlaidLink';
 import type { BankLinkAlternatives } from './PlaidLinkFailure';
 import { Button, Field } from './ui';
-import { usePlaidConnectionFeedback } from '../lib/usePlaidConnect';
+import { usePlaidConnectionFeedback, usePlaidExchangeReview } from '../lib/usePlaidConnect';
 import { bankConnectionIntent, bankConnectionsHref } from '../lib/bankConnectionNavigation';
 
 const bankAlternatives: BankLinkAlternatives = { manualHref: '/account/new', importCsv: true };
@@ -20,15 +20,19 @@ export function PlaidConnectOptions({
   primaryLabel = 'Connect an account',
   primaryVariant = 'primary',
   hasManualActions = false,
+  statementHelp = true,
 }: {
   primaryLabel?: string;
   primaryVariant?: 'primary' | 'secondary';
   /** The Accounts card already shows manual entry and CSV next to this control. */
   hasManualActions?: boolean;
+  statementHelp?: boolean;
 }) {
   const alternatives = hasManualActions ? undefined : bankAlternatives;
   const [showDifferentAccount, setShowDifferentAccount] = useState(false);
   const [phoneNumber, setPhoneNumber] = useState('');
+  const { review } = usePlaidExchangeReview();
+  const needsReview = review && review.phase !== 'exchanging';
   const differentAccountButton = useRef<View>(null);
   const returnFocus = useRef(false);
   useEffect(() => {
@@ -37,6 +41,11 @@ export function PlaidConnectOptions({
       differentAccountButton.current?.focus();
     }
   }, [showDifferentAccount]);
+  useEffect(() => {
+    if (!needsReview) return;
+    setShowDifferentAccount(false);
+    setPhoneNumber('');
+  }, [needsReview]);
 
   const normalizedPhoneNumber = normalizePlaidPhoneNumber(phoneNumber);
   const phoneError =
@@ -51,9 +60,10 @@ export function PlaidConnectOptions({
 
   return (
     <View className="gap-3">
-      <LinkAccountButton label={primaryLabel} variant={primaryVariant} alternatives={alternatives} />
+      <LinkAccountButton label={primaryLabel} variant={primaryVariant} alternatives={alternatives}
+        statementHelp={statementHelp && !showDifferentAccount} />
 
-      {showDifferentAccount ? (
+      {needsReview ? null : showDifferentAccount ? (
         <View className="rounded-2xl border border-ink-200 dark:border-ink-800 bg-ink-50 dark:bg-ink-950 p-4 gap-3">
           <View>
             <Text className="text-base font-semibold text-ink-900 dark:text-ink-50">
@@ -84,6 +94,7 @@ export function PlaidConnectOptions({
             disabled={!normalizedPhoneNumber}
             onLinked={closeDifferentAccount}
             alternatives={alternatives}
+            statementHelp={statementHelp}
           />
 
           <Pressable
