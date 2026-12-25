@@ -71,13 +71,14 @@ test('Activity searches are private, revalidate every page, and preserve complet
         has_table_privilege(role_name,'public.activity_saved_searches','SELECT,INSERT,UPDATE,DELETE') as table_access,
         has_function_privilege(role_name,'public.list_activity_saved_searches(uuid,boolean)','EXECUTE') as list,
         has_function_privilege(role_name,'public.read_saved_activity_transaction_page(uuid,uuid,uuid,integer,date,uuid)','EXECUTE') as pages,
+        has_function_privilege(role_name,'public.read_saved_activity_transaction_page_v2(uuid,uuid,uuid,integer,date,timestamptz,uuid)','EXECUTE') as chronological_pages,
         has_function_privilege(role_name,'public.activity_saved_search_references_available(uuid,jsonb,uuid)','EXECUTE') as internal
       from unnest(array['anon','authenticated','service_role']) role_name order by role_name
     `);
     assert.deepEqual(permissions, [
-      { role_name: 'anon', table_access: false, list: false, pages: false, internal: false },
-      { role_name: 'authenticated', table_access: false, list: true, pages: true, internal: false },
-      { role_name: 'service_role', table_access: false, list: false, pages: false, internal: false },
+      { role_name: 'anon', table_access: false, list: false, pages: false, chronological_pages: false, internal: false },
+      { role_name: 'authenticated', table_access: false, list: true, pages: true, chronological_pages: true, internal: false },
+      { role_name: 'service_role', table_access: false, list: false, pages: false, chronological_pages: false, internal: false },
     ]);
 
     const { rows: [oldCategory] } = await db.query('select id from categories where household_id = $1 limit 1', [bobHome]);
@@ -160,6 +161,9 @@ test('Activity searches are private, revalidate every page, and preserve complet
         const result = (await authenticate(db, bob, () => db.query(
           'select id,currency from read_saved_activity_transaction_page($1,$2,$3,1)', [home, search.id, search.revision]))).rows;
         assert.deepEqual(result, [{ id: second, currency: 'CAD' }]);
+        const chronological = (await authenticate(db, bob, () => db.query(
+          'select id,currency from read_saved_activity_transaction_page_v2($1,$2,$3,1)', [home, search.id, search.revision]))).rows;
+        assert.deepEqual(chronological, result);
 
         await assert.rejects(save(bob, 'Older replacement', empty, { existing: search }), { code: '0A000' });
         const renamed = await save(bob, 'Renamed Canadian search', null, { existing: search });
@@ -203,6 +207,21 @@ test('Activity searches are private, revalidate every page, and preserve complet
       assert.deepEqual(await page(date,second), [{ id: first }]);
       assert.deepEqual(await page(date,first), []);
 
+      await db.query("update transactions set created_at='2026-12-21T10:11:12.123457Z' where id=$1", [first]);
+      await db.query("update transactions set created_at='2026-12-21T10:11:12.123456Z' where id=$1", [second]);
+      const chronological = async ({ reader = bob, revision = search.revision, beforeDate = null,
+        beforeCreatedAt = null, beforeId = null } = {}) => (await authenticate(db, reader, () => db.query(`
+        select id,created_at::text from read_saved_activity_transaction_page_v2($1,$2,$3,1,$4,$5,$6)
+      `, [home, search.id, revision, beforeDate, beforeCreatedAt, beforeId]))).rows;
+      const [newest] = await chronological();
+      assert.equal(newest.id, first);
+      const [older] = await chronological({ beforeDate: date, beforeCreatedAt: newest.created_at, beforeId: newest.id });
+      assert.equal(older.id, second);
+      assert.deepEqual(await chronological({ beforeDate: date, beforeCreatedAt: older.created_at, beforeId: older.id }), []);
+      assert.deepEqual(await page(), [{ id: second }]);
+      await assert.rejects(chronological({ revision: original.revision }), { code: '40001' });
+      await assert.rejects(chronological({ reader: alice }), { code: '40001' });
+
       const previousMerchant = await save(bob,'By shop',{ ...empty, merchantIds: [merchant] });
       const byShop = (await list(bob)).find(({ revision }) => revision === previousMerchant);
       assert.ok(await open(bob,byShop));
@@ -214,6 +233,7 @@ test('Activity searches are private, revalidate every page, and preserve complet
       // account invalidates the whole search, including any later cursor.
       await assert.rejects(page(), { code: '40001' });
       await assert.rejects(page(date,second), { code: '40001' });
+      await assert.rejects(chronological({ beforeDate: date, beforeCreatedAt: newest.created_at, beforeId: newest.id }), { code: '40001' });
       assert.equal((await list(bob)).find(({ id }) => id === search.id).settings, null);
       await one(bob,'select remove_activity_saved_search($1,$2,$3)',[home,search.id,search.revision]);
       assert.ok(!(await list(bob)).some(({ id }) => id === search.id));

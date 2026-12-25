@@ -7,6 +7,8 @@ import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { createClient } from '@supabase/supabase-js';
+import { releasedSchemaSql } from './deploy-backend.mjs';
+import { release } from './verify-production-readiness.mjs';
 
 const origin = 'http://127.0.0.1';
 const migrations = new URL('../supabase/migrations/', import.meta.url);
@@ -32,6 +34,8 @@ const bootstrap = `
   alter table storage.buckets enable row level security;
   alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
   alter default privileges in schema public grant all on sequences to anon, authenticated, service_role;
+  create schema supabase_migrations;
+  create table supabase_migrations.schema_migrations (version text primary key);
 `;
 
 function reader(name) {
@@ -155,7 +159,16 @@ export async function withLedgerFixture(run, signal, { fixtureSql = '', serviceA
     signal.throwIfAborted();
     // Standalone startup can assign fixture tables OIDs in the system range,
     // where PostgreSQL skips RLS. Apply migrations through a normal backend.
-    const stages = [bootstrap, ...names.map((name) => `\\i ${name}`), seed(readers, memberAgain)];
+    const stages = [bootstrap, ...names.map((name) => `\\i ${name}
+      insert into supabase_migrations.schema_migrations (version) values ('${name.slice(0, 14)}');`)];
+    stages.push(`do $$ begin
+      if not exists (select 1 from (${releasedSchemaSql}) as ready where contract = '${release}'
+        and released and bill_guard and deletion_guard and capture_guard
+        and savings_guard and csv_guard and transaction_edit_guard and private_goal_correction_guard
+        and private_bill_payment_guard and chronological_activity_guard) then
+        raise exception 'The disposable ledger does not satisfy the release schema and RPC permissions';
+      end if;
+    end $$;`, seed(readers, memberAgain));
     if (serviceAccess) stages.push('grant service_role to fixture_api;');
     if (fixtureSql) stages.push(fixtureSql);
     // Check the effective policy as a real reader, including on a fresh cluster.
@@ -200,7 +213,7 @@ export async function withLedgerFixture(run, signal, { fixtureSql = '', serviceA
       if (failed) throw new Error(`Could not start the disposable ${failed === database ? 'PostgreSQL' : 'PostgREST'} service (${failed.error ?? 'exited'}).`);
       if (existsSync(socket)) {
         const result = await probe.rpc('mintea_release_version');
-        if (!result.error && typeof result.data === 'string') {
+        if (!result.error && result.data === release) {
           console.log(`Applied ${names.length} migrations. Backend contract ${result.data}.`);
           const service = serviceAccess ? connect(null, 'service_role') : undefined;
           return await run({ client, readers, memberAgain, service });

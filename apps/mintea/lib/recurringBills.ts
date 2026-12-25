@@ -120,6 +120,7 @@ export function useRecurringBills(review = false, savings?: BillSavingsTarget, v
   const [checkedHistoryScope, setCheckedHistoryScope] = useState<string | null>(null);
   const historyRequest = useRef(0);
   const refetchHistory = history.refetch;
+  const refetchTracking = tracking.refetch;
   const refreshHistory = useCallback(async (cancelRefetch: boolean) => {
     const request = ++historyRequest.current;
     const result = await refetchHistory({ cancelRefetch });
@@ -132,10 +133,11 @@ export function useRecurringBills(review = false, savings?: BillSavingsTarget, v
   useEffect(() => {
     if (!historyScope) return;
     void refreshHistory(false);
+    void refetchTracking({ cancelRefetch: false });
     return () => { historyRequest.current++; setCheckedHistoryScope(null); };
-  }, [historyScope, refreshHistory]);
+  }, [historyScope, refreshHistory, refetchTracking]);
   const historyStatus = billHistoryStatus({
-    checking: verifyHistoryOnFocus && (!historyScope || checkedHistoryScope !== historyScope || history.isFetching),
+    checking: verifyHistoryOnFocus && (!historyScope || checkedHistoryScope !== historyScope || history.isFetching || tracking.isFetching),
     unavailable: history.isError || history.isPaused,
     hasResult: Boolean(history.data), truncated: Boolean(history.data?.truncated),
   });
@@ -377,6 +379,8 @@ export function useRecurringBills(review = false, savings?: BillSavingsTarget, v
     });
     return {
       ...workspace,
+      // A capped history can still show and remove an exact server-confirmed match.
+      reviewedPaymentMatches: currentHistory ? tracking.data.reviewedPaymentMatches : undefined,
       occurrenceMarks: tracking.data.overrides,
       movedDates: currentHistory ? movedBillDatesOutsideCalendar(workspace.tracked, tracking.data.overrides, today) : [],
       today,

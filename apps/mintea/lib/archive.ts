@@ -20,7 +20,7 @@ export const ARCHIVE_FIELDS = {
     'gross_proceeds_cents', 'selling_fees_cents', 'cost_basis_cents', 'voided_at', 'created_at', 'updated_at', 'lot_reconciliation'],
   investment_cash_flows: ['id', 'account_id', 'flow_date', 'direction', 'currency', 'amount_cents'],
   savings_goals: ['id', 'name', 'target_cents', 'saved_cents', 'monthly_cents', 'target_date', 'created_at', 'updated_at'],
-  savings_contributions: ['id', 'goal_id', 'amount_cents', 'created_at'],
+  savings_contributions: ['id', 'goal_id', 'amount_cents', 'created_at', 'reversed_at'],
   savings_contribution_plans: ['goal_id', 'cadence', 'amount_cents', 'first_due_on', 'next_due_on'],
   savings_contribution_plan_entries: ['goal_id', 'due_on', 'amount_cents', 'contribution_id', 'resolved_at'],
   savings_transfer_receipts: ['id', 'goal_id', 'posted_on', 'amount_cents', 'currency', 'status'],
@@ -31,6 +31,7 @@ export const ARCHIVE_FIELDS = {
   activity_saved_searches: ['id', 'name', 'query_text', 'settings'],
   bill_plans: ['id', 'account_id', 'name', 'amount_cents', 'currency', 'cadence', 'anchor_date', 'month_anchor_day', 'state', 'classification', 'review_renewal', 'reviewed_renewal_date', 'cancellation_effective_date', 'subscription_price_history', 'source_payment_id', 'evidence_ids', 'card_account_id', 'statement_date', 'statement_amount_cents', 'statement_minimum_cents', 'statement_planned_cents'],
   bill_occurrences: ['bill_id', 'nominal_date', 'moved_date', 'status', 'ignored_payment_ids'],
+  bill_payment_matches: ['bill_id', 'nominal_date', 'transaction_id'],
   budget_category_plans: ['id', 'category_id', 'month', 'planned_cents', 'carry_forward_cents', 'bucket_type'],
   budget_month_caps: ['month', 'cap_cents'],
   budget_tag_plans: ['id', 'tag_id', 'month', 'cap_cents', 'created_at', 'updated_at'],
@@ -50,6 +51,21 @@ export function canArchiveBill(plan: ArchiveRow, accountIds: ReadonlySet<string>
   if (plan.card_account_id == null) return plan.account_id === null || paymentVisible;
   return typeof plan.card_account_id === 'string' && activeIds.has(plan.card_account_id) &&
     typeof plan.account_id === 'string' && activeIds.has(plan.account_id);
+}
+
+/** A payment link is portable only when both records are part of the owner's private archive scope. */
+export function archiveBillPaymentScope(access: ArchiveAccess, bills: ArchiveRow[], ledger: ArchiveRow[]) {
+  const privateAccounts = archiveIds(access.accounts.filter((row) => row.owner_user_id === access.readerId &&
+    row.visibility === 'private' && row.is_hidden === false));
+  const billAccounts = new Map(bills.filter((row) => row.state === 'tracked' && row.card_account_id == null &&
+    !(row.classification === 'subscription' && row.source_payment_id) && archiveReference(row.account_id, privateAccounts))
+    .map((row) => [row.id, row.account_id]));
+  const paymentAccounts = new Map(ledger.filter((row) => row.is_hidden === false && row.is_pending === false &&
+    row.deleted_at == null && row.parent_id == null && row.transfer_pair_id == null && archiveReference(row.account_id, privateAccounts))
+    .map((row) => [row.id, row.account_id]));
+  return (billId: ArchiveValue | undefined, transactionId: ArchiveValue | undefined) =>
+    typeof billId === 'string' && typeof transactionId === 'string' &&
+    billAccounts.has(billId) && billAccounts.get(billId) === paymentAccounts.get(transactionId);
 }
 export type ArchiveLocalPlan = {
   storage: 'current_web_session' | 'secure_device_storage' | 'current_app_session';
@@ -302,6 +318,7 @@ export function assembleArchive(
   const activeAccountIds = archiveIds(access.accounts.filter((row) => row.is_hidden !== true));
   const bills = rows.bill_plans.filter((row) => canArchiveBill(row, accountIds, activeAccountIds));
   const billIds = archiveIds(bills);
+  const hasBillPayment = archiveBillPaymentScope(access, bills, ledger);
   const repeatGroups = new Map<string, string>();
   function repeatGroup(seriesId: ArchiveValue | undefined) {
     if (typeof seriesId !== 'string' || !seriesId) return null;
@@ -373,6 +390,8 @@ export function assembleArchive(
         : [],
     })),
     bill_occurrences: rows.bill_occurrences.filter((row) => archiveReference(row.bill_id, billIds)).map((row) => ({ ...row, ignored_payment_ids: archiveReferences(row.ignored_payment_ids, transactionIds) })),
+    bill_payment_matches: rows.bill_payment_matches.filter(({ bill_id, nominal_date, transaction_id }) =>
+      typeof nominal_date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(nominal_date) && hasBillPayment(bill_id, transaction_id)),
     account_rules: rows.account_rules.filter(scoped).map((row) => ({
       ...row, category_id: archiveReference(row.category_id, categoryIds), merchant_id: archiveReference(row.merchant_id, merchantIds),
       tag_id: archiveReference(row.tag_id, tagIds),

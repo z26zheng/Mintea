@@ -204,12 +204,34 @@ integration can start a production build before GitHub Actions finishes.
    [CSV purchase date check](../supabase/migrations/20261224040000_match_posted_csv_authorizations.sql).
    Check contract `20261224040000`, then apply the
    [transaction audience check](../supabase/migrations/20261224050000_bind_reviewed_transaction_edit_audience.sql).
-   Verify `20261224050000` and a cleared deployment revision before
-   deploying workers. Use two clients to submit the same amount from
+   Check contract `20261224050000`, then apply the
+   [private savings correction](../supabase/migrations/20261224060000_reverse_private_goal_contribution.sql).
+   Check contract `20261224060000`, then apply
+   [reviewed bill payments](../supabase/migrations/20261224070000_review_private_bill_payments.sql).
+   Check contract `20261224070000`, then apply
+   [chronological Activity paging](../supabase/migrations/20261224080000_order_activity_by_recorded_time.sql).
+   Check contract `20261224080000`, then apply
+   [split purchase times](../supabase/migrations/20261224090000_preserve_purchase_time_for_splits.sql).
+   Verify `20261224090000` and a cleared deployment revision before
+   deploying workers. Confirm that ordinary, filtered and saved searches
+   page through equal dates and timestamps without repeating or skipping a
+   row. Have another member split an older purchase. Its allocations
+   should keep the original place in Activity even when filtered by
+   category. Only authenticated users may run the new reads. The previous
+   functions must still accept their original cursors. Release web, iOS
+   and Android clients after all three reads are available. Use two clients to submit the same amount from
    the same goal revision with distinct requests. Confirm a single
    increase and one history entry. Only the successful request should
    match the receipt, including after another client acknowledges it.
    Verify that neither the receipt list nor history exposes request keys.
+   Check the activity and correction RPC permissions. A Family member must
+   have no access to a private contribution. Race two owner sessions undoing
+   the same reviewed entry. Confirm the balance and revision change once,
+   the correction remains visible and the original request returns `MT410`.
+   Confirm that a stale balance or revision cannot change the goal.
+   Export the owner’s data and verify the original contribution amount
+   and both timestamps in `savings_contributions`. Check budget totals
+   and the repeat warning against active contributions only.
    For CSV, preview a bank charge whose posting date is outside the statement.
    A matching purchase date, signed amount and original description should
    put it in **Possible matches**. Submit the same separate purchase with
@@ -219,6 +241,13 @@ integration can start a production build before GitHub Actions finishes.
    Activity. Repeat while another session shares the account or changes
    membership. The stale write must fail with `40001` and leave the newer
    record intact. Verify that checking a lost response makes no write.
+   For a bill payment, confirm that existing paid, moved and ignored
+   occurrences survive the upgrade and heuristic matches still need review.
+   Submit a reviewed match for a payment from the bill owner’s private
+   account. Only the bill owner should be able to read the association.
+   A reminder candidate prepared before the match should be excluded while
+   the match is valid. Correct the ledger payment and confirm that the
+   reminder is eligible again.
 5. The job verifies the schema, checks that the temporary write hold is
    gone and confirms that the bill evidence guard is enabled. It also verifies
    the cleanup migration and service-only access to the completion function.
@@ -234,7 +263,13 @@ integration can start a production build before GitHub Actions finishes.
    and `save_reviewed_transaction_edit`. Verify one signature per name,
    the expected arguments and search path, invoker rights on the read,
    definer rights on the other two functions and authenticated-only API
-   access. A missing or failed check stops the job before worker promotion.
+   access. The private bill payment gate checks the candidate, read,
+   save and reminder RPCs, including their full result shapes and
+   authenticated-only execution. It also checks that row security is enabled
+   and API roles lack direct access to both private bill payment tables.
+   The triggers that protect occurrence edits and retire invalid matches
+   must be enabled. A missing or failed check stops the job before worker
+   promotion.
    It deploys the new Edge Functions and checks the version on the
    client endpoints and Plaid webhook via regional OPTIONS requests. The two separate
    integrations for email feedback and native dispatch require their own
@@ -245,7 +280,7 @@ integration can start a production build before GitHub Actions finishes.
 6. Both Vercel paths verify the project and the compiled web entry. The
    [readiness probe](../scripts/verify-production-readiness.mjs) checks the
    anonymous version RPC before and after checking Edge preflights. Each
-   result must equal `20261224050000@<full commit SHA>` for the exact build.
+   result must equal `20261224090000@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait
@@ -268,6 +303,27 @@ and category suggestions. Simulated credit, assisted bill and savings
 workflows also passed. The separate ledger fixture held Undo behind a
 concurrent change from private to Family. The old private description and
 memo stayed out of the shared account.
+
+A third populated run reached 226 migrations and `20261224060000` with the
+same counts and balance sum. The local ledger tests also discarded a
+successful correction reply and raced two owner sessions. The recorded
+balance changed once, and a later deposit of the same amount remained
+independent.
+A fourth populated run reached 227 migrations and `20261224070000`.
+All 61 API scenarios passed with seven accounts, 303 transactions,
+2,708 observations and an unchanged sum of balances. Fifteen deliberate
+changes to grants, restrictive policies and triggers each closed the
+private bill payment check. Each change was rolled back locally.
+The next populated run reached 228 migrations and `20261224080000`.
+The counts and balance sum matched again. Changing the execution rights,
+search path, volatility, name or security mode of either new function
+blocked release in all 16 local checks.
+
+The 229-migration run reached `20261224090000` with the same counts and
+balance sum. All 61 API scenarios passed, as did the simulated credit,
+bills and savings flows. Extending those 16 checks to the split time
+field blocked all 24 changes. Check the exact hosted revision and
+reminder worker separately.
 [Current results](PRODUCT_REVIEW.md#everyday-checks-december-24)
 
 In the previous rehearsal, all 61 local API scenarios passed on a fresh PostgreSQL 17 and PostgREST

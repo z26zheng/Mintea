@@ -94,7 +94,8 @@ export function upcomingBillReminderEvents(events: BillEvent[], today: string, e
   return events.filter((event): event is BillReminderEvent =>
     event.bill.plan?.state === 'tracked' && event.status === 'expected' && !event.paymentId &&
     event.date >= today && event.date <= end &&
-    (!event.bill.plan.cancellation_effective_date || event.date < event.bill.plan.cancellation_effective_date));
+    (!event.bill.plan.cancellation_effective_date || (event.date < event.bill.plan.cancellation_effective_date &&
+      event.nominalDate < event.bill.plan.cancellation_effective_date)));
 }
 
 export function buildBillDueAlerts(events: BillEvent[], today: string, end: string): DerivedNotification[] {

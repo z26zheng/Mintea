@@ -378,6 +378,7 @@ function Forecast({ scope, scenarios, active, refreshCalendar, debtPlan, onClear
     const tracking = buildRecurringWorkspace({
       plans: scopedPlans, overrides: schedules.data?.overrides ?? [],
       statementPayments: schedules.data?.statementPayments,
+      reviewedPaymentMatches: schedules.data?.reviewedPaymentMatches,
       accounts: accountRows, detected, overdueEstimates, ledger: [...paymentById.values()],
       today,
     });

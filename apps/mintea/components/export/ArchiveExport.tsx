@@ -166,6 +166,8 @@ export function ArchiveExport({ readerId }: { readerId: string }) {
           preview.savingsTransfers, preview.openLots, preview.activitySearches, signal, {
             irregularFunding: preview.irregularFunding,
             investmentDisposals: preview.investmentDisposals,
+            billPayments: { matches: preview.billPaymentMatches, bills: preview.archive.data.bill_plans,
+              transactions: preview.archive.data.transactions },
             ledger: { revisions: preview.ledgerRevisions, transactions: preview.archive.data.transactions,
               attributions: preview.archive.data.family_attributions, catalog: preview.archive.data },
           }), { signal: controller.signal, timeoutMs: 60_000, onHandoff() {

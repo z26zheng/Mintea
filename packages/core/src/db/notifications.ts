@@ -186,6 +186,7 @@ async function findBillReminderCandidates(client: MinteaClient, profile: Profile
   const scope = { householdId: profile.household_id, today };
   const snapshots = {
     plans, overrides: tracking.overrides, statementPayments: tracking.statementPayments, today, accounts: visibleAccounts,
+    reviewedPaymentMatches: tracking.reviewedPaymentMatches,
   };
   const scheduled = buildRecurringWorkspace({ ...snapshots, detected: [], ledger: [] });
   const due = upcomingBillReminderEvents(scheduled.events, today, end);

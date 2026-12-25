@@ -5,6 +5,7 @@ import test from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
 
 const migrations = new URL('../supabase/migrations/', import.meta.url);
+const reversalMigration = '20261224060000_reverse_private_goal_contribution.sql';
 const alice = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1';
 const bob = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2';
 const carol = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3';
@@ -19,7 +20,7 @@ async function asUser(db, user, execute) {
   }
 }
 
-async function withDatabase(run) {
+async function withDatabase(run, beforeReversal) {
   const db = new PGlite();
   try {
     await db.exec(`
@@ -40,7 +41,10 @@ async function withDatabase(run) {
       alter default privileges in schema public grant all on tables to anon, authenticated;
       alter default privileges in schema public grant all on sequences to anon, authenticated;
     `);
-    for (const file of (await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort()) {
+    const files = (await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort();
+    const cutoff = beforeReversal ? files.indexOf(reversalMigration) : files.length;
+    assert.ok(cutoff >= 0, 'The reversal migration is required.');
+    for (const file of files.slice(0, cutoff)) {
       const sql = await readFile(new URL(file, migrations), 'utf8');
       await db.exec(file === '20260727000100_initial_schema.sql' ? sql
         .replace(/create extension if not exists (?:pgcrypto|pg_trgm);\s*/g, '')
@@ -54,7 +58,9 @@ async function withDatabase(run) {
     await db.query(`insert into household_members (household_id, user_id, role) values ($1, $2, 'member')`,
       [households[alice], bob]);
     await db.query('update profiles set household_id = $1 where id = $2', [households[alice], bob]);
-    await run(db, households);
+    const prior = beforeReversal ? await beforeReversal(db, households) : undefined;
+    for (const file of files.slice(cutoff)) await db.exec(await readFile(new URL(file, migrations), 'utf8'));
+    await run(db, households, prior);
   } finally {
     await db.close();
   }
@@ -96,6 +102,182 @@ async function acknowledge(db, goal, id) {
     [goal.household_id, goal.id, id]);
   return result.acknowledged;
 }
+
+async function contributionActivity(db, goal, afterId = null, limit = 500, household = goal.household_id) {
+  const { rows } = await db.query('select * from list_savings_contribution_activity($1,$2,$3,$4)',
+    [household, afterId, limit, goal.id]);
+  return rows;
+}
+
+async function reverseContribution(db, goal, entry, amount = entry.amount_cents) {
+  const { rows: [result] } = await db.query('select reverse_reviewed_savings_contribution($1,$2,$3,$4,$5) as reversed',
+    [goal.household_id, goal.id, goal.revision, entry.id, amount]);
+  return result.reversed;
+}
+
+test('a reviewed reversal preserves the journal, clears its unread receipt, and cannot re-credit the deposit', async () => {
+  const ref = 'reviewed-reversible-001';
+  await withDatabase(async (db, households, previous) => {
+    const { goal, old } = previous;
+    const household = households[alice];
+    await asUser(db, alice, async () => {
+      const [oldEntry] = await contributionActivity(db, old);
+      assert.equal(oldEntry.can_reverse, false);
+      await assert.rejects(reverseContribution(db, old, oldEntry), { code: '40001' });
+      assert.equal(await acknowledge(db, old, oldEntry.id), true);
+
+      const deposited = await recordReviewed(db, old, 525, ref);
+      const [receipt] = await unreadContributions(db, household);
+      assert.equal(receipt.id, await checkContribution(db, old, 525, ref));
+      const activity = await contributionActivity(db, deposited);
+      const next = activity.find(({ id }) => id === receipt.id);
+      assert.deepEqual(next, { ...receipt, reversed_at: null, can_reverse: true });
+      const firstPage = await contributionActivity(db, deposited, null, 1);
+      assert.deepEqual([...firstPage, ...await contributionActivity(db, deposited, firstPage[0].id, 1)], activity);
+      assert.equal(await reverseContribution(db, deposited, next), true);
+      assert.deepEqual(await unreadContributions(db, household), []);
+      assert.equal(await acknowledge(db, deposited, next.id), false);
+      const latest = () => db.query('select saved_cents, revision from savings_goals where id = $1', [goal.id])
+        .then(({ rows: [row] }) => row);
+      const reversed = await latest();
+      assert.deepEqual(reversed, { saved_cents: old.saved_cents, revision: deposited.revision + 1 });
+      const after = (await contributionActivity(db, deposited)).find(({ id }) => id === next.id);
+      assert.ok(after.reversed_at instanceof Date);
+      assert.deepEqual(after, { ...next, reversed_at: after.reversed_at, can_reverse: false });
+      const history = await db.query('select id from list_savings_contributions($1,$2,$3,$4)', [household, null, 500, goal.id]);
+      assert.deepEqual(history.rows, [{ id: oldEntry.id }]);
+
+      await assert.rejects(recordReviewed(db, old, 525, ref), { code: 'MT410' });
+      await assert.rejects(record(db, goal.id, 525, ref), { code: 'MT410' });
+      await assert.rejects(checkContribution(db, goal, 525, ref), { code: 'MT410' });
+      await assert.rejects(record(db, goal.id, 526, ref), { code: '23505' });
+      assert.equal(await checkContribution(db, goal, 526, ref), null);
+      await assert.rejects(reverseContribution(db, deposited, next, 526), { code: '40001' });
+      await assert.rejects(reverseContribution(db, { ...deposited, revision: reversed.revision }, next), { code: '40001' });
+      assert.deepEqual(await latest(), reversed);
+
+      const subsequent = await recordReviewed(db, { ...deposited, ...reversed }, 525, 'reviewed-reversible-002');
+      assert.equal(await reverseContribution(db, deposited, next), true);
+      const unread = await unreadContributions(db, household);
+      assert.equal(unread.length, 1);
+      assert.notEqual(unread[0].id, next.id);
+      assert.deepEqual(await latest(), { saved_cents: subsequent.saved_cents, revision: subsequent.revision });
+      assert.deepEqual((await contributionActivity(db, deposited)).find(({ id }) => id === next.id), after);
+      assert.equal(await acknowledge(db, subsequent, unread[0].id), true);
+      assert.equal(await reverseContribution(db, subsequent, unread[0]), true);
+      assert.equal((await latest()).saved_cents, reversed.saved_cents);
+    });
+    const { rows: [original] } = await db.query('select request_id, amount_cents from savings_goal_contributions where request_id = $1', [ref]);
+    assert.deepEqual(original, { request_id: ref, amount_cents: 525 });
+  }, (db) => asUser(db, alice, async () => {
+    const goal = await saveGoal(db);
+    const old = await recordReviewed(db, goal, 100, 'reviewed-before-reversal');
+    return { goal, old };
+  }));
+});
+
+test('goal changes, linked accounts, legacy writes, and scheduled entries prevent stale reversals', async () => {
+  await withDatabase(async (db, households) => {
+    const account = await seedSavingsAccount(db, households[alice], alice);
+    await asUser(db, alice, async () => {
+      const goal = await saveGoal(db);
+      await saveContributionPlan(db, goal, 'monthly', 900, '2024-01-31');
+      const withPlan = { ...goal, revision: goal.revision + 1 };
+      const plan = await readContributionPlan(db, withPlan);
+      const first = await recordReviewed(db, withPlan, 600, 'manual-with-plan-001');
+      const [manual] = await contributionActivity(db, first);
+      assert.equal(manual.can_reverse, true);
+      assert.equal(await reverseContribution(db, first, manual), true);
+
+      const after = { ...first, revision: first.revision + 1 };
+      const next = await recordReviewed(db, after, 750, 'manual-with-plan-002');
+      const pending = (await unreadContributions(db, next.household_id))[0];
+      assert.equal(await resolveContributionPlan(db, next, plan, true), true);
+      const scheduledGoal = { ...next, revision: next.revision + 1 };
+      const scheduled = (await contributionActivity(db, scheduledGoal)).find(({ amount_cents }) => amount_cents === 900);
+      assert.equal(scheduled.can_reverse, false);
+      await assert.rejects(reverseContribution(db, scheduledGoal, scheduled), { code: '40001' });
+      await assert.rejects(reverseContribution(db, next, pending), { code: '40001' });
+      assert.deepEqual(await unreadContributions(db, next.household_id), [pending]);
+      await acknowledge(db, next, pending.id);
+
+      const legacy = await record(db, goal.id, 350, 'legacy-after-schedule-001');
+      assert.deepEqual(await recordReviewed(db, legacy, 350, 'legacy-after-schedule-001'), legacy);
+      const legacyEntry = (await contributionActivity(db, legacy)).find(({ amount_cents }) => amount_cents === 350);
+      assert.equal(legacyEntry.can_reverse, false);
+      await assert.rejects(reverseContribution(db, legacy, legacyEntry), { code: '40001' });
+
+      const edited = await recordReviewed(db, legacy, 400, 'manual-before-edit-001');
+      const [unread] = await unreadContributions(db, edited.household_id);
+      await saveGoal(db, { id: edited.id, revision: edited.revision, name: 'Rainy day', saved: edited.saved_cents });
+      assert.equal((await contributionActivity(db, edited)).find(({ id }) => id === unread.id).can_reverse, false);
+      await assert.rejects(reverseContribution(db, edited, unread), { code: '40001' });
+
+      const another = await saveGoal(db, { ref: 'goal-funding-reversal-001' });
+      const beforeLink = await recordReviewed(db, another, 200, 'manual-before-link-001');
+      const [beforeLinkEntry] = await contributionActivity(db, beforeLink);
+      assert.equal(beforeLinkEntry.can_reverse, true);
+      await assign(db, beforeLink, account.id);
+      assert.equal((await contributionActivity(db, beforeLink))[0].can_reverse, false);
+      await assert.rejects(reverseContribution(db, beforeLink, beforeLinkEntry), { code: '40001' });
+      await assign(db, { ...beforeLink, revision: beforeLink.revision + 1 }, null);
+      assert.equal((await contributionActivity(db, beforeLink))[0].can_reverse, false);
+      await assert.rejects(reverseContribution(db, beforeLink, beforeLinkEntry), { code: '40001' });
+    });
+  });
+});
+
+test('reversal requires the owner, current membership and financial MFA, and locks the goal scope', async () => {
+  await withDatabase(async (db, households) => {
+    for (const name of ['list_savings_contribution_activity(uuid,uuid,integer,uuid)',
+      'reverse_reviewed_savings_contribution(uuid,uuid,integer,uuid,bigint)']) {
+      const { rows: [grants] } = await db.query(`select has_function_privilege('authenticated', $1, 'EXECUTE') as authenticated,
+        has_function_privilege('anon', $1, 'EXECUTE') as anon, has_function_privilege('service_role', $1, 'EXECUTE') as service_role`,
+      [`public.${name}`]);
+      assert.deepEqual(grants, { authenticated: true, anon: false, service_role: false });
+    }
+    const [goal, entry] = await asUser(db, alice, async () => {
+      const first = await saveGoal(db);
+      const current = await recordReviewed(db, first, 700, 'manual-private-reversal');
+      await assert.rejects(contributionActivity(db, current, null, 501), { code: '22023' });
+      return [current, (await contributionActivity(db, current))[0]];
+    });
+    await asUser(db, bob, async () => {
+      assert.deepEqual(await contributionActivity(db, goal), []);
+      await assert.rejects(reverseContribution(db, goal, entry), { code: '40001' });
+    });
+    await asUser(db, carol, async () => {
+      assert.deepEqual(await contributionActivity(db, goal, null, 500, households[carol]), []);
+      await assert.rejects(reverseContribution(db, goal, entry), { code: '42501' });
+    });
+
+    const session = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa99';
+    await db.query("insert into auth.mfa_factors values ($1, 'verified')", [alice]);
+    await db.query("insert into auth.sessions values ($1, $2, 'aal2')", [session, alice]);
+    await asUser(db, alice, async () => {
+      await assert.rejects(contributionActivity(db, goal), { code: '42501' });
+      await assert.rejects(reverseContribution(db, goal, entry), { code: '42501' });
+      await assert.rejects(record(db, goal.id, 700, 'manual-private-reversal'), { code: '42501' });
+    });
+    await db.transaction((tx) => asUser(tx, alice, async () => {
+      await tx.query("select set_config('request.jwt.claims', $1, true)", [JSON.stringify({ aal: 'aal2', session_id: session })]);
+      assert.equal(await reverseContribution(tx, goal, entry), true);
+      const { rows: [{ locked }] } = await tx.query(`select count(distinct relation) as locked from pg_locks
+        where pid = pg_backend_pid() and mode = 'RowShareLock' and granted
+          and relation in ('public.profiles'::regclass, 'public.household_members'::regclass, 'public.savings_goals'::regclass)`);
+      assert.equal(locked, 3);
+    }));
+    await db.query('delete from household_members where user_id = $1 and household_id = $2', [alice, goal.household_id]);
+    await asUser(db, alice, async () => {
+      await db.query("select set_config('request.jwt.claims', $1, false)", [JSON.stringify({ aal: 'aal2', session_id: session })]);
+      try {
+        await assert.rejects(reverseContribution(db, goal, entry), { code: '42501' });
+      } finally {
+        await db.exec('reset request.jwt.claims');
+      }
+    });
+  });
+});
 
 test('reviewed contributions block competing submissions and retain exactly one unread receipt after retries', async () => {
   await withDatabase(async (db, households) => {

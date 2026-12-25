@@ -1,6 +1,6 @@
 import { isCashFlowDate, type SavingsGoal } from '../domain/planning';
 import type { SavingsAccountFunding, SavingsFundingChoice } from '../domain/savingsFunding';
-import type { SavingsContributionCadence, SavingsContributionRow, SavingsGoalRow, SavingsTransferCandidateRow } from '../types/database';
+import type { SavingsContributionActivityRow, SavingsContributionCadence, SavingsContributionRow, SavingsGoalRow, SavingsTransferCandidateRow } from '../types/database';
 import type { MinteaClient } from './client';
 import { unwrap } from './client';
 
@@ -148,6 +148,22 @@ export async function recordReviewedSavingsContribution(
   return syncedGoal(row);
 }
 
+export async function reverseReviewedSavingsContribution(
+  client: MinteaClient,
+  scope: SavingsPlanScope,
+  contribution: Pick<SavingsContributionRow, 'id' | 'amount_cents'>,
+  signal: RequestSignal,
+): Promise<boolean> {
+  const result = await client.rpc('reverse_reviewed_savings_contribution', {
+    ...savingsPlanScope(scope),
+    p_contribution_id: contribution.id,
+    p_amount_cents: contribution.amount_cents,
+  }).abortSignal(signal);
+  if (result.error) unwrap(result);
+  if (result.data !== true) throw new Error('Couldn’t verify the reversal. Check contribution activity.');
+  return true;
+}
+
 export async function checkSavingsContribution(
   client: MinteaClient,
   scope: { householdId: string; id: string },
@@ -263,6 +279,42 @@ async function verifyContributionGoal(
   }
 }
 
+type ContributionActivity = SavingsContributionRow & { reversedAt: string | null; canReverse: boolean };
+
+async function fetchSavingsContributionActivity(
+  client: MinteaClient, householdId: string, goalId: string, signal: RequestSignal,
+): Promise<ContributionActivity[]> {
+  const rows: ContributionActivity[] = [];
+  let after: string | null = null;
+  for (;;) {
+    const result = await client.rpc('list_savings_contribution_activity', {
+      p_household_id: householdId, p_goal_id: goalId, p_after_id: after, p_limit: 500,
+    }).abortSignal(signal);
+    const { error } = result;
+    // Only an unavailable history RPC can fall back, before any page has loaded.
+    if (after === null && !signal.aborted && (error?.code === 'PGRST202' || error?.code === '42883' &&
+        /^function (?:public\.)?list_savings_contribution_activity\(/.test(error.message))) {
+      const legacy = await fetchSavingsContributions(client, householdId, goalId, signal);
+      return legacy.map((row) => ({ ...row, reversedAt: null, canReverse: false }));
+    }
+    const page: SavingsContributionActivityRow[] = unwrap(result);
+    if (!Array.isArray(page)) throw new Error('Incomplete contribution history.');
+    if (!page.length) break;
+    for (const row of page) {
+      if (!row || row.goal_id !== goalId || typeof row.id !== 'string' || !row.id.trim() || (after && row.id <= after) ||
+          !Number.isSafeInteger(row.amount_cents) || row.amount_cents <= 0 ||
+          typeof row.created_at !== 'string' || !Number.isFinite(Date.parse(row.created_at)) || typeof row.can_reverse !== 'boolean' ||
+          (row.reversed_at !== null && (typeof row.reversed_at !== 'string' || !Number.isFinite(Date.parse(row.reversed_at)) || row.can_reverse))) {
+        throw new Error('Incomplete contribution history.');
+      }
+      const { id, goal_id, amount_cents, created_at, reversed_at: reversedAt, can_reverse: canReverse } = row;
+      rows.push({ id, goal_id, amount_cents, created_at, reversedAt, canReverse });
+      after = row.id;
+    }
+  }
+  return rows.sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at) || b.id.localeCompare(a.id));
+}
+
 /** Attach the reviewed schedule date to recurring additions without redating the journal. */
 export async function fetchReviewedSavingsContributionActivity(
   client: MinteaClient,
@@ -270,7 +322,7 @@ export async function fetchReviewedSavingsContributionActivity(
   goal: Pick<SyncedSavingsGoal, 'id' | 'revision'>,
   signal: RequestSignal,
 ) {
-  const rows = await fetchSavingsContributions(client, scope.householdId, goal.id, signal);
+  const rows = await fetchSavingsContributionActivity(client, scope.householdId, goal.id, signal);
   const dueDates = new Map<string, string>();
   for (let start = 0; start < rows.length; start += 50) {
     const ids = rows.slice(start, start + 50).map(({ id }) => id);

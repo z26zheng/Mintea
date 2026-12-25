@@ -89,7 +89,18 @@ amount, currency and limit. It also leaves activity intact.
 ### During an upgrade
 
 Apply the ordered migrations through backend contract
-`20261224050000`. For a single edit, read the current audience before
+`20261224090000`. Check that a [reviewed bill match](P4-recurring-bills.md#confirm-a-posted-payment)
+uses one eligible debit once. Change the charge or share the account from
+a second session. The old review must lose its authority, and the account
+balance and transaction must stay unchanged.
+
+On a private savings goal, race two corrections to the
+same contribution. Verify one balance change and one retained history row.
+Replay the original contribution request and expect `MT410`. Check that
+the correction never clears a different unread receipt.
+[Goal activity](P5-goals.md)
+
+For a single edit, read the current audience before
 review. Change an account from private to shared while Undo waits. Verify
 that the write stops and earlier private values remain private. Repeat
 after a membership change. [Transaction review](P1-smart-transactions.md)

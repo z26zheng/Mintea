@@ -250,6 +250,19 @@ amounts from the same goal revision. Only one request should change the
 balance. Only its request and amount should match the receipt. A delayed
 acknowledgement for the first receipt must leave the next one unread.
 
+The correction scenario races two owner sessions against the same private
+contribution and discards a successful Undo reply. Check the retained entry,
+the reduced balance and the single revision change. Replaying the original
+addition or looking it up must return `MT410`. A new deposit of the same
+amount gets its own receipt. No bank transfer occurs.
+
+For [private payment matches](docs/roadmap/P4-recurring-bills.md#confirm-a-posted-payment),
+race two choices for the same bill and day. Check the winning match from
+a second owner session and discard a successful reply. Confirm that reading
+the result sends no new write. Remove the match and verify the ignored
+debit, reopened date, unchanged ledger and unchanged balance. Share the
+account and verify a stale private review cannot be applied.
+
 ### E2E testing
 
 There is no automated E2E harness yet (Playwright for web is the likely first
