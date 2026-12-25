@@ -187,6 +187,28 @@ test('an expired browser return offers generic import only after its scoped chec
   assert.equal(checks.length, 1);
 });
 
+test('a known unsupported bank return prefers Import only after checking for a saved connection', async () => {
+  for (const outcome of ['none', 'uncertain']) {
+    const { expire, flow, checks, render, routes } = returnFixture();
+    expire();
+    flow.error = 'Plaid can’t sync this bank. You can import a statement from your bank.';
+    flow.recommendStatementImport = true;
+    assert.deepEqual([...render().actions.keys()], [reviewLabel]);
+    checks[0].resolve(outcome);
+    await flush();
+    const { actions } = render();
+    if (outcome === 'none') {
+      assert.deepEqual([...actions.keys()], [importLabel, reviewLabel]);
+      assert.equal(actions.get(importLabel).variant, 'primary');
+      actions.get(importLabel).onPress();
+      assert.deepEqual(routes, ['/import']);
+    } else {
+      assert.deepEqual([...actions.keys()], [reviewLabel]);
+      assert.equal(actions.get(reviewLabel).variant, 'primary');
+    }
+  }
+});
+
 test('a fresh expired return requires review for scoped pending, uncertain, legacy, or unavailable status', async () => {
   for (const outcome of ['pending', 'uncertain', 'legacy', new Error('private fixture details')]) {
     const { expire, checks, render, routes } = returnFixture();

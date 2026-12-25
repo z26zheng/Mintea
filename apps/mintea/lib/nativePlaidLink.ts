@@ -1,5 +1,5 @@
 import type PlaidSdk from 'react-native-plaid-link-sdk';
-import { plaidLinkExitMessage } from '@mintea/core/domain/connectionHealth';
+import { isUnsupportedPlaidLinkExit, plaidLinkExitMessage } from '@mintea/core/domain/connectionHealth';
 
 type Foreground = {
   currentState: string | null;
@@ -12,7 +12,7 @@ export type PlaidLinkAttempt = {
   requestToken(): Promise<string | null>;
   complete(publicToken: string | null): Promise<void>;
   reset(): void;
-  fail(message?: string): void;
+  fail(message?: string, recommendStatementImport?: boolean): void;
   settled?(): void;
 };
 
@@ -104,6 +104,10 @@ export function createNativePlaidLauncher(sdk: Sdk, app: Foreground, setupMs = P
       resume();
     }
 
+    function reportExit(code: unknown) {
+      attempt.fail(plaidLinkExitMessage(code), isUnsupportedPlaidLinkExit(code));
+    }
+
     // Native handlers broadcast to every subscriber. A completed or
     // canceled session must never authorize a subsequent attempt.
     const subscriptions = [
@@ -115,7 +119,7 @@ export function createNativePlaidLauncher(sdk: Sdk, app: Foreground, setupMs = P
           sessionId = id;
           // The provider exited. Give its callback priority if it arrives.
           exitTimer = setTimeout(() => finish(abandoned ? undefined : metadata?.errorCode
-            ? () => attempt.fail(plaidLinkExitMessage(metadata.errorCode)) : attempt.reset), MISSING_EXIT_CALLBACK_MS);
+            ? () => reportExit(metadata.errorCode) : attempt.reset), MISSING_EXIT_CALLBACK_MS);
         }
       }),
       sdk.addListener('PlaidLink.onSuccess', ({ publicToken, metadata }) => {
@@ -135,7 +139,7 @@ export function createNativePlaidLauncher(sdk: Sdk, app: Foreground, setupMs = P
         }
         sessionId = id;
         finish(abandoned ? undefined : error?.errorCode || error?.errorMessage
-          ? () => attempt.fail(plaidLinkExitMessage(error.errorCode)) : attempt.reset);
+          ? () => reportExit(error.errorCode) : attempt.reset);
       }),
     ];
     publish('preparing');

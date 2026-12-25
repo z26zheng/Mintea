@@ -152,8 +152,8 @@ export function useWebPlaidFlow() {
         if (stillHere() && latest.status === 'ready' && current.revision === latest.revision) onLinked();
       },
       reset,
-      fail: (message) => {
-        if (stillHere() && monitor.getSnapshot().revision === accessRevision) failToOpen(message);
+      fail: (message, recommendStatementImport) => {
+        if (stillHere() && monitor.getSnapshot().revision === accessRevision) failToOpen(message, recommendStatementImport);
         else reset();
       },
       settled: () => {

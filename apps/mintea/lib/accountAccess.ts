@@ -436,7 +436,7 @@ export function createTransactionMoveRecovery() {
 
 type StatementSetupScope = Omit<AccountAccessReceipt, 'accountId'> & { originatingRoute: string };
 export type StatementDestinationSuggestion = StatementSetupScope & { accountId: string; destinationIdentity: string };
-export type StatementAccountSuggestion = StatementSetupScope & { type: 'depository' | 'credit'; currency: string };
+export type StatementAccountSuggestion = StatementSetupScope & { type?: 'depository' | 'credit'; currency: string };
 
 function createStatementSuggestion<T extends StatementSetupScope>() {
   let pending: T | undefined;

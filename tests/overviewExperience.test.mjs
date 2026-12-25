@@ -887,6 +887,20 @@ test('Plaid offers a free statement route and gates setup while an exchange save
     }
     assert.doesNotMatch(render({ itemId: 'existing-bank' }), /Add manual account|Import statements|Review bank connections/);
 
+    hook.failToOpen('Plaid can’t sync this bank. You can import a statement from your bank.', true);
+    const unsupported = render({ beforeLink, statementHelp: true });
+    assert.match(unsupported, /Plaid can’t sync this bank.*existing account that matches the statement.*Import statements.*Add manual account.*Connect an account/);
+    assert.equal(unsupported.match(/Import statements/g)?.length, 1);
+    assert.equal(actions.get('Import statements').variant, 'primary');
+    assert.equal(actions.get('Connect an account').variant, 'secondary');
+    const importOpener = {};
+    actions.get('Import statements').onPress({ currentTarget: importOpener });
+    assert.deepEqual(modals.pop().slice(0, 2), ['/import', importOpener]);
+    const unsupportedReconnect = render({ itemId: 'existing-bank', alternatives: undefined });
+    assert.match(unsupportedReconnect, /Plaid can’t sync this bank.*existing account that matches the statement.*Import statements/);
+    assert.equal(actions.get('Import statements').variant, 'primary');
+    assert.equal(actions.has('Add manual account'), false);
+
     waitingExchange = Promise.withResolvers();
     const savingExchange = hook.complete('test-public-token');
     assert.equal(connect.usePlaidExchangeReview().review.phase, 'exchanging');

@@ -21,7 +21,7 @@ type ReturnCheck = {
 export function PlaidBankReturn() {
   const router = useRouter();
   const focused = useIsFocused();
-  const { start, phase, error, reviewConnections, exchangePending, connectionSaved, cancel, activeHere,
+  const { start, phase, error, reviewConnections, exchangePending, connectionSaved, recommendStatementImport, cancel, activeHere,
     loadingHousehold, householdId, attemptRevision, getStartRevision } = useWebPlaidFlow();
   const { store, checkStatus, isCurrentSession } = usePlaidExchangeReview();
   const reviewRevision = useSyncExternalStore(store?.subscribe ?? noSubscription, store?.getRevision ?? noRevision, noRevision);
@@ -71,6 +71,9 @@ export function PlaidBankReturn() {
   const checkingReturn = !checked || (needsCheck && Boolean(store) && !status);
   const requiresReview = reviewConnections || (needsCheck && (!store || status === 'unavailable'));
   const canImport = needsCheck && status === 'clear' && Boolean(store);
+  const preferImport = canImport && recommendStatementImport;
+  const reviewAction = <Button label="Review bank connections" variant={preferImport ? 'secondary' : 'primary'}
+    disabled={finishing || checkingReturn} onPress={connections} />;
   function importStatement() {
     if (canImport && isCurrentSession() && getStartRevision() === attemptRevision && store?.getRevision() === reviewRevision) {
       router.replace('/import');
@@ -94,9 +97,7 @@ export function PlaidBankReturn() {
           </Text>
           {resuming ? (
             <Button variant="secondary" label="Cancel bank connection attempt" onPress={cancel} />
-          ) : (
-            <Button label="Review bank connections" disabled={finishing || checkingReturn} onPress={connections} />
-          )}
+          ) : preferImport ? null : reviewAction}
           {requiresReview && phase === 'idle' ? (
             <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
               Check for a saved connection before adding or importing the same account.
@@ -105,9 +106,11 @@ export function PlaidBankReturn() {
           {canImport ? (
             <>
               <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
-                Check for a saved connection first. If you import a statement, choose the matching existing account and review the transactions.
+                {preferImport ? 'Choose the matching existing account and review the transactions before importing.'
+                  : 'Check for a saved connection first. If you import a statement, choose the matching existing account and review the transactions.'}
               </Text>
-              <Button label="Import statements" variant="secondary" onPress={importStatement} />
+              <Button label="Import statements" variant={preferImport ? 'primary' : 'secondary'} onPress={importStatement} />
+              {preferImport ? reviewAction : null}
             </>
           ) : null}
         </Card>

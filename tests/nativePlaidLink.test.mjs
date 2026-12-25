@@ -138,7 +138,11 @@ test('native provider exits expose fixed recovery copy for verified callbacks', 
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const { launcher, attempt, calls, emit } = fixture();
   const failures = [];
-  const run = (label) => launcher.start(attempt(label, { fail: (message) => failures.push(message) }));
+  const recommendations = [];
+  const run = (label) => launcher.start(attempt(label, { fail: (message, recommend) => {
+    failures.push(message);
+    recommendations.push(recommend);
+  } }));
   run('rejected');
   await flush();
   emit('Exit', {
@@ -161,6 +165,7 @@ test('native provider exits expose fixed recovery copy for verified callbacks', 
   await flush();
   assert.deepEqual(calls.slice(-2), [['reset', 'canceled'], ['settled', 'canceled']]);
   assert.equal(failures.length, 2);
+  assert.deepEqual(recommendations, [false, true]);
   assert.doesNotMatch(failures.join(' '), /private|INVALID_MFA|INSTITUTION_NO_LONGER_SUPPORTED/);
 });
 
@@ -253,7 +258,7 @@ test('the native button keeps its original options across renders and drops resu
   };
   const exports = {};
   new Function('require', 'exports', outputText)((id) => modules[id], exports);
-  const render = (props) => exports.LinkAccountButton(props).props.children[0].props;
+  const render = (props) => exports.LinkAccountButton(props).props.children.find((child) => child?.type === 'Button').props;
 
   render({ itemId: 'first-bank', onLinked: () => calls.push(['linked-first']) }).onPress();
   await flush();

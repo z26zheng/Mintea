@@ -745,6 +745,43 @@ test('a card statement starts compact and can review or restore the matching typ
     [{ type: 'credit', currency: 'CAD', balanceCents: 2523 }]);
 });
 
+test('a SimpleFIN destination inherits only currency and requires a bank or card choice', () => {
+  const entry = accountEntry('web', { previousRoute: 'import', fromStatement: '1', width: 320 });
+  entry.statementDestination.accountCreation.remember({
+    originatingRoute: 'import', viewer: 'viewer', householdId: 'home', revision: 0, sessionScope: entry.sessionScope,
+    currency: 'CAD',
+  });
+  entry.render();
+  const form = entry.render();
+  assert.equal(form('ModalHeader').title, 'Add SimpleFIN destination');
+  assert.equal(form('Cash or bank')['aria-checked'], false);
+  assert.equal(form('Credit card')['aria-checked'], false);
+  assert.equal(form('Investment'), undefined);
+  assert.equal(form('Account name').value, '');
+  assert.equal(form('Balance held (CAD)').value, '');
+  assert.equal(form('Balance held (CAD)').editable, false);
+  form('Account name').onChangeText('Travel card');
+  assert.equal(entry.render()('Add account').disabled, true);
+
+  form('Credit card').onPress();
+  let selected = entry.render();
+  assert.equal(selected('Amount owed (CAD)').value, '');
+  selected('Amount owed (CAD)').onChangeText('15.75');
+  selected('ManualCurrencyPicker').onSelect('USD');
+  selected = entry.render();
+  assert.equal(selected('Amount owed (USD)').value, '');
+  assert.equal(selected('Add account').disabled, true);
+  selected('Add account').onPress();
+  assert.deepEqual(entry.writes, []);
+  selected('Use preview currency').onPress();
+  selected = entry.render();
+  assert.equal(selected('Credit card')['aria-checked'], true);
+  assert.equal(selected('Amount owed (CAD)').value, '15.75');
+  selected('Add account').onPress();
+  assert.deepEqual(entry.writes.map(({ type, currency, balanceCents }) => ({ type, currency, balanceCents })),
+    [{ type: 'credit', currency: 'CAD', balanceCents: 1575 }]);
+});
+
 test('a same-revision return unlocks a verified statement form on its first render', () => {
   const entry = accountEntry('web', { previousRoute: 'import', fromStatement: '1', width: 320 });
   entry.statementDestination.accountCreation.remember({

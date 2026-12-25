@@ -65,10 +65,10 @@ const RECONNECTABLE = new Set([
   'error',
 ]);
 
-const unsupportedBankError = (code: unknown) => code === 'ITEM_NOT_SUPPORTED' || code === 'INSTITUTION_NO_LONGER_SUPPORTED';
+export const isUnsupportedPlaidLinkExit = (code: unknown) => code === 'ITEM_NOT_SUPPORTED' || code === 'INSTITUTION_NO_LONGER_SUPPORTED';
 
 export function isUnsupportedBankConnection(item: Pick<PlaidItemRow, 'status' | 'error_code'>): boolean {
-  return item.status !== 'good' && (unsupportedBankError(item.error_code) || item.error_code === 'SETUP_ACCOUNTS_UNSUPPORTED');
+  return item.status !== 'good' && (isUnsupportedPlaidLinkExit(item.error_code) || item.error_code === 'SETUP_ACCOUNTS_UNSUPPORTED');
 }
 
 export function isBalanceRefreshUnsupported(item: Pick<PlaidItemRow, 'status' | 'error_code'>): boolean {
@@ -90,7 +90,7 @@ export const BALANCE_REFRESH_UNAVAILABLE_DETAIL =
 
 /** Only fixed messages leave the SDK callback. */
 export function plaidLinkExitMessage(code: unknown): string {
-  if (unsupportedBankError(code)) return 'Plaid can’t sync this bank. You can import a statement from your bank.';
+  if (isUnsupportedPlaidLinkExit(code)) return 'Plaid can’t sync this bank. You can import a statement from your bank.';
   switch (code) {
     case 'PRODUCTS_NOT_SUPPORTED':
     case 'NO_ACCOUNTS':

@@ -36,16 +36,22 @@ export function LinkAccountButton({
   fitContent?: boolean;
   statementHelp?: boolean;
 }) {
-  const { error, localError, reviewConnections, exchangePending, differentBank, notice, isBusy, activeHere, phase, start, cancel } = useWebPlaidFlow();
+  const { error, localError, reviewConnections, exchangePending, recommendStatementImport, differentBank, notice, isBusy, activeHere, phase, start, cancel } = useWebPlaidFlow();
   const failure = !isBusy && phase === 'idle' ? (itemId ? localError : error) : null;
   const needsConnectionReview = !itemId && Boolean(failure && reviewConnections);
   const savingConnection = !itemId && exchangePending;
-  const showSetupActions = Boolean(beforeLink) && !savingConnection && !needsConnectionReview;
+  const preferImport = Boolean(failure && recommendStatementImport && (itemId || alternatives?.importCsv) &&
+    !savingConnection && !needsConnectionReview);
+  const showSetupActions = Boolean(beforeLink) && !savingConnection && !needsConnectionReview && !preferImport;
+  const failurePanel = failure && (!itemId || preferImport) ? <PlaidLinkFailure message={failure} alternatives={savingConnection ? undefined : alternatives}
+    reviewConnections={reviewConnections} differentBank={differentBank} showAlternativeActions={!showSetupActions}
+    preferImport={preferImport} /> : null;
   const link = (
     <View className={beforeLink ? 'gap-1.5 border-t border-ink-100 pt-3 dark:border-ink-800' : undefined}>
+      {preferImport ? failurePanel : null}
       {!needsConnectionReview || differentBank ? <Button
         label={!itemId && differentBank ? 'Connect a different bank' : label}
-        variant={variant}
+        variant={preferImport ? 'secondary' : variant}
         loading={isBusy}
         disabled={disabled || savingConnection}
         className={fitContent ? 'self-start' : undefined}
@@ -54,9 +60,8 @@ export function LinkAccountButton({
       {activeHere && (phase === 'preparing' || phase === 'open') ? (
         <Button label="Cancel bank connection attempt" variant="ghost" onPress={cancel} />
       ) : null}
-      {failure && itemId ? <Text accessibilityLiveRegion="polite" className="mt-2 text-sm text-negative">{failure}</Text> : null}
-      {failure && !itemId ? <PlaidLinkFailure message={failure} alternatives={savingConnection ? undefined : alternatives}
-        reviewConnections={reviewConnections} differentBank={differentBank} showAlternativeActions={!showSetupActions} /> : null}
+      {failure && itemId && !preferImport ? <Text accessibilityLiveRegion="polite" className="mt-2 text-sm text-negative">{failure}</Text> : null}
+      {!preferImport ? failurePanel : null}
       {savingConnection ? <PlaidConnectionSaving /> : null}
       {!failure && !savingConnection && description ? <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">{description}</Text> : null}
       {statementHelp && !itemId && !failure && !isBusy && !exchangePending && phase === 'idle' ? <PlaidStatementHelp /> : null}

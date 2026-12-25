@@ -21,7 +21,9 @@ import { CsvImportChecklist } from '../../components/CsvImportChecklist';
 import { CsvPurchaseOverlaps } from '../../components/CsvPurchaseOverlaps';
 import { CsvSourceAccountPicker } from '../../components/CsvSourceAccountPicker';
 import { RequireAuth } from '../../components/RequireAuth';
-import { SimplefinConnection, SimplefinStatementActions, simplefinAccountLabel, type SimplefinDestinations } from '../../components/SimplefinConnection';
+import {
+  SimplefinConnection, SimplefinStatementActions, simplefinAccountLabel, type SimplefinDestinationPreview, type SimplefinDestinations,
+} from '../../components/SimplefinConnection';
 import type { SimplefinPreviewAccount, SimplefinSnapshot } from '../../lib/simplefin';
 import { Button, Card, ErrorNotice, IconBadge, ModalHeader, Screen, SegmentedControl } from '../../components/ui';
 import { useDraftExit } from '../../components/useDraftExit';
@@ -690,17 +692,25 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     stageSourceChange({ ...sourceChange, phase: 'confirming' });
   }, [exit.confirmation, exit.confirmReset, focused, sourceChange]);
 
-  function addManualAccount(opener: unknown = manualAccountTrigger.current) {
-    if (activeRequest.current || accountEditorBlocked || bridge || !navigation.isFocused() || !isCurrentSession()) return;
+  function addManualAccount(opener: unknown = manualAccountTrigger.current, preview?: SimplefinDestinationPreview) {
+    if (activeRequest.current || accountEditorBlocked || bridge || !navigation.isFocused() || !isCurrentSession()) return false;
     const access = monitor.getSnapshot();
-    if (!scope || access.status !== 'ready' || access.revision !== revision) return;
+    if (!scope || access.status !== 'ready' || access.revision !== revision) return false;
+    if (preview) {
+      const { account, snapshot } = preview;
+      const latest = latestBridgeDestinations.current;
+      if (source || latest.state !== 'ready' || latest.currencies.includes(account.currency) ||
+          !snapshot.accounts.includes(account) || !isManualAccountCurrency(account.currency) ||
+          !account.transactions.length || account.transactions.length > CSV_IMPORT_ROW_LIMIT) return false;
+    }
     receipt.rememberStatement(readerId, householdId, revision, scope, source ? {
       source, columns, showColumns, sourceValue, confirmedSingleAccount, formats, mappings, sessionScope,
     } : null);
-    if (fileStatement) {
+    const destinationCurrency = fileStatement?.currency ?? preview?.account.currency;
+    if (destinationCurrency) {
       statementDestination.accountCreation.remember({
-        type: statementAccountType, currency: fileStatement.currency, originatingRoute: routeKey,
-        viewer: readerId, householdId, revision, sessionScope,
+        ...(fileStatement ? { type: statementAccountType } : {}),
+        currency: destinationCurrency, originatingRoute: routeKey, viewer: readerId, householdId, revision, sessionScope,
       });
     } else {
       statementDestination.accountCreation.clear(routeKey);
@@ -708,8 +718,9 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     if (Platform.OS !== 'web') Keyboard.dismiss();
     // Keep the editor restricted even if the private one-shot hint expires
     // before the account route mounts. The route carries only the origin flag.
-    openModal(fileStatement ? { pathname: '/account/new', params: { fromStatement: '1' } } : '/account/new',
+    openModal(destinationCurrency ? { pathname: '/account/new', params: { fromStatement: '1' } } : '/account/new',
       opener, () => destinationTrigger.current ?? manualAccountTrigger.current);
+    return true;
   }
 
   function recordMapping(sourceKey: string | undefined, destination: CsvImportDestination, outcome?: CsvImportOutcome) {
@@ -1090,9 +1101,8 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                   {!source ? <SimplefinConnection disabled={exitBusy || profileUnavailable || !!exit.confirmation}
                     destinations={bridgeDestinationState}
                     isAccessCurrent={bridgeAccessIsCurrent}
-                    onAddDestination={accountEditorBlocked ? undefined : (opener) => {
-                      if (bridgeAccessIsCurrent()) addManualAccount(opener);
-                    }}
+                    onAddDestination={accountEditorBlocked ? undefined : (opener, preview) =>
+                      bridgeAccessIsCurrent() && addManualAccount(opener, preview)}
                     onBusyChange={setBridgeBusy} onChoose={chooseBridgeAccount} /> : null}
                 </Card>
                 <Card className="min-w-0 gap-4 p-5 lg:flex-1">

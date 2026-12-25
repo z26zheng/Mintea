@@ -611,6 +611,68 @@ test('eligible currencies and manual account setup are available before an appro
   assert.deepEqual(calls, ['status']);
 });
 
+test('a useful mismatched preview offers currency setup and still observes the hourly refresh', async (t) => {
+  const actions = [];
+  const eligible = { ...account, name: 'Fictional Canadian card', currency: 'CAD' };
+  const empty = { ...account, name: 'Empty history', currency: 'EUR', transactions: [] };
+  const oversized = { ...account, name: 'Large history', currency: 'GBP',
+    transactions: Array(CSV_IMPORT_ROW_LIMIT + 1).fill(account.transactions[0]) };
+  const result = { ...status, refreshAfter: new Date(Date.now() + 60_000).toISOString() };
+  const app = harness(async (_name, { body }) => {
+    actions.push(body.action);
+    if (body.action === 'read') return ok({ ...result,
+      snapshot: { accounts: [eligible, empty, oversized], warnings: [], skippedPendingCount: 0 } });
+    return ok(actions.includes('read') ? result : status);
+  });
+  app.ui.platform = 'web';
+  app.ui.destinations = { state: 'ready', currencies: ['USD'] };
+  const openings = [];
+  app.ui.onAddDestination = (opener, preview) => { openings.push({ opener, preview }); return true; };
+  t.after(() => {
+    if (app.ui.buttons.has('Close SimpleFIN')) app.press('Close SimpleFIN');
+    app.render();
+  });
+  app.render();
+  app.press('Open SimpleFIN');
+  app.render();
+  await app.settle();
+  app.press('Preview transactions');
+  await app.settle();
+
+  const label = 'Add a CAD manual account';
+  const mismatch = app.ui.buttons.get(label);
+  assert.ok(mismatch);
+  assert.equal(app.ui.buttons.has('Add a EUR manual account'), false);
+  assert.equal(app.ui.buttons.has('Add a GBP manual account'), false);
+  assert.match(app.ui.text.join(' '), /clears this preview for privacy.*hourly refresh/);
+  assert.deepEqual(openings, []);
+
+  app.ui.destinations = { state: 'ready', currencies: ['USD', 'CAD'] };
+  app.render();
+  mismatch.onPress({ currentTarget: {} });
+  assert.deepEqual(openings, []);
+  assert.equal(app.ui.buttons.has(label), false);
+  assert.ok(app.ui.buttons.has('Review this account'));
+
+  app.ui.destinations = { state: 'ready', currencies: ['USD'] };
+  app.render();
+  const target = {};
+  app.ui.buttons.get(label).onPress({ currentTarget: target });
+  app.render();
+  assert.deepEqual(openings.map(({ opener, preview }) => [opener, preview.account]), [[target, eligible]]);
+  assert.equal(app.ui.buttons.has(label), false);
+  assert.doesNotMatch(app.ui.text.join(' '), /Fictional Canadian card/);
+  mismatch.onPress({ currentTarget: target });
+  assert.equal(openings.length, 1);
+
+  app.press('Open SimpleFIN');
+  app.render();
+  await app.settle();
+  assert.equal(app.ui.buttons.get('Preview transactions').disabled, true);
+  assert.match(app.ui.text.join(' '), /Refresh available/);
+  assert.deepEqual(actions, ['status', 'read', 'status']);
+});
+
 test('browser window blur aborts an open preview even when the tab stays visible', async () => {
   let finishRead;
   let readSignal;

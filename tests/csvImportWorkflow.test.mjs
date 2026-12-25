@@ -424,6 +424,32 @@ test('SimpleFIN uses the existing manual account editor without requesting a pre
   assert.deepEqual(view.requests, []);
 });
 
+test('SimpleFIN adds a mismatched destination with only a scoped currency hint', () => {
+  const view = workflow([account]);
+  const accountPreview = { name: 'Private preview name', currency: 'CAD', balanceCents: 12345,
+    transactions: [{ date: '2026-12-20', amountCents: -120, description: 'Private preview purchase' }] };
+  const snapshot = { accounts: [accountPreview] };
+  const setup = view.show().bridge.onAddDestination;
+  const opener = {};
+  assert.equal(setup(opener, { account: accountPreview, snapshot: { accounts: [] } }), false);
+  view.setAccessStatus('checking');
+  assert.equal(setup(opener, { account: accountPreview, snapshot }), false);
+  view.setAccessStatus('ready');
+  view.accountRead.isFetching = true;
+  view.show();
+  assert.equal(setup(opener, { account: accountPreview, snapshot }), false);
+  view.accountRead.isFetching = false;
+  view.show();
+  assert.deepEqual(view.modalOpeners, []);
+  assert.equal(setup(opener, { account: accountPreview, snapshot }), true);
+  assert.deepEqual(view.modalOpeners[0].href, { pathname: '/account/new', params: { fromStatement: '1' } });
+  assert.equal(view.modalOpeners[0].opener, opener);
+  const hint = view.takeAccountSuggestion();
+  assert.equal(hint.currency, 'CAD');
+  assert.deepEqual(Object.keys(hint).sort(), ['currency', 'householdId', 'originatingRoute', 'revision', 'sessionScope', 'viewer']);
+  assert.deepEqual(view.requests, []);
+});
+
 test('SimpleFIN previews select only matching member-owned manual accounts and require review before posting', async () => {
   const family = { ...account, id: 'family', visibility: 'family' };
   const other = { ...family, id: 'other', owner_user_id: 'partner' };
