@@ -780,6 +780,46 @@ test('a same-revision return unlocks a verified statement form on its first rend
     [{ currency: 'CAD', balanceCents: 1950 }]);
 });
 
+test('statement setup offers a profile retry and restores a draft only in the same household', () => {
+  for (const paused of [true, false]) {
+    for (const changed of [true, false]) {
+      const entry = accountEntry('web', { previousRoute: 'import', fromStatement: '1' });
+      entry.statementDestination.accountCreation.remember({
+        originatingRoute: 'import', viewer: 'viewer', householdId: 'home', revision: 0, sessionScope: entry.sessionScope,
+        type: 'credit', currency: 'CAD',
+      });
+      entry.render();
+      const first = entry.render();
+      first('Account name').onChangeText('Travel card');
+      first('Amount owed (CAD)').onChangeText('23.12');
+      const save = entry.render()('Add account');
+      Object.assign(entry.profile, { isPaused: paused, isSuccess: paused, isError: !paused });
+      const blocked = entry.render();
+      assert.equal(blocked('Account name'), undefined);
+      assert.equal(blocked('Add account'), undefined);
+      save.onPress();
+      assert.deepEqual(entry.writes, []);
+      const notice = blocked('ErrorNotice');
+      assert.match(notice.message, paused ? /Reconnect/ : /Could not load/);
+      notice.onRetry();
+      assert.deepEqual(entry.retries, ['profile']);
+      Object.assign(entry.profile, { isPaused: false, isSuccess: true, isError: false });
+      if (changed) entry.profile.data.household_id = 'other';
+      const retried = entry.render();
+      if (changed) {
+        assert.match(retried('ErrorNotice').message, /Account access changed/);
+        assert.equal(retried('Account name'), undefined);
+        assert.equal(retried('Add account'), undefined);
+      } else {
+        assert.equal(retried('Account name').value, 'Travel card');
+        assert.equal(retried('Amount owed (CAD)').value, '23.12');
+        assert.equal(retried('Add account').disabled, false);
+      }
+      assert.deepEqual(entry.writes, []);
+    }
+  }
+});
+
 test('statement setup rejects stale review and save presses after sign-out or a household access change', async () => {
   const start = (platform) => {
     const entry = accountEntry(platform, { previousRoute: 'import', fromStatement: '1', width: 320 });
