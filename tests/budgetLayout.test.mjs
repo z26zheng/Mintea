@@ -64,8 +64,8 @@ function budgetView(name, overrides = {}, exportName = name, directory = budgetC
   const fields = new Map();
   let dialog;
   let index;
-  const button = ({ label, accessibilityLabel, children, onPress, disabled, accessibilityState, accessibilityHint, variant, className }) => {
-    buttons.set(accessibilityLabel ?? label ?? children?.props?.children, { disabled, onPress, accessibilityState, accessibilityHint, variant, className });
+  const button = ({ label, accessibilityLabel, children, onPress, disabled, accessibilityState, accessibilityHint, variant, className, ref }) => {
+    buttons.set(accessibilityLabel ?? label ?? children?.props?.children, { disabled, onPress, accessibilityState, accessibilityHint, variant, className, ...(ref ? { ref } : {}) });
     return children ?? label;
   };
   const modules = {
@@ -1443,6 +1443,7 @@ function recurringContributionPlanner() {
     },
   };
   const view = budgetView('SavingsContributionPlan', {
+    '../DialogFocusReturn': { DialogFocusReturn: ({ section }) => { data.checkTarget = section; return null; } },
     '@mintea/core': {
       ...planning, formatBudgetAmount: budget.formatBudgetAmount, formatFullDate, formatMoney,
       isSavingsSyncUnavailable: () => false, profileQuery: () => ({ queryKey: ['profile'] }), syncedSavingsGoalsKey: () => ['goals'],
@@ -1649,6 +1650,9 @@ test('a lost contribution schedule write or stalled refresh releases the dialog 
   assert.match(view.render(), /Couldn’t confirm this change.*Check current plan/);
   assert.equal(view.buttons.has('Save contribution plan'), false);
   assert.equal(view.buttons.get(manageContribution).disabled, true);
+  assert.ok(view.data.checkTarget);
+  assert.equal(view.buttons.get('Check current plan').ref, view.data.checkTarget);
+  assert.equal(view.buttons.get('Check current plan').disabled, false);
 
   const staleRefresh = Promise.withResolvers();
   view.data.invalidate = () => staleRefresh.promise;
@@ -1694,6 +1698,8 @@ test('a stalled contribution plan read aborts and a server arrears rejection req
   await setImmediate();
   assert.match(view.render(), /Record or skip the due contributions before changing the plan.*Check current plan/);
   assert.equal(view.buttons.get(manageContribution).disabled, true);
+  assert.ok(view.data.checkTarget);
+  assert.equal(view.buttons.get('Check current plan').ref, view.data.checkTarget);
 });
 
 test('Family savings offers setup for a verified empty audience and goal creation when a recipient is available', () => {
