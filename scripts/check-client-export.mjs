@@ -192,22 +192,54 @@ function parsePage(html, scriptingEnabled = true) {
   return require('parse5').parse(html, { scriptingEnabled });
 }
 
+function unavailableMarkup(tag, attributes, mount = false) {
+  const style = attributes.get('style');
+  // The public resource copy is unstyled. A viewport minimum on the Expo
+  // container is harmless. Other inline rules would require CSS evaluation.
+  const sizedMount = mount && /^min-height\s*:\s*100vh\s*;?$/i.test(style?.trim() ?? '');
+  return tag === 'audio' || tag === 'video' || attributes.has('hidden') || attributes.has('inert') ||
+    (style !== undefined && !sizedMount) || attributes.has('popover') ||
+    attributes.get('aria-hidden')?.trim().toLowerCase() === 'true' ||
+    ((tag === 'dialog' || tag === 'details') && !attributes.has('open'));
+}
+
+const htmlNamespace = 'http://www.w3.org/1999/xhtml';
+
+function hasUsableAppRoot(document) {
+  // Expo uses getElementById. A hidden or foreign element with the same ID
+  // can intercept the mount even if another, visible div follows it.
+  // Template contents live in a separate fragment outside childNodes.
+  const stack = [document];
+  let mount;
+  while (stack.length) {
+    const node = stack.pop();
+    if (node.attrs?.some(({ name, value, namespace }) => !namespace && name === 'id' && value === 'root')) {
+      if (mount || node.tagName !== 'div') return false;
+      mount = node;
+    }
+    for (const child of node.childNodes ?? []) stack.push(child);
+  }
+  if (!mount) return false;
+  for (let node = mount; node?.tagName; node = node.parentNode) {
+    if (node.namespaceURI !== htmlNamespace || unavailableMarkup(node.tagName,
+      new Map(node.attrs.map(({ name, value }) => [name, value])), node === mount)) return false;
+  }
+  return true;
+}
+
 function* htmlElements(root, visibleOnly = false) {
   const stack = [...root.childNodes].reverse();
   while (stack.length) {
     const node = stack.pop();
     if (!node.tagName) continue;
-    const html = node.namespaceURI === 'http://www.w3.org/1999/xhtml';
+    const html = node.namespaceURI === htmlNamespace;
     const tag = node.tagName;
     const attributes = new Map(node.attrs.map(({ name, value }) => [name, value]));
     // The generated instructions are plain HTML with a style block. Exclude
     // foreign subtrees (including nested foreignObject HTML), media fallback
     // and containers whose visibility would require CSS or user interaction.
     if (html && tag === 'template') continue;
-    if (visibleOnly && (!html || tag === 'audio' || tag === 'video' ||
-        attributes.has('hidden') || attributes.has('inert') || attributes.has('style') ||
-        attributes.has('popover') || attributes.get('aria-hidden')?.trim().toLowerCase() === 'true' ||
-        ((tag === 'dialog' || tag === 'details') && !attributes.has('open')))) continue;
+    if (visibleOnly && (!html || unavailableMarkup(tag, attributes))) continue;
     if (html) yield { node, tag, attributes };
     for (let i = node.childNodes.length - 1; i >= 0; i--) stack.push(node.childNodes[i]);
   }
@@ -290,12 +322,12 @@ function checkWebPages(directory, env, files, styles, entries, { origin, contact
   }
 }
 
-function publishedAppEntries(html, pageUrl, path) {
+function publishedAppEntries(document, pageUrl, path) {
   const counts = { script: 0, style: 0 };
   const entries = [];
   let hasScript = false;
   let hasStylesheet = false;
-  for (const { tag, attributes } of htmlElements(parsePage(html))) {
+  for (const { tag, attributes } of htmlElements(document)) {
     if (!['base', 'link', 'script'].includes(tag)) continue;
     if (tag === 'base' && attributes.has('href')) {
       throw new Error(`The published ${path} page changes the base URL for app assets.`);
@@ -423,9 +455,8 @@ export async function checkPublishedStorePages(env, request = fetch) {
     }
     // The signed-out response only needs the SPA shell. The client guards
     // the review and handles sign-in after loading at this exact address.
-    const hasAppRoot = !deletionReview || Array.from(htmlElements(parsePage(html), true)).some(({ tag, attributes }) =>
-      tag === 'div' && attributes.get('id') === 'root');
-    return { path, hasAppRoot, ...publishedAppEntries(html, pageUrl, path) };
+    const document = parsePage(html);
+    return { path, hasAppRoot: hasUsableAppRoot(document), ...publishedAppEntries(document, pageUrl, path) };
   }));
 
   const [home] = pages;
@@ -437,7 +468,7 @@ export async function checkPublishedStorePages(env, request = fetch) {
       throw new Error('The published ' + path + ' page does not load the same web client as Home.');
     }
     if (!hasAppRoot) {
-      throw new Error('The published ' + path + ' page is missing the web app root.');
+      throw new Error('The published ' + path + ' page must have one usable web app root.');
     }
   }
   const assets = new Map();

@@ -256,6 +256,33 @@ test('rejects a deletion review URL that does not serve the signed-out Mintea cl
   }
 });
 
+test('the public pages and deletion review have one reachable Expo mount point with scripts enabled', async () => {
+  const verify = (target, root) => checkPublishedStorePages(settings, async (url) => {
+    const path = new URL(url).pathname;
+    if (!routes.includes(path)) return asset(path);
+    const page = markup(path);
+    return html(path === target ? page.replace('<div id="root"></div>', root) : page);
+  });
+  for (const path of routes) {
+    const mount = '<div id="root"></div>';
+    for (const invalid of [
+      '', '<div hidden id="root"></div>' + mount,
+      '<svg id="root"></svg>' + mount,
+      '<span id="root"></span>' + mount,
+      '<template id="root"></template>' + mount,
+      '<div hidden>' + mount + '</div>',
+      '<svg><foreignObject>' + mount + '</foreignObject></svg>',
+      '<div style="min-height:100vh;display:none" id="root"></div>',
+      '<details>' + mount + '</details>',
+      '<div inert>' + mount + '</div>',
+    ]) {
+      await assert.rejects(verify(path, invalid), (error) => error.message.includes(path) && /web app root/.test(error.message));
+    }
+    await verify(path, '<template>' + mount + '</template><noscript>' + mount + '</noscript>' + mount);
+    await verify(path, '<div id="root" style="min-height: 100vh;"></div>');
+  }
+});
+
 test('inert markup and quoted strings cannot supply canonical metadata, public contact or a deletion review', async () => {
   const cases = [
     [/<link rel="canonical"[^>]*>/, /canonical/],
