@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
+import Constants from 'expo-constants';
 import { useIsFocused, useNavigation } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Platform, Text, View } from 'react-native';
@@ -7,7 +8,7 @@ import { CSV_IMPORT_ROW_LIMIT, formatExactMoney, formatFullDate, profileQuery, t
 import { useAuth } from '../lib/auth';
 import { withQueryDeadline } from '../lib/requestDeadline';
 import {
-  requestSimplefin, SimplefinClientError, simplefinWarningCopy,
+  allowsSimplefinActivity, requestSimplefin, SimplefinClientError, simplefinWarningCopy, startsSimplefinActivity,
   type SimplefinAction, type SimplefinPreviewAccount, type SimplefinResult, type SimplefinScope, type SimplefinSnapshot,
 } from '../lib/simplefin';
 import { PublicResourceLink } from './PublicResources';
@@ -36,6 +37,8 @@ const deadlineCopy: Record<SimplefinAction['action'], string> = {
   forget: 'Could not confirm that Mintea forgot the connection. Check the connection before continuing.',
 };
 
+const canStartActivity = () => allowsSimplefinActivity(Platform.OS, Constants.expoConfig?.extra?.nativeSimplefin);
+
 export function simplefinAccountLabel(account: SimplefinPreviewAccount, snapshot: SimplefinSnapshot) {
   const { name, currency, transactions } = account;
   const count = transactions.length;
@@ -52,6 +55,7 @@ export function SimplefinStatementActions({ snapshot, account, currencies, disab
   onChange: (account: SimplefinPreviewAccount) => void; onClear: () => void;
 }) {
   const [expanded, setExpanded] = useState(false);
+  if (!canStartActivity()) return <Button label="Clear SimpleFIN preview" variant="ghost" disabled={disabled} onPress={onClear} />;
   const alternatives = snapshot.accounts.filter((candidate) => candidate !== account && candidate.transactions.length &&
     candidate.transactions.length <= CSV_IMPORT_ROW_LIMIT && currencies.includes(candidate.currency));
   return (
@@ -61,10 +65,10 @@ export function SimplefinStatementActions({ snapshot, account, currencies, disab
       {snapshot.warnings.some((warning) => warning !== 'unsupported_currency') ?
         <Text className={detail}>SimpleFIN reported a problem. Some transactions or accounts may be missing.</Text> : null}
       {alternatives.length ? <Button label={expanded ? 'Hide other accounts' : 'Review another SimpleFIN account'}
-        variant="secondary" disabled={disabled} onPress={() => setExpanded(!expanded)} /> : null}
+        variant="secondary" disabled={disabled} onPress={() => { if (canStartActivity()) setExpanded(!expanded); }} /> : null}
       {expanded ? alternatives.map((candidate) => (
         <Button key={snapshot.accounts.indexOf(candidate)} label={simplefinAccountLabel(candidate, snapshot)}
-          variant="secondary" disabled={disabled} onPress={() => onChange(candidate)} />
+          variant="secondary" disabled={disabled} onPress={() => { if (canStartActivity()) onChange(candidate); }} />
       )) : null}
       <Button label="Clear SimpleFIN preview" variant="ghost" disabled={disabled} onPress={onClear} />
     </View>
@@ -75,6 +79,7 @@ export function SimplefinConnection({ disabled, onChoose, onBusyChange, destinat
   const { client, session, sessionScope, queryViewer, mfaStatus, isSigningOut, retainingSession, isCurrentSession } = useAuth();
   const focused = useIsFocused();
   const navigation = useNavigation();
+  const activityAllowed = canStartActivity();
   const ownerId = session?.user.id;
   const ready = Boolean(ownerId && ownerId === queryViewer && mfaStatus === 'ready' && !isSigningOut && !retainingSession);
   const [panel, setPanel] = useState<OpenPanel | null>(null);
@@ -144,15 +149,17 @@ export function SimplefinConnection({ disabled, onChoose, onBusyChange, destinat
   return (
     <View className="gap-2 border-t border-ink-200 pt-4 dark:border-ink-800">
       <Text accessibilityRole="header" aria-level={3} className={balanceHeading}>SimpleFIN Bridge</Text>
-      {!visible ? <Text className={detail}>For existing subscribers to this separate paid service. File imports are free.</Text> : null}
-      {!visible || householdChanged ? <Button label="Open SimpleFIN" variant="secondary" disabled={disabled || !ready || !focused} onPress={open} />
+      {!visible ? <Text className={detail}>{activityAllowed ? 'For existing subscribers to this separate paid service. File imports are free.'
+        : 'Check or forget existing access. File imports are free.'}</Text> : null}
+      {!visible || householdChanged ? <Button label={activityAllowed ? 'Open SimpleFIN' : 'Manage SimpleFIN connection'}
+        variant="secondary" disabled={disabled || !ready || !focused} onPress={open} />
         : <>
           {householdId && ownerId ? <ConnectionPanel key={panel.revision}
             client={client} scope={{ ownerId, householdId }} signal={panel.controller.signal}
             isCurrent={isPanelCurrent} disabled={disabled} onBusyChange={onBusyChange}
             destinations={destinations}
             onChoose={(account, snapshot) => {
-              if (disabled || !isPanelCurrent() || !onChoose(account, snapshot)) return false;
+              if (disabled || !canStartActivity() || !isPanelCurrent() || !onChoose(account, snapshot)) return false;
               close();
               return true;
             }} />
@@ -173,25 +180,35 @@ function ConnectionPanel({ client, scope, signal, isCurrent, disabled, onBusyCha
 }) {
   const [result, setResult] = useState<SimplefinResult | null>(null);
   const [token, setToken] = useState('');
-  const [notice, setNotice] = useState<{ message: string; error?: boolean } | null>(null);
+  const [notice, setNotice] = useState<{ message: string; error?: boolean; action?: SimplefinAction['action'] } | null>(null);
   const [forgetReview, setForgetReview] = useState<ForgetReview | null>(null);
   const [busy, setBusy] = useState<SimplefinAction['action'] | null>(null);
   const [clock, setClock] = useState(Date.now);
   const working = useRef(false);
+  const activeActivity = useRef<AbortController | null>(null);
   const activeForget = useRef<ForgetReview | null>(null);
   const current = useRef({ isCurrent, disabled, onBusyChange, result, destinations });
   current.current = { isCurrent, disabled, onBusyChange, result, destinations };
   const destinationCurrencies = destinations.state === 'ready' ? destinations.currencies : [];
   const hasDestination = destinationCurrencies.length > 0;
+  const activityAllowed = canStartActivity();
+  const activityAccess = useRef({ allowed: activityAllowed });
+  if (activityAccess.current.allowed !== activityAllowed) activityAccess.current = { allowed: activityAllowed };
+  const activityView = activityAccess.current;
+  const canStartCurrentActivity = () => activityAccess.current === activityView && canStartActivity();
 
   useEffect(() => {
-    if (hasDestination) return;
+    if (activityAllowed && hasDestination) return;
     setToken('');
+    if (!activityAllowed) {
+      activeActivity.current?.abort();
+      setNotice((previous) => previous?.action && startsSimplefinActivity(previous.action) ? null : previous);
+    }
     // A same-session background refresh temporarily hides the preview.
     // Dropping it here could cost the reader another hourly Bridge request.
-    if (destinations.state === 'refreshing') return;
+    if (activityAllowed && destinations.state === 'refreshing') return;
     setResult((previous) => previous?.snapshot ? { ...previous, snapshot: null } : previous);
-  }, [hasDestination, destinations.state]);
+  }, [activityAllowed, hasDestination, destinations.state]);
 
   function canAct() {
     return !working.current && !current.current.disabled && !signal.aborted && current.current.isCurrent();
@@ -203,19 +220,26 @@ function ConnectionPanel({ client, scope, signal, isCurrent, disabled, onBusyCha
   }
 
   function canUseSnapshot(snapshot: SimplefinSnapshot) {
-    return canAct() && !activeForget.current && snapshot === current.current.result?.snapshot;
+    return canStartCurrentActivity() && canAct() && !activeForget.current && snapshot === current.current.result?.snapshot;
   }
 
   async function run(request: SimplefinAction) {
-    if (!canAct()) return;
+    const startsActivity = startsSimplefinActivity(request.action);
+    if (!canAct() || (startsActivity && !canStartCurrentActivity())) return;
     const { result: verified, destinations: latestDestinations } = current.current;
     if ((request.action === 'read' || request.action === 'forget') &&
         request.connectionId !== verified?.connectionId) return;
     if (request.action !== 'forget' && activeForget.current) return;
-    if ((request.action === 'claim' || request.action === 'read') &&
+    if (startsActivity &&
         (!verified?.enabled || latestDestinations.state !== 'ready' || !latestDestinations.currencies.length)) return;
     if (request.action === 'claim' && (verified?.connectionId || verified?.claimState === 'pending')) return;
     if (request.action === 'read' && verified?.refreshAfter && Date.parse(verified.refreshAfter) > Date.now()) return;
+    const controller = startsActivity ? new AbortController() : null;
+    const abort = () => controller?.abort();
+    if (controller) {
+      activeActivity.current = controller;
+      signal.addEventListener('abort', abort, { once: true });
+    }
     working.current = true;
     setBusy(request.action);
     current.current.onBusyChange?.(true);
@@ -224,12 +248,12 @@ function ConnectionPanel({ client, scope, signal, isCurrent, disabled, onBusyCha
     if (request.action !== 'status') setResult((previous) => previous && { ...previous, snapshot: null });
     showForgetReview(null);
     try {
-      const answer = await withQueryDeadline(signal,
-        (requestSignal) => requestSimplefin(client, scope, request, requestSignal), deadlineCopy[request.action]);
+      const answer = await withQueryDeadline(controller?.signal ?? signal,
+        (requestSignal) => requestSimplefin(client, scope, request, requestSignal, canStartCurrentActivity()), deadlineCopy[request.action]);
       if (!signal.aborted && current.current.isCurrent()) {
         const liveDestinations = current.current.destinations;
-        const keepPreview = liveDestinations.state === 'refreshing' ||
-          (liveDestinations.state === 'ready' && liveDestinations.currencies.length > 0);
+        const keepPreview = canStartCurrentActivity() && (liveDestinations.state === 'refreshing' ||
+          (liveDestinations.state === 'ready' && liveDestinations.currencies.length > 0));
         setResult(answer.snapshot && !keepPreview
           ? { ...answer, snapshot: null } : answer);
         setClock(Date.now());
@@ -242,14 +266,21 @@ function ConnectionPanel({ client, scope, signal, isCurrent, disabled, onBusyCha
         if (request.action === 'forget') {
           setResult(null);
           setNotice({ error: true, message: deadlineCopy.forget });
+        } else if (startsActivity && (!canStartCurrentActivity() || controller?.signal.aborted)) {
+          setResult(null);
+          setNotice({ error: true, message: 'Check the connection to verify the result of your last request.' });
         } else {
           const failure = error instanceof SimplefinClientError ? error :
             new SimplefinClientError(deadlineCopy[request.action], request.action !== 'status');
           if (failure.checkStatus) setResult(null);
-          setNotice({ error: true, message: failure.message });
+          setNotice({ error: true, action: request.action, message: failure.message });
         }
       }
     } finally {
+      if (controller) {
+        signal.removeEventListener('abort', abort);
+        if (activeActivity.current === controller) activeActivity.current = null;
+      }
       if (working.current) {
         working.current = false;
         current.current.onBusyChange?.(false);
@@ -272,7 +303,7 @@ function ConnectionPanel({ client, scope, signal, isCurrent, disabled, onBusyCha
   }, [signal]);
 
   const refreshTime = result?.refreshAfter ? Date.parse(result.refreshAfter) : 0;
-  const waiting = refreshTime > clock;
+  const waiting = activityAllowed && refreshTime > clock;
   useEffect(() => {
     if (!waiting) return;
     const timer = setTimeout(() => setClock(Date.now()), Math.min(2_147_483_647, Math.max(1, refreshTime - Date.now())));
@@ -281,20 +312,22 @@ function ConnectionPanel({ client, scope, signal, isCurrent, disabled, onBusyCha
 
   const stopped = disabled || busy !== null;
   const connectionId = result?.connectionId;
-  const snapshot = hasDestination ? result?.snapshot : null;
+  const snapshot = activityAllowed && hasDestination ? result?.snapshot : null;
+  const visibleNotice = notice?.action && startsSimplefinActivity(notice.action) && !activityAllowed ? null : notice;
   return (
     <View className="gap-3">
-      {notice ? notice.error ? <ErrorNotice message={notice.message} /> :
-        <Text accessibilityLiveRegion="polite" className={detail}>{notice.message}</Text> : null}
+      {visibleNotice ? visibleNotice.error ? <ErrorNotice message={visibleNotice.message} /> :
+        <Text accessibilityLiveRegion="polite" className={detail}>{visibleNotice.message}</Text> : null}
       {result?.claimState ? <Text accessibilityLiveRegion="polite" className={detail}>
-        {result.claimState === 'pending'
+        {!activityAllowed ? 'Check the connection again to verify your earlier request.' : result.claimState === 'pending'
           ? 'Setup may still be finishing. Wait a minute, then check the connection. Don’t submit the token again.'
           : 'Mintea couldn’t confirm setup. Revoke the previous authorization in SimpleFIN before creating a new token.'}
       </Text> : null}
-      {!result || result.claimState === 'pending' ? <Button label="Check connection" variant="secondary" onPress={() => void run({ action: 'status' })}
+      {!result || result.claimState === 'pending' || (!activityAllowed && result.claimState) ? <Button label="Check connection" variant="secondary" onPress={() => void run({ action: 'status' })}
         disabled={stopped} loading={busy === 'status'} /> : null}
       {result && !result.enabled ? <Text className={detail}>SimpleFIN is currently unavailable in this workspace.</Text> : null}
-      {result?.enabled && !hasDestination ? (
+      {result && !activityAllowed ? <Text className={detail}>Use a statement file to import transactions on this device.</Text> : null}
+      {activityAllowed && result?.enabled && !hasDestination ? (
         destinations.state === 'loading' || destinations.state === 'refreshing' ? <Text accessibilityLiveRegion="polite" className={detail}>Checking destination accounts…</Text>
           : destinations.state === 'unavailable' ? <ErrorNotice message="Could not verify destination accounts."
             onRetry={stopped ? undefined : destinations.retry} />
@@ -302,17 +335,19 @@ function ConnectionPanel({ client, scope, signal, isCurrent, disabled, onBusyCha
               SimpleFIN needs a matching manual bank or card account you own. For a linked account, import a statement into the existing account.
             </Text>
       ) : null}
-      {result?.enabled && hasDestination && !connectionId && result.claimState !== 'pending' ? <>
+      {activityAllowed && result?.enabled && hasDestination && !connectionId && result.claimState !== 'pending' ? <>
         {Platform.OS === 'web' ? <PublicResourceLink href={bridge} label="Manage an existing SimpleFIN account" /> : null}
         <Text className={detail}>Mintea saves encrypted read-only access until you disconnect. Only you can request a preview. No transfers or automatic imports.</Text>
-        <Field label="One-time SimpleFIN setup token" value={token} onChangeText={setToken} secureTextEntry
+        <Field label="One-time SimpleFIN setup token" value={token} onChangeText={(value) => {
+          if (canStartCurrentActivity() && canAct()) setToken(value);
+        }} secureTextEntry
           autoComplete="off" textContentType="none" autoCapitalize="none" autoCorrect={false}
           maxLength={2048} editable={!stopped} />
         <Button label="Connect SimpleFIN" variant="secondary" disabled={stopped || !token.trim()}
           loading={busy === 'claim'} onPress={() => void run({ action: 'claim', setupToken: token })} />
       </> : null}
       {connectionId ? <>
-        {result.enabled && hasDestination ? <View className="gap-2">
+        {activityAllowed && result.enabled && hasDestination ? <View className="gap-2">
           <Text className={detail}>{snapshot
             ? 'Review all accounts from this preview before leaving Import. Balances stay unchanged.'
             : 'Preview 30 days of posted transactions. Each attempt uses the hourly refresh, even if interrupted. You can still import files.'}</Text>

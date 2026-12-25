@@ -481,23 +481,41 @@ const privacy: readonly GuideTopic[] = [
 ];
 
 export const guides = { help, privacy };
+const connectionManagementGuides = {
+  help: help.map((entry) => {
+    if (entry.id === 'unsupported-bank') return { ...entry, paragraphs: [
+      entry.paragraphs[0]!, 'Review the transactions and possible duplicates before importing.',
+    ] };
+    if (entry.id === 'simplefin') return { ...entry, title: 'How do I manage existing SimpleFIN access?', paragraphs: [
+      'Statement files are free to import. To check saved SimpleFIN access, open Import and choose Manage SimpleFIN connection.',
+      'Choose Forget SimpleFIN connection to remove access from Mintea, then revoke access separately in SimpleFIN.',
+    ] };
+    return entry;
+  }),
+  privacy: privacy.map((entry) => entry.id === 'simplefin-data' ? { ...entry, paragraphs: [
+    'Any saved SimpleFIN connection belongs to you in your current household. Mintea stores its read-only credential encrypted on the server.',
+    'Previously imported transactions stay in the selected Mintea account. People with access to a shared account can see transactions saved there.',
+    'Open Manage SimpleFIN connection in Import to check or forget access. Leaving your current household or deleting your account also removes the saved credential. Revoke access separately in SimpleFIN.',
+  ] } : entry),
+};
 const normalize = (value: string) => value.toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '')
   .replace(/[’']/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
 const filler = new Set(['a', 'an', 'and', 'can', 'do', 'does', 'for', 'how', 'i', 'is', 'mintea', 'my', 'the', 'to', 'what', 'why']);
 const aliasFiller = new Set([...filler, 'as', 'from', 'me', 'of', 'on', 'please', 'with']);
 const aliasPhrase = (text: string) => text.split(' ').filter((word) => !aliasFiller.has(word)).join(' ');
-const index = new Map([...help, ...privacy].map((entry) => [entry, {
+const index = new Map([...help, ...privacy, ...connectionManagementGuides.help, ...connectionManagementGuides.privacy].map((entry) => [entry, {
   title: normalize(entry.title).split(' '),
   terms: normalize([entry.group, entry.aliases, ...entry.paragraphs].join(' ')).split(' '),
   exactAliases: entry.exactAliases?.map((alias) => aliasPhrase(normalize(alias))),
 }]));
 
-export function guideResults(kind: GuideKind, value: string) {
+export function guideResults(kind: GuideKind, value: string, simplefinActivityAllowed = true) {
+  const available = simplefinActivityAllowed ? guides : connectionManagementGuides;
   const query = normalize(value);
-  if (!query) return value.trim() ? [] : guides[kind];
+  if (!query) return value.trim() ? [] : available[kind];
   const words = query.split(' ').filter((word) => !filler.has(word));
-  if (!words.length) return guides[kind];
-  const topics = kind === 'help' ? [...help, ...privacy] : privacy;
+  if (!words.length) return available[kind];
+  const topics = kind === 'help' ? [...available.help, ...available.privacy] : available.privacy;
   const phrase = aliasPhrase(query);
   return topics.flatMap((entry) => {
     const { title, terms, exactAliases } = index.get(entry)!;
@@ -513,6 +531,7 @@ export function guideResults(kind: GuideKind, value: string) {
   }).sort((a, b) => b.score - a.score).map(({ entry }) => entry);
 }
 
-export function guideTopic(kind: GuideKind, value: string | string[] | undefined) {
-  return typeof value === 'string' ? guides[kind].find((entry) => entry.id === value) : undefined;
+export function guideTopic(kind: GuideKind, value: string | string[] | undefined, simplefinActivityAllowed = true) {
+  const available = simplefinActivityAllowed ? guides : connectionManagementGuides;
+  return typeof value === 'string' ? available[kind].find((entry) => entry.id === value) : undefined;
 }

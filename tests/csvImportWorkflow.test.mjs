@@ -46,6 +46,7 @@ const { parseCamtStatement } = loadModule('packages/core/src/domain/camtStatemen
 
 const { simplefinAccountLabel } = loadModule('apps/mintea/components/SimplefinConnection.tsx', {
   'react/jsx-runtime': {}, react: {}, 'react-native': {}, '@tanstack/react-query': {}, 'expo-router': {}, '@mintea/core': {},
+  'expo-constants': { __esModule: true, default: {} },
   '../lib/auth': {}, '../lib/simplefin': {}, '../lib/requestDeadline': {}, './PublicResources': {}, './ui': {},
 });
 

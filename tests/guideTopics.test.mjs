@@ -210,6 +210,22 @@ test('privacy search explains optional property providers and the SimpleFIN prev
   assert.match(simplefinText, /remove the saved credential from Mintea.*Revoke access separately in SimpleFIN/);
 });
 
+test('native management-only Help retains free imports and existing access controls without setup copy', () => {
+  const bank = guideTopic('help', 'unsupported-bank', false);
+  const help = guideTopic('help', 'simplefin', false);
+  const privacy = guideTopic('privacy', 'simplefin-data', false);
+  assert.equal(guideResults('help', 'SimpleFIN Bridge', false)[0], help);
+  assert.equal(guideResults('privacy', 'SimpleFIN Bridge', false)[0], privacy);
+  assert.equal(guideResults('help', 'OFX', false)[0].id, 'import');
+  assert.equal(bank.command, 'import');
+  assert.match(bank.paragraphs.join(' '), /CSV, OFX, QFX, QBO or CAMT\.053.*File imports are free/);
+  assert.match(help.paragraphs.join(' '), /Manage SimpleFIN connection.*Forget SimpleFIN connection/);
+  assert.match(privacy.paragraphs.join(' '), /Previously imported transactions stay.*check or forget access/);
+  for (const entry of [bank, help, privacy]) {
+    assert.doesNotMatch(entry.paragraphs.join(' '), /setup token|paid service|request a preview|subscribe|refresh once an hour/i);
+  }
+});
+
 test('public account deletion explains support for lockouts and records that may remain', () => {
   assert.match(guideTopic('privacy', 'delete').paragraphs.join(' '), /public Delete account page in a browser.*can’t sign in or finish.*private support contact/);
   const retention = guideTopic('privacy', 'retention');
