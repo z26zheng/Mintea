@@ -249,9 +249,13 @@ test('store web proof checks the publisher and blank email link on each final pu
     EXPO_PUBLIC_SUPABASE_URL: `https://${projectRef}.supabase.co`,
     EXPO_PUBLIC_SUPABASE_ANON_KEY: 'sb_publishable_fixture',
   };
-  writeFileSync(join(dist, entry), Object.values(client).join('\n'));
   const env = { ...contactEnv, ...client, EXPO_PUBLIC_MINTEA_PUBLISHER_NAME: 'Société & Fils',
-    EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL: 'help+mintea@publisher.example.test' };
+    EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL: 'help+mintea@publisher.example.test',
+    EXPO_PUBLIC_MINTEA_SITE_URL: 'https://budget.example.com/' };
+  const webValues = [...Object.values(client), env.EXPO_PUBLIC_MINTEA_PUBLISHER_NAME,
+    env.EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL, env.EXPO_PUBLIC_MINTEA_SITE_URL];
+  const writeEntry = (values) => writeFileSync(join(dist, entry), JSON.stringify(values));
+  writeEntry(webValues);
   delete env.MINTEA_STORE_BUILD;
   delete env.EAS_BUILD_PROFILE;
   execFileSync(process.execPath, ['--experimental-strip-types', metadataInjector], { cwd, env });
@@ -265,28 +269,41 @@ test('store web proof checks the publisher and blank email link on each final pu
   assert.match(output.stdout, /Verified the publisher and support link/);
   assert.equal(check('store-web', { EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL: '' }).status, 1);
   assert.doesNotMatch(output.stdout + output.stderr, /Société|publisher\.example\.test/);
+  for (const index of [2, 3, 4]) {
+    writeEntry(webValues.map((value, i) => i === index ? value + 'stale' : value));
+    const wrongBundle = check('store-web');
+    assert.equal(wrongBundle.status, 1);
+    assert.doesNotMatch(wrongBundle.stdout + wrongBundle.stderr, /Société|publisher\.example\.test|budget\.example\.com/);
+    if (index === 4) assert.equal(check('production-web').status, 1);
+  }
+  writeEntry(webValues);
   const resource = (route) => join(dist, 'static/resources', `${route}.html`);
-  for (const route of ['help', 'privacy', 'delete-account']) {
+  for (const route of ['home', 'help', 'privacy', 'delete-account']) {
+    const path = route === 'home' ? '/' : '/' + route;
     const file = resource(route);
     const original = readFileSync(file, 'utf8');
     for (const broken of [
       original.replace('Société &amp; Fils', 'Previous Publisher'),
       original.replace('mailto:help%2Bmintea@publisher.example.test', 'mailto:help%2Bmintea@publisher.example.test?subject=Private'),
       original.replace('>help+mintea@publisher.example.test</a>', '>other@example.test</a>'),
-      original.replace(/<section data-mintea-publisher-contact>[\s\S]*?<\/section>/, '<!--$&-->'),
+      original.replace(/<noscript>[\s\S]*?<\/noscript>/g, '<!--$&-->'),
+      original.replace('rel="canonical" href="https://budget.example.com', 'rel="canonical" href="https://stale.example.com'),
+      original.replace(/<link rel="canonical"[^>]*>/, '$&$&'),
+      original.replace(entry, '_expo/static/js/web/previous.js'),
       readFileSync(resource(route === 'help' ? 'privacy' : 'help'), 'utf8'),
     ]) {
       writeFileSync(file, broken);
       const rejected = check('production-web', { MINTEA_STORE_BUILD: '1' });
       assert.equal(rejected.status, 1);
-      assert.ok(rejected.stderr.includes(`/${route} page`), rejected.stderr);
+      assert.ok(rejected.stderr.includes(`${path} page`), rejected.stderr);
       assert.doesNotMatch(rejected.stdout + rejected.stderr, /Société|publisher\.example\.test|Previous Publisher/);
     }
     rmSync(file);
     const missing = check('store-web');
     assert.equal(missing.status, 1);
-    assert.ok(missing.stderr.includes(`/${route} page`), missing.stderr);
-    assert.equal(check('production-web', { EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL: '' }).status, 0);
+    assert.ok(missing.stderr.includes(`${path} page`), missing.stderr);
+    assert.equal(check('production-web').status, 1);
+    assert.equal(check('production-web', { EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL: '', EXPO_PUBLIC_MINTEA_SITE_URL: '' }).status, 0);
     writeFileSync(file, original);
   }
   assert.equal(check('production-web', { MINTEA_STORE_BUILD: '1' }).status, 0);

@@ -94,6 +94,11 @@ def check_store_contact_strings(strings, env):
     values = (env.get("EXPO_PUBLIC_MINTEA_PUBLISHER_NAME"), env.get("EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL"))
     require(all(value and hermes_string(value) in strings for value in values),
             "The entry bundle is missing the expected publisher name and support email.")
+    # Metro inlines the original spelling, including any trailing slash.
+    # The production-target preflight has already validated the origin.
+    site = env.get("EXPO_PUBLIC_MINTEA_SITE_URL")
+    if site:
+        require(hermes_string(site) in strings, "The entry bundle is missing the configured Mintea website.")
 
 
 def check_bundle(data, url, key):

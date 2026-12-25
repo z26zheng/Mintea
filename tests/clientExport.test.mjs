@@ -247,6 +247,10 @@ test('the export check inspects referenced web and Hermes entries, ignoring stal
 
 test('the production target requires both client values and the deployed Supabase HTTPS root', () => {
   assert.doesNotThrow(() => checkProductionClientTarget(production));
+  assert.doesNotThrow(() => checkProductionClientTarget({ ...production, EXPO_PUBLIC_MINTEA_SITE_URL: 'https://budget.example.com/' }));
+  const badSite = 'https://budget.example.com/private-fixture';
+  assert.throws(() => checkProductionClientTarget({ ...production, EXPO_PUBLIC_MINTEA_SITE_URL: badSite }),
+    (error) => /EXPO_PUBLIC_MINTEA_SITE_URL/.test(error.message) && !error.message.includes(badSite));
   assert.doesNotThrow(() => checkProductionClientTarget({ ...production, EXPO_PUBLIC_SUPABASE_URL: `${production.EXPO_PUBLIC_SUPABASE_URL}/` }));
   for (const key of ['', '   ', ' production-fixture-key']) {
     assert.throws(() => checkProductionClientTarget({ ...production, EXPO_PUBLIC_SUPABASE_ANON_KEY: key }), /both public client values/);
@@ -308,6 +312,7 @@ test('Vercel checks production and builds previews offline even with production 
     `);
     writeFileSync(join(bin, 'npm'), '#!/bin/sh\nnode scripts/fake-web-build.mjs "$@"\n', { mode: 0o755 });
     mkdirSync(join(cwd, 'apps/mintea/lib'), { recursive: true });
+    copyFileSync(new URL('../apps/mintea/lib/siteUrl.js', import.meta.url), join(cwd, 'apps/mintea/lib/siteUrl.js'));
     copyFileSync(new URL('../apps/mintea/lib/publicSupportContact.js', import.meta.url), join(cwd, 'apps/mintea/lib/publicSupportContact.js'));
     writeFileSync(join(cwd, 'apps/mintea/.env.local'), Object.entries(production).map(([key, value]) => `${key}=${value}`).join('\n'));
     writeFileSync(join(scripts, 'fake-web-build.mjs'), `
@@ -326,16 +331,24 @@ test('Vercel checks production and builds previews offline even with production 
       appendFileSync('trace', 'build\\n');
       const root = 'apps/mintea/dist', js = '_expo/static/js/web/entry.js';
       mkdirSync(root + '/_expo/static/js/web', { recursive: true });
-      writeFileSync(root + '/index.html', '<script src="/' + js + '"></script>');
+      const script = '<script src="/' + js + '"></script>';
+      writeFileSync(root + '/index.html', script);
       writeFileSync(root + '/' + js, process.env.FIXTURE_DEMO_EXPORT ? '' :
-        [process.env.EXPO_PUBLIC_SUPABASE_URL, process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY].join('\\n'));
+        JSON.stringify([process.env.EXPO_PUBLIC_SUPABASE_URL, process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY,
+          process.env.EXPO_PUBLIC_MINTEA_PUBLISHER_NAME, process.env.EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL]));
       if (process.env.FIXTURE_STORE_PAGES) {
         const dir = root + '/static/resources';
         mkdirSync(dir, { recursive: true });
-        for (const route of ['help', 'privacy', 'delete-account']) {
-          writeFileSync(dir + '/' + route + '.html', '<noscript><main class="mintea-resource" data-mintea-resource="' + route +
-            '"><section data-mintea-publisher-contact><p>Published by Mintea Fixtüré Company</p>' +
-            '<a href="mailto:support@example.test">support@example.test</a></section></main></noscript>');
+        for (const route of ['home', 'help', 'privacy', 'delete-account']) {
+          const home = route === 'home';
+          const url = 'https://mintea-seven.vercel.app/' + (home ? '' : route);
+          const header = '<head><link rel="canonical" href="' + url + '" /></head>';
+          const about = '<main class="mintea-resource"><section id="about">' +
+            '<p data-mintea-publisher-contact>Mintea is operated by Mintea Fixtüré Company.</p>';
+          const resource = '<main class="mintea-resource" data-mintea-resource="' + route +
+            '"><section data-mintea-publisher-contact><p>Published by Mintea Fixtüré Company</p>';
+          writeFileSync(dir + '/' + route + '.html', header + '<noscript>' + (home ? about : resource) +
+            '<a href="mailto:support@example.test">support@example.test</a></section></main></noscript>' + script);
         }
       }
     `);

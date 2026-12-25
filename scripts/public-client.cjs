@@ -1,6 +1,7 @@
 // This is an export safety check. Authentication and JWT signature validation
 // remain the responsibility of Supabase. Never echo a rejected value.
 const productionSupabase = require('./production-supabase.json');
+const { configuredMinteaOrigin } = require('../apps/mintea/lib/siteUrl.js');
 
 function isStoreBuild(env) {
   return env.EAS_BUILD_PROFILE === 'production' || env.MINTEA_STORE_BUILD === '1';
@@ -41,6 +42,7 @@ function assertPublicClient(env, requiredProject) {
   const url = env.EXPO_PUBLIC_SUPABASE_URL;
   const key = env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
   if (!url && !key && !requiredProject) return; // Fully offline demo.
+  configuredMinteaOrigin(env.EXPO_PUBLIC_MINTEA_SITE_URL);
   if (!url || !key?.trim() || key !== key.trim()) {
     throw new Error('Supply both public client values, or omit both for an offline demo.');
   }

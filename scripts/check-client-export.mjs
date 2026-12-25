@@ -5,10 +5,11 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { assertPublicClient, checkProductionClientTarget, checkStoreSupportContact, isStoreBuild } from './public-client.cjs';
 import { escapeHtml } from './web-html.mjs';
+import { configuredMinteaOrigin, legacyMinteaOrigin } from '../apps/mintea/lib/siteUrl.js';
 
 export { checkProductionClientTarget };
 
-export function checkClientExport(platform, directory, env) {
+export function checkClientExport(platform, directory, env, { productionWeb = false, storeWeb = false } = {}) {
   if (!directory || !['web', 'ios', 'android'].includes(platform)) {
     throw new Error('Usage: node scripts/check-client-export.mjs <web|ios|android|production-web|store-web> <export-directory> or production-target or store-contact');
   }
@@ -21,8 +22,7 @@ export function checkClientExport(platform, directory, env) {
   let files;
   if (platform === 'web') {
     const html = readFileSync(join(directory, 'index.html'), 'utf8');
-    files = [...html.matchAll(/<script\b[^>]*\ssrc=["']\/?(_expo\/static\/js\/web\/[\w.+-]+\.js)["']/gi)]
-      .map((match) => match[1]);
+    files = webEntries(html);
   } else {
     const metadata = JSON.parse(readFileSync(join(directory, 'metadata.json'), 'utf8'));
     const file = metadata.fileMetadata?.[platform]?.bundle;
@@ -35,28 +35,70 @@ export function checkClientExport(platform, directory, env) {
   if (!entries.some((entry) => entry.includes(url) && entry.includes(key))) {
     throw new Error(`The ${platform} export does not contain the expected public client configuration. Check the environment and rebuild.`);
   }
+  const site = env.EXPO_PUBLIC_MINTEA_SITE_URL;
+  if (site && !(platform === 'web' ? hasWebValue(entries, site) : entries.some((entry) => entry.includes(site)))) {
+    throw new Error('The client is missing the configured Mintea website. Rebuild with the intended public origin.');
+  }
+  if (platform === 'web' && (storeWeb || (productionWeb && site))) {
+    checkWebPages(directory, env, files, entries, storeWeb);
+  }
 }
 
-function checkWebSupportContact(directory, env) {
-  const { publisher, email, href } = checkStoreSupportContact(env);
-  const byline = `<p>Published by ${escapeHtml(publisher)}</p>`;
-  const mailbox = `<a href="${escapeHtml(href)}">${escapeHtml(email)}</a>`;
+function webEntries(html) {
+  return [...html.replace(/<!--[\s\S]*?-->/g, '').matchAll(/<script\b[^>]*\ssrc=["']\/?(_expo\/static\/js\/web\/[\w.+-]+\.js)["']/gi)]
+    .map((match) => match[1]);
+}
 
-  for (const route of ['help', 'privacy', 'delete-account']) {
+// Check a complete string literal, not a prefix of an unrelated hostname or
+// mailbox. Metro emits inline environment values using either quote style.
+function hasWebValue(entries, expected) {
+  const double = JSON.stringify(expected);
+  const single = "'" + double.slice(1, -1).replace(/\\"/g, '"').replace(/'/g, "\\'") + "'";
+  return entries.some((entry) => entry.includes(double) || entry.includes(single));
+}
+
+function checkWebPages(directory, env, files, entries, storeWeb) {
+  const contact = storeWeb ? checkStoreSupportContact(env) : null;
+  const origin = configuredMinteaOrigin(env.EXPO_PUBLIC_MINTEA_SITE_URL) ?? legacyMinteaOrigin;
+  if (contact && (!hasWebValue(entries, env.EXPO_PUBLIC_MINTEA_PUBLISHER_NAME) ||
+      !hasWebValue(entries, env.EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL))) {
+    throw new Error('The running web app is missing the configured publisher or support email. Rebuild the client.');
+  }
+  for (const route of ['home', 'help', 'privacy', 'delete-account']) {
+    const path = route === 'home' ? '/' : '/' + route;
     let html;
     try {
-      html = readFileSync(join(directory, 'static', 'resources', `${route}.html`), 'utf8');
+      html = readFileSync(join(directory, 'static', 'resources', route + '.html'), 'utf8').replace(/<!--[\s\S]*?-->/g, '');
     } catch {
-      throw new Error(`The store web export is missing or cannot read the /${route} page.`);
+      throw new Error('The web export is missing or cannot read the ' + path + ' page.');
     }
-    // Verify the contact users can read with JavaScript off in the final artifact.
-    const mainTag = `<main class="mintea-resource" data-mintea-resource="${route}">`;
-    const pages = html.replace(/<!--[\s\S]*?-->/g, '').matchAll(/<noscript>([\s\S]*?)<\/noscript>/g);
+    const head = html.match(/<head\b[^>]*>([\s\S]*?)<\/head>/i)?.[1] ?? '';
+    const canonical = head.match(/<link\b[^>]*\brel=["']canonical["'][^>]*>/gi) ?? [];
+    if (canonical.length !== 1 || canonical[0] !== '<link rel="canonical" href="' + origin + path + '" />') {
+      throw new Error('The ' + path + ' page has an unexpected canonical URL. Rebuild with the intended website.');
+    }
+    if (webEntries(html).join('\n') !== files.join('\n')) {
+      throw new Error('The ' + path + ' page does not load the expected web client.');
+    }
+    if (!contact) continue;
+
+    // Inspect the exact visible contact section in the static response. The
+    // resource pages and Home use different bylines and different landmarks.
+    const home = route === 'home';
+    const mainTag = home ? '<main class="mintea-resource">' :
+      '<main class="mintea-resource" data-mintea-resource="' + route + '">';
+    const pages = html.matchAll(/<noscript>([\s\S]*?)<\/noscript>/g);
     const fallback = [...pages].map(([, content]) => content).find((content) => content.includes(mainTag));
     const main = fallback?.split(mainTag)[1]?.split('</main>')[0];
-    const contact = main?.match(/<section data-mintea-publisher-contact>([\s\S]*?)<\/section>/)?.[1];
-    if (!contact?.includes(byline) || !contact.includes(mailbox)) {
-      throw new Error(`The /${route} page in the store web export is missing the configured publisher or support email. Rebuild with the intended public contact.`);
+    const section = home
+      ? main?.match(/<section id="about"[^>]*>([\s\S]*?)<\/section>/)?.[1]
+      : main?.match(/<section data-mintea-publisher-contact>([\s\S]*?)<\/section>/)?.[1];
+    const publisher = escapeHtml(contact.publisher);
+    const byline = home ? '<p data-mintea-publisher-contact>Mintea is operated by ' + publisher + '.</p>'
+      : '<p>Published by ' + publisher + '</p>';
+    const mailbox = '<a href="' + escapeHtml(contact.href) + '">' + escapeHtml(contact.email) + '</a>';
+    if (!section?.includes(byline) || !section.includes(mailbox)) {
+      throw new Error('The ' + path + ' page in the store web export is missing the configured publisher or support email. Rebuild with the intended public contact.');
     }
   }
 }
@@ -73,10 +115,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       console.log('Verified the configured publisher name and support email.');
     } else {
       const platform = productionWeb ? 'web' : mode;
-      checkClientExport(platform, directory, process.env);
-      if (mode === 'store-web' || (productionWeb && isStoreBuild(process.env))) {
-        checkWebSupportContact(directory, process.env);
-        console.log('Verified the publisher and support link on Help, Privacy, and Delete account.');
+      const storeWeb = mode === 'store-web' || (productionWeb && isStoreBuild(process.env));
+      checkClientExport(platform, directory, process.env, { productionWeb, storeWeb });
+      if (storeWeb) {
+        console.log('Verified the publisher and support link on Home, Help, Privacy, and Delete account.');
       }
       console.log(`Verified ${platform} export against the intended public client configuration.`);
     }

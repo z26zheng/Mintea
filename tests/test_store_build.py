@@ -70,6 +70,12 @@ class TestStoreBuild(unittest.TestCase):
         publisher = (b"UTF-16", rb"\xD1\x91\x8D\x87\x20\x00\x43\x00\x6F\x00")
         email = (b"ASCII", b"help@example.test")
         check({publisher, email}, env)
+        domain = "https://app.example.com/"
+        custom = {**env, "EXPO_PUBLIC_MINTEA_SITE_URL": domain}
+        check({publisher, email, (b"ASCII", domain.encode())}, custom)
+        for other in ("https://mintea-seven.vercel.app", domain + "unexpected", "https://app.example.com.evil.test"):
+            with self.subTest(host=other), self.assertRaisesRegex(SystemExit, "configured Mintea website"):
+                check({publisher, email, (b"ASCII", other.encode())}, custom)
         check({(b"ASCII", b"Mintea Fixture"), email}, {**env, "EXPO_PUBLIC_MINTEA_PUBLISHER_NAME": "Mintea Fixture"})
         for strings in ({publisher}, {email}, {publisher, (b"ASCII", b"old@example.test")}):
             with self.subTest(strings=strings), self.assertRaisesRegex(SystemExit, "publisher name and support email"):
