@@ -28,6 +28,23 @@ function createFocus(platform = 'web') {
   return { ...exports.useInlineFocus(), escape: exports.inlineEscape, control, document, events, commit: () => afterCommit() };
 }
 
+test('Escape from a portal reaches its dialog without dismissing the inline controls underneath', () => {
+  const editor = createFocus();
+  const events = [];
+  const handlers = editor.escape(() => events.push('close'));
+  const opener = {};
+  const dialog = {};
+  const event = {
+    key: 'Escape', target: dialog, currentTarget: { contains: (node) => node === opener },
+    preventDefault: () => events.push('prevent'), stopPropagation: () => events.push('stop'),
+  };
+  handlers.onKeyDown(event);
+  handlers.onKeyUp(event);
+  assert.deepEqual(events, []);
+  handlers.onKeyUp({ ...event, target: opener });
+  assert.deepEqual(events, ['prevent', 'stop', 'close']);
+});
+
 test('an inline editor follows a requested destination once and keeps the field ref current', () => {
   const editor = createFocus();
   const ref = { current: null };

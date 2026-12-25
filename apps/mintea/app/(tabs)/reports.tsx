@@ -1,6 +1,6 @@
 import { ProfileShortcut } from '../../components/AppNavigation';
 import { reportingProfileRefresh, useReportingDate } from '../../lib/useReportingDate';
-import { Activity, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { Activity, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useIsFocused, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
@@ -48,6 +48,7 @@ import {
 import { useAuth } from '../../lib/auth';
 import { useBreakpoint } from '../../lib/breakpoints';
 import { useTheme } from '../../lib/theme';
+import { inlineEscape } from '../../lib/useInlineFocus';
 import { Button, Card, EmptyState, ErrorNotice, IconButton, SegmentedControl, Skeleton } from '../../components/ui';
 import { AskMintea } from '../../components/reports/AskMintea';
 import { BusinessStatement } from '../../components/reports/BusinessStatement';
@@ -178,6 +179,9 @@ function ReportWorkspace({ profile }: { profile: ProfileRow }) {
   const suggestedDatesAction = useRef<View>(null);
   const [dateOpener, setDateOpener] = useState<typeof periodAction | null>(null);
   const savedAction = useRef<View>(null);
+  const toolsAction = useRef<View>(null);
+  const reportToolsId = useId();
+  const [showTools, setShowTools] = useState(false);
   const closeFamilyAction = useRef<View>(null);
   const [showSaved, setShowSaved] = useState(false);
   const [familyReportId, setFamilyReportId] = useState<string | null>(null);
@@ -252,6 +256,7 @@ function ReportWorkspace({ profile }: { profile: ProfileRow }) {
     setDateOpener(null);
     setShowSaved(false);
     setShowFilters(false);
+    setShowTools(false);
     // Returning from Weekly review can focus an existing tab before the
     // root navigator switches routes. Clear only this screen's params and
     // let the locally applied dates unlock the query, independent of URL sync.
@@ -541,6 +546,13 @@ function ReportWorkspace({ profile }: { profile: ProfileRow }) {
   const askKey = JSON.stringify([userId, householdId, visibilityKey, period, bounds.current, bounds.previous, currency, filters]);
   const canShareImage = personal && (analysis === 'flow' || analysis === 'trend') && canSaveView &&
     !dateOpener && !showSaved && !current.isPlaceholderData;
+  const compactTools = isCompact && compact && !viewingFamily;
+  const toolsOpen = compactTools && showTools;
+
+  function closeTools() {
+    setShowTools(false);
+    focusReportControl(toolsAction);
+  }
 
   function refresh() {
     setVerifiedScope(null);
@@ -581,6 +593,33 @@ function ReportWorkspace({ profile }: { profile: ProfileRow }) {
   // preceding report's period until its parameters have been applied.
   if (openingReport) return <ReportOpening />;
 
+  const reportTools = (compactTools ? toolsOpen : enabled && !viewingFamily) ? (
+    <View nativeID={compactTools ? reportToolsId : undefined}
+      role={compactTools ? 'group' : undefined} accessibilityLabel={compactTools ? 'Report tools' : undefined}
+      className={compactTools
+        ? 'flex-row flex-wrap items-center gap-2 rounded-2xl border border-ink-200 bg-white p-2 dark:border-ink-800 dark:bg-ink-900'
+        : 'flex-row items-center gap-2'}>
+      {compactTools
+        ? <Button label="Refresh" accessibilityLabel="Refresh reports" variant="ghost" disabled={!enabled || loading}
+          onPress={() => { closeTools(); refresh(); }} className="!px-3" />
+        : <IconButton name="refresh-outline" label="Refresh reports" disabled={loading} onPress={refresh} className={native ? 'min-h-12 min-w-12' : undefined} />}
+      {canShareImage && report ? (
+        <ReportImageAction key={JSON.stringify([askKey, analysis, current.dataUpdatedAt])}
+          range={bounds.current} currency={currency} filtered={filtered} summary={report.summary} compact={!compactTools && width < 740}
+          hasIncome={report.activity.income.length > 0} hasSpending={report.activity.spending.length > 0}
+          sources={[
+            { queryKey: profileKey, data: profile },
+            { queryKey: scopeKey, data: scope.data },
+            { queryKey: currentKey, data: current.data },
+          ]} />
+      ) : null}
+      {compactTools || width >= 640 ? (
+        <Button ref={savedAction} label="Saved reports" variant={compactTools ? 'ghost' : 'secondary'}
+          className={compactTools ? '!px-3' : undefined} disabled={!enabled} onPress={() => setShowSaved(true)} />
+      ) : <IconButton ref={savedAction} name="bookmark-outline" label="Saved reports" onPress={() => setShowSaved(true)} className={native ? 'min-h-12 min-w-12' : undefined} />}
+    </View>
+  ) : null;
+
   return <SpendingEvidenceAccounts accounts={accountCatalog?.accounts} viewerId={userId} householdId={householdId}>
     <SafeAreaView edges={['top', 'left', 'right']} className="flex-1 bg-ink-50 dark:bg-ink-950">
       <ScrollView ref={scroll} contentContainerClassName="pb-16" showsVerticalScrollIndicator={false}
@@ -588,35 +627,31 @@ function ReportWorkspace({ profile }: { profile: ProfileRow }) {
         <View ref={scrollContent} collapsable={false} className="w-full max-w-[1272px] self-center gap-3 px-4 pt-4 sm:gap-5 sm:px-7 sm:pt-9 lg:px-9"
           onLayout={({ nativeEvent }) => setReportWidth(nativeEvent.layout.width)}>
           <View className="gap-3 sm:gap-4">
-            <View className={`flex-row items-center justify-between gap-3 ${isCompact || native || (viewingFamily && compact) ? 'flex-wrap' : ''}`}>
-              <View className={`${viewingFamily && compact && !isCompact ? 'w-full' : 'flex-1'} ${isCompact || native ? 'min-w-[134px]' : 'min-w-0'}`}>
-                <Text accessibilityRole="header" aria-level={1} className="text-3xl font-semibold tracking-[-1.25px] text-ink-900 dark:text-ink-50 sm:text-[36px] sm:leading-[44px]">
-                  {viewingFamily ? showFamilyHeading ? family.data?.name ?? 'Family report' : 'Family report' : 'Reports'}
-                </Text>
-                {!viewingFamily || showFamilyHeading ? <Text className="mt-1 text-sm text-ink-500 dark:text-ink-400">
-                  {viewingFamily ? `Family view · ${visibleIds.size} ${visibleIds.size === 1 ? 'account' : 'accounts'} · ` : ''}{reportRangeLabel(bounds.current)} · {currency}
-                </Text> : null}
-              </View>
-              <ProfileShortcut placement="header" current="reports" />
-              {viewingFamily ? <Button ref={closeFamilyAction} label="Close Family view" variant="secondary" onPress={closeFamilyReport} />
-                : enabled ? (
-                <View className="flex-row items-center gap-2">
-                  <IconButton name="refresh-outline" label="Refresh reports" disabled={loading} onPress={refresh} className={native ? 'min-h-12 min-w-12' : undefined} />
-                  {canShareImage && report ? (
-                    <ReportImageAction key={JSON.stringify([askKey, analysis, current.dataUpdatedAt])}
-                      range={bounds.current} currency={currency} filtered={filtered} summary={report.summary} compact={width < 740}
-                      hasIncome={report.activity.income.length > 0} hasSpending={report.activity.spending.length > 0}
-                      sources={[
-                        { queryKey: profileKey, data: profile },
-                        { queryKey: scopeKey, data: scope.data },
-                        { queryKey: currentKey, data: current.data },
-                      ]} />
-                  ) : null}
-                  {width >= 640 ? (
-                    <Button ref={savedAction} label="Saved reports" variant="secondary" onPress={() => setShowSaved(true)} />
-                  ) : <IconButton ref={savedAction} name="bookmark-outline" label="Saved reports" onPress={() => setShowSaved(true)} className={native ? 'min-h-12 min-w-12' : undefined} />}
+            <View {...(toolsOpen ? inlineEscape(closeTools) : {})} onAccessibilityEscape={toolsOpen ? closeTools : undefined}
+              className="gap-2">
+              <View className={`flex-row items-center justify-between ${compactTools ? 'gap-2' : 'gap-3'} ${isCompact || native || (viewingFamily && compact) ? 'flex-wrap' : ''}`}>
+                <View className={`${viewingFamily && compact && !isCompact ? 'w-full' : 'flex-1'} ${compactTools
+                  ? 'min-w-[110px]' : isCompact || native ? 'min-w-[134px]' : 'min-w-0'}`}>
+                  <Text accessibilityRole="header" aria-level={1} className="text-3xl font-semibold tracking-[-1.25px] text-ink-900 dark:text-ink-50 sm:text-[36px] sm:leading-[44px]">
+                    {viewingFamily ? showFamilyHeading ? family.data?.name ?? 'Family report' : 'Family report' : 'Reports'}
+                  </Text>
+                  {!viewingFamily || showFamilyHeading ? <Text className="mt-1 text-sm text-ink-500 dark:text-ink-400">
+                    {viewingFamily ? `Family view · ${visibleIds.size} ${visibleIds.size === 1 ? 'account' : 'accounts'} · ` : ''}{reportRangeLabel(bounds.current)} · {currency}
+                  </Text> : null}
                 </View>
-              ) : null}
+                <ProfileShortcut placement="header" current="reports" />
+                {viewingFamily ? <Button ref={closeFamilyAction} label="Close Family view" variant="secondary" onPress={closeFamilyReport} />
+                  : compactTools ? (
+                  <Pressable ref={toolsAction} accessibilityRole="button" accessibilityLabel="Report tools"
+                    accessibilityState={{ expanded: toolsOpen }} aria-expanded={toolsOpen}
+                    aria-controls={toolsOpen ? reportToolsId : undefined} onPress={() => setShowTools((current) => !current)}
+                    className={`min-h-11 min-w-11 items-center justify-center rounded-xl px-1.5 ios:min-h-[44px] ios:min-w-[44px] android:min-h-[48px] android:min-w-[48px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-500 ${toolsOpen
+                      ? 'bg-mint-100 dark:bg-mint-900' : 'bg-ink-100 hover:bg-ink-200 dark:bg-ink-900 dark:hover:bg-ink-800'}`}>
+                    <Text className="text-center text-sm font-semibold text-ink-900 dark:text-ink-100">Tools</Text>
+                  </Pressable>
+                  ) : reportTools}
+              </View>
+              {compactTools ? reportTools : null}
             </View>
             {!viewingFamily ? <SegmentedControl options={ANALYSES} columns={reportColumns} value={analysis} onChange={changeAnalysis} className="w-full max-w-[456px]" /> : null}
             {!viewingFamily ? <View className="flex-row flex-wrap items-center gap-1.5 sm:gap-2">

@@ -12,6 +12,8 @@ import type {
 } from '../types/database';
 import { fetchProfile } from './session';
 
+type RequestSignal = Parameters<ReturnType<MinteaClient['rpc']>['abortSignal']>[0];
+
 export type FamilyWorkspace = {
   household: HouseholdRow;
   members: FamilyMemberRow[];
@@ -115,12 +117,14 @@ export async function acceptFamilyInvitation(
   return result;
 }
 
-export async function previewFamilyInvitation(client: MinteaClient, token: string): Promise<FamilyInvitationReview> {
-  return unwrap(await client.rpc('preview_family_invitation', { p_token: token }).single());
+export async function previewFamilyInvitation(client: MinteaClient, token: string, signal?: RequestSignal): Promise<FamilyInvitationReview> {
+  const request = client.rpc('preview_family_invitation', { p_token: token });
+  return unwrap(await (signal ? request.abortSignal(signal) : request).single());
 }
 
-export async function acceptReviewedFamilyInvitation(client: MinteaClient, token: string, revision: string) {
-  return unwrap(await client.rpc('accept_reviewed_family_invitation', { p_token: token, p_revision: revision }).single());
+export async function acceptReviewedFamilyInvitation(client: MinteaClient, token: string, revision: string, signal?: RequestSignal) {
+  const request = client.rpc('accept_reviewed_family_invitation', { p_token: token, p_revision: revision });
+  return unwrap(await (signal ? request.abortSignal(signal) : request).single());
 }
 
 export type FamilyVisibilityChoice = { accountId: string; visibility: AccountVisibility; expectedUpdatedAt?: string };

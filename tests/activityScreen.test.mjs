@@ -807,7 +807,7 @@ test('adding from a single account view calls for an explicit choice when that a
 
 test('Transactions offers a named import action and keeps Add one click away on desktop and small phones', () => {
   for (const [platform, width, fontScale, label] of [
-    ['web', 1040, 1, 'Import transactions'], ['web', 320, 1, 'Import'],
+    ['web', 1040, 1, 'Import transactions'], ['web', 320, 1, 'Import'], ['web', 390, 1, 'Import'],
     ['ios', 320, 2, 'Import'], ['android', 360, 2, 'Import'],
   ]) {
     const screen = activityScreen({ platform, width, fontScale, wide: width >= 768 });
@@ -829,9 +829,12 @@ test('Transactions offers a named import action and keeps Add one click away on 
     const [, profile, actions] = header.props.children;
     assert.equal(profile.type, 'ProfileShortcut');
     assert.deepEqual(profile.props, { placement: 'header', current: 'transactions' });
-    assert.equal(renderedText(addAction), 'Add transaction');
+    assert.equal(renderedText(addAction), width / fontScale < 368 ? 'Add' : 'Add transaction');
+    assert.equal(addAction.props.accessibilityLabel, 'Add transaction');
     assert.match(actions.props.className, /flex-wrap/);
-    assert.deepEqual(actions.props.children, [refreshAction, importAction, addAction]);
+    assert.deepEqual(actions.props.children.filter(Boolean), width < 480
+      ? [addAction, refreshAction, importAction, screen.action('Select transactions')]
+      : [refreshAction, importAction, addAction]);
     const heading = header.props.children[0];
     const fallback = {};
     heading.props.ref.current = fallback;
@@ -3048,7 +3051,7 @@ test('a committed Activity search summarizes exact matches across days without a
   }
 });
 
-test('a narrow filtered Activity toolbar gives the query its own row and keeps every action available', () => {
+test('a narrow filtered Activity shares one row between search and its controls without losing the query', () => {
   const screen = activityScreen({ params: { accountId }, wide: false });
   screen.render();
   screen.measure(320);
@@ -3057,21 +3060,21 @@ test('a narrow filtered Activity toolbar gives the query its own row and keeps e
   screen.render();
 
   const toolbar = () => screen.find(({ props }) => props.testID === 'transaction-search-toolbar');
-  assert.doesNotMatch(toolbar().props.className, /\bflex-row\b/);
+  assert.match(toolbar().props.className, /\bflex-row\b/);
   const [searchRow, actionsRow] = toolbar().props.children;
   assert.ok([...elements(searchRow)].some(({ props }) => props.value === 'Cove Coffee'));
-  assert.deepEqual(actionsRow.props.children.map(({ props }) => props.accessibilityLabel),
-    ['Transaction filters, 1 active', 'Saved searches', 'Select transactions']);
-  assert.deepEqual(actionsRow.props.children.map(renderedText), ['Filters', 'Saved', 'Select']);
-  for (const action of actionsRow.props.children) assert.match(action.props.className, /min-h-11 min-w-11/);
+  assert.deepEqual(actionsRow.props.children.filter(Boolean).map(({ props }) => props.accessibilityLabel),
+    ['Transaction filters, 1 active', 'Saved searches']);
+  assert.deepEqual(actionsRow.props.children.filter(Boolean).map(renderedText), ['Filters', '']);
+  for (const action of actionsRow.props.children.filter(Boolean)) assert.match(action.props.className, /min-h-11 min-w-11/);
   assert.match(screen.action('Clear transaction search').props.className, /h-11 w-11/);
   assert.ok(screen.summary());
 
   const searchRef = screen.action('Search transactions').props.ref;
   screen.measure(390);
   screen.render();
-  assert.doesNotMatch(toolbar().props.className, /\bflex-row\b/);
-  assert.deepEqual(toolbar().props.children[1].props.children.map(renderedText), ['Filters', 'Saved', 'Select']);
+  assert.match(toolbar().props.className, /\bflex-row\b/);
+  assert.deepEqual(toolbar().props.children[1].props.children.filter(Boolean).map(renderedText), ['Filters', '']);
 
   screen.measure(480);
   screen.render();
@@ -3081,10 +3084,51 @@ test('a narrow filtered Activity toolbar gives the query its own row and keeps e
   assert.deepEqual(screen.filters(), { includeRowReferences: true, search: 'Cove Coffee', accountIds: [accountId] });
 });
 
+test('phone Activity keeps touch targets, saved search return and selection available with enlarged text', () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const screen = activityScreen({ platform, width: 320, wide: false, fontScale: 2 });
+    screen.page.data.pages[0].transactions = [{ ...transaction, is_hidden: false, account_id: accountId }];
+    screen.render();
+    const header = screen.find(({ props }) => props.testID === 'transaction-entry-actions');
+    assert.deepEqual(header.props.children.map(({ props }) => props.accessibilityLabel),
+      ['Add transaction', 'Refresh transactions', 'Import transactions', 'Select transactions']);
+    const savedSearches = screen.action('Saved searches');
+    const tools = [...header.props.children, screen.action('Transaction filters'), savedSearches];
+    for (const { props } of tools) {
+      assert.match(props.className, /min-h-11 min-w-11.*ios:min-h-\[44px\] ios:min-w-\[44px\]/);
+      assert.match(props.className, /android:min-h-\[48px\] android:min-w-\[48px\]/);
+    }
+    const bookmark = {};
+    savedSearches.props.ref.current = bookmark;
+    savedSearches.props.onPress();
+    screen.render();
+    const saved = screen.find(({ type }) => type === 'ActivitySavedSearches').props;
+    assert.equal(saved.visible, true);
+    assert.equal(saved.trigger.current, bookmark);
+    saved.onClose();
+
+    screen.action('Needs review').props.onPress();
+    screen.render();
+    screen.action('Select transactions').props.onPress();
+    screen.render();
+    assert.equal(screen.action('Exit transaction selection').props.accessibilityState.selected, true);
+    assert.equal(screen.action('Refresh transactions').props.disabled, true);
+    screen.action('Select loaded').props.onPress();
+    screen.render();
+    assert.ok(screen.find(({ props }) => renderedText(props.children) === '1 selected'));
+    screen.action('Exit transaction selection').props.onPress();
+    screen.render();
+    assert.equal(screen.action('Needs review').props.accessibilityState.selected, true);
+    assert.equal(screen.action('Hidden').props.accessibilityState.selected, false);
+    assert.equal(screen.action('Exit transaction selection'), undefined);
+    assert.equal(screen.action('Search transactions').props.role, 'searchbox');
+  }
+});
+
 test('the filter control stays labeled across phone, tablet and desktop layouts', () => {
   for (const { viewport, scene, wide, stacked, columns } of [
-    { viewport: 320, scene: 320, wide: false, stacked: true, columns: false },
-    { viewport: 390, scene: 390, wide: false, stacked: true, columns: false },
+    { viewport: 320, scene: 320, wide: false, stacked: false, columns: false },
+    { viewport: 390, scene: 390, wide: false, stacked: false, columns: false },
     { viewport: 480, scene: 480, wide: false, stacked: false, columns: false },
     { viewport: 768, scene: 668, wide: true, stacked: false, columns: false },
     { viewport: 1280, scene: 1044, wide: true, stacked: false, columns: true },

@@ -34,9 +34,9 @@ The rehearsal at `3b5af937` includes the navigation changes from [PR #117](https
 the production client over HTTPS. The public build still needs the new
 publisher content, sign-in callbacks and the matching backend release.
 Both authoritative nameservers and public resolvers returned the new
-domain’s two ImprovMX routes and SPF setting. Forwarding tests were
-requested for both configured addresses. Confirm inbox delivery and
-support replies separately. Inbound forwarding does not provide SMTP
+domain’s two ImprovMX routes and SPF setting. ImprovMX recorded both
+configured test messages as forwarded and delivered. Confirm inbox
+placement and support replies separately. Inbound forwarding does not provide SMTP
 for the app’s sign-in mail or outbound support.
 
 The candidate website passed WebKit checks at 320 pixels with JavaScript
@@ -46,6 +46,27 @@ About opens the publisher section from the header. All three account setup
 actions fit above the navigation bar at 320 × 530. The investment comparison
 showed both full dates at 390 and 1,240 pixels. In the synthetic example,
 the returns were +21% and −5% after accounting for an external deposit.
+
+### Setup, Activity, Budget and Reports on small screens, December 25
+
+WebKit checks used a loopback client and fictional records. At 320 × 530
+the first setup screen showed **Skip for now**, both manual options and
+bank linking above the bottom bar. Skip and resume returned focus to the
+new control or heading at six widths from 320 through 1,312 pixels. A
+larger text check repeated the flow in dark mode.
+
+| What went wrong | Fix and verification |
+|---|---|
+| A narrow Activity action row pushed the search and selection tools down the screen. | Add, Refresh, Import and Select share a row on phones. Selection, search, clearing and the first Budget action passed at widths from 280 to 479 pixels. |
+| The two budget setup choices wrapped unevenly. | At 320 pixels both labels fit on one line. The amount, cutoff date and calculation are visible before scrolling. The actions stack for larger text. |
+| Closing the report image preview with Escape dismissed its parent menu. | The inline handler leaves events from a modal portal to the dialog. In WebKit, Escape returned focus to Share image and Saved reports at 320, 390 and 459 pixels. The wider layout retained direct actions. |
+| A malformed Family invitation could carry a reader to sign-in. | Direct, duplicate and conflicting tokens offered replacement first. A valid replacement continued to sign-in. The signed-in route also rejected a broken link. Timeout and uncertain join handling have component tests. |
+
+The bank-return build at `c0fc827c` passed 3,695 Node, 66 Deno and
+25 Python tests, web and both native exports, and ten authenticated
+callback cases against a simulated provider. With a simulated Link SDK,
+WebKit resumed one exchange and sync in the original browser tab. No
+real bank was connected. Signed handoff and live provider checks remain open.
 
 ### Getting back to a task, December 25
 

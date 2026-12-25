@@ -121,9 +121,14 @@ export function ledgerOfflineMessage(online: boolean, paused: boolean, hasRows: 
 
 /** Use the space left inside the navigation shell and account for larger text. */
 export function activityLayout(contentWidth: number, fontScale: number) {
-  const readableWidth = contentWidth / Math.max(1, fontScale);
+  const scale = Math.max(1, fontScale);
+  const readableWidth = contentWidth / scale;
   const stackSearchControls = readableWidth < 480;
   return {
+    // Keep a usable search field beside two controls even with large text.
+    phoneToolbar: contentWidth >= 280 && contentWidth < 480 && scale <= 2.5,
+    shortPhoneActions: readableWidth < 320,
+    labelPhoneFilters: readableWidth >= 300,
     showControlLabels: readableWidth >= 660,
     stackSearchControls,
     showCompactControlLabels: stackSearchControls && readableWidth >= 320,

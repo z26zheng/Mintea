@@ -725,17 +725,14 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
             {...(grid ? { dataSet: { overviewGrid: 'default' } } : {})}>
             {details && !hasAccounts && !skipSetup ? (
               <AccountSetupCard householdId={household} nextFocus={addAction} headingRef={setupFocus.target('setup')}
+                onSkip={() => { setupFocus.request('resume'); setSkipSetup(true); }}
                 firstAccount={!!removalPages && !canRecover} recoveryAction={canRecover ? (
                   <Button label="Review removed accounts" variant="secondary" className="self-start"
                     onPress={() => router.navigate('/(tabs)/accounts')} />
                 ) : null}
-                secondaryAction={<>
-                  {!budgetVisible || periodError || budgetUnavailable ? (
-                    <Button label="Open Budget" variant="ghost" className="px-2.5" onPress={budget} />
-                  ) : null}
-                  <Button label="Skip for now" variant="ghost" className="px-2.5"
-                    onPress={() => { setupFocus.request('resume'); setSkipSetup(true); }} />
-                </>} />
+                secondaryAction={!budgetVisible || periodError || budgetUnavailable ? (
+                  <Button label="Open Budget" variant="ghost" className="px-2.5" onPress={budget} />
+                ) : null} />
             ) : null}
             {!prefs.ready || !privacy.ready ? (
               <Card>

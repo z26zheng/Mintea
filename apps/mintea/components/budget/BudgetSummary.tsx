@@ -12,7 +12,7 @@ type Headline = ReturnType<typeof budgetHeadline>;
 type Room = ReturnType<typeof budgetFlexibleRoom>;
 const muted = 'text-sm leading-5 text-ink-600 dark:text-ink-300';
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-500';
-const control = `min-h-11 max-w-full justify-center rounded-lg px-3 hover:bg-ink-100 dark:hover:bg-ink-800 ${focus}`;
+const control = `min-h-11 ios:min-h-[44px] android:min-h-[48px] max-w-full justify-center rounded-lg px-3 hover:bg-ink-100 dark:hover:bg-ink-800 ${focus}`;
 const figure = 'max-w-full text-base font-semibold tabular-nums text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]';
 
 function remainingLabel(cents: number) {
@@ -60,6 +60,13 @@ export function BudgetSummary({
   // consumes some of the screen. Never ellipsize the cents of a balance.
   const scale = Math.max(1, fontScale);
   const available = summaryWidth || Math.max(0, width - 32);
+  const readableWidth = available / scale;
+  const splitStarter = starter && readableWidth >= 720;
+  const pairStarterActions = readableWidth >= 280;
+  const shortStarterActions = pairStarterActions && readableWidth < 400;
+  const starterButton = pairStarterActions && !splitStarter
+    ? shortStarterActions ? 'flex-1 !px-1' : 'flex-1 !px-3'
+    : '!px-3';
   const heroWidth = amountWidth || Math.max(0, available - 32);
   const fontSize = Math.max(16, Math.min(width >= 640 ? 44 : 34,
     Math.floor(heroWidth / (Math.max(1, formatted.length) * 0.6 * scale))));
@@ -74,102 +81,120 @@ export function BudgetSummary({
     : summary?.basis === 'flexible' ? 'After spending and credits in your flexible budget'
       : 'Only categories with monthly limits';
   const toggle = (panel: 'activity' | 'calculation') => setOpen((current) => current === panel ? null : panel);
+  const evidenceControl = starter ? `${control} !px-2` : control;
 
   return (
     <Card className="overflow-hidden rounded-[22px]">
       <View onLayout={(event) => setSummaryWidth(event.nativeEvent.layout.width)}
-        className="flex-row flex-wrap items-start gap-x-8 gap-y-3 overflow-hidden bg-[#0A4937] px-4 py-3.5 dark:bg-[#104734] sm:px-6 sm:py-5">
-        <LeafContours />
-        <View className="min-w-0 w-full gap-1 sm:w-auto sm:flex-1">
-          {!starter ? <Text accessibilityRole="header" aria-level={2} className="text-sm font-semibold text-mint-100">
-            {summary?.basis === 'category' ? 'Planned category room' : 'Flexible spending room'}
-          </Text> : null}
-          {summary && amount !== null ? <>
-            <View onLayout={(event) => setAmountWidth(event.nativeEvent.layout.width)}
-              className="flex-row flex-wrap items-baseline gap-x-2 gap-y-0.5">
-              <Text style={{ fontSize, lineHeight: Math.ceil(fontSize * 1.22), letterSpacing: -fontSize * 0.035 }}
-                className={`max-w-full font-semibold tabular-nums web:[overflow-wrap:anywhere] ${deficit ? 'text-[#FED0A8]' : 'text-white'}`}>
-                {formatted}
+        className={`overflow-hidden ${splitStarter ? 'flex-row items-stretch' : ''}`}>
+        <View className={`overflow-hidden bg-[#0A4937] dark:bg-[#104734] ${starter
+          ? `justify-center gap-3 ${splitStarter ? 'min-w-0 flex-[1.2] p-6' : 'p-4'}`
+          : 'flex-row flex-wrap items-start gap-x-8 gap-y-3 px-4 py-3.5 sm:px-6 sm:py-5'}`}>
+          <LeafContours />
+          {starter ? (
+            <>
+              <Text accessibilityRole="header" aria-level={2} className="text-2xl font-semibold tracking-tight text-white">
+                Start with one limit
               </Text>
-              <Text className={`text-base font-semibold ${deficit ? 'text-[#FED0A8]' : 'text-mint-100'}`}>
-                {deficit ? 'short' : amount === 0 ? 'left · At the limit' : 'left'}
+              <View className={`gap-2 ${pairStarterActions ? 'flex-row flex-wrap' : ''}`}>
+                <Button ref={capTrigger} label={shortStarterActions ? 'Monthly cap' : 'Set monthly cap'}
+                  accessibilityLabel="Set monthly cap" className={`${starterButton} border border-mint-200/40`}
+                  onPress={onCap} />
+                {canAdd ? <Button label={shortStarterActions ? 'Category limit' : 'Add a category limit'}
+                  accessibilityLabel="Add a category limit" variant="secondary"
+                  className={starterButton} onPress={onAdd} /> : null}
+              </View>
+            </>
+          ) : (
+            <View className="min-w-0 w-full gap-1 sm:w-auto sm:flex-1">
+              <Text accessibilityRole="header" aria-level={2} className="text-sm font-semibold text-mint-100">
+                {summary?.basis === 'category' ? 'Planned category room' : 'Flexible spending room'}
+              </Text>
+              {summary && amount !== null ? <>
+                <View onLayout={(event) => setAmountWidth(event.nativeEvent.layout.width)}
+                  className="flex-row flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                  <Text style={{ fontSize, lineHeight: Math.ceil(fontSize * 1.22), letterSpacing: -fontSize * 0.035 }}
+                    className={`max-w-full font-semibold tabular-nums web:[overflow-wrap:anywhere] ${deficit ? 'text-[#FED0A8]' : 'text-white'}`}>
+                    {formatted}
+                  </Text>
+                  <Text className={`text-base font-semibold ${deficit ? 'text-[#FED0A8]' : 'text-mint-100'}`}>
+                    {deficit ? 'short' : amount === 0 ? 'left · At the limit' : 'left'}
+                  </Text>
+                </View>
+                <Text className="text-sm leading-5 text-mint-100">{basis}</Text>
+              </> : <>
+                <Text className="text-2xl font-semibold tracking-tight text-white">
+                  {loadingRoom ? 'Checking limits…' : incomplete ? 'Room unavailable' : 'No spending limit yet'}
+                </Text>
+                {!loadingRoom ? <Text className="text-sm leading-5 text-mint-100">
+                  {partialActivity ? 'The posted activity shown below is incomplete.' : cachedActivity ? 'Reconnect to refresh activity and remaining amounts.' : incomplete
+                    ? 'Room depends on complete activity, caps, and targets.' : 'Add a monthly cap or a category limit to plan this month.'}
+                </Text> : null}
+              </>}
+            </View>
+          )}
+          {daily ? (
+            <View className="min-w-0 w-full gap-1 border-t border-mint-100/30 pt-3 sm:w-auto sm:flex-1 sm:border-l sm:border-t-0 sm:pl-5 sm:pt-0">
+              <Text accessibilityRole="header" aria-level={2} className="text-sm font-semibold text-mint-100">Daily room through month end</Text>
+              <Text className="max-w-full text-2xl font-semibold tabular-nums text-white web:[overflow-wrap:anywhere]">
+                {formatMoney(daily.dailyCents)} per day
+              </Text>
+              <Text className="text-sm leading-5 text-mint-100">
+                {daily.daysLeft === 1 ? 'Today' : `${daily.daysLeft} days including today`}
+                {dailyChange === null ? '' : dailyChange === 0 ? ' · Same as full-month pace'
+                  : ` · ${formatMoney(Math.abs(dailyChange))} a day ${dailyChange > 0 ? 'above' : 'below'} full-month pace`}
               </Text>
             </View>
-            <Text className="text-sm leading-5 text-mint-100">{basis}</Text>
-          </> : <>
-            <Text accessibilityRole={starter ? 'header' : undefined} aria-level={starter ? 2 : undefined}
-              className="text-2xl font-semibold tracking-tight text-white">
-              {loadingRoom ? 'Checking limits…' : incomplete ? 'Room unavailable' : starter ? 'Start with one limit' : 'No spending limit yet'}
-            </Text>
-            {!loadingRoom ? <Text className="text-sm leading-5 text-mint-100">
-              {partialActivity ? 'The posted activity shown below is incomplete.' : cachedActivity ? 'Reconnect to refresh activity and remaining amounts.' : incomplete
-                ? 'Room depends on complete activity, caps, and targets.' : starter
-                  ? 'Set a cap for the month or a limit for one category.'
-                  : 'Add a monthly cap or a category limit to plan this month.'}
-            </Text> : null}
-          </>}
+          ) : null}
         </View>
-        {daily ? (
-          <View className="min-w-0 w-full gap-1 border-t border-mint-100/30 pt-3 sm:w-auto sm:flex-1 sm:border-l sm:border-t-0 sm:pl-5 sm:pt-0">
-            <Text accessibilityRole="header" aria-level={2} className="text-sm font-semibold text-mint-100">Daily room through month end</Text>
-            <Text className="max-w-full text-2xl font-semibold tabular-nums text-white web:[overflow-wrap:anywhere]">
-              {formatMoney(daily.dailyCents)} per day
-            </Text>
-            <Text className="text-sm leading-5 text-mint-100">
-              {daily.daysLeft === 1 ? 'Today' : `${daily.daysLeft} days including today`}
-              {dailyChange === null ? '' : dailyChange === 0 ? ' · Same as full-month pace'
-                : ` · ${formatMoney(Math.abs(dailyChange))} a day ${dailyChange > 0 ? 'above' : 'below'} full-month pace`}
-            </Text>
-          </View>
-        ) : null}
-      </View>
 
-      {starter ? <View className="gap-1 px-4 pt-3 sm:flex-row sm:items-start sm:gap-2 sm:px-6">
-        <Button ref={capTrigger} label="Set monthly cap" onPress={onCap} />
-        {canAdd ? <Button label="Add a category limit" variant="ghost" onPress={onAdd} /> : null}
-      </View> : null}
-      <View className={`gap-y-2 px-4 pt-3 sm:px-6 ${rowLayout ? '' : 'flex-row gap-x-3 sm:gap-x-6'}`}>
-        <View className={cell}>
-          <View className="max-w-full gap-0.5">
-            <Text className={muted}>{future ? 'Posted activity' : postedLabel(cap.spentCents, activityQualifier)}</Text>
-            {postedThrough && !future && rowLayout ? <Text className="text-xs text-ink-600 dark:text-ink-400">Through {postedThrough}</Text> : null}
+        <View className={starter ? `justify-center bg-mint-50/50 dark:bg-ink-900 ${splitStarter ? 'min-w-0 flex-1 py-3' : ''}` : undefined}>
+          <View className={starter
+            ? `pt-3 ${splitStarter ? 'px-6' : 'px-4'}`
+            : `gap-y-2 px-4 pt-3 sm:px-6 ${rowLayout ? '' : 'flex-row gap-x-3 sm:gap-x-6'}`}>
+            <View className={starter ? 'flex-row flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5' : cell}>
+              <View className="max-w-full gap-0.5">
+                <Text className={muted}>{future ? 'Posted activity' : postedLabel(cap.spentCents, activityQualifier)}{starter ? ' · USD' : ''}</Text>
+                {postedThrough && !future && (starter || rowLayout) ? <Text className="text-xs text-ink-600 dark:text-ink-400">Through {postedThrough}</Text> : null}
+              </View>
+              <Text className={starter ? `${figure} !text-xl` : figure}>{activityValue}</Text>
+              {postedThrough && !future && !starter && !rowLayout ? <Text className="text-xs text-ink-600 dark:text-ink-400">Through {postedThrough}</Text> : null}
+            </View>
+            {!starter ? <>
+              <View className={cell}>
+                <Text className={muted}>Monthly cap</Text>
+                <Text className={figure}>{capStatus}</Text>
+              </View>
+              <View className={cell}>
+                <Text className={muted}>Category limits</Text>
+                <Text className={figure}>{planned}</Text>
+              </View>
+            </> : null}
           </View>
-          <Text className={figure}>{activityValue}</Text>
-          {postedThrough && !future && !rowLayout ? <Text className="text-xs text-ink-600 dark:text-ink-400">Through {postedThrough}</Text> : null}
+
+          <View className={`flex-row flex-wrap gap-x-1 ${starter ? `pb-1 ${splitStarter ? 'px-4' : 'px-2'}` : 'gap-y-1 px-2 py-2 sm:px-4'}`}>
+            {transactions.length > 0 ? <Pressable accessibilityRole="button" accessibilityState={{ expanded: open === 'activity' }}
+              aria-expanded={open === 'activity'} aria-controls={activityId} onPress={() => toggle('activity')} className={evidenceControl}>
+              <Text className="text-sm font-semibold text-mint-800 dark:text-mint-300">
+                {open === 'activity' ? 'Hide transactions' : `View transactions (${transactions.length})`}
+              </Text>
+            </Pressable> : null}
+            {!starter ? <Pressable ref={capTrigger} accessibilityRole="button"
+              accessibilityLabel={capError ? 'Retry loading the monthly cap' : `${hasCap ? 'Edit' : 'Set'} monthly cap`}
+              accessibilityState={{ disabled: capLoading }} disabled={capLoading} onPress={onCap} className={`${control} disabled:opacity-50`}>
+              <Text className="text-sm font-semibold text-mint-800 dark:text-mint-300">{capError ? 'Retry cap' : hasCap ? 'Edit cap' : 'Set cap'}</Text>
+            </Pressable> : null}
+            {!starter && canAdd ? <Pressable accessibilityRole="button" accessibilityLabel="Add a category limit" onPress={onAdd} className={control}>
+              <Text className="text-sm font-semibold text-mint-800 dark:text-mint-300">Add limit</Text>
+            </Pressable> : null}
+            <Pressable accessibilityRole="button" accessibilityLabel="Budget calculation" accessibilityState={{ expanded: open === 'calculation' }}
+              aria-expanded={open === 'calculation'} aria-controls={calculationId} onPress={() => toggle('calculation')}
+              className={`${evidenceControl} flex-row items-center gap-1.5`}>
+              <Text className="text-sm font-semibold text-ink-700 dark:text-ink-200">Calculation</Text>
+              <Ionicons name={open === 'calculation' ? 'chevron-up' : 'chevron-down'} size={14} color={colors.textMuted} accessible={false} />
+            </Pressable>
+          </View>
         </View>
-        {!starter ? <>
-          <View className={cell}>
-            <Text className={muted}>Monthly cap</Text>
-            <Text className={figure}>{capStatus}</Text>
-          </View>
-          <View className={cell}>
-            <Text className={muted}>Category limits</Text>
-            <Text className={figure}>{planned}</Text>
-          </View>
-        </> : null}
-      </View>
-
-      <View className="flex-row flex-wrap gap-1 px-2 py-2 sm:px-4">
-        {transactions.length > 0 ? <Pressable accessibilityRole="button" accessibilityState={{ expanded: open === 'activity' }}
-          aria-expanded={open === 'activity'} aria-controls={activityId} onPress={() => toggle('activity')} className={control}>
-          <Text className="text-sm font-semibold text-mint-800 dark:text-mint-300">
-            {open === 'activity' ? 'Hide transactions' : `View transactions (${transactions.length})`}
-          </Text>
-        </Pressable> : null}
-        {!starter ? <Pressable ref={capTrigger} accessibilityRole="button"
-          accessibilityLabel={capError ? 'Retry loading the monthly cap' : `${hasCap ? 'Edit' : 'Set'} monthly cap`}
-          accessibilityState={{ disabled: capLoading }} disabled={capLoading} onPress={onCap} className={`${control} disabled:opacity-50`}>
-          <Text className="text-sm font-semibold text-mint-800 dark:text-mint-300">{capError ? 'Retry cap' : hasCap ? 'Edit cap' : 'Set cap'}</Text>
-        </Pressable> : null}
-        {!starter && canAdd ? <Pressable accessibilityRole="button" accessibilityLabel="Add a category limit" onPress={onAdd} className={control}>
-          <Text className="text-sm font-semibold text-mint-800 dark:text-mint-300">Add limit</Text>
-        </Pressable> : null}
-        <Pressable accessibilityRole="button" accessibilityLabel="Budget calculation" accessibilityState={{ expanded: open === 'calculation' }}
-          aria-expanded={open === 'calculation'} aria-controls={calculationId} onPress={() => toggle('calculation')}
-          className={`${control} flex-row items-center gap-1.5`}>
-          <Text className="text-sm font-semibold text-ink-700 dark:text-ink-200">Calculation</Text>
-          <Ionicons name={open === 'calculation' ? 'chevron-up' : 'chevron-down'} size={14} color={colors.textMuted} accessible={false} />
-        </Pressable>
       </View>
 
       <View nativeID={activityId} className={open === 'activity' ? undefined : 'hidden'}>
@@ -182,6 +207,7 @@ export function BudgetSummary({
       </View>
       <View nativeID={calculationId} className={open === 'calculation' ? 'gap-2 border-t border-ink-100 px-4 py-3 dark:border-ink-800 sm:px-6' : 'hidden'}>
         {open === 'calculation' ? <>
+          {starter ? <Text className={muted}>Set a monthly cap or a category limit to see how much is left.</Text> : null}
           {!verifiedActivity ? <Text className={muted}>Remaining amounts need a complete, current activity read.</Text> : null}
           {verifiedActivity && hasCap && !capError && !capLoading && (hasReserves || !room) ? (
             <AmountLine label="Cap room before reserves" value={remainingLabel(cap.remainingCents)} short={cap.remainingCents < 0} />

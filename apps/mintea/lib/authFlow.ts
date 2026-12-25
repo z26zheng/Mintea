@@ -115,6 +115,12 @@ export function familyInviteFromFragment(fragment: Param): string | null {
   return firstParam(fragment)?.match(/^#?token=([a-f0-9]{64})$/i)?.[1] ?? null;
 }
 
+export function familyInviteFromLinkParams(token: Param, fragment: Param): string | null {
+  if ((Array.isArray(token) && token.length !== 1) || (Array.isArray(fragment) && fragment.length !== 1)) return null;
+  if (fragment != null) return token == null ? familyInviteFromFragment(fragment) : null;
+  return normalizeInviteToken(token);
+}
+
 type WebOriginSettings = NonNullable<Parameters<typeof trustedMinteaWebOrigin>[1]>;
 
 export function readFamilyInvitationInput(input: string, {
@@ -131,9 +137,9 @@ export function readFamilyInvitationInput(input: string, {
       (!local || local === loopbackSiteOrigin(localBrowser) || local === loopbackSiteOrigin(previewOrigin));
     const native = url.protocol === 'mintea:' && !url.port && `${url.hostname}${url.pathname}`.replace(/^\//, '') === 'family/accept';
     if ((!web && !native) || url.username || url.password) return null;
-    if (url.hash) return url.searchParams.has('token') ? null : familyInviteFromFragment(url.hash);
     // Keep already-issued browser and native invitation links usable.
-    return url.searchParams.getAll('token').length === 1 ? normalizeInviteToken(url.searchParams.get('token')) : null;
+    const tokens = url.searchParams.getAll('token');
+    return familyInviteFromLinkParams(tokens.length ? tokens : undefined, value.includes('#') ? url.hash : undefined);
   } catch {
     return null;
   }

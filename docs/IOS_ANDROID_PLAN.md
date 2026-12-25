@@ -18,6 +18,13 @@ testing before distribution. [Candidate verification](PRODUCT_REVIEW.md#current-
 
 ### Daily tasks to verify on both platforms
 
+- On the smallest supported device, skip setup and reopen it. At larger
+  text sizes, check that the manual, import and bank methods stay readable.
+  Try selection and search together in Activity. Open a report image from
+  **Tools**, dismiss it and check that focus returns to the same action.
+- Try a broken invitation, replace it, then interrupt a confirmed join.
+  Check that **Check join status** comes before another attempt. Repeat
+  across an account switch and a background return with a screen reader.
 - Open the sample and choose **See cash flow**. **Where it went** includes
   the $86.42 unplanned purchase. Assign it to Groceries. Check that Groceries
   changes from $343.16 to $429.58 and June spending stays at $2,763.10.

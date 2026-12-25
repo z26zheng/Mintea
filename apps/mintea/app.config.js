@@ -1,6 +1,8 @@
 const { checkIosStoreSignIn, isStoreBuild, nativeSignInConfig } = require('../../scripts/public-client.cjs');
 const { configuredPlaidIosLink } = require('../../scripts/plaid-ios-link.cjs');
 
+const easProjectId = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+
 module.exports = ({ config }) => {
   const store = isStoreBuild(process.env);
   if (store) checkIosStoreSignIn(process.env, config.extra?.nativeSignIn);
@@ -32,14 +34,28 @@ module.exports = ({ config }) => {
       },
     };
   }
-  const projectId = process.env.EXPO_PUBLIC_MINTEA_PUSH_PROJECT_ID;
+  const configuredProject = process.env.MINTEA_EAS_PROJECT_ID;
+  const linkedProject = config.extra?.eas?.projectId;
+  if ((configuredProject && !easProjectId.test(configuredProject)) ||
+      (linkedProject !== undefined && (typeof linkedProject !== 'string' || !easProjectId.test(linkedProject)))) {
+    throw new Error('Supply a valid Mintea EAS project UUID for MINTEA_EAS_PROJECT_ID and any existing project binding.');
+  }
+  if (configuredProject && linkedProject && configuredProject !== linkedProject) {
+    throw new Error('MINTEA_EAS_PROJECT_ID must match this build’s existing EAS project binding.');
+  }
+  if (configuredProject && !linkedProject) {
+    config = { ...config, extra: { ...config.extra, eas: { ...config.extra?.eas, projectId: configuredProject } } };
+  }
+
   if (process.env.EXPO_PUBLIC_MINTEA_NATIVE_PUSH !== 'true') return config;
-  if (!projectId || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(projectId)) {
+
+  const projectId = process.env.EXPO_PUBLIC_MINTEA_PUSH_PROJECT_ID;
+  if (!projectId || !easProjectId.test(projectId)) {
     if (store) throw new Error('Enabled store notifications require a valid EAS project.');
     return config;
   }
 
-  const boundProjectId = config.extra?.eas?.projectId;
+  const boundProjectId = configuredProject || linkedProject;
   if (boundProjectId && boundProjectId !== projectId) {
     throw new Error('The Mintea push project must match this build’s EAS project.');
   }

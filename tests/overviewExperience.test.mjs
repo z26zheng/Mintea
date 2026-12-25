@@ -659,6 +659,7 @@ test('first-account setup keeps manual and budget actions available while bank a
   const actions = new Map();
   const routes = [];
   let retries = 0;
+  let windowWidth = 320;
   let bankRead = {};
   const router = { navigate: (route) => routes.push(route) };
   const bankConnectionsHref = { pathname: '/(tabs)/settings', params: { section: 'banks', task: 'connections' } };
@@ -672,9 +673,9 @@ test('first-account setup keeps manual and budget actions available while bank a
     '../../lib/bankConnectionNavigation': { bankConnectionsHref, bankConnectionIntent: { clear: empty } },
     '../PlaidLink': { LinkAccountButton: ({ label, beforeLink, description }) => createElement('div', null, beforeLink, label, description) }, '../ui': ui,
   });
-  const { Welcome } = loadOverview('Welcome.tsx', {
+  const { Welcome, AccountSetupCard } = loadOverview('Welcome.tsx', {
     'expo-router': { useRouter: () => router }, 'react-native': {
-      Platform: { OS: 'web' }, Text: pass, View: pass, useWindowDimensions: () => ({ fontScale: 1 }),
+      Platform: { OS: 'web' }, Text: pass, View: pass, useWindowDimensions: () => ({ width: windowWidth, fontScale: 1 }),
     },
     'react-native-safe-area-context': { SafeAreaView: pass },
     '../../lib/routeModal': { useRouteModal: () => (route) => routes.push(route) },
@@ -707,6 +708,32 @@ test('first-account setup keeps manual and budget actions available while bank a
   assert.doesNotMatch(render({ data: [{ household_id: 'old-home', owner_user_id: 'self' }], isSuccess: true }), /Connect a bank with Plaid/);
   assert.match(render({ data: [], isSuccess: true }), /Add manual account.*Connect a bank with Plaid.*Optional.*Open Budget/);
   assert.match(render({ data: [], isSuccess: true }), /Add your first account.*Import statements.*Credit center shortcut/);
+  assert.doesNotMatch(render({ data: [], isSuccess: true }), /Skip for now/);
+
+  let skipped = 0;
+  const renderSetup = (read, recoveryAction) => {
+    bankRead = read;
+    return renderToStaticMarkup(createElement(AccountSetupCard, {
+      householdId: 'home', onSkip: () => { skipped++; },
+      firstAccount: !recoveryAction, recoveryAction,
+    }));
+  };
+  for (const width of [320, 390]) {
+    windowWidth = width;
+    const phone = renderSetup({ data: [], isSuccess: true });
+    assert.match(phone, /Add your first account.*Skip for now.*Add manual account.*Import statements.*Connect a bank with Plaid.*Optional.*Add real estate/);
+    for (const action of [/Skip for now/g, /Add manual account/g, /Import statements/g, /Connect a bank with Plaid/g]) {
+      assert.equal(phone.match(action)?.length, 1);
+    }
+  }
+  actions.get('Skip for now')();
+  assert.equal(skipped, 1);
+  const recovery = renderSetup({ data: [{ household_id: 'home', owner_user_id: 'self' }], isSuccess: true }, 'Review removed accounts');
+  assert.match(recovery, /Add an account.*Skip for now.*Review removed accounts.*Add manual account.*Import statements.*Review bank connections/);
+  const retry = renderSetup({ isError: true });
+  assert.match(retry, /Skip for now.*Couldn’t check bank connections.*Add manual account.*Import statements.*Retry bank connections/);
+  windowWidth = 1260;
+  assert.match(renderSetup({ data: [], isSuccess: true }), /Add manual account.*Import statements.*Connect a bank with Plaid.*Add real estate.*Skip for now/);
 });
 
 test('new Plaid Link failures offer direct fallbacks and flag an uncertain connection before account creation', async () => {
@@ -1271,7 +1298,8 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   actions.get('Open Budget')();
   assert.deepEqual(routes.pop(), { pathname: '/(tabs)/budget', params: { fromOverview: '1' } });
   reads.cap = completeCap;
-  render();
+  width = 320;
+  assert.match(render(), /Add your first account.*Skip for now.*Add manual account.*Import statements/);
   reads.cap = successful({ cap_cents: 15_000 });
   actions.get('Skip for now')();
   const skipped = render();
@@ -1283,6 +1311,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   actions.get('Show account setup')();
   assert.match(render(), /Add your first account.*December budget.*\$150\.00/);
   assert.equal(focused.at(-1), 'Add your first account');
+  width = 390;
   actions.get('Add manual account')();
   assert.deepEqual(routes.pop(), { pathname: '/account/new', params: { recordActivity: '1' } });
   hideDetails = true;

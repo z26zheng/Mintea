@@ -49,50 +49,61 @@ export function Welcome({ householdId, page, nextFocus, recovery, headerAction, 
   );
 }
 
-export function AccountSetupCard({ householdId, nextFocus, headingRef, recoveryAction, secondaryAction, firstAccount = true }: {
+export function AccountSetupCard({ householdId, nextFocus, headingRef, recoveryAction, secondaryAction, onSkip, firstAccount = true }: {
   householdId: string;
   nextFocus?: RefObject<unknown>;
   headingRef?: Ref<Text>;
   recoveryAction?: ReactNode;
   secondaryAction?: ReactNode;
+  onSkip?: () => void;
   firstAccount?: boolean;
 }) {
   const open = useRouteModal();
-  const { fontScale } = useWindowDimensions();
+  const { width: windowWidth, fontScale } = useWindowDimensions();
   const [width, setWidth] = useState(0);
   const readableWidth = width / Math.max(1, fontScale);
   const illustrated = readableWidth >= 720;
   const compact = readableWidth < 320;
+  const phoneOverview = !!onSkip && windowWidth < 460;
   const manual = useRef<View>(null);
   const property = useRef<View>(null);
   const csv = useRef<View>(null);
   const fallback = (opener: RefObject<View | null>) => opener.current ?? nextFocus?.current ??
     (Platform.OS === 'web' ? document.getElementById('mintea-content') : null);
+  const skip = onSkip ? <Button label="Skip for now" variant="ghost" className={phoneOverview ? '!px-2' : 'px-2.5'} onPress={onSkip} /> : null;
 
   return (
     <View onLayout={(event) => setWidth(event.nativeEvent.layout.width)} className="gap-2">
       <Card className={`overflow-hidden ${illustrated ? 'flex-row items-stretch' : ''}`}>
-        <View className={`min-w-0 ${illustrated ? 'flex-[1.2] justify-center gap-5 p-8' : compact ? 'gap-3 p-4' : 'gap-4 p-4 sm:p-6'}`}>
-          <View className="gap-2">
+        <View className={`min-w-0 ${phoneOverview ? '' : illustrated ? 'flex-[1.2] justify-center gap-5 p-8' : compact ? 'gap-3 p-4' : 'gap-4 p-4 sm:p-6'}`}>
+          <View className={phoneOverview
+            ? 'flex-row flex-wrap items-center justify-between gap-x-2 border-b border-mint-100 bg-mint-50 px-4 py-2.5 dark:border-mint-900 dark:bg-mint-950'
+            : 'gap-2'}>
             <Text ref={headingRef} tabIndex={headingRef && Platform.OS === 'web' ? -1 : undefined}
               accessibilityRole="header" aria-level={2}
-              className={`font-semibold text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere] ${illustrated ? 'text-[43px] leading-[47px] tracking-[-1.4px]'
+              className={`font-semibold text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere] ${phoneOverview
+                ? 'min-w-[128px] max-w-full flex-1 text-2xl tracking-tight'
+                : illustrated ? 'text-[43px] leading-[47px] tracking-[-1.4px]'
                 : compact ? 'text-2xl tracking-tight' : 'text-3xl tracking-tight'}`}>
               {firstAccount ? 'Add your first account' : 'Add an account'}
             </Text>
-            <Text className="max-w-md text-base text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere]">
-              {compact ? 'Start with a balance or import your transactions.' : 'Enter a balance or bring your transaction history from a bank or another app.'}
-            </Text>
+            {phoneOverview ? skip : (
+              <Text className="max-w-md text-base text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere]">
+                {compact ? 'Start with a balance or import your transactions.' : 'Enter a balance or bring your transaction history from a bank or another app.'}
+              </Text>
+            )}
           </View>
-          {recoveryAction}
-          <FirstBankAction householdId={householdId} fitContent={illustrated} setupActions={
-            <View className={illustrated ? 'flex-row flex-wrap gap-2' : 'gap-2'}>
-              <Button ref={manual} label="Add manual account" className={illustrated ? 'self-start' : undefined}
-                onPress={() => open({ pathname: '/account/new', params: { recordActivity: '1' } }, manual.current, () => fallback(manual))} />
-              <Button ref={csv} label="Import statements" variant="secondary"
-                onPress={() => open('/import', csv.current, () => fallback(csv))} />
-            </View>
-          } />
+          <View className={phoneOverview ? 'gap-2 px-4 pb-4 pt-3' : illustrated ? 'gap-5' : compact ? 'gap-3' : 'gap-4'}>
+            {recoveryAction}
+            <FirstBankAction householdId={householdId} fitContent={illustrated} setupActions={
+              <View className={illustrated ? 'flex-row flex-wrap gap-2' : 'gap-2'}>
+                <Button ref={manual} label="Add manual account" className={illustrated ? 'self-start' : undefined}
+                  onPress={() => open({ pathname: '/account/new', params: { recordActivity: '1' } }, manual.current, () => fallback(manual))} />
+                <Button ref={csv} label="Import statements" variant="secondary"
+                  onPress={() => open('/import', csv.current, () => fallback(csv))} />
+              </View>
+            } />
+          </View>
         </View>
         {illustrated ? <WelcomeIllustration /> : null}
       </Card>
@@ -100,6 +111,7 @@ export function AccountSetupCard({ householdId, nextFocus, headingRef, recoveryA
         <Button ref={property} label="Add real estate" variant="ghost" className="px-2.5"
           onPress={() => open('/account/new-property', property.current, () => fallback(property))} />
         {secondaryAction}
+        {phoneOverview ? null : skip}
       </View>
     </View>
   );
