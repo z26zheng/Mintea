@@ -118,13 +118,18 @@ export function SectionHeading({ children }: { children: ReactNode }) {
   );
 }
 
-export function Title({ children, ref }: { children: ReactNode; ref?: Ref<Text> | undefined }) {
+// Phone tabs use the same title metrics whether the row also contains
+// search, a date, a month picker or the transaction toolbar.
+export const compactPageTitle = 'min-w-0 max-w-full font-semibold text-3xl leading-9 tracking-[-1px] text-ink-900 dark:text-ink-50 web:!text-[1.6875rem] web:!leading-[2.125rem] web:[overflow-wrap:anywhere]';
+export const compactPageRow = 'flex-row flex-wrap items-center justify-between gap-2';
+
+export function Title({ children, ref, compact = false }: { children: ReactNode; ref?: Ref<Text> | undefined; compact?: boolean }) {
   return (
     <Text
       ref={ref}
       tabIndex={ref ? -1 : undefined}
       accessibilityRole="header" aria-level={1}
-      className="text-3xl sm:text-[34px] sm:leading-10 font-semibold tracking-[-1px] text-ink-900 dark:text-ink-50"
+      className={compact ? compactPageTitle : 'text-3xl sm:text-[34px] sm:leading-10 font-semibold tracking-[-1px] text-ink-900 dark:text-ink-50'}
     >
       {children}
     </Text>
@@ -150,22 +155,22 @@ export function PageHeader({
 }) {
   return (
     <View
-      className={`flex-row flex-wrap items-center justify-between gap-3 px-4 ${compact ? 'pt-3 pb-2' : 'pt-6 sm:pt-9 pb-5'} ${className}`}
+      className={`px-4 ${compact ? `${compactPageRow} pt-4 pb-2` : 'flex-row flex-wrap items-center justify-between gap-3 pt-6 sm:pt-9 pb-5'} ${className}`}
     >
-      <View className="min-w-[150px] flex-1">
+      <View className={compact ? 'min-w-0 max-w-full grow' : 'min-w-[150px] flex-1'}>
         {eyebrow ? (
           <Text className="mb-1 text-xs font-semibold uppercase tracking-[1.5px] text-mint-700 dark:text-mint-300">
             {eyebrow}
           </Text>
         ) : null}
-        <Title ref={titleRef}>{title}</Title>
+        <Title ref={titleRef} compact={compact}>{title}</Title>
         {subtitle ? (
           <Text className="mt-1.5 max-w-2xl text-sm leading-5 text-ink-500 dark:text-ink-400">
             {subtitle}
           </Text>
         ) : null}
       </View>
-      {action ? <View className="shrink-0 pt-0.5">{action}</View> : null}
+      {action ? <View className={compact ? 'max-w-full shrink-0' : 'shrink-0 pt-0.5'}>{action}</View> : null}
     </View>
   );
 }

@@ -579,6 +579,29 @@ test('merchant actions and transaction rule glyphs use the shared decorative ico
   assert.equal(icon.props.importantForAccessibility, 'no-hide-descendants');
 });
 
+test('compact tab headers wrap before hiding a profile action and preserve heading focus', () => {
+  const { PageHeader, Title, compactPageRow, compactPageTitle } = load('components/ui.tsx', {
+    'react-native': { Animated: { View: 'animated' }, Text: 'text', View: 'view' }, 'react-native-safe-area-context': {},
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: 'icon' }, '@mintea/core': {},
+    nativewind: { cssInterop: (component) => component }, '../lib/theme': {},
+    '../lib/useMotionAllowed': {}, '../lib/formKeyboard': {}, '../lib/segmentStyles': {},
+  });
+  const titleRef = { current: null };
+  const header = PageHeader({ title: 'Accounts', titleRef, compact: true, action: 'Profile & sign out' });
+  const [heading, actions] = header.props.children;
+  assert.ok(header.props.className.includes(compactPageRow));
+  assert.match(compactPageRow, /flex-wrap/);
+  assert.match(actions.props.className, /max-w-full/);
+  assert.equal(actions.props.children, 'Profile & sign out');
+  const title = Title(heading.props.children[1].props);
+  assert.equal(title.props.className, compactPageTitle);
+  assert.match(compactPageTitle, /web:!text-\[[0-9.]+rem\]/);
+  assert.equal(title.props['aria-level'], 1);
+  assert.equal(title.props.ref, titleRef);
+  assert.equal(title.props.tabIndex, -1);
+  assert.doesNotMatch(Title({ children: 'Accounts' }).props.className, /web:!text-/);
+});
+
 test('scrolling forms keep the close header above the scroll and handle action taps with the keyboard open', () => {
   const platform = { OS: 'ios' };
   const { Screen } = load('components/ui.tsx', {

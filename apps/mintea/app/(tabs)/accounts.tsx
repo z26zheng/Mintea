@@ -208,7 +208,7 @@ export default function Accounts() {
   const profileLink = isCompact ? <ProfileShortcut placement="header" current="accounts" /> : null;
   const pendingAccounts = (contents: React.ReactNode) => (
     <Screen scroll maxWidth="6xl">
-      <PageHeader title="Accounts" titleRef={heading} action={profileLink} />
+      <PageHeader title="Accounts" titleRef={heading} compact={isCompact} action={profileLink} />
       {contents}
     </Screen>
   );
@@ -347,7 +347,7 @@ export default function Accounts() {
         <View className="w-full max-w-[1272px] self-center sm:px-3 lg:px-5">
           <PageHeader title="Accounts" titleRef={heading} compact={isCompact}
             action={profileLink ?? accountActions} />
-          {isCompact ? <View className="mx-4 mb-2">{accountActions}</View> : null}
+          {isCompact ? <View className="mx-4 mb-3">{accountActions}</View> : null}
           {adding && !desktop ? <View className="mx-4 mb-4"><AddAccounts /></View> : null}
           <View className="mx-4">
             <PendingMergeDisconnects />

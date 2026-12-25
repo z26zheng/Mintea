@@ -77,7 +77,7 @@ import { useBudgetDialogHandoff } from '../../components/budget/useBudgetDialogH
 import { BudgetWeeklyTarget } from '../../components/budget/BudgetWeeklyTarget';
 import { BudgetTagPlans } from '../../components/budget/BudgetTagPlans';
 import { BudgetSavingsPreview, type BudgetSavingsRoom } from '../../components/budget/BudgetSavingsPreview';
-import { Button, Card, EmptyState, ErrorNotice, Field, Money, PageHeader, SegmentedControl, Skeleton } from '../../components/ui';
+import { Button, Card, compactPageRow, compactPageTitle, EmptyState, ErrorNotice, Field, Money, PageHeader, SegmentedControl, Skeleton } from '../../components/ui';
 
 const muted = 'text-sm leading-5 text-ink-600 dark:text-ink-400';
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-500';
@@ -121,7 +121,7 @@ function BudgetCalendar() {
     refetchOnMount: focused ? 'always' : true, enabled: Boolean(reader) });
   return (
     <HouseholdCalendar reader={reader} profile={profile} fallbackHeader={isCompact ? (
-      <PageHeader title="Budget" action={<ProfileShortcut placement="header" current="budget" />} />
+      <PageHeader title="Budget" compact action={<ProfileShortcut placement="header" current="budget" />} />
     ) : null}>
       {(calendar) => <Budget calendar={calendar} />}
     </HouseholdCalendar>
@@ -687,10 +687,10 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
         keyboardDismissMode={purchaseExpanded ? formKeyboardDismissMode(Platform.OS) : undefined}
         automaticallyAdjustKeyboardInsets={purchaseExpanded && Platform.OS === 'ios'}>
         <View ref={scrollContent} collapsable={false} className="w-full max-w-[1272px] self-center gap-3 px-4 pt-4 sm:gap-4 sm:px-7 sm:pt-7 lg:px-9">
-          <View className="flex-row flex-wrap items-center justify-between gap-3">
-            <View className="min-w-0">
+          <View className={isCompact ? compactPageRow : 'flex-row flex-wrap items-center justify-between gap-3'}>
+            <View className={isCompact ? 'min-w-0 max-w-full grow' : 'min-w-0'}>
               <Text ref={budgetHeading} tabIndex={-1} accessibilityRole="header" aria-level={1}
-                className="text-[30px] font-semibold leading-9 tracking-[-1.2px] text-ink-900 dark:text-ink-50 sm:text-[36px] sm:leading-[44px]">Budget</Text>
+                className={isCompact ? compactPageTitle : 'text-[30px] font-semibold leading-9 tracking-[-1.2px] text-ink-900 dark:text-ink-50 sm:text-[36px] sm:leading-[44px]'}>Budget</Text>
               <Text className={muted}>Posted spending · USD</Text>
             </View>
             <ProfileShortcut placement="header" current="budget" />

@@ -88,7 +88,7 @@ import { useTheme } from '../../lib/theme';
 import { useMotionAllowed } from '../../lib/useMotionAllowed';
 import { segmentLabel, segmentSurface } from '../../lib/segmentStyles';
 import { closedBulkPicker, transitionBulkPicker, type BulkPicker } from '../../lib/bulkPicker';
-import { ErrorNotice, Loading, ModalHeader, Skeleton } from '../../components/ui';
+import { compactPageRow, compactPageTitle, ErrorNotice, Loading, ModalHeader, Skeleton } from '../../components/ui';
 import { useWorkspaceActivitySearch } from '../../components/navigation/WorkspaceSearch';
 import { SavedMark } from '../../components/SavedMark';
 import { TransactionAmount } from '../../components/TransactionAmount';
@@ -1693,9 +1693,9 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
   const header = (
       <ScrollView ref={controls} testID="activity-controls" keyboardShouldPersistTaps="handled" nestedScrollEnabled
         style={{ maxHeight: '78%', flexGrow: 0 }} alwaysBounceVertical={false}>
-        <View className={`flex-row flex-wrap items-center justify-between gap-y-2 pb-3 pt-3 sm:pt-5 ${layout.compactRows ? 'gap-x-1 px-3' : 'gap-x-3 px-4'}`}>
+        <View className={isCompact && !accountActivity ? `${compactPageRow} px-4 pt-4 pb-3` : `flex-row flex-wrap items-center justify-between gap-y-2 pb-3 pt-3 sm:pt-5 ${layout.compactRows ? 'gap-x-1 px-3' : 'gap-x-3 px-4'}`}>
           {!accountActivity ? (
-            <Text ref={heading} tabIndex={-1} accessibilityRole="header" aria-level={1} className={`min-w-0 max-w-full grow font-semibold tracking-[-0.8px] text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere] ${layout.compactRows ? 'text-xl' : 'text-2xl sm:text-3xl'}`}>
+            <Text ref={heading} tabIndex={-1} accessibilityRole="header" aria-level={1} className={isCompact ? `${compactPageTitle} grow` : `min-w-0 max-w-full grow font-semibold tracking-[-0.8px] text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere] ${layout.compactRows ? 'text-xl' : 'text-2xl sm:text-3xl'}`}>
               Transactions
             </Text>
           ) : null}

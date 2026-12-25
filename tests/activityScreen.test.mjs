@@ -861,7 +861,9 @@ test('Transactions offers a named import action and keeps Add one click away on 
     assert.match(addAction.props.className, /min-h-11 min-w-11/);
     const header = screen.find(({ props }) => Array.isArray(props.children) &&
       props.children.some((node) => node?.props?.children === 'Transactions'));
-    assert.match(header.props.className, /flex-wrap/);
+    // The UI proxy returns the export name for the shared phone styles.
+    assert.match(header.props.className, width < 768 ? /compactPageRow px-4/ : /flex-wrap/);
+    if (width < 768) assert.match(header.props.children[0].props.className, /compactPageTitle/);
     const [, profile, actions] = header.props.children;
     assert.equal(profile.type, 'ProfileShortcut');
     assert.deepEqual(profile.props, { placement: 'header', current: 'transactions' });

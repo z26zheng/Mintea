@@ -33,7 +33,7 @@ import {
 } from '../../lib/overview';
 import { useRecurringBills } from '../../lib/recurringBills';
 import { usePlanningWorkspace } from '../../lib/usePlanningWorkspace';
-import { Button, Card, ErrorNotice, IconButton, PageHeader, Screen, Skeleton } from '../../components/ui';
+import { Button, Card, compactPageRow, compactPageTitle, ErrorNotice, IconButton, PageHeader, Screen, Skeleton } from '../../components/ui';
 import { ProfileShortcut } from '../../components/AppNavigation';
 import { WorkspaceSearchButton } from '../../components/navigation/WorkspaceSearch';
 import { initialGoalLocation } from '../../components/planning/planNavigation';
@@ -100,7 +100,7 @@ export default function Dashboard() {
   if (changed || state === 'failed' || (unavailableRead(profile) && !profile.data)) {
     return (
       <Screen scroll>
-        <PageHeader title="Overview" action={shortcuts} />
+        <PageHeader title="Overview" compact={isCompact} action={shortcuts} />
         <ErrorNotice message={changed ? 'Your account access changed. Refresh to check it again.'
           : accounts.isPaused || profile.isPaused ? 'Reconnect to load your overview.'
             : accounts.isError ? 'Your accounts couldn’t load.' : 'Your profile couldn’t load.'} onRetry={retry} />
@@ -110,7 +110,7 @@ export default function Dashboard() {
   if (state === 'loading' || !accounts.data || !profile.data) {
     return (
       <Screen scroll maxWidth="6xl">
-        <PageHeader title="Overview" action={shortcuts} />
+        <PageHeader title="Overview" compact={isCompact} action={shortcuts} />
         <View className="mx-4 gap-5">
           <Text role="status" accessibilityLiveRegion="polite" className="text-sm text-ink-600 dark:text-ink-300">
             Loading overview…
@@ -663,11 +663,11 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
       <ScrollView ref={scroll} contentContainerClassName="pb-16"
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.accent} />}>
         <View ref={scrollContent} collapsable={false} className="w-full max-w-[1272px] self-center px-4 sm:px-7 lg:px-9">
-          <View className={`flex-row flex-wrap items-center justify-between gap-y-3 pt-4 sm:pt-7 ${shortcuts ? 'gap-x-2 pb-2' : 'gap-x-3 pb-3 sm:pb-5'}`}>
-            <View className="min-w-[112px] max-w-full flex-1">
+          <View className={shortcuts ? `${compactPageRow} pt-4 pb-2` : 'flex-row flex-wrap items-center justify-between gap-y-3 pt-4 sm:pt-7 gap-x-3 pb-3 sm:pb-5'}>
+            <View className={shortcuts ? 'min-w-0 max-w-full grow' : 'min-w-[112px] max-w-full flex-1'}>
               <Text ref={overviewHeading} tabIndex={Platform.OS === 'web' ? -1 : undefined}
-                accessibilityRole="header" aria-level={1} className={`font-semibold tracking-[-1.25px] web:[overflow-wrap:anywhere] text-ink-900 dark:text-ink-50 ${width < 360 ? 'text-[27px] leading-9' : 'text-3xl sm:text-[36px] sm:leading-[44px]'}`}>Overview</Text>
-              <Text className="mt-1 text-sm text-ink-600 dark:text-ink-400">{headerWidth < 380 ? formatCompactDate(today) : formatFullDate(today)}</Text>
+                accessibilityRole="header" aria-level={1} className={shortcuts ? compactPageTitle : 'font-semibold tracking-[-1.25px] web:[overflow-wrap:anywhere] text-ink-900 dark:text-ink-50 text-3xl sm:text-[36px] sm:leading-[44px]'}>Overview</Text>
+              <Text className={`text-sm leading-5 text-ink-600 dark:text-ink-400 ${shortcuts ? '' : 'mt-1'}`}>{headerWidth < 380 ? formatCompactDate(today) : formatFullDate(today)}</Text>
             </View>
             {showActions && inlineActions ? actions : null}
             {shortcuts ?? controls}
