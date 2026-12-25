@@ -4,6 +4,8 @@ import { checkPublishedStorePages } from '../scripts/check-client-export.mjs';
 import project from '../scripts/production-supabase.json' with { type: 'json' };
 
 const origin = 'https://mintea.example.com';
+const officialOrigin = 'https://mintea-ai.app';
+const legacyOrigin = 'https://mintea-seven.vercel.app';
 const support = 'support@mintea.example.com';
 const publisher = 'Mintea Publishing';
 const settings = {
@@ -13,6 +15,7 @@ const settings = {
   EXPO_PUBLIC_SUPABASE_URL: 'https://' + project.projectRef + '.supabase.co',
   EXPO_PUBLIC_SUPABASE_ANON_KEY: 'sb_publishable_syntheticFixture',
 };
+const officialSettings = { ...settings, EXPO_PUBLIC_MINTEA_SITE_URL: officialOrigin };
 const deletionReviewPath = '/security/delete-account';
 const attempt = '00000000-0000-4000-8000-000000000000';
 const destinations = [
@@ -26,11 +29,18 @@ const returns = destinations.flatMap((path) => [
   path,
   path + (path.includes('?') ? '&' : '?') + 'code=mintea-static-check',
   path + (path.includes('?') ? '&' : '?') + 'error=access_denied',
+]).concat([
+  '/?code=mintea-static-check',
+  '/?error=access_denied',
+  '/?error_code=otp_expired',
+  '/?error_description=mintea-static-check',
 ]);
 const information = ['/', '/help', '/privacy', '/delete-account'];
 const routes = [...information, deletionReviewPath, ...returns.map((path) => path.split('?')[0])];
 const entryScript = '/_expo/static/js/web/release.js';
 const entryStyle = '/_expo/static/css/release.css';
+const legacyScript = '/_expo/static/js/web/previous.js';
+const legacyStyle = '/_expo/static/css/previous.css';
 
 function markup(path, {
   canonical = origin + path,
@@ -68,6 +78,22 @@ function asset(path, values = settings) {
   return path.endsWith('.css')
     ? new Response('.flex-row { display: flex }', { headers: { 'content-type': 'text/css; charset=UTF-8' } })
     : new Response(scriptBody(values), { headers: { 'content-type': 'application/javascript' } });
+}
+
+function shellMarkup(script, style) {
+  return `<html><head><link rel="stylesheet" href="${style}"></head>
+    <body><div id="root"></div><script src="${script}"></script></body></html>`;
+}
+
+function officialResponse({ origin: site, pathname, search }) {
+  if (site === legacyOrigin) {
+    if (pathname === legacyStyle || pathname === legacyScript) return asset(pathname, {});
+    return html(shellMarkup(legacyScript, legacyStyle));
+  }
+  if (pathname === entryScript || pathname === entryStyle) return asset(pathname, officialSettings);
+  if (pathname === '/' && search) return html(shellMarkup(entryScript, entryStyle));
+  const headers = pathname === '/' ? { 'cache-control': 'public, max-age=60', 'referrer-policy': '' } : {};
+  return html(markup(pathname, { canonical: officialOrigin + pathname }), headers);
 }
 
 test('checks the public pages, deletion review shell and app assets on the configured HTTPS origin without authentication', async () => {
@@ -110,6 +136,7 @@ test('uses a configured personal publisher, approved alternate origin, and encod
   const personalOrigin = 'https://family.example.com';
   const personal = {
     ...settings, EXPO_PUBLIC_MINTEA_SITE_URL: personalOrigin.toUpperCase() + '/',
+    EXPO_PUBLIC_MINTEA_WEB_ORIGIN: officialOrigin,
     EXPO_PUBLIC_MINTEA_PUBLISHER_NAME: "Ziyou & Family's Budget",
     EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL: 'support+mintea@family.example.com',
   };
@@ -124,6 +151,54 @@ test('uses a configured personal publisher, approved alternate origin, and encod
       mailbox: 'mailto:support%2Bmintea@family.example.com',
     }));
   });
+});
+
+test('checks official auth returns on both origins and keeps public pages and the optional bank return on the configured site', async () => {
+  const seen = [];
+  const bankReturn = '/link/ios?oauth_state_id=mintea-static-check';
+  await checkPublishedStorePages({
+    ...officialSettings,
+    EXPO_PUBLIC_MINTEA_SITE_URL: officialOrigin.toUpperCase() + '/',
+    MINTEA_PLAID_IOS_TEAM_ID: 'ABCD123456',
+  }, async (url, options) => {
+    const page = new URL(url);
+    const asset = page.pathname.startsWith('/_expo/');
+    assert.equal(page.hash, '');
+    assert.equal(options.redirect, asset ? 'manual' : 'error');
+    assert.equal(options.credentials, 'omit');
+    assert.equal(options.cache, 'no-store');
+    assert.equal(options.referrerPolicy, 'no-referrer');
+    assert.equal(options.method ?? 'GET', 'GET');
+    seen.push(url);
+    return officialResponse(page);
+  }, { iosBankReturn: true });
+  assert.deepEqual(seen.filter((url) => url.startsWith(officialOrigin)),
+    [...information, deletionReviewPath, ...returns, bankReturn, entryStyle, entryScript].map((path) => officialOrigin + path));
+  assert.deepEqual(seen.filter((url) => url.startsWith(legacyOrigin)),
+    [...returns, legacyStyle, legacyScript].map((path) => legacyOrigin + path));
+  assert.equal(seen.length, information.length + 2 * returns.length + 6);
+});
+
+test('rejects unusable legacy return pages and assets with only the expected host and path in diagnostics', async () => {
+  const legacyShell = shellMarkup(legacyScript, legacyStyle);
+  for (const [path, invalid, reason] of [
+    ['/?code=mintea-static-check', () => Response.redirect(officialOrigin + '/?code=sensitive-fixture'), /HTTP 200 HTML/],
+    ['/?error=access_denied', () => Response.json({ error: 'sensitive-fixture' }), /HTTP 200 HTML/],
+    ['/?error_code=otp_expired', () => html(legacyShell, { 'cache-control': 'public, max-age=60' }), /Cache-Control no-store/],
+    ['/?error_description=mintea-static-check', () => html(legacyShell, { 'referrer-policy': 'origin' }), /Referrer-Policy no-referrer/],
+    [returns[0], () => html(legacyShell, { 'content-security-policy': "script-src 'none'; report-uri /sensitive-fixture" }), /Content-Security-Policy/],
+    [returns[3], () => html(legacyShell.replace('id="root"', 'id="missing"')), /web app root/],
+    [returns[6], () => html(legacyShell.replace('<script ', '<script nomodule ')), /web app script and stylesheet/],
+    [returns[9], () => html(legacyShell.replace(legacyScript, officialOrigin + legacyScript)), /same-origin Expo asset/],
+    [legacyScript, () => Response.redirect('https://elsewhere.example.com/sensitive-fixture'), /JavaScript reference 1 redirected/],
+    [legacyStyle, () => html('<p>sensitive-fixture</p>'), /CSS reference 1 returned fallback HTML/],
+  ]) {
+    const expectedPage = path.startsWith('/_expo/') ? returns[0].split('?')[0] : path.split('?')[0];
+    await assert.rejects(checkPublishedStorePages(officialSettings, async (url) =>
+      url === legacyOrigin + path ? invalid() : officialResponse(new URL(url))),
+    (error) => error.message.includes('mintea-seven.vercel.app' + expectedPage) && reason.test(error.message) &&
+      !/\?|sensitive-fixture|mintea-ai\.app|elsewhere\.example\.com|previous\.js/.test(error.message));
+  }
 });
 
 test('checks the iOS bank browser return only on request, even when the team is configured', async () => {
