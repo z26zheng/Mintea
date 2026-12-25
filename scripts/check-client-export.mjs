@@ -76,7 +76,7 @@ function baselineStylesheet(attributes) {
   const type = attributes.get('type')?.trim().toLowerCase();
   if (type && !publishedAssetTypes.style.mime.test(type)) return false;
   // Print and conditional links cannot establish the baseline layout.
-  const media = attributes.get('media')?.toLowerCase();
+  const media = attributes.get('media')?.trim().toLowerCase();
   return !media || media.split(',').some((type) => /^(?:all|screen)$/.test(type.trim()));
 }
 
@@ -197,7 +197,7 @@ function unavailableMarkup(tag, attributes, mount = false) {
   // The public resource copy is unstyled. A viewport minimum on the Expo
   // container is harmless. Other inline rules would require CSS evaluation.
   const sizedMount = mount && /^min-height\s*:\s*100vh\s*;?$/i.test(style?.trim() ?? '');
-  return tag === 'audio' || tag === 'video' || attributes.has('hidden') || attributes.has('inert') ||
+  return tag === 'audio' || tag === 'video' || tag === 'object' || attributes.has('hidden') || attributes.has('inert') ||
     (style !== undefined && !sizedMount) || attributes.has('popover') ||
     attributes.get('aria-hidden')?.trim().toLowerCase() === 'true' ||
     ((tag === 'dialog' || tag === 'details') && !attributes.has('open'));
