@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { focusBudgetDialogTarget } from '../apps/mintea/components/budget/budgetDialogFocus.ts';
+import { budgetFieldHasFocus, focusBudgetDialogTarget } from '../apps/mintea/components/budget/budgetDialogFocus.ts';
 
 function dialog() {
   const ids = new Map();
@@ -19,6 +19,7 @@ function dialog() {
       return this.unavailable && selector.includes(':disabled') ? this : null;
     }
     contains(control) { return this.controls.has(control); }
+    matches(selector) { return Boolean(this.field && selector.includes('input')); }
     getClientRects() { return this.visible ? [{}] : []; }
     focus() { if (this.canFocus) doc.activeElement = this; }
     scrollIntoView(options) { this.scrolls.push(options); }
@@ -33,6 +34,24 @@ function dialog() {
   }
   return { panel, doc, addControl };
 }
+
+test('a scheduled heading focus respects a field already in use in this dialog', () => {
+  const { panel, doc, addControl } = dialog();
+  assert.equal(budgetFieldHasFocus(panel), false);
+  const control = addControl('goal-name');
+  doc.activeElement = control;
+  assert.equal(budgetFieldHasFocus(panel), false);
+  control.field = true;
+  assert.equal(budgetFieldHasFocus(panel), true);
+  control.unavailable = true;
+  assert.equal(budgetFieldHasFocus(panel), false);
+  control.unavailable = false;
+  control.visible = false;
+  assert.equal(budgetFieldHasFocus(panel), false);
+  control.visible = true;
+  panel.controls.delete(control);
+  assert.equal(budgetFieldHasFocus(panel), false);
+});
 
 test('the web dialog can restore a remounted amount input without relying on its previous ref', () => {
   const { panel, doc, addControl } = dialog();

@@ -93,6 +93,7 @@ export function SavingsContributionPlan({ goal, revision, today, active, visible
   const checkTrigger = useRef<View>(null);
   const savingNow = useRef(false);
   const checkingNow = useRef(false);
+  const returnFromCheck = useRef(false);
   const [review, setReview] = useState<Review>();
   const [planDraft, setPlanDraft] = useState<PlanDraft>();
   const [checking, setChecking] = useState(false);
@@ -165,6 +166,16 @@ export function SavingsContributionPlan({ goal, revision, today, active, visible
   const dueDate = plan?.nextDueOn;
   const due = Boolean(!linked && dueDate && plan && plan.dueCount > 0);
 
+  // When a verified check retires the focused retry button, keep the
+  // keyboard at this goal. Never override a reader who moved elsewhere.
+  useLayoutEffect(() => {
+    if (!returnFromCheck.current || needsCheck || checking) return;
+    returnFromCheck.current = false;
+    if (!blocked && document.activeElement === document.body) {
+      (due ? reviewTrigger : manageTrigger).current?.focus();
+    }
+  }, [blocked, checking, due, needsCheck]);
+
   async function refresh() {
     const expected = live.current?.scope;
     if (!expected || !currentReader(expected)?.canUsePlan || !isOnline() || checkingNow.current) return;
@@ -191,6 +202,8 @@ export function SavingsContributionPlan({ goal, revision, today, active, visible
             signal.aborted || !isOnline()) throw new Error(planReadFailed);
       }, planReadFailed, 20_000);
       if (currentReader(expected)) {
+        returnFromCheck.current = typeof document !== 'undefined' && !!checkTrigger.current &&
+          document.activeElement === (checkTrigger.current as unknown);
         setNeedsCheck(false);
         setError('');
       }
@@ -310,8 +323,8 @@ export function SavingsContributionPlan({ goal, revision, today, active, visible
         </View>
       ) : null}
       {notice ? <Text accessibilityLiveRegion="polite" className={DETAIL}>{notice}</Text> : null}
-      {needsCheck && !checking ? (
-        <View className="gap-2">
+      {needsCheck && (!checking || error) ? (
+        <View aria-busy={checking} className="gap-2">
           <ErrorNotice message={error || planReadFailed} />
           <Button ref={checkTrigger} label="Check current plan" variant="secondary" className="self-start"
             disabled={!online || !canUsePlan} onPress={() => { void refresh(); }} />

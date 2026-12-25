@@ -5,7 +5,7 @@ import { AccessibilityInfo, Platform, ScrollView, Text, TextInput, useWindowDime
 import { PickerBackdrop, PickerModal } from '../PickerModal';
 import { IconButton } from '../ui';
 import { useHouseholdCalendarReady } from '../../lib/householdCalendar';
-import { focusBudgetDialogTarget } from './budgetDialogFocus';
+import { budgetFieldHasFocus, focusBudgetDialogTarget } from './budgetDialogFocus';
 
 export function BudgetDialog({
   title, subtitle, close, busy = false, dismissOnBackdrop = false, children, footer, focusTarget, focusTargetId, focusKey,
@@ -56,6 +56,9 @@ export function BudgetDialog({
       if (!panel) return false;
       if ((focusTargetId || focusTarget) && focusBudgetDialogTarget(panel, focusTarget?.current, focusTargetId)) return true;
       if ((focusTargetId || focusTarget) && !allowFallback) return false;
+      // A reader can reach a field before the portal's scheduled heading
+      // focus. Leave their selection and any input in progress alone.
+      if (budgetFieldHasFocus(panel)) return true;
       if (!focusBudgetDialogTarget(panel, heading.current, headingId)) return false;
       scroll.current?.scrollTo({ y: 0, animated: false });
       return true;
