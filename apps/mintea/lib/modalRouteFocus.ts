@@ -128,7 +128,11 @@ function visible(node: HTMLElement) {
 }
 
 export function focusReturnedControl(
-  { opener, fallback, replaceFocus, scrollBlock = 'nearest' }: FocusTargets & { replaceFocus?: HTMLElement | null; scrollBlock?: ScrollLogicalPosition },
+  { opener, fallback, replaceFocus, scrollBlock = 'nearest', waitIfDisabled = false }: FocusTargets & {
+    replaceFocus?: HTMLElement | null;
+    scrollBlock?: ScrollLogicalPosition;
+    waitIfDisabled?: boolean;
+  },
   doc: Document = document,
 ) {
   if (doc.visibilityState !== 'visible') return 'skip';
@@ -137,9 +141,12 @@ export function focusReturnedControl(
   const active = doc.activeElement;
   if (active && active !== replaceFocus && active !== doc.body && active !== doc.documentElement &&
       (!(active instanceof Element) || visible(active))) return 'skip';
-  const usable = (node: unknown): node is HTMLElement => node instanceof Element && node.ownerDocument === doc &&
-    node !== doc.body && node !== doc.documentElement && visible(node) && !node.closest(':disabled,[aria-disabled="true"]');
-  const candidate = usable(opener) ? opener : fallback();
+  const onScreen = (node: unknown): node is HTMLElement => node instanceof Element && node.ownerDocument === doc &&
+    node !== doc.body && node !== doc.documentElement && visible(node);
+  const usable = (node: unknown): node is HTMLElement => onScreen(node) && !node.closest(':disabled,[aria-disabled="true"]');
+  const canReturn = usable(opener);
+  if (waitIfDisabled && !canReturn && onScreen(opener)) return 'wait';
+  const candidate = canReturn ? opener : fallback();
   if (!usable(candidate)) return 'wait';
   for (const dialog of doc.querySelectorAll<HTMLElement>('[aria-modal="true"]')) {
     if (visible(dialog) && !dialog.contains(candidate)) return 'wait';

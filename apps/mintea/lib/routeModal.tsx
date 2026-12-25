@@ -82,7 +82,10 @@ function WebRouteFocusProvider({ children, scope, sessionScope, revision, ready 
       if (!ready || !pending || focus.waitingForRemoval(pending.origin)) return;
 
       // The URL and screen visibility can settle a frame after navigation.
-      const deadline = performance.now() + 500;
+      // A returning screen can briefly disable its opener while refreshing
+      // bank data. Reserve half the normal restoration window for its fallback.
+      const start = performance.now();
+      const deadline = start + 500;
       function restore() {
         sync();
         const target = tracker.pending();
@@ -95,9 +98,10 @@ function WebRouteFocusProvider({ children, scope, sessionScope, revision, ready 
         // Let the layout effect for the verified revision restore the retained target.
         const access = scope.getSnapshot();
         if (access.revision !== revision) return;
-        if (document.visibilityState !== 'visible' || performance.now() > deadline ||
+        const now = performance.now();
+        if (document.visibilityState !== 'visible' || now > deadline ||
             (access.status === 'ready' && tracker.matches(current, currentLocation()) &&
-              focusReturnedControl(target.focus) !== 'wait')) {
+              focusReturnedControl({ ...target.focus, waitIfDisabled: now - start < 250 }) !== 'wait')) {
           tracker.finish();
         } else {
           frame = requestAnimationFrame(restore);

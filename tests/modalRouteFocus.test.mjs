@@ -373,6 +373,7 @@ function accountRouteFixture(monitor) {
   const openButton = new Element();
   const accountRow = new Element();
   const heading = new Element();
+  let elapsed = 0;
   const frames = new Map();
   let frameId = 0;
   let state = stack(owner);
@@ -423,11 +424,11 @@ function accountRouteFixture(monitor) {
     },
   };
   const exports = {};
-  new Function('require', 'exports', 'document', 'window', 'requestAnimationFrame', 'cancelAnimationFrame', outputText)(
+  new Function('require', 'exports', 'document', 'window', 'requestAnimationFrame', 'cancelAnimationFrame', 'performance', outputText)(
     (name) => modules[name] ?? require(name), exports, doc,
     { location: { pathname: '/accounts', search: '' } },
     (fn) => { frames.set(++frameId, fn); return frameId; },
-    (id) => frames.delete(id),
+    (id) => frames.delete(id), { now: () => elapsed },
   );
   function render() {
     cleanup?.();
@@ -480,7 +481,8 @@ function accountRouteFixture(monitor) {
       doc.activeElement = active;
       navigate(null);
     },
-    frame() {
+    frame(ms = 16) {
+      elapsed += ms;
       const work = [...frames.values()];
       frames.clear();
       for (const run of work) run();
@@ -494,6 +496,36 @@ test('keyboard navigation remembers the account button even when keyup reports t
   back();
   frame();
   assert.equal(doc.activeElement, openButton);
+});
+
+test('a temporarily disabled opener receives focus once its bank refresh finishes', () => {
+  const { doc, openButton, open, back, frame } = accountRouteFixture();
+  open();
+  openButton.disabled = true;
+  back();
+  frame();
+  assert.equal(doc.activeElement, doc.body);
+  openButton.disabled = false;
+  frame(50);
+  assert.equal(doc.activeElement, openButton);
+});
+
+test('a disabled trigger falls back promptly and a refresh never overrides new user focus', () => {
+  for (const movedFocus of [false, true]) {
+    const { doc, openButton, open, accountRow, back, frame } = accountRouteFixture();
+    open();
+    openButton.disabled = true;
+    back();
+    frame();
+    assert.equal(doc.activeElement, doc.body);
+    const other = new doc.defaultView.HTMLElement();
+    if (movedFocus) doc.activeElement = other;
+    frame(270);
+    assert.equal(doc.activeElement, movedFocus ? other : accountRow);
+    openButton.disabled = false;
+    frame();
+    assert.equal(doc.activeElement, movedFocus ? other : accountRow);
+  }
 });
 
 test('focus returns to the same account after its opener unmounts and recovers from hidden focus', () => {
