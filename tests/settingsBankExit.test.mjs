@@ -78,6 +78,8 @@ function bankAction(file, component) {
       plaidItemsQuery: () => ({ queryKey: ['plaid-items'] }),
       profileQuery: () => ({ queryKey: ['profile'] }),
       assessConnection,
+      formatFullDate: (date) => date,
+      tryToIsoDateInTimeZone: (date, timeZone) => date.toLocaleDateString('sv-SE', { timeZone }),
       normalizePlaidPhoneNumber: (phone) => phone,
       disconnectPlaidItem: (_client, id, mode, _options, signal) => {
         requests.push([id, mode]); signals.push(signal); return reply?.(signal);
@@ -114,7 +116,7 @@ function bankAction(file, component) {
   const loaded = {};
   new Function('exports', 'require', outputText)(loaded, (name) => modules[name] ?? {});
   function find(tree, type, label) {
-    if (tree?.type === type && (!label || tree.props.label === label)) return tree.props;
+    if (tree?.type === type && (!label || tree.props.label === label || tree.props.children === label)) return tree.props;
     for (const child of [tree?.props?.children ?? []].flat(Infinity)) {
       const found = find(child, type, label);
       if (found) return found;
@@ -154,6 +156,14 @@ test('a pending bank phone save allows local exit and can only clear its submitt
 });
 
 const item = { id: 'bank-item', owner_user_id: 'reader', household_id: 'household', status: 'good' };
+
+test('the connection timestamp describes at least one observed balance in the household time zone', () => {
+  const bank = bankAction('BankSettings', 'Bank');
+  const props = { item: { ...item, last_balance_refreshed_at: '2026-12-25T01:00:00Z' }, timeZone: 'America/Los_Angeles' };
+  assert.ok(bank.find(props, 'Text', 'At least one balance refreshed on 2026-12-24.'));
+  assert.ok(bank.find({ item }, 'Text', 'No balances have been updated in real time yet.'));
+  bank.queryClient.clear();
+});
 const review = { id: 'bank-review', state: 'pending', kind: 'transfer_removal' };
 const disconnected = { removed: true, mode: 'keep', accountsKept: 1, accountsRemoved: 0 };
 

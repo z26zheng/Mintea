@@ -21,6 +21,8 @@ export type PlaidSyncNotice = {
   action: 'refresh' | 'connections' | null;
 };
 
+type BalanceRefreshProgress = PlaidSyncProgress & { balanceRefreshes?: number; balanceRefreshesSkipped?: number };
+
 /** Render public progress counts rather than provider or database diagnostics. */
 export function syncIssueNotice(result: PlaidSyncProgress): PlaidSyncNotice | null {
   if (result.activityReviewsRequired) {
@@ -112,18 +114,37 @@ export function syncIssueNotice(result: PlaidSyncProgress): PlaidSyncNotice | nu
   return null;
 }
 
+function balanceCooldownNotice(
+  result: BalanceRefreshProgress, issue: PlaidSyncNotice | null, previous?: PlaidSyncNotice | null,
+): PlaidSyncNotice | null {
+  if ((issue && issue.kind !== 'superseded') || previous?.kind !== 'balances' || previous.severity !== 'warning' ||
+      !result.balanceRefreshesSkipped || result.balanceRefreshes) return null;
+  return {
+    kind: 'balances', severity: 'warning', action: null,
+    message: 'Some balances may still show their last recorded amounts. Try refreshing later, after the bank refresh cooldown.',
+  };
+}
+
+export function plaidAccountRefreshNotice(
+  result: BalanceRefreshProgress, previous?: { notice: PlaidSyncNotice | null; connectionsAttempted?: number },
+): PlaidSyncNotice | null {
+  const issue = syncIssueNotice(result);
+  const cooldown = result.connectionsAttempted === previous?.connectionsAttempted
+    ? balanceCooldownNotice(result, issue, previous?.notice) : null;
+  if (cooldown || issue || !result.balanceRefreshesSkipped) return cooldown ?? issue;
+  return {
+    kind: 'balances', severity: 'info', action: null,
+    message: 'Some balance requests were skipped during the refresh cooldown.',
+  };
+}
+
 /** A retry only verifies consent while the Link return is still unconfirmed. */
 export function plaidConnectionRefreshFeedback(
-  result: PlaidSyncProgress & { balanceRefreshes?: number; balanceRefreshesSkipped?: number },
+  result: BalanceRefreshProgress,
   options: { afterReconnect: boolean; previous?: PlaidSyncNotice },
 ) {
   const issue = syncIssueNotice(result);
   const afterReconnect = options.afterReconnect && result.reconnectVerified !== true;
-  if ((!issue || issue.kind === 'superseded') && options.previous?.kind === 'balances' &&
-      result.balanceRefreshesSkipped && !result.balanceRefreshes) {
-    return { afterReconnect, notice: {
-      ...options.previous, message: 'The bank balance is still in its refresh cooldown. Try again later from Accounts.',
-    } };
-  }
-  return { afterReconnect, notice: issue?.action ? issue : null };
+  const cooldown = balanceCooldownNotice(result, issue, options.previous);
+  return { afterReconnect, notice: cooldown ?? (issue?.action ? issue : null) };
 }

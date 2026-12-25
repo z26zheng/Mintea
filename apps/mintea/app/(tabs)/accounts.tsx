@@ -174,10 +174,12 @@ export default function Accounts() {
   const institutions = useQuery(plaidItemsQuery(client));
   const properties = useQuery(propertiesQuery(client));
   const connections = (institutions.data ?? []).filter((item) => item.owner_user_id === session?.user.id);
-  const sync = useAccountRefresh(connections.length > 0 ||
-    !!accounts.data?.some((a) => a.plaid_item_id && a.owner_user_id === session?.user.id));
-  const { refreshing, refresh } = sync;
   const readerId = session?.user.id;
+  const householdId = !profile.isError && !profile.isPaused && !profile.isPlaceholderData && profile.data?.id === readerId
+    ? profile.data?.household_id : undefined;
+  const sync = useAccountRefresh(connections.length > 0 ||
+    !!accounts.data?.some((a) => a.plaid_item_id && a.owner_user_id === readerId), householdId);
+  const { refreshing, refresh } = sync;
   const creditLink = useRef<View>(null);
   const creditTarget = useCallback(() => creditLink.current ?? undefined, []);
   const creditFocus = useEvidenceFocus(readerId ?? '', accounts.isFetched, heading, creditTarget);
@@ -185,8 +187,6 @@ export default function Accounts() {
     if (Platform.OS !== 'web') creditFocus.remember('credit');
     openModal('/credit', creditLink.current, () => creditLink.current ?? heading.current);
   };
-  const householdId = !profile.isError && !profile.isPaused && !profile.isPlaceholderData && profile.data?.id === readerId
-    ? profile.data?.household_id : undefined;
   const accountQualifiers = useAccountDisambiguation(accounts.data, readerId, householdId, institutions.data);
   const verifiedAccounts = accounts.isSuccess && !accounts.isPaused && !accounts.isPlaceholderData ? accounts.data : undefined;
   const waitingForRecovery = outcome?.kind === 'recovery' && outcome.viewer === readerId && outcome.householdId === householdId &&

@@ -1,39 +1,40 @@
 import { useRouter } from 'expo-router';
 import { useIsMutating, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Pressable, Text, View } from 'react-native';
-import { syncIssueNotice, syncPlaidItem, type PlaidSyncNotice } from '@mintea/core';
-import { useClient } from '../lib/auth';
+import { plaidAccountRefreshNotice, syncPlaidItem, type PlaidSyncNotice } from '@mintea/core';
+import { useAuth } from '../lib/auth';
 
 const refreshKey = ['refresh-finances'] as const;
+type RefreshFeedbackResult = { notice: PlaidSyncNotice | null; connectionsAttempted?: number };
+type RefreshAttempt = { sessionScope: object; householdId: string | null | undefined; previous?: RefreshFeedbackResult };
 
 /** Manual-only households can simply refresh Mintea, without calling a bank. */
-export function useAccountRefresh(hasConnections: boolean) {
-  const client = useClient();
+export function useAccountRefresh(hasConnections: boolean, householdId: string | null | undefined) {
+  const { client, sessionScope } = useAuth();
   const queries = useQueryClient();
   const count = useIsMutating({ mutationKey: refreshKey });
   const mutation = useMutation({
     mutationKey: refreshKey,
-    mutationFn: async (): Promise<PlaidSyncNotice | null> => {
-      if (!hasConnections) return null;
+    mutationFn: async ({ previous }: RefreshAttempt): Promise<RefreshFeedbackResult> => {
+      if (!hasConnections) return { notice: null };
       const result = await syncPlaidItem(client);
-      const issue = syncIssueNotice(result);
-      if (issue || !result.balanceRefreshesSkipped) return issue;
       return {
-        kind: 'balances',
-        severity: 'info',
-        message: 'Transactions updated. Some balance requests were skipped during the refresh cooldown.',
-        action: null,
+        notice: plaidAccountRefreshNotice(result, previous),
+        connectionsAttempted: result.connectionsAttempted,
       };
     },
     // Other connections may have succeeded even after a partial failure.
     onSettled: () => queries.invalidateQueries(),
   });
+  const sameScope = mutation.variables?.sessionScope === sessionScope && mutation.variables?.householdId === householdId;
   const refresh = () => {
-    if (!queries.isMutating({ mutationKey: refreshKey })) mutation.mutate();
+    if (!queries.isMutating({ mutationKey: refreshKey })) {
+      mutation.mutate({ sessionScope, householdId, previous: sameScope && householdId ? mutation.data : undefined });
+    }
   };
-  const notice: PlaidSyncNotice | null = mutation.isError
+  const notice: PlaidSyncNotice | null = !sameScope ? null : mutation.isError
     ? { kind: 'connections', severity: 'warning', message: 'Couldn’t refresh bank activity. Saved balances may be out of date.', action: 'refresh' }
-    : mutation.data ?? null;
+    : mutation.data?.notice ?? null;
   return { refreshing: count > 0, refresh, notice, dismiss: mutation.reset };
 }
 

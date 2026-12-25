@@ -5,7 +5,7 @@ import { createClient } from '@supabase/supabase-js';
 import { collectPlaidTransactionDelta } from '../supabase/functions/_shared/plaidTransactionDelta.ts';
 import { plaidTransactionCurrency } from '../supabase/functions/_shared/plaidTransactionCurrency.ts';
 import { readPlaidConsent } from '../supabase/functions/_shared/plaidConsent.ts';
-import { plaidConnectionRefreshFeedback, syncIssueNotice } from '../packages/core/src/domain/plaidSync.ts';
+import { plaidAccountRefreshNotice, plaidConnectionRefreshFeedback, syncIssueNotice } from '../packages/core/src/domain/plaidSync.ts';
 
 const corePrefix = new URL('../packages/core/src/', import.meta.url).href;
 const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
@@ -107,6 +107,34 @@ test('foreground feedback distinguishes partial progress without displaying prov
   assert.equal(syncIssueNotice({ pendingHistory: 1 }).severity, 'info');
   assert.equal(syncIssueNotice({ supersededSyncs: 1 }).action, null);
   assert.doesNotMatch(syncIssueNotice({ errors: ['internal sample'] }).message, /internal sample/);
+});
+
+test('a cooldown-only retry retains the balance warning for the same refresh scope', () => {
+  const partial = { connectionsAttempted: 2, balanceRefreshes: 2, balanceRefreshesPartial: 1 };
+  const previous = { connectionsAttempted: 2, notice: plaidAccountRefreshNotice(partial) };
+  const skipped = { connectionsAttempted: 2, balanceRefreshes: 0, balanceRefreshesSkipped: 2 };
+  const warning = plaidAccountRefreshNotice(skipped, previous);
+  assert.equal(warning.kind, 'balances');
+  assert.equal(warning.severity, 'warning');
+  assert.match(warning.message, /last recorded amounts.*cooldown/);
+  assert.deepEqual(plaidAccountRefreshNotice(skipped, { ...previous, notice: warning }), warning);
+  assert.equal(plaidAccountRefreshNotice(skipped).severity, 'info');
+  assert.equal(plaidAccountRefreshNotice({ ...skipped, connectionsAttempted: 1, balanceRefreshesSkipped: 1 }, previous).severity, 'info');
+  assert.equal(plaidAccountRefreshNotice({ ...skipped, balanceRefreshes: 1, balanceRefreshesSkipped: 1 }, previous).severity, 'info');
+  assert.equal(plaidAccountRefreshNotice({ connectionsAttempted: 2, balanceRefreshes: 2 }, previous), null);
+  assert.equal(plaidAccountRefreshNotice({ ...skipped, reconnectRequired: 1 }, previous).kind, 'connections');
+});
+
+test('a single-bank retry retains saved balance guidance until a new outcome arrives', () => {
+  const previous = syncIssueNotice({ balanceRefreshesWithoutData: 1 });
+  const skipped = { balanceRefreshes: 0, balanceRefreshesSkipped: 1 };
+  const warning = plaidConnectionRefreshFeedback(skipped, { previous, afterReconnect: false }).notice;
+  assert.equal(warning.kind, 'balances');
+  assert.equal(warning.severity, 'warning');
+  assert.match(warning.message, /last recorded amounts.*cooldown/);
+  assert.equal(plaidConnectionRefreshFeedback({ balanceRefreshes: 1 }, {
+    previous: warning, afterReconnect: false,
+  }).notice, null);
 });
 
 test('a verified Link return does not repeat consent verification when transaction history needs another retry', () => {

@@ -220,7 +220,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
     privacyFocus.request('privacy');
     void privacy.setHidden(false);
   };
-  const sync = useAccountRefresh(accounts.some((a) => a.plaid_item_id && a.owner_user_id === profile.id));
+  const sync = useAccountRefresh(accounts.some((a) => a.plaid_item_id && a.owner_user_id === profile.id), profile.household_id);
   const { refreshing, refresh } = sync;
   const [chosen, choose] = useState<string | null>(null);
   const [{ choice: balanceChoice, purpose: pickerPurpose }, setBalancePicker] = useState<{

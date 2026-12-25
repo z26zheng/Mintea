@@ -172,8 +172,8 @@ function Bank({ item, label, timeZone, onDisconnected, expanded, onToggle, busy,
           </Text>
         ) : <ConnectionDetail health={health} />}
         <Text className="text-sm text-ink-600 dark:text-ink-400">
-          {refreshedOn ? `Balance refreshed ${formatFullDate(refreshedOn)}`
-            : date ? 'Balance refresh date unavailable.' : 'No real-time balance refresh yet.'}
+          {refreshedOn ? `At least one balance refreshed on ${formatFullDate(refreshedOn)}.`
+            : date ? 'Balance refresh date unavailable.' : 'No balances have been updated in real time yet.'}
         </Text>
       </View>
       {!owner ? <Text className="text-sm text-ink-500 dark:text-ink-400">Managed by the family member who connected this bank.</Text>
@@ -392,7 +392,7 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
     if (!canImport || !isCurrentSession() || (exchange?.read() ?? null) !== exchangeReview) return;
     openModal('/import', opener, () => connectionsHeading.current);
   }
-  const refresh = useAccountRefresh(canSync);
+  const refresh = useAccountRefresh(canSync, householdId);
   return (
     <View className="gap-3">
       <PlaidConnectionFeedback />
