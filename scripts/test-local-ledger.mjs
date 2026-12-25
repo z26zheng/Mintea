@@ -731,8 +731,26 @@ async function checkLedger({ client, readers, memberAgain, service }, signal) {
   const selection = await preparePurchase('Fictional move with a lost reply');
   const oldReview = await prepareManualTransactionMove(owner, selection, signal);
   const secondSession = client(readers.owner);
-  const freshReview = await prepareManualTransactionMove(secondSession, selection, signal);
+  async function reviewAgain(reader, original) {
+    const choices = await fetchManualTransactionMoveTargets(reader, { id: original.id, updated_at: original.revision }, signal);
+    const target = choices.find((choice) => choice.destination_id === original.target.destination_id);
+    assert.ok(target);
+    assert.equal(target.review_generation, original.target.review_generation + 1);
+    return { ...original, target };
+  }
+  const newSelection = await reviewAgain(secondSession, selection);
+  const competingChoices = await Promise.allSettled([owner, secondSession].map((reader) =>
+    prepareManualTransactionMove(reader, newSelection, signal)));
+  const issued = competingChoices.filter(({ status }) => status === 'fulfilled');
+  const conflicts = competingChoices.filter(({ status }) => status === 'rejected');
+  assert.equal(issued.length, 1);
+  assert.deepEqual(conflicts.map(({ reason }) => reason.code), [stale.code]);
+  const freshReview = issued[0].value;
+  await assert.rejects(prepareManualTransactionMove(owner, selection, signal), stale);
+  await assert.rejects(prepareManualTransactionMove(owner, newSelection, signal), stale);
+  assert.equal(await checkManualTransactionMove(secondSession, freshReview, signal), 'unconfirmed');
   assert.notEqual(oldReview.requestId, freshReview.requestId);
+  console.log('Passed concurrent choices from one move preview and rejection of delayed prepare requests.');
   for (const retired of [oldReview, { ...freshReview, requestId: randomUUID() }]) {
     assert.equal(await checkManualTransactionMove(owner, retired, signal), 'retired');
     await assert.rejects(moveManualTransaction(owner, retired, signal), stale);
@@ -782,7 +800,7 @@ async function checkLedger({ client, readers, memberAgain, service }, signal) {
   assert.equal((await queuedMove).error?.code, stale.code);
   assert.equal(await checkManualTransactionMove(owner, expiring, signal), 'retired');
   assert.equal((await fetchTransaction(owner, expiring.id, signal)).account_id, pocket.id);
-  const afterExpiry = await prepareManualTransactionMove(owner, expiringSelection, signal);
+  const afterExpiry = await prepareManualTransactionMove(owner, await reviewAgain(owner, expiringSelection), signal);
   assert.notEqual(afterExpiry.requestId, expiring.requestId);
   await assert.rejects(moveManualTransaction(secondSession, expiring, signal), stale);
   assert.equal(await checkManualTransactionMove(owner, afterExpiry, signal), 'unconfirmed');
