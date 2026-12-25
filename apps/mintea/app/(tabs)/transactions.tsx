@@ -329,8 +329,12 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
   const { width, height, fontScale } = useWindowDimensions();
   const [contentWidth, setContentWidth] = useState(0);
   const layout = activityLayout(contentWidth || (isWide ? 0 : width), fontScale);
+  // Use horizontal room to keep the first transaction visible above the tab bar.
+  const shortLandscape = !accountActivity && isCompact && width >= 600 && height <= 420 &&
+    (contentWidth || width) / Math.max(1, fontScale) >= 560;
   const phoneToolbar = isCompact && layout.phoneToolbar && !accountActivity;
   const stackSearchControls = layout.stackSearchControls && !phoneToolbar;
+  const showEntryLabels = layout.showControlLabels && !shortLandscape;
   const showToolbarLabels = layout.showControlLabels || layout.showCompactControlLabels;
   const showFilterLabel = phoneToolbar ? layout.labelPhoneFilters : showToolbarLabels || !stackSearchControls;
   const toolbarControlWidth = stackSearchControls ? 'flex-1 px-1.5' : phoneToolbar ? 'shrink-0 px-1.5' : 'px-2.5';
@@ -1693,7 +1697,7 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
   const header = (
       <ScrollView ref={controls} testID="activity-controls" keyboardShouldPersistTaps="handled" nestedScrollEnabled
         style={{ maxHeight: '78%', flexGrow: 0 }} alwaysBounceVertical={false}>
-        <View className={isCompact && !accountActivity ? `${compactPageRow} px-4 pt-4 pb-3` : `flex-row flex-wrap items-center justify-between gap-y-2 pb-3 pt-3 sm:pt-5 ${layout.compactRows ? 'gap-x-1 px-3' : 'gap-x-3 px-4'}`}>
+        <View className={isCompact && !accountActivity ? `${compactPageRow} px-4 ${shortLandscape ? 'py-2' : 'pt-4 pb-3'}` : `flex-row flex-wrap items-center justify-between gap-y-2 pb-3 pt-3 sm:pt-5 ${layout.compactRows ? 'gap-x-1 px-3' : 'gap-x-3 px-4'}`}>
           {!accountActivity ? (
             <Text ref={heading} tabIndex={-1} accessibilityRole="header" aria-level={1} className={isCompact ? `${compactPageTitle} grow` : `min-w-0 max-w-full grow font-semibold tracking-[-0.8px] text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere] ${layout.compactRows ? 'text-xl' : 'text-2xl sm:text-3xl'}`}>
               Transactions
@@ -1701,8 +1705,8 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
           ) : null}
           {!accountActivity ? <ProfileShortcut placement="header" current="transactions" /> : null}
           <View testID="transaction-entry-actions"
-            className={`${isCompact ? 'w-full' : 'ml-auto justify-end'} max-w-full flex-row flex-wrap ${phoneToolbar ? 'items-stretch gap-1.5' : layout.compactRows ? 'items-center gap-1' : 'items-center gap-2'}`}>
-            {phoneToolbar ? entryAddAction : null}
+            className={`${isCompact && !shortLandscape ? 'w-full' : 'ml-auto justify-end'} max-w-full flex-row flex-wrap ${phoneToolbar ? 'items-stretch gap-1.5' : layout.compactRows ? 'items-center gap-1' : 'items-center gap-2'}`}>
+            {phoneToolbar || shortLandscape ? entryAddAction : null}
             <Pressable accessibilityRole="button" accessibilityLabel="Refresh transactions"
               disabled={refreshDisabled} accessibilityState={{ disabled: refreshDisabled, busy: page.isRefetching }}
               onPress={refreshTransactions}
@@ -1711,7 +1715,7 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
               {page.isRefetching && motionAllowed ? <ActivityIndicator color={colors.accent} size={18} />
                 : <Ionicons name={page.isRefetching ? 'hourglass-outline' : 'refresh'} size={18}
                   color={page.isRefetching ? colors.accent : colors.textMuted} accessible={false} aria-hidden />}
-              {layout.showControlLabels ? <Text className="text-sm font-semibold text-ink-800 dark:text-ink-100">
+              {showEntryLabels ? <Text className="text-sm font-semibold text-ink-800 dark:text-ink-100">
                 {page.isRefetching ? 'Refreshing…' : 'Refresh'}
               </Text> : null}
             </Pressable>
@@ -1720,13 +1724,13 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
                 disabled={entryBlocked} accessibilityState={{ disabled: entryBlocked }}
                 onPress={(event) => openEntry('import', event.currentTarget)}
                 className={`min-h-11 min-w-11 max-w-full flex-row items-center justify-center gap-1.5 rounded-xl border border-ink-200 bg-white py-2 hover:bg-ink-100 disabled:opacity-60 dark:border-ink-800 dark:bg-ink-900 dark:hover:bg-ink-800 ${layout.compactRows ? 'px-1.5' : 'px-2.5'} ${phoneMinimumTarget} ${FOCUS} ${CONTROL_FEEDBACK}`}>
-                {layout.showControlLabels ? <Ionicons name="cloud-upload-outline" size={18} color={colors.textMuted} accessible={false} aria-hidden /> : null}
+                {showEntryLabels ? <Ionicons name="cloud-upload-outline" size={18} color={colors.textMuted} accessible={false} aria-hidden /> : null}
                 <Text className="min-w-0 shrink text-sm font-semibold text-ink-800 dark:text-ink-100">
-                  {layout.showControlLabels ? 'Import transactions' : 'Import'}
+                  {showEntryLabels ? 'Import transactions' : 'Import'}
                 </Text>
               </Pressable>
             ) : null}
-            {phoneToolbar ? selectionAction : entryAddAction}
+            {phoneToolbar ? selectionAction : shortLandscape ? null : entryAddAction}
           </View>
         </View>
 
@@ -1845,10 +1849,12 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
             </View>
           </View>
         ) : null}
-        <View className={`gap-2 px-4 pb-2 ${layout.inlineScopes ? 'flex-row items-center gap-4' : ''}`}>
+        <View testID="transaction-refinements" className={`gap-2 px-4 pb-2 ${shortLandscape
+          ? 'flex-row flex-wrap items-center' : layout.inlineScopes ? 'flex-row items-center gap-4' : ''}`}>
           {scopes}
           <View testID="transaction-search-toolbar"
-            className={`min-w-0 gap-2 ${stackSearchControls ? '' : phoneToolbar ? 'flex-row items-stretch' : 'flex-row items-center'} ${layout.inlineScopes ? 'flex-1' : ''}`}>
+            className={`min-w-0 gap-2 ${stackSearchControls ? '' : phoneToolbar ? 'flex-row items-stretch' : 'flex-row items-center'} ${shortLandscape
+              ? 'max-w-full basis-[260px] grow shrink web:basis-[min(100%,16.25rem)]' : layout.inlineScopes ? 'flex-1' : ''}`}>
             <View className={`min-h-11 min-w-0 flex-row items-center gap-1.5 rounded-xl border border-ink-200 bg-white px-2.5 focus-within:border-mint-500 dark:border-ink-800 dark:bg-ink-900 ${stackSearchControls ? '' : 'flex-1'}`}>
               <Ionicons aria-hidden name="search-outline" size={18} color={colors.textMuted} accessible={false} />
               <TextInput
@@ -1917,7 +1923,7 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
               >
                 <Ionicons name={savedAssociation ? 'bookmark' : 'bookmark-outline'} size={18}
                   color={savedAssociation ? colors.accent : colors.text} accessible={false} />
-                {showToolbarLabels && !phoneToolbar ? <Text className="text-sm font-semibold text-ink-800 dark:text-ink-100">
+                {showToolbarLabels && !phoneToolbar && !shortLandscape ? <Text className="text-sm font-semibold text-ink-800 dark:text-ink-100">
                   {layout.showControlLabels ? 'Saved searches' : 'Saved'}
                 </Text> : null}
               </Pressable> : null}
