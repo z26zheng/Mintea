@@ -585,7 +585,7 @@ test('Vercel checks production and builds previews offline even with production 
         const pageTitles = {
           home: 'Mintea — Free budgeting and personal finance',
           help: 'Help · Mintea',
-          privacy: 'Privacy and data · Mintea',
+          privacy: 'Privacy policy · Mintea',
           'delete-account': 'Delete your Mintea account · Mintea',
         };
         for (const [route, title] of Object.entries(pageTitles)) {

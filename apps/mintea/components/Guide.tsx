@@ -208,26 +208,26 @@ function GuideBody({ kind, initial, fromVerification, simplefinActivityAllowed, 
   return (
     <SafeAreaView className="flex-1 bg-ink-50 dark:bg-ink-950">
       <KeyboardAvoidingView className="flex-1" behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <PublicResourceHeader label={privacy ? 'Close privacy and data' : 'Close help'} onClose={dismiss} />
+        <PublicResourceHeader label={privacy ? 'Close privacy policy' : 'Close help'} onClose={dismiss} />
         <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" keyboardDismissMode={formKeyboardDismissMode(Platform.OS)}
           contentContainerClassName="pb-12">
           <View ref={content} collapsable={false} className={`w-full max-w-[1136px] self-center px-[16px] sm:px-8 ${desktop ? 'flex-row items-start gap-14 pt-14' : 'max-w-[740px] gap-5 pt-6'}`}>
             <View className={desktop ? 'w-[36%] gap-4' : 'gap-3'}>
               <Text ref={title} accessibilityRole="header" aria-level={1} tabIndex={-1}
                 className={`font-semibold tracking-tight text-ink-950 dark:text-ink-50 ${desktop ? 'text-[54px] leading-[57px]' : 'text-[34px] leading-[39px]'}`}>
-                {privacy ? 'Privacy and ' : 'Mintea '}<Text className={accent}>{privacy ? 'data' : 'support'}</Text>
+                {privacy ? 'Privacy ' : 'Mintea '}<Text className={accent}>{privacy ? 'policy' : 'support'}</Text>
               </Text>
               <Text className={`text-base leading-6 ${muted}`}>
                 {publicResources[kind].description}
               </Text>
               <View className="flex-row flex-wrap gap-x-2">
                 {!privacy && initial?.id !== 'sign-in' ? <PublicResourceLink href={{ pathname: '/help', params: { topic: 'sign-in' } }} label="Sign-in help" /> : null}
-                <PublicResourceLink href={privacy ? '/help' : '/privacy'} label={privacy ? 'Mintea support' : 'Privacy and data'} />
+                <PublicResourceLink href={privacy ? '/help' : '/privacy'} label={privacy ? 'Mintea support' : 'Privacy policy'} />
                 <PublicResourceLink href="/delete-account" label="Delete account" />
               </View>
               <View className="mt-1 min-h-14 flex-row items-center gap-2 rounded-2xl border border-ink-200 bg-white pl-4 pr-1 dark:border-ink-700 dark:bg-ink-900">
                 <DecorativeIcon name="search-outline" size={20} color={colors.accent} />
-                <TextInput accessibilityLabel={privacy ? 'Search privacy and data' : 'Search help'} ref={search}
+                <TextInput accessibilityLabel={privacy ? 'Search privacy policy' : 'Search help'} ref={search}
                   placeholder={privacy ? 'Try “Family” or “delete”' : 'Try “refund” or “password”'} placeholderTextColor={colors.textMuted}
                   autoComplete="off" autoCapitalize="none" autoCorrect={false} spellCheck={false} maxLength={120}
                   value={query} onChangeText={update} returnKeyType="search" {...formSubmitProps(Platform.OS, 'submit')}

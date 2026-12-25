@@ -228,7 +228,7 @@ retry without clearing drafts.
 
 When a blocking account check or session renewal takes more than 1.5 seconds,
 the covered workspace offers **Switch account**, local **Sign out**, **Help** and
-**Privacy and data**. A successful response during a confirmation leaves
+**Privacy policy**. A successful response during a confirmation leaves
 the decision open and the workspace covered. Cancel reveals the workspace
 only after access is verified. A failed check keeps the exits during Retry.
 

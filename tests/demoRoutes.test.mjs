@@ -1007,7 +1007,7 @@ test('deletion information renders with accessible headings and routes only into
     const html = renderToStaticMarkup(createElement(DeletionInformation));
     assert.match(html, /<h1>Delete your Mintea account<\/h1>.*<h2>What Mintea removes<\/h2>/);
     assert.match(html, /href="\/help\?topic=sign-in">Sign-in help/);
-    assert.match(html, /href="\/privacy">Privacy and data/);
+    assert.match(html, /href="\/privacy">Privacy policy/);
     assert.match(html, /Forgot your password\?.*same provider and account where that option is available/);
     assert.match(html, /mobile app only offers email sign-in, choose Used Google on the web\?.*same verified email address.*enrolled authenticator/);
     assert.doesNotMatch(html, /<form|<input|confirm=true|mailto:/);
@@ -1056,12 +1056,13 @@ test('the signed-out public guides show the configured contact on web and native
     };
     const { Guide } = loadRoute('components/Guide.tsx', modules);
     const { default: DeleteAccount } = loadRoute('app/delete-account.tsx', modules);
-    for (const [screen, heading] of [
+    for (const [screen, heading, privacyPolicy] of [
       [createElement(Guide, { kind: 'help' }), 'Account support'],
-      [createElement(Guide, { kind: 'privacy' }), 'Privacy contact'],
+      [createElement(Guide, { kind: 'privacy' }), 'Privacy contact', true],
       [createElement(DeleteAccount), 'Help with account deletion'],
     ]) {
       const html = renderToStaticMarkup(screen);
+      if (privacyPolicy) assert.match(html, /<h1>Privacy <p>policy<\/p><\/h1>/);
       if (!support) {
         assert.doesNotMatch(html, /Published by|mailto:|Open email app/);
         continue;
@@ -1919,7 +1920,7 @@ test('web tab checks hide the contents, badge and search while leaving the selec
     assert.doesNotMatch(html, /private/);
     assert.match(html, phase === 'unavailable' ? /Could not verify account access/ : /Checking account access/);
     if (phase === 'checking') assert.doesNotMatch(html, /Sign out|Check account deletion status/);
-    else assert.match(html, /Switch account.*Sign out of this browser.*Check account deletion status.*href="\/help">Help.*href="\/privacy">Privacy and data/);
+    else assert.match(html, /Switch account.*Sign out of this browser.*Check account deletion status.*href="\/help">Help.*href="\/privacy">Privacy policy/);
   }
   status.status = 'ready';
   reader.mfaStatus = 'checking';
@@ -2115,7 +2116,7 @@ test('slow and failed account access offer public help and review safe exits bef
     accessRead = Promise.withResolvers();
     const initial = render();
     assert.doesNotMatch(initial, /private data|private@example\.test/);
-    assert.match(initial, /href="\/help">Help.*href="\/privacy">Privacy and data/);
+    assert.match(initial, /href="\/help">Help.*href="\/privacy">Privacy policy/);
     assert.deepEqual(events, [['focus', 'Could not verify account access.']]);
     controls.get('Try again').onPress();
     controls.get('Check account deletion status').onPress();
@@ -2341,13 +2342,14 @@ test('the signed-out marketing page publishes About and its public routes only w
   assert.match(about, /free personal finance app.*Connecting a bank is optional/);
   assert.match(about, /href="mailto:help%2Bmintea@example\.test">help\+mintea@example\.test/);
   for (const route of ['/help', '/privacy', '/delete-account']) assert.ok(about.includes(`href="${route}"`));
+  assert.match(about, /href="\/privacy">Privacy policy/);
   assert.doesNotMatch(about, /href="\/sign-in|href="\/dashboard/);
   const header = visible.match(/<header[\s\S]*?<\/header>/)?.[0];
   assert.match(header, /data-about-navigation=""/);
   assert.match(header, /<nav aria-label="Main navigation">.*href="#features".*href="#how".*href="#questions".*<a class="mt-about-link" href="#about" aria-label="About Mintea">About<\/a><\/nav>/);
   assert.match(header, /<div class="mt-account">.*href="\/sign-in"[^>]*>Sign in.*href="\/sign-in\?mode=sign-up"[^>]*>Start free/);
   assert.match(visible, /<main[\s\S]*?href="\/preview"[^>]*>Try the demo/);
-  assert.match(visible, /<footer.*href="#about">About Mintea/);
+  assert.match(visible, /<footer.*href="#about">About Mintea.*href="\/privacy">Privacy policy/);
 
   for (const [publisher, email] of [
     [undefined, undefined], ['Fixture & Company LLC', ''], ['', 'help@example.test'],

@@ -355,7 +355,7 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
           {publicContact ? <a href="#about">About Mintea</a> : null}
           <LandingLink href="/preview">Demo</LandingLink>
           <LandingLink href="/help">Help</LandingLink>
-          <LandingLink href="/privacy">Privacy</LandingLink>
+          <LandingLink href="/privacy">Privacy policy</LandingLink>
           <LandingLink href="/delete-account">Delete account</LandingLink>
           {configured ? (
             <LandingLink href={signedIn ? primary : '/sign-in'}>{resumeExit ? label : signedIn ? 'Overview' : 'Sign in'}</LandingLink>

@@ -191,7 +191,7 @@ function homeFallback() {
         <p><a href="${escapeHtml(contact.href)}">${escapeHtml(contact.email)}</a></p>
         <p>${escapeHtml(publicContactSafety)}</p>
         <nav aria-label="Mintea resources">
-          <a href="/help">Help center</a><a href="/privacy">Privacy and data</a><a href="/delete-account">Delete your Mintea account</a>
+          <a href="/help">Help center</a><a href="/privacy">Privacy policy</a><a href="/delete-account">Delete your Mintea account</a>
         </nav>
       </section>
     </main>
