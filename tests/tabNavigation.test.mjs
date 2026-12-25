@@ -1224,6 +1224,27 @@ test('an unmatched merchant or amount can be sent to the current Activity search
   }
 });
 
+test('Enter opens account setup, removal review or the explicit entry type without passing search text', () => {
+  for (const [phrase, id] of [
+    ['record a refund for a purchase', 'record-refund'], ['record a cash transfer', 'record-transfer'],
+    ['enter a paycheck', 'record-income'], ['set up my first account', 'add-account'],
+    ['review my removed accounts', 'review-removed-accounts'],
+  ]) {
+    const panel = searchPanel();
+    panel.render().input.onChangeText(phrase);
+    const result = panel.render();
+    assert.ok(result.button('Search transactions'));
+    result.input.onSubmitEditing({ nativeEvent: { text: phrase } });
+    assert.equal(panel.selections[0].id, id);
+    assert.deepEqual(panel.activityQueries, [undefined]);
+  }
+  const panel = searchPanel();
+  panel.render().input.onChangeText('Cash Transfer Cafe');
+  panel.render().input.onSubmitEditing({ nativeEvent: { text: 'Cash Transfer Cafe' } });
+  assert.deepEqual(panel.selections, [workspaceCommands.findTransactionCommand]);
+  assert.deepEqual(panel.activityQueries, ['Cash Transfer Cafe']);
+});
+
 test('Enter sends an unmatched query, even if the last keystroke has not rendered', () => {
   for (const platform of ['web', 'android', 'ios']) {
     for (const rendered of ['  Willow ceramics  ', 'weekly review', '']) {

@@ -767,6 +767,7 @@ test('new Plaid Link failures offer direct fallbacks and flag an uncertain conne
 test('empty Accounts shows private recovery ahead of creation only when removals are available', () => {
   const actions = new Map();
   const slots = [];
+  const effects = [];
   let slot = 0;
   let read;
   let listKey;
@@ -789,7 +790,13 @@ test('empty Accounts shows private recovery ahead of creation only when removals
   });
   const { RecentManualAccountRecovery } = loadOverview('../RecentManualAccountRecovery.tsx', {
     react: {
-      useRef: (current) => ({ current }),
+      useCallback: (callback) => callback,
+      useEffect: (effect) => effects.push(effect),
+      useRef(current) {
+        const index = slot++;
+        if (!(index in slots)) slots[index] = { current };
+        return slots[index];
+      },
       useState(initial) {
         const index = slot++;
         if (!(index in slots)) slots[index] = initial;
@@ -806,19 +813,25 @@ test('empty Accounts shows private recovery ahead of creation only when removals
     '@mintea/core': {}, '../lib/accountAccessBoundary': { useAccountOutcome: () => ({ report: empty }) },
     '../lib/recentManualAccountRemovals': removalQueries,
     '../lib/useInlineFocus': { useInlineFocus: () => ({ target: empty, request: empty, cancel: empty }) },
-    './LedgerActionDialog': { LedgerActionDialog: ({ title, visible, children }) => visible ? createElement('dialog', null, title, children) : null },
+    './LedgerActionDialog': { LedgerActionDialog: ({ title, visible, onClose, children }) => {
+      if (!visible) return null;
+      actions.set('Close review', onClose);
+      return createElement('dialog', null, title, children);
+    } },
     './PickerModal': { usePickerReturnFocus: empty }, './ui': ui,
   });
   const client = {};
-  const render = (state) => {
+  const render = (state, onOpenFromSearch) => {
     read = state;
     slot = 0;
     actions.clear();
-    return renderToStaticMarkup(createElement(RecentManualAccountRecovery, {
-      client, readerId: 'reader', householdId: 'home', renderEmptyAccounts: (recovery, firstAccount) => createElement(Welcome, {
+    const markup = renderToStaticMarkup(createElement(RecentManualAccountRecovery, {
+      client, readerId: 'reader', householdId: 'home', onOpenFromSearch, renderEmptyAccounts: (recovery, firstAccount) => createElement(Welcome, {
         householdId: 'home', page: 'Accounts', recovery, firstAccount,
       }, 'Credit center shortcut'),
     }));
+    for (const effect of effects.splice(0)) effect();
+    return markup;
   };
   const ready = (removals) => ({ isSuccess: true, data: { pages: [{ removals }] } });
   const recovery = ready([{ id: 'checking', name: 'Private checking', currency: 'USD', removed_at: '2026-12-23T15:00:00Z' }]);
@@ -847,6 +860,23 @@ test('empty Accounts shows private recovery ahead of creation only when removals
     assert.match(unavailable, /Add an account.*Add manual account.*Import CSV.*Open Budget/);
     if (state.isError || state.isPaused) assert.match(unavailable, /Couldn’t check for recently removed accounts/);
   }
+
+  slots.length = 0;
+  let consumed = 0;
+  const consume = () => { consumed++; };
+  const placeholder = { ...recovery, isPlaceholderData: true };
+  render(placeholder, consume);
+  const pendingReview = render(placeholder, consume);
+  assert.match(pendingReview, /Recently removed accounts.*Checking recent removals/);
+  assert.doesNotMatch(pendingReview, /Private checking|Restore privately/);
+  assert.equal(consumed, 1);
+  assert.match(render({ ...recovery, isError: true }), /Recently removed accounts.*Could not load recent removals/);
+  assert.match(render(ready([])), /No accounts are available for recovery/);
+  assert.match(render(recovery), /Review recovery for Private checking/);
+  assert.equal(previewEnabled, false);
+  assert.equal(actions.has('Restore privately'), false);
+  actions.get('Close review')();
+  assert.doesNotMatch(render(recovery), /Recently removed accounts.*Private checking/);
 });
 
 test('the empty Overview shows the monthly budget, lets the reader skip and reopen setup, then guides first entry', async (context) => {

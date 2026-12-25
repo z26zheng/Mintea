@@ -129,9 +129,9 @@ test('common tasks lead to the right workspace, with explicit combined currency 
 test('explicit record commands open a fixed transaction mode on web and native', () => {
   for (const native of [false, true]) {
     for (const [entryKind, phrases] of [
-      ['income', ['record income', 'add my income', 'How do I enter my income?']],
-      ['refund', ['record a refund', 'add a refund', 'log a refund']],
-      ['transfer', ['record a transfer', 'enter a transfer', 'record a transfer between accounts']],
+      ['income', ['record income', 'add my income', 'How do I enter my income?', 'enter a paycheck']],
+      ['refund', ['record a refund', 'add a refund', 'log a refund', 'record a refund for a purchase']],
+      ['transfer', ['record a transfer', 'enter a transfer', 'record a transfer between accounts', 'record a cash transfer']],
     ]) {
       const expected = { pathname: '/transaction/new', params: { entryKind } };
       for (const phrase of phrases) {
@@ -147,8 +147,23 @@ test('explicit record commands open a fixed transaction mode on web and native',
   for (const phrase of [
     'income report', 'find refund', 'categorize a transfer', 'track a bill', 'recurring savings transfer',
     'stop transfer', 'test savings transfers', 'record transfer receipt', 'record income checking 123',
+    'paycheck cafe', 'find a paycheck', 'cash transfer history', 'record refund for merchant@example.test',
   ]) {
     assert.ok(!searchWorkspaceCommands(phrase).some(({ id }) => /^record-(income|refund|transfer)$/.test(id)), phrase);
+  }
+});
+
+test('first account setup and removed-account review open their fixed account destinations', () => {
+  for (const [phrases, href] of [
+    [['add my first account', 'set up my first account'], { pathname: '/account/new', params: { recordActivity: '1' } }],
+    [['review removed accounts', 'restore deleted account', 'how do I review my removed accounts?'],
+      { pathname: '/(tabs)/accounts', params: { reviewRemoved: '1' } }],
+  ]) {
+    for (const phrase of phrases) assert.deepEqual(searchWorkspaceCommands(phrase)[0]?.href, href, phrase);
+  }
+  for (const phrase of ['restore account', 'recover my Mintea account', 'delete account', 'restore a removed transaction',
+    'review removed accounts with reader@example.test']) {
+    assert.ok(!searchWorkspaceCommands(phrase).some(({ id }) => id === 'review-removed-accounts'), phrase);
   }
 });
 

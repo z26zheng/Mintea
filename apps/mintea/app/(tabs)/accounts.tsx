@@ -142,13 +142,15 @@ export default function Accounts() {
   const { client, session, mfaStatus } = useAuth();
   const focused = useIsFocused();
   const online = useSyncExternalStore(subscribeOnline, readOnline, readOnline);
-  const navigation = useNavigation<{ setParams(next: { fromOverview?: string }): void }>();
+  const navigation = useNavigation<{ setParams(next: { fromOverview?: string; reviewRemoved?: string }): void }>();
   const router = useRouter();
   const openModal = useRouteModal();
   const heading = useRef<Text>(null);
   const scroll = useRef<ScrollView>(null);
   const accountRows = useRef(new Map<string, View>());
-  const { currency: choice, fromOverview } = useLocalSearchParams<{ currency?: string; fromOverview?: string }>();
+  const { currency: choice, fromOverview, reviewRemoved } = useLocalSearchParams<{
+    currency?: string; fromOverview?: string; reviewRemoved?: string;
+  }>();
   const { colors } = useTheme();
   const { width, isCompact } = useBreakpoint();
   const desktop = width >= 1160;
@@ -187,8 +189,11 @@ export default function Accounts() {
     offline: !online || accounts.isPaused,
     retry: () => { void accounts.refetch({ cancelRefetch: false }); },
   } : undefined;
+  const consumeReviewRoute = useCallback(() => navigation.setParams({ reviewRemoved: undefined }), [navigation]);
+  const onOpenFromSearch = focused && reviewRemoved === '1' ? consumeReviewRoute : undefined;
   const recentRemovals = !waitingForRecovery && readerId && householdId ? (
-    <RecentManualAccountRecovery key={`${readerId}:${householdId}`} client={client} readerId={readerId} householdId={householdId} />
+    <RecentManualAccountRecovery key={`${readerId}:${householdId}`} client={client} readerId={readerId} householdId={householdId}
+      returnFocusRef={heading} onOpenFromSearch={onOpenFromSearch} />
   ) : null;
 
   useLayoutEffect(() => {
@@ -207,6 +212,12 @@ export default function Accounts() {
       {contents}
     </Screen>
   );
+
+  if (onOpenFromSearch && !householdId) {
+    if (profile.isPending && !profile.isPaused) return pendingAccounts(<Loading label="Checking household access…" />);
+    return pendingAccounts(<ErrorNotice message="Could not verify household access for account recovery."
+      onRetry={() => profile.refetch()} />);
+  }
 
   if (recoveryCheck && householdId && !accounts.data?.length) {
     const showSetup = showSetupAfter === outcome;
@@ -233,7 +244,7 @@ export default function Accounts() {
     if (!readerId || !householdId) return pendingAccounts(<ErrorNotice message="Your household settings couldn’t be verified." onRetry={() => profile.refetch()} />);
     return (
       <RecentManualAccountRecovery key={`${readerId}:${householdId}`} client={client} readerId={readerId} householdId={householdId}
-        returnFocusRef={heading} renderEmptyAccounts={(recovery, firstAccount) => (
+        returnFocusRef={heading} onOpenFromSearch={onOpenFromSearch} renderEmptyAccounts={(recovery, firstAccount) => (
           <Welcome householdId={householdId} page="Accounts" nextFocus={heading} headerAction={profileLink} recovery={recovery} firstAccount={firstAccount}>
             <View className="mt-4"><CreditCenterLink link={creditLink} onPress={openCredit} /></View>
           </Welcome>

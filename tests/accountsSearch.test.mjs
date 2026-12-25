@@ -126,6 +126,7 @@ function accountsPage(rows, width = 390) {
     setOnline(value) { online = value; },
     setFocused(value) { focused = value; },
     openFromOverview(currency) { params = { currency, fromOverview: '1' }; },
+    openRecoveryFromSearch() { params = { ...params, reviewRemoved: '1' }; },
   };
 }
 
@@ -184,6 +185,44 @@ test('empty Accounts renders recovery only for the current verified reader and h
   assert.equal(typeof recovery.renderEmptyAccounts, 'function');
   page.data.profile.id = 'another-reader';
   assert.equal(page.render().recovery, undefined);
+});
+
+test('search opens the existing account recovery review once without clearing account filters', () => {
+  const page = accountsPage([account('Checking'), account('Canadian savings', 'CAD')]);
+  page.render().input.onChangeText('Canadian');
+  page.openRecoveryFromSearch();
+  page.setFocused(false);
+  assert.equal(page.render().recovery.onOpenFromSearch, undefined);
+  page.setFocused(true);
+  const opened = page.render();
+  opened.recovery.onOpenFromSearch();
+  const after = page.render();
+  assert.deepEqual(page.visits, [{ reviewRemoved: undefined }]);
+  assert.equal(after.recovery.onOpenFromSearch, undefined);
+  assert.equal(after.input.value, 'Canadian');
+  assert.equal(after.checked, opened.checked);
+  assert.deepEqual(after.rows.map(({ account }) => account.id), ['Canadian savings']);
+});
+
+test('the removed-account review waits for verified household access and can retry a failed check', () => {
+  for (const accounts of [[], [account('Checking')]]) {
+    const page = accountsPage(accounts);
+    page.openRecoveryFromSearch();
+    page.reads.profile = { isError: true };
+    const failed = page.render();
+    assert.equal(failed.recovery, undefined);
+    assert.equal(failed.rows.length, 0);
+    assert.deepEqual(page.visits, []);
+    const error = failed.tree.find(({ type }) => type === 'ErrorNotice');
+    assert.match(error.props.message, /Could not verify household access/);
+    error.props.onRetry();
+    assert.deepEqual(page.refetches, [{ key: 'profile', options: undefined }]);
+    page.reads.profile = {};
+    const recovery = page.render().recovery;
+    assert.equal(recovery.householdId, 'home');
+    recovery.onOpenFromSearch();
+    assert.equal(page.render().recovery.onOpenFromSearch, undefined);
+  }
 });
 
 test('Accounts retains the restored receipt while the account reloads, with retry and setup available', () => {
