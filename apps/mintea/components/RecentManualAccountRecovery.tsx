@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { AccessibilityInfo, Platform, Text, View } from 'react-native';
 import { onlineManager, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -15,11 +15,12 @@ import { Button, Card, ErrorNotice, Loading } from './ui';
 const detail = 'text-sm leading-5 text-ink-600 dark:text-ink-300';
 const localDateTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
-export function RecentManualAccountRecovery({ client, readerId, householdId, returnFocusRef, renderEmptyAccounts }: {
+export function RecentManualAccountRecovery({ client, readerId, householdId, returnFocusRef, onOpenFromSearch, renderEmptyAccounts }: {
   client: MinteaClient;
   readerId: string;
   householdId: string;
   returnFocusRef?: RefObject<Text | null>;
+  onOpenFromSearch?: (() => void) | undefined;
   renderEmptyAccounts?: (recovery: ReactNode, firstAccount: boolean) => ReactNode;
 }) {
   const cache = useQueryClient();
@@ -34,6 +35,7 @@ export function RecentManualAccountRecovery({ client, readerId, householdId, ret
   const returnFocus = usePickerReturnFocus(opened, trigger, returnFocusRef);
   const listQuery = recentManualAccountRemovalsQuery(client, readerId, householdId);
   const list = useInfiniteQuery(listQuery);
+  const refetchRemovals = list.refetch;
   const preview = useQuery({
     queryKey: ['manual-account-recovery', readerId, householdId, selected],
     queryFn: ({ signal }) => previewManualAccountRecovery(client, selected!, signal),
@@ -88,6 +90,24 @@ export function RecentManualAccountRecovery({ client, readerId, householdId, ret
     restore.mutate(review);
   }
 
+  const openRecovery = useCallback(() => {
+    report(null);
+    setSelected(null);
+    setOpened(true);
+    void refetchRemovals();
+  }, [refetchRemovals, report]);
+  const handledSearch = useRef(false);
+  useEffect(() => {
+    if (!onOpenFromSearch) {
+      handledSearch.current = false;
+      return;
+    }
+    if (handledSearch.current) return;
+    handledSearch.current = true;
+    onOpenFromSearch();
+    if (!opened) openRecovery();
+  }, [onOpenFromSearch, openRecovery, opened]);
+
   const removals = list.data && !list.isPaused && !list.isPlaceholderData && (!list.isError || list.isFetchNextPageError)
     ? list.data.pages.flatMap((page) => page.removals) : [];
   const unavailable = list.isError || list.isPaused ? (
@@ -97,13 +117,6 @@ export function RecentManualAccountRecovery({ client, readerId, householdId, ret
     return unavailable;
   }
   const review = preview.isSuccess && !preview.isPaused && !preview.isFetching ? preview.data : null;
-
-  function openRecovery() {
-    report(null);
-    setSelected(null);
-    setOpened(true);
-    void list.refetch();
-  }
 
   const dialog = (
     <LedgerActionDialog title={selected ? 'Review account recovery' : 'Recently removed accounts'}
@@ -164,7 +177,7 @@ export function RecentManualAccountRecovery({ client, readerId, householdId, ret
         ) : (
           <>
             {list.isPaused ? <ErrorNotice message="Reconnect to check recent removals." />
-              : list.isFetching && !list.isFetchingNextPage ? <Loading label="Checking recent removals" />
+              : list.isPending || list.isPlaceholderData || (list.isFetching && !list.isFetchingNextPage) ? <Loading label="Checking recent removals" />
                 : list.isError && !list.isFetchNextPageError ? <ErrorNotice message="Could not load recent removals." onRetry={() => list.refetch()} />
                   : removals.length ? removals.map((removal) => (
                     <View key={removal.id} className="gap-1 rounded-xl bg-ink-50 p-3 dark:bg-ink-950">

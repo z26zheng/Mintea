@@ -44,6 +44,8 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
   const hiddenNotices = [];
   const animations = [];
   const scrolls = [];
+  const activityRowBounds = new Map();
+  let onSampleScroll;
   const viewport = { width, height, fontScale };
   const listeners = new Map();
   const frames = new Map();
@@ -124,7 +126,15 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
         if (!state.has(slot)) state.set(slot, { current: initial });
         return state.get(slot);
       },
-      useCallback: (callback) => callback, useMemo: (callback) => callback(),
+      useCallback(callback, deps) {
+        const slot = hookSlot();
+        const previous = state.get(slot);
+        if (previous && deps.length === previous.deps.length &&
+            deps.every((value, index) => Object.is(value, previous.deps[index]))) return previous.callback;
+        state.set(slot, { callback, deps });
+        return callback;
+      },
+      useMemo: (callback) => callback(),
       useEffect: trackEffect, useLayoutEffect: trackEffect, useId,
       useSyncExternalStore: (_subscribe, getSnapshot) => getSnapshot(),
     },
@@ -150,9 +160,21 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
       Dimensions: { get: () => viewport, addEventListener: listen },
       BackHandler: { addEventListener: listen },
       AppState: { addEventListener: () => ({ remove: empty }) },
-      Pressable: (props) => { tapTargets.push(props); return button(props); },
-      KeyboardAvoidingView: pass, ScrollView: ({ children, ref }) => {
+      Pressable: (props) => {
+        if (props.ref) {
+          const label = props.accessibilityLabel;
+          props.ref.current = { label, measureLayout: (_content, measured) => {
+            const { y, height } = activityRowBounds.get(label.split(',')[0]) ?? { y: 0, height: 48 };
+            measured(0, y, viewport.width, height);
+          } };
+        }
+        tapTargets.push(props);
+        return button(props);
+      },
+      KeyboardAvoidingView: pass, ScrollView: ({ children, ref, onLayout, onScroll }) => {
         if (ref) ref.current = { scrollTo: (position) => scrolls.push(position) };
+        onSampleScroll = onScroll;
+        onLayout?.({ nativeEvent: { layout: viewport } });
         return children;
       },
       Text: ({ children, className, ref, accessibilityRole, accessibilityLabel }) => {
@@ -161,7 +183,8 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
         classes.push(className);
         return children;
       },
-      View: ({ children, className, onLayout, accessibilityElementsHidden }) => {
+      View: ({ children, className, onLayout, accessibilityElementsHidden, collapsable, ref }) => {
+        if (ref && collapsable === false) ref.current = {};
         classes.push(className);
         if (accessibilityElementsHidden) {
           for (const child of Array.isArray(children) ? children : [children]) {
@@ -173,8 +196,9 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
       },
       AccessibilityInfo: {
         sendAccessibilityEvent: (target) => {
-          focus.push(target);
-          accessibilityEvents.push(['focus', target]);
+          const label = target?.label ?? target;
+          focus.push(label);
+          accessibilityEvents.push(['focus', label]);
         },
         announceForAccessibilityWithOptions: (text, options) => accessibilityEvents.push(['announcement', text, options]),
         addEventListener: (event, listener) => {
@@ -313,6 +337,8 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
   return {
     actions, tapTargets, fields, calls, links, classes, images, focus, animations, accessibilityEvents, scrolls, headingLabels, hiddenNotices,
     listeners, browserListeners, frames,
+    moveSampleScroll(y) { onSampleScroll({ nativeEvent: { contentOffset: { y } } }); },
+    setActivityRowBounds(label, y, height) { activityRowBounds.set(label, { y, height }); },
     resize(next) {
       Object.assign(viewport, next);
       for (const listener of listeners.get('change') ?? []) listener();
@@ -379,7 +405,7 @@ test('native sample, welcome and sign-in controls have device-sized tap targets 
     for (const label of ['Exit sample', 'Start free', 'Sign in', 'Categorize a purchase']) assertTarget(preview, label);
     assertTarget(preview, 'Mark a bill paid').onPress();
     preview.render();
-    for (const label of ['Back to Sample household', 'Previous month', 'Next month']) assertTarget(preview, label);
+    for (const label of ['Back to Sample household', 'Sign in', 'Start free', 'Previous month', 'Next month']) assertTarget(preview, label);
 
     const signIn = view('app/(auth)/sign-in.tsx', options);
     signIn.render();
@@ -568,13 +594,32 @@ test('native sample detours preserve the guarded sign-in and signup destination 
   }
 });
 
-test('conversion stays visible in sample panels, leaves drafts alone, and sends only auth mode', () => {
+test('native sample detail panels keep sign-in and signup available outside a draft', () => {
+  for (const platform of ['ios', 'android']) for (const from of [undefined, 'sign-in', 'sign-up']) {
+    const demo = view('components/sample/NativeSampleHousehold.tsx', {
+      platform, width: 320, height: 568, fontScale: 2,
+      params: { section: 'report', basket: '1', monthly: '80000', from }, canGoBack: true,
+    });
+    assert.match(demo.render(), /Sign in.*Start free.*June cash flow/);
+    demo.actions.get('Sign in').onPress();
+    demo.actions.get('Start free').onPress();
+    assert.deepEqual(demo.calls, ['sign-in', 'sign-up'].map((mode) => from === mode
+      ? ['back'] : ['dismissTo', { pathname: '/(auth)/sign-in', params: { mode } }]));
+  }
+
   const demo = view('components/sample/NativeSampleHousehold.tsx', {
     params: { section: 'budget', basket: '1', monthly: '80000', from: 'sign-up' }, canGoBack: true,
   });
-  assert.match(demo.render(), /Start free.*June budget/);
+  assert.match(demo.render(), /Sign in.*Start free.*June budget/);
   [...demo.actions].find(([label]) => label.startsWith('Groceries,'))[1].onPress();
   assert.doesNotMatch(demo.render(), /Start free|Sign in/);
+  demo.fields.get('Groceries limit (USD)').onChangeText('888');
+  assert.doesNotMatch(demo.render(), /Start free|Sign in/);
+  demo.actions.get('Cancel').onPress();
+  demo.render();
+  [...demo.actions].find(([label]) => label.startsWith('Groceries,'))[1].onPress();
+  demo.render();
+  assert.equal(demo.fields.get('Groceries limit (USD)').value, '550.00');
   demo.actions.get('Cancel').onPress();
   demo.render();
   demo.actions.get('Start free').onPress();
@@ -1310,6 +1355,64 @@ test('stopping signup or leaving the form retires the request and clears the pas
   }
 });
 
+for (const [platform, departure, returnsToSignIn] of [
+  ['web', 'Back to sign in', true],
+  ['ios', 'Change email', false],
+  ['android', 'hardware Back', false],
+]) {
+  test(`${platform} can leave the signup inbox with ${departure} while a resend is pending`, async () => {
+    const reply = Promise.withResolvers();
+    let signal;
+    let cooldownStarts = 0;
+    const emailCooldown = { seconds: 0, canResend: () => true, start: () => { cooldownStarts++; }, clear: empty };
+    const screen = view('app/(auth)/sign-in.tsx', { platform, params: { mode: 'sign-up' }, emailCooldown, auth: {
+      signUp: async () => ({ status: 'confirmation-required' }),
+      resendConfirmation: (email, _invite, requestSignal) => {
+        assert.equal(email, 'new@example.test');
+        signal = requestSignal;
+        return reply.promise;
+      },
+    } });
+    screen.render();
+    screen.fields.get('Email address').onChangeText('new@example.test');
+    screen.fields.get('Create password').onChangeText('fictional password');
+    screen.render();
+    await screen.actions.get('Create account').onPress();
+    assert.match(screen.render(), /Check your inbox/);
+    const sending = screen.actions.get('Resend confirmation email').onPress();
+    screen.render();
+    screen.focusCurrentRoute();
+    assert.equal(signal.aborted, false);
+
+    if (departure === 'hardware Back') {
+      const listeners = [...screen.listeners.get('hardwareBackPress')].reverse();
+      assert.ok(listeners.some((back) => back()), 'Back should close the inbox before leaving signup');
+      assert.deepEqual(screen.calls, []);
+    } else {
+      const action = screen.actions.get(departure);
+      assert.notEqual(action.disabled, true);
+      action.onPress();
+    }
+
+    assert.equal(signal.aborted, true);
+    assert.match(screen.render(), returnsToSignIn ? /Sign in to Mintea/ : /Create your account/);
+    assert.equal(screen.fields.get('Email address').editable, true);
+    assert.equal(screen.fields.get(returnsToSignIn ? 'Password' : 'Create password').value, '');
+    screen.fields.get('Email address').onChangeText('corrected@example.test');
+
+    reply.resolve();
+    await sending;
+    assert.doesNotMatch(screen.render(), /Check your inbox|a new link is on its way/);
+    assert.equal(screen.fields.get('Email address').value, 'corrected@example.test');
+    assert.equal(cooldownStarts, 1);
+    if (departure === 'hardware Back') {
+      screen.blurCurrentRoute();
+      screen.focusCurrentRoute();
+      assert.ok([...screen.listeners.get('hardwareBackPress')].every((back) => !back()), 'Let a later Back leave signup');
+    }
+  });
+}
+
 test('native shortcut sign-in names the action and Home cancels exactly that tap', () => {
   for (const [platform, action, title] of [
     ['ios', 'add-transaction', 'Sign in to add a transaction'],
@@ -1968,7 +2071,7 @@ test('native sample Back follows cash flow and transaction drilldowns in order',
     assert.match(screen.render(), /Back to June activity.*Review a transaction.*Back to June activity$/);
     press('Back to June activity');
     assert.match(screen.render(), /June activity.*Back to June cash flow$/);
-    assert.equal(screen.focus.at(-1), 'June activity');
+    assert.match(screen.focus.at(-1), /^Maple Coffee, .*Dining/);
     assert.deepEqual(screen.scrolls.at(-1), { y: 0, animated: false });
 
     if (platform === 'android') {
@@ -1986,6 +2089,38 @@ test('native sample Back follows cash flow and transaction drilldowns in order',
     screen.render();
     press('Read the activity');
     assert.match(screen.render(), /Back to Sample household.*June activity.*Back to Sample household$/);
+  }
+});
+
+test('returning from a native sample transaction restores the same scrolled row', () => {
+  for (const platform of ['ios', 'android']) {
+    const screen = view('components/sample/NativeSampleHousehold.tsx', {
+      platform, width: 320, height: 568, fontScale: 2, params: { section: 'activity' },
+    });
+    const press = (prefix) => [...screen.actions].find(([label]) => label?.startsWith(prefix))[1].onPress();
+    screen.render();
+    screen.setActivityRowBounds('Clover Cinema', 1400, 120);
+    screen.moveSampleScroll(970);
+    press('Clover Cinema,');
+    assert.match(screen.render(), /Review a transaction.*Clover Cinema/);
+    if (platform === 'android') {
+      screen.focusCurrentRoute();
+      assert.equal([...screen.listeners.get('hardwareBackPress')][0](), true);
+      screen.blurCurrentRoute();
+    } else press('Back to June activity');
+    screen.render();
+    assert.deepEqual(screen.scrolls.at(-1), { y: 970, animated: false });
+    assert.match(screen.focus.at(-1), /^Clover Cinema, .*Subscriptions/);
+
+    press('Clover Cinema,');
+    screen.render();
+    screen.setActivityRowBounds('Clover Cinema', 1500, 120);
+    press('Dining, after applying');
+    assert.match(screen.render(), /Clover Cinema categorized as Dining/);
+    assert.deepEqual(screen.scrolls.at(-1), { y: 1052, animated: false });
+    assert.match(screen.focus.at(-1), /^Clover Cinema, .*Dining/);
+    if (platform === 'ios') assert.match(screen.accessibilityEvents.at(-1)[1], /^Clover Cinema categorized as Dining/);
+    assert.deepEqual(screen.calls, []);
   }
 });
 

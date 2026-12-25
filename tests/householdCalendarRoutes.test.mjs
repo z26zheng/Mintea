@@ -12,6 +12,8 @@ import * as budget from '../packages/core/src/domain/budget.ts';
 import { tryToIsoDateInTimeZone } from '../packages/core/src/domain/dates.ts';
 import { formatMoney } from '../packages/core/src/domain/money.ts';
 import { budgetMonthFromLink } from '../apps/mintea/lib/authFlow.ts';
+import { showBudgetStarter } from '../apps/mintea/components/budget/budgetStarter.ts';
+import { withRequestDeadline } from '../apps/mintea/lib/requestDeadline.ts';
 
 const require = createRequire(import.meta.url);
 const { QueryClient, QueryObserver } = require('@tanstack/react-query');
@@ -30,6 +32,7 @@ function screen(name, limitStore) {
   const paramChanges = [];
   const navigation = { setParams(change) { paramChanges.push(change); params = { ...params, ...change }; } };
   let budgetResults = {};
+  let planningWorkspace = { localGoals: [], todayTimezone: 'UTC', sync: { goals: [], available: false, loading: true } };
   const purchasePreviews = [];
   const purchaseReveals = [];
   const siblingKeys = [];
@@ -51,6 +54,7 @@ function screen(name, limitStore) {
   const plans = [];
   const reminders = [];
   const state = [];
+  const effects = [];
   const limitControls = new Map();
   let slot;
   const currentProfile = () => ({ error: null, refetch: noop, dataUpdatedAt: 1, ...profile });
@@ -66,6 +70,7 @@ function screen(name, limitStore) {
     '../../lib/authFlow': { budgetMonthFromLink },
     ...(limitStore ? { react: {
       ...React,
+      useEffect(effect) { effects.push(effect); },
       useState(initial) {
         const index = slot++;
         if (!(index in state)) state[index] = typeof initial === 'function' ? initial() : initial;
@@ -120,17 +125,23 @@ function screen(name, limitStore) {
       ...budget, profileQuery: () => query('profile')(),
       budgetPlansQuery: (_, month, household) => query('plans')(month, household),
       budgetMonthCapQuery: query('cap'), budgetIrregularTargetsQuery: query('targets'),
-      categoryTreeQuery: query('categories'), queryKeys: { budgetSpending: (month) => ['spending', month], budgetPlans: (month) => ['plans', month] },
+      categoryTreeQuery: () => ({ queryKey: ['categories', 'tree'] }), queryKeys: { categories: ['categories'], budgetSpending: (month) => ['spending', month], budgetPlans: (month) => ['plans', month] },
       formatMoney, formatShortDate: (date) => date,
       saveBudgetPlan: (_, input) => limitStore.save(input),
       deleteBudgetPlan: (_, id, revision) => limitStore.remove(id, revision),
+      updateCategory: (_, id, patch, revision, signal) => limitStore.saveCarry(id, patch, revision, signal),
       fetchBudgetSpending: (_, month, date, __, household) => spending.push({ month, date, household }),
     },
     '../../components/RequireAuth': { RequireAuth: pass },
     '../../components/AppNavigation': { ProfileShortcut: ({ placement, current }) => width < 768 && viewer
       ? React.createElement('a', { 'data-profile': current, 'data-placement': placement }, 'Profile') : null },
     '../../components/ui': ui,
-    '../../lib/auth': { useAuth: () => ({ client: {}, session: viewer ? { user: { id: viewer } } : null, mfaStatus: 'ready' }) },
+    '../../lib/auth': { useAuth: () => {
+      const expected = viewer;
+      return { client: {}, session: viewer ? { user: { id: viewer } } : null, mfaStatus: 'ready',
+        isCurrentSession: () => expected === viewer };
+    } },
+    '../../lib/requestDeadline': { withRequestDeadline },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../../lib/modalRouteFocus': { focusReturnedControl: ({ opener }) => { focusedControls.push(opener); } },
     '../../lib/breakpoints': { useBreakpoint: () => ({ width, isCompact: width < 768 }) },
@@ -147,7 +158,12 @@ function screen(name, limitStore) {
       BudgetMonthNavigation: (props) => { limitControls.set('month navigation', props); return `Budget month ${props.month}`; },
       budgetMonthLabel: (month) => month,
     },
-    '../../components/budget/BudgetSummary': { BudgetSummary: empty },
+    '../../components/budget/BudgetSummary': {
+      BudgetSummary: (props) => { limitControls.set('budget summary', props); return null; },
+    },
+    '../../components/budget/BudgetCategoryPicker': {
+      BudgetCategoryPicker: (props) => { limitControls.set('category picker', props); return null; },
+    },
     '../../components/budget/BudgetPlanToolbar': { BudgetPlanToolbar: empty },
     '../../components/budget/BudgetTools': {
       BudgetTools: (props) => { purchasePreviews.push(props); return null; },
@@ -158,20 +174,20 @@ function screen(name, limitStore) {
       BudgetSpendingRow: (props) => { limitControls.set(props.label, props); return null; },
     },
     '../../components/budget/BudgetDialog': { BudgetDialog: (props) => { limitControls.set('dialog', props); return props.children; } },
+    '../../components/budget/BudgetCapEditor': { BudgetCapEditor: (props) => { limitControls.set('cap editor', props); return 'Set an overall spending cap'; } },
     '../../components/Switch': { Switch: empty },
     '../../components/DialogFocusReturn': { DialogFocusReturn: empty },
-    '../../components/budget/budgetStarter': { showBudgetStarter: () => false },
+    '../../components/budget/budgetStarter': { showBudgetStarter },
     '../../components/budget/useBudgetReminderHandoff': { useBudgetReminderHandoff: (props) => reminders.push(props) },
-    '../../components/budget/useBudgetDialogHandoff': { useBudgetDialogHandoff: () => ({}) },
+    '../../components/budget/useBudgetDialogHandoff': { useBudgetDialogHandoff: () => ({ handoff: (_, open) => open() }) },
     '../../components/planning/usePlanAccounts': {
       usePlanProfile: () => ({ userId: viewer, profile: currentProfile() }),
     },
     '../../components/planning/planNavigation': { initialGoalLocation: ({ selected }) => selected ?? 'local' },
+    '../../components/planning/SavingsGoals': { SavingsGoals: (props) => { limitControls.set(props.synced ? 'synced goals' : 'local goals', props); return null; } },
+    '../../components/planning/FamilySavingsGoals': { FamilySavingsGoals: ({ householdId }) => `Family goals for ${householdId}` },
     '../../lib/retainedReview': { retainedReview: () => null },
-    '../../lib/usePlanningWorkspace': { usePlanningWorkspace: () => ({
-      localGoals: [], todayTimezone: 'UTC',
-      sync: { goals: [], available: false, loading: true },
-    }) },
+    '../../lib/usePlanningWorkspace': { usePlanningWorkspace: () => planningWorkspace, MAX_LOCAL_GOALS: 5 },
     '../../components/planning/CashFlowWorkspace': {
       CashFlowWorkspace: ({ active, today, onRevealBudgetPurchase, returnFromOverdueBill }) => {
         planMounts.push({ active, today });
@@ -230,6 +246,7 @@ function screen(name, limitStore) {
     setParams(value) { params = value; },
     setInstant(value) { observedInstant = new Date(value); },
     setBudgetResults(results) { budgetResults = results; },
+    setPlanningWorkspace(workspace) { planningWorkspace = workspace; },
     setOnline(value) { online = value; },
     setWidth(value) { width = value; },
     render(nextProfile = { isPending: true }, nextViewer = reader.id) {
@@ -238,7 +255,9 @@ function screen(name, limitStore) {
       focusEffects.length = 0;
       profile = nextProfile;
       viewer = nextViewer;
-      return renderToStaticMarkup(React.createElement(exports.default));
+      const html = renderToStaticMarkup(React.createElement(exports.default));
+      for (const effect of effects.splice(0)) effect();
+      return html;
     },
   };
 }
@@ -274,6 +293,35 @@ test('Plan keeps bank transfers and contribution review distinct from the test-o
   assert.doesNotMatch(ordinary, /Dwolla Sandbox|Test savings transfers/);
   plan.setParams({ section: 'goals', goalLocation: 'local' });
   assert.doesNotMatch(plan.render(profile), /Plan recurring savings|Test savings transfers/);
+});
+
+test('Plan keeps the offline Local workspace separate from unverified Synced and Family goals', () => {
+  const view = screen('plan');
+  const verified = { isSuccess: true, data: reader };
+  const localGoal = { id: 'local', name: 'What I saved on this device' };
+  const syncedGoal = { id: 'synced', name: 'Previously synced goal' };
+  view.setPlanningWorkspace({ data: { remember: true, goals: [localGoal] }, localGoals: [localGoal],
+    sync: { goals: [syncedGoal], available: true, scope: `${reader.id}:${reader.household_id}` } });
+  view.setParams({ section: 'goals', goalLocation: 'synced' });
+  view.setOnline(false);
+  assert.match(view.render(verified), /Connect to verify synced goals and linked balances/);
+  assert.equal(view.limitControls.get('synced goals').visible, false);
+  assert.equal(view.limitControls.get('local goals').active, false);
+  view.limitControls.get('Open local goals').onPress();
+  view.render(verified);
+  assert.deepEqual(view.paramChanges.at(-1), { goalLocation: 'local' });
+  assert.equal(view.limitControls.get('local goals').active, true);
+  assert.deepEqual(view.limitControls.get('local goals').goals, [localGoal]);
+  assert.equal(view.limitControls.get('local goals').storageLabel, 'Saved on this device');
+  assert.equal(view.limitControls.get('synced goals').active, false);
+
+  view.setParams({ section: 'goals', goalLocation: 'family' });
+  assert.match(view.render(verified), /Family goals for home/);
+  assert.equal(view.limitControls.get('local goals').active, false);
+  assert.equal(view.limitControls.get('synced goals').active, false);
+  view.setParams({ section: 'cashflow', goalLocation: 'local' });
+  assert.match(view.render(verified), /Plan starts 2026-12-31/);
+  assert.notEqual(view.limitControls.get('local goals')?.active, true);
 });
 
 test('an overdue-bill return focuses Cash flow once the reporting calendar is verified', () => {
@@ -451,27 +499,54 @@ test('current Budget reads reverify even a fresh cache after reconnect or scene 
   client.clear();
 });
 
-function sharedLimitFixture() {
+function sharedLimitFixture({ newLimit = false } = {}) {
   const month = '2026-11-01';
-  const category = { id: 'groceries', name: 'Groceries', system_key: null, exclude_from_budget: false };
+  const category = { id: 'groceries', name: 'Groceries', system_key: null, exclude_from_budget: false,
+    household_id: reader.household_id, rollover_enabled: false, updated_at: 'original-category' };
   const plan = { id: 'plan', month, household_id: reader.household_id, category_id: category.id,
     planned_cents: 1200, bucket_type: 'flexible', updated_at: 'original' };
   const changed = () => new Error('This limit changed. Close the editor and open the latest plan.');
   const writes = [];
+  const carryWrites = [];
   const reads = [];
   const invalidations = [];
-  let current = plan;
+  let current = newLimit ? null : plan;
+  let currentCategory = category;
+  const categoryTree = (item) => [{ id: 'food', name: 'Food', household_id: reader.household_id, type: 'expense', categories: [item] }];
   let readError = false;
+  let loseCarryReply = false;
+  const results = {
+    plans: { data: newLimit ? [] : [plan] },
+    budget: { data: new Map() },
+    categories: { data: categoryTree(category) },
+  };
   const view = screen('budget', {
     async invalidateQueries({ queryKey }) { invalidations.push(queryKey); },
     async fetchQuery({ queryKey }) {
       reads.push(queryKey);
       if (readError) throw new Error('Network unavailable');
+      if (queryKey[0] === 'categories') {
+        const tree = categoryTree(currentCategory);
+        results.categories = { data: tree };
+        return tree;
+      }
       return current ? [current] : [];
     },
     async save(input) {
       writes.push(input);
       if (input.expectedPlan?.updated_at !== current?.updated_at) throw changed();
+    },
+    setQueryData(key, update) {
+      assert.deepEqual(key, ['categories', 'tree']);
+      results.categories = { data: update(results.categories.data) };
+    },
+    async saveCarry(id, patch, revision, signal) {
+      assert.equal(signal.aborted, false);
+      carryWrites.push({ id, patch, revision });
+      if (revision !== currentCategory.updated_at) throw changed();
+      currentCategory = { ...currentCategory, ...patch, updated_at: 'saved-category' };
+      if (loseCarryReply) throw new Error('Lost response');
+      return currentCategory;
     },
     async remove(id, revision) {
       writes.push({ id, revision });
@@ -480,19 +555,21 @@ function sharedLimitFixture() {
   });
   const control = (label) => view.limitControls.get(label);
   const render = () => view.render({ isSuccess: true, data: reader });
-  view.setBudgetResults({
-    plans: { data: [plan] },
-    budget: { data: new Map() },
-    categories: { data: [{ id: 'food', name: 'Food', household_id: reader.household_id, type: 'expense', categories: [category] }] },
-  });
+  view.setBudgetResults(results);
   render();
   control('month navigation').onPick(month);
   render();
-  control(category.name).onEdit();
+  if (newLimit) {
+    control('budget summary').onAdd();
+    render();
+    control('category picker').select(category);
+  } else control(category.name).onEdit();
   render();
-  return { month, plan, writes, reads, invalidations, control, render, view,
+  return { month, plan, writes, carryWrites, reads, invalidations, control, render, view,
     changePlan(value) { current = value; },
+    changeCategory(patch) { currentCategory = { ...currentCategory, ...patch }; },
     failReads(value) { readError = value; },
+    loseCarryReply() { loseCarryReply = true; },
   };
 }
 
@@ -533,6 +610,102 @@ test('Budget keeps a historical limit draft and requires a fresh revision after 
   assert.deepEqual(writes.map(({ expectedPlan, plannedCents, bucketType }) => [expectedPlan.updated_at, plannedCents, bucketType]), [
     ['original', 1852, 'flexible'], ['partner-edit', 1852, 'fixed'],
   ]);
+});
+
+test('leaving a carry-forward review does not change a category or save an abandoned new limit', () => {
+  const { control, render, writes, carryWrites } = sharedLimitFixture({ newLimit: true });
+  control('Monthly limit (USD)').onChangeText('25.50');
+  render();
+  control('Review carry-forward').onPress();
+  assert.match(render(), /Turn on carry-forward for Groceries/);
+  assert.equal(control('Save limit').disabled, true);
+  control('Monthly limit (USD)').onSubmitEditing();
+  assert.deepEqual(writes, []);
+  assert.deepEqual(carryWrites, []);
+  const staleConfirmation = control('Save carry-forward preference').onPress;
+  control('Close preference review').onPress();
+  staleConfirmation();
+  render();
+  assert.equal(control('Monthly limit (USD)').value, '25.50');
+  assert.match(render(), /Carry-forward is off/);
+
+  control('Review carry-forward').onPress();
+  render();
+  control('dialog').close();
+  assert.match(render(), /Your unsaved budget changes will be cleared/);
+  control('Discard changes').onPress();
+  render();
+  assert.equal(control('Monthly limit (USD)'), undefined);
+  assert.deepEqual(writes, []);
+  assert.deepEqual(carryWrites, []);
+});
+
+test('confirming carry-forward saves only the reviewed category preference and keeps the limit draft', async () => {
+  const { control, render, writes, carryWrites, invalidations } = sharedLimitFixture();
+  control('Monthly limit (USD)').onChangeText('19.17');
+  render();
+  control('Review carry-forward').onPress();
+  render();
+  const confirm = control('Save carry-forward preference').onPress;
+  confirm();
+  confirm();
+  await setImmediate();
+  assert.match(render(), /Carry-forward is on/);
+  assert.equal(control('Monthly limit (USD)').value, '19.17');
+  assert.deepEqual(carryWrites, [{ id: 'groceries', patch: { rollover_enabled: true }, revision: 'original-category' }]);
+  assert.deepEqual(invalidations, [['categories']]);
+  assert.deepEqual(writes, []);
+  control('Save limit').onPress();
+  await setImmediate();
+  assert.match(render(), /Limit saved/);
+  assert.equal(writes[0].plannedCents, 1917);
+});
+
+test('a lost carry-forward reply can be checked without repeating the category write', async () => {
+  const fixture = sharedLimitFixture();
+  const { control, render, writes, carryWrites, reads } = fixture;
+  fixture.loseCarryReply();
+  control('Review carry-forward').onPress();
+  render();
+  control('Save carry-forward preference').onPress();
+  await setImmediate();
+  assert.match(render(), /Could not confirm the preference/);
+  assert.equal(control('Save carry-forward preference'), undefined);
+  control('Check carry-forward preference').onPress();
+  await setImmediate();
+  assert.match(render(), /Carry-forward is on/);
+  assert.deepEqual(reads, [['categories', 'tree']]);
+  assert.equal(carryWrites.length, 1);
+  assert.deepEqual(writes, []);
+});
+
+test('a shared category update stops a stale preference save and keeps the limit draft', async () => {
+  const fixture = sharedLimitFixture();
+  const { control, render, writes, carryWrites } = fixture;
+  control('Monthly limit (USD)').onChangeText('31.42');
+  render();
+  control('Review carry-forward').onPress();
+  render();
+  fixture.changeCategory({ name: 'Food and groceries', rollover_enabled: true, updated_at: 'other-reader' });
+  control('Save carry-forward preference').onPress();
+  await setImmediate();
+  assert.match(render(), /Could not confirm the preference/);
+  assert.equal(control('Monthly limit (USD)').value, '31.42');
+  control('Check carry-forward preference').onPress();
+  await setImmediate();
+  assert.match(render(), /Carry-forward is on/);
+  assert.equal(control('dialog').title, 'Food and groceries limit');
+  assert.equal(control('Monthly limit (USD)').value, '31.42');
+  assert.deepEqual(writes, []);
+
+  control('Review carry-forward').onPress();
+  assert.match(render(), /Turn off carry-forward for Food and groceries/);
+  control('Save carry-forward preference').onPress();
+  await setImmediate();
+  assert.match(render(), /Carry-forward is off/);
+  assert.deepEqual(carryWrites.map(({ revision, patch }) => [revision, patch.rollover_enabled]),
+    [['original-category', true], ['other-reader', false]]);
+  assert.equal(control('Monthly limit (USD)').value, '31.42');
 });
 
 test('Budget stops offering removal when the latest shared limit has already been removed', async () => {
@@ -592,6 +765,59 @@ test('Budget month controls store just the month, and an unpinned month follows 
 
   view.setParams({ month: '2026-12', fromOverview: '1' });
   assert.match(render(), /Budget month 2027-02-01/);
+});
+
+test('the Home cap shortcut waits for the current month and opens the starter editor once', () => {
+  const view = screen('budget', {});
+  const verified = { isSuccess: true, data: reader };
+  const render = () => view.render(verified);
+  view.setParams({ month: '2026-10', fromOverview: 'starter' });
+  view.render();
+  assert.deepEqual(view.paramChanges, []);
+  view.setBudgetResults({ cap: { isFetching: true } });
+  assert.match(render(), /Budget month 2026-12-01/);
+  assert.doesNotMatch(render(), /Set an overall spending cap/);
+  assert.deepEqual(view.paramChanges, []);
+  view.setBudgetResults({});
+  render();
+  assert.match(render(), /Set an overall spending cap/);
+  const editor = view.limitControls.get('cap editor');
+  assert.equal(editor.month, '2026-12-01');
+  assert.equal(editor.cap, null);
+  assert.deepEqual(view.paramChanges, [{ fromOverview: undefined, month: undefined }]);
+  editor.close();
+  assert.doesNotMatch(render(), /Set an overall spending cap/);
+  assert.equal(view.paramChanges.length, 1);
+});
+
+test('the Home cap shortcut respects a verified limit, partial activity, and a Budget reminder', () => {
+  for (const results of [{ cap: { data: { cap_cents: 15000 } } }, { spending: { data: { rows: [], truncated: true } } }, {}]) {
+    const view = screen('budget', {});
+    const reminder = Object.keys(results).length === 0;
+    view.setParams({ fromOverview: 'starter', ...(reminder ? { fromBudgetAlert: '1' } : {}) });
+    view.setBudgetResults(results);
+    const render = () => view.render({ isSuccess: true, data: reader });
+    render();
+    assert.doesNotMatch(render(), /Set an overall spending cap/);
+    assert.equal(view.paramChanges.length, reminder ? 0 : 1);
+  }
+});
+
+test('the Home cap shortcut waits for the active limit draft to dismiss', () => {
+  const { view, control, render } = sharedLimitFixture();
+  control('Monthly limit (USD)').onChangeText('51.42');
+  view.setParams({ fromOverview: 'starter' });
+  assert.match(render(), /Budget month 2026-11-01/);
+  assert.equal(control('Monthly limit (USD)').value, '51.42');
+  assert.equal(control('cap editor'), undefined);
+  assert.deepEqual(view.paramChanges, [{ month: '2026-11' }]);
+  control('dialog').close();
+  render();
+  control('Discard changes').onPress();
+  view.setBudgetResults({});
+  render();
+  assert.match(render(), /Set an overall spending cap/);
+  assert.equal(control('cap editor').month, '2026-12-01');
 });
 
 test('Budget defers history navigation until the old month’s limit editor closes', () => {

@@ -31,14 +31,18 @@ export function LeafContours() {
   );
 }
 
-export function BudgetSnapshot({ total, month, summary, irregularCents, onPress, variant = 'preview', navigationHint = 'Opens this month in Budget' }: {
+export function BudgetSnapshot({ total, month, summary, irregularCents, onPress, onStart, variant = 'preview', navigationHint = 'Opens this month in Budget' }: {
   total: BudgetProgress; month: string; summary?: ReturnType<typeof budgetHeadline>; irregularCents?: number;
-  onPress?: (event: GestureResponderEvent) => void; navigationHint?: string;
+  onPress?: (event: GestureResponderEvent) => void; onStart?: () => void; navigationHint?: string;
   variant?: 'overview' | 'preview';
 }) {
-  const Surface = onPress ? Pressable : View;
-  const action = onPress ? { onPress, accessibilityRole: 'button' as const, accessibilityHint: navigationHint } : {};
   const hasPlan = !!summary || total.status !== 'unplanned';
+  const start = !hasPlan && irregularCents === undefined ? onStart : undefined;
+  const open = start ?? onPress;
+  const Surface = open ? Pressable : View;
+  const action = open ? { onPress: open, accessibilityRole: 'button' as const,
+    accessibilityLabel: start ? `Set your first monthly cap for ${month}` : undefined,
+    accessibilityHint: start ? 'Opens the monthly cap editor in Budget' : navigationHint } : {};
   const remaining = summary?.remainingCents ?? total.remainingCents;
   const over = remaining < 0;
   const planned = summary?.limitCents ?? total.plannedCents;
@@ -53,11 +57,11 @@ export function BudgetSnapshot({ total, month, summary, irregularCents, onPress,
   return (
     <Surface {...action}
       className={`min-w-0 grow justify-between gap-3 overflow-hidden rounded-[22px] bg-[#0A4937] dark:bg-[#104734] sm:p-6 ${overview ? 'p-5' : 'min-h-[160px] p-4'} ${
-        onPress ? 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-300 hover:bg-[#0D503D] active:opacity-90' : ''}`}>
+        open ? 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-300 hover:bg-[#0D503D] active:opacity-90' : ''}`}>
       <LeafContours />
       <View className="flex-row items-center justify-between gap-2">
         <Text className="flex-1 text-lg font-semibold tracking-tight text-white">{month} budget</Text>
-        {onPress ? <Ionicons name="arrow-forward" size={18} color="#B4FADA" accessible={false} aria-hidden /> : null}
+        {open ? <Ionicons name="arrow-forward" size={18} color="#B4FADA" accessible={false} aria-hidden /> : null}
       </View>
       {hasPlan ? (
         <>
@@ -85,8 +89,12 @@ export function BudgetSnapshot({ total, month, summary, irregularCents, onPress,
         </View>
       ) : (
         <View className={overview ? 'gap-1' : 'mt-6 gap-2'}>
-          <Text className={`${overview ? 'text-xl' : 'text-2xl'} font-semibold tracking-tight text-white`}>Set your first limit</Text>
-          <Text className="max-w-xs text-sm leading-5 text-mint-100">Pick a category and decide how much you want to spend this month.</Text>
+          <Text className={`${overview ? 'text-xl' : 'text-2xl'} font-semibold tracking-tight text-white`}>
+            {start ? 'Set your first monthly cap' : 'Set your first limit'}
+          </Text>
+          <Text className="max-w-xs text-sm leading-5 text-mint-100">
+            {start ? 'Choose a total spending limit for this month.' : 'Pick a category and decide how much you want to spend this month.'}
+          </Text>
         </View>
       )}
     </Surface>

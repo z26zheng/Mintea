@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { AccessibilityInfo, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { ProfileShortcut } from '../../components/AppNavigation';
-import { Switch } from '../../components/Switch';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { onlineManager, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useIsFocused, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
@@ -49,6 +48,7 @@ import { useBreakpoint } from '../../lib/breakpoints';
 import { stageBudgetPurchase } from '../../lib/budgetPurchaseHandoff';
 import { decimalFormAmount, formKeyboardDismissMode } from '../../lib/formKeyboard';
 import { HouseholdCalendar, useRequireHouseholdCalendar, type Calendar } from '../../lib/householdCalendar';
+import { withRequestDeadline } from '../../lib/requestDeadline';
 import { useTheme } from '../../lib/theme';
 import { reportingProfileRefresh, useReportingDate } from '../../lib/useReportingDate';
 import { RequireAuth } from '../../components/RequireAuth';
@@ -92,6 +92,8 @@ type PlanEditor = {
   initialBucket: MonthlyBudgetBucket;
   error?: string;
   revision?: 'stale' | 'loading' | 'reviewed';
+  carryReview?: { checkingRequired: boolean; busy: boolean };
+  carryNotice?: string;
 };
 
 // Category-plan writes report a failed revision check as a regular Error.
@@ -127,7 +129,7 @@ function BudgetCalendar() {
 
 function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Calendar }) {
   const requireCalendar = useRequireHouseholdCalendar();
-  const { client, session, mfaStatus, credentialScope } = useAuth();
+  const { client, session, mfaStatus, credentialScope, isCurrentSession } = useAuth();
   const focused = useIsFocused();
   const online = useSyncExternalStore(subscribeOnline, readOnline, readOnline);
   const queryClient = useQueryClient();
@@ -138,7 +140,8 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
   const navigation = useNavigation<{ setParams(next: Partial<typeof params>): void }>();
   const { month: monthParam, fromOverview, fromBudgetAlert, targetId, categoryId, dueOn } = params;
   const hasReminderLink = fromBudgetAlert !== undefined;
-  const openingOverview = fromOverview === '1' && !hasReminderLink;
+  const openingStarter = fromOverview === 'starter' && !hasReminderLink;
+  const openingOverview = openingStarter || (fromOverview === '1' && !hasReminderLink);
   const reminderLink = useMemo(() => fromBudgetAlert === '1'
     ? parseBudgetReminderTarget({ targetId, categoryId, dueOn }) : null, [fromBudgetAlert, targetId, categoryId, dueOn]);
   const { colors } = useTheme();
@@ -195,6 +198,8 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
   }, []);
   const planOffset = useRef(0);
   const targetHeading = useRef<Text>(null);
+  const carryRequest = useRef(false);
+  const activeCarryReview = useRef<PlanEditor['carryReview']>(undefined);
   const limitInput = useRef<TextInput>(null);
   const limitInputId = useId();
   const latestLimit = useRef<Text>(null);
@@ -220,14 +225,6 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
     resetMonthView();
     if (selectedTarget?.month !== month) setSelectedTarget(undefined);
   }
-
-  useEffect(() => {
-    if (!openingOverview || !focused || !calendarReady || editing) return;
-    setPanel('categories');
-    setSelectedTarget(undefined);
-    resetMonthView();
-    navigation.setParams({ fromOverview: undefined, month: undefined });
-  }, [openingOverview, focused, calendarReady, editing, navigation, resetMonthView]);
 
   const purchaseExpanded = purchaseMonth === month && month === currentMonth;
   const viewerId = session?.user.id;
@@ -363,19 +360,9 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
       } else setNotice({ month: input.month, message: error.message });
     },
   });
-  const rollover = useMutation({
-    mutationFn: (enabled: boolean) => {
-      requireCalendar();
-      if (!editor) throw new Error('Open a category plan to change carry-forward.');
-      return updateCategory(client, editor.category.id, { rollover_enabled: enabled });
-    },
-    onSuccess: async (category) => {
-      setEditor((value) => value?.category.id === category.id ? { ...value, category, error: undefined } : value);
-      await queryClient.invalidateQueries({ queryKey: queryKeys.categories });
-    },
-    onError: (error) => setEditor((value) => value ? { ...value, error: error.message } : null),
-  });
-  const changing = save.isPending || remove.isPending || rollover.isPending;
+  const carryReview = editor?.carryReview;
+  activeCarryReview.current = focused ? carryReview : undefined;
+  const changing = save.isPending || remove.isPending || carryReview?.busy === true;
   const needsLatestLimit = editor?.revision === 'stale' || editor?.revision === 'loading';
   const limitBusy = changing || editor?.revision === 'loading';
   const editedAmount = editor ? parseBudgetAmount(decimalFormAmount(editor.draft) ?? '') : null;
@@ -441,7 +428,7 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
   });
 
   function submitPlan() {
-    if (!editor || limitBusy || needsLatestLimit) return;
+    if (!editor || limitBusy || needsLatestLimit || editor.carryReview || carryRequest.current) return;
     const plannedCents = editedAmount;
     if (plannedCents === null) {
       setEditor({ ...editor, error: 'Enter a dollar amount with up to two decimal places.' });
@@ -459,8 +446,68 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
   }
 
   function removeLimit() {
-    if (!editor?.plan || limitBusy || needsLatestLimit) return;
+    if (!editor?.plan || limitBusy || needsLatestLimit || editor.carryReview || carryRequest.current) return;
     remove.mutate({ id: editor.plan.id, month: editor.month, updatedAt: editor.plan.updated_at });
+  }
+
+  function reviewCarryForward() {
+    if (!editor || !focused || limitBusy || carryRequest.current || !isCurrentSession()) return;
+    const category = budgetCategories.get(editor.category.id);
+    if (!category) return;
+    setEditor((current) => current === editor
+      ? { ...current, category, carryReview: { checkingRequired: false, busy: false }, carryNotice: undefined } : current);
+  }
+
+  function closeCarryForward() {
+    if (!carryReview || activeCarryReview.current !== carryReview || carryRequest.current) return;
+    activeCarryReview.current = undefined;
+    setEditor((current) => current?.carryReview === carryReview ? { ...current, carryReview: undefined } : current);
+  }
+
+  async function confirmCarryForward() {
+    if (!editor || !carryReview || activeCarryReview.current !== carryReview || limitBusy ||
+        carryRequest.current || !online || !isCurrentSession()) return;
+    const { category } = editor;
+    const request = { ...carryReview, busy: true };
+    const options = categoryTreeQuery(client);
+    const enabled = !category.rollover_enabled;
+    carryRequest.current = true;
+    activeCarryReview.current = request;
+    setEditor((current) => current?.carryReview === carryReview ? { ...current, carryReview: request } : current);
+    try {
+      requireCalendar();
+      const result = await withRequestDeadline(async (signal) => {
+        if (!request.checkingRequired) {
+          return updateCategory(client, category.id, { rollover_enabled: enabled }, category.updated_at, signal);
+        }
+        const groups = await queryClient.fetchQuery({ ...options, staleTime: 0, retry: false, networkMode: 'always' });
+        return groups.filter((group) => group.household_id === householdId).flatMap((group) =>
+          group.categories.filter((item) => item.id === category.id && isBudgetCategory(item, group.type)),
+        )[0];
+      }, 'Could not confirm carry-forward.');
+      if (!isCurrentSession()) throw new Error('The active session changed.');
+      requireCalendar();
+      if (!result || result.id !== category.id || result.household_id !== householdId ||
+          (!request.checkingRequired && result.rollover_enabled !== enabled)) throw new Error('The category changed.');
+      setEditor((current) => current?.carryReview === request ? {
+        ...current, category: result, carryReview: undefined,
+        carryNotice: result.rollover_enabled ? 'Carry-forward is on.' : 'Carry-forward is off.',
+      } : current);
+      if (!request.checkingRequired) {
+        queryClient.setQueryData(options.queryKey, (tree) => tree?.map((group) => ({
+          ...group, categories: group.categories.map((item) => item.id === result.id ? result : item),
+        })));
+      }
+    } catch {
+      setEditor((current) => current?.carryReview === request ? {
+        ...current, carryReview: { checkingRequired: true, busy: false },
+      } : current);
+    } finally {
+      carryRequest.current = false;
+      if (!request.checkingRequired && isCurrentSession()) {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.categories });
+      }
+    }
   }
 
   async function loadLatestLimit() {
@@ -536,6 +583,15 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
     partialActivity: partial,
     hasLimits: Boolean(monthCap.data || plans.data?.length || summary?.active.size),
   });
+  const checkingStarter = openingStarter && online && budgetReads.some((read) => !read.isPaused && (read.isPending || read.isFetching));
+  useEffect(() => {
+    if (!openingOverview || !focused || !calendarReady || budgetBusy || checkingStarter) return;
+    setPanel('categories');
+    setSelectedTarget(undefined);
+    resetMonthView();
+    navigation.setParams({ fromOverview: undefined, month: undefined });
+    if (openingStarter && starter) setCapEditor({ month: currentMonth, cap: null });
+  }, [openingOverview, openingStarter, focused, calendarReady, budgetBusy, checkingStarter, starter, currentMonth, navigation, resetMonthView]);
   const currencyScope = targetAccessReady && spending.isSuccess && !spending.isFetching && !spending.isPaused
     ? spending.data : undefined;
   const reportCurrencies = [...new Set([...(currencyScope?.accountCurrencies ?? []), ...(currencyScope?.otherCurrencies ?? [])])]
@@ -818,7 +874,7 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
 
       {menu || picker || editor || inactiveRemoval || targetEditor || copyMonth || resetMonth || capEditor || weeklyEditor || openSavings ? (
         <DialogFocusReturn fallback={inactiveRemoval ? outsideTrigger : openSavings ? savingsTrigger : weeklyEditor ? weeklyTrigger : capEditor ? capTrigger : undefined}
-          section={inactiveRemoval ? budgetHeading : undefined} />
+          section={inactiveRemoval || capEditor ? budgetHeading : undefined} />
       ) : null}
       {openSavings && viewerId && profile.data && householdId ? (
         <BudgetSavingsPreview key={`${savingsScope}:${month}`} client={client} scope={{ userId: viewerId, householdId }}
@@ -861,7 +917,11 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
           dirty={limitDirty} removal={editor.plan ? { title: `Remove ${editor.category.name} limit?`, amountCents: editor.plan.planned_cents,
             label: 'Remove limit', confirm: removeLimit } : undefined}
           focusTarget={editor.revision === 'reviewed' ? latestLimit : limitInput}
-          focusTargetId={editor.revision === 'reviewed' ? latestLimitId : limitInputId} busy={changing} close={() => setEditor(null)}>
+          focusTargetId={editor.revision === 'reviewed' ? latestLimitId : limitInputId} busy={changing} close={() => {
+            if (carryRequest.current) return;
+            activeCarryReview.current = undefined;
+            setEditor(null);
+          }}>
           {(requestRemoval) => <>
             {needsLatestLimit ? (
               <View className="items-start gap-2">
@@ -925,24 +985,36 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
               <Text className={muted}>{editor.bucket === 'fixed' ? 'Reserves the unspent part of this limit under your monthly cap.'
                 : 'Adds this limit to your flexible spending pool.'}</Text>
             </View>
-            <View className="flex-row items-center gap-3 border-t border-ink-100 pt-3 dark:border-ink-800">
-              <View className="min-w-0 flex-1">
-                <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">Carry-forward</Text>
-                <Text className="mt-0.5 text-xs leading-5 text-ink-500 dark:text-ink-400">
-                  This preference saves immediately. You review the new limit before carrying anything into the next month.
-                </Text>
-              </View>
-              <Switch
-                accessibilityLabel={`Enable carry-forward for ${editor.category.name}`}
-                className="min-h-11"
-                disabled={limitBusy}
-                value={editor.category.rollover_enabled}
-                onValueChange={(enabled) => rollover.mutate(enabled)}
-              />
+            <View className="items-start gap-2 border-t border-ink-100 pt-3 dark:border-ink-800">
+              <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">Carry-forward preference</Text>
+              <Text className={muted}>Applies to {editor.category.name} across months. You still review carry-forward before applying it.</Text>
+              {editor.carryNotice ? <Text className={muted} accessibilityLiveRegion="polite">{editor.carryNotice}</Text> : null}
+              {carryReview ? (
+                <>
+                  {carryReview.checkingRequired ? (
+                    <ErrorNotice message="Could not confirm the preference. Check the current setting before trying again." />
+                  ) : <Text className={muted}>{editor.category.rollover_enabled ? 'Turn off' : 'Turn on'} carry-forward for {editor.category.name}?
+                    Saving this preference keeps your monthly limit draft open.</Text>}
+                  {!online ? <Text className={muted}>Reconnect to check or save the preference.</Text> : null}
+                  <View className="flex-row flex-wrap gap-2">
+                    <Button label="Close preference review" variant="ghost" disabled={limitBusy}
+                      onPress={closeCarryForward} />
+                    <Button label={carryReview.checkingRequired ? 'Check carry-forward preference' : 'Save carry-forward preference'}
+                      variant="secondary" disabled={limitBusy || !online} loading={carryReview.busy}
+                      onPress={() => void confirmCarryForward()} />
+                  </View>
+                </>
+              ) : (
+                <>
+                  {!editor.carryNotice ? <Text className={muted}>Carry-forward is {editor.category.rollover_enabled ? 'on' : 'off'}.</Text> : null}
+                  <Button label="Review carry-forward" variant="secondary" disabled={limitBusy || !budgetCategories.has(editor.category.id)}
+                    onPress={reviewCarryForward} />
+                </>
+              )}
             </View>
             <View className="flex-row flex-wrap justify-end gap-2">
-              {editor.plan ? <Button label="Remove limit" variant="ghost" disabled={limitBusy || needsLatestLimit} loading={remove.isPending} onPress={requestRemoval} /> : null}
-              <Button label="Save limit" disabled={limitBusy || needsLatestLimit} loading={save.isPending} onPress={submitPlan} />
+              {editor.plan ? <Button label="Remove limit" variant="ghost" disabled={limitBusy || needsLatestLimit || Boolean(carryReview)} loading={remove.isPending} onPress={requestRemoval} /> : null}
+              <Button label="Save limit" disabled={limitBusy || needsLatestLimit || Boolean(carryReview)} loading={save.isPending} onPress={submitPlan} />
             </View>
           </>}
         </BudgetLimitDialog>

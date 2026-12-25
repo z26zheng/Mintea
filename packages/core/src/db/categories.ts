@@ -100,10 +100,12 @@ export async function updateCategory(
     >
   >,
   revision?: string,
+  signal?: Parameters<ReturnType<MinteaClient['rpc']>['abortSignal']>[0],
 ): Promise<CategoryRow> {
   let query = client.from('categories').update(patch).eq('id', id);
   if (revision) query = query.eq('updated_at', revision);
-  const { data, error } = await query.select().maybeSingle();
+  const selection = query.select();
+  const { data, error } = await (signal ? selection.abortSignal(signal) : selection).maybeSingle();
   if (error) throw new Error(error.message);
   if (!data) throw new Error('This category changed. Refresh and reopen it before saving.');
   return data;

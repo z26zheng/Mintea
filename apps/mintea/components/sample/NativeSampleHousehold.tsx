@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentProps } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type Ref } from 'react';
 import {
   AccessibilityInfo, Animated, BackHandler, Easing, Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, useWindowDimensions, View,
 } from 'react-native';
@@ -132,12 +132,13 @@ function Figure({ label, cents, compact }: { label: string; cents: number; compa
   );
 }
 
-function Task({ label, description, icon, onPress, expanded, value, stackValue }: {
+function Task({ label, description, icon, onPress, expanded, value, stackValue, ref }: {
   label: string; description?: string; value?: string; stackValue?: boolean; icon: Icon; onPress: () => void; expanded?: boolean;
+  ref?: Ref<View>;
 }) {
   const { colors } = useTheme();
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={[label, description, value].filter(Boolean).join(', ')}
+    <Pressable ref={ref} accessibilityRole="button" accessibilityLabel={[label, description, value].filter(Boolean).join(', ')}
       accessibilityState={expanded === undefined ? undefined : { expanded }} onPress={onPress}
       className={`min-h-12 ios:min-h-[44px] android:min-h-[48px] flex-row items-center gap-2.5 rounded-xl px-2 py-2.5 active:bg-ink-100 dark:active:bg-ink-800 ${ring}`}>
       <View className="h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-mint-50 dark:bg-mint-950">
@@ -154,6 +155,8 @@ function Task({ label, description, icon, onPress, expanded, value, stackValue }
     </Pressable>
   );
 }
+
+type ActivityReturn = { id: string; offset: number };
 
 export function NativeSampleHousehold({ configured, signedIn, authPending = false }: {
   configured: boolean; signedIn: boolean; authPending?: boolean;
@@ -184,10 +187,15 @@ export function NativeSampleHousehold({ configured, signedIn, authPending = fals
   const [reviewFrom, setReviewFrom] = useState<PreviewPage>('overview');
   const [activityFrom, setActivityFrom] = useState<'overview' | 'report'>('overview');
   const scroll = useRef<ScrollView>(null);
+  const scrollContent = useRef<View>(null);
+  const scrollHeight = useRef(0);
+  const activityOffset = useRef(0);
+  const activityReturn = useRef<ActivityReturn | null>(null);
+  const activityRow = useRef<View>(null);
   const heading = useRef<Text>(null);
   const accountsHeading = useRef<Text>(null);
   const accountsOffset = useRef(0);
-  const [headingUpdate, setHeadingUpdate] = useState<{ announcement: string } | null>(null);
+  const [headingUpdate, setHeadingUpdate] = useState<{ announcement: string; activity?: ActivityReturn | null } | null>(null);
   const handledHeading = useRef(headingUpdate);
   const lastRouteParams = useRef(routeParams);
   const clearingLink = useRef(false);
@@ -212,6 +220,8 @@ export function NativeSampleHousehold({ configured, signedIn, authPending = fals
     select(linkedEntry);
     setReviewFrom('overview');
     setActivityFrom('overview');
+    activityReturn.current = null;
+    activityOffset.current = 0;
     edit(linkedLimit);
     setDraft(undefined);
     setNotice('');
@@ -219,16 +229,31 @@ export function NativeSampleHousehold({ configured, signedIn, authPending = fals
   }, [basket, editing, hasLinkParams, linkedEntry, linkedLimit, linkedPage, linkedPaid, monthly, routeParams, section]);
   useEffect(() => {
     const moved = headingUpdate && handledHeading.current !== headingUpdate;
-    handledHeading.current = headingUpdate;
-    // Scroll the destination after it has rendered, before moving screen-reader focus.
-    if (moved) scroll.current?.scrollTo({ y: 0, animated: false });
-    if (!heading.current) return;
-    AccessibilityInfo.sendAccessibilityEvent(heading.current, 'focus');
-    // Native live regions announce on Android. VoiceOver needs a queued result
-    // after focus moves to the heading of the destination panel.
-    if (Platform.OS === 'ios' && moved && headingUpdate.announcement) {
-      AccessibilityInfo.announceForAccessibilityWithOptions(headingUpdate.announcement, { queue: true });
+    function reveal(target: View | Text | null, y = 0) {
+      handledHeading.current = headingUpdate;
+      if (moved) scroll.current?.scrollTo({ y, animated: false });
+      if (target) AccessibilityInfo.sendAccessibilityEvent(target, 'focus');
+      if (Platform.OS === 'ios' && moved && headingUpdate.announcement) {
+        AccessibilityInfo.announceForAccessibilityWithOptions(headingUpdate.announcement, { queue: true });
+      }
     }
+    const returning = moved ? headingUpdate.activity : null;
+    const target = activityRow.current;
+    const content = scrollContent.current;
+    if (!returning || !target || !content) return reveal(heading.current);
+
+    // The updated category notice and larger text can shift the row. Restore
+    // the viewport where possible, and reveal the same transaction if it moved.
+    let active = true;
+    const frame = requestAnimationFrame(() => {
+      target.measureLayout(content, (_x, top, _width, height) => {
+        if (!active || activityRow.current !== target) return;
+        const offset = Math.max(0, Math.min(top, Math.max(returning.offset, top + height - scrollHeight.current)));
+        activityOffset.current = offset;
+        reveal(target, offset);
+      }, () => { if (active && activityRow.current === target) reveal(heading.current); });
+    });
+    return () => { active = false; cancelAnimationFrame(frame); };
   }, [headingUpdate]);
 
   const rows = sampleRows(assignments);
@@ -260,8 +285,10 @@ export function NativeSampleHousehold({ configured, signedIn, authPending = fals
   const chart = useSamplePeriod(preset);
 
   const go = useCallback((next: PreviewPage, message = '') => {
+    const activity = page === 'review' && next === 'activity' ? activityReturn.current : null;
+    if (next === 'activity') activityOffset.current = activity?.offset ?? 0;
     if (next !== page || message || editing) {
-      setHeadingUpdate({ announcement: message });
+      setHeadingUpdate({ announcement: message, activity });
     }
     Keyboard.dismiss();
     edit(null);
@@ -296,6 +323,7 @@ export function NativeSampleHousehold({ configured, signedIn, authPending = fals
   }
 
   function inspect(id: string) {
+    activityReturn.current = page === 'activity' ? { id, offset: activityOffset.current } : null;
     setReviewFrom(page);
     select(id);
     go('review');
@@ -344,9 +372,9 @@ export function NativeSampleHousehold({ configured, signedIn, authPending = fals
 
   const backLabel = page !== 'overview' ? `Back to ${pages[previous]}` : startedAtAuth === 'sign-up' ? 'Back to account setup'
     : startedAtAuth === 'sign-in' ? 'Back to sign in' : 'Exit sample';
-  const showAccountActions = configured && !authPending;
-  const showMainAction = showAccountActions && !selectedPlan && (signedIn || page !== 'overview' || startedAtAuth !== 'sign-up');
-  const showSignIn = showAccountActions && !signedIn && page === 'overview' && startedAtAuth !== 'sign-in';
+  const showAccountActions = configured && !authPending && !selectedPlan;
+  const showMainAction = showAccountActions && (signedIn || page !== 'overview' || startedAtAuth !== 'sign-up');
+  const showSignIn = showAccountActions && !signedIn && (page !== 'overview' || startedAtAuth !== 'sign-in');
   const feedback = (
     <Text accessibilityLiveRegion="polite" className={notice
       ? 'rounded-xl bg-mint-50 p-3 text-sm font-medium leading-5 text-mint-900 dark:bg-mint-950 dark:text-mint-100'
@@ -366,8 +394,10 @@ export function NativeSampleHousehold({ configured, signedIn, authPending = fals
     <SafeAreaView edges={['top', 'bottom', 'left', 'right']} className="flex-1 bg-ink-50 dark:bg-ink-950">
       <KeyboardAvoidingView className="flex-1" behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView ref={scroll} key={selectedPlan?.category ?? 'browse'} className="flex-1" contentContainerClassName="pb-6" contentInsetAdjustmentBehavior="never"
+          onLayout={({ nativeEvent }) => { scrollHeight.current = nativeEvent.layout.height; }} scrollEventThrottle={16}
+          onScroll={page === 'activity' ? ({ nativeEvent }) => { activityOffset.current = nativeEvent.contentOffset.y; } : undefined}
           keyboardShouldPersistTaps="handled" keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}>
-          <View className={`w-full self-center gap-3.5 px-4 pt-1 ${split && page === 'overview' ? 'max-w-[1080px] sm:px-7' : 'max-w-[690px]'}`}>
+          <View ref={scrollContent} collapsable={false} className={`w-full self-center gap-3.5 px-4 pt-1 ${split && page === 'overview' ? 'max-w-[1080px] sm:px-7' : 'max-w-[690px]'}`}>
             <View className="flex-row flex-wrap items-center justify-between gap-2">
               <Pressable onPress={close} accessibilityRole="button" accessibilityLabel={backLabel}
                 className={`min-h-11 ios:min-h-[44px] android:min-h-[48px] max-w-full flex-row items-center gap-2 rounded-xl px-1 ${ring}`}>
@@ -428,7 +458,7 @@ export function NativeSampleHousehold({ configured, signedIn, authPending = fals
               </View>
             </> : null}
             {page === 'activity' ? <Card className="gap-1 p-2">
-              {rows.map((row) => <Task key={row.id} label={row.name}
+              {rows.map((row) => <Task key={row.id} label={row.name} ref={row.id === headingUpdate?.activity?.id ? activityRow : undefined}
                 description={`${formatShortDate(row.date)} · ${row.category}`}
                 value={formatMoney(row.amountCents, { signDisplay: 'exceptZero' })} stackValue={tight}
                 icon={row.amountCents > 0 ? 'arrow-down-outline' : 'card-outline'} onPress={() => inspect(row.id)} />)}

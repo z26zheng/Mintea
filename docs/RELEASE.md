@@ -210,12 +210,16 @@ integration can start a production build before GitHub Actions finishes.
    [reviewed bill payments](../supabase/migrations/20261224070000_review_private_bill_payments.sql).
    Check contract `20261224070000`, then apply
    [chronological Activity paging](../supabase/migrations/20261224080000_order_activity_by_recorded_time.sql).
-   Verify `20261224080000` and a cleared deployment revision before
+   Check contract `20261224080000`, then apply
+   [split purchase times](../supabase/migrations/20261224090000_preserve_purchase_time_for_splits.sql).
+   Verify `20261224090000` and a cleared deployment revision before
    deploying workers. Confirm that ordinary, filtered and saved searches
    page through equal dates and timestamps without repeating or skipping a
-   row. Only authenticated users may run the new reads. The previous
+   row. Have another member split an older purchase. Its allocations
+   should keep the original place in Activity even when filtered by
+   category. Only authenticated users may run the new reads. The previous
    functions must still accept their original cursors. Release web, iOS
-   and Android clients after both new reads are available. Use two clients to submit the same amount from
+   and Android clients after all three reads are available. Use two clients to submit the same amount from
    the same goal revision with distinct requests. Confirm a single
    increase and one history entry. Only the successful request should
    match the receipt, including after another client acknowledges it.
@@ -276,7 +280,7 @@ integration can start a production build before GitHub Actions finishes.
 6. Both Vercel paths verify the project and the compiled web entry. The
    [readiness probe](../scripts/verify-production-readiness.mjs) checks the
    anonymous version RPC before and after checking Edge preflights. Each
-   result must equal `20261224080000@<full commit SHA>` for the exact build.
+   result must equal `20261224090000@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait
@@ -313,8 +317,13 @@ private bill payment check. Each change was rolled back locally.
 The next populated run reached 228 migrations and `20261224080000`.
 The counts and balance sum matched again. Changing the execution rights,
 search path, volatility, name or security mode of either new function
-blocked release in all 16 local checks. Check the exact hosted revision
-and reminder worker separately.
+blocked release in all 16 local checks.
+
+The 229-migration run reached `20261224090000` with the same counts and
+balance sum. All 61 API scenarios passed, as did the simulated credit,
+bills and savings flows. Extending those 16 checks to the split time
+field blocked all 24 changes. Check the exact hosted revision and
+reminder worker separately.
 [Current results](PRODUCT_REVIEW.md#everyday-checks-december-24)
 
 In the previous rehearsal, all 61 local API scenarios passed on a fresh PostgreSQL 17 and PostgREST

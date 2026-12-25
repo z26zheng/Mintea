@@ -20,6 +20,7 @@ import { savingsGoalForProjection } from '../packages/core/src/domain/savingsFun
 import { decimalFormAmount, formKeyboardDismissMode } from '../apps/mintea/lib/formKeyboard.ts';
 import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
 import * as billAlertHandoff from '../apps/mintea/lib/billAlertHandoff.ts';
+import { withRequestDeadline } from '../apps/mintea/lib/requestDeadline.ts';
 import { enterPickerResults, movePickerFocus } from '../apps/mintea/lib/choiceKeyboard.ts';
 import * as webRecovery from '../apps/mintea/lib/webSignInRecovery.ts';
 import * as exitHistory from '../apps/mintea/lib/transactionEditorExit.ts';
@@ -63,8 +64,8 @@ function budgetView(name, overrides = {}, exportName = name, directory = budgetC
   const fields = new Map();
   let dialog;
   let index;
-  const button = ({ label, accessibilityLabel, children, onPress, disabled, accessibilityState, accessibilityHint }) => {
-    buttons.set(accessibilityLabel ?? label ?? children?.props?.children, { disabled, onPress, accessibilityState, accessibilityHint });
+  const button = ({ label, accessibilityLabel, children, onPress, disabled, accessibilityState, accessibilityHint, variant }) => {
+    buttons.set(accessibilityLabel ?? label ?? children?.props?.children, { disabled, onPress, accessibilityState, accessibilityHint, variant });
     return children ?? label;
   };
   const modules = {
@@ -279,6 +280,40 @@ const privateSavingsProps = {
   contributionReview: { state: 'ready', receipts: [], timeZone: 'UTC', onRecent: async () => [], onFind: async () => null,
     onCheck: async () => ({ goal: privateGoal }), onAcknowledge: async () => {} },
 };
+
+test('Plan puts one New goal next to the active savings heading, ahead of first-use guidance', () => {
+  const { QueryClient } = require('@tanstack/react-query');
+  const client = new QueryClient();
+  const view = privateSavingsView(client, { width: 320 });
+  const props = { ...privateSavingsProps, goals: [] };
+  assert.match(view.render(props), /Private savings goals<\/h2>New goal<h3>No synced goals yet/);
+  view.buttons.get('New goal').onPress();
+  view.render(props);
+  assert.equal(view.getDialog().title, 'New synced goal');
+  view.buttons.get('Cancel').onPress();
+  const local = { ...props, synced: false, storageLabel: 'Saved on this device' };
+  assert.match(view.render(local), /Local savings goals<\/h2>New goal<h3>No local goals yet/);
+  view.buttons.get('New goal').onPress();
+  view.render(local);
+  assert.equal(view.getDialog().title, 'New local goal');
+  view.buttons.get('Cancel').onPress();
+
+  for (const ineligible of [{ active: false }, { visible: false }, { maxGoals: 0 }]) {
+    assert.doesNotMatch(view.render({ ...local, ...ineligible }), /New goal/);
+  }
+  const populated = privateSavingsView(client, { width: 320 });
+  const saved = populated.render({ ...privateSavingsProps, maxGoals: 1 });
+  assert.match(saved, /Emergency savings.*Up to 1 goals fit in this workspace/);
+  assert.doesNotMatch(saved, /New goal|No synced goals yet/);
+  const withRoom = populated.render(privateSavingsProps);
+  assert.match(withRoom, /Private savings goals<\/h2>New goal.*Emergency savings/);
+  assert.equal(withRoom.match(/New goal/g).length, 1);
+  view.render({ ...props, saving: true });
+  assert.equal(view.buttons.get('New goal').disabled, true);
+  view.unmount();
+  populated.unmount();
+  client.clear();
+});
 
 test('new goal Cancel and modal close keep edited fields until explicit discard', () => {
   const { QueryClient } = require('@tanstack/react-query');
@@ -2842,9 +2877,10 @@ test('compact weekly pace starts closed and opens the original target for the se
   assert.equal(desktop.buttons.has('Previous week'), true);
 });
 
-test('the Budget starter explains cash and spending only for current, settled budgets with no limits', async () => {
+test('the Budget starter puts setup before posted spending only for the current, settled month with no limits', async () => {
   const { showBudgetStarter } = await import('../apps/mintea/components/budget/budgetStarter.ts');
   const view = budgetView('BudgetSummary');
+  view.dimensions.width = 320;
   const complete = { isSuccess: true, isPaused: false, isFetching: false };
   const situation = { verified: true, currentMonth: true, partialActivity: false, hasLimits: false };
   const actions = [];
@@ -2853,7 +2889,10 @@ test('the Budget starter explains cash and spending only for current, settled bu
     onCap: () => actions.push('cap'), onAdd: () => actions.push('category') };
 
   const starter = view.render({ ...props, starter: showBudgetStarter([complete, complete], situation) });
-  assert.match(starter, /Start with one limit.*If you have balances or expenses recorded, use Accounts and Reports as a guide.*Net credit.*\$6\.50/);
+  assert.match(starter, /Start with one limit.*Set monthly cap.*Add a category limit.*Net credit.*\$6\.50/);
+  assert.doesNotMatch(starter, /Flexible spending room|None set|Not set/);
+  assert.equal(view.buttons.get('Set monthly cap').variant ?? 'primary', 'primary');
+  assert.equal(view.buttons.get('Add a category limit').variant, 'ghost');
   assert.deepEqual(actions, []);
   view.buttons.get('Set monthly cap').onPress();
   view.buttons.get('Add a category limit').onPress();
@@ -2863,7 +2902,7 @@ test('the Budget starter explains cash and spending only for current, settled bu
   }
   for (const changed of [{ verified: false }, { currentMonth: false }, { partialActivity: true }, { hasLimits: true }]) {
     const starter = showBudgetStarter([complete], { ...situation, ...changed });
-    assert.doesNotMatch(view.render({ ...props, starter }), /Start with one limit/);
+    assert.match(view.render({ ...props, starter }), /Flexible spending room.*Net credit.*Set cap.*Add limit/);
   }
 });
 
@@ -3293,6 +3332,7 @@ function categoryPlanView({ deleteBudgetPlan = () => assert.fail('unexpected bud
     '../../lib/breakpoints': { useBreakpoint: () => ({ isLarge: true }) },
     '../../lib/budgetPurchaseHandoff': {},
     '../../lib/choiceKeyboard': {},
+    '../../lib/requestDeadline': { withRequestDeadline },
     '../../lib/householdCalendar': {
       HouseholdCalendar: ({ profile, children }) => children({ profile, ready: true }),
       useHouseholdCalendarReady: () => true, useRequireHouseholdCalendar: () => () => {},

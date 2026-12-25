@@ -1,5 +1,6 @@
 import { Tabs } from 'expo-router';
 import type { ReactElement } from 'react';
+import { Platform } from 'react-native';
 
 import { useTheme } from '../../lib/theme';
 import { TabContent, useAccountAccessOnFocus } from '../../lib/accountAccessBoundary';
@@ -36,12 +37,14 @@ function Navigation({ current }: { current?: string }) {
 function Workspace() {
   const { colors } = useTheme();
   const { isCompact } = useBreakpoint();
+  // A repeated tab visit must still have its own browser history entry.
+  const backBehavior = Platform.OS === 'web' ? 'fullHistory' : 'history';
 
   return (
     <WorkspaceSearchProvider>
       <Tabs
         initialRouteName="dashboard"
-        backBehavior="history"
+        backBehavior={backBehavior}
         screenLayout={({ children, route }) => <CheckedTab route={route.name}>{children}</CheckedTab>}
         tabBar={({ state }) => <TabContent><Navigation current={state.routes[state.index]?.name} /></TabContent>}
         screenOptions={{

@@ -8,7 +8,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
 
 import * as commands from '../apps/mintea/lib/workspaceCommands.ts';
-import { destinationHref, tools } from '../apps/mintea/lib/appDestinations.ts';
+import { destinationHref, destinations, profileIdentityHref, tools } from '../apps/mintea/lib/appDestinations.ts';
 import * as webRecovery from '../apps/mintea/lib/webSignInRecovery.ts';
 import * as drafts from '../apps/mintea/components/settings/settingsDrafts.ts';
 import * as catalog from '../apps/mintea/components/settings/settingsCatalog.ts';
@@ -17,6 +17,7 @@ import * as webFocus from '../apps/mintea/components/settings/webSettingsFocus.t
 import * as nativeFocus from '../apps/mintea/components/settings/nativeSettingsFocus.ts';
 
 const require = createRequire(import.meta.url);
+const { TabRouter, CommonActions } = require('expo-router/build/react-navigation/routers');
 
 function load(path, resolve, frames = {}) {
   const { outputText } = ts.transpileModule(readFileSync(new URL(path, import.meta.url), 'utf8'), {
@@ -31,6 +32,8 @@ function load(path, resolve, frames = {}) {
 
 const pass = ({ children }) => children;
 const empty = () => null;
+const compactBreakpoint = { BREAKPOINTS: { md: 768 } };
+const tabOptions = { routeNames: destinations.map(({ route }) => route), routeParamList: {}, routeGetIdList: {} };
 
 function editor(initial, save) {
   const current = { profile: initial, online: true };
@@ -240,7 +243,7 @@ test('the phone compare-and-set request posts both labels in the body and saniti
   });
 });
 
-test('Settings scopes the workspace to a verified reader and resumes unsaved tasks without echoing values', (t) => {
+test('Settings returns to the previous tab and scopes retained drafts to the verified reader', (t) => {
   Object.defineProperty(globalThis, 'window', { configurable: true, value: {
     addEventListener: empty, removeEventListener: empty,
   } });
@@ -259,6 +262,17 @@ test('Settings scopes the workspace to a verified reader and resumes unsaved tas
   let bankWritePending = false;
   let exitPending = false;
   let routeEffects;
+  let tabState;
+  let tabs;
+  const tabNavigation = {
+    getState: () => tabState,
+    isFocused: () => tabState.routes[tabState.index].name === 'settings',
+    dispatch(action) {
+      assert.equal(action.target, tabState.key);
+      tabState = tabs.getStateForAction(tabState, action, tabOptions);
+      assert.ok(tabState);
+    },
+  };
   function useState(initial) {
     const n = hook++;
     if (!(n in slots)) slots[n] = initial;
@@ -277,18 +291,24 @@ test('Settings scopes the workspace to a verified reader and resumes unsaved tas
       Pressable: (props) => { buttons.set(props.accessibilityLabel, props); return props.children; },
     },
     'expo-router': {
+      Tabs: Object.assign(({ children }) => children, { Screen: empty }),
       useIsFocused: () => true, useLocalSearchParams: () => params,
+      useNavigation: () => tabNavigation,
       useRouter: () => ({ setParams: (next) => Object.assign(params, next), navigate: (path) => visits.push(path) }),
     },
+    'expo-router/react-navigation': { CommonActions, useNavigationState: (select) => tabState && select(tabState) },
     '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
     '@tanstack/react-query': { useIsMutating: (filters) => filters === mutations.settingsNavigationBlockingMutations
       ? Number(exitPending) : Number(saving || bankWritePending || exitPending) },
     '../../lib/auth': { useAuth: () => auth },
+    '../../lib/appDestinations': { destinations },
+    '../../lib/breakpoints': { ...compactBreakpoint, useBreakpoint: () => ({ isCompact: dimensions.width < 768 }) },
     '../../lib/workspaceCommands': commands,
     '../../lib/webSignInRecovery': webRecovery,
     '../../lib/routeModal': { useRememberRouteModal: empty },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
-    '../../components/ui': { Screen: pass, Title: pass, Card: pass, Divider: empty },
+    '../../components/ui': { Screen: ({ children, header }) => createElement(Fragment, null, header, children),
+      Title: pass, Card: pass, Divider: empty, DecorativeIcon: empty },
     '../../components/settings/settingsCatalog': catalog,
     '../../components/settings/settingsDrafts': drafts,
     '../../components/settings/settingsMutations': mutations,
@@ -302,6 +322,11 @@ test('Settings scopes the workspace to a verified reader and resumes unsaved tas
   const resolve = (id) => modules[id] ?? require(id);
   modules['../../lib/useUnobscuredWindowHeight'] = load('../apps/mintea/lib/useUnobscuredWindowHeight.ts', resolve);
   const { default: Settings } = load('../apps/mintea/app/(tabs)/settings.tsx', resolve);
+  const { default: TabsLayout } = load('../apps/mintea/app/(tabs)/_layout.tsx', (id) => ({
+    'react/jsx-runtime': require('react/jsx-runtime'),
+    '../../components/RequireAuth': { RequireAuth: pass },
+    '../../components/navigation/WorkspaceSearch': { WorkspaceSearchProvider: pass },
+  }[id] ?? modules[id] ?? {}));
   const workspace = Settings();
   const render = () => {
     hook = 0;
@@ -314,6 +339,38 @@ test('Settings scopes the workspace to a verified reader and resumes unsaved tas
   assert.equal(panels.profile.hasDrafts, false);
   for (const platform of ['web', 'ios', 'android']) {
     modules['react-native'].Platform.OS = platform;
+    const tabsScreen = TabsLayout().props.children.type().props.children;
+    tabs = TabRouter(tabsScreen.props);
+    tabState = tabs.getRehydratedState({ routes: [{ name: 'settings' }] }, tabOptions);
+    assert.doesNotMatch(render(), /Back to/);
+
+    const open = (name, params) => { tabState = tabs.getStateForAction(tabState, CommonActions.navigate(name, params), tabOptions); };
+    open('reports', { currency: 'CAD' });
+    const previous = tabState.routes[tabState.index];
+    const priorDepth = tabState.history.length;
+    open('settings', profileIdentityHref.params);
+    assert.match(render(), /^Back to Reports<section>Settings/);
+    const back = buttons.get('Back to Reports');
+    assert.equal(back.disabled, false);
+    if (platform === 'web') assert.equal(tabState.history.length, priorDepth + 1);
+    dimensions.width = 768;
+    assert.doesNotMatch(render(), /Back to Reports/);
+    dimensions.width = 320;
+    exitPending = true;
+    render();
+    const disabledBack = buttons.get('Back to Reports');
+    assert.equal(disabledBack.disabled, true);
+    disabledBack.onPress();
+    assert.equal(tabState.routes[tabState.index].name, 'settings');
+    exitPending = false;
+
+    render();
+    buttons.get('Back to Reports').onPress();
+    assert.equal(tabState.routes[tabState.index], previous);
+    assert.deepEqual(tabState.routes[tabState.index].params, { currency: 'CAD' });
+    back.onPress();
+    assert.equal(tabState.routes[tabState.index], previous);
+    tabState = undefined;
     render();
     if (platform !== 'web') {
       const minimum = platform === 'ios' ? 44 : 48;
@@ -542,10 +599,12 @@ test('a short Android window scrolls the Settings header, even on a tall display
       },
     },
     'react-native': native, 'react/jsx-runtime': require('react/jsx-runtime'),
-    'expo-router': { useIsFocused: () => true, useLocalSearchParams: () => ({ section: 'access' }), useRouter: empty },
+    'expo-router': { useIsFocused: () => true, useLocalSearchParams: () => ({ section: 'access' }), useNavigation: empty, useRouter: empty },
+    'expo-router/react-navigation': { useNavigationState: empty },
     '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
     '@tanstack/react-query': { useIsMutating: () => 0 },
     '../../lib/auth': { useAuth: () => ({ queryViewer: 'reader' }) },
+    '../../lib/breakpoints': compactBreakpoint,
     '../../lib/routeModal': { useRememberRouteModal: empty },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../../components/ui': { Screen: pass, Title: pass },

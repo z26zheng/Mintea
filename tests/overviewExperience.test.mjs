@@ -767,6 +767,7 @@ test('new Plaid Link failures offer direct fallbacks and flag an uncertain conne
 test('empty Accounts shows private recovery ahead of creation only when removals are available', () => {
   const actions = new Map();
   const slots = [];
+  const effects = [];
   let slot = 0;
   let read;
   let listKey;
@@ -789,7 +790,13 @@ test('empty Accounts shows private recovery ahead of creation only when removals
   });
   const { RecentManualAccountRecovery } = loadOverview('../RecentManualAccountRecovery.tsx', {
     react: {
-      useRef: (current) => ({ current }),
+      useCallback: (callback) => callback,
+      useEffect: (effect) => effects.push(effect),
+      useRef(current) {
+        const index = slot++;
+        if (!(index in slots)) slots[index] = { current };
+        return slots[index];
+      },
       useState(initial) {
         const index = slot++;
         if (!(index in slots)) slots[index] = initial;
@@ -806,19 +813,25 @@ test('empty Accounts shows private recovery ahead of creation only when removals
     '@mintea/core': {}, '../lib/accountAccessBoundary': { useAccountOutcome: () => ({ report: empty }) },
     '../lib/recentManualAccountRemovals': removalQueries,
     '../lib/useInlineFocus': { useInlineFocus: () => ({ target: empty, request: empty, cancel: empty }) },
-    './LedgerActionDialog': { LedgerActionDialog: ({ title, visible, children }) => visible ? createElement('dialog', null, title, children) : null },
+    './LedgerActionDialog': { LedgerActionDialog: ({ title, visible, onClose, children }) => {
+      if (!visible) return null;
+      actions.set('Close review', onClose);
+      return createElement('dialog', null, title, children);
+    } },
     './PickerModal': { usePickerReturnFocus: empty }, './ui': ui,
   });
   const client = {};
-  const render = (state) => {
+  const render = (state, onOpenFromSearch) => {
     read = state;
     slot = 0;
     actions.clear();
-    return renderToStaticMarkup(createElement(RecentManualAccountRecovery, {
-      client, readerId: 'reader', householdId: 'home', renderEmptyAccounts: (recovery, firstAccount) => createElement(Welcome, {
+    const markup = renderToStaticMarkup(createElement(RecentManualAccountRecovery, {
+      client, readerId: 'reader', householdId: 'home', onOpenFromSearch, renderEmptyAccounts: (recovery, firstAccount) => createElement(Welcome, {
         householdId: 'home', page: 'Accounts', recovery, firstAccount,
       }, 'Credit center shortcut'),
     }));
+    for (const effect of effects.splice(0)) effect();
+    return markup;
   };
   const ready = (removals) => ({ isSuccess: true, data: { pages: [{ removals }] } });
   const recovery = ready([{ id: 'checking', name: 'Private checking', currency: 'USD', removed_at: '2026-12-23T15:00:00Z' }]);
@@ -847,6 +860,23 @@ test('empty Accounts shows private recovery ahead of creation only when removals
     assert.match(unavailable, /Add an account.*Add manual account.*Import CSV.*Open Budget/);
     if (state.isError || state.isPaused) assert.match(unavailable, /Couldn’t check for recently removed accounts/);
   }
+
+  slots.length = 0;
+  let consumed = 0;
+  const consume = () => { consumed++; };
+  const placeholder = { ...recovery, isPlaceholderData: true };
+  render(placeholder, consume);
+  const pendingReview = render(placeholder, consume);
+  assert.match(pendingReview, /Recently removed accounts.*Checking recent removals/);
+  assert.doesNotMatch(pendingReview, /Private checking|Restore privately/);
+  assert.equal(consumed, 1);
+  assert.match(render({ ...recovery, isError: true }), /Recently removed accounts.*Could not load recent removals/);
+  assert.match(render(ready([])), /No accounts are available for recovery/);
+  assert.match(render(recovery), /Review recovery for Private checking/);
+  assert.equal(previewEnabled, false);
+  assert.equal(actions.has('Restore privately'), false);
+  actions.get('Close review')();
+  assert.doesNotMatch(render(recovery), /Recently removed accounts.*Private checking/);
 });
 
 test('the empty Overview shows the monthly budget, lets the reader skip and reopen setup, then guides first entry', async (context) => {
@@ -1087,7 +1117,9 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   reads.accounts = successful([]);
   const first = render();
   assert.match(first, /Overview.*<button data-placement="overview">Search<\/button>.*data-source="dashboard">Profile<\/a>.*Add your first account/);
-  assert.match(first, /Add your first account.*Add manual account.*Open Budget.*December budget.*Set your first limit/);
+  assert.match(first, /Add your first account.*Add manual account.*Open Budget.*December budget.*Set your first monthly cap/);
+  actions.get('Set your first monthly cap for December')();
+  assert.deepEqual(routes.pop(), { pathname: '/(tabs)/budget', params: { fromOverview: 'starter' } });
   assert.doesNotMatch(first, /Balance chart|Recent activity|December cash flow|Review removed accounts/);
   assert.equal(calls.get('chart'), false);
   assert.equal(calls.get('activity'), false);
@@ -1146,7 +1178,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   reads.cap = successful({ cap_cents: 15_000 });
   actions.get('Skip for now')();
   const skipped = render();
-  assert.doesNotMatch(skipped, /Add your first account|Add manual account|Review removed accounts|Set your first limit/);
+  assert.doesNotMatch(skipped, /Add your first account|Add manual account|Review removed accounts|Set your first monthly cap/);
   assert.equal(calls.get('recent-manual-account-removals'), false);
   assert.match(skipped, /Weekly review.*December budget.*\$150\.00.*Left under the cap.*Show account setup/);
   assert.equal(focused.at(-1), 'Show account setup');
@@ -1918,6 +1950,13 @@ test('recent activity groups a verified transfer once, fills the preview, and op
   }
   assert.doesNotMatch(render([from]), /Account 2|Transfer in/);
   assert.doesNotMatch(render([from, to], 'Refresh to verify recent activity.'), /Move the tea fund|Willow Checking/);
+  const compact = (onAll) => renderToStaticMarkup(createElement(Activity, {
+    rows: [other[0], other[1], to, other[2], other[3], from, other[4]], compact: true, today, onRow: empty, onAll,
+  }));
+  const phone = compact(empty);
+  assert.match(phone, /See all.*Ordinary 0.*Ordinary 1.*From · Willow Checking · Account 1.*To · Willow Checking · Account 2/);
+  assert.doesNotMatch(phone, /Ordinary 2/);
+  assert.match(compact(undefined), /Ordinary 4/);
 });
 
 test('a bill total needs the same active accounts, including the card and its payment source', () => {
@@ -1937,7 +1976,7 @@ test('a bill total needs the same active accounts, including the card and its pa
   assert.ok(overviewBillScopeMatches([cash, { ...card, is_hidden: true }], [cash], []));
 });
 
-test('the 30-day bill card counts hidden preview rows by currency, withholds stale totals and links to every bill', () => {
+test('the 30-day bill card pairs totals with currency codes, counts the full window and links to every bill', () => {
   const actions = [];
   let cardWidth = 0;
   let fontScale = 1;
@@ -1949,15 +1988,14 @@ test('the 30-day bill card counts hidden preview rows by currency, withholds sta
         actions.push(onPress);
         return createElement('button', { 'aria-label': accessibilityLabel }, children);
       },
-      Text: pass, View: ({ children, className, onLayout }) => {
+      Text: ({ children, className }) => createElement('span', { className }, children), View: ({ children, className, onLayout }) => {
         if (onLayout) measure = onLayout;
         return createElement('div', { className }, children);
       },
       useWindowDimensions: () => ({ width: 1240, fontScale }),
     },
     '@mintea/core': {
-      addBillDays, recurringTotals, formatFullDate: String, formatShortDate: String,
-      formatMoney: (cents, { currency }) => `${currency} ${(cents / 100).toFixed(2)}`,
+      addBillDays, recurringTotals, formatFullDate: String, formatShortDate: String, formatMoney,
     },
     '../ui': { Card: pass, Money: ({ cents, currency }) => formatMoney(cents, { currency }) },
   });
@@ -1969,28 +2007,35 @@ test('the 30-day bill card counts hidden preview rows by currency, withholds sta
   const props = { today: '2026-12-21', entries, onDay: (day) => visits.push(day), onPress: () => visits.push('agenda') };
   const render = (other = {}) => renderToStaticMarkup(createElement(ComingUp, { ...props, ...other }));
   const summary = render();
-  assert.match(summary, /See all.*Next 30 days · 2026-12-21 – 2027-01-19.*EUR 2.00.*USD 4.01.*3 tracked · 1 estimated.*Cash.*Light.*Music/);
+  assert.match(summary, /See all.*Next 30 days · 2026-12-21 – 2027-01-19.*>EUR<\/span><span [^>]*>2\.00<\/span><\/div>.*>USD<\/span><span [^>]*>4\.01<\/span><\/div><\/div><span [^>]*>3 tracked · 1 estimated<\/span>.*Next 3 of 4.*Cash.*Light.*Music/);
   assert.doesNotMatch(summary, /Holiday|6\.01/);
   actions[0]();
   actions[2]();
   assert.deepEqual(visits, ['agenda', '2026-12-22']);
   const withheld = render({ fallback: 'Refresh' });
   assert.match(withheld, /Refresh/);
-  assert.doesNotMatch(withheld, /USD|EUR|Cash|estimated|Next 30/);
+  assert.doesNotMatch(withheld, /USD|EUR|Cash|estimated|Next (30|3 of)/);
   assert.match(render({ entries: [] }), /No bills expected/);
-  assert.match(render({ entries: [{ ...entries[0], amountCents: Number.MAX_SAFE_INTEGER + 1 }] }), /Out of range/);
+  assert.match(render({ entries: [{ ...entries[0], amountCents: Number.MAX_SAFE_INTEGER + 1 }] }), /EUR<\/span><span [^>]*>Out of range/);
 
   const rich = { ...entries[0], amountCents: Number.MAX_SAFE_INTEGER,
     bill: { ...entries[0].bill, name: 'Community garden annual membership and maintenance' } };
   measure({ nativeEvent: { layout: { width: 344 } } });
   const sidebar = render({ entries: [rich] });
-  assert.match(sidebar, /aria-label="Community garden annual membership and maintenance, EUR .*scheduled 2026-12-21/);
+  assert.match(sidebar, /aria-label="Community garden annual membership and maintenance, €90,071,992,547,409\.91, scheduled 2026-12-21/);
   assert.match(sidebar, /min-w-0 max-w-full ml-auto.*90,071,992,547,409\.91/);
   measure({ nativeEvent: { layout: { width: 286 } } });
   assert.match(render({ entries: [rich] }), /min-w-full flex-1.*maintenance.*90,071,992,547,409\.91/);
+  const cad = { ...rich, bill: { ...rich.bill, id: 'cad', currency: 'CAD' }, amountCents: 123_456_789_017 };
+  const usd = { ...rich, bill: { ...rich.bill, id: 'usd', currency: 'USD' } };
+  const compactTotals = render({ entries: [cad, usd] }).split(/<button aria-label="Community garden/)[0];
+  assert.match(compactTotals, /items-baseline justify-between gap-3"><span class="shrink-0[^>]*>CAD<\/span><span class="min-w-0 shrink[^>]*text-lg leading-6">1,234,567,890\.17<\/span><\/div>/);
+  assert.match(compactTotals, /items-baseline justify-between gap-3"><span class="shrink-0[^>]*>USD<\/span><span class="min-w-0 shrink[^>]*text-lg leading-6">90,071,992,547,409\.91<\/span><\/div>/);
+  assert.doesNotMatch(compactTotals, /\$|Next 3 of/);
   measure({ nativeEvent: { layout: { width: 344 } } });
   fontScale = 1.6;
   assert.match(render({ entries: [rich] }), /min-w-full flex-1/);
+  assert.match(render({ entries: [cad, usd] }), />CAD<\/span><span [^>]*web:\[overflow-wrap:anywhere\][^>]*>1,234,567,890\.17<\/span>/);
 });
 
 test('no included balances is unavailable while zero is still a recorded amount', () => {
@@ -2229,6 +2274,78 @@ test('Overview keeps one balance update above the chart with several currencies 
   const enlargedWide = render(['USD', 'CAD']);
   assert.match(enlargedWide, /Overview currency, CAD.*<button>Update balance<\/button>.*1M chart range.*data-chart="true".*View accounts in CAD/);
   assert.equal(enlargedWide.match(/Update balance/g)?.length, 1);
+});
+
+test('a phone trend preview keeps verified dates and amounts and expands in the current reader and currency only', () => {
+  let slot;
+  let evidence;
+  let chart;
+  let toggle;
+  const states = [];
+  const { TrendPanel } = loadOverview('TrendPanel.tsx', {
+    react: { ...createRequire(import.meta.url)('react'), useState(initial) {
+      const i = slot++;
+      if (!(i in states)) states[i] = initial;
+      return [states[i], (value) => { states[i] = value; }];
+    } },
+    'react-native': { Platform: { OS: 'web' }, Text: pass, View: pass, useWindowDimensions: () => ({ width: 320, fontScale: 1 }),
+      Pressable: (props) => {
+        if (props.accessibilityState?.expanded !== undefined) toggle = props;
+        return props.children;
+      } },
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
+    '@mintea/core': { ...financialCharts, formatFullDate, formatShortDate, formatMoney, RANGE_PRESETS: ['1M', '6M'] },
+    '../../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../../lib/choiceKeyboard': { moveInlineRadio: empty },
+    '../ui': { Card: pass, ErrorNotice: empty, Money: empty },
+    '../FinancialChart': { FinancialChart: (props) => { chart = props; return props.comparison; }, balancePointStatus: () => 'Recorded' },
+    './TrendControls': { TrendControls: ({ balanceAction }) => balanceAction },
+  });
+  const reading = (date, netCents, coverage = {}) => ({ date, netCents, balanceCoverage: { netWorth: {
+    eligibleAccounts: 1, coveredAccounts: 1, recordedAccounts: 1, lastRecordedDate: date, ...coverage,
+  } } });
+  const first = reading('2026-12-01', 10000);
+  const last = reading('2026-12-20', 15010);
+  const props = {
+    allowPreview: true, data: [first, last], preset: '6M', currency: 'USD', currencies: ['USD', 'CAD'],
+    summary: { netCents: 15010, assetsCents: 15010, liabilitiesCents: 0 }, historyScope: ['reader', 'home', [['bank']]],
+    updateBalance: { label: 'Update balance', trigger: null, open: empty },
+    openAccounts: empty, balanceDetails: () => { evidence++; return 'Balance details'; },
+  };
+  const render = (overrides = {}) => {
+    slot = evidence = 0;
+    toggle = chart = undefined;
+    return renderToStaticMarkup(createElement(TrendPanel, { ...props, ...overrides }));
+  };
+  const preview = render();
+  assert.match(preview, /Update balance.*\+\$50\.10.*Dec 1 – Dec 20.*Explore chart.*View accounts in USD/);
+  assert.doesNotMatch(preview, /1M6M|Latest assets|Balance details/);
+  assert.equal(chart.overviewPreview, true);
+  assert.equal(chart.headlineCents, 15010);
+  assert.match(chart.headlineLabel, /December 20, 2026/);
+  assert.equal(evidence, 0);
+  assert.equal(toggle.accessibilityState.expanded, false);
+  toggle.onPress();
+  const expanded = render();
+  assert.match(expanded, /Collapse chart.*1M6M.*Balance details.*Latest assets.*View accounts in USD/);
+  assert.equal(toggle.accessibilityState.expanded, true);
+  assert.equal(chart.overviewPreview, false);
+  assert.equal(evidence, 1);
+  assert.match(render({ historyScope: ['second', 'home', [['bank']]] }), /Explore chart/);
+  assert.match(render({ currency: 'CAD' }), /Explore chart.*View accounts in CAD/);
+  render();
+  toggle.onPress();
+  assert.match(render(), /Explore chart/);
+  for (const overrides of [
+    { allowPreview: false }, { balancesStale: true }, { error: true }, { data: undefined }, { data: [last] },
+    { summary: { ...props.summary, netCents: 15011 } }, { display: { metric: 'netWorth', chart: 'bar' } },
+    { data: [first, reading(last.date, last.netCents, { eligibleAccounts: 2 })] },
+    { data: [reading(first.date, 10000, { eligibleAccounts: 2 }), reading(last.date, 15010, { eligibleAccounts: 2 })] },
+    { data: [first, reading('2026-12-10', null, { coveredAccounts: 0, unverifiedAccounts: 1 }), last] },
+  ]) {
+    assert.doesNotMatch(render(overrides), /Explore chart|Collapse chart/);
+    assert.notEqual(chart?.overviewPreview, true);
+  }
 });
 
 test('Overview retains the unverified closing date for evidence without drawing a zero or a loss', () => {

@@ -28,7 +28,7 @@ import { ContributionHistory } from './ContributionHistory';
 import { DateInput } from '../DateInput';
 import { DialogFocusReturn } from '../DialogFocusReturn';
 import { FinancialChart } from '../FinancialChart';
-import { Button, Card, DecorativeIcon, ErrorNotice, Field, IconBadge } from '../ui';
+import { Button, Card, DecorativeIcon, ErrorNotice, Field } from '../ui';
 import { useTheme } from '../../lib/theme';
 import { useEvidenceFocus } from '../../lib/useEvidenceFocus';
 import { inlineEscape, useInlineFocus } from '../../lib/useInlineFocus';
@@ -745,20 +745,16 @@ export function SavingsGoals({
         <Text ref={section} tabIndex={-1} accessibilityRole="header" aria-level={2} className="min-w-0 shrink text-lg font-semibold text-ink-900 dark:text-ink-50">
           {synced ? 'Private savings goals' : 'Local savings goals'}
         </Text>
-        {canAdd && goals.length > 0 ? <Button ref={addTrigger} label="New goal" onPress={() => begin()} disabled={saving} /> : null}
+        {active && visible && canAdd ? <Button ref={addTrigger} label="New goal" onPress={() => begin()} disabled={saving} /> : null}
       </View>
       {!goals.length ? (
-        <Card className="items-start gap-3 rounded-[22px] p-5 sm:p-6">
-          <IconBadge name="flag-outline" size={46} />
-          <View className="gap-1">
-            <Text accessibilityRole="header" aria-level={3} className="text-base font-semibold text-ink-900 dark:text-ink-50">
-              {synced ? 'No synced goals yet' : 'No local goals yet'}
-            </Text>
-            <Text className={GOAL_DETAIL}>
-              {synced ? 'Set a target and add what you’ve saved. You can link an eligible account after saving the goal.' : 'Add a target and record what you’ve already saved.'}
-            </Text>
-          </View>
-          <Button ref={addTrigger} label="New goal" onPress={() => begin()} disabled={saving} />
+        <Card className="gap-1 rounded-[22px] p-4 sm:p-5">
+          <Text accessibilityRole="header" aria-level={3} className="text-base font-semibold text-ink-900 dark:text-ink-50">
+            {synced ? 'No synced goals yet' : 'No local goals yet'}
+          </Text>
+          <Text className={GOAL_DETAIL}>
+            {synced ? 'Set a target and add what you’ve saved. You can link an eligible account after saving the goal.' : 'Add a target and record what you’ve already saved.'}
+          </Text>
         </Card>
       ) : null}
       {draft && active ? (

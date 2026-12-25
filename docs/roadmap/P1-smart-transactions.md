@@ -13,6 +13,9 @@ Activity lists the newest transaction date first. Within one date, a newly
 recorded purchase appears before earlier entries. A purchase dated yesterday
 stays in yesterday’s group. Mintea uses the recorded time, which can differ
 from the time a card was used. Equal timestamps have a stable order.
+When a household member splits a purchase, category results keep the
+original purchase time. Splitting a morning purchase after dinner leaves
+it below that afternoon’s purchases.
 
 Regular lists, filtered results and private saved searches use that order
 before selecting a page. The next page starts after the last date, full

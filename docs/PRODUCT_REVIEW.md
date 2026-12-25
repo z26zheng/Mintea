@@ -17,7 +17,7 @@ development environment. Hosted release checks remain separate.
 
 | Area | Observed evidence | Pending |
 |---|---|---|
-| Schema and Edge | A populated PostgreSQL 17 rehearsal reached 228 migrations and contract `20261224080000`. All 61 local API scenarios passed. [Local results](#finding-a-purchase-december-25) | Verify the hosted database contract, worker revision, authentication redirects and public routes against the exact release. [Release checks](RELEASE.md) |
+| Schema and Edge | A populated PostgreSQL 17 rehearsal reached 229 migrations and contract `20261224090000`. All 61 local API scenarios passed. [Local results](#finding-a-purchase-december-25) | Verify the hosted database contract, worker revision, authentication redirects and public routes against the exact release. [Release checks](RELEASE.md) |
 | Sign-in and first use | Every main tab on a phone and the desktop sidebar lead to Profile. The signed-in email appears above both exits. Tests covered two households, delayed replies, failed storage, offline sign-out and a return to an empty account list. [Exits and recovery](#exits-and-recovery-december-23) | Verify configured provider returns, physical device interaction and the exact hosted release. |
 | Bills | Private payment confirmation and removal, self-service guidance and private request tracking are implemented. The advisory concierge starts disabled. | Verify authorized provider handoffs, staff coverage and withdrawal during work before live intake. [Assisted bills](ASSISTED_BILLS.md) |
 | Credit and savings | Private manual score journaling and savings goals are implemented. One-time fictional credit reports and automated savings schedules have simulator and restricted Sandbox paths. | Verify external Sandbox access and cleanup. Live reports and transfers require separate approvals, providers and operating procedures. [Credit center](CREDIT_CENTER.md) · [Automated savings](AUTOMATED_SAVINGS.md) |
@@ -31,13 +31,15 @@ day because the entry ID decided their order. Activity now uses transaction
 date, then recorded time and finally ID. A local PostgreSQL and PostgREST
 check placed records a microsecond apart and gave two records identical
 timestamps. The ordinary list, filtered results and a saved search returned
-each expected record exactly once. Older clients kept the original reads.
+each expected record exactly once. Splitting an older purchase later in
+the day keeps its allocations at the time of the original purchase,
+including when a different member made the split. Each allocation still
+retains its own creation time. Older clients kept the original reads.
 
-A populated upgrade through `20261224080000` retained seven accounts, 303
+A populated upgrade through `20261224090000` retained seven accounts, 303
 transactions, 2,708 balance observations and the sum of balances. All 61
-local API scenarios passed, including a CSV category check repeated after
-restoring its synthetic sample file. The release check rejected 16 changes
-to the two Activity functions and 15 changes to bill permissions, policies
+local API scenarios passed. The release check rejected 24 changes
+to the two Activity functions and the split time field and 15 changes to bill permissions, policies
 and triggers. Simulated credit, bills and savings checks passed. Hosted
 verification and release remain open.
 

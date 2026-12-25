@@ -1,16 +1,19 @@
 import { Fragment, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { AccessibilityInfo, Keyboard, Platform, Pressable, ScrollView, Text, TextInput, useWindowDimensions, View, type ViewProps } from 'react-native';
-import { useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
+import { useIsFocused, useLocalSearchParams, useNavigation, useRouter, type TabNavigationState } from 'expo-router';
+import { CommonActions, useNavigationState, type NavigationState, type ParamListBase } from 'expo-router/react-navigation';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useIsMutating } from '@tanstack/react-query';
 
 import { moveWorkspaceResult, submittedSearchResult } from '../../lib/workspaceCommands';
+import { destinations } from '../../lib/appDestinations';
+import { BREAKPOINTS } from '../../lib/breakpoints';
 import { useRememberRouteModal } from '../../lib/routeModal';
 import { useTheme } from '../../lib/theme';
 import { useUnobscuredWindowHeight } from '../../lib/useUnobscuredWindowHeight';
 import { useAuth } from '../../lib/auth';
 import { guardWebBeforeUnload } from '../../lib/webSignInRecovery';
-import { Card, Divider, Screen, Title } from '../../components/ui';
+import { Card, DecorativeIcon, Divider, Screen, Title } from '../../components/ui';
 import { ProfileSettings } from '../../components/settings/ProfileSettings';
 import { BankSettings } from '../../components/settings/BankSettings';
 import { OrganizeSettings, SettingsRow } from '../../components/settings/SettingsLinks';
@@ -27,6 +30,15 @@ import {
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300';
 const colorMotion = 'web:motion-safe:transition-colors web:motion-safe:duration-150';
 
+function previousSettingsTab(state: NavigationState) {
+  if (state.type !== 'tab' || state.routes[state.index]?.name !== 'settings') return;
+  const { history } = state as TabNavigationState<ParamListBase>;
+  const previousKey = history.at(-2)?.key;
+  const previous = state.routes.find((route) => route.key === previousKey);
+  if (previous?.name === 'settings') return;
+  return destinations.find((destination) => destination.route === previous?.name);
+}
+
 export default function Settings() {
   // Keep edits through a verified viewer's session refresh, but drop the
   // entire workspace (including hidden panels and search) when they leave.
@@ -40,6 +52,8 @@ function SettingsWorkspace() {
   const isWeb = Platform.OS === 'web';
   const resultsId = useId();
   const router = useRouter();
+  const tabNavigation = useNavigation();
+  const previousTab = useNavigationState(previousSettingsTab);
   const remember = useRememberRouteModal();
   const { colors } = useTheme();
   const { width, height, fontScale } = useWindowDimensions();
@@ -47,10 +61,13 @@ function SettingsWorkspace() {
   const wide = width / fontScale >= 1060 && layoutHeight >= 510;
   const compact = !wide && layoutHeight < 510 && width / fontScale >= 520;
   const wrapSections = !wide && width / fontScale < 360;
+  const bottomTabs = width < BREAKPOINTS.md;
+  const backLabel = focused && bottomTabs && previousTab
+    ? `Back to ${previousTab.short ?? previousTab.label}` : null;
   // Reserve space for a multi-line confirmation and both actions above
-  // the phone tabs. At 320px the section buttons need a second row.
+  // the phone tabs, including when the return action is visible.
   const headerThreshold = wide ? 510 : compact ? 400 : wrapSections ? 620 : 560;
-  const scrollHeader = layoutHeight < headerThreshold;
+  const scrollHeader = layoutHeight < headerThreshold + (bottomTabs ? 48 / fontScale : 0);
   const current = resolveSettingsSection(section);
   const busy = useIsMutating({ mutationKey: ['settings'] }) > 0;
   const exitBusy = useIsMutating(settingsNavigationBlockingMutations) > 0;
@@ -309,6 +326,26 @@ function SettingsWorkspace() {
     </View>
   );
 
+  // Short Settings panels scroll the title out of view when revealing Profile.
+  // Keep the return action above that panel so it remains available there too.
+  const back = backLabel ? (
+    <View className="shrink-0 px-4 sm:px-7">
+      <Pressable accessibilityRole="button" accessibilityLabel={backLabel} disabled={exitBusy} accessibilityState={{ disabled: exitBusy }}
+        onPress={() => {
+          const state = tabNavigation.getState();
+          if (exitBusy || !state || !tabNavigation.isFocused() || previousSettingsTab(state) !== previousTab) return;
+          if (!isWeb) Keyboard.dismiss();
+          tabNavigation.dispatch({ ...CommonActions.goBack(), target: state.key });
+        }}
+        className={`min-h-11 ios:min-h-[44px] android:min-h-[48px] max-w-full self-start flex-row items-center gap-2 rounded-xl px-2 hover:bg-ink-100 active:bg-ink-200 dark:hover:bg-ink-800 dark:active:bg-ink-700 ${focus} ${colorMotion} ${exitBusy ? 'opacity-50' : ''}`}>
+        <DecorativeIcon name="arrow-back" size={18} color={colors.accent} />
+        <Text className="min-w-0 shrink py-1 text-sm font-semibold text-mint-800 dark:text-mint-300">
+          {backLabel}
+        </Text>
+      </Pressable>
+    </View>
+  ) : null;
+
   const header = (
     <View className={wide ? 'w-60 shrink-0 gap-3' : compact ? 'gap-1.5' : 'gap-2'}>
       <View className={compact ? 'flex-row items-center gap-4' : ''}>
@@ -374,7 +411,7 @@ function SettingsWorkspace() {
   // At short heights (including larger text) a fixed header can consume
   // nearly the entire viewport. Keep one scroll owner for search and forms.
   if (scrollHeader) return (
-    <Screen maxWidth="6xl">
+    <Screen maxWidth="6xl" header={back}>
       <ScrollView ref={panel} className="min-h-0 flex-1" {...keyboard} contentContainerClassName="pb-20">
         <View ref={panelContent} collapsable={false} className={`px-4 sm:px-7 ${compact ? 'gap-1.5 pt-1.5' : 'gap-3'}`}>
           {header}
@@ -386,7 +423,7 @@ function SettingsWorkspace() {
   );
 
   return (
-    <Screen maxWidth="6xl">
+    <Screen maxWidth="6xl" header={back}>
       {wide ? <View className="px-4 sm:px-7">{title}</View> : null}
       <View className={`min-h-0 flex-1 px-4 sm:px-7 ${wide ? 'flex-row gap-8' : compact ? 'gap-1.5 pt-1.5' : 'gap-3'}`}>
         {header}

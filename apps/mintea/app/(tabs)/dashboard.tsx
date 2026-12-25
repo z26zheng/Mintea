@@ -443,6 +443,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
     !overviewBillScopeMatches(accounts, recurring.data.accounts, bills);
   const periodError = unavailable || unavailableRead(period) || Boolean(period.data?.truncated);
   const displayedCards = overviewCardsForActivity(visible, periodError);
+  const phoneOverview = width < 600 && displayedCards.length > 1;
   const grid = Platform.OS === 'web' && details && hasAccounts && prefs.ready && monthly &&
     (rows.length > 2 || bills.length > 1) && fitsDefaultOverviewGrid(displayedCards, layoutWidth);
   const earliestFailed = preset === 'ALL' && unavailableRead(earliest);
@@ -505,7 +506,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   );
   const cards: Record<OverviewCard, ReactNode> = {
     trend: (
-      <TrendPanel data={unavailable ? undefined : chart.data} summary={summary} currency={currency} currencies={currencies}
+      <TrendPanel allowPreview={phoneOverview} data={unavailable ? undefined : chart.data} summary={summary} currency={currency} currencies={currencies}
         onCurrency={choose} preset={preset} onPreset={setPreset}
         error={unavailableRead(chart) || earliestFailed}
         balancesStale={unavailable}
@@ -525,7 +526,8 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
     ) : budgetQueries.some((query) => query.isPending) ? <Card><BusyPanel /></Card> : monthlyBudgetAmounts?.room &&
       (monthlyBudgetAmounts.headline || (monthlyBudgetAmounts.cap.status === 'unplanned' && monthlyBudgetAmounts.total.status === 'unplanned')) ? (
       <BudgetSnapshot variant="overview" total={monthlyBudgetAmounts.total} summary={monthlyBudgetAmounts.headline}
-        irregularCents={monthlyBudgetAmounts.irregularCents} month={monthName} onPress={budget} />
+        irregularCents={monthlyBudgetAmounts.irregularCents} month={monthName} onPress={budget}
+        onStart={() => router.navigate({ pathname: '/(tabs)/budget', params: { fromOverview: 'starter' } })} />
     ) : (
       <Card className="gap-3 p-5">
         <Text className="text-sm leading-5 text-ink-700 dark:text-ink-200">This month’s budget exceeds the supported range.</Text>
@@ -540,7 +542,8 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
           className="border-t border-ink-100 px-4 pt-3 dark:border-ink-800 sm:px-6" />
       ) : null} />),
     activity: (
-      <Activity rows={rows} today={today} onAll={!activityFailed && rows.length > 0 ? activity : undefined}
+      <Activity rows={rows} today={today} compact={phoneOverview && displayedCards[0] !== 'activity'}
+        onAll={!activityFailed && rows.length > 0 ? activity : undefined}
         heading={activityHeading} onRow={(id, opener) => open({ pathname: '/transaction/[id]', params: { id } },
           opener, () => activityHeading.current ?? addAction.current)}
         fallback={activityFailed ? (
