@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { createClient } from '@supabase/supabase-js';
 import ts from 'typescript';
 import * as estimateReview from '../apps/mintea/lib/billEstimateReview.ts';
 import * as calendarView from '../apps/mintea/components/billCalendarView.ts';
@@ -739,6 +740,42 @@ function recurringDatabase(accounts = REFERENCE.accounts.map((account) => ({ ...
   new Function('require', 'exports', outputText)((key) => dependencies[key] ?? {}, db);
   return db;
 }
+
+test('canceling a bill edit prevents dispatch or retires the scoped update transport', async () => {
+  const db = recurringDatabase();
+  const sent = [];
+  const started = Promise.withResolvers();
+  const client = createClient('https://example.test', 'fixture', {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    global: { fetch: async (url, init) => {
+      sent.push({ url: new URL(url), method: init.method, signal: init.signal });
+      started.resolve();
+      if (!init.signal) return Response.json([{ id: 'bill' }]);
+      return await new Promise((_, reject) => {
+        init.signal.addEventListener('abort', () => reject(new DOMException('Edit canceled', 'AbortError')), { once: true });
+      });
+    } },
+  });
+  const scope = { householdId: 'household', userId: 'owner' };
+  const save = (signal, id = 'bill') => db.saveBillPlan(client, scope, { classification: 'bill' },
+    id, 'previous', undefined, signal);
+  const stopped = new AbortController();
+  stopped.abort();
+  await assert.rejects(save(stopped.signal), /before it started/);
+  await assert.rejects(save(stopped.signal, null), /before it started/);
+  assert.equal(sent.length, 0);
+  const controller = new AbortController();
+  const pending = save(controller.signal);
+  await started.promise;
+  assert.equal(sent[0].method, 'PATCH');
+  assert.deepEqual(Object.fromEntries(sent[0].url.searchParams), {
+    id: 'eq.bill', household_id: 'eq.household', user_id: 'eq.owner', updated_at: 'eq.previous', select: 'id',
+  });
+  controller.abort();
+  assert.equal(sent[0].signal?.aborted, true);
+  await assert.rejects(pending, /Could not save the bill/);
+  assert.equal(sent.length, 1);
+});
 
 test('the actual history query retains three annual charges throughout the next renewal window', async () => {
   const db = recurringDatabase();
