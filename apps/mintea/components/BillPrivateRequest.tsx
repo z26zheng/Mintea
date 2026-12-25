@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import { Platform, Pressable, Text, View } from 'react-native';
+import { AppState, Platform, Pressable, Text, View } from 'react-native';
 import { useNavigation } from 'expo-router';
 import { assistedBillEvidenceGuide, assistedBillRequest, assistedBillRequestFile, type AssistedBillKind } from '@mintea/core';
 
@@ -25,10 +25,14 @@ export function BillPrivateRequest({ kind, fullWidth = false }: { kind: Assisted
     active.current = true;
     scope.current = sessionScope;
     const stop = navigation.addListener('blur', () => pendingFile.current?.abort());
+    const appState = Platform.OS === 'web' ? null : AppState.addEventListener('change', (state) => {
+      if (state !== 'active') pendingFile.current?.abort();
+    });
     return () => {
       active.current = false;
       pendingFile.current?.abort();
       stop();
+      appState?.remove();
     };
   }, [navigation, sessionScope]);
 
@@ -49,7 +53,9 @@ export function BillPrivateRequest({ kind, fullWidth = false }: { kind: Assisted
       } else {
         const filename = kind === 'cancel' ? 'mintea-cancellation-request.txt' : 'mintea-lower-price-request.txt';
         const started = await saveTextFile(filename, assistedBillRequestFile(kind), 'text/plain', canContinue, undefined, {
-          signal: file.signal, timeoutMs: 15_000, onHandoff() {},
+          signal: file.signal, timeoutMs: 15_000, onHandoff() {
+            if (pendingFile.current === file) pendingFile.current = null;
+          },
         });
         if (canContinue() && started) setFeedback(Platform.OS === 'web' ? 'Download started.' : 'Choose a private destination in your device’s share sheet.');
       }
