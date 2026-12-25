@@ -35,7 +35,13 @@ const returns = destinations.flatMap((path) => [
   '/?error_code=otp_expired',
   '/?error_description=mintea-static-check',
 ]);
-const information = ['/', '/help', '/privacy', '/delete-account'];
+const pageTitles = {
+  '/': 'Mintea — Free budgeting and personal finance',
+  '/help': 'Help · Mintea',
+  '/privacy': 'Privacy and data · Mintea',
+  '/delete-account': 'Delete your Mintea account · Mintea',
+};
+const information = Object.keys(pageTitles);
 const routes = [...information, deletionReviewPath, ...returns.map((path) => path.split('?')[0])];
 const entryScript = '/_expo/static/js/web/release.js';
 const entryStyle = '/_expo/static/css/release.css';
@@ -61,7 +67,12 @@ function markup(path, {
         ${path === '/delete-account' ? deletionReviewLink : ''}</main>`;
   const content = !information.includes(path) ? '' : shell
     ? `<!-- <noscript>${fallback}</noscript> -->` : `<noscript>${fallback}</noscript>`;
-  return `<html><head><link rel="canonical" href="${canonical}" />
+  const title = pageTitles[path];
+  const metadata = title ? `<title>${title}</title>
+    <meta property="og:site_name" content="Mintea">
+    <meta property="og:title" content="${title}">
+    <meta name="twitter:title" content="${title}">` : '';
+  return `<html><head><link rel="canonical" href="${canonical}" />${metadata}
     <link rel="stylesheet" href="${style}" />${extraHead}</head>
     <body>${content}<div id="root"></div><script src="${script}"></script></body></html>`;
 }
@@ -494,6 +505,30 @@ test('rejects stale shells, incorrect publisher contact, canonical URLs, and sta
   }
 });
 
+test('rejects missing, conflicting, duplicated, or stale public titles and site name', async () => {
+  const cases = [
+    ['/', /<title>[^<]*<\/title>/, 'tab title', '<title>unexpected-private-title</title>'],
+    ['/help', /<meta property="og:title"[^>]*>/, 'og:title', '<meta property="og:title" content="Privacy and data · Mintea">'],
+    ['/privacy', /<meta name="twitter:title"[^>]*>/, 'twitter:title', '<meta name="twitter:title" content="unexpected-private-title">'],
+    ['/delete-account', /<meta property="og:site_name"[^>]*>/, 'og:site_name', '<meta property="og:site_name" content="Mintea Publishing">'],
+  ];
+  for (const [path, search, field, stale] of cases) {
+    const original = markup(path);
+    for (const replacement of ['', '$&$&', stale, '<template>$&</template>']) {
+      await assert.rejects(checkPublishedStorePages(settings, async (url) => {
+        const pathname = new URL(url).pathname;
+        return html(pathname === path ? original.replace(search, replacement) : markup(pathname));
+      }), (error) => error.message.startsWith(`The ${path} page`) && error.message.includes(field) &&
+        !error.message.includes('unexpected-private-title'));
+    }
+  }
+  await assert.rejects(checkPublishedStorePages(settings, async (url) => {
+    const pathname = new URL(url).pathname;
+    const page = markup(pathname);
+    return html(pathname === '/help' ? page.replace('</head>', '<meta name="og:title" content="Old title"></head>') : page);
+  }), /\/help.*og:title/);
+});
+
 test('rejects a deletion review URL that does not serve the signed-out Mintea client', async () => {
   for (const [response, reason] of [
     [() => new Response('unavailable', { status: 404 }), /must return HTTP 200 HTML/],
@@ -601,7 +636,8 @@ test('inert copies before the real metadata and fallback do not interfere with a
   await checkPublishedStorePages(settings, async (url) => {
     const { pathname } = new URL(url);
     if (!routes.includes(pathname)) return asset(pathname);
-    const page = markup(pathname, { extraHead: '<template><link rel="canonical" href="https://example.com" /></template>' });
+    const page = markup(pathname, { extraHead: '<template><link rel="canonical" href="https://example.com" />' +
+      '<title>Ignored title</title><meta property="og:title" content="Ignored title"></template>' });
     return html(page.replace('<body>', '<body><noscript><style>body { height: auto }</style></noscript>' +
       '<script>const example = \'<noscript><main class="mintea-resource"></main></noscript>\';</script>'));
   });

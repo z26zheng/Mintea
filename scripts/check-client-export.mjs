@@ -26,7 +26,15 @@ const vercelPublicSettings = [
   'MINTEA_STORE_BUILD',
   'EAS_BUILD_PROFILE',
 ];
-const publicPageRoutes = ['home', 'help', 'privacy', 'delete-account'];
+// Match the published titles from inject-web-metadata.mjs. Keep the pre-install
+// target checks independent of the Expo app and its TypeScript dependencies.
+const publicPageTitles = {
+  home: 'Mintea — Free budgeting and personal finance',
+  help: 'Help · Mintea',
+  privacy: 'Privacy and data · Mintea',
+  'delete-account': 'Delete your Mintea account · Mintea',
+};
+const publicPageRoutes = Object.keys(publicPageTitles);
 const deletionReviewPath = '/security/delete-account';
 const officialStoreOrigin = 'https://mintea-ai.app';
 // Probe the client destination and both shapes of a provider return.
@@ -305,6 +313,28 @@ function publicFallback(fallback, route, contact) {
   }
 }
 
+function checkPublicPageMetadata(document, path, title) {
+  const html = document.childNodes.find((node) => node.tagName === 'html');
+  const head = html.childNodes.find((node) => node.tagName === 'head');
+  const titles = head.childNodes.filter((node) => node.tagName === 'title');
+  if (titles.length !== 1 || exactText(titles[0]) !== title) {
+    throw new Error(`The ${path} page must have one tab title matching the Mintea public page.`);
+  }
+  const meta = head.childNodes.filter((node) => node.tagName === 'meta')
+    .map((node) => new Map(node.attrs.map(({ name, value }) => [name, value])));
+  const marker = (entry, attr) => entry.get(attr)?.trim().toLowerCase();
+  for (const [attr, key, expected] of [
+    ['property', 'og:site_name', 'Mintea'],
+    ['property', 'og:title', title],
+    ['name', 'twitter:title', title],
+  ]) {
+    const matches = meta.filter((entry) => marker(entry, 'property') === key || marker(entry, 'name') === key);
+    if (matches.length !== 1 || marker(matches[0], attr) !== key || matches[0].get('content') !== expected) {
+      throw new Error(`The ${path} page must have one ${key} value matching the Mintea public page.`);
+    }
+  }
+}
+
 function checkPublicPage(html, route, { origin, contact }) {
   const path = publicPagePath(route);
   // With scripting disabled the browser parses body noscript as markup.
@@ -326,6 +356,7 @@ function checkPublicPage(html, route, { origin, contact }) {
   if (contact && !fallback) {
     throw new Error('The ' + path + ' page is missing the configured publisher or support email in its no-JavaScript content.');
   }
+  checkPublicPageMetadata(document, path, publicPageTitles[route]);
   return fallback;
 }
 
@@ -612,7 +643,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     } else if (mode === 'store-site' && (directory === undefined || directory === '--ios-bank-return')) {
       const iosBankReturn = directory === '--ios-bank-return';
       await checkPublishedStorePages(env, fetch, { iosBankReturn });
-      console.log('Verified public pages, deletion review, sign-in and recovery returns, privacy headers and the published client settings.');
+      console.log('Verified public page titles and sharing metadata, deletion review, sign-in and recovery returns, privacy headers and the published client settings.');
       if (iosBankReturn) console.log('Verified the iOS bank browser return.');
     } else {
       if (productionWeb) checkProductionClientTarget(env);

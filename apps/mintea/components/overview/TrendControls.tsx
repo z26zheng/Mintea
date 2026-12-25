@@ -71,6 +71,16 @@ export function TrendControls({
     } else if (web) selected.current?.focus();
   }, [multiple, panel]);
 
+  const metricButton = (
+    <Pressable ref={metricTrigger} accessibilityRole="button" accessibilityLabel={`Chart options, ${definition.label}`}
+      accessibilityState={{ expanded: panel === 'metric' }} aria-expanded={panel === 'metric'}
+      aria-controls={panel === 'metric' ? id : undefined} onPress={() => toggle('metric')}
+      className={`min-h-[44px] android:min-h-[48px] min-w-0 max-w-full flex-row items-center gap-1.5 rounded-xl px-1 hover:bg-ink-50 dark:hover:bg-ink-800 ${focus}`}>
+      <Text className="min-w-0 shrink text-lg font-semibold tracking-tight text-ink-900 dark:text-ink-50">{definition.label}</Text>
+      <Ionicons name={panel === 'metric' ? 'chevron-up' : 'chevron-down'} color={colors.textMuted} size={16} accessible={false} />
+    </Pressable>
+  );
+
   return (
     <View {...(web && panel ? {
       onKeyDown: (event: { key: string; preventDefault(): void; stopPropagation(): void }) => {
@@ -86,13 +96,11 @@ export function TrendControls({
     } : {})}>
       <View className={`flex-row flex-wrap items-center gap-1 px-3 sm:px-4 ${ranges ? 'mb-3' : 'justify-between sm:mb-1'}`}
         onLayout={(event) => onWidth(event.nativeEvent.layout.width)}>
-        <Pressable ref={metricTrigger} accessibilityRole="button" accessibilityLabel={`Chart options, ${definition.label}`}
-          accessibilityState={{ expanded: panel === 'metric' }} aria-expanded={panel === 'metric'}
-          aria-controls={panel === 'metric' ? id : undefined} onPress={() => toggle('metric')}
-          className={`min-h-[44px] android:min-h-[48px] min-w-0 max-w-full flex-row items-center gap-1.5 rounded-xl px-1 hover:bg-ink-50 dark:hover:bg-ink-800 ${focus}`}>
-          <Text className="min-w-0 shrink text-lg font-semibold tracking-tight text-ink-900 dark:text-ink-50">{definition.label}</Text>
-          <Ionicons name={panel === 'metric' ? 'chevron-up' : 'chevron-down'} color={colors.textMuted} size={16} accessible={false} />
-        </Pressable>
+        {web ? (
+          <View accessibilityRole="header" aria-level={2} accessibilityLabel={definition.label} className="min-w-0 max-w-full">
+            {metricButton}
+          </View>
+        ) : metricButton}
         {multiple ? (
           <Pressable ref={currencyTrigger} accessibilityRole="button" accessibilityLabel={`Overview currency, ${currency}`}
             aria-controls={panel === 'currency' ? id : undefined}

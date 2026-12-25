@@ -154,14 +154,14 @@ function ActivityTransfer({ transfer: [from, to], stacked, nameWidth, today, onR
   );
 }
 
-export function Activity({ rows, today, onAll, onRow, children, fallback, heading, compact = false, summaryLayout = false,
+export function Activity({ rows, today, onAll, onRow, children, footer, fallback, heading, compact = false, summaryLayout = false,
   textScale: measuredTextScale = 1 }: {
   rows: RecentRow[]; today: string; onAll?: (event: GestureResponderEvent) => void; onRow: OpenActivityRow;
   heading?: Ref<Text>;
   compact?: boolean;
   summaryLayout?: boolean;
   textScale?: number;
-  children?: ReactNode; fallback?: ReactNode;
+  children?: ReactNode; footer?: ReactNode; fallback?: ReactNode;
 }) {
   const { width, fontScale } = useWindowDimensions();
   const [cardWidth, setCardWidth] = useState(0);
@@ -183,6 +183,7 @@ export function Activity({ rows, today, onAll, onRow, children, fallback, headin
               summaryLayout={summaryLayout} showGlyph={showGlyph} />}
         </View>
       ))}
+      {footer}
     </Card>
   );
 }
@@ -226,15 +227,15 @@ export type NextBill = {
 
 const BILL_PREVIEW_LIMIT = 3;
 
-function NextMonthBills({ entries, today }: { entries: NextBill[]; today: string }) {
+function UpcomingBillTotals({ entries, today }: { entries: NextBill[]; today: string }) {
   const totals = recurringTotals(entries);
   const tracked = entries.filter(({ bill }) => bill.plan).length;
   const estimated = entries.length - tracked;
   const counts = [tracked ? `${tracked} tracked` : '', estimated ? `${estimated} estimated` : ''].filter(Boolean).join(' · ');
   return (
-    <View className="gap-2 px-5 pb-2 sm:px-6">
+    <View className="mx-5 gap-1.5 border-t border-ink-100 pb-1 pt-2.5 dark:border-ink-800 sm:mx-6">
       <Text className="text-xs leading-5 text-ink-600 dark:text-ink-300">
-        Next 30 days · {formatShortDate(today)} – {formatShortDate(addBillDays(today, 29))}
+        30-day totals · {formatShortDate(today)} – {formatShortDate(addBillDays(today, 29))}
       </Text>
       <View className="gap-1">
         {totals.map(({ currency, amountCents }) => {
@@ -243,18 +244,14 @@ function NextMonthBills({ entries, today }: { entries: NextBill[]; today: string
           return (
             <View key={currency} className="min-w-0 flex-row items-baseline justify-between gap-3">
               <Text className="shrink-0 text-xs font-semibold text-ink-700 dark:text-ink-300">{currency}</Text>
-              <Text className={`min-w-0 shrink text-right font-semibold tracking-tight tabular-nums text-ink-950 dark:text-ink-50 web:[overflow-wrap:anywhere] ${
-                amount.length > 14 ? 'text-lg leading-6' : 'text-xl leading-7'
-              }`}>{amount}</Text>
+              <Text className="min-w-0 shrink text-right text-sm font-medium leading-5 tabular-nums text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">
+                {amount}
+              </Text>
             </View>
           );
         })}
       </View>
       <Text className="text-xs leading-5 text-ink-600 dark:text-ink-300">{counts}</Text>
-      <View className="border-t border-ink-100 dark:border-ink-800" />
-      {entries.length > BILL_PREVIEW_LIMIT ? (
-        <Text className="text-xs leading-5 text-ink-600 dark:text-ink-300">Next {BILL_PREVIEW_LIMIT} of {entries.length}</Text>
-      ) : null}
     </View>
   );
 }
@@ -277,7 +274,6 @@ export function ComingUp({ entries, today, onPress, onDay, onAdd, hasTrackedBill
         onLayout={(event) => setCardWidth(event.nativeEvent.layout.width)} />
       {fallback ?? (entries.length ? (
         <>
-          <NextMonthBills entries={entries} today={today} />
           {entries.slice(0, BILL_PREVIEW_LIMIT).map(({ bill, date, nominalDate, amountCents, hasPossibleScheduleOverlap }) => (
             <Pressable onPress={onDay ? () => onDay(date) : onPress} key={bill.id + (nominalDate ?? date)} accessibilityRole="button"
               accessibilityLabel={`${bill.name}, ${Number.isSafeInteger(amountCents) ? formatMoney(amountCents, { currency: bill.currency }) : 'Amount out of range'}, ${bill.plan ? 'scheduled' : 'estimated'} ${formatFullDate(date)}${hasPossibleScheduleOverlap ? ', possible schedule overlap' : ''}${onDay ? '. View this date in Bills' : ''}`}
@@ -293,6 +289,12 @@ export function ComingUp({ entries, today, onPress, onDay, onAdd, hasTrackedBill
               </View>
             </Pressable>
           ))}
+          {entries.length > BILL_PREVIEW_LIMIT ? (
+            <Text className="px-5 pb-2 text-xs leading-5 text-ink-600 dark:text-ink-300 sm:px-6">
+              Showing {BILL_PREVIEW_LIMIT} of {entries.length}
+            </Text>
+          ) : null}
+          <UpcomingBillTotals entries={entries} today={today} />
         </>
       ) : (
         <View className="gap-2 px-5 pb-1 sm:px-6">
