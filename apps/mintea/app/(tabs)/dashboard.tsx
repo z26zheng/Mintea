@@ -44,7 +44,7 @@ import { useOverviewPrivacy } from '../../components/overview/OverviewPrivacyPro
 import { PrivateOverview } from '../../components/overview/PrivateOverview';
 import { inlineEscape, useInlineFocus } from '../../lib/useInlineFocus';
 import { useIosDismissalRecovery } from '../../lib/useIosDismissalRecovery';
-import { OverviewActions, weeklyReviewLabel } from '../../components/overview/OverviewActions';
+import { OverviewActions, phoneWeeklyReviewMinWidth, weeklyReviewLabel } from '../../components/overview/OverviewActions';
 import { overviewBillScopeMatches, overviewEmptyActivity, overviewHistoryScope, overviewReviewAction } from '../../components/overview/overviewReadScope';
 import { BalanceChanges } from '../../components/overview/BalanceChanges';
 import { AccountBalances, TopSpending } from '../../components/overview/OverviewDetails';
@@ -505,10 +505,12 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   const billOnlyReview = details && !hasAccounts &&
     verifiedBills?.tracked.some(({ plan }) => plan?.state === 'tracked' && plan.household_id === household && plan.user_id === profile.id &&
       !plan.account_id && !plan.card_account_id && !plan.source_payment_id && reportCurrencyCode(plan.currency));
-  // A pending count stays one tap away. With no queue, the full weekly
-  // label only fits alongside Add, privacy and Tools on wider phones.
-  const weeklyInTools = phoneToolbar && (showActions ? Boolean(reviewAction) || phoneReadableWidth < 380
+  // Keep the queue or the longer first-transaction action on the compact
+  // toolbar. The shorter labels fit alongside privacy and Tools sooner.
+  const weeklyWidth = firstTransaction || setup ? 380 : phoneWeeklyReviewMinWidth;
+  const weeklyInTools = phoneToolbar && (showActions ? Boolean(reviewAction) || phoneReadableWidth < weeklyWidth
     : Boolean(billOnlyReview) && phoneReadableWidth < 210);
+  const compactWeeklyRow = showActions && !weeklyInTools && phoneReadableWidth < 380;
   const returnPrivacyFocus = privacyFocus.target('privacy');
   const returnOptionsFocus = optionsFocus.target('options');
   const privacyButton = (
@@ -535,7 +537,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
           ? 'bg-mint-100 hover:bg-mint-200 active:bg-mint-200 dark:bg-mint-900 dark:hover:bg-mint-800 dark:active:bg-mint-800'
           : 'bg-ink-100/75 hover:bg-ink-100 active:bg-ink-200 dark:bg-ink-900 dark:hover:bg-ink-800 dark:active:bg-ink-800'}`}>
         <Text className="min-w-0 shrink text-center text-sm font-semibold leading-[17px] web:!leading-5 text-ink-700 dark:text-ink-100 web:[overflow-wrap:anywhere]">{overviewToolsLabel}</Text>
-        {phoneReadableWidth >= 320 ? <Ionicons name={optionsOpen ? 'chevron-up' : 'chevron-down'} size={14}
+        {phoneReadableWidth >= 320 && !compactWeeklyRow ? <Ionicons name={optionsOpen ? 'chevron-up' : 'chevron-down'} size={14}
           color={colors.textMuted} accessible={false} aria-hidden /> : null}
       </Pressable>
     </View>
@@ -562,7 +564,8 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   const actions = (
     <OverviewActions width={phoneToolbar ? phoneActionWidth : actionWidth} fontScale={phoneToolbar ? toolbarScale : fontScale} add={add} addRef={addAction} firstTransaction={firstTransaction} needsAccount={!!setup}
       controls={shortcuts ? controls : undefined} phoneToolbar={phoneToolbar} weeklyInTools={weeklyInTools}
-      weekly={(event) => open({ pathname: '/review', params: { currency } }, event.currentTarget, () => addAction.current)}
+      weekly={(event) => open({ pathname: '/review', params: { currency } }, event.currentTarget,
+        () => (phoneToolbar ? optionsTrigger.current : null) ?? addAction.current)}
       review={reviewAction} queue={reviewQueue}
       issue={!unavailable && reviewFailed ? (reviewChanged ? 'Account access changed.' : 'Review count unavailable.') : null}
       retry={() => { if (reviewChanged) retry(); void review.refetch(); }} />

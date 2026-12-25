@@ -69,8 +69,8 @@ function familyBillView() {
     (name.startsWith('.') ? new Proxy({}, { get: (_, key) => key }) : require(name)), exports);
   return {
     shares, review, focus,
-    render() {
-      const props = { focused: true, disabled: false };
+    render(compact = false) {
+      const props = { focused: true, disabled: false, compact };
       const section = exports.FamilyBillSchedules(props);
       index = 0;
       tree = section.type(section.props);
@@ -81,6 +81,24 @@ function familyBillView() {
     submitted: () => submitted,
   };
 }
+
+test('the Family bills trigger keeps its dialog and return target when the header changes size', () => {
+  const screen = familyBillView();
+  screen.render(true);
+  const compact = screen.button('Family bills').props;
+  assert.equal(compact.className, 'flex-1 !px-2');
+  compact.onPress();
+  screen.render(false);
+  const wide = screen.button('Family bills').props;
+  assert.equal(wide.className, undefined);
+  assert.equal(wide.ref, compact.ref);
+  assert.equal(screen.find(({ type }) => type === 'DialogFocusReturn').props.fallback, compact.ref);
+  const dialog = screen.find(({ type }) => type === 'LedgerActionDialog');
+  assert.equal(dialog.props.visible, true);
+  dialog.props.onClose();
+  screen.render(false);
+  assert.equal(screen.find(({ type }) => type === 'LedgerActionDialog'), undefined);
+});
 
 test('a recipient sees a read-only card only during a verified, connected read', () => {
   const screen = familyBillView();

@@ -1581,6 +1581,43 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   const posted = render();
   assert.match(posted, /December budget.*\$137\.25.*\$12\.75 spent.*December cash flow.*Posted entries1/);
   assert.doesNotMatch(posted, /Review uncategorized inflows/);
+  await context.test('390px exposes Weekly review without displacing the queue, privacy or Tools', () => {
+    const verifiedEmptyQueue = reads.review;
+    assert.match(render(), /Add transactionWeekly review.*Hide overview details.*Tools/);
+    assert.equal(buttons.get('Add transaction').style.minWidth, 120);
+    assert.equal(buttons.get('Weekly review').style.minWidth, 112);
+    assert.match(buttons.get('Weekly review').className, /min-h-\[44px\].*focus-visible:ring-2/);
+    assert.match(buttons.get('Tools').className, /min-h-\[44px\] min-w-\[48px\]/);
+    assert.equal(buttons.get('Tools').accessibilityHint, undefined);
+    actions.get('Tools')();
+    const tools = render();
+    assert.equal(tools.match(/Weekly review/g)?.length, 1);
+    assert.match(tools, /ToolsEdit overviewRefresh overview/);
+    actions.get('Tools')();
+    render();
+    const opener = setFocus('Weekly review');
+    actions.get('Weekly review')({ currentTarget: opener });
+    assert.deepEqual(routes.pop(), { pathname: '/review', params: { currency: 'USD' } });
+    const open = routeFocus.pop();
+    assert.equal(open.opener, opener);
+
+    reads.review = successful({ pages: [{ transactions: [{ ...purchase, needs_review: true }], nextPage: null }] });
+    assert.match(render(), /Add transaction1 to review.*Hide overview details.*Tools/);
+    assert.equal(actions.has('Weekly review'), false);
+    assert.equal(open.fallback().name, 'Tools');
+    actions.get('Tools')();
+    assert.match(render(), /ToolsWeekly reviewEdit overviewRefresh overview/);
+    actions.get('Tools')();
+
+    reads.review = verifiedEmptyQueue;
+    fontScale = 2;
+    render();
+    assert.equal(actions.has('Weekly review'), false);
+    assert.equal(buttons.get('Tools').accessibilityHint, 'Includes Weekly review');
+    assert.ok(actions.has('Hide overview details'));
+    fontScale = 1;
+    render();
+  });
   const unclassified = { ...purchase, id: 'inflow', category: null, category_id: null, amount_cents: 1 };
   reads.reports = successful({ transactions: [purchase, unclassified], categories: [], groups: [] });
   const incomeReviewOnly = render();

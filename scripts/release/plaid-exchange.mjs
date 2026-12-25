@@ -79,7 +79,7 @@ export const plaidExchangeGuard = `
           or has_any_column_privilege(role.name, r.oid, 'SELECT, INSERT, UPDATE, REFERENCES'))
       and not exists (
         select 1 from (values ('session_id', 'uuid'::regtype), ('membership_token', 'uuid'::regtype),
-          ('staged_at', 'timestamptz'::regtype)) as expected(name, type_oid)
+          ('staged_at', 'timestamptz'::regtype), ('legacy_closed_at', 'timestamptz'::regtype)) as expected(name, type_oid)
         where not exists (select 1 from pg_catalog.pg_attribute a where a.attrelid = r.oid
           and a.attname = expected.name and a.atttypid = expected.type_oid and not a.attisdropped
           and not a.attnotnull and not a.atthasdef)

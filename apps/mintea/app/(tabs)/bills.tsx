@@ -63,7 +63,7 @@ import { FamilyBillSchedules } from '../../components/FamilyBillSchedules';
 import { BillCalendar } from '../../components/BillCalendar';
 import { BillCancellationDialog } from '../../components/BillCancellationDialog';
 import { AssistedBillIntake } from '../../components/AssistedBillIntake';
-import { AssistedBillHistory } from '../../components/AssistedBillHistory';
+import { AssistedBillHistory, useAssistedBillFollowUp } from '../../components/AssistedBillHistory';
 import { BillPrivateRequest } from '../../components/BillPrivateRequest';
 import { DialogFocusReturn } from '../../components/DialogFocusReturn';
 import { BillSavingsDialog, type BillSavingsDraft } from '../../components/BillSavingsDialog';
@@ -130,7 +130,7 @@ type Dialog =
   | { kind: 'remove'; plan: BillPlanRow }
   | { kind: 'cancel-subscription'; bill: VisibleBill; confirmedDate?: string; focus?: BillCancellationFocus | undefined }
   | { kind: 'assisted-intake'; bill: VisibleBill; target: AssistedBillTarget }
-  | { kind: 'assisted-history'; initialId?: string | undefined }
+  | { kind: 'assisted-history'; initialId?: string | undefined; initialFollowUp?: boolean }
   | ({ kind: 'compare-prices'; openedOn: string } & BillSavingsTarget);
 
 function paymentStatusMessage(attempt: PaymentAttempt): string | PaymentFeedback {
@@ -172,13 +172,18 @@ export default function Bills() {
   const consumedOverview = useRef<string | null>(null);
   const { colors } = useTheme();
   const { width } = useBreakpoint();
-  const { fontScale } = useWindowDimensions();
+  const { fontScale: deviceScale } = useWindowDimensions();
+  const [webTextScale, setWebTextScale] = useState(1);
+  const fontScale = Math.max(1, deviceScale, webTextScale);
   const [contentWidth, setContentWidth] = useState(0);
-  const stackHeader = (contentWidth || width) < 400 * fontScale;
+  const layoutWidth = contentWidth || width;
+  const stackHeader = layoutWidth < 400 * fontScale;
+  const fitCompactControls = width < 640 && fontScale <= 1.25 && layoutWidth - 32 >= 280 * fontScale;
+  const compactActions = stackHeader && fitCompactControls;
   const sideBySide = contentWidth >= 1040 && fontScale <= 1.25;
-  const stackBillGroups = (contentWidth || width) - 64 < 220 * fontScale;
-  const compactBillGroups = !stackBillGroups && (contentWidth || width) - 64 < 340 * fontScale;
-  const wrapModes = (contentWidth || width) - 32 < 310 * fontScale;
+  const stackBillGroups = layoutWidth - 64 < 220 * fontScale;
+  const compactBillGroups = !stackBillGroups && layoutWidth - 64 < 340 * fontScale;
+  const wrapModes = !fitCompactControls && layoutWidth - 32 < 310 * fontScale;
   const [days, setDays] = useState<BillWindowDays>(30);
   const [mode, setMode] = useState<BillMode>('upcoming');
   const [opened, setOpened] = useState<BillDialogStack<Dialog> | null>(null);
@@ -598,6 +603,7 @@ export default function Bills() {
 
   const ready = focused && !dialog && !recurring.isError && !recurring.isSaving;
   const requestsReady = focused && !dialog && recurring.hasScope && !recurring.isSaving && calendarPhase !== 'saving';
+  const billFollowUp = useAssistedBillFollowUp(requestsReady);
   const defaultCurrency = data?.defaultCurrency;
   const today = data?.today;
   const resetSave = recurring.resetSave;
@@ -1293,9 +1299,13 @@ export default function Bills() {
   const latestCancellation = dialog?.kind === 'cancel-subscription' ? currentCancellation(dialog.bill) : undefined;
   const staleCancellation = dialog?.kind === 'cancel-subscription' && canShowDialog && !recurring.isSaving &&
     (!latestCancellation || latestCancellation.plan?.updated_at !== dialog.bill.plan?.updated_at || latestCancellation.payeeKey !== dialog.bill.payeeKey);
+  const refreshBills = () => {
+    void recurring.refetch();
+    billFollowUp.refresh();
+  };
   const refresh = (
     <Pressable accessibilityRole="button" accessibilityLabel="Refresh bills" disabled={recurring.isRefreshing}
-      onPress={() => void recurring.refetch()}
+      onPress={refreshBills}
       className={`h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-ink-200 bg-white hover:bg-ink-100 disabled:opacity-50 dark:border-ink-800 dark:bg-ink-900 dark:hover:bg-ink-800 ${FOCUS}`}>
       <DecorativeIcon name="refresh" size={18} color={colors.accent} />
     </Pressable>
@@ -1303,6 +1313,8 @@ export default function Bills() {
 
   return (
     <SafeAreaView edges={['top', 'left', 'right']} className="flex-1 bg-ink-50 dark:bg-ink-950">
+      {Platform.OS === 'web' ? <View testID="bills-text-scale" pointerEvents="none" aria-hidden className="absolute h-px w-4 opacity-0"
+        onLayout={({ nativeEvent }) => setWebTextScale(nativeEvent.layout.width / 16)} /> : null}
       <ScrollView
         ref={scroll}
         onTouchStart={Platform.OS === 'web' ? undefined : () => {
@@ -1314,10 +1326,10 @@ export default function Bills() {
         className="flex-1 bg-ink-50 dark:bg-ink-950"
         contentContainerClassName="pb-16"
         refreshControl={
-          <RefreshControl refreshing={recurring.isRefreshing} onRefresh={() => void recurring.refetch()} tintColor={colors.accent} />
+          <RefreshControl refreshing={recurring.isRefreshing} onRefresh={refreshBills} tintColor={colors.accent} />
         }
       >
-        <View ref={scrollContent} collapsable={false} className="w-full max-w-[1272px] self-center gap-3 px-4 pt-5 sm:gap-5 sm:px-7 sm:pt-9 lg:px-9"
+        <View ref={scrollContent} testID="bills-workspace" collapsable={false} className="w-full max-w-[1272px] self-center gap-3 px-4 pt-5 sm:gap-5 sm:px-7 sm:pt-9 lg:px-9"
           onLayout={({ nativeEvent }) => setContentWidth(nativeEvent.layout.width)}>
           <View className={stackHeader ? 'gap-2' : 'flex-row flex-wrap items-center justify-between gap-3'}>
             <View className={stackHeader ? 'flex-row flex-wrap items-center justify-between gap-3' : 'min-w-0 max-w-full shrink flex-row flex-wrap items-center gap-3'}>
@@ -1327,13 +1339,16 @@ export default function Bills() {
               {stackHeader ? refresh : null}
               <ProfileShortcut placement="header" current="bills" />
             </View>
-            <View className="max-w-full flex-row flex-wrap items-center gap-2">
-              {recurring.hasScope ? <Button ref={requestsTrigger} label="Bill requests" variant="secondary" disabled={Boolean(dialog) || recurring.isSaving || calendarPhase === 'saving'}
-                onPress={() => openDialog({ kind: 'assisted-history' })} /> : null}
-              <FamilyBillSchedules focused={focused} disabled={Boolean(dialog) || recurring.isSaving || calendarPhase === 'saving'} />
+            <View className={`max-w-full flex-row flex-wrap gap-2 ${compactActions ? 'items-stretch' : 'items-center'}`}>
+              {recurring.hasScope ? <Button ref={requestsTrigger} label={billFollowUp.hasFollowUp ? 'Review bill requests' : 'Bill requests'}
+                className={compactActions ? billFollowUp.hasFollowUp ? 'flex-[1.35] !px-2' : 'flex-1 !px-2' : undefined}
+                variant="secondary" disabled={!requestsReady} onPress={() => {
+                  if (requestsReady && isCurrentSession()) openDialog({ kind: 'assisted-history', initialFollowUp: billFollowUp.hasFollowUp });
+                }} /> : null}
+              <FamilyBillSchedules compact={compactActions} focused={focused} disabled={Boolean(dialog) || recurring.isSaving || calendarPhase === 'saving'} />
               <Pressable ref={addTrigger} accessibilityRole="button" accessibilityLabel={addLabel} onPress={addBill}
                 disabled={!data || recurring.isError || recurring.isSaving || calendarPhase === 'saving'}
-                className={`min-h-12 min-w-11 max-w-full shrink flex-row items-center justify-center gap-1.5 rounded-2xl bg-mint-600 px-3 py-2.5 hover:bg-mint-700 active:bg-mint-800 disabled:opacity-50 web:motion-safe:transition-colors web:motion-safe:duration-150 ${stackHeader ? 'grow' : ''} ${FOCUS}`}>
+                className={`min-h-12 min-w-11 max-w-full shrink flex-row items-center justify-center gap-1.5 rounded-2xl bg-mint-600 py-2.5 hover:bg-mint-700 active:bg-mint-800 disabled:opacity-50 web:motion-safe:transition-colors web:motion-safe:duration-150 ${compactActions ? 'flex-1 px-2' : stackHeader ? 'grow px-3' : 'px-3'} ${FOCUS}`}>
                 {!stackHeader ? <DecorativeIcon name="add" size={19} color="#fff" /> : null}
                 <Text className="min-w-0 shrink text-center text-sm font-semibold text-white web:[overflow-wrap:anywhere]">{addLabel}</Text>
               </Pressable>
@@ -1391,8 +1406,8 @@ export default function Bills() {
                     className={`min-h-11 min-w-11 max-w-full grow flex-row items-center justify-center gap-1.5 rounded-xl px-1 sm:grow-0 sm:px-4 ${wrapModes ? 'w-1/2' : ''} ${segmentSurface(mode === value)}`}
                   >
                     {width >= 640 ? <DecorativeIcon name={icon} size={15} color={mode === value ? colors.background : colors.textMuted} /> : null}
-                    <Text className={`min-w-0 shrink text-center text-xs font-semibold sm:text-sm ${segmentLabel(mode === value)}`}>
-                      {value === 'upcoming' && width < 370 && !wrapModes ? 'Due' : label}
+                    <Text className={`min-w-0 shrink text-center text-xs font-semibold web:[overflow-wrap:anywhere] sm:text-sm ${segmentLabel(mode === value)}`}>
+                      {label}
                     </Text>
                   </Pressable>
                 ))}
@@ -1781,7 +1796,8 @@ export default function Bills() {
                   }} />
               ) : null}
               {dialog.kind === 'assisted-history' ? (
-                <AssistedBillHistory key={dialog.initialId ?? reviewScope} initialId={dialog.initialId} close={closeDialog} visible={active && canShowRequests}
+                <AssistedBillHistory key={dialog.initialId ?? reviewScope} initialId={dialog.initialId} initialFollowUp={dialog.initialFollowUp}
+                  close={closeDialog} visible={active && canShowRequests}
                   backLabel={backLabel} notice={active ? feedbackMessage : null}
                   browseBills={active && index === 0 && canShowDialog ? () => {
                     if (changing.current || recurring.isSaving) return;

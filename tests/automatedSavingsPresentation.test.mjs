@@ -2,11 +2,12 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
+import { withQueryDeadline, withRequestDeadline } from '../apps/mintea/lib/requestDeadline.ts';
 
 const fixture = {
   id: 'test-goal', name: 'Goal sample', funding: { id: 'account' },
 };
-const rule = { status: 'active', provider: 'simulator', revision: 2, sourceName: 'Checking', destinationName: 'Savings',
+const rule = { id: 'test-schedule', status: 'active', provider: 'simulator', revision: 2, sourceName: 'Checking', destinationName: 'Savings',
   cadence: 'weekly', amountCents: 5_000, reserveCents: 50_000, capCents: 150_000, committedCents: 5_000,
   nextOn: '2027-01-07', endOn: '2027-05-10', timezone: 'America/Los_Angeles',
 };
@@ -17,12 +18,28 @@ const empty = () => {};
 function harness(file, width, fontScale, options = {}) {
   const states = [];
   const refs = [];
+  const memo = [];
+  let layout;
+  let commit;
   let stateIndex = 0;
   let refIndex = 0;
+  let memoIndex = 0;
+  const initialAuth = { userId: 'viewer', householdId: 'household', sessionScope: {} };
+  const auth = options.auth ?? (() => initialAuth);
+  let data = options.data ?? { rule, history: [] };
+  const same = (a, b) => a?.length === b.length && b.every((value, index) => Object.is(a[index], value));
   const node = (type, props) => ({ type, props });
   const modules = {
     react: {
       useEffect: empty,
+      useLayoutEffect(effect, deps) {
+        if (!same(layout?.deps, deps)) commit = () => { layout?.cleanup?.(); layout = { deps, cleanup: effect() }; };
+      },
+      useMemo(create, deps) {
+        const i = memoIndex++;
+        if (!same(memo[i]?.deps, deps)) memo[i] = { deps, value: create() };
+        return memo[i].value;
+      },
       useSyncExternalStore: () => true,
       useRef(initial) { return refs[refIndex++] ?? (refs[refIndex - 1] = { current: initial }); },
       useState(initial) {
@@ -35,20 +52,29 @@ function harness(file, width, fontScale, options = {}) {
     'react-native': { View: 'View', Text: 'Text', Pressable: 'Pressable', Platform: { OS: 'web' }, useWindowDimensions: () => ({ width, fontScale }) },
     '@tanstack/react-query': {
       onlineManager: { isOnline: () => true },
-      useQueryClient: () => ({ invalidateQueries: options.invalidate ?? (async () => {}) }),
+      useQueryClient: () => ({ invalidateQueries: options.invalidate ?? (async () => {}),
+        cancelQueries: options.cancel ?? (async () => {}), getQueryData: () => data,
+        setQueryData: (_key, update) => { data = update(data); } }),
       useInfiniteQuery: () => ({}),
       useQuery: ({ queryKey }) => queryKey[0] === 'profile'
-        ? { isSuccess: true, data: { id: 'viewer', household_id: 'household' } }
-        : { isSuccess: true, data: options.data ?? { rule, history: [] }, refetch: options.refetch },
+        ? { isSuccess: true, data: { id: auth().userId, household_id: auth().householdId } }
+        : { isSuccess: true, data, refetch: options.refetch ?? (async () => ({ isSuccess: true, data })) },
     },
     '@mintea/core': {
       profileQuery: () => ({ queryKey: ['profile'] }), isSavingsSyncUnavailable: () => false,
       formatMoney: String, formatFullDate: String, formatBudgetAmount: (cents) => (cents / 100).toFixed(2),
       isCashFlowDate: (date) => /^\d{4}-\d{2}-\d{2}$/.test(date),
       activateAutomatedSavings: options.activate, previewAutomatedSavings: options.preview,
+      changeAutomatedSavings: options.change, readAutomatedSavings: options.read ?? (async () => data),
     },
-    '../../lib/auth': { useAuth: () => ({ client: {}, mfaStatus: 'ready', session: { user: { id: 'viewer' } } }) },
+    '../../lib/auth': { useAuth: () => {
+      const { userId, sessionScope } = auth();
+      return { client: {}, mfaStatus: 'ready', session: { user: { id: userId } }, sessionScope,
+        isCurrentSession: () => auth().sessionScope === sessionScope };
+    } },
     '../../lib/householdCalendar': { useHouseholdCalendar: () => null, useRequireHouseholdCalendar: () => empty },
+    '../../lib/requestDeadline': { withQueryDeadline, withRequestDeadline: (run, message, timeout, controller) =>
+      withRequestDeadline(run, message, options.timeout ?? timeout, controller) },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../../lib/choiceKeyboard': { moveInlineRadio() {} },
     '../budget/BudgetDialog': { BudgetDialog: 'BudgetDialog' },
@@ -72,6 +98,8 @@ function harness(file, width, fontScale, options = {}) {
   const render = (component, props) => {
     stateIndex = 0;
     refIndex = 0;
+    memoIndex = 0;
+    commit = undefined;
     const elements = [];
     function visit(element, parent = null) {
       if (Array.isArray(element)) return element.forEach((child) => visit(child, parent));
@@ -81,6 +109,7 @@ function harness(file, width, fontScale, options = {}) {
       visit(element.props.children, element);
     }
     visit(exports[component](props));
+    commit?.();
     return (type, label) => elements.find((element) => element.type === type &&
       (label === undefined || element.props.label === label || element.props.accessibilityLabel === label || element.props.children === label));
   };
@@ -106,6 +135,165 @@ test('automated savings confirmation moves focus to the confirmation and restore
   assert.equal(revoke('BudgetDialog').props.title, 'Revoke schedule');
   revoke('BudgetDialog').props.close();
   assert.equal(render()('BudgetDialog').props.focusTarget, render()('Button', 'Revoke…').props.ref);
+});
+
+const nextTurn = () => new Promise((resolve) => setImmediate(resolve));
+function manageTransfers(render, action, label) {
+  if (!render()('BudgetDialog')) render()('SavingsGoalAction', 'Manage transfers').props.onPress();
+  render()('Button', action).props.onPress();
+  return render()('Button', label).props.onPress;
+}
+
+test('a dismissed pause confirmation cannot send a schedule change', async () => {
+  let writes = 0;
+  const screen = harness('AutomatedSavings', 390, 1, { change: async () => { writes++; } });
+  const render = () => screen('AutomatedSavings', { goal: fixture, revision: 2, active: true, visible: true, disabled: false });
+  const confirm = manageTransfers(render, 'Pause…', 'Pause transfers');
+  render()('Button', 'Back to schedule').props.onPress();
+  assert.equal(render()('BudgetDialog').props.title, 'Manage test transfers');
+  confirm();
+  await nextTurn();
+  assert.equal(writes, 0);
+});
+
+test('a stalled pause unlocks the dialog, retires its late result, and blocks writes until a new status read', async () => {
+  const latePause = Promise.withResolvers();
+  const writeAborted = Promise.withResolvers();
+  const lateStatus = Promise.withResolvers();
+  const readCancelled = Promise.withResolvers();
+  const data = { rule, history: [] };
+  const requests = [];
+  let checks = 0;
+  const screen = harness('AutomatedSavings', 390, 1, {
+    data, timeout: 15,
+    change: async (_client, _scope, submitted, action, signal) => {
+      requests.push([submitted.revision, action]);
+      signal.addEventListener('abort', writeAborted.resolve, { once: true });
+      return latePause.promise;
+    },
+    refetch: async () => {
+      checks++;
+      if (checks === 1) return lateStatus.promise;
+      return { isSuccess: true, data };
+    },
+    cancel: async (options) => readCancelled.resolve(options),
+    invalidate: () => new Promise(() => {}),
+  });
+  const render = () => screen('AutomatedSavings', { goal: fixture, revision: 2, active: true, visible: true, disabled: false });
+  const confirm = manageTransfers(render, 'Pause…', 'Pause transfers');
+  confirm();
+  assert.equal(render()('BudgetDialog').props.busy, true);
+  await writeAborted.promise;
+  await nextTurn();
+  let recovery = render();
+  assert.equal(recovery('BudgetDialog').props.busy, false);
+  assert.equal(recovery('Button', 'Pause transfers'), undefined);
+  assert.match(recovery('ErrorNotice').props.message, /Couldn’t confirm/);
+  confirm();
+  assert.deepEqual(requests, [[2, 'pause']]);
+
+  latePause.resolve({ ...rule, status: 'paused', revision: 3 });
+  await nextTurn();
+  recovery = render();
+  assert.equal(recovery('Text', 'Future transfers paused.'), undefined);
+  recovery('BudgetDialog').props.close();
+  assert.equal(render()('BudgetDialog'), undefined);
+  render()('Button', 'Check current schedule').props.onPress();
+  assert.deepEqual(await readCancelled.promise, { queryKey: ['automated-savings', 'viewer', 'household', fixture.id, 2], exact: true });
+  await nextTurn();
+  assert.match(render()('ErrorNotice').props.message, /Couldn’t check the current schedule/);
+  lateStatus.resolve({ isSuccess: true, data: { ...data, rule: { ...rule, status: 'paused', revision: 3 } } });
+  await nextTurn();
+  assert.ok(render()('Button', 'Check current schedule'));
+  confirm();
+  assert.deepEqual(requests, [[2, 'pause']]);
+
+  data.rule = { ...rule, status: 'paused', revision: 3 };
+  render()('Button', 'Check current schedule').props.onPress();
+  await nextTurn();
+  assert.equal(render()('Button', 'Check current schedule'), undefined);
+  assert.ok(render()('Text', 'Future transfers paused.'));
+  render()('SavingsGoalAction', 'Manage transfers').props.onPress();
+  assert.ok(render()('Button', 'Resume…'));
+  assert.equal(render()('Button', 'Pause…'), undefined);
+});
+
+test('a different current rule retires the revoke review before any write and needs explicit re-review', async () => {
+  const data = { rule, history: [] };
+  const newer = { ...rule, id: 'replacement' };
+  const writes = [];
+  const screen = harness('AutomatedSavings', 390, 1, {
+    data, read: async () => ({ ...data, rule: newer }),
+    change: async (_client, _scope, submitted) => {
+      writes.push(submitted.id);
+      return { ...submitted, revision: submitted.revision + 1, status: 'revoked' };
+    },
+    invalidate: () => new Promise(() => {}),
+  });
+  const render = () => screen('AutomatedSavings', { goal: fixture, revision: 2, active: true, visible: true, disabled: false });
+  manageTransfers(render, 'Revoke…', 'Revoke schedule')();
+  await nextTurn();
+  assert.deepEqual(writes, []);
+  assert.equal(render()('BudgetDialog').props.busy, false);
+  data.rule = newer;
+  render()('Button', 'Check current schedule').props.onPress();
+  await nextTurn();
+  assert.deepEqual(writes, []);
+  assert.ok(render()('Text', 'Current test schedule: Active.'));
+  manageTransfers(render, 'Revoke…', 'Revoke schedule')();
+  await nextTurn();
+  assert.deepEqual(writes, ['replacement']);
+  assert.equal(render()('BudgetDialog'), undefined);
+  assert.ok(render()('Text', 'Future transfers revoked.'));
+  assert.equal(render()('SavingsGoalAction', 'Manage transfers'), undefined);
+});
+
+test('a changed login aborts an in-flight schedule check and a late preflight cannot send the old write', async () => {
+  let owner = { userId: 'viewer', householdId: 'household', sessionScope: {} };
+  const started = Promise.withResolvers();
+  const latePreflight = Promise.withResolvers();
+  const requests = [];
+  const screen = harness('AutomatedSavings', 390, 1, {
+    auth: () => owner,
+    read: async (_client, _scope, _cursor, signal) => { started.resolve(signal); return latePreflight.promise; },
+    change: async () => { requests.push('write'); },
+  });
+  const render = () => screen('AutomatedSavings', { goal: fixture, revision: 2, active: true, visible: true, disabled: false });
+  const confirm = manageTransfers(render, 'Revoke…', 'Revoke schedule');
+  confirm();
+  const signal = await started.promise;
+  owner = { ...owner, sessionScope: {} };
+  render();
+  assert.equal(signal.aborted, true);
+  assert.equal(render()('BudgetDialog'), undefined);
+  assert.equal(render()('Button', 'Check current schedule'), undefined);
+  latePreflight.resolve({ rule, history: [] });
+  confirm();
+  await nextTurn();
+  assert.deepEqual(requests, []);
+  assert.equal(render()('Text', 'Future transfers revoked.'), undefined);
+  assert.equal(render()('ErrorNotice'), undefined);
+});
+
+test('a delayed pause acknowledgement cannot replace a newer revision already visible to the client', async () => {
+  const data = { rule, history: [] };
+  const acknowledgment = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  const screen = harness('AutomatedSavings', 390, 1, {
+    data, change: async () => { started.resolve(); return acknowledgment.promise; },
+  });
+  const render = () => screen('AutomatedSavings', { goal: fixture, revision: 2, active: true, visible: true, disabled: false });
+  manageTransfers(render, 'Pause…', 'Pause transfers')();
+  await started.promise;
+  data.rule = { ...rule, status: 'active', revision: 4 };
+  acknowledgment.resolve({ ...rule, status: 'paused', revision: 3 });
+  await nextTurn();
+  assert.equal(render()('Text', 'Future transfers paused.'), undefined);
+  assert.ok(render()('Button', 'Check current schedule'));
+  render()('Button', 'Check current schedule').props.onPress();
+  await nextTurn();
+  assert.ok(render()('Text', 'Current test schedule: Active.'));
+  assert.equal(render()('Button', 'Check current schedule'), undefined);
 });
 
 test('revoked history explains eligibility and only offers a new review when setup is available', () => {
@@ -194,6 +382,123 @@ test('refresh confirms activation by review ID after a lost response', async () 
   assert.equal(recovery('SavingsScheduleReview'), undefined);
   assert.ok(recovery('Button', 'Done'));
   assert.equal(recovery('ErrorNotice'), undefined);
+});
+
+test('activation can retry the same reviewed schedule after an unconfirmed reply', async () => {
+  const sent = [];
+  const screen = harness('AutomatedSavings', 390, 1, {
+    data: { setup, rule: null, history: [] },
+    preview: async () => ({ id: 'review-id', startOn: '2027-01-02' }),
+    activate: async (_client, _scope, review, consent) => {
+      sent.push({ id: review.id, consent });
+      if (sent.length === 1) throw new Error('Connection interrupted');
+      return { ...rule, id: review.id };
+    },
+  });
+  const render = () => screen('AutomatedSavings', { goal: fixture, revision: 2, active: true, visible: true, disabled: false });
+  await openReview(render);
+  render()('SavingsScheduleReview').props.confirm();
+  await nextTurn();
+  assert.match(render()('ErrorNotice').props.message, /Couldn’t confirm activation/);
+  render()('SavingsScheduleReview').props.confirm();
+  await nextTurn();
+  assert.deepEqual(sent, [{ id: 'review-id', consent: true }, { id: 'review-id', consent: true }]);
+  assert.ok(render()('Text', 'Your test transfer schedule is active.'));
+});
+
+test('a delayed activation reply cannot present an older active status as the current schedule', async () => {
+  const acknowledgment = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  const data = { setup, rule: null, history: [] };
+  const screen = harness('AutomatedSavings', 390, 1, {
+    data, preview: async () => ({ id: 'review-id', startOn: '2027-01-02' }),
+    activate: async () => { started.resolve(); return acknowledgment.promise; },
+  });
+  const render = () => screen('AutomatedSavings', { goal: fixture, revision: 2, active: true, visible: true, disabled: false });
+  await openReview(render);
+  render()('SavingsScheduleReview').props.confirm();
+  await started.promise;
+  data.rule = { ...rule, id: 'review-id', status: 'paused', revision: 3 };
+  acknowledgment.resolve({ ...rule, id: 'review-id' });
+  await nextTurn();
+  assert.equal(render()('Text', 'Your test transfer schedule is active.'), undefined);
+  assert.ok(render()('Text', 'Current test schedule: Paused.'));
+  manageTransfers(render, 'Resume…', 'Resume transfers');
+  assert.equal(render()('Button', 'Pause…'), undefined);
+});
+
+test('a retired review confirmation cannot activate after the reader clears consent', async () => {
+  let requests = 0;
+  const screen = harness('AutomatedSavings', 390, 1, {
+    data: { setup, rule: null, history: [] },
+    preview: async () => ({ id: 'review-id', startOn: '2027-01-02' }),
+    activate: async () => { requests++; return { ...rule, id: 'review-id' }; },
+  });
+  const render = () => screen('AutomatedSavings', { goal: fixture, revision: 2, active: true, visible: true, disabled: false });
+  await openReview(render);
+  const approved = render()('SavingsScheduleReview').props;
+  approved.setConsent(false);
+  assert.equal(render()('SavingsScheduleReview').props.consent, false);
+  approved.confirm();
+  await nextTurn();
+  assert.equal(requests, 0);
+  assert.equal(render()('Text', 'Your test transfer schedule is active.'), undefined);
+});
+
+test('preview and activation release the dialog when their transports stall', async () => {
+  const expiredPreview = Promise.withResolvers();
+  const expiredActivation = Promise.withResolvers();
+  const data = { setup, rule: null, history: [] };
+  let previews = 0;
+  let activations = 0;
+  const screen = harness('AutomatedSavings', 390, 1, {
+    data, timeout: 15,
+    preview: async (_client, _scope, _draft, signal) => {
+      if (++previews > 1) return { id: 'review-id', startOn: '2027-01-02' };
+      signal.addEventListener('abort', expiredPreview.resolve, { once: true });
+      return new Promise(() => {});
+    },
+    activate: async (_client, _scope, review, consent, signal) => {
+      activations++;
+      assert.equal(review.id, 'review-id');
+      assert.equal(consent, true);
+      signal.addEventListener('abort', expiredActivation.resolve, { once: true });
+      return new Promise(() => {});
+    },
+    invalidate: () => new Promise(() => {}),
+    refetch: async () => {
+      data.rule = { ...rule, id: 'review-id' };
+      return { isSuccess: true, data };
+    },
+  });
+  const render = () => screen('AutomatedSavings', { goal: fixture, revision: 2, active: true, visible: true, disabled: false });
+  render()('SavingsGoalAction', 'Set up transfers').props.onPress();
+  render()('SavingsScheduleEditor').props.submit();
+  await expiredPreview.promise;
+  await nextTurn();
+  assert.equal(render()('BudgetDialog').props.busy, false);
+  assert.match(render()('ErrorNotice').props.message, /Couldn’t prepare this review/);
+  render()('SavingsScheduleEditor').props.submit();
+  await nextTurn();
+  render()('SavingsScheduleReview').props.setConsent(true);
+  const confirm = render()('SavingsScheduleReview').props.confirm;
+  confirm();
+  await expiredActivation.promise;
+  await nextTurn();
+  assert.equal(render()('BudgetDialog').props.busy, false);
+  assert.match(render()('ErrorNotice').props.message, /Couldn’t confirm activation/);
+  render()('BudgetDialog').props.close();
+  assert.equal(render()('BudgetDialog'), undefined);
+  assert.equal(render()('SavingsGoalAction', 'Set up transfers'), undefined);
+  assert.ok(render()('Button', 'Check current schedule'));
+  confirm();
+  assert.equal(activations, 1);
+  render()('Button', 'Check current schedule').props.onPress();
+  await nextTurn();
+  assert.equal(render()('Button', 'Check current schedule'), undefined);
+  assert.ok(render()('Text', 'Current test schedule: Active.'));
+  assert.ok(render()('SavingsGoalAction', 'Manage transfers'));
+  assert.equal(activations, 1);
 });
 
 test('large text on a phone stacks dates and amounts, and Goals checking/frequency radios have one keyboard entry', () => {
