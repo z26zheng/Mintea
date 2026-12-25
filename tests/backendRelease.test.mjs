@@ -16,7 +16,12 @@ const creditRelease = '20261224110000';
 const statementRelease = '20261224120000';
 const searchRelease = '20261225060000';
 const camtRelease = '20261225080000';
+const exchangeRelease = '20261225081000';
+const maintenanceVersion = 'updating-' + exchangeRelease;
 const camtMigration = 'supabase/migrations/20261225080000_review_camt_bank_statement_imports.sql';
+const savingsPlanMigration = 'supabase/migrations/20261225082000_preserve_due_savings_contributions.sql';
+const savingsPlanRpc = 'public.save_savings_contribution_plan(uuid,uuid,integer,text,bigint,date)';
+const savingsPlanLock = 'public.lock_savings_contribution_plan_goal(uuid,uuid)';
 const activitySearch = 'public.ledger_matches_literal(public.transactions,text)';
 const statementRpc = 'public.import_reviewed_bank_statement(uuid,text,jsonb,text,uuid,uuid,jsonb,integer[],integer[],integer[],integer[],uuid)';
 const reviewDateRpc = 'public.set_credit_review_date(uuid,text,date,integer)';
@@ -78,7 +83,7 @@ test('web promotion verifies the exact schema and all client endpoints without s
   assert.equal(markerReads, 2);
   for (const stale of ['plaid-sync', 'plaid-webhook', 'delete-account', 'transaction-receipt', 'credit-report', 'savings-transfer-worker', 'simplefin-connect']) {
     assert.equal(await ready(env, (url, options) => url.endsWith('/' + stale)
-      ? new Response(null, { headers: { 'X-Mintea-Release': 'updating-' + release } })
+      ? new Response(null, { headers: { 'X-Mintea-Release': maintenanceVersion } })
       : request(url, options)), false);
   }
   for (const status of [404, 500, 503]) {
@@ -92,6 +97,7 @@ test('web promotion verifies the exact schema and all client endpoints without s
     '20261223033000@' + revision, '20261224020000@' + revision, '20261224030000@' + revision, '20261224040000@' + revision,
     '20261224050000@' + revision, '20261224060000@' + revision, previousBillRelease + '@' + revision,
     firstActivityRelease + '@' + revision, splitActivityRelease + '@' + revision, bridgeRelease + '@' + revision,
+    exchangeRelease + '@' + revision,
     release, release + '@' + 'a'.repeat(40)]) {
     // A migration marker with no verified worker revision must not promote.
     assert.equal(await ready(env, async () => Response.json(prior)), false);
@@ -156,7 +162,7 @@ test('maintenance handles CORS without acknowledging an unprocessed webhook', as
   });
   const options = await handle({ method: 'OPTIONS' });
   assert.equal(options.status, 204);
-  assert.equal(options.headers.get('x-mintea-release'), 'updating-' + release);
+  assert.equal(options.headers.get('x-mintea-release'), maintenanceVersion);
   for (const method of ['POST', 'GET', 'DELETE']) {
     const result = await handle({ method });
     assert.equal(result.status, 503);
@@ -190,12 +196,13 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, fail, 
       assert.match(args.at(-1), /supabase_migrations\.schema_migrations where version = '20261223014000'/);
       assert.match(args.at(-1), /supabase_migrations\.schema_migrations where version = '20261223015000'/);
       assert.match(args.at(-1), /capture_manual_transaction\(uuid,text,text,uuid,text,date,bigint,text,text,uuid,uuid\[\],uuid,text,text\)/);
-      for (const signature of [...correctionRpcs, ...billPaymentRpcs, ...activityPageRpcs, bridgeRpc, reviewDateRpc, statementRpc]) assert.ok(args.at(-1).includes(signature));
-      return stdout([{ contract: fail === 'incomplete' ? '20261221047000' : fail === 'previous-contract' ? searchRelease : release,
+      for (const signature of [...correctionRpcs, ...billPaymentRpcs, ...activityPageRpcs, bridgeRpc, reviewDateRpc, statementRpc, savingsPlanRpc, savingsPlanLock]) assert.ok(args.at(-1).includes(signature));
+      return stdout([{ contract: fail === 'incomplete' ? '20261221047000' : fail === 'previous-contract' ? exchangeRelease : release,
         released: fail !== 'held', bill_guard: fail !== 'missing-bill-guard', deletion_guard: fail !== 'missing-deletion-guard',
         capture_guard: fail !== 'missing-capture-guard',
         csv_guard: fail === 'missing-csv-result' ? undefined : fail !== 'missing-csv-guard',
         savings_guard: fail === 'missing-savings-result' ? undefined : fail !== 'missing-savings-guard',
+        savings_plan_guard: fail === 'missing-savings-plan-result' ? undefined : fail !== 'missing-savings-plan-guard',
         transaction_edit_guard: fail === 'missing-edit-result' ? undefined : fail !== 'missing-edit-guard',
         private_goal_correction_guard: fail === 'missing-correction-result' ? undefined : fail !== 'missing-correction-guard',
         private_bill_payment_guard: fail === 'missing-payment-result' ? undefined : fail !== 'missing-payment-guard',
@@ -227,7 +234,7 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, fail, 
         assert.deepEqual(args.slice(-names.length), names);
         for (const worker of names) {
           const content = readFileSync(join(base, 'functions', worker, 'index.ts'), 'utf8');
-          assert.ok(content.includes('updating-' + release));
+          assert.ok(content.includes(maintenanceVersion));
           assert.match(content, /status: 503/);
         }
       } else {
@@ -252,7 +259,7 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, fail, 
     }
   };
   const check = async (names, expected) => {
-    const paused = expected === 'updating-' + release;
+    const paused = expected === maintenanceVersion;
     if (!paused) assert.equal(expected, version);
     assert.deepEqual(names, !paused ? clientFunctions : upgraded ? bankCutoverFunctions : legacyFunctions);
     order.push(paused ? 'verify-pause' : 'verify-release');
@@ -329,6 +336,11 @@ test('failures and unclear remote state stop before the next deployment step', a
   for (const fail of ['missing-savings-guard', 'missing-savings-result']) {
     const interrupted = harness({ upgraded: true, fail });
     await assert.rejects(interrupted.run(), /Could not verify the savings contribution migrations and RPCs/);
+    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'invalidate-revision', 'db push', 'verify-schema']);
+  }
+  for (const fail of ['missing-savings-plan-guard', 'missing-savings-plan-result']) {
+    const interrupted = harness({ upgraded: true, fail });
+    await assert.rejects(interrupted.run(), /Could not verify the savings contribution plan migration and RPC protections/);
     assert.deepEqual(interrupted.order, ['link', 'dry-run', 'invalidate-revision', 'db push', 'verify-schema']);
   }
   for (const fail of ['missing-csv-guard', 'missing-csv-result']) {
@@ -486,7 +498,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         // New RPCs keep the prior contract until their release step confirms
         // the complete set and required permissions.
-        const expected = step >= camtRelease ? camtRelease
+        const expected = step >= exchangeRelease ? exchangeRelease
+          : step >= camtRelease ? camtRelease
           : step >= searchRelease ? searchRelease
           : step >= statementRelease ? statementRelease
           : step >= creditRelease ? creditRelease
@@ -526,7 +539,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         if (step === '20261224040000') {
           assert.deepEqual(await rows(db, releasedSchemaSql), [{
             contract: `${step}@${revision}`, released: true, bill_guard: true, deletion_guard: true, capture_guard: true,
-            savings_guard: true, csv_guard: false, transaction_edit_guard: false, private_goal_correction_guard: false,
+            savings_guard: true, savings_plan_guard: false, csv_guard: false, transaction_edit_guard: false, private_goal_correction_guard: false,
             private_bill_payment_guard: false, chronological_activity_guard: false, activity_search_guard: false, private_bridge_guard: false, credit_review_guard: false, statement_import_guard: false, plaid_exchange_guard: false,
           }]);
           const marker = readFileSync('supabase/migrations/20261224050000_bind_reviewed_transaction_edit_audience.sql', 'utf8');
@@ -544,7 +557,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           await db.query('update mintea_deploy.backend set revision = $1', [revision]);
           assert.deepEqual(await rows(db, releasedSchemaSql), [{
             contract: `${step}@${revision}`, released: true, bill_guard: true, deletion_guard: true, capture_guard: true,
-            savings_guard: true, csv_guard: false, transaction_edit_guard: true, private_goal_correction_guard: false,
+            savings_guard: true, savings_plan_guard: false, csv_guard: false, transaction_edit_guard: true, private_goal_correction_guard: false,
             private_bill_payment_guard: false, chronological_activity_guard: false, activity_search_guard: false, private_bridge_guard: false, credit_review_guard: false, statement_import_guard: false, plaid_exchange_guard: false,
           }]);
           await db.exec('begin');
@@ -561,7 +574,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           await db.query('update mintea_deploy.backend set revision = $1', [revision]);
           assert.deepEqual(await rows(db, releasedSchemaSql), [{
             contract: `${step}@${revision}`, released: true, bill_guard: true, deletion_guard: true, capture_guard: true,
-            savings_guard: true, csv_guard: false, transaction_edit_guard: true, private_goal_correction_guard: true,
+            savings_guard: true, savings_plan_guard: false, csv_guard: false, transaction_edit_guard: true, private_goal_correction_guard: true,
             private_bill_payment_guard: false, chronological_activity_guard: false, activity_search_guard: false, private_bridge_guard: false, credit_review_guard: false, statement_import_guard: false, plaid_exchange_guard: false,
           }]);
           await db.exec('begin');
@@ -572,6 +585,21 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
             await db.exec('rollback');
           }
           assert.deepEqual(await rows(db, 'select public.mintea_release_version() as version'), [{ version: `${step}@${revision}` }]);
+        }
+        if (step === exchangeRelease) {
+          const marker = readFileSync(savingsPlanMigration, 'utf8');
+          await db.query('update mintea_deploy.backend set revision = $1', [revision]);
+          const [previous] = await rows(db, releasedSchemaSql);
+          assert.equal(previous.plaid_exchange_guard, true);
+          assert.equal(previous.savings_plan_guard, false);
+          await db.exec('begin');
+          try {
+            await db.query('update mintea_deploy.backend set contract = $1', [camtRelease]);
+            await assert.rejects(db.exec(marker), /previous Mintea backend contract/);
+          } finally {
+            await db.exec('rollback');
+          }
+          assert.deepEqual(await rows(db, 'select public.mintea_release_version() as version'), [{ version: step + '@' + revision }]);
         }
         if (step === camtRelease) {
           const marker = readFileSync('supabase/migrations/20261225081000_fence_plaid_exchange_cleanup.sql', 'utf8');
@@ -660,7 +688,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           await db.query('update mintea_deploy.backend set revision = $1', [revision]);
           assert.deepEqual(await rows(db, releasedSchemaSql), [{
             contract: `${step}@${revision}`, released: true, bill_guard: true, deletion_guard: true, capture_guard: true,
-            savings_guard: true, csv_guard: false, transaction_edit_guard: true, private_goal_correction_guard: true,
+            savings_guard: true, savings_plan_guard: false, csv_guard: false, transaction_edit_guard: true, private_goal_correction_guard: true,
             private_bill_payment_guard: true, chronological_activity_guard: false, activity_search_guard: false, private_bridge_guard: false, credit_review_guard: false, statement_import_guard: false, plaid_exchange_guard: false,
           }]);
           await db.exec('begin');
@@ -744,7 +772,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
     finally { await db.exec('reset role'); }
     const expectedSchema = {
       contract: release, released: true, bill_guard: true, deletion_guard: true, capture_guard: true,
-      savings_guard: true, csv_guard: true, transaction_edit_guard: true, private_goal_correction_guard: true,
+      savings_guard: true, savings_plan_guard: true, csv_guard: true, transaction_edit_guard: true, private_goal_correction_guard: true,
       private_bill_payment_guard: true, chronological_activity_guard: true, activity_search_guard: true, private_bridge_guard: true, credit_review_guard: true, statement_import_guard: true, plaid_exchange_guard: true,
     };
     assert.deepEqual(await rows(db, releasedSchemaSql), [expectedSchema]);
@@ -776,6 +804,37 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
       try {
         await db.exec(drift);
         assert.deepEqual(await rows(db, releasedSchemaSql), [{ ...expectedSchema, savings_guard: false }], drift);
+      } finally {
+        await db.exec('rollback');
+      }
+    }
+    for (const drift of [
+      `delete from supabase_migrations.schema_migrations where version = '${release}'`,
+      `drop function ${savingsPlanRpc}`,
+      `revoke execute on function ${savingsPlanRpc} from authenticated`,
+      `grant execute on function ${savingsPlanRpc} to public`,
+      `grant execute on function ${savingsPlanRpc} to anon`,
+      `grant execute on function ${savingsPlanLock} to authenticated`,
+      `alter function ${savingsPlanRpc} reset search_path`,
+      `alter function ${savingsPlanRpc} security invoker`,
+      `alter function ${savingsPlanRpc} strict`,
+      `alter function ${savingsPlanLock} reset search_path`,
+      `create function public.save_savings_contribution_plan(uuid,uuid,integer,text,integer,date) returns void
+        language sql as $$ select null::void $$`,
+      readFileSync(savingsPlanMigration, 'utf8').split('do $release$')[0]
+        .replace('if current_plan.next_due_on <= reporting_today then', 'if false then'),
+      `create or replace function public.lock_savings_contribution_plan_goal(p_household_id uuid, p_goal_id uuid)
+        returns public.savings_goals language plpgsql security definer set search_path = '' as $$
+          begin return null; end;
+        $$`,
+      'grant update (amount_cents) on public.savings_contribution_plans to authenticated',
+      'grant delete on public.savings_contribution_plan_entries to authenticated',
+      'alter table public.savings_contribution_plans disable row level security',
+    ]) {
+      await db.exec('begin');
+      try {
+        await db.exec(drift);
+        assert.deepEqual(await rows(db, releasedSchemaSql), [{ ...expectedSchema, savings_plan_guard: false }], drift);
       } finally {
         await db.exec('rollback');
       }

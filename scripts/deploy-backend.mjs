@@ -16,6 +16,7 @@ import { checkWorkers, clientFunctions, legacyFunctions, release, releaseRevisio
 // drain clock after the last endpoint has switched, then confirm it again.
 // https://supabase.com/docs/guides/functions/limits
 const drainMs = 420000;
+const maintenanceRelease = 'updating-20261225081000';
 // Before retiring the unfenced exchange protocol on an existing installation,
 // stop new authorizations and every worker that may release the same Item.
 export const bankCutoverFunctions = ['plaid-link-token', 'plaid-exchange', 'plaid-remove', 'delete-account'];
@@ -145,7 +146,7 @@ export function confirmRevision(run, env) {
 // by name so reordering the two statement functions cannot swap their hashes.
 function migrationDigest(filename, name) {
   const source = readFileSync(new URL('../supabase/migrations/' + filename, import.meta.url), 'utf8');
-  const definitions = [...source.matchAll(/create or replace function public\.(\w+)\([\s\S]*?as \$\$([\s\S]*?)\$\$;/gi)]
+  const definitions = [...source.matchAll(/create (?:or replace )?function public\.(\w+)\([\s\S]*?as \$\$([\s\S]*?)\$\$;/gi)]
     .filter(([, candidate]) => candidate === name);
   if (definitions.length !== 1 || !definitions[0][2]) throw new Error('Expected one body for ' + name + ' in ' + filename);
   return createHash('sha256').update(definitions[0][2].replaceAll('\r\n', '\n')).digest('hex');
@@ -154,6 +155,8 @@ const searchDigest = migrationDigest('20261225060000_find_activity_by_words.sql'
 const statementMigration = '20261225080000_review_camt_bank_statement_imports.sql';
 const statementDigest = migrationDigest(statementMigration, 'import_reviewed_bank_statement');
 const csvDigest = migrationDigest(statementMigration, 'import_reviewed_csv_transactions_v3');
+const savingsPlanDigest = migrationDigest('20261225082000_preserve_due_savings_contributions.sql', 'save_savings_contribution_plan');
+const savingsPlanLockDigest = migrationDigest('20261221015400_private_recurring_savings_contributions.sql', 'lock_savings_contribution_plan_goal');
 
 // The release marker can exist even if an applied migration or RPC has drifted.
 export const releasedSchemaSql = `
@@ -207,6 +210,45 @@ export const releasedSchemaSql = `
           where other.pronamespace = rpc.pronamespace and other.proname = rpc.proname and other.oid <> rpc.oid
         )
     ) as savings_guard,
+    exists (
+      select 1 from supabase_migrations.schema_migrations where version = '20261225082000'
+    ) and not exists (
+      select 1 from (values
+        ('public.save_savings_contribution_plan(uuid,uuid,integer,text,bigint,date)', 'void'::regtype,
+          array['p_household_id', 'p_goal_id', 'p_revision', 'p_cadence', 'p_amount_cents', 'p_first_due_on'],
+          '${savingsPlanDigest}', true),
+        ('public.lock_savings_contribution_plan_goal(uuid,uuid)', to_regtype('public.savings_goals'),
+          array['p_household_id', 'p_goal_id'], '${savingsPlanLockDigest}', false)
+      ) as expected(signature, result_type, argument_names, digest, reader)
+      where not exists (
+        select 1 from pg_catalog.pg_proc rpc
+        join pg_catalog.pg_language lang on lang.oid = rpc.prolang
+        where rpc.oid = to_regprocedure(expected.signature)
+          and lang.lanname = 'plpgsql' and rpc.prokind = 'f' and rpc.provolatile = 'v'
+          and rpc.prosecdef and not rpc.proretset and not rpc.proisstrict
+          and rpc.prorettype = expected.result_type and rpc.proargmodes is null
+          and rpc.proargnames = expected.argument_names and rpc.pronargdefaults = 0 and rpc.provariadic = 0
+          and rpc.proconfig = array['search_path=""']
+          and has_function_privilege('authenticated', rpc.oid, 'EXECUTE') = expected.reader
+          and not has_function_privilege('anon', rpc.oid, 'EXECUTE')
+          and not exists (
+            select 1 from pg_catalog.pg_proc other
+            where other.pronamespace = rpc.pronamespace and other.proname = rpc.proname and other.oid <> rpc.oid
+          )
+          and encode(sha256(convert_to(replace(rpc.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = expected.digest
+      )
+    ) and not exists (
+      select 1 from (values ('public.savings_contribution_plans'), ('public.savings_contribution_plan_entries')) as expected(name)
+      where not exists (
+        select 1 from pg_catalog.pg_class relation where relation.oid = to_regclass(expected.name)
+          and relation.relkind = 'r' and relation.relrowsecurity
+          and not exists (
+            select 1 from (values ('anon'), ('authenticated')) as reader(name)
+            where has_table_privilege(reader.name, relation.oid, 'INSERT, UPDATE, DELETE, TRUNCATE')
+              or has_any_column_privilege(reader.name, relation.oid, 'INSERT, UPDATE')
+          )
+      )
+    ) as savings_plan_guard,
     exists (
       select 1 from supabase_migrations.schema_migrations where version = '20261224040000'
     ) and not exists (
@@ -584,7 +626,7 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
     console.log(initial ? 'Pausing legacy Edge handlers for the one-time account migration.'
       : 'Pausing bank connection and removal handlers before replacing the authorization protocol.');
     deployWorkers(run, deploy, null, names);
-    const paused = () => check(names, 'updating-' + release);
+    const paused = () => check(names, maintenanceRelease);
     await waitForRelease(paused, 9, wait);
     console.log('Waiting for old Edge requests to finish.');
     await wait(drainMs);
@@ -601,6 +643,9 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
   }
   if (schema[0].savings_guard !== true) {
     throw new Error('Could not verify the savings contribution migrations and RPCs. Keep the current workers in place.');
+  }
+  if (schema[0].savings_plan_guard !== true) {
+    throw new Error('Could not verify the savings contribution plan migration and RPC protections. Keep the current workers in place.');
   }
   if (schema[0].csv_guard !== true) {
     throw new Error('Could not verify the CSV import migration and RPCs. Keep the current workers in place.');
