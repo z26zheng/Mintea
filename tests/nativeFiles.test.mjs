@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import test from 'node:test';
-import { checkFileSize, checkedCsv, ownsPickerCopy, receiptFormat, shareOptions } from '../apps/mintea/lib/filePolicy.ts';
+import { checkFileSize, checkedCsv, MAX_CSV_BYTES, ownsPickerCopy, receiptFormat, shareOptions } from '../apps/mintea/lib/filePolicy.ts';
 import { assistedBillRequestFile } from '../packages/core/src/domain/assistedBills.ts';
 import { MAX_RECEIPT_PASTE_CHARS, MAX_RECEIPT_PASTE_LINES, readReceiptPaste } from '../packages/core/src/domain/splits.ts';
+import { webConnectBank } from './support/webConnect.mjs';
 
 // Keep the real adapters under test. Fake the OS picker, disk and share
 // sheet so no test can access a developer's files or send a document.
@@ -132,16 +133,25 @@ test('web CSV selection rejects lossy bank exports and preserves UTF-8 payees on
   assert.equal(await webCsv.pickCsvFile(), null);
 });
 
-test('web transaction statements read OFX/QFX without carrying a personal filename', async (t) => {
+test('web transaction statements read OFX, QFX and QBO with a generic filename', async (t) => {
   const text = '<OFX>Fixture</OFX>';
   let selected;
-  webFilePicker(t, () => selected);
+  const acceptedTypes = webFilePicker(t, () => selected);
   for (const format of ['ofx', 'qfx']) {
     selected = new globalThis.File([text], `Fixture checking 2026.${format.toUpperCase()}`, { type: 'application/octet-stream' });
     assert.deepEqual(await webCsv.pickStatementFile(), { name: `statement.${format}`, format, text });
   }
+  const qbo = webConnectBank().replace('Maple market', 'Café');
+  selected = new globalThis.File([Uint8Array.from(qbo, (letter) => letter.charCodeAt(0))],
+    'Private checking 004455667788.QBO', { type: 'application/vnd.intu.qbo' });
+  assert.deepEqual(await webCsv.pickStatementFile(), { name: 'statement.qbo', format: 'qbo', text: qbo });
+  assert.ok(acceptedTypes.at(-1).includes('.qbo'));
+  await assert.rejects(webCsv.pickCsvFile(), /readable UTF-8 CSV/);
+  assert.deepEqual(acceptedTypes.at(-1), ['.csv', 'text/csv']);
+  selected = { name: 'large.qbo', size: MAX_CSV_BYTES + 1 };
+  await assert.rejects(webCsv.pickStatementFile(), /up to 10 MB/);
   selected = new globalThis.File([text], 'fixture.txt');
-  await assert.rejects(webCsv.pickStatementFile(), /CSV, OFX, QFX or CAMT\.053/);
+  await assert.rejects(webCsv.pickStatementFile(), /CSV, OFX, QFX, QBO or CAMT\.053/);
 });
 
 test('web CAMT selection accepts .xml and .camt only in the reviewed statement picker', async (t) => {
@@ -297,17 +307,23 @@ function choose(copy, data, mimeType, name) {
 test('the native transaction picker validates unknown types and removes the private statement copy', async () => {
   const original = 'file:///mock-device/documents/statement.qfx';
   device.storage.set(original, 'unmodified');
-  for (const [platform, format] of [['ios', 'ofx'], ['android', 'qfx']]) {
+  for (const [platform, format, mime] of [['ios', 'ofx'], ['android', 'qfx'], ['ios', 'qbo'], ['android', 'qbo', 'application/vnd.intu.qbo']]) {
     device.platform.OS = platform;
     const path = root + `DocumentPicker/f30def12-a7a6-4b91-a954-efdd12345678.${format}`;
-    const text = '<OFX>Fixture</OFX>';
-    choose(path, new TextEncoder().encode(text), 'application/octet-stream', `bank-fixture.${format}`);
+    const text = format === 'qbo' ? webConnectBank() : '<OFX>Fixture</OFX>';
+    choose(path, new TextEncoder().encode(text), mime ?? 'application/octet-stream', `bank-fixture.${format.toUpperCase()}`);
     assert.deepEqual(await pickStatementFile(), { name: `statement.${format}`, format, text });
     assert.equal(device.storage.has(path), false);
     assert.equal(device.lastOptions.copyToCacheDirectory, true);
+    if (mime) assert.ok(device.lastOptions.type.includes(mime));
     choose(path, Uint8Array.of(255), 'application/octet-stream', `damaged.${format}`);
-    await assert.rejects(pickStatementFile(), /Could not read the OFX or QFX text/);
+    await assert.rejects(pickStatementFile(), /Could not read the OFX, QFX or QBO text/);
     assert.equal(device.storage.has(path), false);
+    if (format === 'qbo') {
+      choose(path, { length: MAX_CSV_BYTES + 1 }, 'application/octet-stream', 'large.qbo');
+      await assert.rejects(pickStatementFile(), /up to 10 MB/);
+      assert.equal(device.storage.has(path), false);
+    }
   }
   device.platform.OS = 'ios';
   assert.equal(device.storage.get(original), 'unmodified');

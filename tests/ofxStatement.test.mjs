@@ -94,5 +94,5 @@ test('declared encodings are honored and unknown or contradictory byte streams a
     utf8(`\ufeff${statement()}`),
     utf8(ascii.replace('Market', 'Café')),
     bytes(statement().replace('Market', 'Caf\x81')),
-  ]) assert.throws(() => readOfxText(encoded), /Could not read the OFX or QFX text/);
+  ]) assert.throws(() => readOfxText(encoded), /Could not read the OFX, QFX or QBO text/);
 });

@@ -40,7 +40,7 @@ export function pickCsvFile(): Promise<PickedCsvFile | null> {
 }
 
 export function pickStatementFile(): Promise<PickedStatementFile | null> {
-  return pickFile('.csv,.ofx,.qfx,.xml,.camt,text/csv,application/xml,text/xml', async (file) => {
+  return pickFile('.csv,.ofx,.qfx,.qbo,.xml,.camt,text/csv,application/xml,text/xml', async (file) => {
     const format = statementFileFormat(file.name);
     if (format === 'csv') return readSelection(file);
     checkFileSize(file.size, MAX_CSV_BYTES, 'statement');

@@ -16,6 +16,7 @@ import * as exitHistory from '../apps/mintea/lib/transactionEditorExit.ts';
 import * as webRecovery from '../apps/mintea/lib/webSignInRecovery.ts';
 import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
 import { accountAccessFingerprint, createAccountFormReceipt, createStatementDestinationSetup } from '../apps/mintea/lib/accountAccess.ts';
+import { webConnectBank, webConnectBankRow } from './support/webConnect.mjs';
 
 const account = {
   id: 'manual-checking', name: 'Travel checking', currency: 'USD', type: 'depository', is_manual: true,
@@ -479,7 +480,7 @@ test('switching indistinguishable SimpleFIN accounts preserves the selected posi
   assert.deepEqual(view.requests[1].approval.approved, [2]);
 });
 
-test('OFX and QFX use the reviewed import path and require confirmation for the matching destination', async () => {
+test('OFX, QFX and XML QBO card statements require confirmation and preserve reviewed duplicate choices', async () => {
   const card = { ...account, id: 'private-card', type: 'credit' };
   const wrong = { ...card, id: 'other-currency', currency: 'EUR' };
   const otherCard = { ...card, id: 'second-card' };
@@ -488,9 +489,12 @@ test('OFX and QFX use the reviewed import path and require confirmation for the 
     <STMTTRN><DTPOSTED>20261223083000[-8:PST]</DTPOSTED><TRNAMT>-12.75</TRNAMT><FITID>fixture-charge</FITID><NAME>Tea shop</NAME></STMTTRN>
     <STMTTRN><DTPOSTED>20261224</DTPOSTED><TRNAMT>4.50</TRNAMT><FITID>fixture-return</FITID><NAME>Return</NAME></STMTTRN>
     </BANKTRANLIST></CCSTMTRS></CCSTMTTRNRS></CREDITCARDMSGSRSV1></OFX>`;
-  for (const [platform, format] of [['web', 'ofx'], ['ios', 'qfx'], ['android', 'qfx']]) {
+  for (const [platform, format] of [['web', 'ofx'], ['ios', 'qfx'], ['android', 'qfx'], ['web', 'qbo'], ['ios', 'qbo'], ['android', 'qbo']]) {
     const view = workflow([account, wrong, card, otherCard], statement, { width: 390, fontScale: 1 }, platform);
-    view.choose({ format, name: `1111222233334444.${format}`, text });
+    const content = format === 'qbo' ? text.replace('<OFX>',
+      '<?xml version="1.0" encoding="UTF-8"?>\n<?OFX OFXHEADER="200" VERSION="203" SECURITY="NONE"?>\n' +
+      '<OFX><SIGNONMSGSRSV1><SONRS><STATUS><CODE>0</CODE></STATUS><INTU.BID>99999</INTU.BID></SONRS></SIGNONMSGSRSV1>') : text;
+    view.choose({ format, name: `1111222233334444.${format}`, text: content });
     await view.show().button('Choose statement file').onPress();
     const first = view.show();
     assert.equal(first.section('Statement file').detail, `${format.toUpperCase()} · USD credit card`);
@@ -516,7 +520,7 @@ test('OFX and QFX use the reviewed import path and require confirmation for the 
     confirmed.button('Preview import').onPress();
     const input = view.requests.at(-1).input;
     assert.equal(input.accountId, 'private-card');
-    assert.equal(input.bankStatement.format, format);
+    assert.equal(input.bankStatement.format, format === 'qbo' ? 'ofx' : format);
     assert.equal(input.bankStatement.destination.type, 'credit');
     assert.equal(input.bankStatement.destination.visibility, 'private');
     assert.doesNotMatch(JSON.stringify(input), /fixture-charge|fixture-return|1111222233334444/);
@@ -528,6 +532,69 @@ test('OFX and QFX use the reviewed import path and require confirmation for the 
     view.show().button('Import 1 transaction').onPress();
     assert.deepEqual(view.requests.at(-1).approval.approved, [refund.line]);
     assert.equal(view.requests.at(-1).input.bankStatement.requestId, input.bankStatement.requestId);
+  }
+});
+
+test('legacy Web Connect bank statements use the OFX receipt and keep account references local', async () => {
+  const cad = { ...account, id: 'cad-checking', currency: 'CAD' };
+  const view = workflow([account, cad]);
+  view.backend.accounts = async (_client, id) => [account, cad].filter((destination) => destination.id === id);
+  assert.match(view.show().section('Statement file').detail, /QuickBooks Web Connect \(\.qbo\)/);
+  const privateFile = '004455667788.QBO';
+  view.choose({ format: 'qbo', name: privateFile, text: webConnectBank() });
+  await view.show().button('Choose statement file').onPress();
+  assert.equal(view.show().section('Statement file').detail, 'QBO · CAD bank account');
+  view.show().accountPicker.onSelect(account);
+  assert.match(view.show().error.message, /Choose a CAD bank account/);
+  assert.equal(view.show().singleAccount.disabled, true);
+  view.show().accountPicker.onSelect(cad);
+  view.show().singleAccount.onPress();
+  view.show().button('Preview import').onPress();
+  const { input } = view.requests.at(-1);
+  assert.equal(input.bankStatement.format, 'ofx');
+  assert.equal(input.accountId, 'cad-checking');
+  assert.equal(input.currency, 'CAD');
+  assert.equal(input.bankStatement.destination.visibility, 'private');
+  assert.deepEqual(input.rows.map(({ date, amountCents, description, originalDescription }) =>
+    [date, amountCents, description, originalDescription]),
+    [['2026-12-23', -1234, 'Maple market', 'Maple market · Acct [removed] routing [removed]']]);
+  assert.doesNotMatch(JSON.stringify(input) + view.show().text,
+    /0044[ -]?5566[ -]?7788|001122334|synthetic-intuit-user|synthetic-request|web-connect-synthetic-charge|99999/);
+
+  const plan = { rows: input.rows, toImport: input.rows, duplicates: [], possibleMatches: [], pendingMatches: [] };
+  await view.complete({ plan, imported: 0, changed: false });
+  view.show().button('Import 1 transaction').onPress();
+  assert.equal(view.requests.at(-1).input, input);
+  view.backend.import = async () => { throw new Error('Reply lost'); };
+  await view.runRequest();
+  assert.match(view.show().error.message, /Reply lost/);
+  view.show().button('Check for imported rows').onPress();
+  assert.equal(view.requests.at(-1).input, input);
+  assert.equal(view.requests.at(-1).approval, undefined);
+  await view.complete({ plan: { ...plan, toImport: [], duplicates: plan.rows }, imported: 0, changed: false, statementSaved: true });
+  assert.match(view.show().text, /selected row now has an exact match.*This check added no transactions/);
+  assert.equal(view.show().button('Import 1 transaction'), undefined);
+});
+
+test('QBO rejects mislabeled, malformed, multi-account, investment and oversized transaction lists before review', async () => {
+  const oversized = webConnectBank(Array.from({ length: csv.CSV_IMPORT_ROW_LIMIT + 1 }, (_, index) =>
+    webConnectBankRow.replace('web-connect-synthetic-charge', `fixture-charge-${index}`)).join('\n'));
+  for (const [text, expected] of [
+    ['Date,Description,Amount\n2026-12-23,Not an OFX file,-12.34', /incomplete or malformed/],
+    [webConnectBank().replace('</BANKTRANLIST>', ''), /incomplete or malformed/],
+    [webConnectBank().replace('</STMTRS>', '</STMTRS><STMTRS/>'), /more than one statement/],
+    [webConnectBank().replace('BANKMSGSRSV1', 'INVSTMTMSGSRSV1'), /Investment, pending and correction files are unsupported/],
+    [webConnectBank().replace('<CURDEF>CAD', '<CURDEF>JPY'), /unsupported currency/],
+    [oversized, /too many transactions/],
+  ]) {
+    const view = workflow();
+    view.choose({ format: 'qbo', name: 'private-004455667788.qbo', text });
+    await view.show().button('Choose statement file').onPress();
+    const blocked = view.show();
+    assert.match(blocked.error.message, expected);
+    assert.doesNotMatch(blocked.error.message + blocked.text, /private-004455667788|synthetic-intuit-user/);
+    assert.equal(blocked.button('Preview import'), undefined);
+    assert.deepEqual(view.requests, []);
   }
 });
 

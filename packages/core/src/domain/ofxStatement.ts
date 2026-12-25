@@ -1,6 +1,6 @@
 type Element = { name: string; line: number; value: string; children: Element[] };
 
-const malformed = () => new Error('This OFX or QFX statement is incomplete or malformed. Download it again from your bank.');
+const malformed = () => new Error('This OFX, QFX or QBO statement is incomplete or malformed. Download it again from your bank.');
 const unsupported = () => new Error('Choose one posted bank or credit card statement. Investment, pending and correction files are unsupported.');
 const multiple = () => new Error('This file contains more than one statement. Export one account at a time.');
 const tooMany = () => new Error('This statement has too many transactions. Export a shorter date range.');
