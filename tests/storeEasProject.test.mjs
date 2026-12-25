@@ -55,6 +55,13 @@ test('binds the Expo project independently of native push', () => {
   assert.deepEqual(config({ MINTEA_EAS_PROJECT_ID: projectId }, linked), linked);
 });
 
+test('a stale push marker cannot enable enrollment on a disabled or conflicting build', () => {
+  const stale = { ...expo, extra: { nativePushProjectId: otherId } };
+  for (const flags of [{}, { EXPO_PUBLIC_MINTEA_NATIVE_PUSH: 'false' }, {
+    EXPO_PUBLIC_MINTEA_NATIVE_PUSH: 'true', EXPO_PUBLIC_MINTEA_PUSH_PROJECT_ID: projectId,
+  }]) assert.throws(() => config(flags, stale), /embedded push project/);
+});
+
 test('rejects malformed EAS bindings and conflicts', () => {
   for (const malformed of ['project-fixture', projectId + '\n']) {
     assert.throws(() => config({ MINTEA_EAS_PROJECT_ID: malformed }),

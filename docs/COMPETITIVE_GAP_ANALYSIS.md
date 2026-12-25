@@ -161,7 +161,7 @@ subset. The comparison does not certify equivalent coverage or a public release.
 |---|---|---|---|
 | Subscription cancellation concierge | Self-service provider guides, plain-text requests, cancellation records, and an optional generic calendar follow-up on web and phones. Users import the file themselves and confirm changes with providers. Advisory concierge starts disabled. [Assisted bills](ASSISTED_BILLS.md) | Absent | Premium — signature feature |
 | Bill negotiation | Self-service price and fee comparison, a downloadable request, and the same optional calendar follow-up. Staffed negotiation remains disabled pending provider and operator approval. [Guide follow-up](ASSISTED_BILLS.md#choose-a-calendar-follow-up) | Absent | Free to start, 35–60% success fee |
-| Credit score | Score source guidance, private manual histories grouped by bureau and model, score age and a separate export. Bureau-supplied scores and ongoing monitoring remain unavailable. [Credit center](CREDIT_CENTER.md) | Absent | Free |
+| Credit score | Official score-finding guidance, private manual histories with explicit dates grouped by bureau and model, score age and a separate export. Bureau-supplied scores and ongoing monitoring remain unavailable. [Credit center](CREDIT_CENTER.md) | Absent | Free |
 | Full credit report | Official consumer report, dispute, freeze and fraud resources with private review dates and an optional calendar file for a future check-in. In-app reports are fictional and test-only. Live bureau access pending | Absent | Premium — FICO 2, Experian |
 
 ### J · Account security and portability

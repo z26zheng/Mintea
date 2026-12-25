@@ -269,9 +269,9 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
   }
   if (path.startsWith('app/(auth)/')) {
     module['../../lib/useUnobscuredWindowHeight'] = load('lib/useUnobscuredWindowHeight.ts');
-    const { AuthDivider, AuthFrame, AuthNotice, AuthResourceLinks, AuthTextButton, dismissNativeAuthKeyboard } = load('components/auth/AuthFrame.tsx');
+    const { AuthDivider, AuthFrame, AuthNotice, AuthResourceLinks, AuthTextButton, dismissNativeAuthKeyboard, narrowAuthField } = load('components/auth/AuthFrame.tsx');
     Object.assign(module['../../components/auth/AuthFrame'], {
-      AuthDivider, AuthFrame: isolated('auth frame', AuthFrame), AuthNotice, AuthResourceLinks, AuthTextButton, dismissNativeAuthKeyboard,
+      AuthDivider, AuthFrame: isolated('auth frame', AuthFrame), AuthNotice, AuthResourceLinks, AuthTextButton, dismissNativeAuthKeyboard, narrowAuthField,
     });
   }
   if (path === 'app/(auth)/sign-in.tsx') {
@@ -773,7 +773,7 @@ test('ordinary phone sign-in keeps email first and surfaces configured Google be
   for (const [width, height, fontScale] of [[320, 568, 1], [390, 844, 1], [320, 568, 2]]) {
     const screen = view('app/(auth)/sign-in.tsx', { platform: 'web', width, height, fontScale });
     screen.render();
-    assert.ok(screen.classes.includes('mt-3 gap-2.5'));
+    assert.ok(screen.classes.includes('mt-[12px] gap-[10px]'));
     assert.deepEqual([...screen.fields.keys()], ['Email address', 'Password']);
     const order = [...screen.actions.keys()];
     assert.deepEqual(order.slice(0, 7), [
@@ -782,7 +782,7 @@ test('ordinary phone sign-in keeps email first and surfaces configured Google be
     ]);
     for (const label of ['Forgot your password?', 'Resend confirmation']) {
       const target = screen.tapTargets.find(({ children }) => children?.props?.children === label);
-      assert.match(target.className, /min-h-11.*web:basis-32 web:grow web:shrink/);
+      assert.match(target.className, /min-h-11.*web:basis-\[128px\] web:grow web:shrink/);
     }
     assertAuthResources(screen);
     screen.fields.get('Email address').onChangeText('reader@example.test');
@@ -805,7 +805,8 @@ test('ordinary phone sign-in keeps email first and surfaces configured Google be
     screen.render();
     const order = [...screen.actions.keys()];
     assert.ok(order.indexOf('Create an account') < order.indexOf('Continue with Google'));
-    assert.ok(!screen.classes.includes('mt-3 gap-2.5'));
+    assert.ok(!screen.classes.includes('mt-[12px] gap-[10px]'));
+    assert.equal(screen.fields.get('Email address').className, '');
   }
 });
 
@@ -816,8 +817,17 @@ test('narrow web signup keeps the email, password and provider controls in order
   screen.actions.get('Create an account').onPress();
   screen.render();
   assert.deepEqual(screen.headingLabels, ['Create your account']);
-  assert.ok(screen.classes.includes('mt-3 gap-2.5'));
+  assert.ok(screen.classes.includes('mt-[12px] gap-[10px]'));
+  assert.ok(screen.classes.some((value) => value?.includes('text-[calc(16px_+_0.75rem)] leading-[1.1]')));
+  assert.ok(screen.classes.includes('flex-row flex-wrap items-center justify-between gap-[8px]'));
   assert.deepEqual([...screen.fields.keys()], ['Email address', 'Create password']);
+  for (const name of ['Email address', 'Create password']) {
+    assert.match(screen.fields.get(name).className, /web:\[&_input\]:!min-h-\[48px\].*web:\[&_input\]:!py-\[4px\]/);
+  }
+  const home = screen.tapTargets.find(({ accessibilityLabel }) => accessibilityLabel === 'Home');
+  const reveal = screen.tapTargets.find(({ accessibilityLabel }) => accessibilityLabel === 'Show create password');
+  assert.match(home.className, /min-h-\[44px\] min-w-\[44px\]/);
+  assert.match(reveal.className, /min-h-\[48px\] min-w-\[48px\]/);
   const order = [...screen.actions.keys()];
   assert.deepEqual(order.slice(0, 5), ['Home', 'Show create password', 'Create account', 'Continue with Google', 'Sign in']);
   assertAuthResources(screen);

@@ -8,7 +8,7 @@ import {
 } from '@mintea/core';
 import { CreditReportSession } from '../components/credit/CreditReportSession';
 import { CreditReports } from '../components/credit/CreditReports';
-import { CreditScores } from '../components/credit/CreditScores';
+import { CreditScoreHelp, CreditScores } from '../components/credit/CreditScores';
 import { RequireAuth } from '../components/RequireAuth';
 import { Button, ErrorNotice, Loading, ModalHeader, Screen } from '../components/ui';
 import { useAuth } from '../lib/auth';
@@ -271,7 +271,10 @@ function CreditWorkspace({ viewer, navigation }: { viewer: string; navigation: C
           <View className={twoColumns ? 'min-w-0 flex-[1.35] gap-4' : 'gap-4'}>
             {journal ? <CreditScores journal={journal} navigation={navigation} busy={busy} commit={run} download={() => run(null)} checkLatest={checkLatest}
                 refreshNeeded={refreshNeeded} />
-              : readState !== 'loading' && !reading ? <ErrorNotice message="Your score history couldn’t load. The official report links are still available." onRetry={refresh} />
+              : readState !== 'loading' && !reading ? <>
+                  <ErrorNotice message="Your score history couldn’t load. The score guide and official report links are still available." onRetry={refresh} />
+                  <CreditScoreHelp />
+                </>
               : <Loading label="Opening your credit history…" />}
           </View>
           <View className={twoColumns ? 'min-w-0 flex-1 gap-4' : 'gap-4'}>

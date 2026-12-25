@@ -43,11 +43,38 @@ const enrollmentCode = ts.transpileModule(readFileSync(enrollmentSource, 'utf8')
   fileName: enrollmentSource.pathname, compilerOptions: { module: ts.ModuleKind.CommonJS },
 }).outputText;
 
-function loadEnrollmentAdapter(modules) {
+function loadEnrollmentAdapter(modules, env = {}) {
   const exports = {};
-  new Function('require', 'exports', 'process', enrollmentCode)((id) => modules[id], exports, { env: {} });
+  new Function('require', 'exports', 'process', enrollmentCode)((id) => modules[id], exports, { env });
   return exports;
 }
+
+test('native push uses the verified package marker even when Metro and prebuild settings differ', () => {
+  const project = firstDelivery, other = secondDelivery;
+  const metroOn = { EXPO_PUBLIC_MINTEA_NATIVE_PUSH: 'true', EXPO_PUBLIC_MINTEA_PUSH_PROJECT_ID: project };
+  for (const OS of ['ios', 'android']) {
+    function binding(extra, runtime, env, executionEnvironment = 'standalone') {
+      const constants = { expoConfig: { extra }, easConfig: { projectId: runtime }, executionEnvironment };
+      return loadEnrollmentAdapter({
+        'expo-constants': { __esModule: true, default: constants, ExecutionEnvironment: { StoreClient: 'store' } },
+        'expo-crypto': {}, 'expo-secure-store': {}, 'react-native': { Platform: { OS } },
+        'expo-notifications': {}, './nativePushState': nativePushState,
+      }, env).pushProjectId;
+    }
+    const active = { nativePushProjectId: project, eas: { projectId: project } };
+    assert.equal(binding(active, project, {}), project);
+    assert.equal(binding(active, undefined, { EXPO_PUBLIC_MINTEA_NATIVE_PUSH: 'false' }), project);
+    assert.equal(binding(active, project, { ...metroOn, EXPO_PUBLIC_MINTEA_PUSH_PROJECT_ID: other }), project);
+    assert.equal(binding({ eas: active.eas }, project, metroOn), null);
+    assert.equal(binding({ nativePushProjectId: project }, project, metroOn), null);
+    assert.equal(binding(active, other, metroOn), null);
+    assert.equal(binding(active, project, metroOn, 'store'), null);
+    assert.equal(binding({ ...active, eas: { projectId: other } }, project, metroOn), null);
+    for (const bad of [null, true, [project], 'not-a-project', '']) {
+      assert.equal(binding({ nativePushProjectId: bad, eas: { projectId: bad } }, bad, metroOn), null);
+    }
+  }
+});
 
 test('native notification preflight recognizes Android app and channel settings without prompting', async () => {
   const platform = { OS: 'android' };

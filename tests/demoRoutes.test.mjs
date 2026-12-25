@@ -27,7 +27,7 @@ import { reviewRemovedAccountsCommand, workspaceCommands } from '../apps/mintea/
 import { cashFlowBars } from '../apps/mintea/lib/overview.ts';
 import * as budget from '../packages/core/src/domain/budget.ts';
 import * as dates from '../packages/core/src/domain/dates.ts';
-import { creditReportSite } from '../packages/core/src/domain/creditJournal.ts';
+import { creditReportSite, creditScoreGuideSite } from '../packages/core/src/domain/creditJournal.ts';
 import * as money from '../packages/core/src/domain/money.ts';
 import * as planning from '../packages/core/src/domain/planning.ts';
 import { addBillDays, addBillMonths, recurringTotals } from '../packages/core/src/domain/recurring.ts';
@@ -40,7 +40,7 @@ const Wrapper = ({ children }) => children;
 const theme = { useTheme: () => ({ colors: {}, isDark: false }) };
 const recoveryResources = { PublicResourceLink: ({ href, label }) => createElement('a', { href }, label) };
 const billGuideComponents = {
-  '@mintea/core': { creditReportSite },
+  '@mintea/core': { creditReportSite, creditScoreGuideSite },
   'expo-constants': { __esModule: true, default: {} },
   '../lib/simplefin': { allowsSimplefinActivity },
   './BillProviderDirectory': {
@@ -1401,11 +1401,68 @@ test('score guidance is public and only offers a private journal link to a verif
       '../lib/theme': theme, '../lib/useDismiss': { useDismiss: () => empty }, '../lib/workspaceCommands': { workspaceCommands },
       './ui': { DecorativeIcon: empty }, './PublicResources': { ...recoveryResources, PublicResourceHeader: empty, PublicSupportContact: empty },
       ...billGuideComponents,
+      './credit/CreditParts': { OfficialLink: ({ url, label }) => { links.push(url); return label; } },
     });
     const html = renderToStaticMarkup(createElement(Guide, { kind: 'help' }));
+    assert.match(html, /Where to get credit scores · CFPB/);
+    assert.ok(links.includes('https://www.consumerfinance.gov/ask-cfpb/where-can-i-get-my-credit-scores-en-316/'));
     assert.match(html, /Where can I find my credit score.*bank or credit card app.*does not pull your credit file/s);
     assert.equal(links.includes('/credit'), state === 'verified', state);
     assert.ok(!links.includes(creditReportSite));
+  }
+});
+
+test('a direct Help topic brings its answer into view once without overriding a later search', () => {
+  for (const os of ['web', 'ios', 'android']) {
+    const focused = [], scrolls = [], effects = [], frames = [];
+    const doc = { body: {}, activeElement: null, search: {} };
+    doc.activeElement = doc.body;
+    const question = {
+      focus: (opts) => { focused.push(opts); doc.activeElement = question; },
+      scrollIntoView: (opts) => scrolls.push(opts),
+      measureLayout: (container, measured) => { assert.equal(container, content); measured(0, 510); },
+    };
+    const content = { contains: (node) => node === doc.search };
+    const native = {
+      Platform: { OS: os }, ScrollView: 'ScrollView', View: 'View', KeyboardAvoidingView: pass, TextInput: 'TextInput',
+      Text: 'Text', Pressable: 'Pressable', useWindowDimensions: () => ({ width: 320, fontScale: 1 }),
+      AccessibilityInfo: { sendAccessibilityEvent: (node, event) => { assert.equal(node, question); focused.push(event); } },
+    };
+    const { Guide } = loadRoute('components/Guide.tsx', {
+      react: { useCallback: (fn) => fn, useMemo: (fn) => fn(), useId: () => 'guide',
+        useRef: (current) => ({ current }), useState: (value) => [value, empty], useLayoutEffect: empty },
+      'expo-router': { useFocusEffect: (effect) => effects.push(effect), Link: pass, useLocalSearchParams: () => ({ topic: 'credit-score' }) },
+      'react-native': native, 'react-native-safe-area-context': { SafeAreaView: pass },
+      '../lib/auth': { useAuth: unexpected }, '../lib/guideTopics': guideTopics, '../lib/publicResources': publicResources,
+      '../lib/formKeyboard': formKeyboard, '../lib/routeModal': { useRememberRouteModal: () => empty },
+      '../lib/supabase': { isSupabaseConfigured: false }, '../lib/theme': theme, '../lib/useDismiss': { useDismiss: () => empty },
+      '../lib/workspaceCommands': { workspaceCommands }, './ui': { DecorativeIcon: empty },
+      './PublicResources': { ...recoveryResources, PublicResourceHeader: empty, PublicSupportContact: empty },
+      ...billGuideComponents, './credit/CreditParts': { OfficialLink: empty },
+    }, { document: doc, requestAnimationFrame: (fn) => frames.push(fn), cancelAnimationFrame: empty });
+    const mount = () => {
+      const view = Guide({ kind: 'help' });
+      const tree = view.type(view.props);
+      findElement(tree, 'Text', (props) => props['aria-level'] === 1).props.ref.current = { focus: unexpected };
+      findElement(tree, 'ScrollView').props.ref.current = { scrollTo: (opts) => scrolls.push(opts) };
+      findElement(tree, 'View', (props) => !!props.ref).props.ref.current = content;
+      findElement(tree, 'Pressable', (props) => props['aria-expanded']).props.ref(question);
+      const enter = effects[0];
+      enter();
+      frames.shift()();
+      enter();
+      assert.equal(frames.length, 0);
+      effects.length = 0;
+    };
+    mount();
+    assert.deepEqual(focused, os === 'web' ? [{ preventScroll: true }] : ['focus']);
+    assert.deepEqual(scrolls, os === 'web' ? [{ block: 'start', behavior: 'instant' }] : [{ y: 510, animated: false }]);
+    if (os === 'web') {
+      doc.activeElement = doc.search;
+      mount();
+      assert.equal(scrolls.length, 1);
+      assert.equal(doc.activeElement, doc.search);
+    }
   }
 });
 
@@ -2030,6 +2087,19 @@ function loadLanding(overrides = {}, globals = {}) {
     ...overrides,
   }, globals).LandingPage;
 }
+
+test('narrow Welcome balances text scaling with reachable account and demo controls', () => {
+  const css = readFileSync(new URL('../apps/mintea/landing.css', import.meta.url), 'utf8');
+  const phone = css.split('@media (max-width: 700px)')[1].split('@media (max-width: 580px)')[0];
+  const smallPhone = css.split('@media (max-width: 375px)')[1].split('@media (max-height: 498px)')[0];
+  assert.match(phone, /\.mt-account \.mt-pill \{ min-height: 44px; font-size: calc\([^}]+rem\)/);
+  assert.match(phone, /\.mintea-landing \.mt-green \{ min-height: 50px; font-size: calc\([^}]+rem\)/);
+  assert.match(phone, /\.mt-intro p \{ font-size: max\([^}]+rem\)/);
+  assert.match(smallPhone, /\.mt-hero h1 \{ font-size: max\(clamp\([^)]*vw[^)]*\), calc\([^)]*rem\)\)/);
+  const welcome = renderToStaticMarkup(createElement(loadLanding()));
+  assert.match(welcome, /<header[^>]*>.*?href="\/sign-in"[^>]*>Sign in.*?href="\/sign-in\?mode=sign-up"[^>]*>Start free/);
+  assert.match(welcome, /<h1 id="headline">.*?<\/h1>.*?href="\/preview"[^>]*>Try the demo/);
+});
 
 test('the signed-out marketing page publishes About and its public routes only with a validated publisher and mailbox', () => {
   const page = (publisherName, email) => {

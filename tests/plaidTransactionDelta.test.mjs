@@ -132,7 +132,13 @@ test('transaction failures keep incomplete balances outstanding through repeated
   assert.equal(needsReconnect.balancesUnresolved, true);
   assert.deepEqual(plaidAccountRefreshFeedback(skipped, needsReconnect), warning);
 
-  const complete = plaidAccountRefreshFeedback({ connectionsAttempted: 2, balanceRefreshes: 2 }, warning);
+  // A disconnect can invalidate one of the two receipts after a provider read.
+  const rejected = plaidAccountRefreshFeedback({ connectionsAttempted: 2, transactionsSynced: 2,
+    balanceRefreshes: 1, balanceRefreshesSkipped: 0 }, warning);
+  assert.equal(rejected.balancesUnresolved, true);
+  assert.equal(rejected.notice.severity, 'warning');
+  assert.deepEqual(plaidAccountRefreshFeedback(skipped, rejected), warning);
+  const complete = plaidAccountRefreshFeedback({ connectionsAttempted: 2, balanceRefreshes: 2 }, rejected);
   assert.equal(complete.notice, null);
   assert.equal(complete.balancesUnresolved, false);
   assert.equal(plaidAccountRefreshFeedback(skipped, complete).notice.severity, 'info');

@@ -15,6 +15,7 @@ import {
 
 import { useAuth } from "../../lib/auth";
 import { PendingMergeDisconnects } from "../../components/PendingMergeDisconnects";
+import { useRouteModal } from "../../lib/routeModal";
 import { useDismiss } from "../../lib/useDismiss";
 import { useAccountOutcome } from "../../lib/accountAccessBoundary";
 import { AccountOutcomeNotice } from "../../components/accounts/AccountOutcomeNotice";
@@ -57,6 +58,7 @@ function accountIds(
 function DuplicateAccounts() {
   const { client, session } = useAuth();
   const router = useRouter();
+  const openModal = useRouteModal();
   const dismiss = useDismiss("/(tabs)/accounts");
   const queryClient = useQueryClient();
   const { revision, report } = useAccountOutcome();
@@ -155,6 +157,7 @@ function DuplicateAccounts() {
     return (
       <Screen maxWidth="5xl">
         <ModalHeader
+          titleRef={heading}
           title="Duplicate accounts"
           subtitle="Prevent balances and activity from being counted twice"
           onClose={() => dismiss()}
@@ -168,6 +171,7 @@ function DuplicateAccounts() {
     return (
       <Screen maxWidth="5xl">
         <ModalHeader
+          titleRef={heading}
           title="Duplicate accounts"
           subtitle="Prevent balances and activity from being counted twice"
           onClose={() => dismiss()}
@@ -206,7 +210,8 @@ function DuplicateAccounts() {
               scope={{ readerId, householdId }} timeZone={profile.data.timezone}
               ready={!accounts.isFetching && !accounts.isPlaceholderData && !profile.isFetching}
               refresh={() => { void accounts.refetch(); void profile.refetch(); }}
-              openActivity={(id) => router.push({ pathname: "/account/activity/[id]", params: { id } })} />
+              openActivity={(id, opener) =>
+                openModal({ pathname: "/account/activity/[id]", params: { id } }, opener, () => heading.current)} />
           ) : null}
           {candidates.length > 0 ? (
             <Text accessibilityRole="header" aria-level={2} className="px-1 text-lg font-semibold text-ink-900 dark:text-ink-50">

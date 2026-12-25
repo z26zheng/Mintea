@@ -3,6 +3,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import test from 'node:test';
 
 import { PGlite } from '@electric-sql/pglite';
+import { release } from '../scripts/verify-production-readiness.mjs';
 
 const migrations = new URL('../supabase/migrations/', import.meta.url);
 const reversalMigration = '20261224060000_reverse_private_goal_contribution.sql';
@@ -857,7 +858,7 @@ test('scoped private goal writes lock and verify the reader and household withou
         has_function_privilege('anon', $1, 'EXECUTE') as anon, has_function_privilege('service_role', $1, 'EXECUTE') as worker`, [signature]);
       assert.deepEqual(grants, { reader, anon: false, worker: false });
     }
-    assert.deepEqual((await db.query('select public.mintea_release_version() as version')).rows, [{ version: '20261225083000' }]);
+    assert.deepEqual((await db.query('select public.mintea_release_version() as version')).rows, [{ version: release }]);
   });
 });
 

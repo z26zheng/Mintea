@@ -1,11 +1,17 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, Platform, Pressable, Text, TextInput, View } from 'react-native';
+import { AccessibilityInfo, AppState, Platform, Pressable, Text, TextInput, View } from 'react-native';
+import { useNavigation } from 'expo-router';
 import { formatFullDate } from '@mintea/core';
+import { useAccountAccess } from '../../lib/accountAccessBoundary';
 import { useAuth } from '../../lib/auth';
 import {
   accessDeadline, creditOperations, progressMessage, sameReport, type CreditSource, type CreditStatus, type ReportProgress,
 } from '../../lib/creditAccess';
+import { useDeviceLock } from '../../lib/deviceLock';
+import { deviceLockCoversSession } from '../../lib/deviceLockState';
+import { watchBrowserFileHandoff } from '../../lib/fileHandoff';
 import { saveReceiptFile } from '../../lib/receiptFile';
+import { withQueryDeadline } from '../../lib/requestDeadline';
 import { Button, Card, DecorativeIcon, Field } from '../ui';
 import { CreditOptions, detail, emphasis, OfficialLink, ring, Section } from './CreditParts';
 
@@ -41,6 +47,9 @@ function Summary({ report }: { report: Report }) {
 
 export function CreditReportSession({ viewer, reveal }: { viewer: string; reveal: (element: Text | null) => void }) {
   const { client, isCurrentSession } = useAuth();
+  const { monitor, status: accountStatus } = useAccountAccess() ?? {};
+  const device = useDeviceLock();
+  const navigation = useNavigation();
   const [status, setStatus] = useState<CreditStatus | null>(null);
   const [busy, setBusy] = useState<Action | null>(null);
   const [consent, setConsent] = useState(false);
@@ -52,6 +61,7 @@ export function CreditReportSession({ viewer, reveal }: { viewer: string; reveal
   const [report, setReport] = useState<Report | null>(null);
   const [now, setNow] = useState(Date.now);
   const [operations] = useState(creditOperations);
+  const checkPendingPdf = useRef<(() => boolean) | null>(null);
   const heading = useRef<Text>(null);
   const codeInput = useRef<TextInput>(null);
   const [focus, setFocus] = useState(0);
@@ -59,6 +69,7 @@ export function CreditReportSession({ viewer, reveal }: { viewer: string; reveal
 
   // No private response or verification code survives a route or visibility change.
   useLayoutEffect(() => () => operations.cancel(), [operations]);
+  useLayoutEffect(() => { checkPendingPdf.current?.(); });
   useLayoutEffect(() => {
     if (!focus) return;
     const frame = requestAnimationFrame(() => {
@@ -162,12 +173,81 @@ export function CreditReportSession({ viewer, reveal }: { viewer: string; reveal
     return () => { clearTimeout(timer); clearTimeout(timeout); request?.cancel(); };
   }, [report, status, expired, busy, operations, read, lostAccess]);
 
+  async function downloadPdf(grant: CreditStatus, requestSignal: AbortSignal) {
+    if (!monitor || !grant.id || grant.phase !== 'available' || grant.mode !== 'spinwheel-sandbox') return false;
+    const { revision } = monitor.getSnapshot();
+    const resume = device?.getSnapshot().nativeResumeGeneration;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const browser = Platform.OS === 'web';
+    let verified: CreditStatus | null = null;
+    const retire = () => controller.abort();
+    const isCurrent = () => {
+      if (signal.aborted) return false;
+      const account = monitor.getSnapshot();
+      const lock = device?.getSnapshot();
+      const foreground = browser ? document.visibilityState === 'visible' : AppState.currentState === 'active';
+      if (requestSignal.aborted || !foreground || !navigation.isFocused() || !isCurrentSession() ||
+          account.status !== 'ready' || account.revision !== revision || accessDeadline(grant) <= Date.now() ||
+          (verified && accessDeadline(verified) <= Date.now()) || (lock &&
+            (lock.appState !== 'active' || lock.nativeResumeGeneration !== resume || deviceLockCoversSession(lock, viewer)))) retire();
+      return !signal.aborted;
+    };
+    if (!isCurrent()) return false;
+
+    checkPendingPdf.current = isCurrent;
+    requestSignal.addEventListener('abort', retire, { once: true });
+    const stopBlur = navigation.addListener('blur', retire);
+    const stopAccount = monitor.subscribe(isCurrent);
+    const stopBrowser = browser ? watchBrowserFileHandoff(controller) : undefined;
+    if (browser) window.addEventListener('pagehide', retire);
+    const native = browser ? undefined : AppState.addEventListener('change', (state) => {
+      if (state !== 'active') retire();
+    });
+    let watching = true;
+    const stopWatching = () => {
+      if (!watching) return;
+      watching = false;
+      if (checkPendingPdf.current === isCurrent) checkPendingPdf.current = null;
+      requestSignal.removeEventListener('abort', retire);
+      signal.removeEventListener('abort', stopWatching);
+      stopBlur();
+      stopAccount();
+      stopBrowser?.();
+      if (browser) window.removeEventListener('pagehide', retire);
+      native?.remove();
+    };
+    signal.addEventListener('abort', stopWatching, { once: true });
+
+    try {
+      if (!isCurrent()) return false;
+      const { data, error } = await withQueryDeadline(signal, (requestSignal) =>
+        client.functions.invoke<Blob>('credit-report', {
+          body: { viewer, action: 'pdf', id: grant.id }, signal: requestSignal,
+        }), 'Couldn’t prepare this file.');
+      if (!isCurrent()) return false;
+      if (error || !(data instanceof Blob)) throw new Error('Unavailable');
+      return await saveReceiptFile('mintea-test-credit.pdf', data, 'application/pdf', isCurrent, async (verifySignal) => {
+        if (verifySignal.aborted || !isCurrent()) return;
+        const latest = await read(verifySignal);
+        if (verifySignal.aborted || !isCurrent()) return;
+        if (!sameReport(grant, latest, Date.now())) throw new Error('Unavailable');
+        verified = latest;
+      }, { signal, timeoutMs: 12_000, onHandoff: stopWatching });
+    } catch (problem) {
+      if (signal.aborted) return false;
+      throw problem;
+    } finally {
+      stopWatching();
+    }
+  }
+
   const perform = async (action: Action) => {
     if (action === 'connect' && (!source || !consent)) return;
+    if (action === 'pdf' && (!status || !report)) return;
     const request = operations.start(action === 'revoke' ? 'withdraw' : 'action');
     if (!request) return;
     const { signal, current } = request;
-    const fresh = () => current() && !!status && accessDeadline(status) > Date.now();
     const confirmRemoval = (next: CreditStatus) => {
       if (action !== 'revoke') return false;
       setExpanded(false);
@@ -192,26 +272,20 @@ export function CreditReportSession({ viewer, reveal }: { viewer: string; reveal
     try {
       let fetched: Report | null = null;
       let progress: ReportProgress | undefined;
-      if (action !== 'status') {
+      if (action === 'pdf') {
+        if (!status || !await downloadPdf(status, signal) || !current()) return;
+      } else if (action !== 'status') {
         const body = action === 'connect' ? { bureau: source, disclosure }
           : action === 'verify' ? { id: status?.id, code }
           : action === 'pull' ? { id: status?.id, bureau: status?.bureau, disclosure }
           : { id: status?.id };
-        const result = await client.functions.invoke<{ report?: Report; reportState?: ReportProgress; closing?: boolean } | Blob>('credit-report', {
+        const result = await client.functions.invoke<{ report?: Report; reportState?: ReportProgress; closing?: boolean }>('credit-report', {
           body: { ...body, viewer, action }, signal,
         });
         if (result.error || !result.data) throw new Error('Session changed');
         if (!current()) return;
-        if (action === 'pdf') {
-          if (!(result.data instanceof Blob) || !fresh()) throw new Error('Unavailable');
-          const check = await read(signal);
-          if (!current() || !sameReport(status, check, Date.now())) throw new Error('Unavailable');
-          await saveReceiptFile('mintea-test-credit.pdf', result.data, 'application/pdf', () =>
-            fresh() && accessDeadline(check) > Date.now() && isCurrentSession());
-        } else if (!(result.data instanceof Blob)) {
-          fetched = result.data.report ?? null;
-          progress = result.data.reportState;
-        }
+        fetched = result.data.report ?? null;
+        progress = result.data.reportState;
       }
       const next = await read(signal);
       if (!current()) return;
@@ -299,7 +373,8 @@ export function CreditReportSession({ viewer, reveal }: { viewer: string; reveal
             <Summary report={report} />
             {!sample ? <>
               <Text className={detail}>A saved PDF includes the full test file. Closing this session won’t remove downloaded copies.</Text>
-              <Button label="Save full test report" variant="secondary" loading={busy === 'pdf'} disabled={!!busy} onPress={() => void perform('pdf')} />
+              <Button label="Save full test report" variant="secondary" loading={busy === 'pdf'}
+                disabled={!!busy || accountStatus !== 'ready'} onPress={() => void perform('pdf')} />
             </> : null}
           </>
         ) : <Button variant="secondary" label="Read existing test report" loading={busy === 'read'} disabled={!!busy} onPress={() => void perform('read')} />
