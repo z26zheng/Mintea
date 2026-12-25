@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { AccessibilityInfo, Platform, Pressable, Text, View } from 'react-native';
 import {
   ANNUAL_RENEWAL_REVIEW_DAYS, SUBSCRIPTION_REVIEW_DAYS, addBillDays, formatCompactDate, formatExactMoney, formatFullDate, formatMoney,
@@ -18,6 +18,8 @@ import { Button, Card, DecorativeIcon, IconBadge, Money, SegmentedControl } from
 
 type Agenda = ReturnType<typeof subscriptionReviewAgenda>;
 type SubscriptionFilter = 'review' | 'active' | 'ended';
+export type AmbiguousRenewalTarget = Pick<BillEvent, 'date' | 'nominalDate'> & { billId: string };
+type AmbiguousRenewalReview = { events: readonly BillEvent[]; open: (event: BillEvent) => void };
 type ReviewActions = {
   onEdit: (bill: VisibleBill) => void;
   onComparePrices: (bill: VisibleBill) => void;
@@ -40,16 +42,30 @@ const reasonLabels: Record<SubscriptionReviewReason, string> = {
 };
 const subdued = 'text-sm leading-5 text-ink-600 dark:text-ink-300';
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-500';
+const RENEWAL_PAGE_SIZE = 3;
 
-export function SubscriptionSpendingReview({ history, busy, onOpenPayment, paymentReview }: {
+export function SubscriptionSpendingReview({ history, busy, onOpenPayment, paymentReview,
+  ambiguousRenewalReview, initialAmbiguousRenewal, spendingTrigger, renewalTrigger }: {
   history?: SubscriptionSpendingHistory | undefined; busy: boolean; onOpenPayment: (id: string) => void;
   paymentReview?: BillActions['paymentReview'];
+  ambiguousRenewalReview?: AmbiguousRenewalReview | undefined;
+  initialAmbiguousRenewal?: AmbiguousRenewalTarget | undefined;
+  spendingTrigger?: RefObject<View | null>;
+  renewalTrigger?: RefObject<View | null>;
 }) {
   const { colors } = useTheme();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(Boolean(initialAmbiguousRenewal));
   const [selectedMonth, setSelectedMonth] = useState<string>();
   const [expanded, setExpanded] = useState<string>();
   const [showReview, setShowReview] = useState(false);
+  const [showAmbiguous, setShowAmbiguous] = useState(Boolean(initialAmbiguousRenewal));
+  const ambiguousId = useId();
+  const ambiguityFocus = useInlineFocus();
+  const ambiguous = ambiguousRenewalReview?.events ?? [];
+  const returnIndex = initialAmbiguousRenewal ? ambiguous.findIndex(({ bill, date, nominalDate }) =>
+    bill.id === initialAmbiguousRenewal.billId && date === initialAmbiguousRenewal.date &&
+    nominalDate === initialAmbiguousRenewal.nominalDate) : -1;
+  const [ambiguousLimit, setAmbiguousLimit] = useState(Math.max(RENEWAL_PAGE_SIZE, returnIndex + 1));
   const pending = useMemo(() => paymentReview
     ? [...paymentReview.dates.values()].flat()
       .flatMap((event) => event.reviewableDetectedPayment && !event.reviewedPaymentMatch
@@ -59,6 +75,8 @@ export function SubscriptionSpendingReview({ history, busy, onOpenPayment, payme
   if (!history) return null;
   const { months } = history;
   const reviewLabel = `${pending.length} ${pending.length === 1 ? 'payment' : 'payments'} to review`;
+  const ambiguousLabel = `${ambiguous.length} ${ambiguous.length === 1 ? 'renewal' : 'renewals'} with possible matches`;
+  const reviewSummary = [pending.length ? reviewLabel : '', ambiguous.length ? ambiguousLabel : ''].filter(Boolean).join(' · ');
   const index = Math.max(0, months.findIndex(({ month }) => month === selectedMonth));
   const month = months[index];
   function showMonth(next: number) {
@@ -68,13 +86,13 @@ export function SubscriptionSpendingReview({ history, busy, onOpenPayment, payme
 
   return (
     <Card className="overflow-hidden">
-      <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} aria-expanded={open}
-        onPress={() => { setOpen(!open); setExpanded(undefined); setShowReview(false); }}
+      <Pressable ref={spendingTrigger} accessibilityRole="button" accessibilityState={{ expanded: open }} aria-expanded={open}
+        onPress={() => { setOpen(!open); setExpanded(undefined); setShowReview(false); setShowAmbiguous(false); }}
         className={`min-h-14 flex-row items-center gap-3 px-4 py-3 hover:bg-ink-50 dark:hover:bg-ink-800 sm:px-5 ${focus}`}>
         <IconBadge name="receipt-outline" size={38} />
         <View className="min-w-0 flex-1 gap-0.5">
           <Text className="text-base font-semibold text-ink-900 dark:text-ink-50">Posted subscription spending</Text>
-          <Text className={subdued}>{pending.length && !open ? reviewLabel : 'Review verified payments by month.'}</Text>
+          <Text className={subdued}>{!open && reviewSummary ? reviewSummary : 'Review verified payments by month.'}</Text>
         </View>
         <DecorativeIcon name={open ? 'chevron-up' : 'chevron-down'} size={17} color={colors.textMuted} />
       </Pressable>
@@ -99,6 +117,35 @@ export function SubscriptionSpendingReview({ history, busy, onOpenPayment, payme
                 onPress={() => paymentReview.open(event)} />;
             })}
           </> : null}
+        </View> : null}
+        {ambiguous.length > 0 && ambiguousRenewalReview ? <View className="gap-2 rounded-lg border border-ink-200 p-3 dark:border-ink-700">
+          <Pressable accessibilityRole="button" accessibilityLabel={ambiguousLabel} accessibilityState={{ expanded: showAmbiguous }}
+            aria-expanded={showAmbiguous} aria-controls={showAmbiguous ? ambiguousId : undefined}
+            onPress={() => setShowAmbiguous(!showAmbiguous)} className={`min-h-11 justify-center rounded-lg ${focus}`}>
+            <Text className="font-semibold text-mint-800 dark:text-mint-300">{ambiguousLabel}</Text>
+          </Pressable>
+          {showAmbiguous ? <View nativeID={ambiguousId} className="gap-1">
+            <Text className={subdued}>More than one posted payment could match each renewal below. Verified totals exclude these possible matches.</Text>
+            {ambiguous.slice(0, ambiguousLimit).map((event, index) => {
+              const key = `${event.bill.id}/${event.nominalDate}`;
+              const due = formatFullDate(event.date);
+              const original = event.date !== event.nominalDate ? ` · Originally due ${formatFullDate(event.nominalDate)}` : '';
+              const label = `${event.bill.name} · Due ${due}${original}`;
+              return <Pressable key={key} ref={ambiguityFocus.target<View>(key, index === returnIndex ? renewalTrigger : undefined)}
+                accessibilityRole="button" accessibilityLabel={`View possible matches for ${label}`} disabled={busy}
+                accessibilityState={{ disabled: busy }} onPress={() => { if (!busy) ambiguousRenewalReview.open(event); }}
+                className={`min-h-11 flex-row items-center gap-2 rounded-lg px-2 hover:bg-ink-50 dark:hover:bg-ink-800 ${focus}`}>
+                <Text className="min-w-0 flex-1 text-sm font-medium text-mint-800 dark:text-mint-300 web:[overflow-wrap:anywhere]">{label}</Text>
+                <DecorativeIcon name="chevron-forward" size={16} color={colors.textMuted} />
+              </Pressable>;
+            })}
+            {ambiguousLimit < ambiguous.length ? <Button label="Show more renewals" variant="ghost" className="self-start"
+              onPress={() => {
+                const next = ambiguous[ambiguousLimit]!;
+                ambiguityFocus.request(`${next.bill.id}/${next.nominalDate}`);
+                setAmbiguousLimit(ambiguousLimit + RENEWAL_PAGE_SIZE);
+              }} /> : null}
+          </View> : null}
         </View> : null}
         {!month ? <Text className={subdued}>No verified posted subscription payments to show.</Text> : <>
           <Text accessibilityRole="header" aria-level={3} accessibilityLiveRegion="polite"
@@ -146,11 +193,13 @@ export function SubscriptionSpendingReview({ history, busy, onOpenPayment, payme
 export function SubscriptionReview({
   agenda, today, busy, estimates, completeHistory, initialExpanded, initialCharge, browseActive, canRestoreAnnual, onRestoreAnnual, onReviewAnnual,
   accounts, queue, onDismissDuplicate, onRestoreDuplicates, savingsScope, savingsReady = false, savingsFocused = false, headingRef, spendingHistory, paymentReview,
-  onRestorePrices, onKeepPrice, onShowRenewalDate, onExplore, cancellationGuide, ...actions
+  ambiguousRenewalReview, initialAmbiguousRenewal, onRestorePrices, onKeepPrice, onShowRenewalDate, onExplore, cancellationGuide, ...actions
 }: { agenda: Agenda; today: string; busy: boolean; completeHistory: boolean; initialExpanded?: string;
   browseActive?: boolean;
   spendingHistory?: SubscriptionSpendingHistory | undefined;
   paymentReview?: BillActions['paymentReview'];
+  ambiguousRenewalReview?: AmbiguousRenewalReview | undefined;
+  initialAmbiguousRenewal?: AmbiguousRenewalTarget | undefined;
   headingRef?: RefObject<Text | null>;
   cancellationGuide?: ReactNode;
   estimates?: { bills: VisibleBill[]; actions: BillActions; onTrackSubscription: (bill: VisibleBill) => void };
@@ -177,6 +226,9 @@ export function SubscriptionReview({
   const savingsTrigger = useRef<View>(null);
   const scheduleTrigger = useRef<View>(null);
   const chargeTrigger = useRef<View>(null);
+  const spendingTrigger = useRef<View>(null);
+  const renewalTrigger = useRef<View>(null);
+  const localHeading = useRef<Text>(null);
   const focusedTarget = useRef(false);
   const userId = savingsScope?.userId;
   const householdId = savingsScope?.householdId;
@@ -187,9 +239,10 @@ export function SubscriptionReview({
     ? agenda.upcoming.find((event) => event.bill.id === initialExpanded && event.date === initialCharge.date &&
       event.nominalDate === initialCharge.nominalDate) : undefined;
   useEffect(() => {
-    if (!initialExpanded || !savingsFocused || !savingsReady || focusedTarget.current) return;
+    if (!savingsFocused || focusedTarget.current || (!initialAmbiguousRenewal && (!initialExpanded || !savingsReady))) return;
     const frame = requestAnimationFrame(() => {
-      const target = chargeTrigger.current ?? scheduleTrigger.current;
+      const target = initialAmbiguousRenewal ? renewalTrigger.current ?? spendingTrigger.current ?? localHeading.current
+        : chargeTrigger.current ?? scheduleTrigger.current;
       focusedTarget.current = true;
       if (!target) return;
       if (Platform.OS === 'web') {
@@ -197,12 +250,13 @@ export function SubscriptionReview({
       } else AccessibilityInfo.sendAccessibilityEvent(target, 'focus');
     });
     return () => cancelAnimationFrame(frame);
-  }, [initialExpanded, savingsFocused, savingsReady]);
+  }, [initialAmbiguousRenewal, initialExpanded, savingsFocused, savingsReady]);
   const savingsOptions = useMemo(() => completeHistory && userId && householdId
     ? subscriptionSavingsOptions(agenda, { userId, householdId }, today) : [], [agenda, completeHistory, householdId, today, userId]);
   useEffect(() => { if (!savingsFocused || !userId || !householdId) setPlanning(false); }, [householdId, savingsFocused, userId]);
   const reviewFocus = useInlineFocus<'restore-prices' | 'restore-duplicates' | 'heading' | `schedule:${string}`>();
   function attachHeading(node: Text | null) {
+    localHeading.current = node;
     if (headingRef) headingRef.current = node;
     reviewFocus.target('heading')(node);
   }
@@ -315,7 +369,8 @@ export function SubscriptionReview({
       ) : null}
 
       <SubscriptionSpendingReview history={spendingHistory} busy={busy} onOpenPayment={actions.onOpenPayment}
-        paymentReview={paymentReview} />
+        paymentReview={paymentReview} ambiguousRenewalReview={ambiguousRenewalReview} initialAmbiguousRenewal={initialAmbiguousRenewal}
+        spendingTrigger={spendingTrigger} renewalTrigger={renewalTrigger} />
       {repeats}
     </>
   );
