@@ -2479,14 +2479,14 @@ test('Overview shows one amount before and after the first balance date, with ra
   const todayTrigger = { current: null };
   const earlierTrigger = { current: null };
   const actionKeys = new Map();
-  let firstBalanceScale = 1;
+  const firstViewport = { width: 320, height: 530, fontScale: 1 };
   const jsxRuntime = createRequire(import.meta.url)('react/jsx-runtime');
   const { TrendPanel } = loadOverview('TrendPanel.tsx', {
     'react/jsx-runtime': { ...jsxRuntime, jsxs(type, props, key) {
       if (props.ref === todayTrigger || props.ref === earlierTrigger) actionKeys.set(props.ref, key);
       return jsxRuntime.jsxs(type, props, key);
     } },
-    'react-native': { Platform: { OS: 'web' }, Text: pass, View: pass, useWindowDimensions: () => ({ width: 320, fontScale: firstBalanceScale }),
+    'react-native': { Platform: { OS: 'web' }, Text: pass, View: pass, useWindowDimensions: () => firstViewport,
       Pressable: ({ accessibilityLabel, children, onPress }) => {
         if (accessibilityLabel) actions.set(accessibilityLabel, onPress);
         const label = (Array.isArray(children) ? children[0] : children)?.props?.children;
@@ -2516,11 +2516,17 @@ test('Overview shows one amount before and after the first balance date, with ra
   const firstBalance = render();
   assert.match(firstBalance, /Current total.*\$4,321\.98.*Record a balance.*Update today’s balance.*View accounts/);
   assert.equal(firstBalance.match(/\$4,321\.98/g).length, 1);
-  firstBalanceScale = 2;
+  firstViewport.fontScale = 2;
   const enlarged = render();
   assert.doesNotMatch(enlarged, /Current total/);
   assert.match(enlarged, /\$4,321\.98.*Record a balance.*Update today’s balance.*View accounts/);
-  firstBalanceScale = 1;
+  Object.assign(firstViewport, { width: 660, height: 340, fontScale: 1 });
+  const landscape = render();
+  assert.doesNotMatch(landscape, /Current total/);
+  assert.match(landscape, /\$4,321\.98.*Record a balance.*Update today’s balance.*View accounts/);
+  firstViewport.height = 440;
+  assert.match(render(), /Current total/);
+  Object.assign(firstViewport, { width: 320, height: 530 });
   assert.doesNotMatch(firstBalance, /chart range|Latest assets|Add earlier balances/);
   const withEarlier = render({ earlierBalances: { ...props.earlierBalances, showAlongsideToday: true } });
   assert.match(withEarlier, /Update today’s balance.*Add earlier balances.*View accounts/);

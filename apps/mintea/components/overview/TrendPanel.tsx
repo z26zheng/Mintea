@@ -72,7 +72,7 @@ export function TrendPanel({
   allowPreview?: boolean;
 }) {
   const { colors } = useTheme();
-  const { fontScale: deviceScale, width: windowWidth } = useWindowDimensions();
+  const { fontScale: deviceScale, width: windowWidth, height: windowHeight } = useWindowDimensions();
   const [webTextScale, setWebTextScale] = useState(1);
   const fontScale = Math.max(1, deviceScale, webTextScale);
   const [localDisplay, setLocalDisplay] = useState(DEFAULT_TREND_DISPLAY);
@@ -86,7 +86,8 @@ export function TrendPanel({
   const readableWidth = (panelWidth || windowWidth || 0) / Math.max(1, fontScale);
   // With no history the Net worth heading already identifies the amount.
   // Preserve the recorded date or coverage explanation for every dated value.
-  const conciseStart = startingHistory && readableWidth < 380 && fontScale >= 1.5;
+  const shortLandscape = windowWidth > windowHeight && windowHeight / fontScale < 370;
+  const conciseStart = startingHistory && (shortLandscape || (readableWidth < 380 && fontScale >= 1.5));
   const small = readableWidth < 440;
   const narrow = readableWidth < 340;
   const plotHeight = panelWidth > 520 ? 183 : narrow ? 108 : small ? 123 : 154;
