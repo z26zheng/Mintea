@@ -12,7 +12,8 @@ import { useDismiss } from '../../lib/useDismiss';
 import { useAuth, useClient } from '../../lib/auth';
 import { useAccountAccess } from '../../lib/accountAccessBoundary';
 import { PendingVerification } from '../../components/auth/VerificationExit';
-import { FAMILY_SWITCH_RESUME, familyInviteDestination, familyInviteFromFragment, familySwitchDestination, normalizeInviteToken, readFamilyInvitationInput } from '../../lib/authFlow';
+import { FAMILY_SWITCH_RESUME, familyInviteDestination, familyInviteFromLinkParams, familySwitchDestination, normalizeInviteToken, readFamilyInvitationInput } from '../../lib/authFlow';
+import { withRequestDeadline } from '../../lib/requestDeadline';
 import { SessionSettings } from '../../components/settings/SessionSettings';
 import { preparePlanningForFamilyJoin } from '../../lib/usePlanningWorkspace';
 import {
@@ -47,10 +48,6 @@ const blockerMessages: Record<FamilyJoinBlocker, string> = {
   membership_change: 'A family membership change is in progress. Check the invitation again when it finishes.',
 };
 
-function firstParam(value: string | string[] | undefined): string {
-  return Array.isArray(value) ? value[0] ?? '' : value ?? '';
-}
-
 function invitationToken(input: string) {
   return readFamilyInvitationInput(input, {
     localBrowser: Platform.OS === 'web' && typeof window !== 'undefined' ? window.location.origin : undefined,
@@ -60,8 +57,10 @@ function invitationToken(input: string) {
   });
 }
 
-type PreviewRequest = { token: string; isCurrent: () => boolean };
-type JoinRequest = PreviewRequest & {
+type PreviewRequest = { token: string; isCurrent: () => boolean; controller: AbortController };
+type JoinRequest = {
+  token: string;
+  isCurrent: () => boolean;
   review: FamilyInvitationReview;
   userId: string;
   sameSession: () => boolean;
@@ -81,8 +80,8 @@ function invitationError(error: unknown): string | undefined {
   if (code === '40001') return 'Your join review changed. Check the invitation again before joining.';
 }
 
-function AcceptFamilyInvitation({ initialToken, switchReview, pastedHandoff }: {
-  initialToken: string; switchReview: boolean; pastedHandoff: boolean;
+function AcceptFamilyInvitation({ initialToken, switchReview, pastedHandoff, invalidLink }: {
+  initialToken: string; switchReview: boolean; pastedHandoff: boolean; invalidLink: boolean;
 }) {
   const client = useClient();
   const router = useRouter();
@@ -119,7 +118,8 @@ function AcceptFamilyInvitation({ initialToken, switchReview, pastedHandoff }: {
     mutationFn: (request: PreviewRequest) => {
       if (pendingPreview.current !== request || !request.isCurrent()) throw new Error('Check your invitation and try again.');
       if (!onlineManager.isOnline()) throw new Error('Reconnect to check the invitation.');
-      return previewFamilyInvitation(client, request.token);
+      return withRequestDeadline((signal) => previewFamilyInvitation(client, request.token, signal),
+        'Couldn’t check the invitation. Check your connection and try again.', 15_000, request.controller);
     },
     onSuccess: (result, request) => {
       if (pendingPreview.current !== request || !request.isCurrent()) return;
@@ -143,8 +143,10 @@ function AcceptFamilyInvitation({ initialToken, switchReview, pastedHandoff }: {
   });
   const resetPreview = preview.reset;
   const retirePreview = useCallback(() => {
-    if (!pendingPreview.current) return;
+    const request = pendingPreview.current;
+    if (!request) return;
     pendingPreview.current = null;
+    request.controller.abort();
     resetPreview();
   }, [resetPreview]);
 
@@ -171,22 +173,27 @@ function AcceptFamilyInvitation({ initialToken, switchReview, pastedHandoff }: {
       }
       requireCurrentReview();
       requireConnection();
-      const profile = await fetchProfile(client).catch(() => null);
-      requireCurrentReview();
-      requireConnection();
-      if (!profile) throw new Error('Couldn’t verify your current Family. Check the invitation again.');
-      if (profile.id !== userId || profile.household_id !== decision.source_household_id) {
-        throw new Error('Your current family changed. Review the invitation again.');
-      }
-      // Convert any device plans still stored under the original household
-      // before moving. The access monitor retains the current in-memory plans.
-      await preparePlanningForFamilyJoin(queryClient, profile.id, profile.household_id).catch(() => {
-        throw new Error('Couldn’t prepare your saved plans. Open Plan to check them, then review the invitation again.');
-      });
+      await withRequestDeadline(async (signal) => {
+        const profile = await fetchProfile(client, signal).catch(() => null);
+        if (signal.aborted) return;
+        requireCurrentReview();
+        requireConnection();
+        if (!profile) throw new Error('Couldn’t verify your current Family. Check the invitation again.');
+        if (profile.id !== userId || profile.household_id !== decision.source_household_id) {
+          throw new Error('Your current family changed. Review the invitation again.');
+        }
+        // Convert any device plans still stored under the original household
+        // before moving. The access monitor retains the current in-memory plans.
+        await preparePlanningForFamilyJoin(queryClient, profile.id, profile.household_id).catch(() => {
+          throw new Error('Couldn’t prepare your saved plans. Open Plan to check them, then review the invitation again.');
+        });
+      }, 'The invitation review took too long. Check the invitation again before joining.');
       requireCurrentReview();
       requireConnection();
       try {
-        await acceptReviewedFamilyInvitation(client, invite, decision.revision);
+        const revision = decision.revision;
+        await withRequestDeadline((signal) => acceptReviewedFamilyInvitation(client, invite, revision, signal),
+          'Couldn’t confirm the Family join.');
       } catch (error) {
         const rejected = invitationError(error);
         if (rejected) throw new Error(rejected);
@@ -223,7 +230,7 @@ function AcceptFamilyInvitation({ initialToken, switchReview, pastedHandoff }: {
   function inspect() {
     if (!session || !validToken || !isCurrent() || submitting.current || pendingPreview.current) return;
     const sameSession = bindSession(session.user.id);
-    const request = { token: validToken, isCurrent: () => isCurrent() && sameSession() };
+    const request = { token: validToken, isCurrent: () => isCurrent() && sameSession(), controller: new AbortController() };
     pendingPreview.current = request;
     reviewed.current = null;
     setReview(null);
@@ -311,6 +318,7 @@ function AcceptFamilyInvitation({ initialToken, switchReview, pastedHandoff }: {
             </View>
 
             {error && !leaving ? <ErrorNotice message={error} /> : null}
+            {invalidLink && inputRevision === 0 ? <ErrorNotice message="This invitation link is incomplete or invalid. Paste the full invitation or ask the sender for a new link." /> : null}
 
             {review && !leaving ? (
               <View className="mt-4 gap-4 border-t border-ink-200 pt-4 dark:border-ink-700">
@@ -388,20 +396,52 @@ export default function AcceptFamilyInvitationRoute() {
   return isSupabaseConfigured ? <InvitationGate /> : <Redirect href="/" />;
 }
 
+function EnterInvitationLink({ invalidLink }: { invalidLink: boolean }) {
+  const router = useRouter();
+  const dismiss = useDismiss('/');
+  const [input, setInput] = useState('');
+  const token = invitationToken(input);
+  const continueWithLink = () => {
+    if (token) router.replace(familyInviteDestination('/family/accept', token, Platform.OS === 'web'));
+  };
+  return (
+    <Screen>
+      <ModalHeader title="Join a family" headingLevel={1} onClose={dismiss} />
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerClassName="flex-grow justify-center p-4 sm:p-6">
+        <Card className="w-full max-w-lg gap-3 self-center p-5">
+          {invalidLink ? <ErrorNotice message="This invitation link is incomplete or invalid." /> : null}
+          <Text className={detail}>Paste the full invitation link or token here. If it’s missing, ask the sender for a new link.</Text>
+          <Field label="Invitation link or token" value={input} onChangeText={setInput}
+            autoCapitalize="none" autoCorrect={false} autoComplete="off" spellCheck={false}
+            onSubmitEditing={continueWithLink}
+            error={input.trim() && !token ? 'Paste a valid invitation link or token.' : undefined} />
+          <Button label="Continue with invitation" onPress={continueWithLink} disabled={!token} />
+        </Card>
+      </ScrollView>
+    </Screen>
+  );
+}
+
 function InvitationGate() {
   const { session, sessionScope, familySwitch, resumedInvite, authTask, isLoading, isRecoveringPassword, mfaStatus } = useAuth();
-  const { token, '#': fragment, resume } = useLocalSearchParams<{ token?: string | string[]; '#'?: string; resume?: string }>();
-  const switchReview = resume === FAMILY_SWITCH_RESUME;
-  const from = familyInviteFromFragment(fragment) ?? firstParam(token);
-  const incoming = from || (switchReview ? familySwitch?.token ?? '' : '');
+  const { token, '#': fragment, resume } = useLocalSearchParams<{ token?: string | string[]; '#'?: string | string[]; resume?: string }>();
+  const hasLink = token !== undefined || fragment !== undefined;
+  const from = familyInviteFromLinkParams(token, fragment);
+  const invalidLink = hasLink && !from;
+  const switchReview = !hasLink && resume === FAMILY_SWITCH_RESUME;
+  const incoming = from ?? (switchReview ? normalizeInviteToken(familySwitch?.token) : null) ?? '';
   // A second invitation can reuse the same Expo route. Remount the review
   // before it can be submitted, without putting the invitation in a React key.
-  const [source, setSource] = useState({ incoming, sessionScope, revision: 0 });
-  if (source.incoming !== incoming || source.sessionScope !== sessionScope) {
-    setSource({ incoming, sessionScope, revision: source.revision + 1 });
+  const [source, setSource] = useState({ incoming, invalidLink, sessionScope, revision: 0 });
+  if (source.incoming !== incoming || source.invalidLink !== invalidLink || source.sessionScope !== sessionScope) {
+    setSource({ incoming, invalidLink, sessionScope, revision: source.revision + 1 });
     return null;
   }
   if (isLoading) return <Loading />;
+  const switching = switchReview || (familySwitch && familySwitch.from === from);
+  if ((invalidLink && mfaStatus !== 'ready') || (!session && (invalidLink || (!incoming && !switching)))) {
+    return <EnterInvitationLink invalidLink={invalidLink} />;
+  }
   if (mfaStatus === 'checking') {
     const invite = normalizeInviteToken(incoming);
     return <PendingVerification invite={invite} switchInvite={invite} reviewFamily={switchReview} />;
@@ -410,7 +450,7 @@ function InvitationGate() {
     if (resumedInvite && resumedInvite === incoming && authTask.signInStatus() === 'switch-account') {
       return <Redirect href={{ pathname: '/(auth)/sign-in', params: { resume: 'family', status: 'switch-account' } }} />;
     }
-    return <Redirect href={switchReview || (familySwitch && familySwitch.from === normalizeInviteToken(from)) ? familySwitchDestination('/(auth)/sign-in')
+    return <Redirect href={switching ? familySwitchDestination('/(auth)/sign-in')
       : familyInviteDestination('/(auth)/sign-in', normalizeInviteToken(incoming), Platform.OS === 'web')} />;
   }
   if (mfaStatus !== 'ready') {
@@ -419,6 +459,6 @@ function InvitationGate() {
       : familyInviteDestination('/(auth)/verify-mfa', invite, Platform.OS === 'web')} />;
   }
   if (isRecoveringPassword) return <Redirect href="/(auth)/reset-password" />;
-  return <AcceptFamilyInvitation key={`${session.user.id}:${source.revision}`} initialToken={incoming} switchReview={switchReview}
+  return <AcceptFamilyInvitation key={`${session.user.id}:${source.revision}`} initialToken={incoming} switchReview={switchReview} invalidLink={invalidLink}
     pastedHandoff={Boolean(switchReview && familySwitch?.pasted && incoming === familySwitch.token)} />;
 }

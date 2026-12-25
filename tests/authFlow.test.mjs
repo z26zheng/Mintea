@@ -15,6 +15,7 @@ import {
   createAuthTask,
   familyInviteDestination,
   familyInviteFromFragment,
+  familyInviteFromLinkParams,
   familySwitchDestination,
   nativeAccountReturnPath,
   normalizeAuthMode,
@@ -147,6 +148,25 @@ test('Family switch routes carry only a continuation marker and accept Mintea in
     `${returnOrigin}/elsewhere/../family/accept#token=${invite}`, `mintea://family:443/accept#token=${invite}`,
     `mintea://family/accept?token=${invite}&token=${invite}`, `${returnOrigin}/family/accept?token=${invite}#token=${invite}`]) {
     assert.equal(readFamilyInvitationInput(input, settings), null);
+  }
+});
+
+test('Family URL parameters and pasted links reject ambiguous tokens', () => {
+  const other = 'b'.repeat(64);
+  const familyLink = returnOrigin + '/family/accept';
+  const settings = { siteUrl: returnOrigin };
+  assert.equal(familyInviteFromLinkParams([invite], undefined), invite);
+  assert.equal(familyInviteFromLinkParams(undefined, `token=${invite}`), invite);
+  for (const [token, fragment, suffix] of [
+    [[invite, other], undefined, `?token=${invite}&token=${other}`],
+    [invite, `token=${other}`, `?token=${invite}#token=${other}`],
+    [invite, 'invalid', `?token=${invite}#invalid`],
+    [invite, '', `?token=${invite}#`],
+    ['', `token=${invite}`, `?token=#token=${invite}`],
+    [undefined, 'token=oops', '#token=oops'],
+  ]) {
+    assert.equal(familyInviteFromLinkParams(token, fragment), null, suffix);
+    assert.equal(readFamilyInvitationInput(familyLink + suffix, settings), null, suffix);
   }
 });
 

@@ -18,6 +18,7 @@ import * as modalRouteFocus from '../apps/mintea/lib/modalRouteFocus.ts';
 import * as choiceKeyboard from '../apps/mintea/lib/choiceKeyboard.ts';
 import * as billCalendarView from '../apps/mintea/components/billCalendarView.ts';
 import * as authFlow from '../apps/mintea/lib/authFlow.ts';
+import { withRequestDeadline } from '../apps/mintea/lib/requestDeadline.ts';
 import * as webRecovery from '../apps/mintea/lib/webSignInRecovery.ts';
 import * as publicResources from '../apps/mintea/lib/publicResources.ts';
 import * as guideTopics from '../apps/mintea/lib/guideTopics.ts';
@@ -239,6 +240,10 @@ test('native layout failure can recover without a navigator or a working workspa
   assert.deepEqual(events, ['retry']);
 });
 
+function loadFamilyInviteRoute(modules, deadline = withRequestDeadline) {
+  return loadRoute('app/family/accept.tsx', { '../../lib/requestDeadline': { withRequestDeadline: deadline }, ...modules });
+}
+
 test('closing an invitation returns to Family, with Overview as the fallback for a direct link', () => {
   for (const hasBack of [true, false]) {
     const actions = [];
@@ -247,7 +252,7 @@ test('closing an invitation returns to Family, with Overview as the fallback for
       useNavigation: () => ({ isFocused: () => true }) };
     const auth = { session: { user: { id: 'viewer', email: 'viewer@example.test' } }, sessionScope: {}, mfaStatus: 'ready' };
     let close;
-    const { default: Route } = loadRoute('app/family/accept.tsx', {
+    const { default: Route } = loadFamilyInviteRoute({
       '../../components/auth/VerificationExit': { PendingVerification: unexpected },
       'expo-router': expo,
       'react-native': { Platform: { OS: 'web' }, Text: pass, View: pass, ScrollView: pass },
@@ -275,7 +280,7 @@ test('a second Family link on an existing route starts a new review without expo
   let userId = 'reader';
   let sessionScope = {};
   let source;
-  const { default: Route } = loadRoute('app/family/accept.tsx', {
+  const { default: Route } = loadFamilyInviteRoute({
     '../../components/auth/VerificationExit': { PendingVerification: unexpected },
     react: { useState: (initial) => [source ??= initial, (next) => { source = next; }] },
     'expo-router': { useLocalSearchParams: () => ({ token, '#': fragment }) },
@@ -319,7 +324,7 @@ test('a confirmed pasted invitation uses a tokenless switch route and a new link
   let fragment;
   let source;
   const Redirect = () => null;
-  const { default: Route } = loadRoute('app/family/accept.tsx', {
+  const { default: Route } = loadFamilyInviteRoute({
     '../../components/auth/VerificationExit': { PendingVerification: unexpected },
     react: { useState: (initial) => [source ??= initial, (value) => { source = value; }] },
     'expo-router': { Redirect, useLocalSearchParams: () => ({ '#': fragment }) },
@@ -335,6 +340,54 @@ test('a confirmed pasted invitation uses a tokenless switch route and a new link
   assert.equal(Gate().props.href, `/(auth)/sign-in#token=${next}`);
 });
 
+test('an invalid or conflicting Family link offers a replacement before sign-in', () => {
+  const token = 'a'.repeat(64);
+  for (const params of [
+    {},
+    { token: 'oops' },
+    { '#': 'token=oops' },
+    { token: [token, 'b'.repeat(64)] },
+    { token, '#': `token=${'b'.repeat(64)}`, resume: 'family-switch' },
+  ]) {
+    let source;
+    let input = '';
+    let routeParams = params;
+    const destinations = [];
+    const Redirect = () => null;
+    const Button = () => null;
+    const Field = () => null;
+    const ErrorNotice = () => null;
+    const auth = { session: null, mfaStatus: 'ready' };
+    const { default: Route } = loadFamilyInviteRoute({
+      react: { useState: (initial) => typeof initial === 'string'
+        ? [input, (value) => { input = value; }]
+        : [source ??= initial, (value) => { source = value; }] },
+      'expo-router': { Redirect, useLocalSearchParams: () => routeParams,
+        useRouter: () => ({ replace: (href) => destinations.push(href) }) },
+      'react-native': { Platform: { OS: 'web' }, Text: pass, ScrollView: pass },
+      '@tanstack/react-query': {}, '@mintea/core': {},
+      '../../lib/auth': { useAuth: () => auth }, '../../lib/authFlow': authFlow,
+      '../../lib/accountAccessBoundary': {}, '../../lib/usePlanningWorkspace': {}, '../../lib/useDismiss': { useDismiss: () => empty },
+      '../../lib/supabase': { isSupabaseConfigured: true }, '../../components/settings/SessionSettings': {},
+      '../../components/auth/VerificationExit': { PendingVerification: unexpected },
+      '../../components/ui': { Screen: pass, Card: pass, ModalHeader: empty, Field, Button, ErrorNotice },
+    });
+    const Gate = Route().type;
+    const badLink = Gate();
+    assert.notEqual(badLink.type, Redirect);
+    const screen = () => badLink.type(badLink.props);
+    assert.equal(findElement(screen(), Button).props.disabled, true);
+    if (Object.keys(params).length) assert.match(findElement(screen(), ErrorNotice).props.message, /incomplete or invalid/);
+    findElement(screen(), Field).props.onChangeText(token);
+    findElement(screen(), Button).props.onPress();
+    assert.deepEqual(destinations, [`/family/accept#token=${token}`]);
+    routeParams = { '#': `token=${token}` };
+    const validLink = Gate() ?? Gate();
+    assert.equal(validLink.type, Redirect);
+    assert.equal(validLink.props.href, `/(auth)/sign-in#token=${token}`);
+  }
+});
+
 test('retrying a switch from a Family invitation forwards only its owned in-memory handoff', async () => {
   const token = 'a'.repeat(64);
   let fragment = `token=${token}`;
@@ -343,7 +396,7 @@ test('retrying a switch from a Family invitation forwards only its owned in-memo
   task.setUser('reader');
   const auth = { session: { user: { id: 'reader' } }, sessionScope: {}, mfaStatus: 'checking', authTask: task };
   const PendingVerification = () => null;
-  const { default: Route } = loadRoute('app/family/accept.tsx', {
+  const { default: Route } = loadFamilyInviteRoute({
     '../../components/auth/VerificationExit': { PendingVerification },
     react: { useState: (initial) => [source ??= initial, (value) => { source = value; }] },
     'expo-router': { Redirect: empty, useLocalSearchParams: () => ({ '#': fragment }) },
@@ -364,7 +417,7 @@ test('retrying a switch from a Family invitation forwards only its owned in-memo
 });
 
 function invitationScreen({ token = 'a'.repeat(64), fetchProfile = async () => ({ id: 'reader', household_id: 'current' }),
-  preparePlanningForFamilyJoin = async () => empty } = {}) {
+  preparePlanningForFamilyJoin = async () => empty, deadline = withRequestDeadline } = {}) {
   const slots = [];
   const previews = [];
   const switches = [];
@@ -389,7 +442,7 @@ function invitationScreen({ token = 'a'.repeat(64), fetchProfile = async () => (
   const ErrorNotice = () => null;
   const SessionSettings = () => null;
   const ModalHeader = () => null;
-  const { default: Route } = loadRoute('app/family/accept.tsx', {
+  const { default: Route } = loadFamilyInviteRoute({
     '../../components/auth/VerificationExit': { PendingVerification: unexpected },
     react: {
       useState, useRef: (current) => useState(() => ({ current }))[0],
@@ -421,15 +474,15 @@ function invitationScreen({ token = 'a'.repeat(64), fetchProfile = async () => (
       },
     },
     '@mintea/core': {
-      previewFamilyInvitation: (_client, requestedToken) => {
+      previewFamilyInvitation: (_client, requestedToken, signal) => {
         const request = Promise.withResolvers();
-        previews.push({ ...request, token: requestedToken });
+        previews.push({ ...request, token: requestedToken, signal });
         return request.promise;
       },
       fetchProfile,
-      acceptReviewedFamilyInvitation: (_client, requestedToken, revision) => {
+      acceptReviewedFamilyInvitation: (_client, requestedToken, revision, signal) => {
         const request = Promise.withResolvers();
-        joins.push({ ...request, token: requestedToken, revision });
+        joins.push({ ...request, token: requestedToken, revision, signal });
         return request.promise;
       },
     },
@@ -443,7 +496,7 @@ function invitationScreen({ token = 'a'.repeat(64), fetchProfile = async () => (
     '../../lib/useDismiss': { useDismiss: () => () => dismissals.push('closed') }, '../../lib/supabase': { isSupabaseConfigured: true },
     '../../components/settings/SessionSettings': { SessionSettings },
     '../../components/ui': { Screen: pass, Card: pass, Button, Field, IconBadge: empty, ModalHeader, ErrorNotice },
-  });
+  }, deadline);
   const invitation = Route().type();
   slots.length = 0;
   return {
@@ -466,6 +519,34 @@ function invitationScreen({ token = 'a'.repeat(64), fetchProfile = async () => (
 const settleInvitation = () => new Promise((resolve) => setImmediate(resolve));
 const joinableInvitation = { status: 'ready', revision: 'reviewed', source_household_id: 'current', target_name: 'New family' };
 
+test('a verified user can replace a malformed invitation without putting their pasted token in the route', async () => {
+  const screen = invitationScreen({ token: 'oops' });
+  const ready = screen.render();
+  assert.match(ready.error, /incomplete or invalid/);
+  assert.equal(ready.field.value, '');
+  assert.equal(ready.button('Check invitation').disabled, true);
+  const pasted = 'b'.repeat(64);
+  ready.field.onChangeText(pasted);
+  assert.equal(screen.render().error, undefined);
+  const switching = screen.render().switchAction.confirm();
+  assert.deepEqual(screen.switches[0].invitation, { token: pasted, pasted: true, from: null });
+  assert.deepEqual(screen.destinations, []);
+  screen.switches[0].resolve();
+  await switching;
+});
+
+function invitationDeadlines(t) {
+  const requests = [];
+  t.after(() => { for (const controller of requests) controller.abort(); });
+  return {
+    deadline: (run, message, milliseconds, controller = new AbortController()) => {
+      requests.push(controller);
+      return withRequestDeadline(run, message, milliseconds, controller);
+    },
+    expire: () => requests.at(-1).abort(),
+  };
+}
+
 test('Close immediately retires an invitation check and Back also discards its late result', async () => {
   for (const exit of ['close-before-dispatch', 'close', 'back']) {
     for (const outcome of ['resolve', 'reject']) {
@@ -487,6 +568,7 @@ test('Close immediately retires an invitation check and Back also discards its l
       await settleInvitation();
       if (exit === 'close-before-dispatch') assert.equal(screen.previews.length, 0);
       const retired = screen.previews[0];
+      if (retired) assert.equal(retired.signal.aborted, true);
       screen.setFocused(true);
       const ready = screen.render();
       assert.equal(ready.button('Check invitation').disabled, false);
@@ -502,6 +584,78 @@ test('Close immediately retires an invitation check and Back also discards its l
       assert.ok(screen.render().button('Join family'));
     }
   }
+});
+
+test('invitation review and join preparation release a stalled transport without sending a join', async (t) => {
+  for (const phase of ['preview', 'profile', 'plans']) {
+    const deadlines = invitationDeadlines(t);
+    const profile = Promise.withResolvers();
+    const plans = Promise.withResolvers();
+    const reader = { id: 'reader', household_id: 'current' };
+    let fetchSignal;
+    let reads = 0;
+    const screen = invitationScreen({
+      deadline: deadlines.deadline,
+      fetchProfile: (_client, signal) => {
+        fetchSignal = signal;
+        return phase === 'profile' ? profile.promise : Promise.resolve(reader);
+      },
+      preparePlanningForFamilyJoin: () => { reads++; return plans.promise; },
+    });
+    screen.render().button('Check invitation').onPress();
+    await settleInvitation();
+    if (phase !== 'preview') {
+      screen.previews[0].resolve(joinableInvitation);
+      await settleInvitation();
+      screen.render().button('Join family').onPress();
+      await settleInvitation();
+    }
+    deadlines.expire();
+    await settleInvitation();
+    assert.equal((phase === 'preview' ? screen.previews[0].signal : fetchSignal).aborted, true);
+    assert.equal(screen.render().header.closeDisabled, false);
+    assert.equal(screen.render().button('Check invitation').disabled, false);
+    assert.equal(screen.render().button('Check join status'), undefined);
+    assert.equal(screen.render().button('Join family'), undefined);
+    assert.ok(screen.render().error);
+    profile.resolve(reader);
+    plans.resolve(empty);
+    screen.previews[0].resolve(joinableInvitation);
+    await settleInvitation();
+    assert.equal(reads, phase === 'plans' ? 1 : 0);
+    assert.deepEqual(screen.joins, []);
+    assert.equal(screen.render().button('Join family'), undefined);
+  }
+});
+
+test('a timed-out join checks status and ignores a late commit reply', async (t) => {
+  const deadlines = invitationDeadlines(t);
+  const screen = invitationScreen({ deadline: deadlines.deadline });
+  screen.render().button('Check invitation').onPress();
+  await settleInvitation();
+  screen.previews[0].resolve(joinableInvitation);
+  await settleInvitation();
+  const join = screen.render().button('Join family').onPress;
+  join();
+  await settleInvitation();
+  deadlines.expire();
+  await settleInvitation();
+  assert.equal(screen.joins[0].signal.aborted, true);
+  assert.equal(screen.render().header.closeDisabled, false);
+  assert.match(screen.render().error, /confirm whether you joined/);
+  assert.equal(screen.render().button('Join family'), undefined);
+  join();
+  screen.render().button('Check join status').onPress();
+  await settleInvitation();
+  assert.equal(screen.joins.length, 1);
+  assert.equal(screen.previews[1].token, screen.token);
+  screen.joins[0].resolve();
+  screen.previews[1].resolve({ ...joinableInvitation, status: 'joined', revision: null });
+  await settleInvitation();
+  assert.deepEqual(screen.checks, ['membership', 'membership']);
+  assert.deepEqual(screen.destinations, []);
+  assert.equal(screen.render().button('Join family'), undefined);
+  assert.ok(screen.render().button('Go to dashboard'));
 });
 
 test('a new invitation or account review retires a join waiting on its profile or device plans', async () => {
