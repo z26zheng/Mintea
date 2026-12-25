@@ -22,6 +22,14 @@ export const findTransactionCommand: WorkspaceCommand = {
   exactAliases: ['search transactions', 'search activity', 'find activity', 'find transactions', 'find purchase'],
 };
 
+export const reviewRemovedAccountsCommand = {
+  id: 'review-removed-accounts', label: 'Review removed accounts', detail: 'Accounts → Review eligible manual accounts before restoring',
+  icon: 'arrow-undo-outline', href: { pathname: '/(tabs)/accounts', params: { reviewRemoved: '1' } }, keywords: '', exactMatchOnly: true,
+  exactAliases: ['review removed accounts', 'review removed account', 'review deleted accounts', 'recently removed accounts', 'recently removed account',
+    'recover removed account', 'recover removed accounts', 'recover deleted account', 'restore removed account', 'restore deleted account',
+    'recover manual account', 'restore manual account'],
+} as const satisfies WorkspaceCommand;
+
 // This catalog contains only app destinations. A command never runs a mutation.
 export const workspaceCommands: readonly WorkspaceCommand[] = [
   { id: 'add-transaction', label: 'Add transaction', detail: 'Open a new transaction form', icon: 'add-circle-outline', href: '/transaction/new', keywords: 'record enter manual purchase income expense refund transfer', exactAliases: ['record activity', 'add activity', 'record transaction'], quick: true },
@@ -77,11 +85,7 @@ export const workspaceCommands: readonly WorkspaceCommand[] = [
   { id: 'add-account', label: 'Add account manually', detail: 'Open the new account form', icon: 'wallet-outline',
     href: { pathname: '/account/new', params: { recordActivity: '1' } }, keywords: 'new first manual account add balance checking cash loan',
     exactAliases: ['set up first account', 'set up manual account'] },
-  { id: 'review-removed-accounts', label: 'Review removed accounts', detail: 'Accounts → Review eligible manual accounts before restoring', icon: 'arrow-undo-outline',
-    href: { pathname: '/(tabs)/accounts', params: { reviewRemoved: '1' } }, keywords: '', exactMatchOnly: true,
-    exactAliases: ['review removed accounts', 'review removed account', 'review deleted accounts', 'recently removed accounts', 'recently removed account',
-      'recover removed account', 'recover removed accounts', 'recover deleted account', 'restore removed account', 'restore deleted account',
-      'recover manual account', 'restore manual account'] },
+  reviewRemovedAccountsCommand,
   { id: 'add-property', label: 'Add real estate', detail: 'Open the property form', icon: 'home-outline', href: '/account/new-property', keywords: 'new property home valuation mortgage net worth' },
   { id: 'add-bill', label: 'Add bill', detail: 'Open a new bill form', icon: 'calendar-outline',
     href: { pathname: '/(tabs)/bills', params: { fromOverview: 'add' } },

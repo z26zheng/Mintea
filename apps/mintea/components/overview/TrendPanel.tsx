@@ -46,7 +46,7 @@ function groupedAmount(amount: string) {
 export function TrendPanel({
   data, summary, currency, currencies, onCurrency, preset, onPreset, error, retry, openAccounts, earlierBalances,
   openCashFlow, openCombined, balanceDetails, display, onDisplay, historyScope, balancesStale = false,
-  noBalanceHistory = false, todayBalance, updateBalance, allowPreview = false,
+  noBalanceHistory = false, todayBalance, updateBalance, allowPreview = false, summaryLayout = false,
 }: {
   data?: FinancialSeriesPoint[];
   summary: NetWorthSummary | null;
@@ -70,6 +70,7 @@ export function TrendPanel({
   historyScope?: ReturnType<typeof overviewHistoryScope>;
   balancesStale?: boolean;
   allowPreview?: boolean;
+  summaryLayout?: boolean;
 }) {
   const { colors } = useTheme();
   const { fontScale: deviceScale, width: windowWidth, height: windowHeight } = useWindowDimensions();
@@ -361,7 +362,7 @@ export function TrendPanel({
           No {currency} accounts are included in net worth.
         </Text>
       ) : currentTotal || singleBalance || partialSingleBalance ? (
-        <View className={`grow justify-center gap-1.5 px-4 pb-2 ${conciseStart ? '' : 'pt-1 sm:pt-2'}`}>
+        <View className={`gap-1.5 px-4 pb-2 ${summaryLayout && startingHistory ? 'pt-3' : `grow justify-center ${conciseStart ? '' : 'pt-1 sm:pt-2'}`}`}>
           {!conciseStart ? <Text className="text-sm font-medium text-ink-600 dark:text-ink-300">
             {singleBalance ? `Recorded ${formatFullDate(singleBalance.date)}` : 'Current total'}
           </Text> : null}

@@ -22,7 +22,7 @@ import { withRequestDeadline } from '../apps/mintea/lib/requestDeadline.ts';
 import * as webRecovery from '../apps/mintea/lib/webSignInRecovery.ts';
 import * as publicResources from '../apps/mintea/lib/publicResources.ts';
 import * as guideTopics from '../apps/mintea/lib/guideTopics.ts';
-import { workspaceCommands } from '../apps/mintea/lib/workspaceCommands.ts';
+import { reviewRemovedAccountsCommand, workspaceCommands } from '../apps/mintea/lib/workspaceCommands.ts';
 import { cashFlowBars } from '../apps/mintea/lib/overview.ts';
 import * as budget from '../packages/core/src/domain/budget.ts';
 import * as dates from '../packages/core/src/domain/dates.ts';
@@ -954,7 +954,19 @@ test('without a Supabase client, only welcome, guides and preview can mount on w
       assert.equal(redirect.type, Redirect, `${platform} ${name}`);
       assert.equal(redirect.props.href, '/');
     }
+    const recoveryEntry = layout({ children: screen, route: {
+      name: '(tabs)', params: { screen: 'accounts', params: reviewRemovedAccountsCommand.href.params },
+    } });
+    assert.equal(recoveryEntry.type, Redirect);
+    assert.equal(recoveryEntry.props.href, '/');
   }
+});
+
+test('a signed-out removed-account deep link returns to Accounts without carrying its query through sign-in', () => {
+  const task = authFlow.webAuthTask('/accounts', '?reviewRemoved=1&accountId=old-reader-account');
+  assert.equal(task, '/accounts');
+  assert.equal(authFlow.signedInDestination(null, task, true), '/(tabs)/accounts');
+  assert.equal(authFlow.nativeAccountReturnPath('mintea://accounts?reviewRemoved=1'), '/accounts');
 });
 
 test('deletion information renders with accessible headings and routes only into account review', () => {
