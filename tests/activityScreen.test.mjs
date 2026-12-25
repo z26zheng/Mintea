@@ -3094,7 +3094,10 @@ test('phone Activity keeps touch targets, saved search return and selection avai
       ['Add transaction', 'Refresh transactions', 'Import transactions', 'Select transactions']);
     const savedSearches = screen.action('Saved searches');
     const tools = [...header.props.children, screen.action('Transaction filters'), savedSearches];
-    for (const { props } of tools) assert.match(props.className, /min-h-11 min-w-11.*android:min-h-\[48px\] android:min-w-\[48px\]/);
+    for (const { props } of tools) {
+      assert.match(props.className, /min-h-11 min-w-11.*ios:min-h-\[44px\] ios:min-w-\[44px\]/);
+      assert.match(props.className, /android:min-h-\[48px\] android:min-w-\[48px\]/);
+    }
     const bookmark = {};
     savedSearches.props.ref.current = bookmark;
     savedSearches.props.onPress();

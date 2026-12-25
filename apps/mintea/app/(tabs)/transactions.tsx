@@ -333,7 +333,7 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
   const showToolbarLabels = layout.showControlLabels || layout.showCompactControlLabels;
   const showFilterLabel = phoneToolbar ? layout.labelPhoneFilters : showToolbarLabels || !stackSearchControls;
   const toolbarControlWidth = stackSearchControls ? 'flex-1 px-1.5' : phoneToolbar ? 'shrink-0 px-1.5' : 'px-2.5';
-  const phoneMinimumTarget = phoneToolbar ? 'android:min-h-[48px] android:min-w-[48px]' : '';
+  const phoneMinimumTarget = 'ios:min-h-[44px] ios:min-w-[44px] android:min-h-[48px] android:min-w-[48px]';
   const queryClient = useQueryClient();
   const desktopFilters = Platform.OS === 'web' && isWide;
   const online = useSyncExternalStore(subscribeOnline, readOnline, readOnline);
@@ -1624,7 +1624,7 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
           aria-pressed={state.scope === value}
           testID={`transactions-scope-${value}`}
           onPress={() => changeScope(value)}
-          className={`min-h-11 items-center justify-center rounded-lg ${wrapScopes
+          className={`min-h-11 items-center justify-center rounded-lg ${phoneMinimumTarget} ${wrapScopes
             ? 'basis-[48%] grow px-1'
             : 'flex-1 px-1.5 sm:min-w-[68px] sm:flex-initial sm:px-2.5'} ${segmentSurface(state.scope === value)}`}
         >
@@ -1681,7 +1681,7 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
       accessibilityRole="button" accessibilityLabel={addLabel}
       disabled={entryBlocked} accessibilityState={{ disabled: entryBlocked }}
       className={`min-h-11 min-w-11 max-w-full flex-row items-center justify-center gap-1 rounded-xl bg-[#0A4937] hover:bg-mint-800 disabled:opacity-60 ${FOCUS} ${phoneToolbar
-        ? `flex-1 px-2 py-1 ${phoneMinimumTarget}` : layout.compactRows ? 'px-2 py-2' : 'px-2.5 py-2'}`}>
+        ? 'flex-1 px-2 py-1' : layout.compactRows ? 'px-2 py-2' : 'px-2.5 py-2'} ${phoneMinimumTarget}`}>
       {!layout.compactRows || (phoneToolbar && !layout.shortPhoneActions) ? (
         <Ionicons name="add" size={18} color="#fff" accessible={false} aria-hidden />
       ) : null}
@@ -1867,7 +1867,7 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
                 placeholderTextColor={colors.textMuted}
                 maxLength={160}
                 autoCapitalize="none"
-                className={`min-h-11 min-w-0 flex-1 py-1 text-base text-ink-900 focus-visible:outline-none dark:text-ink-50 ${phoneToolbar ? 'android:min-h-[48px]' : ''}`}
+                className="min-h-11 min-w-0 flex-1 py-1 text-base text-ink-900 focus-visible:outline-none dark:text-ink-50 ios:min-h-[44px] android:min-h-[48px]"
               />
               {searchInput ? (
                 <Pressable

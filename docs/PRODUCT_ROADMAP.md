@@ -16,6 +16,18 @@ Session**. In the development build, the compact shortcut reads **Profile
 then choose **Switch account** or **Sign out**. Wait for sign-in to appear
 before handing over the device.
 
+**Do I have to connect a bank?** You can use **Skip for now** at the
+top of the setup card on a phone. Use **Show account setup** to come
+back. Manual balances and file imports remain available.
+
+**Where are the report actions?** On a small phone, open **Tools** for
+Refresh, Share image and Saved reports. Closing a preview keeps the
+menu open and returns keyboard focus to the action you chose.
+
+**Did I join the right Family?** Check the current sign-in before
+joining. A broken link offers a replacement. If the connection drops
+after confirming, use **Check join status** to verify membership.
+
 **Where is Weekly review on a phone?** When transactions need review,
 Overview puts the queue count next to Add. Open **Tools** for **Weekly
 review**. With an empty queue, the weekly action stays on the toolbar

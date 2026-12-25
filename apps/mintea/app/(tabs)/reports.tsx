@@ -645,7 +645,7 @@ function ReportWorkspace({ profile }: { profile: ProfileRow }) {
                   <Pressable ref={toolsAction} accessibilityRole="button" accessibilityLabel="Report tools"
                     accessibilityState={{ expanded: toolsOpen }} aria-expanded={toolsOpen}
                     aria-controls={toolsOpen ? reportToolsId : undefined} onPress={() => setShowTools((current) => !current)}
-                    className={`min-h-11 min-w-11 items-center justify-center rounded-xl px-1.5 android:min-h-[48px] android:min-w-[48px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-500 ${toolsOpen
+                    className={`min-h-11 min-w-11 items-center justify-center rounded-xl px-1.5 ios:min-h-[44px] ios:min-w-[44px] android:min-h-[48px] android:min-w-[48px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-500 ${toolsOpen
                       ? 'bg-mint-100 dark:bg-mint-900' : 'bg-ink-100 hover:bg-ink-200 dark:bg-ink-900 dark:hover:bg-ink-800'}`}>
                     <Text className="text-center text-sm font-semibold text-ink-900 dark:text-ink-100">Tools</Text>
                   </Pressable>

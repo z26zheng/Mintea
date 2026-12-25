@@ -12,7 +12,7 @@ type Headline = ReturnType<typeof budgetHeadline>;
 type Room = ReturnType<typeof budgetFlexibleRoom>;
 const muted = 'text-sm leading-5 text-ink-600 dark:text-ink-300';
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-500';
-const control = `min-h-11 max-w-full justify-center rounded-lg px-3 hover:bg-ink-100 dark:hover:bg-ink-800 ${focus}`;
+const control = `min-h-11 ios:min-h-[44px] android:min-h-[48px] max-w-full justify-center rounded-lg px-3 hover:bg-ink-100 dark:hover:bg-ink-800 ${focus}`;
 const figure = 'max-w-full text-base font-semibold tabular-nums text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]';
 
 function remainingLabel(cents: number) {
@@ -81,7 +81,7 @@ export function BudgetSummary({
     : summary?.basis === 'flexible' ? 'After spending and credits in your flexible budget'
       : 'Only categories with monthly limits';
   const toggle = (panel: 'activity' | 'calculation') => setOpen((current) => current === panel ? null : panel);
-  const evidenceControl = starter ? `${control} !px-2 android:min-h-[48px]` : control;
+  const evidenceControl = starter ? `${control} !px-2` : control;
 
   return (
     <Card className="overflow-hidden rounded-[22px]">

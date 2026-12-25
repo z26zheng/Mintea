@@ -55,6 +55,21 @@ the verified file. Use that exact file for the intended TestFlight or Play
 testing track. The command performs read-only checks. The standalone
 signed-package and listing checks remain available offline.
 
+The first production IPA with a remotely assigned build number greater
+than one should show that number on both Mintea and its widget. Compare
+their marketing versions too. A local fixture with matching numbers
+cannot establish what the remote signing job produced.
+
+### Preview and final screenshots
+
+The December 24 local preview contains seven fictional screens for each
+of five sizes, plus a Play feature graphic and icon. The gallery and all
+35 screenshots opened in WebKit. The preview predates the latest mobile
+changes. Recheck it against the actual submission build, including the
+sample household. Record the version, source revision, device model and
+display density with each capture set. Confirm any tablet classification
+from the device profile before selecting a store upload slot.
+
 ## Review access
 
 The built-in sample opens from **Explore a sample household** on the signed-out

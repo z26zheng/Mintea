@@ -261,6 +261,8 @@ test('returning to a personal report keeps its evidence mounted behind the accou
   const closedTools = phone();
   assert.match(closedTools.html, /Profile &amp; sign outTools.*Choose view.*Report period.*Filters/);
   assert.equal(closedTools.controls.get('Report tools')['aria-expanded'], false);
+  assert.match(closedTools.controls.get('Report tools').className, /ios:min-h-\[44px\] ios:min-w-\[44px\]/);
+  assert.match(closedTools.controls.get('Report tools').className, /android:min-h-\[48px\] android:min-w-\[48px\]/);
   assert.equal(closedTools.controls.has('Saved reports'), false);
   assert.equal(closedTools.controls.has('Refresh reports'), false);
   closedTools.controls.get('Report tools').onPress();
