@@ -1412,6 +1412,60 @@ test('score guidance is public and only offers a private journal link to a verif
   }
 });
 
+test('a direct Help topic brings its answer into view once without overriding a later search', () => {
+  for (const os of ['web', 'ios', 'android']) {
+    const focused = [], scrolls = [], effects = [], frames = [];
+    const doc = { body: {}, activeElement: null, search: {} };
+    doc.activeElement = doc.body;
+    const question = {
+      focus: (opts) => { focused.push(opts); doc.activeElement = question; },
+      scrollIntoView: (opts) => scrolls.push(opts),
+      measureLayout: (container, measured) => { assert.equal(container, content); measured(0, 510); },
+    };
+    const content = { contains: (node) => node === doc.search };
+    const native = {
+      Platform: { OS: os }, ScrollView: 'ScrollView', View: 'View', KeyboardAvoidingView: pass, TextInput: 'TextInput',
+      Text: 'Text', Pressable: 'Pressable', useWindowDimensions: () => ({ width: 320, fontScale: 1 }),
+      AccessibilityInfo: { sendAccessibilityEvent: (node, event) => { assert.equal(node, question); focused.push(event); } },
+    };
+    const { Guide } = loadRoute('components/Guide.tsx', {
+      react: { useCallback: (fn) => fn, useMemo: (fn) => fn(), useId: () => 'guide',
+        useRef: (current) => ({ current }), useState: (value) => [value, empty], useLayoutEffect: empty },
+      'expo-router': { useFocusEffect: (effect) => effects.push(effect), Link: pass, useLocalSearchParams: () => ({ topic: 'credit-score' }) },
+      'react-native': native, 'react-native-safe-area-context': { SafeAreaView: pass },
+      '../lib/auth': { useAuth: unexpected }, '../lib/guideTopics': guideTopics, '../lib/publicResources': publicResources,
+      '../lib/formKeyboard': formKeyboard, '../lib/routeModal': { useRememberRouteModal: () => empty },
+      '../lib/supabase': { isSupabaseConfigured: false }, '../lib/theme': theme, '../lib/useDismiss': { useDismiss: () => empty },
+      '../lib/workspaceCommands': { workspaceCommands }, './ui': { DecorativeIcon: empty },
+      './PublicResources': { ...recoveryResources, PublicResourceHeader: empty, PublicSupportContact: empty },
+      ...billGuideComponents, './credit/CreditParts': { OfficialLink: empty },
+    }, { document: doc, requestAnimationFrame: (fn) => frames.push(fn), cancelAnimationFrame: empty });
+    const mount = () => {
+      const view = Guide({ kind: 'help' });
+      const tree = view.type(view.props);
+      findElement(tree, 'Text', (props) => props['aria-level'] === 1).props.ref.current = { focus: unexpected };
+      findElement(tree, 'ScrollView').props.ref.current = { scrollTo: (opts) => scrolls.push(opts) };
+      findElement(tree, 'View', (props) => !!props.ref).props.ref.current = content;
+      findElement(tree, 'Pressable', (props) => props['aria-expanded']).props.ref(question);
+      const enter = effects[0];
+      enter();
+      frames.shift()();
+      enter();
+      assert.equal(frames.length, 0);
+      effects.length = 0;
+    };
+    mount();
+    assert.deepEqual(focused, os === 'web' ? [{ preventScroll: true }] : ['focus']);
+    assert.deepEqual(scrolls, os === 'web' ? [{ block: 'start', behavior: 'instant' }] : [{ y: 510, animated: false }]);
+    if (os === 'web') {
+      doc.activeElement = doc.search;
+      mount();
+      assert.equal(scrolls.length, 1);
+      assert.equal(doc.activeElement, doc.search);
+    }
+  }
+});
+
 test('signed-out credit report Help opens only the public report site on an explicit link', () => {
   for (const [platform, configured] of [['web', false], ['android', true]]) {
     const links = [];

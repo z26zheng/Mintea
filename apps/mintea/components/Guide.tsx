@@ -61,6 +61,8 @@ function GuideBody({ kind, initial, fromVerification, simplefinActivityAllowed, 
   const [query, setQuery] = useState('');
   const [expanded, setExpanded] = useState<string | null>(initial?.id ?? null);
   const id = useId();
+  const scroll = useRef<ScrollView>(null);
+  const content = useRef<View>(null);
   const title = useRef<Text>(null);
   const search = useRef<TextInput>(null);
   const controls = useRef(new Map<string, View>());
@@ -77,16 +79,29 @@ function GuideBody({ kind, initial, fromVerification, simplefinActivityAllowed, 
     setRequested(null);
   }
 
-  // Move to the question only on a deliberate submission. Typing keeps the cursor in search.
+  // Focusing a question alone can leave the entire answer below the fold.
+  // Reveal only a direct topic link or a submitted search, never each keystroke.
+  const revealQuestion = useCallback((topic: string) => {
+    const control = controls.current.get(topic);
+    if (!control) return;
+    if (Platform.OS === 'web') {
+      const target = control as unknown as HTMLElement;
+      target.focus({ preventScroll: true });
+      if (document.activeElement === target) target.scrollIntoView({ block: 'start', behavior: 'instant' });
+    } else {
+      AccessibilityInfo.sendAccessibilityEvent(control, 'focus');
+      if (!content.current) return;
+      control.measureLayout(content.current, (_left, top) => {
+        if (controls.current.get(topic) === control) scroll.current?.scrollTo({ y: Math.max(0, top), animated: false });
+      });
+    }
+  }, []);
+
   useLayoutEffect(() => {
     if (!requested) return;
-    const control = controls.current.get(requested);
-    if (control) {
-      if (Platform.OS === 'web') control.focus();
-      else AccessibilityInfo.sendAccessibilityEvent(control, 'focus');
-    }
+    revealQuestion(requested);
     setRequested(null);
-  }, [requested]);
+  }, [requested, revealQuestion]);
 
   const entered = useRef(false);
   useFocusEffect(useCallback(() => {
@@ -94,11 +109,14 @@ function GuideBody({ kind, initial, fromVerification, simplefinActivityAllowed, 
     const frame = requestAnimationFrame(() => {
       entered.current = true;
       if (!title.current) return;
-      if (Platform.OS !== 'web') AccessibilityInfo.sendAccessibilityEvent(title.current, 'focus');
+      if (Platform.OS === 'web' && document.activeElement !== document.body &&
+          (content.current as unknown as HTMLElement | null)?.contains(document.activeElement)) return;
+      if (initial && controls.current.has(initial.id)) revealQuestion(initial.id);
+      else if (Platform.OS !== 'web') AccessibilityInfo.sendAccessibilityEvent(title.current, 'focus');
       else if (document.activeElement === document.body) title.current.focus();
     });
     return () => cancelAnimationFrame(frame);
-  }, []));
+  }, [initial, revealQuestion]));
 
   useFocusEffect(useCallback(() => {
     if (Platform.OS !== 'web') return;
@@ -188,9 +206,9 @@ function GuideBody({ kind, initial, fromVerification, simplefinActivityAllowed, 
     <SafeAreaView className="flex-1 bg-ink-50 dark:bg-ink-950">
       <KeyboardAvoidingView className="flex-1" behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <PublicResourceHeader label={privacy ? 'Close privacy and data' : 'Close help'} onClose={dismiss} />
-        <ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode={formKeyboardDismissMode(Platform.OS)}
+        <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" keyboardDismissMode={formKeyboardDismissMode(Platform.OS)}
           contentContainerClassName="pb-12">
-          <View className={`w-full max-w-[1136px] self-center px-4 sm:px-8 ${desktop ? 'flex-row items-start gap-14 pt-14' : 'max-w-[740px] gap-5 pt-6'}`}>
+          <View ref={content} collapsable={false} className={`w-full max-w-[1136px] self-center px-4 sm:px-8 ${desktop ? 'flex-row items-start gap-14 pt-14' : 'max-w-[740px] gap-5 pt-6'}`}>
             <View className={desktop ? 'w-[36%] gap-4' : 'gap-3'}>
               <Text ref={title} accessibilityRole="header" aria-level={1} tabIndex={-1}
                 className={`font-semibold tracking-tight text-ink-950 dark:text-ink-50 ${desktop ? 'text-[54px] leading-[57px]' : 'text-[34px] leading-[39px]'}`}>
