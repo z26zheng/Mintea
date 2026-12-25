@@ -20,7 +20,8 @@ test('help finds common tasks, including privacy questions, using only published
     ['unrecognized charge', 'wrong-charge'], ['mfa', 'sign-in'], ['receipt files', 'sharing'], ['export archive', 'export'],
   ]) assert.equal(guideResults('help', query)[0]?.id, result, query);
   assert.equal(guideResults('help', 'SimpleFIN Bridge')[0]?.id, 'simplefin');
-  for (const query of ['Monarch Money', 'Rocket Money', 'rocketmoney', 'Mint CSV', 'import from Monarch', 'OFX', 'QFX']) {
+  for (const query of ['Monarch Money', 'Rocket Money', 'rocketmoney', 'Mint CSV', 'import from Monarch', 'OFX', 'QFX',
+    'CAMT.053', 'camt.053.001.08', 'camt.053.001.10', 'ISO 20022 XML']) {
     assert.equal(guideResults('help', query)[0]?.id, 'import', query);
   }
   assert.equal(guideResults('privacy', 'net worth').length, 0);

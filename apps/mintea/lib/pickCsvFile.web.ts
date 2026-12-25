@@ -1,5 +1,5 @@
 import type { PickedCsvFile, PickedStatementFile } from './pickCsvFile';
-import { checkedCsv, checkFileSize, MAX_CSV_BYTES, readOfxText, statementFileFormat } from './filePolicy';
+import { checkedCsv, checkFileSize, MAX_CSV_BYTES, readCamtText, readOfxText, statementFileFormat } from './filePolicy';
 
 export const canPickCsvFiles = true;
 
@@ -40,11 +40,12 @@ export function pickCsvFile(): Promise<PickedCsvFile | null> {
 }
 
 export function pickStatementFile(): Promise<PickedStatementFile | null> {
-  return pickFile('.csv,.ofx,.qfx,text/csv', async (file) => {
+  return pickFile('.csv,.ofx,.qfx,.xml,.camt,text/csv,application/xml,text/xml', async (file) => {
     const format = statementFileFormat(file.name);
     if (format === 'csv') return readSelection(file);
     checkFileSize(file.size, MAX_CSV_BYTES, 'statement');
     const buffer = await file.arrayBuffer().catch(() => { throw new Error('Could not read the selected statement file.'); });
-    return { name: `statement.${format}`, format, text: readOfxText(new Uint8Array(buffer)) };
+    const bytes = new Uint8Array(buffer);
+    return { name: `statement.${format}`, format, text: format === 'camt' ? readCamtText(bytes) : readOfxText(bytes) };
   });
 }
