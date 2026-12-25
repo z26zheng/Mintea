@@ -354,6 +354,12 @@ accounts unchanged.
 
 ## Advisory concierge
 
+**Review bill requests** opens the owner's private follow-ups, including
+requests behind newer, closed cases. A ready reply, paused service or
+ended authorization can trigger the reminder. **Show all requests** returns
+to the full history and the private cancellation and price templates.
+Closing a request leaves the payment schedule unchanged.
+
 Intake and desk work start disabled. **Check concierge availability** checks
 coverage for an eligible tracked bill. Intake requires an enabled, verified
 provider and staff on duty with verified MFA. The owner authorizes each
