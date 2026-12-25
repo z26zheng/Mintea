@@ -42,7 +42,7 @@ function load(path) {
 modules['../lib/useInlineFocus'] = load('lib/useInlineFocus.ts');
 const components = load('components/RecurringBills.tsx');
 
-function summary({ trackedCount = 1, count = 2, historyStatus, days = 14 }) {
+function summary({ trackedCount = 1, count = 2, needsSetup = false, historyStatus, days = 14 }) {
   const selections = [];
   const buttons = [];
   let retry;
@@ -59,7 +59,7 @@ function summary({ trackedCount = 1, count = 2, historyStatus, days = 14 }) {
     return visit(value.props.children);
   }
   const text = visit(components.BillSummary({
-    historyStatus, days, count, trackedCount, start: '2026-12-21', end: '2027-01-03',
+    historyStatus, days, count, trackedCount, needsSetup, start: '2026-12-21', end: '2027-01-03',
     totals: count ? [{ currency: 'USD', amountCents: 4200 }] : [], onDays: (value) => selections.push(value), onRetry: () => { retries++; },
   }));
   return { text, buttons, selections, region, retry, get retries() { return retries; } };
@@ -70,7 +70,12 @@ test('the due summary shows amounts and a verified empty state with complete his
   assert.match(text, /\$42\.00/);
   assert.match(text, /1 tracked/);
   assert.match(text, /1 estimated/);
-  assert.match(summary({ historyStatus: 'ready', count: 0, trackedCount: 0 }).text, /No payments due in this window/);
+  const empty = summary({ historyStatus: 'ready', count: 0, trackedCount: 0 });
+  assert.match(empty.text, /No upcoming payments found.*tracked bills and available estimates/);
+  assert.equal(empty.buttons.length, 3);
+  const setup = summary({ historyStatus: 'ready', count: 0, trackedCount: 0, needsSetup: true });
+  assert.match(setup.text, /Track billsNo bills tracked yetAdd a bill to see when your next payment is due/);
+  assert.equal(setup.buttons.length, 0);
 });
 
 test('unverified history keeps date windows usable and labels visible tracked reminders without a due total', () => {
@@ -92,9 +97,9 @@ test('unverified history keeps date windows usable and labels visible tracked re
       buttons.forEach((button) => button.onPress());
       assert.deepEqual(selections, [7, 14, 30]);
     }
-    const empty = summary({ historyStatus, count: 0, trackedCount: 0 });
+    const empty = summary({ historyStatus, count: 0, trackedCount: 0, needsSetup: true });
     assert.ok(empty.text.includes(message));
-    assert.doesNotMatch(empty.text, /\$|No payments due|0 scheduled reminders/);
+    assert.doesNotMatch(empty.text, /\$|No upcoming payments found|No bills tracked yet|0 scheduled reminders/);
     if (historyStatus === 'unavailable') {
       empty.retry();
       assert.equal(empty.retries, 1);
