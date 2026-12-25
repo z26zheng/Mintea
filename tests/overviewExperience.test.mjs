@@ -379,10 +379,10 @@ test('the action strip keeps each action once and sends the review count to the 
     actions.clear();
     clicked.length = 0;
     const phone = renderToStaticMarkup(createElement(OverviewActions, { ...props, review, width }));
-    assert.match(phone, /AddWeek recap1\+ to review/);
+    assert.match(phone, /Add transactionWeekly review1\+ to review/);
     actions.get('Add transaction')();
-    actions.get('Week recap, weekly review')();
-    actions.get('1+ to review, transactions marked for review')();
+    actions.get('Weekly review')();
+    actions.get('1+ to review')();
     assert.deepEqual(clicked, ['add', 'weekly', 'queue']);
   }
   const largeText = renderToStaticMarkup(createElement(OverviewActions, {
@@ -431,9 +431,9 @@ test('compact Overview assigns definite widths to every action and stacks at lar
     [288, 1, [70, 89, 113]], [384, 1, [95, 121, 152]], [384, 1.4, [95, 121, 152]],
   ]) {
     const markup = render(width, fontScale);
-    assert.match(markup, /AddWeek recap3 to review/);
+    assert.match(markup, /Add transactionWeekly review3 to review/);
     assert.deepEqual(buttons.map(({ style }) => style.width), expected);
-    const weekly = labels.find(({ children }) => children === 'Week recap');
+    const weekly = labels.find(({ children }) => children === 'Weekly review');
     assert.match(weekly.className, /text-xs/);
     assert.equal(weekly.style.width, Math.ceil(74 * fontScale));
     assert.ok(weekly.style.width + (width / fontScale >= 366 ? 32 : 10) <= expected[1]);
@@ -446,7 +446,7 @@ test('compact Overview assigns definite widths to every action and stacks at lar
   render(389, 1, null);
   assert.equal(labels.find(({ children }) => children === 'Weekly review').style, undefined);
   render(389, 1);
-  assert.equal(labels.find(({ children }) => children === 'Week recap').style.width, 74);
+  assert.equal(labels.find(({ children }) => children === 'Weekly review').style.width, 74);
 
   assert.match(render(384, 2), /Add transactionWeekly review3 transactions to review/);
   assert.doesNotMatch(rows[1].className, /flex-row/);
@@ -516,7 +516,7 @@ test('the compact toolbar shares a row with Overview controls and gives longer l
   assert.match(first, />Add your first transaction<\/button>/);
   const manual = render(328, { needsAccount: true });
   assert.doesNotMatch(manual, /justify-between/);
-  assert.match(manual, /aria-label="Add manual account">Add account<\/button>/);
+  assert.match(manual, /aria-label="Add manual account">Add manual account<\/button>/);
 });
 
 test('the phone toolbar keeps primary, review, and display actions in one wrapping row', () => {
@@ -544,14 +544,16 @@ test('the phone toolbar keeps primary, review, and display actions in one wrappi
   };
   for (const width of [288, 358, 528]) {
     const html = render(width, 1);
-    assert.match(html, /Add transaction(?:Weekly review|This week).*3\+.*Privacy Options/s);
+    assert.match(html, /Add transactionWeekly review3\+ to reviewPrivacy Options/);
     const row = rows.find(({ accessibilityLabel }) => accessibilityLabel === 'Quick actions');
     assert.equal(row.children.length, 4);
     const [add, weekly, queue] = buttons.values();
-    assert.deepEqual([...buttons.keys()], ['Add transaction', 'Weekly review', '3+ transactions to review']);
-    assert.match(add.className, /min-w-\[86px\]/);
+    assert.deepEqual([...buttons.keys()], ['Add transaction', 'Weekly review', '3+ to review']);
+    assert.equal(weekly.children[1].props.children, weekly.accessibilityLabel);
+    assert.equal(queue.children.props.children, queue.accessibilityLabel);
+    assert.match(add.className, width < 320 ? /min-w-\[78px\]/ : /min-w-\[86px\]/);
     assert.match(weekly.className, /min-w-\[50px\]/);
-    assert.ok([add, weekly, queue].every(({ className }) => /min-h-11.*active:bg-/.test(className)));
+    assert.ok([add, weekly, queue].every(({ className }) => /min-h-\[44px\].*android:min-h-\[48px\].*active:bg-/.test(className)));
     assert.ok([add, weekly, queue].every(({ className }) => !/animate-|transition-|scale-|translate-/.test(className)));
   }
   const large = render(288, 2);
@@ -575,15 +577,17 @@ test('Overview and Accounts include file import on first use and remember each o
   let layout;
   let manualStyle;
   let compactBank;
+  let outsideEdges;
+  const platform = { OS: 'web' };
   const { Welcome } = loadOverview('Welcome.tsx', {
     react: { useRef: () => [manual, property, csv][refIndex++], useState: () => [width, (value) => { width = value; }] },
     'expo-router': { useRouter: () => ({ navigate: (route) => routes.push(route) }) },
     'react-native': {
-      Platform: { OS: 'web' }, useWindowDimensions: () => ({ fontScale }),
+      Platform: platform, useWindowDimensions: () => ({ fontScale }),
       Text: ({ children, 'aria-level': level }) => createElement(level ? 'h' + level : 'span', null, children),
       View: ({ children, onLayout }) => { if (onLayout) layout = onLayout; return children; },
     },
-    'react-native-safe-area-context': { SafeAreaView: pass },
+    'react-native-safe-area-context': { SafeAreaView: ({ edges, children }) => { outsideEdges = edges; return children; } },
     '../../lib/routeModal': { useRouteModal: () => (...args) => routes.push(args) },
     '../ui': { Button: ({ label, onPress, className }) => {
       if (label === 'Add manual account') manualStyle = className;
@@ -610,6 +614,13 @@ test('Overview and Accounts include file import on first use and remember each o
     assert.equal(welcome.match(/Import statements/g)?.length, 1);
     assert.equal(welcome.includes('Recently removed account'), page === 'Accounts');
   }
+  assert.deepEqual(outsideEdges, ['left', 'right']);
+  for (const os of ['ios', 'android']) {
+    platform.OS = os;
+    render();
+    assert.deepEqual(outsideEdges, ['left']);
+  }
+  platform.OS = 'web';
 
   for (const [contentWidth, scale, isWide] of [[288, 1, false], [288, 2, false], [950, 1, true], [950, 1.75, false]]) {
     layout({ nativeEvent: { layout: { width: contentWidth } } });
@@ -656,7 +667,7 @@ test('first-account setup keeps manual and budget actions available while bank a
   });
   const { Welcome } = loadOverview('Welcome.tsx', {
     'expo-router': { useRouter: () => router }, 'react-native': {
-      Text: pass, View: pass, useWindowDimensions: () => ({ fontScale: 1 }),
+      Platform: { OS: 'web' }, Text: pass, View: pass, useWindowDimensions: () => ({ fontScale: 1 }),
     },
     'react-native-safe-area-context': { SafeAreaView: pass },
     '../../lib/routeModal': { useRouteModal: () => (route) => routes.push(route) },
@@ -983,8 +994,8 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   };
   const ui = {
     Button: (props) => {
-      const { label, onPress, ref } = props;
-      buttons.set(label, props);
+      const { label, accessibilityLabel = label, onPress, ref } = props;
+      buttons.set(label, { ...props, accessibilityLabel });
       actions.set(label, onPress);
       attach(ref, label);
       return label;
@@ -1082,6 +1093,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   let noBalanceHistory;
   let mountedBalanceTriggers = [];
   let hideDetails = false;
+  let recurringBills = {};
   const { default: Dashboard } = loadOverview('../../app/(tabs)/dashboard.tsx', {
     ...shared, '@tanstack/react-query': { useQuery: read, useInfiniteQuery: read, onlineManager: { isOnline: () => online } },
     '../../lib/auth': { useAuth: () => ({ queryViewer: 'reader' }), useClient: empty },
@@ -1101,7 +1113,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
       './bankConnectionLabels': {},
     }),
     '../../lib/useReportingDate': { useReportingDate: () => reportingDate },
-    '../../lib/recurringBills': { useRecurringBills: () => ({}) },
+    '../../lib/recurringBills': { useRecurringBills: () => recurringBills },
     '../../lib/usePlanningWorkspace': { usePlanningWorkspace: () => ({ sync: { goals: [] }, localGoals: [] }) },
     '../../lib/choiceKeyboard': {}, '../../components/transactionPresentation': { transactionCategoryLabel: () => 'Uncategorized' },
     '../../components/overview/TrendControls': {}, '../../components/ui': ui,
@@ -1168,34 +1180,38 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   assert.doesNotMatch(render(), /data-placement/);
   width = 390;
   reads.accounts = successful([]);
+  recurringBills = { data: { accounts: [], tracked: [], upcoming: [] } };
   const first = render();
   assert.match(first, /Overview.*<button data-placement="overview">Search<\/button>.*data-source="dashboard">Profile<\/a>.*Add your first account/);
-  assert.match(first, /Add your first account.*Add manual account.*Open Budget.*December budget.*Set your first monthly cap/);
+  assert.match(first, /Add your first account.*Add manual account.*December budget.*Set your first monthly cap/);
   actions.get('Set your first monthly cap for December')();
   assert.deepEqual(routes.pop(), { pathname: '/(tabs)/budget', params: { fromOverview: 'starter' } });
-  assert.doesNotMatch(first, /Balance chart|Recent activity|December cash flow|Review removed accounts/);
+  assert.doesNotMatch(first, /Balance chart|Recent activity|December cash flow|Review removed accounts|Open Budget|Weekly review/);
   assert.equal(calls.get('chart'), false);
   assert.equal(calls.get('activity'), false);
   assert.equal(calls.get('review'), false);
   assert.equal(calls.get('recent-manual-account-removals'), true);
-  assert.equal(actions.has('Weekly review'), true);
-  for (const [phoneWidth, scale, label] of [[320, 1, 'Week recap'], [360, 1, 'Week recap'], [375, 1, 'Weekly review'],
-    [390, 1, 'Weekly review'], [320, 2, 'Week recap'], [390, 2, 'Week recap']]) {
+  const unlinkedPlan = { state: 'tracked', user_id: 'reader', household_id: 'home', currency: 'USD' };
+  recurringBills.data.tracked = [{ plan: { ...unlinkedPlan, account_id: 'removed-account' } }];
+  assert.doesNotMatch(render(), /Weekly review/);
+  recurringBills.data.tracked = [{ plan: unlinkedPlan }];
+  for (const [phoneWidth, scale] of [[320, 1], [360, 1], [375, 1], [390, 1], [320, 2], [390, 2]]) {
     width = phoneWidth;
     fontScale = scale;
     measureContent({ nativeEvent: { layout: { width: phoneWidth - 32 } } });
     render();
     assert.equal(controlRows.length, 1);
     const [review, group] = controlRows[0];
-    assert.equal(review.props.label, label);
-    assert.equal(buttons.get(label).accessibilityLabel, label === 'Week recap' ? 'Week recap, weekly review' : 'Weekly review');
+    assert.equal(review.props.label, 'Weekly review');
+    assert.equal(buttons.get('Weekly review').accessibilityLabel, 'Weekly review');
     assert.match(review.props.className, /min-h-11/);
     assert.match(group.props.className, /shrink-0 flex-row/);
     assert.equal(group.props.accessibilityLabel, 'Overview controls');
     const [privacy, options] = group.props.children;
     assert.equal(privacy.props.label, 'Hide overview details');
-    assert.equal(options.props.accessibilityLabel, 'Overview options');
-    assert.match(options.props.className, /min-h-11 min-w-\[48px\]/);
+    assert.equal(options.props.accessibilityLabel, 'Tools');
+    assert.equal(options.props.children.props.children, 'Tools');
+    assert.match(options.props.className, /min-h-\[44px\] min-w-\[48px\]/);
     assert.equal(options.props.accessibilityState.expanded, false);
   }
   fontScale = 1;
@@ -1211,12 +1227,15 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   assert.equal(reviewFocus.opener, reviewOpener);
   reviewFocus.fallback().focus();
   assert.equal(focused.at(-1), 'Overview');
+  recurringBills.data.tracked = [];
+  assert.doesNotMatch(render(), /Open Budget|Weekly review/);
+  recurringBills = {};
   width = 390;
   const emptyRemovals = reads['recent-manual-account-removals'];
   const returning = successful({ pages: [{ removals: [{ name: 'Private recovered checking' }] }] });
   reads['recent-manual-account-removals'] = returning;
   const recovery = render();
-  assert.match(recovery, /Add an account.*Review removed accounts.*Add manual account.*Open Budget/);
+  assert.match(recovery, /Add an account.*Review removed accounts.*Add manual account/);
   assert.doesNotMatch(recovery, /Private recovered checking|Add your first account/);
   actions.get('Review removed accounts')();
   assert.equal(routes.pop(), '/(tabs)/accounts');
@@ -1227,15 +1246,20 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     assert.doesNotMatch(pending, /Review removed accounts|Private recovered checking/);
   }
   reads['recent-manual-account-removals'] = emptyRemovals;
-  render();
+  const completeCap = reads.cap;
+  reads.cap = { isError: true };
+  assert.match(render(), /Open Budget.*Your budget couldn’t load/);
   actions.get('Open Budget')();
   assert.deepEqual(routes.pop(), { pathname: '/(tabs)/budget', params: { fromOverview: '1' } });
+  reads.cap = completeCap;
+  render();
   reads.cap = successful({ cap_cents: 15_000 });
   actions.get('Skip for now')();
   const skipped = render();
   assert.doesNotMatch(skipped, /Add your first account|Add manual account|Review removed accounts|Set your first monthly cap/);
   assert.equal(calls.get('recent-manual-account-removals'), false);
-  assert.match(skipped, /Weekly review.*December budget.*\$150\.00.*Left under the cap.*Show account setup/);
+  assert.match(skipped, /December budget.*\$150\.00.*Left under the cap.*Show account setup/);
+  assert.doesNotMatch(skipped, /Open Budget|Weekly review/);
   assert.equal(focused.at(-1), 'Show account setup');
   actions.get('Show account setup')();
   assert.match(render(), /Add your first account.*December budget.*\$150\.00/);
@@ -1312,15 +1336,15 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   width = 320;
   reads.review = successful({ pages: [{ transactions: [{ ...purchase, needs_review: true }], nextPage: null }] });
   const small = render();
-  assert.match(small, /Search icon<\/button>.*Profile<\/a>.*Add transactionThis weekTo do\n1.*Hide overview details.*Tools/s);
+  assert.match(small, /Search icon<\/button>.*Profile<\/a>.*Add transactionWeekly review1 to review.*Hide overview details.*Tools/s);
   assert.doesNotMatch(small, /Edit overview|Refresh overview/);
-  actions.get('1 transaction to review')();
+  actions.get('1 to review')();
   assert.deepEqual(routes.pop(), { pathname: '/(tabs)/transactions', params: { review: '1', fromOverview: '1' } });
-  assert.equal(buttons.get('Overview options').accessibilityState.expanded, false);
-  actions.get('Overview options')();
+  assert.equal(buttons.get('Tools').accessibilityState.expanded, false);
+  actions.get('Tools')();
   const expanded = render();
   assert.match(expanded, /Hide overview details.*ToolsEdit overviewRefresh overview/);
-  assert.equal(buttons.get('Overview options').accessibilityState.expanded, true);
+  assert.equal(buttons.get('Tools').accessibilityState.expanded, true);
   actions.get('Edit overview')();
   actions.get('Refresh overview')();
   assert.equal(editCalls, 1);
@@ -1331,11 +1355,11 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   refreshing = false;
   dismissOptions({ key: 'Escape', preventDefault() {}, stopPropagation() {} });
   assert.doesNotMatch(render(), /Edit overview|Refresh overview/);
-  assert.equal(focused.at(-1), 'Overview options');
+  assert.equal(focused.at(-1), 'Tools');
   actions.get('Hide overview details')();
   const privateOverview = render();
   assert.match(privateOverview, /Search icon<\/button>.*Profile<\/a>.*Show overview details.*Tools/);
-  assert.doesNotMatch(privateOverview, /Add transactionThis week|\$0\.01|Review uncategorized inflows|Review inflows and savings rate|Show savings rate/);
+  assert.doesNotMatch(privateOverview, /Add transaction|Weekly review|\$0\.01|Review uncategorized inflows|Review inflows and savings rate|Show savings rate/);
   assert.equal(focused.at(-1), 'Show overview details');
   await context.test('a privacy destination reveals and focuses the live control without changing visibility', () => {
     function nextFrame() {

@@ -75,9 +75,11 @@ export function Screen({
     <View className="flex-1">{children}</View>
   );
 
+  // The native workspace sidebar reserves the left inset. The content
+  // still owns the trailing window edge.
   return (
     <SafeAreaView
-      edges={['top']}
+      edges={Platform.OS === 'web' ? ['top'] : ['top', 'right']}
       className={`flex-1 bg-ink-50 dark:bg-ink-950 ${className}`}
     >
       {/* Wide screens get a centred column; phones fill the width. */}

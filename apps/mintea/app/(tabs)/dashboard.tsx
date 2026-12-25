@@ -44,7 +44,7 @@ import { useOverviewPrivacy } from '../../components/overview/OverviewPrivacyPro
 import { PrivateOverview } from '../../components/overview/PrivateOverview';
 import { inlineEscape, useInlineFocus } from '../../lib/useInlineFocus';
 import { useIosDismissalRecovery } from '../../lib/useIosDismissalRecovery';
-import { OverviewActions, weeklyReviewLabels } from '../../components/overview/OverviewActions';
+import { OverviewActions, weeklyReviewLabel } from '../../components/overview/OverviewActions';
 import { overviewBillScopeMatches, overviewEmptyActivity, overviewHistoryScope, overviewReviewAction } from '../../components/overview/overviewReadScope';
 import { BalanceChanges } from '../../components/overview/BalanceChanges';
 import { AccountBalances, TopSpending } from '../../components/overview/OverviewDetails';
@@ -59,6 +59,7 @@ import { SpendingEvidenceAccounts } from '../../components/SpendingTransactions'
 import { AccountPicker } from '../../components/AccountPicker';
 
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300';
+const overviewToolsLabel = 'Tools';
 type BalanceChoice = { purpose: 'today' | 'update' | 'earlier'; id: string | null };
 const subscribeOnline = (listener: () => void) => onlineManager.subscribe(listener);
 const readOnline = () => onlineManager.isOnline();
@@ -466,15 +467,17 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
     <Card><ErrorNotice message="This month’s activity couldn’t load." onRetry={() => { retry(); void period.refetch(); }} /></Card>
   ) : !monthly ? <Card><BusyPanel /></Card> : null;
   const budgetQueries = [monthCap, plans, targets];
+  const budgetUnavailable = budgetQueries.some(unavailableRead);
   const monthlyBudgetAmounts = monthly?.budget;
   const showActions = details && hasAccounts;
   const inlineActions = !shortcuts && headerWidth >= 880;
   const phoneToolbar = Boolean(shortcuts && width < 600);
   const phoneActionWidth = Math.min(actionWidth, width - 32);
   const controlTarget = 'min-h-[44px] min-w-[44px] max-h-[44px] max-w-[44px] !border-transparent !bg-transparent hover:!bg-white dark:hover:!bg-ink-800';
-  const emptyReview = details && !hasAccounts;
-  const compactSetupToolbar = Boolean(shortcuts && emptyReview);
-  const setupReviewLabels = compactSetupToolbar && headerWidth < 340 ? weeklyReviewLabels.compact : weeklyReviewLabels.full;
+  // An account-free review can still show independently tracked bills.
+  const billOnlyReview = details && !hasAccounts && !unavailable && !billAccessChanged && !recurring.isError &&
+    recurring.data?.tracked.some(({ plan }) => plan?.state === 'tracked' && plan.household_id === household && plan.user_id === profile.id &&
+      !plan.account_id && !plan.card_account_id && !plan.source_payment_id && reportCurrencyCode(plan.currency));
   const returnPrivacyFocus = privacyFocus.target('privacy');
   const privacyButton = (
     <IconButton nativeID="overview-privacy-control" ref={(node) => { privacyControl.current = node; returnPrivacyFocus(node); }}
@@ -491,13 +494,13 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   const settingsControls = phoneToolbar ? (
     <View role="group" accessibilityLabel="Overview controls" className="max-w-full shrink-0 flex-row flex-wrap items-center gap-0.5">
       {privacyButton}
-      <Pressable ref={optionsFocus.target('options')} accessibilityRole="button" accessibilityLabel="Overview options"
+      <Pressable ref={optionsFocus.target('options')} accessibilityRole="button" accessibilityLabel={overviewToolsLabel}
         accessibilityState={{ expanded: optionsOpen }} aria-expanded={optionsOpen} aria-controls={optionsOpen ? 'overview-options' : undefined}
         onPress={() => setOptionsOpen(!optionsOpen)}
-        className={`min-h-11 min-w-[48px] android:min-h-[48px] max-w-full items-center justify-center rounded-xl px-0.5 py-1 ${focus} ${optionsOpen
+        className={`min-h-[44px] min-w-[48px] android:min-h-[48px] max-w-full items-center justify-center rounded-xl px-0.5 py-1 ${focus} ${optionsOpen
           ? 'bg-mint-100 hover:bg-mint-200 active:bg-mint-200 dark:bg-mint-900 dark:hover:bg-mint-800 dark:active:bg-mint-800'
           : 'hover:bg-ink-100 active:bg-ink-200 dark:hover:bg-ink-900 dark:active:bg-ink-800'}`}>
-        <Text className="min-w-0 shrink text-center text-sm font-semibold leading-[17px] text-ink-700 dark:text-ink-100 web:[overflow-wrap:anywhere]">{phoneActionWidth / Math.max(1, fontScale) < 320 ? 'Tools' : 'Options'}</Text>
+        <Text className="min-w-0 shrink text-center text-sm font-semibold leading-[17px] text-ink-700 dark:text-ink-100 web:[overflow-wrap:anywhere]">{overviewToolsLabel}</Text>
       </Pressable>
     </View>
   ) : (
@@ -509,11 +512,11 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
     </View>
   );
   const controls = (
-    <View className={`max-w-full flex-row flex-wrap items-center ${compactSetupToolbar ? 'justify-between gap-[4px]'
+    <View className={`max-w-full flex-row flex-wrap items-center ${shortcuts && billOnlyReview ? 'justify-between gap-[4px]'
       : phoneToolbar ? 'ml-auto shrink-0 justify-end'
       : shortcuts ? 'justify-end gap-[4px]' : 'gap-1 sm:gap-2'}`}>
-      {emptyReview ? (
-        <Button {...setupReviewLabels} variant="secondary" className="min-h-11 px-3 py-2"
+      {billOnlyReview ? (
+        <Button label={weeklyReviewLabel} variant="secondary" className="min-h-11 px-3 py-2"
           onPress={(event) => open('/review', event.currentTarget, () => overviewHeading.current)} />
       ) : null}
       {settingsControls}
@@ -544,7 +547,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
         ) : undefined}
         display={trendDisplay} onDisplay={setTrendDisplay} historyScope={historyScope} />
     ),
-    budget: periodFallback ?? (budgetQueries.some(unavailableRead) ? (
+    budget: periodFallback ?? (budgetUnavailable ? (
       <Card><ErrorNotice message={budgetQueries.some((query) => query.isPaused) ? 'Reconnect to check your budget.' : 'Your budget couldn’t load.'} onRetry={() => budgetQueries.forEach((query) => { void query.refetch(); })} /></Card>
     ) : budgetQueries.some((query) => query.isPending) ? <Card><BusyPanel /></Card> : monthlyBudgetAmounts?.room &&
       (monthlyBudgetAmounts.headline || (monthlyBudgetAmounts.cap.status === 'unplanned' && monthlyBudgetAmounts.total.status === 'unplanned')) ? (
@@ -666,7 +669,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
             }) : {})}>
               {showActions ? actions : controls}
               {phoneToolbar && optionsOpen ? (
-                <View nativeID="overview-options" role="group" accessibilityLabel="Overview options"
+                <View nativeID="overview-options" role="group" accessibilityLabel="Overview tools"
                   className="flex-row flex-wrap items-center justify-end gap-1 rounded-xl border border-ink-200 bg-white px-1 dark:border-ink-800 dark:bg-ink-900">
                   <Button ref={prefs.trigger} label="Edit overview" variant="ghost" className="!px-3" disabled={!prefs.ready} onPress={prefs.edit} />
                   <Button label={refreshing ? 'Refreshing overview…' : 'Refresh overview'} variant="ghost" className="!px-3"
@@ -712,7 +715,9 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
                     onPress={() => router.navigate('/(tabs)/accounts')} />
                 ) : null}
                 secondaryAction={<>
-                  <Button label="Open Budget" variant="ghost" className="px-2.5" onPress={budget} />
+                  {!budgetVisible || periodError || budgetUnavailable ? (
+                    <Button label="Open Budget" variant="ghost" className="px-2.5" onPress={budget} />
+                  ) : null}
                   <Button label="Skip for now" variant="ghost" className="px-2.5"
                     onPress={() => { setupFocus.request('resume'); setSkipSetup(true); }} />
                 </>} />

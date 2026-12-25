@@ -2359,7 +2359,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
   return (
     <Screen maxWidth="5xl">
       <View className="flex-1" style={native ? {
-        paddingLeft: insets.left, paddingRight: insets.right,
+        paddingLeft: insets.left,
         ...(android ? { paddingBottom: insets.bottom } : {}),
       } : undefined}>
         {loadError ? unableToOpen : editor}

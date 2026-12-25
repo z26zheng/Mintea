@@ -21,7 +21,7 @@ export function Welcome({ householdId, page, nextFocus, recovery, headerAction, 
 }) {
   const router = useRouter();
   return (
-    <SafeAreaView edges={['left', 'right']} className="flex-1 bg-ink-50 dark:bg-ink-950">
+    <SafeAreaView edges={Platform.OS === 'web' ? ['left', 'right'] : ['left']} className="flex-1 bg-ink-50 dark:bg-ink-950">
       <Screen scroll maxWidth="6xl">
         <View className="w-full max-w-5xl self-center px-4 pb-6 pt-4 sm:px-8 sm:pt-8">
           <View className="mb-3 flex-row flex-wrap items-center justify-between gap-2 sm:mb-4">

@@ -28,7 +28,7 @@ function load(file, modules, document, globals = {}) {
   return exports;
 }
 
-function keyboardNavigation(os, compact = true, { width = compact ? 390 : 1100, height = 850, fontScale = 1, session } = {}) {
+function keyboardNavigation(os, compact = true, { width = compact ? 390 : 1100, height = 850, fontScale = 1, session, insets } = {}) {
   const events = new EventEmitter();
   const remembered = [];
   const searchLauncher = { id: 'workspace-search-launcher' };
@@ -65,7 +65,7 @@ function keyboardNavigation(os, compact = true, { width = compact ? 390 : 1100, 
     'expo-router': { Link: 'Link' },
     '@expo/vector-icons/Ionicons': { default: 'Icon' },
     '@tanstack/react-query': { useQuery: () => ({ data: [] }) },
-    'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) },
+    'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0, ...insets }) },
     '@mintea/core': { countUnreadNotifications: () => 0, notificationsQuery: () => ({}) },
     '../lib/appDestinations': appDestinations,
     '../lib/choiceKeyboard': {},
@@ -480,6 +480,46 @@ test('wide web navigation marks the secondary route as the current page', () => 
     const links = scroll.props.children.flatMap((child) => child?.props?.children ?? []).filter((child) => child?.type === 'Link');
     const current = links.filter(({ props }) => props.children.props['aria-current']);
     assert.deepEqual(current.map(({ props }) => [props.href, props.children.props['aria-current']]), [['/(tabs)/bills', 'page']]);
+  }
+});
+
+test('a wide More visit has a current link and a direct route to Overview', () => {
+  for (const [os, width, height] of [['web', 900, 450], ['web', 1280, 800], ['ios', 850, 420], ['android', 1180, 450]]) {
+    const nav = keyboardNavigation(os, false, { width, height });
+    function links(route) {
+      const [scroll] = nav.pages(nav.render(route).props.children.filter(Boolean)).props.children;
+      return scroll.props.children.flatMap((child) => child?.props?.children ?? []).filter((child) => child?.type === 'Link');
+    }
+    const more = links('more');
+    const currentLinks = more.filter(({ props }) => props.children.props['aria-current'] === 'page');
+    assert.deepEqual(currentLinks.map(({ props }) => props.href), ['/(tabs)/more']);
+    assert.deepEqual(currentLinks[0].props.children.props.accessibilityState, { selected: true });
+    assert.equal(currentLinks[0].props.children.props.accessibilityLabel, 'More');
+    assert.ok(more.some(({ props }) => props.href === '/(tabs)/dashboard'));
+    assert.ok(!links('dashboard').some(({ props }) => props.href === '/(tabs)/more'));
+  }
+});
+
+test('native navigation and Screen reserve the right window inset once for each placement', () => {
+  const insets = { top: 2, left: 31, right: 47, bottom: 13 };
+  const node = (type, props) => ({ type, props });
+  for (const os of ['ios', 'android', 'web']) {
+    const { Screen } = load('ui.tsx', {
+      'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
+      'react-native': { Animated: { View: 'AnimatedView' }, Platform: { OS: os }, View: 'View', ScrollView: 'ScrollView' },
+      'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' },
+      '@expo/vector-icons/Ionicons': {}, '@mintea/core': {}, nativewind: { cssInterop: (view) => view },
+      '../lib/theme': {}, '../lib/segmentStyles': {}, '../lib/useMotionAllowed': {}, '../lib/formKeyboard': {},
+    });
+    const scene = Screen({ header: 'Profile', children: 'Sign out', scroll: true });
+    assert.equal(scene.type, 'SafeAreaView');
+    assert.deepEqual(scene.props.edges, os === 'web' ? ['top'] : ['top', 'right']);
+    assert.equal(scene.props.children.props.children[0], 'Profile');
+    assert.equal(scene.props.children.props.children[1].props.children, 'Sign out');
+    const rail = keyboardNavigation(os, false, { width: 900, height: 430, insets }).render('settings');
+    assert.deepEqual(rail.props.style, { width: 131, paddingLeft: 31, paddingTop: 2, paddingBottom: 13 });
+    const bottom = keyboardNavigation(os, true, { width: 730, height: 430, insets }).render('settings');
+    assert.deepEqual(bottom.props.style, { paddingBottom: 13, paddingLeft: 31, paddingRight: 47 });
   }
 });
 
