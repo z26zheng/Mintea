@@ -406,11 +406,11 @@ migrations and the exact build revision on the schema and Edge Functions.
 
 ## Rehearsal and verification
 
-On December 25, the local PostgreSQL 17 upgrade at `e097c099` reached
-`20261225161000` through checkpoints 239 to 242. Seven accounts,
+On December 25, the local PostgreSQL 17 upgrade at `d986bac6` reached
+`20261225161000` through checkpoints 239 to 243. Seven accounts,
 303 transactions and 2,708 observations survived. All 61 API scenarios
-passed. The guard rejected 58 changes to the balance coverage contract
-and 26 changes to the statement contract, including reinstating the
+passed. The guard rejected 58 changes to the balance coverage contract,
+44 to purchase move recovery and 26 to the statement contract, including reinstating the
 previous matcher while keeping the current revision.
 
 The read-only production check for that revision returned HTTP 404 for
