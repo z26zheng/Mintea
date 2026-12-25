@@ -15,9 +15,18 @@ export { checkProductionClientTarget };
 function webStyleEntries(html) {
   const markup = html.replace(/<!--[\s\S]*?-->|<(script|style|noscript|template)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '');
   const files = [];
-  for (const [tag] of markup.matchAll(/<link\b[^>]*>/gi)) {
-    if (!/\srel\s*=\s*["']stylesheet["']/i.test(tag) || /\sdisabled(?:[\s=/>])/i.test(tag)) continue;
-    const file = tag.match(/\shref\s*=\s*["']\/?(_expo\/static\/css\/[\w.+-]+\.css)["']/i)?.[1];
+  for (const [tag] of markup.matchAll(/<link(?=[\s/>])(?:"[^"]*"|'[^']*'|[^"'>])*>/gi)) {
+    const attributes = new Map();
+    for (const [, name, double, single, bare] of tag.matchAll(/\s+([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g)) {
+      const key = name.toLowerCase();
+      if (!attributes.has(key)) attributes.set(key, (double ?? single ?? bare ?? '').trim());
+    }
+    if (attributes.get('rel')?.toLowerCase() !== 'stylesheet' || attributes.has('disabled')) continue;
+    // Baseline utilities must work on phones and desktops in either theme.
+    // Print and conditional links cannot establish that guarantee.
+    const media = attributes.get('media')?.toLowerCase();
+    if (media && !media.split(',').some((type) => /^(?:all|screen)$/.test(type.trim()))) continue;
+    const file = attributes.get('href')?.match(/^\/?(_expo\/static\/css\/[\w.+-]+\.css)$/)?.[1];
     if (file && !file.includes('..')) files.push(file);
   }
   return files;
@@ -41,7 +50,7 @@ export function checkWebStyles(directory, html = readFileSync(join(directory, 'i
 
 export function checkClientExport(platform, directory, env, { productionWeb = false, storeWeb = false } = {}) {
   if (!directory || !['web', 'ios', 'android'].includes(platform)) {
-    throw new Error('Usage: node scripts/check-client-export.mjs <web|ios|android|production-web|store-web> <export-directory> or production-target, store-target, or store-contact');
+    throw new Error('Usage: node scripts/check-client-export.mjs <web|web-styles|ios|android|production-web|store-web> <export-directory> or production-target, store-target, or store-contact');
   }
   const url = env.EXPO_PUBLIC_SUPABASE_URL;
   const key = env.EXPO_PUBLIC_SUPABASE_ANON_KEY;

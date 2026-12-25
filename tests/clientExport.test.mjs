@@ -305,6 +305,9 @@ test('web export requires linked, compiled layout utilities even when a stale st
     return checkWebStyles(folder);
   };
   assert.doesNotThrow(() => check(styleLink));
+  for (const media of ['screen', ' ALL ', 'print, screen', '']) {
+    assert.doesNotThrow(() => check(styleLink.replace('<link ', '<link media="' + media + '" ')));
+  }
   assert.throws(() => check(styleLink + brokenLink), /missing a linked stylesheet/);
   for (const css of ['@tailwind base; @tailwind components; @tailwind utilities;',
     '/*' + utilities + '*/.flex-row{flex-direction:row}', utilities.replace('align-items:center', 'align-items:start')]) {
@@ -316,6 +319,9 @@ test('web export requires linked, compiled layout utilities even when a stale st
   for (const markup of ['', '<!--' + styleLink + '-->', '<script>' + styleLink + '</script>',
     '<noscript>' + styleLink + '</noscript>', '<template>' + styleLink + '</template>',
     styleLink.replace('stylesheet', 'preload'), styleLink.replace('<link ', '<link disabled '),
+    styleLink.replace('<link ', '<link media="print" '), styleLink.replace('<link ', '<link MEDIA=print '),
+    styleLink.replace('<link ', "<link media='screen and (min-width: 800px)' "),
+    styleLink.replace('<link ', '<link title=" media=screen " media="not screen" '),
     styleLink.replace('href=', 'data-href='), styleLink.replace('/css/', '/css/../css/')]) {
     assert.throws(() => check(markup), /missing compiled Mintea styles/);
   }
