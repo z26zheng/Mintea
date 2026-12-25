@@ -46,6 +46,9 @@ function loadOverview(file, modules, globals = {}) {
     modules['../../lib/overviewLayout'] = overviewLayout;
     modules['./MonthlyCards'] ??= { LeafContours: ({ quiet }) => quiet ? '[quiet leaf]' : null };
   }
+  if (file === 'Activity.tsx') {
+    modules['../ActivityGlyph'] ??= { OverviewActivityGlyph: empty };
+  }
   new Function('require', 'exports', ...Object.keys(globals), compiled)(
     (id) => modules[id] ?? require(id), exports, ...Object.values(globals),
   );
@@ -2550,19 +2553,21 @@ test('the recent activity card omits See all when it has no entries to open', ()
 test('recent activity uses measured space for aligned, readable amounts and stacks narrow rows', () => {
   let cardWidth = 0;
   let fontScale = 1;
-  let measure;
+  let webTextScale = 1;
+  let measureWidth;
   const { Activity } = loadOverview('Activity.tsx', {
     react: { useState: () => [cardWidth, (value) => { cardWidth = value; }] },
     'react-native': {
       Pressable: ({ children, className, accessibilityLabel }) => createElement('button', { className, 'aria-label': accessibilityLabel }, children),
       Text: ({ children, className }) => createElement('span', { className }, children),
       View: ({ onLayout, children, className, style }) => {
-        if (onLayout) measure = onLayout;
+        if (onLayout) measureWidth = onLayout;
         return createElement('div', { className, style }, children);
       },
       useWindowDimensions: () => ({ width: 1280, fontScale }),
     },
     '@mintea/core': { formatFullDate, formatTransactionDate: dates.formatTransactionDate, formatMoney },
+    '../ActivityGlyph': { OverviewActivityGlyph: ({ transfer, category }) => createElement('i', { 'data-glyph': transfer ?? category }) },
     '../ui': { Card: pass, Money: pass },
   });
   const today = '2026-12-21';
@@ -2574,27 +2579,35 @@ test('recent activity uses measured space for aligned, readable amounts and stac
       amountCents: -Number.MAX_SAFE_INTEGER, currency: 'CHF', date: today },
     { id: 'unsafe', name: 'Unsupported amount', category: 'Food', amountCents: Number.MAX_SAFE_INTEGER + 1, currency: 'USD', date: today },
   ];
-  const render = (fallback) => renderToStaticMarkup(createElement(Activity, { today, rows, onRow: empty, fallback }));
+  const render = (fallback) => renderToStaticMarkup(createElement(Activity, { today, rows, onRow: empty, fallback, textScale: webTextScale }));
   render();
   for (const width of [288, 344, 358, 510]) {
-    measure({ nativeEvent: { layout: { width } } });
+    measureWidth({ nativeEvent: { layout: { width } } });
     const regular = render();
-    assert.match(regular, /Groceries.*Willow Checking · Account 2 · Food/);
+    assert.match(regular, /Groceries, Food, Willow Checking · Account 2, -\$12\.75 USD/);
+    assert.match(regular, />Groceries<.*>Food<\/span> · Willow Checking · Account 2/);
     assert.equal(regular.match(/ml-auto items-end/g)?.length, rows.length);
     assert.equal(regular.match(/text-lg font-semibold leading-6 tracking-tight tabular-nums/g)?.length, rows.length);
     assert.match(regular, /Market refund.*\+CA\$1\.32.* CAD.*Pending.*Today/);
     assert.match(regular, /Transfer out.*90,071,992,547,409\.91/);
     assert.match(regular, /Amount out of range/);
-    assert.match(regular, /hover:bg-ink-50 active:bg-ink-100 dark:hover:bg-ink-800 dark:active:bg-ink-700/);
+    assert.match(regular, /rounded-xl px-2 hover:bg-ink-50 active:bg-mint-50 dark:hover:bg-ink-800\/70 dark:active:bg-mint-950/);
+    assert.match(regular, /web:motion-safe:transition-colors.*focus-visible:ring-inset/);
+    assert.equal(regular.includes('data-glyph="Food"'), width >= 350);
+    assert.equal(regular.includes('data-glyph="out"'), width >= 350);
   }
-  measure({ nativeEvent: { layout: { width: 344 } } });
+  measureWidth({ nativeEvent: { layout: { width: 358 } } });
+  webTextScale = 2;
+  const zoomed = render();
+  assert.doesNotMatch(zoomed, /data-glyph|ml-auto items-end/);
+  webTextScale = 1;
   fontScale = 1.8;
   const stacked = render();
-  assert.doesNotMatch(stacked, /ml-auto items-end/);
+  assert.doesNotMatch(stacked, /data-glyph|ml-auto items-end/);
   assert.equal(stacked.match(/max-w-full gap-0\.5 items-start/g)?.length, rows.length);
-  assert.match(stacked, /Groceries.*Willow Checking · Account 2 · Food.*-\$12\.75/);
+  assert.match(stacked, />Groceries<.*>Food<\/span> · Willow Checking · Account 2.*-\$12\.75/);
   assert.match(stacked, /Ceramics and glaze supplies.*Transfer out.*90,071,992,547,409\.91/);
-  assert.doesNotMatch(render('Refresh to verify recent activity.'), /Groceries|Willow Checking|\$12\.75|Market refund/);
+  assert.doesNotMatch(render('Refresh to verify recent activity.'), /data-glyph|Groceries|Willow Checking|\$12\.75|Market refund/);
 });
 
 test('recent activity groups a verified transfer once, fills the preview, and opens either leg by its own target', () => {

@@ -677,7 +677,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
           className="border-t border-ink-100 px-4 pt-3 dark:border-ink-800 sm:px-6" />
       ) : null} />),
     activity: (
-      <Activity rows={rows} today={today} compact={phoneOverview && displayedCards[0] !== 'activity'} summaryLayout={summaryGrid}
+      <Activity rows={rows} today={today} textScale={textScale} compact={phoneOverview && displayedCards[0] !== 'activity'} summaryLayout={summaryGrid}
         onAll={!activityFailed && rows.length > 0 ? activity : undefined}
         heading={activityHeading} onRow={(id, opener) => open({ pathname: '/transaction/[id]', params: { id } },
           opener, () => activityHeading.current ?? addAction.current)}

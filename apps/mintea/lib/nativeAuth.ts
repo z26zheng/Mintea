@@ -43,7 +43,16 @@ export async function initialNativeUrl(platform: string, links: {
   const cached = links.getLinkingURL();
   // React Native's Android initial URL waits for an Activity; an ordinary
   // launch with no link must still restore the session if that read stalls.
-  return cached ?? (platform === 'android' ? null : links.getInitialURL());
+  if (cached !== null || platform === 'android') return cached;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    // Expo's cache and live events are the primary paths. A delayed legacy
+    // link must not hold or replace a clean launch after the fallback expires.
+    const deadline = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), 5_000); });
+    return await Promise.race([links.getInitialURL(), deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export type SocialProvider = 'google' | 'apple';

@@ -4,7 +4,8 @@ These English (U.S.) drafts describe the free personal finance app. The
 proposed first market is the U.S., where the account-link and official
 credit report materials apply. Both app identifiers are `com.mintea.app`.
 The [source marketing version](../apps/mintea/app.json) is 0.1.0.
-Before creating store records, confirm the territories and legal publisher.
+**Mintea** is the public app name. Before creating store records, confirm
+the territories and the [publishing organization](#publisher-setup-and-remaining-gates).
 Match the listing, sign-in methods and privacy disclosures to the exact
 [signed builds](STORE_BUILDS.md) and the deployed services they will use.
 
@@ -17,8 +18,8 @@ Match the listing, sign-in methods and privacy disclosures to the exact
 | Signed production build verification | [Store build procedure](STORE_BUILDS.md) |
 
 Run `node scripts/check-store-listings.mjs` after editing the paste-ready
-English fields. It checks each character or UTF-8 byte budget and Apple
-keyword formatting.
+English fields. It matches both names to the Mintea app configuration
+and checks each character or UTF-8 byte budget and Apple keyword formatting.
 
 ## Verify the upload file
 
@@ -32,6 +33,15 @@ Use the [store build verification settings](STORE_BUILDS.md#verify-before-upload
 and supply the exact signed upload file and build number from the approved
 EAS build. Set `APPROVED_BACKEND_REVISION` to the full Git revision of the
 approved production backend deployment.
+
+To compare the publishing organization as well, set
+`MINTEA_VERIFIED_PUBLISHER_NAME` locally from the verified organization
+record in the relevant store console. Copy it independently of the public
+build settings. When supplied, it must match
+`EXPO_PUBLIC_MINTEA_PUBLISHER_NAME` exactly before any remote check.
+Leaving it unset skips the organization comparison. The submission check
+also requires **Mintea** as the embedded Expo app name on both platforms.
+Neither check verifies legal authority or contacts a business registry.
 
 ```sh
 python3 scripts/check-store-submission.py ios "$IOS_IPA" \
@@ -215,11 +225,11 @@ actual deployment.
 ### Public publisher contact
 
 Set `EXPO_PUBLIC_MINTEA_PUBLISHER_NAME` and `EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL`
-in the production Vercel and EAS build environments. Use the verified legal
-publisher name shown in the store and a publisher-controlled role mailbox
-that is approved for publication and monitored for account and privacy
-questions. Enter a plain email address without a display name, list of
-recipients or URL parameters.
+in the production Vercel and EAS build environments. Use the organization's
+exact verified legal name as the publisher. Use a monitored role mailbox
+approved for public Mintea support, privacy and account deletion. Enter a
+plain email address without a display name, list of recipients or URL
+parameters.
 
 When both values are valid, the app, web routes and static fallbacks show the
 publisher and the same email address. The link opens a blank message
@@ -235,12 +245,43 @@ does not provide an outbound mailbox.
 
 ## Publisher setup and remaining gates
 
-Start with the publisher’s public legal name, jurisdiction, website and
-monitored support address. A registered LLC can be eligible for organization
-enrollment. The stores verify the entity and the representative’s authority.
-Keep tax identifiers, identity evidence and company documents out of this
-repository, test builds and screenshots. Submit any evidence requested
-through the store’s own verification process.
+### Verify the organization record
+
+Use the exact legal name on the current formation record, including its
+entity suffix and any registered name change. Keep **Mintea** as the app
+name in both stores. A registered LLC can be eligible for organization
+enrollment. The stores verify the entity and its representative’s authority.
+
+1. Ask the authorized representative to confirm the formation jurisdiction,
+   legal name, and current headquarters or business address. Check the
+   corresponding Dun & Bradstreet (D&B) record for the same entity and
+   location. Confirm the name and address together before using its D-U-N-S
+   number. A lookalike name, affiliate or different location can have its
+   own record. Look for the correct existing record before requesting one.
+2. Use the headquarters or other business address the form requests. A
+   registered agent's address serves a different purpose. Use it only if
+   it is the verified address for the particular field. If the formation
+   record, D&B record or payments profile differs, confirm what each field
+   represents with the authorized representative. Correct stale records
+   through the responsible organization, then verify the correction before
+   submitting. Keep tax IDs, D-U-N-S numbers, addresses, contact details,
+   identity evidence and company documents out of the repository and QA
+   artifacts. Supply required evidence through the provider’s verification
+   process.
+   [Apple organization enrollment](https://developer.apple.com/programs/enroll/) · [Google Console requirements](https://support.google.com/googleplay/android-developer/answer/10788890?hl=en)
+
+### Contacts and listing fields
+
+| Field | Value to confirm |
+| --- | --- |
+| Work or account verification contact | Use the authorized representative's company-domain work email and a reachable work number where requested. These are for organization validation or account administration. |
+| Public support or developer contact | Use the approved Mintea support URL and a monitored publisher-controlled role mailbox. Confirm any public business phone or address the platform asks to display. Check the listing preview and test replies before publishing. |
+| Private App Review contact and App access | Use the secure console fields for the review contact details it requests and the fictional review account credentials. Keep these details out of public listing text, repository drafts and QA artifacts. |
+| Apple Copyright | Confirm the person or organization that owns the exclusive app rights, the year the rights were obtained and the authority to publish under that copyright. Verify this separately from the seller name. |
+
+[Apple version fields](https://developer.apple.com/help/app-store-connect/reference/app-information/platform-version-information/) · [Google Console requirements](https://support.google.com/googleplay/android-developer/answer/10788890?hl=en) · [Play App content](https://support.google.com/googleplay/android-developer/answer/9859455?hl=en)
+
+### Release checks
 
 On December 25 the production site returned HTML with HTTP 200 at
 `/`, `/help`, `/privacy`, `/delete-account` and `/security/delete-account`.
@@ -251,7 +292,7 @@ the app shell before using these URLs in a listing. Incoming test mail
 reached both named aliases. Outbound replies from the support address
 still need verification.
 
-- **Apple organization.** Confirm the eligible legal entity and authorized Account Holder, the D-U-N-S record (with Apple's government exception), two-factor Apple Account, domain email, functional public website, and legal authority to sign the agreement. Apple uses the legal entity name as the seller name. Its current standard membership is USD 99 per year or the regional equivalent. Review guidelines 5.1.1(ix) and 3.2.1(viii) on financial services and money-management submissions. Confirm any licensing or publisher obligations for Mintea's actual services with the publisher before claiming an exemption or submitting. [Apple organization enrollment](https://developer.apple.com/programs/enroll/) · [App Review Guidelines](https://developer.apple.com/app-store/review/guidelines/)
-- **Google organization.** Use an Organization account for the proposed financial app. Confirm the legal business name/address, D-U-N-S record, contact and public developer details, linked payments profile and verification. Check which organization details Play will display publicly. The 12 continuously opted-in testers for 14 days requirement is for new personal developer accounts covered by Google's testing rule. Complete the applicable verification and production-access requirements for the account actually used. [Account types](https://support.google.com/googleplay/android-developer/answer/13634885?hl=en) · [Console requirements](https://support.google.com/googleplay/android-developer/answer/10788890?hl=en) · [Personal account testing](https://support.google.com/googleplay/android-developer/answer/14151465?hl=en)
+- **Apple organization.** Confirm the eligible entity and authorized Account Holder, D-U-N-S record (with Apple's government exception), two-factor Apple Account, domain email, functional public website and authority to sign the agreement. Apple uses the verified legal entity name as the seller name. Its current standard membership is USD 99 per year or the regional equivalent. Review guidelines 5.1.1(ix) and 3.2.1(viii) on financial services and money-management submissions. Confirm any licensing or publisher obligations for Mintea's actual services with the publisher before claiming an exemption or submitting. [Apple organization enrollment](https://developer.apple.com/programs/enroll/) · [App Review Guidelines](https://developer.apple.com/app-store/review/guidelines/)
+- **Google organization.** Use an Organization account for the proposed financial app. Verify the linked organization payments profile against the same legal entity and business address in the D&B record. Review the public developer display name separately and use **Mintea** where the console permits it. Check which organization details Play will display publicly. The 12 continuously opted-in testers for 14 days requirement is for new personal developer accounts covered by Google's testing rule. Complete the applicable verification and production-access requirements for the account actually used. [Account types](https://support.google.com/googleplay/android-developer/answer/13634885?hl=en) · [Console requirements](https://support.google.com/googleplay/android-developer/answer/10788890?hl=en) · [Personal account testing](https://support.google.com/googleplay/android-developer/answer/14151465?hl=en)
 - **Signed artifacts.** Verify the exact App Store-signed device build and Play-signed release configuration, including package IDs, SDK targets, version/build numbers, production backend binding and required widget signing. At this check Apple requires Xcode 26 and the iOS 26 SDK or later. Play requires Android 16/API 36 for new standard Android submissions, which the source config targets. Confirm requirements and dates again when submitting. Complete exact-build internal review and the deferred physical-device checks before public submission. [Apple submission requirements](https://developer.apple.com/news/upcoming-requirements/) · [Play target API requirements](https://support.google.com/googleplay/android-developer/answer/11926878?hl=en) · [Store build procedure](STORE_BUILDS.md)
-- **Listing and declarations.** Publish and test the URL destinations. Provide the legal copyright and verified publisher/review contact fields privately. Supply accurate phone and iPad screenshots for Apple and the required screenshots and feature graphic for Play. Complete age rating, target audience, encryption/export compliance, and the data and financial declarations. Set distribution to Free and confirm the console has no purchase products attached to this release. A broader territory or enabled financial feature requires another review of the applicable platform and legal obligations. [Apple version fields](https://developer.apple.com/help/app-store-connect/reference/app-information/platform-version-information/) · [Play App content](https://support.google.com/googleplay/android-developer/answer/9859455?hl=en)
+- **Listing and declarations.** Publish and test the URL destinations. Preview the display name, publisher, copyright and public contacts. Supply accurate phone and iPad screenshots for Apple and the required screenshots and feature graphic for Play. Complete age rating, target audience, encryption/export compliance, and the data and financial declarations. Set distribution to Free and confirm the console has no purchase products attached to this release. A broader territory or enabled financial feature requires another review of the applicable platform and legal obligations. [Apple version fields](https://developer.apple.com/help/app-store-connect/reference/app-information/platform-version-information/) · [Play App content](https://support.google.com/googleplay/android-developer/answer/9859455?hl=en)

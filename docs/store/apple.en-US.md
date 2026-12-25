@@ -5,6 +5,20 @@ Set the price to **Free** and leave in-app purchases empty. The version in this
 candidate is 0.1.0. Use the actual reviewed artifact's version at submission.
 [App information](https://developer.apple.com/help/app-store-connect/reference/app-information/app-information/) · [Platform version fields](https://developer.apple.com/help/app-store-connect/reference/app-information/platform-version-information/)
 
+## Seller, copyright and contacts
+
+- Apple uses the enrolled organization's verified legal name as the seller
+  name. Verify the exact name before enrollment. Use **Mintea** in the App
+  name field.
+- For **Copyright**, confirm who owns the exclusive app rights and the year
+  the rights were obtained. Verify the publisher’s authority to distribute
+  the app and use that copyright notice separately from the seller identity.
+- Use the authorized representative's work contact for enrollment and the
+  approved public Support URL for users. Supply the review contact and
+  fictional account credentials only in the secure App Review fields.
+
+[Publisher setup](../STORE_SUBMISSION.md#publisher-setup-and-remaining-gates) · [Apple organization enrollment](https://developer.apple.com/programs/enroll/) · [Platform version fields](https://developer.apple.com/help/app-store-connect/reference/app-information/platform-version-information/)
+
 ## App name
 
 ```text
