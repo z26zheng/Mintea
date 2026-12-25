@@ -1,4 +1,4 @@
-import { Activity, createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from 'react';
+import { Activity, createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { AccessibilityInfo, AppState, BackHandler, Platform, ScrollView, Text, View } from 'react-native';
 import { useFocusEffect, useIsFocused, useRouter } from 'expo-router';
 import { onlineManager, QueryClientProvider, type QueryClient } from '@tanstack/react-query';
@@ -10,7 +10,7 @@ import type { SignInStatus } from './authFlow';
 import { linkTabRefresh } from './tabRefresh';
 import {
   createAccountAccessMonitor, createAccountFormReceipt, createStatementDestinationSetup, createTransactionMoveRecovery, createTransferAccountSetup,
-  isAccessRecovery, keepPersonalPlans, readAccountAccess,
+  isAccessRecovery, keepPersonalPlans, readAccountAccess, verifiedTransactionMoveRecovery,
   type AccountRecordingReceipt, type AccountRecoveryExit,
 } from './accountAccess';
 import { RouteFocusProvider } from './routeModal';
@@ -23,7 +23,7 @@ type Monitor = ReturnType<typeof createAccountAccessMonitor<QueryClient>>;
 type AccessContext = {
   monitor: Monitor; managed: boolean; transferSetup: ReturnType<typeof createTransferAccountSetup>;
   statementDestination: ReturnType<typeof createStatementDestinationSetup>;
-  transactionMoveRecovery: ReturnType<typeof createTransactionMoveRecovery>;
+  transactionMoveRecovery: ReturnType<typeof verifiedTransactionMoveRecovery>;
 } & ReturnType<Monitor['getSnapshot']>;
 
 const AccountAccessContext = createContext<AccessContext | null>(null);
@@ -38,12 +38,31 @@ export function AccountAccessQueries({ children, makeQueryClient }: {
     initialCache: makeQueryClient(),
     read: (signal) => queryViewer ? readAccountAccess(client, queryViewer, signal) : Promise.reject(new Error('No verified viewer.')),
     replaceCache: (prior) => keepPersonalPlans(prior, makeQueryClient(), queryViewer),
-  }), [client, makeQueryClient, queryViewer]);
+  }), [client, makeQueryClient, queryViewer, sessionScope]);
   const transferSetup = useMemo(() => createTransferAccountSetup(), [monitor]);
   const statementDestination = useMemo(() => createStatementDestinationSetup(), [monitor, sessionScope]);
   const state = useSyncExternalStore(monitor.subscribe, monitor.getSnapshot, monitor.getSnapshot);
-  const householdId = monitor.lastVerifiedHousehold();
-  const transactionMoveRecovery = useMemo(() => createTransactionMoveRecovery(), [monitor, sessionScope, householdId]);
+  const householdId = managed && !retainingSession && !isSigningOut ? monitor.lastVerifiedHousehold() : undefined;
+  // Losing the verified viewer can replace the monitor while MFA checks the
+  // same login. Only a new session or a confirmed household retires its moves.
+  const [moveRecovery, setMoveRecovery] = useState(() => ({
+    sessionScope, householdId, store: createTransactionMoveRecovery(),
+  }));
+  const sameMoveScope = moveRecovery.sessionScope === sessionScope &&
+    (householdId === undefined || moveRecovery.householdId === householdId);
+  if (!sameMoveScope) setMoveRecovery({ sessionScope, householdId, store: createTransactionMoveRecovery() });
+  const committedMoveStore = useRef(moveRecovery.store);
+  useLayoutEffect(() => {
+    const previous = committedMoveStore.current;
+    committedMoveStore.current = moveRecovery.store;
+    if (previous !== moveRecovery.store) previous.retire();
+  }, [moveRecovery.store]);
+  const mayReadMoves = sameMoveScope && householdId !== undefined;
+  const transactionMoveRecovery = useMemo(() => verifiedTransactionMoveRecovery(moveRecovery.store, () => {
+    const current = monitor.getSnapshot();
+    return mayReadMoves && current.status === 'ready' && monitor.lastVerifiedHousehold() === householdId &&
+      current.recoveryExit?.scope !== sessionScope;
+  }), [moveRecovery.store, mayReadMoves, monitor, householdId, sessionScope]);
 
   useEffect(() => () => state.cache.clear(), [state.cache]);
 
