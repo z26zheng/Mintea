@@ -28,6 +28,26 @@ The rehearsal at `6e26c457` covers CAMT.053 imports, [Overview and bank recovery
 | Receipt scanning | Ten Android instrumentation tests passed on an API 36 emulator without Internet permission. Four cover picture recognition and recovery. Six cover PDF rendering, cleanup, cross-reference validation and retry. Earlier iOS simulator checks exercised Apple Vision with synthetic receipts. | Physical capture, assistive technology, file destinations and store-signed runs remain unverified. [Android receipts](ANDROID_RECEIPTS.md) · [Mobile plan](IOS_ANDROID_PLAN.md) |
 | Public web, store and account deletion | Help, Privacy and the deletion request path are implemented. The company section appears when publisher name and support email are configured. The client and outbound email support an approved site origin. | Verify the domain, redirects, mail links, public URLs and publisher contact after deployment. Complete signing, listing declarations and review access using synthetic records. [Store submission](STORE_SUBMISSION.md) · [Store builds](STORE_BUILDS.md) |
 
+### Credit, bill requests and account switching, December 25
+
+At `f802319a`, both workspace type checks, 311 focused tests and eight
+WebKit scenarios passed. Public Help separated finding a credit score
+from requesting a report. A lost reply after a score save or removal led
+to a read without a second write. The report date field received focus
+when opened, rejected tomorrow and supported a past date, edit, reload
+and clear. Downloading a future **Personal check-in** left the private
+journal unchanged and kept score and account details out of the file.
+
+Both reviewed bill templates downloaded as plain text. The browser
+stayed on Bills and contacted no provider. The native adapter tests used
+simulated system share sheets. Signed builds still need receiving-app
+checks. No bureau, cancellation service or negotiation desk was connected.
+
+Profile was reachable from the main tabs and compact secondary screens.
+A switch across two windows, Back, sign-out and a cold reload showed the
+expected identity. Budget checks covered retaining a draft and removing
+only the reviewed month’s limit.
+
 ### CAMT.053 imports, December 25
 
 At `6e26c457`, a 320-pixel WebKit viewport opened a version .001.08

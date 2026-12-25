@@ -555,7 +555,8 @@ navigation and real hosted returns for the device review.
   investment account. Check the column mapping, invalid rows, duplicates
   and totals before confirming. No account balance changes.
 - **Take a copy.** Account, transaction and Business CSVs, the version 2 JSON archive, private
-  receipt downloads and calendar files use the system share sheet. Opening
+  receipt downloads, cancellation and negotiation templates, credit history
+  and calendar files use the system share sheet. Opening
   or dismissing the sheet cannot prove the file was saved. Treat exported
   copies as sensitive. Review [temporary file handling](../apps/mintea/lib/nativeFiles.ts)
   and test cancellation, low disk space, relaunch and delayed reads on Android.
@@ -680,7 +681,8 @@ when changing SDK dependencies.
 | Bill payment review | At large text sizes, open two same-day charges. Verify that the notes, date and amount distinguish them, the action buttons stay reachable, and Back exits a status check. Switch users with a choice pending. Check a saved match and its removal after reopening. |
 | Savings corrections | Open **Goal activity** and review Undo on the latest private manual contribution. Check Back or Escape, a lost reply, an intervening goal edit and an account switch. The next user must see no old goal or review. Verify that only an explicit confirmation can change the recorded total. |
 | Activity and navigation | Open account Activity from Accounts and keep its search separate from the main Activity filters. Return from Settings to the prior tab. Record two same-day purchases, split the older one and check that it stays below the newer one. |
-| Credit center | Add a manual score and confirm a bureau review date. Check score age, edit and clear the date, compare the separate JSON export and switch accounts. Return from an official resource link to the same workspace. |
+| Credit center | Add a manual score and confirm a bureau review date. Check score age, edit and clear the date, compare the separate JSON export and switch accounts. Return from an official resource link to the same workspace. Review a future check-in and dismiss the share sheet. Open a saved file in a test calendar and verify a single all-day Personal check-in with no credit or account details. |
+| Bill request files | Review both request templates. Confirm each plain-text file opens in a receiving app, then test cancellation and account switching during preparation. Check that Mintea made no provider contact or schedule changes. |
 | SimpleFIN test | When explicitly enabled for approved tests, check the hourly preview, an interrupted setup and provider revocation. Background the app during review and verify the preview clears. A statement row needs explicit approval to reach Activity. |
 | Bank corrections | On a private posted purchase, restore the amount and date separately. Verify that Cancel keeps both edits and restoring preserves the note. A concurrent bank update must require a fresh review. |
 
