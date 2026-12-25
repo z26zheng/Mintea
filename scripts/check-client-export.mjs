@@ -27,6 +27,22 @@ const vercelPublicSettings = [
 ];
 const publicPageRoutes = ['home', 'help', 'privacy', 'delete-account'];
 const deletionReviewPath = '/security/delete-account';
+// Probe the client destination and both shapes of a provider return.
+// All parameters are constants without a real session or verifier. Never
+// execute the resulting page or send a request to an identity provider.
+const testAttempt = '00000000-0000-4000-8000-000000000000';
+const authDestinations = [
+  '/auth/callback?flow=signup&attempt=mail.' + testAttempt,
+  '/auth/callback?flow=oauth&attempt=' + testAttempt,
+  '/reset-password?flow=recovery&attempt=mail.' + testAttempt,
+  '/reset-password?flow=recovery&attempt=signed-in.' + testAttempt,
+  '/auth/email-change',
+];
+const publishedReturns = authDestinations.flatMap((path) => {
+  const joiner = path.includes('?') ? '&' : '?';
+  return [path, path + joiner + 'code=mintea-static-check', path + joiner + 'error=access_denied'];
+});
+const maximumEntryBytes = 24 * 1024 * 1024;
 const maximumPublicAssets = 24;
 const publishedAssetTypes = {
   script: { label: 'JavaScript', file: /^\/_expo\/static\/js\/web\/[\w.+-]+\.js$/, accept: 'text/javascript, application/javascript',
@@ -373,7 +389,7 @@ function publishedContentType(response) {
   return response.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase() ?? '';
 }
 
-async function readPublishedBody(response, limit, prefixOnly = false) {
+async function readPublishedBody(response, limit, prefixOnly = false, budget) {
   if (!response.body) return '';
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
@@ -383,6 +399,12 @@ async function readPublishedBody(response, limit, prefixOnly = false) {
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
+      // Count bytes after transport decompression. Share a ceiling among
+      // all executed scripts, including parallel and chunked responses.
+      if (budget) {
+        if (value.byteLength > budget.remaining) throw new Error('Entry scripts exceed the combined size limit.');
+        budget.remaining -= value.byteLength;
+      }
       if (value.length > remaining && !prefixOnly) throw new Error('Response exceeds the size limit.');
       text += decoder.decode(value.subarray(0, remaining), { stream: true });
       remaining -= value.length;
@@ -394,7 +416,7 @@ async function readPublishedBody(response, limit, prefixOnly = false) {
   }
 }
 
-async function checkPublishedAsset({ url, kind, label }, request, signal) {
+async function checkPublishedAsset({ url, kind, label, active }, request, signal, budget) {
   const asset = publishedAssetTypes[kind];
   let response;
   try {
@@ -419,46 +441,99 @@ async function checkPublishedAsset({ url, kind, label }, request, signal) {
     void response.body?.cancel().catch(() => {});
     throw new Error(`${label} ${problem}.`);
   }
-  let start;
+  const executed = kind === 'script' && active;
+  let source;
   try {
-    start = await readPublishedBody(response, 1024, true);
+    source = executed ? await readPublishedBody(response, maximumEntryBytes, false, budget)
+      : await readPublishedBody(response, 1024, true);
   } catch {
     throw new Error(`${label} could not be read on the approved website.`);
   }
   // Some static hosts attach the requested extension’s type to fallback HTML.
-  if (/^\s*(?:<!--[\s\S]*?-->\s*)*<(?:!doctype\s|\?xml\s|[a-z][\w:-]*(?=[\s/>]))/i.test(start)) {
+  if (/^\s*(?:<!--[\s\S]*?-->\s*)*<(?:!doctype\s|\?xml\s|[a-z][\w:-]*(?=[\s/>]))/i.test(source)) {
     throw new Error(`${label} returned fallback HTML instead of ${asset.label}.`);
   }
-  if (!start.trim()) throw new Error(`${label} returned an empty response.`);
+  if (!source.trim()) throw new Error(`${label} returned an empty response.`);
+  return executed ? source : undefined;
+}
+
+function privateReturnHeaders(headers) {
+  // A field name in a quoted directive such as private="a, no-store, b"
+  // cannot prevent a cache from storing the response.
+  const cache = headers.get('cache-control')?.replace(/"(?:[^"\\]|\\.)*"/g, '""') ?? '';
+  return /(?:^|,)\s*no-store\s*(?:,|$)/i.test(cache) &&
+    headers.get('referrer-policy')?.trim().toLowerCase() === 'no-referrer';
+}
+
+// This static check catches explicit blocks on all scripts or styles.
+// Testing host policies, nonces and hashes still needs a real browser.
+function blocksAppAssets(headers) {
+  const policies = headers.get('content-security-policy')?.toLowerCase().split(',') ?? [];
+  return policies.some((policy) => {
+    const rules = new Map();
+    for (const rule of policy.split(';')) {
+      const [name, ...sources] = rule.trim().split(/\s+/);
+      if (!rules.has(name)) rules.set(name, sources);
+    }
+    if (rules.has('sandbox') && !rules.get('sandbox').includes('allow-scripts')) return true;
+    return ['script', 'style'].some((kind) => {
+      const effective = rules.get(kind + '-src-elem') ?? rules.get(kind + '-src') ?? rules.get('default-src');
+      return effective?.every((value) => value === "'none'");
+    });
+  });
+}
+
+function verifyPublishedClient(env, scripts) {
+  const backend = new URL(env.EXPO_PUBLIC_SUPABASE_URL).origin;
+  const website = configuredMinteaOrigin(env.EXPO_PUBLIC_MINTEA_SITE_URL);
+  const hasOrigin = (entries, value) => hasWebValue(entries, value) || hasWebValue(entries, value + '/');
+  if (!scripts.some((entry) => hasOrigin([entry], backend) && hasWebValue([entry], env.EXPO_PUBLIC_SUPABASE_ANON_KEY))) {
+    throw new Error('The published web entry does not contain the expected public Supabase configuration.');
+  }
+  if ((!hasWebValue(scripts, env.EXPO_PUBLIC_MINTEA_SITE_URL) && !hasOrigin(scripts, website)) ||
+      !hasWebValue(scripts, env.EXPO_PUBLIC_MINTEA_PUBLISHER_NAME) ||
+      !hasWebValue(scripts, env.EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL)) {
+    throw new Error('The published web entry is missing the configured site, publisher or support email.');
+  }
 }
 
 export async function checkPublishedStorePages(env, request = fetch) {
   const config = checkStorePublicConfig(env);
+  checkProductionClientTarget(env, { store: true });
   const signal = AbortSignal.timeout(15_000);
-  const pages = await Promise.all([...publicPageRoutes, deletionReviewPath].map(async (route) => {
-    const deletionReview = route === deletionReviewPath;
-    const path = deletionReview ? deletionReviewPath : publicPagePath(route);
-    const pageUrl = new URL(path, config.origin);
+  const routes = [...publicPageRoutes, deletionReviewPath, ...publishedReturns];
+  const pages = await Promise.all(routes.map(async (route) => {
+    const information = publicPageRoutes.includes(route);
+    const pageUrl = new URL(information ? publicPagePath(route) : route, config.origin);
+    const path = pageUrl.pathname;
     let html;
+    let responseHeaders;
     try {
       const response = await request(pageUrl.href, publishedRequestOptions('text/html', signal));
       if (response.status !== 200 || response.redirected || (response.url && response.url !== pageUrl.href) || publishedContentType(response) !== 'text/html') {
         void response.body?.cancel().catch(() => {});
         throw new Error('Unexpected page response.');
       }
+      responseHeaders = response.headers;
       html = await readPublishedBody(response, 512 * 1024);
     } catch {
       // The response, redirect destination or network error may contain private data.
       throw new Error('The published ' + path + ' page must return HTTP 200 HTML directly from the approved website.');
     }
-    if (!deletionReview) {
+    if (blocksAppAssets(responseHeaders)) {
+      throw new Error('The published ' + path + ' page blocks app scripts or styles in its Content-Security-Policy.');
+    }
+    if (publishedReturns.includes(route) && !privateReturnHeaders(responseHeaders)) {
+      throw new Error('The published ' + path + ' return page must set Cache-Control no-store and Referrer-Policy no-referrer.');
+    }
+    if (information) {
       const fallback = checkPublicPage(html, route, config);
       if (route === 'delete-account' && !fallback?.deletionReview) {
         throw new Error('The published /delete-account page is missing the link to the browser deletion review.');
       }
     }
-    // The signed-out response only needs the SPA shell. The client guards
-    // the review and handles sign-in after loading at this exact address.
+    // The browser review and account returns use the same signed-out app
+    // shell. Interactive sign-in and email delivery are separate checks.
     const document = parsePage(html);
     return { path, hasAppRoot: hasUsableAppRoot(document), ...publishedAppEntries(document, pageUrl, path) };
   }));
@@ -476,9 +551,14 @@ export async function checkPublishedStorePages(env, request = fetch) {
     }
   }
   const assets = new Map();
-  for (const entry of home.entries) if (!assets.has(entry.url)) assets.set(entry.url, entry);
+  for (const entry of home.entries) {
+    // A link preload may occur before the tag that executes the same URL.
+    if (entry.active || !assets.has(entry.url)) assets.set(entry.url, entry);
+  }
   if (assets.size > maximumPublicAssets) throw new Error('The published web client references too many distinct app assets.');
-  await Promise.all([...assets.values()].map((entry) => checkPublishedAsset(entry, request, signal)));
+  const budget = { remaining: maximumEntryBytes };
+  const sources = await Promise.all([...assets.values()].map((entry) => checkPublishedAsset(entry, request, signal, budget)));
+  verifyPublishedClient(env, sources.filter((source) => source !== undefined));
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -503,7 +583,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       console.log('Verified the configured publisher name and support email.');
     } else if (mode === 'store-site' && directory === undefined) {
       await checkPublishedStorePages(env);
-      console.log('Verified published Home, Help, Privacy, and Delete account pages and their app assets.');
+      console.log('Verified public pages, deletion review, sign-in and recovery returns, privacy headers and the published client settings.');
     } else {
       if (productionWeb) checkProductionClientTarget(env);
       const platform = productionWeb ? 'web' : mode;

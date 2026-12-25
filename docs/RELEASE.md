@@ -852,6 +852,11 @@ publisher content to be verified during rollout.
    with the exact build environment. The check compares the compiled app and
    all four public pages, including Home, with the configured website,
    publisher and email. It also rejects pages referencing stale entry files.
+   After publishing, run `node scripts/check-client-export.mjs store-site`
+   with the same public settings. This reads the entry scripts and checks
+   the deletion review and account returns, including the response privacy
+   headers on the [return URLs](#auth-return-allowlist). It never exchanges
+   a code or follows a redirect. [Store checks](STORE_SUBMISSION.md)
    Before updating public listings, verify `/`, `/help`, `/privacy` and
    `/delete-account` signed out on the new host. Check company contact details,
    canonical metadata and the social image. Use disposable identities to
