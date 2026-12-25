@@ -30,8 +30,6 @@ declare
   posted_index integer;
   pending_lines integer[];
   pending_deadlines jsonb;
-  extra_pending_lines integer[];
-  extra_pending_deadlines jsonb;
   expected_lines integer[];
   input_hash bytea;
   approval_hash bytea;
@@ -107,44 +105,48 @@ begin
   available_lines := preview.new_lines;
   pending_lines := preview.pending_match_lines;
   pending_deadlines := preview.pending_match_deadlines;
-  if p_format = 'camt' and destination.plaid_item_id is not null and destination.plaid_account_id is not null
-    and cardinality(exact_lines) > 0 then
-    -- v3 checks holds only for rows without an exact posted match. A CAMT
-    -- reader can override those posted matches, so defer them if a hold also
-    -- matches. Keep all of the original matcher’s pending decisions.
+  if p_format = 'camt' and destination.plaid_item_id is not null and destination.plaid_account_id is not null then
+    -- A CAMT memo can differ from Plaid's original text for the same payee.
+    -- Also check the existing hold rules for exact posted matches, since v3
+    -- skips those rows and CAMT allows readers to override the posted match.
     with incoming as (
-      select row.line, row.date, row.amount_cents,
-        lower(regexp_replace(btrim(coalesce(nullif(btrim(row.original_description), ''), row.description)), '\s+', ' ', 'g')) as original_key
+      select row.line, row.date, row.amount_cents, row.line = any(exact_lines) as exact_posting,
+        lower(regexp_replace(btrim(coalesce(nullif(btrim(row.original_description), ''), row.description)), '\s+', ' ', 'g')) as original_key,
+        mintea_statement_import.payee_key(row.description) as payee_key
       from jsonb_to_recordset(p_rows) as row(line integer, date date, description text, original_description text, amount_cents bigint)
-      join unnest(exact_lines) candidate(line) using (line)
     ), holds as (
       select tx.date, tx.authorized_date, tx.amount_cents,
         lower(regexp_replace(btrim(coalesce(nullif(btrim(tx.original_description), ''), tx.description)), '\s+', ' ', 'g')) as original_key,
+        mintea_statement_import.payee_key(tx.description) as payee_key,
         case when tx.deleted_at is not null then tx.plaid_pending_removed_at + interval '168 hours' end as retry_after
       from public.transactions tx
       where tx.account_id = destination.id and tx.household_id = destination.household_id and tx.currency = destination.currency
         and tx.is_pending and tx.plaid_transaction_id is not null and tx.parent_id is null
         and (tx.deleted_at is null or (tx.deleted_at = tx.plaid_pending_removed_at
           and tx.plaid_pending_removed_at + interval '168 hours' > statement_timestamp()))
-    ), deferred as (
-      select incoming.line, case when bool_and(holds.retry_after is not null) then max(holds.retry_after) end as retry_after
+    ), evidence as (
+      select incoming.line, holds.retry_after
       from incoming join holds on
-        ((incoming.date = holds.date or incoming.date = holds.authorized_date) and (incoming.amount_cents = holds.amount_cents or
-          (sign(incoming.amount_cents) = sign(holds.amount_cents) and incoming.original_key = holds.original_key)))
-        or (incoming.amount_cents = holds.amount_cents and incoming.original_key = holds.original_key
+        (incoming.exact_posting and (incoming.date = holds.date or incoming.date = holds.authorized_date)
+          and (incoming.amount_cents = holds.amount_cents or
+            (sign(incoming.amount_cents) = sign(holds.amount_cents) and incoming.original_key = holds.original_key)))
+        or (incoming.amount_cents = holds.amount_cents and
+          (incoming.payee_key = holds.payee_key or (incoming.exact_posting and incoming.original_key = holds.original_key))
           and (abs((incoming.date - date '2000-01-01')::bigint - (holds.date - date '2000-01-01')) <= 7
             or abs((incoming.date - date '2000-01-01')::bigint - (holds.authorized_date - date '2000-01-01')) <= 7))
-      group by incoming.line
+      union all
+      -- An existing pending line with no deadline still has an active hold.
+      select line, (pending_deadlines ->> line::text)::timestamptz from unnest(pending_lines) prior(line)
+    ), deferred as (
+      select line, case when bool_and(retry_after is not null) then max(retry_after) end as retry_after
+      from evidence group by line
     )
-    select coalesce(array_agg(line), '{}'), coalesce(jsonb_object_agg(line, retry_after) filter (where retry_after is not null), '{}')
-    into extra_pending_lines, extra_pending_deadlines from deferred;
-    pending_lines := array(select unnest(pending_lines || extra_pending_lines) as line order by line);
-    pending_deadlines := pending_deadlines || extra_pending_deadlines;
+    select coalesce(array_agg(line order by line), '{}'), coalesce(jsonb_object_agg(line, retry_after) filter (where retry_after is not null), '{}')
+    into pending_lines, pending_deadlines from deferred;
   end if;
   if manual_account or p_format = 'camt' then
-    -- Match the same original description first, then the display payee (for
-    -- example, an OFX statement can add a memo SimpleFIN doesn't display).
-    -- Let only the remaining ledger entries supply same-day amount evidence.
+    -- Match the same original description first, then the display payee. For
+    -- CAMT, prefer equivalent postings with no authorization-date candidate.
     with incoming as materialized (
       select row.line, row.date, row.amount_cents, p_format = 'camt' and saved.line is not null as reviewed,
         pending.line is not null as deferred,
@@ -153,7 +155,7 @@ begin
       from jsonb_to_recordset(p_rows) as row(line integer, date date, description text, original_description text, amount_cents bigint)
       left join unnest(pending_lines) pending(line) using (line)
       left join (select distinct line from unnest(settled) entry(line)) saved using (line)
-      where pending.line is null or row.line = any(extra_pending_lines)
+      where pending.line is null or row.line = any(exact_lines)
     ), posted as materialized (
       select tx.id, tx.date, tx.amount_cents,
         case when p_format = 'camt' and tx.plaid_transaction_id is not null and tx.authorized_date <> tx.date
@@ -166,6 +168,9 @@ begin
         and tx.currency = destination.currency and (tx.date between span.first_date and span.last_date or
           (p_format = 'camt' and tx.plaid_transaction_id is not null and tx.authorized_date between span.first_date and span.last_date))
         and not tx.is_pending and tx.deleted_at is null and tx.parent_id is null
+    ), authorization_candidates as materialized (
+      select distinct date, amount_cents, original_key from incoming
+      where p_format = 'camt' and not reviewed and not deferred
     ), same_original as materialized (
       select incoming.line, posted.id
       from (
@@ -173,8 +178,12 @@ begin
         from incoming
       ) incoming
       join (
-        select posted.*, row_number() over (partition by date, amount_cents, original_key order by id) as occurrence
+        select posted.*, row_number() over (partition by posted.date, posted.amount_cents, posted.original_key
+          order by (alternative.date is not null), posted.id) as occurrence
         from posted
+        left join authorization_candidates alternative
+          on alternative.date = posted.authorization_date and alternative.amount_cents = posted.amount_cents
+          and alternative.original_key = posted.original_key
       ) posted using (date, amount_cents, original_key, occurrence)
     ), remaining_incoming as materialized (
       select incoming.* from incoming
@@ -188,8 +197,12 @@ begin
         from remaining_incoming
       ) incoming
       join (
-        select remaining_posted.*, row_number() over (partition by date, amount_cents, payee_key order by id) as occurrence
+        select remaining_posted.*, row_number() over (partition by remaining_posted.date, remaining_posted.amount_cents, remaining_posted.payee_key
+          order by (alternative.date is not null), remaining_posted.id) as occurrence
         from remaining_posted
+        left join authorization_candidates alternative
+          on alternative.date = remaining_posted.authorization_date and alternative.amount_cents = remaining_posted.amount_cents
+          and alternative.original_key = remaining_posted.original_key
       ) posted using (date, amount_cents, payee_key, occurrence)
     ), unmatched_incoming as materialized (
       select remaining_incoming.* from remaining_incoming
@@ -214,12 +227,11 @@ begin
       from (
         select unmatched_incoming.*, row_number() over (partition by date, amount_cents order by line) as occurrence
         from unmatched_incoming
-        where not reviewed and not exists (select 1 from same_authorization where same_authorization.line = unmatched_incoming.line)
+        where p_format <> 'camt' and not reviewed
       ) incoming
       join (
         select unmatched_posted.*, row_number() over (partition by date, amount_cents order by id) as occurrence
         from unmatched_posted
-        where not exists (select 1 from same_authorization where same_authorization.id = unmatched_posted.id)
       ) posted using (date, amount_cents, occurrence)
     ), matched as (
       select * from same_original union all select * from same_payee
@@ -299,6 +311,33 @@ begin
       possible_lines := possible_lines || nearby_lines;
       available_lines := array(select unnest(available_lines) as line except select unnest(nearby_lines) order by line);
     end loop;
+
+    -- Amount-only matches are weaker than a payee on an adjacent date. Use
+    -- only the remaining postings so they cannot consume that evidence.
+    if cardinality(available_lines) > 0 then
+      with incoming as materialized (
+        select row.line, row.date, row.amount_cents,
+          row_number() over (partition by row.date, row.amount_cents order by row.line) as occurrence
+        from jsonb_to_recordset(p_rows) as row(line integer, date date, amount_cents bigint)
+        join unnest(available_lines) candidate(line) using (line)
+        where not (row.line = any(settled))
+      ), posted as (
+        select tx.date, tx.amount_cents, count(*) as occurrences
+        from public.transactions tx
+        join (select distinct date, amount_cents from incoming) candidate_amounts
+          on candidate_amounts.date = tx.date and candidate_amounts.amount_cents = tx.amount_cents
+        where tx.account_id = destination.id and tx.household_id = destination.household_id and tx.currency = destination.currency
+          and not tx.is_pending and tx.deleted_at is null and tx.parent_id is null
+          and not (tx.id = any(used_postings))
+        group by tx.date, tx.amount_cents
+      )
+      select array(
+        select incoming.line from incoming join posted using (date, amount_cents)
+        where incoming.occurrence <= posted.occurrences
+      ) into nearby_lines;
+      possible_lines := possible_lines || nearby_lines;
+      available_lines := array(select unnest(available_lines) as line except select unnest(nearby_lines) order by line);
+    end if;
     possible_lines := array(select line from unnest(possible_lines) entry(line) order by line);
   elsif manual_account then
     -- Statement posting dates and the household's reporting dates may
