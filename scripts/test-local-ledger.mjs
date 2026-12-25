@@ -834,7 +834,19 @@ async function checkLedger({ client, readers, memberAgain, service }, signal) {
   }
   assert.equal(await checkManualTransactionMove(owner, freshReview, signal), 'unconfirmed');
   assert.equal((await fetchTransaction(owner, selection.id, signal)).account_id, pocket.id);
-  const lostMove = loseReply('move_manual_transaction');
+  const legacyMove = (requestId) => owner.rpc('move_manual_transaction', {
+    p_id: freshReview.id, p_revision: freshReview.revision, p_request_id: requestId,
+    p_source_id: freshReview.target.source_id, p_source_revision: freshReview.target.source_revision,
+    p_destination_id: freshReview.target.destination_id, p_destination_revision: freshReview.target.destination_revision,
+  });
+  for (const id of [randomUUID(), freshReview.requestId]) {
+    const legacy = await legacyMove(id);
+    assert.equal(legacy.error?.code, '22023');
+    assert.match(legacy.error.message, /Update Mintea or reload this page/);
+  }
+  assert.equal(await checkManualTransactionMove(owner, freshReview, signal), 'unconfirmed');
+  assert.equal((await fetchTransaction(owner, selection.id, signal)).account_id, pocket.id);
+  const lostMove = loseReply('move_manual_transaction_v2');
   await setVisibilityGate(true);
   const moving = moveManualTransaction(client(readers.owner, lostMove.adapt), freshReview, signal)
     .then(() => ({ ok: true }), (error) => ({ error }));
@@ -853,6 +865,9 @@ async function checkLedger({ client, readers, memberAgain, service }, signal) {
   const moved = await fetchTransaction(owner, selection.id, signal);
   assert.equal(moved.account_id, wallet.id);
   assert.equal(await moveManualTransaction(owner, freshReview, signal), selection.id);
+  assert.equal(resultData(await legacyMove(freshReview.requestId)), selection.id);
+  assert.equal((await legacyMove(randomUUID())).error?.code, '22023');
+  console.log('Passed update-required legacy moves, intact server authorization and exact receipt replay.');
   assert.deepEqual(await fetchTransaction(owner, selection.id, signal), moved);
   assert.equal(await checkManualTransactionMove(member, freshReview, signal), 'retired');
   assert.deepEqual(resultData(await member.from('transactions').select('id').eq('id', selection.id)), []);
