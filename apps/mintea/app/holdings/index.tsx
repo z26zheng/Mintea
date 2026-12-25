@@ -25,6 +25,7 @@ import { HoldingImport } from '../../components/holdings/HoldingImport';
 import { HoldingOpenLots } from '../../components/holdings/HoldingOpenLots';
 import { HoldingPriceHistory } from '../../components/holdings/HoldingPriceHistory';
 import { HoldingMovers, type HoldingMoverPeriod } from '../../components/holdings/HoldingMovers';
+import { InvestmentComparison } from '../../components/holdings/InvestmentComparison';
 import { InvestmentReturn } from '../../components/holdings/InvestmentReturn';
 import { RecordedInvestmentSales } from '../../components/holdings/RecordedInvestmentSales';
 import { PortfolioInsights, type HoldingFilter, type Portfolio } from '../../components/holdings/PortfolioInsights';
@@ -46,7 +47,7 @@ function matchesFilter(position: ValuedHolding, filter: HoldingFilter, contribut
 }
 
 function Holdings() {
-  const { client, session, mfaStatus } = useAuth();
+  const { client, session, mfaStatus, sessionScope, isCurrentSession } = useAuth();
   const router = useRouter();
   const rememberModal = useRememberRouteModal();
   const { currency: initialCurrency, accountId: routeAccount } = useLocalSearchParams<{ currency?: string; accountId?: string }>();
@@ -69,6 +70,7 @@ function Holdings() {
   const [historyOpened, setHistoryOpened] = useState<InvestmentHoldingRow | null>(null);
   const [lotsOpened, setLotsOpened] = useState<{ holding: InvestmentHoldingRow; ownerId: string; household: string } | null>(null);
   const [returnOpened, setReturnOpened] = useState<AccountRow | null>(null);
+  const [comparisonOpened, setComparisonOpened] = useState<{ scope: string; sessionScope: object } | null>(null);
   const [salesOpened, setSalesOpened] = useState<{ household: string; owner: string; accountId: string | null } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const motionAllowed = useMotionAllowed();
@@ -79,6 +81,7 @@ function Holdings() {
   const addButton = useRef<View>(null);
   const importButton = useRef<View>(null);
   const returnButton = useRef<View>(null);
+  const comparisonButton = useRef<View>(null);
   const salesButton = useRef<View>(null);
   const historyLink = useRef<View>(null);
   const returnHistoryFocus = useRef(false);
@@ -252,6 +255,18 @@ function Holdings() {
   const returnAccounts = scopedAccounts.filter(isInvestmentReturnAccount);
   const accountReturn = retainedReview(returnOpened, dialogsVerified,
     returnAccounts.find((account) => account.id === returnOpened?.id));
+  const comparisonAccounts = returnAccounts.filter(account => account.currency === currency && account.household_id === household);
+  const comparisonScope = JSON.stringify([holdingsScope, today,
+    comparisonAccounts.map(({ id, owner_user_id, visibility }) => JSON.stringify([id, owner_user_id, visibility])).sort()]);
+  const comparisonVisible = dialogsVerified && comparisonAccounts.length >= 2 && comparisonOpened?.scope === comparisonScope &&
+    comparisonOpened.sessionScope === sessionScope && isCurrentSession();
+  useEffect(() => {
+    if (comparisonOpened && !comparisonVisible) setComparisonOpened(null);
+  }, [comparisonOpened, comparisonVisible]);
+  const compareAccounts = comparisonAccounts.length >= 2 ? (
+    <Button ref={comparisonButton} label="Compare account returns" variant="secondary" disabled={!dialogsVerified}
+      onPress={() => setComparisonOpened({ scope: comparisonScope, sessionScope })} />
+  ) : null;
   const filter = positionsFilter?.kind === 'exposure' && !exposure ? null : positionsFilter;
   const contributors = new Set(filter?.kind === 'exposure' ? exposure?.contributors.get(filter.key) : undefined);
   const visibleCoverage = portfolio?.coverage.flatMap((item) => {
@@ -376,6 +391,7 @@ function Holdings() {
                 {...(importAccounts.length ? { importCsv: { ref: importButton, run: openImport } } : {})}
                 {...(returnAccounts.length ? { accountReturn: { ref: returnButton, run: openReturn } } : {})}
                 {...(canReviewSales ? { sales: { ref: salesButton, run: openSales } } : {})} /> : null}
+              {emptyPositions ? compareAccounts : null}
               {trendAccount && user ? <PortfolioBalanceTrend key={`${trendAccount.id}:${currency}`} client={client} viewer={user}
                 account={trendAccount} today={today} ready={dialogsVerified && !accountsQuery.isFetching}
                 historyLink={historyLink} rememberHistory={rememberHistory} /> : null}
@@ -389,6 +405,7 @@ function Holdings() {
                 <View className="max-w-full flex-row flex-wrap items-center gap-2">
                   {returnAccounts.length ? <Button ref={returnButton} label="Account return" variant="secondary"
                     disabled={!dialogsVerified} onPress={openReturn} /> : null}
+                  {compareAccounts}
                   {hasTools ? <Pressable accessibilityRole="button" accessibilityState={{ expanded: showTools }} aria-expanded={showTools}
                     onPress={() => setShowTools(!showTools)} className="min-h-11 max-w-full justify-center rounded-xl px-3 hover:bg-ink-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 dark:hover:bg-ink-900">
                     <Text className="text-sm font-semibold text-mint-800 dark:text-mint-300">{showTools ? 'Hide investing tools' : 'Investing tools'}</Text>
@@ -477,6 +494,11 @@ function Holdings() {
         <InvestmentReturn key={accountReturn.record.id} client={client} viewer={user} account={accountReturn.record}
           today={dialogDay} visible={accountReturn.visible} close={() => setReturnOpened(null)} />
       ) : null}
+      {comparisonVisible ? (<>
+        <DialogFocusReturn fallback={comparisonButton} section={pageHeading} />
+        <InvestmentComparison accounts={comparisonAccounts} client={client} currency={currency} today={today}
+          isCurrentSession={isCurrentSession} close={() => setComparisonOpened(null)} />
+      </>) : null}
       {dialogDay && salesOpened && salesOpened.owner === user && salesOpened.household === household ? (
         <RecordedInvestmentSales key={`${salesOpened.owner}:${salesOpened.household}`} client={client}
           userId={salesOpened.owner} householdId={salesOpened.household}

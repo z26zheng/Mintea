@@ -44,12 +44,12 @@ function rateMagnitude(basisPoints: number | bigint) {
   return `${formatter.format(Number(absolute / 100n))}.${String(absolute % 100n).padStart(2, '0')}`;
 }
 
-function formatReturn(basisPoints: number) {
+export function formatReturn(basisPoints: number) {
   const sign = basisPoints > 0 ? '+' : basisPoints < 0 ? '−' : '';
   return `${sign}${rateMagnitude(basisPoints)}%`;
 }
 
-function timeWeightedUnavailable(result: Exclude<TimeWeightedInvestmentReturn, { kind: 'ready' }>) {
+export function timeWeightedUnavailable(result: Exclude<TimeWeightedInvestmentReturn, { kind: 'ready' }>) {
   switch (result.kind) {
     case 'missing-flow-valuation':
       return `Time-weighted return needs a recorded balance for ${formatFullDate(result.date)}, when money moved into or out of the account.`;

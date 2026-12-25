@@ -146,6 +146,7 @@ function calendarScreen(file, { withHoldings = false, withDuplicate = false } = 
   const accountList = { data: withDuplicate ? [account, { ...account, id: 'twin' }] : [account], isSuccess: true, isFetchedAfterMount: true };
   const position = { id: 'position', account_id: account.id, currency: 'USD', name: 'Fictional fund' };
   const session = { user: { id: 'viewer' } };
+  let sessionScope = session;
   const profile = { data: { id: 'viewer', household_id: 'home', timezone: 'America/Los_Angeles' }, isSuccess: true, isFetchedAfterMount: false };
   const reads = [];
   const calls = [];
@@ -194,7 +195,8 @@ function calendarScreen(file, { withHoldings = false, withDuplicate = false } = 
       },
       useQueryClient: () => ({}), useMutation: () => ({ mutate: (...args) => calls.push(['write', ...args]), reset: empty }),
     },
-    '../../lib/auth': { useAuth: () => ({ session, client: {}, mfaStatus: 'ready', queryViewer: session.user.id, sessionScope: session }) },
+    '../../lib/auth': { useAuth: () => ({ session, client: {}, mfaStatus: 'ready', queryViewer: session.user.id, sessionScope,
+      isCurrentSession: () => true }) },
     '../../lib/useReportingDate': { useReportingDate: (zone) => tryToIsoDateInTimeZone(instant, zone) },
     '../../lib/useDismiss': { useDismiss: () => empty }, '../../components/useDraftExit': { useDraftExit: () => ({ confirmReset: (fn) => fn() }) },
     '../../lib/useMotionAllowed': { useMotionAllowed: () => motionAllowed },
@@ -232,7 +234,8 @@ function calendarScreen(file, { withHoldings = false, withDuplicate = false } = 
       typeof label === 'function' ? label(type, props) :
         (props.label ?? props.children?.props?.children ?? props.children ?? type) === label)?.props;
   }
-  return { accountList, profile, reads, calls, render, focus: () => focus(), setMotionAllowed(value) { motionAllowed = value; } };
+  return { accountList, profile, reads, calls, render, focus: () => focus(), setMotionAllowed(value) { motionAllowed = value; },
+    changeSessionScope() { sessionScope = { ...session }; } };
 }
 
 test('balance history and reconciliation identify the selected duplicate after checking the household roster', () => {
@@ -301,6 +304,22 @@ test('investment reads and valuations wait for the verified calendar and stop wh
   assert.equal(paused('HoldingEditor').today, '2026-12-31');
   paused('HoldingEditor').onSave('test', 'USD', {});
   assert.equal(screen.calls.some(([action, date]) => action === 'write' || date === '2027-01-01'), false);
+});
+
+test('Investments opens comparison for the current reader and currency and drops it on a new session', async () => {
+  const screen = calendarScreen('app/holdings/index.tsx', { withDuplicate: true });
+  screen.profile.isFetchedAfterMount = true;
+  screen.render();
+  screen.focus();
+  await Promise.resolve();
+  screen.render()('Compare account returns').onPress();
+  const comparison = screen.render()('InvestmentComparison');
+  assert.equal(comparison.currency, 'USD');
+  assert.equal(comparison.today, '2026-12-31');
+  assert.deepEqual(comparison.accounts.map(({ id }) => id), ['test', 'twin']);
+
+  screen.changeSessionScope();
+  assert.equal(screen.render()('InvestmentComparison'), undefined);
 });
 
 test('holdings drill-down waits for the Positions layout and keeps the account scroll destination', async () => {
