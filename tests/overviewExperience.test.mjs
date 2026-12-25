@@ -169,6 +169,7 @@ test('the Overview editor retains focus during reordering and saves hiding and r
     const document = { visibilityState: 'visible', body: {}, activeElement: null };
     const react = {
       useId() { return 'overview-title'; },
+      useCallback: (callback) => callback,
       useState(initial) {
         const slot = cursor++;
         if (!(slot in slots)) slots[slot] = initial;
