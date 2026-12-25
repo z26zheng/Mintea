@@ -15,11 +15,11 @@ development environment. Hosted release checks remain separate.
 
 ### Current release candidate
 
-The rehearsal at `3b5af937` includes the navigation changes from [PR #117](https://github.com/z26zheng/Mintea/pull/117) and statement checks from [PR #118](https://github.com/z26zheng/Mintea/pull/118). Earlier results below apply to the revisions tested at the time.
+The database rehearsal at `b9a94b69` covers Activity word search, including prior [bank return](https://github.com/z26zheng/Mintea/pull/119) and [reviewed statement](https://github.com/z26zheng/Mintea/pull/118) changes. The combined client at `f5be996a` also includes the [Family and phone changes](https://github.com/z26zheng/Mintea/pull/120). Earlier results below apply to the revisions tested at the time.
 
 | Area | Observed evidence | Pending |
 |---|---|---|
-| Schema and Edge | The populated PostgreSQL 17 rehearsal ran through 19, 209 and 232 migrations, ending at contract `20261224120000`. The final upgrade retained seven accounts, 303 transactions, 2,708 balance observations and the sum of balances. All 61 local API scenarios passed, alongside simulated Credit, Bills and Savings service checks. The release guard caught 89 altered database configurations covering payment confirmations, Activity order, SimpleFIN, credit reviews and statement receipts. | Verify the hosted database contract, worker revision, authentication redirects and public routes against the exact release. [Release checks](RELEASE.md) |
+| Schema and Edge | The populated PostgreSQL 17 rehearsal advanced through 19, 209 and 233 migrations, ending at contract `20261225060000`. The last upgrade retained seven accounts, 303 transactions, 2,708 balance observations and the sum of balances. All 61 local API scenarios passed. The release checks rejected 99 altered database configurations, including ten changes to the Activity word matcher. Ten authenticated bank callback checks used a simulated provider. | Verify the hosted database contract, worker revision, authentication redirects and public routes against the exact release. [Release checks](RELEASE.md) |
 | Connectivity | Local SimpleFIN checks covered owner scope, encrypted access, concurrent previews, sanitized output, pending omissions, zero ledger writes and forgetting saved access. The readiness checks rejected 12 altered cases each for SimpleFIN and credit review dates, plus 18 for statement imports. | Verify SimpleFIN setup and preview with approved test access. Exercise CSV, OFX and QFX on web and signed devices, including wrong destinations and a dropped import reply. [Connectivity checks](roadmap/P8-connectivity.md#review-a-bank-statement) |
 | Sign-in and first use | Every main tab on a phone and the desktop sidebar lead to Profile. The signed-in email appears above both exits. Tests covered two households, delayed replies, failed storage, offline sign-out and a return to an empty account list. [Exits and recovery](#exits-and-recovery-december-23) | Verify configured provider returns, physical device interaction and the exact hosted release. |
 | Bills | Private payment confirmation and removal, self-service guidance and private request tracking are implemented. Subscription history groups verified posted payments by month and currency. | Reconcile history against changed prices, cancellations and ambiguous payment links. Advisory concierge intake remains disabled. [Bills roadmap](roadmap/P4-recurring-bills.md#posted-subscription-spending) |
@@ -27,6 +27,28 @@ The rehearsal at `3b5af937` includes the navigation changes from [PR #117](https
 | Investments | Two eligible accounts can show side-by-side time-weighted returns over the same completed dates and currency, with reviewed account evidence. | Verify missing balances and cash flows, concurrent edits and access changes. External pricing, trade and benchmark feeds remain pending. [Investments roadmap](roadmap/P7-investments.md#compare-account-returns) |
 | Receipt scanning | Ten Android instrumentation tests passed on an API 36 emulator without Internet permission. Four cover picture recognition and recovery. Six cover PDF rendering, cleanup, cross-reference validation and retry. Earlier iOS simulator checks exercised Apple Vision with synthetic receipts. | Physical capture, assistive technology, file destinations and store-signed runs remain unverified. [Android receipts](ANDROID_RECEIPTS.md) · [Mobile plan](IOS_ANDROID_PLAN.md) |
 | Public web, store and account deletion | Help, Privacy and the deletion request path are implemented. The company section appears when publisher name and support email are configured. The client and outbound email support an approved site origin. | Verify the domain, redirects, mail links, public URLs and publisher contact after deployment. Complete signing, listing declarations and review access using synthetic records. [Store submission](STORE_SUBMISSION.md) · [Store builds](STORE_BUILDS.md) |
+
+### Search and web styles, December 25
+
+At `f5be996a`, 3,708 Node tests, 66 Deno tests, 33 Python tests, both
+workspace typechecks, 582 relative links and all 21 Expo Doctor checks
+passed. Web, iOS and Android exports completed. A separate WebKit run
+caught a visual defect despite that successful export.
+
+With the same public environment and Metro cache, a second checkout loaded
+the first checkout’s CSS input path. The linked stylesheet shipped raw
+`@tailwind` directives. The build now includes the checkout path in the
+cache key and checks the actual stylesheets linked from the export.
+The guard rejected the broken build. Two successive checkouts produced
+compiled layout utilities with the same cache after the fix.
+
+At `2cca49c8`, WebKit found a purchase using reordered words, accented
+text and notes at 320 pixels. A saved search found the same purchase at
+390 pixels. Literal digits retained their existing behavior. Profile
+opened with the right identity from every main page and the compact
+secondary tabs. A separate WebKit run at `f4e33684` confirmed that a
+replacement Family invitation survived an explicit account switch without
+putting the pasted token in the address bar or browser storage.
 
 ### Public site and small screens, December 25
 
