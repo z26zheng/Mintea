@@ -103,7 +103,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
       if (previous && same(previous, deps)) return;
       effects.push(() => {
         previous?.cleanup?.();
-        slots[index] = { deps, cleanup: effect() };
+        slots[index] = { deps, cleanup: effect(), effect: true };
       });
     },
     useCallback(callback, deps) {
@@ -233,8 +233,16 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
         failed = true;
         await current.onError(error, variables);
       } finally {
-        current.onSettled();
+        current.onSettled(undefined, undefined, variables);
         pending = false;
+      }
+    },
+    cover() {
+      for (const slot of slots) {
+        if (!slot?.effect) continue;
+        slot.cleanup?.();
+        slot.cleanup = undefined;
+        slot.deps = undefined;
       }
     },
     rotateAccess() {
@@ -275,7 +283,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
     tree,
     async complete(result) {
       await handlers.onSuccess(result, requests.at(-1));
-      handlers.onSettled();
+      handlers.onSettled(undefined, undefined, requests.at(-1));
       pending = false;
     },
     show() {
@@ -548,6 +556,52 @@ test('a confirmed statement check supports a direct continuation and a second lo
   view.show().button('Import 1 transaction').onPress();
   assert.deepEqual(view.requests.at(-1).input, finalPreview);
   assert.deepEqual(view.requests.at(-1).approval.approved, [pending.line]);
+});
+
+test('an authentication cover interrupts a statement save and resumes with a read-only check of the same receipt', async () => {
+  const view = workflow([account], undefined, undefined, 'ios');
+  const text = `<OFX><BANKMSGSRSV1><STMTTRNRS><STMTRS><CURDEF>USD</CURDEF>
+    <BANKACCTFROM><ACCTID>fixture-checking</ACCTID><ACCTTYPE>CHECKING</ACCTTYPE></BANKACCTFROM><BANKTRANLIST>
+    <STMTTRN><DTPOSTED>20261223</DTPOSTED><TRNAMT>-1.20</TRNAMT><FITID>fixture-one</FITID><NAME>Tea shop</NAME></STMTTRN>
+    </BANKTRANLIST></STMTRS></STMTTRNRS></BANKMSGSRSV1></OFX>`;
+  view.choose({ format: 'ofx', name: 'statement.ofx', text });
+  await view.show().button('Choose statement file').onPress();
+  view.show().accountPicker.onSelect(account);
+  view.show().singleAccount.onPress();
+  view.show().button('Preview import').onPress();
+  const { input } = view.requests.at(-1);
+  const plan = { rows: input.rows, toImport: input.rows, duplicates: [], possibleMatches: [], pendingMatches: [] };
+  await view.complete({ plan, imported: 0, changed: false, statementSaved: false });
+  const held = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  view.backend.import = (_client, sent, approval, signal) => {
+    assert.equal(sent, input);
+    assert.ok(approval);
+    started.resolve(signal);
+    return held.promise;
+  };
+  const save = view.show().button('Import 1 transaction');
+  save.onPress();
+  const posting = view.runRequest();
+  const signal = await started.promise;
+  view.cover();
+  assert.equal(signal.aborted, true);
+  await posting;
+  view.show();
+  const resumed = view.show();
+  assert.match(resumed.error.message, /couldn’t confirm the import/);
+  assert.equal(resumed.button('Import 1 transaction'), undefined);
+  save.onPress();
+  assert.equal(view.requests.length, 2);
+  resumed.button('Check for imported rows').onPress();
+  const check = view.requests.at(-1);
+  assert.equal(check.approval, undefined);
+  assert.equal(check.input, input);
+  await view.complete({ plan: { ...plan, toImport: [], duplicates: plan.rows }, imported: 0, changed: false, statementSaved: true });
+  held.resolve({ plan, imported: 1, changed: false, statementSaved: true });
+  await new Promise(setImmediate);
+  assert.match(view.show().text, /selected row now has an exact match.*This check added no transactions/);
+  assert.equal(view.show().button('Import 1 transaction'), undefined);
 });
 
 test('a statement continuation stays with the reviewed file and destination', async () => {

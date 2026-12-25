@@ -4,6 +4,7 @@ import test from 'node:test';
 import ts from 'typescript';
 
 import * as adapter from '../apps/mintea/lib/simplefin.ts';
+import { CSV_IMPORT_ROW_LIMIT } from '../packages/core/src/domain/csvImport.ts';
 import { isManualAccountCurrency, MANUAL_ACCOUNT_CURRENCIES } from '../packages/core/src/domain/manualAccounts.ts';
 
 const ownerId = '2bfb71ed-ec70-4825-85df-6de123eb4e03';
@@ -74,7 +75,7 @@ test('SimpleFIN replaces server error text and requires explicit status recovery
   }
 });
 
-function harness(invoke) {
+function harness(invoke, acceptsChoice = () => true) {
   const ui = { focus: true, profile: { id: ownerId, household_id: householdId }, scope: {}, buttons: new Map(), text: [], busy: [], chosen: [] };
   const effects = new Map();
   const callbacks = {};
@@ -128,7 +129,7 @@ function harness(invoke) {
     '@tanstack/react-query': { useQuery: ({ enabled }) => { ui.profileEnabled = enabled; return {
       data: ui.profile, isSuccess: Boolean(ui.profile), isPlaceholderData: false,
     }; } },
-    '@mintea/core': { profileQuery: () => ({}), formatExactMoney: (value) => String(value), formatFullDate: (value) => value },
+    '@mintea/core': { CSV_IMPORT_ROW_LIMIT, profileQuery: () => ({}), formatExactMoney: (value) => String(value), formatFullDate: (value) => value },
     '../lib/auth': { useAuth: () => ({
       client, session: { user: { id: ownerId } }, sessionScope: ui.scope, queryViewer: ownerId,
       mfaStatus: 'ready', isCurrentSession: () => true,
@@ -166,8 +167,11 @@ function harness(invoke) {
       if (node.type === 'Notice') ui.text.push(node.props.message);
       visit(node.props.children);
     }
-    visit(jsx(exports.SimplefinConnection, { disabled: false,
-      onChoose: (selected) => ui.chosen.push(selected), onBusyChange: (busy) => ui.busy.push(busy) }));
+    visit(jsx(exports.SimplefinConnection, { disabled: false, onChoose: (selected) => {
+      if (!acceptsChoice()) return false;
+      ui.chosen.push(selected);
+      return true;
+    }, onBusyChange: (busy) => ui.busy.push(busy) }));
     for (const [key, component] of state) {
       if (seen.has(key)) continue;
       for (const entry of effects.get(component) ?? []) entry?.cleanup?.();
@@ -254,6 +258,29 @@ test('the preview explains skipped currencies and keeps eligible accounts availa
       assert.equal(app.ui.buttons.has('Review this account'), false);
     }
   }
+});
+
+test('an oversized SimpleFIN account does not consume the usable preview', async () => {
+  const oversized = { ...account, name: 'Large history', transactions: Array(CSV_IMPORT_ROW_LIMIT + 1).fill(account.transactions[0]) };
+  let accept = false;
+  const app = harness(async (_name, { body }) => ok(body.action === 'read' ? {
+    ...status, snapshot: { accounts: [account, oversized], warnings: [], skippedPendingCount: 0 },
+  } : status), () => accept);
+  app.render();
+  app.press('Open SimpleFIN');
+  app.render();
+  await app.settle();
+  app.press('Preview transactions');
+  await app.settle();
+  assert.match(app.ui.text.join(' '), /too many transactions for one preview/);
+  app.press('Review this account');
+  app.render();
+  assert.equal(app.ui.buttons.has('Review this account'), true, 'a refused handoff keeps the panel and snapshot open');
+  accept = true;
+  app.press('Review this account');
+  app.render();
+  assert.deepEqual(app.ui.chosen, [account]);
+  assert.equal(app.ui.buttons.has('Open SimpleFIN'), true);
 });
 
 test('tokens are cleared immediately and a lost claim reply only offers an explicit status check', async () => {

@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useIsFocused, useNavigation } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Platform, Text, View } from 'react-native';
-import { formatExactMoney, formatFullDate, profileQuery, type MinteaClient } from '@mintea/core';
+import { CSV_IMPORT_ROW_LIMIT, formatExactMoney, formatFullDate, profileQuery, type MinteaClient } from '@mintea/core';
 
 import { useAuth } from '../lib/auth';
 import {
@@ -14,7 +14,7 @@ import { Button, ErrorNotice, Field } from './ui';
 
 type SimplefinConnectionProps = {
   disabled: boolean;
-  onChoose: (account: SimplefinPreviewAccount, snapshot: SimplefinSnapshot) => void;
+  onChoose: (account: SimplefinPreviewAccount, snapshot: SimplefinSnapshot) => boolean;
   onBusyChange?: (busy: boolean) => void;
   destinationCurrencies?: readonly string[];
 };
@@ -31,7 +31,7 @@ export function SimplefinStatementActions({ snapshot, account, currencies, disab
 }) {
   const [expanded, setExpanded] = useState(false);
   const alternatives = snapshot.accounts.filter((candidate) => candidate !== account && candidate.transactions.length &&
-    currencies.includes(candidate.currency));
+    candidate.transactions.length <= CSV_IMPORT_ROW_LIMIT && currencies.includes(candidate.currency));
   return (
     <View className="gap-2">
       <Text className={detail}>Import adds reviewed transactions only. Your account balance stays unchanged.</Text>
@@ -130,9 +130,9 @@ export function SimplefinConnection({ disabled, onChoose, onBusyChange, destinat
             isCurrent={isPanelCurrent} disabled={disabled} onBusyChange={onBusyChange}
             {...(destinationCurrencies ? { destinationCurrencies } : {})}
             onChoose={(account, snapshot) => {
-              if (disabled || !isPanelCurrent()) return;
+              if (disabled || !isPanelCurrent() || !onChoose(account, snapshot)) return false;
               close();
-              onChoose(account, snapshot);
+              return true;
             }} />
             : profile.isError || profile.isPaused
               ? <ErrorNotice message="Could not verify your household." onRetry={disabled ? undefined : () => { void profile.refetch(); }} />
@@ -277,7 +277,9 @@ function ConnectionPanel({ client, scope, signal, isCurrent, disabled, onBusyCha
             {formatExactMoney(account.availableBalanceCents, account.currency)} available on that date
           </Text> : null}
           <Text className={detail}>{account.transactions.length} posted {account.transactions.length === 1 ? 'transaction' : 'transactions'}</Text>
-          {destinationCurrencies && !destinationCurrencies.includes(account.currency)
+          {account.transactions.length > CSV_IMPORT_ROW_LIMIT
+            ? <Text className={detail}>This account has too many transactions for one preview. Import a statement file for a shorter date range.</Text>
+            : destinationCurrencies && !destinationCurrencies.includes(account.currency)
             ? <Text className={detail}>No eligible manual bank or card account in {account.currency}.</Text>
             : <Button label="Review this account" variant="secondary" disabled={stopped || !account.transactions.length}
               onPress={() => { if (!working.current && !current.current.disabled && current.current.isCurrent()) onChoose(account, snapshot); }} />}

@@ -172,10 +172,29 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   // Keep only line numbers from an unconfirmed submission. A later match
   // proves that an entry exists, not which request created it.
   const unconfirmed = useRef<{ key: string; lines: Set<number> } | null>(null);
-  useLayoutEffect(() => () => {
-    const controller = importController.current;
-    importController.current = null;
-    controller?.abort();
+  const interruptedRequest = useRef(false);
+  useLayoutEffect(() => {
+    if (interruptedRequest.current) {
+      interruptedRequest.current = false;
+      // An Activity can disconnect effects without unmounting this review.
+      // Keep the statement request for a read-only check after the cover lifts.
+      setReview(null);
+      setOverrides([]);
+      setChoices(new Map());
+      setReviewRevision((revision) => revision + 1);
+      setError(unconfirmed.current
+        ? 'Mintea couldn’t confirm the import. Check for imported rows before trying again.'
+        : 'The review was interrupted. Preview it again.');
+    }
+    return () => {
+      const controller = importController.current;
+      if (!controller) return;
+      interruptedRequest.current = true;
+      currentReview.current = null;
+      importController.current = null;
+      activeRequest.current = false;
+      controller.abort();
+    };
   }, []);
   const fileRevision = useRef(source?.revision ?? 0);
   const manualAccountTrigger = useRef<View>(null);
@@ -661,11 +680,11 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
 
   function chooseBridgeAccount(account: SimplefinPreviewAccount, snapshot: SimplefinSnapshot) {
     if (!focused || busy || activeRequest.current || profileUnavailable || pendingSourceChange.current ||
-        currentReview.current !== reviewAttempt || !snapshot.accounts.includes(account)) return;
+        currentReview.current !== reviewAttempt || !snapshot.accounts.includes(account)) return false;
     if (!bridgeCurrencies.includes(account.currency) || !account.transactions.length ||
         account.transactions.length > CSV_IMPORT_ROW_LIMIT) {
       setError('Choose an account with posted transactions and a matching manual bank or card account. For longer histories, import statement files.');
-      return;
+      return false;
     }
     const opener = focus.captureOrigin();
     exit.confirmReset(() => {
@@ -692,6 +711,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
       resetPreview();
       focus.request('file', opener);
     });
+    return true;
   }
 
   async function chooseFile() {
