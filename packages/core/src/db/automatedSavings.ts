@@ -20,29 +20,32 @@ export async function readAutomatedSavings(client: MinteaClient, scope: GoalScop
   return unwrap(await (signal ? query.abortSignal(signal) : query));
 }
 
-export async function previewAutomatedSavings(client: MinteaClient, scope: GoalScope, schedule: ScheduleDraft) {
-  return unwrap(await client.rpc('preview_automated_savings', {
+export async function previewAutomatedSavings(client: MinteaClient, scope: GoalScope, schedule: ScheduleDraft, signal?: RequestSignal) {
+  const query = client.rpc('preview_automated_savings', {
     p_household_id: scope.householdId, p_goal_id: scope.goalId,
     p_goal_revision: schedule.goalRevision, p_source_id: schedule.sourceId,
     p_amount_cents: schedule.amountCents, p_reserve_cents: schedule.reserveCents, p_cap_cents: schedule.capCents,
     p_cadence: schedule.cadence, p_start_on: schedule.startOn, p_end_on: schedule.endOn,
-  }));
+  });
+  return unwrap(await (signal ? query.abortSignal(signal) : query));
 }
 
 export async function activateAutomatedSavings(
-  client: MinteaClient, scope: GoalScope, review: AutomatedSavingsReview, consent: boolean,
+  client: MinteaClient, scope: GoalScope, review: AutomatedSavingsReview, consent: boolean, signal?: RequestSignal,
 ) {
-  return unwrap(await client.rpc('activate_automated_savings', {
+  const query = client.rpc('activate_automated_savings', {
     p_household_id: scope.householdId, p_goal_id: scope.goalId,
     p_preview_id: review.id, p_terms_version: review.termsVersion, p_consent: consent,
-  }));
+  });
+  return unwrap(await (signal ? query.abortSignal(signal) : query));
 }
 
 export async function changeAutomatedSavings(
-  client: MinteaClient, scope: GoalScope, rule: AutomatedSavingsRule, action: AutomatedSavingsAction,
+  client: MinteaClient, scope: GoalScope, rule: AutomatedSavingsRule, action: AutomatedSavingsAction, signal?: RequestSignal,
 ) {
-  return unwrap(await client.rpc('change_automated_savings', {
+  const query = client.rpc('change_automated_savings', {
     p_household_id: scope.householdId, p_goal_id: scope.goalId,
     p_rule_id: rule.id, p_revision: rule.revision, p_action: action,
-  }));
+  });
+  return unwrap(await (signal ? query.abortSignal(signal) : query));
 }
