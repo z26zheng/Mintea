@@ -1,18 +1,22 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 const file = new URL('../apps/mintea/app.config.js', import.meta.url);
 const require = createRequire(file);
-const evaluate = new Function('process', 'module', 'require', readFileSync(file, 'utf8'));
+const appRoot = fileURLToPath(new URL('.', file));
+const evaluate = new Function('process', 'module', 'require', '__dirname', readFileSync(file, 'utf8'));
 const { expo } = require('./app.json');
 const projectId = '71a3f060-43d2-4cb5-8af2-ca25643bddb6';
 const otherId = 'f7228bba-a3de-43f1-8fd9-f49248f50fc3';
 
 function config(env, input = expo) {
   const module = {};
-  evaluate({ env }, module, require);
+  evaluate({ env }, module, require, appRoot);
   return module.exports({ config: input });
 }
 
@@ -48,9 +52,57 @@ test('retains the push-only legacy binding and requires enabled push to use the 
   for (const env of [push, { ...push, MINTEA_EAS_PROJECT_ID: projectId }]) {
     const result = config({ ...env, MINTEA_STORE_BUILD: '1' });
     assert.equal(result.extra.eas.projectId, projectId);
+    assert.equal(result.extra.nativePushProjectId, projectId);
     assert.equal(notifications(result)[1].mode, 'production');
   }
   assert.throws(() => config({ ...push, MINTEA_EAS_PROJECT_ID: otherId }), /push project must match/);
   assert.throws(() => config(push, { ...expo, extra: { eas: { projectId: otherId } } }), /push project must match/);
   assert.equal(notifications(config({ ...push, MINTEA_EAS_PROJECT_ID: otherId, EXPO_PUBLIC_MINTEA_NATIVE_PUSH: 'false' })), undefined);
+});
+
+test('Android store push requires a readable Firebase file with the Mintea package and matching project', async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), 'mintea-firebase-test-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const path = join(directory, 'google-services.json');
+  const push = { EXPO_PUBLIC_MINTEA_NATIVE_PUSH: 'true', EXPO_PUBLIC_MINTEA_PUSH_PROJECT_ID: projectId };
+  const store = { ...push, MINTEA_STORE_BUILD: '1', EAS_BUILD_PLATFORM: 'android' };
+  const withFile = { ...store, MINTEA_PUSH_GOOGLE_SERVICES_FILE: path };
+  assert.throws(() => config(store), /MINTEA_PUSH_GOOGLE_SERVICES_FILE/);
+  assert.throws(() => config(withFile), /MINTEA_PUSH_GOOGLE_SERVICES_FILE/);
+  assert.doesNotThrow(() => config({ ...store, EAS_BUILD_PLATFORM: 'ios' }));
+  assert.doesNotThrow(() => config({ ...push, EAS_BUILD_PLATFORM: 'android' }));
+  assert.doesNotThrow(() => config({ ...store, EXPO_PUBLIC_MINTEA_NATIVE_PUSH: 'false' }));
+
+  const packageName = expo.android.package;
+  const senderId = '123456789012';
+  const validClient = {
+    client_info: { android_client_info: { package_name: packageName }, mobilesdk_app_id: `1:${senderId}:android:0123456789abcdef` },
+    api_key: [{ current_key: 'AIza' + '0'.repeat(35) }],
+  };
+  const firebase = { project_info: { project_number: senderId, project_id: 'mintea-test' }, client: [validClient] };
+  for (const input of [
+    '{invalid',
+    JSON.stringify({ ...firebase, client: [{ ...validClient, client_info: { ...validClient.client_info,
+      android_client_info: { package_name: 'com.example.other' } } }] }),
+    JSON.stringify({ ...firebase, project_info: { ...firebase.project_info, project_number: '777777777777' } }),
+    JSON.stringify({ ...firebase, client: [validClient, validClient] }),
+    JSON.stringify({ ...firebase, client: [{ ...validClient, api_key: [] }] }),
+  ]) {
+    writeFileSync(path, input);
+    assert.throws(() => config(withFile), /MINTEA_PUSH_GOOGLE_SERVICES_FILE/);
+  }
+  writeFileSync(path, JSON.stringify(firebase));
+  assert.equal(config(withFile).android.googleServicesFile, path);
+
+  const pluginPath = new URL('./plugins/withAndroidBundle.cjs', file);
+  const evaluatePlugin = new Function('process', 'module', 'require', readFileSync(pluginPath, 'utf8'));
+  const module = {};
+  evaluatePlugin({ env: { ...push, MINTEA_STORE_BUILD: '1' } }, module, createRequire(pluginPath));
+  const generate = async (appConfig) => {
+    const checked = module.exports(appConfig);
+    return checked.mods.android.appBuildGradle({ ...checked,
+      modRequest: { projectRoot: appRoot }, modResults: { language: 'groovy', contents: '' } });
+  };
+  await assert.rejects(generate(config({ ...push, MINTEA_STORE_BUILD: '1' })), /MINTEA_PUSH_GOOGLE_SERVICES_FILE/);
+  await assert.doesNotReject(generate(config(withFile)));
 });

@@ -1,5 +1,6 @@
 const { checkIosStoreSignIn, isStoreBuild, nativeSignInConfig } = require('../../scripts/public-client.cjs');
 const { configuredPlaidIosLink } = require('../../scripts/plaid-ios-link.cjs');
+const { readAndroidFirebaseConfig } = require('../../scripts/android-firebase.cjs');
 
 const easProjectId = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
@@ -61,9 +62,12 @@ module.exports = ({ config }) => {
   }
 
   const servicesFile = process.env.MINTEA_PUSH_GOOGLE_SERVICES_FILE;
+  if (store && process.env.EAS_BUILD_PLATFORM === 'android') {
+    readAndroidFirebaseConfig(servicesFile, config.android?.package, __dirname);
+  }
   return {
     ...config,
-    extra: { ...config.extra, eas: { ...config.extra?.eas, projectId } },
+    extra: { ...config.extra, eas: { ...config.extra?.eas, projectId }, nativePushProjectId: projectId },
     android: { ...config.android, ...(servicesFile && { googleServicesFile: servicesFile }) },
     plugins: [...(config.plugins ?? []), ['expo-notifications', {
       mode: store || process.env.MINTEA_PUSH_APNS_ENV === 'production' ? 'production' : 'development',

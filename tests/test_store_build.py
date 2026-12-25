@@ -19,9 +19,14 @@ BUILD = "8"
 ASSOCIATED_DOMAINS = "com.apple.developer.associated-domains"
 PLAID_DOMAIN = "applinks:app.example.com"
 PLAID_REDIRECT = "https://app.example.com/link/ios"
+PUSH_PROJECT = "01234567-89ab-4def-8123-0123456789ab"
+ANDROID_PUSH_SETTINGS = {
+    "EXPO_PUBLIC_MINTEA_NATIVE_PUSH": "true",
+    "EXPO_PUBLIC_MINTEA_PUSH_PROJECT_ID": PUSH_PROJECT,
+}
 
 
-def android_manifest(*, permission="", flags="", version=BUILD, package=PACKAGE):
+def android_manifest(*, permission="", flags="", version=BUILD, package=PACKAGE, components=""):
     sdk = SDK["android"]
     permissions = "".join(
         f'<uses-permission android:name="{name}"/>' for name in script["REQUIRED_PERMISSIONS"]
@@ -30,7 +35,7 @@ def android_manifest(*, permission="", flags="", version=BUILD, package=PACKAGE)
         '<manifest xmlns:android="http://schemas.android.com/apk/res/android" '
         f'package="{package}" android:versionName="{APP["version"]}" android:versionCode="{version}">'
         f'<uses-sdk android:minSdkVersion="{sdk["minSdkVersion"]}" android:targetSdkVersion="{sdk["targetSdkVersion"]}"/>'
-        f'{permissions}{permission}<application android:allowBackup="false" {flags}/></manifest>'
+        f'{permissions}{permission}<application android:allowBackup="false" {flags}>{components}</application></manifest>'
     )
 
 
@@ -43,6 +48,9 @@ def ios_info(identifier=IPHONE):
         "NSCameraUsageDescription": "Receipt camera", "NSPhotoLibraryUsageDescription": "Receipt selection",
         "NSFaceIDUsageDescription": "Device lock", "CFBundleURLTypes": [{"CFBundleURLSchemes": [APP["scheme"]]}],
         "NSAppTransportSecurity": {"NSAllowsArbitraryLoads": False, "NSAllowsLocalNetworking": False},
+        "UIApplicationSceneManifest": {"UISceneConfigurations": {"UIWindowSceneSessionRoleApplication": [{
+            "UISceneConfigurationName": "Default Configuration", "UISceneDelegateClassName": "EXExpoAppSceneDelegate",
+        }]}},
     }
 
 
@@ -114,6 +122,35 @@ class TestStoreBuild(unittest.TestCase):
             with self.subTest(message=message), self.assertRaisesRegex(SystemExit, message):
                 check(manifest, BUILD)
 
+    def test_android_push_matches_the_reviewed_project_and_requires_packaged_registrations(self):
+        check_config = script["check_android_push_config"]
+        config = {"extra": {"nativePushProjectId": PUSH_PROJECT, "eas": {"projectId": PUSH_PROJECT}}}
+        self.assertTrue(check_config(config, ANDROID_PUSH_SETTINGS))
+        self.assertFalse(check_config({"extra": {"eas": {"projectId": PUSH_PROJECT}}}, {}))
+        for embedded, settings in (
+            (config, {}), ({}, ANDROID_PUSH_SETTINGS),
+            ({"extra": {**config["extra"], "eas": {"projectId": "wrong"}}}, ANDROID_PUSH_SETTINGS),
+        ):
+            with self.assertRaises(SystemExit):
+                check_config(embedded, settings)
+
+        check = script["check_android_manifest"]
+        permission = '<uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>'
+        initializer = ('<provider android:name="com.google.firebase.provider.FirebaseInitProvider" '
+                       f'android:authorities="{PACKAGE}.firebaseinitprovider"/>')
+        listener = ('<service android:name="expo.modules.notifications.service.ExpoFirebaseMessagingService">'
+                    '<intent-filter><action android:name="com.google.firebase.MESSAGING_EVENT"/></intent-filter></service>')
+        check(android_manifest(permission=permission, components=initializer + listener), BUILD, push=True)
+        for manifest, error in (
+            (android_manifest(components=initializer + listener), "notifications permission"),
+            (android_manifest(permission=permission, components=listener), "Firebase initializer"),
+            (android_manifest(permission=permission, components=initializer), "Firebase message service"),
+            (android_manifest(permission=permission, components=initializer.replace(PACKAGE, "com.example.wrong") + listener),
+             "Firebase initializer"),
+        ):
+            with self.subTest(error=error), self.assertRaisesRegex(SystemExit, error):
+                check(manifest, BUILD, push=True)
+
     def test_bundle_requires_release_bytecode_and_expected_client(self):
         check = script["check_client_strings"]
         project = json.loads((script["SCRIPTS"] / "production-supabase.json").read_text())["projectRef"]
@@ -142,15 +179,33 @@ class TestStoreBuild(unittest.TestCase):
             ({"NSCameraUsageDescription": ""}, "Missing iOS usage"),
             ({"NSAppTransportSecurity": {"NSAllowsLocalNetworking": True}}, "Transport Security"),
             ({"NSAppTransportSecurity": {}}, "Transport Security"),
+            ({"UIApplicationSceneManifest": {}}, "default Expo application scene delegate"),
         ):
             with self.subTest(changes=changes), self.assertRaisesRegex(SystemExit, message):
                 check({**ios_info(), **changes}, IPHONE, BUILD, False)
         widget = {**{key: value for key, value in ios_info(f"{IPHONE}.widgets").items()
-                     if not key.endswith("UsageDescription")},
+                     if not key.endswith("UsageDescription") and key != "UIApplicationSceneManifest"},
                   "NSExtension": {"NSExtensionPointIdentifier": "com.apple.widgetkit-extension"}}
         check(widget, f"{IPHONE}.widgets", BUILD, True)
         with self.assertRaisesRegex(SystemExit, "iOS build number"):
             check({**widget, "CFBundleVersion": "1"}, f"{IPHONE}.widgets", BUILD, True)
+
+    def test_ios_rejects_wrong_or_ambiguous_application_scene_configuration(self):
+        check = script["check_ios_info"]
+        info = ios_info()
+        manifest = info.pop("UIApplicationSceneManifest")
+        with self.assertRaisesRegex(SystemExit, "default Expo application scene delegate"):
+            check(info, IPHONE, BUILD, False)
+        configurations = manifest["UISceneConfigurations"]["UIWindowSceneSessionRoleApplication"]
+        expected = configurations[0]
+        for replacement in (
+            [{**expected, "UISceneConfigurationName": "Secondary"}],
+            [{**expected, "UISceneDelegateClassName": "SomeOtherDelegate"}],
+            [expected, {**expected, "UISceneDelegateClassName": "SomeOtherDelegate"}],
+        ):
+            configurations[:] = replacement
+            with self.assertRaisesRegex(SystemExit, "default Expo application scene delegate"):
+                check({**info, "UIApplicationSceneManifest": manifest}, IPHONE, BUILD, False)
 
     def test_ios_entitlements_reject_debug_other_teams_and_development_push(self):
         check = script["check_ios_entitlements"]

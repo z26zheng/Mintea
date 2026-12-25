@@ -55,9 +55,9 @@ def require(condition, message):
         raise SystemExit(message)
 
 
-def run(command, failure):
+def run(command, failure, *, input_data=None):
     try:
-        return subprocess.run(command, check=True, capture_output=True, timeout=120)
+        return subprocess.run(command, check=True, capture_output=True, timeout=120, input=input_data)
     except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
         raise SystemExit(failure) from None
 
@@ -143,7 +143,7 @@ def check_bundle(data, url, key):
     check_store_contact_strings(strings, os.environ)
 
 
-def check_android_manifest(manifest, build_number):
+def check_android_manifest(manifest, build_number, *, push=False):
     root = ElementTree.fromstring(manifest)
     package = APP["android"]["package"]
     require(root.get("package") == package, "Unexpected Android package name.")
@@ -164,6 +164,44 @@ def check_android_manifest(manifest, build_number):
     allowed = REQUIRED_PERMISSIONS | OPTIONAL_PERMISSIONS | {f"{package}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"}
     require(REQUIRED_PERMISSIONS <= permissions, "The AAB is missing expected Android permissions.")
     require(permissions <= allowed, "Unexpected permission in the AAB manifest.")
+    if push:
+        require("android.permission.POST_NOTIFICATIONS" in permissions,
+                "Enabled Android store notifications require the notifications permission.")
+        require(any(provider.get(ANDROID + "name") == "com.google.firebase.provider.FirebaseInitProvider"
+                    and provider.get(ANDROID + "authorities") == f"{package}.firebaseinitprovider"
+                    and provider.get(ANDROID + "enabled", "true") == "true" for provider in app.findall("provider")),
+                "Enabled Android store notifications require the Firebase initializer in the AAB.")
+        require(any(service.get(ANDROID + "name") == "expo.modules.notifications.service.ExpoFirebaseMessagingService"
+                    and service.get(ANDROID + "enabled", "true") == "true"
+                    and any(action.get(ANDROID + "name") == "com.google.firebase.MESSAGING_EVENT"
+                            for action in service.findall("intent-filter/action")) for service in app.findall("service")),
+                "Enabled Android store notifications require the Expo Firebase message service in the AAB.")
+
+
+def check_android_push_config(config, env):
+    switch = env.get("EXPO_PUBLIC_MINTEA_NATIVE_PUSH") or "false"
+    require(switch in {"true", "false"}, "Set EXPO_PUBLIC_MINTEA_NATIVE_PUSH to true or false.")
+    extra = config.get("extra", {})
+    if switch == "false":
+        require("nativePushProjectId" not in extra, "The AAB unexpectedly enables native push.")
+        return False
+    project = env.get("EXPO_PUBLIC_MINTEA_PUSH_PROJECT_ID", "")
+    require(re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", project, re.I)
+            and extra.get("nativePushProjectId") == project and extra.get("eas", {}).get("projectId") == project,
+            "The AAB does not enable native push with the approved EAS project.")
+    return True
+
+
+def check_android_firebase(bundle, bundletool, package):
+    script = """
+const { readAndroidFirebaseConfig } = require(process.argv[1]);
+const config = readAndroidFirebaseConfig(process.env.MINTEA_PUSH_GOOGLE_SERVICES_FILE, process.argv[2], process.argv[3]);
+process.stdout.write([config.senderId, config.projectId, config.appId, config.apiKeyDigest].join('\\n') + '\\n');
+"""
+    settings = run(["node", "-e", script, str(SCRIPTS / "android-firebase.cjs"), package, str(ROOT / "apps/mintea")],
+                   "Supply the approved Android Firebase configuration in MINTEA_PUSH_GOOGLE_SERVICES_FILE.")
+    run(["java", "--class-path", str(bundletool), str(SCRIPTS / "release/VerifyFirebaseResources.java"), str(bundle), package],
+        "The AAB must contain Firebase resources matching the approved Android configuration.", input_data=settings.stdout)
 
 
 def check_android(bundle, bundletool, build_number, url, key):
@@ -181,7 +219,9 @@ def check_android(bundle, bundletool, build_number, url, key):
         require(manifests == {"base/manifest/AndroidManifest.xml"}, "Expected only the Mintea base module.")
         run(["java", str(SCRIPTS / "release/VerifyBundleSigner.java"), str(bundle), fingerprint],
             "The AAB must be fully signed by the approved, current Android upload certificate.")
-        check_native_sign_in(json.loads(archive.read("base/assets/app.config")), "android", os.environ)
+        embedded_config = json.loads(archive.read("base/assets/app.config"))
+        check_native_sign_in(embedded_config, "android", os.environ)
+        push = check_android_push_config(embedded_config, os.environ)
         check_bundle(archive.read("base/assets/index.android.bundle"), url, key)
         for name in names:
             if re.fullmatch(r"base/lib/(arm64-v8a|x86_64)/[^/]+\.so", name):
@@ -190,7 +230,9 @@ def check_android(bundle, bundletool, build_number, url, key):
     bundle_arg = f"--bundle={bundle}"
     run([*command, "validate", bundle_arg], "bundletool rejected the AAB.")
     manifest = run([*command, "dump", "manifest", bundle_arg], "Could not read the base AAB manifest.")
-    check_android_manifest(manifest.stdout.decode(), build_number)
+    check_android_manifest(manifest.stdout.decode(), build_number, push=push)
+    if push:
+        check_android_firebase(bundle, bundletool, APP["android"]["package"])
     config = run([*command, "dump", "config", bundle_arg], "Could not read the AAB configuration.")
     alignment = json.loads(config.stdout).get("optimizations", {}).get("uncompressNativeLibraries", {})
     require(alignment.get("alignment") == "PAGE_ALIGNMENT_16K", "The AAB must request 16 KiB native ZIP alignment.")
@@ -223,6 +265,14 @@ def check_ios_info(info, identifier, build_number, widget):
                 "Expected the Mintea WidgetKit extension.")
         require(not usage_keys, "Unexpected permission descriptions on the iOS widget.")
         return
+    scene_manifest = info.get("UIApplicationSceneManifest")
+    scenes = scene_manifest.get("UISceneConfigurations") if isinstance(scene_manifest, dict) else None
+    application_scenes = scenes.get("UIWindowSceneSessionRoleApplication") if isinstance(scenes, dict) else None
+    require(isinstance(application_scenes, list) and len(application_scenes) == 1
+            and isinstance(application_scenes[0], dict)
+            and application_scenes[0].get("UISceneConfigurationName") == "Default Configuration"
+            and application_scenes[0].get("UISceneDelegateClassName") == "EXExpoAppSceneDelegate",
+            "The signed iOS app must use the default Expo application scene delegate.")
     purposes = {"NSCameraUsageDescription", "NSPhotoLibraryUsageDescription", "NSFaceIDUsageDescription"}
     for usage in purposes:
         require(isinstance(info.get(usage), str) and info[usage].strip(), f"Missing iOS usage description {usage}.")
