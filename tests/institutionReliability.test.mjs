@@ -105,6 +105,24 @@ test('a fresh transaction sync cannot hide a balance denial in the operator repo
   assert.doesNotMatch(JSON.stringify(report), /ITEM_NOT_SUPPORTED|INSTITUTION_NO_LONGER_SUPPORTED/);
 });
 
+test('expired consent keeps its renewal prompt and pending setup denials count as unsupported', async (t) => {
+  const db = await fixture(t);
+  await db.exec(`
+    insert into public.plaid_items (plaid_institution_id, owner_user_id, household_id, status, setup_pending, error_code,
+      cached_balance_error_code, consent_expires_at)
+    select 'ins_413', md5('owner-' || n)::uuid, md5('home-' || n)::uuid,
+      (case when n <= 12 then 'error' else 'good' end)::public.plaid_item_status, n <= 12,
+      case when n <= 12 then 'SETUP_ACCOUNTS_UNSUPPORTED' end,
+      case when n > 12 then 'ITEM_NOT_SUPPORTED' end,
+      case when n > 12 then now() - interval '2 hours' end
+    from generate_series(1, 24) n;
+  `);
+  const metrics = (await snapshot(db)).institutions[0].prevalence;
+  for (const field of ['unsupported', 'revoked_or_expired', 'reconnect_suggested', 'setup_pending']) {
+    assert.equal(metrics[field], '50-74%', field);
+  }
+});
+
 test('operator report suppresses small cohorts and small cells on either side of a measure', async (t) => {
   const db = await fixture(t);
   const empty = await snapshot(db);

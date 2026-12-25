@@ -40,7 +40,7 @@ test('translates a Plaid error code into something actionable', () => {
 });
 
 test('an unsupported bank connection offers statement import', () => {
-  for (const error_code of ['ITEM_NOT_SUPPORTED', 'INSTITUTION_NO_LONGER_SUPPORTED']) {
+  for (const error_code of ['ITEM_NOT_SUPPORTED', 'INSTITUTION_NO_LONGER_SUPPORTED', 'SETUP_ACCOUNTS_UNSUPPORTED']) {
     const health = assessConnection(item({ status: 'error', error_code }), NOW);
     assert.deepEqual(health, {
       severity: 'critical',

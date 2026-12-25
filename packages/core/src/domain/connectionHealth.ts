@@ -68,7 +68,7 @@ const RECONNECTABLE = new Set([
 const unsupportedBankError = (code: unknown) => code === 'ITEM_NOT_SUPPORTED' || code === 'INSTITUTION_NO_LONGER_SUPPORTED';
 
 export function isUnsupportedBankConnection(item: Pick<PlaidItemRow, 'status' | 'error_code'>): boolean {
-  return item.status !== 'good' && unsupportedBankError(item.error_code);
+  return item.status !== 'good' && (unsupportedBankError(item.error_code) || item.error_code === 'SETUP_ACCOUNTS_UNSUPPORTED');
 }
 
 export function isBalanceRefreshUnsupported(item: Pick<PlaidItemRow, 'status' | 'error_code'>): boolean {

@@ -81,7 +81,9 @@ export function syncIssueNotice(result: PlaidSyncProgress): PlaidSyncNotice | nu
     return {
       kind: 'balances',
       severity: 'warning',
-      message: 'Plaid can’t refresh some balances. Transactions may still update. Check your bank for current balances.',
+      message: result.transactionsFailed
+        ? 'Some transactions couldn’t update, and Plaid can’t refresh some balances. Your saved activity is unchanged for those connections. Check your bank for current balances.'
+        : 'Plaid can’t refresh some balances. Transactions may still update. Check your bank for current balances.',
       action: null,
     };
   }
