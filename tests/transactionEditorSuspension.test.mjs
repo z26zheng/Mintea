@@ -34,6 +34,7 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
   const transferRemovals = [];
   const undos = [];
   const moves = [];
+  const moveChecks = [];
   const restores = [];
   const descriptionWrites = [];
   const cacheWrites = [];
@@ -90,10 +91,10 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
   const node = (type, props, key) => ({ type, props, key });
   const query = () => ({ queryKey: [] });
   const accountRows = [{ id: 'checking', name: 'Checking', owner_user_id: accountOwner, visibility,
-    type: 'depository', is_manual: moveTarget, updated_at: 'source-revision', ...bank.account }];
+    type: 'depository', is_manual: moveTarget, currency: initial.transaction.currency, updated_at: 'source-revision', ...bank.account }];
   if (pair.account) accountRows.push(pair.account);
   if (moveTarget) accountRows.push({ id: 'wallet', name: 'Wallet', owner_user_id: accountOwner, visibility: 'private',
-    type: 'depository', is_manual: true, updated_at: 'destination-revision' });
+    type: 'depository', is_manual: true, currency: initial.transaction.currency, updated_at: 'destination-revision' });
   const targets = moveTarget ? [{ source_id: 'checking', source_revision: 'source-revision',
     destination_id: 'wallet', destination_revision: 'destination-revision' }] : [];
   let latest = initial;
@@ -181,7 +182,7 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
         : ({ isSuccess: true, ...(queryKey[0] === 'category-tree' ? treeStatus : {}),
           ...(queryKey[0] === 'transaction-removal-preview' ? previewStatus : {}),
           ...(['accounts', 'transaction-move-preview'].includes(queryKey[0]) ? {
-            ...moveRead[queryKey[0]],
+            isFetchedAfterMount: true, ...moveRead[queryKey[0]],
             refetch: async () => { moveRead.refresh?.(queryKey[0], accountRows, targets); },
           } : {}),
           data: queryKey[0] === 'accounts' ? accountRows
@@ -302,6 +303,10 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
         unavailable = false;
         if (loseUndoResponse) throw new Error('Connection lost');
       },
+      checkManualTransactionMove: async (_client, request) => {
+        moveChecks.push(request);
+        return await moveRead.checkOutcome?.() ?? 'unconfirmed';
+      },
       moveManualTransaction: async (_client, request) => {
         moves.push(request);
         if (moveRead.writeWait) await moveRead.writeWait;
@@ -320,7 +325,9 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
     '../../lib/auth': { useAuth: () => ({ client: {}, sessionScope: bank.reader ?? reader, session: { user: { id: 'reader' } },
       isCurrentSession: () => currentSession }) },
     '../../lib/accountAccessBoundary': { useAccountAccess: () => ({
-      managed: true, revision: editAccess.revision, monitor: { getSnapshot: () => editAccess }, transactionMoveRecovery,
+      managed: true, revision: editAccess.revision, monitor: {
+        getSnapshot: () => editAccess, lastVerifiedHousehold: () => record.household_id,
+      }, transactionMoveRecovery,
     }) },
     '../../lib/editedActivityOutcome': {
       deliverEditedActivity: (_cache, token, scope, entry, result, sourceAccountId, undo) =>
@@ -392,6 +399,7 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
     transferRemovals,
     undos,
     moves,
+    moveChecks,
     restores,
     descriptionWrites,
     cacheWrites,
@@ -2490,7 +2498,8 @@ test('an unconfirmed move retries the same request and a stale move requires rev
 
 test('closing an unconfirmed move keeps the account locked through a read of the original revision', async () => {
   for (const moveCommitted of [true, false]) {
-    const moveRead = {};
+    const accountRefreshes = [];
+    const moveRead = { refresh: (key) => accountRefreshes.push(key) };
     const screen = transactionScreen({ moveTarget: true, moveCommitted, moveRead, moveError: new Error('Lost response'),
       record: { household_id: 'home' }, bank: { account: { household_id: 'home' } } });
     screen.accountRows.find(({ id }) => id === 'wallet').household_id = 'home';
@@ -2500,6 +2509,7 @@ test('closing an unconfirmed move keeps the account locked through a read of the
     const oldRead = screen.readEditor();
     confirm.onPress();
     await screen.finishAction();
+    assert.deepEqual(accountRefreshes, ['accounts']);
     preMoveRead.resolve();
     await oldRead;
     delete moveRead.editorWait;
@@ -2514,7 +2524,7 @@ test('closing an unconfirmed move keeps the account locked through a read of the
     assert.deepEqual(screen.opened, []);
 
     moveRead.editorFailure = false;
-    lock('Button', 'Check saved transaction').onPress();
+    await lock('Button', 'Check saved transaction').onPress();
     await screen.finishEditorRead();
     assert.equal(screen.moves.length, 1);
     if (!moveCommitted) {
@@ -2526,7 +2536,7 @@ test('closing an unconfirmed move keeps the account locked through a read of the
       assert.equal(screen.render()('LedgerActionDialog'), undefined);
       assert.equal(original('Button', 'Retry move').disabled, false);
       screen.commitLostMove();
-      original('Button', 'Check saved transaction').onPress();
+      await original('Button', 'Check saved transaction').onPress();
       await screen.finishEditorRead();
     }
     screen.render();
@@ -2586,8 +2596,12 @@ test('a reopened editor keeps the original move locked and shares its retry acro
   original.suspend();
 
   const write = Promise.withResolvers();
-  const reopened = makeScreen({ moveRead: { writeWait: write.promise } });
+  const reads = { writeWait: write.promise, accounts: { isFetchedAfterMount: false } };
+  const reopened = makeScreen({ moveRead: reads });
   reopened.render();
+  const precheck = reopened.render();
+  assert.equal(precheck('Button', 'Retry move').disabled, true);
+  reads.accounts.isFetchedAfterMount = true;
   await reopened.readEditor();
   const source = reopened.render();
   const account = (render) => render('Pressable', ({ accessibilityLabel }) => accessibilityLabel?.startsWith('View account,'));
@@ -2600,7 +2614,8 @@ test('a reopened editor keeps the original move locked and shares its retry acro
   const otherRevision = makeScreen();
   otherRevision.setEditAccess({ revision: 4 });
   otherRevision.render();
-  assert.equal(otherRevision.render()('Button', 'Retry move'), undefined);
+  assert.equal(account(otherRevision.render()).disabled, true);
+  assert.equal(otherRevision.render()('Button', 'Retry move').disabled, false);
   const otherHousehold = makeScreen({ record: { household_id: 'other-home' } });
   otherHousehold.render();
   assert.equal(otherHousehold.render()('Button', 'Retry move'), undefined);
@@ -2642,11 +2657,43 @@ test('a gateway or ambiguous retry failure keeps an original revision locked', a
     assert.deepEqual(screen.moves, [screen.moves[0], screen.moves[0]]);
     assert.deepEqual(screen.invalidations, []);
     screen.commitLostMove();
-    unchanged('Button', 'Check saved transaction').onPress();
+    await unchanged('Button', 'Check saved transaction').onPress();
     await screen.finishEditorRead();
     screen.render();
     assert.equal(account(screen.render()).disabled, false);
     assert.equal(screen.invalidations.length, 1);
+  }
+});
+
+test('changed reviewed accounts keep the shortcut locked until the server retires the original move', async () => {
+  for (const changed of ['checking', 'wallet']) {
+    const result = Promise.withResolvers();
+    const workspace = { store: createTransactionMoveRecovery(), reader: {} };
+    const screen = transactionScreen({ moveWorkspace: workspace, moveTarget: true, moveError: new Error('Lost response'),
+      moveRead: { checkOutcome: () => result.promise }, record: { household_id: 'home' }, bank: { account: { household_id: 'home' } } });
+    screen.accountRows.at(-1).household_id = 'home';
+    reviewMove(screen)('Button', 'Move transaction').onPress();
+    await screen.finishAction();
+    screen.render()('Button', 'Close move review').onPress();
+    await screen.finishEditorRead();
+
+    const retry = screen.render()('Button', 'Retry move');
+    screen.accountRows.find(({ id }) => id === changed).updated_at = 'renamed';
+    retry.onPress();
+    assert.equal(screen.moves.length, 1);
+
+    const locked = screen.render();
+    const account = (render) => render('Pressable', ({ accessibilityLabel }) => accessibilityLabel?.startsWith('View account,'));
+    assert.equal(locked('Button', 'Retry move').disabled, true);
+    const checking = locked('Button', 'Check saved transaction').onPress();
+    assert.deepEqual(screen.moveChecks, screen.moves);
+    assert.equal(account(screen.render()).disabled, true);
+    result.resolve('retired');
+    await checking;
+    const checked = screen.render();
+    assert.equal(checked('Button', 'Check saved transaction'), undefined);
+    assert.equal(account(checked).disabled, false);
+    assert.equal(screen.currentRecord().account_id, 'checking');
   }
 });
 

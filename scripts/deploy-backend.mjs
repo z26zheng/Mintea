@@ -11,6 +11,7 @@ import { pathToFileURL } from 'node:url';
 import project from './production-supabase.json' with { type: 'json' };
 import { balanceCoverageGuard } from './release/balance-coverage.mjs';
 import { plaidExchangeGuard } from './release/plaid-exchange.mjs';
+import { transactionMoveGuard } from './release/transaction-move.mjs';
 import { checkWorkers, clientFunctions, legacyFunctions, release, releaseRevision, waitForRelease } from './verify-production-readiness.mjs';
 
 // The maximum documented hosted worker lifetime is 400 seconds. Start the
@@ -738,7 +739,8 @@ export const releasedSchemaSql = `
       where stamp.tgrelid = to_regclass('public.account_balances') and stamp.tgname = 'account_balances_stamp_currency'
         and stamp.tgfoid = to_regprocedure('public.stamp_balance_currency()') and stamp.tgenabled in ('O', 'A')
     ) as balance_history_export_guard,
-    (${balanceCoverageGuard(migrationDigest)}) as balance_coverage_guard
+    (${balanceCoverageGuard(migrationDigest)}) as balance_coverage_guard,
+    (${transactionMoveGuard(migrationDigest)}) as transaction_move_check_guard
   from (values ('public.capture_manual_transaction(uuid,text,text,uuid,text,date,bigint,text,text,uuid,uuid[],uuid,text,text)')) as capture(rpc)
 `;
 
@@ -818,6 +820,9 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
   }
   if (schema[0].balance_coverage_guard !== true) {
     throw new Error('Could not verify the Plaid balance coverage migration and observation receipts. Keep the current workers in place.');
+  }
+  if (schema[0].transaction_move_check_guard !== true) {
+    throw new Error('Could not verify the transaction move recovery migration and RPC. Keep the current workers in place.');
   }
   deployWorkers(run, deploy, expected);
   await waitForRelease(() => check(clientFunctions, expected), 9, wait);

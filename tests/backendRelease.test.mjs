@@ -21,6 +21,7 @@ const balanceExportRelease = '20261225081500';
 const savingsPlanRelease = '20261225082000';
 const scopedGoalRelease = '20261225083000';
 const balanceCoverageRelease = '20261225084000';
+const balanceCoverageLossRelease = '20261225134000';
 const maintenanceVersion = 'updating-' + exchangeRelease;
 const balanceCoverageMigration = 'supabase/migrations/20261225084000_record_plaid_balance_refresh_coverage.sql';
 const balanceCoverageLossMigration = 'supabase/migrations/20261225134000_retain_plaid_balance_coverage_loss.sql';
@@ -224,7 +225,9 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, fail, 
         assert.ok(args.at(-1).includes(signature));
       }
       assert.ok(args.at(-1).includes("supabase_migrations.schema_migrations where version = '20261225134000'"));
-      return stdout([{ contract: fail === 'incomplete' ? '20261221047000' : fail === 'previous-contract' ? balanceCoverageRelease : release,
+      assert.ok(args.at(-1).includes("supabase_migrations.schema_migrations where version = '20261225141500'"));
+      assert.match(args.at(-1), /check_manual_transaction_move/);
+      return stdout([{ contract: fail === 'incomplete' ? '20261221047000' : fail === 'previous-contract' ? balanceCoverageLossRelease : release,
         released: fail !== 'held', bill_guard: fail !== 'missing-bill-guard', deletion_guard: fail !== 'missing-deletion-guard',
         capture_guard: fail !== 'missing-capture-guard',
         csv_guard: fail === 'missing-csv-result' ? undefined : fail !== 'missing-csv-guard',
@@ -239,6 +242,7 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, fail, 
         private_bridge_guard: fail === 'missing-bridge-result' ? undefined : fail !== 'missing-bridge-guard',
         credit_review_guard: fail === 'missing-review-result' ? undefined : fail !== 'missing-review-guard',
         plaid_exchange_guard: fail === 'missing-exchange-result' ? undefined : fail !== 'missing-exchange-guard',
+        transaction_move_check_guard: fail !== 'missing-move-check-guard',
         balance_coverage_guard: fail === 'missing-balance-coverage-result' ? undefined : fail !== 'missing-balance-coverage-guard',
         balance_history_export_guard: fail === 'missing-balance-history-result' ? undefined : fail !== 'missing-balance-history-guard',
         statement_import_guard: fail === 'missing-statement-result' ? undefined : fail !== 'missing-statement-guard' }]);
@@ -363,6 +367,9 @@ test('failures and unclear remote state stop before the next deployment step', a
     await assert.rejects(interrupted.run(), /expected Mintea schema/);
     assert.equal(interrupted.order.at(-1), 'verify-schema');
   }
+  const missingMoveCheck = harness({ upgraded: true, fail: 'missing-move-check-guard' });
+  await assert.rejects(missingMoveCheck.run(), /Could not verify the transaction move recovery migration and RPC/);
+  assert.equal(missingMoveCheck.order.at(-1), 'verify-schema');
   for (const fail of ['missing-savings-guard', 'missing-savings-result']) {
     const interrupted = harness({ upgraded: true, fail });
     await assert.rejects(interrupted.run(), /Could not verify the savings contribution migrations and RPCs/);
@@ -543,7 +550,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         // New RPCs keep the prior contract until their release step confirms
         // the complete set and required permissions.
-        const expected = step >= balanceCoverageRelease ? balanceCoverageRelease
+        const expected = step >= balanceCoverageLossRelease ? balanceCoverageLossRelease
+          : step >= balanceCoverageRelease ? balanceCoverageRelease
           : step >= scopedGoalRelease ? scopedGoalRelease
           : step >= savingsPlanRelease ? savingsPlanRelease
           : step >= balanceExportRelease ? balanceExportRelease
@@ -591,7 +599,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
             savings_guard: true, savings_plan_guard: false, savings_goal_scope_guard: false,
             csv_guard: false, transaction_edit_guard: false, private_goal_correction_guard: false,
             private_bill_payment_guard: false, chronological_activity_guard: false, activity_search_guard: false, private_bridge_guard: false, credit_review_guard: false, statement_import_guard: false, plaid_exchange_guard: false,
-            balance_history_export_guard: false, balance_coverage_guard: false,
+            balance_history_export_guard: false, balance_coverage_guard: false, transaction_move_check_guard: false,
           }]);
           const marker = readFileSync('supabase/migrations/20261224050000_bind_reviewed_transaction_edit_audience.sql', 'utf8');
           await db.exec('begin');
@@ -611,7 +619,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
             savings_guard: true, savings_plan_guard: false, savings_goal_scope_guard: false,
             csv_guard: false, transaction_edit_guard: true, private_goal_correction_guard: false,
             private_bill_payment_guard: false, chronological_activity_guard: false, activity_search_guard: false, private_bridge_guard: false, credit_review_guard: false, statement_import_guard: false, plaid_exchange_guard: false,
-            balance_history_export_guard: false, balance_coverage_guard: false,
+            balance_history_export_guard: false, balance_coverage_guard: false, transaction_move_check_guard: false,
           }]);
           await db.exec('begin');
           try {
@@ -630,7 +638,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
             savings_guard: true, savings_plan_guard: false, savings_goal_scope_guard: false,
             csv_guard: false, transaction_edit_guard: true, private_goal_correction_guard: true,
             private_bill_payment_guard: false, chronological_activity_guard: false, activity_search_guard: false, private_bridge_guard: false, credit_review_guard: false, statement_import_guard: false, plaid_exchange_guard: false,
-            balance_history_export_guard: false, balance_coverage_guard: false,
+            balance_history_export_guard: false, balance_coverage_guard: false, transaction_move_check_guard: false,
           }]);
           await db.exec('begin');
           try {
@@ -806,7 +814,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
             savings_guard: true, savings_plan_guard: false, savings_goal_scope_guard: false,
             csv_guard: false, transaction_edit_guard: true, private_goal_correction_guard: true,
             private_bill_payment_guard: true, chronological_activity_guard: false, activity_search_guard: false, private_bridge_guard: false, credit_review_guard: false, statement_import_guard: false, plaid_exchange_guard: false,
-            balance_history_export_guard: false, balance_coverage_guard: false,
+            balance_history_export_guard: false, balance_coverage_guard: false, transaction_move_check_guard: false,
           }]);
           await db.exec('begin');
           try {
@@ -892,7 +900,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
       savings_guard: true, savings_plan_guard: true, savings_goal_scope_guard: true,
       csv_guard: true, transaction_edit_guard: true, private_goal_correction_guard: true,
       private_bill_payment_guard: true, chronological_activity_guard: true, activity_search_guard: true, private_bridge_guard: true, credit_review_guard: true, statement_import_guard: true, plaid_exchange_guard: true,
-      balance_history_export_guard: true, balance_coverage_guard: true,
+      balance_history_export_guard: true, balance_coverage_guard: true, transaction_move_check_guard: true,
     };
     assert.deepEqual(await rows(db, releasedSchemaSql), [expectedSchema]);
     await asUser(db, owner, async () => {
@@ -1500,7 +1508,7 @@ $$;
       'grant insert (balance_health_started_at) on public.plaid_items to anon',
       'grant update (balance_health_started_at) on public.plaid_items to authenticated',
       `delete from supabase_migrations.schema_migrations where version = '${balanceCoverageRelease}'`,
-      `delete from supabase_migrations.schema_migrations where version = '${release}'`,
+      `delete from supabase_migrations.schema_migrations where version = '${balanceCoverageLossRelease}'`,
       ...['cached_balance_error_code', 'realtime_balance_error_code'].flatMap((column) => [
         `alter table public.plaid_items alter column ${column} set default 'ITEM_NOT_SUPPORTED'`,
         `alter table public.plaid_items alter column ${column} type varchar`,
@@ -1519,6 +1527,51 @@ $$;
       try {
         await db.exec(drift);
         assert.deepEqual(await rows(db, releasedSchemaSql), [{ ...expectedSchema, balance_coverage_guard: false }], drift);
+      } finally {
+        await db.exec('rollback');
+      }
+    }
+    const moveArgs = 'uuid,timestamptz,uuid,timestamptz,uuid,timestamptz,uuid';
+    const moveCheck = `public.check_manual_transaction_move(${moveArgs})`;
+    const moveWrite = `public.move_manual_transaction(${moveArgs})`;
+    const moveSettle = `public.settle_manual_transaction_move(${moveArgs},boolean)`;
+    for (const drift of [
+      `delete from supabase_migrations.schema_migrations where version = '${release}'`,
+      'alter table public.retired_manual_transaction_moves disable row level security',
+      'alter table public.retired_manual_transaction_moves force row level security',
+      'alter table public.retired_manual_transaction_moves drop constraint retired_manual_transaction_moves_pkey',
+      'alter table public.retired_manual_transaction_moves drop constraint retired_manual_transaction_moves_transaction_id_fkey',
+      ...['anon', 'authenticated', 'service_role'].flatMap((role) => [
+        `grant select on table public.retired_manual_transaction_moves to ${role}`,
+        `grant update (request_id) on table public.retired_manual_transaction_moves to ${role}`,
+        `grant execute on function ${moveSettle} to ${role}`,
+      ]),
+      ...[moveCheck, moveWrite].flatMap((rpc) => [
+        `revoke execute on function ${rpc} from authenticated`,
+        `grant execute on function ${rpc} to authenticated with grant option`,
+        `grant execute on function ${rpc} to service_role`,
+        `grant execute on function ${rpc} to anon`,
+        `grant execute on function ${rpc} to public`,
+      ]),
+      ...[moveCheck, moveWrite, moveSettle].flatMap((rpc) => [
+        `alter function ${rpc} security invoker`,
+        `alter function ${rpc} stable`,
+        `alter function ${rpc} strict`,
+        `alter function ${rpc} reset search_path`,
+        `do $drift$
+          declare definition text := pg_get_functiondef('${rpc}'::regprocedure);
+          begin
+            execute overlay(definition placing '$function$' || chr(10) || '-- Changed body'
+              from strpos(definition, '$function$') for length('$function$'));
+          end;
+        $drift$`,
+      ]),
+      `alter function ${moveSettle} set timezone = 'America/New_York'`,
+    ]) {
+      await db.exec('begin');
+      try {
+        await db.exec(drift);
+        assert.deepEqual(await rows(db, releasedSchemaSql), [{ ...expectedSchema, transaction_move_check_guard: false }], drift);
       } finally {
         await db.exec('rollback');
       }

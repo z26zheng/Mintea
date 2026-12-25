@@ -29,6 +29,36 @@ const move = (db, tx, target, requestId, actor = owner) => asUser(db, actor, () 
   'select move_manual_transaction($1,$2,$3,$4,$5,$6,$7) as id',
   [tx.id, tx.revision, target.source_id, target.source_revision, target.destination_id, target.destination_revision, requestId]));
 
+const checkMove = (db, tx, target, requestId, actor = owner) => asUser(db, actor, async () =>
+  (await rows(db, 'select check_manual_transaction_move($1,$2,$3,$4,$5,$6,$7) as outcome',
+    [tx.id, tx.revision, target.source_id, target.source_revision, target.destination_id, target.destination_revision, requestId]))[0].outcome);
+
+test('a server check fences a stale request and reports the original committed request after a rename', () => scenario(async (db) => {
+  const wallet = await manualAccount(db);
+  const tx = await entry(db, await capture(db));
+  const [target] = await preview(db, tx);
+  const interrupted = randomUUID();
+
+  assert.equal(await checkMove(db, tx, target, interrupted), 'unconfirmed');
+  assert.deepEqual(await entry(db, tx.id), tx);
+  await rows(db, "update accounts set name = 'Renamed wallet' where id = $1", [wallet]);
+  await assert.rejects(checkMove(db, tx, target, interrupted, member), { code: '40001' });
+  await assert.rejects(checkMove(db, tx, target, interrupted, outsider), { code: '40001' });
+  assert.equal(await checkMove(db, tx, target, interrupted), 'retired');
+  assert.equal(await checkMove(db, tx, target, interrupted), 'retired');
+  assert.deepEqual(await entry(db, tx.id), tx);
+
+  const [revised] = await preview(db, tx);
+  assert.notEqual(revised.destination_revision, target.destination_revision);
+  await assert.rejects(move(db, tx, target, interrupted), { code: '40001' });
+  await assert.rejects(move(db, tx, revised, interrupted), { code: '40001' });
+  const committed = randomUUID();
+  assert.deepEqual(await move(db, tx, revised, committed), [{ id: tx.id }]);
+  await rows(db, "update accounts set name = 'Renamed source' where id = $1", [card]);
+  assert.equal(await checkMove(db, tx, revised, committed), 'moved');
+  assert.equal((await entry(db, tx.id)).account_id, wallet);
+}));
+
 test('a reviewed move preserves receipt access, tags and capture retry while changing only account activity', () => scenario(async (db) => {
   const wallet = await manualAccount(db);
   const [tag] = await rows(db, "insert into tags(household_id,name) values ($1,'Books') returning id", [home]);

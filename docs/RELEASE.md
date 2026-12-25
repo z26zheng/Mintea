@@ -4,7 +4,7 @@ Production runs the public site and the Supabase project named in
 [production-supabase.json](../scripts/production-supabase.json). A pull request
 to main runs tests and builds. Merging starts the deployment. Vercel’s Git
 integration can start a production build before GitHub Actions finishes.
-The current candidate requires contract `20261225134000` after all 240
+The current candidate requires contract `20261225141500` after all 241
 migrations and the exact build revision on the schema and Edge Functions.
 
 ## Before the first upgrade
@@ -384,7 +384,7 @@ migrations and the exact build revision on the schema and Edge Functions.
    The readiness probe checks the anonymous version RPC before and after
    15 Edge preflights, including
    `simplefin-connect`. Each result must equal
-   `20261225134000@<full commit SHA>` for the exact build.
+   `20261225141500@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait
