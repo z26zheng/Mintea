@@ -567,14 +567,14 @@ test('phone quick actions give the review queue priority and keep full accessibl
   };
   for (const width of [288, 358, 528]) {
     const html = render(width, 1);
-    assert.match(html, /Add transaction3\+ to reviewPrivacy Options/);
+    assert.match(html, /Add transactionReview 3\+Privacy Options/);
     const row = rows.find(({ accessibilityLabel }) => accessibilityLabel === 'Quick actions');
     assert.match(row.className, /flex-row flex-wrap.*gap-1.5/);
     assert.equal(row.children.length, 3);
     const controls = [...buttons.values()];
-    assert.deepEqual([...buttons.keys()], ['Add transaction', '3+ transactions to review']);
+    assert.deepEqual([...buttons.keys()], ['Add transaction', 'Review 3+ transactions']);
     assert.ok(buttons.get('Add transaction').className.includes(width >= 380 ? 'web:!min-w-[7rem]' : 'web:!min-w-[5.5rem]'));
-    assert.ok(buttons.get('3+ transactions to review').className.includes('web:!min-w-[3.75rem]'));
+    assert.ok(buttons.get('Review 3+ transactions').className.includes('web:!min-w-[3.75rem]'));
     assert.ok(buttons.get('Add transaction').children[1].props.className.includes('web:!leading-5'));
     assert.ok(controls.every(({ className }) =>
       /min-h-\[44px\] min-w-\[44px\].*android:min-h-\[48px\] android:min-w-\[48px\].*active:bg-/.test(className)));
@@ -1885,12 +1885,25 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     assert.equal(open.opener, opener);
 
     reads.review = successful({ pages: [{ transactions: [{ ...purchase, needs_review: true }], nextPage: null }] });
-    assert.match(render(), /Add transaction1 to review.*Hide overview details.*Tools/);
-    assert.equal(actions.has('Weekly review'), false);
+    const withQueue = render();
+    assert.match(withQueue, /Add transactionReview 1.*Hide overview details.*Tools.*Recent activity.*Weekly review/);
+    assert.equal(buttons.get('Tools').accessibilityHint, undefined);
     assert.equal(open.fallback().name, 'Tools');
+    const activityOpener = setFocus('Weekly review');
+    actions.get('Weekly review')({ currentTarget: activityOpener });
+    assert.deepEqual(routes.pop(), { pathname: '/review', params: { currency: 'USD' } });
+    const fromActivity = routeFocus.pop();
+    assert.equal(fromActivity.opener, activityOpener);
     actions.get('Tools')();
-    assert.match(render(), /ToolsWeekly reviewEdit overviewRefresh overview/);
+    const withTools = render();
+    assert.equal(withTools.match(/Weekly review/g)?.length, 1);
+    assert.match(withTools, /ToolsEdit overviewRefresh overview.*Recent activity.*Weekly review/);
     actions.get('Tools')();
+    const eligible = reads.activity;
+    reads.activity = { isError: true, refetch: empty };
+    assert.doesNotMatch(render(), /Weekly review/);
+    assert.equal(buttons.get('Tools').accessibilityHint, 'Includes Weekly review');
+    reads.activity = eligible;
 
     reads.review = verifiedEmptyQueue;
     fontScale = 2;
@@ -1911,9 +1924,14 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   width = 320;
   reads.review = successful({ pages: [{ transactions: [{ ...purchase, needs_review: true }], nextPage: null }] });
   const small = render();
-  assert.match(small, /Search icon<\/button>.*Profile<\/a>.*Add transaction1 to review.*Hide overview details.*Tools/s);
-  assert.doesNotMatch(small, /Weekly review|Edit overview|Refresh overview/);
-  actions.get('1 transaction to review')();
+  assert.match(small, /Search icon<\/button>.*Profile<\/a>.*Add transactionReview 1.*Hide overview details.*Tools/s);
+  assert.match(small, /Recent activity.*Weekly review/);
+  assert.doesNotMatch(small, /Edit overview|Refresh overview/);
+  assert.equal(buttons.get('Tools')['aria-describedby'], undefined);
+  overviewCards = { ...overviewCards, hidden: [...overviewCards.hidden, 'activity'] };
+  assert.doesNotMatch(render(), /Weekly review|Recent activity/);
+  assert.equal(buttons.get('Review 1 transaction').accessibilityHint, 'Opens transactions marked for review');
+  actions.get('Review 1 transaction')();
   assert.deepEqual(routes.pop(), { pathname: '/(tabs)/transactions', params: { review: '1', fromOverview: '1' } });
   assert.equal(buttons.get('Tools').accessibilityState.expanded, false);
   const descriptionId = buttons.get('Tools')['aria-describedby'];
@@ -1955,6 +1973,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   assert.equal(buttons.get('1 transaction to review').accessibilityHint, 'Opens transactions marked for review');
   fontScale = 1;
   actions.get('Hide overview details')();
+  overviewCards = overviewLayout.DEFAULT_OVERVIEW;
   const privateOverview = render();
   assert.match(privateOverview, /Search icon<\/button>.*Profile<\/a>.*Show overview details.*Tools/);
   assert.doesNotMatch(privateOverview, /Add transaction|Weekly review|\$0\.01|Review uncategorized inflows|Review inflows and savings rate|Show savings rate/);

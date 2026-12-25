@@ -568,10 +568,14 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   // Keep the queue or the longer first-transaction action on the compact
   // toolbar. The shorter labels fit alongside privacy and Tools sooner.
   const weeklyWidth = firstTransaction || setup ? 380 : phoneWeeklyReviewMinWidth;
-  const weeklyInTools = phoneToolbar && (showActions ? Boolean(reviewAction) || phoneReadableWidth < weeklyWidth
+  // Keep Weekly review one tap away while the queue occupies its usual
+  // shortcut. If Activity is hidden or unavailable, Tools still has it.
+  const weeklyAfterActivity = phoneToolbar && showActions && Boolean(reviewAction) &&
+    activityVisible && !activityFailed && rows.length > 0;
+  const weeklyInTools = phoneToolbar && !weeklyAfterActivity && (showActions ? Boolean(reviewAction) || phoneReadableWidth < weeklyWidth
     : Boolean(billOnlyReview) && phoneReadableWidth < 210);
   const toolsDescription = weeklyInTools ? 'Includes Weekly review' : undefined;
-  const compactWeeklyRow = showActions && !weeklyInTools && phoneReadableWidth < 380;
+  const compactWeeklyRow = showActions && !weeklyInTools && !weeklyAfterActivity && phoneReadableWidth < 380;
   const returnPrivacyFocus = privacyFocus.target('privacy');
   const returnOptionsFocus = optionsFocus.target('options');
   const privacyButton = (
@@ -679,6 +683,21 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
     activity: (
       <Activity rows={rows} today={today} textScale={textScale} compact={phoneOverview && displayedCards[0] !== 'activity'} summaryLayout={summaryGrid}
         onAll={!activityFailed && rows.length > 0 ? activity : undefined}
+        footer={weeklyAfterActivity ? (
+          <View className="mx-5 border-t border-ink-100 pt-1 dark:border-ink-800 sm:mx-6">
+            <Pressable accessibilityRole="button" accessibilityLabel={weeklyReviewLabel}
+              accessibilityHint="Compare the last seven days with the previous seven"
+              className={`min-h-[44px] android:min-h-[48px] min-w-0 flex-row items-center gap-2 rounded-xl px-1 py-2 hover:bg-mint-50 active:bg-mint-100 dark:hover:bg-mint-950 dark:active:bg-mint-900 ${focus}`}
+              onPress={(event) => open({ pathname: '/review', params: { currency } }, event.currentTarget,
+                () => activityHeading.current ?? optionsTrigger.current ?? overviewHeading.current)}>
+              <Ionicons name="calendar-outline" size={17} color={colors.accent} accessible={false} aria-hidden />
+              <Text className="min-w-0 flex-1 text-sm font-semibold text-mint-700 dark:text-mint-300 web:[overflow-wrap:anywhere]">
+                {weeklyReviewLabel}
+              </Text>
+              <Ionicons name="arrow-forward" size={17} color={colors.accent} accessible={false} aria-hidden />
+            </Pressable>
+          </View>
+        ) : undefined}
         heading={activityHeading} onRow={(id, opener) => open({ pathname: '/transaction/[id]', params: { id } },
           opener, () => activityHeading.current ?? addAction.current)}
         fallback={activityFailed ? (

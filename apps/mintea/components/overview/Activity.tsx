@@ -154,14 +154,14 @@ function ActivityTransfer({ transfer: [from, to], stacked, nameWidth, today, onR
   );
 }
 
-export function Activity({ rows, today, onAll, onRow, children, fallback, heading, compact = false, summaryLayout = false,
+export function Activity({ rows, today, onAll, onRow, children, footer, fallback, heading, compact = false, summaryLayout = false,
   textScale: measuredTextScale = 1 }: {
   rows: RecentRow[]; today: string; onAll?: (event: GestureResponderEvent) => void; onRow: OpenActivityRow;
   heading?: Ref<Text>;
   compact?: boolean;
   summaryLayout?: boolean;
   textScale?: number;
-  children?: ReactNode; fallback?: ReactNode;
+  children?: ReactNode; footer?: ReactNode; fallback?: ReactNode;
 }) {
   const { width, fontScale } = useWindowDimensions();
   const [cardWidth, setCardWidth] = useState(0);
@@ -183,6 +183,7 @@ export function Activity({ rows, today, onAll, onRow, children, fallback, headin
               summaryLayout={summaryLayout} showGlyph={showGlyph} />}
         </View>
       ))}
+      {footer}
     </Card>
   );
 }
