@@ -152,7 +152,7 @@ export function usePlaidExchangeReview() {
     await readActiveToken(true, undefined, signal);
     return outcome;
   }, checkConnectionCopy), [client, readActiveToken]);
-  return { ...useExchangeReview(sessionScope, userId, householdId), checkStatus };
+  return { ...useExchangeReview(sessionScope, userId, householdId), checkStatus, isCurrentSession: scope.isCurrentSession };
 }
 
 const feedbackKey = (userId?: string, householdId?: string) =>
