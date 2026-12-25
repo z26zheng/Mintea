@@ -4,7 +4,7 @@ Production runs the public site and the Supabase project named in
 [production-supabase.json](../scripts/production-supabase.json). A pull request
 to main runs tests and builds. Merging starts the deployment. Vercel’s Git
 integration can start a production build before GitHub Actions finishes.
-The current candidate requires contract `20261225164000` after all 244
+The current candidate requires contract `20261225164000` after all 245
 migrations and the exact build revision on the schema and Edge Functions.
 
 ## Before the first upgrade
@@ -247,6 +247,13 @@ migrations and the exact build revision on the schema and Edge Functions.
    [balance coverage protection](../supabase/migrations/20261225134000_retain_plaid_balance_coverage_loss.sql).
    Verify `20261225134000`, then apply the
    [interrupted move check](../supabase/migrations/20261225141500_check_manual_transaction_move.sql).
+   Verify `20261225141500` and apply the
+   [move authorization patch](../supabase/migrations/20261225143000_bound_manual_transaction_moves.sql).
+   It preserves this contract and clears the deployment revision. Verify both
+   migration records, a single pending authorization per transaction and
+   rejection of expired or superseded confirmations. A move completed before
+   the patch must still be recoverable. An unconfirmed legacy request requires
+   a new review.
    Verify `20261225141500`, then apply the
    [manual statement matching upgrade](../supabase/migrations/20261225152000_match_manual_statement_occurrences.sql).
    Verify `20261225152000`, then apply the
@@ -999,9 +1006,18 @@ Android and iOS use their independent provider switches.
 
 Check that the deployed `/auth/callback`, `/auth/email-change`,
 `/reset-password`, `/family/accept`, `/sign-in` and `/verify-mfa` responses
-serve `Cache-Control: no-store` and `Referrer-Policy: no-referrer`. Check the
-same headers on a legacy Home return containing `code`, `error`, `error_code`
-or `error_description`. Ordinary Home requests keep their existing policy.
+serve `Cache-Control: no-store` and `Referrer-Policy: no-referrer`.
+The `store-site` check probes account callback, recovery and email-change
+URLs using fixed fictional parameters. It also checks each legacy Home
+query marker (`code`, `error`, `error_code`, and `error_description`)
+independently. Ordinary Home requests keep their existing policy.
+For `https://mintea-ai.app`, the check probes account returns on both the
+configured site and `https://mintea-seven.vercel.app`. Both hosts must serve
+the return pages directly with the privacy headers and usable app assets
+on the same origin. Other configurations check the configured site only.
+Publisher contact, canonical metadata, and the optional iOS bank return
+are checked on the configured site. Test browser authentication and
+delivery separately with a disposable identity.
 [Web auth returns](../apps/mintea/lib/authFlow.ts) · [Native sign-in](STORE_BUILDS.md#native-provider-sign-in) · [Vercel headers](../vercel.json)
 
 ## Bank connection returns

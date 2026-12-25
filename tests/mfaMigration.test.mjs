@@ -66,13 +66,19 @@ test('verified factors enforce MFA across direct RLS, the PostgREST RPC hook, an
     // The restrictive policy should never grant data access on its own.
     for (const role of ['anon', 'authenticated', 'service_role']) {
       for (const resource of ['ecb_reference_rate_sets', 'ledger_bulk_undos', 'manual_transaction_removal_undos',
-        'retired_manual_transaction_moves', 'family_exit_receipts']) {
+        'family_exit_receipts']) {
         const { rows: [privileges] } = await db.query(
           "select has_table_privilege($1::name, $2::text, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE') as direct",
           [role, 'public.' + resource],
         );
         assert.equal(privileges.direct, false, role + ' direct access to ' + resource);
       }
+    }
+    for (const role of ['anon', 'authenticated']) {
+      const { rows: [privileges] } = await db.query(`select
+        has_column_privilege($1, 'public.manual_transaction_requests', 'pending_move_review', 'SELECT, INSERT, UPDATE') as review,
+        has_column_privilege($1, 'public.manual_transaction_requests', 'pending_move_expires_at', 'SELECT, INSERT, UPDATE') as expiry`, [role]);
+      assert.deepEqual(privileges, { review: false, expiry: false });
     }
 
     await db.query("insert into auth.users (id, email) values ($1, 'mfa@example.test'), ($2, 'other@example.test')", [user, otherUser]);

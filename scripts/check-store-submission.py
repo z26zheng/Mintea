@@ -47,12 +47,11 @@ def verify_eas_project(artifact, platform, project_id):
 
 
 def check_publisher(env):
-    # Compare an independent console record when supplied. The listing, public
-    # site and signed bundle checks alone would all accept the same typo.
-    verified = env.get("MINTEA_VERIFIED_PUBLISHER_NAME")
-    if verified is None:
-        return
-    if not verified.strip() or verified != verified.strip() or verified != env.get("EXPO_PUBLIC_MINTEA_PUBLISHER_NAME"):
+    # The public site and signed bundle can agree on the same misspelling.
+    verified = env.get("MINTEA_VERIFIED_PUBLISHER_NAME", "")
+    if not verified.strip():
+        raise ValueError("Set MINTEA_VERIFIED_PUBLISHER_NAME to the verified legal name from the store account.")
+    if verified != verified.strip() or verified != env.get("EXPO_PUBLIC_MINTEA_PUBLISHER_NAME"):
         raise ValueError("The public publisher must exactly match the verified legal name from the store account.")
 
 

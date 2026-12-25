@@ -16,6 +16,8 @@ SCRIPT = runpy.run_path(str(ROOT / "scripts/check-store-submission.py"))
 PROJECT = "71a3f060-43d2-4cb5-8af2-ca25643bddb6"
 OTHER_PROJECT = "f7228bba-a3de-43f1-8fd9-f49248f50fc3"
 REVISION = "ab" * 20
+PUBLISHER = "Fixture Orchard Publishing LLC"
+PUBLIC_PUBLISHER_ENV = {"EXPO_PUBLIC_MINTEA_PUBLISHER_NAME": PUBLISHER}
 IOS_PLAID_ENV = {
     "MINTEA_PLAID_IOS_TEAM_ID": "ABCD123456",
     "EXPO_PUBLIC_MINTEA_SITE_URL": "https://bank.example.com",
@@ -42,13 +44,16 @@ class StoreSubmissionTest(unittest.TestCase):
             archive.writestr(ENTRIES[platform], json.dumps({"name": app_name, "extra": {"eas": {"projectId": embedded}, **(extra or {})}}))
         return file
 
-    def verify(self, platform, artifact, *, project=PROJECT, revision=REVISION, run=None, bundletool=True, env=None):
+    def verify(self, platform, artifact, *, project=PROJECT, revision=REVISION, run=None, bundletool=True, env=None,
+               verified_publisher=PUBLISHER):
         def record(command, env, failure, timeout):
             self.calls.append((command, env))
         args = argparse.Namespace(platform=platform, artifact=artifact, build_number="17",
                                   bundletool=self.directory / "bundletool.jar" if platform == "android" and bundletool else None,
                                   backend_revision=revision)
-        settings = {"MINTEA_EAS_PROJECT_ID": project, **(env or {})}
+        settings = {"MINTEA_EAS_PROJECT_ID": project, **PUBLIC_PUBLISHER_ENV, **(env or {})}
+        if verified_publisher is not None:
+            settings["MINTEA_VERIFIED_PUBLISHER_NAME"] = verified_publisher
         return SCRIPT["check_submission"](args, settings, run=run or record)
 
     def test_exact_project_and_file_for_both_platforms(self):
@@ -59,8 +64,9 @@ class StoreSubmissionTest(unittest.TestCase):
                 digest = self.verify(platform, artifact)
                 self.assertEqual(digest, hashlib.sha256(artifact.read_bytes()).hexdigest())
                 self.assertEqual(len(self.calls), 4)
-                (verify, env), (listings, _), (site, _), (backend, _) = self.calls
-                self.assertEqual(env, {"MINTEA_EAS_PROJECT_ID": PROJECT})
+                (verify, _), (listings, _), (site, _), (backend, _) = self.calls
+                for _, child_env in self.calls:
+                    self.assertEqual(child_env, {"MINTEA_EAS_PROJECT_ID": PROJECT, **PUBLIC_PUBLISHER_ENV})
                 self.assertEqual(verify[1:6], ["scripts/check-store-build.py", platform, str(artifact.resolve()), "--build-number", "17"])
                 self.assertEqual(verify[6:], ["--bundletool", str(self.directory.resolve() / "bundletool.jar")]
                                  if platform == "android" else [])
@@ -69,30 +75,33 @@ class StoreSubmissionTest(unittest.TestCase):
                 self.assertEqual(backend[-1], REVISION)
 
     def test_app_name_and_verified_publisher_are_independent_on_both_platforms(self):
-        public = "Orchard Gardens LLC"
         for platform in ENTRIES:
-            with self.subTest(platform=platform):
-                self.calls.clear()
-                for name in (public, "Mintea Preview", None):
-                    with self.assertRaisesRegex(ValueError, "embedded Expo app name"):
-                        self.verify(platform, self.package(platform, app_name=name))
-                artifact = self.package(platform)
-                for actual in ("Orchard Garden LLC", "Mintea", None, ""):
-                    with self.assertRaisesRegex(ValueError, "verified legal name") as error:
-                        self.verify(platform, artifact, env={"MINTEA_VERIFIED_PUBLISHER_NAME": public,
-                                                            "EXPO_PUBLIC_MINTEA_PUBLISHER_NAME": actual})
-                    self.assertNotIn(public, str(error.exception))
-                for empty in ("", "   ", " " + public):
-                    with self.assertRaisesRegex(ValueError, "verified legal name"):
-                        self.verify(platform, artifact, env={"MINTEA_VERIFIED_PUBLISHER_NAME": empty,
-                                                            "EXPO_PUBLIC_MINTEA_PUBLISHER_NAME": empty})
-                self.assertEqual(self.calls, [])
-                self.verify(platform, artifact, env={"MINTEA_VERIFIED_PUBLISHER_NAME": public,
-                                                     "EXPO_PUBLIC_MINTEA_PUBLISHER_NAME": public})
-                self.assertEqual(len(self.calls), 4)
-                for _, child_env in self.calls:
-                    self.assertNotIn("MINTEA_VERIFIED_PUBLISHER_NAME", child_env)
-                    self.assertEqual(child_env["EXPO_PUBLIC_MINTEA_PUBLISHER_NAME"], public)
+            for name in (PUBLISHER, "Mintea Preview", None):
+                with self.subTest(platform=platform, name=name), self.assertRaisesRegex(ValueError, "embedded Expo app name"):
+                    self.verify(platform, self.package(platform, app_name=name))
+        self.assertEqual(self.calls, [])
+
+    def test_requires_the_verified_legal_publisher_before_running_any_checks(self):
+        for platform in ENTRIES:
+            artifact = self.package(platform)
+            for missing in (None, "", "   "):
+                with self.subTest(platform=platform, verified=missing):
+                    with self.assertRaisesRegex(ValueError, "Set MINTEA_VERIFIED_PUBLISHER_NAME"):
+                        self.verify(platform, artifact, verified_publisher=missing)
+            for verified, public in (
+                (PUBLISHER, "Fixture Orchard Publishing Inc."),
+                (PUBLISHER, "Fixture Orchard Press LLC"),
+                (PUBLISHER, "Fixture  Orchard Publishing LLC"),
+                (PUBLISHER, " " + PUBLISHER),
+                (PUBLISHER + " ", PUBLISHER + " "),
+                (PUBLISHER, ""),
+            ):
+                with self.subTest(platform=platform, verified=verified, public=public):
+                    with self.assertRaisesRegex(ValueError, "must exactly match the verified legal name") as error:
+                        self.verify(platform, artifact, verified_publisher=verified,
+                                    env={"EXPO_PUBLIC_MINTEA_PUBLISHER_NAME": public})
+                    self.assertNotIn(PUBLISHER, str(error.exception))
+        self.assertEqual(self.calls, [])
 
     def test_fails_before_running_subprocesses_with_invalid_approval_or_archive(self):
         for platform in ENTRIES:
@@ -128,7 +137,7 @@ class StoreSubmissionTest(unittest.TestCase):
         backend, _ = self.calls[4]
         self.assertEqual(site, IOS_STORE_SITE_CHECK)
         self.assertEqual(association, ["node", "scripts/plaid-ios-association.mjs"])
-        self.assertEqual(settings, {"MINTEA_EAS_PROJECT_ID": PROJECT, **IOS_PLAID_ENV})
+        self.assertEqual(settings, {"MINTEA_EAS_PROJECT_ID": PROJECT, **PUBLIC_PUBLISHER_ENV, **IOS_PLAID_ENV})
         self.assertEqual(backend[-1], REVISION)
 
         self.calls.clear()
