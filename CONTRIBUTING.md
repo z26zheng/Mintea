@@ -250,6 +250,12 @@ cases. The original owner still has access, but neither Check nor Undo
 may accept an old receipt while the audience differs. The fixture supplies
 synthetic session claims and exercises the database and client queries.
 
+For private purchase moves, the fixture holds a write open, starts a
+second client's outcome check, and drops the original reply. The check
+must find one committed move. A review that expires while waiting for
+a database lock must fail. Changing the destination to Family during
+a move must leave the purchase in its private account.
+
 For CAMT.053, the fixture parses one fictional XML statement locally. It
 previews the private purchase, drops a successful reply and checks the
 receipt before retrying. The same request must save only one purchase.
