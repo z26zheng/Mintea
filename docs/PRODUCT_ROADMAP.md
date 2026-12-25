@@ -38,8 +38,10 @@ removed, **Review removed accounts** opens the recovery dialog.
 
 **Why can’t I choose my account?** For a bank or card statement, Mintea
 shows accounts with the right currency and account type. If none match,
-add a manual account or choose a different file. Review the destination
-again when changing files. [Statement guide](roadmap/P8-connectivity.md#review-a-bank-statement)
+choose **Add manual account**. Check the suggested type and currency,
+name the account and enter its opening balance. Back in Import, select
+the new account and confirm the destination. Changing files requires
+a new confirmation. [Statement guide](roadmap/P8-connectivity.md#review-a-bank-statement)
 
 **Can I check my statement while entering a credit score?** On the web,
 switch tabs briefly and come back within two minutes. Mintea checks
@@ -100,7 +102,10 @@ saved list before another attempt. If you recognize a
 [saved authorization](roadmap/P8-connectivity.md#finish-a-saved-authorization)
 and the connection is missing, finish it and use **Refresh banks** to import
 accounts and activity. A connection can still appear later. Use **Continue
-to connect a different bank** only for a different institution.
+to connect a different bank** only for a different institution. An
+unconfirmed connection hides alternative setup actions to reduce the
+chance of a duplicate. You can still reach **More → Your data → Import
+statements**. Check the latest sync before importing overlapping dates.
 
 An expired [web Sandbox return](roadmap/P8-connectivity.md#returning-from-bank-sign-in)
 can offer a blank statement import after a scoped check finds no exchange.
@@ -172,7 +177,7 @@ after changes to sign-in, navigation or saved drafts.
 | Try the sample | Cash flow shows spending after refunds by category. **Review unplanned purchase** opens the same charge from Budget and Cash flow. Returning to the sample Overview keeps sample edits. | Check Back and exit on a short phone. Categorize a charge and check that its category changes while total spending stays the same. |
 | Check a private PDF | Open **Receipts** to preview a saved PDF. On web, change pages, zoom or choose **Show text** when available. Downloading or sharing is a separate action. | Change accounts during loading. Check Back, a failed page retry and a scanned receipt without text. |
 | Return on a new phone | **Used Google on the web?** lets an existing reader set a Mintea password in an email-only build. **Resend confirmation** is available from sign-in. | Use the same verified email and check the household ID after sign-in. Open an older link, then the latest one. |
-| Review the first week | **Weekly review** is available from an empty Overview. A named bill in Cash flow opens the matching due date. **Open Family** helps when nobody can share a goal yet. | Change a due date from a second session. Check the message and return path. Leave a goal draft open when a reader leaves. |
+| Review the first week | Before adding an account or tracking a bill, find **Weekly review** in Overview search or under **More → Money**. A named bill in Cash flow opens the matching due date. **Open Family** helps when nobody can share a goal yet. | Change a due date from a second session. Check the message and return path. Leave a goal draft open when a reader leaves. |
 | Reconcile a card | Compare the amount owed with posted activity. Confirm an unchanged manual balance for today. | Check a payment, refund and credit. A comparison must never change the saved balance. |
 | Remove a recorded transfer | **Actions → Remove transfer** names both accounts before permanent removal. **View other entry** opens the paired side. | Cancel, retry a lost response and check removal against a simultaneous bill edit. [Review rules](roadmap/P1-smart-transactions.md#remove-a-recorded-transfer) |
 | Recover a saved sign-in | Retry the connection or choose **Forget this sign-in** from the locked screen. After a failed account-access check, **Switch account** and **Sign out** stay available during Retry while financial details are hidden. | Interrupt a refresh, try the exit and cancel, then release the old response. Reload and check that only the current household appears. |

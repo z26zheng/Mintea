@@ -161,6 +161,16 @@ QBO file required a fresh confirmation. The preview made no writes.
 Confirmation recorded one $12.75 charge on the chosen card and left all
 balances unchanged.
 
+At `ea6c47bd`, WebKit started in an empty USD household with a CAD
+credit card statement. At 390 × 844 the name, opening balance, visibility
+and **Add account** all fit. At 320 × 568 with 200% text the expanded
+choices reflowed. Escape returned focus to **Review type and currency**.
+Canceling preserved the selected file. An incompatible choice blocked
+saving. **Use statement details** kept the name and balance and focused
+**Add account**. Saving created one private CAD card. Only after a
+separate destination selection and confirmation did the $12.75 purchase
+appear. The recorded card balance stayed at zero.
+
 Local WebKit at `0781a0d5` used fictional data after applying
 240 migrations through contract `20261225134000`. At 320 and 390 pixels
 with 200% text, Profile, Search, Settings and Help stayed readable and
