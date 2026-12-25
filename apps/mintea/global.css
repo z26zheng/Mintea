@@ -86,50 +86,31 @@
   mask-image: linear-gradient(transparent, #000 16px);
 }
 
-/* Stagger card starts so the companion column can continue below a short
-   activity card. Let each card keep its own content height. */
+/* Preserve reading order, including keyboard shortcuts and Help targets.
+   A two-pixel implicit row accommodates variable-height cards without
+   stretching the shorter card or leaving a blank band under it. */
 @supports (display: grid) {
   #root [data-overview-grid] {
     display: grid;
-    /* Keep activity and bills legible as the sidebar expands. */
     grid-template-columns: minmax(0, 1.65fr) minmax(352px, 1fr);
+    grid-auto-flow: row dense;
     align-items: start;
-    /* A crossing card needs no gutter at an internal track boundary. */
     row-gap: 0;
   }
 
-  #root [data-overview-grid="default"] {
-    grid-template-areas:
-      "trend    activity"
-      "trend    budget"
-      "cash     budget"
-      "cash     bills"
-      "spending bills"
-      "spending goal";
+  #root [data-overview-grid][data-overview-fit] { grid-auto-rows: 2px; }
+  [data-overview-grid] > [data-overview-card] {
+    grid-column: 1;
+    padding-block-end: 1.25rem;
   }
-
-  #root [data-overview-grid="summary"] {
-    grid-template-areas:
-      "trend    activity"
-      "trend    bills"
-      "cash     bills"
-      "cash     goal"
-      "budget   goal"
-      "spending spending";
+  [data-overview-grid][data-overview-fit] > [data-overview-card] {
+    grid-row-end: span var(--overview-rows, 1);
   }
-
-  /* The wrappers supply the gutter where another card follows. */
-  [data-overview-grid] > [data-overview-card] { margin-block-end: 1.25rem; }
+  [data-overview-grid] > :is([data-overview-card="activity"], [data-overview-card="bills"], [data-overview-card="goal"]),
+  [data-overview-grid="default"] > [data-overview-card="budget"] { grid-column: 2; }
   [data-overview-grid="default"] > :is([data-overview-card="spending"], [data-overview-card="goal"]),
-  [data-overview-grid="summary"] > [data-overview-card="spending"] { margin-block-end: 0; }
-
-  [data-overview-card="trend"] { grid-area: trend; }
-  [data-overview-card="activity"] { grid-area: activity; }
-  [data-overview-card="budget"] { grid-area: budget; }
-  [data-overview-card="cash"] { grid-area: cash; }
-  [data-overview-card="bills"] { grid-area: bills; }
-  [data-overview-card="goal"] { grid-area: goal; }
-  [data-overview-card="spending"] { grid-area: spending; }
+  [data-overview-grid="summary"] > [data-overview-card="spending"] { padding-block-end: 0; }
+  [data-overview-grid="summary"] > [data-overview-card="spending"] { grid-column: 1 / -1; }
 }
 
 .mintea-recovery {

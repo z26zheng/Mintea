@@ -39,7 +39,7 @@ import { ProfileShortcut } from '../../components/AppNavigation';
 import { WorkspaceSearchButton } from '../../components/navigation/WorkspaceSearch';
 import { initialGoalLocation } from '../../components/planning/planNavigation';
 import { focusNativeSetting } from '../../components/settings/nativeSettingsFocus';
-import { overviewCardsForActivity, overviewRowLayout, overviewRows, fitsDefaultOverviewGrid, usesMonthlyActivity, visibleOverviewCards, type OverviewCard } from '../../lib/overviewLayout';
+import { overviewCardsForActivity, overviewRowLayout, overviewRows, fitOverviewCards, fitsDefaultOverviewGrid, usesMonthlyActivity, visibleOverviewCards, type OverviewCard } from '../../lib/overviewLayout';
 import { useOverviewLayout } from '../../components/overview/OverviewLayoutEditor';
 import { useOverviewPrivacy } from '../../components/overview/OverviewPrivacyProvider';
 import { PrivateOverview } from '../../components/overview/PrivateOverview';
@@ -501,6 +501,10 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   // default card order for narrower screens and any customized layout.
   const summaryGrid = Boolean(gridReady && trendDisplay.metric === 'netWorth' && summary && noBalanceHistory && !historyError);
   const grid = summaryGrid ? 'summary' : gridReady && (rows.length > 2 || bills.length > 1) ? 'default' : null;
+  const gridContent = useRef<View>(null);
+  useLayoutEffect(() => {
+    if (grid && gridContent.current) return fitOverviewCards(gridContent.current as unknown as HTMLElement);
+  }, [grid]);
   const emptyActivity = overviewEmptyActivity({ page, accounts: entryAccounts.eligible, viewer: profile.id,
     verified: verified && !entryAccounts.scopeChanged && activityVisible && !activityFailed &&
       recent.isSuccess && !recent.isFetching && !recent.isPlaceholderData && categories.isSuccess });
@@ -805,7 +809,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
               {currencies.length > 1 ? <CombinedBalanceLink onPress={openCombined} /> : null}
             </View>
           ) : null}
-          <View className="gap-3 sm:gap-5" onLayout={(event) => setContentWidth(event.nativeEvent.layout.width)}
+          <View ref={gridContent} className="gap-3 sm:gap-5" onLayout={(event) => setContentWidth(event.nativeEvent.layout.width)}
             {...(grid ? { dataSet: { overviewGrid: grid } } : {})}>
             {details && !hasAccounts && !skipSetup ? (
               <AccountSetupCard householdId={household} nextFocus={addAction} headingRef={setupFocus.target('setup')}
