@@ -1,6 +1,7 @@
 import { downloadWebFile } from './webDownload';
 import { receiptFileSizeLimit, receiptFileTypes, type ReceiptContentType } from '@mintea/core';
 import type { PickedReceiptFile } from './receiptFile';
+import { prepareFileHandoff, type FileHandoff, type FileVerification } from './fileHandoff';
 import { checkFileSize, receiptFormat } from './filePolicy';
 
 export const canUseReceiptFiles = true;
@@ -50,9 +51,14 @@ async function checkedDownload(file: Blob, contentType: ReceiptContentType): Pro
   return file.slice(0, file.size, contentType);
 }
 
-export async function saveReceiptFile(filename: string, file: Blob, contentType: ReceiptContentType, isCurrent?: () => boolean) {
+export async function saveReceiptFile(filename: string, file: Blob, contentType: ReceiptContentType,
+  isCurrent?: () => boolean, verifyBeforeHandoff?: FileVerification, handoff?: FileHandoff) {
+  const current = handoff ? () => !handoff.signal.aborted && isCurrent?.() !== false : isCurrent;
+  if (handoff && current?.() === false) return false;
   const download = await checkedDownload(file, contentType);
-  await downloadWebFile(filename, download, isCurrent);
+  if (current?.() === false) return false;
+  if (verifyBeforeHandoff) await prepareFileHandoff(verifyBeforeHandoff, handoff);
+  return downloadWebFile(filename, download, current, handoff?.onHandoff);
 }
 
 export async function prepareReceiptView(file: Blob, contentType: ReceiptContentType) {

@@ -218,19 +218,72 @@ test('the report calendar action receives only the reader, reporting day and pau
   assert.equal(reminder(), undefined);
 });
 
-async function testReportWorkspace(responses) {
+async function testReportWorkspace(responses, platform = 'ios') {
   const states = [];
   const effects = [];
   const requests = [];
+  const signals = [];
+  const refs = [];
+  const files = [];
+  const routeEvents = new EventTarget();
+  const appEvents = new EventTarget();
+  const accountEvents = new EventTarget();
+  const reader = { active: true, current: true, focused: true, locked: false, revision: 0, resume: 0 };
+  const listen = (events, type, callback) => {
+    events.addEventListener(type, callback);
+    return () => events.removeEventListener(type, callback);
+  };
   let mounting = true;
   let stateIndex = 0;
+  let refIndex = 0;
   const node = (type, props) => ({ type, props });
-  const client = { functions: { async invoke(name, { body }) {
+  const client = { functions: { async invoke(name, { body, signal }) {
     assert.equal(name, 'credit-report');
     requests.push(body);
+    signals.push(signal);
     assert.ok(responses.length, 'unexpected test report request');
-    return responses.shift();
+    const reply = responses.shift();
+    return typeof reply === 'function' ? reply(signal) : reply;
   } } };
+  const navigation = { isFocused: () => reader.focused, addListener: (type, handler) => listen(routeEvents, type, handler) };
+  const monitor = { getSnapshot: () => ({ status: 'ready', revision: reader.revision }),
+    subscribe: handler => listen(accountEvents, 'change', handler) };
+  const device = { getSnapshot: () => ({ appState: reader.active ? 'active' : 'background',
+    locked: reader.locked, nativeResumeGeneration: reader.resume }) };
+  const appState = {
+    get currentState() { return reader.active ? 'active' : 'background'; },
+    addEventListener(type, handler) { return { remove: listen(appEvents, type, event => handler(event.detail)) }; },
+  };
+  const document = Object.assign(new EventTarget(), {
+    visibilityState: 'visible', body: { appendChild() {} },
+    createElement() { return { click() { files.push({ name: this.download, blob: resolveObjectURL(this.href) }); }, remove() {} }; },
+  });
+  const window = Object.assign(new EventTarget(), { setTimeout: cleanup => cleanup() });
+  const requestDeadline = load('../apps/mintea/lib/requestDeadline.ts', {});
+  const fileHandoff = load('../apps/mintea/lib/fileHandoff.ts', { './requestDeadline': requestDeadline }, document, window);
+  const filePolicy = load('../apps/mintea/lib/filePolicy.ts', {});
+  const receiptCore = { receiptFileSizeLimit: 5 * 1024 * 1024 };
+  const webDownload = load('../apps/mintea/lib/webDownload.ts', {
+    './webAuthStorage': { async withBrowserAuthLock(dispatch) { await reader.waitForDispatch?.(); return dispatch(); } },
+  }, document, window);
+  const receiptFile = platform === 'web' ? load('../apps/mintea/lib/receiptFile.web.ts', {
+    '@mintea/core': receiptCore, './webDownload': webDownload, './filePolicy': filePolicy, './fileHandoff': fileHandoff,
+  }) : load('../apps/mintea/lib/receiptFile.ts', {
+    '@mintea/core': receiptCore, 'react-native': { Platform: { OS: platform } }, './filePolicy': filePolicy,
+    'expo-image-picker': {}, 'expo-file-system': {}, 'expo-image-manipulator': {}, './receiptCameraAccess': {},
+    './nativeFiles': { async sharePrivateFile(name, bytes, mime, { isCurrent, verifyBeforeHandoff, handoff }) {
+      await fileHandoff.prepareFileHandoff(async signal => {
+        await reader.waitForAvailability?.();
+        if (!signal.aborted && isCurrent()) await verifyBeforeHandoff(signal);
+      }, handoff);
+      await reader.waitForDispatch?.();
+      if (!isCurrent()) return false;
+      handoff.onHandoff();
+      files.push({ name, bytes, mime });
+      await reader.waitForShare?.();
+      return true;
+    } },
+  });
   const { CreditReportSession } = load('../apps/mintea/components/credit/CreditReportSession.tsx', {
     react: {
       useState(value) {
@@ -238,22 +291,31 @@ async function testReportWorkspace(responses) {
         if (!(index in states)) states[index] = typeof value === 'function' ? value() : value;
         return [states[index], next => { states[index] = typeof next === 'function' ? next(states[index]) : next; }];
       },
-      useRef: value => ({ current: value }),
+      useRef(value) {
+        const index = refIndex++;
+        return refs[index] ??= { current: value };
+      },
       useCallback: callback => callback,
       useEffect(effect) { if (mounting) effects.push(effect); },
-      useLayoutEffect() {},
+      useLayoutEffect(effect, dependencies) { if (!dependencies) effect(); },
     },
     'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
-    'react-native': { View: 'View', Text: 'Text', Pressable: 'Pressable' },
+    'react-native': { View: 'View', Text: 'Text', Pressable: 'Pressable', AppState: appState, Platform: { OS: platform } },
+    'expo-router': { useNavigation: () => navigation },
     '@mintea/core': { formatFullDate: date => date },
-    '../../lib/auth': { useAuth: () => ({ client, isCurrentSession: () => true }) },
+    '../../lib/accountAccessBoundary': { useAccountAccess: () => ({ monitor, status: monitor.getSnapshot().status }) },
+    '../../lib/auth': { useAuth: () => ({ client, isCurrentSession: () => reader.current }) },
     '../../lib/creditAccess': creditAccess,
-    '../../lib/receiptFile': {},
+    '../../lib/deviceLock': { useDeviceLock: () => platform === 'web' ? null : device },
+    '../../lib/deviceLockState': { deviceLockCoversSession: lock => lock.locked },
+    '../../lib/fileHandoff': fileHandoff,
+    '../../lib/receiptFile': receiptFile,
+    '../../lib/requestDeadline': requestDeadline,
     '../ui': { Button: 'Button', Card: 'Card', DecorativeIcon: 'DecorativeIcon', Field: 'Field' },
     './CreditParts': { CreditOptions: 'CreditOptions', OfficialLink: 'OfficialLink', Section: 'Section' },
-  });
+  }, document, window);
   function render() {
-    stateIndex = 0;
+    stateIndex = refIndex = 0;
     return CreditReportSession({ viewer: 'test-reader', reveal() {} });
   }
   assert.equal(render(), null);
@@ -261,7 +323,22 @@ async function testReportWorkspace(responses) {
   effects.forEach(effect => effect());
   await new Promise(setImmediate);
   return {
-    render, requests,
+    render, requests, signals, files, reader,
+    blurWindow: () => window.dispatchEvent(new Event('blur')),
+    blurRoute: () => routeEvents.dispatchEvent(new Event('blur')),
+    pageHidden: () => window.dispatchEvent(new Event('pagehide')),
+    changeVisibility(state) {
+      document.visibilityState = state;
+      document.dispatchEvent(new Event('visibilitychange'));
+    },
+    changeAppState(active) {
+      reader.active = active;
+      appEvents.dispatchEvent(new CustomEvent('change', { detail: appState.currentState }));
+    },
+    changeHousehold() {
+      reader.revision++;
+      accountEvents.dispatchEvent(new Event('change'));
+    },
     async press(type, label) {
       const control = findProps(render(), element => element.type === type &&
         (element.props.label === label || element.props.accessibilityRole === label));
@@ -374,6 +451,99 @@ test('a verified test file is hidden after a failed status refresh while withdra
   assert.equal(screen.query('Button', 'Read existing test report'), undefined);
   assert.ok(screen.query('Button', 'Revoke and close test access'));
   assert.deepEqual(screen.requests.map(({ action }) => action), ['status', 'read', 'status', 'status', 'status']);
+});
+
+const testPdfGrant = { phase: 'available', mode: 'spinwheel-sandbox', id: 'fictional-session',
+  bureau: 'Equifax', expiresAt: '2099-01-01T00:15:00Z' };
+
+async function openTestPdf(platform, ...responses) {
+  const ready = reportStatus(testPdfGrant);
+  const report = { bureau: 'Equifax', model: 'VANTAGE_SCORE_4_0', reportedOn: '2026-12-24', factors: [] };
+  const screen = await testReportWorkspace([ready, { data: { report } }, ready, ...responses], platform);
+  await screen.press('Button', 'Read existing test report');
+  return screen;
+}
+
+test('the test PDF verifies its grant after file decoding and native share preparation', async () => {
+  for (const platform of ['web', 'ios']) {
+    const decoded = Promise.withResolvers();
+    const available = Promise.withResolvers();
+    const pdf = new Blob(['%PDF-fictional\n%%EOF'], { type: 'application/pdf' });
+    const bytes = pdf.arrayBuffer.bind(pdf);
+    pdf.arrayBuffer = async () => { await decoded.promise; return bytes(); };
+    const ready = reportStatus(testPdfGrant);
+    const screen = await openTestPdf(platform, { data: pdf }, ready, ready);
+    screen.reader.waitForAvailability = () => available.promise;
+    await screen.press('Button', 'Save full test report');
+    assert.deepEqual(screen.requests.map(({ action }) => action), ['status', 'read', 'status', 'pdf']);
+    decoded.resolve();
+    await new Promise(setImmediate);
+    if (platform === 'ios') {
+      assert.equal(screen.requests.at(-1).action, 'pdf');
+      assert.equal(screen.files.length, 0);
+    }
+    available.resolve();
+    await new Promise(setImmediate);
+    assert.deepEqual(screen.requests.map(({ action }) => action), ['status', 'read', 'status', 'pdf', 'status', 'status']);
+    assert.equal(screen.files.length, 1);
+    assert.equal(screen.files[0].name, 'mintea-test-credit.pdf');
+    const contents = screen.files[0].blob ? await screen.files[0].blob.text() : new TextDecoder().decode(screen.files[0].bytes);
+    assert.equal(contents, '%PDF-fictional\n%%EOF');
+  }
+});
+
+test('the test PDF refuses a revoked or replaced grant before sharing', async () => {
+  for (const latest of [
+    reportStatus({ ...testPdfGrant, phase: 'close' }),
+    reportStatus({ ...testPdfGrant, id: 'replacement' }),
+    lostReply,
+  ]) {
+    const screen = await openTestPdf('ios', { data: new Blob(['%PDF-fictional']) }, latest, latest);
+    await screen.press('Button', 'Save full test report');
+    assert.equal(screen.files.length, 0);
+    assert.equal(screen.query('Button', 'Save full test report'), undefined);
+  }
+});
+
+test('an interruption after PDF verification blocks the last browser click or native share', async () => {
+  for (const [platform, interrupt] of [
+    ['web', screen => screen.blurWindow()],
+    ['web', screen => { screen.changeVisibility('hidden'); screen.changeVisibility('visible'); }],
+    ['web', screen => screen.pageHidden()],
+    ['web', screen => screen.blurRoute()],
+    ['web', screen => screen.changeHousehold()],
+    ['web', screen => { screen.reader.current = false; }],
+    ['ios', screen => { screen.changeAppState(false); screen.changeAppState(true); }],
+    ['ios', screen => { screen.reader.resume++; }],
+    ['ios', screen => { screen.reader.locked = true; }],
+  ]) {
+    const dispatch = Promise.withResolvers();
+    const queued = Promise.withResolvers();
+    const screen = await openTestPdf(platform, { data: new Blob(['%PDF-fictional']) }, reportStatus(testPdfGrant));
+    screen.reader.waitForDispatch = () => { queued.resolve(); return dispatch.promise; };
+    await screen.press('Button', 'Save full test report');
+    await queued.promise;
+    assert.equal(screen.requests.at(-1).action, 'status');
+    interrupt(screen);
+    dispatch.resolve();
+    await new Promise(setImmediate);
+    assert.equal(screen.files.length, 0);
+    assert.equal(screen.requests.length, 5);
+  }
+});
+
+test('a user can revoke during PDF preparation even when its download ignores cancellation', async () => {
+  const pdf = Promise.withResolvers();
+  const screen = await openTestPdf('web', pdf.promise, { data: { done: true } }, reportStatus({ phase: 'off', mode: 'spinwheel-sandbox' }));
+  await screen.press('Button', 'Save full test report');
+  assert.equal(screen.signals.at(-1).aborted, false);
+  await screen.press('Button', 'Revoke and close test access');
+  assert.equal(screen.signals[3].aborted, true);
+  pdf.resolve({ data: new Blob(['%PDF-fictional']) });
+  await new Promise(setImmediate);
+  assert.deepEqual(screen.requests.map(({ action }) => action), ['status', 'read', 'status', 'pdf', 'revoke', 'status']);
+  assert.equal(screen.files.length, 0);
+  assert.ok(screen.query('Text', 'Report access revoked and the temporary connection removed.'));
 });
 
 async function creditRoute({ platform = 'ios' } = {}) {
