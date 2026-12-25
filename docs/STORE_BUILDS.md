@@ -204,7 +204,7 @@ Include the configuration and results in the submission record.
   a second Family reader sees only their own journal. Use **Check latest**
   after interrupting a save to check the currently saved date. Confirm that report verification and identity entry remain on the
   official site. [Credit center review paths](CREDIT_CENTER.md)
-- Use a supported fictional OFX or QFX file and verify the preview, destination,
+- Use a supported fictional OFX, QFX or CAMT.053 file and verify the preview, destination,
   duplicate review and confirmed import without a bank or provider connection.
   Check the exact build and backend for SimpleFIN availability. For an enabled
   build, verify the existing-account setup, read-only preview, confirmed

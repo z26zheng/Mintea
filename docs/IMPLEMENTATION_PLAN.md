@@ -125,7 +125,7 @@ recorded time and keeps its own creation time. The earlier RPCs remain
 available for older clients. [Activity migration](../supabase/migrations/20261224080000_order_activity_by_recorded_time.sql) · [Split time migration](../supabase/migrations/20261224090000_preserve_purchase_time_for_splits.sql)
 
 Use the same reader, selected account and request ID to confirm a reviewed
-OFX, QFX or SimpleFIN statement. The database checks the current scope,
+OFX, QFX, CAMT.053 or SimpleFIN statement. The database checks the current scope,
 account type, currency and destination identity before applying selected
 rows. A status check verifies the original result without adding rows.
 SimpleFIN’s Edge function protects access in a separate encrypted store.
@@ -133,9 +133,9 @@ Its member-bound claims and reads recheck live session assurance.
 Credit review dates are owner-only rows and stale writes require a fresh
 review. [Statement import](roadmap/P8-connectivity.md#review-a-bank-statement) · [Credit center](CREDIT_CENTER.md)
 
-The release gate requires schema contract `20261225060000` and the matching
-Edge revision. The populated upgrade at `b9a94b69` reached 233 migrations.
-All 61 local API scenarios passed. The release checks caught 99 altered
+The release gate requires schema contract `20261225080000` and the matching
+Edge revision. The populated upgrade at `6e26c457` reached 234 migrations.
+All 61 local API scenarios passed. The release checks caught 101 altered
 database configurations. Hosted verification, provider checks and
 signed store review remain pending.
 [Database verification](PRODUCT_REVIEW.md#current-release-candidate) · [Release procedure](RELEASE.md) · [Store builds](STORE_BUILDS.md)
