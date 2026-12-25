@@ -49,6 +49,12 @@ testing before distribution. [Candidate verification](PRODUCT_REVIEW.md#current-
   **Keep editing** and check the values. Record a contribution, interrupt
   its reply and relaunch. Verify the receipt against the goal history
   before choosing **Done**.
+- Lose a synced goal save reply. Use **Check goal status** and verify one
+  goal. Check that **Check later** preserves the request in the same
+  login. Stop retrying a checked edit and confirm the draft survives.
+  With one contribution due, review the date before changing the plan.
+  In the simulator program, lose an activation reply and check the
+  current schedule before another action. No live transfer is involved.
 - From Overview, open **Profile** beside Search. Expect the full label
   at 320 pixels. Enlarge the text and check that the shortcuts can move
   below the title while **Profile** stays labeled. Choose **Sign out**.
@@ -689,8 +695,8 @@ when changing SDK dependencies.
 
 ## Release gates
 
-1. **Staging.** Rehearse a populated upgrade through all 236 migrations and
-   contract `20261225081500`. Verify the authorization cutover, row access,
+1. **Staging.** Rehearse a populated upgrade through all 238 migrations and
+   contract `20261225083000`. Verify the authorization cutover, row access,
    authentication assurance, private storage and the matching Edge revision.
    Verify email delivery and suppression in staging before enabling hosted
    delivery. [Release procedure](RELEASE.md)

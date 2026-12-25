@@ -1,6 +1,6 @@
 # Capability Sequence
 
-Updated December 25, 2026 for backend contract `20261225081500`. **Shipped** refers to the
+Updated December 25, 2026 for backend contract `20261225083000`. **Shipped** refers to the
 earlier inventory on main at `f19c439`. **Implemented** describes work in this development
 branch. Hosted, provider and store checks are separate.
 
@@ -14,7 +14,7 @@ also includes services that require outside partners.
 | Outcome | Prerequisites |
 |---|---|
 | Daily access | Keep sign-out and switching visible on Profile and on the native lock screen. Recover a password, return from a link and switch households without carrying over a previous reader’s work. [Session checks](roadmap/P0-data-trust.md#sign-in-and-recovery) |
-| Trustworthy numbers | Visible posted activity with transfers excluded, refunds reconciled and full date ranges. Apply all 236 migrations in order through backend contract `20261225081500` and verify the matching Edge revision before publishing a client. |
+| Trustworthy numbers | Visible posted activity with transfers excluded, refunds reconciled and full date ranges. Apply all 238 migrations in order through backend contract `20261225083000` and verify the matching Edge revision before publishing a client. |
 | Recover from an interruption | Distinguish Retry from a read-only confirmation. Require the original session, current account access and a live receipt. [Recording checks](roadmap/P1-smart-transactions.md#check-an-interrupted-save) |
 | Recover a bank connection | Check status and saved connections in the original login. Confirm one eligible authorization, then refresh to import its accounts and activity. Verify the authorization cutover and cold web return before publication. [Bank recovery](roadmap/P8-connectivity.md#finish-a-saved-authorization) |
 | Correct a saved transaction | Keep one confirmation per entry, offer Undo only for reversible edits and verify who can see both sides of a transfer before saving. [Editor checks](roadmap/P1-smart-transactions.md) |
@@ -133,7 +133,7 @@ These improvements simplify the tasks people repeat most often.
 
 | # | Capability | Status | Depends on |
 |---|---|---|---|
-| 51 | Savings goals | Implemented — private plans with linked balances, exact deadlines, recurring review and posted-transfer evidence, a personal Budget preview, reviewed Undo of the latest eligible private contribution and separate Family goals | Current membership and participant checks in P6 |
+| 51 | Savings goals | Implemented — private plans with linked balances, exact deadlines, recovery of interrupted edits, protected due dates and posted-transfer evidence, a personal Budget preview, reviewed Undo of the latest eligible private contribution and separate Family goals | Current membership and participant checks in P6 |
 | 52 | Debt payoff planning | Implemented — compare one debt, avalanche and snowball against fixed minimums and check recent balances before adding extra payments alongside regular payments | Fixed APR and monthly payment assumptions |
 | 53 | Holdings and securities | Partial — manual positions and reviewed CSV import with duplicate and conflict checks | Automatic import needs provider coverage |
 | 54 | Allocation and performance | Partial — allocation, concentration, dated prices and quantities, checked balance and cash-flow counts, Modified Dietz, time-weighted account returns, comparisons between two accounts with the same currency and dates, and a same-period benchmark the reader enters | Verified trades and market benchmark feeds |

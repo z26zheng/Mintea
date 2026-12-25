@@ -20,8 +20,8 @@ and JSON exports are included in the development branch.
 
 ## What the development candidate includes
 
-The current development candidate requires schema contract `20261225081500`
-after 236 migrations and the matching Edge revision before publication.
+The current development candidate requires schema contract `20261225083000`
+after 238 migrations and the matching Edge revision before publication.
 The [Activity search migration](supabase/migrations/20261225060000_find_activity_by_words.sql)
 uses PostgreSQL 17's built-in Unicode support. Hosted verification,
 physical-device checks and signed store distribution are pending.
@@ -47,8 +47,10 @@ physical-device checks and signed store distribution are pending.
   payments, inspect verified subscription spending by month and use
   cancellation guides. Concierge intake starts disabled.
 - **[Goals](docs/roadmap/P5-goals.md)** tracks savings against linked balances
-  or recorded contributions. Review Undo for the latest eligible private
-  contribution in Goal activity. Automated schedules are restricted to tests.
+  or recorded contributions. Check an interrupted goal save before retrying.
+  Record or skip amounts already due before changing a contribution plan.
+  Goal activity supports Undo for the latest eligible private contribution.
+  Automated schedules are restricted to tests.
 - **[Investments](docs/roadmap/P7-investments.md#compare-account-returns)**
   compares time-weighted returns on two eligible accounts using verified
   balance and cash-flow records for the same dates and currency.

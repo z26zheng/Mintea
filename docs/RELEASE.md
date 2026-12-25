@@ -4,7 +4,7 @@ Production runs the public site and the Supabase project named in
 [production-supabase.json](../scripts/production-supabase.json). A pull request
 to main runs tests and builds. Merging starts the deployment. Vercel’s Git
 integration can start a production build before GitHub Actions finishes.
-The current candidate requires contract `20261225081500` after all 236
+The current candidate requires contract `20261225083000` after all 238
 migrations and the exact build revision on the schema and Edge Functions.
 
 ## Before the first upgrade
@@ -237,7 +237,11 @@ migrations and the exact build revision on the schema and Edge Functions.
    [bank authorization fence](../supabase/migrations/20261225081000_fence_plaid_exchange_cleanup.sql).
    Verify `20261225081000`, then apply the
    [balance export verification](../supabase/migrations/20261225081500_verify_balance_history_export.sql).
-   Verify `20261225081500` and a cleared deployment revision before deploying
+   Verify `20261225081500`, then apply the
+   [manual contribution plan protection](../supabase/migrations/20261225082000_preserve_due_savings_contributions.sql).
+   Verify `20261225082000`, then apply the
+   [scoped private goal edits](../supabase/migrations/20261225083000_scope_private_savings_goal_edits.sql).
+   Verify `20261225083000` and a cleared deployment revision before deploying
    workers. The search migration uses PostgreSQL 17's built-in `pg_c_utf8`
    collation. Check the stored matcher body and execution privileges with
    the [release probe](../scripts/deploy-backend.mjs). The probe also
@@ -256,6 +260,18 @@ migrations and the exact build revision on the schema and Edge Functions.
    the purchase after the cursor. Its allocations should appear once in
    the original purchase’s place. Only authenticated users may run the
    new reads. Previous functions must still accept their original cursors.
+
+   On a private manual plan, leave a contribution due and attempt to
+   change its amount, frequency and first date. Each edit must fail.
+   Record or skip the oldest date and replay the request. Verify one
+   decision, at most one addition and no transfer. Confirm that stopping
+   the plan keeps its history. Check both the plan and goal release guards.
+
+   Interrupt a private goal creation after commit. Check status under the
+   original login, retry the same request and verify one goal. Try the
+   wrong reader, household, assurance level and revision on a separate
+   change. Confirm that a stale removal leaves the goal intact and that
+   the current owner can remove the correct revision.
 
    Use two clients to submit the same amount from the same goal revision
    with distinct requests. Confirm a single increase and one history entry.
@@ -343,7 +359,7 @@ migrations and the exact build revision on the schema and Edge Functions.
    The readiness probe checks the anonymous version RPC before and after
    15 Edge preflights, including
    `simplefin-connect`. Each result must equal
-   `20261225081500@<full commit SHA>` for the exact build.
+   `20261225083000@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait

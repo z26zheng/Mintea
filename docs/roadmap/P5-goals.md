@@ -55,7 +55,15 @@ pending. [Automated savings](../AUTOMATED_SAVINGS.md)
 - **Implemented** — Close, Cancel, Escape and Android Back ask before
   discarding a changed goal. Choose **Keep editing** to return to the
   draft. Synced edits, deletes and new contributions check the latest
-  revision.
+  revision. Synced saves and removals verify the original reader and
+  household at the time of the change.
+- **Implemented** — after an interrupted goal save or removal, choose
+  **Check goal status**. A confirmed change refreshes the list. If the
+  original version is still present, retry the same change or **Stop
+  retrying**. Stopping leaves an open edit intact. The earlier request
+  may still finish. For a new goal, **Check later** keeps the original
+  request in memory and requires another check before retrying. After a
+  reload or new sign-in, check the goal list before creating another.
 - **Implemented** — after a lost response, choose **Check contribution
   status**. If the same session still offers **Review pending contribution**,
   the retry uses the original amount and request. A saved contribution
@@ -157,16 +165,21 @@ reviewed amount to add it to the contribution history and saved total. If the
 money is already included or you missed the contribution, skip that due date.
 History shows the original planned date alongside the time the addition was
 recorded. Skipped dates stay in the plan’s decisions.
-Each confirmation resolves one date. Changing the amount keeps the schedule.
-Changing the frequency or first date replaces outstanding dates and keeps
-previous decisions. Linking an account pauses reviews, and unlinking restores
-the open dates. Stop the plan to end the schedule and keep its history.
+Each confirmation resolves one date. Use **Review oldest due date** to
+record or skip each open date before changing the amount, frequency or first
+date. The database rechecks the reporting date when the edit arrives. After
+an interrupted change, use **Check current plan** before trying again.
+Linking an account pauses reviews. Unlinking restores the open dates.
+**Stop plan** asks for confirmation before removing unreviewed and future
+dates. It preserves recorded contributions and past decisions.
 
 The schedule uses the household reporting date. It never moves money or
 records contributions automatically. The monthly estimate in Edit goal remains
 available separately. The owner’s archive includes the active plan and each
-recorded or skipped due date. Apply migrations `20261221015400` and
-`20261221015500` before enabling the app update.
+recorded or skipped due date. Follow the [release order](../RELEASE.md)
+through the [plan guard](../../supabase/migrations/20261225082000_preserve_due_savings_contributions.sql)
+and [private goal checks](../../supabase/migrations/20261225083000_scope_private_savings_goal_edits.sql)
+before publishing these controls.
 
 ## Transfer receipts
 

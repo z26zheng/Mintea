@@ -15,10 +15,10 @@ development environment. Hosted release checks remain separate.
 
 ### Current release candidate
 
-The current candidate checks dated balance exports in one snapshot at contract
-`20261225081500` after 236 migrations. Publication requires that contract
+The current candidate protects due contributions and private goal edits at contract
+`20261225083000` after 238 migrations. Publication requires that contract
 and the exact matching Edge revision. The populated local upgrade passed at
-`5427dcb8`. The hosted cutover and checks remain pending.
+`74314a17`. The hosted cutover and checks remain pending.
 
 The earlier rehearsal at `76e12f62` covers CAMT.053 imports, [Overview and bank recovery](https://github.com/z26zheng/Mintea/pull/122), [Activity word search](https://github.com/z26zheng/Mintea/pull/121), [Family and phone changes](https://github.com/z26zheng/Mintea/pull/120), [bank returns](https://github.com/z26zheng/Mintea/pull/119) and [reviewed bank statements](https://github.com/z26zheng/Mintea/pull/118). Results below apply to the revisions tested at the time.
 
@@ -33,6 +33,24 @@ The earlier rehearsal at `76e12f62` covers CAMT.053 imports, [Overview and bank 
 | Investments | Two eligible accounts can show side-by-side time-weighted returns over the same completed dates and currency, with reviewed account evidence. | Verify missing balances and cash flows, concurrent edits and access changes. External pricing, trade and benchmark feeds remain pending. [Investments roadmap](roadmap/P7-investments.md#compare-account-returns) |
 | Receipt scanning | Ten Android instrumentation tests passed on an API 36 emulator without Internet permission. Four cover picture recognition and recovery. Six cover PDF rendering, cleanup, cross-reference validation and retry. Earlier iOS simulator checks exercised Apple Vision with synthetic receipts. | Physical capture, assistive technology, file destinations and store-signed runs remain unverified. [Android receipts](ANDROID_RECEIPTS.md) · [Mobile plan](IOS_ANDROID_PLAN.md) |
 | Public web, store and account deletion | Help, Privacy and the deletion request path are implemented. The company section appears when publisher name and support email are configured. The client and outbound email support an approved site origin. | Verify the domain, redirects, mail links, public URLs and publisher contact after deployment. Complete signing, listing declarations and review access using synthetic records. [Store submission](STORE_SUBMISSION.md) · [Store builds](STORE_BUILDS.md) |
+
+### Recovering savings changes, December 25
+
+The populated upgrades at `0e839bb4` and `74314a17` passed 61 API cases
+each and kept seven accounts, 303 transactions and 2,708 balance readings.
+The database refused to erase a due date through a plan edit. Replaying
+the same contribution added it once. The release checks rejected 16 altered
+plan configurations and 21 altered private goal configurations.
+
+The second upgrade verified goal creation, lost-response replay, removal
+and rejection of invalid reader, household, assurance and revision values.
+At `fb144789`, WebKit lost the reply to a committed create and recovered
+one private goal. The reader skipped one date and recorded the next once.
+A second household member could not see that goal. Pending editor requests
+survive a data refresh within the same login. A reload clears the local
+request. Check the goal list again before creating a replacement.
+
+[Goal behavior](roadmap/P5-goals.md) · [Test transfer limits](AUTOMATED_SAVINGS.md)
 
 ### Daily use on small screens, December 25
 

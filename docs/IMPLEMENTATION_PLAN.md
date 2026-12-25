@@ -133,8 +133,14 @@ Its member-bound claims and reads recheck live session assurance.
 Credit review dates are owner-only rows and stale writes require a fresh
 review. [Statement import](roadmap/P8-connectivity.md#review-a-bank-statement) · [Credit center](CREDIT_CENTER.md)
 
-The release gate requires schema contract `20261225081500` after 236
-migrations and the matching Edge revision. At `5427dcb8`, the populated local
+The release gate requires schema contract `20261225083000` after 238
+migrations and the matching Edge revision. At `74314a17`, 61 API scenarios
+passed after the populated upgrade. Manual plan edits preserve dates due
+for review. Private goal changes verify the signed-in reader, household
+and assurance before checking the goal revision. The release checks
+rejected 16 altered plan configurations and 21 altered goal configurations.
+
+At `5427dcb8`, the populated local
 upgrade preserved all seven accounts and their history. The balance export
 returned all 1,002 readings through a gateway capped at 1,000 rows. It
 caught a changed balance without relying on the number of dates. The
