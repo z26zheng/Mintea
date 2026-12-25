@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  defaultInvestmentReturnPeriod, estimateInvestmentReturn, investmentBenchmarkDifference, investmentReturnPeriodInputs,
+  defaultInvestmentComparisonPeriod, defaultInvestmentReturnPeriod, estimateInvestmentReturn, investmentBenchmarkDifference, investmentReturnPeriodInputs,
   parseInvestmentBenchmarkReturn, selectableInvestmentReturnBalances, timeWeightedInvestmentReturn,
 } from '../packages/core/src/domain/investmentReturn.ts';
 
@@ -70,6 +70,16 @@ test('suggested and selectable endpoints withhold malformed, duplicate, negative
   assert.deepEqual(selectableInvestmentReturnBalances(observations, '2025-03-03', 'USD'), [closing, opening]);
   assert.deepEqual(defaultInvestmentReturnPeriod(observations, '2025-03-03', 'USD'), { start: opening.date, end: closing.date });
   assert.equal(defaultInvestmentReturnPeriod([...observations, balance(opening.date, 100, 'CAD')], '2025-03-03', 'USD'), null);
+});
+
+test('account comparisons suggest shared completed dates within the same recorded currency', () => {
+  const first = [balance('2025-01-28', 100), balance('2025-02-01', 101), balance('2025-02-14', 102),
+    balance('2025-03-02', 103), balance('2025-03-03', 104)];
+  const second = [balance('2025-02-01', 150), balance('2025-02-16', 151), balance('2025-03-02', 159), balance('2025-03-03', 160)];
+  assert.deepEqual(defaultInvestmentComparisonPeriod(first, second, '2025-03-03', 'USD'),
+    { start: '2025-02-01', end: '2025-03-02' });
+  assert.equal(defaultInvestmentComparisonPeriod(first, [...second, balance('2025-02-20', 200, 'EUR')], '2025-03-03', 'USD'), null);
+  assert.equal(defaultInvestmentComparisonPeriod(first, second.slice(1), '2025-03-03', 'USD'), null);
 });
 
 const timeWeighted = (params = {}) => timeWeightedInvestmentReturn({

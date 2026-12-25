@@ -1483,6 +1483,10 @@ export type Database = {
         Args: { p_viewer: string; p_bureau: string; p_expected: string | null; p_reviewed: boolean };
         Returns: undefined;
       };
+      set_credit_review_date: {
+        Args: { p_viewer: string; p_bureau: string; p_reviewed_on: string | null; p_expected_revision: number };
+        Returns: undefined;
+      };
       read_reference_rates: {
         Args: { p_as_of: string };
         Returns: { published_on: string; source: string; base_currency: string; rates: Json }[];

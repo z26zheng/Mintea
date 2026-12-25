@@ -58,6 +58,16 @@ export function defaultInvestmentReturnPeriod(snapshots: readonly InvestmentBala
   return start.date < end.date ? { start: start.date, end: end.date } : null;
 }
 
+/** Find an exact completed-day range shared by the two recorded histories. */
+export function defaultInvestmentComparisonPeriod(
+  first: readonly InvestmentBalanceSnapshot[], second: readonly InvestmentBalanceSnapshot[], today: string, currency: string,
+) {
+  const secondDates = new Set(selectableInvestmentReturnBalances(second, today, currency).map(({ date }) => date));
+  const common = selectableInvestmentReturnBalances(first, today, currency).filter(({ date }) => secondDates.has(date));
+  const otherCurrencies = [...first, ...second].filter(row => row.currency !== currency);
+  return defaultInvestmentReturnPeriod([...common, ...otherCurrencies], today, currency);
+}
+
 type InvestmentFlow = Pick<InvestmentCashFlowRow, 'flow_date' | 'direction' | 'amount_cents' | 'currency'>;
 
 type ReturnInputs = {

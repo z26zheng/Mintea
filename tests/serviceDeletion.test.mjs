@@ -26,6 +26,8 @@ test('Credit cleanup precedes deletion, private records disappear even before Au
     await asUser(db, outsider, async () => {
       await db.query("select save_credit_entry($1,'Experian','FICO_SCORE_8',708,current_date-1,null,null)", [outsider]);
       await db.query("select set_credit_review($1,'TransUnion',null,true)", [outsider]);
+      await db.query("select set_credit_review_date($1,'Equifax','2024-02-29',0)", [outsider]);
+      await db.query("select set_credit_review_date($1,'Equifax',null,1)", [outsider]);
       await assert.rejects(rpc(db,'review_account_deletion'), { code: '42501' });
       await assert.rejects(rpc(db,'prepare_account_deletion'), { code: '42501' });
     });
@@ -40,7 +42,11 @@ test('Credit cleanup precedes deletion, private records disappear even before Au
     await db.exec("update mintea_credit.consents set phase='removed',removed_at=now()");
     assert.equal((await rpc(db,'review_account_deletion')).blockedReason, null);
     assert.deepEqual(await prepare(db), { itemIds: [], blockedReason:null });
-    await asUser(db, outsider, () => assert.rejects(rpc(db,'read_credit_journal'), { code:'42501' }));
+    await asUser(db, outsider, async () => {
+      await assert.rejects(rpc(db,'read_credit_journal'), { code:'42501' });
+      await assert.rejects(db.query("select set_credit_review_date($1,'Equifax','2024-02-29',2)", [outsider]),
+        { code: '42501' });
+    });
     assert.equal((await rpc(db,'finish_account_deletion')).outcome, 'household-deleted');
     for (const table of ['consents','entries','reviews','testers']) {
       assert.deepEqual(await rows(db,'select user_id from mintea_credit.' + table), []);

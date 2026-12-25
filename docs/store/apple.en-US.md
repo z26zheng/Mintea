@@ -48,11 +48,13 @@ Explore a fictional household to try Mintea without signing in. Create a Mintea 
 ## App Review notes
 
 ```text
-From the welcome screen, tap Explore a sample household. The sample uses fictional data, opens without sign-in, and resets when you leave. Under Try a change, reviewers can categorize a purchase, adjust a budget limit, mark a bill paid, or try a savings contribution.
+From the welcome screen, tap Explore a sample household. The sample uses fictional data, opens without sign-in, and resets when you leave. Under Try a change, reviewers can categorize a purchase, adjust a budget limit, or mark a bill paid. Choose Try a savings contribution to compare how different monthly amounts change the projected goal date.
 
 For the signed-in experience, choose Sign in and use the dedicated review access supplied in the secure App Review fields. Reviewers can add a manual account, record a transaction, review a budget, and create a savings goal. Settings > Access > Review account deletion opens the deletion review. Use a separate expendable review account for a permanent deletion test.
 
-Bank linking uses Plaid for read-only account and activity sync. The production Credit center lets users record scores they already have and links to official U.S. report resources. Production savings goals are for tracking. Credit report pulls and money movement are limited to restricted test configurations.
+Open Credit center from More on a phone or the sidebar on a tablet. In the review account, add fictional manual scores from two sources, select a bureau and model beside the chart, then edit a score. Free U.S. reports links to AnnualCreditReport.com and provides separate review dates for each bureau. The official site is also available from the free U.S. credit report article in signed-out Help.
+
+Bank linking uses Plaid for read-only account and activity sync. Production savings goals are for tracking. Credit report pulls and money movement are limited to restricted test configurations.
 ```
 
 The sample covers a representative walkthrough. Sign-in is required for saving

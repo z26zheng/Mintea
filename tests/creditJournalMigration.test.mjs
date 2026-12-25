@@ -103,6 +103,56 @@ test('Only the viewer can record, update, delete or date a score or credit revie
   await asUser(db,alice,()=>assert.rejects(journal(db),{code:'42501'}));
 }));
 
+test('Review dates reject stale revisions across legacy writes, clear and restoration', () => withDatabase(async db => {
+  const save = (bureau, date, revision, viewer = alice) =>
+    first(db, 'set_credit_review_date($1,$2,$3,$4)', [viewer, bureau, date, revision]);
+  const initialDate = '2024-02-29';
+  await asUser(db, alice, async () => {
+    const { today } = await journal(db);
+    const tomorrow = await first(db, '$1::date + 1', [today]);
+    for (const date of ['infinity', '-infinity', '1999-12-31', tomorrow]) {
+      await assert.rejects(save('Equifax', date, 0), { code: '22023' });
+    }
+    await assert.rejects(save('Equifax', '2024-02-30', 0), { code: '22008' });
+    await assert.rejects(save('Unknown', initialDate, 0), { code: '22023' });
+    await assert.rejects(save('Equifax', initialDate, null), { code: '40001' });
+    await save('Equifax', initialDate, 0);
+    await save('Experian', '2000-01-01', 0);
+    await save('TransUnion', today, 0);
+    await save('Equifax', initialDate, 1); // Confirming the same date does not change its revision.
+    assert.deepEqual((await journal(db)).reviewed, { Equifax: initialDate, Experian: '2000-01-01', TransUnion: today });
+    assert.deepEqual((await journal(db)).reviewRevisions, { Equifax: 1, Experian: 1, TransUnion: 1 });
+
+    await first(db, "set_credit_review($1,'Equifax',$2,true)", [alice, initialDate]);
+    assert.equal((await journal(db)).reviewed.Equifax, today);
+    await assert.rejects(save('Equifax', null, 1), { code: '40001' });
+    await save('Equifax', null, 2);
+    assert.equal(Object.hasOwn((await journal(db)).reviewed, 'Equifax'), false);
+    assert.equal((await journal(db)).reviewRevisions.Equifax, 3);
+    await assert.rejects(save('Equifax', initialDate, 0), { code: '40001' });
+    await save('Equifax', initialDate, 3);
+    await assert.rejects(save('Equifax', null, 1), { code: '40001' });
+    assert.equal((await journal(db)).reviewed.Equifax, initialDate);
+
+    await first(db, "set_credit_review($1,'Equifax',$2,false)", [alice, initialDate]);
+    assert.equal(Object.hasOwn((await journal(db)).reviewed, 'Equifax'), false);
+    assert.deepEqual((await journal(db)).reviewRevisions, { Equifax: 5, Experian: 1, TransUnion: 1 });
+    await assert.rejects(db.query('select * from mintea_credit.reviews'), { code: '42501' });
+  });
+  await asUser(db, bob, async () => {
+    await assert.rejects(save('Experian', null, 1), { code: '42501' });
+    assert.deepEqual((await journal(db, bob)).reviewRevisions, {});
+    assert.deepEqual((await journal(db, bob)).reviewed, {});
+    await save('Experian', initialDate, 0, bob);
+    assert.equal((await journal(db, bob)).reviewed.Experian, initialDate);
+  });
+  await asUser(db, alice, async () => {
+    assert.equal((await journal(db)).reviewed.Experian, '2000-01-01');
+  });
+  await db.query("insert into auth.mfa_factors values ($1,'verified')", [alice]);
+  await asUser(db, alice, () => assert.rejects(save('Experian', null, 1), { code: '42501' }));
+}));
+
 async function fixture(db,ids) {
   await db.query("update public.households set plaid_environment = 'sandbox' where id=$1",[ids[alice]]);
   await db.query("insert into auth.mfa_factors values ($1,'verified')",[alice]);

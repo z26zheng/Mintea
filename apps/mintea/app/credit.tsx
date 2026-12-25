@@ -29,7 +29,6 @@ function CreditWorkspace({ viewer, navigation }: { viewer: string; navigation: C
   const twoColumns = width / Math.max(1, fontScale) >= 930;
   const [journal, setJournal] = useState<CreditJournal | null>(null);
   const [loadError, setLoadError] = useState(false);
-  const [reviewError, setReviewError] = useState('');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const active = useRef(false);
@@ -51,7 +50,6 @@ function CreditWorkspace({ viewer, navigation }: { viewer: string; navigation: C
   const reload = useCallback(async () => {
     const request = ++generation.current;
     setLoadError(false);
-    setReviewError('');
     try {
       const data = await withRequestDeadline((signal) => getCreditJournal(client, viewer, signal),
         'Couldn’t load your credit history. Try again.');
@@ -120,40 +118,37 @@ function CreditWorkspace({ viewer, navigation }: { viewer: string; navigation: C
     writing.current = true;
     setBusy(true);
     setNotice('');
-    setReviewError('');
     try {
       if (change) {
         await withRequestDeadline((signal) => changeCreditJournal(client, journal, change, signal),
           'Couldn’t confirm the change. Check your latest history before trying again.');
         if (active.current) {
           setNotice(change.action === 'remove' ? 'Score removed.' : change.action === 'save' ? 'Score saved.' :
-            change.reviewed ? 'Review date saved.' : 'Review date cleared.');
+            change.date === null ? 'Review date cleared.' : 'Review date saved.');
           await reload();
         }
       } else {
-        const current = await withRequestDeadline((signal) => getCreditJournal(client, viewer, signal),
-          'Couldn’t check your credit history for export. Try again.');
-        if (creditJournalExport(journal) !== creditJournalExport(current)) {
-          if (active.current) setJournal(current);
-          throw new Error('Your history changed. Check the updated entries and export again.');
-        }
-        if (!active.current) return;
-        await saveTextFile('mintea-credit-history.json', creditJournalExport(current), 'application/json',
-          () => active.current && isCurrentSession());
+        const contents = creditJournalExport(journal);
+        const controller = new AbortController();
+        pendingCheck.current = controller;
+        const isCurrent = () => active.current && isCurrentSession();
+        await saveTextFile('mintea-credit-history.json', contents, 'application/json', isCurrent, async (signal) => {
+          const current = await getCreditJournal(client, viewer, signal);
+          if (signal.aborted || !isCurrent()) return;
+          if (contents !== creditJournalExport(current)) {
+            setJournal(current);
+            throw new Error('Your history changed. Check the updated entries and export again.');
+          }
+        }, { signal: controller.signal, timeoutMs: 15_000, onHandoff() {} });
       }
     } finally {
+      pendingCheck.current = null;
       writing.current = false;
       if (active.current) setBusy(false);
     }
   }
 
-  const review = (bureau: CreditBureau, reviewed: boolean) => {
-    void run({ action: 'review', bureau, reviewed }).catch(() => {
-      if (active.current) setReviewError('Couldn’t confirm that date. Refresh Credit to check your records.');
-    });
-  };
-
-  const reports = <CreditReports journal={journal} navigation={navigation} changeReview={review} busy={busy} error={reviewError} />;
+  const reports = <CreditReports journal={journal} navigation={navigation} commit={run} checkLatest={checkLatest} busy={busy} />;
   return (
     <Screen maxWidth="5xl">
       <ModalHeader title="Credit center" subtitle="Private to you" onClose={dismiss} closeDisabled={busy}

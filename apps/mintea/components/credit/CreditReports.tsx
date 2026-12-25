@@ -1,35 +1,83 @@
-import { useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, Platform, Pressable, Text, View } from 'react-native';
-import { creditBureaus, creditReportSite, creditResources, formatFullDate, type CreditBureau, type CreditJournal } from '@mintea/core';
-import { focusReturnedControl } from '../../lib/modalRouteFocus';
+import { useRef, useState } from 'react';
+import { Pressable, Text, View } from 'react-native';
+import {
+  creditBureaus, creditReportSite, creditResources, creditReviewDateIssue, formatFullDate,
+  type CreditBureau, type CreditJournal, type CreditReviewChange,
+} from '@mintea/core';
 import { useTheme } from '../../lib/theme';
+import { BudgetDialog } from '../budget/BudgetDialog';
+import { DateInput } from '../DateInput';
+import { DialogFocusReturn } from '../DialogFocusReturn';
 import { Button, Card, DecorativeIcon } from '../ui';
 import { detail, emphasis, OfficialLink, ring, Section } from './CreditParts';
 
-export function CreditReports({ journal, changeReview, busy, error, navigation }: {
+type ReviewDraft = { bureau: CreditBureau; original: string | null; date: string | null; revision: number };
+type ReviewDialog =
+  | { step: 'edit' | 'confirm'; draft: ReviewDraft; refreshed?: boolean }
+  | { step: 'check'; draft: ReviewDraft; message: string }
+  | { step: 'matched'; draft: ReviewDraft };
+
+function savedDateText(date: string | null) {
+  return date ? 'Saved review date: ' + formatFullDate(date) + '.' : 'No review date is saved.';
+}
+
+export function CreditReports({ journal, commit, checkLatest, busy, navigation }: {
   navigation: { expanded: CreditBureau | null };
-  journal: CreditJournal | null; changeReview: (bureau: CreditBureau, reviewed: boolean) => void;
-  busy: boolean; error: string;
+  journal: CreditJournal | null; commit: (change: CreditReviewChange) => Promise<void>;
+  checkLatest: () => Promise<CreditJournal | null>; busy: boolean;
 }) {
   const [expanded, setExpanded] = useState<CreditBureau | null>(navigation.expanded);
+  const [dialog, setDialog] = useState<ReviewDialog | null>(null);
   const selected = useRef<View>(null);
-  const pending = useRef<CreditBureau | null>(null);
-  useEffect(() => {
-    if (busy || !pending.current) return;
-    if (pending.current !== expanded) { pending.current = null; return; }
-    const frame = requestAnimationFrame(() => {
-      pending.current = null;
-      const target = selected.current;
-      if (!target) return;
-      if (Platform.OS === 'web') focusReturnedControl({ opener: target, fallback: () => null });
-      else AccessibilityInfo.sendAccessibilityEvent(target, 'focus');
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [busy, expanded]);
-  const save = (bureau: CreditBureau, reviewed: boolean) => {
-    pending.current = bureau;
-    changeReview(bureau, reviewed);
-  };
+  const status = useRef<Text>(null);
+  const working = useRef(false);
+  const issue = dialog?.draft.date != null && journal ? creditReviewDateIssue(dialog.draft.date, journal.today) : null;
+
+  function openEditor(bureau: CreditBureau, clear = false) {
+    if (!journal || busy || working.current) return;
+    const original = journal.reviewed[bureau] ?? null;
+    setDialog({ step: clear ? 'confirm' : 'edit', draft: {
+      bureau, original, revision: journal.reviewRevisions[bureau] ?? 0,
+      date: clear ? null : original ?? journal.today,
+    } });
+  }
+
+  async function apply() {
+    if (dialog?.step !== 'confirm' || issue || busy || working.current) return;
+    const { draft } = dialog;
+    working.current = true;
+    try {
+      await commit({ action: 'review', bureau: draft.bureau, date: draft.date, expectedRevision: draft.revision });
+      setDialog(null);
+    } catch (error) {
+      setDialog({ step: 'check', draft, message: error instanceof Error ? error.message : 'Check the latest saved date.' });
+    } finally {
+      working.current = false;
+    }
+  }
+
+  async function check() {
+    if (dialog?.step !== 'check' || busy || working.current) return;
+    const { draft } = dialog;
+    working.current = true;
+    try {
+      const latest = await checkLatest();
+      if (!latest) return;
+      const original = latest.reviewed[draft.bureau] ?? null;
+      if (original === draft.date) {
+        setDialog({ step: 'matched', draft });
+      } else {
+        setDialog({ step: 'confirm', refreshed: true, draft: {
+          ...draft, original, revision: latest.reviewRevisions[draft.bureau] ?? 0,
+        } });
+      }
+    } catch (error) {
+      setDialog({ step: 'check', draft, message: error instanceof Error ? error.message : 'Couldn’t check the latest saved date.' });
+    } finally {
+      working.current = false;
+    }
+  }
+
   const { colors } = useTheme();
   return (
     <Card className="gap-4 p-4 sm:p-5">
@@ -67,10 +115,11 @@ export function CreditReports({ journal, changeReview, busy, error, navigation }
                     <OfficialLink url={links.fraud} name={bureau + ' fraud alerts'} label="Fraud alert" />
                   </View>
                   {journal ? <View className="gap-1">
-                    {!today ? <Button variant="secondary" label="I reviewed it today" accessibilityLabel={'Mark ' + bureau + ' report reviewed today'}
-                      disabled={busy} onPress={() => save(bureau, true)} /> : null}
+                    <Button variant="secondary" label={reviewed ? 'Edit review date' : 'Add review date'}
+                      accessibilityLabel={(reviewed ? 'Edit ' : 'Add ') + bureau + ' review date'}
+                      disabled={busy} onPress={() => openEditor(bureau)} />
                     {reviewed ? <Button variant="ghost" label="Clear review date" accessibilityLabel={'Clear ' + bureau + ' review date'}
-                      disabled={busy} onPress={() => save(bureau, false)} /> : null}
+                      disabled={busy} onPress={() => openEditor(bureau, true)} /> : null}
                   </View> : null}
                 </View>
               ) : null}
@@ -78,12 +127,51 @@ export function CreditReports({ journal, changeReview, busy, error, navigation }
           );
         })}
       </View>
-      {error ? <Text accessibilityRole="alert" className="text-sm text-negative dark:text-red-300">{error}</Text> : null}
+
       <View className="gap-1 rounded-2xl bg-ink-50 p-3.5 dark:bg-ink-800">
         <Text className={emphasis}>See something unfamiliar?</Text>
         <Text className={detail}>Contact the company and dispute errors with each bureau that lists them. A freeze is free and must be placed separately at each bureau.</Text>
         <OfficialLink url="https://www.identitytheft.gov/" label="Make an identity theft recovery plan" />
       </View>
+      {dialog && journal ? (
+        <>
+          <DialogFocusReturn fallback={selected} />
+          <BudgetDialog title={dialog.step === 'edit' ? 'Review date' : dialog.step === 'confirm' ?
+            (dialog.draft.date === null ? 'Confirm clear' : 'Confirm review date') : 'Latest review date'}
+            subtitle={dialog.draft.bureau} busy={busy} close={() => { if (!working.current) setDialog(null); }}
+            focusKey={dialog.step} focusTarget={dialog.step === 'check' || dialog.step === 'matched' ? status : undefined}
+            footer={dialog.step === 'edit' ? (
+              <Button label="Review date change" disabled={!!issue || busy || !dialog.draft.date || dialog.draft.date === dialog.draft.original}
+                onPress={() => setDialog({ step: 'confirm', draft: dialog.draft })} />
+            ) : dialog.step === 'confirm' ? (
+              <View className="flex-row flex-wrap gap-1">
+                <Button label={dialog.draft.date === null ? 'Clear date' : 'Save date'} loading={busy} disabled={!!issue}
+                  variant={dialog.draft.date === null ? 'danger' : 'primary'} onPress={() => void apply()} />
+                {dialog.draft.date !== null ? <Button label="Edit date" variant="ghost" disabled={busy}
+                  onPress={() => setDialog({ step: 'edit', draft: dialog.draft })} /> : null}
+              </View>
+            ) : dialog.step === 'check' ? <Button label="Check latest" loading={busy} onPress={() => void check()} /> :
+              <Button label="Done" onPress={() => setDialog(null)} />}>
+            {dialog.step === 'edit' ? (
+              <DateInput label="Report review date" today={journal.today} min="2000-01-01" max={journal.today}
+                value={dialog.draft.date ?? ''} editable={!busy} error={dialog.draft.date ? issue ?? undefined : undefined}
+                onChange={date => setDialog({ step: 'edit', draft: { ...dialog.draft, date } })} />
+            ) : dialog.step === 'confirm' ? (
+              <View className="gap-2">
+                {dialog.refreshed ? <Text className={detail}>Review the current date before confirming again.</Text> : null}
+                <Text className={detail}>{savedDateText(dialog.draft.original)}</Text>
+                <Text className={emphasis}>{dialog.draft.date === null ? 'Clear this saved date?' :
+                  'Save ' + formatFullDate(dialog.draft.date) + ' as your review date?'}</Text>
+                {issue ? <Text accessibilityRole="alert" className={detail}>{issue}</Text> : null}
+              </View>
+            ) : (
+              <Text ref={status} tabIndex={-1} accessibilityLiveRegion="polite" aria-live="polite" className={detail}>
+                {dialog.step === 'check' ? dialog.message : savedDateText(dialog.draft.date)}
+              </Text>
+            )}
+          </BudgetDialog>
+        </>
+      ) : null}
     </Card>
   );
 }
