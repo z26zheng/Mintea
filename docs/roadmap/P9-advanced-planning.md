@@ -180,6 +180,11 @@ closing cash. A same-day bill can clear before the deposit arrives.
 
 ## Overview and account history
 
+- **Open the week from a phone.** When the review count takes the quick
+  action next to **Add transaction**, open **Weekly review** below the
+  purchases in **Recent activity**. If that card is hidden or has no
+  current rows, open **Tools → Weekly review**. The review keeps the
+  selected currency. Hiding Overview details hides both shortcuts.
 - **Plan before connecting.** With no accounts, Overview shows the
   current Budget card alongside setup. Choose **Skip for now** to focus
   on the plan and **Show account setup** to return. This choice lasts

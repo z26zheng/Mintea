@@ -182,6 +182,46 @@ class TestStoreBuild(unittest.TestCase):
             with self.subTest(activity=activity, flags=flags), self.assertRaisesRegex(SystemExit, "launcher|callback"):
                 check(android_manifest(activity=activity, flags=flags), BUILD)
 
+    def test_android_checks_packaged_labels_when_push_is_disabled(self):
+        check = script["check_android"]
+        with TemporaryDirectory() as directory:
+            bundle = Path(directory) / "fixture.aab"
+            bundletool = Path(directory) / "bundletool.jar"
+            bundletool.touch()
+            with ZipFile(bundle, "w") as archive:
+                archive.writestr("base/manifest/AndroidManifest.xml", b"fixture")
+                archive.writestr("base/assets/app.config", json.dumps({"name": APP["name"]}))
+                archive.writestr("base/assets/index.android.bundle", b"fixture")
+            checked = []
+
+            def run(command, _):
+                if command[1:2] == ["--class-path"]:
+                    self.assertEqual(command[2:], [
+                        str(bundletool), str(script["SCRIPTS"] / "release/VerifyAndroidLabels.java"),
+                        str(bundle), PACKAGE, "Mintea",
+                    ])
+                    checked.append("labels")
+                elif command[3:5] == ["dump", "manifest"]:
+                    return SimpleNamespace(stdout=android_manifest(flags='android:label="Mintea"').encode())
+                elif command[3:5] == ["dump", "config"]:
+                    return SimpleNamespace(stdout=json.dumps({"optimizations": {
+                        "uncompressNativeLibraries": {"alignment": "PAGE_ALIGNMENT_16K"},
+                    }}).encode())
+
+            read_script = runpy.run_path
+
+            def read_receipt_or_manifest(path):
+                if Path(path).name == "check-android-receipts.py":
+                    return {"check_package": lambda package: self.assertEqual(package, bundle)}
+                return read_script(path)
+
+            with patch.dict(os.environ, {"MINTEA_ANDROID_UPLOAD_SHA256": "a" * 64}, clear=True), patch.dict(check.__globals__, {
+                "run": run, "runpy": SimpleNamespace(run_path=read_receipt_or_manifest),
+                "check_bundle": lambda data, url, key: self.assertEqual(data, b"fixture"),
+            }):
+                check(bundle, bundletool, BUILD, "https://example.test", "fixture")
+            self.assertEqual(checked, ["labels"])
+
     def test_simplefin_is_off_by_default_and_matches_reviewed_native_build(self):
         check = script["check_native_simplefin"]
         enabled = {"MINTEA_NATIVE_SIMPLEFIN": "true"}
