@@ -13,10 +13,11 @@ import Svg, {
 } from 'react-native-svg';
 import { area, curveMonotoneX, curveStepAfter, line } from 'd3-shape';
 import {
+  formatCompactDate,
+  formatFullDate,
   formatMoney,
   formatMonthLabel,
   formatShortDate,
-  formatFullDate,
   type ChartGranularity,
   type FinancialChartPoint,
 } from '@mintea/core';
@@ -381,23 +382,38 @@ export function FinancialChart({
   const activeStatus = featured && active ? balancePointStatus(active, 'Carried forward', false) : null;
   const partialUpdate = active?.coverage && active.coverage.recordedAccounts > 0 &&
     active.coverage.recordedAccounts < active.coverage.coveredAccounts;
+  const balanceEvidence = featured && !includeZero && Boolean(series[0]?.coverage);
+  const compactEvidence = balanceEvidence && axisWidth < 400;
   const headlineTitle = featured
     ? active ? pointDate(active) : includeZero ? 'Period total' : 'Closing balance'
     : active ? describePoint(active) : headlineLabel;
+  const shortHeadlineTitle = compactEvidence && active?.coverage ? formatCompactDate(active.date) : headlineTitle;
   const headlineCoverage = featured && !includeZero ? (active ?? series.at(-1))?.coverage : undefined;
   const coverageLabel = headlineCoverage && headlineCoverage.coveredAccounts < headlineCoverage.eligibleAccounts
     ? `${headlineCoverage.coveredAccounts} of ${headlineCoverage.eligibleAccounts} accounts` : null;
-  const carriedFrom = active?.coverage?.recordedAccounts === 0 ? active.coverage.lastRecordedDate : null;
+  const carried = active?.coverage?.recordedAccounts === 0;
+  const carriedFrom = carried ? active.coverage?.lastRecordedDate : null;
   // Reserve space for the entire range, including partially covered dates.
   // Keep the variable-length evidence below the plot so it cannot move the
   // touch target as the cursor passes from one balance to the next.
   const partialCoverage = useMemo(() => series.some(({ coverage }) =>
     coverage && coverage.coveredAccounts < coverage.eligibleAccounts), [series]);
-  const titleLines = !featured || includeZero || !canInspect || !series[0]?.coverage ? 1
-    : partialCoverage ? (axisWidth < 148 ? 4 : axisWidth < 212 ? 3 : axisWidth < 360 ? 2 : 1)
-    : axisWidth < 260 ? 2 : 1;
-  const titleSpace = titleLines === 4 ? 'web:min-h-20' : titleLines === 3 ? 'web:min-h-[3.75rem]'
-    : titleLines === 2 ? 'web:min-h-10' : '';
+  const headlineWidth = axisWidth - 32;
+  const titleLines = !balanceEvidence || !canInspect ? 1
+    : compactEvidence ? (headlineWidth < 116 ? 3 : headlineWidth < 150 || (partialCoverage && headlineWidth < 250) ? 2 : 1) : 1;
+  const titleSpace = titleLines === 3 ? 'web:min-h-[3.75rem]' : titleLines === 2 ? 'web:min-h-10' : '';
+  const visibleTitle = [shortHeadlineTitle, coverageLabel].filter(Boolean).join(' · ');
+  const spokenTitle = [headlineTitle, coverageLabel].filter(Boolean).join(' · ');
+  // Leave room for either the comparison or the selected point’s status.
+  // Use the measured comparison when wrapping requires more room.
+  const comparisonMinimum = compactEvidence ? headlineWidth < 120 ? 40 : 24 : 44;
+  const evidenceTarget = featured ? 'min-h-[44px] min-w-[44px] android:min-h-[48px] android:min-w-[48px]' : 'min-h-11 min-w-11';
+  const pointEvidence = featured && (carriedFrom || partialUpdate) ? (
+    <Text accessibilityLabel={compactEvidence && carriedFrom ? `Last recorded ${formatFullDate(carriedFrom)}` : undefined}
+      className="mt-1 px-4 text-xs leading-5 text-ink-600 dark:text-ink-300">
+      {carriedFrom ? `Last recorded ${compactEvidence ? formatCompactDate(carriedFrom) : formatFullDate(carriedFrom)}` : activeStatus}
+    </Text>
+  ) : null;
   const story = formatMoney(displayedValue, { currency });
   const headlineCharacters = useMemo(() => {
     if (!featured) return 0;
@@ -606,9 +622,10 @@ export function FinancialChart({
   const headline = (
     <View className={compact ? "px-4" : "px-4 pb-1"}>
       {headlineLabel && !overviewPreview ? (
-        <Text className={`text-sm leading-5 text-ink-500 dark:text-ink-400 ${featured ? 'font-medium' : ''} ${titleSpace}`}
+        <Text accessibilityLabel={visibleTitle !== spokenTitle ? spokenTitle : undefined}
+          className={`text-sm leading-5 text-ink-500 dark:text-ink-400 ${featured ? 'font-medium' : ''} ${titleSpace}`}
           style={Platform.OS !== 'web' && titleLines > 1 ? { minHeight: 20 * titleLines * Math.max(1, fontScale) } : undefined}>
-          {[headlineTitle, coverageLabel].filter(Boolean).join(' · ')}
+          {visibleTitle}
         </Text>
       ) : null}
       {/* Native automatic fitting can reduce a full-width headline to a dot
@@ -628,11 +645,16 @@ export function FinancialChart({
         {story}
       </Text>
       {overviewPreview ? comparison : featured ? (
-        <View className="mt-1 justify-center" style={{ minHeight: Math.max(comparisonHeight, 44 * labelScale) }}>
+        <View className="mt-1 justify-center" style={{ minHeight: Math.max(comparisonHeight, comparisonMinimum * labelScale) }}>
           {!active ? (
             <View onLayout={(event) => setComparisonHeight(Math.max(24, event.nativeEvent.layout.height))}>{comparison}</View>
           ) : activeStatus ? (
-            <Text className="text-sm leading-5 font-medium text-ink-700 dark:text-ink-200">{partialUpdate ? 'Partly updated' : activeStatus}</Text>
+            <View className="flex-row items-center gap-2">
+              {balanceEvidence ? <View aria-hidden accessible={false} className={carried
+                ? 'w-[10px] shrink-0 border-t-2 border-dashed border-ink-500 dark:border-ink-400'
+                : 'h-[6px] w-[6px] shrink-0 rounded-full bg-mint-600 dark:bg-mint-400'} /> : null}
+              <Text className="min-w-0 shrink text-sm leading-5 font-medium text-ink-700 dark:text-ink-200">{partialUpdate ? 'Partly updated' : activeStatus}</Text>
+            </View>
           ) : null}
         </View>
       ) : null}
@@ -835,12 +857,8 @@ export function FinancialChart({
               ) : null;
             })}
           </View>
-          {featured && (carriedFrom || partialUpdate) ? (
-            <Text className="mt-1 px-4 text-xs leading-5 text-ink-600 dark:text-ink-300">
-              {carriedFrom ? `Last recorded ${formatFullDate(carriedFrom)}` : activeStatus}
-            </Text>
-          ) : null}
-          <View className={`${inlineLegend ? 'mt-1 flex-row flex-wrap items-center gap-x-2' : 'mt-2'} px-4 ${showStats ? 'justify-between' : 'justify-end'}`}>
+          {!compactEvidence ? pointEvidence : null}
+          <View className={`${inlineLegend ? 'mt-1 flex-row flex-wrap items-center gap-x-2' : compactEvidence ? 'mt-1' : 'mt-2'} px-4 ${showStats ? 'justify-between' : 'justify-end'}`}>
             {showStats ? <View className="min-w-0 max-w-full flex-row flex-wrap items-center gap-x-3 gap-y-1">
               {carryLegend}
               {series.length === 1 && cursor ? (
@@ -852,24 +870,25 @@ export function FinancialChart({
                 </>
               ) : !hasCarry ? <Text className="text-xs text-ink-500 dark:text-ink-400">No change</Text> : null}
             </View> : null}
-            <View className="flex-row flex-wrap items-center justify-end gap-x-2">
+            <View className={`max-w-full flex-row flex-wrap items-center gap-x-2 ${compactEvidence && !inlineLegend ? 'justify-between' : 'justify-end'}`}>
               {featured || (pinned && active) ? (
                 <Pressable accessibilityRole="button" accessibilityLabel="Clear point" onPress={clearPoint} disabled={!pinned} aria-hidden={!pinned}
                   importantForAccessibility={pinned ? 'auto' : 'no-hide-descendants'} tabIndex={pinned ? 0 : -1}
-                  className={`min-h-11 min-w-11 items-center justify-center rounded-lg px-1 focus-visible:ring-2 focus-visible:ring-mint-500 ${pinned ? '' : 'opacity-0'}`}>
+                  className={`${evidenceTarget} max-w-full items-center justify-center rounded-lg px-1 focus-visible:ring-2 focus-visible:ring-mint-500 ${pinned ? '' : 'opacity-0'}`}>
                   <Text className="text-xs font-semibold text-mint-700 dark:text-mint-300">{shortClear ? 'Clear' : 'Clear point'}</Text>
                 </Pressable>
               ) : null}
               <Pressable accessibilityRole="button" accessibilityLabel={expanded ? 'Hide values' : 'View values'} accessibilityState={{ expanded }}
                 aria-expanded={expanded} onPress={() => expanded ? setValues(null) : showValues()}
-                className="min-h-11 flex-row items-center gap-1.5 rounded-lg px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500">
-                <Ionicons name="list-outline" size={15} color={colors.accent} aria-hidden accessible={false} />
-                <Text className="text-xs font-semibold text-mint-700 dark:text-mint-300">
+                className={`${evidenceTarget} max-w-full flex-row items-center gap-1.5 rounded-lg px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500`}>
+                {!compactEvidence || axisWidth >= 155 ? <Ionicons name="list-outline" size={15} color={colors.accent} aria-hidden accessible={false} /> : null}
+                <Text className="min-w-0 shrink text-xs font-semibold text-mint-700 dark:text-mint-300">
                   {expanded ? 'Hide values' : 'View values'}
                 </Text>
               </Pressable>
             </View>
           </View>
+          {compactEvidence ? pointEvidence : null}
           {expanded ? (
             <View className="mx-4 pb-2">
               <Text ref={valueHeading} accessibilityRole="header" aria-level={valuesHeadingLevel} tabIndex={-1} aria-live="polite" accessibilityLiveRegion="polite"

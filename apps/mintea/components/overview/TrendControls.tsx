@@ -89,7 +89,7 @@ export function TrendControls({
         <Pressable ref={metricTrigger} accessibilityRole="button" accessibilityLabel={`Chart options, ${definition.label}`}
           accessibilityState={{ expanded: panel === 'metric' }} aria-expanded={panel === 'metric'}
           aria-controls={panel === 'metric' ? id : undefined} onPress={() => toggle('metric')}
-          className={`min-h-11 min-w-0 max-w-full flex-row items-center gap-1.5 rounded-xl px-1 hover:bg-ink-50 dark:hover:bg-ink-800 ${focus}`}>
+          className={`min-h-[44px] android:min-h-[48px] min-w-0 max-w-full flex-row items-center gap-1.5 rounded-xl px-1 hover:bg-ink-50 dark:hover:bg-ink-800 ${focus}`}>
           <Text className="min-w-0 shrink text-lg font-semibold tracking-tight text-ink-900 dark:text-ink-50">{definition.label}</Text>
           <Ionicons name={panel === 'metric' ? 'chevron-up' : 'chevron-down'} color={colors.textMuted} size={16} accessible={false} />
         </Pressable>
@@ -97,7 +97,7 @@ export function TrendControls({
           <Pressable ref={currencyTrigger} accessibilityRole="button" accessibilityLabel={`Overview currency, ${currency}`}
             aria-controls={panel === 'currency' ? id : undefined}
             accessibilityState={{ expanded: panel === 'currency' }} aria-expanded={panel === 'currency'}
-            onPress={() => toggle('currency')} className={`min-h-11 max-w-full items-center justify-center rounded-full ${focus}`}>
+            onPress={() => toggle('currency')} className={`min-h-[44px] android:min-h-[48px] max-w-full items-center justify-center rounded-full ${focus}`}>
             <View className={`flex-row items-center gap-1 rounded-full px-2.5 py-2 ${panel === 'currency' ? 'bg-mint-100 dark:bg-mint-900' : 'bg-ink-50 hover:bg-ink-100 dark:bg-ink-800 dark:hover:bg-ink-700'}`}>
               <Text className="text-xs font-semibold text-ink-700 dark:text-ink-100">{currency}</Text>
               <Ionicons name={panel === 'currency' ? 'chevron-up' : 'chevron-down'} size={13} color={colors.textMuted} accessible={false} />

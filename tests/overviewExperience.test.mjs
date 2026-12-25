@@ -11,7 +11,7 @@ import * as overviewReadScope from '../apps/mintea/components/overview/overviewR
 import { overviewBillScopeMatches, overviewEmptyActivity, overviewHistoryScope, overviewReviewAction } from '../apps/mintea/components/overview/overviewReadScope.ts';
 import { addBillDays, recurringTotals } from '../packages/core/src/domain/recurring.ts';
 import * as dates from '../packages/core/src/domain/dates.ts';
-import { formatFullDate, formatMonthLabel, formatShortDate } from '../packages/core/src/domain/dates.ts';
+import { formatCompactDate, formatFullDate, formatMonthLabel, formatShortDate } from '../packages/core/src/domain/dates.ts';
 import { BUDGET_CURRENCY, monthlyBudget } from '../packages/core/src/domain/budget.ts';
 import * as financialCharts from '../packages/core/src/domain/financialCharts.ts';
 import * as manualAccounts from '../packages/core/src/domain/manualAccounts.ts';
@@ -2554,7 +2554,7 @@ function renderBalanceChart(platform, options = {}, fontScale = 1) {
       },
       Pressable: (props) => { buttons.set(props.accessibilityLabel, props); return props.children; },
     },
-    '@mintea/core': { formatMoney, formatFullDate, formatMonthLabel, formatShortDate },
+    '@mintea/core': { formatMoney, formatCompactDate, formatFullDate, formatMonthLabel, formatShortDate },
     '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
     'react-native-svg': { __esModule: true, default: pass,
       ...Object.fromEntries(['Circle', 'ClipPath', 'Defs', 'Line', 'LinearGradient', 'Path', 'Rect', 'Stop'].map((name) => [name, empty])) },
@@ -2575,6 +2575,7 @@ function renderBalanceChart(platform, options = {}, fontScale = 1) {
     }));
     frames.splice(0).forEach((callback) => callback());
     return { html, buttons, focusMoves, layout: views[0].onLayout, chart: views.find(({ onPointerDown }) => onPointerDown),
+      comparison: views.find(({ className }) => className === 'mt-1 justify-center'),
       title: views[0].children[0].props.children[0] };
   };
 }
@@ -2622,15 +2623,21 @@ test('tapping the compact plot opens it while dragging, cancelling, and multitou
   }
 });
 
-test('partial balance coverage reserves the title height before a point is inspected', () => {
+test('compact balance dates and status leave the plot in place at large text sizes', () => {
   const zoomed = renderBalanceChart('web', { webTextScale: 2 });
   zoomed().layout({ nativeEvent: { layout: { width: 308 } } });
-  assert.ok(zoomed().title.props.className.includes('web:min-h-[3.75rem]'));
+  const before = zoomed();
+  assert.match(before.title.props.className, /web:min-h-10/);
+  assert.equal(before.comparison.style.minHeight, 48);
   zoomed().chart.onKeyDown({ key: 'End', preventDefault() {} });
-  assert.ok(zoomed().title.props.className.includes('web:min-h-[3.75rem]'));
+  const selected = zoomed();
+  assert.equal(selected.title.props.className, before.title.props.className);
+  assert.deepEqual(selected.comparison.style, before.comparison.style);
+  assert.equal(selected.title.props.children, 'Dec 3, 2026 · 2 of 3 accounts');
+  assert.equal(selected.title.props.accessibilityLabel, 'December 3, 2026 · 2 of 3 accounts');
   for (const [platform, fontScale] of [['web', 1], ['android', 1], ['ios', 2]]) {
     const render = renderBalanceChart(platform, {}, fontScale);
-    render().layout({ nativeEvent: { layout: { width: 320 } } });
+    render().layout({ nativeEvent: { layout: { width: 278 } } });
     const closing = render().title.props;
     if (platform === 'web') assert.match(closing.className, /web:min-h-10/);
     else assert.ok(closing.style.minHeight >= 40 * fontScale);
@@ -2649,11 +2656,19 @@ test('selected balance dates show their provenance and evidence keeps row focus 
   const render = renderBalanceChart('web');
   render().layout({ nativeEvent: { layout: { width: 320 } } });
   const key = (key) => render().chart.onKeyDown({ key, preventDefault() {} });
+  const clear = render().buttons.get('Clear point');
+  assert.equal(clear.disabled, true);
+  assert.equal(clear['aria-hidden'], true);
+  assert.match(clear.className, /min-h-\[44px\] min-w-\[44px\]/);
   key('Home');
-  assert.match(render().html, /December 1, 2026\$100\.10Recorded/);
+  const recorded = render();
+  assert.match(recorded.html, /Dec 1, 2026\$100\.10Recorded/);
+  assert.equal(recorded.buttons.get('Clear point').disabled, false);
+  assert.equal(recorded.buttons.get('Clear point')['aria-hidden'], false);
+  assert.match(recorded.buttons.get('View values').className, /min-h-\[44px\] min-w-\[44px\]/);
   key('ArrowRight');
   const carried = render();
-  assert.match(carried.html, /December 2, 2026\$100\.10Carried forward.*Last recorded December 1, 2026/);
+  assert.match(carried.html, /Dec 2, 2026\$100\.10Carried forward.*View values.*Last recorded Dec 1, 2026/);
   assert.match(carried.chart.accessibilityValue.text, /December 2, 2026 · Carried from December 1, 2026, \$100\.10/);
   carried.buttons.get('View values').onPress();
   const evidence = render();
@@ -2664,7 +2679,7 @@ test('selected balance dates show their provenance and evidence keeps row focus 
   const inspected = render();
   assert.equal(inspected.focusMoves, 1);
   assert.equal(inspected.buttons.get(mixed).accessibilityState.selected, true);
-  assert.match(inspected.html, /December 3, 2026 · 2 of 3 accounts\$150\.10Partly updated.*1 of 2 balances updated/);
+  assert.match(inspected.html, /Dec 3, 2026 · 2 of 3 accounts\$150\.10Partly updated.*1 of 2 balances updated/);
 });
 
 test('Overview retains the unverified closing date for evidence without drawing a zero or a loss', () => {

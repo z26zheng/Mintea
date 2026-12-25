@@ -85,15 +85,14 @@ export function TrendPanel({
   const small = readableWidth < 440;
   const narrow = readableWidth < 340;
   const plotHeight = panelWidth > 520 ? 183 : narrow ? 108 : small ? 123 : 154;
-  // The range has its own spacing budget. Keep six 44-point targets on
-  // one row whenever possible, with a balanced two-row fallback.
-  const rangeWidth = RANGE_PRESETS.length * 44;
+  // Keep a full touch target for each range before placing all six in one row.
+  const rangeWidth = RANGE_PRESETS.length * (Platform.OS === 'android' ? 48 : 44);
   const twoRows = readableWidth < rangeWidth;
   // Explicit rows keep native layout from wrapping six flexible controls
   // into uneven columns as the panel is measured.
   const ranges = twoRows ? [RANGE_PRESETS.slice(0, 3), RANGE_PRESETS.slice(3)] : [RANGE_PRESETS];
-  const rangeInset = readableWidth >= rangeWidth + 40 ? 'mx-3 p-1 sm:mx-4'
-    : readableWidth >= rangeWidth + 8 || twoRows ? 'p-1' : 'py-1';
+  const rangeInset = readableWidth >= rangeWidth + 40 || twoRows ? 'mx-3 p-1 sm:mx-4'
+    : readableWidth >= rangeWidth + 8 ? 'p-1' : 'py-1';
   const definition = FINANCIAL_METRIC_DEFINITIONS[metric];
   // Balance lines draw changes on the dates they were recorded.
   const granularity = metric !== 'cashFlow' && chart === 'line'
@@ -231,7 +230,7 @@ export function TrendPanel({
   const selector = !balancesStale && !noBalanceScope && !startingHistory ? (
     <View accessibilityRole="radiogroup" accessibilityLabel="Chart range"
       {...(Platform.OS === 'web' ? { onKeyDown: moveInlineRadio } : {})}
-      className={`rounded-2xl bg-ink-50 dark:bg-ink-950 ${inlineRanges ? 'w-[304px] p-1' : 'mb-3 sm:mb-4 ' + rangeInset}`}>
+      className={`rounded-2xl bg-ink-50 dark:bg-ink-950 ${inlineRanges ? 'w-[304px] p-1' : 'mb-2 sm:mb-4 ' + rangeInset}`}>
       {ranges.map((row, index) => (
         <View key={index} className="flex-row items-stretch">
           {row.map((option) => {
@@ -243,10 +242,10 @@ export function TrendPanel({
                   onPreset(option);
                 }}
                 tabIndex={Platform.OS === 'web' ? (selected ? 0 : -1) : undefined}
-                className={`min-h-[44px] min-w-0 flex-1 items-center justify-center rounded-full ${selected
-                  ? `${ring} bg-ink-900 focus-visible:ring-mint-300 dark:bg-mint-300 dark:focus-visible:ring-ink-950`
-                  : `${focus} hover:bg-ink-100 dark:hover:bg-ink-800`}`}>
-                <Text className={`text-xs font-semibold ${selected ? 'text-white dark:text-ink-950' : 'text-ink-600 dark:text-ink-300'}`}>
+                className={`min-h-[44px] android:min-h-[48px] min-w-0 flex-1 items-center justify-center rounded-xl border ${focus} ${selected
+                  ? 'border-mint-200 bg-mint-100 dark:border-mint-800 dark:bg-mint-900'
+                  : 'border-transparent hover:bg-ink-100 active:bg-ink-200 dark:hover:bg-ink-800 dark:active:bg-ink-700'}`}>
+                <Text className={`text-xs ${selected ? 'font-bold text-mint-900 dark:text-mint-100' : 'font-semibold text-ink-600 dark:text-ink-300'}`}>
                   {option === 'ALL' ? '5Y' : option}
                 </Text>
               </Pressable>
@@ -321,7 +320,7 @@ export function TrendPanel({
         <View className={`mx-3 flex-row flex-wrap items-center justify-between gap-x-2 ${preview ? 'border-t border-ink-100 dark:border-ink-800' : ''}`}>
           <Pressable accessibilityRole="button" accessibilityState={{ expanded: !preview }} aria-expanded={!preview}
             aria-controls={chartId} onPress={preview ? openPreview : () => setExpandedScope(null)}
-            className={`min-h-11 android:min-h-[48px] max-w-full flex-row items-center gap-1 rounded-lg px-1 py-2 hover:bg-ink-50 dark:hover:bg-ink-800 ${focus}`}>
+            className={`min-h-[44px] android:min-h-[48px] max-w-full flex-row items-center gap-1 rounded-lg px-1 py-2 hover:bg-ink-50 dark:hover:bg-ink-800 ${focus}`}>
             <Text className="min-w-0 shrink text-sm font-semibold text-mint-800 dark:text-mint-200">
               {preview ? 'Explore chart' : 'Collapse chart'}
             </Text>
@@ -329,7 +328,7 @@ export function TrendPanel({
           </Pressable>
           {preview ? (
             <Pressable accessibilityRole="button" onPress={openAccounts} accessibilityHint={`Open account balances in ${currency}.`}
-              className={`min-h-11 android:min-h-[48px] max-w-full flex-row items-center gap-1 rounded-lg px-1 py-2 hover:bg-ink-50 dark:hover:bg-ink-800 ${focus}`}>
+              className={`min-h-[44px] android:min-h-[48px] max-w-full flex-row items-center gap-1 rounded-lg px-1 py-2 hover:bg-ink-50 dark:hover:bg-ink-800 ${focus}`}>
               <Text className="min-w-0 shrink text-sm font-semibold text-mint-800 dark:text-mint-200">{accountLabel}</Text>
               <Ionicons name="arrow-forward" color={colors.accent} size={16} aria-hidden accessible={false} />
             </Pressable>
