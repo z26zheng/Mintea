@@ -1127,6 +1127,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
       `drop table mintea_plaid_escrow.saved_exchange_confirmations`,
       `alter table public.plaid_exchange_requests alter column membership_token set default gen_random_uuid()`,
       `alter table public.plaid_exchange_requests alter column staged_at set default now()`,
+      `alter table public.plaid_exchange_requests alter column legacy_closed_at set default now()`,
+      `alter table public.plaid_exchange_requests drop column legacy_closed_at`,
       `alter table public.plaid_exchange_requests drop constraint plaid_exchange_receipt_origin`,
       `grant update (closed_at) on public.plaid_exchange_requests to service_role`,
       `alter table public.plaid_exchange_requests drop constraint plaid_exchange_cleanup_reservation`,

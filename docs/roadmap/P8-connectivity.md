@@ -75,6 +75,12 @@ must satisfy the household's MFA policy.
 An active exchange, ambiguous attempt, held grant, removal fence or
 stale review can block attachment. Confirmation saves the local connection.
 Only the separate refresh imports accounts and activity.
+
+An older request can remain uncertain even if it was marked closed. If
+Mintea has no record of the bank's decision, the request stays under
+review. Waiting or signing out cannot clear it. An authorized operator
+can reconcile the outcome with provider evidence, including when the
+original login has expired. This review never reconnects the bank.
 [Release checks](../RELEASE.md#saved-bank-authorization-checks)
 
 ## Posted purchase evidence

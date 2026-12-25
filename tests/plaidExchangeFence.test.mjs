@@ -39,7 +39,7 @@ const expire = (db, fingerprint) => rows(db,
   "update plaid_exchange_requests set lease_expires_at = now() - interval '2 days' where token_fingerprint = $1", [fingerprint]);
 const review = [{ phase: 'review', saved_item_id: null }];
 
-async function scenario(run) {
+async function scenario(run, beforeFencing) {
   const db = new PGlite();
   try {
     await db.exec(`
@@ -98,6 +98,7 @@ async function scenario(run) {
     [member, '9'.repeat(64), household, historical]);
     await rows(db, `insert into plaid_disconnect_receipts (item_id,household_id,owner_user_id,mode,provider_removed_at,completed_at)
       values ($1,$2,$3,'keep',now(),now())`, [historical, household, member]);
+    await beforeFencing?.(db);
     await db.exec(fencing);
     await run(db, legacy);
   } finally {
@@ -110,6 +111,53 @@ const insertItem = (db, itemId, providerItem, reader = owner, home = household) 
 [itemId, home, reader, providerItem]);
 const tombstone = (db, providerItem) => rows(db, `select provider_confirmed from mintea_plaid_escrow.removed_items
   where item_digest = sha256(convert_to($1,'UTF8'))`, [providerItem]);
+
+test('an ambiguous legacy closure stays held after its lease expires until an operator resolves it', () => {
+  const [unknown, removed, attached] = ['1', '2', '3'].map(digit => digit.repeat(64));
+  const oldClose = '2026-01-01T00:00:00.000Z';
+  return scenario(async (db) => {
+    const [held] = await operatorReview(db);
+    assert.equal(held.state, 'held');
+    assert.equal(held.provider_item_known, false);
+    assert.equal((await operatorReview(db)).length, 1);
+    assert.equal((await receipt(db, removed))[0].closed, true);
+    assert.ok((await receipt(db, attached))[0].local_item_id);
+    assert.deepEqual(await status(db), [{ outcome: 'uncertain' }]);
+    assert.deepEqual(await hasOpen(db, owner, household), [{ open: true }]);
+    assert.deepEqual(await start(db, unknown), [{ phase: 'review', claim_id: null }]);
+    await assert.rejects(rows(db, "insert into account_deletion_requests values ($1,$2,'left-household',null)", [owner, household]), /still being set up/);
+    await assert.rejects(rows(db, 'delete from auth.users where id = $1', [owner]), /still requires review/);
+    assert.deepEqual(await resolve(db, held.review_id, 'operator_no_grant'), [{ settled: true }]);
+    const [settled] = await rows(db, 'select closed_at, legacy_closed_at, terminal_reason from plaid_exchange_requests where token_fingerprint = $1', [unknown]);
+    assert.equal(settled.legacy_closed_at.toISOString(), oldClose);
+    assert.ok(settled.closed_at > settled.legacy_closed_at);
+    assert.equal(settled.terminal_reason, 'operator_no_grant');
+    assert.deepEqual(await status(db), [{ outcome: 'none' }]);
+    assert.deepEqual(await hasOpen(db, owner, household), [{ open: false }]);
+    await rows(db, "insert into account_deletion_requests values ($1,$2,'left-household',null)", [owner, household]);
+    await rows(db, 'delete from auth.users where id = $1', [owner]);
+  }, async (db) => {
+    const beginLegacy = async (fingerprint) => {
+      const [issued] = await rows(db, "select * from begin_plaid_exchange($1,$2,$3,'sandbox')", [owner, household, fingerprint]);
+      assert.equal(issued.phase, 'exchange');
+      return issued.claim_id;
+    };
+    const unknownClaim = await beginLegacy(unknown);
+    await rows(db, 'select close_plaid_exchange($1,$2,$3,false)', [owner, unknown, unknownClaim]);
+    await rows(db, 'update plaid_exchange_requests set closed_at = $2 where token_fingerprint = $1 and closed_at is not null',
+      [unknown, oldClose]);
+    await expire(db, unknown);
+
+    const removedClaim = await beginLegacy(removed);
+    assert.deepEqual(await stage(db, removed, removedClaim, 'legacy-removed-item', 'legacy-removed-token'), [{ staged: true }]);
+    await rows(db, 'select close_plaid_exchange($1,$2,$3,true)', [owner, removed, removedClaim]);
+
+    const attachedClaim = await beginLegacy(attached);
+    assert.deepEqual(await stage(db, attached, attachedClaim, 'legacy-attached-item', 'legacy-attached-token'), [{ staged: true }]);
+    const [saved] = await rows(db, 'select * from attach_plaid_exchange($1,$2,$3,$4,null)', [owner, household, attached, attachedClaim]);
+    assert.equal(saved.phase, 'saved');
+  });
+});
 
 test('explicit cleanup claims fence attach, rotate after timeout, and protect late responses after account deletion', () => scenario(async (db, legacy) => {
   const [held] = await operatorReview(db, member);
@@ -146,8 +194,12 @@ test('eligible staged or already attached Items never authorize operator cleanup
   const [issued] = await start(db, fingerprint);
   assert.deepEqual(await stage(db, fingerprint, issued.claim_id, 'attached-item', 'attached-token'), [{ staged: true }]);
   await expire(db, fingerprint);
+  await rows(db, "update plaid_exchange_requests set staged_at = now() - interval '25 hours' where token_fingerprint = $1", [fingerprint]);
   const [eligible] = await operatorReview(db);
   assert.equal(eligible.state, 'staged');
+  await rows(db, "update auth.sessions set aal = 'aal1' where id = $1", [login]);
+  assert.deepEqual(await reserve(db, eligible.review_id, 'attached-item'), []);
+  await rows(db, "update auth.sessions set aal = 'aal2' where id = $1", [login]);
   assert.deepEqual(await reserve(db, eligible.review_id, 'attached-item'), []);
   const attached = await attach(db, fingerprint, issued.claim_id);
   assert.equal(attached[0].phase, 'saved');
@@ -171,6 +223,41 @@ test('eligible staged or already attached Items never authorize operator cleanup
   assert.deepEqual(await attach(db, competing, later.claim_id), review);
   assert.deepEqual(await attach(db, fingerprint, issued.claim_id), review);
 }));
+
+test('operator cleanup can reserve staged grants after they lose their original scope', async (t) => {
+  const scopeChanges = {
+    'deleted session': db => rows(db, 'delete from auth.sessions where id = $1', [login]),
+    'expired session': db => rows(db, "update auth.sessions set not_after = now() - interval '1 minute' where id = $1", [login]),
+    'replaced membership': async (db) => {
+      await rows(db, 'delete from household_members where user_id = $1 and household_id = $2', [owner, household]);
+      await rows(db, "insert into household_members (user_id, household_id, role) values ($1,$2,'member')", [owner, household]);
+    },
+    'viewer downgrade': db => rows(db, "update household_members set role = 'viewer' where user_id = $1 and household_id = $2",
+      [owner, household]),
+  };
+  for (const [name, loseScope] of Object.entries(scopeChanges)) {
+    await t.test(name, () => scenario(async (db) => {
+      const fingerprint = 'b'.repeat(64);
+      const providerItem = 'scope-lost-item';
+      const claim = await stageForRecovery(db, fingerprint, providerItem);
+      await expire(db, fingerprint);
+      const [staged] = await operatorReview(db);
+      assert.deepEqual(await reserve(db, staged.review_id, providerItem), []);
+      await loseScope(db);
+      const [reserved] = await reserve(db, staged.review_id, providerItem);
+      assert.equal(reserved?.access_token, 'recovery-grant');
+      assert.ok(reserved.claim_id);
+
+      // Restoring a writable role or a usable session cannot undo a reservation.
+      await rows(db, "update household_members set role = 'member' where user_id = $1 and household_id = $2", [owner, household]);
+      await rows(db, "insert into auth.sessions values ($1,$2,'aal2',null) on conflict (id) do update set not_after = null",
+        [login, owner]);
+      assert.deepEqual(await attach(db, fingerprint, claim), review);
+      await assert.rejects(insertItem(db, disconnectItem, providerItem), /requires reconciliation/);
+      assert.deepEqual(await finish(db, reserved.claim_id, providerItem), [{ settled: true }]);
+    }));
+  }
+});
 
 test('unknown grants require scoped evidence and stale reviews cannot clear a later staged credential', () => scenario(async (db) => {
   const fingerprint = 'd'.repeat(64);
