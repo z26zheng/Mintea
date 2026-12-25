@@ -90,6 +90,7 @@ export function SavingsContributionPlan({ goal, revision, today, active, visible
   });
   const manageTrigger = useRef<View>(null);
   const reviewTrigger = useRef<View>(null);
+  const checkTrigger = useRef<View>(null);
   const savingNow = useRef(false);
   const checkingNow = useRef(false);
   const [review, setReview] = useState<Review>();
@@ -312,14 +313,14 @@ export function SavingsContributionPlan({ goal, revision, today, active, visible
       {needsCheck && !checking ? (
         <View className="gap-2">
           <ErrorNotice message={error || planReadFailed} />
-          <Button label="Check current plan" variant="secondary" className="self-start"
+          <Button ref={checkTrigger} label="Check current plan" variant="secondary" className="self-start"
             disabled={!online || !canUsePlan} onPress={() => { void refresh(); }} />
         </View>
       ) : null}
       {checking ? <Text accessibilityLiveRegion="polite" className={DETAIL}>Checking current contribution plan…</Text> : null}
       {active && review ? (
         <>
-          <DialogFocusReturn fallback={review.kind === 'due' ? reviewTrigger : manageTrigger} />
+          <DialogFocusReturn fallback={review.kind === 'due' ? reviewTrigger : manageTrigger} section={checkTrigger} />
           <BudgetDialog visible={visible} headingLevel={2} title={review.kind === 'due' ? 'Review due contribution'
             : planDraft?.stopping ? 'Stop contribution plan?' : 'Recurring contribution plan'}
             focusKey={review.kind === 'due' ? 'due' : planDraft?.stopping ? 'stop' : 'plan'} subtitle={goal.name} busy={busy} close={close}>
