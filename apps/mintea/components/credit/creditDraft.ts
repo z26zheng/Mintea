@@ -10,7 +10,7 @@ const MAX_TAB_PAUSE_MS = 120_000;
 /** One route-local manual draft. Only a fresh read can restore it after a tab pause. */
 export function createCreditDraft() {
   let candidate: { draft: CreditManualDraft; monitor: object; revision: number } | null = null;
-  let held: { expires: number; current: () => boolean; stop: () => void } | null = null;
+  let held: { hiddenAt: number; expires: number; current: () => boolean; stop: () => void } | null = null;
 
   function clear() {
     held?.stop();
@@ -31,7 +31,10 @@ export function createCreditDraft() {
       if (held) { held = { ...held, current }; return; }
       const timer = setTimeout(clear, MAX_TAB_PAUSE_MS);
       const unwatch = watch(clear);
-      held = { expires: performance.now() + MAX_TAB_PAUSE_MS, current, stop: () => { clearTimeout(timer); unwatch(); } };
+      held = {
+        hiddenAt: Date.now(), expires: performance.now() + MAX_TAB_PAUSE_MS, current,
+        stop: () => { clearTimeout(timer); unwatch(); },
+      };
     },
     prepareRestore() {
       const pause = held;
@@ -43,7 +46,11 @@ export function createCreditDraft() {
         const stillMatches = draft.kind === 'review'
           ? (journal.reviewRevisions[draft.bureau] ?? 0) === draft.revision
           : !original || journal.entries.some(({ id, revision }) => id === original.id && revision === original.revision);
-        const restored = stillMatches && performance.now() < pause.expires && pause.current() ? candidate : null;
+        // Some browsers pause the performance clock and timers while the device
+        // sleeps. Require both clocks to agree that this is a brief absence.
+        const elapsed = Date.now() - pause.hiddenAt;
+        const brief = elapsed >= 0 && elapsed < MAX_TAB_PAUSE_MS && performance.now() < pause.expires;
+        const restored = stillMatches && brief && pause.current() ? candidate : null;
         clear();
         candidate = restored;
         return restored?.draft ?? null;

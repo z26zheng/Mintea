@@ -179,14 +179,18 @@ the import, export and archive headers stay visible over long reviews.
 Open **Activity → Import → Choose statement file** on web, iOS or Android.
 Mintea’s file import is free. Choose a CSV export, an OFX, QFX or
 QuickBooks Web Connect (`.qbo`) bank or card statement, or a CAMT.053
-bank statement. Choose a destination with
-the statement’s account type and currency. Confirm the source and
-destination, then choose **Preview import**. Confirmation includes every row
+bank statement. The account picker shows only destinations that match
+the file’s account type and currency. If the list is empty, choose
+**Add manual account** or select another file. A changed account needs
+a fresh selection. Confirm the source and destination, then choose
+**Preview import**. Confirmation includes every row
 marked new. For each possible match, decide whether it represents a separate
 purchase. A pending match must wait. Cancel and choose a smaller export to
 leave out a new transaction. Importing adds activity and leaves balances as
 recorded.
 
+The OFX reader skips well-formed XML comments. Text resembling a bank
+transaction inside a comment never becomes an entry.
 QBO uses the same OFX reader and duplicate checks as QFX. Opening the same
 statement again with a different extension still checks for matches.
 These files read posted debits and credits, validate transaction identifiers
@@ -301,6 +305,11 @@ CSV offered by its file provider as generic data and checks the filename,
 size and decoded text before use. Re-export the file as UTF-8 if the
 original uses a different encoding. Comma, semicolon and tab separators
 work with statements, holdings and dated balances.
+
+Amounts can use spaces to group thousands, including nonbreaking and
+narrow nonbreaking spaces. Keep the same spacing throughout each amount
+and use groups of three digits, as in `1 234 567,89`. Review the decimal
+convention before importing. Mintea skips inconsistent groups.
 
 An unused zero debit or credit does not choose the decimal format. Use
 whole cents for statement transactions. A two-digit year that would put a

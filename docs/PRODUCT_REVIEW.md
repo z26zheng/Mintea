@@ -15,11 +15,13 @@ development environment. Hosted release checks remain separate.
 
 ### Current release candidate
 
-The populated PostgreSQL 17 upgrade at `aea1251c` passed through 240
+The populated PostgreSQL 17 upgrade at `76b6f402` passed through 240
 migrations and reached contract `20261225134000`. It retained seven accounts,
 303 transactions and 2,708 observations. All 61 local API scenarios passed.
 The balance export matched 1,002 observations across the API page boundary.
-The release checks rejected all 53 changes to the balance coverage contract.
+The release checks rejected all 58 changes to the balance coverage contract.
+At `aea1251c`, both workspaces passed type checking and the web build
+passed alongside 4,078 Node, 39 Python and 99 Deno tests.
 
 At `e4399399`, 43 local bank checks and ten WebKit scenarios covered
 pending setup, sign-in recovery, transaction-only updates, delayed balance
@@ -28,8 +30,14 @@ issued before the bank denied access could previously clear the new
 warning. The fix keeps the warning until a later eligible response and
 leaves an independent paid refresh intact. Family sees a general warning.
 
+At `4bb77f0b`, the bank checks expanded to 47, including delayed setup
+and balance replies after a change in access. A late setup response
+cannot create accounts after a newer denial. Repairing balance access
+invalidates replies to requests made before the repair. All 100 Deno
+tests passed on that revision.
+
 **Hosted release remains blocked.** On December 25 the read-only check
-against `aea1251c` returned HTTP 404 for the release RPC and four Edge
+against `76b6f402` returned HTTP 404 for the release RPC and four Edge
 routes. Eleven routes responded without the required release revision.
 The public domain served HTML on all five checked routes but the four
 public information pages lacked their canonical links and publisher
@@ -85,6 +93,26 @@ request. Check the goal list again before creating a replacement.
 [Goal behavior](roadmap/P5-goals.md) · [Test transfer limits](AUTOMATED_SAVINGS.md)
 
 ### Daily use on small screens, December 25
+
+At `c11a97ce`, a 320 × 480 WebKit viewport with 200% text left 375 pixels
+for the account form. Before the change the title occupied 528 pixels
+vertically. Close and Save stayed reachable at 320, 390 and 768 pixels.
+An iOS Release simulator at `aea1251c` canceled sign-out, switched to a
+second fictional household and kept only the new session across restart.
+After sign-out, a cold start showed sign-in without either balance.
+
+A simulated web tab switch in Credit center hid the private fields, read
+the journal again and restored the unfinished score. An unfinished date
+required confirmation again. Cancel and page reload cleared drafts.
+Deleting the last score returned focus to **What to record**. Lost save
+and removal replies needed only a read to confirm the result. Check
+browser background suspension and the device lock on release clients.
+
+With no matching euro credit card, the statement picker offered manual
+setup. After a Canadian dollar OFX selection, changing to a U.S. dollar
+QBO file required a fresh confirmation. The preview made no writes.
+Confirmation recorded one $12.75 charge on the chosen card and left all
+balances unchanged.
 
 Local WebKit at `0781a0d5` used fictional data after applying
 240 migrations through contract `20261225134000`. At 320 and 390 pixels
