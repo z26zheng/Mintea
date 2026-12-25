@@ -3,6 +3,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { File } from 'expo-file-system';
 import { ImageManipulator, SaveFormat, type ImageRef } from 'expo-image-manipulator';
 import { receiptFileSizeLimit, receiptFileTypes, type ReceiptContentType } from '@mintea/core';
+import type { FileHandoff, FileVerification } from './fileHandoff';
 import { checkFileSize, receiptFormat } from './filePolicy';
 import { discardPickerCopy, readPickedDocument, sharePrivateFile } from './nativeFiles';
 import { ReceiptCameraPermissionError } from './receiptCameraAccess';
@@ -171,9 +172,11 @@ async function checkedReceiptBytes(file: Blob, contentType: ReceiptContentType) 
   return bytes;
 }
 
-export async function saveReceiptFile(filename: string, file: Blob, contentType: ReceiptContentType, isCurrent?: () => boolean) {
+export async function saveReceiptFile(filename: string, file: Blob, contentType: ReceiptContentType,
+  isCurrent?: () => boolean, verifyBeforeHandoff?: FileVerification, handoff?: FileHandoff) {
+  if (handoff && (handoff.signal.aborted || isCurrent?.() === false)) return false;
   const bytes = await checkedReceiptBytes(file, contentType);
-  await sharePrivateFile(filename, bytes, contentType, { isCurrent });
+  return sharePrivateFile(filename, bytes, contentType, { isCurrent, verifyBeforeHandoff, handoff });
 }
 
 export async function prepareReceiptView(file: Blob, contentType: ReceiptContentType) {

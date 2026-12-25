@@ -24,6 +24,23 @@ open **Compare prices → Prepare to negotiate** for official billing links,
 a script and a price target when enough terms are available. These tracked
 flows also offer request templates. [Compare prices](roadmap/P4-recurring-bills.md#compare-prices-and-savings)
 
+## Choose a calendar follow-up
+
+Both guides offer **Plan a calendar follow-up** in public Help and while
+signed in. You can use it without a saved bill or concierge access. Choose
+a future date and review it, then download the file in your browser or
+save or share it through the iOS or Android share sheet. Import the file
+yourself to add the event.
+
+The file is named `mintea-personal-check-in.ics`. It contains one all-day
+event titled **Personal check-in**, marked private. It contains no provider
+or bill names, account details, amounts, notes, or alarm. Anyone who can
+open the file can read it. The destination calendar controls visibility
+and reminders after import. Mintea creates the file on your device and
+keeps the check-in outside the bill and request records.
+
+## Check and track concierge requests
+
 Use **Check concierge availability** from the tracked bill’s cancellation
 or negotiation flow to check coverage. The optional free concierge starts
 disabled. Intake requires a verified, enabled provider and an on-duty

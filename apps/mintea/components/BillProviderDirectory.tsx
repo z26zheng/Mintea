@@ -27,11 +27,11 @@ export function PublicBillGuideLink({ providerId, kind }: { providerId: string; 
     void Linking.openURL(guide.url).catch(() => setError(true));
   };
   return (
-    <View className="items-start gap-1">
+    <View className="min-w-0 max-w-full items-start gap-1">
       <Pressable accessibilityRole="link" accessibilityLabel={`Official help · ${guide.title}`}
-        className={`min-h-11 flex-row items-center gap-1.5 rounded-lg px-2 py-2 ${focus}`}
+        className={`min-h-11 android:min-h-[48px] min-w-0 max-w-full flex-row items-center gap-[6px] rounded-lg px-[8px] py-[8px] ${focus}`}
         {...(Platform.OS === 'web' ? { href: guide.url, hrefAttrs: { target: '_blank', rel: 'noopener noreferrer' } } : { onPress: openGuide })}>
-        <Text className="min-w-0 shrink text-sm font-semibold text-mint-800 dark:text-mint-300">{guide.title}</Text>
+        <Text className="min-w-0 shrink text-sm font-semibold text-mint-800 dark:text-mint-300 web:[overflow-wrap:anywhere]">{guide.title}</Text>
         <DecorativeIcon name="open-outline" size={16} color={colors.accent} />
       </Pressable>
       {error ? <ErrorNotice message="Could not open the guide. Find it in the biller’s official help center." /> : null}

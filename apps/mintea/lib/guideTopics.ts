@@ -175,7 +175,7 @@ const help: readonly GuideTopic[] = [
     paragraphs: [
       'Check your bank or credit card app, your statement, or a lender you already use. Some offer a score for free. Look for the score date, the bureau and the scoring model, such as FICO Score 8 or VantageScore 3.0.',
       'A credit report lists your credit history and may omit the score. Mintea does not pull your credit file or calculate a score. You can record a score you already have in Credit center. Compare entries from the same bureau and model.',
-      'Sign in and open Credit center → Add a score. Your scores and report review dates stay private to you, even in a Family. Choose Export to download the scores and dates you entered. If you have only saved review dates, choose Export review dates. Keep the file private.',
+      'Sign in and open Credit center → Add a score. Choose the bureau, model and date shown with that score. If any are missing, ask the source before recording it. Your scores and report review dates stay private to you, even in a Family. Choose Export to download the scores and dates you entered. If you have only saved review dates, choose Export review dates. Keep the file private.',
       'To plan your next review, choose Plan a report check-in. Pick a future date, review the event and open the downloaded file in your calendar. The title is “Personal check-in”. Other people with calendar access may see it.',
     ], command: 'credit',
   },

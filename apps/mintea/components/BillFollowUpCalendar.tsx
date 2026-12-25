@@ -1,0 +1,214 @@
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { AppState, Platform, Text, View } from 'react-native';
+import { useNavigation } from 'expo-router';
+import { randomUUID } from 'expo-crypto';
+import { formatFullDate, todayIso } from '@mintea/core';
+
+import {
+  creditCheckInCalendar as personalCheckInCalendar, creditCheckInTitle as personalCheckInTitle,
+  firstCheckInDay, isFutureCheckInDay,
+} from '../lib/creditCheckInCalendar';
+import { useDeviceLock } from '../lib/deviceLock';
+import { deviceLockCoversSession } from '../lib/deviceLockState';
+import { watchBrowserFileHandoff } from '../lib/fileHandoff';
+import { canSaveFiles, saveTextFile } from '../lib/saveFile';
+import { inlineEscape, useInlineFocus } from '../lib/useInlineFocus';
+import { DateInput } from './DateInput';
+import { Button, ErrorNotice } from './ui';
+
+const detail = 'text-sm leading-5 text-ink-600 dark:text-ink-300';
+const filename = 'mintea-personal-check-in.ics';
+type Draft = { step: 'date' | 'review'; day: string };
+type Preparation = { controller: AbortController; started: boolean; resumeGeneration: number | undefined };
+
+export function BillFollowUpCalendar({ viewer, sessionScope, isCurrentSession }: {
+  viewer: string | null;
+  sessionScope?: object | undefined;
+  isCurrentSession?: (() => boolean) | undefined;
+}) {
+  const navigation = useNavigation();
+  const device = useDeviceLock();
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [saveStage, setSaveStage] = useState<'preparing' | 'handoff' | null>(null);
+  const [feedback, setFeedback] = useState('');
+  const [error, setError] = useState('');
+  const currentDraft = useRef<Draft | null>(null);
+  const access = useRef({ viewer, sessionScope });
+  const mounted = useRef(false);
+  const preparation = useRef<Preparation | null>(null);
+  const focus = useInlineFocus<'trigger' | 'date' | 'review'>();
+  const cancelFocus = focus.cancel;
+
+  const show = useCallback((next: Draft | null) => {
+    currentDraft.current = next;
+    setDraft(next);
+    setFeedback('');
+    setError('');
+  }, []);
+
+  const retire = useCallback(() => {
+    const current = preparation.current;
+    if (!current || current.started) return;
+    preparation.current = null;
+    current.controller.abort();
+    if (mounted.current) setSaveStage(null);
+  }, []);
+
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      retire();
+      cancelFocus();
+      preparation.current = null;
+    };
+  }, [cancelFocus, retire]);
+
+  useLayoutEffect(() => {
+    const stop = navigation.addListener('blur', () => { retire(); cancelFocus(); show(null); });
+    const appState = Platform.OS === 'web' ? null : AppState.addEventListener('change', (state) => {
+      if (state !== 'active') retire();
+    });
+    return () => {
+      stop();
+      appState?.remove();
+    };
+  }, [cancelFocus, navigation, retire, show]);
+
+  useLayoutEffect(() => {
+    const changed = access.current.sessionScope !== sessionScope || access.current.viewer !== viewer;
+    access.current = { viewer, sessionScope };
+    if (changed) {
+      retire();
+      cancelFocus();
+      show(null);
+    } else if (preparation.current && device && (device.appState !== 'active' || deviceLockCoversSession(device, viewer) ||
+        device.nativeResumeGeneration !== preparation.current.resumeGeneration)) retire();
+  }, [cancelFocus, device, retire, sessionScope, show, viewer]);
+
+  const today = todayIso();
+  const earliest = firstCheckInDay(today);
+  const valid = !!draft && isFutureCheckInDay(draft.day, today);
+  const saving = saveStage !== null;
+
+  function canPresent(lock = device?.getSnapshot()) {
+    const foreground = Platform.OS === 'web'
+      ? typeof document !== 'undefined' && document.visibilityState === 'visible'
+      : AppState.currentState === 'active';
+    return mounted.current && access.current.sessionScope === sessionScope && access.current.viewer === viewer &&
+      foreground && navigation.isFocused() && (isCurrentSession?.() ?? true) &&
+      (!lock || (lock.appState === 'active' && !deviceLockCoversSession(lock, viewer)));
+  }
+
+  function close() {
+    if (currentDraft.current !== draft || preparation.current?.started) return;
+    retire();
+    focus.request('trigger');
+    show(null);
+  }
+
+  function review() {
+    if (draft?.step !== 'date' || currentDraft.current !== draft || !canPresent()) return;
+    if (!isFutureCheckInDay(draft.day, todayIso())) {
+      setError('Choose a future date in YYYY-MM-DD format.');
+      return;
+    }
+    focus.request('review');
+    show({ ...draft, step: 'review' });
+  }
+
+  async function save() {
+    if (draft?.step !== 'review' || currentDraft.current !== draft || preparation.current || !canPresent()) return;
+    const latestDay = todayIso();
+    if (!isFutureCheckInDay(draft.day, latestDay)) {
+      focus.request('date');
+      show({ ...draft, step: 'date' });
+      setError('Choose a date after today.');
+      return;
+    }
+    const controller = new AbortController();
+    const operation: Preparation = { controller, started: false, resumeGeneration: device?.getSnapshot().nativeResumeGeneration };
+    preparation.current = operation;
+    setSaveStage('preparing');
+    setError('');
+    setFeedback('');
+    controller.signal.addEventListener('abort', retire, { once: true });
+    const stopWatching = Platform.OS === 'web' ? watchBrowserFileHandoff(controller) : undefined;
+    const current = () => {
+      const lock = device?.getSnapshot();
+      const ready = preparation.current === operation && !controller.signal.aborted && currentDraft.current === draft &&
+        canPresent(lock) && lock?.nativeResumeGeneration === operation.resumeGeneration && isFutureCheckInDay(draft.day, todayIso());
+      if (!ready && preparation.current === operation) retire();
+      return ready;
+    };
+    try {
+      const contents = personalCheckInCalendar(draft.day, latestDay, randomUUID(), new Date());
+      const prepared = await saveTextFile(filename, contents, 'text/calendar', current, undefined, {
+        signal: controller.signal, timeoutMs: 15_000, onHandoff() {
+          if (preparation.current !== operation) return;
+          operation.started = true;
+          setSaveStage('handoff');
+          stopWatching?.();
+        },
+      });
+      if (preparation.current !== operation || currentDraft.current !== draft || !canPresent()) return;
+      if (prepared && operation.started) setFeedback(Platform.OS === 'web'
+        ? 'Download started. Import the file into your calendar to add the event.'
+        : 'If you saved a copy, import it into your calendar to add the event.');
+      else setError('The calendar file wasn’t opened. Review the date and try again.');
+    } catch {
+      if (preparation.current === operation && currentDraft.current === draft && canPresent()) {
+        setError('Could not prepare the calendar file. Try again.');
+      }
+    } finally {
+      controller.signal.removeEventListener('abort', retire);
+      stopWatching?.();
+      if (preparation.current === operation) {
+        preparation.current = null;
+        setSaveStage(null);
+      }
+    }
+  }
+
+  if (!canSaveFiles || !earliest) return null;
+  return (
+    <View className="w-full gap-2">
+      <Button ref={focus.target('trigger')} label="Plan a calendar follow-up" variant="secondary" className="self-start" expanded={!!draft}
+        disabled={!!draft || saving} onPress={() => {
+          if (!canPresent() || currentDraft.current || preparation.current) return;
+          focus.request('date');
+          show({ step: 'date', day: '' });
+        }} />
+      {draft ? <View {...(saveStage === 'handoff' ? {} : inlineEscape(close))}
+        className="gap-3 rounded-xl border border-ink-200 p-3 dark:border-ink-800">
+        {draft.step === 'date' ? <>
+          <Text ref={focus.target('date')} tabIndex={-1} accessibilityRole="header" aria-level={3}
+            className="font-semibold text-ink-900 dark:text-ink-50">Choose a follow-up date</Text>
+          <DateInput label="Follow-up date" today={today} min={earliest} value={draft.day} returnKeyType="done"
+            onSubmitEditing={review} onChange={(day) => { if (currentDraft.current === draft) show({ ...draft, day }); }}
+            error={error || (draft.day.length === 10 && !valid ? 'Choose a future date in YYYY-MM-DD format.' : undefined)} />
+        </> : <>
+          <Text ref={focus.target('review')} tabIndex={-1} accessibilityRole="header" aria-level={3}
+            className="font-semibold text-ink-900 dark:text-ink-50">Review calendar event</Text>
+          <Text className={detail}>{`${personalCheckInTitle} · All day on ${formatFullDate(draft.day)}`}</Text>
+          <Text className={detail}>The file contains one event with a generic title. Anyone with access to the destination calendar can see the event. Import it yourself to add the check-in.</Text>
+          {!valid && !feedback ? <ErrorNotice message="Choose a date after today." /> : null}
+          {error ? <ErrorNotice message={error} /> : null}
+          {feedback ? <Text accessibilityLiveRegion="polite" aria-live="polite" className={detail}>{feedback}</Text> : null}
+        </>}
+        <View className="flex-row flex-wrap gap-2">
+          {draft.step === 'date' ? <Button label="Review check-in" disabled={!valid} onPress={review} /> : <>
+            <Button label={Platform.OS === 'web' ? 'Download calendar file' : 'Save or share calendar file'}
+              loading={saving} disabled={saving || !valid} onPress={() => void save()} />
+            <Button label="Change date" variant="ghost" disabled={saving} onPress={() => {
+              if (currentDraft.current !== draft || preparation.current) return;
+              focus.request('date');
+              show({ ...draft, step: 'date' });
+            }} />
+          </>}
+          <Button label={feedback ? 'Done' : 'Cancel follow-up'} variant="ghost" disabled={saveStage === 'handoff'} onPress={close} />
+        </View>
+      </View> : null}
+    </View>
+  );
+}

@@ -378,6 +378,35 @@ test('an ended subscription shows dated charge evidence and requires confirmatio
   assert.deepEqual(ui.log, [['charge', 'later-payment'], ['charge', 'earlier-payment'], ['clear', 'annual']]);
 });
 
+test('same-date and same-amount post-cancellation charges can each be opened', () => {
+  const ui = reviewer({ initialExpanded: 'annual' });
+  const value = { ...bill({ ended: true }), possibleChargesAfterCancellation: { count: 2, payments: [
+    { id: 'first', amountCents: 1500, date: TODAY }, { id: 'second', amountCents: 1500, date: TODAY },
+  ] } };
+  const page = ui.render({ value, ended: true });
+  assert.match(page.text, /Possible charges after cancellation/);
+  for (const position of [1, 2]) {
+    page.find('Button', `Open $15.00 charge from December 21, 2026 (${position} of 2)`).onPress();
+  }
+  assert.deepEqual(ui.log, [['charge', 'first'], ['charge', 'second']]);
+});
+
+test('an unusually high charge links to the posting without offering to adopt it', () => {
+  const ui = reviewer({ initialExpanded: 'annual' });
+  const value = { ...bill(), possiblePriceChange: undefined, possibleUnusualCharge: {
+    id: 'unusual', amountCents: 25000, date: TODAY, scheduledAmountCents: 12000,
+  } };
+  const savedAgenda = subscriptionReviewAgenda([value], [], TODAY, true);
+  const page = ui.render({ savedAgenda });
+  assert.match(page.text, /Unusually high charge.*\$250\.00.*scheduled amount is \$120\.00/);
+  assert.equal(page.find('Button', 'Review new amount'), undefined);
+  assert.equal(page.find('Button', 'Confirm new scheduled amount'), undefined);
+  page.find('Button', 'Open unusually high charge').onPress();
+  assert.deepEqual(ui.log, [['charge', 'unusual']]);
+  const partial = subscriptionReviewAgenda([value], [], TODAY, false);
+  assert.doesNotMatch(ui.render({ savedAgenda: partial, complete: false }).text, /unusually high charge/i);
+});
+
 test('completing the session review uses the original renewal identity and never writes a charge', () => {
   const ui = reviewer();
   ui.render().find('Pressable').onPress();

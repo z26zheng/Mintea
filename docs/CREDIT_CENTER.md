@@ -12,10 +12,15 @@ report. Handle identity details and report files outside Mintea. A report shows
 credit history. A credit score comes from a separate source.
 [AnnualCreditReport.com](https://www.annualcreditreport.com/)
 
-To find a score, open **Where can I find my credit score?** in Help. Check
-your lender or credit card issuer for a dated score and its source. In
-Search, type “check credit score” and choose **Credit center**. Help is also
-available when signed out.
+Choose **How to find your score** in Credit center, even if private history
+failed to load. The same Help article is available when signed out. Check
+your bank, credit card issuer or lender for a dated score. The
+[Consumer Financial Protection Bureau](https://www.consumerfinance.gov/ask-cfpb/where-can-i-get-my-credit-scores-en-316/)
+describes where to look. Opening Help sends no score or account details.
+
+**Add a score** starts with an empty date, bureau and model. Use the date on
+the source, even when you received it later. Choose **Today** only for a score
+dated today. Editing an entry keeps its existing source and date.
 
 ## Private score history and review dates
 
@@ -59,7 +64,7 @@ An approved tester can open the fictional report flow from Credit center. It sta
 | Consent | The Sandbox shows the provider’s standard authorization separately from the explanation of the fictional test. Changing the selected bureau clears consent. The local simulation has no SMS action. |
 | Verify | A challenge lasts at most five minutes and allows up to five attempts. The local code is `000000`. Spinwheel sends a real text to the approved test number and presents its [End User Agreement](https://spinwheel.io/legal/end-user-agreement) before sending. |
 | Request | The server reserves the pull before calling the provider. There is at most one request per 24 hours, including when the response is lost. Refresh reads the same request. It never initiates another pull. |
-| Review | A verified summary can include a score, report date, factors and aggregate counts. It stays separate from manually saved scores. A PDF is available only for a verified provider test file. An exported copy survives withdrawal. |
+| Review | A verified summary can include a score, report date, factors and aggregate counts. It stays separate from manually saved scores. A PDF is available only for a verified provider test file. Mintea rechecks the grant after file preparation and rechecks local access before download or sharing. Leaving the screen, locking the device or losing the session interrupts preparation. A remote change after the last server response can race the handoff. An exported copy survives withdrawal. |
 | Exit | Leaving the screen clears the visible file and codes. Choose **Revoke and close test access** to end the grant. If cleanup remains pending, use **Finish cleanup**. An open connection holds account deletion. |
 
 The client clears a report if it cannot reverify access, including after a withdrawal on another tab. The server sends private, non-cacheable responses. It persists consent, workflow and temporary provider identifiers. It does not add full files, codes, account numbers or scores from a provider to the manual journal. See the [request handler](../supabase/functions/credit-report/run.ts) and [provider adapter](../supabase/functions/credit-report/spinwheel.ts).

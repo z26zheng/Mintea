@@ -94,6 +94,12 @@ evidence before saving. It omits estimates, paid or skipped dates, and bills
 on hidden or inaccessible accounts. Changed inputs or incomplete payment
 history require a retry.
 
+The cancellation and negotiation guides offer an optional all-day calendar
+follow-up on a date you choose. It is available in signed-out Help and
+in the tracked-bill guides. Review the generic event before downloading
+or sharing the file, then import it into your calendar if you want to
+add it. [Guide calendar follow-up](../ASSISTED_BILLS.md#choose-a-calendar-follow-up)
+
 ## Subscription review
 
 - **Check the price before saving.** A repeating bill or subscription
@@ -119,9 +125,10 @@ history require a retry.
   shows date moves and possible matches. Open a date in the calendar, then
   use **Return to monthly charges** to restore the list and focus.
 - **Work the review queue.** Check later charges, overlapping schedules,
-  possible payments, price changes, and renewals. Unpaid annual renewals
-  appear in the next 90 days. The private renewal flag highlights the next
-  unpaid charge when it is due within 14 days. This is an in-app review.
+  unusually high charges, possible payments, price changes, and renewals.
+  Unpaid annual renewals appear in the next 90 days. The private renewal
+  flag highlights the next unpaid charge when it is due within 14 days.
+  This is an in-app review.
   Annual reviews can be cleared for the session. A changed date or
   schedule can require another review.
 
@@ -191,6 +198,21 @@ Migration `20261221046300` adds private price history to the plan and its
 personal archive. It starts recording from installation. Earlier price
 changes cannot be reconstructed from the current amount alone.
 
+### Review an unusually high charge
+
+With complete payment history, **Bills → Subscriptions → Review** can
+show the most recent eligible charge above twice the scheduled amount.
+The posted debit must match the account, currency, and payee and fall
+near an open due date at the current price. It must be newer than the
+subscription's recorded payments. Split debits and payments already used
+as evidence are ineligible. Competing schedules or more than one possible
+payment near the date can withhold the cue.
+
+Compare the posted and scheduled amounts and choose **Open unusually
+high charge** to inspect the original transaction. This is a read-only
+check. Ask the provider for the terms before deciding whether to edit
+the schedule.
+
 ### Record a cancellation
 
 Choose **Open cancellation guide** under Bills → Subscriptions for the
@@ -209,11 +231,21 @@ Bills, new reminder exports, and forecasts stop projecting charges from the
 effective date. Clear the record to resume Mintea's schedule after a
 fresh confirmation.
 
-A later posted charge can appear when it has one plausible canceled
-schedule and no competing active match or price claim. Review shows the
-most recent matching candidates, up to 12, with amounts, dates, the
-account, and transaction links. Check the provider's final bill or
-cancellation confirmation. A possible charge is evidence to review.
+With complete payment history, Review can show eligible posted debits
+dated on or after the effective cancellation date and near a canceled
+due date. The check uses the subscription's account and currency,
+along with a linked payment or a matching payee and an amount between
+half and twice the saved price, inclusive. A payment must point to only
+one canceled subscription and be free of recorded or plausible active
+claims. The check honors payments already rejected for the due date.
+Hidden or inaccessible accounts and pending transactions are outside
+the check.
+
+Each eligible transaction counts once. Separate charges on the same date,
+even for the same amount, keep their own links. Review shows the newest
+12 with amounts, dates, and the account when available. Check each debit
+against the provider's final bill or cancellation confirmation. This
+comparison is read-only.
 
 ## How matching works
 

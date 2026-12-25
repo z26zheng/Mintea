@@ -335,6 +335,11 @@ function ConnectionPanel({ client, scope, signal, isCurrent, disabled, onBusyCha
       {!result || result.claimState === 'pending' || (!activityAllowed && result.claimState) ? <Button label="Check connection" variant="secondary" onPress={() => void run({ action: 'status' })}
         disabled={stopped} loading={busy === 'status'} /> : null}
       {result && !result.enabled ? <Text className={detail}>SimpleFIN is currently unavailable in this workspace.</Text> : null}
+      {result && !activityAllowed && !result.claimState && !visibleNotice && !busy ? (
+        <Text accessibilityLiveRegion="polite" className={detail}>{connectionId
+          ? 'You have a saved SimpleFIN connection in this household.'
+          : 'You have no saved SimpleFIN connection in this household.'}</Text>
+      ) : null}
       {result && !activityAllowed ? <Text className={detail}>Use a statement file to import transactions on this device.</Text> : null}
       {activityAllowed && result?.enabled && !hasDestination ? (
         destinations.state === 'loading' || destinations.state === 'refreshing' ? <Text accessibilityLiveRegion="polite" className={detail}>Checking destination accounts…</Text>
