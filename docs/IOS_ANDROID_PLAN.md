@@ -49,6 +49,12 @@ testing before distribution. [Candidate verification](PRODUCT_REVIEW.md#current-
   **Keep editing** and check the values. Record a contribution, interrupt
   its reply and relaunch. Verify the receipt against the goal history
   before choosing **Done**.
+- Lose a synced goal save reply. Use **Check goal status** and verify one
+  goal. Check that **Check later** preserves the request in the same
+  login. Stop retrying a checked edit and confirm the draft survives.
+  With one contribution due, review the date before changing the plan.
+  In the simulator program, lose an activation reply and check the
+  current schedule before another action. No live transfer is involved.
 - From Overview, open **Profile** beside Search. Expect the full label
   at 320 pixels. Enlarge the text and check that the shortcuts can move
   below the title while **Profile** stays labeled. Choose **Sign out**.
@@ -677,6 +683,7 @@ when changing SDK dependencies.
 | Files | Import known CSV, OFX, QFX and CAMT.053 files, cancel the picker and verify that the selected account type and currency match. Check an interrupted confirmation. Attach a synthetic photo, retrieve it as its owner, deny another reader and reopen the saved CSV, JSON and calendar in a local viewer. |
 | Auth | Confirm sign-in, resend, recovery, invitation, authenticator enrollment and removal, device lock, cold return and expired-link handling. |
 | Bank | Exercise Sandbox Link exit, success, retry, update mode and OAuth return. Verify balances, posted changes, privacy and revocation with two members. |
+| Saved bank authorization | In the original live login, open **Bank connections**, choose **Check bank connections**, then review and finish an eligible authorization. Drop the confirmation reply, check for one saved connection and use **Refresh banks** to import. Repeat after changing the household or login and after the review expires. Those reviews must fail. [Bank recovery](roadmap/P8-connectivity.md#finish-a-saved-authorization) |
 | Recovery | Retry interrupted import, export, connection removal and deletion on a disposable test identity. Check that incomplete requests have a clear safe next step. |
 | Bill payment review | At large text sizes, open two same-day charges. Verify that the notes, date and amount distinguish them, the action buttons stay reachable, and Back exits a status check. Switch users with a choice pending. Check a saved match and its removal after reopening. |
 | Savings corrections | Open **Goal activity** and review Undo on the latest private manual contribution. Check Back or Escape, a lost reply, an intervening goal edit and an account switch. The next user must see no old goal or review. Verify that only an explicit confirmation can change the recorded total. |
@@ -688,10 +695,11 @@ when changing SDK dependencies.
 
 ## Release gates
 
-1. **Staging.** Rehearse a populated upgrade through `20261225080000` and
-   verify row access, authentication assurance, private storage and the
-   deployed Edge revision. Verify email delivery and suppression in staging
-   before enabling hosted delivery. [Release procedure](RELEASE.md)
+1. **Staging.** Rehearse a populated upgrade through all 238 migrations and
+   contract `20261225083000`. Verify the authorization cutover, row access,
+   authentication assurance, private storage and the matching Edge revision.
+   Verify email delivery and suppression in staging before enabling hosted
+   delivery. [Release procedure](RELEASE.md)
 2. **Authentication.** Confirm the hosted redirect allow-list, including the
    custom scheme and the intended callback, reset and email change paths.
    Verify the approved public web domain, invitation links, SMTP, templates

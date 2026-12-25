@@ -217,6 +217,10 @@ function DeletionReview({ resumeOnly, currentAuth }: { resumeOnly: boolean; curr
                   {preview.blockedReason === 'credit-session' ? <Button label="Open Credit center" variant="secondary" onPress={() => router.push('/credit')} /> : null}
                   {preview.blockedReason === 'savings-pending' ? <Button label="View savings goals" variant="secondary"
                     onPress={() => router.navigate({ pathname: '/(tabs)/plan', params: { section: 'goals', goalLocation: 'synced' } })} /> : null}
+                  {preview.blockedReason === 'bank-review' ? <Button label="Open Bank connections" variant="secondary"
+                    onPress={() => router.push({ pathname: '/(tabs)/settings', params: { section: 'banks', task: 'connections' } })} /> : null}
+                  {preview.blockedReason === 'bank-review' || preview.blockedReason === 'household-review' ? <Button label="Open Mintea support" variant="secondary"
+                    onPress={() => router.push('/help')} /> : null}
                   <Button label="Check again" variant="ghost" loading={review.isFetching} onPress={refreshReview} />
                   {preview.blockedReason === 'last-owner' ? <Button label="Manage family" variant="secondary" onPress={() => router.push('/family')} /> : null}
                   {preview.blockedReason === 'shared-owned-history' ? <Button label="View accounts" variant="secondary" onPress={() => router.navigate('/(tabs)/accounts')} /> : null}

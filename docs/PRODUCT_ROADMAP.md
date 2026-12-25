@@ -16,6 +16,11 @@ Session**. In the development build, the compact shortcut reads **Profile
 then choose **Switch account** or **Sign out**. Wait for sign-in to appear
 before handing over the device.
 
+**Where is Import on my phone?** Open **Activity → Actions → Import
+transactions** on a narrow phone. The same menu has Refresh and Select.
+Add, Search and Filters stay on the page. On a tablet, use the scroll
+control in the sidebar to reach more destinations. Profile stays in place.
+
 **Do I have to connect a bank?** You can use **Skip for now** at the
 top of the setup card on a phone. Use **Show account setup** to come
 back. Manual balances and file imports remain available.
@@ -24,6 +29,17 @@ back. Manual balances and file imports remain available.
 **Explore chart**. Select a day to see whether Mintea recorded a balance
 or carried one forward. Open **View values** for the dates and amounts.
 Choose **View report** on the cash flow card to check the posted entries.
+
+**Why is my bill missing from Upcoming?** Check the dates on **Due soon**.
+An annual renewal may sit outside the next 30 days. Use **Manage** for the
+full schedule. If Mintea asks you to reconnect or retry, wait for an
+updated schedule before treating the window as clear.
+
+**Where should I start with a budget?** Open **Budget** and choose **Set
+monthly cap** for an overall spending limit or **Category limit** for one
+category. On phones, the plan sits above the other tools. Test both
+choices at enlarged text sizes and check that changing orientation keeps
+your draft. [Small-screen checks](PRODUCT_REVIEW.md#daily-use-on-small-screens-december-25)
 
 **What if the bank stopped syncing?** Check **Accounts** or the bank
 in Settings. If the connection is unsupported, its owner can choose
@@ -41,15 +57,23 @@ after confirming, use **Check join status** to verify membership.
 **Where is Weekly review on a phone?** When transactions need review,
 Overview puts the queue count next to Add. Open **Tools** for **Weekly
 review**. With an empty queue, the weekly action stays on the toolbar
-where it fits. Profile and privacy remain directly accessible.
+where it fits, including a 390-pixel phone with a recorded transaction
+and standard text. Profile and privacy remain directly accessible. Use
+**Open latest 7 days in Reports** beside the current week to see the
+same dates and currency.
 
 **What happens when I return from my bank?** If the result is unclear,
 choose **Review bank connections → Check bank connections**. Check the
-saved list before starting another attempt. The earlier bank can still
-appear later. Use **Continue to connect a different bank** only for a
-different institution. The development build includes a
-[web Sandbox return and optional iOS Universal Link](roadmap/P8-connectivity.md#returning-from-bank-sign-in).
-Provider and store verification remain open.
+saved list before another attempt. If you recognize a
+[saved authorization](roadmap/P8-connectivity.md#finish-a-saved-authorization)
+and the connection is missing, finish it and use **Refresh banks** to import
+accounts and activity. A connection can still appear later. Use **Continue
+to connect a different bank** only for a different institution.
+
+An expired [web Sandbox return](roadmap/P8-connectivity.md#returning-from-bank-sign-in)
+can offer a blank statement import after a scoped check finds no exchange.
+The optional iOS Universal Link, provider handoff and signed builds still
+need verification.
 
 **What if I left Mintea open somewhere else?** Search for **Sign out
 other devices** from a device you trust. Review the account and confirm.
@@ -144,8 +168,10 @@ after changes to sign-in, navigation or saved drafts.
 | Record a refund | Use **Refund** for a new return or **Categorize as refund** on eligible posted money in. Choose the original expense category and check the preview. | Compare income, spending and net cash before and after the correction. Try Undo and verify a new credit against the same category. |
 | Explain a deposit | **Review uncategorized inflows** opens the posted credits in the displayed income figure. The category preview explains how a return changes spending. | Check a refund in Overview, Reports and a recent-income estimate. Repeat with a transfer and a budget-excluded category. |
 | Read a saved receipt | Open a saved JPEG or PNG in **Receipts** on an eligible purchase you own. Choose **Read item prices on this device**, check items and review the allocation. | Match the purchase to the cent. Verify the original attachment count and check the split in Activity and Reports. |
+| Recover an interrupted goal edit | **Check goal status** verifies a private save or removal. **Check later** keeps a new goal’s request for the same session. | Lose the reply after saving. Confirm one goal. Switch households before saving an edit and verify the new household is unchanged. |
+| Change recurring savings | Review the oldest due contribution before changing the plan. Stopping the plan preserves the history. | Try changing the amount just after midnight. Record one due date, skip the next and verify one addition. |
 | Resume a paused savings goal | Choose **Update balance** on an eligible manual account. Confirm an unchanged amount or edit it. **Manage account link** changes the source. | Test two same-day observations and another reader. Verify one observation for the date and no new transaction. |
-| Track a private request | Search for cancellation, negotiation or bill requests. Repeated requests on the same day show a time when the other labels match. | Close a fictional request without a provider outcome. The bill should stay scheduled. |
+| Track a private request | **Review bill requests** finds owner-only follow-ups behind closed cases. **Show all requests** restores history and both templates. Repeated requests show the time when other labels match. | Place an offer behind 20 closed cases. Check privacy with a second member. Close the request without a provider outcome and confirm the bill stays scheduled. |
 | Compare a quote | **Compare prices** uses a shared first year with a first charge for each plan. **Prepare to negotiate** offers a script and official billing links. | Check a moved charge and the next regular date. Verify keyboard and screen reader access, and confirm provider guidance separately. |
 | Correct a savings entry | In **Goal activity**, review the latest eligible private contribution and resulting balance before choosing Undo. The history retains the correction. | Cancel, lose a reply, change the goal from a second device and switch users in a second tab. Verify the amount changes at most once and only for its owner. |
 | Plan recurring savings | Search for **Plan recurring savings** for contribution and receipt guidance. **Test savings transfers** opens information for eligible enrolled workspaces. | Verify setup and transfer history on rebuilt clients, including the fallback to the recurring savings guide. Confirm external Sandbox separately. |
@@ -156,12 +182,25 @@ after changes to sign-in, navigation or saved drafts.
 | Undo a bill status | **Review payment** opens the matching day with the payment expanded. Undo and return to Upcoming. | Mark paid and skip a one-time bill. Check that Undo restores it to the chosen window without adding a transaction. |
 | Find and fix a mistake | Search managed bills across lists. Reveal a newly created category group. Move eligible purchases between private manual accounts. Recover the most recent eligible removal in Activity for up to ten minutes, even after closing the confirmation. The review distinguishes accounts with matching names. | Check a different bill list, a filtered category tree and an ineligible shared transaction. Confirm totals after Undo. |
 | Divide a purchase | Switch between amounts and percentages. When a draft is unfinished or rounding would change a cent, review the parts before saving. | Try an incomplete split, a negative offset and a large purchase. Confirm the saved parts still add up to the exact total. |
+| Export dated balances | **Balance history** exports all snapshots for one account with exact cents. Unknown currencies stay blank. One database snapshot checks the final file. | Change a value without adding a row. Verify that the old CSV is blocked. Close during verification and check that no file appears. Try again with an amount owed and an overpayment. Verify signs and household privacy. |
 | Take data with you | CSV rechecks the prepared rows, their labels and their tag assignments. The archive also checks for new Family attributions on included transactions. | Select each of two matching account names. Change a tag or a Family attribution after preview and verify that the stale file cannot be saved. |
 | Manage phone reminders | In a configured native build, **Settings → Access** shows this device’s notification status and checks permission again after returning from system settings. | Change permission while a retry is pending. Verify consent and actual delivery separately on a configured device. |
 
 ## What works in the development branch
 
-At `76e12f62`, the local PostgreSQL 17 upgrade through 19, 209 and 234 migrations reached contract `20261225080000`. It retained seven accounts, 303 transactions, 2,708 balance observations and the sum of balances. All 61 local API scenarios passed. Separate simulations exercised SimpleFIN, credit, bills, savings and bank callbacks. The [custom site](https://mintea-ai.app/) serves the current production project. The new client, database rollout, hosted authentication checks and signed store builds remain pending. Physical checks are deferred. [Verification log](PRODUCT_REVIEW.md#current-release-candidate)
+The current candidate requires contract `20261225083000` after 238 migrations
+and the exact matching Edge revision. The populated local upgrade passed.
+The hosted worker drain, new client, database rollout, authentication
+checks and signed store builds remain pending. Physical checks are deferred. The
+[custom site](https://mintea-ai.app/) serves the current production project.
+
+The local PostgreSQL 17 rehearsal at `74314a17` upgraded through 19,
+209, 234, 235, 236, 237 and 238 migrations. The last step retained seven accounts,
+303 transactions and 2,708 balance observations. All 61 local API
+scenarios and 15 authenticated callbacks passed. Simulations exercised
+SimpleFIN, credit, bills, savings and recovery of an interrupted bank
+authorization in the original sign-in.
+[Verification log](PRODUCT_REVIEW.md#current-release-candidate)
 
 | Area | Implemented locally | Remaining work |
 |---|---|---|
@@ -170,7 +209,7 @@ At `76e12f62`, the local PostgreSQL 17 upgrade through 19, 209 and 234 migration
 | [P2 · Reports](roadmap/P2-reports.md) | Cash flow with paired period comparisons, linked posted evidence and bank corrections applied to the original income or expense, day and week calendar, linked trend selection and numbered Sankey drilldowns, private and Family views, Ask Mintea questions about cash movements, changes by category or merchant, purchase counts and days with no recorded purchases that exclude automatic split corrections, personal report images that hide exact amounts by default, and tagged business or rental statements with CSV | Hosted saved-view recovery and withdrawal checks, more supported questions and bookkeeper review of statement exports |
 | [P3 · Budget](roadmap/P3-budgeting.md) | First-limit guidance, USD fixed and flexible limits, current-month purchase previews that open the daily cash forecast, an upcoming target calendar, exact deadlines and private funding checks, weekly pacing, cap reviews, carry on new and existing limits, exclusions, history resets, private tag caps, a savings preview, a daily allowance compared with the current plan before spending, a refill calculator and opt-in reminders for funding and due dates | Test reminders across time zones. A personal refill calculation is temporary |
 | [P4 · Bills](roadmap/P4-recurring-bills.md) | Agendas with a preview count and separate currency totals, calendar and reviewed private payment matches, monthly posted subscription spending, renewal and duplicate checks, first-year cost comparisons with separate charge dates, opt-in Family schedules, direct cancellation guidance, official provider guides and private request history | Verify posted history with changed prices, removed matches and canceled renewals, and check reminders on staging. Advisory concierge starts disabled. [Assisted bills](ASSISTED_BILLS.md) |
-| [P5 · Goals](roadmap/P5-goals.md) | Private or shared goals, linked balances, deadline pacing, contribution receipts and reviewed Undo of the latest eligible private manual contribution, private transfer receipts and debt strategy comparisons. Test-only automated schedules use synthetic accounts | Reconcile linked savings across institutions. External Dwolla Sandbox testing and all live transfer approvals remain pending. [Automated savings](AUTOMATED_SAVINGS.md) |
+| [P5 · Goals](roadmap/P5-goals.md) | Private or shared goals, linked balances, deadline pacing, interrupted save recovery, due-date checks, contribution receipts and reviewed Undo of the latest eligible private manual contribution, private transfer receipts and debt strategy comparisons. Test-only automated schedules use synthetic accounts | Reconcile linked savings across institutions. External Dwolla Sandbox testing and all live transfer approvals remain pending. [Automated savings](AUTOMATED_SAVINGS.md) |
 | [P6 · Households](roadmap/P6-family-accounts.md) | Invitation review, roles, shared summaries, withdrawable reports, named readers for eligible bills, participant-only goals, assignments, attribution, reviewed readers on account creation, owner-only visibility history, private recovery of removed accounts and a two-step exit for eligible non-owners without dependent data | Account moves between populated households, ownership transfers and more history of shared changes |
 | [P7 · Investments](roadmap/P7-investments.md) | Manual positions, reviewed CSV, cross-account overlap and allocation comparisons, private open purchase lots, statement sales with reviewed lot reconciliation and gains where basis is known, private annual sales CSV, allocation, price and quantity changes, gains on positions with known basis, checked cash-flow history, Modified Dietz, time-weighted account returns with a manually entered benchmark, and a same-currency comparison of two accounts over common verified dates | Verify partial results and access changes. Verified quotes, fund contents, benchmark feeds and provider reconciliation |
 | [P8 · Connectivity](roadmap/P8-connectivity.md) | Plaid and manual entry, first-run CSV import, reviewed single-account OFX, QFX and CAMT.053 files, a gated on-demand SimpleFIN Bridge preview, opt-in category matching, masked account labels, a choice before sending flagged descriptions, protected drafts, validation of currency, split and transfer evidence, pending-match holds, late bank and statement overlap review with Undo, balance histories, resumable setup, paged sync, owner review of removed transfer entries, automatic recovery on eligible exact reposts and reviewed split corrections | Verify late postings and provider recovery in Plaid Sandbox. Keep SimpleFIN gated pending an approved test, then validate setup, preview, cooldown and revocation. Measure coverage before another automatic aggregator |
@@ -225,7 +264,8 @@ distribution requirements.
 
 | Existing records | What to confirm before release |
 |---|---|
-| Partly upgraded database | Repeat the legacy write-guard checks at `20261221046000`, `20261221046400` and `20261221047000`. Keep publication blocked through partial upgrades, including `20261221057000`. Verify contract `20261225080000`, [Activity paging](roadmap/P1-smart-transactions.md#find-a-purchase), [private bill payment evidence](roadmap/P4-recurring-bills.md#confirm-a-posted-payment), [reviewed transaction edits](roadmap/P1-smart-transactions.md), [contribution receipts and corrections](roadmap/P5-goals.md), reviewed descriptions and bulk category recovery, [currency search permissions](RELEASE.md#rehearsal-and-verification), transfer and deletion permissions, carry, private balance observations and restoration, manual confirmations, the bill evidence guard and the matching worker revision before publishing. |
+| Partly upgraded database | Repeat the legacy write-guard checks at `20261221046000`, `20261221046400` and `20261221047000`. Keep publication blocked through partial upgrades, including `20261221057000`. Verify contract `20261225083000`, [Activity paging](roadmap/P1-smart-transactions.md#find-a-purchase), [private bill payment evidence](roadmap/P4-recurring-bills.md#confirm-a-posted-payment), [reviewed transaction edits](roadmap/P1-smart-transactions.md), [contribution receipts and corrections](roadmap/P5-goals.md), reviewed descriptions and bulk category recovery, [currency search permissions](RELEASE.md#rehearsal-and-verification), transfer and deletion permissions, carry, private balance observations and restoration, manual confirmations, the bill evidence guard and the matching worker revision before publishing. |
+| Interrupted bank authorization | Rehearse the four-worker drain on an upgraded installation, including a retry before the fence is applied. Confirm that legacy receipts are held and that a stale scope, expired review or retired Item blocks attachment. Drop a successful finish reply and check the saved connection before refreshing. [Release checks](RELEASE.md#saved-bank-authorization-checks) |
 | Statement and credit upgrade | Verify the owner, type, currency and sharing scope on each reviewed statement confirmation. Drop a successful reply and check the same request. Try requesting a SimpleFIN preview from another member’s session. Add, edit and clear one bureau review date while keeping the other bureaus intact. Try a stale date edit and a second household member. [Statement review](roadmap/P8-connectivity.md#review-a-bank-statement) · [Credit center](CREDIT_CENTER.md) |
 | Service records and deletion | Check that unresolved credit cleanup or a pending test transfer blocks deletion before bank and receipt cleanup. Retry after resolution. Change a household member or replace an account without changing the count. Require another review before unlinking a bank. Verify that another reader’s manual subscription survives with matching paused. [Credit center](CREDIT_CENTER.md) · [Assisted bills](ASSISTED_BILLS.md) · [Automated savings](AUTOMATED_SAVINGS.md) |
 | Matched bank transfers | With [transfer removal review](../supabase/migrations/20261221057000_review_removed_bank_transfers.sql), remove one side of a matched $12 transfer. Confirm that only the owner can approve, withdraw and retry. An unchanged repost should restore the match and zero both totals. A $13 repost should remain separate for review. |

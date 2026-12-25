@@ -113,9 +113,15 @@ function screen(name, limitStore, platform = 'web') {
     'react/jsx-runtime': {
       ...runtime,
       jsxs(type, props, key) {
-        const keys = props.children.flatMap((child) =>
-          React.isValidElement(child) && child.key != null ? [child.key] : []);
-        if (keys.length > 1) siblingKeys.push(keys);
+        function recordKeys(children) {
+          const keys = [];
+          for (const child of children) {
+            if (Array.isArray(child)) recordKeys(child);
+            else if (React.isValidElement(child) && child.key != null) keys.push(child.key);
+          }
+          if (keys.length) siblingKeys.push(keys);
+        }
+        recordKeys(props.children);
         return runtime.jsxs(type, props, key);
       },
     },
@@ -522,11 +528,18 @@ for (const route of ['budget', 'plan']) {
 }
 
 
-test('the current month has distinct sibling identities for the summary and the purchase draft', () => {
+test('the current purchase draft keeps its identity when the plan moves ahead of it on a phone', () => {
   const view = screen('budget');
-  view.render({ isSuccess: true, data: reader });
-  assert.ok(view.siblingKeys.some((keys) => keys.filter((key) => key.includes('2026-12-01')).length >= 2));
-  for (const keys of view.siblingKeys) assert.equal(new Set(keys).size, keys.length, keys.join(', '));
+  for (const width of [1024, 390, 768]) {
+    view.setWidth(width);
+    view.siblingKeys.length = 0;
+    view.render({ isSuccess: true, data: reader });
+    const purchase = 'purchase:2026-12-01';
+    assert.ok(view.siblingKeys.flat().includes('summary:2026-12-01'));
+    assert.deepEqual(view.siblingKeys.find((keys) => keys.includes(purchase)),
+      width < 768 ? ['budget-plan', purchase] : [purchase, 'budget-plan']);
+    for (const keys of view.siblingKeys) assert.equal(new Set(keys).size, keys.length, keys.join(', '));
+  }
 });
 
 test('Budget withholds purchase inputs while account activity is incomplete, cached or being verified', () => {

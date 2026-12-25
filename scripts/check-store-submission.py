@@ -86,6 +86,8 @@ def check_submission(args, env, run=run_check):
     run(["node", "scripts/check-store-listings.mjs"], env,
         "Store listing validation failed. Run scripts/check-store-listings.mjs for details.", 30)
     verify_artifact_digest(artifact, digest)
+    run(["node", "scripts/check-client-export.mjs", "store-site"], env,
+        "The published store pages could not be verified. Run node scripts/check-client-export.mjs store-site for details.", 20)
     if ios_bank_return:
         run(["node", "scripts/plaid-ios-association.mjs"], env,
             "The published Apple association could not be verified. Run scripts/plaid-ios-association.mjs for details.", 20)
@@ -109,7 +111,7 @@ def main():
         raise SystemExit("Could not read the upload file.") from None
     except ValueError as error:
         raise SystemExit(str(error)) from None
-    print(f"Verified {args.platform} build {args.build_number}, the approved EAS project, and the production backend.")
+    print(f"Verified {args.platform} build {args.build_number}, the approved EAS project, the published store pages, and the production backend.")
     print(f"Upload file SHA-256: {digest}")
 
 

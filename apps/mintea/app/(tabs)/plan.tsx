@@ -308,6 +308,11 @@ function Plan({ calendar }: { calendar: Calendar }) {
                   {goalLocation === 'synced' ? <Button label="Open local goals" variant="secondary" onPress={() => router.setParams({ goalLocation: 'local' })} className="self-start" /> : null}
                 </Card>
               ) : null}
+              {goalLocation === 'synced' && workspace.sync.goalEditor?.notice ? (
+                <Text accessibilityLiveRegion="polite" className="text-sm text-ink-700 dark:text-ink-200">
+                  {workspace.sync.goalEditor.notice}
+                </Text>
+              ) : null}
               {section === 'goals' && goalLocation === 'family' ? <FamilySavingsGoals userId={reader} householdId={householdId} /> : null}
               <View className={goalLocation === 'local' ? '' : 'hidden'} accessibilityElementsHidden={goalLocation !== 'local'} importantForAccessibility={goalLocation === 'local' ? 'auto' : 'no-hide-descendants'}>
                 {state && !workspace.error ? (
@@ -353,7 +358,7 @@ function Plan({ calendar }: { calendar: Calendar }) {
                 ) : !showSyncedGoals && !workspace.sync.loadError ? <Skeleton className="h-36 rounded-2xl" /> : null}
                 <View className={showSyncedGoals ? '' : 'hidden'} accessibilityElementsHidden={!showSyncedGoals} importantForAccessibility={showSyncedGoals ? 'auto' : 'no-hide-descendants'}>
                   {syncedGoalsOpened ? (
-                    <SavingsGoals goals={workspace.sync.goals} today={today} saving={workspace.sync.saving} synced
+                    <SavingsGoals goals={workspace.sync.goals} today={today} saving={workspace.sync.saving} synced goalEditor={workspace.sync.goalEditor}
                       contributionScope={workspace.sync.scope ?? undefined}
                       contributionReview={{
                         receipts: workspace.sync.receipts,

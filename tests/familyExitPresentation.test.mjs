@@ -101,3 +101,15 @@ test('a blocked separation gives useful reasons with no eligible exit control', 
   assert.equal(render().find('Button', 'Review leaving Family'), undefined);
   assert.equal(render().find('LedgerActionDialog'), undefined);
 });
+
+test('unfinished bank work links to Bank connections, support and a fresh separation check', () => {
+  const render = familyExit({
+    exit: { status: 'blocked', revision: null, blockers: ['banks'] },
+    onLeave: () => assert.fail('unfinished bank work blocks separation'),
+  });
+  render().find('Pressable').onPress();
+  const review = render();
+  assert.match(review.text, /have a bank connection or unfinished setup.*Contact Mintea support/);
+  for (const label of ['Open Bank connections', 'Open Mintea support', 'Check again']) assert.ok(review.find('Button', label));
+  assert.equal(review.find('Button', 'Review leaving Family'), undefined);
+});

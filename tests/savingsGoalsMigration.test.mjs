@@ -773,6 +773,94 @@ test('contribution history is cursor-paged, owner-only, and independent of priva
   });
 });
 
+test('scoped private goal writes lock and verify the reader and household without changing legacy replay rules', async () => {
+  await withDatabase(async (db, households) => {
+    const home = { reader: alice, household: households[alice] };
+    const outside = { reader: carol, household: households[carol] };
+    const withOtherReader = { ...home, reader: bob };
+    const withOtherHome = { ...home, household: outside.household };
+    async function save(tx, scope, { id = null, revision = null, name = 'Emergency fund' } = {}) {
+      const { rows: [goal] } = await tx.query('select * from public.save_scoped_savings_goal($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',
+        [scope.reader, scope.household, id, revision, request, name, 100_000, 20_000, 10_000, '2027-06-30']);
+      return goal;
+    }
+    const remove = (scope, goal) => db.query('select public.delete_scoped_savings_goal($1,$2,$3,$4)',
+      [scope.reader, scope.household, goal.id, goal.revision]);
+
+    const original = await db.transaction((tx) => asUser(tx, alice, async () => {
+      const goal = await save(tx, home);
+      assert.equal(goal.owner_user_id, alice);
+      assert.equal(goal.household_id, home.household);
+      const { rows: [{ locked }] } = await tx.query(`select count(distinct relation)::int as locked
+        from pg_locks where pid = pg_backend_pid() and mode = 'RowShareLock' and granted
+          and relation in ('public.profiles'::regclass, 'public.household_members'::regclass)`);
+      assert.equal(locked, 2);
+      return goal;
+    }));
+    await asUser(db, alice, async () => {
+      for (const invalid of [withOtherReader, withOtherHome, { ...home, reader: null }, { ...home, household: null }]) {
+        await assert.rejects(save(db, invalid), { code: '42501' });
+        await assert.rejects(remove(invalid, original), { code: '42501' });
+      }
+      assert.deepEqual(await save(db, home), original);
+      assert.deepEqual(await saveGoal(db), original);
+      await assert.rejects(save(db, home, { name: 'Different details for the same request' }), { code: '23505' });
+    });
+
+    await asUser(db, bob, async () => {
+      await assert.rejects(save(db, withOtherReader, { id: original.id, revision: original.revision }), { code: '40001' });
+      await assert.rejects(remove(withOtherReader, original), { code: '40001' });
+      assert.notEqual((await save(db, withOtherReader)).id, original.id);
+    });
+    const outsideGoal = await asUser(db, carol, () => save(db, outside));
+    assert.notEqual(outsideGoal.id, original.id);
+    await db.query('insert into household_members (household_id, user_id, role) values ($1,$2,\'member\')', [home.household, carol]);
+    await db.query('update profiles set household_id=$1 where id=$2', [home.household, carol]);
+    const moved = { ...outside, household: home.household };
+    const movedGoal = await asUser(db, carol, async () => {
+      await assert.rejects(save(db, outside), { code: '42501' });
+      await assert.rejects(remove(outside, outsideGoal), { code: '42501' });
+      const goal = await save(db, moved);
+      assert.notEqual(goal.id, outsideGoal.id);
+      assert.equal(goal.household_id, home.household);
+      return goal;
+    });
+    await db.query('delete from household_members where user_id=$1 and household_id=$2', [carol, home.household]);
+    await asUser(db, carol, async () => {
+      await assert.rejects(save(db, moved), { code: '42501' });
+      await assert.rejects(remove(moved, movedGoal), { code: '42501' });
+    });
+
+    await asUser(db, alice, async () => {
+      const change = { id: original.id, revision: original.revision, name: 'Renamed goal' };
+      const saved = await save(db, home, change);
+      assert.equal(saved.revision, original.revision + 1);
+      assert.equal(saved.name, change.name);
+      await assert.rejects(save(db, home, change), { code: '40001' });
+      await assert.rejects(remove(home, original), { code: '40001' });
+      await remove(home, saved);
+      await assert.rejects(remove(home, saved), { code: '40001' });
+      assert.deepEqual((await db.query('select id from savings_goals where id=$1', [saved.id])).rows, []);
+    });
+    await db.query("insert into auth.mfa_factors values ($1, 'verified')", [alice]);
+    await asUser(db, alice, async () => {
+      await assert.rejects(save(db, home), { code: '42501' });
+      await assert.rejects(remove(home, original), { code: '42501' });
+    });
+
+    for (const [signature, reader] of [
+      ['public.lock_savings_goal_edit_scope(uuid,uuid)', false],
+      ['public.save_scoped_savings_goal(uuid,uuid,uuid,integer,text,text,bigint,bigint,bigint,date)', true],
+      ['public.delete_scoped_savings_goal(uuid,uuid,uuid,integer)', true],
+    ]) {
+      const { rows: [grants] } = await db.query(`select has_function_privilege('authenticated', $1, 'EXECUTE') as reader,
+        has_function_privilege('anon', $1, 'EXECUTE') as anon, has_function_privilege('service_role', $1, 'EXECUTE') as worker`, [signature]);
+      assert.deepEqual(grants, { reader, anon: false, worker: false });
+    }
+    assert.deepEqual((await db.query('select public.mintea_release_version() as version')).rows, [{ version: '20261225083000' }]);
+  });
+});
+
 function readContributionPlan(db, goal, householdId = goal.household_id) {
   return db.query(`
     select id, cadence, amount_cents, first_due_on::text, next_due_on::text,
@@ -818,7 +906,7 @@ test('a private monthly plan rolls back to its original day number and only revi
 
       current = await latest();
       assert.equal(current.saved_cents, 25000);
-      let feb = await readContributionPlan(db, current);
+      const feb = await readContributionPlan(db, current);
       assert.equal(feb.next_due_on, '2024-02-29');
       assert.equal(feb.due_count, jan.due_count - 1);
       assert.equal(feb.recorded_count, 1);
@@ -833,13 +921,15 @@ test('a private monthly plan rolls back to its original day number and only revi
       for (const key of ['id', 'cadence', 'amount_cents', 'first_due_on', 'next_due_on', 'last_resolved_on', 'recorded_count']) {
         assert.equal(afterEstimate[key], feb[key], key);
       }
-      await saveContributionPlan(db, current, 'monthly', 3000, '2024-01-31');
-      await assert.rejects(resolveContributionPlan(db, current, feb, false), /goal changed/i);
-      current = await latest();
-      feb = await readContributionPlan(db, current);
+      await assert.rejects(saveContributionPlan(db, current, 'monthly', 3000, '2024-01-31'), { code: '55000' });
+      await assert.rejects(saveContributionPlan(db, current, 'biweekly', 2500, '2024-01-31'), { code: '55000' });
+      await assert.rejects(saveContributionPlan(db, current, 'monthly', 2500, '2024-03-01'), { code: '55000' });
+      await saveContributionPlan(db, current, 'monthly', 2500, '2024-01-31');
+      assert.equal((await latest()).revision, current.revision);
+      assert.deepEqual(await readContributionPlan(db, current), afterEstimate);
       assert.equal(feb.id, jan.id);
       assert.equal(feb.next_due_on, '2024-02-29');
-      assert.equal(feb.amount_cents, 3000);
+      assert.equal(feb.amount_cents, 2500);
       assert.equal(await resolveContributionPlan(db, current, feb, false), false);
       assert.equal(await resolveContributionPlan(db, current, feb, false), false);
 
@@ -853,8 +943,15 @@ test('a private monthly plan rolls back to its original day number and only revi
 
       // Corrections never undo a decision or let a retry restore the old total.
       const corrected = await saveGoal(db, { id: current.id, revision: current.revision, saved: 23000 });
-      await assert.rejects(saveContributionPlan(db, corrected, 'weekly', 1200, '2024-02-29'), /after the last reviewed occurrence/);
-      await saveContributionPlan(db, corrected, 'biweekly', 1200, '2024-03-01');
+      await assert.rejects(saveContributionPlan(db, corrected, 'biweekly', 1200, '2024-03-01'), { code: '55000' });
+      await saveContributionPlan(db, corrected, null, null, null);
+      const stopped = await latest();
+      assert.equal((await readContributionPlan(db, stopped)).id, null);
+      assert.equal((await readContributionPlan(db, stopped)).last_resolved_on, '2024-02-29');
+      assert.equal(stopped.saved_cents, 23000);
+      await assert.rejects(resolveContributionPlan(db, stopped, march, true), /next due date/);
+      await assert.rejects(saveContributionPlan(db, stopped, 'weekly', 1200, '2024-02-29'), /after the last reviewed occurrence/);
+      await saveContributionPlan(db, stopped, 'biweekly', 1200, '2024-03-01');
       const replacement = await latest();
       const biweekly = await readContributionPlan(db, replacement);
       assert.notEqual(biweekly.id, jan.id);
@@ -875,7 +972,7 @@ test('a private monthly plan rolls back to its original day number and only revi
         due_on, amount_cents, recorded: contribution_id !== null,
       })), [
         { due_on: '2024-01-31', amount_cents: 2500, recorded: true },
-        { due_on: '2024-02-29', amount_cents: 3000, recorded: false },
+        { due_on: '2024-02-29', amount_cents: 2500, recorded: false },
         { due_on: '2024-03-01', amount_cents: 1200, recorded: true },
       ]);
       const byId = new Map(contributions.map((entry) => [entry.id, entry]));
@@ -913,17 +1010,35 @@ test('weekly due dates stay open while linked, and future dates and lower-assura
   await withDatabase(async (db, households) => {
     const household = households[alice];
     const account = await seedSavingsAccount(db, household, alice);
+    await db.query(`
+      update households
+      set timezone = case when (clock_timestamp() at time zone 'UTC')::time < time '10:00'
+        then 'Etc/GMT+12' else 'Pacific/Kiritimati' end
+      where id = $1
+    `, [household]);
     const goal = await asUser(db, alice, async () => {
       const created = await saveGoal(db);
       const latest = () => db.query('select * from savings_goals where id = $1', [created.id]).then(({ rows: [goal] }) => goal);
-      await saveContributionPlan(db, created, 'weekly', 500, '9999-12-31');
+      const { reporting_date: today } = await readContributionPlan(db, created);
+      const { rows: [{ tomorrow, last_week, next_week }] } = await db.query(`
+        select ($1::date + 1)::text as tomorrow, ($1::date - 7)::text as last_week, ($1::date + 7)::text as next_week
+      `, [today]);
+      await saveContributionPlan(db, created, 'weekly', 500, tomorrow);
       let current = await latest();
       const future = await readContributionPlan(db, current);
       assert.equal(future.due_count, 0);
       await assert.rejects(resolveContributionPlan(db, current, future, true), /next due date/);
-      await saveContributionPlan(db, current, 'weekly', 500, '2025-01-01');
+      await saveContributionPlan(db, current, 'weekly', 700, tomorrow);
+      current = await latest();
+      const editedFuture = await readContributionPlan(db, current);
+      assert.equal(editedFuture.id, future.id);
+      assert.equal(editedFuture.next_due_on, tomorrow);
+      assert.equal(editedFuture.amount_cents, 700);
+
+      await saveContributionPlan(db, current, 'weekly', 500, last_week);
       current = await latest();
       const open = await readContributionPlan(db, current);
+      assert.equal(open.due_count, 2);
       await assign(db, current, account.id);
       current = await latest();
       const paused = await readContributionPlan(db, current);
@@ -938,15 +1053,28 @@ test('weekly due dates stay open while linked, and future dates and lower-assura
       current = await latest();
       const unlinked = await readContributionPlan(db, current);
       assert.equal(unlinked.linked, false);
-      assert.equal(unlinked.next_due_on, '2025-01-01');
+      assert.equal(unlinked.next_due_on, last_week);
       assert.equal(await resolveContributionPlan(db, current, unlinked, true), true);
       current = await latest();
-      assert.equal((await readContributionPlan(db, current)).next_due_on, '2025-01-08');
+      const dueToday = await readContributionPlan(db, current);
+      assert.equal(dueToday.next_due_on, today);
+      assert.equal(dueToday.due_count, 1);
+      await assert.rejects(saveContributionPlan(db, current, 'weekly', 700, last_week), { code: '55000' });
+      assert.equal(await resolveContributionPlan(db, current, dueToday, false), false);
+
+      current = await latest();
+      assert.equal((await readContributionPlan(db, current)).next_due_on, next_week);
+      await saveContributionPlan(db, current, 'weekly', 700, last_week);
+      current = await latest();
+      const later = await readContributionPlan(db, current);
+      assert.equal(later.id, open.id);
+      assert.equal(later.next_due_on, next_week);
+      assert.equal(later.amount_cents, 700);
 
       await saveContributionPlan(db, current, null, null, null);
       current = await latest();
       assert.equal((await readContributionPlan(db, current)).id, null);
-      assert.equal((await readContributionPlan(db, current)).last_resolved_on, '2025-01-01');
+      assert.equal((await readContributionPlan(db, current)).last_resolved_on, today);
       assert.equal(await resolveContributionPlan(db, current, unlinked, true), true);
       assert.equal((await latest()).saved_cents, 20500);
       return current;

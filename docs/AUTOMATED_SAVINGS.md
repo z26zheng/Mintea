@@ -34,6 +34,13 @@ binding for a different account requires a new authorization. Changes to the
 goal's account link pause the schedule. If the review expires, return to the
 editable draft and review it again before authorizing.
 
+A schedule request stops waiting after 15 seconds. If activation, pause,
+resume or revocation is unconfirmed, choose **Check current schedule**.
+Review the result before taking another action. A timeout does not cancel
+a submitted request. A late response cannot overwrite a newer check.
+Closing a review discards consent. Review the current terms again before
+authorizing another schedule.
+
 To change a schedule, revoke it and select **Set up new schedule**. The new
 draft carries over the previous amount, checking reserve, cadence and usable
 dates. Enter a new maximum total, select a checking account if several are

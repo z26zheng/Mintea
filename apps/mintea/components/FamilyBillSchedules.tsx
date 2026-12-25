@@ -41,16 +41,16 @@ function recipientName(recipient: FamilyReportRecipient) {
   return recipient.display_name ?? recipient.email ?? '';
 }
 
-export function FamilyBillSchedules({ focused, disabled }: { focused: boolean; disabled: boolean }) {
+export function FamilyBillSchedules({ compact = false, focused, disabled }: { compact?: boolean; focused: boolean; disabled: boolean }) {
   const { client, session } = useAuth();
   const profile = useQuery({ ...profileQuery(client), enabled: Boolean(session) });
   if (!session || !profile.isSuccess || profile.isPaused || profile.data.id !== session.user.id) return null;
   return <FamilyBillSection key={`${session.user.id}:${profile.data.household_id}`} client={client}
-    readerId={session.user.id} householdId={profile.data.household_id} focused={focused} disabled={disabled} />;
+    readerId={session.user.id} householdId={profile.data.household_id} compact={compact} focused={focused} disabled={disabled} />;
 }
 
-function FamilyBillSection({ client, readerId, householdId, focused, disabled }: {
-  client: MinteaClient; readerId: string; householdId: string; focused: boolean; disabled: boolean;
+function FamilyBillSection({ client, readerId, householdId, compact, focused, disabled }: {
+  client: MinteaClient; readerId: string; householdId: string; compact: boolean; focused: boolean; disabled: boolean;
 }) {
   const cache = useQueryClient();
   const { colors } = useTheme();
@@ -169,8 +169,8 @@ function FamilyBillSection({ client, readerId, householdId, focused, disabled }:
     ? shareRows.find((share) => share.id === step.id && share.mine === (step.kind === 'withdraw')) : undefined;
 
   return (
-    <View className="self-start">
-      <Button ref={trigger} label="Family bills" variant="secondary" disabled={disabled} onPress={() => {
+    <View className={compact ? 'min-w-11 flex-1' : 'self-start'}>
+      <Button ref={trigger} label="Family bills" variant="secondary" className={compact ? 'flex-1 !px-2' : undefined} disabled={disabled} onPress={() => {
         clearDecision(listStep);
         setEpoch((previous) => previous + 1);
         setOpened(true);

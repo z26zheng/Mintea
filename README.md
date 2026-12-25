@@ -20,7 +20,8 @@ and JSON exports are included in the development branch.
 
 ## What the development candidate includes
 
-The current development candidate requires schema contract `20261225080000`.
+The current development candidate requires schema contract `20261225083000`
+after 238 migrations and the matching Edge revision before publication.
 The [Activity search migration](supabase/migrations/20261225060000_find_activity_by_words.sql)
 uses PostgreSQL 17's built-in Unicode support. Hosted verification,
 physical-device checks and signed store distribution are pending.
@@ -30,6 +31,9 @@ physical-device checks and signed store distribution are pending.
   CSV, OFX, QFX and CAMT.053 files. Review the destination and duplicate or pending
   matches before importing posted transactions. SimpleFIN Bridge is a
   disabled-by-default, on-demand preview for users with existing Bridge access.
+- **[Bank connections](docs/roadmap/P8-connectivity.md#finish-a-saved-authorization)**
+  can finish an eligible saved Plaid authorization in the original sign-in.
+  After confirming the connection, use **Refresh banks** to import accounts and activity.
 - **[Activity](docs/roadmap/P1-smart-transactions.md#find-a-purchase)** shows
   newer recorded purchases first within each transaction date. Splits keep
   the original purchase’s place in the list. Search for `coffee seattle` to
@@ -43,8 +47,10 @@ physical-device checks and signed store distribution are pending.
   payments, inspect verified subscription spending by month and use
   cancellation guides. Concierge intake starts disabled.
 - **[Goals](docs/roadmap/P5-goals.md)** tracks savings against linked balances
-  or recorded contributions. Review Undo for the latest eligible private
-  contribution in Goal activity. Automated schedules are restricted to tests.
+  or recorded contributions. Check an interrupted goal save before retrying.
+  Record or skip amounts already due before changing a contribution plan.
+  Goal activity supports Undo for the latest eligible private contribution.
+  Automated schedules are restricted to tests.
 - **[Investments](docs/roadmap/P7-investments.md#compare-account-returns)**
   compares time-weighted returns on two eligible accounts using verified
   balance and cash-flow records for the same dates and currency.
@@ -292,7 +298,7 @@ every connected account. The following Deno functions handle the bank connection
 | Function | Does |
 |---|---|
 | `plaid-link-token` | Creates the Link token (and update-mode tokens for re-auth) |
-| `plaid-exchange` | Trades the public token for an access token, imports accounts |
+| `plaid-exchange` | Exchanges the public token, stages the grant, saves the connection and handles reviewed recovery. A normal Link success also attempts initial sync. |
 | `plaid-sync` | `/transactions/sync` plus cooldown-guarded real-time balances |
 | `plaid-webhook` | Syncs transactions and free cached balance snapshots |
 | `plaid-remove` | Disconnects an Item |

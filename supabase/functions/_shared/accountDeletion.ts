@@ -5,12 +5,16 @@ export type DeletionBlocker =
   | 'another-deletion'
   | 'inconsistent-ownership'
   | 'savings-pending'
-  | 'credit-session';
+  | 'credit-session'
+  | 'bank-review'
+  | 'household-review';
 
 export const deletionBlockedMessage: Record<DeletionBlocker, string> = {
   'scope-changed': 'Mintea couldn’t confirm your deletion details. Review them again before confirming.',
   'savings-pending': 'A savings transfer is awaiting confirmation. Check transfer activity in Goals before deleting your account.',
   'credit-session': 'Close temporary report access in Credit center and wait for cleanup before deleting this account.',
+  'bank-review': 'Check Bank connections for an unfinished setup. Contact Mintea support if you can’t resolve it there, then review deletion again.',
+  'household-review': 'This household needs review before it can be deleted. Contact Mintea support.',
   'last-owner': 'Make another member a family owner before deleting your account.',
   'shared-owned-history': 'You own shared accounts or history. Resolve ownership of those accounts before deleting your account.',
   'another-deletion': 'Another account deletion is in progress for this family. Try again shortly.',

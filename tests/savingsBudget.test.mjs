@@ -10,8 +10,10 @@ const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
 } });
 const { recordedSavingsForBudget, savingsBudgetAllocation, savingsBudgetMonthOffset, savingsBudgetTotals } = await import(source);
 const {
-  acknowledgeSavingsContribution, checkSavingsContribution, fetchReviewedSavingsContributionActivity, fetchReviewedSavingsContributions, fetchSyncedSavingsGoals,
-  listUnreadSavingsContributions, recordReviewedSavingsContribution, reverseReviewedSavingsContribution,
+  acknowledgeSavingsContribution, checkSavingsContribution, checkSyncedSavingsGoal, deleteSyncedSavingsGoal,
+  fetchReviewedSavingsContributionActivity, fetchReviewedSavingsContributions, fetchSyncedSavingsGoals,
+  listUnreadSavingsContributions, recordReviewedSavingsContribution, reverseReviewedSavingsContribution, saveSyncedSavingsGoal,
+  verifySavingsGoalWorkspace,
 } = await import(savingsDb);
 hooks.deregister();
 
@@ -427,4 +429,83 @@ test('synced goals reject a funding snapshot from a different goal revision or h
   for (const latest of [[], [{ id: goal.id, revision: 3 }], [{ id: 'other-goal', revision: 2 }]]) {
     await assert.rejects(fetchSyncedSavingsGoals(clientFor(latest), scope, controller.signal), /Savings goals changed/);
   }
+});
+
+test('goal edits pass the abort signal, disable transport retries and bind save results to the reviewed workspace', async () => {
+  const signal = new AbortController().signal;
+  const scope = { userId: 'owner', householdId: 'home' };
+  const goal = { id: 'goal-original-request', name: 'Repairs', targetCents: 10_000, savedCents: 500, monthlyCents: 200, targetDate: null };
+  const row = { id: 'saved', owner_user_id: 'owner', household_id: 'home', create_request_id: goal.id,
+    name: goal.name, target_cents: 10_000, saved_cents: 500, monthly_cents: 200, target_date: null, revision: 1 };
+  const calls = [];
+  function client(result, error = null) {
+    return { rpc(name, args) {
+      calls.push([name, args]);
+      return {
+        retry(enabled) { assert.equal(enabled, false); return this; },
+        abortSignal(actual) {
+          assert.equal(actual, signal);
+          return name.startsWith('delete_') ? { data: null, error } : this;
+        },
+        single: async () => ({ data: result, error }),
+      };
+    } };
+  }
+  assert.equal((await saveSyncedSavingsGoal(client(row), goal, signal, scope)).id, 'saved');
+  await assert.rejects(saveSyncedSavingsGoal(client({ ...row, household_id: 'elsewhere' }), goal, signal, scope),
+    /verify the saved goal/);
+  await deleteSyncedSavingsGoal(client(null), 'saved', 1, signal, scope);
+  const editorArgs = {
+    p_reader_id: 'owner', p_household_id: 'home', p_goal_id: null, p_revision: null,
+    p_request_id: goal.id, p_name: goal.name, p_target_cents: 10_000, p_saved_cents: 500,
+    p_monthly_cents: 200, p_target_date: null,
+  };
+  assert.deepEqual(calls[0], ['save_scoped_savings_goal', editorArgs]);
+  assert.deepEqual(calls.at(-1), ['delete_scoped_savings_goal', {
+    p_reader_id: 'owner', p_household_id: 'home', p_goal_id: 'saved', p_revision: 1,
+  }]);
+  await assert.rejects(saveSyncedSavingsGoal(client(null, { code: 'PGRST202', message: 'Missing scoped save' }), goal, signal, scope),
+    { code: 'PGRST202' });
+  await assert.rejects(deleteSyncedSavingsGoal(client(null, { code: 'PGRST202', message: 'Missing scoped delete' }), 'saved', 1, signal, scope),
+    { code: 'PGRST202' });
+  assert.deepEqual(calls.map(([name]) => name), [
+    'save_scoped_savings_goal', 'save_scoped_savings_goal', 'delete_scoped_savings_goal',
+    'save_scoped_savings_goal', 'delete_scoped_savings_goal',
+  ]);
+  await saveSyncedSavingsGoal(client(row), goal, signal);
+  await deleteSyncedSavingsGoal(client(null), 'saved', 1, signal);
+  const { p_reader_id, p_household_id, ...legacyArgs } = editorArgs;
+  assert.deepEqual(calls.slice(-2), [
+    ['save_savings_goal', legacyArgs], ['delete_savings_goal', { p_goal_id: 'saved', p_revision: 1 }],
+  ]);
+});
+
+test('checking goal status reads a scoped goal directly and requires a current workspace', async () => {
+  const signal = new AbortController().signal;
+  const scope = { userId: 'owner', householdId: 'home' };
+  const calls = [];
+  const client = {
+    from(table) {
+      const filters = [];
+      calls.push([table, filters]);
+      return {
+        select() { return this; },
+        eq(...filter) { filters.push(filter); return this; },
+        abortSignal(actual) { assert.equal(actual, signal); return this; },
+        maybeSingle: async () => ({ data: table === 'savings_goals' ? null : { household_id: table === 'profiles' ? profileHousehold : 'home' }, error: null }),
+      };
+    },
+  };
+  let profileHousehold = 'home';
+  await verifySavingsGoalWorkspace(client, scope, signal);
+  assert.equal(await checkSyncedSavingsGoal(client, scope, { id: 'original-request', created: true }, signal), null);
+  assert.equal(await checkSyncedSavingsGoal(client, scope, { id: 'goal', created: false }, signal), null);
+  assert.deepEqual(calls, [
+    ['profiles', [['id', 'owner']]],
+    ['household_members', [['user_id', 'owner'], ['household_id', 'home']]],
+    ['savings_goals', [['household_id', 'home'], ['owner_user_id', 'owner'], ['create_request_id', 'original-request']]],
+    ['savings_goals', [['household_id', 'home'], ['owner_user_id', 'owner'], ['id', 'goal']]],
+  ]);
+  profileHousehold = 'other-home';
+  await assert.rejects(verifySavingsGoalWorkspace(client, scope, signal), /Verify your savings workspace/);
 });

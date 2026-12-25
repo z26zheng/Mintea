@@ -29,6 +29,7 @@ function bankAction(file, component) {
   let statusReply = async () => 'none';
   const makeExchangeStore = () => ({
     read: () => exchangeReview,
+    getRevision: () => 0,
     observe: (_, status) => {
       if (status !== 'none') exchangeReview = { phase: status === 'pending' ? 'pending' : 'unconfirmed' };
       return exchangeReview;
@@ -91,7 +92,9 @@ function bankAction(file, component) {
       return { client, sessionScope, session: { user: { id: 'reader' } }, isCurrentSession: () => scope === sessionScope };
     } },
     '../../lib/requestDeadline': deadlines,
-    '../../lib/usePlaidConnect': { usePlaidExchangeReview: () => ({ review: exchangeReview, checkStatus: statusReply, store: exchangeStore }) },
+    '../../lib/usePlaidConnect': { plaidExchangeReviewBusy: (review) => review?.phase === 'exchanging' || review?.phase === 'recovering',
+      usePlaidExchangeReview: () => ({ review: exchangeReview, checkStatus: statusReply, store: exchangeStore }) },
+    './SavedBankAuthorization': { SavedBankAuthorization: 'SavedBankAuthorization', bankConnectionSnapshot: JSON.stringify },
     '../../lib/routeModal': { useRouteModal: () => (...args) => routes.push(args) },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../ui': { Button: 'Button', Card: 'Card', Divider: 'Divider', ErrorNotice: 'ErrorNotice', Skeleton: 'Skeleton' },
@@ -182,12 +185,14 @@ test('a saving exchange also blocks statement import from Settings and stale pre
   const action = (topic) => bank.find({ topic, phoneDrafts: {} }, 'Button', 'Import statements');
   const previous = action('connections');
   assert.equal(previous.disabled, false);
-  bank.setExchangeReview({ phase: 'exchanging' });
-  previous.onPress();
-  for (const topic of ['connections', 'connect', null]) {
-    const blocked = action(topic);
-    assert.equal(blocked.disabled, true);
-    blocked.onPress();
+  for (const phase of ['exchanging', 'recovering']) {
+    bank.setExchangeReview({ phase });
+    previous.onPress();
+    for (const topic of ['connections', 'connect', null]) {
+      const blocked = action(topic);
+      assert.equal(blocked.disabled, true);
+      blocked.onPress();
+    }
   }
   assert.deepEqual(bank.routes, []);
   bank.setExchangeReview({ phase: 'unconfirmed' });
@@ -264,6 +269,8 @@ test('Bank Settings discovers pending evidence without a local operation and off
   await flush();
   assert.equal(checks, 1);
   assert.equal(bank.exchangeReview().phase, 'pending');
+  assert.deepEqual(bank.find(props, 'SavedBankAuthorization').check.snapshot, '[]');
+  assert.equal(bank.find(props, 'SavedBankAuthorization').ready, true);
   action('Continue to connect a different bank').onPress();
   assert.equal(bank.exchangeReview().differentBank, 'pending');
   assert.deepEqual(topics, ['connect']);

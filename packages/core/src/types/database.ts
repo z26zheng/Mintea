@@ -1869,6 +1869,21 @@ export type Database = {
         };
         Returns: SavingsGoalRow[];
       };
+      save_scoped_savings_goal: {
+        Args: {
+          p_reader_id: string;
+          p_household_id: string;
+          p_goal_id: string | null;
+          p_revision: number | null;
+          p_request_id: string;
+          p_name: string;
+          p_target_cents: number;
+          p_saved_cents: number;
+          p_monthly_cents: number;
+          p_target_date: string | null;
+        };
+        Returns: SavingsGoalRow[];
+      };
       list_savings_contributions: {
         Args: { p_household_id: string; p_after_id: string | null; p_limit: number; p_goal_id: string | null };
         Returns: SavingsContributionRow[];
@@ -1989,6 +2004,10 @@ export type Database = {
       };
       delete_savings_goal: {
         Args: { p_goal_id: string; p_revision: number };
+        Returns: void;
+      };
+      delete_scoped_savings_goal: {
+        Args: { p_reader_id: string; p_household_id: string; p_goal_id: string; p_revision: number };
         Returns: void;
       };
       list_savings_funding_accounts: { Args: Record<string, never>; Returns: SavingsFundingAccountRow[] };
@@ -2276,6 +2295,13 @@ export type Database = {
       save_manual_balance_history: {
         Args: { p_account_id: string; p_currency: string; p_entries: Json };
         Returns: { added: number; corrected: number }[];
+      };
+      verify_balance_history_export: {
+        Args: {
+          p_reader_id: string; p_household_id: string; p_account_id: string;
+          p_expected_updated_at: string; p_is_asset: boolean;
+        };
+        Returns: Json;
       };
       confirm_manual_account_balance: {
         Args: {

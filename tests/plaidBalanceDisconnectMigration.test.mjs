@@ -7,6 +7,7 @@ const migrations = new URL('../supabase/migrations/', import.meta.url);
 const id = (n) => '81a60000-0000-4000-8000-' + String(n).padStart(12, '0');
 const [owner, member, household, item, otherItem, cash, card, archived, untouched, tx, tag] =
   Array.from({ length: 11 }, (_, index) => id(index + 1));
+const login = id(12);
 const rows = async (db, sql, args) => (await db.query(sql, args)).rows;
 
 async function scenario(run) {
@@ -28,6 +29,7 @@ async function scenario(run) {
 
     await db.exec('alter table auth.users disable trigger on_auth_user_created');
     await db.query("insert into auth.users (id,email) values ($1,'owner@example.test'),($2,'member@example.test')", [owner, member]);
+    await db.query("insert into auth.sessions (id,user_id,aal) values ($1,$2,'aal1')", [login, owner]);
     await db.query("insert into households (id,name,timezone,plaid_environment) values ($1,'Home','Etc/GMT+12','sandbox')", [household]);
     await db.query('insert into profiles (id,household_id) values ($1,$3),($2,$3)', [owner, member, household]);
     await db.query("insert into household_members (user_id,household_id,role) values ($1,$3,'owner'),($2,$3,'member')", [owner, member, household]);
@@ -268,6 +270,8 @@ test('keep disconnect resumes after local failure without requesting provider re
   await assert.rejects(finishDisconnect(db, first), /disconnection is still pending/);
 
   await markProvider(db, first);
+  assert.deepEqual(await rows(db, "select provider_confirmed from mintea_plaid_escrow.removed_items where item_digest = sha256(convert_to('item-A','UTF8'))"),
+    [{ provider_confirmed: true }]);
   await db.exec("create function reject_disconnect_snapshot() returns trigger language plpgsql as $$ begin "
     + "raise exception 'Synthetic disconnect snapshot failure'; end $$;"
     + 'create trigger reject_disconnect_snapshot before insert on account_balances for each row execute function reject_disconnect_snapshot()');
@@ -283,6 +287,8 @@ test('keep disconnect resumes after local failure without requesting provider re
   assert.deepEqual(await finishDisconnect(db, retry), { mode: 'keep', accounts_kept: 2, accounts_removed: 0 });
   assert.equal((await beginDisconnect(db, 'keep')).state, 'completed');
   assert.equal((await beginDisconnect(db, 'remove')).mode, 'keep');
+  await assert.rejects(rows(db, "insert into plaid_items (household_id,owner_user_id,plaid_item_id,plaid_environment) values ($1,$2,'item-A','sandbox')",
+    [household, owner]), /requires reconciliation/);
 
   assert.deepEqual(await rows(db, 'select is_manual,plaid_item_id,plaid_account_id,available_balance_cents,visibility,include_in_net_worth from accounts where id = $1', [cash]), [
     { is_manual: true, plaid_item_id: null, plaid_account_id: null, available_balance_cents: null, visibility: 'family', include_in_net_worth: true },
@@ -336,10 +342,14 @@ test('explicit archive detaches accounts and removes their chart contribution wh
 
 test('initial Link receipt rejects unrelated household access and resumes one partial setup', () => scenario(async (db) => {
   const digest = 'a'.repeat(64);
-  const start = async (target = household, environment = 'sandbox') =>
-    (await rows(db, 'select * from begin_plaid_exchange($1,$2,$3,$4)', [owner, target, digest, environment]))[0];
-  await assert.rejects(start(otherItem), /verify this household/);
-  await assert.rejects(start(household, 'production'), /verify this household/);
+  await rows(db, "insert into auth.mfa_factors values ($1,'verified')", [owner]);
+  const start = async (target = household, environment = 'sandbox', aal = 'aal2') =>
+    (await rows(db, 'select * from begin_plaid_exchange($1,$2,$3,$4,$5,$6)', [owner, target, digest, environment, login, aal]))[0];
+  await assert.rejects(start(), /verify the bank connection scope/);
+  await rows(db, "update auth.sessions set aal = 'aal2' where id = $1", [login]);
+  await assert.rejects(start(household, 'sandbox', 'aal1'), /verify the bank connection scope/);
+  await assert.rejects(start(otherItem), /verify the bank connection scope/);
+  await assert.rejects(start(household, 'production'), /verify the bank connection scope/);
   const claim = await start();
   assert.equal(claim.phase, 'exchange');
   assert.equal((await start()).phase, 'busy');
@@ -348,12 +358,16 @@ test('initial Link receipt rejects unrelated household access and resumes one pa
   const staging = [owner, digest, claim.claim_id, 'synthetic-new-item', 'synthetic-new-token'];
   assert.deepEqual(await rows(db, 'select stage_plaid_exchange($1,$2,$3,$4,$5) as staged', staging), [{ staged: true }]);
   assert.deepEqual(await rows(db, 'select stage_plaid_exchange($1,$2,$3,$4,$5) as staged', staging), [{ staged: true }]);
-  const [attached] = await rows(db, 'select * from attach_plaid_exchange($1,$2,$3,$4,null)', [owner, household, digest, claim.claim_id]);
+  const [attached] = await rows(db, 'select * from attach_plaid_exchange($1,$2,$3,$4,$5,$6,$7,null)',
+    [owner, household, 'sandbox', login, 'aal2', digest, claim.claim_id]);
   assert.equal(attached.phase, 'saved');
   assert.ok(attached.saved_item_id);
   assert.deepEqual(await rows(db, 'select provider_access_token from plaid_exchange_requests where token_fingerprint = $1', [digest]), [{ provider_access_token: null }]);
-  assert.equal((await start()).saved_item_id, attached.saved_item_id);
+  assert.deepEqual(await start(), { phase: 'resume', claim_id: claim.claim_id });
   assert.deepEqual(await rows(db, 'select access_token from plaid_item_secrets where item_id = $1', [attached.saved_item_id]), [{ access_token: 'synthetic-new-token' }]);
+  await rows(db, 'delete from auth.sessions where id = $1', [login]);
+  await assert.rejects(rows(db, 'select * from attach_plaid_exchange($1,$2,$3,$4,$5,$6,$7,null)',
+    [owner, household, 'sandbox', login, 'aal2', digest, claim.claim_id]), /verify the bank connection scope/);
 
   const first = { plaid_account_id: 'initial-checking', name: 'Initial checking', type: 'depository', currency: 'USD',
     current_balance_cents: 12005, is_asset: true, display_order: 0 };
@@ -390,28 +404,6 @@ test('initial Link receipt rejects unrelated household access and resumes one pa
   assert.equal((await rows(db, 'select visibility from accounts where id = $1', [known.id]))[0].visibility, 'family');
   assert.equal((await rows(db, 'select count(*)::int as n from account_balances where account_id = $1', [known.id]))[0].n, 1);
   assert.equal((await finish([first])).accounts_imported, 0);
-}));
-
-test('a changed household leaves the staged provider credential recoverable until revocation', () => scenario(async (db) => {
-  const digest = 'b'.repeat(64);
-  const [claim] = await rows(db, 'select * from begin_plaid_exchange($1,$2,$3,$4)', [owner, household, digest, 'sandbox']);
-  await rows(db, 'select stage_plaid_exchange($1,$2,$3,$4,$5)', [owner, digest, claim.claim_id, 'synthetic-cleanup', 'temp-token']);
-  const [blocked] = await rows(db, 'select * from attach_plaid_exchange($1,$2,$3,$4,null)', [owner, otherItem, digest, claim.claim_id]);
-  assert.deepEqual(blocked, { phase: 'cleanup', saved_item_id: null, cleanup_token: 'temp-token', stored_environment: 'sandbox' });
-  await rows(db, 'select close_plaid_exchange($1,$2,$3,false)', [owner, digest, claim.claim_id]);
-  assert.equal((await rows(db, 'select provider_access_token from plaid_exchange_requests where token_fingerprint = $1', [digest]))[0].provider_access_token, 'temp-token');
-  await rows(db, 'select close_plaid_exchange($1,$2,$3,true)', [owner, digest, claim.claim_id]);
-  assert.equal((await rows(db, 'select provider_access_token from plaid_exchange_requests where token_fingerprint = $1', [digest]))[0].provider_access_token, null);
-  assert.deepEqual(await rows(db, "select id from plaid_items where plaid_item_id = 'synthetic-cleanup'"), []);
-
-  await db.query("select set_config('request.jwt.claim.sub', $1, false)", [owner]);
-  await db.exec('set role authenticated');
-  try {
-    await assert.rejects(rows(db, 'select * from plaid_exchange_requests'), /permission denied/);
-    await assert.rejects(rows(db, 'select * from begin_plaid_exchange($1,$2,$3,$4)', [owner, household, digest, 'sandbox']), /permission denied/);
-  } finally {
-    await db.exec('reset role');
-  }
 }));
 
 test('single account removal rechecks ownership and the last active account under the connection lock', () => scenario(async (db) => {

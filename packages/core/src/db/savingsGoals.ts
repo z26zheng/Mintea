@@ -9,6 +9,7 @@ export type EditableSavingsGoal = SavingsGoal & { revision?: number; funding?: S
 
 const PAGE_SIZE = 1000;
 type RequestSignal = Parameters<ReturnType<MinteaClient['rpc']>['abortSignal']>[0];
+type GoalEditorScope = { userId: string; householdId: string };
 
 /** Account updates also invalidate live funding on synced goals. */
 export const syncedSavingsGoalsKey = (userId?: string, householdId?: string) =>
@@ -113,8 +114,10 @@ export async function setSavingsGoalFunding(
 export async function saveSyncedSavingsGoal(
   client: MinteaClient,
   goal: EditableSavingsGoal,
+  signal?: RequestSignal,
+  scope?: GoalEditorScope,
 ): Promise<SyncedSavingsGoal> {
-  const row = unwrap(await client.rpc('save_savings_goal', {
+  const args = {
     p_goal_id: goal.revision === undefined ? null : goal.id,
     p_revision: goal.revision ?? null,
     p_request_id: goal.id,
@@ -123,7 +126,46 @@ export async function saveSyncedSavingsGoal(
     p_saved_cents: goal.savedCents,
     p_monthly_cents: goal.monthlyCents,
     p_target_date: goal.targetDate,
-  }).single());
+  };
+  const write = (scope ? client.rpc('save_scoped_savings_goal', {
+    ...args, p_reader_id: scope.userId, p_household_id: scope.householdId,
+  }) : client.rpc('save_savings_goal', args)).retry(false);
+  const row = unwrap(await (signal ? write.abortSignal(signal) : write).single());
+  if (scope && (row.owner_user_id !== scope.userId || row.household_id !== scope.householdId ||
+      typeof row.id !== 'string' || !row.id || !Number.isSafeInteger(row.revision) || row.revision < 1 ||
+      (goal.revision === undefined ? row.create_request_id !== goal.id : row.id !== goal.id || row.revision <= goal.revision) ||
+      row.name !== goal.name.trim() || row.target_cents !== goal.targetCents || row.saved_cents !== goal.savedCents ||
+      row.monthly_cents !== goal.monthlyCents || row.target_date !== goal.targetDate)) {
+    throw new Error('Couldn’t verify the saved goal.');
+  }
+  return syncedGoal(row);
+}
+
+/** Verify workspace access before interpreting an empty goal read as a result. */
+export async function verifySavingsGoalWorkspace(client: MinteaClient, scope: GoalEditorScope, signal: RequestSignal) {
+  const [profile, member] = await Promise.all([
+    client.from('profiles').select('household_id').eq('id', scope.userId).abortSignal(signal).maybeSingle(),
+    client.from('household_members').select('household_id').eq('user_id', scope.userId)
+      .eq('household_id', scope.householdId).abortSignal(signal).maybeSingle(),
+  ]);
+  if (profile.error || member.error || profile.data?.household_id !== scope.householdId || !member.data) {
+    throw new Error('Verify your savings workspace before continuing.');
+  }
+}
+
+export async function checkSyncedSavingsGoal(
+  client: MinteaClient,
+  scope: GoalEditorScope,
+  identity: { id: string; created: boolean },
+  signal: RequestSignal,
+): Promise<SyncedSavingsGoal | null> {
+  const column = identity.created ? 'create_request_id' : 'id';
+  const result = await client.from('savings_goals').select('*').eq('household_id', scope.householdId)
+    .eq('owner_user_id', scope.userId).eq(column, identity.id).abortSignal(signal).maybeSingle();
+  if (!result.error && result.data === null) return null;
+  const row = unwrap(result);
+  if (row[column] !== identity.id || row.household_id !== scope.householdId || row.owner_user_id !== scope.userId ||
+      !Number.isSafeInteger(row.revision) || row.revision < 1) throw new Error('Couldn’t verify the current goal.');
   return syncedGoal(row);
 }
 
@@ -223,11 +265,17 @@ export async function deleteSyncedSavingsGoal(
   client: MinteaClient,
   goalId: string,
   revision: number,
+  signal?: RequestSignal,
+  scope?: GoalEditorScope,
 ): Promise<void> {
-  const { error } = await client.rpc('delete_savings_goal', {
+  const args = {
     p_goal_id: goalId,
     p_revision: revision,
-  });
+  };
+  const write = (scope ? client.rpc('delete_scoped_savings_goal', {
+    ...args, p_reader_id: scope.userId, p_household_id: scope.householdId,
+  }) : client.rpc('delete_savings_goal', args)).retry(false);
+  const { error } = await (signal ? write.abortSignal(signal) : write);
   if (error) unwrap({ data: null, error });
 }
 
@@ -371,22 +419,24 @@ export async function readSavingsContributionPlan(client: MinteaClient, scope: S
 }
 
 export async function saveSavingsContributionPlan(
-  client: MinteaClient, scope: SavingsPlanScope, plan: SavingsContributionPlanInput | null,
+  client: MinteaClient, scope: SavingsPlanScope, plan: SavingsContributionPlanInput | null, signal?: RequestSignal,
 ) {
-  const { error } = await client.rpc('save_savings_contribution_plan', {
+  const query = client.rpc('save_savings_contribution_plan', {
     ...savingsPlanScope(scope), p_cadence: plan?.cadence ?? null, p_amount_cents: plan?.amountCents ?? null,
     p_first_due_on: plan?.firstDueOn ?? null,
   });
+  const { error } = await (signal ? query.abortSignal(signal) : query);
   if (error) unwrap({ data: null, error });
 }
 
 export async function resolveSavingsContributionOccurrence(
-  client: MinteaClient, scope: SavingsPlanScope, occurrence: SavingsContributionOccurrence,
+  client: MinteaClient, scope: SavingsPlanScope, occurrence: SavingsContributionOccurrence, signal?: RequestSignal,
 ) {
-  return unwrap(await client.rpc('resolve_savings_contribution_plan_occurrence', {
+  const query = client.rpc('resolve_savings_contribution_plan_occurrence', {
     ...savingsPlanScope(scope), p_plan_id: occurrence.planId, p_due_on: occurrence.dueOn,
     p_amount_cents: occurrence.amountCents, p_record: occurrence.record,
-  }));
+  });
+  return unwrap(await (signal ? query.abortSignal(signal) : query));
 }
 
 export const savingsTransferEvidenceKey = (userId?: string, householdId?: string, goalId?: string) =>

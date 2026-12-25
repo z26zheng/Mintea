@@ -15,7 +15,7 @@ test('deletion confirmation needs the complete revision returned by the review',
 });
 
 test('a blocked deletion stops at preparation and leaves the identity and bank untouched', async () => {
-  for (const blockedReason of ['scope-changed', 'shared-owned-history', 'savings-pending', 'credit-session']) {
+  for (const blockedReason of ['scope-changed', 'shared-owned-history', 'savings-pending', 'credit-session', 'bank-review', 'household-review']) {
     const calls = [];
     const result = await runAccountDeletion({
       prepare: async () => ({ blockedReason }),

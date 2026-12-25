@@ -33,6 +33,7 @@ import { useTheme } from '../../lib/theme';
 import { useEvidenceFocus } from '../../lib/useEvidenceFocus';
 import { inlineEscape, useInlineFocus } from '../../lib/useInlineFocus';
 import { useRouteModal } from '../../lib/routeModal';
+import type { useSyncedGoalEditor } from '../../lib/useSyncedGoalEditor';
 import { GoalProgress } from './GoalProgress';
 import { MoneyField, readPlanMoney } from './fields';
 import { SavingsContributionPlan } from './SavingsContributionPlan';
@@ -86,13 +87,14 @@ function sameGoalAmount(value: string, original: string, optional = false) {
 }
 
 function GoalCard({
-  goal, today, active, visible, disabled, spacious, contributionScope, contributionReview, fundingAccess, onEdit, onSaveEstimate, onContribution, onManageFunding,
+  goal, today, active, visible, disabled, editBlocked, spacious, contributionScope, contributionReview, fundingAccess, onEdit, onSaveEstimate, onContribution, onManageFunding,
 }: {
   goal: EditableSavingsGoal;
   today: string;
   active: boolean;
   visible: boolean;
   disabled: boolean;
+  editBlocked?: boolean;
   spacious: boolean;
   contributionScope?: string;
   contributionReview?: SavingsContributionReview;
@@ -616,7 +618,7 @@ function GoalCard({
           {showOptions ? (
             <View nativeID={optionsId} className="gap-2 pb-2">
               <View className="flex-row flex-wrap gap-1">
-                <SavingsGoalAction ref={editTrigger} goalName={goal.name} label="Edit goal" disabled={disabled} onPress={() => onEdit(editTrigger)} />
+                <SavingsGoalAction ref={editTrigger} goalName={goal.name} label="Edit goal" disabled={disabled || editBlocked} onPress={() => onEdit(editTrigger)} />
                 {!funding && onManageFunding ? <SavingsGoalAction goalName={goal.name} label="Link account" disabled={disabled} onPress={onManageFunding} /> : null}
                 {!spacious ? projectionControl : null}
               </View>
@@ -634,7 +636,7 @@ function GoalCard({
 }
 
 export function SavingsGoals({
-  goals, today, active, visible = true, saving, maxGoals, synced = false, contributionScope, contributionReview, storageLabel, onSave, onSaveEstimate, onContribution, onRemove, onManageFunding,
+  goals, today, active, visible = true, saving, maxGoals, synced = false, goalEditor, contributionScope, contributionReview, storageLabel, onSave, onSaveEstimate, onContribution, onRemove, onManageFunding,
 }: {
   goals: EditableSavingsGoal[];
   today: string;
@@ -643,6 +645,7 @@ export function SavingsGoals({
   saving: boolean;
   maxGoals?: number;
   synced?: boolean;
+  goalEditor?: Pick<ReturnType<typeof useSyncedGoalEditor>, 'pending' | 'check' | 'retry' | 'stopRetrying'>;
   contributionScope?: string;
   contributionReview?: SavingsContributionReview;
   storageLabel?: string;
@@ -667,6 +670,11 @@ export function SavingsGoals({
 
   const latest = draft?.editing ? goals.find((goal) => goal.id === draft.id) : undefined;
   const conflict = Boolean(synced && draft?.editing && latest?.revision !== draft.revision);
+  const pendingEdit = goalEditor?.pending;
+  const pendingChange = pendingEdit?.change;
+  const pendingCreate = pendingChange?.kind === 'save' && pendingChange.goal.revision === undefined;
+  const editorBusy = saving || pendingEdit?.phase === 'checking';
+  const editable = !editorBusy && !pendingEdit;
   const canAdd = maxGoals === undefined || goals.length < maxGoals;
   const dirty = draft !== null && (
     draft.name.trim() !== draft.original.name.trim() || draft.targetDate.trim() !== draft.original.targetDate.trim() ||
@@ -675,6 +683,7 @@ export function SavingsGoals({
   );
 
   function begin(goal?: EditableSavingsGoal, trigger?: RefObject<View | null>) {
+    if (!active || !visible || !editable) return;
     if (trigger) editTrigger.current = trigger;
     else if (!goal) editTrigger.current = addTrigger;
     setErrors({});
@@ -693,12 +702,13 @@ export function SavingsGoals({
   }
 
   function update(key: keyof EditorErrors, value: string) {
+    if (!editable) return;
     setDraft((previous) => previous ? { ...previous, [key]: value } : null);
     setErrors((previous) => ({ ...previous, [key]: undefined }));
   }
 
   async function submit() {
-    if (!draft || !visible || saving || conflict) return;
+    if (!draft || !active || !visible || !editable || conflict) return;
     setWriteError(undefined);
     const name = draft.name.trim();
     const targetCents = readPlanMoney(draft.target);
@@ -720,7 +730,7 @@ export function SavingsGoals({
         revision: draft.revision,
         name, targetCents, savedCents, monthlyCents, targetDate,
       });
-      setNotice(draft.editing ? 'Goal updated.' : 'Goal created.');
+      if (!goalEditor) setNotice(draft.editing ? 'Goal updated.' : 'Goal created.');
       setDraft(null);
     } catch (cause) {
       setWriteError(cause instanceof Error ? cause.message : 'Could not save this goal. Try again.');
@@ -728,16 +738,45 @@ export function SavingsGoals({
   }
 
   async function remove() {
-    if (!draft?.editing || !visible || conflict || saving) return;
+    if (!draft?.editing || !active || !visible || !editable || conflict) return;
     setWriteError(undefined);
     try {
       await onRemove(draft.id, draft.revision);
-      setNotice('Goal removed.');
+      if (!goalEditor) setNotice('Goal removed.');
       setDraft(null);
     } catch (cause) {
       setWriteError(cause instanceof Error ? cause.message : 'Could not remove this goal. Try again.');
     }
   }
+
+  async function reviewGoalChange(action: 'check' | 'retry' | 'stopRetrying') {
+    if (!active || !visible || !goalEditor || editorBusy) return;
+    setWriteError(undefined);
+    if (!await goalEditor[action]()) return;
+    if (action === 'stopRetrying' && !pendingCreate) {
+      setConfirmRemoval(false);
+      return;
+    }
+    setDraft((current) => current === draft ? null : current);
+  }
+
+  const review = pendingEdit && pendingEdit.phase !== 'writing' ? (
+    <View className="gap-2">
+      {pendingEdit.message ? <Text accessibilityLiveRegion="polite" className={GOAL_DETAIL}>{pendingEdit.message}</Text> : null}
+      <View className="flex-row flex-wrap gap-2">
+        <Button label="Check goal status" variant="secondary" disabled={editorBusy}
+          loading={pendingEdit.phase === 'checking'} onPress={() => { void reviewGoalChange('check'); }} />
+        {pendingEdit.phase === 'retry' ? (
+          <>
+            <Button label={pendingEdit.change.kind === 'remove' ? 'Retry same removal' : 'Retry same save'} disabled={editorBusy}
+              onPress={() => { void reviewGoalChange('retry'); }} />
+            <Button label={pendingCreate ? 'Check later' : 'Stop retrying'} variant="ghost" disabled={editorBusy}
+              onPress={() => { void reviewGoalChange('stopRetrying'); }} />
+          </>
+        ) : null}
+      </View>
+    </View>
+  ) : null;
 
   return (
     <View className="gap-4">
@@ -745,8 +784,9 @@ export function SavingsGoals({
         <Text ref={section} tabIndex={-1} accessibilityRole="header" aria-level={2} className="min-w-0 shrink text-lg font-semibold text-ink-900 dark:text-ink-50">
           {synced ? 'Private savings goals' : 'Local savings goals'}
         </Text>
-        {active && visible && canAdd ? <Button ref={addTrigger} label="New goal" onPress={() => begin()} disabled={saving} /> : null}
+        {active && visible && canAdd ? <Button ref={addTrigger} label="New goal" onPress={() => begin()} disabled={!editable} /> : null}
       </View>
+      {active && visible && !draft ? review : null}
       {!goals.length ? (
         <Card className="gap-1 rounded-[22px] p-4 sm:p-5">
           <Text accessibilityRole="header" aria-level={3} className="text-base font-semibold text-ink-900 dark:text-ink-50">
@@ -760,14 +800,16 @@ export function SavingsGoals({
       {draft && active ? (
         <>
           <DialogFocusReturn fallback={editTrigger.current ?? addTrigger} section={section} />
-          <DraftReviewDialog visible={visible} dirty={dirty} dismissOnBackdrop={false} discardMessage="Your unsaved goal changes will be cleared."
+          <DraftReviewDialog visible={visible} dirty={dirty || Boolean(pendingEdit)} dismissOnBackdrop={false}
+            discardMessage={pendingEdit ? 'You can check the pending goal change from Goals after closing this editor.' : 'Your unsaved goal changes will be cleared.'}
             headingLevel={2} title={draft.editing ? 'Edit savings goal' : synced ? 'New synced goal' : 'New local goal'}
-            subtitle={`${synced ? 'Private sync' : storageLabel ?? 'Local goal'} · USD`} busy={saving}
-            close={() => { if (!saving) setDraft(null); }}>
+            subtitle={`${synced ? 'Private sync' : storageLabel ?? 'Local goal'} · USD`} busy={editorBusy}
+            close={() => { if (!editorBusy) setDraft(null); }}>
             {(_requestRemoval, requestClose) => (
               <>
-                {writeError ? <ErrorNotice message={writeError} /> : null}
-                {conflict ? (
+                {writeError && !pendingEdit ? <ErrorNotice message={writeError} /> : null}
+                {review}
+                {conflict && !pendingEdit ? (
                   <View className="gap-2 rounded-xl bg-ink-50 p-3 dark:bg-ink-800">
                     <Text accessibilityLiveRegion="polite" className="text-sm text-ink-600 dark:text-ink-300">
                       {latest ? 'This goal changed on another device. Load the latest version to continue.' : 'This goal was removed or is no longer available.'}
@@ -775,16 +817,16 @@ export function SavingsGoals({
                     {latest ? <Button label="Load latest goal" variant="secondary" disabled={saving} onPress={() => begin(latest)} className="self-start" /> : null}
                   </View>
                 ) : null}
-                <Field label="Goal name" accessibilityLabel="Goal name" value={draft.name} onChangeText={(value) => update('name', value)} error={errors.name} maxLength={40} placeholder="Emergency fund" editable={!saving} />
+                <Field label="Goal name" accessibilityLabel="Goal name" value={draft.name} onChangeText={(value) => update('name', value)} error={errors.name} maxLength={40} placeholder="Emergency fund" editable={editable} />
                 <View className="flex-row flex-wrap gap-3">
-                  <MoneyField label="Target amount" value={draft.target} onChange={(value) => update('target', value)} error={errors.target} editable={!saving} />
-                  {!draft.linked ? <MoneyField label="Current savings" value={draft.saved} onChange={(value) => update('saved', value)} error={errors.saved} editable={!saving} /> : null}
+                  <MoneyField label="Target amount" value={draft.target} onChange={(value) => update('target', value)} error={errors.target} editable={editable} />
+                  {!draft.linked ? <MoneyField label="Current savings" value={draft.saved} onChange={(value) => update('saved', value)} error={errors.saved} editable={editable} /> : null}
                 </View>
                 <View className="flex-row flex-wrap gap-3">
-                  <MoneyField label="Monthly amount for estimate" value={draft.monthly} onChange={(value) => update('monthly', value)} error={errors.monthly} editable={!saving} />
+                  <MoneyField label="Monthly amount for estimate" value={draft.monthly} onChange={(value) => update('monthly', value)} error={errors.monthly} editable={editable} />
                   <View className="min-w-0 basis-[220px] grow shrink">
                     <DateInput label="Target date (optional)" value={draft.targetDate} onChange={(value) => update('targetDate', value)}
-                      today={today} optional editable={!saving} error={errors.targetDate} />
+                      today={today} optional editable={editable} error={errors.targetDate} />
                   </View>
                 </View>
                 <Text className="text-xs leading-5 text-ink-600 dark:text-ink-300">
@@ -792,9 +834,9 @@ export function SavingsGoals({
                   {' The monthly amount is used for the goal’s completion estimate.'}
                 </Text>
                 <View className="flex-row flex-wrap gap-2">
-                  <Button label={synced ? "Save synced goal" : "Save goal"} disabled={conflict} loading={saving} onPress={() => { void submit(); }} />
-                  <Button label="Cancel" variant="ghost" disabled={saving} onPress={requestClose} />
-                  {draft.editing ? <Button label="Remove goal" variant="ghost" disabled={saving || conflict} onPress={() => setConfirmRemoval(true)} /> : null}
+                  <Button label={synced ? "Save synced goal" : "Save goal"} disabled={conflict || !editable} loading={saving} onPress={() => { void submit(); }} />
+                  <Button label="Cancel" variant="ghost" disabled={editorBusy} onPress={requestClose} />
+                  {draft.editing ? <Button label="Remove goal" variant="ghost" disabled={conflict || !editable} onPress={() => setConfirmRemoval(true)} /> : null}
                 </View>
                 {confirmRemoval && draft.editing && !conflict ? (
                   <View className="gap-2 rounded-xl bg-ink-50 p-3 dark:bg-ink-800">
@@ -802,8 +844,8 @@ export function SavingsGoals({
                       ? 'Remove this goal and release its account link on all synced devices? Any automated savings schedule for this goal will end.'
                       : 'Remove this local goal and its tracked savings?'}</Text>
                     <View className="flex-row flex-wrap gap-2">
-                      <Button label="Remove" variant="danger" disabled={saving} onPress={() => { void remove(); }} />
-                      <Button label="Keep goal" variant="ghost" disabled={saving} onPress={() => setConfirmRemoval(false)} />
+                      <Button label="Remove" variant="danger" disabled={!editable} onPress={() => { void remove(); }} />
+                      <Button label="Keep goal" variant="ghost" disabled={editorBusy} onPress={() => setConfirmRemoval(false)} />
                     </View>
                   </View>
                 ) : null}
@@ -823,6 +865,7 @@ export function SavingsGoals({
               active={active}
               visible={visible}
               disabled={saving}
+              editBlocked={Boolean(pendingEdit)}
               spacious={spacious}
               contributionScope={synced ? contributionScope : undefined}
               contributionReview={synced ? contributionReview : undefined}

@@ -10,13 +10,17 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import project from './production-supabase.json' with { type: 'json' };
 import { balanceCoverageGuard } from './release/balance-coverage.mjs';
+import { plaidExchangeGuard } from './release/plaid-exchange.mjs';
 import { checkWorkers, clientFunctions, legacyFunctions, release, releaseRevision, waitForRelease } from './verify-production-readiness.mjs';
 
 // The maximum documented hosted worker lifetime is 400 seconds. Start the
 // drain clock after the last endpoint has switched, then confirm it again.
 // https://supabase.com/docs/guides/functions/limits
 const drainMs = 420000;
-const maintenanceRelease = 'updating-20261225080000';
+const maintenanceRelease = 'updating-20261225081000';
+// Before retiring the unfenced exchange protocol on an existing installation,
+// stop new authorizations and every worker that may release the same Item.
+export const bankCutoverFunctions = ['plaid-link-token', 'plaid-exchange', 'plaid-remove', 'delete-account'];
 
 function cli(args, capture = false) {
   return execFileSync('supabase', args, {
@@ -44,6 +48,9 @@ export function readUpgradeState(run) {
     )
     select to_regclass('public.accounts') is not null as populated,
       to_regclass('mintea_deploy.backend') is not null as upgraded,
+      to_regclass('mintea_plaid_escrow.removed_items') is not null
+        and to_regprocedure('public.begin_plaid_exchange(uuid,uuid,text,text,uuid,text)') is not null
+        and to_regprocedure('public.close_plaid_exchange(uuid,text,uuid,boolean)') is null as exchange_fenced,
       exists (select from gateway) and not exists (
         select from hooks
         where setting <> 'pgrst.db_pre_request=public.enforce_financial_mfa'
@@ -53,7 +60,7 @@ export function readUpgradeState(run) {
         select from hooks where setrole <> 0 and setting = 'pgrst.db_pre_request=public.enforce_financial_mfa'
       ) as protected
   `);
-  if (rows.length !== 1 || ['populated', 'upgraded', 'compatible', 'protected'].some((key) => typeof rows[0]?.[key] !== 'boolean')) {
+  if (rows.length !== 1 || ['populated', 'upgraded', 'compatible', 'protected', 'exchange_fenced'].some((key) => typeof rows[0]?.[key] !== 'boolean')) {
     throw new Error('Could not verify the linked database state.');
   }
   if (!rows[0].compatible || (rows[0].upgraded && !rows[0].protected)) {
@@ -62,7 +69,7 @@ export function readUpgradeState(run) {
   return rows[0];
 }
 
-function deployWorkers(run, deploy, version) {
+function deployWorkers(run, deploy, version, pauseNames) {
   const dir = mkdtempSync(join(tmpdir(), 'mintea-upgrade-'));
   try {
     // Retain all JWT validation settings. Never copy a developer environment
@@ -85,12 +92,12 @@ function deployWorkers(run, deploy, version) {
       run([...deploy, '--workdir', dir]);
       return;
     }
-    for (const name of legacyFunctions) {
+    for (const name of pauseNames) {
       const entry = join(base, 'functions', name);
       mkdirSync(entry, { recursive: true });
       copyFileSync('scripts/release/maintenance.ts', join(entry, 'index.ts'));
     }
-    run([...deploy, '--workdir', dir, ...legacyFunctions]);
+    run([...deploy, '--workdir', dir, ...pauseNames]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -149,6 +156,11 @@ const searchDigest = migrationDigest('20261225060000_find_activity_by_words.sql'
 const statementMigration = '20261225080000_review_camt_bank_statement_imports.sql';
 const statementDigest = migrationDigest(statementMigration, 'import_reviewed_bank_statement');
 const csvDigest = migrationDigest(statementMigration, 'import_reviewed_csv_transactions_v3');
+const balanceHistoryExportDigest = migrationDigest('20261225081500_verify_balance_history_export.sql', 'verify_balance_history_export');
+const savingsPlanDigest = migrationDigest('20261225082000_preserve_due_savings_contributions.sql', 'save_savings_contribution_plan');
+const savingsPlanLockDigest = migrationDigest('20261221015400_private_recurring_savings_contributions.sql', 'lock_savings_contribution_plan_goal');
+const scopedSavingsGoalMigration = '20261225083000_scope_private_savings_goal_edits.sql';
+const legacySavingsGoalMigration = '20261221000400_private_savings_goals.sql';
 
 // The release marker can exist even if an applied migration or RPC has drifted.
 export const releasedSchemaSql = `
@@ -202,6 +214,92 @@ export const releasedSchemaSql = `
           where other.pronamespace = rpc.pronamespace and other.proname = rpc.proname and other.oid <> rpc.oid
         )
     ) as savings_guard,
+    exists (
+      select 1 from supabase_migrations.schema_migrations where version = '20261225082000'
+    ) and not exists (
+      select 1 from (values
+        ('public.save_savings_contribution_plan(uuid,uuid,integer,text,bigint,date)', 'void'::regtype,
+          array['p_household_id', 'p_goal_id', 'p_revision', 'p_cadence', 'p_amount_cents', 'p_first_due_on'],
+          '${savingsPlanDigest}', true),
+        ('public.lock_savings_contribution_plan_goal(uuid,uuid)', to_regtype('public.savings_goals'),
+          array['p_household_id', 'p_goal_id'], '${savingsPlanLockDigest}', false)
+      ) as expected(signature, result_type, argument_names, digest, reader)
+      where not exists (
+        select 1 from pg_catalog.pg_proc rpc
+        join pg_catalog.pg_language lang on lang.oid = rpc.prolang
+        where rpc.oid = to_regprocedure(expected.signature)
+          and lang.lanname = 'plpgsql' and rpc.prokind = 'f' and rpc.provolatile = 'v'
+          and rpc.prosecdef and not rpc.proretset and not rpc.proisstrict
+          and rpc.prorettype = expected.result_type and rpc.proargmodes is null
+          and rpc.proargnames = expected.argument_names and rpc.pronargdefaults = 0 and rpc.provariadic = 0
+          and rpc.proconfig = array['search_path=""']
+          and has_function_privilege('authenticated', rpc.oid, 'EXECUTE') = expected.reader
+          and not has_function_privilege('anon', rpc.oid, 'EXECUTE')
+          and not exists (
+            select 1 from pg_catalog.pg_proc other
+            where other.pronamespace = rpc.pronamespace and other.proname = rpc.proname and other.oid <> rpc.oid
+          )
+          and encode(sha256(convert_to(replace(rpc.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = expected.digest
+      )
+    ) and not exists (
+      select 1 from (values ('public.savings_contribution_plans'), ('public.savings_contribution_plan_entries')) as expected(name)
+      where not exists (
+        select 1 from pg_catalog.pg_class relation where relation.oid = to_regclass(expected.name)
+          and relation.relkind = 'r' and relation.relrowsecurity
+          and not exists (
+            select 1 from (values ('anon'), ('authenticated')) as reader(name)
+            where has_table_privilege(reader.name, relation.oid, 'INSERT, UPDATE, DELETE, TRUNCATE')
+              or has_any_column_privilege(reader.name, relation.oid, 'INSERT, UPDATE')
+          )
+      )
+    ) as savings_plan_guard,
+    exists (
+      select 1 from supabase_migrations.schema_migrations where version = '20261225083000'
+    ) and not exists (
+      select 1 from (values
+        ('public.save_scoped_savings_goal(uuid,uuid,uuid,integer,text,text,bigint,bigint,bigint,date)', to_regtype('public.savings_goals'),
+          array['p_reader_id', 'p_household_id', 'p_goal_id', 'p_revision', 'p_request_id', 'p_name',
+            'p_target_cents', 'p_saved_cents', 'p_monthly_cents', 'p_target_date'],
+          '${migrationDigest(scopedSavingsGoalMigration, 'save_scoped_savings_goal')}', true, true, true, true),
+        ('public.delete_scoped_savings_goal(uuid,uuid,uuid,integer)', 'void'::regtype,
+          array['p_reader_id', 'p_household_id', 'p_goal_id', 'p_revision'],
+          '${migrationDigest(scopedSavingsGoalMigration, 'delete_scoped_savings_goal')}', true, false, true, true),
+        ('public.lock_savings_goal_edit_scope(uuid,uuid)', 'void'::regtype,
+          array['p_reader_id', 'p_household_id'],
+          '${migrationDigest(scopedSavingsGoalMigration, 'lock_savings_goal_edit_scope')}', false, false, false, true),
+        ('public.save_savings_goal(uuid,integer,text,text,bigint,bigint,bigint,date)', to_regtype('public.savings_goals'),
+          array['p_goal_id', 'p_revision', 'p_request_id', 'p_name', 'p_target_cents', 'p_saved_cents', 'p_monthly_cents', 'p_target_date'],
+          '${migrationDigest(legacySavingsGoalMigration, 'save_savings_goal')}', true, true, true, false),
+        ('public.delete_savings_goal(uuid,integer)', 'void'::regtype, array['p_goal_id', 'p_revision'],
+          '${migrationDigest(legacySavingsGoalMigration, 'delete_savings_goal')}', true, false, true, false)
+      ) as expected(signature, result_type, argument_names, digest, definer, returns_rows, reader, restrict_worker)
+      where not exists (
+        select 1 from pg_catalog.pg_proc rpc
+        join pg_catalog.pg_language lang on lang.oid = rpc.prolang
+        where rpc.oid = to_regprocedure(expected.signature)
+          and lang.lanname = 'plpgsql' and rpc.prokind = 'f' and rpc.provolatile = 'v'
+          and rpc.prosecdef = expected.definer and rpc.proretset = expected.returns_rows and not rpc.proisstrict
+          and rpc.prorettype = expected.result_type and rpc.proargmodes is null
+          and rpc.proargnames = expected.argument_names and rpc.pronargdefaults = 0 and rpc.provariadic = 0
+          and rpc.proconfig = array['search_path=""']
+          and has_function_privilege('authenticated', rpc.oid, 'EXECUTE') = expected.reader
+          and not has_function_privilege('anon', rpc.oid, 'EXECUTE')
+          and (not expected.restrict_worker or not has_function_privilege('service_role', rpc.oid, 'EXECUTE'))
+          and not exists (
+            select 1 from pg_catalog.pg_proc other
+            where other.pronamespace = rpc.pronamespace and other.proname = rpc.proname and other.oid <> rpc.oid
+          )
+          and encode(sha256(convert_to(replace(rpc.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = expected.digest
+      )
+    ) and exists (
+      select 1 from pg_catalog.pg_class relation where relation.oid = to_regclass('public.savings_goals')
+        and relation.relkind = 'r' and relation.relrowsecurity
+        and not exists (
+          select 1 from (values ('anon'), ('authenticated')) as reader(name)
+          where has_table_privilege(reader.name, relation.oid, 'INSERT, UPDATE, DELETE, TRUNCATE')
+            or has_any_column_privilege(reader.name, relation.oid, 'INSERT, UPDATE')
+        )
+    ) as savings_goal_scope_guard,
     exists (
       select 1 from supabase_migrations.schema_migrations where version = '20261224040000'
     ) and not exists (
@@ -558,6 +656,88 @@ export const releasedSchemaSql = `
         and exists (select 1 from pg_catalog.pg_policy policy where policy.polrelid = relation.oid
           and policy.polname = 'statement_receipts_insert' and policy.polcmd = 'a')
     ) as statement_import_guard,
+    (${plaidExchangeGuard}) as plaid_exchange_guard,
+    exists (
+      select 1 from supabase_migrations.schema_migrations where version = '20261225081500'
+    ) and exists (
+      select 1 from pg_catalog.pg_proc rpc
+      join pg_catalog.pg_language lang on lang.oid = rpc.prolang
+      where rpc.oid = to_regprocedure('public.verify_balance_history_export(uuid,uuid,uuid,timestamptz,boolean)')
+        and lang.lanname = 'sql' and rpc.prokind = 'f' and rpc.provolatile = 's'
+        and not rpc.prosecdef and not rpc.proretset and not rpc.proisstrict
+        and rpc.prorettype = 'jsonb'::regtype
+        and rpc.proargnames = array['p_reader_id','p_household_id','p_account_id','p_expected_updated_at','p_is_asset']
+        and rpc.proargmodes is null and rpc.pronargdefaults = 0 and rpc.provariadic = 0
+        and rpc.proconfig = array['search_path=""']
+        and has_function_privilege('authenticated', rpc.oid, 'EXECUTE')
+        and not has_function_privilege('anon', rpc.oid, 'EXECUTE')
+        and not has_function_privilege('service_role', rpc.oid, 'EXECUTE')
+        and not exists (select 1 from pg_catalog.pg_proc other where other.pronamespace = rpc.pronamespace
+          and other.proname = rpc.proname and other.oid <> rpc.oid)
+        and encode(sha256(convert_to(replace(rpc.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = '${balanceHistoryExportDigest}'
+    ) and not exists (
+      select 1 from pg_catalog.pg_roles role where role.rolname = 'authenticated' and (role.rolsuper or role.rolbypassrls)
+    ) and not exists (
+      select 1 from (values
+        ('public.profiles', 'profiles_read', 'r', '((id=(SELECTauth.uid()))OR(household_idIN(SELECTcurrent_household_ids())))'),
+        ('public.accounts', 'accounts_read', 'r', '((household_idIN(SELECTcurrent_household_ids()))AND((visibility=''family''::text)OR(owner_user_id=(SELECTauth.uid()))))'),
+        ('public.account_balances', 'account_balances_rw', '*', '(account_idIN(SELECTcurrent_visible_account_ids()))')
+      ) as expected(table_name, policy_name, command, predicate)
+      where not exists (
+        select 1 from pg_catalog.pg_class relation where relation.oid = to_regclass(expected.table_name)
+          and relation.relkind = 'r' and relation.relrowsecurity
+          and not pg_has_role('authenticated', relation.relowner, 'USAGE')
+          and exists (
+            select 1 from pg_catalog.pg_policy policy
+            where policy.polrelid = relation.oid and policy.polname = expected.policy_name and policy.polcmd::text = expected.command
+              and policy.polpermissive and policy.polroles = array['authenticated'::regrole::oid]
+              and regexp_replace(replace(regexp_replace(pg_get_expr(policy.polqual, policy.polrelid),
+                ' AS (uid|current_household_ids|current_visible_account_ids)', '', 'g'), 'public.', ''),
+                '[[:space:]]', '', 'g') = expected.predicate
+          )
+          and exists (
+            select 1 from pg_catalog.pg_policy gate where gate.polrelid = relation.oid and gate.polname = 'financial_mfa_gate'
+              and gate.polcmd = '*' and not gate.polpermissive and 'authenticated'::regrole::oid = any(gate.polroles)
+              and regexp_replace(replace(pg_get_expr(gate.polqual, gate.polrelid),
+                ' AS financial_mfa_authorized', ''), '[[:space:]]', '', 'g')
+                in ('(SELECTfinancial_mfa_authorized())', '(SELECTpublic.financial_mfa_authorized())')
+          )
+          and not exists (
+            select 1 from pg_catalog.pg_policy other
+            where other.polrelid = relation.oid and other.polname <> expected.policy_name
+              and other.polpermissive and other.polcmd in ('r', '*')
+              and exists (select 1 from unnest(other.polroles) recipient(role_id)
+                where case when recipient.role_id = 0 then true else pg_has_role('authenticated', recipient.role_id, 'USAGE') end)
+          )
+      )
+    ) and not exists (
+      select 1 from (values
+        ('public.profiles', 'id', 'uuid'::regtype, true, -1),
+        ('public.profiles', 'household_id', 'uuid'::regtype, true, -1),
+        ('public.accounts', 'id', 'uuid'::regtype, true, -1),
+        ('public.accounts', 'household_id', 'uuid'::regtype, true, -1),
+        ('public.accounts', 'updated_at', 'timestamptz'::regtype, true, -1),
+        ('public.accounts', 'is_asset', 'boolean'::regtype, true, -1),
+        ('public.accounts', 'deleted_at', 'timestamptz'::regtype, false, -1),
+        ('public.accounts', 'merged_into_account_id', 'uuid'::regtype, false, -1),
+        ('public.account_balances', 'account_id', 'uuid'::regtype, true, -1),
+        ('public.account_balances', 'household_id', 'uuid'::regtype, true, -1),
+        ('public.account_balances', 'date', 'date'::regtype, true, -1),
+        ('public.account_balances', 'balance_cents', 'bigint'::regtype, true, -1),
+        ('public.account_balances', 'balance_currency', 'bpchar'::regtype, false, 7)
+      ) as expected(table_name, column_name, data_type, required, type_modifier)
+      where not exists (
+        select 1 from pg_catalog.pg_attribute attribute
+        where attribute.attrelid = to_regclass(expected.table_name) and attribute.attname = expected.column_name
+          and not attribute.attisdropped and attribute.atttypid = expected.data_type
+          and attribute.attnotnull = expected.required and attribute.atttypmod = expected.type_modifier
+          and has_column_privilege('authenticated', attribute.attrelid, attribute.attnum, 'SELECT')
+      )
+    ) and exists (
+      select 1 from pg_catalog.pg_trigger stamp
+      where stamp.tgrelid = to_regclass('public.account_balances') and stamp.tgname = 'account_balances_stamp_currency'
+        and stamp.tgfoid = to_regprocedure('public.stamp_balance_currency()') and stamp.tgenabled in ('O', 'A')
+    ) as balance_history_export_guard,
     (${balanceCoverageGuard(migrationDigest)}) as balance_coverage_guard
   from (values ('public.capture_manual_transaction(uuid,text,text,uuid,text,date,bigint,text,text,uuid,uuid[],uuid,text,text)')) as capture(rpc)
 `;
@@ -569,21 +749,26 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
   // Catch credentials, template errors and migration drift before any downtime.
   run(['db', 'push', '--linked', '--dry-run', '--yes']);
   const state = readUpgradeState(run);
-  if (state.populated && !state.upgraded) {
-    console.log('Pausing legacy Edge handlers for the one-time account migration.');
-    deployWorkers(run, deploy);
-    const paused = () => check(legacyFunctions, maintenanceRelease);
+  // Invalidate the public deployment before maintenance. Retrying an
+  // interrupted drain pauses the same workers for a full lifetime again.
+  if (state.upgraded) invalidateRevision(run);
+  const initial = state.populated && !state.upgraded;
+  const exchange = state.upgraded && !state.exchange_fenced;
+  if (initial || exchange) {
+    const names = initial ? legacyFunctions : bankCutoverFunctions;
+    console.log(initial ? 'Pausing legacy Edge handlers for the one-time account migration.'
+      : 'Pausing bank connection and removal handlers before replacing the authorization protocol.');
+    deployWorkers(run, deploy, null, names);
+    const paused = () => check(names, maintenanceRelease);
     await waitForRelease(paused, 9, wait);
     console.log('Waiting for old Edge requests to finish.');
     await wait(drainMs);
     if (!await paused()) throw new Error('A legacy Edge handler changed during the drain. This attempt did not apply any migrations.');
-    run(['db', 'query', '--linked', '--file', 'scripts/release/hold-writes.sql']);
+    if (initial) run(['db', 'query', '--linked', '--file', 'scripts/release/hold-writes.sql']);
   }
-  // Prevent an older Vercel build from promoting while the schema and workers
-  // are being replaced. The initial migration starts with an empty revision.
-  if (state.upgraded) invalidateRevision(run);
   run(['db', 'push', '--linked', '--yes']);
-  if (!readUpgradeState(run).upgraded) throw new Error('The release migration did not finish.');
+  const migrated = readUpgradeState(run);
+  if (!migrated.upgraded || !migrated.exchange_fenced) throw new Error('The release migration did not finish.');
   const schema = linkedQueryRows(run, releasedSchemaSql);
   if (schema.length !== 1 || schema[0]?.contract !== release || schema[0]?.released !== true
       || schema[0]?.bill_guard !== true || schema[0]?.deletion_guard !== true || schema[0]?.capture_guard !== true) {
@@ -591,6 +776,12 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
   }
   if (schema[0].savings_guard !== true) {
     throw new Error('Could not verify the savings contribution migrations and RPCs. Keep the current workers in place.');
+  }
+  if (schema[0].savings_plan_guard !== true) {
+    throw new Error('Could not verify the savings contribution plan migration and RPC protections. Keep the current workers in place.');
+  }
+  if (schema[0].savings_goal_scope_guard !== true) {
+    throw new Error('Could not verify the scoped savings goal migration and RPC protections. Keep the current workers in place.');
   }
   if (schema[0].csv_guard !== true) {
     throw new Error('Could not verify the CSV import migration and RPCs. Keep the current workers in place.');
@@ -618,6 +809,12 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
   }
   if (schema[0].statement_import_guard !== true) {
     throw new Error('Could not verify the reviewed bank statement RPC and receipts. Keep the current workers in place.');
+  }
+  if (schema[0].plaid_exchange_guard !== true) {
+    throw new Error('Could not verify the bank authorization migration, worker access and cleanup controls. Keep maintenance in place.');
+  }
+  if (schema[0].balance_history_export_guard !== true) {
+    throw new Error('Could not verify the balance history export migration and its reader scope. Keep the current workers in place.');
   }
   if (schema[0].balance_coverage_guard !== true) {
     throw new Error('Could not verify the Plaid balance coverage migration and observation receipts. Keep the current workers in place.');

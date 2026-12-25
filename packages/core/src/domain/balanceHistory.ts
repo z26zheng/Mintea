@@ -1,3 +1,4 @@
+import { centsToCsvAmount, toCsv } from './csv';
 import { parseDelimitedCsvFile, type CsvAmountFormat } from './csvImport';
 import { csvDecimal, csvNumberFormat } from './csvNumbers';
 import { isValidIsoDate, type IsoDate } from './dates';
@@ -11,6 +12,22 @@ export type BalanceHistoryChange = DenominatedSnapshot & { expectedBalanceCents:
 
 export function isHistoricalBalanceDate(date: string, today: IsoDate): boolean {
   return isValidIsoDate(date) && date >= '1900-01-01' && date < today;
+}
+
+export function balanceHistoryCsv(snapshots: readonly BalanceSnapshot[], isAsset: boolean): string {
+  const rows = snapshots.map(({ date, balanceCents, exactBalanceCents, currency }) => {
+    if (!isValidIsoDate(date) || (currency != null && !/^[A-Z]{3}$/.test(currency)) ||
+        (exactBalanceCents === undefined ? !Number.isSafeInteger(balanceCents) : !/^-?\d+$/.test(exactBalanceCents))) {
+      throw new Error('Could not verify a recorded balance for export.');
+    }
+    const cents = BigInt(exactBalanceCents ?? balanceCents);
+    return { date, balance: centsToCsvAmount(isAsset ? cents : -cents), currency };
+  });
+  return toCsv(rows, [
+    { header: 'Date', value: (row) => row.date },
+    { header: 'Balance', value: (row) => row.balance },
+    { header: 'Currency', value: (row) => row.currency },
+  ]);
 }
 
 export function readBalanceHistoryCsv(

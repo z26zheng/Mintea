@@ -1,6 +1,6 @@
 /** Revoke the provider authorization, then atomically apply the local disposition. */
 import { handler, json, readJson, HttpError } from '../_shared/http.ts';
-import { plaid, PlaidApiError } from '../_shared/plaid.ts';
+import { removePlaidAuthorization, PlaidApiError } from '../_shared/plaid.ts';
 import { parsePlaidEnvironment } from '../_shared/plaidEnvironment.ts';
 import { requireCaller } from '../_shared/supabase.ts';
 import { isAlreadyDisconnected } from '../_shared/accountDeletion.ts';
@@ -51,7 +51,7 @@ Deno.serve(handler(async (req) => {
     if (claim.state === 'provider') {
       if (!claim.access_token) throw new HttpError(409, 'This connection is missing bank credentials.');
       try {
-        await plaid('/item/remove', { access_token: claim.access_token },
+        await removePlaidAuthorization(claim.access_token,
           parsePlaidEnvironment(claim.environment), AbortSignal.timeout(25000));
       } catch (failure) {
         if (!(failure instanceof PlaidApiError && isAlreadyDisconnected(failure.code))) {
