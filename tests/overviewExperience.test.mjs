@@ -1099,6 +1099,8 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   const scrolled = [];
   const routeFocus = [];
   const historyFrames = new Map();
+  const navigationBlur = new Set();
+  let activityHeading;
   let frameId = 0;
   let historyPicker;
   let historyDismissal;
@@ -1117,6 +1119,8 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   const descriptions = new Map();
   let reportingDate = '2026-12-21';
   let dashboardFocused = true;
+  let session = {};
+  let verifiedHousehold = 'home';
   let dashboardTask;
   let online = true;
   let privacyReady = true;
@@ -1183,7 +1187,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     useSyncExternalStore: (_subscribe, getSnapshot) => getSnapshot(),
   };
   const native = {
-    Platform: { OS: 'web' }, Keyboard: { dismiss: empty },
+    Platform: { OS: 'web' }, AppState: { currentState: 'active' }, Keyboard: { dismiss: empty },
     View: ({ className, onLayout, onKeyUp, children, ref, dataSet }) => {
       if (ref) ref.current = {};
       if (onKeyUp && className === 'gap-2 pb-3 sm:pb-5') dismissOptions = onKeyUp;
@@ -1215,6 +1219,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     }, RefreshControl: empty,
     AccessibilityInfo: { sendAccessibilityEvent: (target, event) => focused.push([target.name, event]) },
     Text: ({ children, ref, nativeID, className, 'aria-hidden': hidden }) => {
+      if (children === 'Recent activity') activityHeading = ref;
       attach(ref, children);
       if (nativeID && className === 'sr-only') {
         descriptions.set(nativeID, { text: children, hidden });
@@ -1244,9 +1249,18 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   };
   const read = ({ queryKey: [name], enabled }) => { calls.set(name, enabled); return reads[name] ?? successful(undefined); };
   const router = { navigate: (href) => routes.push(href), setParams: ({ task }) => { dashboardTask = task; } };
+  const navigation = {
+    isFocused: () => dashboardFocused,
+    addListener(event, callback) {
+      assert.equal(event, 'blur');
+      navigationBlur.add(callback);
+      return () => navigationBlur.delete(callback);
+    },
+  };
   const shared = {
     react, 'react-native': native, 'react-native-safe-area-context': { SafeAreaView: pass },
-    'expo-router': { useRouter: () => router, useIsFocused: () => dashboardFocused, useLocalSearchParams: () => ({ task: dashboardTask }),
+    'expo-router': { useRouter: () => router, useNavigation: () => navigation, useIsFocused: () => dashboardFocused,
+      useLocalSearchParams: () => ({ task: dashboardTask }),
       useFocusEffect: (effect) => { if (dashboardFocused) effects.push(effect); } },
     '../../lib/routeModal': { useRouteModal: () => (href, opener, fallback) => {
       routeFocus.push({ opener, fallback });
@@ -1280,10 +1294,23 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   let verifyBillHistory;
   let checkingBillsForOverview;
   let privateBillsStatus;
+  const frames = {
+    requestAnimationFrame: (callback) => { historyFrames.set(++frameId, callback); return frameId; },
+    cancelAnimationFrame: (frame) => historyFrames.delete(frame),
+  };
   const { default: Dashboard } = loadOverview('../../app/(tabs)/dashboard.tsx', {
     ...shared, '@tanstack/react-query': { useQuery: read, useInfiniteQuery: read, onlineManager: { isOnline: () => online } },
-    '../../lib/auth': { useAuth: () => ({ queryViewer: 'reader' }), useClient: empty },
+    '../../lib/auth': { useAuth: () => {
+      const scope = session;
+      return { queryViewer: 'reader', isCurrentSession: () => scope === session };
+    }, useClient: empty },
     '../../lib/breakpoints': breakpoints,
+    '../../lib/accountAccessBoundary': { useAccountAccess: () => ({
+      managed: true, monitor: { lastVerifiedHousehold: () => verifiedHousehold },
+    }) },
+    '../../lib/useEvidenceFocus': loadOverview('../../lib/useEvidenceFocus.ts', {
+      ...shared, './modalRouteFocus': modalRouteFocus,
+    }, { ...frames, setTimeout: empty }),
     '../../lib/modalRouteFocus': modalRouteFocus,
     '../../components/settings/nativeSettingsFocus': { focusNativeSetting },
     '../../lib/recentManualAccountRemovals': removalQueries,
@@ -1349,16 +1376,13 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     '../../components/overview/Activity': actualActivity,
     '../../components/AccountRefresh': { useAccountRefresh: () => ({ refreshing, refresh: () => { refreshCalls++; } }), RefreshFeedback: empty },
     '../../components/PlaidConnectOptions': { PlaidConnectionFeedback: empty }, '../../components/overview/Welcome': setup,
-  }, {
-    document, HTMLElement: Control,
-    requestAnimationFrame: (callback) => { historyFrames.set(++frameId, callback); return frameId; },
-    cancelAnimationFrame: (frame) => historyFrames.delete(frame),
-  });
+  }, { ...frames, document, HTMLElement: Control });
   function render() {
     slot = 0;
     actions.clear();
     const priorImportRef = (buttons.get('Import statement') ?? buttons.get('Import transactions'))?.ref;
     if (priorImportRef) priorImportRef.current = null;
+    if (activityHeading) activityHeading.current = null;
     buttons.clear();
     descriptions.clear();
     controlRows.length = 0;
@@ -1865,6 +1889,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     assert.equal(routes.pop(), '/import');
     const returnFocus = routeFocus.pop();
     assert.equal(returnFocus.opener.name, 'Import statement');
+    assert.equal(navigationBlur.size, 0);
     assert.equal(returnFocus.fallback(), returnFocus.opener);
     refreshing = true;
     assert.match(render(), /No bank activity yet.*Let any bank sync finish before importing the same dates.*Import statement/);
@@ -1913,6 +1938,124 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     assert.doesNotMatch(render(), /No bank activity yet|Import (?:transactions|statement)/);
     reads.accounts = previousAccounts;
     reads.activity = previousActivity;
+  });
+
+  await context.test('native statement import restores focus to the verified Overview return target', () => {
+    const previous = { ...reads };
+    const [manual] = previous.accounts.data;
+    const emptyActivity = successful({ pages: [{ transactions: [], nextPage: null }] });
+    const importedActivity = successful({ pages: [{ transactions: [purchase], nextPage: null }] });
+    function paint() {
+      for (const [id, callback] of [...historyFrames]) if (historyFrames.delete(id)) callback();
+    }
+    function openImport() {
+      reads.activity = emptyActivity;
+      dashboardFocused = true;
+      render();
+      actions.get('Import statement')();
+      assert.equal(routes.pop(), '/import');
+      routeFocus.pop();
+      assert.equal(navigationBlur.size, 1);
+      paint();
+      dashboardFocused = false;
+      for (const listener of navigationBlur) listener();
+      assert.equal(navigationBlur.size, 0);
+    }
+    function returnToOverview() {
+      dashboardFocused = true;
+      const html = render();
+      paint();
+      return html;
+    }
+
+    for (const platform of ['ios', 'android']) {
+      native.Platform.OS = platform;
+      reads.accounts = previous.accounts;
+      let firstFocus = focused.length;
+      openImport();
+      render();
+      paint();
+      assert.deepEqual(focused.slice(firstFocus), []);
+      assert.match(returnToOverview(), /No activity yet.*Import statement/);
+      assert.deepEqual(focused.slice(firstFocus), [['Import statement', 'focus']]);
+      render();
+      paint();
+      assert.equal(focused.length, firstFocus + 1);
+
+      firstFocus = focused.length;
+      openImport();
+      reads.activity = { ...emptyActivity, isFetching: true };
+      assert.match(returnToOverview(), /Checking recent activity/);
+      reads.activity = importedActivity;
+      reads.categories = { ...previous.categories, isFetching: true };
+      assert.match(returnToOverview(), /Recent activity.*Groceries/);
+      assert.deepEqual(focused.slice(firstFocus), []);
+      reads.categories = previous.categories;
+      assert.match(returnToOverview(), /Recent activity.*Groceries/);
+      assert.deepEqual(focused.slice(firstFocus), [['Recent activity', 'focus']]);
+
+      firstFocus = focused.length;
+      openImport();
+      reads.accounts = successful([{ ...manual, is_hidden: true }]);
+      assert.doesNotMatch(returnToOverview(), /Import statement/);
+      assert.deepEqual(focused.slice(firstFocus), [['Recent activity', 'focus']]);
+      reads.accounts = previous.accounts;
+
+      firstFocus = focused.length;
+      openImport();
+      reads.activity = { ...emptyActivity, isPaused: true };
+      assert.match(returnToOverview(), /Reconnect to load recent activity/);
+      assert.deepEqual(focused.slice(firstFocus), [['Recent activity', 'focus']]);
+
+      firstFocus = focused.length;
+      openImport();
+      hideDetails = true;
+      assert.doesNotMatch(returnToOverview(), /Recent activity|Import statement/);
+      assert.deepEqual(focused.slice(firstFocus), [['Overview', 'focus']]);
+      hideDetails = false;
+
+      firstFocus = focused.length;
+      openImport();
+      dashboardFocused = true;
+      render();
+      // Another native route can take focus before React commits its blurred state.
+      dashboardFocused = false;
+      paint();
+      assert.deepEqual(focused.slice(firstFocus), []);
+      returnToOverview();
+      assert.deepEqual(focused.slice(firstFocus), []);
+
+      openImport();
+      native.AppState.currentState = 'background';
+      returnToOverview();
+      native.AppState.currentState = 'active';
+      assert.deepEqual(focused.slice(firstFocus), []);
+
+      openImport();
+      session = {};
+      returnToOverview();
+      assert.deepEqual(focused.slice(firstFocus), []);
+
+      openImport();
+      dashboardFocused = true;
+      render();
+      verifiedHousehold = 'different-household';
+      paint();
+      assert.deepEqual(focused.slice(firstFocus), []);
+      verifiedHousehold = 'home';
+
+      openImport();
+      reads.profile = successful({ ...previous.profile.data, household_id: 'different-household' });
+      reads.accounts = successful([{ ...manual, household_id: 'different-household' }]);
+      assert.match(returnToOverview(), /No activity yet.*Import statement/);
+      assert.deepEqual(focused.slice(firstFocus), []);
+      reads.profile = previous.profile;
+      reads.accounts = previous.accounts;
+      returnToOverview();
+      assert.deepEqual(focused.slice(firstFocus), []);
+    }
+    native.Platform.OS = 'web';
+    Object.assign(reads, previous);
   });
 
   reads.activity = successful({ pages: [{ transactions: [purchase], nextPage: null }] });
