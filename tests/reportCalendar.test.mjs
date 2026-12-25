@@ -29,6 +29,9 @@ function render(reader, params = {}, viewport = { width: 1200 }, visit) {
   const focus = [];
   let toolPanel;
   let dismissTools;
+  let filterBar;
+  let cashFlow;
+  let breakdown;
   const wrap = ({ children }) => children;
   const skip = () => null;
   const button = (props) => {
@@ -88,12 +91,13 @@ function render(reader, params = {}, viewport = { width: 1200 }, visit) {
     '../../components/reports/ReportControls': {
       reportRangeLabel: ({ start, end }) => start + ' to ' + end,
       ReportChoice: ({ title }) => title, REPORT_PERIODS: [],
+      ReportFilterBar: (props) => { filterBar = props; return null; },
     },
     '../../components/reports/reportAccounts': reportAccounts,
     '../../components/reports/ReportSummary': { ReportSummary: ({ activity }) =>
       [...activity.income, ...activity.spending].map(({ description }) => description).join(', ') },
-    '../../components/reports/ReportCashFlow': { ReportCashFlow: skip },
-    '../../components/reports/ReportBreakdown': { ReportBreakdown: skip },
+    '../../components/reports/ReportCashFlow': { ReportCashFlow: (props) => { cashFlow = props; return null; } },
+    '../../components/reports/ReportBreakdown': { ReportBreakdown: (props) => { breakdown = props.breakdown; return null; } },
     '../../components/reports/ReportImageAction': { ReportImageAction: (props) =>
       button({ ...props, accessibilityLabel: 'Share report image', label: 'Share image' }) },
     '../../components/reports/SavedReports': { SavedReports: (props) => {
@@ -107,7 +111,7 @@ function render(reader, params = {}, viewport = { width: 1200 }, visit) {
   const exports = {};
   new Function('require', 'exports', outputText)(dependencies, exports);
   const html = renderToStaticMarkup(React.createElement(exports.default));
-  return { html, views, clocks, controls, focus, toolPanel, dismissTools };
+  return { html, views, clocks, controls, focus, toolPanel, dismissTools, filterBar, cashFlow, breakdown };
 }
 
 test('a direct report visit cannot open a temporary UTC month or currency', () => {
@@ -164,18 +168,83 @@ test('account breakdown and cash-flow labels change without changing their contr
     entry('food-second', 'second', expense, -300), entry('refund', 'second', expense, 50)];
   const labels = new Map([['first', 'Checking · Ending in 1234'], ['second', 'Checking · Ending in 5678']]);
   const breakdown = reports.breakdownByAccount(entries, reports.buildGroupTypeByCategoryId(categories, groups));
-  const shown = reportAccounts.labelReportAccountBreakdown(breakdown, labels);
+  const shown = reportAccounts.labelReportBreakdown(breakdown, labels);
   assert.deepEqual(shown.rows.map(({ label }) => label), [...labels.values()]);
   assert.equal(shown.totalCents, breakdown.totalCents);
   assert.equal(shown.rows[1].transactions, breakdown.rows[1].transactions);
 
   const flow = reports.buildReportCashFlow(entries, categories, groups, 'account');
-  const chart = reportAccounts.labelReportAccountFlow(flow, labels);
+  const chart = reportAccounts.labelReportFlow(flow, labels, 'account');
   assert.deepEqual(chart.inflows.map(({ label }) => label), [labels.get('first'), 'Expense credits']);
   assert.deepEqual(chart.outflows.map(({ label }) => label), [...labels.values(), 'Cash flow surplus']);
   assert.equal(chart.outflows[1].transactions, flow.outflows[1].transactions);
   assert.equal(chart.volumeCents, flow.volumeCents);
   assert.ok(entries.every(({ account }) => account.name === 'Checking'));
+});
+
+test('Reports distinguishes same-name merchants across account filters, cash flow, and breakdown', async () => {
+  const account = (id) => ({ id, household_id: 'home', owner_user_id: 'reader', visibility: 'private',
+    name: 'Checking', currency: 'CAD', type: 'depository', mask: '9300' });
+  const accounts = [account('checking-a'), account('checking-b')];
+  const entry = (id, name, account, amount_cents, date = '2026-12-20') => ({
+    id, household_id: 'home', account_id: account.id, account, date, currency: 'CAD', amount_cents,
+    description: id, merchant: { id: `merchant-${id}`, name, account_id: account.id }, merchant_id: `merchant-${id}`, tags: [],
+  });
+  const current = [entry('a', 'Cove Coffee', accounts[0], -700), entry('b', 'Cove Coffee', accounts[1], -1300),
+    entry('outside', 'Outside Merchant', account('outside'), -900)];
+  const previous = [entry('past', 'Old Market', accounts[0], -200, '2026-11-20')];
+  const slots = [];
+  let cursor = 0;
+  let verifyScope;
+  const visit = {
+    onFocus(effect) { verifyScope = effect; },
+    query(key) {
+      if (key[0] === 'accounts') return { isSuccess: true, data: accounts, refetch: async () => ({ isSuccess: true }) };
+      if (key[1] === 'view') return { isSuccess: true, fetchStatus: 'idle', data: {
+        categories: [], groups: [], truncated: false, transactions: key.at(-2) === '2026-12-01' ? current : previous,
+      } };
+      return { isPending: true };
+    },
+    react: {
+      ...React,
+      useState(initial) {
+        const index = cursor++;
+        if (!(index in slots)) slots[index] = typeof initial === 'function' ? initial() : initial;
+        return [slots[index], (value) => { slots[index] = typeof value === 'function' ? value(slots[index]) : value; }];
+      },
+      useEffect() {},
+    },
+  };
+  function renderVisit() {
+    cursor = 0;
+    return render({ isSuccess: true, data: profile }, {}, { width: 1200 }, visit);
+  }
+
+  renderVisit();
+  verifyScope();
+  await Promise.resolve();
+  let screen = renderVisit();
+  screen.controls.get('Report filters').onPress();
+  screen.cashFlow.groupPicker.props.children[1].props.onChange('merchant');
+  screen = renderVisit();
+
+  const labels = ['Cove Coffee · Checking · Account 2', 'Cove Coffee · Checking · Account 1'];
+  assert.deepEqual(screen.filterBar.options.merchantIds, [
+    { id: 'merchant-a', label: 'Cove Coffee', sublabel: 'Checking · Account 1' },
+    { id: 'merchant-b', label: 'Cove Coffee', sublabel: 'Checking · Account 2' },
+    { id: 'merchant-past', label: 'Old Market', sublabel: undefined },
+  ]);
+  assert.deepEqual(screen.cashFlow.flow.outflows.map(({ id, label, amountCents }) => [id, label, amountCents]), [
+    ['expense:merchant-b', labels[0], 1300], ['expense:merchant-a', labels[1], 700],
+  ]);
+  assert.deepEqual(screen.breakdown.rows.map(({ id, label }) => [id, label]), [
+    ['merchant-b', labels[0]], ['merchant-a', labels[1]],
+  ]);
+  assert.equal(screen.breakdown.totalCents, 2000);
+  screen.filterBar.changeFilters({ ...screen.filterBar.filters, merchantIds: ['merchant-a'] });
+  screen = renderVisit();
+  assert.deepEqual(screen.cashFlow.flow.outflows.map(({ label, amountCents }) => [label, amountCents]), [[labels[1], 700]]);
+  assert.equal(screen.breakdown.totalCents, 700);
 });
 
 test('a verified report keeps household dates across New Year even when UTC is in January', () => {
