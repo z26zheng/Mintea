@@ -59,6 +59,8 @@ export async function fetchRecurringHistory(
     bills,
     overdueEstimates: truncated ? [] : detectOverdueEstimates(rows, reference, scope.today, bills),
     payments: collectBillPayments(rows, reference, scope.today),
+    // A row can still disprove a saved match after its payee becomes unusable for inference.
+    paymentRevisions: new Map(rows.map(({ id, updated_at }) => [id, updated_at])),
     accounts,
     truncated,
   };
@@ -142,6 +144,7 @@ export async function fetchCalendarBillHistory(
   return {
     bills: detectRecurringBills(rows, reference, scope.today),
     payments: collectBillPayments(rows, reference, scope.today),
+    paymentRevisions: new Map(rows.map(({ id, updated_at }) => [id, updated_at])),
   };
 }
 
@@ -196,7 +199,7 @@ async function fetchCandidateRows(
   for (;;) {
     let query = client
       .from('transactions')
-      .select('id,date,account_id,merchant_id,category_id,description,original_description,amount_cents,currency,is_hidden,is_pending,deleted_at,parent_id,has_splits,transfer_pair_id')
+      .select('id,date,account_id,merchant_id,category_id,description,original_description,amount_cents,currency,is_hidden,is_pending,deleted_at,parent_id,has_splits,transfer_pair_id,updated_at')
       .eq('household_id', householdId)
       .gte('date', start)
       .lte('date', today)
