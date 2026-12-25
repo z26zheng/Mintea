@@ -262,12 +262,13 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
       }
     }}>
       <a className="mt-skip" href="#main-content">Skip to content</a>
-      <header id="top" tabIndex={-1} className="mt-shell mt-topbar">
+      <header id="top" tabIndex={-1} className="mt-shell mt-topbar" data-about-navigation={publicContact ? '' : undefined}>
         <Brand />
         <nav aria-label="Main navigation">
           <a href="#features">Features</a>
           <a href="#how">How it works</a>
           <a href="#questions">FAQ</a>
+          {publicContact ? <a className="mt-about-link" href="#about" aria-label="About Mintea">About</a> : null}
         </nav>
         <div className="mt-account">
           {resumeExit ? null : signedIn ? (

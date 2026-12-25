@@ -1815,6 +1815,11 @@ test('the signed-out marketing page publishes About and its public routes only w
   assert.match(about, /href="mailto:help%2Bmintea@example\.test">help\+mintea@example\.test/);
   for (const route of ['/help', '/privacy', '/delete-account']) assert.ok(about.includes(`href="${route}"`));
   assert.doesNotMatch(about, /href="\/sign-in|href="\/dashboard/);
+  const header = visible.match(/<header[\s\S]*?<\/header>/)?.[0];
+  assert.match(header, /data-about-navigation=""/);
+  assert.match(header, /<nav aria-label="Main navigation">.*href="#features".*href="#how".*href="#questions".*<a class="mt-about-link" href="#about" aria-label="About Mintea">About<\/a><\/nav>/);
+  assert.match(header, /<div class="mt-account">.*href="\/sign-in"[^>]*>Sign in.*href="\/sign-in\?mode=sign-up"[^>]*>Start free/);
+  assert.match(visible, /<main[\s\S]*?href="\/preview"[^>]*>Try the demo/);
   assert.match(visible, /<footer.*href="#about">About Mintea/);
 
   for (const [publisher, email] of [
@@ -1822,7 +1827,7 @@ test('the signed-out marketing page publishes About and its public routes only w
     ['<invalid>', 'help@example.test'], ['Fixture & Company LLC', 'mailto:help@example.test'],
   ]) {
     const hidden = page(publisher, email);
-    assert.doesNotMatch(hidden, /id="about"|href="#about"|mailto:|Fixture &amp; Company LLC/);
+    assert.doesNotMatch(hidden, /id="about"|href="#about"|data-about-navigation|mailto:|Fixture &amp; Company LLC/);
     for (const route of ['/help', '/privacy', '/delete-account']) assert.ok(hidden.includes(`href="${route}"`));
   }
 });
@@ -1877,12 +1882,17 @@ test('release previews show the entire welcome page without offering unavailable
 });
 
 test('the signed-in web welcome header links directly to Profile and keeps the demo in the page', () => {
-  const LandingPage = loadLanding();
+  const LandingPage = loadLanding({ '../../lib/publicResources': {
+    getPublicSupportContact: () => publicResources.getPublicSupportContact({ publisherName: 'Fixture Company', email: 'help@example.test' }),
+  } });
   const signedIn = renderToStaticMarkup(createElement(LandingPage, { isAuthenticated: true }));
   const header = signedIn.match(/<header[\s\S]*?<\/header>/)?.[0];
+  assert.match(header, /class="mt-about-link" href="#about"/);
   assert.match(header, /href="\/settings\?section=profile&amp;task=identity"[^>]*aria-label="Profile\. Switch account or sign out\."[^>]*>Profile<\/a>/);
   assert.match(header, /href="\/dashboard"[^>]*>Open app/);
   assert.match(signedIn, /<main[\s\S]*?href="\/preview"[^>]*>Try the demo/);
+  const interrupted = renderToStaticMarkup(createElement(LandingPage, { isAuthenticated: true, interruptedSignOut: true }));
+  assert.match(interrupted, /<header[\s\S]*?href="#about"[\s\S]*?href="\/dashboard"[^>]*>Finish signing out<\/a><\/div><\/header>/);
   for (const props of [{}, { isAuthenticated: true, configured: false }]) {
     assert.doesNotMatch(renderToStaticMarkup(createElement(LandingPage, props)), /task=identity/);
   }

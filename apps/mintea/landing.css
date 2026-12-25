@@ -686,6 +686,10 @@
 }
 @media (max-width: 840px) {
   .mt-topbar nav { display: none; }
+  /* Keep publisher contact within reach in the compact header. */
+  .mt-topbar[data-about-navigation] nav { display: flex; margin-inline-start: auto; }
+  .mt-topbar[data-about-navigation] nav a:not(.mt-about-link) { display: none; }
+  .mt-topbar .mt-about-link { min-width: 44px; text-align: center; }
   .mt-hero { padding-top: 34px; }
   .mt-intro p { font-size: 17px; }
   .mt-actions { gap: 14px; }
@@ -716,7 +720,7 @@
   .mt-topbar .mt-brand { font-size: 21px; gap: 7px; }
   .mt-topbar .mt-brand svg { width: 32px; height: 32px; }
   .mt-account { gap: 18px; }
-  .mt-account .mt-plain, .mt-foot nav a { font-size: 14px; }
+  .mt-account .mt-plain, .mt-topbar .mt-about-link, .mt-foot nav a { font-size: 14px; }
   .mt-account .mt-pill { min-height: 44px; font-size: 14px; padding: 10px 17px; }
   .mt-account .mt-pill svg { display: none; }
   .mt-hero { grid-template-columns: minmax(0, 1fr); gap: 36px; padding-block: 44px 54px; }
@@ -771,6 +775,9 @@
   .mintea-landing { --side: 16px; }
   .mt-account { gap: 12px; }
   .mt-account .mt-pill { padding-inline: 13px; }
+  .mt-topbar[data-about-navigation] { column-gap: 8px; }
+  .mt-topbar[data-about-navigation] .mt-account { gap: 8px; }
+  .mt-topbar[data-about-navigation] .mt-account .mt-pill { padding-inline: 10px; }
   .mt-topbar .mt-brand { font-size: 19px; }
   .mt-topbar .mt-brand svg { width: 28px; height: 28px; }
   .mt-hero { padding-top: 32px; gap: 30px; }
