@@ -308,6 +308,9 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   const { dateOrder, amountSign, amountFormat } = formats.get(resolvedSourceValue) ?? {};
   const selectedSource = sourceAccounts?.groups.find(({ value }) => value === resolvedSourceValue);
   const multiSource = (sourceAccounts?.groups.length ?? 0) > 1;
+  const unassignedGuidance = sourceAccounts?.missingAccountDetails
+    ? 'Each row needs the account number as shown in Rocket Money, the account name, and the institution. Re-export or correct the CSV using verified details, then choose it again.'
+    : undefined;
   const sourceLabel = selectedSource ? csvSourceAccountLabel(selectedSource) : undefined;
   const sourceName = sourceLabel && selectedSource && sourceAccounts &&
     sourceAccounts.groups.some((group) => group !== selectedSource && csvSourceAccountLabel(group) === sourceLabel)
@@ -900,6 +903,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
             <CsvImportChecklist key={source?.revision} groups={sourceAccounts.groups} mappings={mappings} headingRef={focus.target('file')}
               qualifiers={accountQualifiers}
               accounts={accounts.isSuccess && !accounts.isPaused ? importable : []} unassigned={sourceAccounts.unassigned}
+              unassignedGuidance={unassignedGuidance}
               selected={resolvedSourceValue} onSelect={selectSource} busy={busy} />
           ) : null}
           {done ? (
@@ -1026,11 +1030,18 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                   <SectionHeading title="Source account" detail={camtCurrency ? `This statement lists one ${camtCurrency} bank account. Choose the account where these transactions originally posted.`
                     : bankStatement ? `This statement lists one ${bankAccountLabel} in ${bankStatement.currency}. Check that it belongs to the destination you chose.` : sourceAccounts
                     ? soleSource !== undefined ? 'All rows identify the same source account.'
-                      : `Choose which rows to use from ${maskCsvAccountText(header?.[sourceAccounts.column]?.trim() ?? '', sourceNumber)
-                        || `column ${sourceAccounts.column + 1}`}.`
+                      : sourceAccounts.groups.length === 0 ? undefined
+                        : `Choose which rows to use from ${maskCsvAccountText(header?.[sourceAccounts.column]?.trim() ?? '', sourceNumber)
+                          || `column ${sourceAccounts.column + 1}`}.`
                     : 'Map a source account column if this CSV contains more than one account.'} />
+                  {sourceAccounts && sourceAccounts.unassigned > 0 ? (
+                    <Text className={detailText}>
+                      {`${sourceAccounts.unassigned.toLocaleString()} ${sourceAccounts.unassigned === 1 ? 'line is' : 'lines are'} excluded because the source account is unclear.${unassignedGuidance ? ` ${unassignedGuidance}` : ''}`}
+                    </Text>
+                  ) : null}
                   {sourceAccounts ? sourceAccounts.groups.length === 0 ? (
-                    <ErrorNotice message="This column has no readable account values. Check the column mapping." />
+                    <ErrorNotice message={unassignedGuidance ? 'No rows can be assigned to an account.'
+                      : 'This column has no readable account values. Check the column mapping.'} />
                   ) : sourceAccounts.groups.every(({ ambiguous }) => ambiguous) ? (
                     <ErrorNotice message="This source value combines different accounts. Edit the column mapping or split the CSV by account." />
                   ) : (

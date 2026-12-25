@@ -1354,6 +1354,7 @@ test('detailed Rocket Money preview separates reused account numbers and explain
   assert.equal(view.show().section('Statement file').headingRef, undefined);
   assert.deepEqual(checklist.groups.map(({ institution, count }) => [institution, count]), [['Harbor Bank', 1], ['Maple Bank', 1]]);
   assert.equal(checklist.unassigned, 2);
+  assert.match(checklist.unassignedGuidance, /Re-export or correct the CSV using verified details/);
   checklist.onSelect(checklist.groups[0]);
   assert.equal(view.focus.at(-1), 'destination');
   assert.equal(view.show().section('Destination account').headingRef, 'destination');
@@ -1376,6 +1377,39 @@ test('detailed Rocket Money preview separates reused account numbers and explain
   assert.deepEqual(view.requests[0].input.rows, [
     { line: 2, date: '2026-12-16', amountCents: -1927, description: 'Groceries', originalDescription: 'POS MARKET' },
   ]);
+});
+
+test('detailed Rocket Money import requires explicit selection when rows lack account details', async () => {
+  const header = 'Date,Original Date,Account Type,Account Name,Account Number,Institution Name,Name,Amount,Description';
+  const complete = '12/16/2026,12/14/2026,checking,Checking,9981,Harbor Bank,Market,19.27,POS MARKET';
+  const incomplete = '12/17/2026,12/15/2026,checking,Checking,9981,,Market,-4.70,POS REFUND';
+  const view = workflow([account], [header, complete, incomplete].join('\n'));
+  await view.show().button('Choose statement file').onPress();
+  const picked = view.show();
+  assert.match(picked.text, /1 line is excluded because the source account is unclear/);
+  assert.match(picked.text, /Re-export or correct the CSV using verified details/);
+  assert.equal(picked.preview, undefined);
+  picked.button('Choose source account').onPress();
+  const { sourcePicker } = view.show();
+  assert.deepEqual(sourcePicker.groups.map(({ institution, count }) => [institution, count]), [['Harbor Bank', 1]]);
+  sourcePicker.onSelect(sourcePicker.groups[0]);
+  view.show().accountPicker.onSelect(account);
+  view.show().control('positive-outflow').onChange('positive-outflow');
+  const review = view.show();
+  assert.deepEqual(review.preview.unassigned, [{ line: 3, reason: 'Missing account details needed to distinguish this source' }]);
+  assert.equal(review.button('Preview import').disabled, false);
+  review.button('Preview import').onPress();
+  assert.deepEqual(view.requests[0].input.rows.map(({ line }) => line), [2]);
+
+  const blocked = workflow([account], [header, incomplete].join('\n'));
+  await blocked.show().button('Choose statement file').onPress();
+  const noSources = blocked.show();
+  assert.match(noSources.text, /1 line is excluded because the source account is unclear/);
+  assert.match(noSources.text, /Re-export or correct the CSV using verified details/);
+  assert.equal(noSources.error.message, 'No rows can be assigned to an account.');
+  assert.equal(noSources.button('Choose source account'), undefined);
+  assert.equal(noSources.button('Preview import'), undefined);
+  assert.equal(blocked.requests.length, 0);
 });
 
 test('the transaction preview and receipt mask repeated card numbers and identify the selected source', async () => {

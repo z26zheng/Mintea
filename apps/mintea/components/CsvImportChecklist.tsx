@@ -13,11 +13,12 @@ const statuses = {
   review: 'Review remaining rows', imported: 'Imported', matched: 'Already in the destination',
 };
 
-export function CsvImportChecklist({ groups, mappings, accounts, unassigned, selected, onSelect, busy, headingRef, qualifiers }: {
+export function CsvImportChecklist({ groups, mappings, accounts, unassigned, unassignedGuidance, selected, onSelect, busy, headingRef, qualifiers }: {
   groups: readonly CsvSourceAccount[];
   mappings: ReadonlyMap<string, CsvSourceProgress>;
   accounts: readonly AccountRow[];
   unassigned: number;
+  unassignedGuidance?: string;
   selected?: string;
   onSelect: (group: CsvSourceAccount) => void;
   busy: boolean;
@@ -47,6 +48,7 @@ export function CsvImportChecklist({ groups, mappings, accounts, unassigned, sel
       <Text className={muted}>Preview and confirm each account separately. This checklist clears when you close Import or change files.</Text>
       {unassigned > 0 ? <Text className={muted}>
         {unassigned.toLocaleString()} {unassigned === 1 ? 'line is' : 'lines are'} excluded because the source account is unclear.
+        {unassignedGuidance ? ` ${unassignedGuidance}` : ''}
       </Text> : null}
       <View className="gap-2">
         {rows.slice(start, start + PAGE_SIZE).map(({ group, label, progress, status }, index) => {
