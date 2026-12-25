@@ -88,11 +88,9 @@ function baselineStylesheet(attributes) {
 // A successful Metro export can still have raw Tailwind directives and no
 // layout utilities. Check the CSS the browser loads, including offline demos.
 function webStyleEntries(html) {
-  const markup = html.replace(/<!--[\s\S]*?-->|<(script|style|noscript|template)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '');
   const files = [];
-  for (const [tag] of markup.matchAll(/<link(?=[\s/>])(?:"[^"]*"|'[^']*'|[^"'>])*>/gi)) {
-    const attributes = htmlAttributes(tag);
-    if (!baselineStylesheet(attributes)) continue;
+  for (const { tag, closing, attributes } of pageTags(html)) {
+    if (tag !== 'link' || closing || !baselineStylesheet(attributes)) continue;
     const file = attributes.get('href')?.match(/^\/?(_expo\/static\/css\/[\w.+-]+\.css)$/)?.[1];
     if (file && !file.includes('..')) files.push(file);
   }
@@ -157,8 +155,13 @@ export function checkClientExport(platform, directory, env, { productionWeb = fa
 }
 
 function webEntries(html) {
-  return [...html.replace(/<!--[\s\S]*?-->/g, '').matchAll(/<script\b[^>]*\ssrc=["']\/?(_expo\/static\/js\/web\/[\w.+-]+\.js)["']/gi)]
-    .map((match) => match[1]);
+  const files = [];
+  for (const { tag, closing, attributes } of pageTags(html)) {
+    if (tag !== 'script' || closing) continue;
+    const file = attributes.get('src')?.match(/^\/?(_expo\/static\/js\/web\/[\w.+-]+\.js)$/)?.[1];
+    if (file && !file.includes('..')) files.push(file);
+  }
+  return files;
 }
 
 // Check a complete string literal, not a prefix of an unrelated hostname or
@@ -173,33 +176,99 @@ function publicPagePath(route) {
   return route === 'home' ? '/' : '/' + route;
 }
 
-function checkPublicPage(html, route, { origin, contact }) {
-  const path = publicPagePath(route);
-  const head = html.match(/<head\b[^>]*>([\s\S]*?)<\/head>/i)?.[1] ?? '';
-  const canonical = head.match(/<link\b[^>]*\brel=["']canonical["'][^>]*>/gi) ?? [];
-  if (canonical.length !== 1 || canonical[0] !== '<link rel="canonical" href="' + origin + path + '" />') {
-    throw new Error('The ' + path + ' page has an unexpected canonical URL. Check the intended website.');
+// Inspect the generated Expo markup without executing it. Read a complete tag
+// (including quoted attributes) at a time. Script text, templates, comments
+// and disabled-JavaScript content cannot supply normal page tags. Scan the
+// contents of a real noscript separately when checking the accessible fallback.
+function* pageTags(html, visibleOnly = false) {
+  const tags = /<!--[\s\S]*?(?:-->|$)|<(\/?)([a-z][\w:-]*)(?=[\s/>])(?:"[^"]*"|'[^']*'|[^"'>])*>/gi;
+  const hidden = [];
+  for (let match = tags.exec(html); match; match = tags.exec(html)) {
+    const tag = match[2]?.toLowerCase();
+    if (!tag) continue;
+    const closing = match[1] === '/';
+    const raw = match[0];
+    const attributes = htmlAttributes(raw);
+    let fallback;
+    const rawText = /^(?:noscript|script|style|textarea|title|iframe|xmp|noembed|noframes)$/.test(tag);
+    if (!closing && rawText) {
+      const close = new RegExp('</' + tag + '\\s*>', 'gi');
+      close.lastIndex = tags.lastIndex;
+      const end = close.exec(html);
+      if (end && tag === 'noscript') fallback = html.slice(tags.lastIndex, end.index);
+      tags.lastIndex = end ? close.lastIndex : html.length;
+    } else if (!closing && tag === 'plaintext') {
+      return;
+    }
+    // Attribute-hidden containers can still load scripts and styles. Exclude
+    // their contents only when checking contact and deletion instructions.
+    const invisible = visibleOnly && (attributes.has('hidden') || attributes.has('inert') ||
+      attributes.get('aria-hidden')?.toLowerCase() === 'true');
+    if (closing && hidden.length) {
+      if (tag === hidden.at(-1)) hidden.pop();
+      continue;
+    }
+    if (!closing && (tag === 'template' || hidden.length || invisible)) {
+      if (!rawText && !/^(?:area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr)$/.test(tag)) {
+        hidden.push(tag);
+      }
+      continue;
+    }
+    yield { tag, closing, raw, attributes, index: match.index, fallback };
   }
-  if (!contact) return;
+}
 
-  // Home and the resource pages use different landmarks and contact bylines.
+function publicFallback(content, route, contact) {
   const home = route === 'home';
   const mainTag = home ? '<main class="mintea-resource">' :
     '<main class="mintea-resource" data-mintea-resource="' + route + '">';
-  const pages = html.matchAll(/<noscript>([\s\S]*?)<\/noscript>/g);
-  const fallback = [...pages].map(([, content]) => content).find((content) => content.includes(mainTag));
-  const main = fallback?.split(mainTag)[1]?.split('</main>')[0];
-  const section = home
-    ? main?.match(/<section id="about"[^>]*>([\s\S]*?)<\/section>/)?.[1]
-    : main?.match(/<section data-mintea-publisher-contact>([\s\S]*?)<\/section>/)?.[1];
   const publisher = escapeHtml(contact.publisher);
   const byline = home ? '<p data-mintea-publisher-contact>Mintea is operated by ' + publisher + '.</p>'
     : '<p>Published by ' + publisher + '</p>';
   const mailbox = '<a href="' + escapeHtml(contact.href) + '">' + escapeHtml(contact.email) + '</a>';
-  if (!section?.includes(byline) || !section.includes(mailbox)) {
+  let inMain = false, inContact = false, hasPublisher = false, hasEmail = false;
+  let complete = false, deletionReview = false;
+  for (const { tag, raw, attributes, index, closing } of pageTags(content, true)) {
+    if (raw === mainTag) inMain = true;
+    if (!inMain) continue;
+    if (closing && tag === 'main') return complete ? { deletionReview } : null;
+    if (tag === 'section') {
+      if (closing && inContact && hasPublisher && hasEmail) complete = true;
+      inContact = !closing && (home ? attributes.get('id') === 'about' : attributes.has('data-mintea-publisher-contact'));
+      hasPublisher = hasEmail = false;
+    }
+    if (closing) continue;
+    if (inContact && tag === 'p') hasPublisher ||= content.startsWith(byline, index);
+    if (tag === 'a') {
+      if (inContact) hasEmail ||= content.startsWith(mailbox, index);
+      if (raw === '<a href="/security/delete-account">') {
+        deletionReview ||= /^\s*[^<\s][^<]*<\/a>/.test(content.slice(index + raw.length));
+      }
+    }
+  }
+}
+
+function checkPublicPage(html, route, { origin, contact }) {
+  const path = publicPagePath(route);
+  const canonical = [];
+  let inHead = false, headClosed = false, fallback;
+  for (const { tag, closing, raw, attributes, fallback: content } of pageTags(html, true)) {
+    if (tag === 'head' && !headClosed) {
+      inHead = !closing;
+      headClosed = closing;
+    }
+    if (inHead && tag === 'link' && !closing && attributes.get('rel')?.toLowerCase().split(/\s+/).includes('canonical')) {
+      canonical.push(raw);
+    }
+    if (headClosed && content && contact && !fallback) fallback = publicFallback(content, route, contact);
+  }
+  if (canonical.length !== 1 || canonical[0] !== '<link rel="canonical" href="' + origin + path + '" />') {
+    throw new Error('The ' + path + ' page has an unexpected canonical URL. Check the intended website.');
+  }
+  if (contact && !fallback) {
     throw new Error('The ' + path + ' page is missing the configured publisher or support email in its no-JavaScript content.');
   }
-  return main;
+  return fallback;
 }
 
 function checkWebPages(directory, env, files, styles, entries, { origin, contact }) {
@@ -211,7 +280,7 @@ function checkWebPages(directory, env, files, styles, entries, { origin, contact
     const path = publicPagePath(route);
     let html;
     try {
-      html = readFileSync(join(directory, 'static', 'resources', route + '.html'), 'utf8').replace(/<!--[\s\S]*?-->/g, '');
+      html = readFileSync(join(directory, 'static', 'resources', route + '.html'), 'utf8');
     } catch {
       throw new Error('The web export is missing or cannot read the ' + path + ' page.');
     }
@@ -223,25 +292,12 @@ function checkWebPages(directory, env, files, styles, entries, { origin, contact
 }
 
 function publishedAppEntries(html, pageUrl, path) {
-  const tags = /<!--[\s\S]*?(?:-->|$)|<(\/?)([a-z][\w:-]*)(?=[\s/>])(?:"[^"]*"|'[^']*'|[^"'>])*>/gi;
   const counts = { script: 0, style: 0 };
   const entries = [];
-  let templateDepth = 0;
   let hasScript = false;
   let hasStylesheet = false;
-  for (let match = tags.exec(html); match; match = tags.exec(html)) {
-    const tag = match[2]?.toLowerCase();
-    if (!tag) continue;
-    const closing = match[1] === '/';
-    if (tag === 'template') templateDepth = closing ? Math.max(0, templateDepth - 1) : templateDepth + 1;
-    // Ignore markup inside the no-JavaScript fallback, templates and raw text.
-    if (!closing && /^(?:noscript|script|style|textarea|title)$/.test(tag)) {
-      const close = new RegExp(`</${tag}\\s*>`, 'gi');
-      close.lastIndex = tags.lastIndex;
-      tags.lastIndex = close.exec(html) ? close.lastIndex : html.length;
-    }
-    if (closing || templateDepth || !['base', 'link', 'script'].includes(tag)) continue;
-    const attributes = htmlAttributes(match[0]);
+  for (const { tag, closing, attributes } of pageTags(html)) {
+    if (closing || !['base', 'link', 'script'].includes(tag)) continue;
     if (tag === 'base' && attributes.has('href')) {
       throw new Error(`The published ${path} page changes the base URL for app assets.`);
     }
@@ -361,8 +417,8 @@ export async function checkPublishedStorePages(env, request = fetch) {
       // The response, redirect destination or network error may contain private data.
       throw new Error('The published ' + path + ' page must return HTTP 200 HTML directly from the approved website.');
     }
-    const fallback = checkPublicPage(html.replace(/<!--[\s\S]*?-->/g, ''), route, config);
-    if (route === 'delete-account' && !/<a href="\/security\/delete-account">[^<]+<\/a>/.test(fallback ?? '')) {
+    const fallback = checkPublicPage(html, route, config);
+    if (route === 'delete-account' && !fallback?.deletionReview) {
       throw new Error('The published /delete-account page is missing the link to the browser deletion review.');
     }
     return { path, ...publishedAppEntries(html, pageUrl, path) };
