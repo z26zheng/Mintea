@@ -82,7 +82,8 @@ function SavedSignInPrompt({ restore }: { restore: Restore }) {
       await restore.retry();
     } catch {
       if (active.current === restore && errorRevision.current === revision) {
-        setError({ restore, message: restore.canForget ? 'Check your connection and try again.' : 'Sign-in storage is still unavailable.' });
+        setError({ restore, message: restore.startingUp ? 'Mintea is still waiting for this device. Unlock it and reopen Mintea if this continues.'
+          : restore.canForget ? 'Check your connection and try again.' : 'Sign-in storage is still unavailable.' });
       }
     } finally {
       retrying.current = false;
@@ -119,8 +120,9 @@ function SavedSignInPrompt({ restore }: { restore: Restore }) {
   );
 
   return (
-    <AuthFrame title="Couldn’t restore your sign-in" glyph="lock-closed-outline"
-      description={restore.canForget ? 'Try again, or remove the saved sign-in from this device.' : Platform.OS === 'web'
+    <AuthFrame title={restore.startingUp ? 'Mintea is taking longer to open' : 'Couldn’t restore your sign-in'} glyph="lock-closed-outline"
+      description={restore.startingUp ? 'Unlock your device, then try again.'
+        : restore.canForget ? 'Try again, or remove the saved sign-in from this device.' : Platform.OS === 'web'
         ? 'Sign-in storage is unavailable. Allow Mintea to use browser site data, then try again.'
         : 'Sign-in storage is unavailable. Unlock your device, then try again.'}>
       {notice}

@@ -36,3 +36,23 @@ export function ActivityGlyph({ name, category, compact = false }: { name: strin
     </View>
   );
 }
+
+const transferGlyphs = { in: 'arrow-down-outline', out: 'arrow-up-outline', pair: 'swap-horizontal-outline' } as const;
+
+export function OverviewActivityGlyph({ category, incoming = false, hasAccount = false, transfer }: {
+  category: string; incoming?: boolean; hasAccount?: boolean; transfer?: keyof typeof transferGlyphs;
+}) {
+  const { colors } = useTheme();
+  const label = category.trim().toLocaleLowerCase('en-US');
+  const categoryGlyph = /\bhousing\b/.test(label) ? 'home-outline' : glyphs.find(([pattern]) => pattern.test(label))?.[1];
+  const icon = transfer ? transferGlyphs[transfer] : categoryGlyph ?? (incoming ? 'arrow-down-outline'
+    : hasAccount ? 'wallet-outline' : 'receipt-outline');
+  const accent = incoming && !transfer;
+  return (
+    <View aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+      className={`h-[32px] w-[32px] shrink-0 items-center justify-center rounded-[10px] ${accent
+        ? 'bg-mint-100/70 dark:bg-mint-950' : 'bg-ink-100/80 dark:bg-ink-800'}`}>
+      <Ionicons name={icon} size={16} color={accent ? colors.accent : colors.textMuted} accessible={false} />
+    </View>
+  );
+}

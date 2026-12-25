@@ -89,13 +89,53 @@ export function browserExitWarning(browser: Window, sessionKey: string, login: s
   };
 }
 
-export function createAuthCommandQueue(exclusive: <T>(command: () => Promise<T>) => Promise<T> = (command) => command()) {
+// React Native may implement AbortSignal without throwIfAborted or reason.
+function checkAuthCommand(signal?: AbortSignal) {
+  if (signal?.aborted) throw signal.reason ?? Object.assign(new Error('Sign-in aborted.'), { name: 'AbortError' });
+}
+
+export function createAuthCommandQueue(exclusive: <T>(command: () => Promise<T>, signal?: AbortSignal) => Promise<T> = (command) => command()) {
   let pending = Promise.resolve();
-  return function run<T>(command: () => Promise<T>) {
-    const result = pending.then(() => exclusive(command));
+  return function run<T>(command: () => Promise<T>, signal?: AbortSignal) {
+    const result = pending.then(() => {
+      checkAuthCommand(signal);
+      return exclusive(command, signal);
+    });
     pending = result.then(() => {}, () => {});
     return result;
   };
+}
+
+const AUTH_LOCK_WAIT_MS = 5_000;
+
+export async function requestAuthCommandLock<T>(locks: LockManager, name: string,
+  command: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  checkAuthCommand(signal);
+  const acquisition = new AbortController();
+  const deadline = performance.now() + AUTH_LOCK_WAIT_MS;
+  const expire = () => acquisition.abort(new Error('Sign-in is busy in another tab. Try again.'));
+  const cancel = () => acquisition.abort(signal?.reason);
+  signal?.addEventListener('abort', cancel, { once: true });
+  const timer = setTimeout(expire, AUTH_LOCK_WAIT_MS);
+  const stopWaiting = () => {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', cancel);
+  };
+  const interrupted = new Promise<never>((_, reject) => {
+    acquisition.signal.addEventListener('abort', () => reject(acquisition.signal.reason ?? new Error('Sign-in interrupted. Try again.')), { once: true });
+  });
+  try {
+    const acquired = locks.request(name, { signal: acquisition.signal }, () => {
+      if (performance.now() >= deadline) expire();
+      checkAuthCommand(acquisition.signal);
+      // Keep exclusivity until the command has finished its guarded writes.
+      stopWaiting();
+      return command();
+    });
+    return await Promise.race([acquired, interrupted]);
+  } finally {
+    stopWaiting();
+  }
 }
 
 type LocalStorage = {
