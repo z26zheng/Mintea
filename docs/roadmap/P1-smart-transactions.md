@@ -23,6 +23,15 @@ recorded timestamp and entry ID. Preserve the fractional seconds from the
 server. The [release checks](../RELEASE.md#rehearsal-and-verification)
 cover clients that use the earlier two-part cursor.
 
+From **Accounts**, open the account and select **Activity** to look through
+its transactions without changing the main Activity search. **Back to
+account** returns to the original account. Clearing an account search
+keeps it scoped to that account.
+
+Workspace Search understands phrases such as “add income”, “record refund”
+and “record transfer”. Check that the opened form has the expected type
+and that the intended account is still eligible before saving.
+
 ### Record a transaction
 
 Opening **Add transaction** from a single eligible account in Activity
