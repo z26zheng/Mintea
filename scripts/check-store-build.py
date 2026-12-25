@@ -178,17 +178,25 @@ def check_android_manifest(manifest, build_number, *, push=False):
                 "Enabled Android store notifications require the Expo Firebase message service in the AAB.")
 
 
-def check_android_push_config(config, env):
+def check_native_simplefin(config, env):
+    switch = env.get("MINTEA_NATIVE_SIMPLEFIN", "false")
+    require(switch in {"true", "false"}, "Set MINTEA_NATIVE_SIMPLEFIN to true or false.")
+    extra = config.get("extra", {})
+    require(isinstance(extra, dict) and extra.get("nativeSimplefin", False) is (switch == "true"),
+            "The embedded SimpleFIN setting does not match the reviewed native build.")
+
+
+def check_native_push_config(config, env):
     switch = env.get("EXPO_PUBLIC_MINTEA_NATIVE_PUSH") or "false"
     require(switch in {"true", "false"}, "Set EXPO_PUBLIC_MINTEA_NATIVE_PUSH to true or false.")
     extra = config.get("extra", {})
     if switch == "false":
-        require("nativePushProjectId" not in extra, "The AAB unexpectedly enables native push.")
+        require("nativePushProjectId" not in extra, "The embedded Expo configuration unexpectedly enables native push.")
         return False
     project = env.get("EXPO_PUBLIC_MINTEA_PUSH_PROJECT_ID", "")
     require(re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", project, re.I)
             and extra.get("nativePushProjectId") == project and extra.get("eas", {}).get("projectId") == project,
-            "The AAB does not enable native push with the approved EAS project.")
+            "The embedded Expo configuration does not enable push with the approved EAS project.")
     return True
 
 
@@ -221,7 +229,8 @@ def check_android(bundle, bundletool, build_number, url, key):
             "The AAB must be fully signed by the approved, current Android upload certificate.")
         embedded_config = json.loads(archive.read("base/assets/app.config"))
         check_native_sign_in(embedded_config, "android", os.environ)
-        push = check_android_push_config(embedded_config, os.environ)
+        check_native_simplefin(embedded_config, os.environ)
+        push = check_native_push_config(embedded_config, os.environ)
         check_bundle(archive.read("base/assets/index.android.bundle"), url, key)
         for name in names:
             if re.fullmatch(r"base/lib/(arm64-v8a|x86_64)/[^/]+\.so", name):
@@ -385,6 +394,8 @@ def check_ios_app(app, build_number, url, key):
     config = json.loads((app / "EXConstants.bundle" / "app.config").read_bytes())
     check_ios_plaid_config(config, plaid_link)
     check_native_sign_in(config, "ios", os.environ)
+    check_native_simplefin(config, os.environ)
+    check_native_push_config(config, os.environ)
     check_bundle((app / "main.jsbundle").read_bytes(), url, key)
 
 

@@ -122,8 +122,24 @@ class TestStoreBuild(unittest.TestCase):
             with self.subTest(message=message), self.assertRaisesRegex(SystemExit, message):
                 check(manifest, BUILD)
 
-    def test_android_push_matches_the_reviewed_project_and_requires_packaged_registrations(self):
-        check_config = script["check_android_push_config"]
+    def test_simplefin_is_off_by_default_and_matches_reviewed_native_build(self):
+        check = script["check_native_simplefin"]
+        enabled = {"MINTEA_NATIVE_SIMPLEFIN": "true"}
+        opt_in = {"extra": {"nativeSimplefin": True}}
+        check({}, {})
+        check({"extra": {"nativeSimplefin": False}}, {"MINTEA_NATIVE_SIMPLEFIN": "false"})
+        check(opt_in, enabled)
+        for embedded, env in (
+            (opt_in, {}), ({}, enabled), (opt_in, {"MINTEA_NATIVE_SIMPLEFIN": "yes"}),
+            ({"extra": {"nativeSimplefin": "true"}}, enabled),
+            ({"extra": {"nativeSimplefin": 1}}, enabled),
+            ({"extra": {"nativeSimplefin": None}}, {}),
+        ):
+            with self.subTest(embedded=embedded, env=env), self.assertRaisesRegex(SystemExit, "(?i)simplefin"):
+                check(embedded, env)
+
+    def test_native_push_matches_the_reviewed_project_and_requires_packaged_android_registrations(self):
+        check_config = script["check_native_push_config"]
         config = {"extra": {"nativePushProjectId": PUSH_PROJECT, "eas": {"projectId": PUSH_PROJECT}}}
         self.assertTrue(check_config(config, ANDROID_PUSH_SETTINGS))
         self.assertFalse(check_config({"extra": {"eas": {"projectId": PUSH_PROJECT}}}, {}))

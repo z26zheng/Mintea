@@ -24,6 +24,24 @@ function notifications(result) {
   return result.plugins.find((plugin) => Array.isArray(plugin) && plugin[0] === 'expo-notifications');
 }
 
+test('native SimpleFIN requires a reviewed literal opt-in and preserves unrelated build settings', () => {
+  const input = { ...expo, extra: { eas: { projectId } } };
+  for (const EAS_BUILD_PLATFORM of ['ios', 'android', undefined]) {
+    const store = { EAS_BUILD_PLATFORM, MINTEA_STORE_BUILD: '1' };
+    assert.equal(config(store, input).extra.nativeSimplefin, undefined);
+    assert.equal(config({ ...store, MINTEA_NATIVE_SIMPLEFIN: 'false' }, input).extra.nativeSimplefin, undefined);
+    const on = { ...store, MINTEA_NATIVE_SIMPLEFIN: 'true' };
+    const result = config(on, input);
+    assert.deepEqual(result.extra, { eas: { projectId }, nativeSimplefin: true });
+    assert.deepEqual(config(on, result).extra, result.extra);
+    assert.throws(() => config(store, result), /MINTEA_NATIVE_SIMPLEFIN/);
+    for (const value of ['TRUE', '1', '', ' true', true]) {
+      assert.throws(() => config({ ...store, MINTEA_NATIVE_SIMPLEFIN: value }, input), /MINTEA_NATIVE_SIMPLEFIN/);
+    }
+  }
+  assert.deepEqual(input.extra, { eas: { projectId } });
+});
+
 test('binds the Expo project independently of native push', () => {
   const unbound = { ...expo, extra: { eas: { build: { fixture: true } } } };
   const result = config({ MINTEA_EAS_PROJECT_ID: projectId, MINTEA_STORE_BUILD: '1' }, unbound);
