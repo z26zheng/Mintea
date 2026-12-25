@@ -16,6 +16,11 @@ Session**. In the development build, the compact shortcut reads **Profile
 then choose **Switch account** or **Sign out**. Wait for sign-in to appear
 before handing over the device.
 
+**Where is Import on my phone?** Open **Activity → Actions → Import
+transactions** on a narrow phone. The same menu has Refresh and Select.
+Add, Search and Filters stay on the page. On a tablet, use the scroll
+control in the sidebar to reach more destinations. Profile stays in place.
+
 **Do I have to connect a bank?** You can use **Skip for now** at the
 top of the setup card on a phone. Use **Show account setup** to come
 back. Manual balances and file imports remain available.

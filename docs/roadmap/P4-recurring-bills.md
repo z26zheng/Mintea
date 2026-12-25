@@ -8,6 +8,11 @@ records local results separately from hosted rollout and device checks.
 
 ## Bills & subscriptions
 
+On a phone, use the controls above the date range to open requests,
+Family bills or a new bill. If an offer needs attention, **Review bill
+requests** replaces **Bill requests** in the same place. At larger
+text sizes the controls wrap so each label remains visible.
+
 - **Find a bill.** Use **Search bills** in the management view. The counts
   filter with the search. When a different list has a match, choose
   **Show matches** to open that list with the same search. Clearing the

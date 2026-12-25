@@ -36,6 +36,20 @@ The earlier rehearsal at `76e12f62` covers CAMT.053 imports, [Overview and bank 
 
 ### Daily use on small screens, December 25
 
+At `bcf4b632`, four WebKit scenarios covered Activity, Bills, tablet
+navigation and balances. At 320 pixels and 200% text, **Transactions**
+fit on one line and the full Search hint was readable. Keyboard checks
+covered Actions, returning from Import, selection and reduced motion.
+A short ledger ended at its last row. A longer one showed all 50 entries
+on the first page and six more on the next, with the oldest entry once.
+
+At the same narrow width, the Bills summary started 78 pixels earlier
+at normal text size. At double size, each tested action had at least a
+44-pixel target with no horizontal overflow. The tablet sidebar kept
+Search and Profile available as links scrolled, including with a
+32-pixel root font. Both workspace type checks and 319 focused tests
+passed after integration at `c5a02bb5`.
+
 Nine local WebKit scenarios at `9515e72b` used fictional households.
 The first balance previously extended three pixels under the bottom
 tabs at 660 × 340. With the extra caption removed, the last line of
