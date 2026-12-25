@@ -5,9 +5,9 @@ import { randomUUID } from 'expo-crypto';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   accountsQuery, ACTIVITY_SETUP_HELP, buildImportRows, categoryTreeQuery, centsToCsvAmount, CSV_IMPORT_ROW_LIMIT, csvCategorySuggestions,
-  csvSourceAccountLabel, csvSourceAccounts, defaultCsvSourceAccount, detectColumns,
+  csvAmountHeaderCurrency, csvCurrencySymbolsMatch, csvSourceAccountLabel, csvSourceAccounts, defaultCsvSourceAccount, detectColumns,
   fetchActiveAccountsForExport, fetchProfile, importColumnProblem, isMinteaTransactionExport, parseTransactionCsvFile, prepareCsvImport,
-  isManualAccountCurrency, manualActivityAccounts, maskCsvAccountText, parseCamtStatement, parseOfxStatement, profileQuery, suggestedCsvAmountSign, sumImportAmounts,
+  isManualAccountCurrency, manualActivityAccounts, maskCsvAccountText, parseCamtStatement, parseCsvAmount, parseOfxStatement, profileQuery, suggestedCsvAmountSign, sumImportAmounts,
   type AccountRow, type AmountSign, type ColumnMapping, type CsvAmountFormat, type CsvImportApproval, type CsvImportInput,
   type CsvSourceAccount, type CsvSourceField, type DateOrder, type ImportPlan,
   type MinteaClient,
@@ -91,6 +91,30 @@ type BridgePreview = {
   snapshot: SimplefinSnapshot;
   submittedSourcePositions: ReadonlyMap<string, ReadonlySet<number>>;
 };
+
+function csvMatchesSuggestedCurrency(grid: string[][], columns: ColumnMapping, currencyColumn: number | undefined,
+  accountScope: ReturnType<typeof csvSourceAccounts>, sourceAccount: CsvSourceAccount | undefined, destinationCurrency: string) {
+  if (accountScope && (!sourceAccount || sourceAccount.ambiguous)) return false;
+  const [header, ...rows] = grid;
+  if (!header) return false;
+  const currency = destinationCurrency.trim().toUpperCase();
+  const agrees = ({ labels, symbols }: ReturnType<typeof csvAmountHeaderCurrency>) =>
+    labels.every((label) => label === currency) && csvCurrencySymbolsMatch(symbols, currency);
+  const amountColumns = (columns.amount === undefined ? [columns.debit, columns.credit] : [columns.amount])
+    .flatMap((index) => index === undefined ? [] : [{ index, headingAgrees: agrees(csvAmountHeaderCurrency(header[index] ?? '')) }]);
+
+  return rows.every((cells) => {
+    if (cells.length !== header.length || (accountScope && accountScope.sourceValue(cells) !== sourceAccount?.value)) return true;
+    const explicitCurrency = currencyColumn === undefined ? '' : cells[currencyColumn]?.trim().toUpperCase();
+    if (explicitCurrency && explicitCurrency !== currency) return false;
+    return amountColumns.every(({ index, headingAgrees }) => {
+      const amount = cells[index]?.trim();
+      // Empty and zero debit or credit cells do not use the currency of that column.
+      return !amount || (headingAgrees && agrees(csvAmountHeaderCurrency(amount))) ||
+        parseCsvAmount(amount, 'decimal-point') === 0 || parseCsvAmount(amount, 'decimal-comma') === 0;
+    });
+  });
+}
 
 function Import() {
   const { client, session, sessionScope } = useAuth();
@@ -294,17 +318,6 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
       : account.type === (bankStatement.accountType === 'bank' ? 'depository' : 'credit')));
   const bankDestinationError = bankStatement && selected && !acceptsStatement(selected)
     ? `Choose a ${bankStatement.currency} ${bankAccountLabel} for this statement.` : null;
-  const suggestedAccount = accountSuggestion && focused && !bridge && !selected && !profileUnavailable &&
-    accountSuggestion.revision === revision && accountSuggestion.sessionScope === sessionScope &&
-    accounts.isSuccess && accounts.isFetchedAfterMount && !accounts.isFetching && !accounts.isPaused && !accounts.isPlaceholderData
-    ? destinationAccounts.find((account) => account.id === accountSuggestion.accountId &&
-      account.owner_user_id === readerId && csvImportDestinationIdentity(account) === accountSuggestion.destinationIdentity &&
-      acceptsStatement(account)) : undefined;
-  const liveSuggestedAccount = useRef<AccountRow | undefined>(undefined);
-  useLayoutEffect(() => {
-    liveSuggestedAccount.current = suggestedAccount;
-    return () => { liveSuggestedAccount.current = undefined; };
-  }, [suggestedAccount]);
   const header = source?.grid[0];
   const detected = useMemo(() => detectColumns(header ?? []), [header]);
   const sourceAccounts = useMemo(() => source ? csvSourceAccounts(source.grid, columns) : null, [source, columns]);
@@ -323,6 +336,24 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   const sourceNumber = selectedSource?.accountNumber;
   const sourceConfirmed = sourceAccounts ? Boolean(selectedSource && !selectedSource.ambiguous) : confirmedSingleAccount;
   const columnError = source ? importColumnProblem(columns, header) : null;
+  const originatingAccount = accountSuggestion && focused && !bridge && !selected && !profileUnavailable &&
+    accountSuggestion.revision === revision && accountSuggestion.sessionScope === sessionScope &&
+    accounts.isSuccess && accounts.isFetchedAfterMount && !accounts.isFetching && !accounts.isPaused && !accounts.isPlaceholderData
+    ? destinationAccounts.find((account) => account.id === accountSuggestion.accountId &&
+      account.owner_user_id === readerId && csvImportDestinationIdentity(account) === accountSuggestion.destinationIdentity &&
+      acceptsStatement(account)) : undefined;
+  const suggestedAccount = useMemo(() => {
+    if (!originatingAccount || !source || bankStatement) return originatingAccount;
+    if (columnError) return undefined;
+    const matches = csvMatchesSuggestedCurrency(source.grid, columns, detected.currency ?? columns.currency,
+      sourceAccounts, selectedSource, originatingAccount.currency);
+    return matches ? originatingAccount : undefined;
+  }, [originatingAccount, source, bankStatement, columnError, columns, detected.currency, sourceAccounts, selectedSource]);
+  const liveSuggestedAccount = useRef<AccountRow | undefined>(undefined);
+  useLayoutEffect(() => {
+    liveSuggestedAccount.current = suggestedAccount;
+    return () => { liveSuggestedAccount.current = undefined; };
+  }, [suggestedAccount]);
   const fromMintea = header ? isMinteaTransactionExport(header) : false;
   const suggestedSign = header && !fromMintea ? suggestedCsvAmountSign(header, columns) : undefined;
   const selectedAmountSign = bankStatement ? 'positive-inflow' : amountSign ?? suggestedSign?.sign;
@@ -1030,7 +1061,8 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                       onPress={() => {
                         const current = monitor.getSnapshot();
                         if (!busy && navigation.isFocused() && isCurrentSession() && current.status === 'ready' &&
-                            current.revision === revision && liveSuggestedAccount.current === suggestedAccount) selectDestination(suggestedAccount);
+                            current.revision === revision && currentReview.current === reviewAttempt &&
+                            liveSuggestedAccount.current === suggestedAccount) selectDestination(suggestedAccount);
                       }} />
                   ) : null}
                   {overlapKey ? (
