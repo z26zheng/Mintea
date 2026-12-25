@@ -6,12 +6,60 @@ const root = new URL('../packages/core/src/', import.meta.url).href;
 const hooks = registerHooks({ resolve(specifier, context, next) {
   return next(context.parentURL?.startsWith(root) && specifier.startsWith('.') ? `${specifier}.ts` : specifier, context);
 } });
-const { fetchTransactionEditorContext, fetchTransactionEditorSnapshot, saveTransactionEdit } =
+const { fetchTransactionEditorContext, fetchTransactionEditorSnapshot, saveTransactionEdit, moveManualTransaction, prepareManualTransactionMove } =
   await import(new URL('db/transactionEditor.ts', root));
 hooks.deregister();
 
 const entry = { id: 'entry', updated_at: 'reviewed-revision' };
 const context = { audience_stamp: 'a'.repeat(64), tag_ids: ['tag'], counterpart_updated_at: 'other-revision' };
+
+test('moving a transaction passes the write deadline to the reviewed request', async () => {
+  const { signal } = new AbortController();
+  const move = { id: entry.id, revision: entry.updated_at, requestId: 'original-request',
+    target: { source_id: 'from', source_revision: 'old-source', destination_id: 'to', destination_revision: 'old-destination' } };
+  const client = { rpc(name, args) {
+    assert.equal(name, 'move_manual_transaction');
+    assert.deepEqual(args, {
+      p_id: entry.id, p_revision: entry.updated_at, p_request_id: move.requestId, p_source_id: 'from',
+      p_source_revision: 'old-source', p_destination_id: 'to', p_destination_revision: 'old-destination',
+    });
+    return { abortSignal(current) {
+      assert.equal(current, signal);
+      return Promise.resolve({ data: entry.id, error: null });
+    } };
+  } };
+  assert.equal(await moveManualTransaction(client, move, signal), entry.id);
+});
+
+test('move review requests a server ID for exactly the selected transaction and account versions', async () => {
+  const { signal } = new AbortController();
+  const selection = { id: entry.id, revision: entry.updated_at,
+    target: { source_id: 'from', source_revision: 'old-source', destination_id: 'to', destination_revision: 'old-destination' } };
+  const client = { rpc(name, args) {
+    assert.equal(name, 'prepare_manual_transaction_move');
+    assert.deepEqual(args, {
+      p_id: entry.id, p_revision: entry.updated_at, p_source_id: 'from', p_source_revision: 'old-source',
+      p_destination_id: 'to', p_destination_revision: 'old-destination',
+    });
+    return { abortSignal(current) {
+      assert.equal(current, signal);
+      return Promise.resolve({ data: 'issued-by-server', error: null });
+    } };
+  } };
+  assert.deepEqual(await prepareManualTransactionMove(client, selection, signal), { ...selection, requestId: 'issued-by-server' });
+});
+
+test('retired moves require a new review and an unexpected returned transaction is never a success', async () => {
+  const { signal } = new AbortController();
+  const review = { id: entry.id, revision: entry.updated_at, requestId: 'issued-by-server',
+    target: { source_id: 'from', source_revision: 'old-source', destination_id: 'to', destination_revision: 'old-destination' } };
+  const client = (data, error = null) => ({ rpc: () => ({ abortSignal: async () => ({ data, error }) }) });
+  for (const run of [prepareManualTransactionMove, moveManualTransaction]) {
+    await assert.rejects(run(client(null), review, signal), { code: '40001' });
+    await assert.rejects(run(client(null, { message: 'Denied', code: '42501' }), review, signal), { code: '42501' });
+  }
+  await assert.rejects(moveManualTransaction(client('other-entry'), review, signal), /Could not confirm/);
+});
 
 function fixture() {
   const calls = [];

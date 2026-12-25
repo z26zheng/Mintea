@@ -8,7 +8,10 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { MutationObserver, onlineManager, QueryClient } from '@tanstack/react-query';
 import ts from 'typescript';
 
-import { createAccountAccessMonitor, createAccountFormReceipt, createStatementDestinationSetup, createTransactionMoveRecovery, createTransferAccountSetup, isAccessRecovery } from '../apps/mintea/lib/accountAccess.ts';
+import {
+  createAccountAccessMonitor, createAccountFormReceipt, createStatementDestinationSetup, createTransactionMoveRecovery, createTransferAccountSetup,
+  isAccessRecovery, keepPersonalPlans, verifiedTransactionMoveRecovery,
+} from '../apps/mintea/lib/accountAccess.ts';
 import * as appDestinations from '../apps/mintea/lib/appDestinations.ts';
 import * as transactionEditorExit from '../apps/mintea/lib/transactionEditorExit.ts';
 import * as sample from '../apps/mintea/lib/sample.ts';
@@ -1688,6 +1691,139 @@ test('the fictional preview remains available without an account check and priva
   }
 });
 
+function moveAccessBoundary() {
+  const auth = { client: {}, queryViewer: 'reader', mfaStatus: 'ready', sessionScope: {}, retainingSession: false };
+  let household = 'family';
+  let cursor;
+  let renderAgain;
+  let effects;
+  const hooks = [];
+  const makeQueryClient = () => new QueryClient();
+  const gate = loadRoute('lib/accountAccessBoundary.tsx', {
+    react: {
+      ...require('react'),
+      useMemo(create, deps) {
+        const slot = cursor++;
+        const prior = hooks[slot];
+        if (prior && deps.every((value, index) => Object.is(value, prior.deps[index]))) return prior.value;
+        const value = create();
+        hooks[slot] = { value, deps };
+        return value;
+      },
+      useState(create) {
+        const slot = cursor++;
+        hooks[slot] ??= create();
+        return [hooks[slot], (value) => { hooks[slot] = value; renderAgain = true; }];
+      },
+      useRef(current) {
+        const slot = cursor++;
+        return hooks[slot] ??= { current };
+      },
+      useLayoutEffect: (apply) => { effects.push(apply); },
+      useEffect: empty,
+      useSyncExternalStore: (_, read) => read(),
+    },
+    'react-native': { Platform: { OS: 'ios' } },
+    'expo-router': {}, '@tanstack/react-query': { QueryClientProvider: pass },
+    '../components/ui': {}, '../components/PublicResources': {}, './useInlineFocus': {}, './routeModal': {}, './tabRefresh': {},
+    './auth': { useAuth: () => auth },
+    './accountAccess': {
+      createAccountAccessMonitor, createStatementDestinationSetup, createTransactionMoveRecovery, createTransferAccountSetup,
+      keepPersonalPlans, verifiedTransactionMoveRecovery,
+      readAccountAccess: async (_, viewer) => JSON.stringify([household, [[viewer, 'owner']], []]),
+    },
+  });
+  function render() {
+    let context;
+    do {
+      cursor = 0;
+      renderAgain = false;
+      effects = [];
+      context = gate.AccountAccessQueries({ makeQueryClient, children: null }).props.value;
+    } while (renderAgain);
+    effects.forEach((apply) => apply());
+    return context;
+  }
+  const pending = { reader: auth.sessionScope, accessRevision: 0, householdId: household,
+    request: { id: 'purchase' }, status: 'sending', retrying: false };
+  return { auth, render, pending, switchHousehold: () => { household = household === 'family' ? 'other' : 'family'; } };
+}
+
+test('temporary MFA failure hides a pending move until the same session and household verify', async () => {
+  const { auth, render, pending } = moveAccessBoundary();
+  const monitor = render().monitor;
+  await monitor.activate();
+  const original = render();
+  const store = original.transactionMoveRecovery;
+  assert.equal(store.replace('purchase', null, pending), true);
+  assert.equal(store.read('purchase'), pending);
+
+  auth.retainingSession = true;
+  auth.mfaStatus = 'checking';
+  monitor.pause();
+  assert.equal(render().transactionMoveRecovery.read('purchase'), null);
+  assert.equal(store.read('purchase'), null);
+
+  auth.retainingSession = false;
+  auth.mfaStatus = 'unavailable';
+  auth.queryViewer = null;
+  const failed = render();
+  assert.notEqual(failed.monitor, monitor);
+  assert.equal(failed.transactionMoveRecovery.read('purchase'), null);
+  assert.equal(failed.transactionMoveRecovery.replace('another', null, pending), false);
+  assert.equal(failed.transactionMoveRecovery.replace('purchase', pending, { ...pending, status: 'checking' }), false);
+  const settled = { ...pending, status: 'unconfirmed' };
+  assert.equal(failed.transactionMoveRecovery.replace('purchase', pending, settled), true);
+  assert.equal(failed.transactionMoveRecovery.read('purchase'), null);
+
+  auth.queryViewer = 'reader';
+  auth.mfaStatus = 'ready';
+  const reverifying = render();
+  assert.notEqual(reverifying.monitor, failed.monitor);
+  assert.equal(reverifying.transactionMoveRecovery.read('purchase'), null);
+  await reverifying.monitor.activate();
+  const restored = render();
+  assert.notEqual(restored.cache, original.cache);
+  assert.notEqual(restored.transferSetup, original.transferSetup);
+  assert.notEqual(restored.statementDestination, original.statementDestination);
+  assert.equal(restored.transactionMoveRecovery.read('purchase'), settled);
+  restored.monitor.pause();
+});
+
+test('a verified household change or replacement login retires the old pending move', async () => {
+  for (const scope of ['household', 'household after MFA failure', 'session']) {
+    const { auth, render, pending, switchHousehold } = moveAccessBoundary();
+    const monitor = render().monitor;
+    await monitor.activate();
+    const original = render().transactionMoveRecovery;
+    assert.equal(original.replace('purchase', null, pending), true);
+    if (scope === 'session') {
+      monitor.pause();
+      auth.sessionScope = {};
+      await render().monitor.activate();
+    } else {
+      if (scope === 'household after MFA failure') {
+        monitor.pause();
+        Object.assign(auth, { queryViewer: null, mfaStatus: 'unavailable' });
+        assert.equal(render().transactionMoveRecovery.read('purchase'), null);
+        Object.assign(auth, { queryViewer: 'reader', mfaStatus: 'ready' });
+      }
+      switchHousehold();
+      const current = render().monitor;
+      await current.activate();
+      await current.verify({ block: true });
+      assert.equal(render().transactionMoveRecovery.read('purchase'), null);
+      switchHousehold();
+      await current.verify({ block: true });
+    }
+    const replacement = render();
+    assert.equal(replacement.transactionMoveRecovery.read('purchase'), null, scope);
+    assert.equal(original.replace('purchase', pending, { ...pending, status: 'confirmed' }), false);
+    assert.equal(original.read('purchase'), null, scope);
+    replacement.monitor.pause();
+  }
+});
+
 test('web tab checks hide the contents, badge and search while leaving the selected navigator registered', () => {
   const authTask = authFlow.createAuthTask();
   const viewer = { user: { id: 'viewer' } };
@@ -1710,6 +1846,7 @@ test('web tab checks hide the contents, badge and search while leaving the selec
     '../components/PublicResources': recoveryResources, './useInlineFocus': {},
     './auth': auth, './tabRefresh': {}, './routeModal': { RouteFocusProvider: pass }, './accountAccess': {
       createAccountFormReceipt, createStatementDestinationSetup, createTransactionMoveRecovery, createTransferAccountSetup, isAccessRecovery,
+      verifiedTransactionMoveRecovery,
       createAccountAccessMonitor: () => ({
         getSnapshot: () => status, subscribe: empty, lastVerifiedHousehold: () => 'household',
       }),
