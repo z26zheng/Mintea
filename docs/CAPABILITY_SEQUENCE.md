@@ -1,6 +1,6 @@
 # Capability Sequence
 
-Updated December 25, 2026 for candidate `e421222e`. **Shipped** refers to the
+Updated December 25, 2026 for backend contract `20261225081000`. **Shipped** refers to the
 earlier inventory on main at `f19c439`. **Implemented** describes work in this development
 branch. Hosted, provider and store checks are separate.
 
@@ -14,8 +14,9 @@ also includes services that require outside partners.
 | Outcome | Prerequisites |
 |---|---|
 | Daily access | Keep sign-out and switching visible on Profile and on the native lock screen. Recover a password, return from a link and switch households without carrying over a previous reader’s work. [Session checks](roadmap/P0-data-trust.md#sign-in-and-recovery) |
-| Trustworthy numbers | Visible posted activity with transfers excluded, refunds reconciled and full date ranges. Apply migrations in order through backend contract `20261225080000` and verify the matching Edge revision before publishing a client |
+| Trustworthy numbers | Visible posted activity with transfers excluded, refunds reconciled and full date ranges. Apply all 235 migrations in order through backend contract `20261225081000` and verify the matching Edge revision before publishing a client. |
 | Recover from an interruption | Distinguish Retry from a read-only confirmation. Require the original session, current account access and a live receipt. [Recording checks](roadmap/P1-smart-transactions.md#check-an-interrupted-save) |
+| Recover a bank connection | Check status and saved connections in the original login. Confirm one eligible authorization, then refresh to import its accounts and activity. Verify the authorization cutover and cold web return before publication. [Bank recovery](roadmap/P8-connectivity.md#finish-a-saved-authorization) |
 | Correct a saved transaction | Keep one confirmation per entry, offer Undo only for reversible edits and verify who can see both sides of a transfer before saving. [Editor checks](roadmap/P1-smart-transactions.md) |
 | A useful first visit | Product preview, account setup, working auth return and correct empty/error states |
 | Bills and planning | Eligible history for estimates, explicit assumptions for projections, separate posted subscription spending and reviewed controls for matching or removing a payment |

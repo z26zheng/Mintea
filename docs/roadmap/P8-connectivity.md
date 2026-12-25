@@ -15,8 +15,16 @@ to finish the original connection. A duplicate return, another sign-in
 or an expired attempt leads to **Review bank connections**. The user
 can check for a saved connection before opening Link again. Browser
 history is cleared of return parameters before the app router starts.
-If the return can no longer finish, **Import statements** opens with no
-account selected. Check for a saved connection first to avoid duplicates.
+
+The cold and expired web return in PR #126 checks connection status in
+the current login and household. While it checks, **Review bank
+connections** is disabled. A current `none` result offers **Import
+statements** and opens plain `/import` with no account selected. Pending,
+uncertain, legacy or unavailable results lead to **Review bank
+connections**. A stale reply from a different login, household or Link
+attempt cannot enable import. Verify this flow together with saved
+authorization recovery after integrating the return change.
+[Scoped web return](https://github.com/z26zheng/Mintea/pull/126)
 
 When a bank reports `ITEM_NOT_SUPPORTED`, its owner can reach import
 from the account or the bank in Settings. Pick the existing destination,
@@ -31,6 +39,29 @@ uses its registered app package. Keep release checks open for hosted
 association, Plaid registration, real Sandbox handoff and signed devices.
 Production web OAuth remains outside this test flow.
 [Setup and test matrix](../RELEASE.md#bank-connection-returns)
+
+## Finish a saved authorization
+
+1. Open **Bank connections** and choose **Check bank connections**. Check
+   the saved list before opening Link again.
+2. After a pending result and a verified saved list, choose **Review saved
+   authorization** if it appears. Mintea shows when the authorization was
+   staged and explains that it could not verify which bank it was. The
+   preview expires shortly. Continue only if you recognize the attempt
+   and the saved list has no matching connection.
+3. Choose **Finish saved authorization**. Verify the connection in the
+   list, then use **Refresh banks** to import available accounts and
+   activity. If the confirmation reply is lost, choose **Check bank
+   connections** to find the saved Item before trying again.
+
+Recovery requires one eligible authorization staged within the last 24
+hours and the original live login, household, membership and Plaid
+environment. The current role must allow account changes, and the session
+must satisfy the household's MFA policy.
+An active exchange, ambiguous attempt, held grant, removal fence or
+stale review can block attachment. Confirmation saves the local connection.
+Only the separate refresh imports accounts and activity.
+[Release checks](../RELEASE.md#saved-bank-authorization-checks)
 
 ## Posted purchase evidence
 

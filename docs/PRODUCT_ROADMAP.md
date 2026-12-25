@@ -43,10 +43,17 @@ Overview puts the queue count next to Add. Open **Tools** for **Weekly
 review**. With an empty queue, the weekly action stays on the toolbar
 where it fits. Profile and privacy remain directly accessible.
 
-**What happens when I return from my bank?** Check the saved connection
-before starting another attempt. The development build includes a
-[web Sandbox return and optional iOS Universal Link](roadmap/P8-connectivity.md#returning-from-bank-sign-in).
-Provider and store verification remain open.
+**What happens when I return from my bank?** Open **Bank connections** and
+choose **Check bank connections** before starting another attempt. If
+offered, review and finish the saved authorization, then use **Refresh
+banks** to import accounts and activity.
+[Saved authorization](roadmap/P8-connectivity.md#finish-a-saved-authorization)
+
+The configured web Sandbox return can offer a blank statement import after a
+scoped check finds no exchange. The return check from PR #126 needs
+verification with the saved authorization flow. The optional iOS Universal
+Link, provider handoff and signed builds also need verification.
+[Bank returns](roadmap/P8-connectivity.md#returning-from-bank-sign-in)
 
 **What if I left Mintea open somewhere else?** Search for **Sign out
 other devices** from a device you trust. Review the account and confirm.
@@ -158,7 +165,18 @@ after changes to sign-in, navigation or saved drafts.
 
 ## What works in the development branch
 
-At `76e12f62`, the local PostgreSQL 17 upgrade through 19, 209 and 234 migrations reached contract `20261225080000`. It retained seven accounts, 303 transactions, 2,708 balance observations and the sum of balances. All 61 local API scenarios passed. Separate simulations exercised SimpleFIN, credit, bills, savings and bank callbacks. The [custom site](https://mintea-ai.app/) serves the current production project. The new client, database rollout, hosted authentication checks and signed store builds remain pending. Physical checks are deferred. [Verification log](PRODUCT_REVIEW.md#current-release-candidate)
+The current candidate requires contract `20261225081000` after 235 migrations
+and the exact matching Edge revision. The populated authorization cutover,
+new client, database rollout, hosted authentication checks and signed store
+builds remain pending. Physical checks are deferred. The
+[custom site](https://mintea-ai.app/) serves the current production project.
+
+The earlier local PostgreSQL 17 rehearsal at `76e12f62` upgraded through 19,
+209 and 234 migrations to contract `20261225080000`. It retained seven
+accounts, 303 transactions, 2,708 balance observations and the sum of
+balances. All 61 local API scenarios passed. Separate simulations exercised
+SimpleFIN, credit, bills, savings and bank callbacks.
+[Verification log](PRODUCT_REVIEW.md#current-release-candidate)
 
 | Area | Implemented locally | Remaining work |
 |---|---|---|
@@ -222,7 +240,8 @@ distribution requirements.
 
 | Existing records | What to confirm before release |
 |---|---|
-| Partly upgraded database | Repeat the legacy write-guard checks at `20261221046000`, `20261221046400` and `20261221047000`. Keep publication blocked through partial upgrades, including `20261221057000`. Verify contract `20261225080000`, [Activity paging](roadmap/P1-smart-transactions.md#find-a-purchase), [private bill payment evidence](roadmap/P4-recurring-bills.md#confirm-a-posted-payment), [reviewed transaction edits](roadmap/P1-smart-transactions.md), [contribution receipts and corrections](roadmap/P5-goals.md), reviewed descriptions and bulk category recovery, [currency search permissions](RELEASE.md#rehearsal-and-verification), transfer and deletion permissions, carry, private balance observations and restoration, manual confirmations, the bill evidence guard and the matching worker revision before publishing. |
+| Partly upgraded database | Repeat the legacy write-guard checks at `20261221046000`, `20261221046400` and `20261221047000`. Keep publication blocked through partial upgrades, including `20261221057000`. Verify contract `20261225081000`, [Activity paging](roadmap/P1-smart-transactions.md#find-a-purchase), [private bill payment evidence](roadmap/P4-recurring-bills.md#confirm-a-posted-payment), [reviewed transaction edits](roadmap/P1-smart-transactions.md), [contribution receipts and corrections](roadmap/P5-goals.md), reviewed descriptions and bulk category recovery, [currency search permissions](RELEASE.md#rehearsal-and-verification), transfer and deletion permissions, carry, private balance observations and restoration, manual confirmations, the bill evidence guard and the matching worker revision before publishing. |
+| Interrupted bank authorization | Rehearse the four-worker drain on an upgraded installation, including a retry before the fence is applied. Confirm that legacy receipts are held and that a stale scope, expired review or retired Item blocks attachment. Drop a successful finish reply and check the saved connection before refreshing. [Release checks](RELEASE.md#saved-bank-authorization-checks) |
 | Statement and credit upgrade | Verify the owner, type, currency and sharing scope on each reviewed statement confirmation. Drop a successful reply and check the same request. Try requesting a SimpleFIN preview from another member’s session. Add, edit and clear one bureau review date while keeping the other bureaus intact. Try a stale date edit and a second household member. [Statement review](roadmap/P8-connectivity.md#review-a-bank-statement) · [Credit center](CREDIT_CENTER.md) |
 | Service records and deletion | Check that unresolved credit cleanup or a pending test transfer blocks deletion before bank and receipt cleanup. Retry after resolution. Change a household member or replace an account without changing the count. Require another review before unlinking a bank. Verify that another reader’s manual subscription survives with matching paused. [Credit center](CREDIT_CENTER.md) · [Assisted bills](ASSISTED_BILLS.md) · [Automated savings](AUTOMATED_SAVINGS.md) |
 | Matched bank transfers | With [transfer removal review](../supabase/migrations/20261221057000_review_removed_bank_transfers.sql), remove one side of a matched $12 transfer. Confirm that only the owner can approve, withdraw and retry. An unchanged repost should restore the match and zero both totals. A $13 repost should remain separate for review. |

@@ -133,11 +133,13 @@ Its member-bound claims and reads recheck live session assurance.
 Credit review dates are owner-only rows and stale writes require a fresh
 review. [Statement import](roadmap/P8-connectivity.md#review-a-bank-statement) · [Credit center](CREDIT_CENTER.md)
 
-The release gate requires schema contract `20261225080000` and the matching
-Edge revision. The populated upgrade at `76e12f62` reached 234 migrations.
-All 61 local API scenarios passed. The release checks caught 101 altered
-database configurations. Hosted verification, provider checks and
-signed store review remain pending.
+The release gate requires schema contract `20261225081000` after 235
+migrations and the matching Edge revision. The earlier populated upgrade
+at `76e12f62` reached contract `20261225080000` after 234 migrations.
+All 61 local API scenarios passed and the release checks caught 101 altered
+database configurations in that rehearsal. The populated authorization
+cutover, hosted verification, provider checks and signed store review remain
+pending.
 [Database verification](PRODUCT_REVIEW.md#current-release-candidate) · [Release procedure](RELEASE.md) · [Store builds](STORE_BUILDS.md)
 
 ## 1. Architecture
@@ -196,7 +198,7 @@ delivery and provider operations separately. [Readiness probe](../scripts/verify
 | Function | Responsibility |
 |---|---|
 | `plaid-link-token` | Create `link_token` (also update-mode for re-auth) |
-| `plaid-exchange` | `public_token` → `access_token`; persist Item + Accounts |
+| `plaid-exchange` | Exchange the public token, stage the access token and attach the Item. Return scoped status and accept an explicit review confirmation in the original live session. Normal Link success can start sync. Reviewed recovery leaves import to **Refresh banks**. [Recovery flow](roadmap/P8-connectivity.md#finish-a-saved-authorization) |
 | `plaid-sync` | `/transactions/sync` + throttled real-time balances → Postgres |
 | `plaid-webhook` | Transactions + free cached balances on Plaid notifications |
 | `plaid-remove` | Revoke an Item, retain or archive history, and resume an interrupted disconnect |
@@ -215,6 +217,10 @@ delivery and provider operations separately. [Readiness probe](../scripts/verify
 
 Access tokens live in `plaid_item_secrets`, a table with RLS enabled and **zero policies** —
 unreachable from any client JWT, readable only by the service role inside Edge Functions.
+During exchange, the staged credential stays in a protected receipt. Attachment
+requires current session and household scope and checks for competing exchanges
+and Item retirement. Held receipts and unknown outcomes require operator
+reconciliation. [Authorization migration](../supabase/migrations/20261225081000_fence_plaid_exchange_cleanup.sql)
 
 Routine ledger, category, budget and goal operations go
 straight from the app to Postgres over PostgREST, protected by RLS.
