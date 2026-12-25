@@ -94,6 +94,26 @@ request. Check the goal list again before creating a replacement.
 
 ### Daily use on small screens, December 25
 
+At `c11a97ce`, a 320 × 480 WebKit viewport with 200% text left 375 pixels
+for the account form. Before the change the title occupied 528 pixels
+vertically. Close and Save stayed reachable at 320, 390 and 768 pixels.
+An iOS Release simulator at `aea1251c` canceled sign-out, switched to a
+second fictional household and kept only the new session across restart.
+After sign-out, a cold start showed sign-in without either balance.
+
+A simulated web tab switch in Credit center hid the private fields, read
+the journal again and restored the unfinished score. An unfinished date
+required confirmation again. Cancel and page reload cleared drafts.
+Deleting the last score returned focus to **What to record**. Lost save
+and removal replies needed only a read to confirm the result. Check
+browser background suspension and the device lock on release clients.
+
+With no matching euro credit card, the statement picker offered manual
+setup. After a Canadian dollar OFX selection, changing to a U.S. dollar
+QBO file required a fresh confirmation. The preview made no writes.
+Confirmation recorded one $12.75 charge on the chosen card and left all
+balances unchanged.
+
 Local WebKit at `0781a0d5` used fictional data after applying
 240 migrations through contract `20261225134000`. At 320 and 390 pixels
 with 200% text, Profile, Search, Settings and Help stayed readable and

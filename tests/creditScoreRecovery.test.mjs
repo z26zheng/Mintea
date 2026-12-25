@@ -847,6 +847,25 @@ test('a return read finishing at the two-minute limit discards the manual draft'
   assert.equal(watching, false);
 });
 
+test('a suspended tab cannot reopen manual credit fields after sleep or a backwards clock adjustment', (t) => {
+  let wall = 1_800_000_000_000;
+  t.mock.method(performance, 'now', () => 100);
+  t.mock.method(Date, 'now', () => wall);
+  for (const elapsed of [120_000, 300_000, -1, 119_999]) {
+    const draft = createCreditDraft();
+    const monitor = {};
+    draft.remember(manualDraft, monitor, 0);
+    let watching = true;
+    draft.hold(monitor, 0, () => true, () => () => { watching = false; });
+    const restore = draft.prepareRestore();
+    wall += elapsed;
+    assert.equal(restore(initial), elapsed === 119_999 ? manualDraft : null);
+    assert.equal(watching, false);
+    assert.equal(draft.prepareRestore(), undefined);
+    draft.clear();
+  }
+});
+
 test('manual fields reopen in their editor without restoring a review confirmation', async () => {
   const received = [];
   const scores = workspace(initial, { restored: manualDraft, rememberDraft: (value) => received.push(value) });
