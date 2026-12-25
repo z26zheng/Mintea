@@ -92,14 +92,15 @@ test('shows two equally scaled bars from one decorative baseline without progres
 test('the Overview compacts one-sided cash flow without dropping signed amounts, posted counts or report context', () => {
   for (const [totals, expected] of [
     [{ incomeCents: 0, spendingCents: 1125, netCents: -1125 }, /-CA\$11\.25.*Dec 22.*Net income.*CA\$0\.00.*Net spending.*CA\$11\.25.*Posted entries/],
-    [{ incomeCents: 1234, spendingCents: 0, netCents: 1234 }, /\+CA\$12\.34.*Dec 22.*Net income.*CA\$12\.34.*Net spending.*CA\$0\.00.*Posted entries/],
+    [{ incomeCents: 1234, spendingCents: 0, netCents: 1234, savingsRate: 1 }, /\+CA\$12\.34.*Dec 22.*Net income.*CA\$12\.34.*Net spending.*CA\$0\.00.*Posted entries/],
     [{ incomeCents: 0, spendingCents: -1234, netCents: 1234 }, /\+CA\$12\.34.*Net expense credits.*\+CA\$12\.34.*Posted entries/],
   ]) {
     const report = { countedTransactions: 1, savingsRate: null, ...totals };
     const { markup } = render(report);
     assert.match(markup, expected);
     assert.match(markup, /basis-\[6.5rem\]/);
-    assert.doesNotMatch(markup, /w-px|style="width:/);
+    assert.doesNotMatch(markup, /w-px|style="width:|Savings rate/);
+    assert.match(markup, /Posted entries<\/span><span>1<\/span>/);
     assert.match(render(report, { variant: 'preview' }).markup, /style="width:100%"/);
   }
   const unverified = render({ incomeCents: Number.MAX_SAFE_INTEGER + 1, spendingCents: 0, netCents: null, savingsRate: null }).markup;
