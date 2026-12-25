@@ -42,6 +42,7 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
   const dismissed = [];
   const keyboardDismissed = [];
   const focusedControls = [];
+  const blurListeners = new Set();
   const mutations = [];
   let pendingAction;
   const params = { focus };
@@ -110,6 +111,11 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
     isFocused: () => focused,
     dispatch: (action) => dispatched.push(action),
     setParams: (change) => Object.assign(params, change),
+    addListener: (event, listener) => {
+      assert.equal(event, 'blur');
+      blurListeners.add(listener);
+      return () => blurListeners.delete(listener);
+    },
   };
   const replace = (href) => {
     replaced.push(href);
@@ -117,9 +123,11 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
   };
   const modules = {
     react: { useState, useEffect, useLayoutEffect, useRef: (current) => useState(() => ({ current }))[0], useCallback: (fn) => fn,
+      useId: () => 'editor-focus',
       useSyncExternalStore: (_, read) => read() },
     'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
-    'react-native': { Platform: { OS: platform }, Keyboard: { dismiss() { keyboardDismissed.push(true); } }, Text: 'Text', View: 'View', ScrollView: 'ScrollView',
+    'react-native': { Platform: { OS: platform }, Keyboard: { dismiss() { keyboardDismissed.push(true); } }, Pressable: 'Pressable',
+      Text: 'Text', View: 'View', ScrollView: 'ScrollView',
       AccessibilityInfo: { sendAccessibilityEvent: (control) => focusedControls.push(control) },
       BackHandler: { addEventListener: () => ({ remove() {} }) } },
     'react-native-safe-area-context': { useSafeAreaInsets: () => insets },
@@ -159,7 +167,7 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
           } : [] });
       },
       useQueryClient: () => ({
-        getQueryData: () => latest, cancelQueries: async () => {
+        getQueryData: (key) => key[0] === 'accounts' ? accountRows : latest, cancelQueries: async () => {
           saveCheck.canceled = (saveCheck.canceled ?? 0) + 1;
           await saveCheck.cancelWait;
         },
@@ -286,6 +294,19 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
     '../../components/transactionPresentation': { transactionCategoryLabel: () => 'Uncategorized' },
   };
   const components = new Proxy({}, { get: (_, name) => name });
+  const readerFocus = new URL('../apps/mintea/lib/useEvidenceFocus.ts', import.meta.url);
+  const focusSource = ts.transpileModule(readFileSync(readerFocus, 'utf8'), {
+    fileName: readerFocus.pathname, compilerOptions: { module: ts.ModuleKind.CommonJS },
+  }).outputText;
+  const evidence = {};
+  const resolve = (id) => modules[id] ?? components;
+  const startTimer = (callback) => { timers.add(callback); return callback; };
+  const stopTimer = (callback) => timers.delete(callback);
+  const nextFrame = (callback) => { callback(); return 1; };
+  new Function('require', 'exports', 'setTimeout', 'requestAnimationFrame', 'cancelAnimationFrame', focusSource)(
+    resolve, evidence, startTimer, nextFrame, () => {},
+  );
+  modules['../../lib/useEvidenceFocus'] = evidence;
   const file = new URL('../apps/mintea/app/transaction/[id].tsx', import.meta.url);
   const { outputText } = ts.transpileModule(readFileSync(file, 'utf8') + '\nexport { TransactionDetail };', {
     fileName: file.pathname, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
@@ -296,9 +317,7 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
     navigation: Object.assign(new EventTarget(), { currentEntry: { index: 4 } }),
   } : undefined;
   new Function('require', 'exports', 'setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame', 'window', outputText)(
-    (id) => modules[id] ?? components, exports,
-    (callback) => { timers.add(callback); return callback; }, (callback) => timers.delete(callback),
-    (callback) => { callback(); return 1; }, () => {}, browser,
+    resolve, exports, startTimer, stopTimer, nextFrame, () => {}, browser,
   );
   return {
     dispatched,
@@ -317,8 +336,12 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
     dismissed,
     keyboardDismissed,
     focusedControls,
+    accountRows,
     finishAction: () => pendingAction,
-    setFocused(value) { focused = value; },
+    setFocused(value) {
+      if (focused && !value) [...blurListeners].forEach((listener) => listener());
+      focused = value;
+    },
     setEditAccess(next) { Object.assign(editAccess, next); },
     setMotionAllowed(value) { motionAllowed = value; },
     finishSave(result) { assert.ok(saveRequest); return saveRequest(result); },
@@ -1012,6 +1035,10 @@ test('manual transfer Details identify both accounts before a correction, from e
     assert.ok(hasText(details, 'To Everyday · Account 2'));
     assert.equal(details('TransactionAmount').cents, amount);
     assert.equal(details('TransactionAmount').currency, 'CAD');
+    const view = leg === 0 ? 'View sending account' : 'View receiving account';
+    const accountAction = details('Pressable', ({ accessibilityLabel }) => accessibilityLabel?.startsWith(view));
+    assert.equal(accountAction.accessibilityLabel, view + ', Everyday · Account ' + (leg + 1));
+    assert.equal(accountAction.children[0].props.children, view);
     details('Field', 'Amount (CAD)').onChangeText('13.24');
     screen.render()('TransactionFormHeader').onSave();
     assert.equal(screen.saves[0].patch.amount_cents, Math.sign(amount) * 1324);
@@ -1698,6 +1725,85 @@ test('an allocation owner can explicitly open the original receipt gallery witho
   assert.equal(receipt.transactionId, 'purchase');
   assert.equal(receipt.initiallyAdding, false);
   assert.equal(receipt.canAttach, true);
+});
+
+test('a saved bank purchase opens its exact account and returns focus to the account action', () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const purchase = transactionScreen({ platform, width: 320, fontScale: 2,
+      record: { household_id: 'home', plaid_transaction_id: 'bank-purchase' },
+      bank: { account: { household_id: 'home' } }, qualifiers: new Map([['checking', 'Ending in 1234']]),
+    });
+    purchase.accountRows.unshift({ ...purchase.accountRows[0], id: 'same-name-account' });
+    purchase.render();
+    const shortcut = purchase.render()('Pressable', ({ accessibilityLabel }) => accessibilityLabel?.startsWith('View account,'));
+    const opener = {};
+    shortcut.ref.current = opener;
+    assert.equal(shortcut.accessibilityLabel, 'View account, Checking · Ending in 1234');
+    assert.equal(shortcut.children[0].props.children, 'View account');
+    assert.equal(shortcut.children[1].props['aria-hidden'], true);
+    assert.match(shortcut.className, /min-h-\[44px\] android:min-h-\[48px\]/);
+    assert.equal(shortcut.disabled, false);
+    shortcut.onPress({ currentTarget: opener });
+    shortcut.onPress({ currentTarget: opener });
+    assert.equal(purchase.opened.length, 1);
+    const [[href, source, fallback]] = purchase.opened;
+    assert.deepEqual(href, { pathname: '/account/[id]', params: { id: 'checking' } });
+    assert.equal(source, opener);
+    assert.deepEqual(purchase.dismissed, []);
+    assert.deepEqual(purchase.replaced, []);
+    purchase.setFocused(false);
+    purchase.render();
+    purchase.setFocused(true);
+    assert.equal(purchase.render()('Field', 'Description').value, 'Original');
+    assert.equal(fallback(), opener);
+    if (platform !== 'web') assert.deepEqual(purchase.focusedControls, [opener]);
+  }
+});
+
+test('the account action cannot leave an active edit or use an obsolete account snapshot', () => {
+  const accountButton = (render) => render('Pressable', ({ accessibilityLabel }) => accessibilityLabel?.startsWith('View account,'));
+  const setup = (options = {}) => transactionScreen({ record: { household_id: 'home' },
+    bank: { account: { household_id: 'home' } }, ...options });
+  for (const change of [
+    (screen) => screen.render()('Field', 'Description').onChangeText('Unsaved purchase'),
+    (screen) => screen.render()('EditorChoice', 'Merchant').onPress(),
+    (screen) => screen.setEditAccess({ status: 'checking' }),
+  ]) {
+    const screen = setup();
+    screen.render();
+    const old = accountButton(screen.render());
+    change(screen);
+    assert.equal(accountButton(screen.render()).disabled, true);
+    old.onPress({ currentTarget: {} });
+    assert.deepEqual(screen.opened, []);
+  }
+
+  for (const change of [
+    (screen) => screen.receiveRevision({ account_id: 'other-account', updated_at: 'moved' }),
+    (screen) => { screen.accountRows[0] = { ...screen.accountRows[0], deleted_at: '2026-12-25' }; },
+    (screen) => screen.setEditAccess({ revision: 4 }),
+  ]) {
+    const screen = setup();
+    screen.render();
+    const old = accountButton(screen.render());
+    change(screen);
+    old.onPress({ currentTarget: {} });
+    assert.deepEqual(screen.opened, []);
+  }
+
+  for (const options of [
+    { accountOwner: 'partner' },
+    { bank: { account: { household_id: 'other-home' } } },
+    { bank: { account: { household_id: 'home', merged_into_account_id: 'another-account' } } },
+  ]) {
+    const screen = setup(options);
+    screen.render();
+    assert.equal(accountButton(screen.render()), undefined);
+  }
+  const family = setup({ accountOwner: 'partner', visibility: 'family' });
+  family.render();
+  accountButton(family.render()).onPress({ currentTarget: {} });
+  assert.deepEqual(family.opened[0][0], { pathname: '/account/[id]', params: { id: 'checking' } });
 });
 
 test('an allocation opens its original split as a separate screen and keeps the unsaved allocation on return', () => {
