@@ -126,6 +126,21 @@ suppress a planned payday. An uncategorized deposit can still require
 confirmation. Recurring estimates treat `CAD` and `cad` as one currency
 while keeping USD amounts separate.
 
+### Posted subscription spending
+
+In **Bills → Subscriptions**, expand **Posted subscription spending**. Move
+between months, review totals by currency and choose **Show payments** to
+open the individual ledger entries. The view uses posted payment evidence
+linked to saved subscriptions and keeps verified earlier payments for ended
+subscriptions. Pending charges, manual marks without a linked posting and
+payments claimed by conflicting subscriptions do not count. Missing
+evidence can leave the totals incomplete.
+
+Verify that a changed price preserves older charges, a payment removal
+updates the applicable month and an ended subscription shows only eligible
+history. The **Next 12 months** calendar shows projected future charges.
+[History logic](../../packages/core/src/domain/recurring.ts)
+
 ### Check possible duplicate subscriptions
 
 **Bills → Subscriptions → Review** flags tracked subscriptions when

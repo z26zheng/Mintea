@@ -40,11 +40,61 @@ category choices and explicit clears during pending-to-posted updates.
 
 ## Choose how to add an account
 
-**Accounts → Add account** puts manual entry, CSV import and a bank
+**Accounts → Add account** puts manual entry, statement import and a bank
 connection together. The bank review opens the selected connection.
 Verify the institution and account before reconnecting or removing it.
 Starting from a manual account does not require a bank login. On phones,
 the import, export and archive headers stay visible over long reviews.
+
+## Review a bank statement
+
+Open **Activity → Import → Choose statement file** on web, iOS or Android.
+Mintea’s file import is free. Export a CSV from your bank, or a single bank
+or card statement as OFX or QFX. For OFX and QFX, choose a destination with
+the statement’s account type and currency. Confirm the source and
+destination, then choose **Preview import**. Review duplicate and pending
+matches and confirm only the rows you want to add. Confirmed rows add
+activity and leave balances as recorded.
+
+OFX and QFX read posted debits and credits, validate transaction identifiers
+within the file and mask account identifiers. Use CSV or a corrected export
+if the file contains multiple accounts, unsupported records, malformed data
+or ambiguous corrections. Keep the same review open after an interrupted
+submission and choose **Check for imported rows**. The reviewed destination,
+reader and request ID bind the preview to the confirmation. A renamed
+account, changed readers or a different file calls for a fresh review.
+[Statement import contract](../../supabase/migrations/20261224120000_bind_reviewed_bank_statement_imports.sql)
+
+## Preview through SimpleFIN Bridge
+
+SimpleFIN Bridge offers access to a separate provider account for people who
+already have Bridge access. The provider handles its own subscription and
+institution coverage. Mintea’s integration starts disabled. For an approved
+test, open **Import → Open SimpleFIN**, enter the one-time setup token from
+Bridge and choose **Connect SimpleFIN**. Mintea checks the current member and
+session and keeps access encrypted on the server.
+
+Choose **Preview transactions** to fetch balances and up to 30 days of posted
+activity. Each attempt consumes the hourly refresh, including an
+interrupted attempt. A preview writes no ledger activity or balance history.
+Choose one source and select your own eligible manual bank or card account
+in the same currency. Use the statement review to confirm import. Family
+readers can see rows you confirm into a shared destination. Pending charges
+stay out. Provider warnings may indicate incomplete history.
+
+Use **Check connection** after an interrupted setup. When the result remains
+unconfirmed, revoke the previous authorization in Bridge before creating a
+new token. **Forget SimpleFIN connection** removes Mintea’s saved access.
+Manage revocation at Bridge. Closing the workspace, changing sign-in or
+backgrounding the app retires the selected preview. Scheduled refresh and
+automatic ledger writes remain outside this integration.
+[Bridge developer guide](https://beta-bridge.simplefin.org/info/developers) · [SimpleFIN protocol](https://www.simplefin.org/protocol.html)
+
+Validate setup, failed claim recovery, the hourly boundary and revocation
+with approved test access before enabling the integration. The local
+rehearsal uses a simulated Bridge and verifies no ledger writes during preview.
+Test format-specific file pickers and retries on physical devices.
+[Candidate evidence](../PRODUCT_REVIEW.md#current-release-candidate)
 
 ## Multi-account statement import
 

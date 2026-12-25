@@ -1,9 +1,9 @@
 # Mintea 🍵
 
-Mintea is a free personal finance app for web, iOS and Android. One Expo
-client uses Supabase for sign-in, storage and data access. Plaid connections
-are optional. Start with a manual account or open `/preview` to try a
-fictional household without connecting a bank.
+Mintea is a free personal finance app built for web, iOS and Android. One
+Expo client uses Supabase for sign-in, storage and data access. Start with a
+manual account, review a statement file or open `/preview` to try a fictional
+household without a bank login. Plaid connections are optional.
 
 Use Overview to choose which balances, spending, savings and bills to see.
 Weekly review compares seven household calendar dates with the preceding
@@ -18,16 +18,33 @@ Household members can keep accounts private. Optional authenticator checks,
 private receipts, personal alerts, reviewed statement imports and scoped CSV
 and JSON exports are included in the development branch.
 
-## What the services candidate includes
+## What the development candidate includes
 
-- **[Credit center](docs/CREDIT_CENTER.md)** keeps scores and report-review dates
-  private, compares like-for-like histories and links to official U.S. bureau
-  services. One-time in-app report requests are limited to approved tests.
-- **[Bills](docs/ASSISTED_BILLS.md)** offers cancellation guides, request
-  templates and price comparison. The optional concierge requires verified
-  staff on duty and approved providers. Intake starts disabled.
-- **[Savings](docs/AUTOMATED_SAVINGS.md)** links goals to account balances.
-  Transfer schedules support the simulator and Dwolla Sandbox only.
+The combined development candidate at `e421222e` passed a populated local
+upgrade through schema contract `20261224120000`. Hosted verification,
+physical-device checks and signed store distribution are pending.
+[Verification record](docs/PRODUCT_REVIEW.md#current-release-candidate)
+
+- **[Import](docs/roadmap/P8-connectivity.md#review-a-bank-statement)** accepts
+  CSV, OFX and QFX files. Review the destination and duplicate or pending
+  matches before importing posted transactions. SimpleFIN Bridge is a
+  disabled-by-default, on-demand preview for users with existing Bridge access.
+- **[Activity](docs/roadmap/P1-smart-transactions.md#find-a-purchase)** shows
+  newer recorded purchases first within each transaction date. Splits keep
+  the original purchase’s place in the list. Account Activity has its own search.
+- **[Credit center](docs/CREDIT_CENTER.md)** keeps manual scores and your
+  report-review dates private. Score histories show source, model and age.
+  Official U.S. resources handle report requests, disputes and freezes.
+  In-app report requests are restricted to fictional test data.
+- **[Bills](docs/roadmap/P4-recurring-bills.md)** lets you review posted
+  payments, inspect verified subscription spending by month and use
+  cancellation guides. Concierge intake starts disabled.
+- **[Goals](docs/roadmap/P5-goals.md)** tracks savings against linked balances
+  or recorded contributions. Review Undo for the latest eligible private
+  contribution in Goal activity. Automated schedules are restricted to tests.
+- **[Investments](docs/roadmap/P7-investments.md#compare-account-returns)**
+  compares time-weighted returns on two eligible accounts using verified
+  balance and cash-flow records for the same dates and currency.
 - **[Receipt scanning](docs/ANDROID_RECEIPTS.md)** reads prices on the device
   with Apple Vision or the bundled Android English model. Review the items
   and split before saving. Web supports pasted and typed prices.
@@ -432,6 +449,11 @@ also covers both routes and their query parameters. Add equivalent entries for
 authorized preview origins. Open the email link in the same browser profile or
 app installation where the request started, since Supabase stores the PKCE
 verifier there.
+
+For an approved custom domain, set `EXPO_PUBLIC_MINTEA_SITE_URL` in the web
+build and `MINTEA_APP_URL` in Edge Functions to the same HTTPS origin.
+Check sign-in, password recovery, email change, Family invitations and
+email links on that domain before promotion. [Release procedure](docs/RELEASE.md)
 
 ## Commands
 

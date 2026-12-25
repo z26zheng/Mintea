@@ -1,6 +1,6 @@
 # Mintea on iOS and Android
 
-Updated December 24, 2026 · [Product roadmap](PRODUCT_ROADMAP.md) · [Verification record](PRODUCT_REVIEW.md) · [August build notes](https://github.com/z26zheng/Mintea/blob/f19c439/docs/IOS_ANDROID_PLAN.md)
+Updated December 25, 2026 · [Product roadmap](PRODUCT_ROADMAP.md) · [Verification record](PRODUCT_REVIEW.md) · [August build notes](https://github.com/z26zheng/Mintea/blob/f19c439/docs/IOS_ANDROID_PLAN.md)
 
 ## Current state
 
@@ -9,6 +9,12 @@ Expo SDK 57, React Native 0.86 and React 19 share the ledger, planning,
 reports and account access checks with web. Mintea is free. A visitor
 can use a fictional household before signing in. The demo has a reset
 action and never requests a bank login.
+
+The development candidate includes CSV, OFX and QFX statement pickers, private
+Credit center scores and review dates, and updated phone navigation. Earlier
+iOS simulator and Android emulator observations cover the workflows recorded
+below. Verify the exact candidate through physical-device and signed-build
+testing before distribution. [Candidate verification](PRODUCT_REVIEW.md#current-release-candidate)
 
 ### Daily tasks to verify on both platforms
 
@@ -653,23 +659,27 @@ when changing SDK dependencies.
 | Narrow phone, tablet, large text, both themes | Primary actions, labels and monetary amounts stay reachable. No keyboard, status-bar or tab overlap. |
 | Foreground and day changes | Revalidate access first. A reporting-day change refreshes bill dates and month-to-date figures. An unchanged user retains drafts. |
 | Account switch and private data | The second reader never sees the first reader's charts, saved questions, receipts or device plans. |
-| Files | Import a known CSV, cancel a picker, attach a synthetic photo, retrieve it as its owner, deny another reader and reopen the saved CSV, JSON and calendar in a local viewer. |
+| Files | Import known CSV, OFX and QFX files, cancel the picker and verify that the selected account type and currency match. Check an interrupted confirmation. Attach a synthetic photo, retrieve it as its owner, deny another reader and reopen the saved CSV, JSON and calendar in a local viewer. |
 | Auth | Confirm sign-in, resend, recovery, invitation, authenticator enrollment and removal, device lock, cold return and expired-link handling. |
 | Bank | Exercise Sandbox Link exit, success, retry, update mode and OAuth return. Verify balances, posted changes, privacy and revocation with two members. |
 | Recovery | Retry interrupted import, export, connection removal and deletion on a disposable test identity. Check that incomplete requests have a clear safe next step. |
 | Bill payment review | At large text sizes, open two same-day charges. Verify that the notes, date and amount distinguish them, the action buttons stay reachable, and Back exits a status check. Switch users with a choice pending. Check a saved match and its removal after reopening. |
 | Savings corrections | Open **Goal activity** and review Undo on the latest private manual contribution. Check Back or Escape, a lost reply, an intervening goal edit and an account switch. The next user must see no old goal or review. Verify that only an explicit confirmation can change the recorded total. |
+| Activity and navigation | Open account Activity from Accounts and keep its search separate from the main Activity filters. Return from Settings to the prior tab. Record two same-day purchases, split the older one and check that it stays below the newer one. |
+| Credit center | Add a manual score and confirm a bureau review date. Check score age, edit and clear the date, compare the separate JSON export and switch accounts. Return from an official resource link to the same workspace. |
+| SimpleFIN test | When explicitly enabled for approved tests, check the hourly preview, an interrupted setup and provider revocation. Background the app during review and verify the preview clears. A statement row needs explicit approval to reach Activity. |
 | Bank corrections | On a private posted purchase, restore the amount and date separately. Verify that Cancel keeps both edits and restoring preserves the note. A concurrent bank update must require a fresh review. |
 
 ## Release gates
 
-1. **Staging.** Rehearse a populated upgrade through `20261224090000` and
+1. **Staging.** Rehearse a populated upgrade through `20261224120000` and
    verify row access, authentication assurance, private storage and the
    deployed Edge revision. Verify email delivery and suppression in staging
    before enabling hosted delivery. [Release procedure](RELEASE.md)
 2. **Authentication.** Confirm the hosted redirect allow-list, including the
-   custom scheme and the intended callback and reset paths. Check SMTP,
-   templates and expiry. Local TOML cannot establish hosted configuration.
+   custom scheme and the intended callback, reset and email change paths.
+   Verify the approved public web domain, invitation links, SMTP, templates
+   and expiry on the intended hosted project.
 3. **Plaid.** Confirm each household is in Sandbox before Link. Register
    `com.mintea.app` for Android. Register the iOS HTTPS return path and
    configure associated domains and the matching site association file.

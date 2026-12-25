@@ -119,12 +119,25 @@ Keep a payment out of competing dates and preserve the verified payee for
 duplicate subscription review. On a lost reply, read the saved association
 without repeating the write.
 
-The release gate requires schema contract `20261224090000` and the matching
-published Edge revision. All 61 local API scenarios passed. A populated
-upgrade from 209 to 229 migrations preserved the account, transaction and
-observation counts and the sum of balances. Hosted verification, provider
-connections and signed store review remain pending.
-[Database verification](PRODUCT_REVIEW.md#everyday-checks-december-24) · [Release procedure](RELEASE.md) · [Store builds](STORE_BUILDS.md)
+Activity uses transaction date, full recorded timestamp and ID for the page
+cursor. A split allocation inherits the original purchase’s effective
+recorded time and keeps its own creation time. The earlier RPCs remain
+available for older clients. [Activity migration](../supabase/migrations/20261224080000_order_activity_by_recorded_time.sql) · [Split time migration](../supabase/migrations/20261224090000_preserve_purchase_time_for_splits.sql)
+
+Use the same reader, selected account and request ID to confirm a reviewed
+OFX, QFX or SimpleFIN statement. The database checks the current scope,
+account type, currency and destination identity before applying selected
+rows. A status check verifies the original result without adding rows.
+SimpleFIN’s Edge function protects access in a separate encrypted store.
+Its member-bound claims and reads recheck live session assurance.
+Credit review dates are owner-only rows and stale writes require a fresh
+review. [Statement import](roadmap/P8-connectivity.md#review-a-bank-statement) · [Credit center](CREDIT_CENTER.md)
+
+The release gate requires schema contract `20261224120000` and the matching
+Edge revision. The populated upgrade at `e421222e` reached 232 migrations.
+All 61 local API scenarios passed. Hosted verification, provider checks and
+signed store review remain pending.
+[Database verification](PRODUCT_REVIEW.md#current-release-candidate) · [Release procedure](RELEASE.md) · [Store builds](STORE_BUILDS.md)
 
 ## 1. Architecture
 
@@ -175,8 +188,8 @@ true of the per-Item `access_token`.
 
 So a thin server tier is mandatory. It lives inside Supabase as Edge Functions, which means
 the app can call a managed runtime for provider operations and delivery. Deploy
-the 16 functions with the matching schema. The production publication probe
-checks the revision on 14 endpoints by preflight. Verify asynchronous
+the functions with the matching schema. The production publication probe
+checks the revision on 15 endpoints by preflight. Verify asynchronous
 delivery and provider operations separately. [Readiness probe](../scripts/verify-production-readiness.mjs)
 
 | Function | Responsibility |
@@ -197,6 +210,7 @@ delivery and provider operations separately. [Readiness probe](../scripts/verify
 | `delete-account` | Review scope and pending service cleanup, remove receipts and connections, and resume deletion across database and Auth |
 | `credit-report` | Run consent-bound fictional report sessions and recover cleanup for enrolled Sandbox testers. [Credit center](CREDIT_CENTER.md) |
 | `savings-transfer-worker` | Process authorized synthetic transfers, reconcile ambiguous outcomes and check returns. [Automated savings](AUTOMATED_SAVINGS.md) |
+| `simplefin-connect` | Claim or forget member-scoped Bridge access and read a throttled, on-demand preview. [SimpleFIN flow](roadmap/P8-connectivity.md#preview-through-simplefin-bridge) |
 
 Access tokens live in `plaid_item_secrets`, a table with RLS enabled and **zero policies** —
 unreachable from any client JWT, readable only by the service role inside Edge Functions.

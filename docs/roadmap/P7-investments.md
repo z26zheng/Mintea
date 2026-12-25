@@ -133,6 +133,22 @@ Eligible shared accounts offer a read-only return journal to other members.
   private open-lot journal and stores the quantities and costs used.
 - **Planned** — market benchmark data, fund analysis, equity vesting and tax planning.
 
+## Compare account returns
+
+In **Investments**, choose **Compare account returns** when two eligible
+accounts are available in the selected currency. Select two and choose
+**Check recorded balances**, then pick a common opening and closing date
+before today. Each account needs end-of-day balances on both dates and on
+each cash-flow date in the period. Check the details in **Account return**
+and confirm that the balances and external cash flows are complete.
+**Compare returns** checks that evidence again before showing the
+time-weighted results. If only one account qualifies, the comparison shows
+that result and explains what the other account is missing.
+
+Verify date gaps, same-day cash flows, a concurrent balance edit and loss
+of access to a shared account. Market feeds and provider reconciliation
+remain planned. [Comparison component](../../apps/mintea/components/holdings/InvestmentComparison.tsx)
+
 ## Allocation comparison
 
 In **Investments → Overview → Portfolio exposure**, choose **Compare allocation

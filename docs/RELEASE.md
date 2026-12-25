@@ -4,6 +4,8 @@ Production runs the public site and the Supabase project named in
 [production-supabase.json](../scripts/production-supabase.json). A pull request
 to main runs tests and builds. Merging starts the deployment. Vercel’s Git
 integration can start a production build before GitHub Actions finishes.
+The current candidate requires contract `20261224120000` after all 232
+migrations and the exact build revision on the schema and Edge Functions.
 
 ## Before the first upgrade
 
@@ -212,17 +214,23 @@ integration can start a production build before GitHub Actions finishes.
    [chronological Activity paging](../supabase/migrations/20261224080000_order_activity_by_recorded_time.sql).
    Check contract `20261224080000`, then apply
    [split purchase times](../supabase/migrations/20261224090000_preserve_purchase_time_for_splits.sql).
-   Verify `20261224090000` and a cleared deployment revision before
-   deploying workers. Confirm that ordinary, filtered and saved searches
+   Check contract `20261224090000`, then apply
+   [private SimpleFIN connections](../supabase/migrations/20261224100000_private_simplefin_bridge.sql),
+   [private credit review dates](../supabase/migrations/20261224110000_credit_review_dates.sql)
+   and [reviewed bank statement imports](../supabase/migrations/20261224120000_bind_reviewed_bank_statement_imports.sql)
+   in that order. Verify `20261224120000` and a cleared deployment revision
+   before deploying workers.
+
+   Confirm that ordinary, filtered and saved searches
    page through equal dates and timestamps without repeating or skipping a
    row. Have another member split an older purchase. Its allocations
    should keep the original place in Activity even when filtered by
    category. Only authenticated users may run the new reads. The previous
-   functions must still accept their original cursors. Release web, iOS
-   and Android clients after all three reads are available. Use two clients to submit the same amount from
-   the same goal revision with distinct requests. Confirm a single
-   increase and one history entry. Only the successful request should
-   match the receipt, including after another client acknowledges it.
+   functions must still accept their original cursors. Use two clients
+   to submit the same amount from the same goal revision with distinct
+   requests. Confirm a single increase and one history entry. Only the
+   successful request should match the receipt, including after another
+   client acknowledges it.
    Verify that neither the receipt list nor history exposes request keys.
    Check the activity and correction RPC permissions. A Family member must
    have no access to a private contribution. Race two owner sessions undoing
@@ -268,19 +276,25 @@ integration can start a production build before GitHub Actions finishes.
    authenticated-only execution. It also checks that row security is enabled
    and API roles lack direct access to both private bill payment tables.
    The triggers that protect occurrence edits and retire invalid matches
-   must be enabled. A missing or failed check stops the job before worker
-   promotion.
+   must be enabled. The job also verifies private savings corrections and
+   chronological Activity, including the split purchase time field.
+   It checks the SimpleFIN storage permissions, household cleanup triggers
+   and service-only connection RPC. It verifies the private credit journal
+   and its authenticated review date functions. The statement gate checks
+   the caller-rights import RPC and its reader-scoped receipt storage.
+   A missing or failed check stops the job before worker promotion.
    It deploys the new Edge Functions and checks the version on the
-   client endpoints and Plaid webhook via regional OPTIONS requests. The two separate
-   integrations for email feedback and native dispatch require their own
+   client endpoints and Plaid webhook via regional OPTIONS requests. Email
+   feedback and native dispatch require their own
    [provider checks](roadmap/P11-notifications.md) before enablement. Only
    after every region passes does the job record the full Git SHA in
    `mintea_deploy.backend`. Clients can read the version RPC. The deployment
    record stays outside the public API.
 6. Both Vercel paths verify the project and the compiled web entry. The
    [readiness probe](../scripts/verify-production-readiness.mjs) checks the
-   anonymous version RPC before and after checking Edge preflights. Each
-   result must equal `20261224090000@<full commit SHA>` for the exact build.
+   anonymous version RPC before and after 15 Edge preflights, including
+   `simplefin-connect`. Each result must equal
+   `20261224120000@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait
@@ -289,6 +303,17 @@ integration can start a production build before GitHub Actions finishes.
    A failed probe leaves the last production web version in place.
 
 ## Rehearsal and verification
+
+The populated PostgreSQL 17 rehearsal for `e421222e` reached 232 migrations
+through `20261224120000`. It retained seven accounts, 303 transactions,
+2,708 balance observations and the sum of balances. All 61 local API
+scenarios passed, along with simulated credit, bills and savings workflows.
+The later mixed-currency change passed targeted tests with synthetic
+SimpleFIN responses and the client harness. Verify the exact release commit,
+hosted redirects, approved provider access and signed devices separately.
+[Candidate verification record](PRODUCT_REVIEW.md#current-release-candidate)
+
+### Earlier rehearsals
 
 On December 24, a local PostgreSQL 17 rehearsal upgraded a populated
 database from 19 to 209 migrations. After adding test records, the upgrade
@@ -324,7 +349,7 @@ balance sum. All 61 API scenarios passed, as did the simulated credit,
 bills and savings flows. Extending those 16 checks to the split time
 field blocked all 24 changes. Check the exact hosted revision and
 reminder worker separately.
-[Current results](PRODUCT_REVIEW.md#everyday-checks-december-24)
+[December 24 results](PRODUCT_REVIEW.md#everyday-checks-december-24)
 
 In the previous rehearsal, all 61 local API scenarios passed on a fresh PostgreSQL 17 and PostgREST
 installation with 221 migrations through contract `20261223033000`.
@@ -443,11 +468,9 @@ households during verification.
 
 ## Services and mobile release gates
 
-Keep the production launch usable with every optional service off. Check the
-[14 release preflights](../scripts/verify-production-readiness.mjs), including
-`transaction-receipt`, `credit-report` and `savings-transfer-worker`. A
-successful OPTIONS request only identifies the worker revision. It cannot
-establish that a provider, service credential or scheduled operation works.
+Keep the production launch usable with every optional service off. Successful
+OPTIONS requests establish the worker revision. Verify provider credentials,
+scheduled operations and enabled services separately.
 
 - [Credit center](CREDIT_CENTER.md) and [automated savings](AUTOMATED_SAVINGS.md)
   ship with provider tests disabled. Before enabling them, verify test users,
@@ -464,6 +487,86 @@ establish that a provider, service credential or scheduled operation works.
   [store build verification](STORE_BUILDS.md) and the
   [submission checklist](STORE_SUBMISSION.md).
 
+### Reviewed statements and SimpleFIN
+
+- With SimpleFIN disabled, verify free CSV, OFX and QFX imports on web and
+  signed devices using fictional statements. For OFX and QFX, check that
+  posting dates, signed amounts and currency survive the preview and that the
+  selected bank or card account has the right type and currency. Reject
+  investment, pending, correction and multi-account files. Review possible
+  duplicates and deferred bank matches before approval. [Import checks](roadmap/P8-connectivity.md#review-a-bank-statement)
+- Discard a successful import reply. Check the receipt without a second write
+  and verify only the remaining rows can be imported after another review.
+  Change the destination currency or sharing between preview and save and
+  confirm fresh review is required. Check that another reader cannot recover
+  the receipt, balances stay intact and Activity shows only approved rows.
+  The app reads the source file locally and sends transaction data for review.
+  Receipts keep Mintea request evidence and line numbers without source files
+  or bank identifiers. [Statement migration](../supabase/migrations/20261224120000_bind_reviewed_bank_statement_imports.sql)
+- SimpleFIN bills its own subscribers separately. Mintea file imports are
+  free. Keep `MINTEA_SIMPLEFIN_ENABLED` unset or false by default. For an
+  approved pilot, set it to `true` and set `MINTEA_SIMPLEFIN_TESTER_ID` to the
+  approved Mintea reader’s user ID. Leaving the tester setting unset allows
+  all eligible household owners and members to use the feature. Set
+  `MINTEA_SIMPLEFIN_ENCRYPTION_KEY` in the Edge secret store to 32 random bytes
+  encoded as base64. The encrypted credential is bound to the reader,
+  household and connection. Retain the key across releases to keep saved
+  connections readable. Plan provider revocation and reconnection before
+  replacing it.
+  [Connection gate](../supabase/functions/simplefin-connect/index.ts) · [Credential storage](../supabase/functions/simplefin-connect/vault.ts)
+- With approved test access, claim a one-time setup token. After an
+  interrupted claim, use **Check connection**. If the result remains
+  unconfirmed, revoke the earlier authorization in SimpleFIN before creating a
+  new token. Request a read-only preview of 30 household reporting days. A read
+  attempt can consume the hourly refresh even if interrupted. Verify pending
+  activity and unsupported currencies are omitted. Check the explanation when
+  every account is skipped and that an eligible account remains selectable in
+  a mixed-currency preview. Check that the preview clears when leaving Import
+  or backgrounding the app. Confirm that only the reader can request a preview
+  and import into their own eligible manual bank or card account in the same
+  currency. People with access to a shared destination can see imported rows.
+  **Forget connection** removes the saved Mintea credential. Revoke the
+  authorization separately in SimpleFIN. Keep tokens, access details and
+  statements out of logs, screenshots and PRs. [Privacy worksheet](store/privacy-worksheet.md)
+- Before enabling SimpleFIN for a distributed build, verify provider terms,
+  supported territories, payment treatment and privacy disclosures. Update
+  store declarations and review notes for the exact enabled build and backend.
+  [Store submission](STORE_SUBMISSION.md#optional-simplefin-bridge)
+
+## Custom public domain
+
+1. Attach the approved domain to the existing Vercel production project and
+   verify DNS and TLS. Set `EXPO_PUBLIC_MINTEA_SITE_URL` in Vercel Production
+   to the exact HTTPS origin without a path, port or query. The prebuilt deploy
+   pulls the Vercel production environment. Set the same origin in EAS for
+   native builds that should generate invitations for the new host. Set
+   `EXPO_PUBLIC_MINTEA_PUBLISHER_NAME` and `EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL`
+   together for the company section. [Web settings](../apps/mintea/.env.example) · [Prebuilt deploy](../.github/workflows/ci.yml)
+2. In hosted Supabase, open **Authentication → URL Configuration** and set
+   **Site URL** to the new origin. Allow `/auth/callback` there for signup and
+   Google, `/reset-password` for recovery and `/auth/email-change` when enabling
+   verified email changes. Verify callbacks with `flow` and `attempt` query
+   parameters. A rule such as `https://<approved-host>/**` covers these routes
+   and query parameters on that host. Keep the existing
+   `https://mintea-seven.vercel.app` callbacks and supported `mintea://` returns
+   available. Google continues to authorize the Supabase HTTPS
+   `/auth/v1/callback`. For a separate authorized deployment, set
+   `EXPO_PUBLIC_MINTEA_WEB_ORIGIN` to its exact origin and allow its required
+   redirects. [Web auth returns](../apps/mintea/lib/authFlow.ts) · [Native sign-in](STORE_BUILDS.md#native-provider-sign-in)
+3. Set the Edge `MINTEA_APP_URL` to the same approved origin for welcome,
+   alerts and weekly review email links. Supabase Auth links use its own URL
+   configuration. Keep the original Vercel host serving the app during the
+   transition. Browser authentication attempts use PKCE storage on the
+   initiating origin, so preserve callbacks on both origins while previously
+   issued links are usable. [Email origin](../supabase/functions/_shared/emailOrigin.ts)
+4. Before updating public listings, verify `/`, `/help`, `/privacy` and
+   `/delete-account` signed out on the new host. Check company contact details,
+   canonical metadata and the social image. Use disposable identities to
+   test signup confirmation, recovery, enabled provider sign-in, enabled
+   email changes and earlier and newly issued Family invitations. Confirm
+   welcome and alert link destinations with controlled messages before
+   enabling delivery. [Vercel routes](../vercel.json) · [Public URLs](STORE_SUBMISSION.md#public-urls)
+
 ## Verified email changes
 
 Leave `EXPO_PUBLIC_MINTEA_VERIFIED_EMAIL_CHANGE` unset or false until
@@ -478,8 +581,10 @@ so keep both confirmations required on the server.
    hosted setting separately. Confirm the change template is present,
    that both inboxes receive a message, and that only the intended
    origin can receive the result.
-2. Add the exact web return `https://mintea-seven.vercel.app/auth/email-change`
-   and, for an enabled mobile build, `mintea://auth/email-change`.
+2. Add `/auth/email-change` on the approved published origin. Keep
+   `https://mintea-seven.vercel.app/auth/email-change` available while the old
+   site serves earlier links. For an enabled mobile build, also allow
+   `mintea://auth/email-change`.
    Check a cold launch and a warm return. No callback should replace a
    verified login, consume another password reset or join a Family.
 3. With two disposable inboxes, test both confirmation orders. After

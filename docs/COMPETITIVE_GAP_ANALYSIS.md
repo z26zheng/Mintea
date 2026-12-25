@@ -1,6 +1,6 @@
 # Competitive Gap Analysis: Monarch and Rocket Money
 
-Updated December 24, 2026. The Mintea column includes the current local branch
+Updated December 25, 2026. The Mintea column includes development candidate `e421222e`
 and the [release roadmap](PRODUCT_ROADMAP.md) tracks remaining validation.
 
 ## Method and findings
@@ -52,12 +52,13 @@ subset. The comparison does not certify equivalent coverage or a public release.
 | Capability | Mintea | Monarch | Rocket Money |
 |---|---|---|---|
 | Bank aggregation | Implemented — Plaid with owner review for split corrections, removed transfer entries and [restoring an edited date or amount](roadmap/P1-smart-transactions.md#reviewing-bank-values) | Core — Plaid, Finicity and MX | Free |
-| User-selectable data provider | **Absent** | Core — recommended default, alternates behind a `…` | Absent |
+| User-selectable data provider | Partial — gated SimpleFIN Bridge preview for users with existing Bridge access and a manual, reviewed import. Automatic aggregation remains Plaid-only. [Connectivity roadmap](roadmap/P8-connectivity.md#preview-through-simplefin-bridge) | Core — recommended default, alternates behind a `…` | Absent |
 | Plain-language connection errors | Shipped | Core | Free |
 | In-place reconnect (Link update mode) | Shipped | Core | Free |
 | On-demand balance refresh | Shipped — 1×/item/hour | Core | Premium |
 | Guided duplicate-account merge | Implemented — owner review tied to records and settings, optional currency recovery on matching dates, pending-charge checks, retryable disconnect and private merge history | No equivalent | No equivalent |
 | CSV import | Implemented — choose a file before adding an account, per-source checklist, optional matching categories, masked numbers and review of flagged descriptions, currency and debit checks, protected reviews, pending holds and late bank overlap review, per-date manual balance imports and investment positions | Core | Absent |
+| OFX and QFX import | Implemented — one bank or card statement, posted rows, matching type and currency, destination review and retry protection. CSV remains available. [Statement review](roadmap/P8-connectivity.md#review-a-bank-statement) | Format coverage unverified | Format coverage unverified |
 | CSV export | Implemented — scoped downloads or native sharing, signed ledger and split columns, transfer hints and import consistency checks | Core | Premium |
 
 ### B · Accounts and net worth
@@ -75,12 +76,12 @@ subset. The comparison does not certify equivalent coverage or a public release.
 
 | Capability | Mintea | Monarch | Rocket Money |
 |---|---|---|---|
-| Search and filters | Implemented — private saved searches, checked filters and original or split matches | Core | Free |
+| Search and filters | Implemented — private saved searches, separate account search, and recorded-time order within each date across filtered and paged results | Core | Free |
 | Custom category tree | Shipped | Core | Premium — 2 free |
 | Category group management | Shipped | Core | Premium |
 | Tags | Shipped | Core | Premium |
 | Manual entry and removal | Implemented — single-account prefill, positive refund entry with an expense preview, session-bound lookup after an interrupted save, reviewed moves between eligible private manual accounts and ten-minute Undo for the latest eligible removal from Activity | Undo scope unverified | Undo scope unverified |
-| Transaction splits | Implemented — fixed, percentage and receipt items with revision checks | Core | Premium |
+| Transaction splits | Implemented — fixed, percentage and receipt items with revision checks. Allocations stay at the original purchase’s recorded time | Core | Premium |
 | Categorization rules | Implemented — merchant, category, tag and flag actions with account, text, amount, currency and direction. Review proposed changes before applying them to history | Core | Premium |
 | Merchant normalization | Shipped | Core | Premium |
 | Transfer detection and pairing | Implemented — reviewed pairing, revision checks and recovery after an eligible exact bank repost | Core | Premium |
@@ -111,9 +112,10 @@ subset. The comparison does not certify equivalent coverage or a public release.
 | Flex / non-category budgeting | Implemented — flexible pool, fixed reserves, repeating targets, upcoming expenses by month, exact dates, private funding checks and refill estimates, opt-in in-app reminders, weekly plan, daily room through month end and independent tag caps | Core | Absent |
 | Budget rollover and exclusion | Implemented — exclusions and [reviewed carry for new and existing limits](roadmap/P3-budgeting.md#apply-carry-to-an-existing-limit) after the month closes | Core | Premium |
 | Recurring stream detection | Implemented — estimates from posted history, with separate totals by currency and evidence for possible duplicate subscriptions across accounts | Core | Free — signature feature |
-| Upcoming bills list and calendar | Implemented — search across managed bill groups, estimates, month-end schedules, optional read-only Family schedules and private credit card payment plans | Core | Free |
-| Expected-vs-actual matching, amount-change alerts | Partial — matching, past-due review, private renewal flags, a first-year cost preview, a rolling 12-month calendar, cancellation records and payment history across reviewed price changes | Core | Free |
-| Savings goals | Implemented — private goals, deadline pacing, budget preview, linked balances, recurring reviews, retry-safe contributions, transfer receipts and opt-in Family contributions | Core | Premium |
+| Upcoming bills list and calendar | Implemented — a preview count, subtotals by currency, search across managed bill groups, estimates, month-end schedules, optional read-only Family schedules and private credit card payment plans | Core | Free |
+| Expected-vs-actual matching, amount-change alerts | Partial — matching, past-due review, private renewal flags, a first-year cost preview, a rolling 12-month calendar, cancellation records and confirmed private payment links and removals across reviewed price changes | Core | Free |
+| Posted subscription spending | Implemented — linked posted payments by month and currency with a ledger drilldown. History can be partial. [History](roadmap/P4-recurring-bills.md#posted-subscription-spending) | Equivalent historical drilldown unverified | Equivalent historical drilldown unverified |
+| Savings goals | Implemented — private goals, deadline pacing, budget preview, linked balances, recurring reviews, retry-safe contributions, reviewed Undo for the latest eligible private manual contribution, transfer receipts and opt-in Family contributions | Core | Premium |
 | Debt payoff planning | Implemented — single and multi-debt strategies, estimated time and interest saved against fixed minimums, and dated extra payments in daily cash flow | Core | Absent |
 | Automated savings transfers | Test-only schedules using synthetic accounts in the simulator or separately gated Dwolla Sandbox. [Test scope](AUTOMATED_SAVINGS.md) | Absent | Premium |
 | Forecasting and scenario modelling | Implemented — pooled and single-account forecasts, paycheck checks that distinguish categorized refunds, a test cushion on the first shortfall, a purchase test with spending history checks, daily shortfalls, alternative amounts and dates against a cash minimum, and dated scenario comparisons | Plus | Absent |
@@ -123,7 +125,7 @@ subset. The comparison does not certify equivalent coverage or a public release.
 | Capability | Mintea | Monarch | Rocket Money |
 |---|---|---|---|
 | Holdings and securities | Partial — recorded investment account values before positions are entered, manual positions and reviewed holdings CSV import | Core | Premium |
-| Allocation and performance | Partial — allocation, price and quantity changes, recorded values, Modified Dietz, time-weighted account returns and comparison to a user-entered total return over the same dates and currency | Core | Absent |
+| Allocation and performance | Partial — allocation, price and quantity changes, recorded values, Modified Dietz, time-weighted account returns, two-account comparison over the same completed dates and currency, and comparison to a user-entered benchmark | Core | Absent |
 | Fund analysis and diversification | Partial — combined exposure across accounts and class targets with a hypothetical deposit. No fund constituent data | Plus — Morningstar | Absent |
 | Gains, losses and tax lots | Partial — private journals reconcile recorded sales to selected whole or partial lots. Annual statement CSV and gains using recorded basis. Tax adjustments remain manual | Plus | Absent |
 
@@ -140,7 +142,7 @@ subset. The comparison does not certify equivalent coverage or a public release.
 
 | Capability | Mintea | Monarch | Rocket Money |
 |---|---|---|---|
-| Web app | Shipped | Core | Premium |
+| Web app | Earlier build shipped. Candidate adds compact phone Overview, tab and filter return paths, configurable publisher contact and custom-domain support. Hosted promotion pending | Core | Premium |
 | Switching and recovery | Implemented — visible Profile actions, device-only sign-out, cross-tab session changes, replacement confirmation links and signed-in email recovery. Native social sign-in requires configuration | Session behavior unverified | Session behavior unverified |
 | iOS and Android apps | Partial — iOS 27 simulator verified a signed-in synthetic ledger and Android 16 emulator verified local sign-in, Activity, Bills and launcher widgets in a test Release build. Physical device and store checks remain | Core | Free |
 | Mobile home-screen widgets | Implemented locally — static action widgets and shortcuts. Android emulator exercised all three widget destinations. Hardware checks pending | Core | Premium |
@@ -155,8 +157,8 @@ subset. The comparison does not certify equivalent coverage or a public release.
 |---|---|---|---|
 | Subscription cancellation concierge | Self-service provider guides, templates and cancellation records. Advisory concierge starts disabled. Users confirm changes with providers. [Assisted bills](ASSISTED_BILLS.md) | Absent | Premium — signature feature |
 | Bill negotiation | Self-service price and fee comparison. Disabled-by-default concierge can collect a nonbinding quote after authorized testing | Absent | Free to start, 35–60% success fee |
-| Credit score | Private journal for manually entered scores with a separate export. [Credit center](CREDIT_CENTER.md) | Absent | Free |
-| Full credit report | Official consumer report links and a one-time fictional report for enrolled testers. Live bureau access pending | Absent | Premium — FICO 2, Experian |
+| Credit score | Private manual journal with dated histories grouped by bureau and model, score age and a separate export. Bureau-supplied scores and ongoing monitoring remain unavailable. [Credit center](CREDIT_CENTER.md) | Absent | Free |
+| Full credit report | Official consumer report, dispute, freeze and fraud resources with private, confirmed review dates. In-app reports are fictional and test-only. Live bureau access pending | Absent | Premium — FICO 2, Experian |
 
 ### J · Account security and portability
 
@@ -196,7 +198,7 @@ features easy to find and distinguish derived values from observed snapshots.
 - Check changed prices, cancellation dates and late charges against the payment evidence.
 - Reconcile flexible room, cap and fixed commitments as charges and refunds arrive.
 - Measure whether a new user can complete a first check-in from the demo or a manual account.
-- Test the same jobs on a phone, including transfers into and out of CSV.
+- Verify statement review across web and signed mobile builds, including wrong account types and a dropped import reply. Keep SimpleFIN gated until an approved provider test covers setup and revocation.
 - Give each member a reliable view of their own permitted data.
 - Keep purchase flows deferred. The previous
   [August pricing and positioning notes](https://github.com/z26zheng/Mintea/blob/f19c439/docs/COMPETITIVE_GAP_ANALYSIS.md)

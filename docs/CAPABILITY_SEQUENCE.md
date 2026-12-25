@@ -1,7 +1,7 @@
 # Capability Sequence
 
-Updated December 24, 2026. **Shipped** refers to the earlier inventory on main
-at `f19c439`. **Implemented** describes additional work in this development
+Updated December 25, 2026 for candidate `e421222e`. **Shipped** refers to the
+earlier inventory on main at `f19c439`. **Implemented** describes work in this development
 branch. Hosted, provider and store checks are separate.
 
 Numbers are stable references to the August inventory. The [product roadmap](PRODUCT_ROADMAP.md)
@@ -14,11 +14,12 @@ also includes services that require outside partners.
 | Outcome | Prerequisites |
 |---|---|
 | Daily access | Keep sign-out and switching visible on Profile and on the native lock screen. Recover a password, return from a link and switch households without carrying over a previous reader’s work. [Session checks](roadmap/P0-data-trust.md#sign-in-and-recovery) |
-| Trustworthy numbers | Visible posted activity with transfers excluded, refunds reconciled and full date ranges. Apply migrations in order through backend contract `20261224090000` and verify the matching Edge revision before publishing a client |
+| Trustworthy numbers | Visible posted activity with transfers excluded, refunds reconciled and full date ranges. Apply migrations in order through backend contract `20261224120000` and verify the matching Edge revision before publishing a client |
 | Recover from an interruption | Distinguish Retry from a read-only confirmation. Require the original session, current account access and a live receipt. [Recording checks](roadmap/P1-smart-transactions.md#check-an-interrupted-save) |
 | Correct a saved transaction | Keep one confirmation per entry, offer Undo only for reversible edits and verify who can see both sides of a transfer before saving. [Editor checks](roadmap/P1-smart-transactions.md) |
 | A useful first visit | Product preview, account setup, working auth return and correct empty/error states |
-| Bills and planning | Enough eligible history for estimates, explicit assumptions for projections and correction controls |
+| Bills and planning | Eligible history for estimates, explicit assumptions for projections, separate posted subscription spending and reviewed controls for matching or removing a payment |
+| Statement import | Check the source, account type, currency and destination scope before approval. Keep missing-reply checks tied to the original request. [File and SimpleFIN flows](roadmap/P8-connectivity.md#review-a-bank-statement) |
 | Safe alerts | Per-recipient visibility, current conditions, idempotency, preferences and suppression before scheduled delivery |
 | Web receipts | Open a private PDF in the signed-in gallery. Verify the versioned reader, text fallback, page controls and account changes before release. [Private receipts](roadmap/P1-smart-transactions.md#private-receipts) |
 | Native files | Native pickers, camera, sharing and on-device receipt scanning implemented. Verify physical camera, permissions, file integrity and cleanup. [Android receipt verification](ANDROID_RECEIPTS.md) |
@@ -34,9 +35,9 @@ The rest of the product depends on an accurate ledger.
 
 | # | Capability | Status |
 |---|---|---|
-| 1 | Bank aggregation | Implemented — paged Plaid sync, stable transfer categories after renames, per-source CSV review, a wait for matching pending charges, reversible review of late bank overlaps and recovery when the bank reverses a correction |
+| 1 | Bank aggregation | Implemented — paged Plaid sync, stable transfer categories after renames, per-source CSV review, a wait for matching pending charges, reviewed OFX/QFX, gated on-demand SimpleFIN previews and reversible review of late bank overlaps and recovery when the bank reverses a correction |
 | 2 | Manual accounts | Implemented — private-first creation, review of Family readers, safe retries, exact cents, reviewed confirmation of unchanged cash balances, snapshot history, eligible 30-day recovery and a read-only statement check for manual cash accounts |
-| 3 | Search and filters | Implemented — 20 private saved searches, exact amounts by transaction currency, automatic removal of stale results while typing, split-aware filters, separate daily totals by posting state and currency |
+| 3 | Search and filters | Implemented — 20 private saved searches, exact amounts by transaction currency, automatic removal of stale results while typing, account-scoped search, split-aware filters, recorded-time paging within transaction dates and separate daily totals by posting state and currency |
 | 4 | Custom category tree | Shipped |
 | 5 | Net worth tracking | Implemented — current signed balances and an optional all-currency estimate in Accounts |
 | 6 | Balance and net-worth history | Implemented — paged readings, per-date balance CSV decisions, custom comparisons and an explanation of changes by source date |
@@ -88,8 +89,8 @@ Recurring estimates can use existing authorized history. Proactive delivery has 
 | 31 | Push notifications | Implemented locally — opt-in native registration, discreet notifications and an independent outbox. Off until configured | 29 |
 | 32 | Email digests | Partial — opt-in email opens the authenticated weekly review. Hosted delivery remains unverified | 28 |
 | 33 | Recurring stream detection | Implemented — posted recurring estimates | Eligible payment history |
-| 34 | Upcoming bills list and calendar | Implemented — 7-, 14- and 30-day windows, estimates, fixed-day and month-end schedules, private statement payments and calendar. Weekly review includes currencies of unlinked bills | 33 |
-| 35 | Expected-vs-actual matching, amount-change alerts | Partial — [confirm or remove an exact private payment](roadmap/P4-recurring-bills.md#confirm-a-posted-payment), due and renewal reviews, dated first-year previews and rolling 12-month costs, potential savings, reversible duplicate checks across accounts, cancellation records, dated price reviews and first-year offer comparisons | Proactive delivery needs 28 |
+| 34 | Upcoming bills list and calendar | Implemented — 7-, 14- and 30-day windows, estimates, fixed-day and month-end schedules, private statement payments and calendar. Upcoming shows the preview count and subtotals by currency. Weekly review includes currencies of unlinked bills | 33 |
+| 35 | Expected-vs-actual matching, amount-change alerts | Partial — [confirm or remove an exact private payment](roadmap/P4-recurring-bills.md#confirm-a-posted-payment), review verified posted subscription spending by month and currency, due and renewal reviews, dated first-year previews and rolling 12-month costs, potential savings, reversible duplicate checks across accounts, cancellation records, dated price reviews and first-year offer comparisons | Proactive delivery needs 28 |
 
 See [P4](roadmap/P4-recurring-bills.md) for matching rules and correction options.
 
@@ -131,10 +132,10 @@ These improvements simplify the tasks people repeat most often.
 
 | # | Capability | Status | Depends on |
 |---|---|---|---|
-| 51 | Savings goals | Implemented — private plans with linked balances, exact deadlines, recurring review and posted-transfer evidence, a personal Budget preview and separate Family goals | Current membership and participant checks in P6 |
+| 51 | Savings goals | Implemented — private plans with linked balances, exact deadlines, recurring review and posted-transfer evidence, a personal Budget preview, reviewed Undo of the latest eligible private contribution and separate Family goals | Current membership and participant checks in P6 |
 | 52 | Debt payoff planning | Implemented — compare one debt, avalanche and snowball against fixed minimums and check recent balances before adding extra payments alongside regular payments | Fixed APR and monthly payment assumptions |
 | 53 | Holdings and securities | Partial — manual positions and reviewed CSV import with duplicate and conflict checks | Automatic import needs provider coverage |
-| 54 | Allocation and performance | Partial — allocation, concentration, dated prices and quantities, checked balance and cash-flow counts, Modified Dietz, time-weighted account returns and a same-period benchmark the reader enters | Verified trades and market benchmark feeds |
+| 54 | Allocation and performance | Partial — allocation, concentration, dated prices and quantities, checked balance and cash-flow counts, Modified Dietz, time-weighted account returns, comparisons between two accounts with the same currency and dates, and a same-period benchmark the reader enters | Verified trades and market benchmark feeds |
 | 55 | Flex / non-category budgeting | Implemented — fixed and flexible limits, category purchase previews, repeating irregular targets, a weekly cap planner and independent tag caps | 36 |
 | 56 | Sankey cash-flow diagram | Implemented — select a numbered ribbon to reveal posted entries or open them from its breakdown row | Complete scope |
 | 57 | Learned auto-categorization | Partial — private corrections can suggest a category. Accepting it edits a draft and requires review | 42 |
@@ -154,12 +155,12 @@ not apply changes automatically or use accepted suggestions as new evidence.
 | 62 | Business and rental tracking | Partial — tagged personal income and expense statements with monthly detail and reviewed CSV | Monarch Plus |
 | 63 | Item-level retail categorization | Partial — manual or pasted prices and reviewed on-device scans of new or saved pictures. An Android emulator saved a split with the original file intact | Physical camera and signed-build file checks. [Android verification](ANDROID_RECEIPTS.md) |
 | 64 | Natural-language assistant | Partial — local comparisons, ranked entries, gross movements, net cash flow, spending changes by merchant or category, named merchant frequency, days with no recorded purchases and supporting transactions | Extend deterministic coverage with traceable answers |
-| 65 | User-selectable data provider | Absent | Only once connection-failure data justifies a second aggregator — P8.1 |
+| 65 | User-selectable data provider | Partial — an existing SimpleFIN Bridge customer can preview and review a statement import when the integration is enabled | Automatic aggregation by a second provider depends on coverage and measured demand. [Provider roadmap](roadmap/P8-connectivity.md#additional-providers) |
 | 66 | Multi-currency | Partial — original currencies plus current and two-date estimates with source readings in Accounts | Hosted ECB monitoring, longer history and planning policy |
 | 67 | Advisor / professional access | Absent | **Explicit non-goal** in P6 |
 
 ### Self-service and restricted services
 
 - **Bills.** Users can find provider guides, compare quotes and record provider-confirmed results. The advisory concierge desk starts disabled. Live intake requires verified provider channels, trained staff and authorized handoff testing. Confirm any change with the provider. [Assisted bills](ASSISTED_BILLS.md)
-- **Credit.** Users can keep a private journal of manually entered scores and export it separately. One-time fictional reports use an enrolled simulator or Spinwheel Sandbox session with consent and MFA. Live reports require provider agreements, approval and verified operations. [Credit center](CREDIT_CENTER.md)
+- **Credit.** Users can record manual scores by bureau and model and confirm private report-review dates for each bureau. Both are included in the separate credit export. Official U.S. services handle real reports, disputes and freezes. One-time fictional reports use an enrolled simulator or Spinwheel Sandbox session with consent and MFA. Live bureau data requires provider agreements, approval and verified operations. [Credit center](CREDIT_CENTER.md)
 - **Savings.** Users can track private or shared goals, record contributions and undo the latest eligible private addition. Automated schedules use verified synthetic accounts in the simulator or separately gated Dwolla Sandbox. Live money movement requires a processor relationship, approval and financial operations. [Automated savings](AUTOMATED_SAVINGS.md)
