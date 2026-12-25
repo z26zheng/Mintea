@@ -16,6 +16,11 @@ iOS simulator and Android emulator observations cover the workflows recorded
 below. Verify the exact candidate through physical-device and signed-build
 testing before distribution. [Candidate verification](PRODUCT_REVIEW.md#current-release-candidate)
 
+At `aea1251c` all 21 Expo Doctor checks, generated project checks and
+both offline bundle validations passed with synthetic configuration.
+These checks cover the exported clients. Store signing, enrollment,
+hosted release validation and hardware verification remain open.
+
 ### Daily tasks to verify on both platforms
 
 - Tap the Overview balance plot, then use **Explore chart** with a screen
@@ -697,8 +702,9 @@ when changing SDK dependencies.
 
 ## Release gates
 
-1. **Staging.** Rehearse a populated upgrade through all 240 migrations and
-   contract `20261225134000`. Verify the authorization cutover, row access,
+1. **Backend.** The local populated rehearsal reached all 240 migrations and
+   contract `20261225134000`. Repeat the checks on the release environment.
+   Verify the authorization cutover, row access,
    authentication assurance, private storage and the matching Edge revision.
    Verify email delivery and suppression in staging before enabling hosted
    delivery. [Release procedure](RELEASE.md)

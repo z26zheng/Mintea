@@ -75,8 +75,10 @@ also lead to this option. Mintea checks the owner and saved connection
 version before recording the rejection. A reconnect response for a
 different bank cannot establish the cause. When consent is revoked, a
 delayed error or a sign-in webhook cannot restore access. Mintea must
-verify the reconnected bank. Completing setup clears only a setup-specific
-rejection. If another connection problem remains, review it separately.
+verify the reconnected bank. Before importing any account, setup checks
+that the saved connection still matches the version read before asking
+the bank. If it changed, refresh again. A new, complete response clears
+only a setup-specific rejection. Review any other problem separately.
 
 Transaction and balance refreshes can have different results. With
 [balance coverage protection](../../supabase/migrations/20261225134000_retain_plaid_balance_coverage_loss.sql),
@@ -87,6 +89,8 @@ balance update clears only the warning for
 the endpoint that supplied the update. An older response, an empty or
 partial observation, or a replay cannot clear a newer warning.
 A rejected balance request never changes a balance or creates a snapshot.
+Repairing access also retires every outstanding balance request. An
+earlier reply cannot write to the ledger after a new refresh begins.
 Open **Review bank connection** from the account for the affected bank.
 If consent is expiring or expired, use **Reconnect** for transaction
 access. Continue checking balances at your bank until a complete update.

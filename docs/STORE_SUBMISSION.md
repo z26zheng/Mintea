@@ -220,10 +220,14 @@ Keep tax identifiers, identity evidence and company documents out of this
 repository, test builds and screenshots. Submit any evidence requested
 through the store’s own verification process.
 
-On December 24 the public site returned an earlier build for the support,
-privacy and deletion routes. Confirm that each page actually provides the
-promised content, including with JavaScript disabled, before using its URL
-in a listing. An HTTP success code alone cannot establish this.
+On December 25 the production site returned HTML with HTTP 200 at
+`/`, `/help`, `/privacy`, `/delete-account` and `/security/delete-account`.
+The first four pages lacked their required canonical links and the
+configured support address in the HTML. Verify each public page with
+and without JavaScript. Verify the signed-out deletion review opens in
+the app shell before using these URLs in a listing. Incoming test mail
+reached both named aliases. Outbound replies from the support address
+still need verification.
 
 - **Apple organization.** Confirm the eligible legal entity and authorized Account Holder, the D-U-N-S record (with Apple's government exception), two-factor Apple Account, domain email, functional public website, and legal authority to sign the agreement. Apple uses the legal entity name as the seller name. Its current standard membership is USD 99 per year or the regional equivalent. Review guidelines 5.1.1(ix) and 3.2.1(viii) on financial services and money-management submissions. Confirm any licensing or publisher obligations for Mintea's actual services with the publisher before claiming an exemption or submitting. [Apple organization enrollment](https://developer.apple.com/programs/enroll/) · [App Review Guidelines](https://developer.apple.com/app-store/review/guidelines/)
 - **Google organization.** Use an Organization account for the proposed financial app. Confirm the legal business name/address, D-U-N-S record, contact and public developer details, linked payments profile and verification. Check which organization details Play will display publicly. The 12 continuously opted-in testers for 14 days requirement is for new personal developer accounts covered by Google's testing rule. Complete the applicable verification and production-access requirements for the account actually used. [Account types](https://support.google.com/googleplay/android-developer/answer/13634885?hl=en) · [Console requirements](https://support.google.com/googleplay/android-developer/answer/10788890?hl=en) · [Personal account testing](https://support.google.com/googleplay/android-developer/answer/14151465?hl=en)

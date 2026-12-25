@@ -394,6 +394,20 @@ migrations and the exact build revision on the schema and Edge Functions.
 
 ## Rehearsal and verification
 
+On December 25, the local PostgreSQL 17 upgrade at `aea1251c` reached
+`20261225134000` through the 239 and 240 checkpoints. Seven accounts,
+303 transactions and 2,708 observations survived. All 61 API scenarios
+passed. The guard rejected 53 changes to the balance coverage contract.
+
+The read-only production check for that revision returned HTTP 404 for
+`mintea_release_version` and for the OPTIONS probes to `credit-report`,
+`transaction-receipt`, `simplefin-connect` and `savings-transfer-worker`.
+Eleven other workers returned HTTP 200 without the expected release
+revision. Keep publication blocked until the database, workers and
+[public pages](STORE_SUBMISSION.md#publisher-setup-and-remaining-gates)
+pass on the intended release. Repeat the checks after the worker drain
+and cutover. No provider action is needed for these probes.
+
 The earlier populated PostgreSQL 17 rehearsal for `76e12f62` reached 234 migrations
 through `20261225080000`. It retained seven accounts, 303 transactions,
 2,708 balance observations and the sum of balances. All 61 local API
@@ -422,6 +436,11 @@ Verify a phone and desktop layout before promotion.
   out of four eligible accounts. Check that only the zero received a new
   dated balance. A response with no usable balance must leave the prior
   real-time refresh date alone.
+- Start a cached refresh before account discovery reports a balance
+  restriction. Return the earlier complete cached response and verify
+  the restriction remains. A later complete cached response can clear
+  it. Verify a simultaneous paid response can still settle, the cooldown
+  remains intact and an upgrade preserves a valid in-flight claim.
 - Change the account list and replay the same service request. Require
   the original counts. Verify an older receipt still returns an unknown
   expected count and a cached webhook keeps its previous response.
