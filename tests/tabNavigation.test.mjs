@@ -565,7 +565,7 @@ test('compact navigation reserves the same icon space and gives the selected des
       assert.match(icon.props.className, os === 'web' ? /h-\[28px\] w-\[44px\] max-w-full/ : /h-7 w-11 max-w-full/);
       assert.match(link.className, /min-h-\[54px\]/);
       assert.equal(icon.props.className.includes('bg-mint-100/70'), link['aria-current'] === 'page');
-      assert.equal(label.props.style.fontSize, os === 'web' ? undefined : 11);
+      assert.equal(label.props.style.fontSize, os === 'web' ? undefined : 12);
       assert.equal(label.props.maxFontSizeMultiplier, os === 'web' ? undefined : 2);
       assert.equal(label.props.numberOfLines, os === 'web' ? undefined : 2);
     }
@@ -604,7 +604,7 @@ test('browser text zoom reflows the compact links in place and keeps the unread 
     assert.deepEqual(controls.map(({ className }) => className.split(' ').find((token) => token.startsWith('basis-'))), expectedBasis);
     assert.deepEqual(controls.map(({ children }) => children[1].props.children), ['Home', 'Accounts', 'Activity', 'Budget', 'More']);
     for (const control of controls) {
-      assert.ok(control.children[1].props.className.includes(width < 360 ? 'text-[0.625rem]' : 'text-[0.6875rem]'));
+      assert.ok(control.children[1].props.className.includes(width < 360 ? 'text-[0.6875rem]' : 'text-xs'));
       assert.match(control.children[1].props.className, /\[overflow-wrap:normal\]/);
       assert.equal(control.children.length, 3);
       assert.equal(control.children[2], null);
