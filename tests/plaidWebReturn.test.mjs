@@ -150,6 +150,23 @@ test('fenced clears and another tab’s cleanup leave a later attempt available'
   assert.equal((await second.claimPlaidWebAttempt(scope)).id, next);
 });
 
+test('an absent or unreadable return cannot claim an attempt added after the initial read', async () => {
+  const { tab } = fixture();
+  const first = tab();
+  const absent = first.readPlaidWebAttemptId();
+  assert.equal(absent, null);
+  const { id } = await first.savePlaidWebAttempt(scope, link());
+  assert.equal(first.readPlaidWebAttemptId(), id);
+  first.local.denied.add('read');
+  const denied = first.readPlaidWebAttemptId();
+  assert.equal(denied, null);
+  first.local.denied.clear();
+  for (const pin of [absent, denied, 'other']) {
+    assert.equal(await first.claimPlaidWebAttempt(scope, () => true, pin), null);
+  }
+  assert.equal((await first.claimPlaidWebAttempt(scope)).id, id);
+});
+
 test('denied tab storage, shared storage or locking cannot hand a token to the SDK', async () => {
   const { shared, tab } = fixture();
   const first = tab();
