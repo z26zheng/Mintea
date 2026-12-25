@@ -94,27 +94,34 @@ function ActivityRow({ entry, stacked, nameWidth, today, onRow, summaryLayout, s
   const transfer = entry.transferPairId && valid && entry.amountCents !== 0
     ? entry.amountCents < 0 ? 'out' : 'in' : undefined;
   const category = transfer ? `Transfer ${transfer}` : entry.category;
+  const amount = <ActivityAmount entry={entry} stacked={stacked} transfer={Boolean(entry.transferPairId)} />;
   return (
     <Pressable onPress={(event) => onRow(entry.id, event.currentTarget)} accessibilityRole="button"
       accessibilityLabel={rowLabel(entry, category, entry.account)}
-      className={`min-h-[56px] ${summaryLayout ? 'py-2' : 'py-2.5'} ${stacked ? 'gap-2' : columns} ${rowAction}`}>
-      <View className={`max-w-full flex-row items-start gap-2.5 ${stacked ? 'min-w-0' : 'grow basis-0'}`}
-        style={stacked ? undefined : { minWidth: nameWidth }}>
-        {showGlyph ? <OverviewActivityGlyph category={category} transfer={transfer} hasAccount={Boolean(entry.account)}
-          incoming={valid && entry.amountCents > 0} /> : null}
-        <View className="min-w-0 flex-1 gap-0.5">
-          <Text className={titleText}>{entry.name}</Text>
-          <Text className={detailText}>
+      className={`min-h-[56px] flex-row items-start gap-2.5 ${summaryLayout ? 'py-2' : 'py-2.5'} ${rowAction}`}>
+      {showGlyph ? <OverviewActivityGlyph category={category} transfer={transfer} hasAccount={Boolean(entry.account)}
+        incoming={valid && entry.amountCents > 0} /> : null}
+      <View className="min-w-0 flex-1 gap-0.5">
+        <View className={stacked ? 'gap-0.5' : columns}>
+          <View className={stacked ? 'min-w-0' : 'max-w-full grow basis-0'}
+            style={stacked ? undefined : { minWidth: nameWidth }}>
+            <Text className={titleText}>{entry.name}</Text>
+          </View>
+          {!stacked ? amount : null}
+        </View>
+        {/* Let the account use the width below the amount. A long price should
+            not force the last word of a short account onto its own line. */}
+        <View className={stacked ? 'gap-0.5' : 'flex-row flex-wrap items-start justify-between gap-x-2 gap-y-0.5'}>
+          <Text className={`${detailText} max-w-full web:[text-wrap:pretty]`}>
             <Text className="font-medium text-ink-700 dark:text-ink-200">{category}</Text>
             {entry.account ? ` · ${entry.account}` : ''}
           </Text>
+          {stacked ? amount : null}
+          <Text className={`${detailText} max-w-full ${stacked ? '' : 'ml-auto text-right'}`}>
+            {entry.pending ? <><PendingText />{' · '}</> : null}{formatTransactionDate(entry.date, today)}
+          </Text>
         </View>
       </View>
-      <ActivityAmount entry={entry} stacked={stacked} transfer={Boolean(entry.transferPairId)}>
-        <Text className={`${detailText} ${stacked ? '' : 'text-right'}`}>
-          {entry.pending ? <><PendingText />{' · '}</> : null}{formatTransactionDate(entry.date, today)}
-        </Text>
-      </ActivityAmount>
     </Pressable>
   );
 }
@@ -172,7 +179,7 @@ export function Activity({ rows, today, onAll, onRow, children, fallback, headin
         <View key={entry.id}>
           <View aria-hidden className="mx-5 border-t border-ink-100 dark:border-ink-800 sm:mx-6" />
           {transfer ? <ActivityTransfer transfer={transfer} stacked={stacked} nameWidth={nameWidth} today={today} onRow={onRow} showGlyph={showGlyph} />
-            : <ActivityRow entry={entry} stacked={stacked} nameWidth={nameWidth} today={today} onRow={onRow}
+            : <ActivityRow entry={entry} stacked={stacked} nameWidth={96 * textScale} today={today} onRow={onRow}
               summaryLayout={summaryLayout} showGlyph={showGlyph} />}
         </View>
       ))}
