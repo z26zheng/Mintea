@@ -134,6 +134,36 @@ test('canceled exit is idle, a Link error is retryable, and a new attempt ignore
   assert.deepEqual(calls.slice(-2), [['complete', 'retry', null], ['settled', 'retry']]);
 });
 
+test('native provider exits expose fixed recovery copy for verified callbacks', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { launcher, attempt, calls, emit } = fixture();
+  const failures = [];
+  const run = (label) => launcher.start(attempt(label, { fail: (message) => failures.push(message) }));
+  run('rejected');
+  await flush();
+  emit('Exit', {
+    error: { errorCode: 'INVALID_MFA', errorMessage: 'private provider text' },
+    metadata: { linkSessionId: 'rejected', institution: { id: 'private metadata' } },
+  });
+  await flush();
+  assert.match(failures[0], /bank didn’t accept the verification/);
+
+  run('unsupported');
+  await flush();
+  emit('Event', { eventName: 'EXIT', metadata: { linkSessionId: 'unsupported', errorCode: 'INSTITUTION_NO_LONGER_SUPPORTED' } });
+  t.mock.timers.tick(3_000);
+  await flush();
+  assert.match(failures[1], /Plaid can’t sync this bank.*import a statement/);
+
+  run('canceled');
+  await flush();
+  emit('Exit', { metadata: { linkSessionId: 'canceled', status: 'requires_credentials' } });
+  await flush();
+  assert.deepEqual(calls.slice(-2), [['reset', 'canceled'], ['settled', 'canceled']]);
+  assert.equal(failures.length, 2);
+  assert.doesNotMatch(failures.join(' '), /private|INVALID_MFA|INSTITUTION_NO_LONGER_SUPPORTED/);
+});
+
 test('load and open rejections release the process-wide launcher for later retry', async () => {
   for (const method of ['createPlaidLinkSession', 'openLinkSession']) {
     const { sdk, launcher, attempt, calls, events, visibility } = fixture();
@@ -183,13 +213,15 @@ test('the native button keeps its original options across renders and drops resu
     'react-native': { AppState: app, Text: 'Text', View: 'View' },
     'react-native-plaid-link-sdk': { __esModule: true, default: sdk },
     '../lib/auth': {
-      useAuth: () => ({
-        session: { user: { id: activeReader } },
-        client: { auth: { onAuthStateChange: (listener) => {
+      useAuth: () => {
+        const reader = activeReader;
+        return { session: { user: { id: reader } }, isCurrentSession: () => activeReader === reader,
+          client: { auth: { onAuthStateChange: (listener) => {
           authListeners.add(listener);
           return { data: { subscription: { unsubscribe: () => authListeners.delete(listener) } } };
-        } } },
-      }),
+          } } },
+        };
+      },
     },
     '../lib/accountAccessBoundary': { useAccountAccess: () => ({ monitor, revision: 0 }) },
     '../lib/deviceLock': { useDeviceLock: () => ({ getSnapshot: () => ({}) }) },

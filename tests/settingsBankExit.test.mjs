@@ -24,6 +24,7 @@ function bankAction(file, component) {
   let cursor = 0;
   let operation;
   let reply;
+  let focused = true;
   let sessionScope = {};
   let exchangeReview = null;
   let statusReply = async () => 'none';
@@ -60,7 +61,7 @@ function bankAction(file, component) {
     },
     'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
     'react-native': { Platform: { OS: 'web' }, Text: 'Text', View: 'View' },
-    'expo-router': { useIsFocused: () => true },
+    'expo-router': { useIsFocused: () => focused, useNavigation: () => ({ isFocused: () => focused }) },
     '@expo/vector-icons/Ionicons': {},
     '@tanstack/react-query': {
       onlineManager,
@@ -126,6 +127,7 @@ function bankAction(file, component) {
     exchangeReview: () => exchangeReview,
     setExchangeReview(value) { exchangeReview = value; },
     setStatusReply(value) { statusReply = value; },
+    setFocused(value) { focused = value; },
     changeSession() { sessionScope = {}; exchangeReview = null; exchangeStore = makeExchangeStore(); },
     find: (props, ...args) => { cursor = 0; return find(loaded[component](props), ...args); } };
 }
@@ -167,7 +169,7 @@ test('the connection timestamp describes at least one observed balance in the ho
 const review = { id: 'bank-review', state: 'pending', kind: 'transfer_removal' };
 const disconnected = { removed: true, mode: 'keep', accountsKept: 1, accountsRemoved: 0 };
 
-test('a connection review checks bank status before offering the generic statement destination', () => {
+test('a failed Plaid list leaves plain Import available without an outstanding exchange', () => {
   const bank = bankAction('BankSettings', 'BankSettings');
   const props = { topic: 'connections', phoneDrafts: {} };
   const refetches = [];
@@ -177,8 +179,23 @@ test('a connection review checks bank status before offering the generic stateme
   assert.equal(bank.find(props, 'Button', 'Import statements').disabled, true);
   assert.deepEqual(refetches, [{ cancelRefetch: false }]);
 
-  bank.reads.set('plaid-items', { isError: true, isFetchedAfterMount: true, refetch });
-  assert.equal(bank.find(props, 'Button', 'Import statements').disabled, true);
+  for (const failure of [{ isError: true }, { isPaused: true }]) {
+    bank.reads.set('plaid-items', { ...failure, isFetchedAfterMount: true, refetch });
+    const fallback = bank.find(props, 'Button', 'Import statements');
+    assert.equal(fallback.disabled, false);
+    bank.setFocused(false);
+    fallback.onPress();
+    bank.setFocused(true);
+    assert.equal(bank.routes.length, 0);
+    bank.setExchangeReview({ phase: 'unconfirmed' });
+    fallback.onPress();
+    assert.equal(bank.find(props, 'Button', 'Import statements').disabled, true);
+    bank.setExchangeReview(null);
+    assert.equal(bank.routes.length, 0);
+    fallback.onPress();
+    assert.deepEqual(bank.routes.map(([route]) => route), ['/import']);
+    bank.routes.length = 0;
+  }
   bank.reads.set('plaid-items', { isSuccess: true, isFetchedAfterMount: true, data: [], refetch });
   const importButton = bank.find(props, 'Button', 'Import statements');
   assert.equal(importButton.disabled, false);
@@ -314,6 +331,9 @@ test('the owner of an unsupported bank can open import without sending a destina
   const signIn = { item: { ...item, status: 'login_required', error_code: 'ITEM_LOGIN_REQUIRED' }, verifiedStatus: true };
   assert.ok(bank.find(signIn, 'LinkAccountButton', 'Reconnect'));
   assert.equal(bank.find(signIn, 'Button', 'Import statements'), undefined);
+  const unsupportedInstitution = { ...props, item: { ...unsupported, error_code: 'INSTITUTION_NO_LONGER_SUPPORTED' } };
+  assert.equal(bank.find(unsupportedInstitution, 'Button', 'Import statements').disabled, false);
+  assert.equal(bank.find(unsupportedInstitution, 'LinkAccountButton', 'Reconnect'), undefined);
   bank.queryClient.clear();
 });
 

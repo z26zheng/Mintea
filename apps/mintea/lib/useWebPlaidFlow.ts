@@ -152,7 +152,10 @@ export function useWebPlaidFlow() {
         if (stillHere() && latest.status === 'ready' && current.revision === latest.revision) onLinked();
       },
       reset,
-      fail: failToOpen,
+      fail: (message) => {
+        if (stillHere() && monitor.getSnapshot().revision === accessRevision) failToOpen(message);
+        else reset();
+      },
       settled: () => {
         ownsLink = false;
         subscription.unsubscribe();
