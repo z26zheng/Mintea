@@ -1480,9 +1480,13 @@ export function buildRecurringWorkspace({
   const detectedRenewalClaims = new Map<string, number>();
   for (const [event, candidates] of detectedRenewalCandidates) {
     const tolerance = paymentTolerance(event.bill.cadence);
-    // A normal weekly charge can also fall in the wider window of an adjacent week.
-    const nearby = candidates.filter(({ id, date }) => Math.abs(dayNumber(date) - dayNumber(event.date)) <= tolerance ||
-      !claimed.get(id)?.some((claim) => claim !== event && claim.bill.id === event.bill.id));
+    // Another schedule's charge cannot be an alternative for this renewal.
+    // Within a schedule, prefer the ordinary window over an adjacent week's
+    // wider review window.
+    const nearby = candidates.filter(({ id, date }) => {
+      const outside = Math.abs(dayNumber(date) - dayNumber(event.date)) > tolerance;
+      return !claimed.get(id)?.some((claim) => claim !== event && (claim.bill.id !== event.bill.id || outside));
+    });
     detectedRenewalCandidates.set(event, nearby);
     for (const { id } of nearby) detectedRenewalClaims.set(id, (detectedRenewalClaims.get(id) ?? 0) + 1);
   }
