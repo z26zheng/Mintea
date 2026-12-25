@@ -2604,7 +2604,13 @@ test('the 30-day bill card pairs totals with currency codes, counts the full win
   const render = (other = {}) => renderToStaticMarkup(createElement(ComingUp, { ...props, ...other }));
   const summary = render();
   assert.match(summary, /See all.*Next 30 days · 2026-12-21 – 2027-01-19.*>EUR<\/span><span [^>]*>2\.00<\/span><\/div>.*>USD<\/span><span [^>]*>4\.01<\/span><\/div><\/div><span [^>]*>3 tracked · 1 estimated<\/span>.*Next 3 of 4.*Cash.*Light.*Music/);
-  assert.doesNotMatch(summary, /Holiday|6\.01/);
+  assert.doesNotMatch(summary, /Holiday|6\.01|may duplicate/);
+  const withOverlap = entries.map((event, i) => i === 3 ? { ...event, hasPossibleScheduleOverlap: true } : event);
+  const ambiguous = render({ entries: withOverlap });
+  assert.match(ambiguous, /EUR.*2\.00.*USD.*4\.01.*Includes \$0\.01 in estimates that may duplicate tracked bills\..*Next 3 of 4/);
+  assert.doesNotMatch(ambiguous, /Holiday/);
+  assert.equal(ambiguous.match(/may duplicate/g)?.length, 1);
+  assert.doesNotMatch(render({ entries: withOverlap, fallback: 'Refresh' }), /may duplicate|0\.01/);
   actions[0]();
   actions[2]();
   assert.deepEqual(visits, ['agenda', '2026-12-22']);

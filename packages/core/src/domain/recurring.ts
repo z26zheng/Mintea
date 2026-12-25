@@ -346,14 +346,28 @@ export function recurringOccurrences<Bill extends RecurringBill>(
   return events.sort((a, b) => a.date.localeCompare(b.date) || a.bill.name.localeCompare(b.bill.name));
 }
 
-export function recurringTotals(occurrences: readonly { bill: { currency: string }; amountCents: number }[]): { currency: string; amountCents: number }[] {
-  const totals = new Map<string, number>();
-  for (const { bill, amountCents } of occurrences) {
-    totals.set(bill.currency, (totals.get(bill.currency) ?? 0) + amountCents);
+export type RecurringTotal = {
+  currency: string;
+  amountCents: number;
+  /** Included in amountCents until the reader can distinguish the schedules. */
+  possibleOverlapCents?: number;
+};
+
+export function recurringTotals(occurrences: readonly {
+  bill: { currency: string };
+  amountCents: number;
+  hasPossibleScheduleOverlap?: boolean;
+}[]): RecurringTotal[] {
+  const totals = new Map<string, RecurringTotal>();
+  for (const { bill: { currency }, amountCents, hasPossibleScheduleOverlap } of occurrences) {
+    const total: RecurringTotal = totals.get(currency) ?? { currency, amountCents: 0 };
+    total.amountCents += amountCents;
+    if (hasPossibleScheduleOverlap) {
+      total.possibleOverlapCents = (total.possibleOverlapCents ?? 0) + amountCents;
+    }
+    totals.set(currency, total);
   }
-  return [...totals]
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([currency, amountCents]) => ({ currency, amountCents }));
+  return [...totals.values()].sort((a, b) => a.currency.localeCompare(b.currency));
 }
 
 type PostedSubscriptionCharge = BillPayment & { payee: string; nominalDate: IsoDate };

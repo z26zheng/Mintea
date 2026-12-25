@@ -212,17 +212,24 @@ function NextMonthBills({ entries, today }: { entries: NextBill[]; today: string
         Next 30 days · {formatShortDate(today)} – {formatShortDate(addBillDays(today, 29))}
       </Text>
       <View className="gap-1">
-        {totals.map(({ currency, amountCents }) => {
+        {totals.map(({ currency, amountCents, possibleOverlapCents }) => {
           // The adjacent code supplies the currency. Keep the formatter’s exact cents and grouping.
           const amount = Number.isSafeInteger(amountCents) ? formatMoney(amountCents).replace('$', '') : 'Out of range';
-          return (
+          return [
             <View key={currency} className="min-w-0 flex-row items-baseline justify-between gap-3">
               <Text className="shrink-0 text-xs font-semibold text-ink-700 dark:text-ink-300">{currency}</Text>
               <Text className={`min-w-0 shrink text-right font-semibold tracking-tight tabular-nums text-ink-950 dark:text-ink-50 web:[overflow-wrap:anywhere] ${
                 amount.length > 14 ? 'text-lg leading-6' : 'text-xl leading-7'
               }`}>{amount}</Text>
-            </View>
-          );
+            </View>,
+            possibleOverlapCents !== undefined ? (
+              <Text key={currency + '-overlap'} className="text-xs leading-5 text-amber-800 dark:text-amber-200 web:[overflow-wrap:anywhere]">
+                {Number.isSafeInteger(possibleOverlapCents)
+                  ? `Includes ${formatMoney(possibleOverlapCents, { currency })} in estimates that may duplicate tracked bills.`
+                  : 'Some estimates may duplicate tracked bills.'}
+              </Text>
+            ) : null,
+          ];
         })}
       </View>
       <Text className="text-xs leading-5 text-ink-600 dark:text-ink-300">{counts}</Text>
