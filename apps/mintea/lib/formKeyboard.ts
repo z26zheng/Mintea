@@ -20,8 +20,24 @@ function usesDecimalComma(locale?: string) {
   return new Intl.NumberFormat(locale).format(1.1).includes(',');
 }
 
+const easternArabicDecimal = /[٠-٩۰-۹٫]/;
+
+function normalizeEasternArabicDecimal(value: string): string | null {
+  const amount = value.trim()
+    // Intl can prefix a localized sign with a direction mark.
+    .replace(/^[\u061c\u200e\u200f](?=[+−-])/, '')
+    .replace(/^−/, '-')
+    .replace(/[٠-٩]/g, (digit) => String(digit.charCodeAt(0) - 0x0660))
+    .replace(/[۰-۹]/g, (digit) => String(digit.charCodeAt(0) - 0x06f0))
+    .replace('٫', '.');
+  // Arabic grouping and mixed separators need review. Pass only ungrouped
+  // digits to the existing amount or quantity validator.
+  return /^[+-]?\d*(?:\.\d*)?$/.test(amount) ? amount : null;
+}
+
 /** Normalize amounts entered with a localized decimal keyboard. */
 export function decimalFormAmount(value: string, locale?: string): string | null {
+  if (easternArabicDecimal.test(value)) return normalizeEasternArabicDecimal(value);
   if (!value.includes(',')) return value;
   const trimmed = value.trim();
   if (/^-?\$?\d*,\d{0,2}$/.test(trimmed)) return trimmed.replace(',', '.');
@@ -35,6 +51,7 @@ export function decimalFormAmount(value: string, locale?: string): string | null
 
 /** Fractional units and per-unit prices support up to six places. */
 export function decimalFormUnits(value: string, locale?: string): string | null {
+  if (easternArabicDecimal.test(value)) return normalizeEasternArabicDecimal(value);
   if (!value.includes(',')) return value;
   const trimmed = value.trim();
   const commaLocale = usesDecimalComma(locale);

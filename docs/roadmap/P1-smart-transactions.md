@@ -244,8 +244,9 @@ date. Traveling across time zones keeps already recorded dates in place.
 To edit a merchant with a keyboard, type part of the name, press the arrow
 keys to move through matching names and press Enter or Space to choose.
 **No merchant** clears a selection. Creating a merchant is a separate
-choice. Closing the picker returns focus to the merchant field. If a new
-transaction has errors, the form scrolls to its summary after it appears.
+choice. Closing the picker returns focus to the merchant field. When a new
+transaction fails validation, Record focuses a summary with the first
+correction and shows each error by its field.
 
 When recording a transfer, choose the account the money came from and the
 account it went to. A new manual account can be added without leaving the
@@ -259,9 +260,11 @@ readers.
 Money fields support a decimal comma in the browser and on both phone
 keyboards. A French keyboard can enter `12,34` for 12.34. Entering `1,234`
 in that locale exceeds money precision, so the form asks for a correction.
-In a US locale the same spelling remains a thousands group. Saved amount
-filters reopen using the exact cents from the original search. Importing a
-statement has its own decimal and column review.
+In a US locale the same spelling remains a thousands group. You can also
+type or paste ungrouped Arabic or Persian digits, such as `١٢٫٣٤` or
+`۱۲٫۳۴`, for 12.34. Saved amount filters reopen using the exact cents from
+the original search. Importing a statement has its own decimal and column
+review.
 
 Scope:
 

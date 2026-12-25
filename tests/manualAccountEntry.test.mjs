@@ -83,10 +83,15 @@ test('manual balances reject ambiguous grouping and preserve decimal-keyboard ce
   assert.equal(parse('90071992547409,91', 'fr-FR'), Number.MAX_SAFE_INTEGER);
   assert.equal(parse('90071992547409,92', 'fr-FR'), null);
   assert.equal(parse('1,234', 'en-US'), 123400);
+  assert.equal(parse('۱۲٫۳۴', 'fa-IR'), 1234);
+  assert.equal(parse('\u200e−۱۲٫۳۴', 'fa-IR'), -1234);
+  assert.equal(parse('١٬٢٣٤٫٥٦', 'ar-EG'), null);
   assert.deepEqual(reviewAccountEdits({ name: 'Bayside', balance: '10.00' }, 'Bay',
     normalizeOpeningBalance('1,234', 'fr-FR')), {
     dirty: true, invalidName: false, invalidBalance: true, changes: { name: 'Bay' },
   });
+  assert.deepEqual(reviewAccountEdits({ name: 'Bayside', balance: '-12.34' }, 'Bay',
+    normalizeOpeningBalance('\u061c-١٢٫٣٤', 'ar-EG')).changes, { name: 'Bay' });
 });
 
 function load(file, modules, environment = {}) {
