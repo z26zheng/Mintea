@@ -798,7 +798,7 @@ function NewAccount({ currentSessionScope }: { currentSessionScope: RefObject<ob
                 value={direction} compact={Boolean(statement)} disabled={formInputsLocked || !balanceReady}
                 onChange={(value) => { if (!saving.current && !completed && balanceReady && direction !== value) updateBalance({ direction: value }); }} />
               <Field ref={balanceInput} label={`${direction === 'reverse' ? reverseLabel : usualLabel}${currency ? ` (${currency})` : ''}`}
-                value={balance} onChangeText={(amount) => updateBalance({ amount })} onBlur={() => updateBalance({ touched: true })} placeholder="0.00"
+                value={balance} onChangeText={(amount) => updateBalance({ amount })} onBlur={() => updateBalance({ touched: true })} placeholder="Enter amount"
                 returnKeyType="next" submitBehavior="submit" onSubmitEditing={reviewVisibility}
                 inputMode="decimal" keyboardType="decimal-pad" compact={Boolean(statement)} editable={!formInputsLocked && balanceReady}
                 error={balanceTouched && !balanceValid ? 'Enter 0 or a positive amount with up to two decimal places.' : undefined}
