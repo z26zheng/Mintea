@@ -8,7 +8,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { onlineManager, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  accountsQuery, applyReviewedTransactionAction, BUDGET_CURRENCY, canCalculateReceiptItems, canUndoTransactionDateEdit, categoriesQuery, categoryTreeQuery, editedTransferDisposition,
+  accountsQuery, applyReviewedTransactionAction, BUDGET_CURRENCY, canCalculateReceiptItems, canUndoTransactionDateEdit, categoriesQuery, categoryTreeQuery, checkManualTransactionMove, editedTransferDisposition,
   fetchManualDescriptionReview, fetchManualTransactionMoveTargets, fetchManualTransferRemovalPreview, fetchPlaidRestorePreview, fetchTransactionCategorySuggestion, fetchTransactionEditorSnapshot, fetchTransactionMerchantOptions, fetchTransactionRemovalPreview, formatFullDate, formatMoney,
   inverseTransactionEdit, isValidIsoDate, manualAccountAmountInput,
   moveManualTransaction, parseManualAccountAmount, profileQuery, removeManualTransactionWithUndo, removeReviewedManualTransfer, replaceManualDescription, restorePlaidField, sameTransactionEditorSnapshot, sameTransactionTags,
@@ -74,6 +74,19 @@ function readableSavedAccount(accounts: readonly AccountRow[] | undefined, trans
   if (!viewer || !transaction.household_id || transaction.deleted_at) return undefined;
   return accounts?.find((account) => account.id === transaction.account_id && account.household_id === transaction.household_id &&
     !account.deleted_at && !account.merged_into_account_id && (account.owner_user_id === viewer || account.visibility === 'family'));
+}
+
+function moveAccountsMatch(accounts: readonly AccountRow[] | undefined, transaction: Baseline['transaction'],
+  target: ReviewedManualTransactionMove['target'], viewer: string | undefined) {
+  function matches(id: string, revision: string) {
+    return accounts?.some((account) => account.id === id && account.updated_at === revision &&
+      account.owner_user_id === viewer && account.household_id === transaction.household_id &&
+      account.currency === transaction.currency && account.visibility === 'private' && account.is_manual &&
+      !account.is_hidden && !account.deleted_at && !account.merged_into_account_id && !account.merged_at &&
+      !account.plaid_item_id && !account.plaid_account_id && account.type !== 'real_estate' && account.type !== 'investment');
+  }
+  return Boolean(viewer && transaction.account_id === target.source_id &&
+    matches(target.source_id, target.source_revision) && matches(target.destination_id, target.destination_revision));
 }
 
 type Draft = {
@@ -370,7 +383,8 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
 
   function currentMoveRecovery() {
     const check = moveRecoveryStore?.read(id) ?? null;
-    if (!check || !isCurrentSession() || !editorScopeIsCurrent(check)) return null;
+    if (!check || !isCurrentSession() || editorReader.current !== check.reader ||
+        (access?.managed && access.monitor.lastVerifiedHousehold() !== check.householdId)) return null;
     const householdId = queryClient.getQueryData<Baseline>(editorKey)?.transaction.household_id;
     return householdId && householdId !== check.householdId ? null : check;
   }
@@ -383,9 +397,10 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
       const latest = await withQueryDeadline(signal,
         (request) => fetchTransactionEditorSnapshot(client, id, request), 'Could not check this transaction.');
       // The original revision can still be visible while an interrupted move commits.
-      if (check && check.status !== 'sending' && !signal.aborted && currentMoveRecovery() === check &&
+      if (check && check.status !== 'sending' && check.status !== 'checking' &&
+          !signal.aborted && currentMoveRecovery() === check &&
           latest.transaction.id === check.request.id && latest.transaction.household_id === check.householdId &&
-          latest.transaction.updated_at !== check.request.revision) {
+          (check.status === 'retired' || latest.transaction.updated_at !== check.request.revision)) {
         if (moveRecoveryStore?.replace(id, check, null) && check.status !== 'confirmed' &&
             latest.transaction.account_id !== check.request.target.source_id) {
           // Activity uses transaction filter objects. Keep this editor read in flight.
@@ -410,7 +425,10 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
     retry: false,
   });
   const accountQuery = accountsQuery(client);
-  const accounts = useQuery(accountQuery);
+  const accounts = useQuery({
+    ...accountQuery,
+    ...(moveCheck ? { refetchOnMount: 'always', refetchOnWindowFocus: 'always' } as const : {}),
+  });
   const profile = useQuery(profileQuery(client));
   const accountQualifiers = useAccountDisambiguation(accounts.data, session?.user.id,
     profile.isSuccess && !profile.isPaused && profile.data?.id === session?.user.id ? profile.data?.household_id : undefined);
@@ -845,9 +863,9 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
     gcTime: 0,
     mutationFn: ({ request }: TransactionMoveRecovery) => moveManualTransaction(client, request),
     onSuccess: async (movedId, attempt) => {
-      if (currentMoveRecovery() !== attempt || !moveRecoveryStore?.replace(id, attempt, { ...attempt, status: 'confirmed' })) return;
-      if (!editorAccessIsCurrent(attempt)) {
-        await queryClient.invalidateQueries();
+      if (!moveRecoveryStore?.replace(id, attempt, { ...attempt, status: 'confirmed' })) return;
+      if (!isCurrentSession() || !editorAccessIsCurrent(attempt)) {
+        if (isCurrentSession()) await queryClient.invalidateQueries();
         return;
       }
       setDialog(null);
@@ -864,11 +882,13 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
     },
     onError: (error, attempt) => {
       const code = (error as (Error & { code?: string }) | null)?.code;
-      if (currentMoveRecovery() !== attempt) return;
       // A retry can fail before the original transport reaches the server.
       // Its failure doesn't settle the original request, even on a server rejection.
-      moveRecoveryStore?.replace(id, attempt, attempt.retrying || !DEFINITIVE_SAVE_FAILURES.has(code ?? '')
-        ? { ...attempt, status: 'unconfirmed' } : null);
+      const unconfirmed = attempt.retrying || !DEFINITIVE_SAVE_FAILURES.has(code ?? '');
+      if (moveRecoveryStore?.replace(id, attempt, unconfirmed ? { ...attempt, status: 'unconfirmed' } : null) &&
+          unconfirmed && isCurrentSession() && editorScopeIsCurrent(attempt)) {
+        void accounts.refetch({ cancelRefetch: false });
+      }
     },
     onSettled: () => { pendingOperation.current = false; },
   });
@@ -977,7 +997,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
     gcTime: 0,
     refetchOnMount: 'always',
   });
-  const pending = save.isPending || action.isPending || undoRemoval.isPending || move.isPending || restore.isPending || replaceDescription.isPending || reloading;
+  const pending = save.isPending || action.isPending || undoRemoval.isPending || move.isPending || restore.isPending || replaceDescription.isPending || reloading || moveCheck?.status === 'checking';
   const loadError = transaction.isError;
   const busy = pending || (splitOpen && !loadError);
   const restoreAccount = accounts.data?.find((entry) => entry.id === baseline?.account_id);
@@ -1165,24 +1185,57 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
     return currentMoveRecovery() !== null;
   }
 
-  async function checkMovedAccount() {
+  async function checkMovedAccount(checkOutcome = false) {
     const check = currentMoveRecovery();
-    if (!check || check.status === 'sending' || !editorAccessIsCurrent(check) || !readOnline() ||
-        pendingOperation.current || reloadingRef.current || transaction.isFetching) return;
-    await transaction.refetch({ cancelRefetch: false });
-    if (!currentMoveRecovery() && isCurrentSession() && editorAccessIsCurrent(check)) {
+    if (!check || check.status === 'sending' || check.status === 'checking' || !editorAccessIsCurrent(accountAccess) ||
+        !readOnline() || pendingOperation.current || reloadingRef.current || transaction.isFetching ||
+        queryClient.getQueryState(editorKey)?.fetchStatus === 'fetching') return;
+
+    if (checkOutcome && check.status === 'unconfirmed') {
+      const checking = { ...check, status: 'checking' } as const;
+      if (!moveRecoveryStore?.replace(id, check, checking)) return;
+      let outcome;
+      try {
+        outcome = await withRequestDeadline((signal) => checkManualTransactionMove(client, check.request, signal),
+          'Could not check the move.');
+      } catch {
+        // A failed outcome check leaves the original request open. A fresh
+        // transaction read can still verify a later revision.
+      }
+      // Only a retirement can settle the original revision. A committed move
+      // still needs a reread so the editor and Activity get the saved account.
+      const status = outcome === 'retired' ? 'retired' : 'unconfirmed';
+      if (!moveRecoveryStore.replace(id, checking, { ...check, status })) return;
+    }
+    if (!isCurrentSession() || !editorAccessIsCurrent(accountAccess)) return;
+    // Refresh account labels and availability alongside the transaction before
+    // re-enabling an action that depends on both reads.
+    await Promise.all([transaction.refetch({ cancelRefetch: false }), checkOutcome && accounts.refetch()]);
+    if (!currentMoveRecovery() && isCurrentSession() && editorAccessIsCurrent(accountAccess)) {
       setDialog((open) => open === 'move' ? null : open);
     }
   }
 
+  const retryMoveReady = moveCheck?.status === 'unconfirmed' && editorAccessIsCurrent(accountAccess) &&
+    online && !pending && transaction.isSuccess && !transaction.isPaused && !transaction.isFetching &&
+    accounts.isSuccess && accounts.isFetchedAfterMount && !accounts.isPaused && !accounts.isFetching &&
+    !accounts.isPlaceholderData && !staleSnapshot && !review?.dirty &&
+    form?.baseline.transaction.updated_at === moveCheck.request.revision &&
+    moveAccountsMatch(accounts.data, form.baseline.transaction, moveCheck.request.target, session?.user.id);
+
   function retryMove(check: TransactionMoveRecovery) {
-    if (currentMoveRecovery() !== check || check.status !== 'unconfirmed' ||
-        !editorAccessIsCurrent(check) || !readOnline() || transaction.isFetching || pendingOperation.current ||
-        queryClient.getQueryState(editorKey)?.fetchStatus === 'fetching' ||
-        reloadingRef.current || splitOpen || liveDraftReview.current || uncheckedSave.current ||
-        !form || latestForm.current !== form || review?.dirty || form.baseline.transaction.updated_at !== check.request.revision ||
-        form.baseline.transaction.household_id !== check.householdId) return;
-    sendMove({ ...check, status: 'sending', retrying: true }, check);
+    if (currentMoveRecovery() !== check || !retryMoveReady || !editorAccessIsCurrent(accountAccess) || !readOnline() ||
+        pendingOperation.current || reloadingRef.current || splitOpen || liveDraftReview.current || uncheckedSave.current ||
+        !form || latestForm.current !== form) return;
+
+    const entry = queryClient.getQueryState<Baseline>(editorKey);
+    const accountRows = queryClient.getQueryState(accountQuery.queryKey);
+    if (entry?.status !== 'success' || entry.fetchStatus !== 'idle' || accountRows?.status !== 'success' ||
+        accountRows.fetchStatus !== 'idle' || !sameTransactionEditorSnapshot(form.baseline, entry.data) ||
+        !moveAccountsMatch(queryClient.getQueryData(accountQuery.queryKey), form.baseline.transaction, check.request.target,
+          session?.user.id)) return;
+
+    sendMove({ ...check, ...accountAccess, status: 'sending', retrying: true }, check);
   }
 
   function sendMove(attempt: TransactionMoveRecovery, previous: TransactionMoveRecovery | null) {
@@ -1540,15 +1593,16 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
   const moveRecovery = moveCheck ? (
     <View className="items-start gap-2">
       <ErrorNotice message={moveCheck.status === 'unconfirmed'
-        ? 'We couldn’t confirm the move. Check the saved transaction, or retry the original move to the same account.'
+        ? retryMoveReady
+          ? 'We couldn’t confirm the move. Check the saved transaction, or retry the original move to the same account.'
+          : 'We couldn’t confirm the move. Check the saved transaction before making changes.'
         : moveCheck.status === 'sending' ? 'Waiting for the move to finish.'
           : 'Check the saved transaction to verify its account after the move.'} />
       <View className="flex-row flex-wrap gap-2">
         <Button label="Check saved transaction" variant="secondary" disabled={!online || pending || moveCheck.status === 'sending'}
-          loading={transaction.isFetching} onPress={() => { void checkMovedAccount(); }} />
+          loading={transaction.isFetching || moveCheck.status === 'checking'} onPress={() => checkMovedAccount(true)} />
         {moveCheck.status === 'unconfirmed' ? <Button label="Retry move" loading={move.isPending}
-          disabled={!online || pending || transaction.isFetching || review?.dirty ||
-            form?.baseline.transaction.updated_at !== moveCheck.request.revision} onPress={() => retryMove(moveCheck)} /> : null}
+          disabled={!retryMoveReady} onPress={() => retryMove(moveCheck)} /> : null}
       </View>
     </View>
   ) : null;

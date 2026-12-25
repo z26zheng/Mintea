@@ -4,7 +4,7 @@ Production runs the public site and the Supabase project named in
 [production-supabase.json](../scripts/production-supabase.json). A pull request
 to main runs tests and builds. Merging starts the deployment. Vercel’s Git
 integration can start a production build before GitHub Actions finishes.
-The current candidate requires contract `20261225161000` after all 242
+The current candidate requires contract `20261225161000` after all 243
 migrations and the exact build revision on the schema and Edge Functions.
 
 ## Before the first upgrade
@@ -246,6 +246,8 @@ migrations and the exact build revision on the schema and Edge Functions.
    Verify `20261225084000`, then apply the
    [balance coverage protection](../supabase/migrations/20261225134000_retain_plaid_balance_coverage_loss.sql).
    Verify `20261225134000`, then apply the
+   [interrupted move check](../supabase/migrations/20261225141500_check_manual_transaction_move.sql).
+   Verify `20261225141500`, then apply the
    [manual statement matching upgrade](../supabase/migrations/20261225152000_match_manual_statement_occurrences.sql).
    Verify `20261225152000`, then apply the
    [same-day reassignment upgrade](../supabase/migrations/20261225161000_reassign_manual_statement_matches.sql).
@@ -404,11 +406,11 @@ migrations and the exact build revision on the schema and Edge Functions.
 
 ## Rehearsal and verification
 
-On December 25, the local PostgreSQL 17 upgrade at `e097c099` reached
-`20261225161000` through checkpoints 239 to 242. Seven accounts,
+On December 25, the local PostgreSQL 17 upgrade at `d986bac6` reached
+`20261225161000` through checkpoints 239 to 243. Seven accounts,
 303 transactions and 2,708 observations survived. All 61 API scenarios
-passed. The guard rejected 58 changes to the balance coverage contract
-and 26 changes to the statement contract, including reinstating the
+passed. The guard rejected 58 changes to the balance coverage contract,
+44 to purchase move recovery and 26 to the statement contract, including reinstating the
 previous matcher while keeping the current revision.
 
 The read-only production check for that revision returned HTTP 404 for
