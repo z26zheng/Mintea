@@ -18,6 +18,13 @@ testing before distribution. [Candidate verification](PRODUCT_REVIEW.md#current-
 
 ### Daily tasks to verify on both platforms
 
+- Tap the Overview balance plot, then use **Explore chart** with a screen
+  reader. Check a day with a recorded value and one that carries a balance
+  forward. A vertical swipe on the preview should scroll the page. Open
+  **View report** and compare the period, net income and spending.
+- Try an unsupported bank as its owner and a Family member. Only the
+  owner should get the connection-specific import action. Verify that
+  the file picker starts without assuming a destination account.
 - On the smallest supported device, skip setup and reopen it. At larger
   text sizes, check that the manual, import and bank methods stay readable.
   Try selection and search together in Activity. Open a report image from

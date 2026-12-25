@@ -23,10 +23,10 @@ const help: readonly GuideTopic[] = [
   },
   {
     id: 'import', group: 'Getting started', title: 'How do I bring in a statement?',
-    aliases: 'upload csv ofx qfx excel monarch money rocket rocketmoney mint apple card file duplicates switch',
+    aliases: 'upload csv ofx qfx camt camt053 iso 20022 xml excel monarch money rocket rocketmoney mint apple card file duplicates switch',
     paragraphs: [
-      'In Activity, choose Import. You can also choose Import statements on the first account screen. Use a CSV from your bank or finance app, or an OFX or QFX statement with one bank account or card. You can add a manual account while your file is open.',
-      'Choose a destination for each source account. Match the columns and check the dates, currency and direction of one purchase. Mintea sets aside possible duplicates and charges that may still be pending. Review those matches before importing again.',
+      'In Activity, choose Import. You can also choose Import statements on the first account screen. Choose a CSV from your bank or finance app, or an OFX or QFX statement for one bank account or card. CAMT.053 XML statements (camt.053.001.08 and camt.053.001.10) are supported for one bank account.',
+      'Choose the original account in the statement’s currency. You can add a manual account while your file is open. For CSV, match the columns and check the dates and amount signs. Review possible duplicates and charges that may still be pending before importing.',
     ], command: 'import',
   },
   {
@@ -34,7 +34,7 @@ const help: readonly GuideTopic[] = [
     aliases: 'simple fin simplefin bridge bank feed alternate bank connector other bank provider',
     exactAliases: ['simplefin', 'simplefin bridge'],
     paragraphs: [
-      'Bank coverage varies. CSV, OFX and QFX files are free to import. SimpleFIN Bridge is a separate paid service. Existing subscribers can open SimpleFIN in Import where available.',
+      'Bank coverage varies. Statement files are free to import. SimpleFIN Bridge is a separate paid service. Existing subscribers can open SimpleFIN in Import where available.',
       'Add your own manual bank or card account first. Paste a one-time setup token from SimpleFIN. Never enter your bank password here. Request a preview to see up to 30 days of posted transactions. You can refresh once an hour.',
       'Review each source and destination. Importing keeps your manual balance unchanged. Leaving Import or switching apps clears the preview. To remove saved access, choose Forget SimpleFIN connection in Import and revoke access in SimpleFIN.',
     ], command: 'import',

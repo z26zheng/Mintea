@@ -134,13 +134,16 @@ export function confirmRevision(run, env) {
   }
 }
 
-// The previous text matcher had the same parameters, volatility, and privileges.
-// Check the stored SQL against the reviewed migration without running an
-// unexpected implementation with the deployment role's privileges.
-const searchMigration = new URL('../supabase/migrations/20261225060000_find_activity_by_words.sql', import.meta.url);
-const searchBody = readFileSync(searchMigration, 'utf8').match(/as \$\$([\s\S]*?)\$\$;/i)?.[1];
-if (!searchBody) throw new Error('Cannot read the Activity search function from its migration.');
-const searchDigest = createHash('sha256').update(searchBody.replaceAll('\r\n', '\n')).digest('hex');
+// These migrations replace one function each without changing its signature.
+// Compare the stored bodies without invoking them as the deployment role.
+function migrationDigest(filename) {
+  const source = readFileSync(new URL('../supabase/migrations/' + filename, import.meta.url), 'utf8');
+  const bodies = [...source.matchAll(/as \$\$([\s\S]*?)\$\$;/gi)];
+  if (bodies.length !== 1 || !bodies[0][1]) throw new Error('Expected exactly one function body in ' + filename);
+  return createHash('sha256').update(bodies[0][1].replaceAll('\r\n', '\n')).digest('hex');
+}
+const searchDigest = migrationDigest('20261225060000_find_activity_by_words.sql');
+const statementDigest = migrationDigest('20261225080000_review_camt_bank_statement_imports.sql');
 
 // The release marker can exist even if an applied migration or RPC has drifted.
 export const releasedSchemaSql = `
@@ -499,8 +502,13 @@ export const releasedSchemaSql = `
     exists (
       select 1 from supabase_migrations.schema_migrations where version = '20261224120000'
     ) and exists (
+      select 1 from supabase_migrations.schema_migrations where version = '20261225080000'
+    ) and exists (
       select 1 from pg_catalog.pg_proc rpc
+      join pg_catalog.pg_language lang on lang.oid = rpc.prolang
       where rpc.oid = to_regprocedure('public.import_reviewed_bank_statement(uuid,text,jsonb,text,uuid,uuid,jsonb,integer[],integer[],integer[],integer[],uuid)')
+        and lang.lanname = 'plpgsql' and not rpc.proisstrict
+        and encode(sha256(convert_to(replace(rpc.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = '${statementDigest}'
         and rpc.prokind = 'f' and not rpc.prosecdef and rpc.proretset and rpc.prorettype = 'record'::regtype
         and rpc.provolatile = 'v' and rpc.pronargdefaults = 5 and rpc.provariadic = 0
         and rpc.proargnames = array['p_account_id','p_currency','p_rows','p_format','p_reader_id','p_request_id','p_destination',

@@ -7,7 +7,7 @@ import {
   accountsQuery, ACTIVITY_SETUP_HELP, buildImportRows, categoryTreeQuery, centsToCsvAmount, CSV_IMPORT_ROW_LIMIT, csvCategorySuggestions,
   csvSourceAccountLabel, csvSourceAccounts, defaultCsvSourceAccount, detectColumns,
   fetchActiveAccountsForExport, fetchProfile, importColumnProblem, isMinteaTransactionExport, parseTransactionCsvFile, prepareCsvImport,
-  isManualAccountCurrency, manualActivityAccounts, maskCsvAccountText, parseOfxStatement, profileQuery, suggestedCsvAmountSign, sumImportAmounts,
+  isManualAccountCurrency, manualActivityAccounts, maskCsvAccountText, parseCamtStatement, parseOfxStatement, profileQuery, suggestedCsvAmountSign, sumImportAmounts,
   type AccountRow, type AmountSign, type ColumnMapping, type CsvAmountFormat, type CsvImportApproval, type CsvImportInput,
   type CsvSourceAccount, type CsvSourceField, type DateOrder, type ImportPlan,
   type MinteaClient,
@@ -252,11 +252,18 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     const listener = AppState.addEventListener('change', (state) => { if (state !== 'active') retire(); });
     return () => listener.remove();
   }, [bridge, destinations.scopeChanged, focused, profileUnavailable, receipt, retirePreview]);
+  const bankStatement = source?.bankStatement;
+  const camtCurrency = bankStatement?.format === 'camt' ? bankStatement.currency : undefined;
   const importable = bridge ? bridgeDestinations.filter(({ currency }) => currency === bridge.account.currency) : destinations.eligible;
-  const selected = importable.find((account) => account.id === accountId);
+  const destinationAccounts = camtCurrency
+    ? importable.filter(({ type, currency }) => type === 'depository' && currency === camtCurrency) : importable;
+  const destinationSetupHelp = camtCurrency && !destinationAccounts.length
+    ? `Add a manual bank account in ${camtCurrency}, or choose another file.`
+    : destinations.setup === 'empty' ? 'You can choose a file first. Add an account here, then select it to preview your transactions.'
+      : destinations.setup ? ACTIVITY_SETUP_HELP[destinations.setup] : null;
+  const selected = destinationAccounts.find((account) => account.id === accountId);
   const selectedLabel = selected ? accountChoiceLabel(selected, accountQualifiers) : '';
   const currency = selected?.currency;
-  const bankStatement = source?.bankStatement;
   const bankAccountLabel = bridge ? 'manual bank account or card' : bankStatement?.accountType === 'credit-card' ? 'credit card' : 'bank account';
   const bankDestinationError = bankStatement && selected && (currency !== bankStatement.currency ||
     (bankStatement.format === 'simplefin' ? !acceptsSimplefinStatement(selected, readerId, bankStatement.currency)
@@ -379,7 +386,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     : null;
   const currentMapping = resolvedSourceValue === undefined ? undefined : mappings.get(resolvedSourceValue);
   const previousDestination = currentMapping?.destination;
-  const reusableDestination = previousDestination && !selected ? importable.find((account) =>
+  const reusableDestination = previousDestination && !selected ? destinationAccounts.find((account) =>
     csvImportDestinationIdentity(account) === previousDestination.identity) : undefined;
 
   useEffect(() => {
@@ -729,7 +736,8 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
       }
       let file: Omit<StatementSource, 'name' | 'revision'>;
       if (picked.format) {
-        const { grid, lines, currency, accountType } = parseOfxStatement(picked.text, CSV_IMPORT_ROW_LIMIT);
+        const parseStatement = picked.format === 'camt' ? parseCamtStatement : parseOfxStatement;
+        const { grid, lines, currency, accountType } = parseStatement(picked.text, CSV_IMPORT_ROW_LIMIT);
         if (!isManualAccountCurrency(currency)) throw new Error('This statement uses an unsupported currency. Import requires two decimal places.');
         file = { grid, lines, delimiter: ',', bankStatement: { format: picked.format, currency, accountType } };
       } else file = parseTransactionCsvFile(picked.text);
@@ -906,9 +914,9 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                     <IconBadge name={bridge ? 'link-outline' : 'document-text-outline'} size={38} />
                     <View className="min-w-0 flex-1">
                       <SectionHeading title={bridge ? 'SimpleFIN preview' : 'Statement file'} headingRef={multiSource ? undefined : focus.target('file')}
-                        detail={bridgeLabel ?? (bankStatement ? `${bankStatement.format.toUpperCase()} · ${bankStatement.currency} ${bankAccountLabel}`
+                        detail={bridgeLabel ?? (bankStatement ? `${camtCurrency ? 'CAMT.053' : bankStatement.format.toUpperCase()} · ${bankStatement.currency} ${bankAccountLabel}`
                           : source ? maskCsvAccountText(source.name, sourceNumber)
-                            : 'Choose a CSV, OFX or QFX export from your bank or card issuer.')} />
+                            : 'Choose a CSV, OFX, QFX or CAMT.053 statement.')} />
                     </View>
                   </View>
                   {bridgeActions ?? <Button ref={focus.target('picker')} label={source ? 'Choose another file' : 'Choose statement file'} variant={source ? 'secondary' : 'primary'} onPress={chooseFile} loading={choosingFile} disabled={run.isPending || bridgeBusy} />}
@@ -921,7 +929,8 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                     <IconBadge name="wallet-outline" size={38} />
                     <View className="min-w-0 flex-1">
                       <SectionHeading title="Destination account" headingRef={focus.target('destination')}
-                        detail={selected ? `${selectedLabel} · ${selected.currency}` : 'Choose the account and currency for this statement.'} />
+                        detail={selected ? `${selectedLabel} · ${selected.currency}` : camtCurrency ? `Choose a ${camtCurrency} bank account.`
+                          : 'Choose the account and currency for this statement.'} />
                     </View>
                   </View>
                   {bankDestinationError ? <ErrorNotice message={bankDestinationError} /> : null}
@@ -932,15 +941,13 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                     <Text className={detailText}>Connect to verify the destination account before previewing.</Text>
                   ) : accounts.isError || destinations.scopeChanged ? (
                     <Button label="Try loading accounts again" variant="secondary" onPress={() => accounts.refetch()} />
-                  ) : accounts.isPending || (!importable.length && accounts.isFetching) ? (
+                  ) : accounts.isPending || (!destinationAccounts.length && accounts.isFetching) ? (
                     <Text className={detailText}>Loading accounts…</Text>
                   ) : bridge && !importable.length ? (
                     <Text className={detailText}>No matching manual account is available. Clear this preview before adding an account.</Text>
-                  ) : destinations.setup ? (
+                  ) : destinationSetupHelp ? (
                     <>
-                      <Text className={detailText}>{destinations.setup === 'empty'
-                        ? 'You can choose a file first. Add an account here, then select it to preview your transactions.'
-                        : ACTIVITY_SETUP_HELP[destinations.setup]}</Text>
+                      <Text className={detailText}>{destinationSetupHelp}</Text>
                       <Button ref={manualAccountTrigger} label="Add manual account" variant="secondary"
                         onPress={addManualAccount} disabled={accountEditorBlocked} />
                     </>
@@ -972,7 +979,8 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
 
               {source && !multiSource ? (
                 <Card className="gap-3 p-5">
-                  <SectionHeading title="Source account" detail={bankStatement ? `This statement lists one ${bankAccountLabel} in ${bankStatement.currency}. Check that it belongs to the destination you chose.` : sourceAccounts
+                  <SectionHeading title="Source account" detail={camtCurrency ? `This statement lists one ${camtCurrency} bank account. Choose the account where these transactions originally posted.`
+                    : bankStatement ? `This statement lists one ${bankAccountLabel} in ${bankStatement.currency}. Check that it belongs to the destination you chose.` : sourceAccounts
                     ? soleSource !== undefined ? 'All rows identify the same source account.'
                       : `Choose which rows to use from ${maskCsvAccountText(header?.[sourceAccounts.column]?.trim() ?? '', sourceNumber)
                         || `column ${sourceAccounts.column + 1}`}.`
@@ -1200,7 +1208,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
           )}
         </View>
       ) : (
-        <View className="px-5 py-8"><SectionHeading title="Open Mintea on the web" detail="The web app can read CSV, OFX and QFX statement files." /></View>
+        <View className="px-5 py-8"><SectionHeading title="Open Mintea on the web" detail="The web app can read CSV, OFX, QFX and CAMT.053 statements." /></View>
       )}
       <View className="px-4 pb-8 md:px-7">
         {accounts.isError ? <ErrorNotice message="Could not verify accounts for overlap review." onRetry={() => accounts.refetch()} /> : null}
@@ -1212,7 +1220,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
       </View>
       {canPickCsvFiles ? <AccountPicker
         visible={pickingAccount}
-        accounts={importable}
+        accounts={destinationAccounts}
         qualifiers={accountQualifiers}
         selectedId={accountId}
         subtitle="Where this statement’s transactions should post"

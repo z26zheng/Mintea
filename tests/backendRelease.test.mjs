@@ -14,6 +14,8 @@ const splitActivityRelease = '20261224090000';
 const bridgeRelease = '20261224100000';
 const creditRelease = '20261224110000';
 const statementRelease = '20261224120000';
+const searchRelease = '20261225060000';
+const camtMigration = 'supabase/migrations/20261225080000_review_camt_bank_statement_imports.sql';
 const activitySearch = 'public.ledger_matches_literal(public.transactions,text)';
 const statementRpc = 'public.import_reviewed_bank_statement(uuid,text,jsonb,text,uuid,uuid,jsonb,integer[],integer[],integer[],integer[],uuid)';
 const reviewDateRpc = 'public.set_credit_review_date(uuid,text,date,integer)';
@@ -188,7 +190,7 @@ function harness({ populated = true, upgraded = false, fail, compatible = true, 
       assert.match(args.at(-1), /supabase_migrations\.schema_migrations where version = '20261223015000'/);
       assert.match(args.at(-1), /capture_manual_transaction\(uuid,text,text,uuid,text,date,bigint,text,text,uuid,uuid\[\],uuid,text,text\)/);
       for (const signature of [...correctionRpcs, ...billPaymentRpcs, ...activityPageRpcs, bridgeRpc, reviewDateRpc, statementRpc]) assert.ok(args.at(-1).includes(signature));
-      return stdout([{ contract: fail === 'incomplete' ? '20261221047000' : fail === 'previous-contract' ? statementRelease : release,
+      return stdout([{ contract: fail === 'incomplete' ? '20261221047000' : fail === 'previous-contract' ? searchRelease : release,
         released: fail !== 'held', bill_guard: fail !== 'missing-bill-guard', deletion_guard: fail !== 'missing-deletion-guard',
         capture_guard: fail !== 'missing-capture-guard',
         csv_guard: fail === 'missing-csv-result' ? undefined : fail !== 'missing-csv-guard',
@@ -446,7 +448,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         // New RPCs keep the prior contract until their release step confirms
         // the complete set and required permissions.
-        const expected = step >= statementRelease ? statementRelease
+        const expected = step >= searchRelease ? searchRelease
+          : step >= statementRelease ? statementRelease
           : step >= creditRelease ? creditRelease
           : step >= bridgeRelease ? bridgeRelease
           : step >= splitActivityRelease ? splitActivityRelease
@@ -531,11 +534,26 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           }
           assert.deepEqual(await rows(db, 'select public.mintea_release_version() as version'), [{ version: `${step}@${revision}` }]);
         }
+        if (step === searchRelease) {
+          const marker = readFileSync(camtMigration, 'utf8');
+          await db.query('update mintea_deploy.backend set revision = $1', [revision]);
+          const [previous] = await rows(db, releasedSchemaSql);
+          assert.equal(previous.statement_import_guard, false);
+          assert.equal(previous.activity_search_guard, true);
+          await db.exec('begin');
+          try {
+            await db.query('update mintea_deploy.backend set contract = $1', [statementRelease]);
+            await assert.rejects(db.exec(marker), /previous Mintea backend contract/);
+          } finally {
+            await db.exec('rollback');
+          }
+          assert.deepEqual(await rows(db, 'select public.mintea_release_version() as version'), [{ version: `${step}@${revision}` }]);
+        }
         if (step === statementRelease) {
           const marker = readFileSync('supabase/migrations/20261225060000_find_activity_by_words.sql', 'utf8');
           await db.query('update mintea_deploy.backend set revision = $1', [revision]);
           const [previous] = await rows(db, releasedSchemaSql);
-          assert.equal(previous.statement_import_guard, true);
+          assert.equal(previous.statement_import_guard, false);
           assert.equal(previous.activity_search_guard, false);
           await db.exec('begin');
           try {
@@ -967,7 +985,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
       }
     }
     for (const drift of [
-      `delete from supabase_migrations.schema_migrations where version = '${release}'`,
+      `delete from supabase_migrations.schema_migrations where version = '${searchRelease}'`,
       `drop function ${activitySearch}`,
       `grant execute on function ${activitySearch} to anon`,
       `grant execute on function ${activitySearch} to public`,
@@ -992,6 +1010,10 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
     }
     for (const drift of [
       `delete from supabase_migrations.schema_migrations where version = '${statementRelease}'`,
+      `delete from supabase_migrations.schema_migrations where version = '20261225080000'`,
+      `alter function ${statementRpc} strict`,
+      readFileSync(camtMigration, 'utf8').split('do $release$')[0].replace("'qfx', 'camt'", "'qfx'"),
+      readFileSync(camtMigration, 'utf8').split('do $release$')[0].replace("destination.type <> 'depository'", 'false'),
       'alter table mintea_statement_import.receipts disable row level security',
       'grant update (inserted_lines) on mintea_statement_import.receipts to authenticated',
       'drop policy statement_receipts_insert on mintea_statement_import.receipts',

@@ -20,6 +20,16 @@ before handing over the device.
 top of the setup card on a phone. Use **Show account setup** to come
 back. Manual balances and file imports remain available.
 
+**Is this balance from today?** On Overview, tap the plot or choose
+**Explore chart**. Select a day to see whether Mintea recorded a balance
+or carried one forward. Open **View values** for the dates and amounts.
+Choose **View report** on the cash flow card to check the posted entries.
+
+**What if the bank stopped syncing?** Check **Accounts** or the bank
+in Settings. If the connection is unsupported, its owner can choose
+**Import statements** and review a file against the existing account.
+The original bank connection stays in place.
+
 **Where are the report actions?** On a small phone, open **Tools** for
 Refresh, Share image and Saved reports. Closing a preview keeps the
 menu open and returns keyboard focus to the action you chose.

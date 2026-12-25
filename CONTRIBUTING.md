@@ -245,6 +245,12 @@ cases. The original owner still has access, but neither Check nor Undo
 may accept an old receipt while the audience differs. The fixture supplies
 synthetic session claims and exercises the database and client queries.
 
+For CAMT.053, the fixture parses one fictional XML statement locally. It
+previews the private purchase, drops a successful reply and checks the
+receipt before retrying. The same request must save only one purchase.
+Changing its format must fail. Verify that neither a Family member nor
+an unrelated account can read the private transaction.
+
 The same run drops replies after recording and acknowledging private savings
 contributions. It reopens the receipt with another client for the owner, checks
 that a Family member cannot see or acknowledge it, and races two equal

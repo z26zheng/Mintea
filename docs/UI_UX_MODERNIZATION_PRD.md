@@ -3,7 +3,7 @@
 December 2026 update for the development branch. The July release
 notes and original brief are retained for context.
 Owner: Product and frontend
-Design review updated December 24, 2026
+Design review updated December 25, 2026
 Target: Web, iOS, and Android
 Related documents include the [product roadmap](PRODUCT_ROADMAP.md),
 [implementation plan](IMPLEMENTATION_PLAN.md) and
@@ -33,6 +33,13 @@ Related documents include the [product roadmap](PRODUCT_ROADMAP.md),
 - Give the asset and liability figures room to show their cents. Move
   the account and balance actions below the figures when the card is
   narrow, including when the full sidebar replaces the tablet rail.
+- Keep the balance prominent on a phone. Put **Explore chart** and
+  **View accounts** below the preview. Tap to expand and leave vertical
+  scrolling and pinch zoom alone. A keyboard user can expand the same
+  chart, inspect posted and carried values, then collapse it.
+- Compare net income and spending on a common scale. Keep exact amounts
+  in text and let **View report** wrap before splitting a month name.
+  Preserve the same period and reporting currency when opening the report.
 - On a populated Overview, show recent activity beside net worth when
   both cards have at least 352 pixels. Keep the same reading order as
   the sidebar expands. Show cash flow and spending without an empty

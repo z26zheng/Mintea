@@ -14,6 +14,7 @@ const overlapMigrations = [
   '20261221038010_review_cross_window_csv_overlaps.sql',
 ];
 const activeHouseholdMigration = '20261221052000_scope_csv_imports_to_active_household.sql';
+const camtMigration = '20261225080000_review_camt_bank_statement_imports.sql';
 const id = (n) => `65000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const [owner, other, household, otherHousehold, account, privateAccount, item, parent] =
   Array.from({ length: 8 }, (_, index) => id(index + 1));
@@ -25,7 +26,7 @@ const rows = [
   statementRow(6, -700, 'Different manual charge'), statementRow(7, -800, 'Preserve hidden', true),
 ];
 
-async function withDb(run, { staged = false } = {}) {
+async function withDb(run, { staged = false, beforeCamt = false } = {}) {
   const db = new PGlite();
   try {
     await db.exec(`
@@ -41,6 +42,7 @@ async function withDb(run, { staged = false } = {}) {
     `);
     for (const file of (await readdir(dir)).filter((path) => path.endsWith('.sql')).sort()) {
       if (staged && (overlapMigrations.includes(file) || file >= activeHouseholdMigration)) continue;
+      if (beforeCamt && file >= camtMigration) continue;
       let sql = await readFile(new URL(file, dir), 'utf8');
       if (file === '20260727000100_initial_schema.sql') {
         sql = sql.replace(/create extension if not exists (?:pgcrypto|pg_trgm);\s*/g, '')
@@ -774,12 +776,12 @@ async function setupBankStatementAccount(db) {
 }
 
 async function applyBankStatement(db, data, {
-  requestId = id(971), reader = owner, destination = statementAccount, format = 'simplefin',
+  requestId = id(971), reader = owner, destination = statementAccount, format = 'simplefin', currency = 'CAD',
   approved = null, possible = null, overrides = null, pending = null, previousRequestId = null,
 } = {}) {
   return (await db.query(`select * from public.import_reviewed_bank_statement(
-    $1,'CAD',$2::jsonb,$3,$4,$5,$6::jsonb,$7::integer[],$8::integer[],$9::integer[],$10::integer[],$11::uuid)`,
-  [statementDestination, JSON.stringify(data), format, reader, requestId, JSON.stringify(destination),
+    $1,$2,$3::jsonb,$4,$5,$6,$7::jsonb,$8::integer[],$9::integer[],$10::integer[],$11::integer[],$12::uuid)`,
+  [statementDestination, currency, JSON.stringify(data), format, reader, requestId, JSON.stringify(destination),
     approved, possible, overrides, pending, previousRequestId])).rows[0];
 }
 
@@ -937,6 +939,243 @@ test('an earlier bank statement review cannot approve a changed audience, reader
   assert.equal((await db.query('select count(*)::int as count from transactions where account_id=$1', [statementDestination])).rows[0].count, 0);
   await db.exec('reset role');
   assert.equal((await db.query('select count(*)::int as count from mintea_statement_import.receipts')).rows[0].count, 0);
+}));
+
+test('CAMT requires an authenticated reviewed depository account in the statement currency', () => withDb(async (db) => {
+  await setupBankStatementAccount(db);
+  const data = [statementRow(2, -2100, 'Transit pass')];
+  const input = { format: 'camt' };
+  const approval = { ...input, approved: [2], possible: [], overrides: [], pending: [] };
+
+  for (const role of ['anon', 'service_role']) {
+    await db.exec(`set role ${role}`);
+    await assert.rejects(applyBankStatement(db, data, input), /permission denied for function import_reviewed_bank_statement/);
+    await db.exec('reset role');
+  }
+  await asOwner(db);
+  for (const format of [null, 'CAMT', 'camt.053']) {
+    await assert.rejects(applyBankStatement(db, data, { ...approval, format }), { code: '42501' });
+  }
+  await assert.rejects(applyBankStatement(db, data, { ...approval, currency: 'USD' }), /account currency changed/i);
+  await assert.rejects(applyBankStatement(db, [{ ...data[0], amount_cents: -2100.5 }], approval), /whole-cent amounts/i);
+  assert.deepEqual((await applyBankStatement(db, data, input)).new_lines, [2]);
+
+  await db.exec('reset role');
+  await db.query("update accounts set type='credit', is_asset=false where id=$1", [statementDestination]);
+  await asOwner(db);
+  await assert.rejects(applyBankStatement(db, data, approval), /destination account changed/i);
+  const credit = { ...statementAccount, type: 'credit' };
+  await assert.rejects(applyBankStatement(db, data, { ...input, destination: credit }), /choose a depository account/i);
+  await assert.rejects(applyBankStatement(db, data, { ...approval, destination: credit }), { code: '42501' });
+  assert.deepEqual((await applyBankStatement(db, data, { format: 'qfx', destination: credit })).new_lines, [2]);
+
+  await db.exec('reset role');
+  await db.query("update accounts set type='depository', is_asset=true, is_manual=false, plaid_item_id=$2, plaid_account_id='connected' where id=$1",
+    [statementDestination, item]);
+  await asOwner(db);
+  const connected = { ...statementAccount, is_manual: false, plaid_item_id: item, plaid_account_id: 'connected' };
+  await assert.rejects(applyBankStatement(db, data, approval), /destination account changed/i);
+  assert.deepEqual((await applyBankStatement(db, data, { ...input, destination: connected })).new_lines, [2]);
+  await assert.rejects(applyBankStatement(db, data, { format: 'simplefin', destination: connected }), /own manual bank or card account/i);
+  assert.deepEqual((await db.query('select id from transactions where account_id=$1', [statementDestination])).rows, []);
+  assert.deepEqual((await db.query('select request_id from mintea_statement_import.receipts')).rows, []);
+}));
+
+test('CAMT and older formats keep distinct receipts and share posted overlap review across an upgrade', () => withDb(async (db) => {
+  await setupBankStatementAccount(db);
+  const oldData = [statementRow(2, -2100, 'Transit pass')];
+  const oldRequest = { format: 'ofx', requestId: id(971) };
+  const oldApproval = { ...oldRequest, approved: [2], possible: [], overrides: [], pending: [] };
+  await asOwner(db);
+  assert.equal((await applyBankStatement(db, oldData, oldApproval)).inserted_count, 1);
+  await assert.rejects(applyBankStatement(db, oldData, { format: 'camt' }), { code: '42501' });
+
+  await db.exec('reset role');
+  await db.exec(await readFile(new URL(camtMigration, dir), 'utf8'));
+  assert.equal((await db.query('select mintea_release_version() as version')).rows[0].version, '20261225080000');
+  await asOwner(db);
+  assert.equal((await applyBankStatement(db, oldData, oldApproval)).inserted_count, 1);
+  assert.equal((await applyBankStatement(db, oldData, oldRequest)).statement_saved, true);
+  await assert.rejects(applyBankStatement(db, oldData, { ...oldRequest, format: 'camt' }), /request has already been used/i);
+  await assert.rejects(applyBankStatement(db, oldData, {
+    format: 'camt', requestId: id(972), previousRequestId: oldRequest.requestId,
+  }), /statement review changed/i);
+
+  const data = [...oldData, statementRow(3, -3200, 'Market')];
+  const input = { format: 'camt', requestId: id(972) };
+  const preview = await applyBankStatement(db, data, input);
+  assert.deepEqual(preview.new_lines, [3]);
+  assert.deepEqual(preview.possible_match_lines, [2]);
+  assert.equal(preview.statement_saved, false);
+  const approval = { ...input, approved: [3], possible: [2], overrides: [], pending: [] };
+  const saved = await applyBankStatement(db, data, approval);
+  assert.equal(saved.statement_saved, true);
+  assert.equal(saved.inserted_count, 1);
+  const retry = await applyBankStatement(db, data, approval);
+  assert.equal(retry.statement_saved, true);
+  assert.equal(retry.inserted_count, 1);
+  assert.equal(retry.preview_changed, false);
+  assert.deepEqual(retry.exact_match_lines, [3]);
+  const checked = await applyBankStatement(db, data, input);
+  assert.equal(checked.statement_saved, true);
+  assert.equal(checked.inserted_count, 0);
+  assert.deepEqual(checked.exact_match_lines, [3]);
+  await assert.rejects(applyBankStatement(db, data, { ...approval, approved: [2, 3], overrides: [2] }), { code: '40001' });
+  await assert.rejects(applyBankStatement(db, data.slice(1), input), { code: '40001' });
+
+  const next = { format: 'camt', requestId: id(973), previousRequestId: input.requestId };
+  assert.deepEqual((await applyBankStatement(db, data, next)).exact_match_lines, [3]);
+  for (const format of ['ofx', 'qfx', 'simplefin']) {
+    await assert.rejects(applyBankStatement(db, data, { ...input, format }), /request has already been used/i);
+    await assert.rejects(applyBankStatement(db, data, { ...next, format }), /statement review changed/i);
+    const independent = await applyBankStatement(db, data, { requestId: id(974), format });
+    assert.equal(independent.statement_saved, false);
+    assert.deepEqual(independent.possible_match_lines, [2, 3]);
+  }
+  assert.deepEqual((await db.query('select description from transactions where account_id=$1 order by description', [statementDestination])).rows,
+    [{ description: 'Market' }, { description: 'Transit pass' }]);
+  assert.deepEqual((await db.query('select request_id, inserted_lines from mintea_statement_import.receipts order by request_id')).rows,
+    [{ request_id: oldRequest.requestId, inserted_lines: [2] }, { request_id: input.requestId, inserted_lines: [3] }]);
+}, { beforeCamt: true }));
+
+test('linked CAMT allocates each posting once and rechecks overlaps at commit', () => withDb(async (db) => {
+  await setupBankStatementAccount(db);
+  await db.query("update accounts set is_manual=false, plaid_item_id=$2, plaid_account_id='connected' where id=$1",
+    [statementDestination, item]);
+  const destination = { ...statementAccount, is_manual: false, plaid_item_id: item, plaid_account_id: 'connected' };
+  const input = { format: 'camt', destination };
+  await db.query(`insert into transactions(household_id,account_id,date,amount_cents,description,currency,is_pending,plaid_transaction_id,authorized_date)
+    values ($1,$2,'2026-12-19',-1500,'Stationery Shop','CAD',false,'adjacent',null),
+      ($1,$2,'2026-12-19',-1800,'Book Shop','CAD',false,'near-hold',null),
+      ($1,$2,'2026-12-20',-1800,'Book Shop','CAD',true,'hold',null),
+      ($1,$2,'2026-12-20',-2300,'Garden Shop','CAD',false,'same-day',null),
+      ($1,$2,'2026-12-20',-610,'Station Kiosk','CAD',false,'posted-kiosk',null),
+      ($1,$2,'2026-12-20',-610,'Station Kiosk','CAD',true,'pending-kiosk',null),
+      ($1,$2,'2026-12-22',-900,'Library Hall','CAD',false,'authorization','2026-12-20'),
+      ($1,$3,'2026-12-19',-4400,'Other Account Shop','CAD',false,'other-account',null)`,
+    [household, statementDestination, account]);
+  await db.query(`insert into transactions(id,household_id,account_id,date,amount_cents,description,currency,has_splits,plaid_transaction_id)
+    values ($1,$2,$3,'2026-12-19',-2000,'Food and Drink','CAD',true,'split-root')`, [id(990), household, statementDestination]);
+  await db.query(`insert into transactions(household_id,account_id,date,amount_cents,description,currency,parent_id)
+    values ($1,$2,'2026-12-19',-700,'Break Room','CAD',$3)`, [household, statementDestination, id(990)]);
+  const data = [
+    statementRow(2, -1500, 'STATIONERY-SHOP'),
+    statementRow(3, -1800, 'Book Shop'),
+    statementRow(4, -2300, 'Garden Shop'),
+    statementRow(5, 1500, 'Stationery Shop'),
+    statementRow(6, -1500, 'Different Shop'),
+    statementRow(7, -4400, 'Other Account Shop'),
+    statementRow(8, -4500, 'Late Coffee Shop'),
+    statementRow(9, -1500, 'Stationery Shop'),
+    { ...statementRow(10, -2300, 'Garden Shop'), date: '2026-12-21' },
+    statementRow(11, -900, 'Library Hall'),
+    { ...statementRow(12, -900, 'Library Hall'), date: '2026-12-21' },
+    statementRow(13, -700, 'Break Room'),
+    statementRow(14, -610, 'Station Kiosk'),
+  ];
+  await asOwner(db);
+  const preview = await applyBankStatement(db, data, input);
+  assert.deepEqual(preview.new_lines, [5, 6, 7, 8, 9, 10, 12, 13]);
+  assert.deepEqual(preview.possible_match_lines, [2, 4, 11]);
+  assert.deepEqual(preview.exact_match_lines, []);
+  assert.deepEqual(preview.pending_match_lines, [3, 14]);
+  for (const format of ['ofx', 'qfx']) {
+    const legacy = await applyBankStatement(db, data, { ...input, format });
+    assert.deepEqual(legacy.new_lines, [2, 5, 6, 7, 8, 9, 10, 12, 13]);
+    assert.deepEqual(legacy.exact_match_lines, [4, 14]);
+    assert.deepEqual(legacy.possible_match_lines, [11]);
+    assert.deepEqual(legacy.pending_match_lines, [3]);
+  }
+
+  await db.exec('reset role');
+  await db.query(`insert into transactions(household_id,account_id,date,amount_cents,description,currency,plaid_transaction_id)
+    values ($1,$2,'2026-12-21',-4500,'Late Coffee Shop','CAD','late-posting')`, [household, statementDestination]);
+  await asOwner(db);
+  const oldApproval = { ...input, approved: [5, 6, 7, 8, 9, 10, 12, 13], possible: [2, 4, 11], overrides: [], pending: [3, 14] };
+  const changed = await applyBankStatement(db, data, oldApproval);
+  assert.equal(changed.preview_changed, true);
+  assert.equal(changed.inserted_count, 0);
+  assert.deepEqual(changed.new_lines, [5, 6, 7, 9, 10, 12, 13]);
+  assert.deepEqual(changed.possible_match_lines, [2, 4, 8, 11]);
+  assert.deepEqual((await db.query('select request_id from mintea_statement_import.receipts')).rows, []);
+
+  const approval = { ...input, approved: [4, 5, 6, 7, 9, 10, 12, 13], possible: [2, 4, 8, 11], overrides: [4], pending: [3, 14] };
+  for (const line of approval.pending) {
+    const attemptedHold = await applyBankStatement(db, data, {
+      ...approval, approved: [...approval.approved, line].sort((a, b) => a - b), overrides: [4, line],
+    });
+    assert.equal(attemptedHold.preview_changed, true);
+    assert.equal(attemptedHold.inserted_count, 0);
+  }
+  assert.equal((await applyBankStatement(db, data, approval)).inserted_count, 8);
+  assert.equal((await applyBankStatement(db, data, approval)).inserted_count, 8);
+  const recovered = await applyBankStatement(db, data, input);
+  assert.deepEqual(recovered.exact_match_lines, [4, 5, 6, 7, 9, 10, 12, 13]);
+  assert.deepEqual(recovered.pending_match_lines, [3, 14]);
+  assert.deepEqual(recovered.possible_match_lines, [2, 8, 11]);
+  assert.equal((await db.query('select count(*)::int as count from transactions where account_id=$1 and plaid_transaction_id is null and parent_id is null',
+    [statementDestination])).rows[0].count, 8);
+}));
+
+test('manual CAMT assigns nearby evidence only to remaining occurrences in either date direction', () => withDb(async (db) => {
+  await setupBankStatementAccount(db);
+  await db.query(`insert into transactions(household_id,account_id,date,amount_cents,description,currency)
+    values ($1,$2,'2026-12-19',-900,'Garden Shop','CAD'),
+      ($1,$2,'2026-12-21',-900,'Garden Shop','CAD'),
+      ($1,$2,'2026-12-19',-1200,'Food Hall','CAD'),
+      ($1,$2,'2026-12-20',-1700,'Birch Market','CAD'),
+      ($1,$2,'2026-12-22',-1700,'Birch Market','CAD')`, [household, statementDestination]);
+  const data = [
+    statementRow(2, -900, 'Garden Shop'), statementRow(3, -900, 'Garden Shop'), statementRow(4, -900, 'Garden Shop'),
+    { ...statementRow(5, -1200, 'Food Hall'), date: '2026-12-19' }, statementRow(6, -1200, 'Food Hall'),
+    { ...statementRow(7, -1700, 'Birch Market'), date: '2026-12-19' },
+    { ...statementRow(8, -1700, 'Birch Market'), date: '2026-12-21' },
+  ];
+  await asOwner(db);
+  const preview = await applyBankStatement(db, data, { format: 'camt' });
+  assert.deepEqual(preview.new_lines, [4, 6]);
+  assert.deepEqual(preview.possible_match_lines, [2, 3, 5, 7, 8]);
+  assert.deepEqual(preview.exact_match_lines, []);
+  const legacy = await applyBankStatement(db, data, { format: 'qfx' });
+  assert.deepEqual(legacy.new_lines, []);
+  assert.deepEqual(legacy.possible_match_lines, [2, 3, 4, 5, 6, 7, 8]);
+}));
+
+test('CAMT review and receipt recovery are bound to the reader and reviewed visibility', () => withDb(async (db) => {
+  await setupBankStatementAccount(db);
+  await db.query('insert into household_members (household_id, user_id, role) values ($1, $2, $3)', [household, other, 'member']);
+  await db.query('update profiles set household_id=$1 where id=$2', [household, other]);
+  const data = [statementRow(2, -3200, 'Market')];
+  const input = { format: 'camt' };
+  const approval = { ...input, approved: [2], possible: [], overrides: [], pending: [] };
+  const family = { ...statementAccount, visibility: 'family' };
+  await asOwner(db);
+  assert.deepEqual((await applyBankStatement(db, data, input)).new_lines, [2]);
+  await db.query("update accounts set visibility='family' where id=$1", [statementDestination]);
+  await assert.rejects(applyBankStatement(db, data, approval), /destination account changed/i);
+  await db.query("update accounts set visibility='private' where id=$1", [statementDestination]);
+  assert.equal((await applyBankStatement(db, data, approval)).inserted_count, 1);
+
+  await db.query("update accounts set visibility='family' where id=$1", [statementDestination]);
+  await assert.rejects(applyBankStatement(db, data, input), /destination account changed/i);
+  await assert.rejects(applyBankStatement(db, data, { ...input, destination: family }), /request has already been used/i);
+  await db.query("select set_config('request.jwt.claim.sub', $1, false)", [other]);
+  await assert.rejects(applyBankStatement(db, data, { ...input, destination: family }), { code: '42501' });
+  const otherInput = { ...input, reader: other, destination: family };
+  const independent = await applyBankStatement(db, data, otherInput);
+  assert.equal(independent.statement_saved, false);
+  assert.deepEqual(independent.possible_match_lines, [2]);
+  await assert.rejects(applyBankStatement(db, data, { ...otherInput, requestId: id(972), previousRequestId: id(971) }), /statement review changed/i);
+  const replay = await applyBankStatement(db, data, { ...approval, ...otherInput });
+  assert.equal(replay.statement_saved, false);
+  assert.equal(replay.preview_changed, true);
+  assert.equal(replay.inserted_count, 0);
+  assert.deepEqual((await db.query('select request_id from mintea_statement_import.receipts')).rows, []);
+
+  await asOwner(db);
+  await db.query("update accounts set visibility='private' where id=$1", [statementDestination]);
+  assert.equal((await applyBankStatement(db, data, input)).statement_saved, true);
+  assert.equal((await db.query('select count(*)::int as count from transactions where account_id=$1', [statementDestination])).rows[0].count, 1);
 }));
 
 test('the statement SDK sends locked destination evidence and the Mintea request key without bank IDs', async () => {
