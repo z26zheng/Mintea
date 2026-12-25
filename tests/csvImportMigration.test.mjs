@@ -15,6 +15,7 @@ const overlapMigrations = [
 ];
 const activeHouseholdMigration = '20261221052000_scope_csv_imports_to_active_household.sql';
 const camtMigration = '20261225080000_review_camt_bank_statement_imports.sql';
+const manualOccurrencesMigration = '20261225152000_match_manual_statement_occurrences.sql';
 const id = (n) => `65000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const [owner, other, household, otherHousehold, account, privateAccount, item, parent] =
   Array.from({ length: 8 }, (_, index) => id(index + 1));
@@ -26,7 +27,7 @@ const rows = [
   statementRow(6, -700, 'Different manual charge'), statementRow(7, -800, 'Preserve hidden', true),
 ];
 
-async function withDb(run, { staged = false, beforeCamt = false } = {}) {
+async function withDb(run, { staged = false, beforeCamt = false, beforeManualOccurrences = false } = {}) {
   const db = new PGlite();
   try {
     await db.exec(`
@@ -43,6 +44,7 @@ async function withDb(run, { staged = false, beforeCamt = false } = {}) {
     for (const file of (await readdir(dir)).filter((path) => path.endsWith('.sql')).sort()) {
       if (staged && (overlapMigrations.includes(file) || file >= activeHouseholdMigration)) continue;
       if (beforeCamt && file >= camtMigration) continue;
+      if (beforeManualOccurrences && file >= manualOccurrencesMigration) continue;
       let sql = await readFile(new URL(file, dir), 'utf8');
       if (file === '20260727000100_initial_schema.sql') {
         sql = sql.replace(/create extension if not exists (?:pgcrypto|pg_trgm);\s*/g, '')
@@ -1380,7 +1382,7 @@ test('repeated CAMT amounts share candidates and consume each bank posting only 
   assert.deepEqual(result.pending_match_lines, []);
 }));
 
-test('manual CAMT assigns nearby evidence only to remaining occurrences in either date direction', () => withDb(async (db) => {
+test('manual OFX, QFX and CAMT assign nearby evidence only to remaining occurrences in either date direction', () => withDb(async (db) => {
   await setupBankStatementAccount(db);
   await db.query(`insert into transactions(household_id,account_id,date,amount_cents,description,currency)
     values ($1,$2,'2026-12-19',-900,'Garden Shop','CAD'),
@@ -1389,20 +1391,103 @@ test('manual CAMT assigns nearby evidence only to remaining occurrences in eithe
       ($1,$2,'2026-12-20',-1700,'Birch Market','CAD'),
       ($1,$2,'2026-12-22',-1700,'Birch Market','CAD')`, [household, statementDestination]);
   const data = [
-    statementRow(2, -900, 'Garden Shop'), statementRow(3, -900, 'Garden Shop'), statementRow(4, -900, 'Garden Shop'),
+    statementRow(2, -900, 'Garden Shop'), statementRow(3, -900, 'Garden Shop'), statementRow(2_147_483_647, -900, 'Garden Shop'),
     { ...statementRow(5, -1200, 'Food Hall'), date: '2026-12-19' }, statementRow(6, -1200, 'Food Hall'),
-    { ...statementRow(7, -1700, 'Birch Market'), date: '2026-12-19' },
-    { ...statementRow(8, -1700, 'Birch Market'), date: '2026-12-21' },
+    // The first row can use either posting. The second can only use Dec 20.
+    { ...statementRow(7, -1700, 'Birch Market'), date: '2026-12-21' },
+    { ...statementRow(8, -1700, 'Birch Market'), date: '2026-12-19' },
   ];
   await asOwner(db);
-  const preview = await applyBankStatement(db, data, { format: 'camt' });
-  assert.deepEqual(preview.new_lines, [4, 6]);
-  assert.deepEqual(preview.possible_match_lines, [2, 3, 5, 7, 8]);
-  assert.deepEqual(preview.exact_match_lines, []);
-  const legacy = await applyBankStatement(db, data, { format: 'qfx' });
-  assert.deepEqual(legacy.new_lines, []);
-  assert.deepEqual(legacy.possible_match_lines, [2, 3, 4, 5, 6, 7, 8]);
+  for (const format of ['ofx', 'qfx', 'camt']) {
+    for (const rows of [data, data.toReversed()]) {
+      const preview = await applyBankStatement(db, rows, { format });
+      assert.deepEqual(preview.new_lines, [6, 2_147_483_647]);
+      assert.deepEqual(preview.possible_match_lines, [2, 3, 5, 7, 8]);
+      assert.deepEqual(preview.exact_match_lines, []);
+      assert.deepEqual(preview.pending_match_lines, []);
+    }
+  }
+  const bridge = await applyBankStatement(db, data, { format: 'simplefin' });
+  assert.deepEqual(bridge.new_lines, []);
+  assert.deepEqual(bridge.possible_match_lines, [2, 3, 5, 6, 7, 8, 2_147_483_647]);
 }));
+
+test('manual OFX and QFX reserve same-day evidence before looking nearby', () => withDb(async (db) => {
+  await setupBankStatementAccount(db);
+  await db.query(`insert into transactions(
+      household_id, account_id, date, amount_cents, description, original_description, currency, plaid_transaction_id, authorized_date)
+    values ($1,$2,'2026-12-20',-900,'Garden Shop','POS Garden Shop','CAD',null,null),
+      ($1,$2,'2026-12-20',-1000,'Market','Market old memo','CAD',null,null),
+      ($1,$2,'2026-12-24',-1100,'Old bank purchase','Old bank purchase','CAD','retained-after-disconnect','2026-12-20'),
+      ($1,$2,'2026-12-21',-1200,'Renamed merchant','Original merchant #204','CAD',null,null)`,
+  [household, statementDestination]);
+  const data = [
+    statementRow(2, -900, 'Other same-day merchant'),
+    { ...statementRow(3, -900, 'Garden Shop'), date: '2026-12-21' },
+    statementRow(4, -1000, 'Other merchant'),
+    { ...statementRow(5, -1000, 'Market'), original_description: 'Market new memo' },
+    { ...statementRow(6, -1000, 'Market'), date: '2026-12-21' },
+    statementRow(7, -1100, 'Old bank purchase'),
+    { ...statementRow(8, -1200, 'Different label'), original_description: 'Original merchant 204' },
+    { ...statementRow(9, -1200, 'Renamed merchant'), original_description: 'Another description' },
+  ];
+  await asOwner(db);
+  for (const format of ['ofx', 'qfx']) {
+    const preview = await applyBankStatement(db, data, { format });
+    assert.deepEqual(preview.possible_match_lines, [2, 5, 8]);
+    assert.deepEqual(preview.new_lines, [3, 4, 6, 7, 9]);
+    assert.deepEqual(preview.exact_match_lines, []);
+    assert.deepEqual(preview.pending_match_lines, []);
+  }
+}));
+
+test('manual statement occurrence upgrade preserves receipts and rejects prior approval sets', () => withDb(async (db) => {
+  await setupBankStatementAccount(db);
+  await db.query(`insert into transactions(household_id,account_id,date,amount_cents,description,currency)
+    values ($1,$2,'2026-12-19',-1500,'Tea shop','CAD')`, [household, statementDestination]);
+  const data = [2, 3, 4].map((line) => statementRow(line, -1500, 'Tea shop'));
+  const saved = { format: 'qfx', requestId: id(971), approved: [4], possible: [2, 3, 4], overrides: [4], pending: [] };
+  const stale = { ...saved, requestId: id(972) };
+  await asOwner(db);
+  assert.deepEqual((await applyBankStatement(db, data, { ...saved, approved: null })).possible_match_lines, [2, 3, 4]);
+  assert.equal((await applyBankStatement(db, data, saved)).inserted_count, 1);
+  assert.deepEqual((await applyBankStatement(db, data, { ...stale, approved: null })).possible_match_lines, [2, 3, 4]);
+
+  await db.exec('reset role');
+  await db.exec(await readFile(new URL(manualOccurrencesMigration, dir), 'utf8'));
+  assert.equal((await db.query('select mintea_release_version() as version')).rows[0].version, '20261225152000');
+  await db.query(`update transactions set description = 'Tea edited by the owner' where account_id = $1 and date = $2`,
+    [statementDestination, date]);
+  await asOwner(db);
+  const staleResult = await applyBankStatement(db, data, stale);
+  assert.equal(staleResult.preview_changed, true);
+  assert.equal(staleResult.statement_saved, false);
+  assert.equal(staleResult.inserted_count, 0);
+  assert.deepEqual(staleResult.possible_match_lines, [2, 3]);
+  assert.deepEqual(staleResult.new_lines, [4]);
+
+  const replay = await applyBankStatement(db, data, saved);
+  assert.equal(replay.statement_saved, true);
+  assert.equal(replay.inserted_count, 1);
+  assert.deepEqual(replay.exact_match_lines, [4]);
+  assert.deepEqual(replay.possible_match_lines, [2]);
+  assert.deepEqual(replay.new_lines, [3]);
+  assert.equal((await db.query('select count(*)::int as count from transactions where account_id = $1', [statementDestination])).rows[0].count, 2);
+
+  const next = { format: 'qfx', requestId: id(973), previousRequestId: saved.requestId };
+  const continued = await applyBankStatement(db, data, next);
+  assert.deepEqual(continued.exact_match_lines, [4]);
+  assert.deepEqual(continued.possible_match_lines, [2]);
+  assert.deepEqual(continued.new_lines, [3]);
+  assert.equal((await applyBankStatement(db, data, {
+    ...next, approved: [3], possible: [2], overrides: [], pending: [],
+  })).inserted_count, 1);
+  const recovered = await applyBankStatement(db, data, next);
+  assert.deepEqual(recovered.exact_match_lines, [3, 4]);
+  assert.deepEqual(recovered.possible_match_lines, [2]);
+  assert.deepEqual(recovered.new_lines, []);
+  assert.equal((await db.query('select count(*)::int as count from transactions where account_id = $1', [statementDestination])).rows[0].count, 3);
+}, { beforeManualOccurrences: true }));
 
 test('CAMT review and receipt recovery are bound to the reader and reviewed visibility', () => withDb(async (db) => {
   await setupBankStatementAccount(db);
