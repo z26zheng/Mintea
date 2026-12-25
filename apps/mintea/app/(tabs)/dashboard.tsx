@@ -28,6 +28,7 @@ import { useTheme } from '../../lib/theme';
 import { useRouteModal } from '../../lib/routeModal';
 import { recentManualAccountRemovalsQuery } from '../../lib/recentManualAccountRemovals';
 import { todayBalanceStatusQuery } from '../../lib/todayBalanceStatus';
+import { reviewRemovedAccountsCommand } from '../../lib/workspaceCommands';
 import {
   accountCurrencies, activeCurrency, overviewAccountsMatch, overviewPageMatches, overviewState, unavailableRead,
 } from '../../lib/overview';
@@ -60,6 +61,7 @@ import { AccountPicker } from '../../components/AccountPicker';
 
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300';
 const overviewToolsLabel = 'Tools';
+const summaryGridOrder: readonly OverviewCard[] = ['trend', 'activity', 'cash', 'bills', 'budget', 'goal', 'spending'];
 type BalanceChoice = { purpose: 'today' | 'update' | 'earlier'; id: string | null };
 const subscribeOnline = (listener: () => void) => onlineManager.subscribe(listener);
 const readOnline = () => onlineManager.isOnline();
@@ -470,11 +472,18 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   const periodError = unavailable || unavailableRead(period) || Boolean(period.data?.truncated);
   const displayedCards = overviewCardsForActivity(visible, periodError);
   const phoneOverview = width < 600 && displayedCards.length > 1;
-  const grid = Platform.OS === 'web' && details && hasAccounts && prefs.ready && monthly &&
-    (rows.length > 2 || bills.length > 1) && fitsDefaultOverviewGrid(displayedCards, layoutWidth);
   const earliestFailed = preset === 'ALL' && unavailableRead(earliest);
+  const historyError = unavailableRead(chart) || earliestFailed;
+  const gridReady = Platform.OS === 'web' && details && hasAccounts && prefs.ready && monthly &&
+    fitsDefaultOverviewGrid(displayedCards, layoutWidth);
+  // A current balance without a chart needs only its own row. Keep the
+  // default card order for narrower screens and any customized layout.
+  const summaryGrid = Boolean(gridReady && trendDisplay.metric === 'netWorth' && summary && noBalanceHistory && !historyError);
+  const grid = summaryGrid ? 'summary' : gridReady && (rows.length > 2 || bills.length > 1) ? 'default' : null;
   const emptyActivity = overviewEmptyActivity({ page, accounts: entryAccounts.eligible, viewer: profile.id,
-    verified: verified && activityVisible && !activityFailed && recent.isSuccess && !recent.isFetching && categories.isSuccess });
+    verified: verified && !entryAccounts.scopeChanged && activityVisible && !activityFailed &&
+      recent.isSuccess && !recent.isFetching && !recent.isPlaceholderData && categories.isSuccess });
+  const importWhileSyncing = Boolean(emptyActivity?.canImportLinked && !emptyActivity.canImportManual && refreshing);
   const firstTransaction = !!emptyActivity?.firstManualCurrency && isManualAccountCurrency(emptyActivity.firstManualCurrency);
   const periodFallback = unavailable || period.isPaused ? (
     <Card><ErrorNotice message="Reconnect to check this month’s activity." onRetry={() => {
@@ -574,7 +583,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
     trend: (
       <TrendPanel allowPreview={phoneOverview} data={unavailable ? undefined : chart.data} summary={summary} currency={currency} currencies={currencies}
         onCurrency={choose} preset={preset} onPreset={setPreset}
-        error={unavailableRead(chart) || earliestFailed}
+        error={historyError}
         balancesStale={unavailable}
         retry={() => earliestFailed ? earliest.refetch() : chart.refetch()}
         noBalanceHistory={noBalanceHistory} todayBalance={todayBalance} updateBalance={updateBalance}
@@ -585,7 +594,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
             scope={{ ...details, viewerId: profile.id, householdId: household }} accounts={accounts} labels={labels}
             chartVersion={chart.dataUpdatedAt} refresh={() => { retry(); void chart.refetch(); }} />
         ) : undefined}
-        display={trendDisplay} onDisplay={setTrendDisplay} historyScope={historyScope} />
+        display={trendDisplay} onDisplay={setTrendDisplay} historyScope={historyScope} summaryLayout={summaryGrid} />
     ),
     budget: periodFallback ?? (budgetUnavailable ? (
       <Card><ErrorNotice message={budgetQueries.some((query) => query.isPaused) ? 'Reconnect to check your budget.' : 'Your budget couldn’t load.'} onRetry={() => budgetQueries.forEach((query) => { void query.refetch(); })} /></Card>
@@ -608,7 +617,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
           className="border-t border-ink-100 px-4 pt-3 dark:border-ink-800 sm:px-6" />
       ) : null} />),
     activity: (
-      <Activity rows={rows} today={today} compact={phoneOverview && displayedCards[0] !== 'activity'}
+      <Activity rows={rows} today={today} compact={phoneOverview && displayedCards[0] !== 'activity'} summaryLayout={summaryGrid}
         onAll={!activityFailed && rows.length > 0 ? activity : undefined}
         heading={activityHeading} onRow={(id, opener) => open({ pathname: '/transaction/[id]', params: { id } },
           opener, () => activityHeading.current ?? addAction.current)}
@@ -619,11 +628,16 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
         ) : emptyActivity ? (
           <View className="gap-3 px-5 pb-3 pt-1 sm:px-6">
             <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
-              {setup ? ACTIVITY_SETUP_HELP[setup] : firstTransaction ? 'No transactions yet. Your opening balance is recorded separately.' : emptyActivity.hasLinkedLedger
-                ? 'No transactions yet. Bank activity appears here after it syncs.' : 'Recorded transactions will appear here.'}
+              {setup ? ACTIVITY_SETUP_HELP[setup] : firstTransaction ? 'No transactions yet. Your opening balance is recorded separately.'
+                : emptyActivity.canImportLinked ? 'No transactions yet. Wait for any bank sync to finish before importing the same dates. Choose the existing account and review possible duplicates.'
+                  : emptyActivity.hasLinkedLedger ? 'No transactions yet. Bank activity appears here after it syncs.' : 'Recorded transactions will appear here.'}
             </Text>
-            {emptyActivity.canImport ? <Button ref={importTrigger} variant="secondary" label="Import transactions" className="self-start"
-              onPress={() => open('/import', importTrigger.current, () => importTrigger.current ?? addAction.current)} /> : null}
+            {emptyActivity.canImportManual || emptyActivity.canImportLinked ? (
+              <Button ref={importTrigger} variant="secondary" label="Import transactions" className="self-start"
+                disabled={importWhileSyncing} onPress={() => {
+                  if (focused && !importWhileSyncing) open('/import', importTrigger.current, () => importTrigger.current ?? addAction.current);
+                }} />
+            ) : null}
           </View>
         ) : recent.isPending || categories.isPending || rows.length === 0 ? (
           <View className="gap-2 px-5 pb-3 pt-1 sm:px-6">
@@ -763,13 +777,13 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
             </View>
           ) : null}
           <View className="gap-3 sm:gap-5" onLayout={(event) => setContentWidth(event.nativeEvent.layout.width)}
-            {...(grid ? { dataSet: { overviewGrid: 'default' } } : {})}>
+            {...(grid ? { dataSet: { overviewGrid: grid } } : {})}>
             {details && !hasAccounts && !skipSetup ? (
               <AccountSetupCard householdId={household} nextFocus={addAction} headingRef={setupFocus.target('setup')}
                 onSkip={() => { setupFocus.request('resume'); setSkipSetup(true); }}
                 firstAccount={!!removalPages && !canRecover} recoveryAction={canRecover ? (
-                  <Button label="Review removed accounts" variant="secondary" className="self-start"
-                    onPress={() => router.navigate('/(tabs)/accounts')} />
+                  <Button label={reviewRemovedAccountsCommand.label} variant="secondary" className="self-start"
+                    onPress={() => router.navigate(reviewRemovedAccountsCommand.href)} />
                 ) : null}
                 secondaryAction={!budgetVisible || periodError || budgetUnavailable ? (
                   <Button label="Open Budget" variant="ghost" className="px-2.5" onPress={budget} />
@@ -801,7 +815,11 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
                 </Text>
                 <Button label="Edit overview" onPress={prefs.edit} />
               </Card>
-            ) : overviewRows(displayedCards, true).map((row) => {
+            ) : grid ? (summaryGrid ? summaryGridOrder : displayedCards).map((id) => (
+              <View key={id} {...{ dataSet: { overviewCard: id } }} className="min-w-0">
+                {cards[id]}
+              </View>
+            )) : overviewRows(displayedCards, true).map((row) => {
               const { horizontal, pairSummaries } = overviewRowLayout(row, layoutWidth);
               // Fill a short companion stack without stretching a balance card beside a long ledger.
               const stretch = horizontal && row.second.length === 2 && (
@@ -818,8 +836,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
                     return (
                       <View key={side} className={`min-w-0 gap-3 sm:gap-5 ${horizontal ? (row.weight === side ? 'flex-[1.65]' : 'flex-1') : pairs ? 'flex-row' : ''}`}>
                         {column.map((id) => (
-                          <View key={id} {...(grid ? { dataSet: { overviewCard: id } } : {})}
-                            className={`min-w-0 ${pairs ? 'flex-1' : ''} ${stretch && side === 'first' ? 'grow' : ''}`}>
+                          <View key={id} className={`min-w-0 ${pairs ? 'flex-1' : ''} ${stretch && side === 'first' ? 'grow' : ''}`}>
                             {cards[id]}
                           </View>
                         ))}

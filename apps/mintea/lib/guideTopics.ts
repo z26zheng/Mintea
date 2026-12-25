@@ -23,12 +23,23 @@ const help: readonly GuideTopic[] = [
   },
   {
     id: 'import', group: 'Getting started', title: 'How do I bring in a statement?',
-    aliases: 'upload csv ofx qfx camt camt053 iso 20022 xml excel monarch money rocket rocketmoney mint apple card file duplicates switch',
+    aliases: 'upload csv ofx qfx qbo quickbooks quick books web connect camt camt053 iso 20022 xml excel monarch money rocket rocketmoney mint apple card file duplicates switch',
     paragraphs: [
-      'In Activity, choose Import. You can also choose Import statements on the first account screen. Choose a CSV from your bank or finance app, or an OFX or QFX statement for one bank account or card. CAMT.053 XML statements (camt.053.001.08 and camt.053.001.10) are supported for one bank account.',
+      'In Activity, choose Import or open Actions → Import transactions. You can also choose Import statements from an account. Use a CSV from your bank or finance app, or a single bank or card statement in OFX, QFX or QuickBooks Web Connect (.qbo) format. Mintea also reads CAMT.053 XML for one bank account (camt.053.001.08 and camt.053.001.10).',
       'Choose the original account in the statement’s currency. You can add a manual account while your file is open. For CSV, match the columns and check the dates and amount signs. Review possible duplicates and charges that may still be pending before importing.',
     ], command: 'import',
   },
+  {
+    id: 'unsupported-bank', group: 'Getting started', title: 'What if I can’t find my bank?',
+    aliases: 'bank not listed unavailable unsupported missing institution plaid alternative',
+    exactAliases: ['can’t find my bank', 'cannot find my bank', 'bank not supported', 'unsupported bank', 'bank unavailable',
+      'bank not listed', 'bank isn’t listed', 'bank isn’t supported'],
+    paragraphs: [
+      'Download a CSV, OFX, QFX, QBO or CAMT.053 statement from your bank and choose Import transactions. File imports are free. Choose the existing account that matches the statement, or add a manual account if it’s missing.',
+      'Review the transactions and possible duplicates before importing. If you already subscribe to the separate paid SimpleFIN Bridge service, you can check whether it’s available in Import.',
+    ], command: 'import',
+  },
+
   {
     id: 'simplefin', group: 'Getting started', title: 'Can I use another service if Plaid misses my bank?',
     aliases: 'simple fin simplefin bridge bank feed alternate bank connector other bank provider',
@@ -75,7 +86,7 @@ const help: readonly GuideTopic[] = [
   {
     id: 'bank-return', group: 'Accounts and activity', title: 'What if bank sign-in was interrupted?',
     aliases: 'plaid timed out stuck stalled failed expired authorization connection lost duplicate connections returning',
-    exactAliases: ['different bank', 'can’t find my bank', 'check bank connections', 'lost bank connection'],
+    exactAliases: ['different bank', 'check bank connections', 'lost bank connection'],
     paragraphs: [
       'Choose Review bank connections or open Settings → Banks → Bank connections. Choose Check bank connections and look for the bank in your list. An earlier attempt can still finish after you check. If the bank appears, check its sync status before trying again.',
       'Use Continue to connect a different bank only for a different institution. Connecting the same bank twice can create duplicate accounts.',

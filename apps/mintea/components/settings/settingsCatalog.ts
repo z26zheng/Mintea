@@ -70,6 +70,7 @@ export type SettingsDestination = {
   path: Href;
   icon: ComponentProps<typeof Ionicons>['name'];
   keywords: string;
+  exactAliases?: readonly string[];
 };
 
 export const familyLinks = [
@@ -88,7 +89,10 @@ const exportLink = {
 export const dataLinks = [
   { id: 'holdings', label: 'Investment holdings', detail: 'Track quantities, prices and cost basis.', path: '/holdings', icon: 'bar-chart-outline', keywords: 'portfolio investing positions stocks returns performance time weighted dietz external cash flows' },
   { id: 'duplicates', label: 'Review duplicate accounts', detail: 'Compare possible matches and review merge history.', path: '/account/duplicates', icon: 'copy-outline', keywords: 'merge history duplicate' },
-  { id: 'import', label: 'Import transactions', detail: 'Preview a statement and review possible duplicates.', path: '/import', icon: 'cloud-upload-outline', keywords: 'csv upload statement file' },
+  { id: 'import', label: 'Import transactions', detail: 'Review a statement file or check SimpleFIN availability.', path: '/import',
+    icon: 'cloud-upload-outline', keywords: 'csv upload bank statement file ofx qfx qbo quickbooks quick books web connect camt camt053 camt.053.001.08 camt.053.001.10 iso 20022 xml simplefin simple fin bridge',
+    exactAliases: ['t find bank', 'cannot find bank', 'bank not supported', 'unsupported bank', 'bank unavailable',
+      'bank not listed', 'bank isn t listed', 'bank isn t supported'] },
   exportLink,
 ] as const satisfies readonly SettingsDestination[];
 
@@ -115,7 +119,7 @@ export type SettingsResult = {
 } & ({ topic: SettingsTopic } | { path: Href });
 
 const destinations = (section: SettingsSection, links: readonly SettingsDestination[]): SettingsResult[] =>
-  links.map(({ id, icon, keywords, label, detail, path }) => ({ id, icon, keywords, label, detail, path, section }));
+  links.map((link) => ({ ...link, section }));
 
 const searchIndex: SettingsResult[] = [
   ...(Object.keys(settingsTopics) as SettingsTopic[]).map((topic) => ({

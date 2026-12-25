@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react';
 import { AppState, Keyboard, Platform, Pressable, Text, useWindowDimensions, View } from 'react-native';
-import { useIsFocused, useRouter } from 'expo-router';
+import { useIsFocused, useNavigation, useRoute, useRouter } from 'expo-router';
 import { randomUUID } from 'expo-crypto';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -25,6 +25,7 @@ import { SimplefinConnection, SimplefinStatementActions, simplefinAccountLabel, 
 import type { SimplefinPreviewAccount, SimplefinSnapshot } from '../../lib/simplefin';
 import { Button, Card, ErrorNotice, IconBadge, ModalHeader, Screen, SegmentedControl } from '../../components/ui';
 import { useDraftExit } from '../../components/useDraftExit';
+import type { StatementDestinationSuggestion } from '../../lib/accountAccess';
 import { useStatementSetup } from '../../lib/accountAccessBoundary';
 import { accountChoiceLabel } from '../../lib/accountDisambiguation';
 import { useAuth } from '../../lib/auth';
@@ -120,13 +121,16 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   cleared: boolean; retirePreview: (interrupted: boolean) => void;
 }) {
   const router = useRouter();
+  const navigation = useNavigation();
+  const { key: routeKey } = useRoute();
+  const { isCurrentSession } = useAuth();
   const openModal = useRouteModal();
   const dismiss = useDismiss('/(tabs)/settings');
   const queryClient = useQueryClient();
   const accounts = useQuery({ ...accountsQuery(client), refetchOnMount: 'always', refetchOnWindowFocus: 'always' });
   const accountQualifiers = useAccountDisambiguation(accounts.data, readerId, profileUnavailable ? undefined : householdId);
   const focused = useIsFocused();
-  const { receipt, revision, scope, monitor } = useStatementSetup();
+  const { receipt, revision, scope, monitor, statementDestination } = useStatementSetup();
   // A new account rotates the entire financial cache and remounts this form.
   // Read only the source setup from this route. Rebuild all posting decisions.
   const savedSetup = receipt.statementAfterSetup(readerId, householdId, revision, scope);
@@ -136,6 +140,14 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   const [bridge, setBridge] = useState<{ account: SimplefinPreviewAccount; snapshot: SimplefinSnapshot } | null>(null);
   const [bridgeBusy, setBridgeBusy] = useState(false);
   const [accountId, setAccountId] = useState<string | null>(null);
+  const [accountSuggestion, setAccountSuggestion] = useState<StatementDestinationSuggestion>();
+  useEffect(() => {
+    if (!focused || profileUnavailable || !scope || !isCurrentSession()) return;
+    const stack = navigation.getState();
+    if (!stack || stack.routes[stack.index]?.key !== routeKey) return;
+    const suggestion = statementDestination.take(stack.routes[stack.index - 1]?.key, readerId, householdId, revision, sessionScope);
+    if (suggestion) setAccountSuggestion(suggestion);
+  }, [focused, profileUnavailable, scope, isCurrentSession, navigation, routeKey, statementDestination, readerId, householdId, revision, sessionScope]);
   const [pickingAccount, setPickingAccount] = useState(false);
   const [pickingSource, setPickingSource] = useState(false);
   const [sourceChange, setSourceChange] = useState<SourceChange | null>(null);
@@ -272,10 +284,22 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   const selectedLabel = selected ? accountChoiceLabel(selected, accountQualifiers) : '';
   const currency = selected?.currency;
   const bankAccountLabel = bridge ? 'manual bank account or card' : bankStatement?.accountType === 'credit-card' ? 'credit card' : 'bank account';
-  const bankDestinationError = bankStatement && selected && (currency !== bankStatement.currency ||
-    (bankStatement.format === 'simplefin' ? !acceptsSimplefinStatement(selected, readerId, bankStatement.currency)
-      : selected.type !== (bankStatement.accountType === 'bank' ? 'depository' : 'credit')))
+  const acceptsStatement = (account: AccountRow) => !bankStatement || (account.currency === bankStatement.currency &&
+    (bankStatement.format === 'simplefin' ? acceptsSimplefinStatement(account, readerId, bankStatement.currency)
+      : account.type === (bankStatement.accountType === 'bank' ? 'depository' : 'credit')));
+  const bankDestinationError = bankStatement && selected && !acceptsStatement(selected)
     ? `Choose a ${bankStatement.currency} ${bankAccountLabel} for this statement.` : null;
+  const suggestedAccount = accountSuggestion && focused && !bridge && !selected && !profileUnavailable &&
+    accountSuggestion.revision === revision && accountSuggestion.sessionScope === sessionScope &&
+    accounts.isSuccess && accounts.isFetchedAfterMount && !accounts.isFetching && !accounts.isPaused && !accounts.isPlaceholderData
+    ? destinationAccounts.find((account) => account.id === accountSuggestion.accountId &&
+      account.owner_user_id === readerId && csvImportDestinationIdentity(account) === accountSuggestion.destinationIdentity &&
+      acceptsStatement(account)) : undefined;
+  const liveSuggestedAccount = useRef<AccountRow | undefined>(undefined);
+  useLayoutEffect(() => {
+    liveSuggestedAccount.current = suggestedAccount;
+    return () => { liveSuggestedAccount.current = undefined; };
+  }, [suggestedAccount]);
   const header = source?.grid[0];
   const detected = useMemo(() => detectColumns(header ?? []), [header]);
   const sourceAccounts = useMemo(() => source ? csvSourceAccounts(source.grid, columns) : null, [source, columns]);
@@ -284,6 +308,9 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   const { dateOrder, amountSign, amountFormat } = formats.get(resolvedSourceValue) ?? {};
   const selectedSource = sourceAccounts?.groups.find(({ value }) => value === resolvedSourceValue);
   const multiSource = (sourceAccounts?.groups.length ?? 0) > 1;
+  const unassignedGuidance = sourceAccounts?.missingAccountDetails
+    ? 'Each row needs the account number as shown in Rocket Money, the account name, and the institution. Re-export or correct the CSV using verified details, then choose it again.'
+    : undefined;
   const sourceLabel = selectedSource ? csvSourceAccountLabel(selectedSource) : undefined;
   const sourceName = sourceLabel && selectedSource && sourceAccounts &&
     sourceAccounts.groups.some((group) => group !== selectedSource && csvSourceAccountLabel(group) === sourceLabel)
@@ -579,6 +606,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
 
   function selectDestination(account: AccountRow) {
     if (activeRequest.current) return;
+    setAccountSuggestion(undefined);
     const destination = { id: account.id, name: account.name, currency: account.currency, identity: csvImportDestinationIdentity(account) };
     if (account.id === accountId && (!previousDestination || previousDestination.identity === destination.identity)) return;
     statementRequest.current = null;
@@ -805,7 +833,8 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
             input: {
               ...(previous ?? input),
               bankStatement: {
-                format: bankStatement.format, readerId, requestId: randomUUID(),
+                // QuickBooks Web Connect uses the existing OFX receipt format.
+                format: bankStatement.format === 'qbo' ? 'ofx' : bankStatement.format, readerId, requestId: randomUUID(),
                 ...(previous ? { previousRequestId: previous.bankStatement.requestId } : {}),
                 destination: previous?.bankStatement.destination ?? {
                   name, owner_user_id, household_id, visibility, type, is_manual, plaid_item_id, plaid_account_id,
@@ -874,6 +903,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
             <CsvImportChecklist key={source?.revision} groups={sourceAccounts.groups} mappings={mappings} headingRef={focus.target('file')}
               qualifiers={accountQualifiers}
               accounts={accounts.isSuccess && !accounts.isPaused ? importable : []} unassigned={sourceAccounts.unassigned}
+              unassignedGuidance={unassignedGuidance}
               selected={resolvedSourceValue} onSelect={selectSource} busy={busy} />
           ) : null}
           {done ? (
@@ -926,7 +956,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                       <SectionHeading title={bridge ? 'SimpleFIN preview' : 'Statement file'} headingRef={multiSource ? undefined : focus.target('file')}
                         detail={bridgeLabel ?? (bankStatement ? `${camtCurrency ? 'CAMT.053' : bankStatement.format.toUpperCase()} · ${bankStatement.currency} ${bankAccountLabel}`
                           : source ? maskCsvAccountText(source.name, sourceNumber)
-                            : 'Choose a CSV, OFX, QFX or CAMT.053 statement.')} />
+                            : 'Choose a CSV, OFX, QFX, QuickBooks Web Connect (.qbo) or CAMT.053 statement.')} />
                     </View>
                   </View>
                   {bridgeActions ?? <Button ref={focus.target('picker')} label={source ? 'Choose another file' : 'Choose statement file'} variant={source ? 'secondary' : 'primary'} onPress={chooseFile} loading={choosingFile} disabled={run.isPending || bridgeBusy} />}
@@ -973,6 +1003,14 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                   )}
                   {reusableDestination ? <Button label={`Use previous destination: ${accountChoiceLabel(reusableDestination, accountQualifiers)}`} variant="ghost"
                     disabled={busy || accounts.isFetching} onPress={() => selectDestination(reusableDestination)} /> : null}
+                  {suggestedAccount ? (
+                    <Button label={`Use ${accountChoiceLabel(suggestedAccount, accountQualifiers)}`} variant="secondary" disabled={busy}
+                      onPress={() => {
+                        const current = monitor.getSnapshot();
+                        if (!busy && navigation.isFocused() && isCurrentSession() && current.status === 'ready' &&
+                            current.revision === revision && liveSuggestedAccount.current === suggestedAccount) selectDestination(suggestedAccount);
+                      }} />
+                  ) : null}
                   {overlapKey ? (
                     <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: acknowledgedOverlap === overlapKey, disabled: busy }}
                       aria-checked={acknowledgedOverlap === overlapKey}
@@ -992,11 +1030,18 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                   <SectionHeading title="Source account" detail={camtCurrency ? `This statement lists one ${camtCurrency} bank account. Choose the account where these transactions originally posted.`
                     : bankStatement ? `This statement lists one ${bankAccountLabel} in ${bankStatement.currency}. Check that it belongs to the destination you chose.` : sourceAccounts
                     ? soleSource !== undefined ? 'All rows identify the same source account.'
-                      : `Choose which rows to use from ${maskCsvAccountText(header?.[sourceAccounts.column]?.trim() ?? '', sourceNumber)
-                        || `column ${sourceAccounts.column + 1}`}.`
+                      : sourceAccounts.groups.length === 0 ? undefined
+                        : `Choose which rows to use from ${maskCsvAccountText(header?.[sourceAccounts.column]?.trim() ?? '', sourceNumber)
+                          || `column ${sourceAccounts.column + 1}`}.`
                     : 'Map a source account column if this CSV contains more than one account.'} />
+                  {sourceAccounts && sourceAccounts.unassigned > 0 ? (
+                    <Text className={detailText}>
+                      {`${sourceAccounts.unassigned.toLocaleString()} ${sourceAccounts.unassigned === 1 ? 'line is' : 'lines are'} excluded because the source account is unclear.${unassignedGuidance ? ` ${unassignedGuidance}` : ''}`}
+                    </Text>
+                  ) : null}
                   {sourceAccounts ? sourceAccounts.groups.length === 0 ? (
-                    <ErrorNotice message="This column has no readable account values. Check the column mapping." />
+                    <ErrorNotice message={unassignedGuidance ? 'No rows can be assigned to an account.'
+                      : 'This column has no readable account values. Check the column mapping.'} />
                   ) : sourceAccounts.groups.every(({ ambiguous }) => ambiguous) ? (
                     <ErrorNotice message="This source value combines different accounts. Edit the column mapping or split the CSV by account." />
                   ) : (
@@ -1218,7 +1263,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
           )}
         </View>
       ) : (
-        <View className="px-5 py-8"><SectionHeading title="Open Mintea on the web" detail="The web app can read CSV, OFX, QFX and CAMT.053 statements." /></View>
+        <View className="px-5 py-8"><SectionHeading title="Open Mintea on the web" detail="The web app reads CSV, OFX, QFX, QuickBooks Web Connect (.qbo) and CAMT.053 statements." /></View>
       )}
       <View className="px-4 pb-8 md:px-7">
         {accounts.isError ? <ErrorNotice message="Could not verify accounts for overlap review." onRetry={() => accounts.refetch()} /> : null}

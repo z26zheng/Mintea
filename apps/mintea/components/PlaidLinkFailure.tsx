@@ -25,7 +25,7 @@ export function PlaidStatementHelp() {
         expanded={expanded} onPress={() => setExpanded(!expanded)} />
       {expanded ? (
         <View className="gap-2 rounded-xl border border-ink-200 p-3 dark:border-ink-700">
-          <Text className={detail}>Download a CSV, OFX, QFX or CAMT.053 statement from your bank and import it for free.</Text>
+          <Text className={detail}>Download a CSV, OFX, QFX, QBO or CAMT.053 statement from your bank and import it for free.</Text>
           <Text className={detail}>{statementAccountGuidance}</Text>
           <Button label="Import a statement" variant="secondary"
             onPress={(event) => open('/import', event.currentTarget, () => trigger.current)} />

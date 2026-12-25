@@ -10,6 +10,7 @@ import { formatMoney } from '../packages/core/src/domain/money.ts';
 import * as overview from '../apps/mintea/lib/overview.ts';
 import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
 import { verifiedOutcomeAccount } from '../apps/mintea/lib/accountAccess.ts';
+import { reviewRemovedAccountsCommand, searchWorkspaceCommands } from '../apps/mintea/lib/workspaceCommands.ts';
 
 const file = new URL('../apps/mintea/app/(tabs)/accounts.tsx', import.meta.url);
 const { outputText } = ts.transpileModule(readFileSync(file, 'utf8'), {
@@ -133,7 +134,7 @@ function accountsPage(rows, width = 390, fontScale = 1) {
     setOnline(value) { online = value; },
     setFocused(value) { focused = value; },
     openFromOverview(currency) { params = { currency, fromOverview: '1' }; },
-    openRecoveryFromSearch() { params = { ...params, reviewRemoved: '1' }; },
+    openRecovery(request) { params = { ...params, ...request }; },
   };
 }
 
@@ -279,7 +280,7 @@ test('empty Accounts renders recovery only for the current verified reader and h
 test('search opens the existing account recovery review once without clearing account filters', () => {
   const page = accountsPage([account('Checking'), account('Canadian savings', 'CAD')]);
   page.render().input.onChangeText('Canadian');
-  page.openRecoveryFromSearch();
+  page.openRecovery(searchWorkspaceCommands('Review removed accounts')[0].href.params);
   page.setFocused(false);
   assert.equal(page.render().recovery.onOpenFromSearch, undefined);
   page.setFocused(true);
@@ -293,10 +294,36 @@ test('search opens the existing account recovery review once without clearing ac
   assert.deepEqual(after.rows.map(({ account }) => account.id), ['Canadian savings']);
 });
 
+test('Overview and an authenticated deep link request the same one-time review in empty Accounts', () => {
+  const page = accountsPage([]);
+  const direct = new URL('https://example.test/accounts?reviewRemoved=1');
+  for (const request of [reviewRemovedAccountsCommand.href.params, Object.fromEntries(direct.searchParams)]) {
+    page.openRecovery(request);
+    const opened = page.render().recovery;
+    assert.equal(opened.readerId, 'reader');
+    assert.equal(opened.householdId, 'home');
+    opened.onOpenFromSearch();
+    assert.equal(page.render().recovery.onOpenFromSearch, undefined);
+  }
+  assert.deepEqual(page.visits, [{ reviewRemoved: undefined }, { reviewRemoved: undefined }]);
+  for (const value of ['0', 'true', ['1', '1']]) {
+    page.openRecovery({ reviewRemoved: value });
+    assert.equal(page.render().recovery.onOpenFromSearch, undefined);
+  }
+  assert.equal(page.visits.length, 2);
+});
+
 test('the removed-account review waits for verified household access and can retry a failed check', () => {
   for (const accounts of [[], [account('Checking')]]) {
     const page = accountsPage(accounts);
-    page.openRecoveryFromSearch();
+    page.openRecovery(reviewRemovedAccountsCommand.href.params);
+    for (const profile of [{ isPlaceholderData: true }, { isPaused: true }, {
+      data: { ...page.data.profile, id: 'previous-reader' },
+    }]) {
+      page.reads.profile = profile;
+      assert.equal(page.render().recovery, undefined);
+      assert.deepEqual(page.visits, []);
+    }
     page.reads.profile = { isError: true };
     const failed = page.render();
     assert.equal(failed.recovery, undefined);

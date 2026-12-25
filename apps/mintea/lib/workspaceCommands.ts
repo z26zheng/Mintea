@@ -22,6 +22,14 @@ export const findTransactionCommand: WorkspaceCommand = {
   exactAliases: ['search transactions', 'search activity', 'find activity', 'find transactions', 'find purchase'],
 };
 
+export const reviewRemovedAccountsCommand = {
+  id: 'review-removed-accounts', label: 'Review removed accounts', detail: 'Accounts → Review eligible manual accounts before restoring',
+  icon: 'arrow-undo-outline', href: { pathname: '/(tabs)/accounts', params: { reviewRemoved: '1' } }, keywords: '', exactMatchOnly: true,
+  exactAliases: ['review removed accounts', 'review removed account', 'review deleted accounts', 'recently removed accounts', 'recently removed account',
+    'recover removed account', 'recover removed accounts', 'recover deleted account', 'restore removed account', 'restore deleted account',
+    'recover manual account', 'restore manual account'],
+} as const satisfies WorkspaceCommand;
+
 // This catalog contains only app destinations. A command never runs a mutation.
 export const workspaceCommands: readonly WorkspaceCommand[] = [
   { id: 'add-transaction', label: 'Add transaction', detail: 'Open a new transaction form', icon: 'add-circle-outline', href: '/transaction/new', keywords: 'record enter manual purchase income expense refund transfer', exactAliases: ['record activity', 'add activity', 'record transaction'], quick: true },
@@ -77,11 +85,7 @@ export const workspaceCommands: readonly WorkspaceCommand[] = [
   { id: 'add-account', label: 'Add account manually', detail: 'Open the new account form', icon: 'wallet-outline',
     href: { pathname: '/account/new', params: { recordActivity: '1' } }, keywords: 'new first manual account add balance checking cash loan',
     exactAliases: ['set up first account', 'set up manual account'] },
-  { id: 'review-removed-accounts', label: 'Review removed accounts', detail: 'Accounts → Review eligible manual accounts before restoring', icon: 'arrow-undo-outline',
-    href: { pathname: '/(tabs)/accounts', params: { reviewRemoved: '1' } }, keywords: '', exactMatchOnly: true,
-    exactAliases: ['review removed accounts', 'review removed account', 'review deleted accounts', 'recently removed accounts', 'recently removed account',
-      'recover removed account', 'recover removed accounts', 'recover deleted account', 'restore removed account', 'restore deleted account',
-      'recover manual account', 'restore manual account'] },
+  reviewRemovedAccountsCommand,
   { id: 'add-property', label: 'Add real estate', detail: 'Open the property form', icon: 'home-outline', href: '/account/new-property', keywords: 'new property home valuation mortgage net worth' },
   { id: 'add-bill', label: 'Add bill', detail: 'Open a new bill form', icon: 'calendar-outline',
     href: { pathname: '/(tabs)/bills', params: { fromOverview: 'add' } },
@@ -159,7 +163,11 @@ export const workspaceCommands: readonly WorkspaceCommand[] = [
   { id: 'tags', label: 'Tags', detail: 'Manage tags for activity', icon: 'pricetags-outline', href: '/tags', keywords: 'label tags organize annotate trip project' },
   { id: 'holdings', label: 'Investment holdings', detail: 'Track quantities, prices and cost basis', icon: 'bar-chart-outline', href: '/holdings', keywords: 'stocks investments portfolio positions shares securities returns performance time weighted dietz external cash flows lot lots purchases cost basis allocation gains' },
   { id: 'duplicates', label: 'Review duplicate accounts', detail: 'Compare possible matches and review merge history', icon: 'copy-outline', href: '/account/duplicates', keywords: 'duplicate merge history compare accounts' },
-  { id: 'import', label: 'Import transactions', detail: 'Review a bank file or open SimpleFIN', icon: 'cloud-upload-outline', href: '/import', keywords: 'import csv ofx qfx camt camt053 camt.053.001.08 camt.053.001.10 iso 20022 xml simplefin simple fin bridge bank feed bank statement bank file upload statement file spreadsheet transactions switch from monarch money rocket rocketmoney mint apple card' },
+  { id: 'import', label: 'Import transactions', detail: 'Review a statement file or check SimpleFIN availability',
+    icon: 'cloud-upload-outline', href: '/import',
+    keywords: 'import csv ofx qfx qbo quickbooks quick books web connect camt camt053 camt.053.001.08 camt.053.001.10 iso 20022 xml simplefin simple fin bridge bank feed bank statement bank file upload statement file spreadsheet transactions switch from monarch money rocket rocketmoney mint apple card',
+    exactAliases: ['t find bank', 'cannot find bank', 'bank not supported', 'unsupported bank', 'bank unavailable',
+      'bank not listed', 'bank isn t listed', 'bank isn t supported'] },
   { id: 'export', label: 'Export data', detail: 'Open account and transaction exports', icon: 'download-outline', href: '/export', keywords: 'export csv download statement spreadsheet accounts transactions' },
   { id: 'archive', label: 'Download a JSON archive', detail: 'Review a portable data archive', icon: 'archive-outline', href: '/export/archive', keywords: 'archive data export json download backup portability' },
   { id: 'help', label: 'Help', detail: 'Answers about accounts, totals and sign-in', icon: 'help-circle-outline', href: '/help',

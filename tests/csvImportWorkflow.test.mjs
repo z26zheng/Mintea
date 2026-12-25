@@ -15,7 +15,8 @@ import { withRequestDeadline } from '../apps/mintea/lib/requestDeadline.ts';
 import * as exitHistory from '../apps/mintea/lib/transactionEditorExit.ts';
 import * as webRecovery from '../apps/mintea/lib/webSignInRecovery.ts';
 import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
-import { accountAccessFingerprint, createAccountFormReceipt } from '../apps/mintea/lib/accountAccess.ts';
+import { accountAccessFingerprint, createAccountFormReceipt, createStatementDestinationSetup } from '../apps/mintea/lib/accountAccess.ts';
+import { webConnectBank, webConnectBankRow } from './support/webConnect.mjs';
 
 const account = {
   id: 'manual-checking', name: 'Travel checking', currency: 'USD', type: 'depository', is_manual: true,
@@ -53,7 +54,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
   const receipt = createAccountFormReceipt();
   const scope = () => accountAccessFingerprint('reader', [{ user_id: 'reader', household_id: 'home', role: 'owner' }],
     accounts.filter((row) => row.household_id === 'home').map((row) => ({ plaid_item_id: null, ...row })));
-  const setup = { receipt, revision: 0, scope: scope(), monitor: {
+  const setup = { receipt, statementDestination: createStatementDestinationSetup(), revision: 0, scope: scope(), monitor: {
     getSnapshot: () => ({ revision: setup.revision, status: 'ready' }),
     verifyAfterReturn: async () => {},
   } };
@@ -62,6 +63,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
   let removeGuard;
   let readerId = 'reader';
   let sessionScope = {};
+  let previousRoute = 'activity';
   let workflowKey;
   let pending = false;
   let failed = false;
@@ -91,7 +93,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
   const opener = {};
   const profile = { isSuccess: true, data: { id: 'reader', household_id: 'home', timezone: 'America/Los_Angeles' }, refetch() {} };
   const tree = { isSuccess: true, data: [], refetch() {} };
-  const accountRead = { isSuccess: true, data: accounts, refetch() {} };
+  const accountRead = { isSuccess: true, isFetchedAfterMount: true, data: accounts, refetch() {} };
   const render = (type, props, key) => {
     // React coerces keys to strings. A collision between the preview and
     // category editor can leave previous totals and rows mounted on screen.
@@ -129,7 +131,10 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
     useRef: (current) => react.useState({ current })[0],
   };
   const dismiss = () => depart(['dismiss']);
-  const navigation = { canGoBack: () => false, dispatch: (action) => depart(['dispatch', action]) };
+  const navigation = {
+    canGoBack: () => false, dispatch: (action) => depart(['dispatch', action]), isFocused: () => true,
+    getState: () => previousRoute == null ? undefined : ({ index: 1, routes: [{ key: previousRoute }, { key: 'import' }] }),
+  };
   const common = {
     react,
     'react/jsx-runtime': { jsx: render, jsxs: render, Fragment: 'Fragment' },
@@ -201,7 +206,11 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
     '../../components/useDraftExit': draftExit,
     '../../components/ui': Object.fromEntries(['Button', 'Card', 'ErrorNotice', 'IconBadge', 'ModalHeader', 'Screen', 'SegmentedControl']
       .map((name) => [name, name])),
-    '../../lib/auth': { useAuth: () => ({ client: {}, session: readerId ? { user: { id: readerId } } : null, sessionScope }) },
+    '../../lib/auth': { useAuth: () => {
+      const currentSession = sessionScope;
+      return { client: {}, session: readerId ? { user: { id: readerId } } : null, sessionScope,
+        isCurrentSession: () => Boolean(readerId && currentSession === sessionScope) };
+    } },
     '../../lib/accountDisambiguation': accountDisambiguation,
     '../../lib/useAccountDisambiguation': { useAccountDisambiguation: (accounts, viewerId, householdId) =>
       accountDisambiguation.distinguishAccounts(accounts ?? [], new Map(), { viewerId, householdId }) },
@@ -282,6 +291,13 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
     reload() { return browser.dispatchEvent(new Event('beforeunload', { cancelable: true })); },
     pauseRefresh(promise) { queryRefresh = promise; },
     choose: (result) => { nextFile = result; },
+    suggestDestination(account, origin = 'account-detail', preceding = origin) {
+      previousRoute = preceding;
+      setup.statementDestination.remember({
+        accountId: account.id, householdId: account.household_id, viewer: readerId, revision: setup.revision,
+        sessionScope, originatingRoute: origin, destinationIdentity: checklist.csvImportDestinationIdentity(account),
+      });
+    },
     replaceReader(next) {
       readerId = next;
       sessionScope = {};
@@ -464,7 +480,7 @@ test('switching indistinguishable SimpleFIN accounts preserves the selected posi
   assert.deepEqual(view.requests[1].approval.approved, [2]);
 });
 
-test('OFX and QFX use the reviewed import path and require confirmation for the matching destination', async () => {
+test('OFX, QFX and XML QBO card statements require confirmation and preserve reviewed duplicate choices', async () => {
   const card = { ...account, id: 'private-card', type: 'credit' };
   const wrong = { ...card, id: 'other-currency', currency: 'EUR' };
   const otherCard = { ...card, id: 'second-card' };
@@ -473,9 +489,12 @@ test('OFX and QFX use the reviewed import path and require confirmation for the 
     <STMTTRN><DTPOSTED>20261223083000[-8:PST]</DTPOSTED><TRNAMT>-12.75</TRNAMT><FITID>fixture-charge</FITID><NAME>Tea shop</NAME></STMTTRN>
     <STMTTRN><DTPOSTED>20261224</DTPOSTED><TRNAMT>4.50</TRNAMT><FITID>fixture-return</FITID><NAME>Return</NAME></STMTTRN>
     </BANKTRANLIST></CCSTMTRS></CCSTMTTRNRS></CREDITCARDMSGSRSV1></OFX>`;
-  for (const [platform, format] of [['web', 'ofx'], ['ios', 'qfx'], ['android', 'qfx']]) {
+  for (const [platform, format] of [['web', 'ofx'], ['ios', 'qfx'], ['android', 'qfx'], ['web', 'qbo'], ['ios', 'qbo'], ['android', 'qbo']]) {
     const view = workflow([account, wrong, card, otherCard], statement, { width: 390, fontScale: 1 }, platform);
-    view.choose({ format, name: `1111222233334444.${format}`, text });
+    const content = format === 'qbo' ? text.replace('<OFX>',
+      '<?xml version="1.0" encoding="UTF-8"?>\n<?OFX OFXHEADER="200" VERSION="203" SECURITY="NONE"?>\n' +
+      '<OFX><SIGNONMSGSRSV1><SONRS><STATUS><CODE>0</CODE></STATUS><INTU.BID>99999</INTU.BID></SONRS></SIGNONMSGSRSV1>') : text;
+    view.choose({ format, name: `1111222233334444.${format}`, text: content });
     await view.show().button('Choose statement file').onPress();
     const first = view.show();
     assert.equal(first.section('Statement file').detail, `${format.toUpperCase()} · USD credit card`);
@@ -501,7 +520,7 @@ test('OFX and QFX use the reviewed import path and require confirmation for the 
     confirmed.button('Preview import').onPress();
     const input = view.requests.at(-1).input;
     assert.equal(input.accountId, 'private-card');
-    assert.equal(input.bankStatement.format, format);
+    assert.equal(input.bankStatement.format, format === 'qbo' ? 'ofx' : format);
     assert.equal(input.bankStatement.destination.type, 'credit');
     assert.equal(input.bankStatement.destination.visibility, 'private');
     assert.doesNotMatch(JSON.stringify(input), /fixture-charge|fixture-return|1111222233334444/);
@@ -513,6 +532,69 @@ test('OFX and QFX use the reviewed import path and require confirmation for the 
     view.show().button('Import 1 transaction').onPress();
     assert.deepEqual(view.requests.at(-1).approval.approved, [refund.line]);
     assert.equal(view.requests.at(-1).input.bankStatement.requestId, input.bankStatement.requestId);
+  }
+});
+
+test('legacy Web Connect bank statements use the OFX receipt and keep account references local', async () => {
+  const cad = { ...account, id: 'cad-checking', currency: 'CAD' };
+  const view = workflow([account, cad]);
+  view.backend.accounts = async (_client, id) => [account, cad].filter((destination) => destination.id === id);
+  assert.match(view.show().section('Statement file').detail, /QuickBooks Web Connect \(\.qbo\)/);
+  const privateFile = '004455667788.QBO';
+  view.choose({ format: 'qbo', name: privateFile, text: webConnectBank() });
+  await view.show().button('Choose statement file').onPress();
+  assert.equal(view.show().section('Statement file').detail, 'QBO · CAD bank account');
+  view.show().accountPicker.onSelect(account);
+  assert.match(view.show().error.message, /Choose a CAD bank account/);
+  assert.equal(view.show().singleAccount.disabled, true);
+  view.show().accountPicker.onSelect(cad);
+  view.show().singleAccount.onPress();
+  view.show().button('Preview import').onPress();
+  const { input } = view.requests.at(-1);
+  assert.equal(input.bankStatement.format, 'ofx');
+  assert.equal(input.accountId, 'cad-checking');
+  assert.equal(input.currency, 'CAD');
+  assert.equal(input.bankStatement.destination.visibility, 'private');
+  assert.deepEqual(input.rows.map(({ date, amountCents, description, originalDescription }) =>
+    [date, amountCents, description, originalDescription]),
+    [['2026-12-23', -1234, 'Maple market', 'Maple market · Acct [removed] routing [removed]']]);
+  assert.doesNotMatch(JSON.stringify(input) + view.show().text,
+    /0044[ -]?5566[ -]?7788|001122334|synthetic-intuit-user|synthetic-request|web-connect-synthetic-charge|99999/);
+
+  const plan = { rows: input.rows, toImport: input.rows, duplicates: [], possibleMatches: [], pendingMatches: [] };
+  await view.complete({ plan, imported: 0, changed: false });
+  view.show().button('Import 1 transaction').onPress();
+  assert.equal(view.requests.at(-1).input, input);
+  view.backend.import = async () => { throw new Error('Reply lost'); };
+  await view.runRequest();
+  assert.match(view.show().error.message, /Reply lost/);
+  view.show().button('Check for imported rows').onPress();
+  assert.equal(view.requests.at(-1).input, input);
+  assert.equal(view.requests.at(-1).approval, undefined);
+  await view.complete({ plan: { ...plan, toImport: [], duplicates: plan.rows }, imported: 0, changed: false, statementSaved: true });
+  assert.match(view.show().text, /selected row now has an exact match.*This check added no transactions/);
+  assert.equal(view.show().button('Import 1 transaction'), undefined);
+});
+
+test('QBO rejects mislabeled, malformed, multi-account, investment and oversized transaction lists before review', async () => {
+  const oversized = webConnectBank(Array.from({ length: csv.CSV_IMPORT_ROW_LIMIT + 1 }, (_, index) =>
+    webConnectBankRow.replace('web-connect-synthetic-charge', `fixture-charge-${index}`)).join('\n'));
+  for (const [text, expected] of [
+    ['Date,Description,Amount\n2026-12-23,Not an OFX file,-12.34', /incomplete or malformed/],
+    [webConnectBank().replace('</BANKTRANLIST>', ''), /incomplete or malformed/],
+    [webConnectBank().replace('</STMTRS>', '</STMTRS><STMTRS/>'), /more than one statement/],
+    [webConnectBank().replace('BANKMSGSRSV1', 'INVSTMTMSGSRSV1'), /Investment, pending and correction files are unsupported/],
+    [webConnectBank().replace('<CURDEF>CAD', '<CURDEF>JPY'), /unsupported currency/],
+    [oversized, /too many transactions/],
+  ]) {
+    const view = workflow();
+    view.choose({ format: 'qbo', name: 'private-004455667788.qbo', text });
+    await view.show().button('Choose statement file').onPress();
+    const blocked = view.show();
+    assert.match(blocked.error.message, expected);
+    assert.doesNotMatch(blocked.error.message + blocked.text, /private-004455667788|synthetic-intuit-user/);
+    assert.equal(blocked.button('Preview import'), undefined);
+    assert.deepEqual(view.requests, []);
   }
 });
 
@@ -884,6 +966,69 @@ test('CSV offers only available two-decimal ledgers, including linked accounts',
   assert.equal(workflow([{ ...account, household_id: 'previous' }]).show().button('Add manual account'), undefined);
 });
 
+test('Import shows the originating account only as an explicit choice after a fresh account read', async () => {
+  const linked = { ...account, id: 'linked', name: 'Everyday checking', is_manual: false, plaid_item_id: 'bank' };
+  for (const os of ['web', 'ios', 'android']) {
+    const view = workflow([account, linked], statement, undefined, os);
+    view.suggestDestination(linked);
+    view.accountRead.isFetching = true;
+    view.show();
+    assert.equal(view.show().button('Use Everyday checking'), undefined);
+    view.accountRead.isFetching = false;
+    const before = view.show();
+    assert.equal(before.accountPicker.selectedId, null);
+    assert.ok(before.button('Choose statement file'));
+    assert.ok(before.button('Choose account'));
+    assert.deepEqual(view.requests, []);
+    before.button('Use Everyday checking').onPress();
+    const selected = view.show();
+    assert.equal(selected.accountPicker.selectedId, linked.id);
+    assert.equal(selected.button('Use Everyday checking'), undefined);
+    assert.ok(selected.button('Choose statement file'));
+    assert.deepEqual(view.requests, []);
+  }
+});
+
+test('an unrelated route, invalidated access or a replacement sign-in retires the suggestion', () => {
+  for (const retire of [
+    (view) => view.suggestDestination(account, 'account-detail', 'activity'),
+    (view) => view.suggestDestination(account, 'account-detail', null),
+    (view) => view.rotateAccess(),
+    (view) => { view.profile.data = { ...view.profile.data, household_id: 'new-home' }; },
+    (view) => view.replaceReader('another-reader'),
+    (view) => { view.replaceReader(null); view.show(); view.replaceReader('reader'); },
+  ]) {
+    const view = workflow();
+    view.suggestDestination(account);
+    retire(view);
+    view.show();
+    const result = view.show();
+    assert.equal(result.button('Use Travel checking'), undefined);
+    assert.deepEqual(view.requests, []);
+  }
+});
+
+test('a hidden, changed or signed-out destination cannot be used by a stale suggestion press', () => {
+  for (const change of [
+    (view) => { view.accountRead.data = [{ ...account, is_hidden: true }]; view.show(); },
+    (view) => { view.accountRead.data = [{ ...account, currency: 'CAD' }]; view.show(); },
+    (view) => view.rotateAccess(),
+    (view) => view.replaceReader(null),
+  ]) {
+    const view = workflow();
+    view.suggestDestination(account);
+    view.show();
+    const button = view.show().button('Use Travel checking');
+    assert.ok(button);
+    change(view);
+    button.onPress();
+    view.show();
+    const after = view.show();
+    assert.equal(after.accountPicker?.selectedId ?? null, null);
+    assert.deepEqual(view.requests, []);
+  }
+});
+
 test('a first CSV stays open through account setup and requires an explicit destination before preview', async () => {
   for (const os of ['web', 'ios', 'android']) {
     const accounts = [];
@@ -1209,6 +1354,7 @@ test('detailed Rocket Money preview separates reused account numbers and explain
   assert.equal(view.show().section('Statement file').headingRef, undefined);
   assert.deepEqual(checklist.groups.map(({ institution, count }) => [institution, count]), [['Harbor Bank', 1], ['Maple Bank', 1]]);
   assert.equal(checklist.unassigned, 2);
+  assert.match(checklist.unassignedGuidance, /Re-export or correct the CSV using verified details/);
   checklist.onSelect(checklist.groups[0]);
   assert.equal(view.focus.at(-1), 'destination');
   assert.equal(view.show().section('Destination account').headingRef, 'destination');
@@ -1231,6 +1377,39 @@ test('detailed Rocket Money preview separates reused account numbers and explain
   assert.deepEqual(view.requests[0].input.rows, [
     { line: 2, date: '2026-12-16', amountCents: -1927, description: 'Groceries', originalDescription: 'POS MARKET' },
   ]);
+});
+
+test('detailed Rocket Money import requires explicit selection when rows lack account details', async () => {
+  const header = 'Date,Original Date,Account Type,Account Name,Account Number,Institution Name,Name,Amount,Description';
+  const complete = '12/16/2026,12/14/2026,checking,Checking,9981,Harbor Bank,Market,19.27,POS MARKET';
+  const incomplete = '12/17/2026,12/15/2026,checking,Checking,9981,,Market,-4.70,POS REFUND';
+  const view = workflow([account], [header, complete, incomplete].join('\n'));
+  await view.show().button('Choose statement file').onPress();
+  const picked = view.show();
+  assert.match(picked.text, /1 line is excluded because the source account is unclear/);
+  assert.match(picked.text, /Re-export or correct the CSV using verified details/);
+  assert.equal(picked.preview, undefined);
+  picked.button('Choose source account').onPress();
+  const { sourcePicker } = view.show();
+  assert.deepEqual(sourcePicker.groups.map(({ institution, count }) => [institution, count]), [['Harbor Bank', 1]]);
+  sourcePicker.onSelect(sourcePicker.groups[0]);
+  view.show().accountPicker.onSelect(account);
+  view.show().control('positive-outflow').onChange('positive-outflow');
+  const review = view.show();
+  assert.deepEqual(review.preview.unassigned, [{ line: 3, reason: 'Missing account details needed to distinguish this source' }]);
+  assert.equal(review.button('Preview import').disabled, false);
+  review.button('Preview import').onPress();
+  assert.deepEqual(view.requests[0].input.rows.map(({ line }) => line), [2]);
+
+  const blocked = workflow([account], [header, incomplete].join('\n'));
+  await blocked.show().button('Choose statement file').onPress();
+  const noSources = blocked.show();
+  assert.match(noSources.text, /1 line is excluded because the source account is unclear/);
+  assert.match(noSources.text, /Re-export or correct the CSV using verified details/);
+  assert.equal(noSources.error.message, 'No rows can be assigned to an account.');
+  assert.equal(noSources.button('Choose source account'), undefined);
+  assert.equal(noSources.button('Preview import'), undefined);
+  assert.equal(blocked.requests.length, 0);
 });
 
 test('the transaction preview and receipt mask repeated card numbers and identify the selected source', async () => {

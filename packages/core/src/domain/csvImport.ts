@@ -361,30 +361,25 @@ export function csvSourceAccounts(grid: string[][], mapping: ColumnMapping) {
   const numberColumn = isCsvAccountNumberHeader(headings[column]!) ? column : headings.findIndex(isCsvAccountNumberHeader);
   const institutionColumn = headings.findIndex((name) => INSTITUTION_HEADERS.includes(name));
   const protectedIdentifier = detected.accountId === column;
-  const useRocketAccountDetails = !protectedIdentifier && headings[column] === 'account number' &&
-    headings.includes('original date') && headings.includes('account type') &&
-    nameColumn !== -1 && institutionColumn !== -1 && Boolean(statementNames(headings));
+  const rocketNumberColumn = headings.indexOf('account number');
+  const rocketNameColumn = headings.indexOf('account name');
+  const rocketInstitutionColumn = headings.indexOf('institution name');
+  const requiresRocketAccountDetails = !protectedIdentifier && rocketNumberColumn !== -1 &&
+    headings.includes('original date') && headings.includes('account type') && Boolean(statementNames(headings));
   const readSource = (cells: readonly string[]) => cells.length === header.length && cells[column]?.trim() ? cells[column] : undefined;
-  function rocketIdentity(cells: readonly string[], value: string) {
-    const name = cells[nameColumn]?.trim();
-    const institution = cells[institutionColumn]?.trim();
-    return name && institution ? JSON.stringify([value, name, institution]) : undefined;
-  }
-  const rocketSources = new Map<string, Set<string>>();
-  if (useRocketAccountDetails) {
-    for (const cells of body) {
-      const value = readSource(cells);
-      const identity = value ? rocketIdentity(cells, value) : undefined;
-      if (!value || !identity) continue;
-      const identities = rocketSources.get(value) ?? new Set<string>();
-      identities.add(identity);
-      rocketSources.set(value, identities);
-    }
+  function rocketAccountDetails(cells: readonly string[]) {
+    const number = cells[rocketNumberColumn];
+    const name = cells[rocketNameColumn]?.trim();
+    const institution = cells[rocketInstitutionColumn]?.trim();
+    return number?.trim() && name && institution ? [number, name, institution] : undefined;
   }
   function sourceValue(cells: readonly string[]) {
     const value = readSource(cells);
-    // An incomplete row cannot be assigned when its number identifies two accounts.
-    return value && (rocketSources.get(value)?.size ?? 0) > 1 ? rocketIdentity(cells, value) : value;
+    if (!value || !requiresRocketAccountDetails) return value;
+    // A masked number can refer to an account with no other rows in the file.
+    const details = rocketAccountDetails(cells);
+    if (!details) return undefined;
+    return column === rocketNumberColumn ? JSON.stringify(details) : value;
   }
   // A protected ID already identifies the account. Other selections must
   // agree with every available name, masked number and institution.
@@ -392,10 +387,12 @@ export function csvSourceAccounts(grid: string[][], mapping: ColumnMapping) {
   const qualifiers = headings.flatMap((name, index) => identityHeaders.has(name) || isCardNumberHeader(name) ? [index] : []);
   const values = new Map<string, { labels: Map<number, Set<string>>; count: number }>();
   let unassigned = 0;
+  let missingAccountDetails = 0;
   for (const cells of body) {
     const value = sourceValue(cells);
     if (value === undefined) {
       unassigned++;
+      if (requiresRocketAccountDetails && cells.length === header.length && !rocketAccountDetails(cells)) missingAccountDetails++;
       continue;
     }
     const group = values.get(value) ?? { labels: new Map<number, Set<string>>(), count: 0 };
@@ -421,7 +418,7 @@ export function csvSourceAccounts(grid: string[][], mapping: ColumnMapping) {
       ...(institution ? { institution } : {}), ...(accountNumber ? { accountNumber } : {}),
       ...(ambiguous ? { ambiguous: true } : {}) };
   });
-  return { column, groups, unassigned, sourceValue };
+  return { column, groups, unassigned, missingAccountDetails, sourceValue };
 }
 
 /** Only an unambiguous, fully assigned single-source statement may be selected automatically. */
@@ -795,19 +792,36 @@ export function buildImportRows(
   }
 
   const accountScope = hasHeader ? csvSourceAccounts(grid, mapping) : null;
-  const sourceValue = options.sourceAccountValue ?? (accountScope?.groups.length === 1 && !options.requireSourceAccount
+  const sourceValue = options.sourceAccountValue ?? (accountScope?.groups.length === 1 && !options.requireSourceAccount && !accountScope.missingAccountDetails
     ? accountScope.groups[0]!.value : undefined);
   const selectedSource = accountScope?.groups.find(({ value }) => value === sourceValue);
+  const unassignedProblems: RowProblem[] = [];
+  const scopedRows = body.flatMap((cells, index) => {
+    const line = options.lines?.[index + offset - 1] ?? index + offset;
+    if (!accountScope) return [{ cells, line }];
+    const rowSource = accountScope.sourceValue(cells);
+    if (rowSource === undefined) {
+      const reason = cells.length !== header?.length ? ROW_WIDTH_PROBLEM
+        : cells[accountScope.column]?.trim() ? 'Missing account details needed to distinguish this source'
+          : 'The mapped source account cell is blank';
+      unassignedProblems.push({ line, reason });
+      return [];
+    }
+    return rowSource === sourceValue ? [{ cells, line }] : [];
+  });
   if ((!accountScope && options.sourceAccountValue !== undefined) ||
     (accountScope && (!selectedSource || selectedSource.ambiguous))) {
     const groupCount = accountScope?.groups.length ?? 0;
     const reason = selectedSource?.ambiguous ? 'This source value matches multiple account names, numbers, or institutions. Choose a column that separates them or split the CSV by account.'
       : !accountScope ? 'Choose a source account column for this selection.'
       : groupCount > 1 ? 'This file contains more than one account. Choose a source account to import.'
-        : groupCount ? 'Choose the source account to import.' : 'The source account column has no usable account values.';
+        : groupCount ? 'Choose the source account to import.'
+          : accountScope.missingAccountDetails ? 'No rows in this Rocket Money file can be assigned to an account.'
+            : 'The source account column has no usable account values.';
     return {
       rows: [], problems: [{ line: options.lines?.[0] ?? 1, reason }], fileProblem: reason,
       dateOrder: null, dateOrderAssumed: false,
+      ...(unassignedProblems.length ? { unassignedProblems } : {}),
     };
   }
   const isMinteaExport = isMinteaTransactionExport(header ?? []);
@@ -822,19 +836,6 @@ export function buildImportRows(
       ? [{ column, field: sourceFieldHeaders[heading]! }] : []);
   const linkedTransferColumn = isMinteaExport ? normalized.indexOf('linked transfer') : -1;
   const sourceText = (raw: string) => (isMinteaExport ? minteaExportText(raw) : raw).trim();
-  const unassignedProblems: RowProblem[] = [];
-  const scopedRows = body.flatMap((cells, index) => {
-    const line = options.lines?.[index + offset - 1] ?? index + offset;
-    if (!accountScope) return [{ cells, line }];
-    const rowSource = accountScope.sourceValue(cells);
-    if (rowSource === undefined) {
-      const reason = cells.length !== header?.length ? ROW_WIDTH_PROBLEM
-        : cells[accountScope.column]?.trim() ? 'Missing account details needed to distinguish this source'
-          : 'The mapped source account cell is blank';
-      unassignedProblems.push({ line, reason });
-    }
-    return rowSource === sourceValue ? [{ cells, line }] : [];
-  });
   const sourceScope = accountScope ? {
     selected: scopedRows.length, otherAccounts: body.length - scopedRows.length - accountScope.unassigned,
     unassigned: accountScope.unassigned,

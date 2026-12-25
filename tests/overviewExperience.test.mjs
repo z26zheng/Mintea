@@ -27,6 +27,7 @@ import * as modalRouteFocus from '../apps/mintea/lib/modalRouteFocus.ts';
 import * as todayBalanceStatus from '../apps/mintea/lib/todayBalanceStatus.ts';
 import * as deadlines from '../apps/mintea/lib/requestDeadline.ts';
 import { focusNativeSetting } from '../apps/mintea/components/settings/nativeSettingsFocus.ts';
+import { reviewRemovedAccountsCommand, searchWorkspaceCommands } from '../apps/mintea/lib/workspaceCommands.ts';
 
 const account = (id, extra = {}) => ({ id, name: id, currency: 'USD', include_in_net_worth: true, is_asset: true, type: 'depository', ...extra });
 const pass = ({ children }) => children;
@@ -860,7 +861,7 @@ test('Plaid offers a free statement route and gates setup while an exchange save
     assert.equal(actions.get('Can’t find your bank?').expanded, false);
     assert.equal(actions.has('Import a statement'), false);
     actions.get('Can’t find your bank?').onPress();
-    assert.match(render({ beforeLink, statementHelp: true }), /CSV, OFX, QFX or CAMT\.053.*for free.*existing account that matches the statement.*Import a statement/);
+    assert.match(render({ beforeLink, statementHelp: true }), /CSV, OFX, QFX, QBO or CAMT\.053.*for free.*existing account that matches the statement.*Import a statement/);
     assert.equal(actions.get('Can’t find your bank?').expanded, true);
     const statementOpener = {};
     actions.get('Import a statement').onPress({ currentTarget: statementOpener });
@@ -1146,12 +1147,14 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   };
   const native = {
     Platform: { OS: 'web' }, Keyboard: { dismiss: empty },
-    View: ({ className, onLayout, onKeyUp, children, ref }) => {
+    View: ({ className, onLayout, onKeyUp, children, ref, dataSet }) => {
       if (ref) ref.current = {};
       if (onKeyUp && className === 'gap-2 pb-3 sm:pb-5') dismissOptions = onKeyUp;
       if (className?.includes('justify-between gap-[4px]')) controlRows.push(children);
       if (className?.includes('gap-y-3 pt-4')) return createElement('header', { 'data-overview-toolbar': true }, children);
       if (className === 'gap-3 sm:gap-5' && onLayout) measureContent = onLayout;
+      if (dataSet?.overviewGrid) return createElement('section', { 'data-overview-grid': dataSet.overviewGrid }, children);
+      if (dataSet?.overviewCard) return createElement('div', { 'data-overview-card': dataSet.overviewCard }, children);
       if (className?.startsWith('gap-3 sm:gap-5 flex-row items-')) return createElement('section', { 'data-overview-row': 'side-by-side' }, children);
       if (className === 'gap-3 sm:gap-5 ') return createElement('section', { 'data-overview-row': 'stacked' }, children);
       return children;
@@ -1228,6 +1231,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     '../../components/settings/nativeSettingsFocus': { focusNativeSetting },
     '../../lib/recentManualAccountRemovals': removalQueries,
     '../../lib/todayBalanceStatus': todayBalanceStatus,
+    '../../lib/workspaceCommands': { reviewRemovedAccountsCommand },
     '../../lib/overview': overview, '../../lib/overviewLayout': overviewLayout, '../../lib/useInlineFocus': inline,
     '../../lib/useIosDismissalRecovery': { useIosDismissalRecovery: (attempt, cancel) => {
       historyDismissal = attempt ? () => cancel(attempt) : null;
@@ -1415,7 +1419,9 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   assert.match(recovery, /Add an account.*Review removed accounts.*Add manual account/);
   assert.doesNotMatch(recovery, /Private recovered checking|Add your first account/);
   actions.get('Review removed accounts')();
-  assert.equal(routes.pop(), '/(tabs)/accounts');
+  const reviewRoute = routes.pop();
+  assert.deepEqual(reviewRoute, { pathname: '/(tabs)/accounts', params: { reviewRemoved: '1' } });
+  assert.deepEqual(reviewRoute, searchWorkspaceCommands('Review removed accounts')[0]?.href);
   for (const unconfirmed of [{ isPending: true }, { ...returning, isPaused: true }, { ...returning, isPlaceholderData: true }]) {
     reads['recent-manual-account-removals'] = unconfirmed;
     const pending = render();
@@ -1574,6 +1580,84 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     measureContent({ nativeEvent: { layout: { width: 358 } } });
     assert.match(render(), /Balance chart.*Recent activity.*Groceries.*December budget.*December cash flow/);
     reads.activity = emptyRead;
+  });
+
+  await context.test('wide Overview pairs cash flow with bills when a verified balance has no chart history', () => {
+    const previousActivity = reads.activity;
+    const previousChart = reads.chart;
+    const previousReports = reads.reports;
+    const closingDay = { date: reportingDate, balanceCoverage: null };
+    const purchases = Array.from({ length: 5 }, (_, index) => ({
+      ...purchase, id: `row-${index}`, description: `Purchase ${index + 1}`,
+    }));
+    reads.activity = successful({ pages: [{ transactions: purchases, nextPage: null }] });
+    reads.reports = successful({ transactions: purchases, categories: [], groups: [] });
+    reads.chart = successful([closingDay]);
+    width = 1240;
+    render();
+    measureContent({ nativeEvent: { layout: { width: 932 } } });
+    const cardOrder = (markup) => [...markup.matchAll(/data-overview-card="([^"]+)"/g)].map(([, name]) => name);
+    const summary = render();
+    assert.match(summary, /data-overview-grid="summary"/);
+    assert.deepEqual(cardOrder(summary), ['trend', 'activity', 'cash', 'bills', 'budget', 'goal', 'spending']);
+    assert.match(summary, /Purchase 3/);
+    assert.doesNotMatch(summary, /Purchase 4|Purchase 5/);
+    assert.equal(actions.has('See all, Recent activity'), true);
+
+    reads.chart = successful([{ ...closingDay, balanceCoverage: { netWorth: { coveredAccounts: 1, recordedAccounts: 1 } } }]);
+    const recorded = render();
+    assert.match(recorded, /data-overview-grid="default"/);
+    assert.deepEqual(cardOrder(recorded), overviewLayout.visibleOverviewCards(overviewLayout.DEFAULT_OVERVIEW));
+    assert.match(recorded, /Purchase 5/);
+
+    reads.chart = { ...successful([closingDay]), isPlaceholderData: true };
+    assert.doesNotMatch(render(), /data-overview-grid="summary"/);
+    reads.chart = successful([closingDay]);
+    fontScale = 2;
+    assert.doesNotMatch(render(), /data-overview-grid=/);
+    fontScale = 1;
+    width = 390;
+    measureContent({ nativeEvent: { layout: { width: 358 } } });
+    assert.doesNotMatch(render(), /data-overview-grid=/);
+    reads.activity = previousActivity;
+    reads.chart = previousChart;
+    reads.reports = previousReports;
+  });
+
+  await context.test('an empty linked bank offers reviewed Import only for a verified usable destination', () => {
+    const previousAccounts = reads.accounts;
+    const previousActivity = reads.activity;
+    const [manual] = previousAccounts.data;
+    const linked = { ...manual, id: 'linked-checking', is_manual: false, plaid_item_id: 'bank' };
+    reads.accounts = successful([linked]);
+    reads.activity = successful({ pages: [{ transactions: [], nextPage: null }] });
+    assert.match(render(), /Wait for any bank sync to finish before importing the same dates.*existing account.*review possible duplicates.*Import transactions/);
+    assert.equal(buttons.get('Import transactions').disabled, false);
+    actions.get('Import transactions')();
+    assert.equal(routes.pop(), '/import');
+    refreshing = true;
+    render();
+    assert.equal(buttons.get('Import transactions').disabled, true);
+    actions.get('Import transactions')();
+    assert.equal(routes.includes('/import'), false);
+    reads.accounts = successful([manual, linked]);
+    render();
+    assert.equal(buttons.get('Import transactions').disabled, false);
+    refreshing = false;
+
+    for (const unusable of [
+      { ...linked, owner_user_id: 'other', visibility: 'family' },
+      { ...linked, currency: 'JPY' }, { ...linked, is_hidden: true }, { ...linked, type: 'investment' },
+      { ...linked, household_id: 'different-home' },
+    ]) {
+      reads.accounts = successful([unusable]);
+      assert.doesNotMatch(render(), /Import transactions|Wait for any bank sync/);
+    }
+    reads.accounts = successful([linked]);
+    reads.activity = { ...reads.activity, isPlaceholderData: true };
+    assert.doesNotMatch(render(), /Import transactions|Wait for any bank sync/);
+    reads.accounts = previousAccounts;
+    reads.activity = previousActivity;
   });
 
   reads.activity = successful({ pages: [{ transactions: [purchase], nextPage: null }] });
@@ -2212,19 +2296,25 @@ test('the first-visit artwork is one static decorative vector with light and dar
   assert.match(render(), /stop-color="#DBF8E9"/);
 });
 
-test('the empty activity prompt needs a settled empty page and a usable manual ledger', () => {
+test('the empty activity prompt needs a settled empty page and an owned eligible ledger for Import', () => {
   const first = account('checking', { is_manual: true, owner_user_id: 'self' });
   const input = { verified: true, page: { transactions: [], nextPage: null }, accounts: [first], viewer: 'self' };
-  assert.deepEqual(overviewEmptyActivity(input), { canImport: true, hasLinkedLedger: false, firstManualCurrency: 'USD' });
+  assert.deepEqual(overviewEmptyActivity(input), { canImportManual: true, canImportLinked: false,
+    hasLinkedLedger: false, firstManualCurrency: 'USD' });
   assert.equal(overviewEmptyActivity({ ...input, verified: false }), null);
   assert.equal(overviewEmptyActivity({ ...input, page: undefined }), null);
   assert.equal(overviewEmptyActivity({ ...input, page: { transactions: [{ id: 'posted' }], nextPage: null } }), null);
   assert.equal(overviewEmptyActivity({ ...input, page: { transactions: [], nextPage: 1 } }), null);
-  assert.deepEqual(overviewEmptyActivity({ ...input, accounts: [first, account('plaid', { plaid_item_id: 'connection' })] }),
-    { canImport: true, hasLinkedLedger: true, firstManualCurrency: undefined });
+  const linked = account('plaid', { plaid_item_id: 'connection', is_manual: false, type: 'depository', owner_user_id: 'self' });
+  assert.deepEqual(overviewEmptyActivity({ ...input, accounts: [first, linked] }),
+    { canImportManual: true, canImportLinked: true, hasLinkedLedger: true, firstManualCurrency: undefined });
+  assert.deepEqual(overviewEmptyActivity({ ...input, accounts: [linked] }),
+    { canImportManual: false, canImportLinked: true, hasLinkedLedger: true, firstManualCurrency: undefined });
+  assert.deepEqual(overviewEmptyActivity({ ...input, accounts: [{ ...linked, owner_user_id: 'other' }] }),
+    { canImportManual: false, canImportLinked: false, hasLinkedLedger: true, firstManualCurrency: undefined });
   for (const change of [{ type: 'real_estate' }, { owner_user_id: 'other' }, { is_hidden: true }]) {
     assert.deepEqual(overviewEmptyActivity({ ...input, accounts: [{ ...first, ...change }] }),
-      { canImport: false, hasLinkedLedger: false, firstManualCurrency: undefined });
+      { canImportManual: false, canImportLinked: false, hasLinkedLedger: false, firstManualCurrency: undefined });
   }
 });
 

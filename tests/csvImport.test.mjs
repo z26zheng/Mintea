@@ -997,6 +997,9 @@ test('a detailed Rocket Money-shaped export keeps renamed merchants and bank sta
     '12/17/2026,12/16/2026,checking,Main checking,9981,Example Bank,,,31.00,ONLINE CARD PAYMENT,Credit Card Payment,',
   ].join('\n'));
   const columns = detectColumns(grid[0]);
+  const scope = csvSourceAccounts(grid, columns);
+  assert.equal(scope.groups.length, 1);
+  assert.equal(defaultCsvSourceAccount(scope), scope.groups[0].value);
   const result = buildImportRows(grid, columns, { currency: 'USD', amountSign: 'positive-outflow' });
   assert.equal(result.dateOrder, 'mdy');
   assert.deepEqual(result.rows.map(({ date, amountCents, description, originalDescription, transferCandidate }) =>
@@ -1031,10 +1034,45 @@ test('detailed Rocket Money files distinguish the same account number across ins
   assert.deepEqual(purchase.sourceScope, { selected: 1, otherAccounts: 1, unassigned: 1 });
   const refund = buildImportRows(grid, columns, { ...options, sourceAccountValue: maple.value });
   assert.deepEqual(refund.rows.map(({ date, amountCents }) => [date, amountCents]), [['2026-12-17', 470]]);
+});
 
-  const oneSource = [grid[0], grid[1], grid[3]];
-  assert.equal(defaultCsvSourceAccount(csvSourceAccounts(oneSource, columns)), '9981');
-  assert.equal(buildImportRows(oneSource, columns, { ...options, sourceAccountValue: '9981' }).rows.length, 2);
+test('a detailed Rocket Money file keeps incomplete rows separate even when only one source has complete details', () => {
+  const { grid, lines } = parseCsvFile([
+    'Date,Original Date,Account Type,Account Name,Account Number,Institution Name,Name,Custom Name,Amount,Description,Category,Note',
+    '12/16/2026,12/14/2026,checking,Main checking,9981,Harbor Bank,Market,Groceries,19.27,POS MARKET,Groceries,"first\nsecond"',
+    '12/17/2026,12/16/2026,checking,Main checking,9981,,Market,,-4.70,MISSING INSTITUTION,Groceries,',
+    '12/18/2026,12/17/2026,checking,Other checking,9981,,Market,,-3.24,ALSO MISSING INSTITUTION,Groceries,',
+    '12/19/2026,12/18/2026,checking,,9981,Harbor Bank,Market,,-7.45,MISSING NAME,Groceries,',
+    '12/20/2026,12/19/2026,checking,Main checking,,Harbor Bank,Market,,-2.08,MISSING NUMBER,Groceries,',
+  ].join('\n'));
+  const columns = detectColumns(grid[0]);
+  const options = { currency: 'USD', amountSign: 'positive-outflow', lines };
+  const scope = csvSourceAccounts(grid, columns);
+  assert.deepEqual(scope.groups.map(({ institution, count }) => [institution, count]), [['Harbor Bank', 1]]);
+  assert.equal(scope.unassigned, 4);
+  assert.equal(scope.missingAccountDetails, 4);
+  assert.equal(defaultCsvSourceAccount(scope), undefined);
+  const unselected = buildImportRows(grid, columns, options);
+  assert.deepEqual(unselected.rows, []);
+  assert.match(unselected.fileProblem, /Choose the source account/);
+  assert.deepEqual(unselected.unassignedProblems.map(({ line }) => line), [4, 5, 6, 7]);
+
+  const selected = buildImportRows(grid, columns, { ...options, sourceAccountValue: scope.groups[0].value });
+  assert.deepEqual(selected.rows.map(({ line }) => line), [2]);
+  assert.deepEqual(selected.sourceScope, { selected: 1, otherAccounts: 0, unassigned: 4 });
+  assert.deepEqual(selected.unassignedProblems, unselected.unassignedProblems);
+
+  const alternateColumns = { ...columns, sourceAccount: grid[0].indexOf('Account Name') };
+  const alternate = buildImportRows(grid, alternateColumns, { ...options, sourceAccountValue: 'Main checking' });
+  assert.deepEqual(alternate.rows.map(({ line }) => line), [2]);
+  assert.deepEqual(alternate.sourceScope, selected.sourceScope);
+
+  const incomplete = [grid[0], ...grid.slice(2)];
+  assert.deepEqual(csvSourceAccounts(incomplete, columns).groups, []);
+  const blocked = buildImportRows(incomplete, columns, { ...options, lines: [lines[0], ...lines.slice(2)] });
+  assert.deepEqual(blocked.rows, []);
+  assert.match(blocked.fileProblem, /No rows in this Rocket Money file can be assigned/);
+  assert.deepEqual(blocked.unassignedProblems, selected.unassignedProblems);
 });
 
 test('sign suggestions require a recognizable provider heading and an intact nominated amount mapping', () => {
