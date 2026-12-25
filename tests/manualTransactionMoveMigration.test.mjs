@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
+import { release as currentRelease } from '../scripts/verify-production-readiness.mjs';
 import { asUser, card, cash, home, linked, member, outsider, otherHome, owner, rows, scenario } from './support/household.mjs';
 
 async function manualAccount(db, { accountOwner = owner, household = home, visibility = 'private',
@@ -152,8 +153,15 @@ test('upgrade keeps committed move receipts and rejects legacy pending and retir
   await rows(db, 'insert into retired_manual_transaction_moves (transaction_id, request_id) values ($1,$2)', [waiting.id, retired]);
   await rows(db, 'update mintea_deploy.backend set revision = $1 where singleton', ['a'.repeat(40)]);
 
-  await install();
-  assert.deepEqual(await rows(db, 'select contract, revision from mintea_deploy.backend'), [{ contract: '20261225141500', revision: null }]);
+  const release = () => rows(db, 'select contract, revision from mintea_deploy.backend');
+  let checkedMoveUpgrade = false;
+  await install(async (path) => {
+    if (path !== '20261225143000_bound_manual_transaction_moves.sql') return;
+    assert.deepEqual(await release(), [{ contract: '20261225141500', revision: null }]);
+    checkedMoveUpgrade = true;
+  });
+  assert.equal(checkedMoveUpgrade, true);
+  assert.deepEqual(await release(), [{ contract: currentRelease, revision: null }]);
   assert.equal(await checkMove(db, moved, target, committed), 'moved');
   assert.equal(await move(db, moved, target, committed), moved.id);
   assert.equal((await entry(db, moved.id)).account_id, wallet);
