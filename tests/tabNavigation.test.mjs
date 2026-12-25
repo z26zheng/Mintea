@@ -28,13 +28,14 @@ function load(file, modules, document, globals = {}) {
   return exports;
 }
 
-function keyboardNavigation(os, compact = true, { width = compact ? 390 : 1100, height = 850, fontScale = 1, session, insets } = {}) {
+function keyboardNavigation(os, compact = true, { width = compact ? 390 : 1100, height = 850, fontScale = 1, session, insets, unread = 0 } = {}) {
   const events = new EventEmitter();
   const remembered = [];
   const searchLauncher = { id: 'workspace-search-launcher' };
   let keyboardVisible = false;
   let editing = false;
   let edge = null;
+  let webTextScale = 1;
   const refs = [];
   let refIndex = 0;
   let commit;
@@ -50,8 +51,11 @@ function keyboardNavigation(os, compact = true, { width = compact ? 390 : 1100, 
     react: {
       useId: () => 'sidebar-links',
       useRef: (initial) => refs[refIndex++] ??= { current: initial },
-      useState: (initial) => initial === null ? [edge, (value) => { edge = value; }]
-        : [editing, (value) => { editing = value; }],
+      useState(initial) {
+        if (initial === null) return [edge, (value) => { edge = value; }];
+        if (typeof initial === 'number') return [webTextScale, (value) => { webTextScale = value; }];
+        return [editing, (value) => { editing = value; }];
+      },
       useEffect: (effect) => { commit = effect; },
       useSyncExternalStore: (listen, read) => {
         commit = () => listen(() => { changes++; });
@@ -66,7 +70,7 @@ function keyboardNavigation(os, compact = true, { width = compact ? 390 : 1100, 
     '@expo/vector-icons/Ionicons': { default: 'Icon' },
     '@tanstack/react-query': { useQuery: () => ({ data: [] }) },
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0, ...insets }) },
-    '@mintea/core': { countUnreadNotifications: () => 0, notificationsQuery: () => ({}) },
+    '@mintea/core': { countUnreadNotifications: () => unread, notificationsQuery: () => ({}) },
     '../lib/appDestinations': appDestinations,
     '../lib/choiceKeyboard': {},
     '../lib/routeModal': { useRememberRouteModal: () => (...args) => remembered.push(args) },
@@ -101,6 +105,24 @@ function keyboardNavigation(os, compact = true, { width = compact ? 390 : 1100, 
     listeners: (name) => events.listenerCount(name),
     get changes() { return changes; },
   };
+}
+
+function findNavigationNode(root, matches) {
+  if (Array.isArray(root)) {
+    for (const child of root) {
+      const found = findNavigationNode(child, matches);
+      if (found) return found;
+    }
+    return undefined;
+  }
+  if (!root?.props) return undefined;
+  return matches(root) ? root : findNavigationNode(root.props.children, matches);
+}
+
+function measureNavigationRem(tree, width) {
+  const probe = findNavigationNode(tree, ({ props }) => props.testID === 'navigation-text-scale');
+  assert.equal(probe.props['aria-hidden'], true);
+  probe.props.onLayout({ nativeEvent: { layout: { width } } });
 }
 
 test('signed-in sidebars place Profile outside the destinations at ordinary laptop heights', () => {
@@ -531,15 +553,96 @@ test('native navigation and Screen reserve the right window inset once for each 
 });
 
 test('compact navigation reserves the same icon space and gives the selected destination a visible pill', () => {
-  const nav = keyboardNavigation('web');
-  const links = nav.render('accounts').props.children.map(({ props }) => props.children.props);
-  for (const link of links) {
-    const [icon, label] = link.children;
-    assert.match(icon.props.className, /h-7 w-11 max-w-full/);
-    assert.equal(icon.props.className.includes('bg-mint-100/70'), link['aria-current'] === 'page');
-    assert.equal(label.props.maxFontSizeMultiplier, 2);
-    assert.equal(label.props.numberOfLines, 2);
+  for (const os of ['web', 'ios', 'android']) {
+    const nav = keyboardNavigation(os);
+    const links = nav.render('accounts').props.children.map(({ props }) => props.children.props);
+    for (const link of links) {
+      const [icon, label] = link.children;
+      assert.match(icon.props.className, os === 'web' ? /h-\[28px\] w-\[44px\] max-w-full/ : /h-7 w-11 max-w-full/);
+      assert.match(link.className, /min-h-\[54px\]/);
+      assert.equal(icon.props.className.includes('bg-mint-100/70'), link['aria-current'] === 'page');
+      assert.equal(label.props.style.fontSize, os === 'web' ? undefined : 11);
+      assert.equal(label.props.maxFontSizeMultiplier, os === 'web' ? undefined : 2);
+      assert.equal(label.props.numberOfLines, os === 'web' ? undefined : 2);
+    }
   }
+});
+
+test('browser text zoom reflows the compact links in place and keeps the unread dot private', () => {
+  for (const [width, height, rem, expectedBasis] of [
+    [320, 530, 16, Array(5).fill('basis-[3.1875rem]')],
+    [320, 530, 32, ['basis-[33%]', 'basis-[33%]', 'basis-[33%]', 'basis-1/2', 'basis-1/2']],
+    [280, 530, 32, Array(5).fill('basis-1/2')],
+    [660, 340, 32, Array(5).fill('basis-[3.5625rem]')],
+  ]) {
+    const nav = keyboardNavigation('web', true, { width, height, unread: 173 });
+    measureNavigationRem(nav.render('bills'), rem);
+    const tree = nav.render('bills');
+    assert.match(tree.props.className, /flex-row .*flex-wrap/);
+    assert.deepEqual(tree.props.children.map(({ props }) => props.href), appDestinations.phone.map(appDestinations.destinationHref));
+    const controls = tree.props.children.map(({ props }) => props.children.props);
+    assert.deepEqual(controls.map(({ className }) => className.split(' ').find((token) => token.startsWith('basis-'))), expectedBasis);
+    assert.deepEqual(controls.map(({ children }) => children[1].props.children), ['Home', 'Accounts', 'Activity', 'Budget', 'More']);
+    for (const control of controls) {
+      assert.ok(control.children[1].props.className.includes(width < 360 ? 'text-[0.625rem]' : 'text-[0.6875rem]'));
+      assert.match(control.children[1].props.className, /\[overflow-wrap:normal\]/);
+      assert.equal(control.children.length, 3);
+      assert.equal(control.children[2], null);
+    }
+    const more = controls.at(-1);
+    assert.equal(more['aria-current'], 'location');
+    assert.equal(more.accessibilityLabel, 'More, 173 unread notifications');
+    assert.equal(more.children[0].props.children.props.children[2].props['aria-hidden'], true);
+  }
+});
+
+test('browser text zoom makes room for whole rail and sidebar labels with lower links still in the scroll region', () => {
+  for (const [width, height, defaultWidth, zoomedWidth, labelSize] of [
+    [900, 390, 100, 148, 'text-[0.6875rem]'],
+    [1280, 720, 236, 328, 'text-[0.9375rem]'],
+  ]) {
+    const nav = keyboardNavigation('web', false, { width, height, session: { user: { id: 'reader' } }, unread: 173 });
+    const original = nav.render('settings');
+    assert.equal(original.props.style.width, defaultWidth);
+    measureNavigationRem(original, 32);
+    const zoomed = nav.render('settings');
+    assert.equal(zoomed.props.style.width, zoomedWidth);
+    const children = zoomed.props.children.filter(Boolean);
+    const pages = children.find(({ type }) => type.name === 'SidebarPages');
+    assert.equal(pages.props.pageOverlap, 112);
+    assert.equal(children.at(-1).props.compact, true);
+    const [scroll] = nav.pages(children).props.children;
+    assert.equal(scroll.type, 'ScrollView');
+    const settingsHref = appDestinations.destinationHref(destinations.find(({ route }) => route === 'settings'));
+    for (const href of ['/(tabs)/accounts', '/(tabs)/transactions', '/holdings', '/help', settingsHref]) {
+      const link = findNavigationNode(scroll, (node) => node.type === 'Link' &&
+        (typeof href === 'string' ? node.props.href === href : node.props.href.pathname === href.pathname));
+      assert.ok(link);
+      const [, label] = link.props.children.props.children;
+      assert.ok(label.props.className.includes(labelSize));
+      assert.equal(label.props.style.fontSize, undefined);
+      assert.equal(label.props.numberOfLines, undefined);
+    }
+    const alerts = findNavigationNode(scroll, (node) => node.type === 'Link' && node.props.href === '/(tabs)/notifications').props.children.props;
+    assert.equal(alerts.accessibilityLabel, 'Alerts, 173 unread notifications');
+    assert.equal(alerts.children[2]?.props.children, width === 900 ? undefined : '99+');
+  }
+});
+
+test('a short zoomed rail reserves height for scrolling before offering its pager', () => {
+  const nav = keyboardNavigation('web', false, { width: 900, height: 344, session: { user: { id: 'reader' } } });
+  measureNavigationRem(nav.render(), 32);
+  const children = nav.render().props.children.filter(Boolean);
+  const page = () => nav.pages(children).props;
+  const scroll = () => page().children[0].props;
+  const pager = () => page().children[1];
+  const layout = (height) => ({ nativeEvent: { layout: { height } } });
+  page().onLayout(layout(210));
+  scroll().onContentSizeChange(148, 700);
+  assert.equal(pager(), null);
+  page().onLayout(layout(250));
+  assert.match(pager().props.accessibilityLabel, /Scroll down/);
+  assert.ok(pager().props.className.split(' ').includes('web:!min-h-[44px]'));
 });
 
 test('native phone navigation announces More as selected while showing a secondary tab', () => {
