@@ -9,10 +9,13 @@ import { createPushEnrollment, PUSH_CHANNEL, PUSH_ID, type PushBinding } from '.
 const bindingKey = 'mintea.native-push.binding';
 const installationKey = 'mintea.native-push.installation';
 const deviceOnly = { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY };
-const expoProject = process.env.EXPO_PUBLIC_MINTEA_PUSH_PROJECT_ID;
-const boundProject = Constants.easConfig?.projectId ?? Constants.expoConfig?.extra?.eas?.projectId;
-export const pushProjectId = process.env.EXPO_PUBLIC_MINTEA_NATIVE_PUSH === 'true' &&
-  expoProject && PUSH_ID.test(expoProject) && expoProject === boundProject &&
+// The package check validates these embedded values. Metro may run in a
+// different environment from native prebuild, so it must not decide enrollment.
+const extra = Constants.expoConfig?.extra;
+const expoProject: unknown = extra?.nativePushProjectId;
+const boundProject = Constants.easConfig?.projectId;
+export const pushProjectId = typeof expoProject === 'string' && PUSH_ID.test(expoProject) &&
+  expoProject === extra?.eas?.projectId && (boundProject == null || expoProject === boundProject) &&
   Constants.executionEnvironment !== ExecutionEnvironment.StoreClient ? expoProject : null;
 
 export async function withPushTimeout<T>(request: (signal: AbortSignal) => PromiseLike<T>): Promise<T> {
