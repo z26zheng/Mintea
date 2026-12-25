@@ -136,6 +136,38 @@ test('short numeric CAMT references cannot pass into a description attached to a
     ['2026-03-01', 'Market107', '4.50', 'EUR']);
 });
 
+test('one-digit CAMT references match whole numeric runs, including across entries', () => {
+  for (const tag of ['NtryRef', 'AcctSvcrRef']) {
+    const row = credit.replace('<AcctSvcrRef>fixture-credit-ref</AcctSvcrRef>', `<${tag}>7</${tag}>`);
+    for (const label of ['Market7', '7Market', 'Café７', 'Market7 Foods', 'Market7 - 1']) {
+      assert.throws(() => read(statement(row.replace('Neighborhood Market', label))), /no usable transaction description/);
+    }
+    assert.equal(read(statement(row.replace('Neighborhood Market', 'Market107'))).grid[1][1], 'Market107');
+  }
+  assert.throws(() => read(statement(credit.replace('Neighborhood Market', 'Market7') +
+    debit.replace('private-trace', '7'))), /no usable transaction description/);
+});
+
+test('short CAMT references embedded in a merchant name never become the preview label', () => {
+  for (const [reference, narration] of [
+    ['AB7', 'MarketAB7'], ['AB7', 'Market A-B7'], ['A7', 'MARKETa７'], ['7B', '7-B Market'],
+    ['7B2', 'Market 7b2 Grocer'], ['Å7', 'Cafe A\u030a-7'], ['AB7', 'Shop AB7 Spring'],
+    ['YZ', 'MarketYZ'], ['XYZ', 'Market X-Y-Z'],
+  ]) {
+    const row = credit.replace('<AcctSvcrRef>fixture-credit-ref</AcctSvcrRef>', `<NtryRef>${reference}</NtryRef>`)
+      .replace('Neighborhood Market', narration);
+    assert.throws(() => read(statement(row)), /no usable transaction description/);
+  }
+  // Do not let a numeric prefix displace a mixed reference in the index.
+  const row = debit.replace('fixture-debit-ref', '7').replace('private-trace', '7B')
+    .replace('Garden &amp; Tea', 'MARKET17B').replace('Tea shop', 'Orchard House');
+  assert.equal(read(statement(row)).grid[1][1], 'Orchard House');
+  const later = debit.replace('fixture-debit-ref', 'AB7');
+  const earlier = credit.replace('Neighborhood Market', 'Market AB-7');
+  assert.throws(() => read(statement(earlier + later)), /no usable transaction description/);
+  assert.throws(() => read(statement(later + earlier)), /no usable transaction description/);
+});
+
 test('CAMT previews a safe fallback when a short reference appears in the payee and transaction memo', () => {
   const entry = debit.replace('fixture-debit-ref', '007')
     .replace('Garden &amp; Tea', 'Market007').replace('Tea shop', 'Market0.07')
