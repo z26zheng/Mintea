@@ -89,7 +89,7 @@ amount, currency and limit. It also leaves activity intact.
 ### During an upgrade
 
 Apply the ordered migrations through backend contract
-`20261224070000`. Check that a [reviewed bill match](P4-recurring-bills.md#confirm-a-posted-payment)
+`20261224080000`. Check that a [reviewed bill match](P4-recurring-bills.md#confirm-a-posted-payment)
 uses one eligible debit once. Change the charge or share the account from
 a second session. The old review must lose its authority, and the account
 balance and transaction must stay unchanged.
