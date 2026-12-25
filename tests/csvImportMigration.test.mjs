@@ -775,12 +775,12 @@ async function setupBankStatementAccount(db) {
 
 async function applyBankStatement(db, data, {
   requestId = id(971), reader = owner, destination = statementAccount, format = 'simplefin',
-  approved = null, possible = null, overrides = null, pending = null,
+  approved = null, possible = null, overrides = null, pending = null, previousRequestId = null,
 } = {}) {
   return (await db.query(`select * from public.import_reviewed_bank_statement(
-    $1,'CAD',$2::jsonb,$3,$4,$5,$6::jsonb,$7::integer[],$8::integer[],$9::integer[],$10::integer[])`,
+    $1,'CAD',$2::jsonb,$3,$4,$5,$6::jsonb,$7::integer[],$8::integer[],$9::integer[],$10::integer[],$11::uuid)`,
   [statementDestination, JSON.stringify(data), format, reader, requestId, JSON.stringify(destination),
-    approved, possible, overrides, pending])).rows[0];
+    approved, possible, overrides, pending, previousRequestId])).rows[0];
 }
 
 test('manual statements review adjacent-day duplicates and same-day lookalikes, with exact Mintea request recovery', () => withDb(async (db) => {
@@ -792,6 +792,7 @@ test('manual statements review adjacent-day duplicates and same-day lookalikes, 
   const data = [statementRow(2, -2000, 'Market'), statementRow(3, -3000, 'Coffee'), statementRow(4, -2500, 'Shop')];
   await asOwner(db);
   const review = await applyBankStatement(db, data);
+  assert.equal(review.statement_saved, false);
   assert.deepEqual(review.new_lines, [4]);
   assert.deepEqual(review.exact_match_lines, []);
   assert.deepEqual(review.possible_match_lines, [2, 3]);
@@ -799,6 +800,7 @@ test('manual statements review adjacent-day duplicates and same-day lookalikes, 
   assert.equal((await applyBankStatement(db, data, approval)).inserted_count, 2);
   assert.equal((await applyBankStatement(db, data, approval)).inserted_count, 2);
   const recovered = await applyBankStatement(db, data);
+  assert.equal(recovered.statement_saved, true);
   assert.deepEqual(recovered.exact_match_lines, [3, 4]);
   assert.deepEqual(recovered.new_lines, []);
   assert.deepEqual(recovered.possible_match_lines, [2]);
@@ -808,6 +810,40 @@ test('manual statements review adjacent-day duplicates and same-day lookalikes, 
   assert.deepEqual(fresh.new_lines, []);
   assert.deepEqual(fresh.possible_match_lines, [2, 3, 4]);
   assert.equal((await db.query('select count(*)::int as count from transactions where account_id=$1', [statementDestination])).rows[0].count, 5);
+  const next = { previousRequestId: id(971), requestId: id(978) };
+  const continuation = await applyBankStatement(db, data, next);
+  assert.equal(continuation.statement_saved, false);
+  assert.deepEqual(continuation.exact_match_lines, [3, 4]);
+  assert.deepEqual(continuation.possible_match_lines, [2]);
+  assert.equal((await applyBankStatement(db, data, {
+    ...next, approved: [2, 3], possible: [2, 3], overrides: [2, 3], pending: [],
+  })).preview_changed, true);
+  const remaining = { ...next, approved: [2], possible: [2], overrides: [2], pending: [] };
+  const saved = await applyBankStatement(db, data, remaining);
+  assert.equal(saved.statement_saved, true);
+  assert.equal(saved.inserted_count, 1);
+  assert.equal((await applyBankStatement(db, data, remaining)).inserted_count, 1);
+  const checked = await applyBankStatement(db, data, next);
+  assert.equal(checked.statement_saved, true);
+  assert.equal(checked.inserted_count, 0);
+  assert.deepEqual(checked.exact_match_lines, [2, 3, 4]);
+  assert.deepEqual(checked.possible_match_lines, []);
+  assert.deepEqual(checked.new_lines, []);
+  await assert.rejects(applyBankStatement(db, data, { ...remaining, requestId: id(979) }), { code: '40001' });
+  await assert.rejects(applyBankStatement(db, data, { ...next, previousRequestId: null }), { code: '40001' });
+  const later = { previousRequestId: next.requestId, requestId: id(980) };
+  await assert.rejects(applyBankStatement(db, data.slice(1), later), { code: '40001' });
+  await assert.rejects(applyBankStatement(db, data, { ...later, previousRequestId: id(908) }), { code: '40001' });
+  await assert.rejects(applyBankStatement(db, data, { ...later, format: 'ofx' }), { code: '40001' });
+  assert.deepEqual((await applyBankStatement(db, data, later)).exact_match_lines, [2, 3, 4]);
+  assert.equal((await db.query('select count(*)::int as count from transactions where account_id=$1', [statementDestination])).rows[0].count, 6);
+  await db.exec('reset role');
+  const receipts = await db.query(`select count(*)::int as total, sum(cardinality(inserted_lines))::int as lines
+    from mintea_statement_import.receipts where account_id=$1`, [statementDestination]);
+  assert.deepEqual(receipts.rows, [{ total: 2, lines: 3 }]);
+  await db.query('delete from transactions where account_id=$1', [statementDestination]);
+  await db.query('delete from accounts where id=$1', [statementDestination]);
+  assert.deepEqual((await db.query('select request_id from mintea_statement_import.receipts')).rows, []);
 }));
 
 test('an earlier bank statement review cannot approve a changed audience, reader or linked state', () => withDb(async (db) => {
@@ -839,7 +875,7 @@ test('the statement SDK sends locked destination evidence and the Mintea request
   const client = { rpc(name, args) {
     calls.push({ name, args });
     return { single: async () => ({ data: { new_lines: [2], exact_match_lines: [], possible_match_lines: [], pending_match_lines: [],
-      pending_match_deadlines: {}, inserted_count: 0, preview_changed: false }, error: null }) };
+      pending_match_deadlines: {}, inserted_count: 0, preview_changed: false, statement_saved: false }, error: null }) };
   } };
   await prepareCsvImport(client, {
     accountId: statementDestination, currency: 'CAD', rows: [{ line: 2, date, amountCents: -900, description: 'Fictional market' }],
@@ -849,4 +885,25 @@ test('the statement SDK sends locked destination evidence and the Mintea request
     p_account_id: statementDestination, p_currency: 'CAD', p_rows: [statementRow(2, -900, 'Fictional market')],
     p_format: 'qfx', p_reader_id: owner, p_request_id: id(971), p_destination: statementAccount,
   } }]);
+  const afterSave = await prepareCsvImport(client, {
+    accountId: statementDestination, currency: 'CAD', rows: [{ line: 2, date, amountCents: -900, description: 'Fictional market' }],
+    bankStatement: { format: 'qfx', readerId: owner, requestId: id(972), previousRequestId: id(971), destination: statementAccount },
+  });
+  assert.equal(calls[1].args.p_previous_request_id, id(971));
+  assert.equal(afterSave.statementSaved, false);
+});
+
+test('a missing receipt indicator never turns a bank statement timeout into a confirmed save', async () => {
+  const client = { rpc() {
+    return { single: async () => ({ data: { new_lines: [2], exact_match_lines: [], possible_match_lines: [],
+      pending_match_lines: [], pending_match_deadlines: {}, inserted_count: 1, preview_changed: false }, error: null }) };
+  } };
+  const input = {
+    accountId: statementDestination, currency: 'CAD', rows: [{ line: 2, date, amountCents: -900, description: 'Fictional market' }],
+    bankStatement: { format: 'ofx', readerId: owner, requestId: id(971), destination: statementAccount },
+  };
+  await assert.rejects(prepareCsvImport(client, input), /confirm the statement receipt/);
+  await assert.rejects(prepareCsvImport(client, input, {
+    approved: [2], reviewedPossible: [], overrides: [], reviewedPending: [],
+  }), /confirm the statement receipt/);
 });

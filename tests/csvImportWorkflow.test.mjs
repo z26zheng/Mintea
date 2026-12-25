@@ -463,13 +463,149 @@ test('a lost statement reply keeps its receipt for Check and rotates it after a 
   assert.equal(check.approval, undefined);
   assert.deepEqual(check.input, input);
   // Here the write never reached the server. Confirming again still uses the original receipt.
-  await view.complete({ plan, imported: 0, changed: false });
+  await view.complete({ plan, imported: 0, changed: false, statementSaved: false });
   view.show().button('Import 1 transaction').onPress();
   assert.deepEqual(view.requests.at(-1).input, input);
   await view.complete({ plan, imported: 1, changed: false });
   view.show().button('Preview again').onPress();
-  assert.notEqual(view.requests.at(-1).input.bankStatement.requestId, input.bankStatement.requestId);
+  const next = view.requests.at(-1);
+  assert.notEqual(next.input.bankStatement.requestId, input.bankStatement.requestId);
+  assert.deepEqual(next.input, { ...input, bankStatement: {
+    ...input.bankStatement, requestId: next.input.bankStatement.requestId, previousRequestId: input.bankStatement.requestId,
+  } });
+  assert.equal(next.approval, undefined);
+  await view.complete({ plan: { ...plan, toImport: [], duplicates: [purchase] }, imported: 0, changed: false });
+  view.show().preview.onOverride(similar.line);
+  view.show().button('Import 1 transaction').onPress();
+  assert.deepEqual(view.requests.at(-1).input, next.input);
+  assert.deepEqual(view.requests.at(-1).approval.approved, [similar.line]);
+});
+
+test('a confirmed statement check supports a direct continuation and a second lost reply keeps both IDs', async () => {
+  const destination = { ...account, plaid_item_id: null, plaid_account_id: null };
+  const view = workflow([destination]);
+  const source = { name: 'Sample', currency: 'USD', balanceCents: 5200, transactions: [
+    { date: '2026-12-12', amountCents: -149, description: 'Tea' },
+    { date: '2026-12-13', amountCents: -241, description: 'Coffee' },
+    { date: '2026-12-14', amountCents: -334, description: 'Milk' },
+    { date: '2026-12-15', amountCents: -428, description: 'Bread' },
+  ] };
+  view.show().bridge.onChoose(source, { accounts: [source], skippedPendingCount: 0, warnings: [] });
+  view.show().accountPicker.onSelect(destination);
+  view.show().singleAccount.onPress();
+  view.show().button('Preview import').onPress();
+  const { input } = view.requests.at(-1);
+  const [ready, alternate, remaining, pending] = input.rows;
+  const plan = { rows: input.rows, toImport: [ready], duplicates: [], possibleMatches: [alternate, remaining], pendingMatches: [pending] };
+  await view.complete({ plan, imported: 0, changed: false });
+
+  view.show().preview.onOverride(alternate.line);
+  view.show().button('Import 2 transactions').onPress();
+  const firstSave = view.requests.at(-1);
+  assert.deepEqual(firstSave.input, input);
+  assert.deepEqual(firstSave.approval, { approved: [ready.line, alternate.line], reviewedPossible: [alternate.line, remaining.line],
+    reviewedPending: [pending.line], overrides: [alternate.line] });
+  view.backend.import = async () => { throw new Error('Reply lost'); };
+  await view.runRequest();
+  view.show().button('Check for imported rows').onPress();
+  assert.deepEqual(view.requests.at(-1).input, input);
   assert.equal(view.requests.at(-1).approval, undefined);
+  const confirmed = { ...plan, toImport: [], duplicates: [ready, alternate], possibleMatches: [remaining] };
+  await view.complete({ plan: confirmed, imported: 0, changed: false, statementSaved: true });
+  assert.match(view.show().text, /2 of 2 selected rows now have an exact match/);
+  assert.equal(view.show().button('Import 1 transaction'), undefined);
+
+  view.show().preview.onOverride(remaining.line);
+  view.show().button('Import 1 transaction').onPress();
+  const secondSave = view.requests.at(-1);
+  const secondId = secondSave.input.bankStatement.requestId;
+  assert.notEqual(secondId, input.bankStatement.requestId);
+  assert.deepEqual(secondSave.input, { ...input, bankStatement: {
+    ...input.bankStatement, requestId: secondId, previousRequestId: input.bankStatement.requestId,
+  } });
+  assert.deepEqual(secondSave.approval, { approved: [remaining.line], reviewedPossible: [remaining.line],
+    reviewedPending: [pending.line], overrides: [remaining.line] });
+  await view.runRequest();
+  view.show().button('Check for imported rows').onPress();
+  assert.deepEqual(view.requests.at(-1).input, secondSave.input);
+  assert.equal(view.requests.at(-1).approval, undefined);
+  // The earlier rows have receipts, but the continuation itself did not save.
+  await view.complete({ plan: confirmed, imported: 0, changed: false, statementSaved: false });
+  assert.equal(view.show().button('Import 1 transaction'), undefined);
+  view.show().preview.onOverride(remaining.line);
+  view.show().button('Import 1 transaction').onPress();
+  assert.deepEqual(view.requests.at(-1).input, secondSave.input);
+  await view.complete({ plan: confirmed, imported: 1, changed: false });
+
+  view.show().button('Preview again').onPress();
+  const finalPreview = view.requests.at(-1).input;
+  assert.notEqual(finalPreview.bankStatement.requestId, secondId);
+  assert.deepEqual(finalPreview, { ...input, bankStatement: {
+    ...input.bankStatement, requestId: finalPreview.bankStatement.requestId, previousRequestId: secondId,
+  } });
+  const posted = { ...confirmed, toImport: [pending], pendingMatches: [], duplicates: [ready, alternate, remaining], possibleMatches: [] };
+  await view.complete({ plan: posted, imported: 0, changed: false, statementSaved: false });
+  view.show().button('Import 1 transaction').onPress();
+  assert.deepEqual(view.requests.at(-1).input, finalPreview);
+  assert.deepEqual(view.requests.at(-1).approval.approved, [pending.line]);
+});
+
+test('a statement continuation stays with the reviewed file and destination', async () => {
+  const other = { ...account, id: 'other-checking', name: 'Other checking' };
+  const view = workflow([account, other]);
+  const text = `<OFX><BANKMSGSRSV1><STMTTRNRS><STMTRS><CURDEF>USD</CURDEF>
+    <BANKACCTFROM><ACCTID>fixture-checking</ACCTID><ACCTTYPE>CHECKING</ACCTTYPE></BANKACCTFROM><BANKTRANLIST>
+    <STMTTRN><DTPOSTED>20261223</DTPOSTED><TRNAMT>-1.20</TRNAMT><FITID>fixture-one</FITID><NAME>Tea shop</NAME></STMTTRN>
+    <STMTTRN><DTPOSTED>20261224</DTPOSTED><TRNAMT>-2.45</TRNAMT><FITID>fixture-two</FITID><NAME>Coffee shop</NAME></STMTTRN>
+    </BANKTRANLIST></STMTRS></STMTTRNRS></BANKMSGSRSV1></OFX>`;
+  const file = { format: 'ofx', name: 'statement.ofx', text };
+  view.choose(file);
+  await view.show().button('Choose statement file').onPress();
+  const previewFor = (destination) => {
+    view.show().accountPicker.onSelect(destination);
+    view.show().accountPicker.onClose();
+    view.show().singleAccount.onPress();
+    view.show().button('Preview import').onPress();
+    return view.requests.at(-1).input;
+  };
+  const first = previewFor(account);
+  const [ready, similar] = first.rows;
+  const plan = { rows: first.rows, toImport: [ready], duplicates: [], possibleMatches: [similar], pendingMatches: [] };
+  await view.complete({ plan, imported: 0, changed: false });
+  view.show().button('Import 1 transaction').onPress();
+  view.backend.import = async () => { throw new Error('Reply lost'); };
+  await view.runRequest();
+  view.show().button('Check for imported rows').onPress();
+  await view.complete({ plan: { ...plan, toImport: [], duplicates: [ready] }, imported: 0, changed: false, statementSaved: true });
+
+  view.show().button('Change account').onPress();
+  view.show().accountPicker.onSelect(account);
+  view.show().accountPicker.onClose();
+  assert.equal(view.show().singleAccount['aria-checked'], true);
+  assert.ok(view.show().preview);
+  view.show().preview.onOverride(similar.line);
+  view.show().button('Import 1 transaction').onPress();
+  const continuation = view.requests.at(-1).input;
+  assert.equal(continuation.bankStatement.previousRequestId, first.bankStatement.requestId);
+  // A stale review lives on the safe continuation and can still change destination.
+  await view.complete({ plan: { ...plan, toImport: [], duplicates: [ready] }, imported: 0, changed: true });
+  view.show().button('Change account').onPress();
+  const switched = previewFor(other);
+  assert.equal(switched.accountId, other.id);
+  assert.equal(switched.bankStatement.destination.name, other.name);
+  assert.equal(switched.bankStatement.previousRequestId, undefined);
+  assert.notEqual(switched.bankStatement.requestId, continuation.bankStatement.requestId);
+
+  await view.complete({ plan, imported: 0, changed: false });
+  view.show().button('Import 1 transaction').onPress();
+  await view.complete({ plan, imported: 1, changed: false });
+  view.choose(file);
+  await view.show().button('Import another file').onPress();
+  const replaced = previewFor(other);
+  assert.deepEqual(replaced.rows, switched.rows);
+  assert.equal(replaced.accountId, switched.accountId);
+  assert.equal(replaced.bankStatement.previousRequestId, undefined);
+  assert.notEqual(replaced.bankStatement.requestId, switched.bankStatement.requestId);
 });
 
 test('a malformed QFX never opens a preview or exposes the selected filename', async () => {

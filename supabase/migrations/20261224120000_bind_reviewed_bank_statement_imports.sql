@@ -8,13 +8,18 @@ create table mintea_statement_import.receipts (
   reader_id uuid not null,
   household_id uuid not null,
   request_id uuid not null,
+  previous_request_id uuid,
+  review_id uuid not null,
   account_id uuid not null references public.accounts(id) on delete cascade,
   input_digest bytea not null,
   approval_digest bytea not null,
   inserted_lines integer[] not null,
   primary key (reader_id, request_id),
+  unique (reader_id, previous_request_id),
+  foreign key (reader_id, previous_request_id) references mintea_statement_import.receipts(reader_id, request_id),
   foreign key (household_id, reader_id) references public.household_members(household_id, user_id) on delete cascade
 );
+create index receipts_for_review on mintea_statement_import.receipts(reader_id, review_id);
 alter table mintea_statement_import.receipts enable row level security;
 revoke all on mintea_statement_import.receipts from public, anon, authenticated, service_role;
 grant select, insert on mintea_statement_import.receipts to authenticated;
@@ -28,16 +33,20 @@ create policy statement_receipts_insert on mintea_statement_import.receipts for 
 create function public.import_reviewed_bank_statement(
   p_account_id uuid, p_currency text, p_rows jsonb, p_format text, p_reader_id uuid, p_request_id uuid,
   p_destination jsonb, p_approved_lines integer[] default null, p_reviewed_possible_lines integer[] default null,
-  p_override_lines integer[] default null, p_reviewed_pending_lines integer[] default null
+  p_override_lines integer[] default null, p_reviewed_pending_lines integer[] default null,
+  p_previous_request_id uuid default null
 )
 returns table (
   new_lines integer[], exact_match_lines integer[], possible_match_lines integer[],
-  pending_match_lines integer[], pending_match_deadlines jsonb, inserted_count integer, preview_changed boolean
+  pending_match_lines integer[], pending_match_deadlines jsonb, inserted_count integer, preview_changed boolean,
+  statement_saved boolean
 )
 language plpgsql security invoker set search_path = '' as $$
 declare
   destination public.accounts%rowtype;
   previous mintea_statement_import.receipts%rowtype;
+  review_key uuid;
+  settled integer[] := '{}'::integer[];
   preview record;
   available_lines integer[];
   exact_lines integer[];
@@ -81,8 +90,34 @@ begin
   select * into previous from mintea_statement_import.receipts receipt
     where receipt.reader_id = p_reader_id and receipt.request_id = p_request_id;
   if found and (previous.account_id <> p_account_id or previous.input_digest <> input_hash or
+      previous.previous_request_id is distinct from p_previous_request_id or
       (p_approved_lines is not null and previous.approval_digest <> approval_hash)) then
     raise exception 'This statement request has already been used. Review the import again.' using errcode = '40001';
+  end if;
+  -- Continue only the same reader's identical statement and destination.
+  -- Keep all occurrences in the matcher so two identical purchases retain
+  -- their original ranks. Only the receipt can rule out a saved line.
+  if previous.request_id is not null then
+    review_key := previous.review_id;
+  elsif p_previous_request_id is not null then
+    select receipt.review_id into review_key from mintea_statement_import.receipts receipt
+      where receipt.reader_id = p_reader_id and receipt.request_id = p_previous_request_id
+        and receipt.account_id = p_account_id and receipt.input_digest = input_hash;
+    if not found or exists (
+      select 1 from mintea_statement_import.receipts child
+      where child.reader_id = p_reader_id and child.previous_request_id = p_previous_request_id
+    ) then
+      raise exception 'This statement review changed. Check Activity before starting another import.' using errcode = '40001';
+    end if;
+  end if;
+  -- Each approved line is stored once, even across many partial saves.
+  if review_key is not null then
+    settled := array(
+      select line from mintea_statement_import.receipts receipt
+      cross join lateral unnest(receipt.inserted_lines) saved(line)
+      where receipt.reader_id = p_reader_id and receipt.review_id = review_key
+        and receipt.account_id = p_account_id and receipt.input_digest = input_hash
+    );
   end if;
 
   exact_lines := preview.exact_match_lines;
@@ -114,35 +149,40 @@ begin
   end if;
   available_lines := array(select line from unnest(preview.new_lines) entry(line) where not (line = any(possible_lines)) order by line);
 
-  if previous.request_id is not null then
-    -- A lost response followed by the same approved request never inserts
-    -- again. A status-only check identifies the rows this request committed.
-    exact_lines := array(select distinct line from unnest(exact_lines || previous.inserted_lines) entry(line) order by line);
+  pending_lines := preview.pending_match_lines;
+  if cardinality(settled) > 0 then
+    exact_lines := array(select distinct line from unnest(exact_lines || settled) entry(line) order by line);
     available_lines := array(select line from unnest(available_lines) entry(line) where not (line = any(exact_lines)) order by line);
     possible_lines := array(select line from unnest(possible_lines) entry(line) where not (line = any(exact_lines)) order by line);
     pending_lines := array(select line from unnest(preview.pending_match_lines) entry(line) where not (line = any(exact_lines)) order by line);
+  end if;
+  if previous.request_id is not null then
     return query select available_lines, exact_lines, possible_lines, pending_lines, preview.pending_match_deadlines,
-      case when p_approved_lines is null then 0 else cardinality(previous.inserted_lines) end, false;
+      case when p_approved_lines is null then 0 else cardinality(previous.inserted_lines) end, false, true;
     return;
   end if;
 
   if p_approved_lines is null then
-    return query select available_lines, exact_lines, possible_lines, preview.pending_match_lines, preview.pending_match_deadlines, 0, false;
+    return query select available_lines, exact_lines, possible_lines, pending_lines, preview.pending_match_deadlines, 0, false, false;
     return;
   end if;
 
   expected_lines := array(select distinct line from unnest(available_lines || p_override_lines) entry(line) order by line);
   if p_override_lines is null or p_approved_lines is distinct from expected_lines
-    or p_reviewed_possible_lines is distinct from possible_lines or p_reviewed_pending_lines is distinct from preview.pending_match_lines
+    or p_reviewed_possible_lines is distinct from possible_lines or p_reviewed_pending_lines is distinct from pending_lines
     or not (p_override_lines <@ possible_lines)
     or cardinality(p_override_lines) <> (select count(distinct line) from unnest(p_override_lines) entry(line))
     or cardinality(expected_lines) = 0 then
-    return query select available_lines, exact_lines, possible_lines, preview.pending_match_lines, preview.pending_match_deadlines, 0, true;
+    return query select available_lines, exact_lines, possible_lines, pending_lines, preview.pending_match_deadlines, 0, true, false;
     return;
   end if;
 
-  insert into mintea_statement_import.receipts (reader_id, household_id, request_id, account_id, input_digest, approval_digest, inserted_lines)
-  values (p_reader_id, destination.household_id, p_request_id, destination.id, input_hash, approval_hash, expected_lines);
+  insert into mintea_statement_import.receipts (
+    reader_id, household_id, request_id, previous_request_id, review_id, account_id, input_digest, approval_digest, inserted_lines
+  ) values (
+    p_reader_id, destination.household_id, p_request_id, p_previous_request_id, coalesce(review_key, p_request_id),
+    destination.id, input_hash, approval_hash, expected_lines
+  );
   insert into public.transactions (
     household_id, account_id, date, amount_cents, currency, description, original_description, is_hidden, needs_review
   )
@@ -151,13 +191,13 @@ begin
   from jsonb_to_recordset(p_rows) as row(line integer, date date, amount_cents bigint, description text, original_description text, hidden boolean)
   where row.line = any(expected_lines);
   get diagnostics written = row_count;
-  return query select available_lines, exact_lines, possible_lines, preview.pending_match_lines, preview.pending_match_deadlines, written, false;
+  return query select available_lines, exact_lines, possible_lines, pending_lines, preview.pending_match_deadlines, written, false, true;
 end
 $$;
 
-revoke all on function public.import_reviewed_bank_statement(uuid,text,jsonb,text,uuid,uuid,jsonb,integer[],integer[],integer[],integer[])
+revoke all on function public.import_reviewed_bank_statement(uuid,text,jsonb,text,uuid,uuid,jsonb,integer[],integer[],integer[],integer[],uuid)
   from public, anon, authenticated, service_role;
-grant execute on function public.import_reviewed_bank_statement(uuid,text,jsonb,text,uuid,uuid,jsonb,integer[],integer[],integer[],integer[])
+grant execute on function public.import_reviewed_bank_statement(uuid,text,jsonb,text,uuid,uuid,jsonb,integer[],integer[],integer[],integer[],uuid)
   to authenticated;
 
 do $release$

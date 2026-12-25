@@ -13,6 +13,7 @@ export type CsvImportInput = {
     format: 'simplefin' | 'ofx' | 'qfx';
     readerId: string;
     requestId: string;
+    previousRequestId?: string;
     destination: Pick<AccountRow, 'name' | 'owner_user_id' | 'household_id' | 'visibility' | 'type' |
       'is_manual' | 'plaid_item_id' | 'plaid_account_id'>;
   };
@@ -45,7 +46,7 @@ export async function prepareCsvImport(
   input: CsvImportInput,
   approval?: CsvImportApproval,
   signal?: RequestSignal,
-): Promise<{ plan: ImportPlan; imported: number; changed: boolean }> {
+): Promise<{ plan: ImportPlan; imported: number; changed: boolean; statementSaved?: boolean }> {
   if (signal?.aborted) throw new Error('Import canceled.');
   const args = {
     p_account_id: input.accountId,
@@ -73,6 +74,7 @@ export async function prepareCsvImport(
     p_format: statement.format,
     p_reader_id: statement.readerId,
     p_request_id: statement.requestId,
+    ...(statement.previousRequestId ? { p_previous_request_id: statement.previousRequestId } : {}),
     p_destination: {
       name: statement.destination.name,
       owner_user_id: statement.destination.owner_user_id,
@@ -116,6 +118,10 @@ export async function prepareCsvImport(
     }
     throw new Error(error.message);
   }
+  const saved = 'statement_saved' in data ? data.statement_saved : undefined;
+  if (statement && (typeof saved !== 'boolean' || (approval && !data.preview_changed && !saved))) {
+    throw new Error('Could not confirm the statement receipt. Check Activity before continuing.');
+  }
   const newLines = new Set(data.new_lines);
   const exactLines = new Set(data.exact_match_lines);
   const possibleLines = new Set(data.possible_match_lines);
@@ -137,6 +143,7 @@ export async function prepareCsvImport(
     },
     imported: data.inserted_count,
     changed: data.preview_changed,
+    ...(statement && typeof saved === 'boolean' ? { statementSaved: saved } : {}),
   };
 }
 

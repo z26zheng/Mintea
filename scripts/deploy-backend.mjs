@@ -468,12 +468,12 @@ export const releasedSchemaSql = `
       select 1 from supabase_migrations.schema_migrations where version = '20261224120000'
     ) and exists (
       select 1 from pg_catalog.pg_proc rpc
-      where rpc.oid = to_regprocedure('public.import_reviewed_bank_statement(uuid,text,jsonb,text,uuid,uuid,jsonb,integer[],integer[],integer[],integer[])')
+      where rpc.oid = to_regprocedure('public.import_reviewed_bank_statement(uuid,text,jsonb,text,uuid,uuid,jsonb,integer[],integer[],integer[],integer[],uuid)')
         and rpc.prokind = 'f' and not rpc.prosecdef and rpc.proretset and rpc.prorettype = 'record'::regtype
-        and rpc.provolatile = 'v' and rpc.pronargdefaults = 4 and rpc.provariadic = 0
+        and rpc.provolatile = 'v' and rpc.pronargdefaults = 5 and rpc.provariadic = 0
         and rpc.proargnames = array['p_account_id','p_currency','p_rows','p_format','p_reader_id','p_request_id','p_destination',
-          'p_approved_lines','p_reviewed_possible_lines','p_override_lines','p_reviewed_pending_lines',
-          'new_lines','exact_match_lines','possible_match_lines','pending_match_lines','pending_match_deadlines','inserted_count','preview_changed']
+          'p_approved_lines','p_reviewed_possible_lines','p_override_lines','p_reviewed_pending_lines','p_previous_request_id',
+          'new_lines','exact_match_lines','possible_match_lines','pending_match_lines','pending_match_deadlines','inserted_count','preview_changed','statement_saved']
         and ('search_path=""' = any(rpc.proconfig)) is true
         and has_function_privilege('authenticated', rpc.oid, 'EXECUTE')
         and not has_function_privilege('anon', rpc.oid, 'EXECUTE') and not has_function_privilege('service_role', rpc.oid, 'EXECUTE')

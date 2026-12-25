@@ -78,6 +78,11 @@ type DescriptionChoice = 'skip-rows' | 'full-text';
 type ImportReview = { plan: ImportPlan; key: string; input: CsvImportInput; verification?: string | undefined };
 type ImportScope = { key: string; destination: CsvImportDestination; sourceKey?: string; sourceName?: string; skipped: number };
 type ImportRequest = { input: CsvImportInput; scope: ImportScope; approval?: CsvImportApproval; attempt: string; controller: AbortController };
+type StatementRequest = {
+  key: string;
+  input: CsvImportInput & { bankStatement: NonNullable<CsvImportInput['bankStatement']> };
+  saved: boolean;
+};
 type PostedImport = { count: number; categorized: number; currency: string; totals: ReturnType<typeof sumImportAmounts> | null; scope: ImportScope; outcome: CsvImportOutcome };
 type SourceChange = { group: CsvSourceAccount; attempt: string; phase: 'closing-picker' | 'request' | 'confirming' };
 
@@ -161,9 +166,9 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   const [reviewRevision, setReviewRevision] = useState(0);
   const activeRequest = useRef(false);
   const importController = useRef<AbortController | null>(null);
-  // A lost reply can be checked without re-posting or relying on an ambiguous
-  // date and amount match. This receipt belongs only to this review.
-  const statementRequest = useRef<{ key: string; id: string } | null>(null);
+  // Reuse the exact request for a lost reply. A confirmed receipt becomes
+  // the predecessor for the remaining rows in this statement review.
+  const statementRequest = useRef<StatementRequest | null>(null);
   // Keep only line numbers from an unconfirmed submission. A later match
   // proves that an entry exists, not which request created it.
   const unconfirmed = useRef<{ key: string; lines: Set<number> } | null>(null);
@@ -403,6 +408,8 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
       const checked = unconfirmed.current?.key === scope.key ? unconfirmed.current.lines : null;
       unconfirmed.current = null;
       setChoices(new Map());
+      const statement = statementRequest.current;
+      if (statement?.input === input && (result.statementSaved || (approval && !result.changed))) statement.saved = true;
       if (result.changed) {
         recordMapping(scope.sourceKey, scope.destination, csvImportOutcome(result.plan, scope.skipped));
         setReview({ plan: result.plan, key: scope.key, input });
@@ -412,7 +419,6 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
         void queryClient.invalidateQueries();
       } else if (approval) {
         receipt.clearStatement();
-        statementRequest.current = null;
         const lines = new Set(approval.approved);
         const outcome = csvImportOutcome(result.plan, scope.skipped, { approval, imported: result.imported });
         recordMapping(scope.sourceKey, scope.destination, outcome);
@@ -542,6 +548,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     if (activeRequest.current) return;
     const destination = { id: account.id, name: account.name, currency: account.currency, identity: csvImportDestinationIdentity(account) };
     if (account.id === accountId && (!previousDestination || previousDestination.identity === destination.identity)) return;
+    statementRequest.current = null;
     if (previousDestination?.identity !== destination.identity) recordMapping(resolvedSourceValue, destination);
     setAccountId(account.id);
     if (bankStatement) setConfirmedSingleAccount(false);
@@ -667,6 +674,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
       const grid = [header, ...account.transactions.map(({ date, description, amountCents }) =>
         [date, description, centsToCsvAmount(amountCents), account.currency])];
       receipt.clearStatement();
+      statementRequest.current = null;
       setBridge({ account, snapshot });
       setSource({
         name: 'SimpleFIN', revision: ++fileRevision.current, grid, delimiter: ',',
@@ -710,6 +718,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
         if (currentReview.current !== attempt) return;
         const matched = detectColumns(file.grid[0]!);
         receipt.clearStatement();
+        statementRequest.current = null;
         fileRevision.current += 1;
         setSource({ name: picked.name, revision: fileRevision.current, ...file });
         setColumns(matched);
@@ -744,26 +753,36 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   function submit(commit: boolean) {
     if (activeRequest.current || pendingSourceChange.current || currentReview.current !== reviewAttempt || !selected || !parsed || !canPreview ||
         (commit && (!activeReview || !approvedRows.length || categoryCheckBlocked))) return;
-    let input: CsvImportInput;
-    if (commit && activeReview) input = activeReview.input;
-    else {
-      input = { accountId: selected.id, currency: selected.currency, rows: parsed.rows };
-      if (bankStatement) {
-        if (statementRequest.current?.key !== reviewKey) {
-          try {
-            statementRequest.current = { key: reviewKey, id: randomUUID() };
-          } catch {
-            setError('Could not start this statement review. Reopen Mintea and try again.');
-            focus.request('response');
-            return;
-          }
-        }
+    let input: CsvImportInput = commit && activeReview ? activeReview.input
+      : { accountId: selected.id, currency: selected.currency, rows: parsed.rows };
+    if (bankStatement) {
+      let statement = statementRequest.current?.key === reviewKey ? statementRequest.current : null;
+      if (!statement || statement.saved) {
+        const previous = statement?.input;
         const { name, owner_user_id, household_id, visibility, type, is_manual, plaid_item_id, plaid_account_id } = selected;
-        input.bankStatement = {
-          format: bankStatement.format, readerId, requestId: statementRequest.current.id,
-          destination: { name, owner_user_id, household_id, visibility, type, is_manual, plaid_item_id, plaid_account_id },
-        };
+        try {
+          statement = {
+            key: reviewKey,
+            saved: false,
+            input: {
+              ...(previous ?? input),
+              bankStatement: {
+                format: bankStatement.format, readerId, requestId: randomUUID(),
+                ...(previous ? { previousRequestId: previous.bankStatement.requestId } : {}),
+                destination: previous?.bankStatement.destination ?? {
+                  name, owner_user_id, household_id, visibility, type, is_manual, plaid_item_id, plaid_account_id,
+                },
+              },
+            },
+          };
+          statementRequest.current = statement;
+        } catch {
+          setError('Could not start this statement review. Reopen Mintea and try again.');
+          focus.request('response');
+          return;
+        }
       }
+      input = statement.input;
     }
     if (Platform.OS !== 'web') Keyboard.dismiss();
     activeRequest.current = true;

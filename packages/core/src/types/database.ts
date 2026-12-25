@@ -2387,8 +2387,11 @@ export type Database = {
       import_reviewed_bank_statement: {
         Args: Database['public']['Functions']['import_reviewed_csv_transactions_v3']['Args'] & {
           p_format: 'simplefin' | 'ofx' | 'qfx'; p_reader_id: string; p_request_id: string; p_destination: Json;
+          p_previous_request_id?: string;
         };
-        Returns: Database['public']['Functions']['import_reviewed_csv_transactions_v3']['Returns'];
+        Returns: (Database['public']['Functions']['import_reviewed_csv_transactions_v3']['Returns'][number] & {
+          statement_saved: boolean;
+        })[];
       };
       import_reviewed_csv_transactions_v4: {
         Args: {
