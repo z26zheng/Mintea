@@ -124,7 +124,15 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
         if (!state.has(slot)) state.set(slot, { current: initial });
         return state.get(slot);
       },
-      useCallback: (callback) => callback, useMemo: (callback) => callback(),
+      useCallback(callback, deps) {
+        const slot = hookSlot();
+        const previous = state.get(slot);
+        if (previous && deps.length === previous.deps.length &&
+            deps.every((value, index) => Object.is(value, previous.deps[index]))) return previous.callback;
+        state.set(slot, { callback, deps });
+        return callback;
+      },
+      useMemo: (callback) => callback(),
       useEffect: trackEffect, useLayoutEffect: trackEffect, useId,
       useSyncExternalStore: (_subscribe, getSnapshot) => getSnapshot(),
     },
@@ -1309,6 +1317,64 @@ test('stopping signup or leaving the form retires the request and clears the pas
     assert.doesNotMatch(screen.render(), /Check your inbox/);
   }
 });
+
+for (const [platform, departure, returnsToSignIn] of [
+  ['web', 'Back to sign in', true],
+  ['ios', 'Change email', false],
+  ['android', 'hardware Back', false],
+]) {
+  test(`${platform} can leave the signup inbox with ${departure} while a resend is pending`, async () => {
+    const reply = Promise.withResolvers();
+    let signal;
+    let cooldownStarts = 0;
+    const emailCooldown = { seconds: 0, canResend: () => true, start: () => { cooldownStarts++; }, clear: empty };
+    const screen = view('app/(auth)/sign-in.tsx', { platform, params: { mode: 'sign-up' }, emailCooldown, auth: {
+      signUp: async () => ({ status: 'confirmation-required' }),
+      resendConfirmation: (email, _invite, requestSignal) => {
+        assert.equal(email, 'new@example.test');
+        signal = requestSignal;
+        return reply.promise;
+      },
+    } });
+    screen.render();
+    screen.fields.get('Email address').onChangeText('new@example.test');
+    screen.fields.get('Create password').onChangeText('fictional password');
+    screen.render();
+    await screen.actions.get('Create account').onPress();
+    assert.match(screen.render(), /Check your inbox/);
+    const sending = screen.actions.get('Resend confirmation email').onPress();
+    screen.render();
+    screen.focusCurrentRoute();
+    assert.equal(signal.aborted, false);
+
+    if (departure === 'hardware Back') {
+      const listeners = [...screen.listeners.get('hardwareBackPress')].reverse();
+      assert.ok(listeners.some((back) => back()), 'Back should close the inbox before leaving signup');
+      assert.deepEqual(screen.calls, []);
+    } else {
+      const action = screen.actions.get(departure);
+      assert.notEqual(action.disabled, true);
+      action.onPress();
+    }
+
+    assert.equal(signal.aborted, true);
+    assert.match(screen.render(), returnsToSignIn ? /Sign in to Mintea/ : /Create your account/);
+    assert.equal(screen.fields.get('Email address').editable, true);
+    assert.equal(screen.fields.get(returnsToSignIn ? 'Password' : 'Create password').value, '');
+    screen.fields.get('Email address').onChangeText('corrected@example.test');
+
+    reply.resolve();
+    await sending;
+    assert.doesNotMatch(screen.render(), /Check your inbox|a new link is on its way/);
+    assert.equal(screen.fields.get('Email address').value, 'corrected@example.test');
+    assert.equal(cooldownStarts, 1);
+    if (departure === 'hardware Back') {
+      screen.blurCurrentRoute();
+      screen.focusCurrentRoute();
+      assert.ok([...screen.listeners.get('hardwareBackPress')].every((back) => !back()), 'Let a later Back leave signup');
+    }
+  });
+}
 
 test('native shortcut sign-in names the action and Home cancels exactly that tap', () => {
   for (const [platform, action, title] of [

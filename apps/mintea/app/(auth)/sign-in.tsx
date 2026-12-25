@@ -91,18 +91,37 @@ export default function SignIn() {
   const cooldown = useEmailCooldown();
   const clearCooldown = cooldown.clear;
 
-  function clearPassword() {
+  const clearPassword = useCallback(() => {
     focusAfterPasswordCancel.current = false;
     setPassword('');
     setPasswordTouched(false);
-  }
+  }, []);
 
-  function abortActiveAction() {
+  const finish = useCallback((action: NonNullable<typeof activeAction.current>) => {
+    if (activeAction.current !== action) return;
+    activeAction.current = null;
+    setBusy(null);
+  }, []);
+
+  const abortActiveAction = useCallback(() => {
     const action = activeAction.current;
     if (!action?.cancellation) return;
     finish(action);
     action.cancellation.abort();
-  }
+  }, [finish]);
+
+  const openForm = useCallback((nextMode: AuthMode) => {
+    if (activeAction.current && activeAction.current.kind !== 'resend') return;
+    abortActiveAction();
+    if (nextMode !== mode) router.setParams({ mode: nextMode, status: undefined });
+    setConfirmation(null);
+    clearCooldown();
+    clearPassword();
+    setEmailTouched(false);
+    setError(null);
+    setNotice(null);
+    clearLinkError();
+  }, [abortActiveAction, clearCooldown, clearLinkError, clearPassword, mode, router]);
 
   useClearOnLeave(() => {
     clearPassword();
@@ -117,13 +136,19 @@ export default function SignIn() {
   }, []);
   useFocusEffect(useCallback(() => {
     if (Platform.OS === 'web') return cancelGoogle;
+  }, [cancelGoogle]));
+
+  const confirmationOpen = confirmation !== null;
+  useFocusEffect(useCallback(() => {
     if (Platform.OS !== 'android') return;
     const back = BackHandler.addEventListener('hardwareBackPress', () => {
       focusAfterPasswordCancel.current = false;
-      return false;
+      if (!confirmationOpen) return false;
+      openForm(mode);
+      return true;
     });
     return () => back.remove();
-  }, [cancelGoogle]));
+  }, [confirmationOpen, mode, openForm]));
 
   const taskEntry = params.task;
   useFocusEffect(useCallback(() => {
@@ -154,7 +179,7 @@ export default function SignIn() {
     setError(null);
     setProviderError(null);
     setNotice(status?.notice ?? null);
-  }, [clearCooldown, mode, sessionScope, signedIn, status?.notice, statusKey]);
+  }, [clearCooldown, clearPassword, mode, sessionScope, signedIn, status?.notice, statusKey]);
 
   useLayoutEffect(() => {
     if (busy || !focusAfterPasswordCancel.current) return;
@@ -250,12 +275,6 @@ export default function SignIn() {
     return action;
   }
 
-  function finish(action: NonNullable<typeof activeAction.current>) {
-    if (activeAction.current !== action) return;
-    activeAction.current = null;
-    setBusy(null);
-  }
-
   function cancelPasswordSignIn() {
     const action = activeAction.current;
     if (action?.kind !== 'password' || !action.cancellation) return;
@@ -287,18 +306,6 @@ export default function SignIn() {
     setConfirmation({ email: email.trim(), sent });
     clearPassword();
     if (sent) cooldown.start();
-  }
-
-  function openForm(nextMode: AuthMode) {
-    if (activeAction.current) return;
-    if (nextMode !== mode) router.setParams({ mode: nextMode, status: undefined });
-    setConfirmation(null);
-    cooldown.clear();
-    clearPassword();
-    setEmailTouched(false);
-    setError(null);
-    setNotice(null);
-    clearLinkError();
   }
 
   async function submit() {
@@ -416,8 +423,8 @@ export default function SignIn() {
           disabled={cooldown.seconds > 0}
         />
         <View className="flex-row flex-wrap justify-between gap-x-2">
-          <AuthTextButton label="Change email" onPress={() => openForm(mode)} disabled={Boolean(busy)} />
-          <AuthTextButton label="Back to sign in" onPress={() => openForm('sign-in')} disabled={Boolean(busy)} />
+          <AuthTextButton label="Change email" onPress={() => openForm(mode)} />
+          <AuthTextButton label="Back to sign in" onPress={() => openForm('sign-in')} />
         </View>
         <AuthResourceLinks disabled={Boolean(busy)} />
       </AuthFrame>
