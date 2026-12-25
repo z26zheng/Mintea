@@ -1039,7 +1039,7 @@ function NewTransaction() {
   return (
     <Screen maxWidth="5xl">
       <View className="flex-1" style={native ? {
-        paddingLeft: insets.left, paddingRight: insets.right,
+        paddingLeft: insets.left,
         ...(android ? { paddingBottom: insets.bottom } : {}),
       } : undefined}>
         {form}

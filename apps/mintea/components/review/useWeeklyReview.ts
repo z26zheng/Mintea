@@ -127,6 +127,7 @@ export function useWeeklyReview(client: MinteaClient, userId: string, requestedC
     dates, userId, householdId, accounts, currency: currency.chosen, plans: readablePlans.plans,
     overrides: readablePlans.overrides, statementPayments: readablePlans.statementPayments,
     reviewedPaymentMatches: readablePlans.reviewedPaymentMatches,
+    paymentRevisions: paymentHistory?.paymentRevisions,
     detected: paymentHistory?.bills ?? [], ledger: paymentHistory?.payments ?? [],
   }) : null, [accessReady, accounts, currency.chosen, readablePlans, paymentHistory, hasAccounts, dates, userId, householdId]);
 

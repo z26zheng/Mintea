@@ -2128,6 +2128,55 @@ test('account activity withholds names, results and filters until the current re
   assertWithheld();
 });
 
+test('account activity skips the unavailable account detail on close even when it is in history', () => {
+  const load = (file, modules) => {
+    const read = readFileSync(new URL(`../apps/mintea/${file}`, import.meta.url), 'utf8');
+    const { outputText } = ts.transpileModule(read, {
+      fileName: file, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
+    });
+    const exports = {};
+    new Function('require', 'exports', outputText)((module) => modules[module], exports);
+    return exports;
+  };
+  const calls = [];
+  let history = true;
+  const router = {
+    canGoBack: () => history,
+    back: () => calls.push(['back']),
+    replace: (destination) => calls.push(['replace', destination]),
+    dismissTo: (destination) => calls.push(['dismissTo', destination]),
+  };
+  const modules = {
+    react: { useCallback: (fn) => fn },
+    'react/jsx-runtime': { jsx: (type, props) => ({ type, props }) },
+    'expo-router': { useRouter: () => router, useLocalSearchParams: () => ({ id: accountId }) },
+    '../../../components/RequireAuth': { RequireAuth: 'RequireAuth' },
+    '../../(tabs)/transactions': { __esModule: true, default: 'TransactionsRoute' },
+  };
+  modules['../../../lib/useDismiss'] = load('lib/useDismiss.ts', modules);
+  const route = load('app/account/activity/[id].tsx', modules);
+  const { accountActivity } = route.default().props.children.props;
+  const screen = activityScreen({ accountActivity, effects: true });
+  screen.accountCatalog.isFetchedAfterMount = true;
+  screen.profile.isFetchedAfterMount = true;
+  const header = () => screen.find(({ type }) => type === 'ModalHeader').props;
+  screen.render();
+  assert.equal(header().backLabel, 'Back to account');
+  header().onClose();
+  assert.deepEqual(calls.pop(), ['back']);
+  history = false;
+  header().onClose();
+  assert.deepEqual(calls.pop(), ['replace', { pathname: '/account/[id]', params: { id: accountId } }]);
+
+  history = true;
+  screen.accountCatalog.data = [];
+  screen.render();
+  assert.equal(header().backLabel, undefined);
+  assert.equal(screen.find(({ type }) => type === 'ErrorNotice').props.message, 'This account is no longer available.');
+  header().onClose();
+  assert.deepEqual(calls, [['dismissTo', '/(tabs)/accounts']]);
+});
+
 test('a short empty ledger offers one visible filter reset when the toolbar is collapsed', () => {
   for (const platform of ['web', 'ios', 'android']) {
     const screen = activityScreen({ params: { accountId }, platform, wide: false, width: 320, effects: true });

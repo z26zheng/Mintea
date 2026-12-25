@@ -195,6 +195,7 @@ test('tracking a subscription checks current scope and payments before every sav
   const profile = { id: 'reader', household_id: 'family', timezone: 'America/Los_Angeles' };
   const detected = detect(series(['2026-10-31', '2026-11-30', '2026-12-31']), today);
   const initial = { accounts: REFERENCE.accounts, bills: detected, payments: [], truncated: false };
+  let displayedHistory = initial;
   let profileRead = { isSuccess: true, data: profile };
   let historyFailed = false;
   let currentProfile = profile;
@@ -202,6 +203,7 @@ test('tracking a subscription checks current scope and payments before every sav
   let currentDay = today;
   let plans = [];
   let overrides = [];
+  let reviewedPaymentMatches;
   let afterTrackingRead;
   let afterPlanRead;
   let manualDeadline;
@@ -237,8 +239,8 @@ test('tracking a subscription checks current scope and payments before every sav
     },
     '@mintea/core': {
       profileQuery: () => ({ queryKey: ['profile'] }), queryKeys: { notifications: ['notifications'] },
-      recurringBillsQuery: (_, scope) => ({ initial, queryKey: ['history', scope.today] }),
-      billPlansQuery: () => ({ initial: { plans, overrides }, queryKey: ['tracking'] }),
+      recurringBillsQuery: (_, scope) => ({ initial: displayedHistory, queryKey: ['history', scope.today] }),
+      billPlansQuery: () => ({ initial: { plans, overrides, reviewedPaymentMatches }, queryKey: ['tracking'] }),
       isCalendarBillCadence, buildRecurringWorkspace, matchesMovedBillDate, movedBillDatesOutsideCalendar,
       isActiveBillAccount: recurring.isActiveBillAccount,
       fetchProfile: async () => { await waitForProfile; return currentProfile; }, toIsoDateInTimeZone: () => currentDay,
@@ -291,6 +293,25 @@ test('tracking a subscription checks current scope and payments before every sav
   assert.deepEqual(interrupted.data.suggestions, []);
   assert.deepEqual(interrupted.data.totals, []);
   historyFailed = false;
+  await context.test('a partial ledger refresh keeps missing older matches and hides an observed stale payment from Manage', () => {
+    const account = { ...REFERENCE.accounts[0], household_id: 'family', owner_user_id: 'reader', visibility: 'private' };
+    const old = { bill_id: 'older', nominal_date: '2025-11-30', payment_id: 'old-debit', payment_date: '2025-11-30',
+      amount_cents: 1299, plan_revision: 'schedule', occurrence_revision: null, payment_revision: '2025-11-30T12:00:00.000001Z' };
+    plans = [{ id: old.bill_id, name: 'Hearth', account_id: account.id, user_id: 'reader', household_id: 'family',
+      updated_at: old.plan_revision, state: 'tracked', currency: 'USD', classification: 'bill', cadence: 'monthly',
+      anchor_date: old.nominal_date, amount_cents: old.amount_cents, source_payment_id: null, evidence_ids: [] }];
+    reviewedPaymentMatches = [old];
+    displayedHistory = { accounts: [account], bills: [], payments: [], truncated: true, paymentRevisions: new Map() };
+    const incomplete = hooks.useRecurringBills().data;
+    assert.deepEqual(incomplete.reviewedPaymentMatches, [old]);
+    assert.ok(!incomplete.events.some(({ nominalDate }) => nominalDate === old.nominal_date));
+    displayedHistory = { ...displayedHistory, paymentRevisions: new Map([[old.payment_id, '2025-11-30T12:00:00.000002Z']]) };
+    const refreshed = hooks.useRecurringBills().data;
+    assert.deepEqual(refreshed.reviewedPaymentMatches, []);
+    displayedHistory = initial;
+    reviewedPaymentMatches = undefined;
+    plans = [];
+  });
   const input = { ...hooks.billInputFromEstimate(estimate), classification: 'subscription', name: 'TV', amount_cents: 1300,
     anchor_date: '2027-01-30' };
   const save = (patch = {}) => change({ change: 'save', input, estimate, ...patch });
@@ -802,18 +823,32 @@ function recurringPages(pages) {
   const reads = [];
   const cursors = [];
   const batches = [];
+  const projections = [];
   const client = { from(table) {
     assert.equal(table, 'transactions');
     return {
-      select() { return this; }, eq() { return this; }, is() { return this; }, lt() { return this; },
+      select(fields) { projections.push(fields); return this; }, eq() { return this; }, is() { return this; }, lt() { return this; },
       gte() { return this; }, lte() { return this; }, order() { return this; }, abortSignal() { return this; },
       in(_field, ids) { batches.push(ids); return this; },
       or(cursor) { cursors.push(cursor); return this; },
       limit(size) { reads.push(size); return { data: pages.shift() }; },
     };
   } };
-  return { client, reads, cursors, batches };
+  return { client, reads, cursors, batches, projections };
 }
+
+test('bill history keeps revisions even for observed rows with no inferable payee', async () => {
+  const updatedAt = '2026-12-22T10:00:00.000002Z';
+  const posted = transaction('2026-12-21', { id: 'known', updated_at: updatedAt });
+  const generic = transaction('2026-12-20', { id: 'generic', merchant_id: null,
+    description: 'Debit card payment', original_description: null, updated_at: updatedAt });
+  const fixture = recurringPages([[posted, generic], []]);
+  const { payments, paymentRevisions } = await recurringDatabase().fetchRecurringHistory(fixture.client,
+    { householdId: 'home', today: '2026-12-22' });
+  assert.ok(fixture.projections.every((fields) => fields.split(',').includes('updated_at')));
+  assert.deepEqual(payments.map(({ id, updatedAt }) => ({ id, updatedAt })), [{ id: posted.id, updatedAt }]);
+  assert.deepEqual([...paymentRevisions], [[posted.id, updatedAt], [generic.id, updatedAt]]);
+});
 
 test('recurring and calendar reads retain a split debit once for exact settlement without inferring a schedule', async () => {
   const today = '2026-12-22';

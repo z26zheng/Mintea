@@ -7,7 +7,7 @@ type BillScope = { userId: string; householdId: string };
 type Access = BillScope & { timezone: string; today: string; accounts: AccountRow[] };
 type Tracking = { plans: BillPlanRow[]; overrides: BillOccurrenceRow[]; statementPayments?: CardStatementPayment[];
   reviewedPaymentMatches?: ReviewedBillPaymentMatch[] | undefined };
-type History = { bills: RecurringBill[]; payments: LedgerBillPayment[] };
+type History = { bills: RecurringBill[]; payments: LedgerBillPayment[]; paymentRevisions?: ReadonlyMap<string, string> };
 type CalendarInputs = {
   scope: BillScope;
   readAccess: () => Promise<Access>;

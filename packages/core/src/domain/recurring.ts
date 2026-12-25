@@ -5,7 +5,7 @@ export type RecurringHistoryRow = Pick<TransactionRow,
   | 'id' | 'date' | 'account_id' | 'merchant_id' | 'category_id'
   | 'description' | 'original_description' | 'amount_cents' | 'currency'
   | 'is_hidden' | 'is_pending' | 'deleted_at' | 'parent_id' | 'has_splits'
-  | 'transfer_pair_id'
+  | 'transfer_pair_id' | 'updated_at'
 >;
 
 type BillAccount = Pick<AccountRow, 'id' | 'name'> & Partial<Pick<AccountRow,
@@ -685,6 +685,7 @@ export type LedgerBillPayment = BillPayment & {
   currency: string;
   payee: string;
   normalizedName: string;
+  updatedAt?: string;
   /** The posted original may settle an exact bill, never set a new price or pattern. */
   splitParent?: boolean;
 };
@@ -719,6 +720,7 @@ export function collectBillPayments(
       currency: row.currency,
       payee: row.merchant_id || name,
       normalizedName: name,
+      ...(row.updated_at ? { updatedAt: row.updated_at } : {}),
       ...(row.has_splits ? { splitParent: true } : {}),
     }];
   });
@@ -1095,7 +1097,8 @@ export function buildRecurringWorkspace({
   plans: availablePlans,
   overrides,
   statementPayments = [],
-  reviewedPaymentMatches = [],
+  reviewedPaymentMatches,
+  paymentRevisions,
   ledger: availableLedger,
   accounts,
   today,
@@ -1106,6 +1109,7 @@ export function buildRecurringWorkspace({
   overrides: BillOccurrenceRow[];
   statementPayments?: CardStatementPayment[];
   reviewedPaymentMatches?: ReviewedBillPaymentMatch[] | undefined;
+  paymentRevisions?: ReadonlyMap<string, string> | undefined;
   ledger: LedgerBillPayment[];
   accounts: BillAccount[];
   today: IsoDate;
@@ -1126,10 +1130,19 @@ export function buildRecurringWorkspace({
   const occurrenceKey = (billId: string, day: string) => `${billId}/${day}`;
   const reviewedByOccurrence = new Map<string, { match: ReviewedBillPaymentMatch; payee: string | undefined }>();
   const reviewedPlanByPayment = new Map<string, string>();
-  if (reviewedPaymentMatches.length) {
+  let reconciledPaymentMatches = reviewedPaymentMatches;
+  if (reviewedPaymentMatches?.length) {
     const knownPayments = new Map(availableLedger.map((payment) => [payment.id, payment]));
+    // Tracking and ledger queries can arrive in either order. Only a row
+    // actually observed at a different revision invalidates a saved match here.
+    reconciledPaymentMatches = reviewedPaymentMatches.filter(({ payment_id, payment_revision }) => {
+      const observed = paymentRevisions?.get(payment_id);
+      const projected = knownPayments.get(payment_id)?.updatedAt;
+      return (observed === undefined || observed === payment_revision) &&
+        (projected === undefined || projected === payment_revision);
+    });
     const planById = new Map(plans.map((plan) => [plan.id, plan]));
-    for (const match of reviewedPaymentMatches) {
+    for (const match of reconciledPaymentMatches) {
       const plan = planById.get(match.bill_id);
       const account = plan?.account_id ? activeAccounts.get(plan.account_id) : undefined;
       if (!plan || plan.updated_at !== match.plan_revision || !isReviewedBillPaymentAccount(plan, account) || match.payment_date > today ||
@@ -1464,6 +1477,7 @@ export function buildRecurringWorkspace({
 
   return {
     events,
+    reviewedPaymentMatches: reconciledPaymentMatches,
     upcoming,
     overdue: [...overdue.values()],
     suggestions,
