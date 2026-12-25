@@ -89,11 +89,14 @@
 /* Stagger the default desktop cards while keeping the same DOM and focus
    order as the single column. Long bills can share height with spending
    instead of forcing a blank band below the cash flow card. */
-@supports (display: grid) and (display: contents) {
-  #root [data-overview-grid="default"] {
+@supports (display: grid) {
+  #root [data-overview-grid] {
     display: grid;
     /* Keep activity and bills legible as the sidebar expands. */
     grid-template-columns: minmax(0, 1.65fr) minmax(352px, 1fr);
+  }
+
+  #root [data-overview-grid="default"] {
     grid-template-areas:
       "trend    activity"
       "trend    budget"
@@ -104,9 +107,13 @@
     align-items: stretch;
   }
 
-  #root [data-overview-grid="default"] > div,
-  #root [data-overview-grid="default"] > div > div {
-    display: contents;
+  #root [data-overview-grid="summary"] {
+    grid-template-areas:
+      "trend    activity"
+      "cash     bills"
+      "budget   goal"
+      "spending spending";
+    align-items: start;
   }
 
   [data-overview-card="trend"] { grid-area: trend; }

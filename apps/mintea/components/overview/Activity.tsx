@@ -86,15 +86,15 @@ function PendingText() {
   return <Text className="font-medium text-amber-800 dark:text-amber-300">Pending</Text>;
 }
 
-function ActivityRow({ entry, stacked, nameWidth, today, onRow }: {
-  entry: RecentRow; stacked: boolean; nameWidth: number; today: string; onRow: OpenActivityRow;
+function ActivityRow({ entry, stacked, nameWidth, today, onRow, summaryLayout }: {
+  entry: RecentRow; stacked: boolean; nameWidth: number; today: string; onRow: OpenActivityRow; summaryLayout: boolean;
 }) {
   const category = entry.transferPairId && Number.isSafeInteger(entry.amountCents) && entry.amountCents !== 0
     ? entry.amountCents < 0 ? 'Transfer out' : 'Transfer in' : entry.category;
   return (
     <Pressable onPress={(event) => onRow(entry.id, event.currentTarget)} accessibilityRole="button"
       accessibilityLabel={rowLabel(entry, category, entry.account)}
-      className={`min-h-14 px-5 py-3 sm:px-6 ${stacked ? 'gap-2' : columns} ${rowAction}`}>
+      className={`min-h-14 px-5 sm:px-6 ${summaryLayout ? 'py-2' : 'py-3'} ${stacked ? 'gap-2' : columns} ${rowAction}`}>
       <View className={`max-w-full gap-0.5 ${stacked ? 'min-w-0' : 'grow basis-0'}`}
         style={stacked ? undefined : { minWidth: nameWidth }}>
         <Text className={titleText}>{entry.name}</Text>
@@ -134,10 +134,11 @@ function ActivityTransfer({ transfer: [from, to], stacked, nameWidth, today, onR
   );
 }
 
-export function Activity({ rows, today, onAll, onRow, children, fallback, heading, compact = false }: {
+export function Activity({ rows, today, onAll, onRow, children, fallback, heading, compact = false, summaryLayout = false }: {
   rows: RecentRow[]; today: string; onAll?: (event: GestureResponderEvent) => void; onRow: OpenActivityRow;
   heading?: Ref<Text>;
   compact?: boolean;
+  summaryLayout?: boolean;
   children?: ReactNode; fallback?: ReactNode;
 }) {
   const { width, fontScale } = useWindowDimensions();
@@ -150,11 +151,11 @@ export function Activity({ rows, today, onAll, onRow, children, fallback, headin
       <SectionTop title="Recent activity" action="See all" onPress={onAll} heading={heading}
         onLayout={(event) => setCardWidth(event.nativeEvent.layout.width)} />
       {children}
-      {fallback ?? recentActivityItems(rows, compact && onAll ? 3 : 6).map(({ entry, transfer }) => (
+      {fallback ?? recentActivityItems(rows, (compact || summaryLayout) && onAll ? 3 : 6).map(({ entry, transfer }) => (
         <View key={entry.id}>
           <View aria-hidden className="mx-5 border-t border-ink-100 dark:border-ink-800 sm:mx-6" />
           {transfer ? <ActivityTransfer transfer={transfer} stacked={stacked} nameWidth={nameWidth} today={today} onRow={onRow} />
-            : <ActivityRow entry={entry} stacked={stacked} nameWidth={nameWidth} today={today} onRow={onRow} />}
+            : <ActivityRow entry={entry} stacked={stacked} nameWidth={nameWidth} today={today} onRow={onRow} summaryLayout={summaryLayout} />}
         </View>
       ))}
     </Card>

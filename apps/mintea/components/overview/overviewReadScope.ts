@@ -44,9 +44,12 @@ export function overviewEmptyActivity({ verified, page, accounts, viewer }: {
   if (!verified || !page || page.transactions.length || page.nextPage !== null) return null;
   const manualLedger = accounts.filter((account) => account.is_manual && !account.plaid_item_id && !account.is_hidden &&
     account.type !== 'real_estate' && account.owner_user_id === viewer);
+  const linkedLedger = accounts.filter((account) => account.plaid_item_id && !account.is_hidden);
   return {
-    canImport: manualLedger.length > 0,
-    hasLinkedLedger: accounts.some((account) => account.plaid_item_id && !account.is_hidden),
+    canImportManual: manualLedger.length > 0,
+    canImportLinked: linkedLedger.some((account) => !account.is_manual && account.owner_user_id === viewer &&
+      (account.type === 'depository' || account.type === 'credit')),
+    hasLinkedLedger: linkedLedger.length > 0,
     firstManualCurrency: accounts.length === 1 ? manualLedger[0]?.currency : undefined,
   };
 }
