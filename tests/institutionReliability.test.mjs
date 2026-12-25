@@ -45,7 +45,8 @@ test('operator report bands saved production health, reconnect eligibility, fres
     )
     select 'ins_101', md5('owner-' || n)::uuid, md5('household-' || n)::uuid,
       (case when n <= 10 then 'error' when n <= 20 then 'login_required' else 'good' end)::public.plaid_item_status,
-      case when n <= 10 then 'ITEM_NOT_SUPPORTED' when n <= 20 then 'ITEM_LOGIN_REQUIRED' end,
+      case when n <= 5 then 'ITEM_NOT_SUPPORTED' when n <= 10 then 'INSTITUTION_NO_LONGER_SUPPORTED'
+        when n <= 20 then 'ITEM_LOGIN_REQUIRED' end,
       case when n between 21 and 30 then now() + interval '7 days' end,
       n between 11 and 20,
       case when n <= 10 then now() - interval '120 hours' when n <= 15 then now() + interval '1 hour'
@@ -83,7 +84,7 @@ test('operator report bands saved production health, reconnect eligibility, fres
       stale_transaction_sync: '25-49%', recent_transaction_sync: '50-74%',
     },
   }]);
-  assert.doesNotMatch(JSON.stringify(report), /reader@example\.com|Private |ITEM_NOT_SUPPORTED|ITEM_LOGIN_REQUIRED/);
+  assert.doesNotMatch(JSON.stringify(report), /reader@example\.com|Private |ITEM_NOT_SUPPORTED|INSTITUTION_NO_LONGER_SUPPORTED|ITEM_LOGIN_REQUIRED/);
 });
 
 test('operator report suppresses small cohorts and small cells on either side of a measure', async (t) => {

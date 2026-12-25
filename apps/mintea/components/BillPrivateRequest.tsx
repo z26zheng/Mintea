@@ -8,6 +8,7 @@ import { copyBillRequest } from '../lib/copyBillRequest';
 import { watchBrowserFileHandoff } from '../lib/fileHandoff';
 import { saveTextFile } from '../lib/saveFile';
 import { isSupabaseConfigured } from '../lib/supabase';
+import { BillFollowUpCalendar } from './BillFollowUpCalendar';
 import { Button, ErrorNotice } from './ui';
 
 const detail = 'text-sm leading-5 text-ink-600 dark:text-ink-300';
@@ -20,11 +21,12 @@ export function BillPrivateRequest(props: RequestProps) {
 
 function SessionBillPrivateRequest(props: RequestProps) {
   const { session, sessionScope, isCurrentSession } = useAuth();
-  return <BillPrivateRequestTemplate {...props} sessionScope={sessionScope} isCurrentSession={session ? isCurrentSession : undefined} />;
+  return <BillPrivateRequestTemplate {...props} viewer={session?.user.id} sessionScope={sessionScope}
+    isCurrentSession={session ? isCurrentSession : undefined} />;
 }
 
-function BillPrivateRequestTemplate({ kind, fullWidth = false, sessionScope, isCurrentSession }:
-  RequestProps & { sessionScope?: object; isCurrentSession?: () => boolean }) {
+function BillPrivateRequestTemplate({ kind, fullWidth = false, viewer, sessionScope, isCurrentSession }:
+  RequestProps & { viewer?: string | undefined; sessionScope?: object; isCurrentSession?: () => boolean }) {
   const navigation = useNavigation();
   const [open, setOpen] = useState(false);
   const [feedback, setFeedback] = useState('');
@@ -109,6 +111,7 @@ function BillPrivateRequestTemplate({ kind, fullWidth = false, sessionScope, isC
           {error ? <ErrorNotice message={error} /> : null}
         </View>
       ) : null}
+      <BillFollowUpCalendar key={kind} viewer={viewer ?? null} sessionScope={sessionScope} isCurrentSession={isCurrentSession} />
     </View>
   );
 }

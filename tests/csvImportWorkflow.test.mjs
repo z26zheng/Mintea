@@ -35,10 +35,10 @@ function loadModule(path, modules, browser, extra = '') {
     fileName: file.pathname, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
   });
   const exports = {};
-  new Function('require', 'exports', 'window', 'requestAnimationFrame', 'cancelAnimationFrame', outputText)((name) => {
+  new Function('require', 'exports', 'window', 'document', 'requestAnimationFrame', 'cancelAnimationFrame', outputText)((name) => {
     assert.ok(Object.hasOwn(modules, name), name);
     return modules[name];
-  }, exports, browser, (callback) => { callback(); return 0; }, () => {});
+  }, exports, browser, browser?.document, (callback) => { callback(); return 0; }, () => {});
   return exports;
 }
 
@@ -55,8 +55,9 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
   const receipt = createAccountFormReceipt();
   const scope = () => accountAccessFingerprint('reader', [{ user_id: 'reader', household_id: 'home', role: 'owner' }],
     accounts.filter((row) => row.household_id === 'home').map((row) => ({ plaid_item_id: null, ...row })));
+  let accessStatus = 'ready';
   const setup = { receipt, statementDestination: createStatementDestinationSetup(), revision: 0, scope: scope(), monitor: {
-    getSnapshot: () => ({ revision: setup.revision, status: 'ready' }),
+    getSnapshot: () => ({ revision: setup.revision, status: accessStatus }),
     verifyAfterReturn: async () => {},
   } };
   let cursor;
@@ -83,6 +84,9 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
   const hardware = new Set();
   const appState = new Set();
   const browser = new EventTarget();
+  const body = {};
+  browser.document = Object.assign(new EventTarget(), { visibilityState: 'visible', body, activeElement: body });
+  const routeEvents = new EventTarget();
   browser.navigation = new EventTarget();
   browser.location = new URL('https://example.test/import');
   browser.history = { go: (distance) => depart(['history', distance]) };
@@ -134,6 +138,10 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
   const dismiss = () => depart(['dismiss']);
   const navigation = {
     canGoBack: () => false, dispatch: (action) => depart(['dispatch', action]), isFocused: () => true,
+    addListener(type, handler) {
+      routeEvents.addEventListener(type, handler);
+      return () => routeEvents.removeEventListener(type, handler);
+    },
     getState: () => previousRoute == null ? undefined : ({ index: 1, routes: [{ key: previousRoute }, { key: 'import' }] }),
   };
   const common = {
@@ -284,6 +292,9 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
     expireSourcePicker() { recoverSourcePicker(); },
     back() { return [...hardware].reverse().some((listener) => listener()); },
     background() { for (const listener of appState) listener('background'); },
+    blurWindow() { browser.dispatchEvent(new Event('blur')); },
+    blurRoute() { routeEvents.dispatchEvent(new Event('blur')); },
+    setAccessStatus(status) { accessStatus = status; },
     browserBack() {
       return browser.navigation.dispatchEvent(Object.assign(new Event('navigate', { cancelable: true }), {
         destination: { index: 1, sameDocument: true }, navigationType: 'traverse',
@@ -367,6 +378,9 @@ test('Import hands SimpleFIN only verified eligible destinations and fences a la
   const snapshot = { accounts: [source] };
   assert.deepEqual(view.show().bridge.destinations, { state: 'ready', currencies: ['USD'] });
   const choose = view.show().bridge.onChoose;
+  view.setAccessStatus('checking');
+  assert.equal(choose(source, snapshot), false, 'the live access check can change before the next render');
+  view.setAccessStatus('ready');
   view.accountRead.isFetching = true;
   assert.deepEqual(view.show().bridge.destinations, { state: 'refreshing' });
   assert.equal(choose(source, snapshot), false);
@@ -390,6 +404,20 @@ test('Import hands SimpleFIN only verified eligible destinations and fences a la
   assert.deepEqual(view.show().bridge.destinations, { state: 'ready', currencies: [] });
   assert.equal(choose(source, snapshot), false);
   assert.ok(view.show().bridge);
+  assert.deepEqual(view.requests, []);
+});
+
+test('SimpleFIN uses the existing manual account editor without requesting a preview', () => {
+  const view = workflow([account]);
+  const setup = view.show().bridge.onAddDestination;
+  const opener = {};
+  view.setAccessStatus('checking');
+  setup(opener);
+  assert.deepEqual(view.modalOpeners, []);
+  view.setAccessStatus('ready');
+  setup(opener);
+  assert.equal(view.modalOpeners[0].href, '/account/new');
+  assert.equal(view.modalOpeners[0].opener, opener);
   assert.deepEqual(view.requests, []);
 });
 
@@ -586,6 +614,67 @@ test('an unconfirmed SimpleFIN save carries its pairing until privacy clears the
   blocked.sameDestination.onPress();
   assert.equal(newDestination.sameDestination, undefined);
   assert.equal(view.show().button('Preview import').disabled, false);
+});
+
+test('window blur, route blur and an access cover retire a selected SimpleFIN review', () => {
+  for (const interrupt of ['blurWindow', 'blurRoute', 'cover']) {
+    const view = workflow([account]);
+    const source = bridgeAccount('Private posted transaction');
+    const snapshot = { accounts: [source] };
+    const choose = view.show().bridge.onChoose;
+    choose(source, snapshot);
+    const selected = selectBridgeDestination(view, account);
+    const preview = selected.button('Preview import');
+    assert.equal(preview.disabled, false);
+    view[interrupt]();
+    preview.onPress();
+    view.show();
+    const restored = view.show();
+    assert.match(restored.error.message, /cleared for privacy/, interrupt);
+    assert.equal(restored.bridgeActions, undefined, interrupt);
+    assert.ok(restored.bridge, interrupt);
+    assert.equal(choose(source, snapshot), false, interrupt);
+    assert.deepEqual(view.requests, [], interrupt);
+  }
+});
+
+test('a SimpleFIN import reply arriving before the access cover cannot restore review or receipt details', async () => {
+  const view = workflow([account]);
+  const source = bridgeAccount('Private posted transaction');
+  view.backend.import = (_client, input, approval) => simplefinApprovalResult(input, approval);
+  view.show().bridge.onChoose(source, { accounts: [source] });
+  selectBridgeDestination(view, account).button('Preview import').onPress();
+  await view.runRequest();
+  view.show().button('Import 1 transaction').onPress();
+  const pending = Promise.withResolvers();
+  const sent = Promise.withResolvers();
+  view.backend.import = (_client, input, approval) => {
+    sent.resolve(simplefinApprovalResult(input, approval));
+    return pending.promise;
+  };
+  const request = view.runRequest();
+  const result = await sent.promise;
+  view.setAccessStatus('checking');
+  pending.resolve(result);
+  await request;
+  view.setAccessStatus('ready');
+  const restored = view.show();
+  assert.match(restored.error.message, /cleared for privacy/);
+  assert.equal(restored.bridgeActions, undefined);
+  assert.equal(restored.button('Review account in Activity'), undefined);
+  assert.ok(restored.bridge);
+});
+
+test('browser blur during the ordinary statement picker preserves the chosen file', async () => {
+  const view = workflow([account]);
+  const file = Promise.withResolvers();
+  view.choose(file.promise);
+  const selection = view.show().button('Choose statement file').onPress();
+  view.blurWindow();
+  file.resolve({ name: 'local.csv', text: statement });
+  await selection;
+  assert.equal(view.show().section('Statement file').detail, 'local.csv');
+  assert.deepEqual(view.requests, []);
 });
 
 test('OFX, QFX and XML QBO card statements require confirmation and preserve reviewed duplicate choices', async () => {

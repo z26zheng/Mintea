@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import Constants from 'expo-constants';
 import { useIsFocused, useNavigation } from 'expo-router';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AppState, Platform, Text, View } from 'react-native';
 import { CSV_IMPORT_ROW_LIMIT, formatExactMoney, formatFullDate, profileQuery, type MinteaClient } from '@mintea/core';
 
@@ -19,6 +19,8 @@ type SimplefinConnectionProps = {
   onChoose: (account: SimplefinPreviewAccount, snapshot: SimplefinSnapshot) => boolean;
   onBusyChange?: (busy: boolean) => void;
   destinations: SimplefinDestinations;
+  isAccessCurrent: () => boolean;
+  onAddDestination?: (opener: unknown) => void;
 };
 
 export type SimplefinDestinations = { state: 'loading' | 'refreshing' } | { state: 'unavailable'; retry: () => void } |
@@ -75,7 +77,7 @@ export function SimplefinStatementActions({ snapshot, account, currencies, disab
   );
 }
 
-export function SimplefinConnection({ disabled, onChoose, onBusyChange, destinations }: SimplefinConnectionProps) {
+export function SimplefinConnection({ disabled, onChoose, onBusyChange, destinations, isAccessCurrent, onAddDestination }: SimplefinConnectionProps) {
   const { client, session, sessionScope, queryViewer, mfaStatus, isSigningOut, retainingSession, isCurrentSession } = useAuth();
   const focused = useIsFocused();
   const navigation = useNavigation();
@@ -87,13 +89,13 @@ export function SimplefinConnection({ disabled, onChoose, onBusyChange, destinat
   const revision = useRef(0);
   const bound = useRef<{ panel: OpenPanel; householdId: string } | null>(null);
   const visible = panel && panel.session === sessionScope && panel.ownerId === ownerId && ready && focused &&
-    !panel.controller.signal.aborted;
+    !panel.controller.signal.aborted && isAccessCurrent();
   const profile = useQuery({ ...profileQuery(client), enabled: Boolean(visible), retry: false });
   const householdId = profile.isSuccess && !profile.isPlaceholderData && profile.data?.id === ownerId
     ? profile.data?.household_id : undefined;
   const householdChanged = bound.current?.panel === panel && bound.current.householdId !== householdId;
-  const latest = useRef({ ready, ownerId, sessionScope, householdId, isCurrentSession });
-  latest.current = { ready, ownerId, sessionScope, householdId, isCurrentSession };
+  const latest = useRef({ ready, ownerId, sessionScope, householdId, isCurrentSession, isAccessCurrent });
+  latest.current = { ready, ownerId, sessionScope, householdId, isCurrentSession, isAccessCurrent };
 
   const close = useCallback(() => {
     opened.current?.controller.abort();
@@ -107,17 +109,19 @@ export function SimplefinConnection({ disabled, onChoose, onBusyChange, destinat
     else if (panel && householdId) bound.current = { panel, householdId };
   }, [close, householdChanged, householdId, panel, visible]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!panel) return;
     const unsubscribe = navigation.addListener('blur', close);
     if (Platform.OS === 'web' && typeof document !== 'undefined') {
       const hide = () => { if (document.visibilityState !== 'visible') close(); };
       document.addEventListener('visibilitychange', hide);
+      window.addEventListener('blur', close);
       window.addEventListener('pagehide', close);
       hide();
       return () => {
         unsubscribe();
         document.removeEventListener('visibilitychange', hide);
+        window.removeEventListener('blur', close);
         window.removeEventListener('pagehide', close);
       };
     }
@@ -126,10 +130,11 @@ export function SimplefinConnection({ disabled, onChoose, onBusyChange, destinat
     return () => { unsubscribe(); subscription.remove(); };
   }, [close, navigation, panel]);
 
-  useEffect(() => () => opened.current?.controller.abort(), []);
+  useLayoutEffect(() => () => opened.current?.controller.abort(), []);
 
   function open() {
-    if (disabled || !ready || !ownerId || !focused || !navigation.isFocused() || !isCurrentSession() || opened.current) return;
+    if (disabled || !ready || !ownerId || !focused || !navigation.isFocused() || !isCurrentSession() ||
+        !latest.current.isAccessCurrent() || opened.current) return;
     if (Platform.OS === 'web' && typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
     if (Platform.OS !== 'web' && AppState.currentState && AppState.currentState !== 'active') return;
     const next = { session: sessionScope, ownerId, controller: new AbortController(), revision: ++revision.current };
@@ -141,7 +146,7 @@ export function SimplefinConnection({ disabled, onChoose, onBusyChange, destinat
     const current = latest.current;
     return Boolean(visible && opened.current === panel && !panel.controller.signal.aborted &&
       current.ready && current.ownerId === ownerId && current.sessionScope === sessionScope &&
-      current.householdId === householdId && navigation.isFocused() && current.isCurrentSession() &&
+      current.householdId === householdId && navigation.isFocused() && current.isCurrentSession() && current.isAccessCurrent() &&
       (Platform.OS === 'web' ? typeof document === 'undefined' || document.visibilityState === 'visible'
         : !AppState.currentState || AppState.currentState === 'active'));
   }
@@ -157,7 +162,7 @@ export function SimplefinConnection({ disabled, onChoose, onBusyChange, destinat
           {householdId && ownerId ? <ConnectionPanel key={panel.revision}
             client={client} scope={{ ownerId, householdId }} signal={panel.controller.signal}
             isCurrent={isPanelCurrent} disabled={disabled} onBusyChange={onBusyChange}
-            destinations={destinations}
+            destinations={destinations} onAddDestination={onAddDestination}
             onChoose={(account, snapshot) => {
               if (disabled || !canStartActivity() || !isPanelCurrent() || !onChoose(account, snapshot)) return false;
               close();
@@ -172,7 +177,8 @@ export function SimplefinConnection({ disabled, onChoose, onBusyChange, destinat
   );
 }
 
-function ConnectionPanel({ client, scope, signal, isCurrent, disabled, onBusyChange, onChoose, destinations }: SimplefinConnectionProps & {
+function ConnectionPanel({ client, scope, signal, isCurrent, disabled, onBusyChange, onChoose, destinations, onAddDestination }:
+  Omit<SimplefinConnectionProps, 'isAccessCurrent'> & {
   client: MinteaClient;
   scope: SimplefinScope;
   signal: AbortSignal;
@@ -185,6 +191,7 @@ function ConnectionPanel({ client, scope, signal, isCurrent, disabled, onBusyCha
   const [busy, setBusy] = useState<SimplefinAction['action'] | null>(null);
   const [clock, setClock] = useState(Date.now);
   const working = useRef(false);
+  const addDestination = useRef<View>(null);
   const activeActivity = useRef<AbortController | null>(null);
   const activeForget = useRef<ForgetReview | null>(null);
   const current = useRef({ isCurrent, disabled, onBusyChange, result, destinations });
@@ -285,7 +292,7 @@ function ConnectionPanel({ client, scope, signal, isCurrent, disabled, onBusyCha
         working.current = false;
         current.current.onBusyChange?.(false);
       }
-      if (!signal.aborted && current.current.isCurrent()) setBusy(null);
+      if (!signal.aborted) setBusy(null);
     }
   }
 
@@ -314,6 +321,8 @@ function ConnectionPanel({ client, scope, signal, isCurrent, disabled, onBusyCha
   const connectionId = result?.connectionId;
   const snapshot = activityAllowed && hasDestination ? result?.snapshot : null;
   const visibleNotice = notice?.action && startsSimplefinActivity(notice.action) && !activityAllowed ? null : notice;
+  const showDestinationSetup = activityAllowed && result?.enabled && destinations.state === 'ready' &&
+    !snapshot && !forgetReview && result.claimState !== 'pending';
   return (
     <View className="gap-3">
       {visibleNotice ? visibleNotice.error ? <ErrorNotice message={visibleNotice.message} /> :
@@ -326,6 +335,11 @@ function ConnectionPanel({ client, scope, signal, isCurrent, disabled, onBusyCha
       {!result || result.claimState === 'pending' || (!activityAllowed && result.claimState) ? <Button label="Check connection" variant="secondary" onPress={() => void run({ action: 'status' })}
         disabled={stopped} loading={busy === 'status'} /> : null}
       {result && !result.enabled ? <Text className={detail}>SimpleFIN is currently unavailable in this workspace.</Text> : null}
+      {result && !activityAllowed && !result.claimState && !visibleNotice && !busy ? (
+        <Text accessibilityLiveRegion="polite" className={detail}>{connectionId
+          ? 'You have a saved SimpleFIN connection in this household.'
+          : 'You have no saved SimpleFIN connection in this household.'}</Text>
+      ) : null}
       {result && !activityAllowed ? <Text className={detail}>Use a statement file to import transactions on this device.</Text> : null}
       {activityAllowed && result?.enabled && !hasDestination ? (
         destinations.state === 'loading' || destinations.state === 'refreshing' ? <Text accessibilityLiveRegion="polite" className={detail}>Checking destination accounts…</Text>
@@ -335,6 +349,17 @@ function ConnectionPanel({ client, scope, signal, isCurrent, disabled, onBusyCha
               SimpleFIN needs a matching manual bank or card account you own. For a linked account, import a statement into the existing account.
             </Text>
       ) : null}
+      {showDestinationSetup ? <View className="gap-2">
+        {hasDestination ? <Text className={detail}>
+          {`Your eligible manual accounts use ${[...new Set(destinationCurrencies)].sort().join(', ')}. Add a matching account first if your bank uses another currency.`}
+        </Text> : null}
+        {onAddDestination ? <Button ref={addDestination} label="Add manual destination account" variant="secondary" disabled={stopped}
+          onPress={() => {
+            if (canStartCurrentActivity() && canAct() && !activeForget.current && current.current.result?.enabled &&
+                current.current.destinations.state === 'ready' && !current.current.result.snapshot &&
+                current.current.result.claimState !== 'pending') onAddDestination(addDestination.current);
+          }} /> : null}
+      </View> : null}
       {activityAllowed && result?.enabled && hasDestination && !connectionId && result.claimState !== 'pending' ? <>
         {Platform.OS === 'web' ? <PublicResourceLink href={bridge} label="Manage an existing SimpleFIN account" /> : null}
         <Text className={detail}>Mintea saves encrypted read-only access until you disconnect. Only you can request a preview. No transfers or automatic imports.</Text>

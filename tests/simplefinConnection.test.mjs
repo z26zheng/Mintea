@@ -103,6 +103,8 @@ function harness(invoke, acceptsChoice = () => true) {
     buttons: new Map(), accessibleButtons: new Map(), notices: [], text: [], busy: [], chosen: [] };
   const effects = new Map();
   const callbacks = {};
+  const document = Object.assign(new EventTarget(), { visibilityState: 'visible' });
+  const window = new EventTarget();
   let instance;
   let cursor;
   let effectsToRun;
@@ -138,7 +140,7 @@ function harness(invoke, acceptsChoice = () => true) {
   const modules = {
     'react/jsx-runtime': { jsx, jsxs: jsx },
     react: {
-      useCallback: (callback) => useState(() => callback)[0], useEffect, useState,
+      useCallback: (callback) => useState(() => callback)[0], useEffect, useLayoutEffect: useEffect, useState,
       useRef: (value) => useState(() => ({ current: value }))[0],
     },
     'react-native': {
@@ -169,7 +171,7 @@ function harness(invoke, acceptsChoice = () => true) {
   const source = readFileSync(new URL('../apps/mintea/components/SimplefinConnection.tsx', import.meta.url), 'utf8');
   const { outputText } = ts.transpileModule(source, { compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS } });
   const exports = {};
-  new Function('require', 'exports', outputText)((name) => modules[name], exports);
+  new Function('require', 'exports', 'document', 'window', outputText)((name) => modules[name], exports, document, window);
   const state = new Map();
   function render() {
     effectsToRun = [];
@@ -211,7 +213,8 @@ function harness(invoke, acceptsChoice = () => true) {
         ui.chosen.push(selected);
         ui.chosenSnapshot = snapshot;
         return true;
-      }, onBusyChange: (busy) => ui.busy.push(busy), destinations: ui.destinations }));
+      }, onBusyChange: (busy) => ui.busy.push(busy), destinations: ui.destinations,
+      isAccessCurrent: () => ui.accessCurrent !== false, onAddDestination: ui.onAddDestination }));
     for (const [key, component] of state) {
       if (seen.has(key)) continue;
       for (const entry of effects.get(component) ?? []) entry?.cleanup?.();
@@ -227,7 +230,7 @@ function harness(invoke, acceptsChoice = () => true) {
     button.onPress();
   }
   const settle = async () => { await new Promise((resolve) => setImmediate(resolve)); render(); };
-  return { ui, press, render, settle, callbacks };
+  return { ui, press, render, settle, callbacks, blurWindow: () => window.dispatchEvent(new Event('blur')) };
 }
 
 test('default-closed iOS and Android show connection management without setup or preview', async () => {
@@ -238,6 +241,7 @@ test('default-closed iOS and Android show connection management without setup or
       return ok({ ...status, connectionId: null });
     });
     Object.assign(app.ui, { platform, nativeSimplefin });
+    app.ui.onAddDestination = () => assert.fail('management-only builds cannot start SimpleFIN setup');
     app.render();
     assert.match(app.ui.text.join(' '), /File imports are free/);
     app.press('Manage SimpleFIN connection');
@@ -247,8 +251,10 @@ test('default-closed iOS and Android show connection management without setup or
     assert.equal(app.ui.field, undefined);
     assert.equal(app.ui.buttons.has('Connect SimpleFIN'), false);
     assert.equal(app.ui.buttons.has('Preview transactions'), false);
+    assert.equal(app.ui.buttons.has('Add manual destination account'), false);
     assert.deepEqual(app.ui.links, []);
     assert.doesNotMatch(app.ui.text.join(' '), /paid service|setup token|Preview 30 days/i);
+    assert.match(app.ui.text.join(' '), /no saved SimpleFIN connection in this household/);
   }
 });
 
@@ -278,6 +284,21 @@ test('boolean true opens the native flow and web stays subject to the service re
   }
 });
 
+test('a native status check leaves an unresolved setup distinct from a missing connection', async () => {
+  for (const claimState of ['pending', 'unconfirmed']) {
+    const app = harness(async () => ok({ ...status, connectionId: null, claimState }));
+    Object.assign(app.ui, { platform: 'android', nativeSimplefin: false });
+    app.render();
+    app.press('Manage SimpleFIN connection');
+    app.render();
+    await app.settle();
+    assert.match(app.ui.text.join(' '), /Check the connection again/);
+    assert.doesNotMatch(app.ui.text.join(' '), /saved SimpleFIN connection/);
+    assert.equal(app.ui.buttons.has('Check connection'), true);
+    assert.equal(app.ui.buttons.has('Forget SimpleFIN connection'), false);
+  }
+});
+
 test('a closed native gate still supports forgetting and checking a lost Forget reply', async () => {
   const calls = [];
   let failed = false;
@@ -293,10 +314,12 @@ test('a closed native gate still supports forgetting and checking a lost Forget 
   app.render();
   await app.settle();
   assert.equal(app.ui.buttons.has('Preview transactions'), false);
+  assert.match(app.ui.text.join(' '), /have a saved SimpleFIN connection in this household/);
   app.press('Forget SimpleFIN connection');
   app.render();
   app.press('Forget connection');
   await app.settle();
+  assert.doesNotMatch(app.ui.text.join(' '), /saved SimpleFIN connection/);
   app.press('Check connection');
   await app.settle();
   app.press('Forget SimpleFIN connection');
@@ -565,6 +588,71 @@ test('the preview explains skipped currencies and keeps eligible accounts availa
       assert.equal(app.ui.buttons.has('Review this account'), false);
     }
   }
+});
+
+test('eligible currencies and manual account setup are available before an approved preview', async () => {
+  const calls = [];
+  const app = harness(async (_name, { body }) => { calls.push(body.action); return ok(status); });
+  app.ui.destinations = { state: 'ready', currencies: ['USD', 'CAD', 'USD'] };
+  let added = 0;
+  app.ui.onAddDestination = () => { added++; };
+  app.render();
+  app.press('Open SimpleFIN');
+  app.render();
+  await app.settle();
+  assert.match(app.ui.text.join(' '), /eligible manual accounts use CAD, USD.*Add a matching account first/);
+  app.press('Add manual destination account');
+  assert.equal(added, 1);
+  assert.deepEqual(calls, ['status']);
+  app.ui.accessCurrent = false;
+  app.press('Add manual destination account');
+  app.press('Preview transactions');
+  assert.equal(added, 1);
+  assert.deepEqual(calls, ['status']);
+});
+
+test('browser window blur aborts an open preview even when the tab stays visible', async () => {
+  let finishRead;
+  let readSignal;
+  const app = harness(async (_name, { body, signal }) => {
+    if (body.action !== 'read') return ok(status);
+    readSignal = signal;
+    return new Promise((resolve) => { finishRead = resolve; });
+  });
+  app.ui.platform = 'web';
+  app.render();
+  app.press('Open SimpleFIN');
+  app.render();
+  await app.settle();
+  app.press('Preview transactions');
+  app.render();
+  app.blurWindow();
+  assert.equal(readSignal.aborted, true);
+  finishRead(ok({ ...status, snapshot: { accounts: [account], warnings: [], skippedPendingCount: 0 } }));
+  await app.settle();
+  assert.equal(app.ui.buttons.has('Open SimpleFIN'), true);
+  assert.equal(app.ui.buttons.has('Review this account'), false);
+  assert.doesNotMatch(app.ui.text.join(' '), /Fictional checking/);
+});
+
+test('an access change before a read reply discards the data and releases the panel', async () => {
+  let finishRead;
+  const app = harness(async (_name, { body }) => body.action === 'read'
+    ? new Promise((resolve) => { finishRead = resolve; }) : ok(status));
+  app.render();
+  app.press('Open SimpleFIN');
+  app.render();
+  await app.settle();
+  app.press('Preview transactions');
+  app.render();
+  app.ui.accessCurrent = false;
+  finishRead(ok({ ...status, snapshot: { accounts: [account], warnings: [], skippedPendingCount: 0 } }));
+  // Settle while access is unavailable without rendering the cover first.
+  await new Promise(setImmediate);
+  app.ui.accessCurrent = true;
+  app.render();
+  assert.equal(app.ui.buttons.has('Review this account'), false);
+  assert.equal(app.ui.buttons.get('Preview transactions').disabled, false);
 });
 
 test('an oversized SimpleFIN account does not consume the usable preview', async () => {

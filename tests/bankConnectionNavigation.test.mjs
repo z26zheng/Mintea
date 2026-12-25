@@ -80,7 +80,8 @@ function bankPanel() {
         return [state[slot], (next) => { state[slot] = next; }];
       } },
     'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
-    'react-native': { Text: 'Text', View: 'View' }, 'expo-router': { useIsFocused: () => data.focused },
+    'react-native': { Text: 'Text', View: 'View' },
+    'expo-router': { useIsFocused: () => data.focused, useNavigation: () => ({ isFocused: () => data.focused }) },
     '@tanstack/react-query': { useIsMutating: () => 0, useQuery: ({ queryKey }) =>
       queryKey[0] === 'items' ? data.items : queryKey[0] === 'profile' ? data.profile : {} },
     '@mintea/core': { plaidItemsQuery: () => ({ queryKey: ['items'] }), profileQuery: () => ({ queryKey: ['profile'] }) },

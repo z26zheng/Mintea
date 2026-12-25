@@ -1,3 +1,4 @@
+import { Link } from 'expo-router';
 import { useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Pressable, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import {
@@ -5,6 +6,7 @@ import {
   type CreditModel, type ScoreChange, type ScoreEntry, type ScoreInput, type ScoreRecheck,
 } from '@mintea/core';
 
+import { useRememberRouteModal } from '../../lib/routeModal';
 import { BudgetDialog } from '../budget/BudgetDialog';
 import { DateInput } from '../DateInput';
 import { DialogFocusReturn } from '../DialogFocusReturn';
@@ -17,15 +19,15 @@ type History = ReturnType<typeof creditHistories>[number];
 const bureauChoices = creditBureaus.map(id => ({ id, name: id }));
 const modelChoices = (Object.keys(creditModels) as CreditModel[]).map(id => ({ id, name: creditModels[id] }));
 
-function ScoreForm({ journal, original, history, save, busy, close, recovery, recoveryText, recoveryKind, blocked, finished }: {
-  journal: CreditJournal; original: ScoreEntry | null; history: History | undefined;
+function ScoreForm({ journal, original, save, busy, close, recovery, recoveryText, recoveryKind, blocked, finished }: {
+  journal: CreditJournal; original: ScoreEntry | null;
   save: (value: ScoreInput) => void; busy: boolean; close: () => void;
   recovery: ReactNode; recoveryText: RefObject<Text | null>; recoveryKind: ScoreRecovery['kind'] | undefined;
   blocked: boolean; finished: boolean;
 }) {
-  const [bureau, setBureau] = useState<CreditBureau | null>(original?.bureau ?? history?.latest.bureau ?? null);
-  const [model, setModel] = useState<CreditModel | null>(original?.model ?? history?.latest.model ?? null);
-  const [date, setDate] = useState(original?.asOf ?? journal.today);
+  const [bureau, setBureau] = useState<CreditBureau | null>(original?.bureau ?? null);
+  const [model, setModel] = useState<CreditModel | null>(original?.model ?? null);
+  const [date, setDate] = useState(original?.asOf ?? '');
   const [score, setScore] = useState(original ? String(original.score) : '');
   const value = useRef<TextInput>(null);
   const [issue, setIssue] = useState('');
@@ -33,6 +35,7 @@ function ScoreForm({ journal, original, history, save, busy, close, recovery, re
   const submit = () => {
     if (busy || blocked) return;
     if (!bureau || !model) { setIssue('Choose the bureau and model printed with your score.'); return; }
+    if (!date.trim()) { setIssue('Enter the date shown with the score. Choose Today only if the score is dated today.'); return; }
     const input = { bureau, model, asOf: date, score: /^\d{3}$/.test(score) ? Number(score) : NaN };
     const invalid = scoreIssue(input, journal.today);
     if (invalid) { setIssue(invalid); return; }
@@ -100,6 +103,23 @@ function scoreDateLabel(asOf: string, today: string) {
   return `${date} · ${age} ${age === 1 ? 'day' : 'days'} old`;
 }
 
+const scoreHelp = { pathname: '/help', params: { topic: 'credit-score' } } as const;
+
+export function CreditScoreHelp({ target }: { target: RefObject<View | null> }) {
+  const remember = useRememberRouteModal();
+  return (
+    <Link href={scoreHelp} asChild>
+      <Pressable ref={target} accessibilityRole="link" accessibilityLabel="How to find your score"
+        onPress={event => remember(scoreHelp, event.currentTarget, () => target.current)}
+        className={`min-h-[48px] min-w-0 max-w-full justify-center rounded-xl px-2 py-2 hover:bg-ink-100 dark:hover:bg-ink-800 ${ring}`}>
+        <Text className="text-sm font-semibold leading-5 text-mint-800 underline dark:text-mint-300 web:[overflow-wrap:anywhere]">
+          How to find your score
+        </Text>
+      </Pressable>
+    </Link>
+  );
+}
+
 function ScoreHero({ history, today, open, disabled }: { history: History | undefined; today: string; open: () => void; disabled: boolean }) {
   const { width, fontScale } = useWindowDimensions();
   const latest = history?.latest;
@@ -147,11 +167,13 @@ function ScoreHero({ history, today, open, disabled }: { history: History | unde
           {width / Math.max(1, fontScale) >= 550 ? <ReportIllustration /> : null}
         </View>
       )}
-      <Pressable accessibilityRole="button" accessibilityState={{ disabled }} onPress={open} disabled={disabled}
-        className="mt-5 min-h-12 max-w-full flex-row items-center justify-center gap-2 self-start rounded-full bg-mint-200 px-5 py-2.5 hover:bg-mint-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white disabled:opacity-60">
-        <DecorativeIcon name="add" color="#0C2E24" size={19} />
-        <Text className="min-w-0 shrink text-sm font-semibold text-mint-950">Add a score</Text>
-      </Pressable>
+      <View className="mt-4 flex-row flex-wrap items-center gap-x-3 gap-y-1">
+        <Pressable accessibilityRole="button" accessibilityLabel="Add a score" accessibilityState={{ disabled }} onPress={open} disabled={disabled}
+          className="min-h-[48px] max-w-full flex-row items-center justify-center gap-2 rounded-full bg-mint-200 px-5 py-2.5 hover:bg-mint-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white disabled:opacity-60">
+          <DecorativeIcon name="add" color="#0C2E24" size={19} />
+          <Text className="min-w-0 shrink text-sm font-semibold text-mint-950">Add a score</Text>
+        </Pressable>
+      </View>
     </View>
   );
 }
@@ -269,7 +291,7 @@ export function CreditScores({ journal, busy, commit, download, checkLatest, nav
         </Card>
       ) : (
         <Card className="gap-2 p-4 sm:p-5">
-          <Section>Where to find a score</Section>
+          <Section>What to record</Section>
           <Text className={detail}>Check your bank or credit card statement. Look for the score, date, bureau and model together. Lenders may use a different score.</Text>
           <Text className={detail}>Logging a score here never requests your credit file. Your history stays private even in a shared household.</Text>
           {Object.keys(journal.reviewed).length ? <Button label="Export review dates" variant="secondary" disabled={actionsPaused} onPress={() => open({ action: 'export' })} /> : null}
@@ -277,7 +299,7 @@ export function CreditScores({ journal, busy, commit, download, checkLatest, nav
       )}
       {dialog ? <DialogFocusReturn fallback={heading} /> : null}
       {dialog?.action === 'edit' ? (
-        <ScoreForm journal={journal} original={dialog.original} history={history} busy={busy} close={close}
+        <ScoreForm journal={journal} original={dialog.original} busy={busy} close={close}
           recovery={recoveryNotice} recoveryText={recoveryText} recoveryKind={recovery?.kind} blocked={blocked || !!refreshNeeded} finished={finished}
           save={input => void apply({ action: 'save', input, original: dialog.original })} />
       ) : dialog ? (

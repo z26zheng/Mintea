@@ -122,6 +122,35 @@ test('opening web Link stops the deadline and explicit cancel disposes the same 
   assert.deepEqual(calls.filter(([name]) => name === 'complete'), [['complete', 'second', 'new-token']]);
 });
 
+test('web provider exits distinguish sign-in, unsupported banks, outages and cancellation', async () => {
+  const { launcher, calls, handlers, attempt } = fixture();
+  for (const [code, copy] of [
+    ['INVALID_CREDENTIALS', /sign in directly with your bank/],
+    ['ITEM_NOT_SUPPORTED', /Plaid can’t sync this bank.*import a statement/],
+    ['INSTITUTION_DOWN', /unavailable through Plaid right now/],
+    ['UNEXPECTED_PRIVATE_CODE', /couldn’t finish connecting this bank/],
+    [null, null],
+  ]) {
+    const active = attempt(code ?? 'canceled');
+    let message;
+    active.fail = (failure) => { message = failure; };
+    assert.ok(launcher.start(active));
+    await flush();
+    handlers.at(-1).onLoad();
+    await flush();
+    handlers.at(-1).onExit(code ? { error_code: code, error_message: 'private provider text' } : null,
+      { status: 'requires_credentials', institution: { id: 'private provider metadata' } });
+    await flush();
+    if (copy) {
+      assert.match(message, copy);
+      assert.doesNotMatch(message, /private|[A-Z]+_/i);
+    } else {
+      assert.equal(message, undefined);
+      assert.deepEqual(calls.slice(-2), [['reset', 'canceled'], ['settled', 'canceled']]);
+    }
+  }
+});
+
 test('only resuming a bank return sends the full received URI to the SDK', async () => {
   const { launcher, handlers, attempt, calls } = fixture();
   const receivedRedirectUri = 'https://mintea.example.com/link/oauth?oauth_state_id=fixture';
