@@ -87,13 +87,12 @@
 }
 
 /* Keep the same keyed card elements and reading order across layouts.
-   In the wide grid, only the cards produce boxes. Two-pixel tracks
-   let each column grow with its own cards. */
+   Sparse placement keeps card starts in DOM order as the columns grow. */
 @supports (display: grid) and (display: contents) {
   #root [data-overview-grid] {
     display: grid;
     grid-template-columns: minmax(0, 1.65fr) minmax(352px, 1fr);
-    grid-auto-flow: row dense;
+    grid-auto-flow: row;
     align-items: start;
     row-gap: 0;
   }
@@ -110,10 +109,8 @@
   [data-overview-grid] :is([data-overview-card="activity"], [data-overview-card="bills"], [data-overview-card="goal"]),
   [data-overview-grid="default"] [data-overview-card="budget"] { grid-column: 2; }
   [data-overview-grid="default"] :is([data-overview-card="spending"], [data-overview-card="goal"]) { padding-block-end: 0; }
-  [data-overview-grid="summary"] :is([data-overview-card="budget"], [data-overview-card="goal"]) { order: 1; }
   [data-overview-grid="summary"] [data-overview-card="spending"] {
     grid-column: 1 / -1;
-    order: 2;
     padding-block-end: 0;
   }
 }

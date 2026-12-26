@@ -1703,7 +1703,7 @@ test('public sign-in Help offers only the action available for the current auth 
     '../lib/guideTopics': guideTopics, '../lib/publicResources': publicResources, '../lib/formKeyboard': formKeyboard,
     '../lib/routeModal': { useRememberRouteModal: () => empty }, '../lib/supabase': { isSupabaseConfigured: true }, '../lib/theme': theme,
     '../lib/useDismiss': loadRoute('lib/useDismiss.ts', {
-        'expo-router': { useNavigation: () => ({ isFocused: () => true }), ...expo }, './auth': { useOptionalAuth: () => null },
+        'expo-router': { useNavigation: () => ({ isFocused: () => true }), ...expo }, './auth': { useOptionalAuth: () => auth },
       }),
     '../lib/workspaceCommands': { workspaceCommands: [] }, './ui': { DecorativeIcon: empty },
     ...billGuideComponents, './PublicResources': {
@@ -1712,7 +1712,7 @@ test('public sign-in Help offers only the action available for the current auth 
       PublicResourceLink: ({ href, label }) => createElement('a', { href: typeof href === 'string' ? href : href.pathname }, label),
     },
   });
-  const render = () => renderToStaticMarkup(createElement(Guide, { kind: 'help' }));
+  const render = (kind = 'help') => renderToStaticMarkup(createElement(Guide, { kind }));
   auth = { session: null, isLoading: true, mfaStatus: 'checking' };
   assert.doesNotMatch(render(), /href="\/\(auth\)\/forgot-password"/);
   auth = { session: null, isLoading: false };
@@ -1748,6 +1748,52 @@ test('public sign-in Help offers only the action available for the current auth 
   from = undefined;
   auth = { session, isLoading: false, mfaStatus: 'ready', isRecoveringPassword: true };
   assert.match(render(), /href="\/\(auth\)\/reset-password">Continue password reset/);
+
+  navigation.length = 0;
+  const verified = {
+    session, queryViewer: session.user.id, mfaStatus: 'ready', isCurrentSession: () => true,
+    authTask: authFlow.createAuthTask(),
+  };
+  auth = { ...verified, authReturn: { flow: 'oauth', outcome: 'success', invite: null } };
+  render();
+  close();
+  canGoBack = true;
+  close();
+  assert.deepEqual(navigation, ['/(tabs)/dashboard', 'back']);
+
+  navigation.length = 0;
+  canGoBack = false;
+  auth = { ...verified, isCurrentSession: () => false };
+  render();
+  close();
+  assert.deepEqual(navigation, []);
+
+  const guardedTask = authFlow.createAuthTask();
+  guardedTask.rememberGuarded('/bills');
+  for (const state of [
+    { session: null, queryViewer: null },
+    { isLoading: true, queryViewer: null },
+    { isRecoveringPassword: true, queryViewer: null },
+    { retainingSession: true, mfaStatus: 'checking' },
+    { isSigningOut: true },
+    { verificationExit: 'failed', queryViewer: null },
+    { authReturn: { flow: 'oauth', outcome: 'success', invite: 'a'.repeat(64) } },
+    { authTask: guardedTask },
+  ]) {
+    auth = { ...verified, ...state };
+    render();
+    close();
+    assert.equal(navigation.pop(), '/', JSON.stringify(state));
+  }
+
+  auth = verified;
+  from = 'verification';
+  render();
+  close();
+  from = undefined;
+  render('privacy');
+  close();
+  assert.deepEqual(navigation, ['/', '/']);
 });
 
 test('the fictional preview remains available without an account check and private destinations stay gated', () => {
