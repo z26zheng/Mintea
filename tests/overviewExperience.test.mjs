@@ -1723,7 +1723,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   const skipped = render();
   assert.doesNotMatch(skipped, /Add your first account|Add manual account|Review removed accounts|Set your first monthly cap/);
   assert.equal(calls.get('recent-manual-account-removals'), false);
-  assert.match(skipped, /December budget.*\$150\.00.*Left under the cap.*Show account setup/);
+  assert.match(skipped, /Show account setup.*December budget.*\$150\.00.*Left under the cap/);
   assert.doesNotMatch(skipped, /Open Budget|Weekly review/);
   assert.equal(focused.at(-1), 'Show account setup');
   actions.get('Show account setup')();

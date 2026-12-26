@@ -936,7 +936,10 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
           ) : null}
           <View ref={gridContent} className="gap-3 sm:gap-5" onLayout={(event) => setContentWidth(event.nativeEvent.layout.width)}
             {...(grid ? { dataSet: { overviewGrid: grid } } : {})}>
-            {details && !hasAccounts && !skipSetup ? (
+            {details && !hasAccounts ? skipSetup ? (
+              <Button ref={setupFocus.target('resume')} label="Show account setup" variant="secondary" className="self-start"
+                onPress={() => { setupFocus.request('setup'); setSkipSetup(false); }} />
+            ) : (
               <AccountSetupCard householdId={household} nextFocus={addAction} headingRef={setupFocus.target('setup')}
                 onSkip={() => { setupFocus.request('resume'); setSkipSetup(true); }}
                 firstAccount={!!removalPages && !canRecover} recoveryAction={canRecover ? (
@@ -1010,10 +1013,6 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
                 </View>
               );
             })}
-            {details && !hasAccounts && skipSetup ? (
-              <Button ref={setupFocus.target('resume')} label="Show account setup" variant="secondary" className="self-start"
-                onPress={() => { setupFocus.request('setup'); setSkipSetup(false); }} />
-            ) : null}
           </View>
         </View>
       </ScrollView>
