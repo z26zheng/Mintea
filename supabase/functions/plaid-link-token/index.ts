@@ -11,7 +11,8 @@
 import { handler, HttpError, json, readJson } from '../_shared/http.ts';
 import { plaid, requireEnv } from '../_shared/plaid.ts';
 import {
-  approvedIosRedirect,
+  minteaAndroidPackageName,
+  plaidCallbackReleaseHeaders,
   selectLinkCallback,
 } from '../_shared/plaidLinkCallback.ts';
 import {
@@ -35,7 +36,7 @@ type Body = {
  * OAuth institutions refuse to hand the user back.
  */
 const ANDROID_PACKAGE_NAME = Deno.env.get('PLAID_ANDROID_PACKAGE_NAME') ??
-  'com.mintea.app';
+  minteaAndroidPackageName;
 
 const iosRedirectUri = Deno.env.get('PLAID_IOS_REDIRECT_URI');
 const appUrl = Deno.env.get('MINTEA_APP_URL');
@@ -162,8 +163,9 @@ Deno.serve(
     });
     reply.headers.set('Cache-Control', 'private, no-store');
     return reply;
-  }, {
-    'X-Mintea-Plaid-IOS': approvedIosRedirect(iosRedirectUri, appUrl) ??
-      'disabled',
-  }),
+  }, plaidCallbackReleaseHeaders({
+    androidPackageName: ANDROID_PACKAGE_NAME,
+    iosRedirectUri,
+    appUrl,
+  })),
 );

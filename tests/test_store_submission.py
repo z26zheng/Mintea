@@ -30,6 +30,7 @@ IOS_PLAID_ENV = {
     "EXPO_PUBLIC_MINTEA_SITE_URL": "https://bank.example.com",
 }
 IOS_PLAID_EXTRA = {"plaidIosLink": "https://bank.example.com/link/ios"}
+ANDROID_PLAID_PACKAGE = "com.mintea.app"
 ENTRIES = {
     "android": "base/assets/app.config",
     "ios": "Payload/Mintea.app/EXConstants.bundle/app.config",
@@ -84,7 +85,11 @@ class StoreSubmissionTest(unittest.TestCase):
                                  if platform == "android" else [])
                 self.assertEqual(listings, ["node", "scripts/check-store-listings.mjs"])
                 self.assertEqual(site, STORE_SITE_CHECK)
-                self.assertEqual(backend[-1], REVISION)
+                if platform == "android":
+                    self.assertEqual(backend[-2], REVISION)
+                    self.assertEqual(json.loads(backend[-1]), {"plaidAndroidPackage": ANDROID_PLAID_PACKAGE})
+                else:
+                    self.assertEqual(backend[-1], REVISION)
 
     def test_app_name_and_verified_publisher_are_independent_on_both_platforms(self):
         for platform in ENTRIES:
@@ -170,13 +175,15 @@ class StoreSubmissionTest(unittest.TestCase):
         self.assertEqual(site, IOS_STORE_SITE_CHECK)
         self.assertEqual(association, ["node", "scripts/plaid-ios-association.mjs"])
         self.assertEqual(settings, {"MINTEA_EAS_PROJECT_ID": PROJECT, **PUBLIC_PUBLISHER_ENV, **IOS_PLAID_ENV})
-        self.assertEqual(backend[-2:], [REVISION, IOS_PLAID_EXTRA["plaidIosLink"]])
+        self.assertEqual(backend[-2], REVISION)
+        self.assertEqual(json.loads(backend[-1]), IOS_PLAID_EXTRA)
 
         self.calls.clear()
         self.verify("android", self.package("android", extra=IOS_PLAID_EXTRA), env=IOS_PLAID_ENV)
         self.assertEqual(len(self.calls), 4)
         self.assertEqual(self.calls[2][0], STORE_SITE_CHECK)
-        self.assertEqual(self.calls[3][0][-1], REVISION)
+        self.assertEqual(self.calls[3][0][-2], REVISION)
+        self.assertEqual(json.loads(self.calls[3][0][-1]), {"plaidAndroidPackage": ANDROID_PLAID_PACKAGE})
         self.assertNotIn(association, [command for command, _ in self.calls])
 
     def test_rejects_mismatched_ios_opt_in_before_running_any_checks(self):
@@ -239,7 +246,7 @@ class StoreSubmissionTest(unittest.TestCase):
         self.assertEqual(len(self.calls), 2)
         self.assertEqual(self.calls[-1], ["node", "scripts/check-store-listings.mjs"])
 
-    def test_backend_probe_checks_the_ios_callback_and_revision_on_the_plaid_worker(self):
+    def test_backend_probe_checks_native_bank_returns_and_revision_on_the_plaid_worker(self):
         fixture = """
 import assert from 'node:assert/strict';
 import { clientFunctions, origin, release } from './scripts/verify-production-readiness.mjs';
@@ -263,7 +270,7 @@ globalThis.fetch = async (input, options) => {
   const revision = worker === process.env.FIXTURE_STALE_WORKER ? release : expected;
   const headers = new Headers({ 'x-mintea-release': revision });
   if (worker === process.env.FIXTURE_PLAID_WORKER && process.env.FIXTURE_PLAID_HEADER) {
-    headers.set('x-mintea-plaid-ios', process.env.FIXTURE_PLAID_HEADER);
+    headers.set(process.env.FIXTURE_PLAID_HEADER_NAME, process.env.FIXTURE_PLAID_HEADER);
   }
   return new Response(null, { headers });
 };
@@ -278,24 +285,35 @@ process.on('exit', () => {
             "EXPO_PUBLIC_SUPABASE_ANON_KEY": "sb_publishable_fixture", "VERCEL_GIT_COMMIT_SHA": "cd" * 20,
         }
         callback = IOS_PLAID_EXTRA["plaidIosLink"]
-        for scenario, args, header, header_worker, stale_worker, expected_status in (
-            ("matching callback", [callback], callback, "plaid-link-token", "", 0),
-            ("different origin", [callback], "https://other.example.com/link/ios", "plaid-link-token", "", 1),
-            ("different URL", [callback], callback + "/", "plaid-link-token", "", 1),
-            ("disabled callback", [callback], "disabled", "plaid-link-token", "", 1),
-            ("missing header", [callback], "", "plaid-link-token", "", 1),
-            ("header on the wrong worker", [callback], callback, "plaid-sync", "", 1),
-            ("stale worker", [callback], callback, "plaid-link-token", "plaid-link-token", 1),
-            ("no opted-in callback with enabled worker", [], callback, "plaid-link-token", "", 0),
-            ("no opted-in callback with disabled worker", [], "disabled", "plaid-link-token", "", 0),
-            ("no opted-in callback with missing header", [], "", "plaid-link-token", "", 0),
-            ("no opted-in callback with stale worker", [], "", "plaid-link-token", "plaid-link-token", 1),
+        for scenario, expectations, header, header_worker, stale_worker, expected_status in (
+            ("matching callback", IOS_PLAID_EXTRA, callback, "plaid-link-token", "", 0),
+            ("different origin", IOS_PLAID_EXTRA, "https://other.example.com/link/ios", "plaid-link-token", "", 1),
+            ("different URL", IOS_PLAID_EXTRA, callback + "/", "plaid-link-token", "", 1),
+            ("disabled callback", IOS_PLAID_EXTRA, "disabled", "plaid-link-token", "", 1),
+            ("missing header", IOS_PLAID_EXTRA, "", "plaid-link-token", "", 1),
+            ("header on the wrong worker", IOS_PLAID_EXTRA, callback, "plaid-sync", "", 1),
+            ("stale worker", IOS_PLAID_EXTRA, callback, "plaid-link-token", "plaid-link-token", 1),
+            ("no opted-in callback with enabled worker", {}, callback, "plaid-link-token", "", 0),
+            ("no opted-in callback with disabled worker", {}, "disabled", "plaid-link-token", "", 0),
+            ("no opted-in callback with missing header", {}, "", "plaid-link-token", "", 0),
+            ("no opted-in callback with stale worker", {}, "", "plaid-link-token", "plaid-link-token", 1),
+            ("matching Android package", {"plaidAndroidPackage": ANDROID_PLAID_PACKAGE},
+             ANDROID_PLAID_PACKAGE, "plaid-link-token", "", 0),
+            ("wrong Android package", {"plaidAndroidPackage": ANDROID_PLAID_PACKAGE},
+             "com.other.app", "plaid-link-token", "", 1),
+            ("missing Android package", {"plaidAndroidPackage": ANDROID_PLAID_PACKAGE},
+             "", "plaid-link-token", "", 1),
+            ("Android package on the wrong worker", {"plaidAndroidPackage": ANDROID_PLAID_PACKAGE},
+             ANDROID_PLAID_PACKAGE, "plaid-sync", "", 1),
         ):
             with self.subTest(scenario=scenario):
+                args = [json.dumps(expectations)] if expectations else []
+                header_name = "x-mintea-plaid-android" if "plaidAndroidPackage" in expectations else "x-mintea-plaid-ios"
                 result = subprocess.run(
                     ["node", "--input-type=module", "-e", fixture + SCRIPT["BACKEND_PROBE"], REVISION, *args],
                     cwd=ROOT, env={
                         **env, "FIXTURE_PLAID_WORKER": header_worker, "FIXTURE_PLAID_HEADER": header,
+                        "FIXTURE_PLAID_HEADER_NAME": header_name,
                         "FIXTURE_STALE_WORKER": stale_worker, "FIXTURE_STATUS": str(expected_status),
                     }, capture_output=True, text=True, timeout=10,
                 )

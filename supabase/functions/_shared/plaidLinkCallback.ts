@@ -3,6 +3,7 @@ import type { PlaidEnvironment } from './plaidEnvironment.ts';
 
 const webCallbackPath = '/link/oauth';
 const iosCallbackPath = '/link/ios';
+export const minteaAndroidPackageName = 'com.mintea.app';
 
 type LinkCallbackOptions = {
   platform: unknown;
@@ -41,6 +42,21 @@ export function approvedIosRedirect(
   } catch {
     return null;
   }
+}
+
+export function plaidCallbackReleaseHeaders(
+  { androidPackageName, iosRedirectUri, appUrl }: Pick<
+    LinkCallbackOptions,
+    'androidPackageName' | 'iosRedirectUri' | 'appUrl'
+  >,
+): Record<string, string> {
+  const headers = {
+    'X-Mintea-Plaid-IOS': approvedIosRedirect(iosRedirectUri, appUrl) ??
+      'disabled',
+  };
+  // An unexpected configuration value should never appear in a public header.
+  if (androidPackageName !== minteaAndroidPackageName) return headers;
+  return { ...headers, 'X-Mintea-Plaid-Android': minteaAndroidPackageName };
 }
 
 /** Returns null for an invalid platform, explicit callback, or iOS configuration. */

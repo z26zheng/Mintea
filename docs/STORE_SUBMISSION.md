@@ -92,13 +92,16 @@ tab title, with matching Open Graph and Twitter titles. The Open Graph
 site name and both web shortcut names (`application-name` and
 `apple-mobile-web-app-title`) must be **Mintea**. The pages must point to
 the same web client, and the deletion page must link to the private browser review.
-The browser deletion review and the five account return destinations
-must serve the same app as Home, including a usable app root. The check
-visits each signup, Google sign-in, password reset and email change
-destination as submitted and with fixed sample success and error parameters.
-It uses no real account, session, token or verification code. Every return
-requires `Cache-Control: no-store` and `Referrer-Policy: no-referrer`.
-An explicit policy blocking all app scripts or styles fails the check.
+The browser deletion review and account and bank return routes must serve
+the same app as Home, including a usable app root. The check visits each
+signup, Google sign-in, password reset and email change destination as
+submitted and with fixed sample success and error parameters. It also checks
+`/family/accept`, `/sign-in`, `/verify-mfa` and the web bank return
+`/link/oauth` on both production hosts. These requests use no real account,
+session, token or verification code. Account and bank returns and the three
+account action pages require `Cache-Control: no-store` and
+`Referrer-Policy: no-referrer`. An explicit policy blocking all app scripts
+or styles fails the check.
 
 The check requests each distinct linked Expo script and stylesheet once
 from the same origin. It rejects redirects, missing files, unexpected
@@ -126,10 +129,13 @@ A separate Apple association check verifies the team, app and exact
 signed installation separately. [iOS bank return](STORE_BUILDS.md#ios-bank-return)
 
 The check uses the build's public Supabase settings to verify the approved
-schema and Edge Function revision in production. It prints the SHA-256 of
-the verified file. Use that exact file for the intended TestFlight or Play
-testing track. The command performs read-only checks. The standalone
-signed-package and listing checks remain available offline.
+schema and Edge Function revision in production. For Android, it also checks
+that the deployed `plaid-link-token` function reports the same public package
+ID as the signed AAB. Verify that `com.mintea.app` is registered in the Plaid
+Dashboard and test the bank return on the signed installation. The command
+performs read-only checks and prints the SHA-256 of the verified file. Use
+that exact file for the intended TestFlight or Play testing track. The
+standalone signed-package and listing checks remain available offline.
 
 The first production IPA with a remotely assigned build number greater
 than one should show that number on both Mintea and its widget. Compare

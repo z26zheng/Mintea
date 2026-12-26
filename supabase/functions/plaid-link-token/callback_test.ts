@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { handler } from '../_shared/http.ts';
 import {
   approvedIosRedirect,
+  plaidCallbackReleaseHeaders,
   selectLinkCallback,
 } from '../_shared/plaidLinkCallback.ts';
 
@@ -382,9 +383,11 @@ Deno.test('the iOS return probe is public, read-only and omits invalid configura
     const endpoint = handler(() => {
       calls++;
       return Promise.resolve(new Response('ordinary request'));
-    }, {
-      'X-Mintea-Plaid-IOS': approvedIosRedirect(value, appUrl) ?? 'disabled',
-    });
+    }, plaidCallbackReleaseHeaders({
+      androidPackageName,
+      iosRedirectUri: value,
+      appUrl,
+    }));
     const url = 'https://example.com/functions/v1/plaid-link-token';
     const response = await endpoint(new Request(url, { method: 'OPTIONS' }));
     assert.equal(calls, 0);
@@ -393,10 +396,22 @@ Deno.test('the iOS return probe is public, read-only and omits invalid configura
       value === iosRedirectUri ? iosRedirectUri : 'disabled',
     );
     assert.ok(response.headers.has('X-Mintea-Release'));
+    assert.equal(response.headers.get('X-Mintea-Plaid-Android'), androidPackageName);
     assert.equal(response.headers.get('Cache-Control'), 'no-store');
     const post = await endpoint(new Request(url, { method: 'POST' }));
     assert.equal(calls, 1);
     assert.equal(post.headers.has('X-Mintea-Plaid-IOS'), false);
+    assert.equal(post.headers.has('X-Mintea-Plaid-Android'), false);
+  }
+});
+
+Deno.test('publishes the Android package only when Plaid will receive Mintea’s exact package', async () => {
+  for (const value of [androidPackageName, '', 'com.example.preview', ' private setting\n']) {
+    const headers = plaidCallbackReleaseHeaders({ androidPackageName: value });
+    const endpoint = handler(() => assert.fail('Preflight must not create a Plaid token'), headers);
+    const response = await endpoint(new Request('https://example.com', { method: 'OPTIONS' }));
+    assert.equal(response.headers.get('X-Mintea-Plaid-Android'), value === androidPackageName ? androidPackageName : null);
+    assert.equal(response.headers.get('X-Mintea-Plaid-IOS'), 'disabled');
   }
 });
 

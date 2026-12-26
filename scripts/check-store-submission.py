@@ -23,7 +23,8 @@ IOS_CONFIG = re.compile(r"Payload/[^/]+\.app/EXConstants\.bundle/app\.config")
 BACKEND_PROBE = """
 import { ready } from './scripts/verify-production-readiness.mjs';
 const env = { ...process.env, VERCEL_GIT_COMMIT_SHA: '', GITHUB_SHA: process.argv[1] };
-if (!await ready(env, undefined, { plaidIosLink: process.argv[2] })) process.exitCode = 1;
+const plaidCallbacks = process.argv[2] === undefined ? undefined : JSON.parse(process.argv[2]);
+if (!await ready(env, undefined, plaidCallbacks)) process.exitCode = 1;
 """
 
 
@@ -124,9 +125,15 @@ def check_submission(args, env, run=run_check):
     backend_failure = "The approved production backend revision could not be verified. Check the release and public Supabase configuration."
     if ios_bank_return:
         # The package check already matched this signed value to the approved site and Apple team.
-        backend_command.append(extra["plaidIosLink"])
+        backend_command.append(json.dumps({"plaidIosLink": extra["plaidIosLink"]}))
         backend_failure = ("The approved production backend revision or iOS Plaid callback could not be verified. "
                            "Check the release, public Supabase configuration and PLAID_IOS_REDIRECT_URI.")
+    if args.platform == "android":
+        # The package check already matched the signed manifest to this package ID.
+        package = json.loads((ROOT / "apps/mintea/app.json").read_text(encoding="utf-8"))["expo"]["android"]["package"]
+        backend_command.append(json.dumps({"plaidAndroidPackage": package}))
+        backend_failure = ("The approved production backend revision or Android Plaid package could not be verified. "
+                           "Check the release, public Supabase configuration and PLAID_ANDROID_PACKAGE_NAME.")
     run(backend_command, env, backend_failure, 45)
     verify_artifact_digest(artifact, digest)
     return digest

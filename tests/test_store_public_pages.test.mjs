@@ -43,6 +43,12 @@ const destinations = [
   '/reset-password?flow=recovery&attempt=signed-in.' + attempt,
   '/auth/email-change',
 ];
+const actionDestinations = [
+  '/family/accept',
+  '/sign-in',
+  '/verify-mfa',
+  '/link/oauth?oauth_state_id=mintea-static-check',
+];
 const returns = destinations.flatMap((path) => [
   path,
   path + (path.includes('?') ? '&' : '?') + 'code=mintea-static-check',
@@ -52,6 +58,7 @@ const returns = destinations.flatMap((path) => [
   '/?error=access_denied',
   '/?error_code=otp_expired',
   '/?error_description=mintea-static-check',
+  ...actionDestinations,
 ]);
 const pageTitles = {
   '/': 'Mintea — Free budgeting and personal finance',
@@ -232,6 +239,21 @@ test('rejects unusable legacy return pages and assets with only the expected hos
       url === legacyOrigin + path ? invalid() : officialResponse(new URL(url))),
     (error) => error.message.includes('mintea-seven.vercel.app' + expectedPage) && reason.test(error.message) &&
       !/\?|sensitive-fixture|mintea-ai\.app|elsewhere\.example\.com|previous\.js/.test(error.message));
+  }
+});
+
+test('requires private headers on each action page on both Mintea origins', async () => {
+  for (const site of [officialOrigin, legacyOrigin]) {
+    for (const action of actionDestinations) {
+      for (const headers of [{ 'cache-control': 'public, max-age=60' }, { 'referrer-policy': 'origin' }]) {
+        await assert.rejects(checkOfficialSite(officialSettings, async (url) => {
+          if (url === site + action) return html(shellMarkup(entryScript, entryStyle), headers);
+          return officialResponse(new URL(url));
+        }), (error) => error.message.includes(new URL(site + action).host + action.split('?')[0]) &&
+          /must set Cache-Control no-store and Referrer-Policy no-referrer/.test(error.message) &&
+          !/oauth_state_id|mintea-static-check/.test(error.message));
+      }
+    }
   }
 });
 

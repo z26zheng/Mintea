@@ -60,6 +60,10 @@ const publishedReturns = authDestinations.flatMap((path) => {
   '/?error=access_denied',
   '/?error_code=otp_expired',
   '/?error_description=mintea-static-check',
+  '/family/accept',
+  '/sign-in',
+  '/verify-mfa',
+  '/link/oauth?oauth_state_id=mintea-static-check',
 ]);
 const maximumEntryBytes = 24 * 1024 * 1024;
 const maximumPublicAssets = 24;
