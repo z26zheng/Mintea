@@ -7,6 +7,7 @@ import { fetchCsvPurchaseOverlaps, hideCsvPurchaseOverlap } from '../packages/co
 import { parseAppleCardStatement } from '../packages/core/src/domain/appleCardStatement.ts';
 import { addBillDays } from '../packages/core/src/domain/recurring.ts';
 import { formatFullDate, isValidIsoDate } from '../packages/core/src/domain/dates.ts';
+import { moveInlineRadio } from '../apps/mintea/lib/choiceKeyboard.ts';
 import { formatExactMoney } from '../packages/core/src/domain/money.ts';
 
 const id = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -130,7 +131,7 @@ function overlapReview(visibility = 'private') {
       },
     },
     'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
-    'react-native': { Pressable: 'Pressable', Text: 'Text', View: 'View' },
+    'react-native': { Platform: { OS: 'web' }, Pressable: 'Pressable', Text: 'Text', View: 'View' },
     'expo-router': { useIsFocused: () => focused, useNavigation: () => navigation },
     '@tanstack/react-query': {
       onlineManager: { isOnline: () => true }, useQuery: ({ queryKey }) => queryResult(queryKey), useQueryClient: () => cache,
@@ -147,6 +148,7 @@ function overlapReview(visibility = 'private') {
         return { changed: 1 };
       },
       ledgerBulkMessage: () => 'Entry restored.' },
+    '../lib/choiceKeyboard': { moveInlineRadio },
     '../lib/auth': { useAuth: () => ({ isCurrentSession: () => currentSession }) },
     '../lib/accountDisambiguation': { accountChoiceLabel: ({ name }) => name },
     './AccountPicker': { AccountPicker: 'AccountPicker' }, './BillDateInput': { BillDateInput: 'BillDateInput' },
@@ -182,7 +184,15 @@ function overlapReview(visibility = 'private') {
     render(overrides).find('Button', 'Review overlaps')[0].onPress();
     render(overrides).find('Button', 'Check for overlaps')[0].onPress();
     render(overrides).find('Button', 'Compare entries')[0].onPress();
-    render(overrides).find('Pressable', 'Select entry 1 to hide')[0].onPress();
+    const choices = render(overrides);
+    const [group] = choices.find('View', 'Entry to hide');
+    assert.equal(group.accessibilityRole, 'radiogroup');
+    assert.equal(group.onKeyDown, moveInlineRadio);
+    const [first] = choices.find('Pressable', 'Select entry 1 to hide');
+    assert.equal(first.tabIndex, 0);
+    assert.equal(first['aria-checked'], false);
+    first.onPress();
+    assert.equal(render(overrides).find('Pressable', 'Select entry 1 to hide')[0]['aria-checked'], true);
     return render(overrides).find('Button', 'Hide selected extra entry')[0];
   }
   return { render, selectPayment, calls, invalidations, failNext, operation: () => operation,

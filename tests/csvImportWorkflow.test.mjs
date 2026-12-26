@@ -17,6 +17,7 @@ import { withQueryDeadline, withRequestDeadline } from '../apps/mintea/lib/reque
 import * as exitHistory from '../apps/mintea/lib/transactionEditorExit.ts';
 import { focusReturnedControl } from '../apps/mintea/lib/modalRouteFocus.ts';
 import * as webRecovery from '../apps/mintea/lib/webSignInRecovery.ts';
+import { movePickerRadioFocus } from '../apps/mintea/lib/choiceKeyboard.ts';
 import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
 import { accountAccessFingerprint, createAccountFormReceipt, createStatementDestinationSetup } from '../apps/mintea/lib/accountAccess.ts';
 import { webConnectBank, webConnectBankRow } from './support/webConnect.mjs';
@@ -3618,7 +3619,7 @@ test('skipping every flagged row cannot submit an empty request or report a dupl
   assert.equal(view.requests.length, 0);
 });
 
-test('mapping examples mask account values even in a different column picker', () => {
+test('column mapping masks account values and browses enabled choices without remapping', () => {
   const slots = [];
   let cursor;
   const node = (type, props) => ({ type, props });
@@ -3628,8 +3629,9 @@ test('mapping examples mask account values even in a different column picker', (
     './ui': { SegmentedControl: 'SegmentedControl' },
     '../lib/theme': { useTheme: () => ({ colors: {} }) },
     'react/jsx-runtime': { jsx: node, jsxs: node },
-    'react-native': { Pressable: 'Pressable', Text: 'Text', View: 'View' },
-    react: { useState(initial) {
+    'react-native': { Platform: { OS: 'web' }, Pressable: 'Pressable', Text: 'Text', View: 'View' },
+    '../lib/choiceKeyboard': { movePickerRadioFocus },
+    react: { useRef: (current) => slots[cursor++] ??= { current }, useState(initial) {
       const index = cursor++;
       if (!(index in slots)) slots[index] = initial;
       return [slots[index], (value) => { slots[index] = value; }];
@@ -3639,10 +3641,11 @@ test('mapping examples mask account values even in a different column picker', (
   const sample = ['2026-12-19', 'Shop from 1234\u00a05678 9981', '1234-5678-9981', '-38.19'];
   const nodes = (element) => Array.isArray(element) ? element.flatMap(nodes)
     : element?.props ? [element, ...nodes(element.props.children)] : [];
+  const mappings = [];
   function render() {
     cursor = 0;
     return nodes(CsvColumnMapping({ header, sample, columns: csv.detectColumns(header), detectedSourceAccount: 2,
-      lockedCurrency: false, directionAvailable: true, disabled: false, onChange() {} }));
+      lockedCurrency: false, directionAvailable: true, disabled: false, onChange: (mapping) => mappings.push(mapping) }));
   }
   render().find(({ props }) => props.accessibilityLabel === 'Description column, Description').props.onPress();
   const visible = render().flatMap(({ type, props }) => type === 'Text' && typeof props.children === 'string' ? props.children : []);
@@ -3651,6 +3654,26 @@ test('mapping examples mask account values even in a different column picker', (
   assert.ok(visible.includes('2026-12-19'));
   assert.ok(visible.includes('-38.19'));
   assert.doesNotMatch(visible.join(' '), /1234|5678/);
+  const screen = render();
+  let openerFocused = false;
+  const openerRef = screen.find(({ props }) => props.accessibilityLabel === 'Description column, Description').props.ref;
+  openerRef.current = { focus: () => { openerFocused = true; } };
+  const group = screen.find(({ props }) => props.accessibilityRole === 'radiogroup').props;
+  const choices = screen.filter(({ props }) => props.accessibilityRole === 'radio').map(({ props }) => props);
+  assert.equal(group.onKeyDown, movePickerRadioFocus);
+  assert.equal(choices.filter(({ tabIndex }) => tabIndex === 0).length, 1);
+  assert.equal(choices.find(({ tabIndex }) => tabIndex === 0)['aria-checked'], true);
+  assert.equal(choices[0].disabled, true);
+  choices.at(-1).onFocus();
+  const browsed = render().filter(({ props }) => props.accessibilityRole === 'radio').map(({ props }) => props);
+  assert.equal(browsed.at(-1).tabIndex, 0);
+  assert.equal(browsed.at(-1)['aria-checked'], false);
+  assert.deepEqual(mappings, []);
+  browsed.at(-1).onPress();
+  assert.equal(openerFocused, true);
+  assert.equal(mappings.length, 1);
+  assert.equal(mappings[0].description, undefined);
+  assert.equal(render().some(({ props }) => props.accessibilityRole === 'radiogroup'), false);
 });
 
 test('a narrow Mint preview stacks signs and focuses review after the account check', async () => {

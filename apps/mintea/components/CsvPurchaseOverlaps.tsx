@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { Platform, Pressable, Text, View } from 'react-native';
 import { useIsFocused, useNavigation } from 'expo-router';
 import { onlineManager, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -10,6 +10,7 @@ import {
 
 import { AccountPicker } from './AccountPicker';
 import { accountChoiceLabel, type AccountQualifiers } from '../lib/accountDisambiguation';
+import { moveInlineRadio } from '../lib/choiceKeyboard';
 import { useAuth } from '../lib/auth';
 import { BillDateInput } from './BillDateInput';
 import { TransactionAmount } from './TransactionAmount';
@@ -307,6 +308,7 @@ function OverlapPair({ pair, opened, extraId, busy, review, cancel, choose, appl
   const [first, second] = pair.entries;
   const extra = pair.entries.find(({ id, source }) => id === extraId && source !== 'bank');
   const keep = extra?.id === first.id ? second : first;
+  const tabStop = extra ?? pair.entries.find(({ source }) => source !== 'bank');
   const bankPair = pair.entries.some(({ source }) => source === 'bank');
   const credit = first.amount_cents > 0;
   const kind = pair.evidence === 'card-payment' ? 'card payment' : 'refund or credit';
@@ -330,35 +332,39 @@ function OverlapPair({ pair, opened, extraId, busy, review, cancel, choose, appl
             Reports will use the bank entry’s category. Check it before hiding the other entry. Categories and notes won’t move.
           </Text> : null}
           <Text className={detail}>{hideAudience[pair.accountVisibility]}</Text>
-          {pair.entries.map((entry, index) => (
-            <View key={entry.id} className="gap-1 rounded-lg bg-ink-50 p-3 dark:bg-ink-950">
-              <View className="flex-row flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
-                <Text className="min-w-0 max-w-full shrink font-semibold text-ink-900 dark:text-ink-50">
-                  {sourceLabel[entry.source]} · {formatFullDate(entry.date)}
-                </Text>
-                {credit ? <TransactionAmount cents={entry.amount_cents} currency={entry.currency} size="sm" accent={false} /> : null}
+          <View accessibilityRole="radiogroup" accessibilityLabel="Entry to hide" className="gap-2"
+            {...(Platform.OS === 'web' ? { onKeyDown: moveInlineRadio } : {})}>
+            {pair.entries.map((entry, index) => (
+              <View key={entry.id} className="gap-1 rounded-lg bg-ink-50 p-3 dark:bg-ink-950">
+                <View className="flex-row flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
+                  <Text className="min-w-0 max-w-full shrink font-semibold text-ink-900 dark:text-ink-50">
+                    {sourceLabel[entry.source]} · {formatFullDate(entry.date)}
+                  </Text>
+                  {credit ? <TransactionAmount cents={entry.amount_cents} currency={entry.currency} size="sm" accent={false} /> : null}
+                </View>
+                <Text className={detail}>{entry.description}</Text>
+                {entry.original_description && entry.original_description !== entry.description ? (
+                  <Text className={detail}>Original description · {entry.original_description}</Text>
+                ) : null}
+                {entry.authorized_date ? <Text className={detail}>Authorized {formatFullDate(entry.authorized_date)}</Text> : null}
+                <Text className={detail}>{[entry.category ?? 'Uncategorized', entry.has_note ? 'Has note' : null,
+                  entry.tag_count ? `${entry.tag_count} ${entry.tag_count === 1 ? 'tag' : 'tags'}` : null].filter(Boolean).join(' · ')}</Text>
+                <Text className={detail}>Added {formatFullDate(entry.created_at.slice(0, 10))}</Text>
+                <View className="flex-row flex-wrap items-center gap-2">
+                  <Button label={`Open entry ${index + 1}`} variant="ghost" disabled={busy} onPress={() => openTransaction(entry.id)} />
+                  {entry.source !== 'bank' ? <Pressable accessibilityRole="radio"
+                    aria-checked={extraId === entry.id}
+                    accessibilityLabel={`Select entry ${index + 1} to hide`} accessibilityState={{ checked: extraId === entry.id, disabled: busy }}
+                    tabIndex={Platform.OS === 'web' ? (!busy && entry === tabStop ? 0 : -1) : undefined}
+                    disabled={busy} onPress={() => choose(entry.id)}
+                    className={`min-h-11 min-w-11 android:min-h-12 android:min-w-12 max-w-full justify-center rounded-lg border px-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 ${extraId === entry.id
+                      ? 'border-mint-400 bg-mint-100 dark:border-mint-800 dark:bg-mint-950' : 'border-ink-200 dark:border-ink-700'}`}>
+                    <Text className="text-sm font-medium text-ink-900 dark:text-ink-50">{extraId === entry.id ? 'Selected to hide' : 'Select to hide'}</Text>
+                  </Pressable> : null}
+                </View>
               </View>
-              <Text className={detail}>{entry.description}</Text>
-              {entry.original_description && entry.original_description !== entry.description ? (
-                <Text className={detail}>Original description · {entry.original_description}</Text>
-              ) : null}
-              {entry.authorized_date ? <Text className={detail}>Authorized {formatFullDate(entry.authorized_date)}</Text> : null}
-              <Text className={detail}>{[entry.category ?? 'Uncategorized', entry.has_note ? 'Has note' : null,
-                entry.tag_count ? `${entry.tag_count} ${entry.tag_count === 1 ? 'tag' : 'tags'}` : null].filter(Boolean).join(' · ')}</Text>
-              <Text className={detail}>Added {formatFullDate(entry.created_at.slice(0, 10))}</Text>
-              <View className="flex-row flex-wrap items-center gap-2">
-                <Button label={`Open entry ${index + 1}`} variant="ghost" disabled={busy} onPress={() => openTransaction(entry.id)} />
-                {entry.source !== 'bank' ? <Pressable accessibilityRole="radio"
-                  aria-checked={extraId === entry.id}
-                  accessibilityLabel={`Select entry ${index + 1} to hide`} accessibilityState={{ checked: extraId === entry.id, disabled: busy }}
-                  disabled={busy} onPress={() => choose(entry.id)}
-                  className={`min-h-11 min-w-11 android:min-h-12 android:min-w-12 max-w-full justify-center rounded-lg border px-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 ${extraId === entry.id
-                    ? 'border-mint-400 bg-mint-100 dark:border-mint-800 dark:bg-mint-950' : 'border-ink-200 dark:border-ink-700'}`}>
-                  <Text className="text-sm font-medium text-ink-900 dark:text-ink-50">{extraId === entry.id ? 'Selected to hide' : 'Select to hide'}</Text>
-                </Pressable> : null}
-              </View>
-            </View>
-          ))}
+            ))}
+          </View>
           <View className="flex-row flex-wrap gap-2">
             <Button label="Hide selected extra entry" disabled={busy || !extra} onPress={() => { if (extra) apply(keep, extra); }} />
             <Button label="Cancel" variant="ghost" disabled={busy} onPress={cancel} />
