@@ -3,7 +3,8 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { checkHostedBackend } from '../scripts/check-hosted-backend.mjs';
-import { canonicalVersions, checkMigrationHistory, historyCatalogSql, legacyFiles, pushMigrations } from '../scripts/release/migration-history.mjs';
+import { deployBackend } from '../scripts/deploy-backend.mjs';
+import { canonicalVersions, checkMigrationHistory, historyCatalogSql, legacyBridgeCatalogSql, legacyFiles, pushMigrations } from '../scripts/release/migration-history.mjs';
 import { completed, initial, mixed, preview, reconciled, standard } from './support/hostedHistory.mjs';
 import project from '../scripts/production-supabase.json' with { type: 'json' };
 
@@ -89,8 +90,17 @@ test('manual database checks cannot run deployment jobs or displace a pending ma
   }
 });
 
+const bridgeReady = {
+  routine_signatures: true, archive_relations: true, trigger_layout: true, policy_layout: true,
+  migration_permissions: true, archive_permissions: true,
+};
+
 function inspect(row, versions) {
-  return checkMigrationHistory(args => JSON.stringify([args.at(-1) === historyCatalogSql ? row : { versions }]));
+  return checkMigrationHistory(args => {
+    if (args.at(-1) === historyCatalogSql) return JSON.stringify([row]);
+    if (args.at(-1) === legacyBridgeCatalogSql) return JSON.stringify([bridgeReady]);
+    return JSON.stringify([{ versions }]);
+  });
 }
 
 test('migration plans require a contiguous ledger and the matching phase of the Family upgrade', () => {
@@ -111,6 +121,33 @@ test('migration plans require a contiguous ledger and the matching phase of the 
     [{ ...preview, can_install_erasure: false }, mixed], [{ ...reconciled, erasure_installed: false }, completed],
     [{ ...reconciled, archive_private: undefined }, completed], [{ ...standard, contributions: true }, initial],
   ]) assert.throws(() => inspect(row, versions), /Unexpected migration/);
+});
+
+test('a Family incompatibility stops the initial deployment before the migration dry run or maintenance', async () => {
+  const output = [], calls = [];
+  const run = args => {
+    calls.push(args);
+    if (args[0] === 'link') return '';
+    if (args.at(-1) === historyCatalogSql) return JSON.stringify([preview]);
+    if (args.at(-1) === legacyBridgeCatalogSql) {
+      return JSON.stringify([{ ...bridgeReady, trigger_layout: false, policy_layout: false, details: 'private' }]);
+    }
+    if (args.at(-1).includes('json_agg')) return JSON.stringify([{ versions: mixed }]);
+    assert.fail('The deployment reached a step after preflight.');
+  };
+  const error = { message: 'Unexpected migration catalog. Check Family preview trigger definitions, row policies.' };
+  await assert.rejects(checkHostedBackend({
+    token, request: async () => new Response(null, { status: 403 }),
+    log: message => output.push(message), run,
+  }), error);
+  await assert.rejects(deployBackend({
+    run, check: assert.fail, wait: assert.fail, env: { GITHUB_SHA: 'a'.repeat(40) },
+  }), error);
+  assert.equal(calls.length, 8);
+  assert.deepEqual(calls.slice(0, 4), calls.slice(4));
+  assert.deepEqual(calls[3].slice(0, -1), ['db', 'query', '--linked', '--output', 'json', '--agent', 'no']);
+  assert.doesNotMatch(calls[3].at(-1).replace(/'[^']*'/g, ''), /\b(insert|update|delete|create|alter|grant|revoke|truncate)\b/i);
+  assert.doesNotMatch(output.join(' '), /private|test-only/);
 });
 
 test('the linked dry run and push see only guarded history markers and clean up on errors', () => {

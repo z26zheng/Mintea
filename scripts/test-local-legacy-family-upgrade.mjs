@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 
-import { historyCatalogSql, legacyFiles as historical } from './release/migration-history.mjs';
+import { historyCatalogSql, legacyBridgeCatalogSql, legacyFiles as historical } from './release/migration-history.mjs';
 
 const bridge = '20260809000800_reconcile_legacy_family_schema.sql';
 const migrations = new URL('../supabase/migrations/', import.meta.url);
@@ -170,6 +170,38 @@ const erasure = `
   end $check$;
 `;
 
+const bridgeReady = `
+  do $check$ begin
+    if not exists (select from (${legacyBridgeCatalogSql}) h
+      where routine_signatures and archive_relations and trigger_layout
+        and policy_layout and migration_permissions and archive_permissions) then
+      raise exception 'The preflight rejected the original Family bridge prerequisites';
+    end if;
+  end $check$;`;
+
+const bridgeDrift = [
+  ['routine_signatures', 'alter function public.transfer_candidates(uuid) security definer;'],
+  ['archive_relations', `alter table public.family_activity_events
+    drop constraint family_activity_events_subject_user_id_fkey;`],
+  ['trigger_layout', 'alter table public.accounts disable trigger family_account_activity;'],
+  ['trigger_layout', `create trigger auth_user_redact_legacy_family_activity before delete on auth.users
+    for each row execute function public.set_updated_at();`],
+  ['policy_layout', 'create policy fixture_extra on public.account_balances for select to authenticated using (true);'],
+  ['migration_permissions', 'set local role authenticated;'],
+  ['archive_permissions', `create role fixture_archive_reader;
+    grant fixture_archive_reader to authenticated;
+    grant execute on function public.get_family_accounts() to fixture_archive_reader;`],
+].map(([guard, drift]) => `
+  savepoint fixture_drift;
+  ${drift}
+  do $check$ begin
+    if (select ${guard} from (${legacyBridgeCatalogSql}) as h) is distinct from false then
+      raise exception 'The preflight accepted fixture drift in ${guard}';
+    end if;
+  end $check$;
+  rollback to savepoint fixture_drift;
+  release savepoint fixture_drift;`).join('\n');
+
 async function verify(signal) {
   // Importing the deployment verifier never runs its CLI. Use its exact catalog assertions.
   const { ledgerReadySql } = await import('./local-ledger-fixture.mjs');
@@ -198,8 +230,11 @@ async function verify(signal) {
         raise exception 'The deployment check did not recognize the original Family schema';
       end if;
     end $check$;`,
+    `set transaction read only; ${bridgeReady}`,
+    bridgeDrift,
     ...snapshots.map(([name, source]) => `create temporary table before_${name} as ${source};`),
     readFileSync(new URL('scripts/release/hold-writes.sql', pkg), 'utf8'),
+    `set transaction read only; ${bridgeReady}`,
     ...names.filter((name) => !original.includes(name)).map(migration),
     `do $check$ begin
       if not exists (select from (${historyCatalogSql}) h where ledger and notification_states and notifications

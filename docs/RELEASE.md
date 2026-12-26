@@ -68,8 +68,12 @@ foundation. Keep that version and every hosted history row intact.
 The [history check](../scripts/release/migration-history.mjs) requires a
 contiguous prefix of one of the two histories. It verifies the
 [archived SQL](../supabase/legacy-family) against the source commit and
-checks all 26 preview function bodies in PostgreSQL. The dry run and linked
-push use temporary, non-replayable placeholders for the three existing
+checks all 26 preview function bodies in PostgreSQL. Before the dry run or
+worker interruption, it also verifies the expected signatures, triggers,
+row policies, archive keys and migration privileges on that installation.
+The local PostgreSQL rehearsal rejects seven simulated catalog changes.
+These checks do not test the recovery copy or the contents of customer
+records. The dry run and linked push use temporary, non-replayable placeholders for the three existing
 versions only on this path. Each placeholder raises an exception if executed.
 A clean project never sees the preview SQL. If the check rejects a partial
 history or a changed definition, inspect the catalog and stop before

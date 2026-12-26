@@ -26,12 +26,20 @@ const erasureSource = readFileSync(new URL('migrations/' + bridge + '_reconcile_
   .replaceAll('\r\n', '\n').split('$redact$');
 if (erasureSource.length !== 3) throw new Error('Unexpected Family erasure function.');
 const signatures = [];
+const previewRoutines = [];
 for (const [file, expected] of archived) {
   const source = readFileSync(new URL('legacy-family/' + file, directory), 'utf8').replaceAll('\r\n', '\n');
   if (digest(source) !== expected) throw new Error('Unexpected historical Family SQL. Check the archive.');
-  for (const [, name, body] of source.matchAll(/^create or replace function public\.(\w+)\([\s\S]*?^as \$\$([\s\S]*?)^\$\$;/gm)) {
+  for (const [, name, parameters, options, body] of source.matchAll(
+    /^create or replace function public\.(\w+)\(([^)]*)\)([\s\S]*?)^as \$\$([\s\S]*?)^\$\$;/gm,
+  )) {
+    const inputs = parameters.split(',').map(input => input.trim()).filter(Boolean).map(input => input.split(/\s+/));
+    const identity = 'public.' + name + '(' + inputs.map(input => input[1]).join(',') + ')';
+    const argNames = inputs.length ? "array['" + inputs.map(input => input[0]).join("','") + "']" : 'array[]::text[]';
+    const defaults = inputs.filter(input => input[2] === 'default').length;
     const retired = !['set_account_sharing_defaults', 'transfer_candidates', 'link_transfer_pair', 'unlink_transfer_pair'].includes(name);
     signatures.push("('" + name + "', '" + digest(body) + "', " + retired + ")");
+    previewRoutines.push(`('${name}', '${identity}', ${argNames}, ${defaults}, ${/security definer/i.test(options)}, ${retired}, '${digest(body)}')`);
   }
 }
 if (signatures.length !== 26 || !canonicalVersions.includes(bridge) || new Set(mixed).size !== mixed.length) {
@@ -88,6 +96,136 @@ export const historyCatalogSql = `
           or exists(select from bodies b where b.schema = 'mintea_legacy_family'
             and has_function_privilege(api.role_name, b.oid, 'EXECUTE'))) as archive_private`;
 
+// Only run this against the unreconciled Family preview. A migration dry run
+// selects files but never evaluates the bridge's catalog and ownership checks.
+export const legacyBridgeCatalogSql = `
+  with routines(name, identity, arguments, defaults, definer, retired, digest) as (values
+    ${previewRoutines.join(',\n    ')}
+  ), resolved as (
+    select r.*, p.oid, p.proowner, p.proacl, p.prokind, p.prosecdef, p.proargnames, p.pronargdefaults,
+      encode(sha256(convert_to(replace(p.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') as actual_digest
+    from routines r left join pg_catalog.pg_proc p on p.oid = to_regprocedure(r.identity)
+  ), tables_to_change(name, archive) as (values
+    ('accounts', false), ('account_balances', false), ('budget_category_plans', false),
+    ('household_members', false), ('property_details', false), ('transactions', false),
+    ('family_activity_events', true), ('budget_plan_contributions', true)
+  ), relations as (
+    select e.*, c.oid, c.relowner, c.relacl, c.relrowsecurity, c.relkind
+    from tables_to_change e left join pg_catalog.pg_class c on c.oid = to_regclass('public.' || e.name)
+  ), keys(relation, column_name, target, action) as (values
+    ('family_activity_events', 'household_id', 'public.households', 'c'),
+    ('family_activity_events', 'actor_user_id', 'auth.users', 'n'),
+    ('family_activity_events', 'subject_user_id', 'auth.users', 'n'),
+    ('family_activity_events', 'account_id', 'public.accounts', 'n'),
+    ('family_activity_events', 'transaction_id', 'public.transactions', 'n'),
+    ('budget_plan_contributions', 'household_id', 'public.households', 'c'),
+    ('budget_plan_contributions', 'plan_id', 'public.budget_category_plans', 'c'),
+    ('budget_plan_contributions', 'user_id', 'auth.users', 'c'),
+    ('transactions', 'review_assignee_user_id', 'auth.users', 'n'),
+    ('budget_category_plans', 'created_by_user_id', 'auth.users', 'n')
+  ), triggers(relation, name, routine, timing, columns) as (values
+    ('household_members', 'family_membership_activity', 'audit_family_membership', 29, array['role']),
+    ('accounts', 'family_account_activity', 'audit_family_account_change', 17, array['owner_user_id','visibility']),
+    ('transactions', 'family_review_activity', 'audit_family_review_change', 17, array['needs_review','review_assignee_user_id']),
+    ('budget_category_plans', 'family_budget_activity', 'audit_family_budget_change', 29, array[]::text[]),
+    ('accounts', 'accounts_set_sharing_defaults', 'set_account_sharing_defaults', 23,
+      array['household_id','owner_user_id','plaid_item_id','visibility'])
+  ), policies(relation, name, command) as (values
+    ('accounts', 'accounts_update_owner', 'w'),
+    ('account_balances', 'account_balances_read', 'r'),
+    ('account_balances', 'account_balances_insert_owner', 'a'),
+    ('account_balances', 'account_balances_update_owner', 'w'),
+    ('account_balances', 'account_balances_delete_owner', 'd'),
+    ('property_details', 'property_details_read', 'r'),
+    ('property_details', 'property_details_insert_owner', 'a'),
+    ('property_details', 'property_details_update_owner', 'w'),
+    ('property_details', 'property_details_delete_owner', 'd'),
+    ('family_activity_events', 'family_activity_read', 'r'),
+    ('budget_plan_contributions', 'budget_plan_contributions_rw', '*')
+  ), api as (
+    select oid, rolname, rolsuper from pg_catalog.pg_roles where rolname in ('anon', 'authenticated', 'service_role')
+  ), archive_grants(acl) as (
+    select coalesce(proacl, acldefault('f', proowner)) from resolved
+    where retired or name = 'set_account_sharing_defaults'
+    union all select relacl from relations where archive
+    union all select a.attacl from pg_catalog.pg_attribute a join relations r on r.oid = a.attrelid
+      where r.archive and a.attnum > 0 and not a.attisdropped
+    union all select defaclacl from pg_catalog.pg_default_acl
+      where defaclrole = current_user::regrole and defaclnamespace = 0 and defaclobjtype in ('n', 'r', 'f')
+  )
+  select not exists (
+    select from resolved r where r.oid is null or r.prokind <> 'f'
+      or r.actual_digest <> r.digest or r.prosecdef <> r.definer or r.pronargdefaults <> r.defaults
+      or (cardinality(r.arguments) > 0 and r.proargnames[1:cardinality(r.arguments)] is distinct from r.arguments)
+      or (r.retired and r.name not in ('financial_chart_series', 'net_worth_series') and exists (
+        select from pg_catalog.pg_proc other
+        where other.pronamespace = to_regnamespace('public') and other.proname = r.name and other.oid <> r.oid
+      ))
+  ) as routine_signatures,
+  not exists (
+    select from relations r where r.oid is null or r.relkind not in ('r', 'p')
+      or (r.archive and (r.relkind <> 'r' or not r.relrowsecurity or row_security_active(r.oid)))
+  ) and not exists (
+    select from keys k join relations r on r.name = k.relation
+    where not exists (
+      select from pg_catalog.pg_attribute a join pg_catalog.pg_constraint f on f.conrelid = a.attrelid
+      join pg_catalog.pg_attribute target on target.attrelid = f.confrelid and f.confkey = array[target.attnum]
+      where a.attrelid = r.oid and a.attname = k.column_name
+        and a.atttypid = 'uuid'::regtype and a.attnum > 0 and not a.attisdropped
+        and (k.action <> 'n' or not a.attnotnull)
+        and f.contype = 'f' and f.conkey = array[a.attnum] and f.convalidated
+        and f.confrelid = to_regclass(k.target) and f.confdeltype::text = k.action
+        and target.attname = 'id' and not target.attisdropped
+    )
+  ) as archive_relations,
+  not exists (
+    select from triggers e join relations r on r.name = e.relation join resolved p on p.name = e.routine
+    where not exists (
+      select from pg_catalog.pg_trigger t
+      where t.tgrelid = r.oid and t.tgname = e.name and t.tgfoid = p.oid and t.tgtype = e.timing
+        and t.tgenabled = 'O' and not t.tgisinternal and t.tgnargs = 0 and t.tgqual is null
+        and array(
+          select a.attname::text from pg_catalog.pg_attribute a
+          where a.attrelid = t.tgrelid and a.attnum = any(t.tgattr)
+          order by a.attname::text collate "C"
+        ) = e.columns
+    )
+  ) and not exists (
+    select from pg_catalog.pg_trigger
+    where tgrelid = to_regclass('auth.users') and tgname = 'auth_user_redact_legacy_family_activity'
+  ) as trigger_layout,
+  not exists (
+    select from policies e join relations r on r.name = e.relation where not exists (
+      select from pg_catalog.pg_policy p where p.polrelid = r.oid and p.polname = e.name
+        and p.polcmd::text = e.command and p.polpermissive
+        and p.polroles = array[(select oid from api where rolname = 'authenticated')]
+    )
+  ) and not exists (
+    select from pg_catalog.pg_policy p join relations r on r.oid = p.polrelid
+    where (r.name, p.polname) in (
+      ('accounts', 'accounts_update'), ('account_balances', 'account_balances_rw'),
+      ('property_details', 'property_details_rw')
+    ) or (
+      p.polpermissive and (r.name in ('account_balances', 'property_details') or (r.name = 'accounts' and p.polcmd in ('w', '*')))
+      and not exists(select from policies e where e.relation = r.name and e.name = p.polname)
+      and exists(select from unnest(p.polroles) as recipient(role_id)
+        where case when recipient.role_id = 0 then true else pg_has_role('authenticated', recipient.role_id, 'USAGE') end)
+    )
+  ) as policy_layout,
+  has_database_privilege(current_database(), 'CREATE') and has_schema_privilege('public', 'CREATE')
+    and coalesce(has_schema_privilege(to_regnamespace('auth'), 'USAGE'), false)
+    and exists(select from pg_catalog.pg_attribute a
+      where a.attrelid = to_regclass('auth.users') and a.attname = 'id' and not a.attisdropped
+        and has_column_privilege(a.attrelid, a.attnum, 'REFERENCES'))
+    and not exists(select from relations r where not coalesce(pg_has_role(r.relowner, 'USAGE'), false))
+    and not exists(select from resolved r where (r.retired or r.name = 'set_account_sharing_defaults')
+      and not coalesce(pg_has_role(r.proowner, 'USAGE'), false)) as migration_permissions,
+  (select count(*) = 3 and not bool_or(rolsuper) from api) and not exists (
+    select from archive_grants source cross join lateral aclexplode(source.acl) acl cross join api
+    where case when acl.grantee = 0 or acl.grantee in (select oid from api) then false
+      else pg_has_role(api.oid, acl.grantee, 'USAGE') end
+  ) as archive_permissions`;
+
 function singleRow(run, sql) {
   const raw = JSON.parse(run(['db', 'query', '--linked', '--output', 'json', '--agent', 'no', sql], true));
   const rows = Array.isArray(raw) ? raw : raw?.rows;
@@ -135,7 +273,17 @@ export function checkMigrationHistory(run, log = () => {}) {
     if (!row.can_install_erasure) {
       throw new Error('Unexpected migration catalog. The migration role cannot install the Family erasure trigger.');
     }
-    log('Verified all three Family preview versions, stored definitions and erasure trigger permission.');
+    const bridge = singleRow(run, legacyBridgeCatalogSql);
+    const failures = Object.entries({
+      routine_signatures: 'function signatures',
+      archive_relations: 'archive tables or foreign keys',
+      trigger_layout: 'trigger definitions',
+      policy_layout: 'row policies',
+      migration_permissions: 'migration privileges',
+      archive_permissions: 'inherited archive grants',
+    }).filter(([key]) => bridge[key] !== true).map(([, label]) => label);
+    if (failures.length) throw new Error('Unexpected migration catalog. Check Family preview ' + failures.join(', ') + '.');
+    log('Verified the Family preview definitions, policies, triggers, archive keys and migration privileges.');
   }
   return { legacy: extra.length > 0, count: versions.length, complete: versions.length === expected.length };
 }
