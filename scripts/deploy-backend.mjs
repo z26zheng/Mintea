@@ -261,7 +261,12 @@ const simplefinReviewDigest = migrationDigest(simplefinPostingMigration, 'stage_
 const simplefinImportDigest = migrationDigest(simplefinPostingMigration, 'import_reviewed_simplefin_statement', 'public', (body) =>
   body.replace('changed_lines, pending_lines, pending_deadlines)',
     'changed_lines, pending_lines, pending_deadlines, destination_id, destination_visibility)')
-    .replace('changed, pending, deadlines);', 'changed, pending, deadlines, destination.id, destination.visibility);'));
+    .replace('changed, pending, deadlines);', 'changed, pending, deadlines, destination.id, destination.visibility);')
+    .replace('  if prior.request_id is not null then', `  if prior.request_id is not null then
+    perform public.simplefin_connection_action('verify', actor, active_home, caller_session, claims->>'aal', prior.connection_id, null, prior.calendar);`)
+    .replace('  if p_approved_lines is null then', `  if review.expires_at <= clock_timestamp() then raise exception 'Refresh the SimpleFIN preview.' using errcode = '40001'; end if;
+  perform public.simplefin_connection_action('verify', actor, active_home, caller_session, claims->>'aal', review.connection_id, null, review.calendar);
+  if p_approved_lines is null then`));
 const simplefinReceiptDigest = migrationDigest(simplefinReceiptMigration, 'check_simplefin_import_receipt');
 const savingsReviewQueueDigest = migrationDigest('20261222121000_automated_savings_recovery.sql', 'automated_savings_review_queue');
 const savingsReviewPageDigest = migrationDigest('20261226011000_page_sandbox_savings_recovery_queue.sql', 'automated_savings_review_queue_page');
@@ -940,6 +945,7 @@ export const releasedSchemaSql = `
     ) as private_bridge_guard,
     exists (select 1 from supabase_migrations.schema_migrations where version = '20261226113000')
     and exists (select 1 from supabase_migrations.schema_migrations where version = '20261226130500')
+    and exists (select 1 from supabase_migrations.schema_migrations where version = '20261226145500')
     and 3 = (
       select count(*) from (values
         ('public.stage_simplefin_posting_reviews(uuid,uuid,uuid,text,uuid,text,jsonb)', 'jsonb'::regtype, false, 0, false,

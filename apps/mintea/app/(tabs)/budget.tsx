@@ -587,12 +587,25 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
   const incomplete = !loadingRoom && (!flex || (!headline && (plannedRows.length > 0 || !!monthCap.data)));
   const budgetReads = [profile, categories, plans, spending, monthCap, targets];
   const checkingPurchaseBudget = budgetReads.some((query) => query.isFetching || query.isPending);
-  // The preview uses the screen's established read lifecycle. A stale
-  // value carried in by the cache cannot stand in for an observed read.
-  const purchaseBudget = month === currentMonth && targetAccessReady && summary?.room && spending.data?.truncated === false &&
+  // The room explanation and purchase preview require an observed, settled read.
+  const verifiedBudgetActivity = targetAccessReady && spending.data?.truncated === false &&
     budgetReads.every((query) => query.isSuccess && !query.isPlaceholderData && !query.isPaused && !query.isFetching &&
       query.dataUpdatedAt > 0 && (query.isFetchedAfterMount || !query.isStale))
-    ? { ...monthlyPlan, activity: spending.data.rows } : null;
+    ? spending.data.rows : null;
+  const purchaseBudget = month === currentMonth && summary?.room && verifiedBudgetActivity
+    ? { ...monthlyPlan, activity: verifiedBudgetActivity } : null;
+  let activityBreakdown;
+  if (headline && summary && verifiedBudgetActivity && month <= currentMonth) {
+    let withoutLimits = 0n;
+    for (const row of summary.rows.values()) {
+      if (row.bucket === 'flexible' && !row.plan) withoutLimits += BigInt(row.progress.spentCents);
+    }
+    const withoutLimitsCents = Number(withoutLimits);
+    activityBreakdown = {
+      uncategorizedCents: verifiedBudgetActivity.find((row) => row.id === 'uncategorized')?.amountCents ?? 0,
+      withoutLimitsCents: Number.isSafeInteger(withoutLimitsCents) ? withoutLimitsCents : null,
+    };
+  }
   function checkPurchaseCash(amountCents: number) {
     if (!purchaseBudget || !session || !credentialScope || !onlineManager.isOnline() ||
         tryToIsoDateInTimeZone(new Date(), profile.data.timezone) !== today) return;
@@ -740,7 +753,7 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
             </Card>
           ) : null}
           {categories.isSuccess && ready && summary ? <BudgetSummary key={`summary:${month}`} summary={headline} room={flex ?? null} cap={summary.cap} limits={summary.total}
-            allowance={dailyAllowance}
+            allowance={dailyAllowance} activityBreakdown={activityBreakdown}
             unplannedCents={summary.unplannedCents} overCount={overCount}
             incomplete={incomplete} partialActivity={partial} cachedActivity={cachedActivity} loadingRoom={loadingRoom} capLoading={monthCap.isPending}
             capError={monthCap.isError} onCap={capAction} capTrigger={capTrigger}

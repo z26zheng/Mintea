@@ -11,6 +11,7 @@ import { Button, Card } from '../ui';
 type Headline = ReturnType<typeof budgetHeadline>;
 type Room = ReturnType<typeof budgetFlexibleRoom>;
 const muted = 'text-sm leading-5 text-ink-600 dark:text-ink-300';
+const heroDetail = 'text-sm leading-5 text-mint-100 web:[overflow-wrap:anywhere]';
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-500';
 const control = `min-h-11 ios:min-h-[44px] android:min-h-[48px] max-w-full justify-center rounded-lg px-3 hover:bg-ink-100 dark:hover:bg-ink-800 ${focus}`;
 const figure = 'max-w-full text-base font-semibold tabular-nums text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]';
@@ -43,13 +44,14 @@ function ReserveLines({ bucket, total, credit = 0 }: {
 
 export function BudgetSummary({
   summary, room, cap, limits, unplannedCents, overCount, incomplete, partialActivity, cachedActivity = false, loadingRoom, capLoading, capError,
-  future, postedThrough, transactions, onCap, capTrigger, canAdd, onAdd, categoryLimitTrigger, allowance, starter = false,
+  future, postedThrough, transactions, onCap, capTrigger, canAdd, onAdd, categoryLimitTrigger, allowance, activityBreakdown, starter = false,
 }: {
   summary: Headline; room: Room; cap: BudgetProgress; limits: BudgetProgress; unplannedCents: number; overCount: number;
   incomplete: boolean; partialActivity: boolean; cachedActivity?: boolean; loadingRoom: boolean; capLoading: boolean; capError: boolean;
   future: boolean; postedThrough?: string; transactions: TransactionView[];
   onCap: () => void; capTrigger: Ref<View>; canAdd: boolean; onAdd: () => void;
   categoryLimitTrigger: Ref<View>;
+  activityBreakdown?: { uncategorizedCents: number; withoutLimitsCents: number | null };
   allowance: ReturnType<typeof budgetDailyAllowance>; starter?: boolean;
 }) {
   const { colors } = useTheme();
@@ -87,9 +89,25 @@ export function BudgetSummary({
   const dailyChange = daily && daily.plannedDailyCents !== null ? daily.dailyCents - daily.plannedDailyCents : null;
   const hasReserves = Boolean(room && (room.fixedReserveCents > 0 || room.irregularReserveCents > 0));
   const hasReservedCredits = Boolean(room && (room.fixedReserveCreditCents > 0 || room.irregularReserveCreditCents > 0));
-  const basis = summary?.basis === 'cap' ? 'After spending, credits and reserves'
-    : summary?.basis === 'flexible' ? 'After spending and credits in your flexible budget'
-      : 'Only categories with monthly limits';
+  const explained = activityBreakdown && verifiedActivity && !future && !incomplete && !loadingRoom && !capLoading && !capError && !starter
+    ? summary : null;
+  const flexibleActivity = explained?.basis === 'flexible' ? activityBreakdown : undefined;
+  const uncategorized = flexibleActivity?.uncategorizedCents ?? 0;
+  const withoutLimits = flexibleActivity?.withoutLimitsCents;
+  const uncategorizedLabel = uncategorized === 0 ? 'uncategorized activity'
+    : `${formatMoney(Math.abs(uncategorized))} in net uncategorized ${uncategorized < 0 ? 'credits' : 'spending'}`;
+  const capComparison = flexibleActivity ? room?.capRemainingCents : null;
+  const reserveNote = hasReserves ? ' after reserves' : '';
+  const outsideLimitsExplained = withoutLimits != null && BigInt(withoutLimits) + BigInt(uncategorized) === BigInt(unplannedCents);
+  let basis = 'Only categories with monthly limits';
+  if (summary?.basis === 'cap') {
+    basis = explained
+      ? `Your ${formatMoney(summary.limitCents)} monthly cap sets this limit after posted Budget activity${hasReserves ? ' and reserves' : ''}.`
+      : 'After spending, credits and reserves';
+  } else if (summary?.basis === 'flexible') {
+    basis = explained ? `Your ${formatMoney(summary.limitCents)} flexible plan sets this limit.`
+      : 'After spending and credits in your flexible budget';
+  }
   const toggle = (panel: 'activity' | 'calculation') => setOpen((current) => current === panel ? null : panel);
   const evidenceControl = starter ? `${control} !px-2` : control;
   const postedDate = postedThrough && !future
@@ -150,7 +168,15 @@ export function BudgetSummary({
                     {deficit ? 'short' : amount === 0 ? 'left · At the limit' : 'left'}
                   </Text>
                 </View>
-                <Text className="text-sm leading-5 text-mint-100">{basis}</Text>
+                <Text className={heroDetail}>{basis}</Text>
+                {flexibleActivity ? <Text className={heroDetail}>
+                  {`Includes posted activity in all flexible categories, plus ${uncategorizedLabel}.`}
+                </Text> : null}
+                {capComparison != null ? <Text className={heroDetail}>
+                  {capComparison > 0 ? `${remainingLabel(capComparison)} under the monthly cap${reserveNote}.`
+                    : capComparison === 0 ? `At the monthly cap${reserveNote}.`
+                      : `The monthly cap is ${remainingLabel(capComparison)}${reserveNote}.`}
+                </Text> : null}
               </> : <>
                 <Text className="text-2xl font-semibold tracking-tight text-white">
                   {loadingRoom ? 'Checking limits…' : incomplete ? 'Room unavailable' : 'No spending limit yet'}
@@ -244,8 +270,8 @@ export function BudgetSummary({
           {verifiedActivity && hasCap && !capLoading && !capError && room?.capRemainingCents != null ? <>
             <ReserveLines bucket="Fixed" total={room.fixedReserveCents} credit={room.fixedReserveCreditCents} />
             <ReserveLines bucket="Irregular" total={room.irregularReserveCents} credit={room.irregularReserveCreditCents} />
-            <AmountLine label={hasReserves ? 'Cap room after reserves' : 'Cap room'}
-              value={remainingLabel(room.capRemainingCents)} short={room.capRemainingCents < 0} />
+            {capComparison == null ? <AmountLine label={hasReserves ? 'Cap room after reserves' : 'Cap room'}
+              value={remainingLabel(room.capRemainingCents)} short={room.capRemainingCents < 0} /> : null}
             {hasReservedCredits ? <Text className={muted}>
               Credits above this month’s spending stay available in their original categories.
             </Text> : null}
@@ -253,6 +279,9 @@ export function BudgetSummary({
           {verifiedActivity && room?.planRemainingCents != null ? <>
             <AmountLine label="Flexible category limits" value={formatMoney(room.flexiblePlannedCents ?? 0)} />
             <AmountLine label={room.flexibleSpentCents < 0 ? 'Flexible net credit' : 'Flexible net posted'} value={formatMoney(Math.abs(room.flexibleSpentCents))} />
+            {withoutLimits != null && withoutLimits !== 0 ? <AmountLine
+              label={`${postedLabel(withoutLimits, '')} in flexible categories without limits`}
+              value={formatMoney(Math.abs(withoutLimits))} /> : null}
             <AmountLine label="Room under flexible limits" value={remainingLabel(room.planRemainingCents)} short={room.planRemainingCents < 0} />
           </> : null}
           {daily ? <>
@@ -261,7 +290,7 @@ export function BudgetSummary({
             <Text className={muted}>Daily room spreads any positive flexible room across the remaining days, including today, and rounds down to the cent. Pending activity counts once it posts and qualifies.</Text>
           </> : null}
           {verifiedActivity && overCount > 0 ? <Text className="text-sm text-negative dark:text-red-300">{overCount} {overCount === 1 ? 'category over its limit' : 'categories over their limits'}</Text> : null}
-          {!future && unplannedCents !== 0 ? <AmountLine
+          {!future && !outsideLimitsExplained && unplannedCents !== 0 ? <AmountLine
             label={`${postedLabel(unplannedCents, activityQualifier)} outside category limits`}
             value={formatMoney(Math.abs(unplannedCents))} /> : null}
         </> : null}

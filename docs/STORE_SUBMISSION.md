@@ -44,6 +44,15 @@ EAS worker's build UUID and Git revision. Set `APPROVED_BACKEND_REVISION`
 independently to the full Git revision shared by the approved production
 backend and website. Pass each option once.
 
+Pass the roots of the clean checkouts at those revisions as `--mobile-checkout`
+and `--backend-checkout`. Install each checkout’s dependencies from its own
+lockfile. The mobile checkout supplies the signed-package and listing checks,
+including the marketing version and Hermes compiler. The backend checkout
+supplies the published website, Apple association and Edge readiness checks.
+A checkout flag can be omitted when the checkout containing this script is
+already at the corresponding approved revision. The checker stops if it
+cannot verify the requested source or finds local changes.
+
 For each signed submission, set `MINTEA_VERIFIED_PUBLISHER_NAME` in
 the local verification environment. Copy the exact legal name from the
 verified organization record for that store, independently of the public
@@ -81,11 +90,13 @@ and **Settings → Apps**, including each shipped locale. Both should display
 ```sh
 python3 scripts/check-store-submission.py ios "$IOS_IPA" \
   --build-number "$IOS_BUILD_NUMBER" --eas-build-id "$APPROVED_IOS_EAS_BUILD_ID" \
-  --mobile-revision "$APPROVED_MOBILE_REVISION" --backend-revision "$APPROVED_BACKEND_REVISION"
+  --mobile-revision "$APPROVED_MOBILE_REVISION" --backend-revision "$APPROVED_BACKEND_REVISION" \
+  --mobile-checkout "$APPROVED_MOBILE_CHECKOUT" --backend-checkout "$APPROVED_BACKEND_CHECKOUT"
 
 python3 scripts/check-store-submission.py android "$PLAY_AAB" \
   --build-number "$PLAY_VERSION_CODE" --eas-build-id "$APPROVED_PLAY_EAS_BUILD_ID" \
   --mobile-revision "$APPROVED_MOBILE_REVISION" --backend-revision "$APPROVED_BACKEND_REVISION" \
+  --mobile-checkout "$APPROVED_MOBILE_CHECKOUT" --backend-checkout "$APPROVED_BACKEND_CHECKOUT" \
   --bundletool "$BUNDLETOOL_JAR"
 ```
 
@@ -125,7 +136,7 @@ to verify startup, lazy loading, sign-in and the actual provider returns.
 These static requests do not execute the scripts or verify the allowlist.
 
 Use the same public Supabase, site and publisher settings as the signed
-build. After deploying the website, run
+build. After deploying the website, run from the approved backend checkout.
 
 ```sh
 node scripts/check-client-export.mjs store-site --revision "$APPROVED_BACKEND_REVISION"

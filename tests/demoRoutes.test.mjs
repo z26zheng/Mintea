@@ -2891,7 +2891,7 @@ test('a remounted welcome page only restores the initiating link on the same bro
   const frames = [];
   const restored = [];
   const document = {};
-  const window = { history: { state: { id: 'welcome' } } };
+  const window = { location: { hash: '' }, history: { state: { id: 'welcome' } } };
   let onFocus;
   class Element {
     constructor(path) { this.path = path; }
@@ -2932,10 +2932,164 @@ test('a remounted welcome page only restores the initiating link on the same bro
   assert.equal(restored.length, 1);
 });
 
+test('Back to Welcome restores the story link over browser fragment focus, while respecting user focus and modals', () => {
+  const { MoneyStories } = loadRoute('components/landing/MoneyStories.web.tsx', {
+    '../sample/LisbonSkyline.web': lisbonSkyline, './LandingLink.web': landingLink,
+    '@mintea/core': { ...budget, ...money, ...planning, ...dates }, '../../lib/sample': sample,
+  });
+  const frames = new Map();
+  let nextFrame = 0;
+  const listeners = new Map();
+  const effects = [];
+  const window = { location: { hash: '#features' }, history: { state: { id: 'welcome' } } };
+  let dialogOpen = false;
+  const document = {
+    body: {}, visibilityState: 'visible', querySelectorAll: () => dialogOpen ? [dialog] : [],
+    getElementById: (id) => id === 'features' ? fragment : null,
+    addEventListener: (name, listener) => listeners.set(name, listener),
+    removeEventListener: (name) => listeners.delete(name),
+  };
+  class Control {
+    constructor(href = null, storyLink = false) {
+      this.href = href;
+      this.storyLink = storyLink;
+      this.isConnected = true;
+      this.ownerDocument = document;
+    }
+    closest(selector) { return this.href && selector.includes('a[data-landing-preview]') ? this : null; }
+    getAttribute(name) {
+      if (name === 'href') return this.href;
+      return name === 'data-landing-story' && this.storyLink ? '' : null;
+    }
+    getClientRects() { return [{}]; }
+    focus() {
+      if (document.activeElement === this) return;
+      document.activeElement = this;
+      listeners.get('focusin')?.({ target: this });
+    }
+    scrollIntoView(options) { this.scroll = options; }
+  }
+  const fragment = new Control();
+  const other = new Control();
+  const dialog = Object.assign(new Control(), { contains: () => false });
+  document.defaultView = { HTMLElement: Control, getComputedStyle: () => ({ visibility: 'visible' }) };
+  let focus;
+  const LandingPage = loadLanding({ react: {
+    ...require('react'), useRef: (current) => ({ current }), useCallback: (callback) => callback,
+    useEffect: (effect) => effects.push(effect),
+  }, 'expo-router': { useFocusEffect: (effect) => { focus = effect; } }, './MoneyStories.web': { Arrow: empty, MoneyStories } }, {
+    Element: Control, window, document,
+    requestAnimationFrame: (run) => { frames.set(++nextFrame, run); return nextFrame; },
+    cancelAnimationFrame: (id) => frames.delete(id),
+  });
+  const launchHref = '/preview?section=goal&basket=1&paid=music&monthly=80000';
+  function flushFrame() {
+    const scheduled = [...frames.values()];
+    frames.clear();
+    for (const run of scheduled) run();
+  }
+  function navigate({
+    remount, entry = 'welcome', linkPresent = true, storyLink = true, originHash = '#features',
+    prefocused = fragment, modal = false,
+  }) {
+    assert.equal(frames.size, 0);
+    assert.equal(listeners.size, 0);
+    const original = new Control(launchHref, storyLink);
+    const home = {
+      querySelectorAll: () => [original],
+      querySelector: (selector) => { assert.equal(selector, '#features'); return fragment; },
+    };
+    window.location.hash = originHash;
+    window.history.state.id = 'welcome';
+    const before = LandingPage({});
+    before.props.ref.current = home;
+    for (const effect of effects.splice(0)) effect();
+    before.props.onClickCapture();
+    window.location.hash = '';
+    window.history.state.id = 'preview';
+    before.props.onClick({ defaultPrevented: true, target: original, currentTarget: home });
+    original.isConnected = !remount && linkPresent;
+
+    window.location.hash = '#features';
+    window.history.state.id = entry;
+    document.activeElement = prefocused;
+    fragment.scroll = undefined;
+    dialogOpen = modal;
+    const landing = remount ? LandingPage({}) : before;
+    let restored = original;
+    if (remount) {
+      const story = renderToStaticMarkup(findElement(landing, MoneyStories));
+      const href = /<a href="([^"]+)" class="mt-story-link" data-landing-story=""/.exec(story)?.[1]?.replaceAll('&amp;', '&');
+      if (entry === 'welcome') {
+        assert.equal(href, launchHref);
+        assert.match(story, /2 months.*2026-08-31/);
+      } else {
+        assert.equal(href, '/preview?section=budget');
+      }
+      restored = new Control(href, storyLink);
+    }
+    landing.props.ref.current = { ...home, querySelectorAll: () => linkPresent ? [restored] : [] };
+    const cleanup = focus();
+    for (const effect of effects.splice(0)) effect();
+    flushFrame();
+    return { restored, cleanup };
+  }
+
+  for (const remount of [false, true]) {
+    const early = navigate({ remount });
+    assert.equal(document.activeElement, early.restored);
+    assert.equal(early.restored.scroll?.behavior, 'instant');
+    flushFrame();
+
+    const late = navigate({ remount, prefocused: document.body });
+    assert.equal(document.activeElement, late.restored);
+    fragment.focus();
+    flushFrame();
+    assert.equal(document.activeElement, late.restored);
+
+    for (const move of [() => other.focus(), () => listeners.get('keydown')?.(), () => listeners.get('pointerdown')?.()]) {
+      navigate({ remount });
+      move();
+      fragment.focus();
+      flushFrame();
+      assert.equal(document.activeElement, fragment);
+    }
+
+    const leaving = navigate({ remount });
+    leaving.cleanup();
+    fragment.focus();
+    flushFrame();
+    assert.equal(document.activeElement, fragment);
+
+    navigate({ remount, prefocused: other });
+    assert.equal(document.activeElement, other);
+
+    navigate({ remount, linkPresent: false, prefocused: document.body });
+    assert.equal(document.activeElement, fragment);
+    assert.equal(fragment.scroll?.block, 'start');
+
+    for (const linkPresent of [true, false]) {
+      navigate({ remount, linkPresent, prefocused: document.body, modal: true });
+      assert.equal(document.activeElement, document.body);
+    }
+
+    navigate({ remount, originHash: '' });
+    assert.equal(document.activeElement, fragment);
+    navigate({ remount, storyLink: false });
+    assert.equal(document.activeElement, fragment);
+  }
+
+  navigate({ remount: true, entry: 'unrelated', prefocused: document.body });
+  assert.equal(document.activeElement, fragment);
+  assert.equal(fragment.scroll?.behavior, 'instant');
+  assert.equal(frames.size, 0);
+  assert.equal(listeners.size, 0);
+});
+
 test('Welcome returns focus to a visible link for the same route and account action', () => {
   const frames = [];
   const document = { visibilityState: 'visible', body: {}, querySelectorAll: () => [] };
-  const window = { history: { state: { id: 'welcome' } } };
+  const window = { location: { hash: '' }, history: { state: { id: 'welcome' } } };
   let onFocus;
   class Anchor {
     constructor(href, { kind = 'account', action = null, hidden = false } = {}) {
@@ -3362,6 +3516,7 @@ test('landing what-if results expose the same cents and goal dates that the samp
     '../sample/LisbonSkyline.web': lisbonSkyline,
     './LandingLink.web': landingLink,
     react: {
+      useMemo: (compute) => compute(),
       useState(initial) {
         const index = slot++;
         states[index] ??= typeof initial === 'function' ? initial() : initial;

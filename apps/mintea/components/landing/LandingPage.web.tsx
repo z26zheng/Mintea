@@ -319,9 +319,21 @@ function ClosingScene({ primary, label, accountAction, configured, authPending }
 }
 
 const returnLinks = 'a[data-landing-preview], a[data-landing-help], a[data-landing-auth], a[data-landing-account]';
-type ReturnLink = { href: string; action: string | null; position: number };
+type ReturnLink = { href: string; action: string | null; position: number; fromFeatures: boolean };
 // Browser Back can remount Welcome. Store the link details for that entry.
 let pendingReturn: { entry: string; link: ReturnLink } | undefined;
+
+function landingFragment() {
+  const section = window.location.hash.slice(1);
+  return ['top', 'features', 'how', 'questions', 'main-content', 'about'].includes(section)
+    ? document.getElementById(section) : null;
+}
+
+function focusLandingFragment() {
+  const target = landingFragment();
+  target?.focus({ preventScroll: true });
+  target?.scrollIntoView({ behavior: 'instant', block: 'start' });
+}
 
 export function LandingPage({ configured = true, isAuthenticated = false, interruptedSignOut = false, authPending = false, failedHomeLink }: {
   configured?: boolean; isAuthenticated?: boolean; interruptedSignOut?: boolean; authPending?: boolean;
@@ -330,37 +342,69 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
   const page = useRef<HTMLDivElement>(null);
   const headline = useRef<HTMLHeadingElement>(null);
   const focusedRouteLink = useRef<HTMLAnchorElement | null>(null);
-  const originEntry = useRef<string | null>(null);
+  const clickOrigin = useRef<{ entry: string | null; atFeatures: boolean } | null>(null);
   const routeOpener = useRef<{ node: HTMLAnchorElement; link: ReturnLink } | null>(null);
+  const historyEntry = typeof window === 'undefined' ? undefined : window.history?.state?.id;
+  const initialReturn = useRef(pendingReturn?.entry === historyEntry ? pendingReturn : undefined);
   useFocusEffect(useCallback(() => {
     const target = routeOpener.current;
     routeOpener.current = null;
     const previous = pendingReturn;
     pendingReturn = undefined;
     if (!target && !previous) return;
+    let stopRetry: (() => void) | undefined;
     const frame = requestAnimationFrame(() => {
       const link = target?.link ?? (previous && window.history.state?.id === previous.entry ? previous.link : null);
       if (!link) return;
       const links = Array.from(page.current?.querySelectorAll<HTMLAnchorElement>(returnLinks) ?? []);
       const matches = (node: HTMLAnchorElement | undefined): node is HTMLAnchorElement =>
         node !== undefined && node.getAttribute('href') === link.href &&
-        node.getAttribute('data-landing-account') === link.action;
+        node.getAttribute('data-landing-account') === link.action &&
+        (!link.fromFeatures || node.getAttribute('data-landing-story') !== null);
       const exact = target?.node ?? links[link.position];
       // A narrower layout can hide the header link. Find a visible link for
       // the same action, including when two account actions share a URL.
       const fallback = () => links.find((node) => matches(node) && node.getClientRects().length > 0) ?? null;
-      focusReturnedControl({ opener: matches(exact) ? exact : null, fallback }, document);
+      const features = link.fromFeatures && window.location.hash === '#features'
+        ? page.current?.querySelector<HTMLElement>('#features') : null;
+      const controls = { opener: matches(exact) ? exact : null, fallback, replaceFocus: features ?? null };
+      const restored = focusReturnedControl(controls, document);
+      if (restored === 'wait' && (features || initialReturn.current?.link === link)) {
+        focusReturnedControl({ ...controls, opener: null, fallback: () => features ?? landingFragment(), scrollBlock: 'start' }, document);
+      }
+      if (!features || restored !== 'focused') return;
+
+      // Browser Back can focus the saved fragment after we've focused the CTA.
+      const retry = requestAnimationFrame(() => {
+        stop();
+        if (window.location.hash === '#features' && document.activeElement === features) {
+          focusReturnedControl(controls, document);
+        }
+      });
+      function stop() {
+        cancelAnimationFrame(retry);
+        document.removeEventListener('focusin', onFocus, true);
+        document.removeEventListener('pointerdown', stop, true);
+        document.removeEventListener('keydown', stop, true);
+        stopRetry = undefined;
+      }
+      function onFocus(event: FocusEvent) {
+        if (event.target !== features) stop();
+      }
+      stopRetry = stop;
+      document.addEventListener('focusin', onFocus, true);
+      document.addEventListener('pointerdown', stop, true);
+      document.addEventListener('keydown', stop, true);
     });
-    return () => cancelAnimationFrame(frame);
+    return () => {
+      cancelAnimationFrame(frame);
+      stopRetry?.();
+    };
   }, []));
-  // On a direct visit the SPA resolves the session before mounting the
-  // landing sections. The browser's initial fragment jump may already have run.
+  // On direct visits the initial fragment jump can run before the sections mount.
+  // When returning from a route, give its opener priority over the fragment.
   useEffect(() => {
-    const section = window.location.hash.slice(1);
-    if (!['top', 'features', 'how', 'questions', 'main-content', 'about'].includes(section)) return;
-    const target = document.getElementById(section);
-    target?.focus({ preventScroll: true });
-    target?.scrollIntoView({ behavior: 'instant', block: 'start' });
+    if (!initialReturn.current) focusLandingFragment();
   }, []);
   const showAccountActions = configured && !authPending;
   const signedIn = showAccountActions && isAuthenticated;
@@ -406,10 +450,13 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
     }} onClickCapture={() => {
       // Expo may push the next history entry before the click bubbles.
       const id: unknown = window.history.state?.id;
-      originEntry.current = typeof id === 'string' && id ? id : null;
+      clickOrigin.current = {
+        entry: typeof id === 'string' && id ? id : null,
+        atFeatures: window.location.hash === '#features',
+      };
     }} onClick={(event) => {
-      const entry = originEntry.current;
-      originEntry.current = null;
+      const origin = clickOrigin.current;
+      clickOrigin.current = null;
       if (event.defaultPrevented && event.target instanceof Element) {
         const node = event.target.closest<HTMLAnchorElement>(returnLinks);
         routeOpener.current = null;
@@ -418,9 +465,12 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
         const href = node.getAttribute('href');
         const position = Array.from(event.currentTarget.querySelectorAll<HTMLAnchorElement>(returnLinks)).indexOf(node);
         if (!href || position < 0) return;
-        const link = { href, action: node.getAttribute('data-landing-account'), position };
+        const link = {
+          href, action: node.getAttribute('data-landing-account'), position,
+          fromFeatures: !!origin?.atFeatures && node.getAttribute('data-landing-story') !== null,
+        };
         routeOpener.current = { node, link };
-        if (entry) pendingReturn = { entry, link };
+        if (origin?.entry) pendingReturn = { entry: origin.entry, link };
       }
     }}>
       <a className="mt-skip" href="#main-content">Skip to content</a>
@@ -499,7 +549,7 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
           </div>
           {resumeExit ? null : <BalanceStory />}
         </section>
-        {resumeExit ? null : <><MoneyStories /><HowItWorks /></>}
+        {resumeExit ? null : <><MoneyStories returnHref={initialReturn.current?.link.href} /><HowItWorks /></>}
         <section className="mt-shell mt-faq" id="questions" tabIndex={-1} aria-labelledby="faq-title">
           <h2 id="faq-title">Common questions.</h2>
           <div>

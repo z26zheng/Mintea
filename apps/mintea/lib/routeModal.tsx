@@ -12,8 +12,11 @@ type AccessScope = {
   verifiedLastAccountRemoved: (receipt: AccountAccessReceipt) => boolean;
 };
 
+type DeferredFallback = { delayMs: number; fallback: () => unknown };
+type RouteFocusTargets = FocusTargets & { deferredFallback?: DeferredFallback };
+
 function createScopedRouteFocus(scope: AccessScope, sessionScope: object) {
-  const tracker = createModalRouteFocus<FocusTargets>();
+  const tracker = createModalRouteFocus<RouteFocusTargets>();
   let revision = scope.getSnapshot().revision;
   type Origin = NonNullable<ReturnType<typeof tracker.targetFor>>['origin'];
   let expected: { receipt: AccountAccessReceipt; origin: Origin; change: 'added' | 'removed' } | undefined;
@@ -85,7 +88,7 @@ function WebRouteFocusProvider({ children, scope, sessionScope, revision, ready 
       // A returning screen can briefly disable its opener while refreshing
       // bank data. Reserve half the normal restoration window for its fallback.
       const start = performance.now();
-      const deadline = start + 500;
+      const deadline = start + (pending.focus.deferredFallback?.delayMs ?? 500);
       function restore() {
         sync();
         const target = tracker.pending();
@@ -99,27 +102,47 @@ function WebRouteFocusProvider({ children, scope, sessionScope, revision, ready 
         const access = scope.getSnapshot();
         if (access.revision !== revision) return;
         const now = performance.now();
-        if (document.visibilityState !== 'visible' || now > deadline ||
-            (access.status === 'ready' && tracker.matches(current, currentLocation()) &&
-              focusReturnedControl({ ...target.focus, waitIfDisabled: now - start < 250 }) !== 'wait')) {
+        const expired = now > deadline;
+        const canRestore = access.status === 'ready' && tracker.matches(current, currentLocation());
+        const { deferredFallback } = target.focus;
+        if (document.visibilityState !== 'visible' || (expired && (!deferredFallback || !canRestore))) {
           tracker.finish();
-        } else {
-          frame = requestAnimationFrame(restore);
+          return;
         }
+        if (canRestore) {
+          const result = focusReturnedControl({ ...target.focus, waitIfDisabled: now - start < 250 });
+          if (deferredFallback && expired && result === 'wait') {
+            focusReturnedControl({ opener: null, fallback: deferredFallback.fallback });
+          }
+          if (result !== 'wait' || expired) {
+            tracker.finish();
+            return;
+          }
+        }
+        frame = requestAnimationFrame(restore);
       }
       frame = requestAnimationFrame(restore);
     }
     function visibilityChanged() {
       if (document.visibilityState !== 'visible') tracker.finish();
     }
+    function userInteracted() {
+      if (!tracker.pending()?.focus.deferredFallback) return;
+      tracker.finish();
+      cancelAnimationFrame(frame);
+    }
     const unsubscribe = nav.addListener('state', changed);
     const unsubscribeReady = nav.addListener('ready', changed);
     document.addEventListener('visibilitychange', visibilityChanged);
+    document.addEventListener('keydown', userInteracted, true);
+    document.addEventListener('pointerdown', userInteracted, true);
     changed();
     return () => {
       unsubscribe();
       unsubscribeReady();
       document.removeEventListener('visibilitychange', visibilityChanged);
+      document.removeEventListener('keydown', userInteracted, true);
+      document.removeEventListener('pointerdown', userInteracted, true);
       cancelAnimationFrame(frame);
     };
   }, [focus, nav, ready, revision, scope, sync, tracker]);
@@ -141,7 +164,7 @@ export function useRememberRouteModal() {
   const nav = useNavigationContainerRef();
   const route = useRoute();
 
-  return useCallback((href: Href, opener: unknown, fallback: () => unknown) => {
+  return useCallback((href: Href, opener: unknown, fallback: () => unknown, deferredFallback?: DeferredFallback) => {
     if (context && nav.isReady() && context.focus.sync() === context.revision) {
       const state = nav.getRootState();
       if (!state) return;
@@ -149,6 +172,7 @@ export function useRememberRouteModal() {
       context.focus.tracker.arm(state, route.key, currentLocation(), modalDestination(href), {
         opener: routePressOpener(opener),
         fallback: firstAccount ? () => fallback() ?? document.getElementById('mintea-content') : fallback,
+        deferredFallback,
       });
     }
   }, [context, nav, route.key]);
@@ -202,8 +226,8 @@ export function useReplaceRouteModal() {
 export function useRouteModal() {
   const remember = useRememberRouteModal();
   const router = useRouter();
-  return (href: Href, opener: unknown, fallback: () => unknown) => {
-    remember(href, opener, fallback);
+  return (href: Href, opener: unknown, fallback: () => unknown, deferredFallback?: DeferredFallback) => {
+    remember(href, opener, fallback, deferredFallback);
     router.push(href);
   };
 }

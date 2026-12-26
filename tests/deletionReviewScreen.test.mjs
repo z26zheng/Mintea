@@ -28,6 +28,7 @@ function compile(path) {
 
 const loadScreen = compile('../apps/mintea/app/security/delete-account.tsx');
 const loadSession = compile('../packages/core/src/db/session.ts');
+const loadTabScene = compile('../apps/mintea/components/TabScene.tsx');
 const preview = {
   outcome: 'left-household', blockedReason: null, ownedAccounts: 3, connections: 2, inProgress: false,
   reviewRevision: 'a'.repeat(64),
@@ -43,6 +44,7 @@ function deletionScreen({ resume, initial = preview, platform = 'web', profile =
   const routeOpeners = [];
   const replies = [];
   const profileReads = [];
+  const cleanupMarkerReads = [];
   let sessionScope = {};
   let session = { user: { id: 'reader', email: 'test@example.test' }, access_token: 'first-login' };
   let stored = session;
@@ -51,6 +53,7 @@ function deletionScreen({ resume, initial = preview, platform = 'web', profile =
   let deleteReply = () => ({ deleted: true });
   let profileReply = () => ({ data: profile, error: null });
   let cleanupMarkerReply = () => Promise.resolve();
+  let rememberedCleanup = () => undefined;
   let refresh;
   let read;
   let mutation;
@@ -135,6 +138,10 @@ function deletionScreen({ resume, initial = preview, platform = 'web', profile =
     } },
     '../../lib/useDismiss': { useDismiss: () => () => {} },
     '../../lib/usePlanningWorkspace': {
+      readDevicePlanCleanup: async (user) => {
+        cleanupMarkerReads.push(user);
+        return rememberedCleanup();
+      },
       rememberDevicePlanCleanup: async (user, household) => {
         cleanupMarkers.push([user, household]);
         await cleanupMarkerReply();
@@ -169,11 +176,12 @@ function deletionScreen({ resume, initial = preview, platform = 'web', profile =
       (typeof match === 'function' ? match(item.props) : !match || item.props.label === match))?.props;
   }
   return {
-    cache, requests, finishes, replies, destinations, routeOpeners, profileReads, cleanupMarkers,
+    cache, requests, finishes, replies, destinations, routeOpeners, profileReads, cleanupMarkers, cleanupMarkerReads,
     render, setPreview(next) { currentPreview = next; },
     setDeleteReply(next) { deleteReply = next; },
     setProfileReply(next) { profileReply = next; },
     setCleanupMarkerReply(next) { cleanupMarkerReply = next; },
+    setRememberedCleanup(next) { rememberedCleanup = next; },
     read: () => read,
     refresh: () => refresh(),
     mutation: () => mutation,
@@ -284,6 +292,68 @@ test('the totals offer relevant review links and leaving clears typed consent', 
   assert.deepEqual(screen.routeOpeners, []);
 });
 
+test('iOS Accounts and Bank connections can pop their workspace to the same deletion review', async () => {
+  for (const { label, blockedReason, tab } of [
+    { label: 'View accounts', blockedReason: null, tab: 'accounts' },
+    { label: 'View bank connections', blockedReason: null, tab: 'settings' },
+    { label: 'View accounts', blockedReason: 'shared-owned-history', tab: 'accounts' },
+    { label: 'Open Bank connections', blockedReason: 'bank-review', tab: 'settings' },
+  ]) {
+    const resume = blockedReason ? '1' : undefined;
+    const screen = deletionScreen({ platform: 'ios', resume, initial: { ...preview, blockedReason, inProgress: Boolean(blockedReason) } });
+    screen.render();
+    await screen.read();
+    if (!blockedReason) screen.confirm();
+    screen.render()('Button', label).onPress();
+    const [destination] = screen.destinations;
+    assert.equal(destination.pathname, `/(tabs)/${tab}`);
+    assert.deepEqual(destination.params, tab === 'accounts' ? { fromDeletionReview: '1' }
+      : { section: 'banks', task: 'connections', fromDeletionReview: '1' });
+    if (!blockedReason) assert.equal(screen.render()('Field').value, '');
+    assert.deepEqual(screen.writes, []);
+
+    const origin = { name: 'security/delete-account', key: 'review', params: { resume } };
+    const workspace = { name: '(tabs)', key: 'review-workspace', state: { index: 1, routes: [
+      { name: 'dashboard' }, { name: tab },
+    ] } };
+    const stack = { index: 2, key: 'app-stack', routes: [{ name: '(tabs)', key: 'main-workspace' }, origin, workspace] };
+    const root = { routes: [{ name: '__root', state: stack }] };
+    const actions = [];
+    let params = destination.params;
+    const node = (type, props) => ({ type, props });
+    const { TabScene } = loadTabScene({
+      'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
+      'react-native': { Platform: { OS: 'ios' } },
+      'expo-router': {
+        useLocalSearchParams: () => params,
+        useRootNavigationState: () => root,
+        useNavigationContainerRef: () => ({
+          getRootState: () => root,
+          dispatch: (action) => { actions.push(action); stack.index--; stack.routes.pop(); },
+        }),
+      },
+      'expo-router/react-navigation': { StackActions: { pop: (count) => ({ type: 'POP', payload: { count } }) } },
+      'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' },
+      './ui': { Button: 'Button' },
+    });
+    const getReturn = () => TabScene({ children: node('Content', {}), route: tab }).props.children[0]?.props.children;
+    const back = getReturn();
+    assert.equal(back.props.label, 'Back to deletion review');
+    params = { ...params, fromDeletionReview: undefined };
+    assert.equal(getReturn(), undefined);
+    params = destination.params;
+    stack.routes[1] = { ...origin, name: 'credit' };
+    assert.equal(getReturn(), undefined);
+    stack.routes[1] = origin;
+    back.props.onPress();
+    assert.deepEqual(actions, [{ type: 'POP', payload: { count: 1 }, target: 'app-stack', source: workspace.key }]);
+    assert.equal(stack.routes[stack.index], origin);
+    assert.equal(getReturn(), undefined);
+    back.props.onPress();
+    assert.equal(actions.length, 1);
+  }
+});
+
 test('leaving for Credit or Export also retires consent before navigation', async () => {
   for (const label of ['Open Credit center', 'Export first']) {
     const screen = deletionScreen();
@@ -311,6 +381,51 @@ test('a cold native profile is scoped to the reader and saved for cleanup before
   screen.render()('Button', 'Delete permanently').onPress();
   await screen.mutation();
   assert.deepEqual(screen.profileReads, ['reader']);
+  assert.deepEqual(screen.finishes[0], ['plans', 'reader', household]);
+});
+
+test('a failed native profile lookup pauses deletion until a checked retry or a new explicit choice', async () => {
+  const household = 'eb33e23b-7ce4-4890-91fb-9510988f9551';
+  for (const chooseUnverifiedCleanup of [false, true]) {
+    const screen = deletionScreen({ platform: 'ios' });
+    screen.setProfileReply(() => ({ data: null, error: { code: 'PGRST205' } }));
+    if (chooseUnverifiedCleanup) screen.setRememberedCleanup(() => { throw new Error('Device storage is unavailable.'); });
+    screen.render();
+    await screen.read();
+    screen.confirm();
+    screen.render()('Button', 'Delete permanently').onPress();
+    await screen.mutation();
+    const decision = screen.render();
+    assert.match(decision('ErrorNotice').message, /older plan data may remain on this device after your account is deleted/);
+    assert.equal(decision('Field').value, '');
+    const label = chooseUnverifiedCleanup ? 'Delete without verifying device cleanup' : 'Retry deletion with cleanup check';
+    assert.equal(decision('Button', label).disabled, true);
+    decision('Button', label).onPress();
+    assert.deepEqual(screen.writes, []);
+    assert.deepEqual(screen.finishes, []);
+    assert.deepEqual(screen.cleanupMarkerReads, ['reader']);
+
+    if (!chooseUnverifiedCleanup) screen.setProfileReply(() => ({ data: { id: 'reader', household_id: household }, error: null }));
+    screen.confirm();
+    screen.render()('Button', label).onPress();
+    await screen.mutation();
+    assert.equal(screen.writes.length, 1);
+    assert.deepEqual(screen.finishes[0], chooseUnverifiedCleanup ? ['plans', 'reader'] : ['plans', 'reader', household]);
+  }
+});
+
+test('a remembered household scopes cleanup when only the native Auth identity remains', async () => {
+  const household = 'eb33e23b-7ce4-4890-91fb-9510988f9551';
+  const screen = deletionScreen({ platform: 'ios', resume: '1', initial: { ...preview, inProgress: true } });
+  screen.setRememberedCleanup(() => household);
+  screen.render();
+  await screen.read();
+  screen.confirm();
+  screen.render()('Button', 'Resume deletion').onPress();
+  await screen.mutation();
+  assert.deepEqual(screen.cleanupMarkerReads, ['reader']);
+  assert.deepEqual(screen.cleanupMarkers, []);
+  assert.equal(screen.writes.length, 1);
   assert.deepEqual(screen.finishes[0], ['plans', 'reader', household]);
 });
 

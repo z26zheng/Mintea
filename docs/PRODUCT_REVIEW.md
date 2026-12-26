@@ -49,6 +49,24 @@ the credit entry available for date review.
 
 ### Current release candidate
 
+In Chrome at 390 pixels, a search for 125 fictional $5 purchases showed a
+net of −$250 for 50, −$500 for 100 and −$625 for all 125. **Load more**
+moved keyboard focus to purchases 51 and 101 as they appeared. Tab
+continued to 102. After sign-out, the form showed no ledger rows, earlier
+name or email address.
+
+The mobile Budget summary explained the $276.55 shortfall under a $40
+flexible plan, including $216.55 in uncategorized spending. The same
+household still had $1,633.45 under a $1,950 cap. In Credit center,
+**Older scores** reached a 718 entry dated December 11. The comparison
+with 705 on December 24 showed **Down 13 points** at both 320 and 390
+pixels. **Done** returned focus to **Compare scores**. These were
+manually entered values in a test household.
+
+In the desktop savings example, changing the contribution to $800
+gave an August 31 completion date. Back returned to **Compare savings
+dates** with the chosen amount and date. Tab moved to **See your accounts**.
+
 In a local browser with two fictional households, switching accounts
 cleared all three open views at 320, 390 and 667 pixels. The next login
 showed only the second household’s balance and activity. At 200% zoom the
@@ -75,7 +93,27 @@ after returning, a zero limit, a limit equal to spending and the
 category count on both phones. The signed-in Overview tests cover a
 refund, an excluded category and an incomplete report.
 
-The candidate at `20261226130500` passed 34 local PostgreSQL and PostgREST
+The spending comparison explained a $173.56 increase as $203.56 more
+in uncategorized spending and $30 less on groceries. Browser Back from
+the $86.42 purchase returned focus to **Explain spending change**. Back
+from a $102.38 purchase under **Largest expenses** returned to **Ask
+Mintea**. These checks exercised remounted controls after a data refresh.
+
+At 390 × 202 pixels, Tab reached **Show results** after leaving an empty
+search. Enter moved to the results region and Tab reached the first
+purchase. Its date still covered the top of the row. Activity now unpins
+the date when the controls, date and full purchase cannot fit together.
+
+At contract `20261226145500`, 35 ledger checks and six deletion checks
+passed on a fresh 269-migration cluster. A separate encrypted restore
+rehearsal upgraded a fictional Family installation from 22 to 272 records.
+A held account update outlasted the original session. Neither a replay nor
+a new SimpleFIN preview returned details to the expired session. The
+test feed stopped a duplicate $12 purchase after a $10 restaurant hold,
+including when the provider removed the hold 167 hours earlier. The same
+hold stopped blocking at 168 hours. These were isolated tests.
+
+The earlier candidate at `20261226130500` passed 34 local PostgreSQL and PostgREST
 ledger checks and six account-deletion checks. The clean database applied
 268 migrations. A separate cluster restored the encrypted 22-record Family
 fixture and upgraded it to 271 records. When two clients saved the same

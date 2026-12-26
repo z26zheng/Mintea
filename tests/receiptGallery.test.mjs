@@ -275,6 +275,8 @@ function gallery({ initiallyAdding = false, read, chooseFile, prepare = async ()
         (label === undefined || element.props.label === label))[occurrence]?.props;
       get.entryControl = () => entryControl(elements);
       get.dialogKey = dialog.key;
+      get.textContent = () => elements.filter(({ type }) => type === 'Text')
+        .map(({ props }) => [props.children].flat().join('')).join('\n');
       return get;
     },
   };
@@ -442,7 +444,7 @@ test('preview failures leave an authenticated save action for the receipt the us
     await Promise.resolve();
     const preview = view.render();
     assert.equal(preview('ErrorNotice').message, 'Preview unavailable');
-    if (platform !== 'web') assert.match(preview('Text', undefined, 1).children.join(''), /system share sheet.*original receipt image/);
+    if (platform !== 'web') assert.match(preview.textContent(), /system share sheet.*original receipt image/);
     preview('Button', label).onPress();
     await Promise.resolve();
     assert.deepEqual(view.calls, [['download', 'second'], ['download', 'second'], ['save', 'second.jpg', 'image/jpeg']]);
@@ -740,7 +742,7 @@ test('a web PDF stays inside the signed-in receipt view and never opens or saves
   assert.equal(screen('PdfReceiptPreview').label, 'Parking');
   assert.equal(screen('Button', 'Open PDF in new tab'), undefined);
   assert.equal(screen.entryControl(), 'Download');
-  assert.equal(screen('Text', undefined, 1).children, 'Downloaded copies stay on this device after you sign out.');
+  assert.match(screen.textContent(), /^Downloaded copies stay on this device after you sign out\.$/m);
   assert.deepEqual(view.calls, [['download', receipt.id]]);
   view.changeAccess({ status: 'checking' });
   assert.equal(view.render()('PdfReceiptPreview'), undefined);
@@ -759,7 +761,7 @@ test('native opens a PDF inside its receipt and shares only on explicit request'
     assert.equal(screen('PdfReceiptPreview').file, pdfFile);
     assert.equal(screen('PdfReceiptPreview').isCurrent(), true);
     assert.equal(screen('Button', 'Read item prices on this device'), undefined);
-    assert.match(screen('Text', undefined, 1).children.join(''), /system share sheet.*complete original PDF, including every page.*copies stay outside Mintea/);
+    assert.match(screen.textContent(), /system share sheet.*complete original PDF, including every page.*copies stay outside Mintea/);
     assert.equal(screen('Button', label).accessibilityLabel, `${label}, all pages`);
     assert.deepEqual(view.calls, [['download', receipt.id]]);
     await screen('Button', label).onPress();
@@ -1196,7 +1198,7 @@ test('a paused receipt gallery shows reconnect feedback instead of indefinite lo
   const view = gallery();
   const get = view.render();
   assert.equal(get('ErrorNotice').message, 'Reconnect to check your receipts.');
-  assert.equal(get('Text'), undefined);
+  assert.equal(get.textContent(), '');
   assert.ok(get('Button', 'Choose a receipt'));
 });
 
@@ -1212,7 +1214,7 @@ test('reading prices is an explicit offline action and only the reviewed draft i
   await Promise.resolve();
   const reviewing = view.render(target);
   assert.equal(reviewing('Button', 'Save receipt').disabled, true);
-  assert.match(reviewing('Text').children, /Adding items clears the selected file/);
+  assert.match(reviewing.textContent(), /Adding items clears the selected file/);
   const review = reviewing('ReceiptPasteReview');
   assert.equal(review.initialScannedText, 'Tea 8.00');
   assert.equal(review.sourcePicture, sourcePicture);
@@ -1612,14 +1614,26 @@ test('while preparing a receipt the only body action cancels without uploading o
       return choice.promise;
     } });
     view.connect();
-    view.render()('Button', label).onPress();
+    const choosing = view.render();
+    const status = (scene) => scene('Activity').children[1];
+    const emptyStatus = status(choosing);
+    assert.equal(emptyStatus.type, 'Text');
+    assert.equal(emptyStatus.props.role, 'status');
+    assert.equal(emptyStatus.props['aria-live'], 'polite');
+    assert.equal(emptyStatus.props['aria-atomic'], true);
+    assert.equal(emptyStatus.props.accessibilityLiveRegion, 'polite');
+    assert.equal(emptyStatus.props.children, '');
+    choosing('Button', label).onPress();
     const preparing = view.render();
     const body = renderedElements(preparing('ReceiptDialogContent').children);
     assert.equal(preparing.entryControl(), 'Cancel selection');
     assert.deepEqual(body.filter(({ type }) => type === 'Button').map(({ props }) => props.label), ['Cancel selection']);
     assert.equal(preparing('ReceiptDialogContent').primaryAction, undefined);
     assert.equal(preparing('ActivityIndicator').accessible, false);
-    assert.ok(body.some(({ props }) => props.accessibilityLiveRegion === 'polite' && props.children === 'Preparing your selection…'));
+    assert.equal(status(preparing).type, emptyStatus.type);
+    assert.equal(status(preparing).key, emptyStatus.key);
+    assert.equal(status(preparing).props.children, 'Preparing your selection…');
+    assert.ok(body.some(({ props }) => !props.accessibilityLiveRegion && props.children === 'Preparing your selection…'));
     assert.ok(body.some(({ props }) => String(props.children).includes('only when you choose Save receipt')));
     assert.equal(signal.aborted, false);
     preparing('Button', 'Cancel selection').onPress();
@@ -1627,6 +1641,8 @@ test('while preparing a receipt the only body action cancels without uploading o
     choice.resolve(view.chosen);
     await flush();
     const restored = view.render();
+    assert.equal(status(restored).key, emptyStatus.key);
+    assert.equal(status(restored).props.children, '');
     assert.equal(restored('Button', label).disabled, false);
     assert.equal(restored('Button', 'Save receipt'), undefined);
     assert.equal(view.calls.some(([action]) => action === 'upload'), false);

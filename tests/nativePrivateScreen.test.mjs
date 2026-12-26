@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
 import { createAuthTask } from '../apps/mintea/lib/authFlow.ts';
-import { createDeviceLock, deviceLockCoversSession } from '../apps/mintea/lib/deviceLockState.ts';
+import { canExitLockedSession, createDeviceLock, deviceLockCoversSession } from '../apps/mintea/lib/deviceLockState.ts';
 
 const file = new URL('../apps/mintea/lib/deviceLock.native.tsx', import.meta.url);
 const { outputText } = ts.transpileModule(readFileSync(file, 'utf8'), {
@@ -15,6 +15,12 @@ function privateScreen(version) {
   const effects = new Map();
   const protections = [];
   const released = [];
+  const destinations = [];
+  let sessionScope = {};
+  let isSigningOut = false;
+  let verificationExit = null;
+  let focused = true;
+  let currentSession = true;
   let slot = 0;
   let scheduled = [];
   const prevent = (key) => {
@@ -45,8 +51,10 @@ function privateScreen(version) {
       },
     },
     'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' },
-    'react-native': { Platform: { OS: 'android', Version: version }, View: 'View' },
+    'react-native': { Platform: { OS: 'android', Version: version }, AppState: { currentState: 'active' }, View: 'View', ScrollView: 'ScrollView' },
     'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' },
+    'expo-router': { useRouter: () => ({ replace: (destination) => destinations.push(destination) }),
+      useNavigation: () => ({ isFocused: () => focused }) },
     'expo-secure-store': { WHEN_UNLOCKED_THIS_DEVICE_ONLY: 'device-only' },
     'expo-screen-capture': {
       preventScreenCaptureAsync: prevent,
@@ -56,12 +64,19 @@ function privateScreen(version) {
         return () => { void allow(key); };
       }, [key]),
     },
-    '../components/ui': { ErrorNotice: 'ErrorNotice', Loading: 'Loading' },
+    '../components/ui': { Button: 'Button', ErrorNotice: 'ErrorNotice', Loading: 'Loading' },
+    './auth': { useAuth: () => ({ sessionScope, isSigningOut, verificationExit, queryViewer: 'fixture-viewer',
+      isCurrentSession: () => currentSession }) },
   };
   const exports = {};
   new Function('require', 'exports', outputText)((id) => modules[id] ?? {}, exports);
   return {
-    protections, released,
+    protections, released, destinations,
+    replaceSession() { sessionScope = {}; },
+    setSigningOut(value) { isSigningOut = value; },
+    setVerificationExit(value) { verificationExit = value; },
+    setFocused(value) { focused = value; },
+    setCurrentSession(value) { currentSession = value; },
     render(sensitive = true, dialog = false) {
       slot = 0;
       scheduled = [];
@@ -108,6 +123,75 @@ test('older Android keeps the private form covered until screen protection succe
   assert.deepEqual(screen.released, screen.protections.map(({ key }) => key));
 });
 
+test('the older Android capture failure can leave a cold route for public Help', async () => {
+  const screen = privateScreen(32);
+  screen.render();
+  screen.protections[0].reject(new Error('Protection unavailable'));
+  await Promise.resolve();
+  const unavailable = screen.render();
+  assert.equal(unavailable('PrivateForm'), undefined);
+  assert.equal(unavailable('Button').label, 'Open Mintea Help');
+  assert.ok(unavailable('ErrorNotice').onRetry);
+  unavailable('Button').onPress();
+  unavailable('Button').onPress();
+  const leaving = screen.render();
+  assert.deepEqual(screen.destinations, ['/help']);
+  assert.equal(leaving('PrivateForm'), undefined);
+  assert.equal(leaving('Button').disabled, true);
+  assert.deepEqual(screen.released, []);
+  screen.unmount();
+  assert.deepEqual(screen.released, [screen.protections[0].key]);
+});
+
+test('leaving during a capture check ignores late success and releases only the departed capture tag', async () => {
+  for (const unmountFirst of [false, true]) {
+    const screen = privateScreen(32);
+    const checking = screen.render();
+    assert.equal(checking('PrivateForm'), undefined);
+    checking('Button').onPress();
+    assert.deepEqual(screen.destinations, ['/help']);
+    if (unmountFirst) screen.unmount();
+    assert.deepEqual(screen.released, []);
+    screen.protections[0].resolve();
+    await Promise.resolve();
+    if (!unmountFirst) {
+      assert.equal(screen.render()('PrivateForm'), undefined);
+      assert.deepEqual(screen.released, []);
+      screen.unmount();
+    }
+    assert.deepEqual(screen.released, [screen.protections[0].key]);
+  }
+});
+
+test('a stale legacy capture escape cannot reroute a replacement account or an active sign-out', async () => {
+  const screen = privateScreen(32);
+  const previous = screen.render()('Button');
+  screen.replaceSession();
+  const current = screen.render()('Button');
+  previous.onPress();
+  screen.setFocused(false);
+  current.onPress();
+  screen.setFocused(true);
+  screen.setCurrentSession(false);
+  current.onPress();
+  screen.setCurrentSession(true);
+  screen.setSigningOut(true);
+  const busy = screen.render()('Button');
+  assert.equal(busy.disabled, true);
+  busy.onPress();
+  current.onPress();
+  screen.setSigningOut(false);
+  screen.setVerificationExit('pending');
+  assert.equal(screen.render()('Button').disabled, true);
+  assert.deepEqual(screen.destinations, []);
+  screen.setVerificationExit(null);
+  screen.render()('Button').onPress();
+  assert.deepEqual(screen.destinations, ['/help']);
+  screen.protections[0].resolve();
+  await Promise.resolve();
+  screen.unmount();
+});
+
 test('modern Android and ordinary older Android routes do not acquire private-form screenshot protection', () => {
   for (const [version, sensitive] of [[33, true], [32, false]]) {
     const screen = privateScreen(version);
@@ -141,7 +225,9 @@ test('an older Android receipt window waits for capture protection again after s
   assert.equal(modern.protections.length, 0);
 });
 
-function lockedScreen(platform, { readPreference = async () => true, supported = async () => true, authenticate, signOut }) {
+function lockedScreen(platform, {
+  readPreference = async () => true, writePreference = async () => {}, supported = async () => true, authenticate, signOut,
+}) {
   const reader = { id: 'reader', email: 'reader@example.test' };
   let session = { user: reader };
   let sessionScope = {};
@@ -149,7 +235,7 @@ function lockedScreen(platform, { readPreference = async () => true, supported =
   authTask.setUser(reader.id);
   const destinations = [];
   const lock = createDeviceLock({
-    appState: 'active', readPreference, writePreference: async () => {},
+    appState: 'active', readPreference, writePreference,
     supported, authenticate, privacy: async () => {},
   });
   const preference = lock.setUser(reader.id);
@@ -184,21 +270,29 @@ function lockedScreen(platform, { readPreference = async () => true, supported =
     expo: { requireOptionalNativeModule: () => null },
     'expo-secure-store': {},
     '../components/ui': { Button: 'Button', ErrorNotice: 'ErrorNotice', IconBadge: 'IconBadge', Loading: 'Loading' },
-    './deviceLockState': { createDeviceLock: () => lock, deviceLockCoversSession },
+    './deviceLockState': { canExitLockedSession, createDeviceLock: () => lock, deviceLockCoversSession },
     './auth': { useAuth: () => ({
       session, sessionScope, authTask, signOut: async () => {
+        const scope = sessionScope;
         await signOut();
+        if (scope !== sessionScope) return;
         session = null;
         sessionScope = {};
         authTask.setUser(null);
+        void lock.setUser(null);
       },
     }) },
   };
   const exports = {};
   new Function('require', 'exports', outputText)((id) => modules[id] ?? {}, exports);
   return {
-    preference, destinations,
-    replaceSession() { sessionScope = {}; },
+    lock, preference, destinations,
+    replaceSession(user = session?.user) {
+      sessionScope = {};
+      session = user ? { user } : null;
+      authTask.setUser(user?.id ?? null);
+      return lock.setUser(user?.id ?? null);
+    },
     setAppState(next) { modules['react-native'].AppState.currentState = next; },
     status: authTask.signInStatus,
     covered: () => deviceLockCoversSession(lock.getSnapshot(), reader.id),
@@ -360,6 +454,120 @@ test('reviewing and confirming either device lock exit keeps the workspace cover
         assert.deepEqual(screen.destinations, [{ pathname: '/(auth)/sign-in', params: { status } }]);
       }
     }
+  }
+});
+
+test('a pending lock preference save allows a reviewed exit without uncovering the workspace', async () => {
+  for (const platform of ['ios', 'android']) {
+    for (const [label, status, succeeds] of [['Switch account', 'switch-account', true], ['Sign out', 'signed-out', false]]) {
+      const writeStarted = Promise.withResolvers();
+      const write = Promise.withResolvers();
+      const leaving = Promise.withResolvers();
+      let exits = 0;
+      const screen = lockedScreen(platform, {
+        readPreference: async () => false,
+        writePreference: () => { writeStarted.resolve(); return write.promise; },
+        authenticate: async () => ({ success: true }),
+        signOut: () => ++exits === 1 ? leaving.promise : Promise.resolve(),
+      });
+      await screen.preference;
+      const enable = screen.lock.action('enable');
+      await writeStarted.promise;
+      screen.lock.updateAppState('background');
+      screen.lock.updateAppState('active');
+      const locked = screen.render();
+      assert.equal(locked.node('Provider').value.covered, true);
+      assert.equal(locked.buttons.get('Sign out').disabled, false);
+      assert.equal(locked.buttons.get('Switch account').disabled, false);
+      locked.buttons.get(label).onPress();
+      const review = screen.render();
+      assert.equal(exits, 0);
+      assert.equal(review.buttons.get(label).disabled, false);
+      assert.doesNotMatch(review.text, /reader@example\.test/);
+      review.buttons.get(label).onPress();
+      assert.equal(exits, 1);
+
+      const pending = screen.render();
+      assert.equal(pending.node('Provider').value.covered, true);
+      assert.equal(pending.buttons.get(label).loading, true);
+      assert.equal(pending.buttons.get('Cancel').disabled, true);
+      review.buttons.get('Cancel').onPress();
+      assert.equal(screen.render().node('Provider').value.covered, true);
+      assert.deepEqual(screen.destinations, []);
+
+      if (succeeds) {
+        leaving.resolve();
+        await tick();
+        assert.deepEqual(screen.destinations, [{ pathname: '/(auth)/sign-in', params: { status } }]);
+        assert.equal(screen.render().node('Provider').value.covered, false);
+        write.resolve();
+        await enable;
+      } else {
+        write.reject(new Error('fictional storage failure'));
+        await enable;
+        assert.equal(screen.render().node('Provider').value.covered, true);
+        leaving.reject(new Error('fictional sign-out failure'));
+        await tick();
+        const failed = screen.render();
+        assert.equal(failed.node('Provider').value.covered, true);
+        assert.equal(failed.node('ErrorNotice').message, 'Could not sign out. Try again.');
+        assert.deepEqual(screen.destinations, []);
+        failed.buttons.get(label).onPress();
+      }
+      await tick();
+      assert.equal(screen.status(), status);
+      assert.deepEqual(screen.destinations, [{ pathname: '/(auth)/sign-in', params: { status } }]);
+    }
+  }
+});
+
+test('a delayed preference write and exit response leave the replacement reader in their own device lock', async () => {
+  for (const platform of ['ios', 'android']) {
+    const writeStarted = Promise.withResolvers();
+    const write = Promise.withResolvers();
+    const leaving = Promise.withResolvers();
+    const replacementProof = Promise.withResolvers();
+    let unlocks = 0;
+    const screen = lockedScreen(platform, {
+      readPreference: async (id) => id === 'next-reader',
+      writePreference: () => { writeStarted.resolve(); return write.promise; },
+      authenticate: async (action) => {
+        if (action === 'enable') return { success: true };
+        unlocks++;
+        return replacementProof.promise;
+      },
+      signOut: () => leaving.promise,
+    });
+    await screen.preference;
+    const enable = screen.lock.action('enable');
+    await writeStarted.promise;
+    screen.lock.updateAppState('background');
+    screen.lock.updateAppState('active');
+    screen.render().buttons.get('Switch account').onPress();
+    const confirm = screen.render().buttons.get('Switch account').onPress;
+    confirm();
+    assert.equal(screen.render().buttons.get('Switch account').loading, true);
+
+    await screen.replaceSession({ id: 'next-reader', email: 'next@example.test' });
+    let replacement = screen.render();
+    assert.equal(replacement.node('Provider').value.covered, true);
+    assert.equal(replacement.buttons.has('Cancel'), false);
+    replacement.buttons.get('Unlock Mintea').onPress();
+    await tick();
+    assert.equal(unlocks, 1);
+    write.resolve();
+    await enable;
+    leaving.resolve();
+    await tick();
+    replacement = screen.render();
+    assert.equal(replacement.node('Provider').value.controls.userId, 'next-reader');
+    assert.equal(replacement.node('Provider').value.covered, true);
+    assert.equal(replacement.buttons.get('Unlock Mintea').loading, true);
+    assert.deepEqual(screen.destinations, []);
+    assert.equal(screen.status(), null);
+    replacementProof.resolve({ success: true });
+    await tick();
+    assert.equal(screen.render().node('Provider').value.covered, false);
   }
 });
 

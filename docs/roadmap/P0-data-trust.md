@@ -356,8 +356,14 @@ leave both tabs signed out. Verify this with the [shared-device checks](../PRODU
 
 On the native lock screen, both exits work without unlocking the household.
 The review omits the email and name. Cancel returns to the locked screen
-and a late biometric result cannot uncover it. On a shared browser, the
-same exits close private receipt previews in every tab sharing the login.
+and a late biometric result cannot uncover it. Both exits remain available
+after authentication if the device is still saving a preference. On
+Android versions before 13, **Open Mintea Help** is available while screen
+protection is pending or has failed. A late reply must leave private
+content covered after the user chooses Help.
+
+On a shared browser, the same exits close private receipt previews in
+every tab sharing the login.
 Anyone who downloaded a file must remove that copy separately.
 
 On small screens, reveal both controls together after the access check.
@@ -492,6 +498,12 @@ the counts stay the same. If an edit is still in progress, review again
 and type **DELETE** only after checking who and what will be affected.
 An active account shared with Family can block deletion even when hidden.
 A removed account or a completed merge source alone does not.
+
+On iOS, **Back to deletion review** returns from Accounts or Bank
+connections when opened from this review. If a phone cannot verify
+which older plans to clear, deletion pauses. Recheck before deleting
+or explicitly accept that older plans may remain on the device.
+Either choice requires typing **DELETE** again.
 
 A remaining reader’s own manually entered bill can survive removal of
 the account it used for matching. Look in **Hidden** before recreating

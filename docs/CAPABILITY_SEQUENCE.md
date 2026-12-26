@@ -1,6 +1,6 @@
 # Capability Sequence
 
-Updated December 26, 2026 for backend contract `20261226130500`. **Shipped** refers to the
+Updated December 26, 2026 for backend contract `20261226145500`. **Shipped** refers to the
 earlier inventory on main at `f19c439`. **Implemented** describes work in this development
 branch. Hosted, provider and store checks are separate.
 
@@ -14,7 +14,7 @@ also includes services that require outside partners.
 | Outcome | Prerequisites |
 |---|---|
 | Daily access | Keep sign-out and switching visible on Profile and on the native lock screen. Recover a password, return from a link and switch households without carrying over a previous reader’s work. [Session checks](roadmap/P0-data-trust.md#sign-in-and-recovery) |
-| Trustworthy numbers | Visible posted activity with transfers excluded, refunds reconciled and full date ranges. Verify contract `20261226130500` and the matching Edge revision before publishing a client. Expect 268 migrations or 271 records with the [Family preview history](RELEASE.md#family-preview-history). |
+| Trustworthy numbers | Visible posted activity with transfers excluded, refunds reconciled and full date ranges. Verify contract `20261226145500` and the matching Edge revision before publishing a client. Expect 269 migrations or 272 records with the [Family preview history](RELEASE.md#family-preview-history). |
 | Recover from an interruption | Distinguish Retry from a read-only confirmation. Require the original session, current account access and a live receipt. [Recording checks](roadmap/P1-smart-transactions.md#check-an-interrupted-save) |
 | Recover a bank connection | Check status and saved connections in the original login. Confirm one eligible authorization, then refresh to import its accounts and activity. Verify the authorization cutover and cold web return before publication. [Bank recovery](roadmap/P8-connectivity.md#finish-a-saved-authorization) |
 | Correct a saved transaction | Keep one confirmation per entry, offer Undo only for reversible edits and verify who can see both sides of a transfer before saving. [Editor checks](roadmap/P1-smart-transactions.md) |
@@ -156,7 +156,7 @@ not apply changes automatically or use accepted suggestions as new evidence.
 | 62 | Business and rental tracking | Partial — tagged personal income and expense statements with monthly detail and reviewed CSV | Monarch Plus |
 | 63 | Item-level retail categorization | Partial — manual or pasted prices and reviewed on-device scans of new or saved pictures. An Android emulator saved a split with the original file intact | Physical camera and signed-build file checks. [Android verification](ANDROID_RECEIPTS.md) |
 | 64 | Natural-language assistant | Partial — local comparisons, ranked entries, gross movements, net cash flow, spending changes by merchant or category, named merchant frequency, days with no recorded purchases and supporting transactions | Extend deterministic coverage with traceable answers |
-| 65 | User-selectable data provider | Partial — an existing SimpleFIN Bridge customer can preview and review a statement import when the integration is enabled | Automatic aggregation by a second provider depends on coverage and measured demand. [Provider roadmap](roadmap/P8-connectivity.md#additional-providers) |
+| 65 | User-selectable data provider | Partial — an existing SimpleFIN Bridge customer can preview and review a statement import when the integration is enabled | Verify Finicity Sandbox access and compare Finicity and MX coverage against account types missing from Plaid. [Provider roadmap](roadmap/P8-connectivity.md#additional-providers) |
 | 66 | Multi-currency | Partial — original currencies plus current and two-date estimates with source readings in Accounts | Hosted ECB monitoring, longer history and planning policy |
 | 67 | Advisor / professional access | Absent | **Explicit non-goal** in P6 |
 

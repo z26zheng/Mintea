@@ -219,8 +219,9 @@ function draftReloadBrowser() {
   };
 }
 
-const semanticText = ({ children, accessibilityRole, 'aria-level': level }) =>
-  accessibilityRole === 'header' ? createElement(`h${level ?? 1}`, null, children) : children;
+const semanticText = ({ children, accessibilityRole, 'aria-level': level, nativeID }) =>
+  accessibilityRole === 'header' ? createElement(`h${level ?? 1}`, { id: nativeID }, children)
+    : nativeID ? createElement('span', { id: nativeID }, children) : children;
 
 function privateSavingsView(queryClient, { width = 390, fontScale = 1, platform = 'web', browser, modules = {} } = {}) {
   let view;
@@ -261,7 +262,10 @@ function privateSavingsView(queryClient, { width = 390, fontScale = 1, platform 
     '../DateInput': { DateInput: (props) => { view.fields.set(props.label, props); return null; } },
     '../FinancialChart': { FinancialChart: (props) => { charts.push(props); return props.label; } },
     '../ui': {
-      Button: ({ label, onPress, disabled }) => { view.buttons.set(label, { onPress, disabled }); return label; },
+      Button: ({ label, onPress, disabled, describedBy, accessibilityHint }) => {
+        view.buttons.set(label, { onPress, disabled, describedBy, accessibilityHint });
+        return label;
+      },
       Card: pass, DecorativeIcon: empty, ErrorNotice: ({ message }) => message, IconBadge: empty,
       Field: (props) => { view.fields.set(props.label, props); return null; },
     },
@@ -409,7 +413,11 @@ test('stopping a checked removal keeps the open goal draft and dismisses removal
   view.buttons.get('Remove goal').onPress();
   const review = view.render(props);
   assert.match(review, /Remove Emergency savings\?.*permanently removes the goal, its contribution history, and its transfer receipts.*bank accounts, transactions, and balances stay the same/);
-  assert.equal(view.buttons.get('Permanently remove goal').disabled, false);
+  const removal = view.buttons.get('Permanently remove goal');
+  assert.equal(removal.disabled, false);
+  assert.ok(removal.describedBy);
+  assert.ok(review.includes(`<span id="${removal.describedBy}">This permanently removes the goal, its contribution history, and its transfer receipts`));
+  assert.equal(removal.accessibilityHint, undefined);
   view.buttons.get('Keep goal').onPress();
   view.render(props);
   assert.equal(view.fields.get('Goal name').value, 'Keep this draft');
@@ -429,6 +437,28 @@ test('stopping a checked removal keeps the open goal draft and dismisses removal
   assert.equal(view.buttons.has('Retry same removal'), false);
   view.unmount();
   client.clear();
+});
+
+test('native permanent goal removal announces the loss of contribution history and transfer receipts', () => {
+  const { QueryClient } = require('@tanstack/react-query');
+  for (const platform of ['ios', 'android']) {
+    const client = new QueryClient();
+    const view = privateSavingsView(client, { platform, modules: {
+      '../budget/BudgetLimitDialog': { DraftReviewDialog: (props) => props.children(empty, props.close) },
+    } });
+    view.render(privateSavingsProps);
+    view.buttons.get(`Goal options for ${privateGoal.name}`).onPress();
+    view.render(privateSavingsProps);
+    view.buttons.get(`Edit goal for ${privateGoal.name}`).onPress();
+    view.render(privateSavingsProps);
+    view.buttons.get('Remove goal').onPress();
+    view.render(privateSavingsProps);
+    const confirmation = view.buttons.get('Permanently remove goal');
+    assert.equal(confirmation.describedBy, undefined);
+    assert.match(confirmation.accessibilityHint, /permanently removes the goal, its contribution history, and its transfer receipts/);
+    view.unmount();
+    client.clear();
+  }
 });
 
 test('new goal Cancel and modal close keep edited fields until explicit discard', () => {
@@ -1266,6 +1296,35 @@ test('a lost or stale contribution Undo requires a fresh read before another rev
     assert.equal(writes, 1);
     assert.equal(reads, 2);
   }
+});
+
+test('checking a lost Undo reply shows the reversed entry on the newer goal revision without another write', async () => {
+  const { open, props, press, render, state, view } = contributionActivity('2026-12-18');
+  const latest = Promise.withResolvers();
+  const writes = [];
+  let reads = 0;
+  props.correction.reverse = async (...args) => { writes.push(args); throw new Error('Lost synthetic reply'); };
+  props.correction.refresh = () => { reads++; return latest.promise; };
+  open();
+  const confirm = view.buttons.get('Undo $2.00').onPress;
+  confirm();
+  await setImmediate();
+  assert.match(render(), /Couldn’t confirm the change/);
+
+  press('Check goal activity');
+  assert.match(render(), /Checking goal activity…/);
+  props.revision++;
+  props.correction.savedCents = 775;
+  state.entry = { ...state.entry, canReverse: false, reversedAt: '2026-12-18T17:00:00Z' };
+  latest.resolve(props.revision);
+  await setImmediate();
+  confirm();
+  assert.match(render(), /Undone Dec 18, 2026.*Planned for December 18, 2026.*\$2\.00 excluded/);
+  assert.equal(view.buttons.has('Check goal activity'), false);
+  assert.equal(view.buttons.has('Undo $2.00'), false);
+  assert.equal(view.buttons.has('Keep contribution'), false);
+  assert.equal(reads, 1);
+  assert.deepEqual(writes, [['planned', 200]]);
 });
 
 test('when another device has changed the goal a rejected Undo explains the new balance after refresh', async () => {
@@ -4065,6 +4124,35 @@ test('short carry reviews reclaim space above the choices and keep actions outsi
   assert.equal(closed, 4);
 });
 
+test('Budget explains the binding flexible plan and the larger cap room on a phone', () => {
+  const view = budgetView('BudgetSummary');
+  view.dimensions.width = 390;
+  const month = '2026-12-01';
+  const result = budget.monthlyBudget({
+    month, capCents: 195_000, eligible: new Set(['groceries']),
+    plans: [{ category_id: 'groceries', month, bucket_type: 'flexible', planned_cents: 4000 }], targets: [],
+    activity: [{ id: 'groceries', amountCents: 10_000 }, { id: 'uncategorized', amountCents: 21_655 }],
+  });
+  const props = { summary: result.headline, room: result.room, cap: result.cap, limits: result.total,
+    activityBreakdown: { uncategorizedCents: 21_655, withoutLimitsCents: 0 },
+    unplannedCents: result.unplannedCents, overCount: 1, transactions: [] };
+  const brief = view.render(props).replaceAll('<!-- -->', '');
+  assert.match(brief, /Flexible spending room\$276\.55short.*\$40\.00 flexible plan sets this limit/);
+  assert.match(brief, /posted activity in all flexible categories, plus \$216\.55 in net uncategorized spending/);
+  assert.match(brief, /\$1,633\.45 left under the monthly cap/);
+  assert.equal(result.rows.get('groceries').progress.remainingCents, -6000);
+
+  view.buttons.get('Budget calculation').onPress();
+  const details = view.render(props);
+  assert.match(details, /Flexible net posted.*\$316\.55.*1 category over its limit/);
+  assert.equal(details.match(/\$216\.55/g)?.length, 1);
+  assert.equal(details.match(/\$1,633\.45/g)?.length, 1);
+  for (const unavailable of [{ partialActivity: true }, { cachedActivity: true }, { future: true },
+    { incomplete: true }, { loadingRoom: true }, { capLoading: true }, { capError: true }, { activityBreakdown: undefined }]) {
+    assert.doesNotMatch(view.render({ ...props, ...unavailable }), /sets this limit|net uncategorized spending|left under the monthly cap/);
+  }
+});
+
 test('Budget separates credits from the unpaid amounts and withholds stale calculations', () => {
   const view = budgetView('BudgetSummary');
   const month = '2026-12-01';
@@ -4210,6 +4298,7 @@ function categoryPlanView({ compact = false, deleteBudgetPlan = () => assert.fai
     'BudgetWeeklyTarget', 'BudgetTagPlans', 'BudgetSavingsPreview'];
   let toolbar;
   let tools;
+  let summary;
   const scrolls = [];
   const focus = [];
   const view = budgetView('budget', {
@@ -4267,7 +4356,10 @@ function categoryPlanView({ compact = false, deleteBudgetPlan = () => assert.fai
     '../../components/budget/BudgetDialog': { BudgetDialog: pass },
     '../../components/budget/BudgetMonthNavigation': { BudgetMonthNavigation: empty, budgetMonthLabel: (month) => month },
     '../../components/budget/BudgetPlanToolbar': { BudgetPlanToolbar: (props) => { toolbar = props; return 'Category plan controls'; } },
-    '../../components/budget/BudgetSummary': { BudgetSummary: ({ cap }) => `Net posted ${formatMoney(cap.spentCents)}` },
+    '../../components/budget/BudgetSummary': { BudgetSummary: (props) => {
+      summary = props;
+      return `Net posted ${formatMoney(props.cap.spentCents)}`;
+    } },
     '../../components/budget/BudgetSpendingRow': { BudgetSpendingRow: ({ label, entry, planningHint }) =>
       `${label} ${entry?.transactions.length ?? 0} transactions ${planningHint ?? ''}` },
     '../../components/budget/BudgetTools': { BudgetTools: (props) => {
@@ -4291,7 +4383,8 @@ function categoryPlanView({ compact = false, deleteBudgetPlan = () => assert.fai
       Money: ({ cents }) => formatMoney(cents), PageHeader: empty, SegmentedControl: empty, Skeleton: empty,
     },
   }, 'default', '../apps/mintea/app/(tabs)/');
-  return { ...view, group, excluded, queries, scrolls, focus, toolbar: () => toolbar, tools: () => tools, setOffline: () => { online = false; } };
+  return { ...view, group, excluded, queries, scrolls, focus, toolbar: () => toolbar, tools: () => tools,
+    summary: () => summary, setOffline: () => { online = false; } };
 }
 
 test('the Budget tools follow categories on phones and both section shortcuts scroll and focus their headings', () => {
@@ -4318,6 +4411,50 @@ function categoryActivity(id, label, amounts) {
     transactions: amounts.map((cents, index) => ({ id: `${id}-${index}`, date: '2026-12-20', amount_cents: -cents })),
   };
 }
+
+test('the Budget summary scopes uncapped flexible activity and compares cap room after reserves', () => {
+  const screen = categoryPlanView({ compact: true });
+  const summary = budgetView('BudgetSummary');
+  summary.dimensions.width = 390;
+  const month = '2026-12-01';
+  const { categories, cap, plans, targets, spending } = screen.queries;
+  for (const query of Object.values(screen.queries)) Object.assign(query, { dataUpdatedAt: 1, isFetchedAfterMount: true });
+  categories.data[0].categories.push({ id: 'dining', name: 'Dining' }, { id: 'insurance', name: 'Insurance' });
+  cap.data = { cap_cents: 50_000 };
+  plans.data = [{ category_id: 'groceries', month, bucket_type: 'flexible', planned_cents: 4000 }];
+  targets.data = [{ category_id: 'insurance', start_month: month, due_month: month, target_cents: 10_000, opening_cents: 0 }];
+  spending.data = { truncated: false, rows: [
+    categoryActivity('groceries', 'Groceries', [10_000]),
+    categoryActivity('dining', 'Dining', [500, -2250]),
+    categoryActivity('insurance', 'Insurance', [3000]),
+    categoryActivity('uncategorized', 'Uncategorized', [100, -900]),
+    categoryActivity('excluded', 'Excluded', [40_000]),
+  ] };
+  screen.render();
+  assert.deepEqual(screen.summary().activityBreakdown, { uncategorizedCents: -800, withoutLimitsCents: -1750 });
+  const brief = summary.render(screen.summary()).replaceAll('<!-- -->', '');
+  assert.match(brief, /\$34\.50short.*\$8\.00 in net uncategorized credits.*\$325\.50 left under the monthly cap after reserves/);
+  assert.doesNotMatch(brief, /\$395\.50 left/);
+
+  summary.buttons.get('Budget calculation').onPress();
+  const details = summary.render(screen.summary());
+  assert.match(details, /Cap room before reserves.*\$395\.50 left.*Irregular reserves.*\$70\.00/);
+  assert.match(details, /Net credit in flexible categories without limits.*\$17\.50.*Net posted outside category limits.*\$4\.50/);
+  assert.equal(details.match(/\$325\.50/g)?.length, 1);
+
+  cap.data = { cap_cents: 12_000 };
+  screen.render();
+  const capBinding = summary.render(screen.summary()).replaceAll('<!-- -->', '');
+  assert.match(capBinding, /\$54\.50short.*\$120\.00 monthly cap sets this limit after posted Budget activity and reserves/);
+  assert.doesNotMatch(capBinding, /net uncategorized credits/);
+
+  for (const state of [{ isPaused: true }, { isPlaceholderData: true }, { isFetching: true }, { isFetchedAfterMount: false, isStale: true }]) {
+    Object.assign(spending, { isPaused: false, isPlaceholderData: false, isFetching: false, isFetchedAfterMount: true }, state);
+    screen.render();
+    assert.equal(screen.summary().activityBreakdown, undefined);
+    assert.doesNotMatch(summary.render(screen.summary()), /sets this limit|net uncategorized credits/);
+  }
+});
 
 test('an inactive category limit shows its saved month and amount before deleting its exact revision', () => {
   const deleted = [];

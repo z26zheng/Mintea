@@ -116,6 +116,7 @@ export type ColumnRole = 'date' | 'description' | 'amount' | 'debit' | 'credit' 
   | 'pending' | 'status' | 'hidden' | 'splitOf' | 'accountId' | 'sourceAccount' | 'originalDescription';
 
 const POSTED_DATE_HEADERS = ['posted date', 'post date', 'posting date', 'date posted', 'clearing date'];
+const TRANSACTION_DATE_HEADERS = ['transaction date', 'trans date'];
 const ACCOUNT_NUMBER_HEADERS = ['account number', 'account mask', 'account #', 'account no', 'account no.'];
 const ACCOUNT_NAME_HEADERS = ['source account', 'account name', 'account', 'bank account', 'financial account'];
 const INSTITUTION_HEADERS = ['institution name', 'financial institution', 'institution', 'bank name'];
@@ -168,7 +169,7 @@ export function csvAmountHeaderCurrency(heading: string, fieldNames: readonly st
 
 /** Header names seen across common bank exports, lowercased. */
 const HEADER_HINTS: Record<ColumnRole, string[]> = {
-  date: [...POSTED_DATE_HEADERS, 'date', 'transaction date', 'trans date'],
+  date: [...POSTED_DATE_HEADERS, 'date', ...TRANSACTION_DATE_HEADERS],
   description: ['description', 'name', 'payee', 'merchant', 'memo', 'details', 'transaction'],
   amount: ['amount', 'transaction amount', 'value'],
   debit: ['debit', 'withdrawal', 'withdrawals', 'money out', 'paid out'],
@@ -374,19 +375,22 @@ function hasTransactionColumns(columns: ColumnMapping) {
     [amount, debit, credit].some((column) => column !== undefined && column !== date && column !== description);
 }
 
-const statementLabel = /^(?:(?:(?:account|statement|base|reporting|transaction|amount) )?currency(?: code)?|account|(?:bank |account )?statement|transactions?|(?:(?:transaction|posting) )?status)\s*[:=]?$/i;
-const statusLabel = /^(?:(?:transaction|posting) )?status\s*[:=]?$/i;
+const statementLabel = /^(?:(?:(?:account|statement|base|reporting|transaction|amount) )?currency(?: code)?|account|(?:bank |account )?statement|transactions?)\s*[:=]?$/i;
+const statusLabel = /^(?:(?:transaction|posting)[ _-]+)?status\s*[:=]?$/i;
+const inlineStatus = /^(?:(transaction|posting)[ _-]+)?status\s*[:=]\s*(.+)$/i;
 const currencyLabel = /^(?:(?:account|statement|base|reporting|transaction|amount) )?currency(?: code)?\s*[:=]?$/i;
 const statementCurrencyLabel = /^(?:account|statement|base|reporting) currency\b/i;
-const statusValue = /^(?:pending|unposted|uncleared|processing|authori[sz]ed|posted|cleared|settled|completed?|void(?:ed)?|cancelled|canceled|declined|failed)(?: only)?$/i;
+const statusValue = /^(?:pending|unposted|uncleared|processing|authori[sz]ed|posted|cleared|settled|completed?|void(?:ed)?|cancelled|canceled|declined|failed)$/i;
 const pendingSectionTitle = /^(?:only )?(?:pending|unposted|uncleared|processing|authori[sz]ed)(?: only)? transactions?(?: only)?$/i;
+const barePendingSectionTitle = /^(?:pending|unposted|uncleared)(?:\s*[:.!?;]+)?$/i;
 const referenceHeader = /^(?:(?:transaction|bank|payment) )?ref(?:erence)?(?: (?:number|no\.?|#|id|code))?$/i;
 
 function statementStatusKind(value: string) {
-  const words = value.replace(/[-_]/g, ' ');
+  const words = value.replace(/[\s_:\u2013\u2014-]+/g, ' ').replace(/[.!?;]+ *$/, '').trim();
   if (pendingSectionTitle.test(words)) return 'section';
-  if (!statusValue.test(words)) return null;
-  return / only$/i.test(words) ? 'section' : 'row';
+  const status = words.replace(/^only | only$/gi, '');
+  if (!statusValue.test(status)) return null;
+  return status === words ? 'row' : 'section';
 }
 
 // Look for declarations even when the table uses unfamiliar column names.
@@ -398,7 +402,8 @@ function hasStatementDeclaration(cells: string[], tableHeader: boolean, datedRow
   // starting with a declaration can itself include a date and a reference.
   for (const field of datedRow ? fields.slice(0, 1) : fields) {
     const value = field.replace(/^(?:account(?: (?:name|number|type))?|(?:bank |account )?statement|transactions?|export|report)\s*[:=]\s*/i, '');
-    if (/^(?:(?:transaction|posting) )?status\s*[:=]\s*(?:pending|unposted|uncleared|processing|authori[sz]ed)\b/i.test(value) ||
+    const status = inlineStatus.exec(value)?.[2] ?? '';
+    if (/^(?:pending|unposted|uncleared|processing|authori[sz]ed)\b/i.test(status) ||
         /^(?:(?:account|statement|base|reporting|transaction|amount) )?currency(?: code)?\s*[:=]\s*\S/i.test(value)) return true;
     const title = value.replace(/^(?:statement|transactions?|export|report) (?:for )?/i, '').replace(/[-_]/g, ' ');
     if ((pendingSectionTitle.test(title) || /^(?:only )?(?:pending|unposted|uncleared|processing|authori[sz]ed)(?: only)?$/i.test(title)) &&
@@ -415,11 +420,22 @@ function hasStatementDeclaration(cells: string[], tableHeader: boolean, datedRow
   // A label followed by a value above the actual table can use a currency
   // name in any language. Do not rely on a list of English names or symbols.
   if (/^account(?: (?:name|number|type))?\s*[:=]/i.test(first)) return true;
-  return statementLabel.test(first) && fields.length > 1;
+  return (statementLabel.test(first) || statusLabel.test(first)) && fields.length > 1;
 }
 
 function hasCsvDate(cells: string[]) {
   return cells.some(cell => csvDatePattern.test(cell.trim()));
+}
+
+function hasStatementRowDate(row: string[], columns: ColumnMapping, headings: readonly string[]) {
+  if (columns.date === undefined) return hasCsvDate(row);
+  const date = row[columns.date]?.trim() ?? '';
+  if (date) return csvDatePattern.test(date);
+  // A pending transaction may have a transaction date before it has a posted date.
+  if (row.length !== headings.length || !POSTED_DATE_HEADERS.includes(normalizedHeader(headings[columns.date] ?? '')) ||
+      !readCsvRowState(row, columns).pending) return false;
+  return headings.some((heading, index) => TRANSACTION_DATE_HEADERS.includes(normalizedHeader(heading)) &&
+    (parseCsvDate(row[index] ?? '', 'mdy') || parseCsvDate(row[index] ?? '', 'dmy')));
 }
 
 function hasCsvAmount(value: string) {
@@ -438,20 +454,26 @@ function explicitSectionHeading(label: string) {
   // reference in the amount position does not make this a purchase.
   const statementCurrency = /^(?:account|statement|base|reporting) currency(?: code)?\s*[:=]\s*\S/i;
   if (statementCurrency.test(label)) return true;
-  const [, qualifier, postingStatus] = /^(?:(transaction|posting) )?status\s*[:=]\s*(.+)$/i.exec(label) ?? [];
+  const [, qualifier, postingStatus] = inlineStatus.exec(label) ?? [];
   const kind = postingStatus && statementStatusKind(postingStatus);
   return kind === 'section' || (!!qualifier && kind === 'row');
 }
 
 function isStatementSection(row: string[], columns?: ColumnMapping, headings?: readonly string[]) {
-  const dated = columns?.date === undefined ? hasCsvDate(row) : csvDatePattern.test(row[columns.date]?.trim() ?? '');
+  const dated = columns && headings ? hasStatementRowDate(row, columns, headings) : hasCsvDate(row);
   const fields = row.map((cell) => cell.trim().replace(/\s+/g, ' '));
+  const first = fields.findIndex(Boolean);
+  if (barePendingSectionTitle.test(fields[first] ?? '') && fields.slice(first + 1).every((field) => !field)) return true;
   const memoColumns = [columns?.description, columns?.originalDescription];
   const mappedColumns = Object.values(columns ?? {});
-  const hasMappedAmount = () => [columns?.amount, columns?.debit, columns?.credit].some((index) => {
+  const amountColumns = [columns?.amount, columns?.debit, columns?.credit];
+  const dateAndAmountColumns = [columns?.date, ...amountColumns];
+  const hasMappedAmount = () => amountColumns.some((index) => {
     const amount = fields[index ?? -1] ?? '';
     return Boolean(parseCsvAmount(amount) || parseCsvAmount(amount, 'decimal-comma'));
   });
+  const hasMoneyNotation = () => (columns ? amountColumns.map((index) => fields[index ?? -1] ?? '') : fields)
+    .some((field) => /[^0-9]/.test(field) && hasCsvAmount(field));
   if (!dated) {
     // A missing date is a row error when a mapped memo and amount still
     // describe a purchase. Keep checking explicitly scoped declarations.
@@ -460,7 +482,6 @@ function isStatementSection(row: string[], columns?: ColumnMapping, headings?: r
         ? '' : field) : fields;
     if (hasStatementDeclaration(declaration, false)) return true;
   }
-  const first = fields.findIndex(Boolean);
   const leading = fields.findIndex((field) => field && !csvDatePattern.test(field));
   const hasIndependentPurchase = (labelIndex: number) => dated && !mappedColumns.includes(labelIndex) &&
     memoColumns.some((index) => index !== undefined && Boolean(fields[index])) && hasMappedAmount();
@@ -482,14 +503,27 @@ function isStatementSection(row: string[], columns?: ColumnMapping, headings?: r
 
     // A bank reference can separate a posting-status label from its value.
     // Only cross known reference columns. Ordinary prose ends the pair.
-    const scopedStatus = status && /^(?:transaction|posting) /i.test(label);
-    const nextValue = fields.findIndex((field, index) => index > labelIndex && field &&
-      !csvDatePattern.test(field) && !hasCsvAmount(field) &&
+    const scopedStatus = status && !/^status\b/i.test(label);
+    const accountCurrency = currency && statementCurrencyLabel.test(label);
+    const pairValue = (field: string) => field && !csvDatePattern.test(field) && !hasCsvAmount(field) &&
+      (!accountCurrency || /[\p{L}\p{Sc}]/u.test(field));
+    const nextValue = fields.findIndex((field, index) => index > labelIndex && pairValue(field) &&
       (!scopedStatus || !referenceHeader.test(normalizedHeader(headings?.[index] ?? '')) || !!statementStatusKind(field)));
     // Some exports place the mapped status or currency column before the memo.
     const priorMappedValue = (status ? [columns?.status, columns?.pending] : [columns?.currency])
       .find((index) => index !== undefined && index < labelIndex && fields[index]);
-    const valueIndex = nextValue === -1 ? priorMappedValue ?? -1 : nextValue;
+    // A statement can also put the currency name before its label, with the
+    // date and numeric reference between them.
+    let priorCurrency = -1;
+    if (accountCurrency && nextValue === -1 && priorMappedValue === undefined && !dateAndAmountColumns.includes(labelIndex)) {
+      for (let index = labelIndex - 1; index >= 0; index--) {
+        if (!dateAndAmountColumns.includes(index) && pairValue(fields[index] ?? '')) {
+          priorCurrency = index;
+          break;
+        }
+      }
+    }
+    const valueIndex = nextValue === -1 ? priorMappedValue ?? priorCurrency : nextValue;
     const value = fields[valueIndex] ?? '';
     const independentPair = !mappedColumns.includes(valueIndex) && hasIndependentPurchase(labelIndex);
     if (status) {
@@ -498,14 +532,18 @@ function isStatementSection(row: string[], columns?: ColumnMapping, headings?: r
         (!dated || (valueIndex !== columns?.status && valueIndex !== columns?.pending)));
     }
     if (!/[\p{L}\p{Sc}]/u.test(value)) return false;
-    const accountCurrency = statementCurrencyLabel.test(label);
+    if (accountCurrency && dated && mappedMemo && columns?.currency !== undefined && fields[columns.currency] &&
+        hasMappedAmount() && hasMoneyNotation()) return false;
     if (dated && columns && valueIndex === columns.currency) {
       // A bare "Currency" can be a merchant even on a row with a bad amount.
       // An explicit account-level label can supply units for the entire
       // table. An unsigned integer here could just be the account reference.
-      const hasMoneyNotation = [columns.amount, columns.debit, columns.credit].some((index) =>
-        index !== undefined && /[^0-9]/.test(fields[index] ?? '') && hasCsvAmount(fields[index] ?? ''));
-      return accountCurrency && (!hasMappedAmount() || !hasMoneyNotation);
+      return accountCurrency && (!hasMappedAmount() || !hasMoneyNotation());
+    }
+    if (priorCurrency !== -1) {
+      // A dated purchase may put a currency-related note after the merchant.
+      const hasPurchase = columns ? hasIndependentPurchase(labelIndex) : dated;
+      return !independentPair && !(hasPurchase && hasMoneyNotation());
     }
     // A leading currency label can put its written-out value in the
     // description column, with a date and numeric reference beside it.
@@ -632,7 +670,7 @@ function inspectTransactionCsvHeader(
     // Recovery requires one continuous transaction table. Another header or a
     // section footer must never become a silently skipped transaction row.
     for (const row of grid.slice(index + 1)) {
-      if (row.length !== width || !csvDatePattern.test(row[columns.date!]!.trim()) ||
+      if (row.length !== width || !hasStatementRowDate(row, columns, grid[index]!) ||
           hasTransactionLabels(row) || isStatementSection(row, columns, grid[index])) return blocked;
     }
     return { grid: grid.slice(index), lines: lines.slice(index), delimiter, headerLine };
@@ -673,10 +711,11 @@ export function parseTransactionCsvForReview(text: string): ReturnType<typeof pa
       const customHeader = index === 0 && !hasCsvDate(row) && !!next && hasCsvDate(next) && !isStatementMetadata(next);
       const section = index === 0 ? isStatementMetadata(row) || hasStatementDeclaration(row, customHeader)
         : isStatementSection(row, firstRowIsHeader ? columns : undefined, firstHeader);
-      // A dated row in the table's delimiter may contain a quoted or unquoted
-      // memo that resembles another delimiter's notice. Read only standalone lines.
+      // A purchase memo may resemble another delimiter's notice even when
+      // the purchase date is missing. Only reinterpret standalone lines.
+      const tablePurchase = index > 0 && firstRowIsHeader && row.length === firstHeader.length && hasPurchaseFields(row, columns);
       const line = csv.lines[index]!;
-      const alternate = !section && !hasCsvDate(row) && row.some((field) =>
+      const alternate = !section && !tablePurchase && !hasCsvDate(row) && row.some((field) =>
         csvDelimiters.some((delimiter) => delimiter !== csv.delimiter && field.includes(delimiter))) &&
         hasAlternateStatementSection((physicalLines ??= stripBom(text).split(/\r\n?|\n/))[line - 1] ?? '', csv.delimiter);
       if (section || alternate) {
@@ -1053,7 +1092,7 @@ function csvFlag(raw: string | undefined) {
   return null;
 }
 
-function readCsvRowState(cells: readonly string[], mapping: ColumnMapping): { hidden: boolean; skip?: string; allocation?: true } {
+function readCsvRowState(cells: readonly string[], mapping: ColumnMapping): { hidden: boolean; skip?: string; allocation?: true; pending?: true } {
   const read = (column?: number) => column === undefined ? undefined : cells[column];
   const hidden = csvFlag(read(mapping.hidden));
   if (read(mapping.splitOf)?.trim()) {
@@ -1065,7 +1104,7 @@ function readCsvRowState(cells: readonly string[], mapping: ColumnMapping): { hi
   const rawStatus = read(mapping.status)?.trim() ?? '';
   const status = rawStatus.toLowerCase();
   if (pending || ['pending', 'authorized', 'authorised', 'processing'].includes(status)) {
-    return { hidden, skip: 'Pending transaction skipped. Import it after it posts' };
+    return { hidden, pending: true, skip: 'Pending transaction skipped. Import it after it posts' };
   }
   if (['void', 'voided', 'canceled', 'cancelled', 'declined', 'failed'].includes(status)) {
     return { hidden, skip: `${rawStatus} transaction skipped because it did not post` };

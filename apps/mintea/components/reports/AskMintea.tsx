@@ -1,7 +1,6 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps } from 'react';
 import { AccessibilityInfo, Keyboard, Platform, Pressable, Text, View, type ScrollView, type TextInput } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { useRouter } from 'expo-router';
 import { useQueryClient, type QueryKey } from '@tanstack/react-query';
 import {
   breakdownByCategory, breakdownByMerchant, buildGroupTypeByCategoryId, filterReportTransactions,
@@ -12,6 +11,7 @@ import {
 import { useTheme } from '../../lib/theme';
 import { useIosDismissalRecovery } from '../../lib/useIosDismissalRecovery';
 import { useBreakpoint } from '../../lib/breakpoints';
+import { useRouteModal } from '../../lib/routeModal';
 import { SpendingTransactions } from '../SpendingTransactions';
 import { Button, Field, IconButton } from '../ui';
 import { ReportDialog, reportRangeLabel } from './ReportControls';
@@ -38,6 +38,12 @@ type AskMinteaProps = {
 
 const muted = 'text-sm leading-5 text-ink-600 dark:text-ink-300';
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500';
+const askTriggerId = 'reports-ask-mintea';
+const explanationTriggerId = 'reports-spending-change';
+type OpenEvidence = NonNullable<ComponentProps<typeof SpendingTransactions>['openTransaction']>;
+
+// Reports rechecks account access and reloads its periods before remounting these controls.
+const reportsFallback = { delayMs: 2_000, fallback: () => document.getElementById('mintea-content') };
 
 function askPeriod({ range, data }: AskMinteaProps['current'], scope: Pick<AskMinteaProps, 'currency' | 'filters' | 'visibleIds' | 'householdId' | 'accountLabels'>) {
   const types = buildGroupTypeByCategoryId(data.categories, data.groups);
@@ -79,7 +85,7 @@ function figureText(figure: Extract<AskAnswer, { status: 'answer' }>['figures'][
 function ComparisonEvidence({ evidence, currency, openEvidence }: {
   evidence: Extract<AskAnswer, { status: 'answer' }>['evidence'];
   currency: string;
-  openEvidence?: (id: string) => void;
+  openEvidence?: OpenEvidence;
 }) {
   return evidence.map(({ label, range, transactions }) => (
     <View key={label} className="border-t border-ink-100 dark:border-ink-800">
@@ -97,7 +103,7 @@ function SpendingDriverSection({ title, group, dimension, currency, openEvidence
   group: SpendingDriverGroup;
   dimension: 'category' | 'merchant';
   currency: string;
-  openEvidence?: (id: string) => void;
+  openEvidence?: OpenEvidence;
 }) {
   const { colors } = useTheme();
   const [expanded, setExpanded] = useState<string | null>(null);
@@ -159,7 +165,7 @@ function SpendingDriverSection({ title, group, dimension, currency, openEvidence
 function PurchasePatterns({ result, currency, openEvidence }: {
   result: PurchasePatternResult;
   currency: string;
-  openEvidence?: (id: string) => void;
+  openEvidence?: OpenEvidence;
 }) {
   const { colors } = useTheme();
   const [expanded, setExpanded] = useState<string | null>(null);
@@ -202,7 +208,7 @@ function PurchasePatterns({ result, currency, openEvidence }: {
 }
 
 function Answer({ result, currency, scope, openEvidence, onChoose }: {
-  result: AskAnswer; currency: string; scope: DateRange; openEvidence?: (id: string) => void; onChoose?: (question: string) => void;
+  result: AskAnswer; currency: string; scope: DateRange; openEvidence?: OpenEvidence; onChoose?: (question: string) => void;
 }) {
   const { colors } = useTheme();
   const [expanded, setExpanded] = useState<number | null>(() => {
@@ -349,7 +355,7 @@ function AskPanel({ props, checking, canSubmit, question, setQuestion, close, vi
   visible: boolean;
   onDismiss: () => void;
   attempt: number;
-  openEvidence?: (id: string) => void;
+  openEvidence?: OpenEvidence;
   compact: boolean;
 }) {
   const [response, setResponse] = useState<{ answer: AskAnswer; evidence: AskEvidence; revision: number; question: string } | null>(null);
@@ -440,7 +446,7 @@ type AskPresentation = { attempt: number; closing?: { action: (() => boolean) | 
 
 function AskEntry({ checking, canSubmit, ...props }: AskMinteaProps & { checking: boolean; canSubmit: () => boolean }) {
   const { colors } = useTheme();
-  const router = useRouter();
+  const openModal = useRouteModal();
   const { width } = useBreakpoint();
   const compact = width < 460;
   const [panel, setPanel] = useState<AskPresentation | null>(null);
@@ -503,21 +509,24 @@ function AskEntry({ checking, canSubmit, ...props }: AskMinteaProps & { checking
     restoreTrigger(closing.closing.action);
   }
 
-  function openEvidence(id: string) {
+  const openEvidence: OpenEvidence = (id, _evidenceKey, opener) => {
     if (!canSubmit()) return;
+    const openTransaction = () => openModal(
+      { pathname: '/transaction/[id]', params: { id } }, opener, () => document.getElementById(askTriggerId), reportsFallback,
+    );
     if (!native) {
-      router.push({ pathname: '/transaction/[id]', params: { id } });
+      openTransaction();
       return;
     }
     close(() => {
       if (!canSubmit()) return false;
-      router.push({ pathname: '/transaction/[id]', params: { id } });
+      openTransaction();
       return true;
     });
-  }
+  };
   return (
     <>
-      <Pressable ref={trigger} accessibilityRole="button" accessibilityLabel="Ask Mintea" accessibilityState={{ expanded: open }} aria-expanded={open}
+      <Pressable ref={trigger} nativeID={askTriggerId} accessibilityRole="button" accessibilityLabel="Ask Mintea" accessibilityState={{ expanded: open }} aria-expanded={open}
         className={`${native ? 'min-h-12 max-w-full active:bg-mint-100 dark:active:bg-mint-900' : 'min-h-11'} flex-row items-center justify-center rounded-full border border-mint-200 bg-mint-50 ${compact ? 'gap-1.5 px-3' : 'gap-2 px-3.5'} hover:bg-mint-100 dark:border-mint-800 dark:bg-mint-950 dark:hover:bg-mint-900 ${focus}`}
         onPress={() => { if (!presented.current) present({ attempt: 0 }); }}>
         <Ionicons name="sparkles-outline" accessible={false} size={16} color={colors.accent} />
@@ -532,7 +541,7 @@ function AskEntry({ checking, canSubmit, ...props }: AskMinteaProps & { checking
 
 function SpendingChangeExplanation({ checking, canSubmit, ...props }: AskMinteaProps & { checking: boolean; canSubmit: () => boolean }) {
   const { colors } = useTheme();
-  const router = useRouter();
+  const openModal = useRouteModal();
   const detailsId = useId();
   const [response, setResponse] = useState<{ answer: AskAnswer; evidence: AskEvidence } | null>(null);
   const evidence = askEvidence(props);
@@ -544,13 +553,15 @@ function SpendingChangeExplanation({ checking, canSubmit, ...props }: AskMinteaP
     else if (canSubmit()) setResponse({ answer: answerMinteaQuestion(SPENDING_CHANGE_PROMPT, askContext(props)), evidence });
   }
 
-  function openEvidence(id: string) {
-    if (canSubmit()) router.push({ pathname: '/transaction/[id]', params: { id } });
-  }
+  const openEvidence: OpenEvidence = (id, _evidenceKey, opener) => {
+    if (!canSubmit()) return;
+    openModal({ pathname: '/transaction/[id]', params: { id } }, opener,
+      () => document.getElementById(explanationTriggerId), reportsFallback);
+  };
 
   return (
     <View className="border-t border-ink-100 px-4 py-1 dark:border-ink-800 sm:px-5">
-      <Pressable accessibilityRole="button" accessibilityLabel="Explain spending change"
+      <Pressable nativeID={explanationTriggerId} accessibilityRole="button" accessibilityLabel="Explain spending change"
         accessibilityState={{ expanded, disabled: checking }} aria-expanded={expanded} aria-controls={expanded ? detailsId : undefined}
         disabled={checking} onPress={toggle}
         className={`min-h-12 flex-row items-center justify-between gap-2 rounded-lg px-1 py-2 hover:bg-ink-50 dark:hover:bg-ink-800 ${focus}`}>

@@ -5,7 +5,7 @@ import {
 import { AccessibilityInfo, AppState, Keyboard, Modal, Platform, ScrollView, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { FullWindowOverlay } from 'react-native-screens';
-import { usePathname, useRouter } from 'expo-router';
+import { useNavigation, usePathname, useRouter } from 'expo-router';
 import { requireNativeView, requireOptionalNativeModule } from 'expo';
 import * as LocalAuthentication from 'expo-local-authentication';
 import * as SecureStore from 'expo-secure-store';
@@ -15,7 +15,7 @@ import { Button, ErrorNotice, IconBadge, Loading } from '../components/ui';
 import { useAuth } from './auth';
 import type { SignInStatus } from './authFlow';
 import {
-  createDeviceLock, deviceLockCoversSession,
+  canExitLockedSession, createDeviceLock, deviceLockCoversSession,
   type DeviceAppState, type DeviceLockAction, type DeviceLockControls,
 } from './deviceLockState';
 
@@ -173,23 +173,28 @@ function AndroidCaptureProtection({ children, fallback }: AndroidCaptureProtecti
   const id = useId();
   const generation = useRef(0);
   const [attempt, setAttempt] = useState(0);
-  const [status, setStatus] = useState<'checking' | 'ready' | 'unavailable'>('checking');
+  const [status, setStatus] = useState<'checking' | 'ready' | 'unavailable' | 'leaving'>('checking');
   // Android 12 and earlier have no independent Recents setting. Wait for
   // the activity flag before mounting private content or its native Modal.
   useLayoutEffect(() => {
     let current = true;
+    let settled = false;
     // Each attempt owns its tag. A late failure from an earlier attempt
     // must not remove protection installed by a successful retry.
     const tag = `mintea-private-form-${id}-${++generation.current}`;
-    void ScreenCapture.preventScreenCaptureAsync(tag).then(
-      () => { if (current) setStatus('ready'); },
-      () => { if (current) setStatus('unavailable'); },
-    );
+    const release = () => { void ScreenCapture.allowScreenCaptureAsync(tag).catch(() => {}); };
+    function finish(result: 'ready' | 'unavailable') {
+      settled = true;
+      if (current) setStatus((previous) => previous === 'leaving' ? previous : result);
+      else release();
+    }
+    void ScreenCapture.preventScreenCaptureAsync(tag).then(() => finish('ready'), () => finish('unavailable'));
     return () => {
       current = false;
       // Activity can disconnect and reconnect effects while retaining state.
-      setStatus('checking');
-      void ScreenCapture.allowScreenCaptureAsync(tag).catch(() => {});
+      setStatus((previous) => previous === 'leaving' ? previous : 'checking');
+      // A pending native request releases its own tag when it settles.
+      if (settled) release();
     };
   }, [attempt, id]);
 
@@ -199,9 +204,45 @@ function AndroidCaptureProtection({ children, fallback }: AndroidCaptureProtecti
     setAttempt((value) => value + 1);
   } : undefined;
   if (fallback) return fallback(retry);
+  return <AndroidCaptureRecovery retry={retry} leaving={status === 'leaving'} leave={() => setStatus('leaving')} />;
+}
+
+function AndroidCaptureRecovery({ retry, leaving, leave }: { retry: (() => void) | undefined; leaving: boolean; leave: () => void }) {
+  const { sessionScope, queryViewer, isCurrentSession, isSigningOut, verificationExit } = useAuth();
+  const navigation = useNavigation();
+  const router = useRouter();
+  const active = useRef<object | null>(null);
+  const busy = leaving || isSigningOut || verificationExit === 'pending';
+  const canRetry = Boolean(retry);
+
+  useLayoutEffect(() => {
+    active.current = busy ? null : sessionScope;
+    return () => { active.current = null; };
+  }, [busy, canRetry, sessionScope]);
+
+  function run(action: () => void) {
+    if (active.current !== sessionScope || AppState.currentState !== 'active' || !navigation.isFocused() ||
+        (queryViewer && !isCurrentSession())) return;
+    active.current = null;
+    action();
+  }
+
+  function openHelp() {
+    run(() => {
+      leave();
+      router.replace('/help');
+    });
+  }
+
   return (
-    <SafeAreaView className="flex-1 justify-center bg-ink-50 p-6 dark:bg-ink-950">
-      {retry ? <ErrorNotice message="Could not protect this screen." onRetry={retry} /> : <Loading label="Protecting this screen…" />}
+    <SafeAreaView className="flex-1 bg-ink-50 dark:bg-ink-950">
+      <ScrollView contentContainerClassName="flex-grow justify-center p-6">
+        <View className="w-full max-w-sm self-center gap-3">
+          {retry ? <ErrorNotice message="Could not protect this screen." onRetry={busy ? undefined : () => run(retry)} />
+            : <Loading label={leaving ? 'Opening Help…' : 'Protecting this screen…'} />}
+          <Button label="Open Mintea Help" variant="secondary" disabled={busy} onPress={openHelp} />
+        </View>
+      </ScrollView>
     </SafeAreaView>
   );
 }
@@ -236,7 +277,7 @@ function LockedDevice({ userId, controls, exit, isCurrentExit, changeExit }: {
   const loading = !sameUser || controls.preference === 'loading';
   const unavailable = controls.preference === 'unavailable' || !controls.privacyReady;
   const ready = controls.appState === 'active';
-  const exitDisabled = !ready || !sameUser || enabling || controls.busy === 'disable';
+  const exitDisabled = !canExitLockedSession(controls, userId);
 
   const focusHeading = useCallback(() => {
     if (heading.current) AccessibilityInfo.sendAccessibilityEvent(heading.current, 'focus');
@@ -259,9 +300,7 @@ function LockedDevice({ userId, controls, exit, isCurrentExit, changeExit }: {
   }
 
   function canLeave() {
-    const current = controls.getSnapshot();
-    return AppState.currentState === 'active' && current.appState === 'active' && current.userId === userId &&
-      current.busy !== 'enable' && current.busy !== 'disable';
+    return AppState.currentState === 'active' && canExitLockedSession(controls.getSnapshot(), userId);
   }
 
   function reviewExit(next: SignInStatus) {

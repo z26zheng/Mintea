@@ -46,11 +46,15 @@ currency. To follow up on a cancellation or negotiation, search for
 **What changed in my spending?** In a personal report with two complete
 periods, choose **Explain spending change**. Check which categories
 contributed to the difference and open the posted entries from either
-period. [Comparing periods](roadmap/P2-reports.md#coverage-and-comparisons)
+period. On the web, Back returns to the transaction that opened the
+details when it’s still available, or to the report control that led there.
+[Comparing periods](roadmap/P2-reports.md#coverage-and-comparisons)
 
 **Can I be over budget with money left this month?** A category can be
 over its limit while the monthly cap still has room. Overview now counts
-the categories over their limits. Open Budget to check each one. In the
+the categories over their limits. Open Budget to check each one. When a
+smaller flexible plan sets the limit, the phone summary explains which
+uncategorized purchases count and how much remains under the cap. In the
 sample household, the overage stays beside the category after you finish
 editing. [Monthly budgeting](roadmap/P3-budgeting.md)
 
@@ -96,8 +100,9 @@ even when the history is long. If it’s the same deposit, skip that due date.
 switch tabs briefly and come back within two minutes. Mintea checks
 your access and history before showing unfinished fields again. Each
 score with a prior entry shows the point change and the earlier score
-and date for that bureau and model. Reloading
-or switching accounts clears them. **Today** updates with the reporting
+and date for that bureau and model. Choose **Compare scores** to check
+the latest score against an earlier entry in that history. Reloading
+or switching accounts clears unfinished fields. **Today** updates with the reporting
 time zone while the editor keeps your chosen date. [Credit center](CREDIT_CENTER.md)
 
 **What if the app stops responding after I save a transfer receipt?**
@@ -316,7 +321,10 @@ Starting from an eligible bank or credit card account suggests that account.
 Starting from Bank connections leaves the choice open. The new
 [institution comparison](INSTITUTION_COVERAGE.md) checks which account
 types a second provider could reach using approved catalog samples. Plaid
-remains the only automatic feed.
+remains the only automatic feed. The [Mastercard Sandbox check](roadmap/P8-connectivity.md#mastercard-open-finance-us)
+can read an approved testing customer’s mock checking account. Confirm
+new coverage with real institution evidence before offering a provider
+choice. Keep Teller testing separate until developer access is verified.
 
 [Sign-in tests](PRODUCT_REVIEW.md#december-26-browser-and-sign-in-checks)
 cover a locked device, a replaced login and a browser reload during a
@@ -397,10 +405,11 @@ before importing again.
 The [Teller rehearsal](roadmap/P8-connectivity.md) now separates preview,
 confirmation and read-only recovery. It uses fictional responses.
 
-The release contains 268 migrations plus three earlier records on a Family
+The release contains 269 migrations plus three earlier records on a Family
 preview installation. A separate local database restored an encrypted
-22-record Family fixture and upgraded it to 271 records. The local checks
-passed 34 ledger and six account-deletion scenarios. The previous PostgreSQL
+22-record Family fixture and upgraded it to 272 records. The local checks
+passed 35 ledger and six account-deletion scenarios. Both preview and
+replay withheld SimpleFIN details after the test session expired under lock. The previous PostgreSQL
 17.12 rehearsal reached 262 records. It preserved balances, transactions, property
 details, household membership and Family history. The earlier 258-migration
 rehearsal passed 25 schema checks, 29 ledger checks and 61 local API scenarios.

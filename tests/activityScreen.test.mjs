@@ -3502,6 +3502,7 @@ test('compact Activity reserves space for the measured date and first result as 
     screen.render();
     const controls = () => screen.find(({ props }) => props.testID === 'activity-controls').props;
     assert.equal(controls().style.maxHeight, 72);
+    assert.equal(screen.list().props.stickySectionHeadersEnabled, true);
 
     const find = (id) => screen.find(({ props }) => props.testID === id).props;
     const scrolls = [];
@@ -3519,7 +3520,13 @@ test('compact Activity reserves space for the measured date and first result as 
     assert.equal(controls().style.maxHeight, 44);
     assert.ok(screen.action('Show results'));
     assert.equal(screen.action('Search transactions').props.ref, search.ref);
-    assert.equal(screen.list().props.stickySectionHeadersEnabled, true);
+    assert.equal(screen.list().props.stickySectionHeadersEnabled, false, 'the pinned date would cover the result');
+    search.onBlur();
+    screen.render();
+    assert.equal(Boolean(screen.action('Show results')), platform === 'web');
+    screen.measure(320, 260);
+    screen.render();
+    assert.equal(screen.list().props.stickySectionHeadersEnabled, true, 'pin dates again after the keyboard closes');
   }
 
   const desktop = activityScreen({ platform: 'web', width: 1280, wide: true });
@@ -3528,6 +3535,43 @@ test('compact Activity reserves space for the measured date and first result as 
   desktop.render();
   assert.equal(desktop.find(({ props }) => props.testID === 'activity-controls').props.style.maxHeight, '78%');
   assert.equal(desktop.action('Show results'), undefined);
+});
+
+test('keyboard users can leave empty search and activate Show results in a short Activity viewport', () => {
+  const document = { body: {} };
+  const screen = activityScreen({ width: 320, height: 340, wide: false, effects: true, document });
+  screen.render();
+  screen.measure(320, 126);
+  screen.render();
+
+  const search = screen.action('Search transactions').props;
+  search.onFocus();
+  screen.render();
+  assert.ok(screen.action('Show results'));
+  search.onBlur();
+  screen.render();
+  assert.equal(search.value, '');
+
+  const action = screen.action('Show results');
+  const button = action.type(action.props);
+  assert.equal(button.props.accessibilityRole, 'button');
+  assert.equal(button.props.disabled, false);
+  assert.notEqual(button.props.tabIndex, -1);
+
+  const ledger = screen.find(({ props }) => props.testID === 'transaction-ledger').props;
+  const results = { focus() { document.activeElement = this; } };
+  ledger.ref.current = results;
+  assert.equal(ledger.tabIndex, -1);
+  assert.equal(ledger.role, 'region');
+  document.activeElement = button;
+  // React Native Web delivers keyboard activation through Pressable.onPress.
+  button.props.onPress({ currentTarget: button, nativeEvent: { key: 'Enter' } });
+  screen.render();
+  screen.paint();
+  assert.equal(document.activeElement, results);
+  assert.equal(screen.list().props.stickySectionHeadersEnabled, false);
+  assert.equal(screen.action('Search transactions').props.value, '');
+  assert.equal(screen.filters().search, undefined);
 });
 
 test('mobile web lays out Activity above the panned keyboard and restores its height after dismissal', () => {
@@ -4014,7 +4058,107 @@ test('Activity does not reclaim paging focus after the reader moves to a control
   assert.equal(document.activeElement, document.body);
 });
 
-function pagingFocusScreen(control) {
+test('the summary jumps to the first newly loaded virtualized row on successive pages', () => {
+  const entries = Array.from({ length: 125 }, (_, index) => ({
+    ...transaction, id: `cedar-${index + 1}`,
+    date: new Date(Date.UTC(2026, 11, 21 - index)).toISOString().slice(0, 10),
+  }));
+  const { screen, document, Control, locate, append } = pagingFocusScreen('summary', { transactions: entries.slice(0, 50) });
+  const jumps = [];
+  const offsets = [];
+  screen.list().props.ref({
+    scrollToLocation(location) {
+      jumps.push(location);
+      // A one-row section occupies a header, a row and a footer in the virtual list.
+      screen.list().props.onScrollToIndexFailed({ index: location.sectionIndex * 3, averageItemLength: 34 });
+    },
+    getScrollResponder: () => ({ scrollTo: (offset) => offsets.push(offset) }),
+  });
+  const opener = new Control();
+  locate('Load more').ref.current = opener;
+  for (const end of [100, 125]) {
+    const first = end === 100 ? 50 : 100;
+    opener.focus();
+    locate('Load more').onPress();
+    append(entries.slice(first, end), end < 125);
+    screen.flushEffects();
+    assert.equal(document.activeElement, opener);
+    assert.deepEqual(jumps.at(-1), { sectionIndex: first, itemIndex: 0, viewPosition: 0.35, animated: false });
+    assert.deepEqual(offsets.at(-1), { y: first * 3 * 34, animated: false });
+    screen.flushTimers();
+    assert.equal(document.activeElement, opener);
+
+    if (end < 125) {
+      Object.assign(screen.page, { isFetching: true, isFetchingNextPage: true });
+      screen.render();
+    }
+    const section = screen.list().props.sections[first];
+    const item = section.data[0];
+    assert.equal(item.id, `cedar-${first + 1}`);
+    const row = new Control();
+    const target = screen.list().props.renderItem({ item, index: 0, section }).props.ref;
+    target.current = { querySelector: () => row };
+    screen.flushTimers();
+    assert.equal(document.activeElement, row);
+    target.current = null;
+    if (end < 125) {
+      Object.assign(screen.page, { isFetching: false, isFetchingNextPage: false });
+      screen.render();
+    }
+  }
+  assert.equal(jumps.length, 4);
+  assert.deepEqual(screen.reads, ['next page', 'next page']);
+});
+
+test('a virtualized paging jump is cancelled when focus, access or the loaded prefix changes', () => {
+  const changes = [
+    (screen, document, other, locate) => {
+      locate('All transactions loaded').onBlur({ relatedTarget: other });
+      document.activeElement = document.body;
+    },
+    (_screen, document) => { document.dispatchEvent(new Event('wheel')); },
+    (_screen, document) => { document.dispatchEvent(new Event('visibilitychange')); },
+    (screen) => { screen.revokeSession(); },
+    (screen) => { screen.page.data = { pages: [{ ...screen.page.data.pages[0] }, screen.page.data.pages[1]] }; screen.render(); },
+  ];
+  for (const change of changes) {
+    const { screen, document, Control, locate, append } = pagingFocusScreen('summary');
+    const opener = new Control();
+    const other = new Control();
+    locate('Load more').ref.current = opener;
+    opener.focus();
+    locate('Load more').onPress();
+    append([{ ...transaction, id: 'older', date: '2026-12-20' }]);
+    let jumps = 0;
+    screen.list().props.ref({ scrollToLocation() { jumps++; } });
+    screen.flushEffects();
+    assert.equal(jumps, 1);
+    change(screen, document, other, locate);
+    const focusAfterChange = document.activeElement;
+    screen.flushTimers();
+    assert.equal(jumps, 1);
+    assert.equal(document.activeElement, focusAfterChange);
+  }
+});
+
+test('a paging jump stops after bounded retries and falls back to the final status', () => {
+  const { screen, document, Control, locate, append } = pagingFocusScreen('summary');
+  const opener = new Control();
+  locate('Load more').ref.current = opener;
+  opener.focus();
+  locate('Load more').onPress();
+  append([{ ...transaction, id: 'older', date: '2026-12-20' }]);
+  const end = new Control();
+  locate('All transactions loaded').ref.current = end;
+  let jumps = 0;
+  screen.list().props.ref({ scrollToLocation() { jumps++; } });
+  screen.flushEffects();
+  for (let i = 0; i < 15; i++) screen.flushTimers();
+  assert.equal(jumps, 10);
+  assert.equal(document.activeElement, end);
+});
+
+function pagingFocusScreen(control, { transactions = [transaction] } = {}) {
   class Control {
     ownerDocument = document;
     isConnected = true;
@@ -4023,20 +4167,21 @@ function pagingFocusScreen(control) {
     focus() { document.activeElement = this; }
     scrollIntoView() {}
   }
-  const document = { activeElement: null, visibilityState: 'visible', body: {}, querySelectorAll: () => [],
-    defaultView: { HTMLElement: Control, getComputedStyle: () => ({ visibility: 'visible' }) } };
+  const document = Object.assign(new EventTarget(), { activeElement: null, visibilityState: 'visible', body: {}, querySelectorAll: () => [],
+    defaultView: { HTMLElement: Control, getComputedStyle: () => ({ visibility: 'visible' }) } });
   const screen = activityScreen({ effects: true, document, params: control === 'summary' ? { review: '1' } : {} });
   const [first] = screen.page.data.pages;
+  first.transactions = transactions;
   screen.page.hasNextPage = true;
   screen.render();
   return {
     screen, document, Control,
     locate: (prefix) => (control === 'summary' ? [...elements(screen.summary())] : [...elements(screen.list()?.props.ListFooterComponent)])
       .find(({ props }) => props.accessibilityLabel?.startsWith(prefix))?.props,
-    append(transactions) {
-      screen.page.data = { pages: [first, { ...first, transactions }] };
+    append(transactions, hasNextPage = false) {
+      screen.page.data = { pages: [...screen.page.data.pages, { ...first, transactions }] };
       Object.assign(screen.page, {
-        isFetching: false, isFetchingNextPage: false, isSuccess: true, isError: false, isFetchNextPageError: false, hasNextPage: false,
+        isFetching: false, isFetchingNextPage: false, isSuccess: true, isError: false, isFetchNextPageError: false, hasNextPage,
       });
       screen.render({ flushEffects: false });
     },

@@ -126,6 +126,55 @@ test('only the fixture service can stage previews, and an exact current review i
   assert.deepEqual(await saved(db), []);
 }));
 
+test('a changed tip or a recently removed hold pauses the batch before preview and confirmation', () => scenario(async (db) => {
+  await install(db);
+  const store = fixtureFeedStore(db, scope);
+  const initial = await store.open();
+  const stage = (options = {}) => store.stage(batch(initial, 'after-settlement', [
+    posted('unrelated', { amountCents: -91, description: 'Bus' }),
+    posted('settled', { amountCents: -1200, description: 'FOOD cart 123456789', ...options }),
+  ]));
+  const before = await stage();
+  const [hold] = await rows(db, `insert into transactions
+    (household_id, account_id, date, authorized_date, currency, amount_cents, description,
+     original_description, is_pending, plaid_transaction_id)
+    values ($1,$2,'2024-02-29','2024-02-28','CAD',-1000,'User edit',
+      'Food cart 987654321',true,'pending-food-cart') returning id`, [home, cash]);
+
+  const deferred = /may already be in the ledger/;
+  await assert.rejects(stage(), deferred);
+  await assert.rejects(store.confirm(before.reviewId), deferred);
+  await assert.rejects(stage({ date: '2024-02-28' }), deferred);
+  await assert.rejects(stage({ date: '2024-02-21', amountCents: -1000 }), deferred);
+  assert.equal((await store.open()).checkpoint, null);
+  assert.equal(await store.check(before.reviewId), null);
+  assert.deepEqual(await saved(db), []);
+
+  // Identical merchant names alone do not tie a refund or a separate date to the hold.
+  await stage({ amountCents: 1200 });
+  await stage({ date: '2024-02-20', amountCents: -1000 });
+  await stage({ description: 'Unrelated payee' });
+  await db.query('update transactions set deleted_at = statement_timestamp() where id = $1', [hold.id]);
+  const afterUserDelete = await stage();
+  await db.query(`update transactions set deleted_at = statement_timestamp() - interval '167 hours',
+    plaid_pending_removed_at = statement_timestamp() - interval '167 hours' where id = $1`, [hold.id]);
+  await assert.rejects(stage(), deferred);
+  await assert.rejects(stage({ amountCents: -1000, description: 'Changed bank label' }), deferred);
+  await assert.rejects(store.confirm(afterUserDelete.reviewId), deferred);
+  assert.equal((await store.open()).checkpoint, null);
+  assert.equal(await store.check(afterUserDelete.reviewId), null);
+  assert.deepEqual(await saved(db), []);
+
+  await db.query('update transactions set deleted_at = statement_timestamp() where id = $1', [hold.id]);
+  await stage(); // A later user deletion has a different timestamp.
+  await db.query(`update transactions set deleted_at = statement_timestamp() - interval '168 hours',
+    plaid_pending_removed_at = statement_timestamp() - interval '168 hours' where id = $1`, [hold.id]);
+  const reviewed = await stage();
+  assert.equal((await store.confirm(reviewed.reviewId)).inserted, 2);
+  assert.equal((await store.open()).checkpoint, 'after-settlement');
+  assert.equal((await saved(db)).length, 2);
+}));
+
 test('confirmation rechecks overlaps and confirms once, while receipt verification remains read-only', () => scenario(async (db) => {
   await install(db);
   const store = fixtureFeedStore(db, scope);

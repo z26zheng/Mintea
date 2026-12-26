@@ -8,9 +8,9 @@ its current state. The owner authorizes the [upgrade or retry](#start-the-initia
 after checking recovery. Normal main deployments resume automatically while
 the backend records a published revision.
 Vercel’s Git build can start before GitHub Actions finishes.
-The current candidate requires contract `20261226130500` and the exact build
-revision on the schema and Edge Functions. A clean database has 268 migration
-records. A project with the [Family preview](#family-preview-history) has 271.
+The current candidate requires contract `20261226145500` and the exact build
+revision on the schema and Edge Functions. A clean database has 269 migration
+records. A project with the [Family preview](#family-preview-history) has 272.
 
 ## Backend deployment credentials
 
@@ -49,12 +49,14 @@ While recovery remains unverified, use this read-only preflight for the hosted
 project and continue upgrade and restore rehearsals on isolated fixtures.
 Leave `recovery_revision` empty until the recovery checklist is complete.
 
-The same preflight checks the linked SQL role's table privileges and effective
-RLS in `public`, `auth`, `storage`, `supabase_migrations`, `bill_concierge` and
-the `mintea_` schemas. It reports gaps in read access and missing roles.
-An incomplete or unreadable Storage inventory stops the preflight.
-Verify the actual export role, restored grants and RLS, and the Storage
-object files separately.
+The same preflight checks the linked SQL role's schema usage, sequence and
+table privileges, and effective RLS in `public`, `auth`, `storage`,
+`supabase_migrations`, `bill_concierge` and the `mintea_` schemas. It reports
+access gaps and missing roles. It distinguishes configured Storage buckets
+from stored objects without printing names or counts. An incomplete or
+unreadable Storage inventory stops the preflight. Verify the actual export
+role, restored grants and RLS, and any Storage object files separately. Recheck
+Storage coverage at the final recovery point.
 
 - Use an isolated populated database to rehearse from the 19 original
   migrations. Follow the [upgrade checks](PRODUCT_ROADMAP.md#upgrade-checks).
@@ -200,7 +202,7 @@ corrupt file and a revoked Storage grant.
 
 The final restore checks the owner's Auth identity link, owner and Family
 visibility, denial for an unrelated reader and the bytes behind the Storage
-metadata. The upgrade to 271 records must preserve the original migration
+metadata. The upgrade to 272 records must preserve the original migration
 versions, names and SQL. Each fixture migration uses one statement array
 entry containing the full SQL file. Use the CLI rehearsal to check its own
 statement splitting. The test discards both clusters, files, archives and
@@ -531,7 +533,12 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    Check the original count from a second request in the same session.
    Earlier saves lack a destination visibility record and still require
    the original review for exact replay.
-   Require `20261226130500` and a cleared deployment revision before
+   After `20261226130500`, apply the
+   [session recheck](../supabase/migrations/20261226145500_reverify_simplefin_after_lock.sql).
+   Hold the destination account lock in a test database. Expire the
+   original session while a replay or preview is waiting. Neither request
+   should return a result. A fresh login cannot claim the original receipt.
+   Require `20261226145500` and a cleared deployment revision before
    deploying workers. Check the authenticated transaction read, hide
    and Undo operations and the purchase-only APIs for installed clients.
    Confirm that private receipt metadata stays inaccessible. Check that an imported refund and a
@@ -745,7 +752,7 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    The readiness probe checks the anonymous version RPC before and after
    15 Edge preflights, including
    `simplefin-connect`. Each result must equal
-   `20261226130500@<full commit SHA>` for the exact build.
+   `20261226145500@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait
@@ -791,14 +798,17 @@ require separate verification.
 
 ## Rehearsal and verification
 
-The latest local rehearsal applied 268 migrations on a clean database.
+The latest local rehearsal applied 269 migrations on a clean database.
 The encrypted restore test recovered a fictional 22-record Family installation
-in a separate cluster and upgraded it to 271 records. All 34 PostgreSQL
+in a separate cluster and upgraded it to 272 records. All 35 PostgreSQL
 and PostgREST ledger checks passed. Two clients tried to save the same
 SimpleFIN posting to different destinations. One import committed and
 its original request recovered the result after a lost reply. A concurrent
 receipt check waited for the save and confirmed its original row count.
 A different session or changed destination visibility withheld the result.
+The destination-lock test expired the session while an account update
+was in flight. The blocked preview and exact replay both refused to return
+data. A retry with the valid test session left just one saved purchase.
 Other cases include provider approval expiring under lock,
 a final charge checked and renamed in another session, rejected recurring
 or pre-cancellation edits, a stale duplicate check and concurrent attempts to undo one scheduled
@@ -809,7 +819,8 @@ The December 26 [hosted preflight](https://github.com/z26zheng/Mintea/actions/ru
 found 22 migration records through `20260809000600`, including the three
 historical Family versions. No completed managed backup was reported.
 A separate [main run](https://github.com/z26zheng/Mintea/actions/runs/51940143148)
-also completed read-only checks. Verify a hosted recovery point, a restore
+also completed read-only checks. [The next main check](https://github.com/z26zheng/Mintea/actions/runs/51962912982)
+confirmed that the upgrade remains deferred. Verify a hosted recovery point, a restore
 and coverage of writes made after that snapshot before starting the upgrade.
 
 On December 26 a disposable PostgreSQL 17.12 instance with the 22-record
