@@ -78,6 +78,27 @@ const providers: readonly BillProvider[] = [
     },
   },
   {
+    id: 'youtube-tv', name: 'YouTube TV', group: 'streaming',
+    cancel: {
+      title: 'Cancel or pause your YouTube TV membership', url: 'https://support.google.com/youtubetv/answer/7129668',
+      detail: 'Use this guide for YouTube TV. It explains how to cancel or pause a membership and how long access lasts afterward.',
+    },
+  },
+  {
+    id: 'fubo', name: 'Fubo', group: 'streaming', aliases: ['FuboTV', 'Fubo TV'],
+    cancel: {
+      title: 'How do I cancel my Fubo subscription?', url: 'https://support.fubo.tv/hc/en-us/articles/360021527991-How-do-I-Cancel-My-Fubo-Subscription',
+      detail: 'Check whether Fubo or Roku bills you. Fubo explains the steps for each and how to confirm that the subscription was canceled.',
+    },
+  },
+  {
+    id: 'siriusxm', name: 'SiriusXM', group: 'streaming', aliases: ['Sirius XM'],
+    cancel: {
+      title: 'Manage or cancel service', url: 'https://www.siriusxm.com/help/manage-or-cancel-service',
+      detail: 'Check who bills you. SiriusXM lists cancellation options for direct subscribers and explains how to cancel through a third-party biller.',
+    },
+  },
+  {
     id: 'xfinity', name: 'Xfinity', group: 'internet', aliases: ['Comcast', 'Xfinity Internet', 'Xfinity TV'],
     cancel: {
       title: 'How to cancel, pause, or move your Xfinity services', url: 'https://www.xfinity.com/cancel',
@@ -122,6 +143,24 @@ const providers: readonly BillProvider[] = [
     negotiate: {
       title: 'Optimum Customer Service', url: 'https://www.optimum.net/support/',
       detail: 'Use the official account and billing resources to review charges and find Optimum’s support channels.',
+    },
+  },
+  {
+    id: 'centurylink', name: 'CenturyLink', group: 'internet', aliases: ['Century Link'],
+    cancel: {
+      title: 'How to cancel CenturyLink service', url: 'https://www.centurylink.com/home/help/account/how-to-cancel-your-centurylink-service.html',
+      detail: 'Use CenturyLink’s US cancellation guide. Check its instructions for returning leased equipment and what to expect on the final bill.',
+    },
+    negotiate: {
+      title: 'CenturyLink billing support', url: 'https://www.centurylink.com/home/help/account/billing.html',
+      detail: 'Use CenturyLink’s billing resources to review charges before asking what it would cost to keep your current service.',
+    },
+  },
+  {
+    id: 'astound', name: 'Astound Broadband', group: 'internet',
+    negotiate: {
+      title: 'Astound billing help and support', url: 'https://www.astound.com/support/billing/',
+      detail: 'Use Astound’s billing guide to understand your charges before asking about the total price of your service.',
     },
   },
   {
@@ -197,6 +236,27 @@ const providers: readonly BillProvider[] = [
     cancel: {
       title: 'How to cancel PlayStation Plus', url: 'https://www.playstation.com/en-us/support/subscriptions/cancel-playstation-plus/',
       detail: 'The official guide explains subscription management on PlayStation consoles and when service ends after cancellation.',
+    },
+  },
+  {
+    id: 'microsoft-365', name: 'Microsoft 365', group: 'other', aliases: ['Microsoft365', 'Office 365'],
+    cancel: {
+      title: 'Cancel a Microsoft 365 subscription', url: 'https://support.microsoft.com/en-us/accounts-billing/subscriptions/cancel-a-microsoft-365-subscription',
+      detail: 'Use the personal Microsoft account that bought the subscription. For Apple App Store, Google Play, or other retailer billing, contact the original biller.',
+    },
+  },
+  {
+    id: 'google-one', name: 'Google One', group: 'other', aliases: ['GoogleOne'],
+    cancel: {
+      title: 'Cancel your Google One membership', url: 'https://support.google.com/googleone/answer/9056360',
+      detail: 'Google explains how to cancel and what happens to your storage. Choose the instructions for where you subscribed, including Apple billing and third-party plans.',
+    },
+  },
+  {
+    id: 'nytimes', name: 'The New York Times', group: 'other', aliases: ['NYTimes'],
+    cancel: {
+      title: 'Cancel your New York Times subscription', url: 'https://help.nytimes.com/115003007668-Manage-Account/360003499613-Cancel-Your-Subscription',
+      detail: 'Use the Times guide for eligible digital or home delivery subscriptions billed by the Times. For app store or other third-party billing, contact that provider.',
     },
   },
 ];
