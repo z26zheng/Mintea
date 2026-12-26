@@ -174,6 +174,28 @@ function reportWorkspace(continuity = {}) {
   return { query, press, props, remote, requests };
 }
 
+test('every bureau has a direct review-date action with its resources collapsed', async () => {
+  const navigation = { expanded: null };
+  const screen = reportWorkspace({ navigation });
+  const labels = ['Edit Equifax review date', 'Add Experian review date', 'Add TransUnion review date'];
+  for (const [index, bureau] of journalDomain.creditBureaus.entries()) {
+    const label = labels[index];
+    const action = screen.query('Button', label);
+    assert.equal(screen.query('OfficialLink', 'Dispute an error'), undefined);
+    await screen.press(label);
+    assert.equal(screen.query('BudgetDialog', undefined).subtitle, bureau);
+    assert.equal(screen.query('DialogFocusReturn', undefined).fallback, action.ref);
+    assert.equal(screen.query('Button', 'Save date'), undefined);
+    assert.equal(navigation.expanded, null);
+    screen.query('BudgetDialog', undefined).close();
+  }
+  assert.deepEqual(screen.requests, []);
+  screen.props.refreshNeeded = { pending: false, retry() {} };
+  for (const label of labels) assert.equal(screen.query('Button', label).disabled, true);
+  screen.props.journal = null;
+  for (const label of labels) assert.equal(screen.query('Button', label), undefined);
+});
+
 test('report edits keep their reviewed revision and require a new confirmation after a check', async () => {
   const screen = reportWorkspace();
   await screen.press('Edit Equifax review date');
@@ -1322,8 +1344,10 @@ test('manual fields reopen in their editor without restoring a review confirmati
   await scores.press('Button', 'Save changes');
   assert.equal(received.at(-1), null);
 
-  const reports = reportWorkspace({ restored: { kind: 'review', bureau: 'Equifax', date: '2026-12-18', revision: 1 },
+  const reports = reportWorkspace({ navigation: { expanded: 'Experian' },
+    restored: { kind: 'review', bureau: 'Equifax', date: '2026-12-18', revision: 1 },
     rememberDraft: (value) => received.push(value) });
+  assert.equal(reports.query('OfficialLink', 'Dispute an error').name, 'Experian dispute process');
   assert.equal(reports.query('DateInput', 'Report review date').value, '2026-12-18');
   assert.equal(reports.query('Button', 'Save date'), undefined);
   reports.query('DateInput', 'Report review date').onChange('2026-12-19');

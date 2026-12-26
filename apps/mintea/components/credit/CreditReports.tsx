@@ -32,11 +32,13 @@ export function CreditReports({ journal, commit, checkLatest, busy, navigation, 
   rememberDraft?: (draft: CreditManualDraft | null) => void;
 }) {
   const resumed = restored && journal && (journal.reviewRevisions[restored.bureau] ?? 0) === restored.revision ? restored : null;
-  const [expanded, setExpanded] = useState<CreditBureau | null>(resumed?.bureau ?? navigation.expanded);
+  const [expanded, setExpanded] = useState(navigation.expanded);
   const [dialog, setDialog] = useState<ReviewDialog | null>(resumed && journal ? { step: 'edit', draft: {
     bureau: resumed.bureau, date: resumed.date, revision: resumed.revision, original: journal.reviewed[resumed.bureau] ?? null,
   } } : null);
-  const selected = useRef<View>(null);
+  const dateActions = useRef<Record<CreditBureau, RefObject<View | null>>>({
+    Equifax: { current: null }, Experian: { current: null }, TransUnion: { current: null },
+  });
   const reviewDate = useRef<TextInput>(null);
   const status = useRef<Text>(null);
   const working = useRef(false);
@@ -106,18 +108,24 @@ export function CreditReports({ journal, commit, checkLatest, busy, navigation, 
           const today = !!journal && reviewed === journal.today;
           return (
             <View key={bureau} className="border-t border-ink-200 dark:border-ink-800">
-              <Pressable ref={open ? selected : undefined} accessibilityRole="button" accessibilityState={{ expanded: open }} aria-expanded={open}
-                onPress={() => { navigation.expanded = open ? null : bureau; setExpanded(navigation.expanded); }}
-                className={`min-h-16 flex-row items-center gap-2.5 rounded-xl py-2.5 pr-1 hover:bg-ink-50 dark:hover:bg-ink-800 ${ring}`}>
-                <View className="h-9 w-9 items-center justify-center rounded-full bg-ink-100 dark:bg-ink-800">
-                  <DecorativeIcon name={reviewed ? 'checkmark-circle' : 'document-text-outline'} size={19} color={reviewed ? colors.accent : colors.textMuted} />
-                </View>
-                <View className="min-w-0 flex-1 gap-0.5">
-                  <Text className={emphasis}>{bureau}</Text>
-                  <Text className="text-xs text-ink-600 dark:text-ink-300">{reviewed ? 'Reviewed ' + (today ? 'today' : formatFullDate(reviewed)) : 'Disputes, freezes and fraud alerts'}</Text>
-                </View>
-                <DecorativeIcon name={open ? 'chevron-up' : 'chevron-down'} size={17} color={colors.textMuted} />
-              </Pressable>
+              <View className="flex-row flex-wrap items-center gap-x-2 pb-1">
+                <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} aria-expanded={open}
+                  onPress={() => { navigation.expanded = open ? null : bureau; setExpanded(navigation.expanded); }}
+                  className={`min-h-16 flex-row grow basis-40 items-center gap-2.5 rounded-xl py-2.5 pr-1 hover:bg-ink-50 dark:hover:bg-ink-800 ${ring}`}>
+                  <View className="h-9 w-9 items-center justify-center rounded-full bg-ink-100 dark:bg-ink-800">
+                    <DecorativeIcon name={reviewed ? 'checkmark-circle' : 'document-text-outline'} size={19} color={reviewed ? colors.accent : colors.textMuted} />
+                  </View>
+                  <View className="min-w-0 flex-1 gap-0.5">
+                    <Text className={emphasis}>{bureau}</Text>
+                    <Text className="text-xs text-ink-600 dark:text-ink-300">{reviewed ? 'Reviewed ' + (today ? 'today' : formatFullDate(reviewed)) : 'Disputes, freezes and fraud alerts'}</Text>
+                  </View>
+                  <DecorativeIcon name={open ? 'chevron-up' : 'chevron-down'} size={17} color={colors.textMuted} />
+                </Pressable>
+                {journal ? <Button ref={dateActions.current[bureau]} variant="ghost" className="!px-2"
+                  label={reviewed ? 'Edit review date' : 'Add review date'}
+                  accessibilityLabel={(reviewed ? 'Edit ' : 'Add ') + bureau + ' review date'}
+                  disabled={busy || !!refreshNeeded} onPress={() => openEditor(bureau)} /> : null}
+              </View>
               {open ? (
                 <View className="gap-2 pb-4">
                   <View className="flex-row flex-wrap gap-x-1">
@@ -125,13 +133,8 @@ export function CreditReports({ journal, commit, checkLatest, busy, navigation, 
                     <OfficialLink url={links.freeze} name={bureau + ' freeze options'} label="Freeze or unfreeze" />
                     <OfficialLink url={links.fraud} name={bureau + ' fraud alerts'} label="Fraud alert" />
                   </View>
-                  {journal ? <View className="gap-1">
-                    <Button variant="secondary" label={reviewed ? 'Edit review date' : 'Add review date'}
-                      accessibilityLabel={(reviewed ? 'Edit ' : 'Add ') + bureau + ' review date'}
-                      disabled={busy || !!refreshNeeded} onPress={() => openEditor(bureau)} />
-                    {reviewed ? <Button variant="ghost" label="Clear review date" accessibilityLabel={'Clear ' + bureau + ' review date'}
-                      disabled={busy || !!refreshNeeded} onPress={() => openEditor(bureau, true)} /> : null}
-                  </View> : null}
+                  {reviewed ? <Button variant="ghost" label="Clear review date" accessibilityLabel={'Clear ' + bureau + ' review date'}
+                    disabled={busy || !!refreshNeeded} onPress={() => openEditor(bureau, true)} /> : null}
                 </View>
               ) : null}
             </View>
@@ -147,7 +150,7 @@ export function CreditReports({ journal, commit, checkLatest, busy, navigation, 
       </View>
       {dialog && journal ? (
         <>
-          <DialogFocusReturn fallback={selected} />
+          <DialogFocusReturn fallback={dateActions.current[dialog.draft.bureau]} section={heading} />
           <BudgetDialog title={dialog.step === 'edit' ? 'Review date' : dialog.step === 'confirm' ?
             (dialog.draft.date === null ? 'Confirm clear' : 'Confirm review date') : 'Latest review date'}
             subtitle={dialog.draft.bureau} busy={busy} close={() => {
