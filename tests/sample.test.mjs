@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import {
-  createSampleEdits, sampleAccounts, sampleBills, sampleBillSummary, sampleCashFlow, sampleContribution, sampleDate, sampleGoal, sampleHistory,
+  changeSampleCategory, createSampleEdits, sampleAccounts, sampleBills, sampleBillSummary, sampleCashFlow, sampleContribution, sampleDate, sampleGoal, sampleHistory,
   sampleRows, sampleSpending, sampleStart, sampleSummary, sampleBudgetGroups, samplePurchase,
   sampleStoryEdits, sampleStoryLink, toggleSampleBill,
 } from '../apps/mintea/lib/sample.ts';
@@ -42,6 +42,27 @@ test('categorizing the demo purchase affects planned amounts but never creates c
   assert.equal(budgetTotal(sampleSpending(edited, { Groceries: 0 })).plannedCents, after.plannedCents - 55_000);
   assert.deepEqual(sampleRows(), initial);
   assert.equal(sampleRows({ 4: 'Shopping' })[3].category, 'Paycheck');
+});
+
+test('restoring a sample category removes only its assignment', () => {
+  const assignments = { 1: 'Groceries', 2: 'Subscriptions', 4: 'Shopping' };
+  const rows = sampleRows(assignments);
+  const [cove, coffee, , paycheck] = rows;
+  const limits = { Groceries: 60_000 };
+  const restored = changeSampleCategory(assignments, cove, cove.originalCategory);
+  const restoredRows = sampleRows(restored);
+  assert.deepEqual(restored, { 2: 'Subscriptions', 4: 'Shopping' });
+  assert.equal(assignments[1], 'Groceries');
+  assert.equal(restoredRows[0].category, 'Uncategorized');
+  assert.equal(restoredRows[1].category, 'Subscriptions');
+  assert.deepEqual(sampleCashFlow(restoredRows), sampleCashFlow(rows));
+  const allocated = budgetTotal(sampleSpending(rows, limits));
+  const after = budgetTotal(sampleSpending(restoredRows, limits));
+  assert.equal(after.plannedCents, allocated.plannedCents);
+  assert.equal(after.remainingCents - allocated.remainingCents, 8_642);
+  assert.deepEqual(changeSampleCategory(restored, coffee, coffee.originalCategory), { 4: 'Shopping' });
+  assert.equal(paycheck.category, 'Paycheck');
+  assert.equal(changeSampleCategory(restored, paycheck, 'Dining'), restored);
 });
 
 test('demo goals and calendar use the visible sample date', () => {

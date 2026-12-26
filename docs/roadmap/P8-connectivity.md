@@ -448,6 +448,20 @@ size and decoded text before use. Re-export the file as UTF-8 if the
 original uses a different encoding. Comma, semicolon and tab separators
 work with statements, holdings and dated balances.
 
+For transaction CSVs, **Check the header row** can recognize a short
+statement heading before the column names. Check the proposed line in
+your file. Continue only when the skipped lines contain no transactions.
+Canceling leaves your previous file and review intact. The preview keeps
+the original file line numbers, including gaps and multiline descriptions.
+
+This option looks for a single header in the first 16 lines and 16,384
+characters. It requires a consistent number of fields and a date on each
+transaction. Mintea recognizes simple titles, date ranges, standard account
+labels, masked account numbers and plain opening or closing balances.
+It keeps currency and pending status declarations out of automatic header
+recovery. For those files or files with multiple tables, export one account at a
+time with the currency and other identifying fields in the table.
+
 Amounts can use spaces to group thousands, including nonbreaking and
 narrow nonbreaking spaces. Keep the same spacing throughout each amount
 and use groups of three digits, as in `1 234 567,89`. Review the decimal
@@ -737,6 +751,16 @@ use free [statement files](#review-a-bank-statement), including
 existing Bridge subscriber review posted activity and choose what to import.
 Bridge charges separately and Mintea does not refresh it automatically.
 
+With a configured public support address, choose **Prepare bank coverage
+email** under **Can’t find your bank?** in bank setup or Settings → Banks.
+The same option appears after an unsupported bank response once Mintea has
+ruled out an unfinished connection. Free statement import comes first.
+The draft opens in your email app with a general subject and a blank template.
+Add the institution’s public name, market or country, and the type of account
+you want to connect. Leave out account numbers, statements and credentials.
+You decide whether to send the message to Mintea support. If your email app
+doesn’t open, copy the address to start a draft yourself.
+
 MX is a candidate for additional automatic coverage. Direct Wallet sync,
 vehicle valuation and bill sync are also planned. Prioritize verified gaps
 in the accounts readers need.
@@ -754,7 +778,7 @@ leaves the result unknown. Local tests use fictional connections.
 
 The snapshot cannot count failed attempts before a connection was saved,
 prompt delivery or failures repaired since the last observation. Pair it
-with consented feedback about missing institutions and verify that a
+with the coverage requests readers choose to email and verify that a
 candidate can connect the affected account types. Compare actual freshness,
 required permissions, duplicate handling and the price at expected volume
 before enabling automatic aggregation. Verify current developer access

@@ -15,8 +15,8 @@ records. A project with the [Family preview](#family-preview-history) has 262.
 ## Before the first upgrade
 
 The repository owner can select **Check the hosted database and recovery
-metadata without deploying** in the manual CI workflow. Select the reviewed
-release branch or protected main and verify the selected commit. The runner
+metadata without deploying** in the manual CI workflow. Select protected
+`main` and verify the selected commit. Other refs skip the hosted check. The runner
 uses the existing deployment token for a backup metadata lookup, project
 link, migration dry run and catalog read. It never holds writes, applies
 migrations, changes the revision or deploys workers. Check the preflight
@@ -92,7 +92,11 @@ production build on main when PostgREST returns the specific missing-function
 response for the release RPC. Previews still build. An ambiguous result runs
 the normal publication checks, which require the exact released revision.
 After the first upgrade, rebuild the deployed backend revision in Vercel
-when the Git build was skipped. Verify the served web revision and both
+when the Git build was skipped. If the project has reached a deployment
+limit, wait for capacity and check the production target before starting
+the database upgrade. GitHub can finish its checks with only the backend
+credentials. A successful run alone does not prove that Vercel published
+the new client. Verify the served web revision and both
 origins. The GitHub web job also requires a successful backend publication.
 
 ## Family preview history

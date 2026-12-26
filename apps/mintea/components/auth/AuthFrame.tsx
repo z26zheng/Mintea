@@ -325,18 +325,21 @@ export function AuthNotice({ children, error = false, readWithHeading = false }:
   readWithHeading?: boolean;
 }) {
   const { colors } = useTheme();
+  // Keep the live text mounted before a keyboard submission completes.
+  // An empty announcement takes no layout space and has no visible frame.
+  const waiting = Platform.OS === 'web' && !error && children === '';
   return (
     <View accessibilityElementsHidden={Platform.OS === 'ios' && readWithHeading}
-      className={`flex-row items-start gap-2.5 rounded-xl border p-3 ${
+      className={waiting ? 'absolute h-px w-px overflow-hidden' : `flex-row items-start gap-2.5 rounded-xl border p-3 ${
         error
           ? 'border-red-200 bg-red-50 dark:border-red-900 dark:bg-red-950/40'
           : 'border-mint-200 bg-mint-50 dark:border-mint-900 dark:bg-mint-950'
       }`}>
-      <DecorativeIcon
+      {waiting ? null : <DecorativeIcon
         name={error ? 'alert-circle-outline' : 'information-circle-outline'}
         size={18}
         color={error ? colors.negative : colors.accent}
-      />
+      />}
       <Text
         accessibilityRole={error ? 'alert' : undefined}
         accessibilityLiveRegion={error ? 'assertive' : 'polite'}

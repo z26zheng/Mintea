@@ -302,6 +302,8 @@ export async function fetchSavingsContributions(
   return rows.sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at) || b.id.localeCompare(a.id));
 }
 
+export class SavingsContributionReviewChanged extends Error {}
+
 /** The goal and its independently paged journal must describe the same revision. */
 export async function fetchReviewedSavingsContributions(
   client: MinteaClient,
@@ -323,7 +325,7 @@ async function verifyContributionGoal(
   const current = unwrap(await client.from('savings_goals').select('revision').eq('id', goal.id)
     .eq('household_id', scope.householdId).eq('owner_user_id', scope.userId).abortSignal(signal));
   if (current.length !== 1 || current[0]?.revision !== goal.revision) {
-    throw new Error('The goal changed while loading its contributions. Review the latest goal.');
+    throw new SavingsContributionReviewChanged('The goal changed while loading its contributions. Review the latest goal.');
   }
 }
 

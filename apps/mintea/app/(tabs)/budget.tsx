@@ -183,6 +183,7 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
   const [purchaseMonth, setPurchaseMonth] = useState<string | null>(null);
   const weeklyTrigger = useRef<View>(null);
   const capTrigger = useRef<View>(null);
+  const categoryLimitTrigger = useRef<View>(null);
   const savingsTrigger = useRef<View>(null);
   const outsideTrigger = useRef<View>(null);
   const budgetHeading = useRef<Text>(null);
@@ -679,6 +680,9 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
       monthlyRemainingCents={flex?.remainingCents ?? null}
       trigger={weeklyTrigger} openTarget={({ start, end }) => setWeeklyEditor({ month, start, end })} />
   );
+  const categoryLimitDialog = editor !== null || (picker !== null && picker !== 'irregular');
+  const dialogFocusFallback = inactiveRemoval ? outsideTrigger : openSavings ? savingsTrigger : weeklyEditor ? weeklyTrigger
+    : capEditor ? capTrigger : categoryLimitDialog ? categoryLimitTrigger : undefined;
 
   return (
     <SafeAreaView edges={Platform.OS === 'web' ? ['top'] : ['top', 'right']} className="flex-1 bg-ink-50 dark:bg-ink-950">
@@ -729,7 +733,8 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
           {ready && !summary ? (
             <Card className="items-start gap-3 p-4 sm:p-5">
               <ErrorNotice message="This month’s amounts exceed the supported budget range." />
-              <Button label="Review category limits" variant="secondary" disabled={eligibleIds.size === 0 || changing} onPress={addLimit} />
+              <Button ref={categoryLimitTrigger} label="Review category limits" variant="secondary"
+                disabled={eligibleIds.size === 0 || changing} onPress={addLimit} />
               <Button label="Review monthly cap" variant="ghost" disabled={monthCap.isPending} onPress={capAction} />
               {month <= currentMonth ? <Button label="Open USD report" variant="ghost" onPress={() => openCurrencyReport(BUDGET_CURRENCY)} /> : null}
             </Card>
@@ -739,7 +744,8 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
             unplannedCents={summary.unplannedCents} overCount={overCount}
             incomplete={incomplete} partialActivity={partial} cachedActivity={cachedActivity} loadingRoom={loadingRoom} capLoading={monthCap.isPending}
             capError={monthCap.isError} onCap={capAction} capTrigger={capTrigger}
-            canAdd={eligibleIds.size > 0 && !changing} onAdd={addLimit} transactions={postedTransactions} starter={starter}
+            canAdd={eligibleIds.size > 0 && !changing} onAdd={addLimit} categoryLimitTrigger={categoryLimitTrigger}
+            transactions={postedTransactions} starter={starter}
             future={month > currentMonth} postedThrough={month === currentMonth && !cachedActivity ? formatShortDate(today) : undefined} /> : null}
           {(isCompact ? ['plan', 'tools'] : ['tools', 'plan']).map((section) => section === 'tools' ? (
             <BudgetTools key={`purchase:${currentMonth}`} visible={month === currentMonth} expanded={purchaseExpanded}
@@ -907,8 +913,8 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
       </ScrollView>
 
       {menu || picker || editor || inactiveRemoval || targetEditor || copyMonth || resetMonth || capEditor || weeklyEditor || openSavings ? (
-        <DialogFocusReturn fallback={inactiveRemoval ? outsideTrigger : openSavings ? savingsTrigger : weeklyEditor ? weeklyTrigger : capEditor ? capTrigger : undefined}
-          section={inactiveRemoval || capEditor ? budgetHeading : undefined} />
+        <DialogFocusReturn fallback={dialogFocusFallback}
+          section={inactiveRemoval || capEditor || categoryLimitDialog ? budgetHeading : undefined} />
       ) : null}
       {openSavings && viewerId && profile.data && householdId ? (
         <BudgetSavingsPreview key={`${savingsScope}:${month}`} client={client} scope={{ userId: viewerId, householdId }}

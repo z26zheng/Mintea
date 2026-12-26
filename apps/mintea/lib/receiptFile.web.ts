@@ -1,6 +1,6 @@
 import { downloadWebFile } from './webDownload';
 import { receiptFileSizeLimit, receiptFileTypes, type ReceiptContentType } from '@mintea/core';
-import type { PickedReceiptFile } from './receiptFile';
+import type { CameraRequestState, PickedReceiptFile, ReceiptSource } from './receiptFile';
 import { prepareFileHandoff, type FileHandoff, type FileVerification } from './fileHandoff';
 import { checkFileSize, receiptFormat } from './filePolicy';
 
@@ -16,7 +16,9 @@ async function readSelection(file: File): Promise<PickedReceiptFile> {
   return { file, name: file.name, contentType };
 }
 
-export function pickReceiptFile(): Promise<PickedReceiptFile | null> {
+export function pickReceiptFile(_source?: ReceiptSource, _cameraRequestState?: () => CameraRequestState,
+  signal?: AbortSignal): Promise<PickedReceiptFile | null> {
+  if (signal?.aborted) return Promise.resolve(null);
   return new Promise((resolve, reject) => {
     const input = document.createElement('input');
     input.type = 'file';
@@ -24,21 +26,28 @@ export function pickReceiptFile(): Promise<PickedReceiptFile | null> {
     input.hidden = true;
     document.body.appendChild(input);
 
-    input.addEventListener('cancel', () => {
+    function cleanup() {
       input.remove();
+      signal?.removeEventListener('abort', cancel);
+    }
+    function cancel() {
+      cleanup();
       resolve(null);
-    }, { once: true });
+    }
+    signal?.addEventListener('abort', cancel, { once: true });
+    input.addEventListener('cancel', cancel, { once: true });
     input.addEventListener('change', () => {
+      if (signal?.aborted) return;
       const file = input.files?.[0];
       input.remove();
-      if (!file) return resolve(null);
-      void readSelection(file).then(resolve, reject);
+      if (!file) { cancel(); return; }
+      void readSelection(file).then(resolve, reject).finally(cleanup);
     }, { once: true });
 
     try {
       input.click();
     } catch {
-      input.remove();
+      cleanup();
       reject(new Error('Could not open the file chooser.'));
     }
   });

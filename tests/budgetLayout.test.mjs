@@ -1424,15 +1424,29 @@ const contributionSchedule = {
   id: 'plan', cadence: 'weekly', amountCents: 500, recordedCount: 1, firstDueOn: '2026-12-15',
 };
 
+class SavingsContributionReviewChanged extends Error {}
+
 function recurringContributionPlanner() {
   const initial = { plan: null, reportingDate: contributionToday, lastResolvedOn: null, linked: false };
   const data = { status: initial, serverStatus: initial, user: 'owner', household: 'household', sessionScope: {}, timeZone: 'UTC',
-    today: contributionToday, wallDate: contributionToday, revision: privateGoal.revision, active: true };
+    today: contributionToday, wallDate: contributionToday, revision: privateGoal.revision, active: true, visible: true,
+    recent: [], history: { isSuccess: true, data: null } };
   const writes = [];
   const inputs = new Map();
   let queryFn;
+  let historyQuery;
   let planReads = 0;
   function input(props) { inputs.set(props.label, props); return null; }
+  async function readHistory() {
+    assert.equal(historyQuery.enabled, true);
+    data.history = { isFetching: true };
+    try {
+      const match = await historyQuery.queryFn({ signal: new AbortController().signal });
+      data.history = { isSuccess: true, data: match };
+    } catch (error) {
+      data.history = { isError: true, error };
+    }
+  }
   const queryClient = {
     async invalidateQueries() { await data.invalidate?.(); },
     getQueryData: () => [{ id: privateGoal.id, revision: data.revision }],
@@ -1445,9 +1459,9 @@ function recurringContributionPlanner() {
   const view = budgetView('SavingsContributionPlan', {
     '../DialogFocusReturn': { DialogFocusReturn: ({ section }) => { data.checkTarget = section; return null; } },
     '@mintea/core': {
-      ...planning, formatBudgetAmount: budget.formatBudgetAmount, formatFullDate, formatMoney,
+      ...planning, formatBudgetAmount: budget.formatBudgetAmount, formatFullDate, formatMoney, reportingTimestampFormatter,
       isSavingsSyncUnavailable: () => false, profileQuery: () => ({ queryKey: ['profile'] }), syncedSavingsGoalsKey: () => ['goals'],
-      tryToIsoDateInTimeZone: () => data.wallDate,
+      tryToIsoDateInTimeZone: () => data.wallDate, SavingsContributionReviewChanged,
       async readSavingsContributionPlan(_client, _scope, signal) {
         planReads++;
         return await data.read?.(signal) ?? data.serverStatus;
@@ -1466,6 +1480,10 @@ function recurringContributionPlanner() {
       useQuery: (options) => {
         if (options.queryKey[0] === 'profile') return { isSuccess: true,
           data: { id: data.user, household_id: data.household, timezone: data.timeZone } };
+        if (options.queryKey[0] === 'due-contribution-history') {
+          historyQuery = options;
+          return { ...data.history, refetch: readHistory };
+        }
         queryFn = options.queryFn;
         return { isSuccess: true, data: data.status };
       },
@@ -1488,12 +1506,13 @@ function recurringContributionPlanner() {
     data.status = { ...data.status, plan, linked };
     data.serverStatus = data.status;
   }
-  return { ...view, data, inputs, writes, setPlan, planReads: () => planReads, readPlan: (signal) => queryFn({ signal }),
+  return { ...view, data, inputs, writes, setPlan, readHistory, planReads: () => planReads, readPlan: (signal) => queryFn({ signal }),
     render() {
       inputs.clear();
       return view.render({
         goal: { ...privateGoal, savedCents: 5000 },
-        revision: data.revision, today: data.today, active: data.active, disabled: false,
+        revision: data.revision, today: data.today, active: data.active, visible: data.visible, disabled: false,
+        readRecent: async (id, revision, signal) => await data.readRecent?.(id, revision, signal) ?? data.recent,
         renderActions: (separate, setup) => createElement('section', null, separate ? 'Separate manual entry' : 'Goal actions', setup),
       });
     },
@@ -1508,6 +1527,16 @@ function recurringContributionPlanner() {
 const upcomingContribution = { ...contributionSchedule, nextDueOn: '2026-12-29', dueCount: 0 };
 const overdueContribution = { ...contributionSchedule, nextDueOn: '2026-12-15', dueCount: 2 };
 const manageContribution = 'Manage plan for Emergency savings';
+const reviewContribution = 'Review due contribution for Emergency savings';
+const recentContribution = { id: 'recent-deposit', goal_id: privateGoal.id, amount_cents: 500, created_at: '2026-12-20T18:30:00Z' };
+const nearContributionCutoff = new Date(contributionToday + 'T18:29:59Z');
+
+function openDueContribution(view) {
+  view.setPlan(overdueContribution);
+  view.render();
+  view.press(reviewContribution);
+  view.render();
+}
 
 function editContributionAmount(view) {
   view.setPlan(upcomingContribution);
@@ -1585,6 +1614,152 @@ test('resolving existing due contributions unlocks recurring schedule edits at t
   assert.ok(view.inputs.has('Amount per contribution'));
   assert.ok(view.inputs.has('First contribution date'));
   assert.ok(view.buttons.has('Weekly'));
+});
+
+test('a recent matching contribution offers a separate deposit and a skip with distinct ledger outcomes', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: nearContributionCutoff });
+  for (const record of [false, true]) {
+    const view = recurringContributionPlanner();
+    view.data.readRecent = (id, revision, signal) => {
+      assert.equal(id, privateGoal.id);
+      assert.equal(revision, privateGoal.revision);
+      assert.equal(signal.aborted, false);
+      return [{ ...recentContribution, amount_cents: 600 }, recentContribution];
+    };
+    openDueContribution(view);
+    await view.readHistory();
+    assert.match(view.render(), /You already recorded \$5\.00 on Dec 20, 2026.*6:30 PM UTC.*Skip this due date if it was the same deposit/);
+    assert.equal(view.buttons.has('Record this contribution'), false);
+    assert.equal(view.buttons.get('Skip this due date').variant, 'primary');
+    view.press(record ? 'Record a separate $5.00 deposit' : 'Skip this due date');
+    await setImmediate();
+    assert.deepEqual(view.writes.map(({ occurrence }) => occurrence), [
+      { planId: 'plan', dueOn: '2026-12-15', amountCents: 500, record },
+    ]);
+  }
+});
+
+test('a due contribution waits for history and stale confirmation cannot record after a reversal changes the goal', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: nearContributionCutoff });
+  const view = recurringContributionPlanner();
+  view.data.history = { isFetching: true };
+  openDueContribution(view);
+  assert.match(view.render(), /Checking recent contributions/);
+  assert.equal(view.buttons.get('Record this contribution').disabled, true);
+  assert.equal(view.buttons.get('Skip this due date').disabled, false);
+  view.data.readRecent = () => { throw new Error('Unavailable'); };
+  await view.readHistory();
+  assert.match(view.render(), /Couldn’t check recent contributions/);
+  assert.equal(view.buttons.get('Record this contribution').disabled, true);
+
+  view.data.readRecent = undefined;
+  view.data.recent = [recentContribution];
+  await view.readHistory();
+  view.render();
+  const stale = view.buttons.get('Record a separate $5.00 deposit').onPress;
+  view.data.revision++;
+  // The active-contributions RPC omits the undone row, while retaining the unrelated amount.
+  view.data.recent = [{ ...recentContribution, id: 'other-deposit', amount_cents: 300 }];
+  assert.match(view.render(), /This goal or due date changed/);
+  stale();
+  assert.deepEqual(view.writes, []);
+
+  assert.match(view.render(), /Check current plan/);
+  view.press('Check current plan');
+  await setImmediate();
+  openDueContribution(view);
+  await view.readHistory();
+  assert.doesNotMatch(view.render(), /You already recorded|Record a separate/);
+  view.press('Record this contribution');
+  await setImmediate();
+  assert.equal(view.writes.length, 1);
+  assert.equal(view.writes[0].scope.revision, view.data.revision);
+  assert.equal(view.writes[0].occurrence.record, true);
+});
+
+test('the scheduled contribution match expires in the visible review and after resuming the same day', async (t) => {
+  const expiresAt = Number(nearContributionCutoff) + 1001;
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: nearContributionCutoff });
+  const timers = t.mock.method(globalThis, 'setTimeout');
+  const cancelTimers = t.mock.method(globalThis, 'clearTimeout');
+
+  for (const suspend of [false, true]) {
+    t.mock.timers.setTime(Number(nearContributionCutoff));
+    const view = recurringContributionPlanner();
+    view.data.recent = [recentContribution];
+    openDueContribution(view);
+    await view.readHistory();
+    const priorTimers = timers.mock.callCount();
+    assert.match(view.render(), /You already recorded/);
+    assert.equal(timers.mock.calls[priorTimers].arguments[1], 1001);
+    const timer = timers.mock.calls[priorTimers].result;
+    if (suspend) {
+      view.data.visible = false;
+      view.render();
+      assert.equal(cancelTimers.mock.calls.at(-1).arguments[0], timer);
+      t.mock.timers.setTime(expiresAt);
+      view.data.visible = true;
+    } else {
+      t.mock.timers.tick(1000);
+      assert.match(view.render(), /You already recorded/);
+      t.mock.timers.tick(1);
+    }
+    assert.doesNotMatch(view.render(), /You already recorded|Record a separate/);
+    assert.equal(view.buttons.get('Record this contribution').disabled, false);
+    view.unmount();
+  }
+});
+
+test('an expired separate-deposit action cannot write before the scheduled contribution UI updates', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: nearContributionCutoff });
+  const view = recurringContributionPlanner();
+  view.data.recent = [recentContribution];
+  openDueContribution(view);
+  await view.readHistory();
+  assert.match(view.render(), /You already recorded/);
+  const staleRecord = view.buttons.get('Record a separate $5.00 deposit').onPress;
+  t.mock.timers.setTime(Number(nearContributionCutoff) + 1001);
+  staleRecord();
+  await setImmediate();
+  assert.deepEqual(view.writes, []);
+  assert.match(view.render(), /Check current plan/);
+  view.unmount();
+});
+
+test('a verified scheduled contribution history mismatch refreshes the goal and requires a new due review', async () => {
+  const view = recurringContributionPlanner();
+  view.data.history = { isFetching: true };
+  const readRevisions = [];
+  view.data.readRecent = (_id, revision) => {
+    readRevisions.push(revision);
+    if (revision === privateGoal.revision) throw new SavingsContributionReviewChanged('Goal changed');
+    return [];
+  };
+  openDueContribution(view);
+  await view.readHistory();
+  let refreshed = 0;
+  view.data.invalidate = () => {
+    refreshed++;
+    view.data.revision++;
+  };
+  assert.match(view.render(), /This goal or due date changed/);
+  assert.equal(view.buttons.get('Record this contribution').disabled, true);
+  assert.equal(view.buttons.get('Skip this due date').disabled, true);
+
+  view.press('Check current plan');
+  await setImmediate();
+  assert.equal(refreshed, 1);
+  assert.equal(view.planReads(), 1);
+  assert.deepEqual(view.writes, []);
+  assert.doesNotMatch(view.render(), /Record this contribution/);
+  openDueContribution(view);
+  await view.readHistory();
+  view.render();
+  view.press('Record this contribution');
+  await setImmediate();
+  assert.deepEqual(readRevisions, [privateGoal.revision, privateGoal.revision + 1]);
+  assert.equal(view.writes.length, 1);
+  assert.equal(view.writes[0].scope.revision, privateGoal.revision + 1);
 });
 
 test('stopping during arrears requires explicit confirmation and explains which dates it clears', async () => {
@@ -3213,15 +3388,17 @@ test('the Budget starter puts setup before posted spending only for the current,
   const complete = { isSuccess: true, isPaused: false, isFetching: false };
   const situation = { verified: true, currentMonth: true, partialActivity: false, hasLimits: false };
   const actions = [];
+  const categoryLimitTrigger = { current: null };
   const props = { summary: null, room: { remainingCents: null }, cap: budgetProgress(null, -650),
     limits: budgetProgress(null, -650), unplannedCents: -650, overCount: 0, transactions: [], canAdd: true,
-    onCap: () => actions.push('cap'), onAdd: () => actions.push('category') };
+    onCap: () => actions.push('cap'), onAdd: () => actions.push('category'), categoryLimitTrigger };
 
   const starter = view.render({ ...props, starter: showBudgetStarter([complete, complete], situation) });
   assert.match(starter, /Start with one limit.*Set monthly cap.*Category limit.*Net credit.*USD.*\$6\.50/);
   assert.doesNotMatch(starter, /Flexible spending room|None set|Not set/);
   assert.equal(view.buttons.get('Set monthly cap').variant ?? 'primary', 'primary');
   assert.match(view.buttons.get('Add a category limit').className, /min-h-12.*border-mint-100\/30/);
+  assert.equal(view.buttons.get('Add a category limit').ref, categoryLimitTrigger);
   assert.deepEqual(actions, []);
   view.buttons.get('Set monthly cap').onPress();
   view.buttons.get('Add a category limit').onPress();
@@ -3232,6 +3409,7 @@ test('the Budget starter puts setup before posted spending only for the current,
   for (const changed of [{ verified: false }, { currentMonth: false }, { partialActivity: true }, { hasLimits: true }]) {
     const starter = showBudgetStarter([complete], { ...situation, ...changed });
     assert.match(view.render({ ...props, starter }), /Flexible spending room.*Net credit.*Set cap.*Add limit/);
+    assert.equal(view.buttons.get('Add a category limit').ref, categoryLimitTrigger);
   }
 });
 

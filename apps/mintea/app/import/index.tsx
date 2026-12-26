@@ -8,6 +8,7 @@ import {
   accountsQuery, ACTIVITY_SETUP_HELP, buildImportRows, categoryTreeQuery, centsToCsvAmount, CSV_IMPORT_ROW_LIMIT, csvCategorySuggestions,
   csvAmountHeaderCurrency, csvCurrencySymbolsMatch, csvSourceAccountLabel, csvSourceAccounts, defaultCsvSourceAccount, detectColumns,
   fetchAccounts, fetchActiveAccountsForExport, fetchProfile, fetchSimplefinDestinationMatches, importColumnProblem, isMinteaTransactionExport, parseTransactionCsvFile, prepareCsvImport,
+  recoverTransactionCsvHeader,
   isManualAccountCurrency, manualActivityAccounts, maskCsvAccountText, parseAppleCardStatement, parseCamtStatement, parseCsvAmount, parseOfxStatement, profileQuery, suggestedCsvAmountSign, sumImportAmounts,
   type AccountRow, type AmountSign, type ColumnMapping, type CsvAmountFormat, type CsvImportApproval, type CsvImportInput,
   type CsvSourceAccount, type CsvSourceField, type DateOrder, type ImportPlan,
@@ -47,6 +48,27 @@ import { useIosDismissalRecovery } from '../../lib/useIosDismissalRecovery';
 import { useAccountDisambiguation } from '../../lib/useAccountDisambiguation';
 import { useReportingDate } from '../../lib/useReportingDate';
 import { canPickCsvFiles, pickStatementFile } from '../../lib/pickCsvFile';
+
+type StatementFile = Omit<StatementSource, 'name' | 'revision'>;
+type HeaderReview = { file: StatementFile; name: string; line: number; attempt: string };
+
+function parseSelectedCsv(text: string): ReturnType<typeof parseTransactionCsvFile> & { headerLine?: number } {
+  let csv;
+  try {
+    csv = parseTransactionCsvFile(text);
+  } catch (error) {
+    // A title can hide the delimiter. A quoted semicolon field may then
+    // look like a broken comma-separated field to the ordinary parser.
+    const recovered = recoverTransactionCsvHeader(text);
+    if (recovered) return recovered;
+    throw error;
+  }
+  const header = csv.grid[0] ?? [];
+  if (importColumnProblem(detectColumns(header), header)) {
+    return recoverTransactionCsvHeader(text) ?? csv;
+  }
+  return csv;
+}
 
 const dateOrders: Array<{ value: DateOrder; label: string }> = [
   { value: 'mdy', label: 'Month first' },
@@ -304,6 +326,8 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   const [sourceValue, setSourceValue] = useState<string | undefined>(resumed?.sourceValue);
   const [confirmedSingleAccount, setConfirmedSingleAccount] = useState(resumed?.confirmedSingleAccount ?? false);
   const [choosingFile, setChoosingFile] = useState(false);
+  const [headerReview, setHeaderReview] = useState<HeaderReview | null>(null);
+  const pendingHeader = useRef<HeaderReview | null>(null);
   const [formats, setFormats] = useState<ReadonlyMap<string | undefined, CsvStatementFormat>>(() => new Map(resumed?.formats));
   const [columns, setColumns] = useState<ColumnMapping>(() =>
     resumedBridge ? detectColumns(simplefinColumns) : resumed?.columns ?? {});
@@ -380,7 +404,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   const fileRevision = useRef(source?.revision ?? 0);
   const manualAccountTrigger = useRef<View>(null);
   const destinationTrigger = useRef<View>(null);
-  const focus = useInlineFocus<'response' | 'destination' | 'file' | 'picker'>();
+  const focus = useInlineFocus<'response' | 'destination' | 'file' | 'picker' | 'header'>();
   useEffect(() => {
     if (!focused) return;
     statementDestination.accountCreation.clear(routeKey);
@@ -912,6 +936,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   const exitBusy = choosingFile || pickingAccount || pickingSource || (run.isPending && !refreshingAfterCommit);
   const exit = useDraftExit({
     enabled: !bridgeEditor,
+    ...(headerReview && { onEscape: () => finishHeaderReview(headerReview, false) }),
     dirty: !!source && (ownDraft || otherDraftCount > 0),
     busy: exitBusy,
     dismiss,
@@ -1242,11 +1267,54 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     }
   }
 
+  function applyFile(file: StatementFile, name: string, attempt: string, opener: Element | null) {
+    exit.confirmReset(() => {
+      if (currentReview.current !== attempt || !isCurrentSession()) return;
+      const matched = detectColumns(file.grid[0]!);
+      receipt.clearStatement();
+      statementRequest.current = null;
+      setAppleSelection(null);
+      fileRevision.current += 1;
+      setSource({ name, revision: fileRevision.current, ...file });
+      setColumns(matched);
+      setShowColumns(!!importColumnProblem(matched, file.grid[0]));
+      if (source) setAccountChoice(null);
+      const previous = done?.scope.destination;
+      if (previous) {
+        setAccountSuggestion({
+          accountId: previous.id, destinationIdentity: previous.identity, sessionScope, revision, repeat: true,
+        });
+      } else {
+        setAccountSuggestion((current) => current?.repeat ? undefined : current);
+      }
+      setSourceValue(undefined);
+      setConfirmedSingleAccount(false);
+      setMappings(new Map());
+      setAcknowledgedOverlap(null);
+      setFormats(new Map());
+      resetPreview();
+      focus.request('file', opener);
+    });
+  }
+
+  function finishHeaderReview(candidate: HeaderReview, useHeader: boolean) {
+    if (pendingHeader.current !== candidate) return;
+    pendingHeader.current = null;
+    setHeaderReview(null);
+    if (!useHeader || profileUnavailable || currentReview.current !== candidate.attempt ||
+        !isCurrentSession() || !navigation.isFocused()) {
+      focus.request('picker');
+      return;
+    }
+    applyFile(candidate.file, candidate.name, candidate.attempt, focus.captureOrigin());
+  }
+
   async function chooseFile() {
-    if (activeRequest.current || pendingSourceChange.current || activeBridgeEditor.current || bridgeBusy || bridge || !isCurrentSession()) return;
+    if (pendingHeader.current || activeRequest.current || pendingSourceChange.current || activeBridgeEditor.current || bridgeBusy || bridge ||
+        currentReview.current !== reviewAttempt || !isCurrentSession()) return;
     openSimplefinOnArrival.current = false;
     activeRequest.current = true;
-    const attempt = currentReview.current;
+    const attempt = reviewAttempt;
     const opener = focus.captureOrigin();
     setChoosingFile(true);
     try {
@@ -1256,14 +1324,16 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
         focus.request('picker', opener);
         return;
       }
-      let file: Omit<StatementSource, 'name' | 'revision'>;
+      let file: StatementFile;
+      let headerLine: number | undefined;
       if (picked.format) {
         const parseStatement = picked.format === 'camt' ? parseCamtStatement : parseOfxStatement;
         const { grid, lines, currency, accountType } = parseStatement(picked.text, CSV_IMPORT_ROW_LIMIT);
         if (!isManualAccountCurrency(currency)) throw new Error('This statement uses an unsupported currency. Import requires two decimal places.');
         file = { grid, lines, delimiter: ',', bankStatement: { format: picked.format, currency, accountType } };
       } else {
-        const csv = parseTransactionCsvFile(picked.text);
+        const csv = parseSelectedCsv(picked.text);
+        headerLine = csv.headerLine;
         const card = parseAppleCardStatement(csv.grid, CSV_IMPORT_ROW_LIMIT);
         if (card) {
           // Keep only the normalized columns. The optional Purchased By field
@@ -1281,33 +1351,15 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
         } else file = csv;
       }
       if (file.grid.length < 2) throw new Error('The file needs a header and at least one transaction.');
-      exit.confirmReset(() => {
-        if (currentReview.current !== attempt || !isCurrentSession()) return;
-        const matched = detectColumns(file.grid[0]!);
-        receipt.clearStatement();
-        statementRequest.current = null;
-        setAppleSelection(null);
-        fileRevision.current += 1;
-        setSource({ name: file.bankStatement?.format === 'apple-card' ? 'Apple Card' : picked.name, revision: fileRevision.current, ...file });
-        setColumns(matched);
-        setShowColumns(!!importColumnProblem(matched, file.grid[0]));
-        if (source) setAccountChoice(null);
-        const previous = done?.scope.destination;
-        if (previous) {
-          setAccountSuggestion({
-            accountId: previous.id, destinationIdentity: previous.identity, sessionScope, revision, repeat: true,
-          });
-        } else {
-          setAccountSuggestion((current) => current?.repeat ? undefined : current);
-        }
-        setSourceValue(undefined);
-        setConfirmedSingleAccount(false);
-        setMappings(new Map());
-        setAcknowledgedOverlap(null);
-        setFormats(new Map());
-        resetPreview();
-        focus.request('file', opener);
-      });
+      const name = file.bankStatement?.format === 'apple-card' ? 'Apple Card' : picked.name;
+      if (headerLine) {
+        // The candidate retains the normalized table only. Do not replace a
+        // previous file, mapping or confirmed import until the reader agrees.
+        const candidate = { file, name, line: headerLine, attempt };
+        pendingHeader.current = candidate;
+        setHeaderReview(candidate);
+        focus.request('header', opener);
+      } else applyFile(file, name, attempt, opener);
     } catch (caught) {
       if (currentReview.current !== attempt || !isCurrentSession()) return;
       const message = caught instanceof Error ? caught.message : 'Could not open the statement file.';
@@ -1331,7 +1383,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   }
 
   function submit(commit: boolean) {
-    if (activeRequest.current || pendingSourceChange.current || currentReview.current !== reviewAttempt || !selected || !parsed || !canPreview ||
+    if (pendingHeader.current || activeRequest.current || pendingSourceChange.current || currentReview.current !== reviewAttempt || !selected || !parsed || !canPreview ||
         (appleSelectionLocked() && statementRequest.current?.key !== reviewKey) ||
         (bridge && !bridgeIsCurrent(bridge.snapshot)) ||
         (commit && (!activeReview || !approvedRows.length || categoryCheckBlocked))) return;
@@ -1411,6 +1463,34 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
         exit.confirmReset(() => { if (liveBridge.current === bridge.snapshot) clearBridge(false); });
       }} />
   ) : null;
+
+  if (headerReview) {
+    const { line, file } = headerReview;
+    const rows = file.grid.length - 1;
+    const cancel = () => finishHeaderReview(headerReview, false);
+    return (
+      <Screen scroll="form" maxWidth="5xl" header={<ModalHeader title="Import transactions" onClose={cancel} />}>
+        <View className="px-4 pb-8 pt-5 md:px-7">
+          <Card className="gap-4 p-5">
+            <IconBadge name="document-text-outline" size={38} />
+            <SectionHeading title="Check the header row" headingRef={focus.target('header')}
+              detail={`Mintea found column names on line ${line}. Check your file before skipping the earlier ${line === 2 ? 'line' : 'lines'}.`} />
+            <View className="gap-1 rounded-xl bg-ink-50 p-4 dark:bg-ink-950">
+              <Text className="text-base font-semibold text-ink-900 dark:text-ink-50">
+                {file.bankStatement?.format === 'apple-card' ? 'Apple Card' : 'Date, description and amount columns'}
+              </Text>
+              <Text className={detailText}>{`${rows.toLocaleString()} ${rows === 1 ? 'row' : 'rows'} to review · First transaction on line ${file.lines[1]}`}</Text>
+            </View>
+            <Text className={detailText}>Only continue if the earlier lines contain statement details and no transactions. Nothing has been imported.</Text>
+            {profileUnavailable ? <ErrorNotice message="Could not verify your household for this import." onRetry={retryProfile} /> : null}
+            <Button label={`Use line ${line} as the header`} disabled={profileUnavailable || headerReview.attempt !== reviewAttempt}
+              onPress={() => finishHeaderReview(headerReview, true)} />
+            <Button label="Cancel file selection" variant="secondary" onPress={cancel} />
+          </Card>
+        </View>
+      </Screen>
+    );
+  }
 
   const importScreen = (
     <Screen scroll="form" maxWidth="5xl" className={bridgeEditor ? 'hidden' : undefined}
@@ -1650,7 +1730,9 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                 <Card className="gap-4 p-5">
                   <View className="flex-row flex-wrap items-start justify-between gap-2">
                     <SectionHeading title="Statement format" detail={
-                      columnError ? 'Match the file’s columns to the fields Mintea needs.'
+                      columnError && header.length < 3
+                        ? 'The first row needs columns for date, description and amount. Export a single table with its column names first. Keep currency and pending status in the table.'
+                        : columnError ? 'Match the file’s columns to the fields Mintea needs.'
                         : source.delimiter !== ',' ? `Detected ${source.delimiter === ';' ? 'semicolon' : 'tab'} separation. Check the date and amount formats.`
                           : 'Check how the statement records dates and amounts.'
                     } />

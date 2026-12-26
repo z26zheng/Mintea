@@ -11,6 +11,7 @@ import {
   isPlanningAmount,
   MAX_PAYOFF_MONTHS,
   isCashFlowDate,
+  RECENT_SAVINGS_CONTRIBUTION_MS,
   reportingTimestampFormatter,
   reviewSavingsDeadline,
   savingsGoalForProjection,
@@ -173,7 +174,7 @@ function GoalCard({
   const waitingForHistory = reviewRecent && (!recent.isSuccess || recent.isFetching || recent.isPaused);
   const enteredCents = readPlanMoney(amount);
   const match = reviewRecent && !waitingForHistory ? recent.data?.find((entry) =>
-    entry.amount_cents === enteredCents && Date.parse(entry.created_at) >= Date.now() - 24 * 60 * 60 * 1000) : undefined;
+    entry.amount_cents === enteredCents && Date.parse(entry.created_at) >= Date.now() - RECENT_SAVINGS_CONTRIBUTION_MS) : undefined;
   const reviewingRepeat = match && repeatId === match.id;
   const recordedAt = reviewingRepeat && contributionReview
     ? reportingTimestampFormatter(contributionReview.timeZone)(new Date(match.created_at)) : null;
@@ -576,8 +577,9 @@ function GoalCard({
           <Text className={GOAL_DETAIL}>Recording contributions is unavailable right now.</Text>
         ) : null}
         {receiptProblem ? <ErrorNotice message={receiptProblem} onRetry={() => { void checkContribution(); }} /> : null}
-        {goal.revision != null ? <SavingsContributionPlan goal={goal} revision={goal.revision} today={today}
-          active={active} visible={visible} disabled={disabled} renderActions={renderActions} /> : renderActions(false)}
+        {goal.revision != null && contributionReview ? <SavingsContributionPlan goal={goal} revision={goal.revision} today={today}
+          active={active} visible={visible} disabled={disabled} readRecent={contributionReview.onRecent}
+          renderActions={renderActions} /> : renderActions(false)}
         {contributionNotice && (!receipt || receipt.id !== contributionNotice.id) ? <Text accessibilityLiveRegion="polite" aria-live="polite" className="text-sm text-mint-800 dark:text-mint-200">
           {contributionNotice.reversed ? `This ${formatMoney(contributionNotice.cents)} contribution was already undone. No new entry was added.`
             : `${formatMoney(contributionNotice.cents)} contribution recorded.`}

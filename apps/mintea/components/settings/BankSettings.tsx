@@ -21,7 +21,7 @@ import { plaidExchangeReviewBusy, usePlaidExchangeReview, type PlaidExchangeRevi
 import { Button, Card, Divider, ErrorNotice, Field, Skeleton } from '../ui';
 import { PlaidConnectOptions, PlaidConnectionFeedback } from '../PlaidConnectOptions';
 import { LinkAccountButton } from '../PlaidLink';
-import { SimplefinBankOption, statementAccountGuidance } from '../PlaidLinkFailure';
+import { BankCoverageRequest, SimplefinBankOption, statementAccountGuidance } from '../PlaidLinkFailure';
 import { ConnectionDetail } from '../ConnectionHealth';
 import { RefreshFeedback, useAccountRefresh } from '../AccountRefresh';
 import { SettingsDisclosure, SettingsHeading, type SettingsPanelProps } from './SettingsLinks';
@@ -591,6 +591,7 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
           onPress={() => importStatement(importButton.current)} />
         <SimplefinBankOption ref={simplefinButton} allowManagement disabled={!canImport || !!exchangeReview || !!checkingExchange}
           onPress={() => importStatement(simplefinButton.current, simplefinImportHref)} />
+        <BankCoverageRequest />
       </Card>
     </View>
   );

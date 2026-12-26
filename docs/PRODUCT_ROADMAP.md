@@ -211,7 +211,7 @@ after changes to sign-in, navigation or saved drafts.
 | Read the exact charge | Activity can put a long amount on its own line. Each row’s accessible name includes the date. | At 320 pixels and at enlarged text sizes, check the sign, currency and cents. Compare two otherwise identical monthly charges. |
 | Get a removed account back | With no accounts left, open **Review removed accounts** above setup. In Accounts, review the counts and choose **Restore privately**. | Try Escape, then restore. Delay the account list. The confirmation should stay visible until the account can be opened. Check the audience and history after reload. |
 | Check a transfer before recording | Choose the source and destination, switch to Expense and return to Transfer. | Use a different purchase account in the same currency. Verify both original selections before recording. Check the two signed entries and confirm the purchase account stayed untouched. |
-| Try the sample | Cash flow shows spending after refunds by category. **Review unplanned purchase** opens the same charge from Budget and Cash flow. Returning to the sample Overview keeps sample edits. | Check Back and exit on a short phone. Categorize a charge and check that its category changes while total spending stays the same. |
+| Try the sample | Cash flow shows spending after refunds by category. **Review unplanned purchase** opens the same charge from Budget and Cash flow. Returning to the sample Overview keeps sample edits. | Check Back and exit on a short phone. Categorize a charge, then reopen it and choose **Restore original category**. Check that total spending, other edits and paid bills stay the same. |
 | Check a private PDF | Open **Receipts** to preview a saved PDF. On web, change pages, zoom or choose **Show text** when available. Downloading or sharing is a separate action. | Change accounts during loading. Check Back, a failed page retry and a scanned receipt without text. |
 | Return on a new phone | **Used Google on the web?** lets an existing reader set a Mintea password in an email-only build. **Resend confirmation** is available from sign-in. | Use the same verified email and check the household ID after sign-in. Open an older link, then the latest one. |
 | Review the first week | Before adding an account or tracking a bill, find **Weekly review** in Overview search or under **More → Money**. A named bill in Cash flow opens the matching due date. **Open Family** helps when nobody can share a goal yet. | Change a due date from a second session. Check the message and return path. Leave a goal draft open when a reader leaves. |
@@ -289,13 +289,26 @@ site and original database stay in place until the owner starts the
 [upgrade](RELEASE.md#start-the-initial-upgrade) after a verified restore.
 The free hosted project currently has no scheduled recovery copy. If an
 interrupted deployment leaves the backend without a published revision,
-the owner reviews recovery again before starting a retry.
+the owner reviews recovery again before starting a retry. Confirm that
+Vercel can publish the chosen Git revision before taking the database
+through the upgrade. [Release checks](PRODUCT_REVIEW.md#december-26-release-and-recovery-checks)
 
 **Public sign-up and recovery.** The hosted project still uses the restricted
 sender. Incoming support forwarding works separately. Verify the sending
 domain, [custom SMTP and account templates](../README.md#transactional-email),
 then test sign-up, reset, address changes and support replies outside the
 project team. The client now points to Help when the sender rejects delivery.
+
+**Bank exports with a statement heading.** When a bank puts its statement
+details before the column names, review the proposed header line before
+choosing the source and destination. Mintea keeps the original file line
+numbers. [Supported files](roadmap/P8-connectivity.md#multi-account-statement-import)
+
+**Avoid counting a deposit twice.** A scheduled contribution now checks
+the previous 24 hours for a matching amount. Review the time and choose
+**Skip this due date** if you already tracked the deposit. If the amount
+represents a second deposit, record it separately. This updates goal
+progress without moving money. [Contribution review](roadmap/P5-goals.md)
 
 **Consent and recovery.** Test savings setup requires distinct checking
 account names. After an unconfirmed SimpleFIN setup, check the provider and

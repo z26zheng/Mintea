@@ -19,6 +19,7 @@ import {
   parseTransactionCsvFile,
   parseCsvDate,
   planImport,
+  recoverTransactionCsvHeader,
   rowDateRange,
   suggestedCsvAmountSign,
   sumImportAmounts,
@@ -999,6 +1000,88 @@ test('delimiter detection starts with the first nonblank statement header and pr
   assert.equal(file.delimiter, ';');
   const result = buildImportRows(file.grid, detectColumns(file.grid[0]), { currency: 'EUR', lines: file.lines, amountSign: 'positive-outflow' });
   assert.deepEqual(result.rows.map(({ line, amountCents }) => [line, amountCents]), [[4, -1280]]);
+});
+
+test('statement header recovery keeps decimal commas, multiline descriptions and original line numbers', () => {
+  const file = [
+    '\uFEFFStatement for December',
+    'Account;"Checking account; 123456789"',
+    '',
+    'Date;Description;Amount (EUR)',
+    '2026-12-19;"Train\r\nticket";12,80',
+    '2026-12-20;Bookstore;24,50',
+  ].join('\r\n');
+  const recovered = recoverTransactionCsvHeader(file);
+  assert.deepEqual(recovered, {
+    headerLine: 4,
+    delimiter: ';',
+    lines: [4, 5, 7],
+    grid: [['Date', 'Description', 'Amount (EUR)'], ['2026-12-19', 'Train\r\nticket', '12,80'], ['2026-12-20', 'Bookstore', '24,50']],
+  });
+  const rows = buildImportRows(recovered.grid, detectColumns(recovered.grid[0]), {
+    lines: recovered.lines, currency: 'EUR', amountSign: 'positive-outflow',
+  }).rows;
+  assert.deepEqual(rows.map(({ line, amountCents }) => [line, amountCents]), [[5, -1280], [7, -2450]]);
+});
+
+test('statement dates and account references can precede a single identifiable header', () => {
+  for (const heading of ['Statement for June 1, 2026', 'Statement period: 01/06/2026 – 30/06/2026',
+    'Transactions for May through June 2026', 'Account: Checking ending in 3321', 'Account number: •••• 3321']) {
+    const escaped = heading.includes(',') ? '"' + heading + '"' : heading;
+    const recovered = recoverTransactionCsvHeader(escaped + '\nDate,Description,Amount\n2026-06-20,Tea,-1.85');
+    assert.equal(recovered?.headerLine, 2, heading);
+  }
+});
+
+test('statement header recovery keeps tab-delimited accounts and protected columns in review', () => {
+  const recovered = recoverTransactionCsvHeader([
+    'Account statement',
+    'Date\tDescription\tAmount\tCurrency\tAccount\tStatus',
+    '2026-12-19\tMarket\t-8.90\tUSD\tChecking\tPosted',
+    '2026-12-20\tBookstore\t-12.40\tUSD\tSavings\tPending',
+  ].join('\n'));
+  assert.equal(recovered?.delimiter, '\t');
+  const columns = detectColumns(recovered.grid[0]);
+  assert.deepEqual(recovered.lines, [2, 3, 4]);
+  assert.deepEqual(csvSourceAccounts(recovered.grid, columns).groups.map(({ label, count }) => [label, count]), [
+    ['Checking', 1], ['Savings', 1],
+  ]);
+  assert.equal(columns.status, 5);
+});
+
+test('statement header recovery is bounded and never skips data, duplicate headers or malformed quoting', () => {
+  const table = 'Date,Description,Amount\n2026-12-19,Train ticket,-12.80';
+  const semicolonTable = 'Date;Description;Amount\n2026-12-19;Train ticket;-12,80';
+  for (const [reason, file] of [
+    ['ordinary first header', table],
+    ['ordinary first header with blanks', `\n\n${table}`],
+    ['pending statement title', `Statement for pending transactions\n${table}`],
+    ['named currency in the title', `Statement for December in Swiss francs\n${table}`],
+    ['unit in account metadata', `Account,Swiss francs checking\n${table}`],
+    ['status in account metadata', `Account: Pending only\n${table}`],
+    ['free text in a balance', `Opening balance,24.00 euros\n${table}`],
+    ['unit in a statement period', `Statement period: October (pounds)\n${table}`],
+    ['the currency is only in the preamble', `Account currency,EUR\n${table}`],
+    ['a currency code in the title', `Statement for December (cad)\n${table}`],
+    ['a currency symbol on a balance', `Opening Balance,£62.00\n${table}`],
+    ['locale-specific transaction before the header', `2026-12-18;Market;-10,15\n${table}`],
+    ['date and amount before the header', `2026-12-18,-10.15\n${table}`],
+    ['transaction after metadata but before the header', `Account statement\n2026-12-18,Market,-10.15\n${semicolonTable}`],
+    ['two possible delimiters on the same header', 'Account statement\nDate,Description,Amount,Memo;Date;Description;Amount\n2026-12-19,Train ticket,-12.80,'],
+    ['repeated header', `Statement\n${table}\n${table}`],
+    ['second statement with a different delimiter', `Statement\n${table}\n${semicolonTable}`],
+    ['second statement with different columns of the same width', `Statement\n${table}\nDatum,Bezeichnung,Betrag\n2026-12-20,Markt,-5.00`],
+    ['malformed metadata quote', `Account,"Fictional checking\n${table}`],
+    ['header embedded in a quoted cell', `Account,"Fictional checking\n${table}\n"`],
+    ['malformed transaction quote', `Account statement\n${table}\n2026-12-20,"Bookstore,-12.40`],
+    ['conflicting status columns', 'Account statement\nDate,Description,Amount,Status,Transaction Status\n2026-12-19,Coffee,-4.00,Posted,Pending'],
+    ['metadata beyond the line bound', `${'\n'.repeat(16)}Account statement\n${table}`],
+    ['metadata beyond the character bound', `Statement for ${'x'.repeat(16_384)}\n${table}`],
+  ]) {
+    assert.equal(recoverTransactionCsvHeader(file), null, reason);
+  }
+  assert.deepEqual(parseTransactionCsvFile(table).lines, [1, 2]);
+  assert.equal(parseTransactionCsvFile(`Statement for December\n${semicolonTable}`).delimiter, ',');
 });
 
 test('synthetic Mint and Rocket Money-style exports retain account scope, refund direction and reviewed dates', () => {

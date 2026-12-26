@@ -10,9 +10,18 @@ reports and account access checks with web. Mintea is free. A visitor
 can use a fictional household before signing in. The demo has a reset
 action and never requests a bank login.
 
-At `92cde55d`, local iOS simulator and Android ARM64 Release builds
-passed signature and loopback configuration checks. The Android receipt
-test package compiled. Store upload files require separate signing.
+At `16911846`, local iOS simulator and Android ARM64 Release builds
+passed signature and loopback configuration checks. Both clients opened
+from their launcher icons, switched between fictional households and
+restarted signed out. All eleven Android instrumentation checks passed.
+Both platforms read a fictional receipt and retried the original upload
+after a simulated lost reply. Apple Vision and the Android reader each
+found three prices. Store upload files require separate signing.
+
+On December 26, the three native signup and recovery rules were prepared
+for Supabase. Saving them and checking the returns from a signed client
+remain open. Keep provider sign-in and verified email changes off on
+native until their separate return paths are ready.
 
 The development candidate includes Apple Card and other CSV files, OFX,
 QFX, QBO and CAMT.053 statement pickers, private Credit center scores and review dates, and

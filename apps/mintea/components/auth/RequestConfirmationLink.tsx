@@ -116,7 +116,9 @@ export function RequestConfirmationLink({ linkError, initialEmail = '', nativeHo
       {familyPaste ? <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
         After signing in, open Family → Join a family and paste your invitation again.
       </Text> : null}
-      {sent ? <AuthNotice readWithHeading={Boolean(headingNotice)}>{success}</AuthNotice> : null}
+      {sent || Platform.OS === 'web' ? (
+        <AuthNotice readWithHeading={Boolean(headingNotice)}>{sent ? success : ''}</AuthNotice>
+      ) : null}
       <AuthButton label={sendLabel} onPress={send} loading={busy} disabled={cooldown.seconds > 0} />
       <View className="items-center">
         <AuthTextButton label={backLabel} onPress={backToSignIn} />

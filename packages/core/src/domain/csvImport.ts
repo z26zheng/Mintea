@@ -304,9 +304,11 @@ export function detectColumns(header: string[]): ColumnMapping {
   return mapping;
 }
 
+const csvDelimiters = [',', ';', '\t'];
+
 function parseCsvWithDelimiter(text: string, matchesHeader?: (fields: string[]) => boolean) {
   const header = /^(?:[^\S\r\n]*(?:\r\n?|\n))*([^\r\n]*)/.exec(stripBom(text))?.[1] ?? '';
-  const candidates = [',', ';', '\t'].flatMap((delimiter) => {
+  const candidates = csvDelimiters.flatMap((delimiter) => {
     try {
       const fields = parseCsvFile(header, delimiter).grid[0] ?? [];
       return fields.length > 1 ? [{ delimiter, mapped: matchesHeader?.(fields) }] : [];
@@ -326,6 +328,101 @@ export function parseDelimitedCsvFile(text: string) {
 
 export function parseTransactionCsvFile(text: string) {
   return parseCsvWithDelimiter(text, (fields) => importColumnProblem(detectColumns(fields), fields) === null);
+}
+
+const statementTitle = /^(?:account statement|(?:bank )?statement|(?:account )?transaction (?:history|report)|transactions)$/i;
+const statementMonth = /^(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)$/i;
+
+function isStatementPeriod(value: string) {
+  // Accept common date and range formats without dropping arbitrary words
+  // that can change the status or unit of all transactions below the title.
+  if (!value || value.length > 90 || !/^[a-z0-9, ./\u2013\u2014-]+$/i.test(value)) return false;
+  const parts = value.split(/[^a-z0-9]+/i).filter(Boolean);
+  return parts.some((part) => /\d/.test(part) || statementMonth.test(part)) &&
+    parts.every((part) => /^\d{1,4}$/.test(part) || statementMonth.test(part) || /^(?:to|through)$/i.test(part));
+}
+
+function isStatementMetadata(cells: string[]) {
+  const [first, ...rest] = cells.map((cell) => cell.trim());
+  if (!first) return false;
+  const values = rest.filter(Boolean);
+  if (values.length > 1) return false;
+  if (!values.length) {
+    if (statementTitle.test(first)) return true;
+    const period = /^(?:(?:bank )?statement|transactions) for (.+)$/i.exec(first);
+    if (period) return isStatementPeriod(period[1]!);
+  }
+  const colon = first.indexOf(':');
+  if (values.length === 0 && colon === -1) return false;
+  const label = values.length ? first : first.slice(0, colon).trim();
+  const value = values[0] ?? first.slice(colon + 1).trim();
+  if (!value || value.length > 90) return false;
+  if (/^(?:statement (?:date|period)|date range|period(?: (?:start|end))?|start date|end date|generated(?: on)?)$/i.test(label)) {
+    return isStatementPeriod(value);
+  }
+  if (/^(?:opening|closing) balance$/i.test(label)) return /^[+-]?\d[\d, .-]*$/.test(value);
+  if (!/^account(?: (?:name|number|type))?$/i.test(label)) return false;
+  const words = value.split(/[\s;#.:/-]+/).filter(Boolean);
+  return words.length > 0 && words.every((part) =>
+    /^(?:checking|chequing|savings|current|credit|debit|card|account|private|personal|business|ending|in|[x*•\d]+)$/i.test(part));
+}
+
+function hasTransactionColumns(columns: ColumnMapping) {
+  const { date, description, amount, debit, credit } = columns;
+  return date !== undefined && description !== undefined && date !== description &&
+    [amount, debit, credit].some((column) => column !== undefined && column !== date && column !== description);
+}
+
+/** Recover one header after a short, recognizable statement preamble for explicit review. */
+export function recoverTransactionCsvHeader(text: string) {
+  const source = stripBom(text);
+  const firstLines = source.slice(0, 16_384).matchAll(/([^\r\n]*)(?:\r\n?|\n)/g);
+  let metadataRows = 0;
+  let headerLine = 0;
+  let selected: { delimiter: string; dateColumn: number } | undefined;
+
+  for (const [, line = ''] of firstLines) {
+    if (++headerLine > 16) return null;
+    if (!line.trim()) continue;
+    const interpretations = csvDelimiters.flatMap((delimiter) => {
+      try {
+        const cells = parseCsvFile(line, delimiter).grid[0] ?? [];
+        return [{ delimiter, cells, columns: detectColumns(cells) }];
+      } catch {
+        return [];
+      }
+    });
+    const headers = interpretations.filter(({ columns }) => hasTransactionColumns(columns));
+    if (headers.length) {
+      const [header] = headers;
+      if (!metadataRows || headers.length !== 1 || !header || importColumnProblem(header.columns, header.cells)) return null;
+      selected = { delimiter: header.delimiter, dateColumn: header.columns.date! };
+      break;
+    }
+    // A longer interpretation may contain transaction fields in a different delimiter.
+    // Check it before accepting a shorter interpretation of the same physical line.
+    const widest = Math.max(...interpretations.map(({ cells }) => cells.length));
+    if (!interpretations.length || interpretations.some(({ cells }) => cells.length === widest && !isStatementMetadata(cells))) return null;
+    metadataRows++;
+  }
+  if (!selected) return null;
+
+  const { dateColumn, delimiter } = selected;
+  try {
+    const { grid, lines } = parseCsvFile(text, delimiter);
+    const index = lines.indexOf(headerLine);
+    if (index !== metadataRows || index + 1 >= grid.length) return null;
+    if (grid.slice(0, index).some((row) => !isStatementMetadata(row))) return null;
+    const width = grid[index]!.length;
+    // Recovery requires one continuous transaction table. Another header or a
+    // section footer must never become a silently skipped transaction row.
+    for (const row of grid.slice(index + 1)) {
+      if (row.length !== width || !csvDatePattern.test(row[dateColumn]!.trim())) return null;
+    }
+    return { grid: grid.slice(index), lines: lines.slice(index), delimiter, headerLine };
+  } catch {
+    return null;
+  }
 }
 
 export type CsvSourceAccount = {

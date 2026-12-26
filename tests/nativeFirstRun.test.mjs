@@ -41,6 +41,7 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
   const focus = [];
   const accessibilityEvents = [];
   const headingLabels = [];
+  const liveNotices = [];
   const hiddenNotices = [];
   const animations = [];
   const scrolls = [];
@@ -177,7 +178,8 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
         onLayout?.({ nativeEvent: { layout: viewport } });
         return children;
       },
-      Text: ({ children, className, ref, accessibilityRole, accessibilityLabel }) => {
+      Text: ({ children, className, ref, accessibilityRole, accessibilityLabel, 'aria-live': live }) => {
+        if (live === 'polite') liveNotices.push(children);
         if (ref) ref.current = platform === 'web' ? { focus: empty } : accessibilityLabel ?? children;
         if (accessibilityRole === 'header') headingLabels.push(accessibilityLabel ?? children);
         classes.push(className);
@@ -318,6 +320,12 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
     module['./SampleBalanceCard'] = card;
   }
   if (path === sampleComponent || sampleRoute) {
+    // React gives GoalProjection its own hook list. Visiting Budget first
+    // must not make its progress bar width become the goal's date ref.
+    const runtime = require('react/jsx-runtime');
+    const withProjection = (render) => (type, ...args) => render(
+      type?.name === 'GoalProjection' ? isolated('goal projection', type) : type, ...args);
+    module['react/jsx-runtime'] = { ...runtime, jsx: withProjection(runtime.jsx), jsxs: withProjection(runtime.jsxs) };
     module['../../lib/sampleBudget'] = load('lib/sampleBudget.ts');
     module['../../lib/samplePreviewNavigation'] = load('lib/samplePreviewNavigation.ts', { './sample': sample });
     const billCalendar = load('components/BillCalendar.tsx', {
@@ -335,7 +343,7 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
   }
   const exports = load(path);
   return {
-    actions, tapTargets, fields, calls, links, classes, images, focus, animations, accessibilityEvents, scrolls, headingLabels, hiddenNotices,
+    actions, tapTargets, fields, calls, links, classes, images, focus, animations, accessibilityEvents, scrolls, headingLabels, hiddenNotices, liveNotices,
     listeners, browserListeners, frames,
     moveSampleScroll(y) { onSampleScroll({ nativeEvent: { contentOffset: { y } } }); },
     setActivityRowBounds(label, y, height) { activityRowBounds.set(label, { y, height }); },
@@ -367,6 +375,7 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
       classes.length = 0;
       images.length = 0;
       headingLabels.length = 0;
+      liveNotices.length = 0;
       hiddenNotices.length = 0;
       const Component = exports.LandingPage ?? exports.NativeSampleHousehold ?? exports.default;
       const markup = renderToStaticMarkup(createElement(Component, { configured, signedIn }));
@@ -1688,12 +1697,14 @@ test('an expired signup link can be resent by email with its family invitation i
   assert.notEqual(screen.actions.get('Go to sign in').disabled, true);
   assertAuthResources(screen, false);
   assert.deepEqual(requests.map((args) => args.slice(0, 2)), [['reader@example.test', invite]]);
+  assert.ok(screen.liveNotices.includes(''), 'the status region exists before the response');
   pending.resolve();
   await request;
 
   const inbox = screen.render();
   assert.match(inbox, /If this address still needs confirmation, look for a Mintea email\. Open the newest link in this browser\./);
   assert.doesNotMatch(inbox, /This link has expired/);
+  assert.equal(screen.liveNotices.filter((text) => /Open the newest link in this browser/.test(text)).length, 1);
   assert.equal(screen.actions.get('Resend in 60s').disabled, true);
   assertAuthResources(screen);
   await screen.fields.get('Email address').onSubmitEditing();
@@ -2168,6 +2179,46 @@ test('cash flow and budget can review an unplanned purchase in place without cha
   }
 });
 
+test('native demo restores an uncategorized purchase without resetting the budget, bills, or goal', () => {
+  for (const platform of ['ios', 'android']) {
+    const screen = view('components/sample/NativeSampleHousehold.tsx', {
+      platform, width: 320, fontScale: 2,
+      params: { section: 'budget', basket: '1', monthly: '80000', paid: 'music' },
+    });
+    const restoreLabel = 'Restore original category (Uncategorized)';
+    const pressMatching = (prefix) => [...screen.actions].find(([label]) => label?.startsWith(prefix))[1].onPress();
+    assert.match(screen.render(), /Room in planned categories\$781\.90/);
+    pressMatching('Groceries,');
+    screen.render();
+    screen.fields.get('Groceries limit (USD)').onChangeText('600.00');
+    screen.render();
+    screen.actions.get('Apply limit').onPress();
+    assert.match(screen.render(), /Room in planned categories\$831\.90/);
+    screen.actions.get('Back to Sample household').onPress();
+    screen.render();
+    screen.actions.get('Read the activity').onPress();
+    screen.render();
+    pressMatching('Cove Market,');
+    assert.match(screen.render(), /Current category · Groceries.*Restore original category \(Uncategorized\)/);
+    screen.actions.get(restoreLabel).onPress();
+    const notice = 'Cove Market restored to its original category, Uncategorized. $918.32 left in planned categories.';
+    assert.match(screen.render(), /June activity.*Cove Market restored to its original category, Uncategorized\. \$918\.32 left in planned categories\./);
+    assert.match(screen.focus.at(-1), /^Cove Market, .*Uncategorized/);
+    screen.render();
+    const announcements = screen.accessibilityEvents.filter(([event, text]) => event === 'announcement' && text === notice);
+    assert.deepEqual(announcements, platform === 'ios' ? [['announcement', notice, { queue: true }]] : []);
+
+    pressMatching('Cove Market,');
+    assert.doesNotMatch(screen.render(), /Restore original category/);
+    screen.actions.get('Back to June activity').onPress();
+    screen.render();
+    screen.actions.get('Back to Sample household').onPress();
+    assert.match(screen.render(), /\$918\.32 left in planned categories.*\$1,920\.99 still expected/);
+    pressMatching('Try a savings contribution,');
+    assert.match(screen.render(), /2 months at this pace/);
+  }
+});
+
 test('native sample Back follows cash flow and transaction drilldowns in order', () => {
   for (const platform of ['ios', 'android']) {
     let keyboardDismissals = 0;
@@ -2231,6 +2282,11 @@ test('returning from a native sample transaction restores the same scrolled row'
     assert.deepEqual(screen.scrolls.at(-1), { y: 1052, animated: false });
     assert.match(screen.focus.at(-1), /^Clover Cinema, .*Dining/);
     if (platform === 'ios') assert.match(screen.accessibilityEvents.at(-1)[1], /^Clover Cinema categorized as Dining/);
+    press('Clover Cinema,');
+    assert.match(screen.render(), /Restore original category \(Subscriptions\)/);
+    press('Restore original category (Subscriptions)');
+    assert.match(screen.render(), /Clover Cinema restored to its original category, Subscriptions\./);
+    assert.match(screen.focus.at(-1), /^Clover Cinema, .*Subscriptions/);
     assert.deepEqual(screen.calls, []);
   }
 });

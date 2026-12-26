@@ -38,7 +38,7 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch' && inputs.backend_preflight &&
       github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
-      github.ref_type == 'branch' && (github.ref_protected || github.ref == 'refs/heads/codex/mintea-free-release')
+      github.ref_type == 'branch' && github.ref_protected && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:

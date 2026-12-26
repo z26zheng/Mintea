@@ -50,11 +50,14 @@ const charges: [number, string, number, string, 'card' | 'checking'][] = [
   [1, 'Apartment rent', -185_000, 'Rent', 'checking'],
 ];
 
-export function sampleRows(assignments: Readonly<Record<string, string>> = {}): RecentRow[] {
+type SampleRow = RecentRow & { originalCategory: string };
+
+export function sampleRows(assignments: Readonly<Record<string, string>> = {}): SampleRow[] {
   return charges.map(([day, name, amountCents, category, account], index) => {
     const id = String(index + 1);
     return {
       id, name, category: category === 'Paycheck' ? category : assignments[id] ?? category,
+      originalCategory: category,
       amountCents, currency: 'USD', account: account === 'card' ? 'Rewards card' : 'Everyday checking',
       date: `2026-06-${String(day).padStart(2, '0')}`,
     };
@@ -106,6 +109,16 @@ export function createSampleEdits(monthly?: unknown): {
 }
 
 export type SampleEdits = ReturnType<typeof createSampleEdits>;
+
+export function changeSampleCategory(assignments: SampleEdits['assignments'], row: SampleRow, category: string) {
+  if (row.originalCategory === 'Paycheck' || category === 'Paycheck' ||
+      category === (assignments[row.id] ?? row.originalCategory)) return assignments;
+  const updated = { ...assignments };
+  if (category === row.originalCategory) delete updated[row.id];
+  else updated[row.id] = category;
+  return updated;
+}
+
 export type SampleStory = 'budget' | 'bills' | 'goal';
 export const samplePurchase = sampleRows().find((row) => row.category === 'Uncategorized')!;
 

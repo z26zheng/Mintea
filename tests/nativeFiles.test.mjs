@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import test from 'node:test';
+import { setImmediate as nextTurn } from 'node:timers/promises';
 import { checkFileSize, checkedCsv, MAX_CSV_BYTES, ownsPickerCopy, receiptFormat, shareOptions } from '../apps/mintea/lib/filePolicy.ts';
 import { assistedBillRequestFile } from '../packages/core/src/domain/assistedBills.ts';
 import { MAX_RECEIPT_PASTE_CHARS, MAX_RECEIPT_PASTE_LINES, readReceiptPaste } from '../packages/core/src/domain/splits.ts';
@@ -240,6 +241,29 @@ test('OCR joins aligned labels and prices while leaving ambiguous amounts to rec
   for (const response of [[{ ...region('Tea'), x: Infinity }], Array(301).fill(region('Tea')), [region('a'.repeat(16_001))]]) {
     assert.throws(() => receiptTextFromRegions(response), /Could not read item prices/);
   }
+});
+
+test('native receipt regions retain exact amounts with nonbreaking thousands separators', () => {
+  const text = receiptTextFromRegions([
+    region(' Monitor\t1\u202f234,56 EUR '),
+    region('2\u00a0345,67 EUR', 0.8, 0.2),
+    region('Printer', 0.1, 0.2),
+    region('Cable 12\u00a034,56 EUR', 0.1, 0.3),
+    region('Paper 1\u202f\u202f234,56 EUR', 0.1, 0.4),
+    region('Supplies 1', 0.1, 0.5),
+    region('234,56 EUR', 0.8, 0.5),
+  ]);
+  const review = readReceiptPaste(text, 'EUR');
+
+  assert.deepEqual(review.items, [
+    { line: 1, name: 'Monitor', price: '1234.56', confirmSymbol: false },
+    { line: 2, name: 'Printer', price: '2345.67', confirmSymbol: false },
+  ]);
+  assert.deepEqual(review.excluded, [
+    { line: 3, text: 'Cable 12\u00a034,56 EUR', reason: 'unclear' },
+    { line: 4, text: 'Paper 1\u202f\u202f234,56 EUR', reason: 'unclear' },
+    { line: 5, text: 'Supplies 1 234,56 EUR', reason: 'unclear' },
+  ]);
 });
 
 test('receipt recognition receives only bounded JPEG or PNG bytes on the native bridge', async () => {
@@ -564,6 +588,197 @@ test('a captured receipt drops the original picker copy and both temporary JPEGs
   assert.equal(device.photoCalls[1][0], 'camera');
   assert.deepEqual(released, ['thumbnail', 'thumbnail context', 'image', 'source context']);
   assert.ok(![original, rendered, thumb].some((uri) => device.storage.has(uri)));
+});
+
+test('a canceled native photo picker still owns its request, and Files can be used in the meantime', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const nativePicker = Promise.withResolvers();
+  const photo = root + 'ImagePicker/f30def12-a7a6-4b91-a954-efdd12345678.jpg';
+  const document = root + 'DocumentPicker/f30def12-a7a6-4b91-a954-efdd12345678.pdf';
+  const selection = { canceled: false, assets: [{ uri: photo, width: 400, height: 300, type: 'image' }] };
+  let decodes = 0;
+  t.after(async () => {
+    nativePicker.resolve(selection);
+    await nextTurn();
+    delete device.photoCalls;
+    delete device.photoPicker;
+    delete device.manipulate;
+    device.storage.delete(photo);
+    device.storage.delete(document);
+  });
+  device.photoCalls = [];
+  device.photoPicker = nativePicker.promise;
+  device.manipulate = () => { decodes++; throw new Error('Unexpected decode'); };
+  device.storage.set(photo, 'temporary photo');
+  const cancel = new AbortController();
+  let returned = false;
+  const picking = pickReceiptFile('photos', undefined, cancel.signal).finally(() => { returned = true; });
+  t.mock.timers.tick(60_000);
+  await nextTurn();
+  assert.equal(returned, false);
+  cancel.abort();
+  assert.equal(await picking, null);
+  await assert.rejects(pickReceiptFile('photos'), /still finishing/);
+  await assert.rejects(pickReceiptFile('camera'), /still finishing/);
+  assert.deepEqual(device.photoCalls.map(([source]) => source), ['photos']);
+
+  choose(document, new TextEncoder().encode('%PDF-1.7\n'), 'application/pdf', 'receipt.pdf');
+  assert.equal((await pickReceiptFile()).contentType, 'application/pdf');
+  nativePicker.resolve(selection);
+  await nextTurn();
+  assert.equal(device.storage.has(photo), false);
+  assert.equal(decodes, 0);
+  device.photoPicker = { canceled: true };
+  assert.equal(await pickReceiptFile('photos'), null);
+  assert.deepEqual(device.photoCalls.map(([source]) => source), ['photos', 'photos']);
+});
+
+test('photo preparation times out after selection and releases the late image without encoding it', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const render = Promise.withResolvers();
+  const original = root + 'ImagePicker/f30def12-a7a6-4b91-a954-efdd12345678.jpg';
+  const releases = [];
+  const image = { release: () => releases.push('image'), saveAsync: () => { releases.push('encode'); } };
+  t.after(async () => {
+    render.resolve(image);
+    await nextTurn();
+    delete device.photoCalls;
+    delete device.photoPicker;
+    delete device.manipulate;
+    device.storage.delete(original);
+  });
+  device.storage.set(original, 'temporary photo');
+  device.photoCalls = [];
+  device.photoPicker = { canceled: false, assets: [{ uri: original, width: 400, height: 300 }] };
+  device.manipulate = () => ({ renderAsync: () => render.promise, release: () => releases.push('context') });
+  const picking = pickReceiptFile('photos');
+  const expired = assert.rejects(picking, /Preparing the receipt took too long/);
+  await nextTurn();
+  t.mock.timers.tick(30_000);
+  await expired;
+  assert.equal(device.storage.has(original), true);
+  assert.deepEqual(releases, []);
+
+  device.photoPicker = { canceled: true };
+  assert.equal(await pickReceiptFile('photos'), null);
+  render.resolve(image);
+  await nextTurn();
+  assert.equal(device.storage.has(original), false);
+  assert.deepEqual(releases, ['image', 'context']);
+});
+
+test('canceling during native JPEG encoding removes the late picker and JPEG copies', async (t) => {
+  const encode = Promise.withResolvers();
+  const encoding = Promise.withResolvers();
+  const original = root + 'ImagePicker/f30def12-a7a6-4b91-a954-efdd12345678.jpg';
+  const rendered = root + 'ImageManipulator/f30def12-a7a6-4b91-a954-efdd12345679.jpg';
+  const releases = [];
+  t.after(async () => {
+    encode.resolve({ uri: rendered });
+    await nextTurn();
+    delete device.photoCalls;
+    delete device.photoPicker;
+    delete device.manipulate;
+    device.storage.delete(original);
+    device.storage.delete(rendered);
+  });
+  device.storage.set(original, 'temporary photo');
+  device.photoCalls = [];
+  device.photoPicker = { canceled: false, assets: [{ uri: original, width: 400, height: 300 }] };
+  device.manipulate = (source) => {
+    assert.equal(source, original);
+    return {
+      async renderAsync() {
+        return { release: () => releases.push('image'), saveAsync: () => { encoding.resolve(); return encode.promise; } };
+      },
+      release: () => releases.push('context'),
+    };
+  };
+  const cancel = new AbortController();
+  const picking = pickReceiptFile('photos', undefined, cancel.signal);
+  await encoding.promise;
+  cancel.abort();
+  assert.equal(await picking, null);
+  device.storage.set(rendered, 'late JPEG');
+  encode.resolve({ uri: rendered });
+  await nextTurn();
+  assert.deepEqual(releases, ['image', 'context']);
+  assert.ok(!device.storage.has(original) && !device.storage.has(rendered));
+});
+
+test('a slow optional thumbnail leaves a valid receipt ready and cleans up when it finishes', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const preview = Promise.withResolvers();
+  const original = root + 'ImagePicker/f30def12-a7a6-4b91-a954-efdd12345678.jpg';
+  const rendered = root + 'ImageManipulator/f30def12-a7a6-4b91-a954-efdd12345679.jpg';
+  const thumb = root + 'ImageManipulator/f30def12-a7a6-4b91-a954-efdd12345670.jpg';
+  const jpeg = Uint8Array.of(0xff, 0xd8, 0xff, 0xe0);
+  const releases = [];
+  t.after(async () => {
+    preview.resolve({ uri: thumb });
+    await nextTurn();
+    delete device.photoCalls;
+    delete device.photoPicker;
+    delete device.manipulate;
+    for (const uri of [original, rendered, thumb]) device.storage.delete(uri);
+  });
+  device.storage.set(original, 'temporary photo');
+  device.photoCalls = [];
+  device.photoPicker = { canceled: false, assets: [{ uri: original, width: 400, height: 300 }] };
+  const image = { width: 400, height: 300, release: () => releases.push('image'),
+    async saveAsync() { device.storage.set(rendered, jpeg); return { uri: rendered }; } };
+  device.manipulate = (source) => source === original ? {
+    async renderAsync() { return image; },
+    release: () => releases.push('context'),
+  } : {
+    resize() {},
+    async renderAsync() {
+      return { release: () => releases.push('thumbnail'), saveAsync: () => preview.promise };
+    },
+    release: () => releases.push('thumbnail context'),
+  };
+  const picking = pickReceiptFile('photos');
+  await nextTurn();
+  t.mock.timers.tick(2_000);
+  const picked = await picking;
+  assert.deepEqual(new Uint8Array(picked.file), jpeg);
+  assert.equal(picked.thumbnail, undefined);
+  assert.deepEqual(releases, ['context']);
+  assert.ok(!device.storage.has(original) && !device.storage.has(rendered));
+  device.storage.set(thumb, 'late thumbnail');
+  preview.resolve({ uri: thumb, base64: 'late-preview' });
+  await nextTurn();
+  assert.deepEqual(releases, ['context', 'thumbnail', 'thumbnail context', 'image']);
+  assert.equal(device.storage.has(thumb), false);
+});
+
+test('a canceled document read allows a new file while the old copy awaits cleanup', async (t) => {
+  const read = Promise.withResolvers();
+  const original = root + 'DocumentPicker/f30def12-a7a6-4b91-a954-efdd12345678.pdf';
+  const replacement = root + 'DocumentPicker/f30def12-a7a6-4b91-a954-efdd12345679.pdf';
+  const pdf = new TextEncoder().encode('%PDF-1.7\n');
+  t.mock.method(File.prototype, 'bytes', function () {
+    return this.uri === original ? read.promise : Promise.resolve(device.storage.get(this.uri));
+  });
+  t.after(async () => {
+    read.resolve(pdf);
+    await nextTurn();
+    device.storage.delete(original);
+    device.storage.delete(replacement);
+  });
+  choose(original, pdf, 'application/pdf', 'first.pdf');
+  const cancel = new AbortController();
+  const picking = pickReceiptFile('file', undefined, cancel.signal);
+  await nextTurn();
+  cancel.abort();
+  assert.equal(await picking, null);
+  assert.equal(device.storage.has(original), true);
+  choose(replacement, pdf, 'application/pdf', 'second.pdf');
+  assert.equal((await pickReceiptFile()).name, 'second.pdf');
+  assert.equal(device.storage.has(replacement), false);
+  read.resolve(pdf);
+  await nextTurn();
+  assert.equal(device.storage.has(original), false);
 });
 
 test('the camera never prompts when permission is blocked and rechecks on a later explicit attempt', async (t) => {

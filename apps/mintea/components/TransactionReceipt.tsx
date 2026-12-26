@@ -1,5 +1,5 @@
 import { Activity, useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { AccessibilityInfo, AppState, Image, Linking, Platform, Text, View } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, AppState, Image, Linking, Platform, Text, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useIsFocused, useNavigation } from 'expo-router';
 import { randomUUID } from 'expo-crypto';
@@ -88,7 +88,7 @@ type ScanScope = {
 type ReceiptUploadAttempt = { kind: 'upload'; selection: StagedReceipt; scope: ScanScope; controller: AbortController };
 type ReceiptScanCategoryStatus = { message: string; onRetry?: () => void };
 type ScanSession = ScanScope & { ticket: number; preview?: ReceiptPreview };
-type LocalWork = { kind: 'choose' | 'scan' } | ReceiptUploadAttempt;
+type LocalWork = { kind: 'choose'; controller: AbortController } | { kind: 'scan' } | ReceiptUploadAttempt;
 type DiscardIntent = 'close' | 'receipt' | 'review';
 type ReceiptPreview = { kind: 'preview'; receipt: TransactionReceiptRow; file: Blob; scope: ScanScope };
 type ReceiptRemoval = { kind: 'remove'; receipt: TransactionReceiptRow; outcome?: 'processing' | 'present' | 'unknown' };
@@ -551,7 +551,7 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
   uploadableFile.current = canUpload && adding && !busy && !discard && picked ? { selection: picked, retired } : null;
   const uploadError = receiptUploadError != null ? receiptUploadFailure(receiptUploadError, offline, reviewIsCurrent, retired) : null;
   const error = fileError ?? (reviewIsCurrent ? null : uploadError) ?? open.error?.message ?? share.error?.message ?? rename.error?.message;
-  const progress = scanning ? 'Reading item prices on this device…' : choosing ? 'Preparing your selection…' : uploading ? 'Uploading receipt…' :
+  const progress = scanning ? 'Reading item prices on this device…' : uploading ? 'Uploading receipt…' :
     open.isPending ? 'Opening receipt…' : share.isPending ? 'Preparing receipt to share…' :
       remove.isPending ? (remove.variables?.checkOnly ? 'Checking removal status…' : 'Removing receipt…')
         : rename.isPending ? 'Saving description…' : notice;
@@ -598,7 +598,7 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
 
   async function choose(source: ReceiptSource = 'file') {
     if (localWork.current || busy) return;
-    const work: LocalWork = { kind: 'choose' };
+    const work: LocalWork = { kind: 'choose', controller: new AbortController() };
     localWork.current = work;
     setChoosing(true);
     clearActionErrors();
@@ -609,7 +609,7 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
       return mounted.current && AppState.currentState === 'active' && (!access || access.status === 'ready') ? 'ready' : 'waiting';
     };
     try {
-      const file = await pickReceiptFile(source, cameraState);
+      const file = await pickReceiptFile(source, cameraState, work.controller.signal);
       if (file && localWork.current === work && (source !== 'camera' || cameraScopeMatches(scanScope))) {
         setPicked({ ...file, requestId: randomUUID(), transactionId, sessionScope });
       }
@@ -658,9 +658,11 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
   }
 
   function cancelLocalWork() {
-    if (localWork.current?.kind === 'scan') retireScan();
-    else if (localWork.current?.kind === 'choose') {
+    const work = localWork.current;
+    if (work?.kind === 'scan') retireScan();
+    else if (work?.kind === 'choose') {
       localWork.current = null;
+      work.controller.abort();
       setChoosing(false);
     }
   }
@@ -777,10 +779,23 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
         retireScan();
         reviewTarget.onApply(items);
       }} />
+  ) : choosing ? (
+    <ReceiptDialogContent key="preparing">
+      <View className="gap-2">
+        <View className="min-w-0 flex-row items-center gap-3">
+          <ActivityIndicator size="small" color={colors.accent} aria-hidden accessible={false} />
+          <Text accessibilityLiveRegion="polite" aria-live="polite" className={`min-w-0 flex-1 ${title}`}>Preparing your selection…</Text>
+        </View>
+        <Text className={detail}>Mintea uploads the file only when you choose Save receipt. If this takes too long, cancel and try another file.</Text>
+      </View>
+      <ReceiptEntryControl>
+        <Button label="Cancel selection" variant="secondary" onPress={cancelLocalWork} />
+      </ReceiptEntryControl>
+    </ReceiptDialogContent>
   ) : (
     <ReceiptDialogContent key={adding ? (picked ? 'file' : 'choose') : panel?.kind ?? 'gallery'} primaryAction={primaryAction}>
-      {choosing || scanning ? <ReceiptEntryControl>
-        <Button label={choosing ? 'Cancel selection' : 'Cancel reading'} variant="secondary" onPress={cancelLocalWork} />
+      {scanning ? <ReceiptEntryControl>
+        <Button label="Cancel reading" variant="secondary" onPress={cancelLocalWork} />
       </ReceiptEntryControl> : null}
       {offline ? <ErrorNotice message={adding ? 'You can choose a receipt now. Reconnect to save it.' : 'Reconnect to check your receipts.'} /> : null}
       {!adding && offline ? (canAttach ? <Button label="Choose a receipt" variant="secondary" disabled={busy}
@@ -894,7 +909,7 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
                 <Button label="Choose a file" variant="secondary" disabled={busy} onPress={() => { void choose(); }} />
               </>
             )}
-            {!choosing && !scanning ? <Button label="Cancel" variant="ghost" disabled={busy} onPress={() => {
+            {!scanning ? <Button label="Cancel" variant="ghost" disabled={busy} onPress={() => {
               if (picked) setDiscard('receipt');
               else { clearActionErrors(); setAdding(false); }
             }} /> : null}

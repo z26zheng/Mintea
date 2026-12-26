@@ -14,6 +14,7 @@ import {
   listUnreadSavingsContributions,
   queryKeys,
   readCashFlowScenarios,
+  RECENT_SAVINGS_CONTRIBUTION_MS,
   recordReviewedSavingsContribution,
   reverseReviewedSavingsContribution,
   syncedSavingsGoalsKey,
@@ -312,7 +313,7 @@ export function usePlanningWorkspace({ reviewContributions = false } = {}) {
           fetchReviewedSavingsContributions(client, { userId, householdId }, { id, revision }, timeout),
         'Couldn’t check recent contributions.');
         requireCalendar();
-        const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+        const cutoff = Date.now() - RECENT_SAVINGS_CONTRIBUTION_MS;
         return entries.filter((entry) => Date.parse(entry.created_at) >= cutoff);
       },
       findContribution: async (id: string, cents: number, request: string) => {

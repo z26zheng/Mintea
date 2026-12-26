@@ -11,7 +11,7 @@ import {
 } from '@mintea/core';
 
 import {
-  createSampleEdits, sampleAccounts, sampleBills, sampleBillSummary, sampleCashFlow, sampleDate, sampleGoal,
+  changeSampleCategory, createSampleEdits, sampleAccounts, sampleBills, sampleBillSummary, sampleCashFlow, sampleDate, sampleGoal,
   sampleLimits, sampleRows, sampleSpending, sampleStoryEdits, sampleSummary, toggleSampleBill,
 } from '../../lib/sample';
 import { sampleCategoryNotice, sampleLimitProjection, sampleSpentAgainstLimit } from '../../lib/sampleBudget';
@@ -329,6 +329,13 @@ export function NativeSampleHousehold({ configured, signedIn, authPending = fals
     go('review');
   }
 
+  function categorize(category: string) {
+    const updated = changeSampleCategory(assignments, selected, category);
+    if (updated === assignments) return;
+    setEdits((current) => ({ ...current, assignments: changeSampleCategory(current.assignments, selected, category) }));
+    go(reviewFrom, sampleCategoryNotice(selected.name, category, sampleSpending(sampleRows(updated), limits), category === selected.originalCategory));
+  }
+
   function openActivity() {
     setActivityFrom(page === 'report' ? 'report' : 'overview');
     go('activity');
@@ -511,6 +518,10 @@ export function NativeSampleHousehold({ configured, signedIn, authPending = fals
               </View>
               {selected.category === 'Paycheck' ? <Text className={detail}>This paycheck counts toward June income.</Text> : (
                 <View className="gap-2">
+                  {selected.category !== selected.originalCategory ? (
+                    <Button label={`Restore original category (${selected.originalCategory})`} variant="secondary" className="self-start"
+                      onPress={() => categorize(selected.originalCategory)} />
+                  ) : null}
                   <View className="gap-0.5">
                     <Text accessibilityRole="header" aria-level={2} className={title}>Choose a category</Text>
                     <Text className={detail}>Each row shows June spending if you choose it.</Text>
@@ -526,11 +537,7 @@ export function NativeSampleHousehold({ configured, signedIn, authPending = fals
                         <Pressable key={category} accessibilityRole="button"
                           accessibilityLabel={`${category}, ${current ? 'current category' : 'after applying'}, ${status}`}
                           accessibilityState={{ selected: current, disabled: current }} disabled={current}
-                          onPress={() => {
-                            const updated = { ...assignments, [selected.id]: category };
-                            setEdits((previous) => ({ ...previous, assignments: { ...previous.assignments, [selected.id]: category } }));
-                            go(reviewFrom, sampleCategoryNotice(selected.name, category, sampleSpending(sampleRows(updated), limits)));
-                          }}
+                          onPress={() => categorize(category)}
                           className={`min-h-[58px] flex-row items-center gap-3 px-3.5 py-2.5 ${ring} ${index ? 'border-t border-ink-100 dark:border-ink-800' : ''} ${current ? 'bg-mint-50 dark:bg-mint-950' : 'active:bg-mint-50 dark:active:bg-ink-800'}`}>
                           <View className="h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-mint-50 dark:bg-ink-800">
                             <Ionicons name={categoryIcons[category] ?? 'pricetag-outline'} color={colors.accent} size={17} accessible={false} />

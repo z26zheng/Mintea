@@ -6,6 +6,7 @@ import { MutationObserver, onlineManager, QueryClient } from '@tanstack/react-qu
 import ts from 'typescript';
 import { accountTypeLabels } from '../apps/mintea/lib/accountDisambiguation.ts';
 import { simplefinAccessLabel, simplefinImportHref } from '../apps/mintea/lib/bankConnectionNavigation.ts';
+import { getPublicSupportContact } from '../apps/mintea/lib/publicResources.ts';
 import { allowsSimplefinActivity } from '../apps/mintea/lib/simplefin.ts';
 import { bankReviewStatus } from '../apps/mintea/components/settings/bankReviewState.ts';
 import { sameSettingsConnection } from '../apps/mintea/components/settings/settingsDrafts.ts';
@@ -13,7 +14,7 @@ import * as mutations from '../apps/mintea/components/settings/settingsMutations
 import * as deadlines from '../apps/mintea/lib/requestDeadline.ts';
 import { assessConnection } from '../packages/core/src/domain/connectionHealth.ts';
 
-function bankAction(file, component, platform = 'web') {
+function bankAction(file, component, platform = 'web', support = {}) {
   const source = readFileSync(new URL(`../apps/mintea/components/settings/${file}.tsx`, import.meta.url), 'utf8');
   const { outputText } = ts.transpileModule(`${source}\nexport { ${component} };`, {
     compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
@@ -135,13 +136,16 @@ function bankAction(file, component, platform = 'web') {
   new Function('exports', 'require', failureSource)(failure, (name) => ({
     './ui': modules['../ui'],
     '../lib/bankConnectionNavigation': { simplefinAccessLabel, simplefinImportHref },
+    '../lib/publicResources': { getPublicSupportContact: () => getPublicSupportContact(support) },
     '../lib/simplefin': { allowsSimplefinActivity },
   })[name] ?? modules[name] ?? {});
   modules['../PlaidLinkFailure'] = failure;
   const loaded = {};
   new Function('exports', 'require', outputText)(loaded, (name) => modules[name] ?? {});
   function find(tree, type, label) {
-    if (tree?.type === failure.SimplefinBankOption) return find(failure.SimplefinBankOption(tree.props), type, label);
+    if (tree?.type === failure.SimplefinBankOption || tree?.type === failure.BankCoverageRequest) {
+      return find(tree.type(tree.props), type, label);
+    }
     if (tree?.type === type && (!label || tree.props.label === label || tree.props.accessibilityLabel === label ||
       tree.props.children === label)) return tree.props;
     for (const child of [tree?.props?.children ?? []].flat(Infinity)) {
@@ -336,6 +340,21 @@ test('Bank Settings keeps saved SimpleFIN management on native and identifies pa
     assert.equal(bank.find(props, 'Button', label).disabled, true);
     button.onPress();
     assert.deepEqual(bank.routes.map(([href]) => href), [simplefinImportHref]);
+    bank.queryClient.clear();
+  }
+});
+
+test('Bank Settings puts free imports beside the optional coverage draft when support is configured', () => {
+  for (const platform of ['ios', 'android', 'web']) {
+    const email = 'support@example.test';
+    const bank = bankAction('BankSettings', 'BankSettings', platform, { publisherName: 'Fixture Publisher', email });
+    bank.reads.set('profile', { isSuccess: true, data: { id: 'reader', household_id: 'household' } });
+    bank.reads.set('plaid-items', { isSuccess: true, isFetchedAfterMount: true, data: [], refetch() {} });
+    const props = { topic: 'connect', phoneDrafts: {} };
+    assert.equal(bank.find(props, 'Button', 'Import statements').variant, 'secondary');
+    assert.equal(bank.find(props, 'Button', 'Prepare bank coverage email').variant, 'ghost');
+    assert.equal(bank.find(props, 'Text', email).selectable, true);
+    assert.deepEqual(bank.routes, []);
     bank.queryClient.clear();
   }
 });

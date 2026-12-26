@@ -128,7 +128,7 @@ function gallery({ initiallyAdding = false, read, chooseFile, prepare = async ()
       useSyncExternalStore: (_subscribe, snapshot) => snapshot(),
     },
     'react/jsx-runtime': jsxRuntime,
-    'react-native': { AppState, AccessibilityInfo: { sendAccessibilityEvent() {} }, Linking: { openSettings },
+    'react-native': { AppState, ActivityIndicator: 'ActivityIndicator', AccessibilityInfo: { sendAccessibilityEvent() {} }, Linking: { openSettings },
       Image: 'Image', Platform: { OS: platform }, Text: 'Text', View: 'View' },
     '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Icon' },
     'expo-router': { useNavigation: () => navigation, useIsFocused: () => focused },
@@ -1578,6 +1578,36 @@ test('an interrupted native receipt read releases the staged file for retry befo
       assert.equal(view.render(target)('ReceiptPasteReview').initialScannedText, teaScan.text);
       assert.equal(scans.length, 2);
     }
+  }
+});
+
+test('while preparing a receipt the only body action cancels without uploading or applying a late result', async () => {
+  for (const [platform, label] of [['ios', 'Choose a photo'], ['android', 'Take a photo'], ['web', 'Choose a file']]) {
+    const choice = Promise.withResolvers();
+    let signal;
+    const view = gallery({ platform, initiallyAdding: true, chooseFile: (_source, _cameraState, cancelSignal) => {
+      signal = cancelSignal;
+      return choice.promise;
+    } });
+    view.connect();
+    view.render()('Button', label).onPress();
+    const preparing = view.render();
+    const body = renderedElements(preparing('ReceiptDialogContent').children);
+    assert.equal(preparing.entryControl(), 'Cancel selection');
+    assert.deepEqual(body.filter(({ type }) => type === 'Button').map(({ props }) => props.label), ['Cancel selection']);
+    assert.equal(preparing('ReceiptDialogContent').primaryAction, undefined);
+    assert.equal(preparing('ActivityIndicator').accessible, false);
+    assert.ok(body.some(({ props }) => props.accessibilityLiveRegion === 'polite' && props.children === 'Preparing your selection…'));
+    assert.ok(body.some(({ props }) => String(props.children).includes('only when you choose Save receipt')));
+    assert.equal(signal.aborted, false);
+    preparing('Button', 'Cancel selection').onPress();
+    assert.equal(signal.aborted, true);
+    choice.resolve(view.chosen);
+    await flush();
+    const restored = view.render();
+    assert.equal(restored('Button', label).disabled, false);
+    assert.equal(restored('Button', 'Save receipt'), undefined);
+    assert.equal(view.calls.some(([action]) => action === 'upload'), false);
   }
 });
 

@@ -14,6 +14,8 @@ export type GuideTopic = {
   creditReportLinkLabel?: string;
 };
 
+const bankCoverageHelp = 'When Mintea’s support address is configured, Settings → Banks → Can’t find your bank? offers Prepare bank coverage email. Fill in the institution’s public name, country or market, and account type in your email app. Review the draft before sending and leave out personal financial details.';
+
 const help: readonly GuideTopic[] = [
   {
     id: 'manual', group: 'Getting started', title: 'Can I start without a bank connection?',
@@ -43,6 +45,7 @@ const help: readonly GuideTopic[] = [
     paragraphs: [
       'Download a CSV, OFX, QFX, QBO or CAMT.053 statement from your bank and choose Import transactions. File imports are free. Choose the existing account that matches the statement, or add a manual account if it’s missing.',
       'Review the transactions and possible duplicates before importing. If you already subscribe to the separate paid SimpleFIN Bridge service, you can check whether it’s available in Import.',
+      bankCoverageHelp,
     ], command: 'import',
   },
 
@@ -518,7 +521,7 @@ export const guides = { help, privacy };
 const connectionManagementGuides = {
   help: help.map((entry) => {
     if (entry.id === 'unsupported-bank') return { ...entry, paragraphs: [
-      entry.paragraphs[0]!, 'Review the transactions and possible duplicates before importing.',
+      entry.paragraphs[0]!, 'Review the transactions and possible duplicates before importing.', bankCoverageHelp,
     ] };
     if (entry.id === 'simplefin') return { ...entry, title: 'How do I manage existing SimpleFIN access?', paragraphs: [
       'Statement files are free to import. To check saved SimpleFIN access, open Import and choose Manage SimpleFIN connection.',
