@@ -354,8 +354,13 @@ test('contribution activity uses each journal entry’s own recorded timestamp a
 
   const decisions = [{ contribution_id: 'one', due_on: '2028-01-31' }];
   assert.deepEqual(await fetchReviewedSavingsContributionActivity(clientFor({ decisions }), scope, selected, signal), expected);
-  assert.deepEqual(await fetchReviewedSavingsContributionActivity(clientFor({ error: { code: 'PGRST205' } }), scope, selected, signal),
-    expected.map((row) => ({ ...row, dueOn: null })));
+  const plannedFirst = historyRows.map((row) => ({ ...row, can_reverse: row.id === recurring.id }));
+  assert.deepEqual(await fetchReviewedSavingsContributionActivity(clientFor({ decisions, rows: plannedFirst }), scope, selected, signal),
+    expected.map((row) => ({ ...row, canReverse: row.id === recurring.id })));
+  for (const rows of [historyRows, plannedFirst]) {
+    assert.deepEqual(await fetchReviewedSavingsContributionActivity(clientFor({ rows, error: { code: 'PGRST205' } }), scope, selected, signal),
+      expected.map((row) => ({ ...row, dueOn: null, canReverse: false })));
+  }
   for (const historyError of [{ code: 'PGRST202' },
     { code: '42883', message: 'function public.list_savings_contribution_activity(uuid, uuid, integer, uuid) does not exist' }]) {
     assert.deepEqual(await fetchReviewedSavingsContributionActivity(clientFor({ decisions, historyError }), scope, selected, signal),
