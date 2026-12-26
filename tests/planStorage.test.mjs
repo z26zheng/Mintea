@@ -26,7 +26,7 @@ const workspaceModules = {
     export const setItemAsync = (key, value) => device.storage.write(key, value);
     export const deleteItemAsync = (key) => device.storage.remove(key);`,
   'react-native': 'export const Platform = { get OS() { return device.platform; } };',
-  '@mintea/core': `export { isPlanningAmount, readCashFlowScenarios } from ${JSON.stringify(planning)};
+  '@mintea/core': `export { isPlanningAmount, readCashFlowScenarios, RECENT_SAVINGS_CONTRIBUTION_MS } from ${JSON.stringify(planning)};
     export const acknowledgeSavingsContribution = null, checkSavingsContribution = null,
     fetchProfile = null, fetchSyncedSavingsGoals = null, fetchReviewedSavingsContributions = (...args) => device.history(...args),
     isSavingsSyncUnavailable = null, listUnreadSavingsContributions = null, recordReviewedSavingsContribution = null,
