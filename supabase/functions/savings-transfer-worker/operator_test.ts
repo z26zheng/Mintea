@@ -42,10 +42,13 @@ function dependencies({ operatorAttested = true, accountEligible = true, fundsFr
         if (path === '/rest/v1/rpc/configure_automated_savings_sandbox_enrollment') return Response.json(accountEligible);
         if (path === '/rest/v1/rpc/record_automated_savings_customer_attestation') return Response.json(true);
         if (path === '/rest/v1/rpc/revoke_automated_savings_sandbox_enrollment') return Response.json(true);
-        if (path === '/rest/v1/rpc/automated_savings_review_queue') return Response.json([{
-          occurrence_id: id(9), due_on: '2026-12-22', status: 'unknown', verified_provider_id: false,
-          operator_review_required: true, next_check_at: null, extra: 'omitted',
-        }]);
+        if (path === '/rest/v1/rpc/automated_savings_review_queue_page') return Response.json({
+          snapshot: 'a'.repeat(64), total: 1, next: null,
+          rows: [{
+            occurrence_id: id(9), due_on: '2026-12-22', status: 'unknown', verified_provider_id: false,
+            operator_review_required: true, next_check_at: null, extra: 'omitted',
+          }],
+        });
         if (path === '/rest/v1/rpc/record_automated_savings_recovery') return Response.json(true);
         if (path === '/functions/v1/savings-transfer-worker') {
           assert.equal(headers.get('x-mintea-savings-worker-secret'), settings.MINTEA_SAVINGS_WORKER_SECRET);
@@ -101,7 +104,10 @@ Deno.test('Operator review shows opaque recovery state and recording an outcome 
   await assert.rejects(runSavingsOperator(recovery, network), /confirm-provider-evidence/);
   await runSavingsOperator([...recovery, '--confirm-provider-evidence'], network);
   assert.deepEqual(network.observed, [
-    { path: '/rest/v1/rpc/automated_savings_review_queue', method: 'POST', body: {} },
+    {
+      path: '/rest/v1/rpc/automated_savings_review_queue_page', method: 'POST',
+      body: { p_after_id: null, p_snapshot: null },
+    },
     {
       path: '/rest/v1/rpc/record_automated_savings_recovery', method: 'POST',
       body: { p_occurrence_id: id(9), p_evidence_id: id(10), p_resolution: 'no-transfer', p_provider_evidence_confirmed: true },
