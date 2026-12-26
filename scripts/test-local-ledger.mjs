@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -42,6 +42,17 @@ const fixtureSql = `
   create trigger qa_pause_move after update of account_id on public.transactions
     for each row when (old.account_id is distinct from new.account_id)
     execute function public.qa_pause_capture_visibility_change();
+
+  create trigger qa_pause_simplefin_save after insert on mintea_bridge.posting_imports
+    for each row execute function public.qa_pause_capture_visibility_change();
+
+  create function public.qa_expire_simplefin_refresh(p_connection_id uuid) returns void
+  language sql security definer set search_path = '' as $$
+    update mintea_bridge.connections set refresh_after = clock_timestamp()
+      where connection_id = p_connection_id and envelope is not null;
+  $$;
+  revoke all on function public.qa_expire_simplefin_refresh(uuid) from public, anon, authenticated, service_role;
+  grant execute on function public.qa_expire_simplefin_refresh(uuid) to service_role;
 
   create function public.qa_capture_visibility_lock_state() returns jsonb language sql as $$
     select coalesce((select jsonb_build_object('held', true, 'blocked', exists (
@@ -1218,6 +1229,150 @@ async function checkSimplefinDestinationMatches({ client, readers, service, hous
   console.log('Passed SimpleFIN cross-account matching, per-account occurrences and reader isolation through PostgREST.');
 }
 
+async function checkSimplefinPostingReceipts({ client, readers, service, householdId, account, date, signal,
+  writeWhileChangingSharing, setGate, waitForLock, readEditor, saveEditor }) {
+  const { prepareCsvImport } = await import(new URL('db/import.ts', core));
+  const { applyReviewedTransactionAction } = await import(new URL('db/transactions.ts', core));
+  const owner = client(readers.owner);
+  const member = client(readers.member);
+  const scope = { p_owner: readers.owner.id, p_household: householdId, p_session: readers.owner.session, p_aal: 'aal1' };
+  const connectionAction = (action, connection = null, envelope = null) => service.rpc('simplefin_connection_action', {
+    ...scope, p_action: action, p_connection: connection, p_envelope: envelope, p_calendar: null,
+  }).abortSignal(signal).then(resultData);
+  const { connectionId } = await connectionAction('begin');
+  assert.ok(connectionId);
+  await connectionAction('finish', connectionId, 'v1:' + 'a'.repeat(16) + ':' + 'b'.repeat(64));
+
+  const digest = (...parts) => createHash('sha256').update(JSON.stringify(['mintea:simplefin:posting:v1', ...parts])).digest('hex');
+  const posting = (key, description, amountCents = -850) => ({ key, date, description, amountCents });
+  const source = (key, ...postings) => ({ key, postings });
+  async function stage(...sources) {
+    // Advance only the fixture cooldown. The real service RPC still verifies
+    // the session, current connection and calendar for every fictional read.
+    resultData(await service.rpc('qa_expire_simplefin_refresh', { p_connection_id: connectionId }).abortSignal(signal));
+    const { calendar } = await connectionAction('read', connectionId);
+    const accounts = sources.map(({ key, postings }) => {
+      const accountDigest = digest('fictional-bridge-connection', key);
+      return { currency: 'USD', source_digest: accountDigest,
+        postings: postings.map((row) => ({ posting_digest: digest(accountDigest, row.key), date: row.date,
+          amount_cents: row.amountCents, description: row.description })) };
+    });
+    const { reviewIds } = resultData(await service.rpc('stage_simplefin_posting_reviews', {
+      ...scope, p_connection: connectionId, p_calendar: calendar, p_accounts: accounts,
+    }).abortSignal(signal));
+    assert.equal(reviewIds.length, sources.length);
+    assert.ok(reviewIds.every(Boolean));
+    return sources.map(({ postings }, index) => ({ reviewId: reviewIds[index],
+      rows: postings.map(({ date, description, amountCents }, row) => ({ line: row + 2, date, description, amountCents })) }));
+  }
+
+  const statement = (destination, { reviewId, rows }) => ({ accountId: destination.id, currency: 'USD', rows,
+    bankStatement: { format: 'simplefin', readerId: readers.owner.id, requestId: randomUUID(), destination, simplefinReviewId: reviewId } });
+  const approval = (...lines) => ({ approved: lines, reviewedPossible: [], reviewedPending: [], overrides: [] });
+  const check = (input) => prepareCsvImport(owner, input, undefined, signal);
+  const entries = (who, accountId) => who.from('transactions').select('id,account_id,date,description,amount_cents,updated_at')
+    .eq('account_id', accountId).is('deleted_at', null).order('id').abortSignal(signal).then(resultData);
+
+  const visibilityDestination = await account(owner, householdId, 'Private SimpleFIN visibility fixture', 'private');
+  const [visibilityReview] = await stage(source('visibility', posting('purchase', 'Fictional purchase reviewed for a private account')));
+  const visibilityInput = statement(visibilityDestination, visibilityReview);
+  assert.deepEqual((await check(visibilityInput)).plan.toImport.map(({ line }) => line), [2]);
+  const visibilityRace = await writeWhileChangingSharing(visibilityDestination.id, 'family',
+    () => prepareCsvImport(owner, visibilityInput, approval(2), signal));
+  assert.match(visibilityRace.error?.message ?? '', /destination changed/i);
+  assert.deepEqual(await entries(owner, visibilityDestination.id), []);
+  assert.deepEqual(await entries(member, visibilityDestination.id), []);
+  console.log('Passed the concurrent Family visibility change during a reviewed SimpleFIN import.');
+
+  const firstDestination = await account(owner, householdId, 'Private SimpleFIN receipt fixture', 'private');
+  const secondDestination = await account(owner, householdId, 'Alternate SimpleFIN receipt destination', 'private');
+  const purchase = posting('first-purchase', 'Fictional SimpleFIN bakery');
+  const distinct = posting('second-purchase', purchase.description);
+  const independent = posting(purchase.key, 'Fictional SimpleFIN bookshop');
+  const [firstReview, otherSource] = await stage(source('checking', purchase), source('credit', independent));
+  const selected = statement(firstDestination, firstReview);
+  const competing = statement(secondDestination, firstReview);
+  for (const input of [selected, competing]) assert.deepEqual((await check(input)).plan.toImport.map(({ line }) => line), [2]);
+  const foreignReview = { ...selected, bankStatement: { ...selected.bankStatement, simplefinReviewId: otherSource.reviewId } };
+  await assert.rejects(check(foreignReview), /SimpleFIN preview or destination changed/);
+
+  const lost = loseReply('import_reviewed_simplefin_statement');
+  await setGate(true);
+  const firstSave = prepareCsvImport(client(readers.owner, lost.adapt), selected, approval(2), signal)
+    .then((value) => ({ value }), (error) => ({ error }));
+  let secondSave;
+  try {
+    await waitForLock('held', 'The first SimpleFIN import did not hold its posting receipt');
+    secondSave = prepareCsvImport(client(readers.owner), competing, approval(2), signal)
+      .then((value) => ({ value }), (error) => ({ error }));
+    await waitForLock('blocked', 'The second SimpleFIN import did not wait for the first posting receipt');
+  } finally {
+    if (!signal.aborted) await setGate(false);
+  }
+  assert.ok((await firstSave).error);
+  assert.equal(lost.committed, true);
+  const concurrent = await secondSave;
+  assert.ifError(concurrent.error);
+  assert.equal(concurrent.value.changed, true);
+  assert.equal(concurrent.value.imported, 0);
+  assert.deepEqual(concurrent.value.plan.duplicates.map(({ line }) => line), [2]);
+  assert.deepEqual(await entries(owner, secondDestination.id), []);
+  const savedRows = await entries(owner, firstDestination.id);
+  assert.equal(savedRows.length, 1);
+  const [saved] = savedRows;
+
+  const [combinedReview] = await stage(source('checking', purchase, distinct));
+  const combined = statement(firstDestination, combinedReview);
+  const duplicates = (result) => result.plan.duplicates.map(({ line }) => line);
+  const combinedPlan = await check(combined);
+  assert.deepEqual(duplicates(combinedPlan), [2]);
+  assert.deepEqual(combinedPlan.plan.toImport.map(({ line }) => line), [3]);
+  assert.deepEqual(combinedPlan.plan.possibleMatches, []);
+  assert.equal((await prepareCsvImport(owner, combined, approval(3), signal)).imported, 1);
+  const [removed] = (await entries(owner, firstDestination.id)).filter(({ id }) => id !== saved.id);
+  assert.ok(removed);
+  const revision = await readEditor(owner, saved.id);
+  const edited = await saveEditor(owner, revision, { description: 'Fictional owner edit to SimpleFIN bakery', amount_cents: -875 });
+  assert.equal(edited.transaction.amount_cents, -875);
+  await applyReviewedTransactionAction(owner, removed.id, { kind: 'remove', rows: [{ id: removed.id, updated_at: removed.updated_at }] });
+
+  const [refreshed, independentReview] = await stage(source('checking', purchase, distinct), source('credit', independent));
+  for (const destination of [firstDestination, secondDestination]) {
+    const result = await check(statement(destination, refreshed));
+    assert.deepEqual(duplicates(result), [2, 3]);
+    assert.deepEqual(result.plan.toImport, []);
+  }
+  const recovered = await prepareCsvImport(client(readers.owner), selected, undefined, signal);
+  assert.equal(recovered.statementSaved, true);
+  assert.equal(recovered.imported, 0);
+  assert.deepEqual(duplicates(recovered), [2]);
+  const replay = await prepareCsvImport(owner, selected, approval(2), signal);
+  assert.equal(replay.statementSaved, true);
+  assert.equal(replay.imported, 1);
+  assert.deepEqual((await entries(owner, firstDestination.id)).map(({ id, description, amount_cents }) => ({ id, description, amount_cents })),
+    [{ id: saved.id, description: edited.transaction.description, amount_cents: -875 }]);
+
+  // A provider may reuse a posting ID in another account. The independently
+  // staged source can post its own purchase despite the matching raw ID.
+  const independentInput = statement(secondDestination, independentReview);
+  assert.deepEqual((await check(independentInput)).plan.toImport.map(({ line }) => line), [2]);
+  assert.equal((await prepareCsvImport(owner, independentInput, approval(2), signal)).imported, 1);
+  assert.deepEqual((await entries(owner, secondDestination.id)).map(({ description }) => description), [independent.description]);
+
+  const [changedReview] = await stage(source('checking', { ...purchase, amountCents: -900 }, distinct));
+  const changedInput = statement(firstDestination, changedReview);
+  const changed = await check(changedInput);
+  assert.deepEqual(changed.plan.changedPostings.map(({ line }) => line), [2]);
+  assert.deepEqual(duplicates(changed), [3]);
+  assert.deepEqual(changed.plan.toImport, []);
+  const attempted = await prepareCsvImport(owner, changedInput, approval(2), signal);
+  assert.equal(attempted.imported, 0);
+  assert.equal(attempted.changed, true);
+  assert.deepEqual(await entries(member, firstDestination.id), []);
+  assert.deepEqual(await entries(member, secondDestination.id), []);
+  console.log('Passed SimpleFIN source isolation, concurrent cross-destination saves, lost reply recovery, replay and protection after edits, deletion and provider changes.');
+}
+
 async function checkLedger({ client, readers, memberAgain, service }, signal) {
   const source = (path) => import(new URL(`db/${path}.ts`, core));
   const { unwrap } = await source('client');
@@ -1525,25 +1680,12 @@ async function checkLedger({ client, readers, memberAgain, service }, signal) {
   assert.deepEqual(resultData(await member.from('transactions').select('id').eq('id', held.id)), []);
   console.log('Passed rejection of a private purchase move after waiting for a concurrent Family sharing change.');
 
-  const { prepareCsvImport } = await source('import');
-  const bankDestination = await account(owner, householdId, 'Private statement fixture account', 'private');
-  const statementDescription = 'Fictional purchase reviewed for a private account';
-  const statement = {
-    accountId: bankDestination.id, currency: 'USD', rows: [{ line: 2, date, description: statementDescription, amountCents: -500 }],
-    bankStatement: { format: 'simplefin', readerId: readers.owner.id, requestId: randomUUID(), destination: bankDestination },
-  };
-  const statementPreview = await prepareCsvImport(owner, statement, undefined, signal);
-  assert.deepEqual(statementPreview.plan.toImport.map(({ line }) => line), [2]);
-  const statementRace = await writeWhileChangingSharing(bankDestination.id, 'family', () => prepareCsvImport(owner, statement, {
-    approved: [2], reviewedPossible: [], reviewedPending: [], overrides: [],
-  }, signal));
-  assert.match(statementRace.error?.message ?? '', /destination account changed/);
-  assert.deepEqual(await rowsNamed(statementDescription), []);
-  assert.deepEqual(resultData(await member.from('transactions').select('id').eq('description', statementDescription)), []);
-  console.log('Passed the concurrent Family visibility change during a reviewed SimpleFIN import.');
+  await checkSimplefinPostingReceipts({ client, readers, service, householdId, account, date, signal, writeWhileChangingSharing,
+    setGate: setVisibilityGate, waitForLock: waitForVisibilityLock, readEditor, saveEditor });
 
   // Parse a bank export locally. Only the reviewed ledger fields may leave
   // the device, including when the first successful POST loses its reply.
+  const { prepareCsvImport } = await source('import');
   const { parseCamtStatement } = await import(new URL('domain/camtStatement.ts', core));
   const { buildImportRows, detectColumns } = await import(new URL('domain/csvImport.ts', core));
   const camtAccount = await account(owner, householdId, 'Private XML statement fixture', 'private');
