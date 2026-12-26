@@ -700,7 +700,9 @@ test('web signup Home dismisses the account form even after showing the email co
   screen.fields.get('Create password').onChangeText('fixture-password');
   screen.render();
   await screen.actions.get('Create account').onPress();
-  assert.match(screen.render(), /Check your inbox.*new@example\.test/);
+  assert.match(screen.render(), /Check your inbox.*If.*new@example\.test.*still needs confirmation.*open the newest link in this browser/);
+  assert.match(screen.render(), /already confirmed.*back to sign in.*Using another browser or device\? Request a fresh link and open it in the browser where you requested it/);
+  assert.equal(screen.actions.has('Back to sign in'), true);
   assert.deepEqual(screen.links.find(({ href }) => href === '/'), { href: '/', dismissTo: true, asChild: true });
 });
 
@@ -1168,7 +1170,7 @@ test('web sign-in cancels Google on blur and ignores a late result after refocus
   screen.render();
   screen.focusCurrentRoute();
   const oldAction = screen.actions.get('Continue with Google').onPress();
-  screen.render();
+  assert.match(screen.render(), /Opening Google…/);
   assert.equal(screen.actions.get('Sign in').disabled, true);
 
   screen.blurCurrentRoute();
@@ -1473,7 +1475,7 @@ for (const [platform, departure, returnsToSignIn] of [
 
     reply.resolve();
     await sending;
-    assert.doesNotMatch(screen.render(), /Check your inbox|a new link is on its way/);
+    assert.doesNotMatch(screen.render(), /Check your inbox|look for a Mintea email/);
     assert.equal(screen.fields.get('Email address').value, 'corrected@example.test');
     assert.equal(cooldownStarts, 1);
     if (departure === 'hardware Back') {
@@ -1552,12 +1554,12 @@ test('fresh signed-out readers can resend a missing confirmation on web, Android
     delivered.resolve();
     await sending;
     const notice = screen.render();
-    assert.match(notice, /If this address still needs confirmation, a new link is on its way/, platform);
+    assert.match(notice, /If this address still needs confirmation, look for a Mintea email/, platform);
     assert.match(notice, platform === 'web' ? /in this browser\./ : /in Mintea on this device\./);
     if (platform === 'ios') {
       screen.focusCurrentRoute();
-      assert.match(screen.focus.at(-1), /Check your inbox.*Open it in Mintea on this device/);
-      assert.equal(screen.hiddenNotices.some((notice) => notice.includes('a new link is on its way')), true);
+      assert.match(screen.focus.at(-1), /Check your inbox.*Open the newest link in Mintea on this device/);
+      assert.equal(screen.hiddenNotices.some((notice) => notice.includes('look for a Mintea email')), true);
     }
     assert.equal(screen.actions.get('Resend in 60s').disabled, true, platform);
     assertAuthResources(screen);
@@ -1652,7 +1654,7 @@ test('an expired signup link can be resent by email with its family invitation i
     },
   });
 
-  assert.match(screen.render(), /Confirmation link unavailable.*This link has expired/);
+  assert.match(screen.render(), /Confirmation link unavailable.*This link has expired.*Already confirmed your address\? Go to sign in/);
   assertAuthResources(screen);
   assert.deepEqual([...screen.fields.keys()], ['Email address']);
   assert.deepEqual(requests, []);
@@ -1681,7 +1683,7 @@ test('an expired signup link can be resent by email with its family invitation i
   await request;
 
   const inbox = screen.render();
-  assert.match(inbox, /If this address still needs confirmation, a new link is on its way\. Open it in this browser\./);
+  assert.match(inbox, /If this address still needs confirmation, look for a Mintea email\. Open the newest link in this browser\./);
   assert.doesNotMatch(inbox, /This link has expired/);
   assert.equal(screen.actions.get('Resend in 60s').disabled, true);
   assertAuthResources(screen);
@@ -1716,7 +1718,7 @@ test('a confirmation resend failure leaves the entered email available to retry'
   assert.equal(screen.fields.get('Email address').value, 'reader@example.test');
   assert.equal(screen.fields.get('Email address').editable, true);
   await screen.actions.get('Send confirmation email').onPress();
-  assert.match(screen.render(), /If this address still needs confirmation.*Open it in Mintea on this device/);
+  assert.match(screen.render(), /If this address still needs confirmation.*Open the newest link in Mintea on this device/);
   assert.equal(requests, 2);
 });
 
@@ -1724,7 +1726,7 @@ test('a failed signed-out provider callback returns to sign-in without a signup 
   const screen = view('app/(auth)/auth/callback.tsx', { auth: {
     linkError: 'Could not open link.', authReturn: { flow: 'oauth', outcome: 'failed', invite: null },
   } });
-  screen.render();
+  assert.match(screen.render(), /Google sign-in didn’t finish.*select “Continue with Google” to try again, or sign in with email/);
   assert.equal(screen.fields.size, 0);
   assert.equal(screen.actions.has('Send confirmation email'), false);
   assert.equal(screen.actions.has('Go to sign in'), true);
@@ -1737,7 +1739,7 @@ test('a failed Google callback returns to switch-account sign-in with a blank em
     resumeInvite: empty,
     authReturn: { flow: 'oauth', outcome: 'failed', invite: null, retryAccountSwitch: true },
   } });
-  callback.render();
+  assert.match(callback.render(), /select “Choose a Google account” to try again/);
   callback.actions.get('Go to sign in').onPress();
   const destination = { pathname: '/(auth)/sign-in', params: { status: 'switch-account' } };
   assert.deepEqual(callback.calls, [['replace', destination]]);

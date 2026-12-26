@@ -220,6 +220,26 @@ test('Auth security notices show a trusted support URL and warn against sharing 
   }
 });
 
+test('Auth confirmation and recovery use readable branded actions and explain where to open them', async () => {
+  const patch = await authEmailTemplatePatch();
+  const luminance = (hex) => {
+    const channels = hex.slice(1).match(/../g).map((value) => Number.parseInt(value, 16) / 255);
+    const [red, green, blue] = channels.map((value) => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
+    return red * 0.2126 + green * 0.7152 + blue * 0.0722;
+  };
+  for (const name of ['confirmation', 'recovery', 'email_change', 'invite']) {
+    const html = patch[`mailer_templates_${name}_content`];
+    const action = html.match(/<td bgcolor="(#[\da-f]{6})"[^>]*>\s*<a href="{{ \.ConfirmationURL }}" style="[^"]*;color:(#[\da-f]{6});font-size:16px/);
+    assert.ok(action, name);
+    assert.ok((luminance(action[2]) + 0.05) / (luminance(action[1]) + 0.05) >= 4.5, name);
+    assert.match(html, /role="presentation"/);
+    assert.match(html, /<p[^>]+>Mintea<\/p>/);
+  }
+  for (const name of ['confirmation', 'recovery']) {
+    assert.match(patch[`mailer_templates_${name}_content`], /Open the newest link in the browser or Mintea app where you requested it\./);
+  }
+});
+
 test('welcome email includes Mintea branding, CTA, HTML, and plaintext', () => {
   const email = welcomeEmail();
 
