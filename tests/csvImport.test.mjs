@@ -1308,6 +1308,32 @@ test('a dated purchase can use a statement word as its description with ordinary
     { lines: referenced.lines, currency: 'USD', amountSign: 'positive-inflow' }).rows.map(row => row.description), ['Currency']);
 });
 
+test('statement warnings in a later description cannot become purchases after amounts or references', () => {
+  for (const [header, notice, purchase] of [
+    ['Date,Amount,Description', '2026-12-19,1234,Statement currency: Swiss francs', '2026-12-20,-7.99,Bookshop'],
+    ['Reference,Date,Description,Amount', 'Q99,2026-12-19,Posting status: Pending,1234', 'Q100,2026-12-20,Bookshop,-7.99'],
+    ['Date,Amount,Description,Reference', '2026-12-19,1234,Account currency,Swiss francs', '2026-12-20,-7.99,Bookshop,Q100'],
+    ['Date,Amount,Description', '2026-12-19,1234,Pending transactions only', '2026-12-20,-7.99,Bookshop'],
+  ]) {
+    for (const title of ['', 'Account statement\n']) {
+      const source = title + [header, notice, purchase].join('\n');
+      assert.throws(() => parseTransactionCsvForReview(source), /Keep currency and pending status/, header);
+      assert.equal(recoverTransactionCsvHeader(source), null);
+    }
+  }
+  const custom = 'Datum,Betrag,Text\n2026-12-19,1234,Statement currency: Swiss francs\n2026-12-20,-7.99,Bookshop';
+  assert.throws(() => parseTransactionCsvForReview(custom), /Keep currency and pending status/);
+  const good = parseTransactionCsvForReview([
+    'Date,Amount,Description,Notes',
+    '2026-12-19,-7.99,Bookshop,Statement currency: EUR',
+    '2026-12-20,-8.00,Currency: EUR,Travel memo',
+    '2026-12-21,-6.95,Status: Pending,Personal note',
+  ].join('\n'));
+  const result = buildImportRows(good.grid, detectColumns(good.grid[0]),
+    { lines: good.lines, currency: 'USD', amountSign: 'positive-inflow' });
+  assert.deepEqual(result.rows.map(row => row.amountCents), [-799, -800, -695]);
+});
+
 test('explicit statement currency names in separate fields remain declarations even beside a reference number', () => {
   const table = 'Description,Reference,Date,Amount\nTea,Receipt 1,2026-12-18,-8.00\n';
   for (const title of ['', 'Account statement\n']) {

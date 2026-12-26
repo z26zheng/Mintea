@@ -416,15 +416,7 @@ function isStatementCurrencyValue(value: string) {
   return currencyCodes.has(value.toUpperCase()) || /^\p{Sc}$/u.test(value);
 }
 
-function isStatementSection(row: string[], columns?: ColumnMapping) {
-  const dated = columns?.date === undefined ? hasCsvDate(row) : csvDatePattern.test(row[columns.date]?.trim() ?? '');
-  if (!dated) return hasStatementDeclaration(row, false);
-  const first = row.findIndex(cell => cell.trim() !== '');
-  const dateFirst = csvDatePattern.test(row[first]?.trim() ?? '');
-  const labelIndex = dateFirst ? row.findIndex((cell, index) => index > first && cell.trim() !== '') : first;
-  const label = (row[labelIndex] ?? '').trim().replace(/\s+/g, ' ');
-  if (!label) return false;
-
+function explicitSectionHeading(label: string) {
   // These explicit section headings can carry a numeric reference in an amount column.
   if (/^(?:only )?(?:pending|unposted|uncleared)(?: only)? transactions(?: only)?$/i.test(label.replace(/[-_]/g, ' '))) return true;
   // Explicit account-level units can be written out in any language. A
@@ -432,11 +424,32 @@ function isStatementSection(row: string[], columns?: ColumnMapping) {
   const statementCurrency = /^(?:account|statement|base|reporting) currency(?: code)?\s*[:=]\s*\S/i;
   if (statementCurrency.test(label)) return true;
   const [, postingStatus] = /^posting status\s*[:=]\s*(.+)$/i.exec(label) ?? [];
-  if (postingStatus && statusValue.test(postingStatus)) return true;
+  return !!postingStatus && statusValue.test(postingStatus);
+}
 
+function isStatementSection(row: string[], columns?: ColumnMapping) {
+  const dated = columns?.date === undefined ? hasCsvDate(row) : csvDatePattern.test(row[columns.date]?.trim() ?? '');
+  if (!dated) return hasStatementDeclaration(row, false);
+  const first = row.findIndex(cell => cell.trim() !== '');
+  const dateFirst = csvDatePattern.test(row[first]?.trim() ?? '');
+  const leading = dateFirst ? row.findIndex((cell, index) => index > first && cell.trim() !== '') : first;
+
+  // A bank can export the amount or a reference before the description.
+  // Keep free-form notes out of this check when the header identifies them.
+  if (!columns && row.some(cell => explicitSectionHeading(cell.trim().replace(/\s+/g, ' ')))) return true;
+  for (const index of new Set([leading, columns?.description, columns?.originalDescription])) {
+    if (index !== undefined && index >= 0 && isDatedSectionLabel(row, index, columns, index === leading && !dateFirst)) return true;
+  }
+  return false;
+}
+
+function isDatedSectionLabel(row: string[], labelIndex: number, columns: ColumnMapping | undefined, startsRow: boolean) {
+  const label = (row[labelIndex] ?? '').trim().replace(/\s+/g, ' ');
+  if (!label) return false;
+  if (explicitSectionHeading(label)) return true;
   const status = statusLabel.test(label);
   const currency = currencyLabel.test(label);
-  if (!status && !currency && (dateFirst || !hasStatementDeclaration(row, false, true))) return false;
+  if (!status && !currency && (!startsRow || !hasStatementDeclaration(row, false, true))) return false;
   const valueIndex = row.findIndex((cell, index) => index > labelIndex && cell.trim() !== '' && !csvDatePattern.test(cell.trim()));
   const value = (row[valueIndex] ?? '').trim().replace(/\s+/g, ' ');
   // The date and description positions distinguish a memo from an
