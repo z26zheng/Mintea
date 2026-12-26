@@ -70,10 +70,11 @@ reporting day changes, Mintea checks the new date with the server and keeps
 any date you entered for a score or report review. If your device reaches
 midnight before the server, the journal uses the last verified date and
 checks again about five minutes later. Check the date on the original
-document before saving. When the day changes between checks, saving
-the displayed **Today** pauses for review. The draft keeps the original
-score or review date. Review the date after checking the latest history.
-Explicit earlier dates remain available.
+document before saving. When you choose **Today**, Mintea checks the
+reporting day with the server before saving. A changed or unverified day
+pauses the save. The draft keeps the original date so you can check it
+against your source. If you explicitly enter an earlier date, Mintea
+keeps it even after the reporting day changes.
 
 If a save or removal loses its reply, check the latest entry before
 trying again. A temporary network error lets you keep editing in the
@@ -129,8 +130,8 @@ An approved tester can open the fictional report flow from Credit center. It sta
 | Consent | The Sandbox shows the provider’s standard authorization separately from the explanation of the fictional test. Consent applies to the reviewed test mode and bureau. Changing the bureau clears consent. If your test mode changes, review the new terms before continuing. The local simulation has no SMS action. |
 | Verify | A challenge lasts at most five minutes and allows up to five attempts. The local code is `000000`. Spinwheel sends a real text to the approved test number and presents its [End User Agreement](https://spinwheel.io/legal/end-user-agreement) before sending. |
 | Request | The server reserves the pull before calling the provider. There is at most one request per 24 hours, including when the response is lost. Refresh reads the same request. It never initiates another pull. |
-| Review | A verified summary can include a score, the provider’s file timestamp, factors and aggregate counts. It stays separate from manually saved scores. **Save available test PDF** fetches the file Spinwheel has available when the verified provider profile lists exactly one full report matching the selected bureau. The PDF request allows 30 seconds for both provider calls. The 45-second action limit includes a final grant check and local access verification before download or sharing. Leaving the screen, locking the device or losing the session interrupts preparation. A remote change after the last server response can race the handoff. An exported copy survives withdrawal. |
-| Exit | Leaving the screen clears the visible file and codes. Choose **Revoke and close test access** to end the grant. If cleanup remains pending, use **Finish cleanup**. An open connection holds account deletion. |
+| Review | A verified summary can include a score, the provider’s file timestamp, factors and aggregate counts. It stays separate from manually saved scores. **Save available test PDF** requests the latest PDF for the test user. Check its bureau and date before relying on the file. |
+| Exit | Leaving the screen clears the visible file and codes. **Revoke and close test access** withdraws access. Report actions remain unavailable while provider cleanup is pending. Choose **Refresh session status** to check or **Finish cleanup** to retry. Account deletion waits for cleanup. An exported copy survives withdrawal. |
 
 If a test request loses its reply, choose **Refresh session status** and
 then **Read existing test report**. This checks the original request without
@@ -144,6 +145,19 @@ updated date describes provider file activity. The separate **Score as of**
 date shows the date attached to the score. A complete profile can include
 an older file or score, and the PDF can reflect a provider update after
 you open the summary.
+
+The [Spinwheel PDF endpoint](https://docs.spinwheel.io/reference/get-credit-report-pdf)
+accepts a user ID without a bureau or file selector. Mintea verifies the
+test identity and checks for one complete report from the selected bureau
+immediately before and after fetching the PDF. A partial profile, changed
+report or failed check blocks export. The checks cannot prove which file
+the PDF bytes represent. This path is restricted to fictional Sandbox users.
+
+The three provider calls share 24 seconds of the 30-second download budget.
+The 45-second action limit includes a final grant check and local access
+verification before download or sharing. Leaving the screen, locking the
+device or losing the session interrupts preparation. A remote change after
+the last server response can race the handoff.
 
 The client clears a report if it cannot reverify access, including after a withdrawal on another tab. The server sends private, non-cacheable responses. It persists consent, workflow and temporary provider identifiers. It does not add full files, codes, account numbers or scores from a provider to the manual journal. See the [request handler](../supabase/functions/credit-report/run.ts) and [provider adapter](../supabase/functions/credit-report/spinwheel.ts).
 

@@ -556,6 +556,21 @@ test('after a lost connect response a verified tester can check status without r
   assert.deepEqual(screen.requests.map(({ action }) => action), ['status', 'connect', 'status', 'status']);
 });
 
+test('losing test access during connection keeps a neutral status retry visible without revealing test actions', async () => {
+  const off = reportStatus({ phase: 'off', mode: null });
+  const screen = await testReportWorkspace([reportStatus(reportMode), lostReply, off, off]);
+  await screen.press('Button', 'Review test access');
+  screen.query('CreditOptions', 'Test bureau').change('Equifax');
+  await screen.press('Pressable', 'checkbox');
+  await screen.press('Button', 'Start simulation');
+  assert.equal(screen.query('Text', 'Optional test reports are unavailable right now.').accessibilityRole, 'alert');
+  assert.equal(screen.query('Button', 'Review test access'), undefined);
+  assert.equal(screen.query('Button', 'Start simulation'), undefined);
+  await screen.press('Button', 'Retry test report access');
+  assert.equal(screen.render(), null);
+  assert.deepEqual(screen.requests.map(({ action }) => action), ['status', 'connect', 'status', 'status']);
+});
+
 test('changing from the simulator to Sandbox requires fresh consent before the verification text', async () => {
   const sandbox = { phase: 'off', mode: 'spinwheel-sandbox' };
   const verifying = { ...sandbox, phase: 'verification', id: 'fictional-session',
@@ -689,7 +704,7 @@ test('an available provider file separates its timestamp from an older score and
   assert.ok(screen.query('Text', 'Provider file updated 2026-12-24'));
   assert.ok(screen.query('Text', 'VantageScore 4.0 · Score as of 2026-11-29'));
   assert.ok(screen.query('Text', 'Spinwheel made this file available under your existing test request. The file may contain older credit information.'));
-  assert.ok(screen.query('Text', 'The PDF contains the full file available under this request. It may reflect a later provider update. Any saved copy remains after this session closes.'));
+  assert.ok(screen.query('Text', 'Spinwheel supplies the latest PDF for this test user. Check the bureau and date in the file. Any saved copy remains after this session closes.'));
   assert.equal(screen.query('Button', 'Request one Equifax test report'), undefined);
 
   await screen.press('Button', 'Save available test PDF');

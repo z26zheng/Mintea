@@ -26,7 +26,7 @@ type ReviewedTest = { mode: NonNullable<CreditStatus['mode']>; bureau: CreditSou
 const sources = [{ id: 'TransUnion', name: 'TransUnion' }, { id: 'Equifax', name: 'Equifax' }] as const;
 const disclosure = '2026-12-22';
 const serverPhases: readonly CreditStatus['phase'][] = ['off', 'busy', 'verification', 'verified', 'requested', 'available', 'close'];
-// Spinwheel checks the profile before fetching the PDF. Each call can take 12 seconds.
+// Spinwheel checks the profile on both sides of the PDF download within 24 seconds.
 const pdfDownloadTimeoutMs = 30_000;
 const pdfHandoffTimeoutMs = 12_000;
 const pdfActionTimeoutMs = pdfDownloadTimeoutMs + pdfHandoffTimeoutMs + 3_000;
@@ -361,7 +361,7 @@ export function CreditReportSession({ viewer, reveal }: { viewer: string; reveal
   };
 
   if (!status?.mode && !notice) {
-    if (status || (!error && busy !== 'status')) return null;
+    if (!error && busy !== 'status') return null;
     return (
       <View className="items-start gap-2">
         {error ? <Text accessibilityRole="alert" className={detail}>Optional test reports are unavailable right now.</Text> : null}
@@ -426,7 +426,7 @@ export function CreditReportSession({ viewer, reveal }: { viewer: string; reveal
           <>
             <Summary report={report} sample={sample} />
             {!sample ? <>
-              <Text className={detail}>The PDF contains the full file available under this request. It may reflect a later provider update. Any saved copy remains after this session closes.</Text>
+              <Text className={detail}>Spinwheel supplies the latest PDF for this test user. Check the bureau and date in the file. Any saved copy remains after this session closes.</Text>
               <Button label="Save available test PDF" variant="secondary" loading={busy === 'pdf'}
                 disabled={!!busy || accountStatus !== 'ready'} onPress={() => void perform('pdf')} />
             </> : null}
