@@ -130,6 +130,8 @@ returns boolean language sql stable set search_path = '' as $$
     and upper(btrim(payment.currency)) = review.currency and payment.deleted_at is null
     and not payment.is_pending and not payment.is_hidden and payment.parent_id is null and not payment.has_splits
     and payment.transfer_pair_id is null and not (payment.id = any(plan.evidence_ids))
+    and coalesce(payment.plaid_category->>'primary', '') not in ('TRANSFER_IN', 'TRANSFER_OUT')
+    and coalesce(payment.plaid_category->>'detailed', '') <> 'LOAN_PAYMENTS_CREDIT_CARD_PAYMENT'
     and (payment.category_id is null or exists (
       select 1 from public.categories category join public.category_groups category_group on category_group.id = category.group_id
       where category.id = payment.category_id and category.household_id = plan.household_id

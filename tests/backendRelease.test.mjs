@@ -1394,6 +1394,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
     assert.deepEqual(await rows(db, ledgerReadySql), [{ ready: 1 }]);
     const rateReviewRead = 'public.read_subscription_rate_reviews(uuid)';
     const rateConfirmation = 'public.confirm_subscription_rate_review_payment(uuid,uuid,integer,uuid,timestamptz)';
+    const ratePaymentEligibility = 'public.subscription_rate_payment_is_eligible(public.subscription_rate_reviews,public.recurring_bill_plans,public.transactions,date)';
     const rateDuplicateCheck = 'public.subscription_rate_payment_has_duplicate(public.subscription_rate_reviews,public.recurring_bill_plans,public.transactions,date)';
     for (const drift of [
       `delete from supabase_migrations.schema_migrations where version = '${rateRelease}'`,
@@ -1425,6 +1426,10 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
       `do $drift$ begin
         execute replace(pg_get_functiondef('${rateDuplicateCheck}'::regprocedure),
           'other.amount_cents = payment.amount_cents', 'false');
+      end; $drift$`,
+      `do $drift$ begin
+        execute replace(pg_get_functiondef('${ratePaymentEligibility}'::regprocedure),
+          '''LOAN_PAYMENTS_CREDIT_CARD_PAYMENT''', '''disabled''');
       end; $drift$`,
       `do $drift$ declare definition text := pg_get_functiondef('${rateReviewRead}'::regprocedure);
       begin

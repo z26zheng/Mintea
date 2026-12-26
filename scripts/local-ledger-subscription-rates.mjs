@@ -133,6 +133,12 @@ export async function checkSubscriptionRates({ client, readers, service, househo
   assert.deepEqual(await debit(), originalDebit);
   assert.deepEqual(await readPlan(), plan);
 
+  data(await service.from('transactions').insert({ household_id: householdId, account_id: funding.id, date, description: name,
+    amount_cents: -confirmedCents, plaid_transaction_id: `fictional-rate-transfer-${randomUUID()}`,
+    plaid_category: { primary: 'TRANSFER_OUT' } }).abortSignal(signal));
+  assert.deepEqual((await list(verified)).map(({ payment_id }) => payment_id), [debitId]);
+  assert.deepEqual(await read(), verified);
+
   const lateDuplicate = await post();
   const ambiguous = await read();
   assert.equal(ambiguous.current, true);

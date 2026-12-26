@@ -225,6 +225,50 @@ test('a self-service subscription rate is private, confirms a specific posted de
   assert.deepEqual(await read(), []);
 }));
 
+test('self-service rates exclude unpaired bank transfers and can verify a purchase after reclassification', () => fixture(async (db) => {
+  const { today } = await reviewedFixture(db);
+  const review = uuid(1050);
+  const transferTypes = [
+    { primary: 'TRANSFER_IN' },
+    { primary: 'TRANSFER_OUT' },
+    { primary: 'LOAN_PAYMENTS', detailed: 'LOAN_PAYMENTS_CREDIT_CARD_PAYMENT' },
+  ];
+  const post = async (id, classification) => (await db.query(`insert into transactions
+    (id,household_id,account_id,date,amount_cents,description,plaid_transaction_id,plaid_category)
+    values ($1,$2,$3,$4,-1000,'Private sample',$1::uuid::text,$5)
+    returning id as payment_id, updated_at::text as payment_revision`,
+  [id, household, privateAccount, today, classification])).rows[0];
+  const transfers = [];
+  for (const [index, classification] of transferTypes.entries()) transfers.push(await post(uuid(1051 + index), classification));
+  const purchase = await post(uuid(1054), null);
+  await asUser(db, a);
+  const bill = await matchingPlan(db, today, 'Private sample', privateAccount, 'monthly', 'subscription');
+  await db.query('select create_subscription_rate_review($1,$2,$3,\'USD\',$4,1000,$5,true)',
+    [household, bill.id, bill.updated_at, review, today]);
+  const list = async (revision) => (await db.query(`select payment_id, payment_revision::text
+    from list_subscription_rate_review_payments($1,$2,$3)`, [household, review, revision])).rows;
+  const read = async () => (await db.query('select * from read_subscription_rate_reviews($1)', [household])).rows[0];
+  const confirm = (revision, candidate) => db.query('select confirm_subscription_rate_review_payment($1,$2,$3,$4,$5)',
+    [household, review, revision, candidate.payment_id, candidate.payment_revision]);
+  assert.deepEqual(await list(1), [purchase]);
+  for (const transfer of transfers) await assert.rejects(confirm(1, transfer), { code: '40001' });
+  await confirm(1, purchase);
+  assert.equal((await read()).payment_id, purchase.payment_id);
+
+  await db.exec('reset role');
+  await db.query('update transactions set plaid_category = $1 where id = $2', [transferTypes[1], purchase.payment_id]);
+  const replacement = await post(uuid(1055), { primary: 'ENTERTAINMENT' });
+  await asUser(db, a);
+  const stale = await read();
+  assert.equal(stale.evidence_needs_review, true);
+  assert.equal(stale.payment_id, null);
+  assert.deepEqual(await list(stale.revision), [replacement]);
+  await confirm(stale.revision, replacement);
+  const recovered = await read();
+  assert.equal(recovered.evidence_needs_review, false);
+  assert.equal(recovered.payment_id, replacement.payment_id);
+}));
+
 test('self-service rate evidence survives due-date marks and releases its debit after a material schedule change', () => fixture(async (db) => {
   const { today, next_due: movedDate } = await reviewedFixture(db);
   const debit = uuid(975);
