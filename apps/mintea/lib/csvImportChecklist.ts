@@ -24,6 +24,7 @@ export type CsvImportDestination = {
 export type CsvImportOutcome = {
   imported: number;
   exact: number;
+  changedPostings?: number;
   pending: number;
   possible: number;
   pendingBank: number;
@@ -83,6 +84,7 @@ export function csvImportOutcome(plan: ImportPlan, skipped: number, commit?: { a
   return {
     imported: commit?.imported ?? 0,
     exact: plan.duplicates.length,
+    ...(plan.changedPostings?.length ? { changedPostings: plan.changedPostings.length } : {}),
     pending: commit ? Math.max(0, commit.approval.approved.length - commit.imported) : plan.toImport.length,
     possible: plan.possibleMatches.filter(({ line }) => !included.has(line)).length,
     pendingBank: plan.pendingMatches.length,
@@ -98,7 +100,7 @@ export function csvSourceProgressStatus(
   if (!account || csvImportDestinationIdentity(account) !== progress.destination.identity) return 'unavailable';
   const outcome = progress.outcome;
   if (!outcome) return 'mapped';
-  if (outcome.pending || outcome.possible || outcome.pendingBank || outcome.skipped) return 'review';
+  if (outcome.pending || outcome.possible || outcome.pendingBank || outcome.changedPostings || outcome.skipped) return 'review';
   if (outcome.imported) return 'imported';
   return outcome.exact ? 'matched' : 'review';
 }

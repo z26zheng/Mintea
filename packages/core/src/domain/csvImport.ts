@@ -1410,6 +1410,8 @@ export type ClassifiedRow = ParsedRow & { duplicate: boolean };
 export type ImportPlan = {
   toImport: ParsedRow[];
   duplicates: ParsedRow[];
+  /** The source updated a previously imported posting. Never a user-overridable match. */
+  changedPostings?: ParsedRow[];
   possibleMatches: ParsedRow[];
   pendingMatches: (ParsedRow & { retryAfter?: string })[];
   rows: ClassifiedRow[];

@@ -405,8 +405,21 @@ use a shorter statement file or choose another eligible account from the same
 preview. Only confirmed rows are imported. Recorded balances stay as entered,
 and Family members with access to a shared destination can see its saved rows.
 
-Before importing, Mintea compares the selected rows with posted activity
-in your other active, visible bank and credit card accounts. A possible match
+Each saved posting gets a private import receipt for the importing reader in
+that household. If SimpleFIN returns the same posting, Mintea skips it even
+after you edit, move, split or delete the saved transaction, or choose another
+destination. If the same posting comes back with a different reported date,
+amount, currency or displayed description, Mintea flags the change and skips
+the posting. Compare the change with Activity and make any confirmed correction
+manually.
+
+Earlier imports without a receipt still depend on transaction comparison.
+If SimpleFIN changes a posting’s identifier, a saved entry may show up as a
+possible match. Check the destination’s **Possible matches** before including
+one of those rows.
+
+Mintea also compares the selected rows with posted activity in your other
+active, visible bank and credit card accounts. A possible match
 has the same currency, signed amount and bank description after masking long
 numeric references on both entries. Mintea matches occurrences on the same
 posting date first, then checks one calendar day on either side. Separate
@@ -443,13 +456,25 @@ wait. Leaving Import, switching browser windows, hiding the tab, changing
 reader or household, or sending the app to the background clears the preview.
 An account access check that covers the review also clears it. If you already
 submitted an import and the preview cleared, check Activity before trying again.
+The server authorizes new imports from a preview for up to two hours. A newer
+successful preview replaces the previous authorization and its comparison
+references. Expired references can remain on the server until a successful
+refresh or until the connection is removed.
+
+Mintea’s server derives comparison references from SimpleFIN’s connection,
+account and transaction identifiers. The app preview and the import receipt
+omit the raw provider identifiers. The receipt keeps derived references for
+the source, posting and reported details, plus Mintea IDs for the destination
+and the saved transaction while it exists.
 
 Choose **Forget SimpleFIN connection**, then **Forget connection**, to remove
-Mintea’s saved credential. This is available to the verified connection owner
-while the feature is disabled or no destination qualifies. Revoke access
-separately in SimpleFIN. Imported transactions remain in the destination.
+Mintea’s saved credential and server preview references. This is available to
+the verified connection owner while the feature is disabled or no destination
+qualifies. Revoke access separately in SimpleFIN. Imported transactions and
+private import receipts stay in Mintea. Mintea removes the receipts when the
+importing reader’s membership in that household ends.
 Refresh and import each require action in Mintea.
-[Bridge developer guide](https://beta-bridge.simplefin.org/info/developers) · [SimpleFIN protocol](https://www.simplefin.org/protocol.html)
+[Bridge developer guide](https://beta-bridge.simplefin.org/info/developers) · [SimpleFIN protocol](https://www.simplefin.org/protocol.html) · [Private posting reviews and receipts](../../supabase/migrations/20261226113000_review_simplefin_posting_receipts.sql)
 
 Verify setup, timeouts, interrupted requests, the hourly wait and revocation
 with a simulated Bridge and fictional accounts before enabling the integration.

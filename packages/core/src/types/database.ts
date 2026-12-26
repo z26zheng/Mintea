@@ -2460,7 +2460,7 @@ export type Database = {
       };
       import_reviewed_bank_statement: {
         Args: Database['public']['Functions']['import_reviewed_csv_transactions_v3']['Args'] & {
-          p_format: 'simplefin' | 'ofx' | 'qfx' | 'camt' | 'apple-card'; p_reader_id: string; p_request_id: string; p_destination: Json;
+          p_format: 'ofx' | 'qfx' | 'camt' | 'apple-card'; p_reader_id: string; p_request_id: string; p_destination: Json;
           p_previous_request_id?: string;
         };
         Returns: (Database['public']['Functions']['import_reviewed_csv_transactions_v3']['Returns'][number] & {
@@ -2468,6 +2468,14 @@ export type Database = {
         })[];
       };
       import_reviewed_apple_card: Database['public']['Functions']['import_reviewed_bank_statement'];
+      import_reviewed_simplefin_statement: {
+        Args: Omit<Database['public']['Functions']['import_reviewed_bank_statement']['Args'], 'p_format'> & {
+          p_simplefin_review_id: string;
+        };
+        Returns: (Database['public']['Functions']['import_reviewed_bank_statement']['Returns'][number] & {
+          changed_posting_lines: number[];
+        })[];
+      };
       import_reviewed_csv_transactions_v4: {
         Args: {
           p_account_id: string;

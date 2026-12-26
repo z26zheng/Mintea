@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createClient } from '@supabase/supabase-js';
-import { fetchSimplefinDestinationMatches } from '../packages/core/src/db/import.ts';
+import { fetchSimplefinDestinationMatches, prepareCsvImport } from '../packages/core/src/db/import.ts';
 
 const id = (number) => 'd1273200-0000-4000-8000-' + String(number).padStart(12, '0');
 const [reader, house, destinationId, cardId, bankId, otherHouse, partner] =
@@ -24,6 +24,53 @@ const input = {
     { line: 4, date: '2026-12-16', description: postingText, amountCents: 4317 },
   ],
 };
+
+test('a SimpleFIN import requires a private review and separates previously imported and changed postings', async () => {
+  const rows = [2, 3, 4, 5, 6].map((line) => ({ line, date, description: postingText, amountCents: -4317 }));
+  const simplefin = { ...input, rows, bankStatement: { ...input.bankStatement, simplefinReviewId: id(31) } };
+  const reply = {
+    new_lines: [2], exact_match_lines: [3], changed_posting_lines: [4], possible_match_lines: [5],
+    pending_match_lines: [6], pending_match_deadlines: {}, inserted_count: 0, preview_changed: false, statement_saved: false,
+  };
+  const calls = [];
+  const client = { rpc(name, args) {
+    calls.push({ name, args });
+    return { single: async () => ({ data: reply, error: null }) };
+  } };
+  for (const simplefinReviewId of [undefined, null, '', 'provider-identifier', id(31) + 'x']) {
+    await assert.rejects(prepareCsvImport(client, { ...simplefin, bankStatement: {
+      ...simplefin.bankStatement, simplefinReviewId,
+    } }), /SimpleFIN preview/);
+  }
+  assert.deepEqual(calls, []);
+  const { plan } = await prepareCsvImport(client, simplefin);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].name, 'import_reviewed_simplefin_statement');
+  assert.equal(calls[0].args.p_simplefin_review_id, id(31));
+  assert.equal('p_format' in calls[0].args, false);
+  assert.equal(calls[0].args.p_request_id, simplefin.bankStatement.requestId);
+  assert.deepEqual([plan.toImport, plan.duplicates, plan.changedPostings, plan.possibleMatches, plan.pendingMatches]
+    .map(group => group.map(row => row.line)), [[2], [3], [4], [5], [6]]);
+  const approval = { approved: [2], reviewedPossible: [5], overrides: [], reviewedPending: [6] };
+  Object.assign(reply, { inserted_count: 1, statement_saved: true });
+  const receipt = await prepareCsvImport(client, simplefin, approval);
+  assert.equal(receipt.imported, 1);
+  assert.equal(calls[1].args.p_simplefin_review_id, id(31));
+  assert.deepEqual(calls[1].args.p_approved_lines, [2]);
+  for (const approved of [[4], [6], [900], [2, 2]]) {
+    reply.inserted_count = approved.length;
+    await assert.rejects(prepareCsvImport(client, simplefin, { ...approval, approved }), /confirm.*SimpleFIN/);
+  }
+  for (const count of [-1, 0, 2, 0.5, '1', null]) {
+    reply.inserted_count = count;
+    await assert.rejects(prepareCsvImport(client, simplefin, approval), /confirm.*SimpleFIN/);
+  }
+  Object.assign(reply, { inserted_count: 0, statement_saved: false });
+  for (const changed_posting_lines of [undefined, null, [], [4, 4], [4, 3], [4, 999], ['4']]) {
+    reply.changed_posting_lines = changed_posting_lines;
+    await assert.rejects(prepareCsvImport(client, simplefin), /confirm.*SimpleFIN/);
+  }
+});
 
 const linkedCard = {
   id: cardId, household_id: house, owner_user_id: reader, type: 'credit', currency: 'CAD',
