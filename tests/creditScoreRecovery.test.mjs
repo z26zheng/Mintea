@@ -2221,6 +2221,57 @@ test('an identical score already saved for the date needs no edit or write', asy
   assert.deepEqual(screen.writes, []);
 });
 
+test('editing into another saved date never offers to overwrite that other score, even after a retry', async () => {
+  const other = { ...original, asOf: '2026-12-02', id: 'other', score: 715 };
+  const occupied = { ...initial, entries: [original, other] };
+  for (const retry of [false, true]) {
+    const drafts = [];
+    const screen = workspace(retry ? initial : occupied, { rememberDraft: draft => drafts.push(draft) });
+    await screen.press('Pressable', 'Edit score 700 on 2026-12-01');
+    screen.query('Field', 'Credit score').onChangeText('742');
+    screen.query('DateInput', 'Score date').onChange(other.asOf);
+    await screen.press('Button', 'Save changes');
+    if (retry) {
+      screen.fresh.data = occupied;
+      await screen.press('Button', 'Check latest');
+    }
+    assert.ok(screen.query('Text', 'A different score uses this bureau, model and date. Check the date and source on your statement.'));
+    assert.equal(screen.query('Button', 'Edit saved score'), undefined);
+    assert.equal(screen.query('Field', 'Credit score').value, '742');
+    assert.equal(screen.query('DateInput', 'Score date').editable, true);
+    assert.equal(drafts.at(-1).original.id, original.id);
+    assert.equal(screen.writes.length, Number(retry));
+    screen.query('DateInput', 'Score date').onChange('2026-12-03');
+    await screen.press('Button', 'Save changes');
+    assert.equal(screen.writes.at(-1).original.id, original.id);
+    assert.equal(screen.writes.at(-1).input.asOf, '2026-12-03');
+  }
+});
+
+test('a refreshed journal can invalidate an exact match without losing the score or accepting a stale Done', async () => {
+  for (const retry of [false, true]) {
+    for (const entries of [[], [{ ...original, revision: 2, score: 725 }], [{ ...original, asOf: '2026-12-02', revision: 2 }]]) {
+      const screen = workspace(retry ? { ...initial, entries: [] } : initial);
+      await enterExistingDate(screen, original.score);
+      if (retry) await screen.press('Button', 'Check latest');
+      const done = screen.query('Button', 'Done');
+      assert.ok(done);
+      screen.props.journal = { ...initial, entries };
+      assert.equal(screen.query('Button', 'Done'), undefined);
+      done.onPress();
+      if (entries[0]?.asOf === original.asOf) {
+        assert.ok(screen.query('Text', 'Saved score 725'));
+        assert.ok(screen.query('Text', 'Entered score 700'));
+        await screen.press('Button', 'Back to draft');
+      }
+      assert.equal(screen.query('Field', 'Credit score').value, '700');
+      assert.equal(screen.query('DateInput', 'Score date').value, original.asOf);
+      assert.ok(screen.query('Button', 'Save score'));
+      assert.equal(screen.writes.length, Number(retry));
+    }
+  }
+});
+
 test('a changed comparison refocuses the review notice once, including when the new score matches the draft', async () => {
   const entered = 740;
   for (const updated of [
@@ -2231,11 +2282,10 @@ test('a changed comparison refocuses the review notice once, including when the 
     const screen = workspace();
     await enterExistingDate(screen, entered);
     const first = screen.query('BudgetDialog', undefined);
+    const staleEdit = screen.query('Button', 'Edit saved score');
     screen.props.journal = { ...initial, entries: [updated] };
-    assert.equal(screen.query('BudgetDialog', undefined).focusKey, first.focusKey);
-
-    await screen.press('Button', 'Edit saved score');
     const comparison = screen.query('BudgetDialog', undefined);
+    staleEdit.onPress();
     const matches = updated.score === entered;
     const notice = screen.query('Text', matches ? 'You already recorded this score for the selected bureau, model and date.'
       : 'The saved score changed. Review this version before editing.');
@@ -2281,7 +2331,6 @@ test('retry checks for an occupied date and a newer saved revision requires sepa
 
   screen.props.refreshNeeded = null;
   screen.props.journal = { ...initial, entries: [changed] };
-  await screen.press('Button', 'Edit saved score');
   assert.ok(screen.query('Text', 'The saved score changed. Review this version before editing.'));
   assert.ok(screen.query('Text', 'Saved score 730'));
   assert.ok(screen.query('Text', 'Entered score 740'));
