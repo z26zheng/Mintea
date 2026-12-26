@@ -1,0 +1,78 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import test from 'node:test';
+import { initial, standard } from './support/hostedHistory.mjs';
+
+const fakeCli = `#!${process.execPath}
+const args = process.argv.slice(2);
+const scenario = process.env.DEPLOY_OUTPUT_SCENARIO;
+console.error('PRIVATE_CLI_STDERR');
+if (args[0] === 'link') {
+  console.log('PRIVATE_CLI_STDOUT');
+  if (scenario === 'auth') {
+    console.error('Unauthorized deployment token: PRIVATE_ACCESS_TOKEN');
+    process.exitCode = 1;
+  }
+} else if (args[1] === 'query') {
+  const sql = args.at(-1);
+  if (sql.includes('as ledger')) {
+    if (scenario === 'malformed') console.log('PRIVATE_MALFORMED_JSON');
+    else console.log(JSON.stringify([{ ...${JSON.stringify(standard)}, ledger: scenario === 'provider' }]));
+  } else if (sql.includes('json_agg')) {
+    console.log(JSON.stringify([{ versions: ${JSON.stringify(initial)} }]));
+  } else {
+    console.log(JSON.stringify([{ populated: scenario === 'provider', upgraded: false,
+      exchange_fenced: false, postgres_17_or_later: true, activity_search_collation: true,
+      compatible: true, protected: false }]));
+  }
+} else if (args[1] === 'push') {
+  console.log('PRIVATE_CLI_STDOUT');
+  if (!args.includes('--dry-run')) {
+    console.error('canceling statement due to lock timeout at PRIVATE_DATABASE_DETAIL');
+    process.exitCode = 1;
+  }
+} else if (args[0] === 'functions' && scenario === 'provider') {
+  console.log('PRIVATE_CLI_STDOUT');
+} else {
+  process.exitCode = 2;
+}
+`;
+
+test('the production deployment entry point prints only safe command and provider errors', async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), 'mintea-deploy-output-'));
+  try {
+    writeFileSync(join(directory, 'supabase'), fakeCli, { mode: 0o700 });
+    const preload = join(directory, 'fake-provider.mjs');
+    writeFileSync(preload, "globalThis.fetch = async () => { throw new Error('PRIVATE_PROVIDER_RESPONSE'); };\n");
+
+    const cases = [
+      ['auth', 'Supabase failed the project link. Check the deployment token and its project access.'],
+      ['malformed', 'Supabase returned invalid JSON for a linked database query. Check the CLI and project status.'],
+      ['push', 'Supabase failed the migration push. Check for conflicting database activity before retrying.'],
+      ['provider', 'The Mintea backend deployment stopped unexpectedly. Check the linked project and worker status.'],
+    ];
+    for (const [scenario, expected] of cases) {
+      await t.test(scenario, () => {
+        const result = spawnSync(process.execPath, [
+          '--import', pathToFileURL(preload).href, 'scripts/deploy-backend.mjs',
+        ], {
+          cwd: new URL('../', import.meta.url), encoding: 'utf8', timeout: 10_000,
+          env: {
+            PATH: directory, TMPDIR: directory, GITHUB_SHA: 'a'.repeat(40),
+            SUPABASE_ACCESS_TOKEN: 'PRIVATE_ACCESS_TOKEN', DEPLOY_OUTPUT_SCENARIO: scenario,
+          },
+        });
+        assert.ifError(result.error);
+        assert.equal(result.status, 1);
+        assert.doesNotMatch(result.stdout + result.stderr, /PRIVATE_/);
+        assert.equal(result.stderr.split('\n')[0], expected);
+      });
+    }
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});

@@ -25,10 +25,58 @@ const maintenanceRelease = 'updating-20261225081000';
 // stop new authorizations and every worker that may release the same Item.
 export const bankCutoverFunctions = ['plaid-link-token', 'plaid-exchange', 'plaid-remove', 'delete-account'];
 
+class DeploymentError extends Error {}
+
+function cliStep(args) {
+  if (args[0] === 'link') return 'project link';
+  if (args[0] === 'functions') return 'Edge deployment';
+  if (args[1] === 'push') return args.includes('--dry-run') ? 'migration dry run' : 'migration push';
+  return args.includes('--file') ? 'legacy write hold' : 'linked database query';
+}
+
+function cliHint(error) {
+  if (error.code === 'ENOENT') return ' Check that the pinned Supabase CLI is installed.';
+  if (error.code === 'ENOBUFS') return ' The CLI exceeded the output limit. Inspect diagnostics privately.';
+  const diagnostics = String(error.stderr ?? '') + '\n' + String(error.stdout ?? '');
+  if (/unauthorized|invalid access token|invalid jwt/i.test(diagnostics)) {
+    return ' Check the deployment token and its project access.';
+  }
+  if (/password authentication|failed SASL|database password/i.test(diagnostics)) {
+    return ' Check the linked database authentication.';
+  }
+  if (/remote migration|migration history/i.test(diagnostics)) {
+    return ' Compare the hosted and local migration histories.';
+  }
+  if (/lock timeout|could not obtain lock|deadlock detected/i.test(diagnostics)) {
+    return ' Check for conflicting database activity before retrying.';
+  }
+  return ' Check the project status and inspect diagnostics privately.';
+}
+
 function cli(args, capture = false) {
-  return execFileSync('supabase', args, {
-    encoding: 'utf8', stdio: ['ignore', capture ? 'pipe' : 'inherit', 'inherit'],
-  });
+  try {
+    // PostgreSQL errors and provider responses can contain private data.
+    const output = execFileSync('supabase', args, {
+      encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    return capture ? output : '';
+  } catch (error) {
+    throw new DeploymentError('Supabase failed the ' + cliStep(args) + '.' + cliHint(error));
+  }
+}
+
+function deploymentErrorMessage(error) {
+  if (error instanceof DeploymentError) return error.message;
+  if (error instanceof SyntaxError) return 'Supabase returned invalid JSON for a linked database query. Check the CLI and project status.';
+  switch (error?.message) {
+    case 'A matching full Git commit is required to verify this Mintea release.':
+    case 'The required Mintea backend version is unavailable. Check the backend deployment before retrying.':
+      return error.message;
+  }
+  if (/^Unexpected migration (?:catalog|history)\b/.test(error?.message ?? '')) {
+    return 'Could not verify migration history or catalog prerequisites. Run the read-only hosted preflight.';
+  }
+  return 'The Mintea backend deployment stopped unexpectedly. Check the linked project and worker status.';
 }
 
 function linkedQueryRows(run, sql) {
@@ -68,13 +116,13 @@ export function readUpgradeState(run) {
   const [state] = rows;
   const checks = ['populated', 'upgraded', 'compatible', 'protected', 'exchange_fenced', 'postgres_17_or_later', 'activity_search_collation'];
   if (rows.length !== 1 || checks.some((key) => typeof state?.[key] !== 'boolean')) {
-    throw new Error('Could not verify the linked database state.');
+    throw new DeploymentError('Could not verify the linked database state.');
   }
   if (!state.postgres_17_or_later || !state.activity_search_collation) {
-    throw new Error('Mintea requires PostgreSQL 17 or later with the pg_catalog.pg_c_utf8 collation for Activity search.');
+    throw new DeploymentError('Mintea requires PostgreSQL 17 or later with the pg_catalog.pg_c_utf8 collation for Activity search.');
   }
   if (!state.compatible || (state.upgraded && !state.protected)) {
-    throw new Error('Verify the effective PostgREST pre-request hook for the Mintea MFA gate.');
+    throw new DeploymentError('Verify the effective PostgREST pre-request hook for the Mintea MFA gate.');
   }
   return state;
 }
@@ -137,7 +185,7 @@ function invalidateRevision(run) {
     where singleton returning revision
   `);
   if (rows.length !== 1 || rows[0]?.revision !== null) {
-    throw new Error('The prior backend revision could not be cleared before deployment.');
+    throw new DeploymentError('The prior backend revision could not be cleared before deployment.');
   }
 }
 
@@ -149,7 +197,7 @@ export function confirmRevision(run, env) {
     where singleton and contract = '${release}' returning revision
   `);
   if (rows.length !== 1 || rows[0]?.revision !== revision) {
-    throw new Error('The verified revision could not be recorded for this schema.');
+    throw new DeploymentError('The verified revision could not be recorded for this schema.');
   }
 }
 
@@ -1085,7 +1133,7 @@ export function checkBackendTarget(run, log) {
   const plan = checkMigrationHistory(run, log);
   pushMigrations(run, plan, true);
   const state = readUpgradeState(run);
-  if (state.populated !== (plan.count > 0)) throw new Error('Unexpected migration history for the linked account schema.');
+  if (state.populated !== (plan.count > 0)) throw new DeploymentError('Unexpected migration history for the linked account schema.');
   return { ...state, plan };
 }
 
@@ -1107,89 +1155,89 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
     await waitForRelease(paused, 9, wait);
     console.log('Waiting for old Edge requests to finish.');
     await wait(drainMs);
-    if (!await paused()) throw new Error('A legacy Edge handler changed during the drain. This attempt did not apply any migrations.');
+    if (!await paused()) throw new DeploymentError('A legacy Edge handler changed during the drain. This attempt did not apply any migrations.');
     if (initial) run(['db', 'query', '--linked', '--file', 'scripts/release/hold-writes.sql']);
   }
   // The first worker drain takes several minutes. Refuse to apply a different
   // plan than the one that passed the dry run, including on a partial retry.
   const current = checkMigrationHistory(run);
   if (current.legacy !== state.plan.legacy || current.count !== state.plan.count) {
-    throw new Error('The migration history changed after the dry run. Recheck the deployment.');
+    throw new DeploymentError('The migration history changed after the dry run. Recheck the deployment.');
   }
   pushMigrations(run, current, false);
   const applied = checkMigrationHistory(run);
   if (!applied.complete || applied.legacy !== current.legacy) {
-    throw new Error('The migration history did not reach the expected release.');
+    throw new DeploymentError('The migration history did not reach the expected release.');
   }
   const migrated = readUpgradeState(run);
-  if (!migrated.upgraded || !migrated.exchange_fenced) throw new Error('The release migration did not finish.');
+  if (!migrated.upgraded || !migrated.exchange_fenced) throw new DeploymentError('The release migration did not finish.');
   const schema = linkedQueryRows(run, releasedSchemaSql);
   if (schema.length !== 1 || schema[0]?.contract !== release || schema[0]?.released !== true
       || schema[0]?.bill_guard !== true || schema[0]?.deletion_guard !== true || schema[0]?.capture_guard !== true) {
-    throw new Error('The expected Mintea schema was not released. Keep the current workers in place.');
+    throw new DeploymentError('The expected Mintea schema was not released. Keep the current workers in place.');
   }
   if (schema[0].savings_guard !== true) {
-    throw new Error('Could not verify the savings contribution migrations and RPCs. Keep the current workers in place.');
+    throw new DeploymentError('Could not verify the savings contribution migrations and RPCs. Keep the current workers in place.');
   }
   if (schema[0].savings_plan_guard !== true) {
-    throw new Error('Could not verify the savings contribution plan migration and RPC protections. Keep the current workers in place.');
+    throw new DeploymentError('Could not verify the savings contribution plan migration and RPC protections. Keep the current workers in place.');
   }
   if (schema[0].savings_goal_scope_guard !== true) {
-    throw new Error('Could not verify the scoped savings goal migration and RPC protections. Keep the current workers in place.');
+    throw new DeploymentError('Could not verify the scoped savings goal migration and RPC protections. Keep the current workers in place.');
   }
   if (schema[0].csv_guard !== true) {
-    throw new Error('Could not verify the CSV import migration and RPCs. Keep the current workers in place.');
+    throw new DeploymentError('Could not verify the CSV import migration and RPCs. Keep the current workers in place.');
   }
   if (schema[0].transaction_edit_guard !== true) {
-    throw new Error('Could not verify the transaction editing migration and RPCs. Keep the current workers in place.');
+    throw new DeploymentError('Could not verify the transaction editing migration and RPCs. Keep the current workers in place.');
   }
   if (schema[0].private_goal_correction_guard !== true) {
-    throw new Error('Could not verify the private savings correction migration and RPCs. Keep the current workers in place.');
+    throw new DeploymentError('Could not verify the private savings correction migration and RPCs. Keep the current workers in place.');
   }
   if (schema[0].private_bill_payment_guard !== true) {
-    throw new Error('Could not verify the private bill payment migration, storage and RPCs. Keep the current workers in place.');
+    throw new DeploymentError('Could not verify the private bill payment migration, storage and RPCs. Keep the current workers in place.');
   }
   if (schema[0].chronological_activity_guard !== true) {
-    throw new Error('Could not verify the chronological Activity migration and RPCs. Keep the current workers in place.');
+    throw new DeploymentError('Could not verify the chronological Activity migration and RPCs. Keep the current workers in place.');
   }
   if (schema[0].activity_search_guard !== true) {
-    throw new Error('Could not verify the Activity search migration and matcher. Keep the current workers in place.');
+    throw new DeploymentError('Could not verify the Activity search migration and matcher. Keep the current workers in place.');
   }
   if (schema[0].private_bridge_guard !== true) {
-    throw new Error('Could not verify the private SimpleFIN storage and RPC. Keep the current workers in place.');
+    throw new DeploymentError('Could not verify the private SimpleFIN storage and RPC. Keep the current workers in place.');
   }
   if (schema[0].credit_review_guard !== true) {
-    throw new Error('Could not verify the private credit review dates and RPCs. Keep the current workers in place.');
+    throw new DeploymentError('Could not verify the private credit review dates and RPCs. Keep the current workers in place.');
   }
   if (schema[0].statement_import_guard !== true) {
-    throw new Error('Could not verify the reviewed bank statement RPC and receipts. Keep the current workers in place.');
+    throw new DeploymentError('Could not verify the reviewed bank statement RPC and receipts. Keep the current workers in place.');
   }
   if (schema[0].final_bill_charge_guard !== true) {
-    throw new Error('Could not verify the final bill charge RPC and private receipts. Keep the current workers in place.');
+    throw new DeploymentError('Could not verify the final bill charge RPC and private receipts. Keep the current workers in place.');
   }
   if (schema[0].plaid_exchange_guard !== true) {
-    throw new Error('Could not verify the bank authorization migration, worker access and cleanup controls. Keep maintenance in place.');
+    throw new DeploymentError('Could not verify the bank authorization migration, worker access and cleanup controls. Keep maintenance in place.');
   }
   if (schema[0].balance_history_export_guard !== true) {
-    throw new Error('Could not verify the balance history export migration and its reader scope. Keep the current workers in place.');
+    throw new DeploymentError('Could not verify the balance history export migration and its reader scope. Keep the current workers in place.');
   }
   if (schema[0].balance_coverage_guard !== true) {
-    throw new Error('Could not verify the Plaid balance coverage migration and observation receipts. Keep the current workers in place.');
+    throw new DeploymentError('Could not verify the Plaid balance coverage migration and observation receipts. Keep the current workers in place.');
   }
   if (schema[0].transaction_move_check_guard !== true) {
-    throw new Error('Could not verify the transaction move recovery migrations and RPCs. Keep the current workers in place.');
+    throw new DeploymentError('Could not verify the transaction move recovery migrations and RPCs. Keep the current workers in place.');
   }
   if (schema[0].savings_recovery_queue_guard !== true) {
-    throw new Error('Could not verify the service-only Sandbox savings recovery queue. Keep the current workers in place.');
+    throw new DeploymentError('Could not verify the service-only Sandbox savings recovery queue. Keep the current workers in place.');
   }
   if (schema[0].plaid_merge_environment_guard !== true) {
-    throw new Error('Could not verify the Plaid duplicate account environment guard. Keep the current workers in place.');
+    throw new DeploymentError('Could not verify the Plaid duplicate account environment guard. Keep the current workers in place.');
   }
   if (schema[0].service_consent_guard !== true) {
-    throw new Error('Could not verify concierge and savings authorization checks. Keep the current workers in place.');
+    throw new DeploymentError('Could not verify concierge and savings authorization checks. Keep the current workers in place.');
   }
   if (schema[0].receipt_upload_guard !== true) {
-    throw new Error('Could not verify the receipt upload reservation and retirement. Keep the current workers in place.');
+    throw new DeploymentError('Could not verify the receipt upload reservation and retirement. Keep the current workers in place.');
   }
   deployWorkers(run, deploy, expected);
   await waitForRelease(() => check(clientFunctions, expected), 9, wait);
@@ -1205,7 +1253,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     try {
       await deployBackend();
     } catch (error) {
-      console.error(error.status === undefined ? error.message : 'Supabase deployment command failed.');
+      console.error(deploymentErrorMessage(error));
       console.error('See docs/RELEASE.md before retrying. A partial upgrade may still be in maintenance.');
       process.exitCode = 1;
     }
