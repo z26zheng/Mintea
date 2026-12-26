@@ -368,9 +368,10 @@ test('activating the sidebar pager from the keyboard continues at a revealed des
 
 test('Profile links to the signed-in identity panel and names both actions in the sidebar and More', () => {
   const session = { user: { id: 'reader' } };
-  for (const [os, placement] of [['web', 'rail'], ['web', 'sidebar'], ['ios', 'more'], ['android', 'more']]) {
+  for (const [os, placement] of [['web', 'rail'], ['web', 'sidebar'], ['web', 'more'], ['ios', 'more'], ['android', 'more']]) {
     const nav = keyboardNavigation(os, placement === 'more', { session });
-    const link = nav.profile(placement).props.children;
+    const profile = nav.profile(placement);
+    const link = placement === 'more' ? profile : profile.props.children;
     assert.deepEqual(link.props.href, { pathname: '/(tabs)/settings', params: { section: 'profile', task: 'identity' } });
     assert.equal(link.props.asChild, true);
     const button = link.props.children.props;
@@ -378,9 +379,9 @@ test('Profile links to the signed-in identity panel and names both actions in th
     assert.equal(button.accessibilityLabel, 'Profile. Switch account or sign out.');
     assert.equal(button.onPress, undefined);
     const [icon, copy] = button.children;
-    assert.equal(icon.props.children.props.name, 'person-outline');
+    assert.equal((placement === 'more' ? icon : icon.props.children).props.name, 'person-outline');
     assert.equal(copy.props.children[0].props.children, 'Profile');
-    if (placement === 'rail') assert.equal(copy.props.children[1].props.children, '& sign out');
+    if (placement === 'rail' || placement === 'more') assert.equal(copy.props.children[1].props.children, '& sign out');
     else assert.equal(copy.props.children[1].props.children, 'Switch account or sign out');
     assert.equal(keyboardNavigation(os).profile(placement), null);
   }
