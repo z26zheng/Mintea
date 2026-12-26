@@ -782,6 +782,12 @@ from Plaid or the MX Platform API, confirm current API access, pricing and
 terms for using each provider’s institution list. Check coverage for the
 markets and account types readers need.
 
+The [offline coverage comparison](../INSTITUTION_COVERAGE.md) models verified
+institution mappings, account-type coverage and consent terms from approved
+local lists. Use it to distinguish confirmed coverage gaps from missing
+evidence and rehearse the routing and reconnect rules with fictional data.
+Plaid remains the automatic feed and the SimpleFIN review flow remains separate.
+
 ### Cross-provider duplicate detection, before MX goes live
 
 [Account matching](../../packages/core/src/domain/dataTrust.ts) currently

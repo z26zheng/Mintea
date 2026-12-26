@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "provider": "fixture-candidate",
+  "environment": "sandbox",
+  "delivery": "automatic",
+  "authorization": { "reference": "example-approved-candidate", "checkedOn": "2026-12-01", "expiresOn": "2027-02-01" },
+  "institutions": [
+    {
+      "institutionId": "harbor-lantern",
+      "name": "Harbor Lantern Bank",
+      "market": "US",
+      "providerInstitutionId": "fiction-mapping-9",
+      "mapping": { "reference": "example-candidate-harbor", "checkedOn": "2026-12-05", "expiresOn": "2027-02-01" },
+      "accounts": [
+        {
+          "type": "checking",
+          "supported": true,
+          "coverage": { "reference": "example-candidate-checking", "checkedOn": "2026-12-12", "expiresOn": "2027-01-12" },
+          "consent": { "reference": "example-candidate-disclosure", "revision": "first", "scopes": ["accounts", "balances", "transactions"], "checkedOn": "2026-12-12", "expiresOn": "2027-01-10" }
+        },
+        {
+          "type": "savings",
+          "supported": true,
+          "coverage": { "reference": "example-candidate-savings", "checkedOn": "2026-12-12", "expiresOn": "2027-01-12" },
+          "consent": { "reference": "example-candidate-disclosure", "revision": "first", "scopes": ["accounts", "balances", "transactions"], "checkedOn": "2026-12-12", "expiresOn": "2027-01-10" }
+        },
+        {
+          "type": "credit-card",
+          "supported": true,
+          "coverage": { "reference": "example-candidate-card", "checkedOn": "2026-12-12", "expiresOn": "2027-01-12" },
+          "consent": { "reference": "example-candidate-card-disclosure", "revision": "first", "scopes": ["accounts", "transactions"], "checkedOn": "2026-12-12", "expiresOn": "2027-01-10" }
+        }
+      ]
+    },
+    {
+      "institutionId": "juniper-bridge",
+      "name": "Juniper Bridge Credit Union",
+      "market": "CA",
+      "providerInstitutionId": "fiction-mapping-10",
+      "mapping": { "reference": "example-candidate-juniper", "checkedOn": "2026-12-05", "expiresOn": "2027-02-01" },
+      "accounts": []
+    }
+  ]
+}
