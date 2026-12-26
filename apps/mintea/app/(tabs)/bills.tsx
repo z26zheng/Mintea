@@ -1118,17 +1118,17 @@ export default function Bills() {
         void billCreationStore.forget(reviewScope, id).catch(() => {});
         if (billReader.current === reviewScope && isCurrentSession()) {
           const parent = dialogLayers.at(-2);
-          const backToCancellation = parent?.dialog.kind === 'cancel-subscription';
+          const prior = parent?.dialog.kind === 'cancel-subscription' ? { id: parent.id, dialog: parent.dialog } : null;
           const subscription = ownedTrackedBill(finalCharge.billId);
-          const cancellation: CancellationDialog | null = backToCancellation ? parent.dialog
-            : subscription ? { kind: 'cancel-subscription', bill: subscription, recordedDate: finalCharge.cancellationDate } : null;
+          const cancellation: CancellationDialog | null = prior?.dialog
+            ?? (subscription ? { kind: 'cancel-subscription', bill: subscription, recordedDate: finalCharge.cancellationDate } : null);
           setManualAttempt((previous) => previous?.scope === reviewScope && previous.id === id ? null : previous);
-          const next = cancellation ? { id: backToCancellation ? parent.id : ++dialogId.current,
+          const next = cancellation ? { id: prior?.id ?? ++dialogId.current,
             dialog: { ...cancellation, finalChargeDuplicate: true } } : null;
           setOpened((previous) => {
             const closed = closeBillDialog(previous, reviewScope, activeDialog?.id);
             if (closed === previous || !next) return closed;
-            return openBillDialog(closed, reviewScope, next, backToCancellation ? 'replace' : 'push');
+            return openBillDialog(closed, reviewScope, next, prior ? 'replace' : 'push');
           });
           if (!next) setFeedback('A final charge already exists. Open Manage to find the saved bill.');
         }
