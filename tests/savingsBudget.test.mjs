@@ -408,13 +408,15 @@ test('contribution activity uses each journal entry’s own recorded timestamp a
     { code: 'PGRST202' });
 });
 
-test('a later schedule batch cannot leave earlier planned dates or Undo controls in a partial review', async () => {
+test('a later schedule batch failure preserves all activity and clears planned dates and Undo', async () => {
   const controller = new AbortController();
   const rows = Array.from({ length: 51 }, (_, i) => ({
-    ...receipt(String(i).padStart(3, '0'), '2028-02-05T12:00:00Z'), reversed_at: null, can_reverse: i === 50,
+    ...receipt(String(i).padStart(3, '0'), '2028-02-05T12:00:00Z'),
+    reversed_at: i === 0 ? '2028-02-06T12:00:00Z' : null, can_reverse: i === 50,
   }));
   const batches = [];
   let goalChecks = 0;
+  let scheduleError;
   const client = {
     rpc(name, input) {
       assert.equal(name, 'list_savings_contribution_activity');
@@ -432,18 +434,24 @@ test('a later schedule batch cannot leave earlier planned dates or Undo controls
             return { data: [{ revision: 4 }], error: null };
           }
           if (batches.length === 1) return { data: [{ contribution_id: '050', due_on: '2028-02-01' }], error: null };
-          return { data: null, error: { code: '42501' } };
+          return { data: null, error: { code: scheduleError } };
         },
       };
     },
   };
   const read = () => fetchReviewedSavingsContributionActivity(client, { householdId: 'home', userId: 'me' },
     { id: 'goal', revision: 4 }, controller.signal);
-  const activity = await read();
-  assert.deepEqual(batches, [rows.map((row) => row.id).reverse().slice(0, 50), ['000']]);
-  assert.equal(goalChecks, 1);
-  assert.equal(activity.length, 51);
-  assert.ok(activity.every((row) => row.datesUnavailable && row.dueOn === null && !row.canReverse));
+  for (const code of ['42501', 'PGRST205']) {
+    scheduleError = code;
+    batches.length = 0;
+    goalChecks = 0;
+    const activity = await read();
+    assert.deepEqual(batches, [rows.map((row) => row.id).reverse().slice(0, 50), ['000']]);
+    assert.equal(goalChecks, 1);
+    assert.deepEqual(activity, rows.toReversed().map(({ reversed_at, can_reverse: _, ...row }) => ({
+      ...row, reversedAt: reversed_at, canReverse: false, dueOn: null, datesUnavailable: true,
+    })));
+  }
 });
 
 test('reverse contribution sends the reviewed amount, revision and ID once with cancellation and preserves RPC errors', async () => {

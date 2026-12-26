@@ -665,6 +665,10 @@ export function SavingsGoals({
   const addTrigger = useRef<View>(null);
   const section = useRef<Text>(null);
   const editTrigger = useRef<RefObject<View | null>>(null);
+  const removalWarningId = useId();
+  const removalWarning = synced
+    ? 'This permanently removes the goal, its contribution history, and its transfer receipts from all your devices. Any automated savings schedule for this goal will end. Your bank accounts, transactions, and balances stay the same.'
+    : 'This permanently removes this local goal and its tracked savings.';
   const { width, fontScale } = useWindowDimensions();
   const spacious = Platform.OS === 'web' && goals.length === 1 && width / Math.max(1, fontScale) >= 1024;
   const fundingAccess = usePlanAccounts(synced && active && visible && goals.some(({ funding }) =>
@@ -843,11 +847,12 @@ export function SavingsGoals({
                 {confirmRemoval && draft.editing && !conflict ? (
                   <View className="gap-2 rounded-xl bg-ink-50 p-3 dark:bg-ink-800">
                     <Text accessibilityRole="header" aria-level={3} className="font-semibold text-ink-900 dark:text-ink-50">Remove {draft.original.name}?</Text>
-                    <Text className="text-sm text-ink-600 dark:text-ink-300">{synced
-                      ? 'This permanently removes the goal, its contribution history, and its transfer receipts from all your devices. Any automated savings schedule for this goal will end. Your bank accounts, transactions, and balances stay the same.'
-                      : 'This permanently removes this local goal and its tracked savings.'}</Text>
+                    <Text nativeID={removalWarningId} className="text-sm text-ink-600 dark:text-ink-300">{removalWarning}</Text>
                     <View className="flex-row flex-wrap gap-2">
-                      <Button label="Permanently remove goal" variant="danger" disabled={!editable} onPress={() => { void remove(); }} />
+                      <Button label="Permanently remove goal" variant="danger" disabled={!editable}
+                        describedBy={Platform.OS === 'web' ? removalWarningId : undefined}
+                        accessibilityHint={Platform.OS === 'web' ? undefined : removalWarning}
+                        onPress={() => { void remove(); }} />
                       <Button label="Keep goal" variant="ghost" disabled={editorBusy} onPress={() => setConfirmRemoval(false)} />
                     </View>
                   </View>

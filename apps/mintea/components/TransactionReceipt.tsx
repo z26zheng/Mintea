@@ -752,6 +752,7 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
   const dialogTitle = discard === 'review' ? 'Discard receipt review?'
     : discard ? 'Discard selected receipt?'
     : reviewTarget ? 'Review receipt items' : adding ? 'Add a receipt' : 'Receipts';
+  const preparation = choosing ? 'Preparing your selection…' : '';
 
   const status = (
     <>
@@ -806,7 +807,7 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
       <View className="gap-2">
         <View className="min-w-0 flex-row items-center gap-3">
           <ActivityIndicator size="small" color={colors.accent} aria-hidden accessible={false} />
-          <Text accessibilityLiveRegion="polite" aria-live="polite" className={`min-w-0 flex-1 ${title}`}>Preparing your selection…</Text>
+          <Text className={`min-w-0 flex-1 ${title}`}>{preparation}</Text>
         </View>
         <Text className={detail}>Mintea uploads the file only when you choose Save receipt. If this takes too long, cancel and try another file.</Text>
       </View>
@@ -991,7 +992,10 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
           <Button label={discard === 'review' ? 'Discard review' : 'Discard selection'} variant="danger" onPress={confirmDiscard} />
         </ReceiptDialogContent>
       ) : null}
-      <Activity mode={discard ? 'hidden' : 'visible'}>{content}</Activity>
+      <Activity mode={discard ? 'hidden' : 'visible'}>
+        {content}
+        <Text role="status" accessibilityLiveRegion="polite" aria-live="polite" aria-atomic={true} className="sr-only">{preparation}</Text>
+      </Activity>
     </LedgerActionDialog>
   );
 

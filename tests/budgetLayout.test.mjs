@@ -219,8 +219,9 @@ function draftReloadBrowser() {
   };
 }
 
-const semanticText = ({ children, accessibilityRole, 'aria-level': level }) =>
-  accessibilityRole === 'header' ? createElement(`h${level ?? 1}`, null, children) : children;
+const semanticText = ({ children, accessibilityRole, 'aria-level': level, nativeID }) =>
+  accessibilityRole === 'header' ? createElement(`h${level ?? 1}`, { id: nativeID }, children)
+    : nativeID ? createElement('span', { id: nativeID }, children) : children;
 
 function privateSavingsView(queryClient, { width = 390, fontScale = 1, platform = 'web', browser, modules = {} } = {}) {
   let view;
@@ -261,7 +262,10 @@ function privateSavingsView(queryClient, { width = 390, fontScale = 1, platform 
     '../DateInput': { DateInput: (props) => { view.fields.set(props.label, props); return null; } },
     '../FinancialChart': { FinancialChart: (props) => { charts.push(props); return props.label; } },
     '../ui': {
-      Button: ({ label, onPress, disabled }) => { view.buttons.set(label, { onPress, disabled }); return label; },
+      Button: ({ label, onPress, disabled, describedBy, accessibilityHint }) => {
+        view.buttons.set(label, { onPress, disabled, describedBy, accessibilityHint });
+        return label;
+      },
       Card: pass, DecorativeIcon: empty, ErrorNotice: ({ message }) => message, IconBadge: empty,
       Field: (props) => { view.fields.set(props.label, props); return null; },
     },
@@ -409,7 +413,11 @@ test('stopping a checked removal keeps the open goal draft and dismisses removal
   view.buttons.get('Remove goal').onPress();
   const review = view.render(props);
   assert.match(review, /Remove Emergency savings\?.*permanently removes the goal, its contribution history, and its transfer receipts.*bank accounts, transactions, and balances stay the same/);
-  assert.equal(view.buttons.get('Permanently remove goal').disabled, false);
+  const removal = view.buttons.get('Permanently remove goal');
+  assert.equal(removal.disabled, false);
+  assert.ok(removal.describedBy);
+  assert.ok(review.includes(`<span id="${removal.describedBy}">This permanently removes the goal, its contribution history, and its transfer receipts`));
+  assert.equal(removal.accessibilityHint, undefined);
   view.buttons.get('Keep goal').onPress();
   view.render(props);
   assert.equal(view.fields.get('Goal name').value, 'Keep this draft');
@@ -429,6 +437,28 @@ test('stopping a checked removal keeps the open goal draft and dismisses removal
   assert.equal(view.buttons.has('Retry same removal'), false);
   view.unmount();
   client.clear();
+});
+
+test('native permanent goal removal announces the loss of contribution history and transfer receipts', () => {
+  const { QueryClient } = require('@tanstack/react-query');
+  for (const platform of ['ios', 'android']) {
+    const client = new QueryClient();
+    const view = privateSavingsView(client, { platform, modules: {
+      '../budget/BudgetLimitDialog': { DraftReviewDialog: (props) => props.children(empty, props.close) },
+    } });
+    view.render(privateSavingsProps);
+    view.buttons.get(`Goal options for ${privateGoal.name}`).onPress();
+    view.render(privateSavingsProps);
+    view.buttons.get(`Edit goal for ${privateGoal.name}`).onPress();
+    view.render(privateSavingsProps);
+    view.buttons.get('Remove goal').onPress();
+    view.render(privateSavingsProps);
+    const confirmation = view.buttons.get('Permanently remove goal');
+    assert.equal(confirmation.describedBy, undefined);
+    assert.match(confirmation.accessibilityHint, /permanently removes the goal, its contribution history, and its transfer receipts/);
+    view.unmount();
+    client.clear();
+  }
 });
 
 test('new goal Cancel and modal close keep edited fields until explicit discard', () => {
@@ -1266,6 +1296,35 @@ test('a lost or stale contribution Undo requires a fresh read before another rev
     assert.equal(writes, 1);
     assert.equal(reads, 2);
   }
+});
+
+test('checking a lost Undo reply shows the reversed entry on the newer goal revision without another write', async () => {
+  const { open, props, press, render, state, view } = contributionActivity('2026-12-18');
+  const latest = Promise.withResolvers();
+  const writes = [];
+  let reads = 0;
+  props.correction.reverse = async (...args) => { writes.push(args); throw new Error('Lost synthetic reply'); };
+  props.correction.refresh = () => { reads++; return latest.promise; };
+  open();
+  const confirm = view.buttons.get('Undo $2.00').onPress;
+  confirm();
+  await setImmediate();
+  assert.match(render(), /Couldn’t confirm the change/);
+
+  press('Check goal activity');
+  assert.match(render(), /Checking goal activity…/);
+  props.revision++;
+  props.correction.savedCents = 775;
+  state.entry = { ...state.entry, canReverse: false, reversedAt: '2026-12-18T17:00:00Z' };
+  latest.resolve(props.revision);
+  await setImmediate();
+  confirm();
+  assert.match(render(), /Undone Dec 18, 2026.*Planned for December 18, 2026.*\$2\.00 excluded/);
+  assert.equal(view.buttons.has('Check goal activity'), false);
+  assert.equal(view.buttons.has('Undo $2.00'), false);
+  assert.equal(view.buttons.has('Keep contribution'), false);
+  assert.equal(reads, 1);
+  assert.deepEqual(writes, [['planned', 200]]);
 });
 
 test('when another device has changed the goal a rejected Undo explains the new balance after refresh', async () => {
