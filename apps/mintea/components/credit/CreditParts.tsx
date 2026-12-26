@@ -34,7 +34,7 @@ export function OfficialLink({ url, label, primary = false, name }: {
       className={`min-h-11 max-w-full rounded-xl px-1.5 py-3 text-sm font-semibold leading-5 ${ring} ${primary
         ? 'bg-mint-600 px-4 text-center text-white hover:bg-mint-700'
         : 'text-mint-800 underline hover:bg-mint-50 dark:text-mint-300 dark:hover:bg-ink-800'}`}>
-      {label} ↗
+      {label + '\u00a0↗'}
     </Link>
   );
 }

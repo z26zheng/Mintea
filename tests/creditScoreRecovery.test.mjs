@@ -231,7 +231,41 @@ test('report edits keep their reviewed revision and require a new confirmation a
 
 test('the official report link names its public destination and leaves journal data private', () => {
   const screen = reportWorkspace();
-  assert.equal(screen.query('OfficialLink', 'Open AnnualCreditReport.com').url, 'https://www.annualcreditreport.com/');
+  const node = (type, props) => ({ type, props });
+  const { OfficialLink } = load('../apps/mintea/components/credit/CreditParts.tsx', {
+    react: {}, 'react/jsx-runtime': { jsx: node, jsxs: node }, 'react-native': {}, 'react-native-svg': {},
+    'expo-router': { Link: 'Link' }, '@mintea/core': {}, '../../lib/choiceKeyboard': {},
+    '../../lib/useMotionAllowed': {}, '../ui': {},
+  });
+  const { props: link } = OfficialLink(screen.query('OfficialLink', 'Get free reports'));
+  assert.equal(link.accessibilityLabel, 'Get free reports at AnnualCreditReport.com · opens an external site');
+  assert.equal(link.href, 'https://www.annualcreditreport.com/');
+  assert.equal(link.target, '_blank');
+  assert.equal(link.rel, 'noopener noreferrer');
+  assert.equal(link.children, 'Get free reports\u00a0↗');
+  assert.deepEqual(screen.requests, []);
+});
+
+test('compact bureau rows disclose their resources and keep saved review dates accessible', () => {
+  const navigation = { expanded: null };
+  const screen = reportWorkspace({ navigation });
+  assert.ok(screen.query('Text', 'Expand a bureau for dispute, freeze and fraud alert links.'));
+  assert.equal(screen.query('Text', 'Disputes, freezes and fraud alerts'), undefined);
+  assert.ok(screen.query('Text', 'Reviewed 2026-12-01'));
+  for (const bureau of journalDomain.creditBureaus) {
+    const label = bureau === 'Equifax' ? 'Equifax resources, Reviewed 2026-12-01' : `${bureau} resources`;
+    const toggle = () => screen.query('Pressable', label);
+    assert.equal(toggle().accessibilityState.expanded, false);
+    toggle().onPress();
+    assert.equal(toggle().accessibilityState.expanded, true);
+    assert.equal(navigation.expanded, bureau);
+    assert.equal(screen.query('OfficialLink', 'Dispute an error').url, journalDomain.creditResources[bureau].dispute);
+    assert.equal(screen.query('OfficialLink', 'Freeze or unfreeze').url, journalDomain.creditResources[bureau].freeze);
+    assert.equal(screen.query('OfficialLink', 'Fraud alert').url, journalDomain.creditResources[bureau].fraud);
+    toggle().onPress();
+    assert.equal(navigation.expanded, null);
+    assert.equal(screen.query('OfficialLink', 'Dispute an error'), undefined);
+  }
   assert.deepEqual(screen.requests, []);
 });
 
@@ -418,7 +452,7 @@ test('an unavailable initial status offers a neutral retry without exposing test
     reportStatus({ mode: 'simulator' }), reportStatus({ phase: 'close', mode: 'simulator' }),
   ]) {
     const screen = await testReportWorkspace([initialStatus]);
-    assert.ok(screen.query('Text', 'Couldn’t check optional test report access. Your private score history is separate.'));
+    assert.ok(screen.query('Text', 'Optional test reports are unavailable right now.'));
     assert.ok(screen.query('Button', 'Retry test report access'));
     assert.equal(screen.query('Section', 'Credit report testing'), undefined);
     assert.equal(screen.query('Section', 'Local report simulation'), undefined);
@@ -442,7 +476,7 @@ test('a failed initial status can recover an existing test session using only st
   assert.equal(screen.requests.length, 2);
   pending.resolve(lostReply);
   await new Promise(setImmediate);
-  assert.ok(screen.query('Text', 'Couldn’t check optional test report access. Your private score history is separate.'));
+  assert.ok(screen.query('Text', 'Optional test reports are unavailable right now.'));
 
   await screen.press('Button', 'Retry test report access');
   assert.equal(screen.query('Button', 'Retry test report access'), undefined);

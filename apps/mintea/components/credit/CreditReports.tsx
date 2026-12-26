@@ -98,26 +98,25 @@ export function CreditReports({ journal, commit, checkLatest, busy, navigation, 
         <Section ref={heading}>Free U.S. reports</Section>
         <Text className={detail}>Check all three reports free each week at AnnualCreditReport.com. The reports show your credit history. Scores are separate.</Text>
       </View>
-      <OfficialLink url={creditReportSite} primary label="Open AnnualCreditReport.com" />
+      <OfficialLink url={creditReportSite} primary label="Get free reports" name="Get free reports at AnnualCreditReport.com" />
       <Text className={detail}>Check names, accounts, late payments and inquiries. Keep identity details on the official site. Mintea only records a review date when you choose to.</Text>
       <View>
+        <Text className={`${detail} mb-2`}>Expand a bureau for dispute, freeze and fraud alert links.</Text>
         {creditBureaus.map(bureau => {
           const links = creditResources[bureau];
           const open = expanded === bureau;
           const reviewed = journal?.reviewed[bureau];
-          const today = !!journal && reviewed === journal.today;
+          const reviewSummary = reviewed ? 'Reviewed ' + (reviewed === journal?.today ? 'today' : formatFullDate(reviewed)) : null;
           return (
             <View key={bureau} className="border-t border-ink-200 dark:border-ink-800">
-              <View className="flex-row flex-wrap items-center gap-x-2 pb-1">
-                <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} aria-expanded={open}
+              <View className="flex-row flex-wrap items-center gap-x-2 py-1">
+                <Pressable accessibilityRole="button" accessibilityLabel={bureau + ' resources' + (reviewSummary ? ', ' + reviewSummary : '')}
+                  accessibilityState={{ expanded: open }} aria-expanded={open}
                   onPress={() => { navigation.expanded = open ? null : bureau; setExpanded(navigation.expanded); }}
-                  className={`min-h-16 flex-row grow basis-40 items-center gap-2.5 rounded-xl py-2.5 pr-1 hover:bg-ink-50 dark:hover:bg-ink-800 ${ring}`}>
-                  <View className="h-9 w-9 items-center justify-center rounded-full bg-ink-100 dark:bg-ink-800">
-                    <DecorativeIcon name={reviewed ? 'checkmark-circle' : 'document-text-outline'} size={19} color={reviewed ? colors.accent : colors.textMuted} />
-                  </View>
+                  className={`min-h-12 min-w-0 flex-row grow basis-28 items-center gap-2 rounded-xl px-2 py-2 hover:bg-ink-50 dark:hover:bg-ink-800 ${ring}`}>
                   <View className="min-w-0 flex-1 gap-0.5">
                     <Text className={emphasis}>{bureau}</Text>
-                    <Text className="text-xs text-ink-600 dark:text-ink-300">{reviewed ? 'Reviewed ' + (today ? 'today' : formatFullDate(reviewed)) : 'Disputes, freezes and fraud alerts'}</Text>
+                    {reviewSummary ? <Text className="text-xs text-ink-600 dark:text-ink-300">{reviewSummary}</Text> : null}
                   </View>
                   <DecorativeIcon name={open ? 'chevron-up' : 'chevron-down'} size={17} color={colors.textMuted} />
                 </Pressable>
