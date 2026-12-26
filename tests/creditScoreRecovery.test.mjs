@@ -1782,6 +1782,104 @@ test('new entries stay independent of the selected score history', async () => {
   }
 });
 
+async function enterExistingDate(screen, score) {
+  await screen.press('Pressable', 'Add a score');
+  screen.query('Field', 'Credit score').onChangeText(String(score));
+  screen.query('CreditOptions', 'Credit bureau').change(original.bureau);
+  screen.query('CreditOptions', 'Scoring model').change(original.model);
+  screen.query('DateInput', 'Score date').onChange(original.asOf);
+  await screen.press('Button', 'Save score');
+}
+
+test('a duplicate date can open the exact saved score from outside the visible history and keep the entered value', async () => {
+  const moreRecent = Array.from({ length: 8 }, (_, index) => ({
+    ...original, id: `newer-${index}`, asOf: `2026-12-${index + 10}`,
+  }));
+  const latestDrafts = [];
+  const screen = workspace({ ...initial, entries: [...moreRecent, original] },
+    { rememberDraft: draft => latestDrafts.push(draft) });
+  screen.props.commit = async change => { screen.writes.push(change); };
+  assert.equal(screen.query('Pressable', 'Edit score 700 on 2026-12-01'), undefined);
+  await enterExistingDate(screen, 740);
+
+  const comparison = screen.query('BudgetDialog', undefined);
+  assert.equal(comparison.title, 'Review saved score');
+  assert.equal(comparison.focusKey, 'duplicate');
+  assert.ok(comparison.focusTarget);
+  assert.ok(screen.query('Text', 'Experian · FICO Score 8 · 2026-12-01'));
+  assert.ok(screen.query('Text', 'Saved score 700'));
+  assert.ok(screen.query('Text', 'Entered score 740'));
+  assert.equal(screen.query('Button', 'Save score'), undefined);
+  assert.deepEqual(screen.writes, []);
+
+  await screen.press('Button', 'Back to draft');
+  assert.equal(screen.query('Field', 'Credit score').value, '740');
+  await screen.press('Button', 'Save score');
+  await screen.press('Button', 'Edit saved score');
+  assert.equal(screen.query('Field', 'Credit score').value, '740');
+  assert.equal(screen.query('DateInput', 'Score date').value, original.asOf);
+  assert.deepEqual(latestDrafts.at(-1)?.original, { id: original.id, revision: original.revision });
+  assert.deepEqual(screen.writes, []);
+
+  await screen.press('Button', 'Save changes');
+  assert.deepEqual(screen.writes, [{ action: 'save', original, input: {
+    score: 740, asOf: original.asOf, bureau: original.bureau, model: original.model,
+  } }]);
+});
+
+test('an identical score already saved for the date needs no edit or write', async () => {
+  const screen = workspace();
+  await enterExistingDate(screen, original.score);
+  assert.ok(screen.query('Text', 'You already recorded this score for the selected bureau, model and date.'));
+  assert.ok(screen.query('Text', 'Saved score 700'));
+  assert.ok(screen.query('Text', 'Entered score 700'));
+  assert.equal(screen.query('Button', 'Edit saved score'), undefined);
+  await screen.press('Button', 'Done');
+  assert.deepEqual(screen.writes, []);
+});
+
+test('retry checks for an occupied date and a newer saved revision requires separate review', async () => {
+  const drafts = [];
+  const screen = workspace({ ...initial, entries: [] }, { rememberDraft: draft => drafts.push(draft) });
+  await enterExistingDate(screen, 740);
+  assert.deepEqual(screen.writes.map(change => change.original), [null]);
+  assert.equal(drafts.at(-1), null);
+
+  screen.fresh.data = initial;
+  await screen.press('Button', 'Check latest');
+  assert.ok(screen.query('Text', 'Saved score 700'));
+  assert.ok(screen.query('Text', 'Entered score 740'));
+  assert.deepEqual(drafts.at(-1), {
+    kind: 'score', original: null,
+    fields: { score: '740', date: original.asOf, bureau: original.bureau, model: original.model },
+  });
+
+  const changed = { ...original, revision: 2, score: 730 };
+  screen.props.refreshNeeded = { pending: false, retry() {} };
+  assert.equal(screen.query('Button', 'Edit saved score').disabled, true);
+  await screen.press('Button', 'Edit saved score');
+  assert.ok(screen.query('Text', 'Saved score 700'));
+  assert.equal(screen.writes.length, 1);
+
+  screen.props.refreshNeeded = null;
+  screen.props.journal = { ...initial, entries: [changed] };
+  await screen.press('Button', 'Edit saved score');
+  assert.ok(screen.query('Text', 'The saved score changed. Review this version before editing.'));
+  assert.ok(screen.query('Text', 'Saved score 730'));
+  assert.ok(screen.query('Text', 'Entered score 740'));
+  assert.equal(screen.query('Button', 'Save changes'), undefined);
+  assert.equal(screen.writes.length, 1);
+
+  await screen.press('Button', 'Edit saved score');
+  assert.equal(screen.query('Field', 'Credit score').value, '740');
+  assert.deepEqual(drafts.at(-1)?.original, { id: changed.id, revision: changed.revision });
+  assert.equal(screen.writes.length, 1);
+  await screen.press('Button', 'Save changes');
+  assert.deepEqual(screen.writes[1], { action: 'save', original: changed, input: {
+    score: 740, asOf: original.asOf, bureau: original.bureau, model: original.model,
+  } });
+});
+
 test('editing a score retains the recorded source and date', async () => {
   const screen = workspace();
   await screen.press('Pressable', 'Edit score 700 on 2026-12-01');

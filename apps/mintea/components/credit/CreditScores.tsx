@@ -15,7 +15,9 @@ import { CreditOptions, CreditRefreshNotice, detail, emphasis, ReportIllustratio
 import type { CreditManualDraft, ScoreFields } from './creditDraft';
 
 type Dialog = { action: 'edit'; original: ScoreEntry | null; fields?: ScoreFields } | { action: 'remove'; original: ScoreEntry } | { action: 'export' };
-type ScoreRecovery = ScoreRecheck | { kind: 'check'; change: ScoreChange; error: string };
+type ScoreRecovery = ScoreRecheck
+  | { kind: 'check'; change: ScoreChange; error: string }
+  | { kind: 'duplicate'; entry: ScoreEntry; input: ScoreInput; refreshed?: boolean };
 type History = ReturnType<typeof creditHistories>[number];
 const bureauChoices = creditBureaus.map(id => ({ id, name: id }));
 const modelChoices = (Object.keys(creditModels) as CreditModel[]).map(id => ({ id, name: creditModels[id] }));
@@ -34,14 +36,16 @@ function ScoreForm({ journal, original, initial, change, save, busy, close, reco
   const { bureau, model, date, score } = fields;
   const value = useRef<TextInput>(null);
   const [issue, setIssue] = useState('');
-  const readOnly = busy || recoveryKind === 'check' || finished;
+  const comparing = recoveryKind === 'duplicate';
+  const readOnly = busy || recoveryKind === 'check' || comparing || finished;
   const reviewedRecovery = recoveryKind === 'ready' || recoveryKind === 'occupied';
+  const canRememberDraft = (reviewedRecovery && !blocked) || (comparing && !finished);
   const rememberRecoveredFields = useEffectEvent(() => change(current.current));
   useLayoutEffect(() => {
-    // Preserve the draft as soon as its base has been reviewed, even if the
-    // reader switches tabs before changing another field.
-    if (reviewedRecovery && !busy && !blocked) rememberRecoveredFields();
-  }, [reviewedRecovery, busy, blocked]);
+    // A failed write clears the saved draft. Keep the manual fields again
+    // when a fresh history read allows comparison or editing.
+    if (canRememberDraft && !busy) rememberRecoveredFields();
+  }, [canRememberDraft, recoveryKind, busy]);
 
   function edit(update: Partial<ScoreFields>) {
     if (readOnly) return;
@@ -57,27 +61,25 @@ function ScoreForm({ journal, original, initial, change, save, busy, close, reco
     const input = { bureau, model, asOf: date, score: /^\d{3}$/.test(score) ? Number(score) : NaN };
     const invalid = scoreIssue(input, journal.today);
     if (invalid) { setIssue(invalid); return; }
-    if (journal.entries.some(entry => entry.id !== original?.id && entry.bureau === bureau && entry.model === model && entry.asOf === date)) {
-      setIssue('That date already has a score for this source. Edit the existing entry or choose a different date.');
-      return;
-    }
     setIssue('');
     save(input);
   };
   return (
-    <BudgetDialog title={original ? 'Edit score' : 'Add a score'} close={close} busy={busy}
+    <BudgetDialog title={comparing ? 'Review saved score' : original ? 'Edit score' : 'Add a score'} close={close} busy={busy}
       focusKey={recoveryKind} focusTarget={recoveryKind ? recoveryText : value}>
-      <Text className={detail}>Copy a score you already have from a lender or bureau. Use the model and date shown with it. Only you can see this history.</Text>
-      <Field label="Credit score" ref={value} value={score} onChangeText={(score) => edit({ score })} editable={!readOnly} inputMode="numeric"
-        placeholder="300–850" maxLength={4} autoComplete="off" keyboardType="number-pad" />
-      <CreditOptions label="Credit bureau" options={bureauChoices} current={bureau} disabled={readOnly} change={(bureau) => edit({ bureau })} />
-      <CreditOptions label="Scoring model" options={modelChoices} current={model} disabled={readOnly} change={(model) => edit({ model })} />
-      <Text className={detail}>If the model is missing, check with the source before adding the score.</Text>
-      <DateInput label="Score date" today={today} min="2000-01-01" max={journal.today}
-        value={date} onChange={(date) => edit({ date })} editable={!readOnly} />
-      {issue ? <Text accessibilityRole="alert" className="text-sm text-negative dark:text-red-300">{issue}</Text> : null}
+      {!comparing ? <>
+        <Text className={detail}>Copy a score you already have from a lender or bureau. Use the model and date shown with it. Only you can see this history.</Text>
+        <Field label="Credit score" ref={value} value={score} onChangeText={(score) => edit({ score })} editable={!readOnly} inputMode="numeric"
+          placeholder="300–850" maxLength={4} autoComplete="off" keyboardType="number-pad" />
+        <CreditOptions label="Credit bureau" options={bureauChoices} current={bureau} disabled={readOnly} change={(bureau) => edit({ bureau })} />
+        <CreditOptions label="Scoring model" options={modelChoices} current={model} disabled={readOnly} change={(model) => edit({ model })} />
+        <Text className={detail}>If the model is missing, check with the source before adding the score.</Text>
+        <DateInput label="Score date" today={today} min="2000-01-01" max={journal.today}
+          value={date} onChange={(date) => edit({ date })} editable={!readOnly} />
+        {issue ? <Text accessibilityRole="alert" className="text-sm text-negative dark:text-red-300">{issue}</Text> : null}
+      </> : null}
       {recovery}
-      {!finished ? <Button label={original ? 'Save changes' : 'Save score'} onPress={submit}
+      {!comparing && !finished ? <Button label={original ? 'Save changes' : 'Save score'} onPress={submit}
         loading={busy && recoveryKind !== 'check'} disabled={blocked || busy} /> : null}
       <Button label={finished ? 'Done' : 'Cancel'} variant="ghost" onPress={close} disabled={busy} />
     </BudgetDialog>
@@ -88,9 +90,14 @@ function scoreDetails(entry: ScoreEntry) {
   return `${entry.score} from ${entry.bureau} · ${creditModels[entry.model]} for ${formatFullDate(entry.asOf)}`;
 }
 
-function ScoreRecoveryNotice({ recovery, removing, textRef, busy, check, review }: {
-  recovery: ScoreRecovery; removing: boolean; textRef: RefObject<Text | null>; busy: boolean;
-  check: () => void; review: (entry: ScoreEntry) => void;
+function otherScoreForDate(journal: CreditJournal, input: ScoreInput, original: ScoreEntry | null) {
+  return journal.entries.find(entry => entry.id !== original?.id && entry.bureau === input.bureau &&
+    entry.model === input.model && entry.asOf === input.asOf);
+}
+
+function ScoreRecoveryNotice({ recovery, removing, textRef, busy, actionsPaused, check, review, editSaved, backToDraft }: {
+  recovery: ScoreRecovery; removing: boolean; textRef: RefObject<Text | null>; busy: boolean; actionsPaused: boolean;
+  check: () => void; review: (entry: ScoreEntry) => void; editSaved: () => void; backToDraft: () => void;
 }) {
   const message = (() => {
     switch (recovery.kind) {
@@ -99,7 +106,12 @@ function ScoreRecoveryNotice({ recovery, removing, textRef, busy, check, review 
       case 'missing': return removing ? 'The score you selected is no longer in your credit history.'
         : 'The score you were editing is no longer in your history. Your draft is still shown above.';
       case 'changed': return `Your history now shows ${scoreDetails(recovery.entry)}. Review this version before ${removing ? 'removing it' : 'saving your draft'}.`;
-      case 'occupied': return 'A different score uses this bureau, model and date. Change your draft or close to edit that score.';
+      case 'occupied': return 'A different score uses this bureau, model and date. Check the date and source on your statement.';
+      case 'duplicate': {
+        if (recovery.entry.score === recovery.input.score) return 'You already recorded this score for the selected bureau, model and date.';
+        return recovery.refreshed ? 'The saved score changed. Review this version before editing.'
+          : 'A score already exists for the selected bureau, model and date.';
+      }
       case 'ready': return removing ? 'Review the current score before confirming removal.' : 'Review your draft before saving.';
     }
   })();
@@ -109,6 +121,14 @@ function ScoreRecoveryNotice({ recovery, removing, textRef, busy, check, review 
       {recovery.kind === 'check' ? <Button label="Check latest" variant="secondary" loading={busy} onPress={check} /> : null}
       {recovery.kind === 'changed' ? <Button label={removing ? 'Review current score for removal' : 'Keep my score draft'} variant="secondary" disabled={busy}
         onPress={() => review(recovery.entry)} /> : null}
+      {recovery.kind === 'duplicate' ? <>
+        <Text className={detail}>{`${recovery.entry.bureau} · ${creditModels[recovery.entry.model]} · ${formatFullDate(recovery.entry.asOf)}`}</Text>
+        <Text accessibilityLiveRegion="polite" aria-live="polite" className={emphasis}>{`Saved score ${recovery.entry.score}`}</Text>
+        <Text className={detail}>{`Entered score ${recovery.input.score}`}</Text>
+        {recovery.entry.score !== recovery.input.score ? <Button label="Edit saved score" variant="secondary"
+          disabled={actionsPaused} onPress={editSaved} /> : null}
+        <Button label="Back to draft" variant="ghost" disabled={busy} onPress={backToDraft} />
+      </> : null}
     </View>
   );
 }
@@ -222,13 +242,21 @@ export function CreditScores({ journal, busy, commit, download, checkLatest, nav
   const heading = useRef<Text>(null);
   const recoveryText = useRef<Text>(null);
   const working = useRef(false);
-  const finished = recovery?.kind === 'matches' || recovery?.kind === 'missing';
-  const blocked = finished || recovery?.kind === 'check' || recovery?.kind === 'changed';
+  const duplicateMatches = recovery?.kind === 'duplicate' && recovery.entry.score === recovery.input.score;
+  const finished = recovery?.kind === 'matches' || recovery?.kind === 'missing' || duplicateMatches;
+  const blocked = finished || recovery?.kind === 'check' || recovery?.kind === 'changed' || recovery?.kind === 'duplicate';
   const actionsPaused = busy || !!refreshNeeded;
   const open = (value: Dialog | null) => { rememberDraft?.(null); setDialog(value); setError(''); setRecovery(null); };
   const close = () => { if (!busy) open(null); };
   const apply = async (change: ScoreChange | null) => {
     if (blocked || actionsPaused || working.current) return;
+    if (change?.action === 'save') {
+      const entry = otherScoreForDate(journal, change.input, change.original);
+      if (entry) {
+        setRecovery({ kind: 'duplicate', entry, input: change.input });
+        return;
+      }
+    }
     rememberDraft?.(null);
     working.current = true;
     setError('');
@@ -255,7 +283,16 @@ export function CreditScores({ journal, busy, commit, download, checkLatest, nav
     working.current = true;
     try {
       const latest = await checkLatest();
-      if (latest) setRecovery(recheckScoreChange(latest, change));
+      if (!latest) return;
+      const result = recheckScoreChange(latest, change);
+      if (result.kind === 'occupied' && change.action === 'save') {
+        const entry = otherScoreForDate(latest, change.input, change.original);
+        if (entry) {
+          setRecovery({ kind: 'duplicate', entry, input: change.input });
+          return;
+        }
+      }
+      setRecovery(result);
     } catch (problem) {
       setRecovery({ kind: 'check', change, error: problem instanceof Error ? problem.message : 'Couldn’t check the latest credit history.' });
     } finally {
@@ -269,9 +306,26 @@ export function CreditScores({ journal, busy, commit, download, checkLatest, nav
     setRecovery({ kind: 'ready' });
   }
 
+  function editSavedScore() {
+    if (dialog?.action !== 'edit' || recovery?.kind !== 'duplicate' || actionsPaused || working.current || duplicateMatches) return;
+    const latest = otherScoreForDate(journal, recovery.input, dialog.original);
+    if (!latest) {
+      setRecovery({ kind: 'ready' });
+      return;
+    }
+    if (latest.id !== recovery.entry.id || latest.revision !== recovery.entry.revision) {
+      // Keep the draft and show the new details for a separate review.
+      setRecovery({ ...recovery, entry: latest, refreshed: true });
+      return;
+    }
+    setDialog({ ...dialog, original: latest });
+    setRecovery({ kind: 'ready' });
+  }
+
   const recoveryNotice = <>
     {recovery ? <ScoreRecoveryNotice recovery={recovery} removing={dialog?.action === 'remove'}
-      textRef={recoveryText} busy={busy} check={() => void check()} review={review} /> : null}
+      textRef={recoveryText} busy={busy} actionsPaused={actionsPaused} check={() => void check()} review={review}
+      editSaved={editSavedScore} backToDraft={() => setRecovery({ kind: 'ready' })} /> : null}
     {refreshNeeded && recovery?.kind !== 'check' && !finished ? <CreditRefreshNotice {...refreshNeeded} /> : null}
   </>;
   return (
