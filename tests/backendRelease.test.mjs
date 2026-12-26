@@ -300,7 +300,7 @@ test('maintenance handles CORS without acknowledging an unprocessed webhook', as
 
 function harness({ populated = true, upgraded = false, fenced = upgraded, published = upgraded, fail, compatible = true,
   hook = true, postgres17 = true, activityCollation = true, agentEnvelope = false, recoveryRevision = revision,
-  mainMovesAfter } = {}) {
+  mainMovesAfter, through, runAttempt = '1' } = {}) {
   const order = [];
   const temps = [];
   const stdout = (rows) => JSON.stringify(agentEnvelope ? { rows } : rows);
@@ -308,7 +308,8 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
     if (capture) assert.deepEqual(args.slice(0, -1), ['db', 'query', '--linked', '--output', 'json', '--agent', 'no']);
     if (capture && args.at(-1) === historyCatalogSql) return stdout([{ ...standard, ledger: populated || upgraded }]);
     if (capture && args.at(-1).includes('json_agg(version')) {
-      return stdout([{ versions: upgraded ? canonicalVersions : initial }]);
+      const versions = upgraded ? canonicalVersions : initial;
+      return stdout([{ versions: through && !order.includes('db push') ? versions.filter(v => v <= through) : versions }]);
     }
     if (capture && args.at(-1).includes('revision is not null')) {
       order.push('check-publication');
@@ -411,8 +412,8 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
       assert.deepEqual(readFileSync(join(base, 'config.toml')), readFileSync('supabase/config.toml'));
       assert.equal(existsSync(join(base, '.env.local')), false);
       if (args.includes('plaid-exchange')) {
-        command = upgraded ? 'pause-banks' : 'pause';
-        const names = upgraded ? bankCutoverFunctions : legacyFunctions;
+        command = published ? 'pause-banks' : 'pause';
+        const names = published ? bankCutoverFunctions : legacyFunctions;
         assert.deepEqual(readdirSync(join(base, 'functions')).sort(), [...names].sort());
         assert.deepEqual(args.slice(-names.length), names);
         for (const worker of names) {
@@ -444,14 +445,14 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
   const check = async (names, expected) => {
     const paused = expected === maintenanceVersion;
     if (!paused) assert.equal(expected, version);
-    assert.deepEqual(names, !paused ? clientFunctions : upgraded ? bankCutoverFunctions : legacyFunctions);
+    assert.deepEqual(names, !paused ? clientFunctions : published ? bankCutoverFunctions : legacyFunctions);
     order.push(paused ? 'verify-pause' : 'verify-release');
     return !(fail === 'drain' && order.includes(420000)) && (paused || fail !== 'verify-release');
   };
   const checkMain = () => {
     if (order.includes(mainMovesAfter)) throw new Error('The deployment checkout is no longer the current main revision.');
   };
-  const deployment = { ...env, MINTEA_RECOVERY_REVISION: recoveryRevision };
+  const deployment = { ...env, MINTEA_RECOVERY_REVISION: recoveryRevision, GITHUB_RUN_ATTEMPT: runAttempt };
   return { order, run: () => deployBackend({ env: deployment, run, check, checkMain, wait: async (ms) => { order.push(ms); } }),
     clean: () => temps.every((dir) => !existsSync(dir)) };
 }
@@ -481,12 +482,55 @@ test('a populated unpublished deployment needs approval even after its deploymen
 
     const approved = harness(options);
     assert.equal(await approved.run(), true);
-    assert.equal(approved.order.includes('pause-banks'), !fenced);
+    assert.deepEqual(approved.order, [
+      'link', 'dry-run', 'check-publication', 'invalidate-revision', 'pause', 'verify-pause', 420000,
+      'verify-pause', 'db push', 'verify-schema', 'functions deploy', 'verify-release', 'confirm-revision',
+    ]);
     assert.equal(approved.order.at(-1), 'confirm-revision');
   }
-  const unclear = harness({ upgraded: true, published: null, recoveryRevision: '' });
+  const unclear = harness({ upgraded: true, published: null });
   await assert.rejects(unclear.run(), /Could not verify whether the populated backend has a published revision/);
   assert.deepEqual(unclear.order, ['link', 'dry-run', 'check-publication']);
+});
+
+test('a stopped compatibility upgrade drains every legacy handler and restores the hold only before its removal', async () => {
+  for (const through of ['20261221046000', '20261221046400', '20261221047000']) {
+    const options = { upgraded: true, published: false, fenced: false, through };
+    const pending = harness({ ...options, recoveryRevision: '' });
+    assert.equal(await pending.run(), false);
+    assert.deepEqual(pending.order, ['link', 'dry-run', 'check-publication']);
+    const approved = harness(options);
+    assert.equal(await approved.run(), true);
+    assert.deepEqual(approved.order, [
+      'link', 'dry-run', 'check-publication', 'invalidate-revision',
+      'pause', 'verify-pause', 420000, 'verify-pause', ...(through === '20261221047000' ? [] : ['hold']),
+      'db push', 'verify-schema', 'functions deploy', 'verify-release', 'confirm-revision',
+    ]);
+    const interrupted = harness({ ...options, fail: 'drain' });
+    await assert.rejects(interrupted.run(), /changed during the drain/);
+    assert.equal(interrupted.order.at(-1), 'verify-pause');
+    assert.ok(!interrupted.order.includes('hold') && !interrupted.order.includes('db push'));
+    assert.equal(interrupted.clean(), true);
+  }
+
+  for (const through of ['20261221045000', '20261221046000']) {
+    const inconsistent = harness({ upgraded: true, published: true, through });
+    await assert.rejects(inconsistent.run(), /Unexpected migration history/);
+    assert.ok(!inconsistent.order.includes('invalidate-revision'));
+  }
+});
+
+test('a rerun cannot reuse recovery approval for an original or partially upgraded installation', async () => {
+  for (const options of [{}, { upgraded: true, fenced: false, published: false }, { upgraded: true, published: false }]) {
+    const rerun = harness({ ...options, runAttempt: '2' });
+    assert.equal(await rerun.run(), false);
+    assert.deepEqual(rerun.order, ['link', 'dry-run', ...(options.upgraded ? ['check-publication'] : [])]);
+  }
+  for (const options of [{ populated: false }, { upgraded: true }]) {
+    const ordinary = harness({ ...options, runAttempt: '2' });
+    assert.equal(await ordinary.run(), true);
+    assert.equal(ordinary.order.at(-1), 'confirm-revision');
+  }
 });
 
 test('initial populated rollout verifies maintenance before and after the drain, then releases the schema and handlers', async () => {
@@ -501,7 +545,7 @@ test('initial populated rollout verifies maintenance before and after the drain,
   for (const agentEnvelope of [false, true]) {
     const routine = harness({ upgraded: true, agentEnvelope });
     await routine.run();
-    assert.deepEqual(routine.order, ['link', 'dry-run', 'invalidate-revision', 'db push', 'verify-schema', 'functions deploy', 'verify-release', 'confirm-revision']);
+    assert.deepEqual(routine.order, ['link', 'dry-run', 'check-publication', 'invalidate-revision', 'db push', 'verify-schema', 'functions deploy', 'verify-release', 'confirm-revision']);
   }
 });
 
@@ -522,13 +566,13 @@ test('a stale main checkout stops before maintenance, after the drain or before 
   }
   const exchange = harness({ upgraded: true, fenced: false, mainMovesAfter: 420000 });
   await assert.rejects(exchange.run(), /no longer the current main revision/);
-  assert.deepEqual(exchange.order, [...preflight, 'invalidate-revision', 'pause-banks', ...drain.slice(1)]);
+  assert.deepEqual(exchange.order, [...preflight, 'check-publication', 'invalidate-revision', 'pause-banks', ...drain.slice(1)]);
   assert.equal(exchange.clean(), true);
 });
 
 test('a populated upgrade from the old exchange protocol drains bank writers once and resumes safely', async () => {
   assert.deepEqual(bankCutoverFunctions, ['plaid-link-token', 'plaid-exchange', 'plaid-remove', 'delete-account']);
-  const cutover = ['link', 'dry-run', 'invalidate-revision', 'pause-banks', 'verify-pause', 420000, 'verify-pause'];
+  const cutover = ['link', 'dry-run', 'check-publication', 'invalidate-revision', 'pause-banks', 'verify-pause', 420000, 'verify-pause'];
   const publish = ['db push', 'verify-schema', 'functions deploy', 'verify-release', 'confirm-revision'];
   for (const agentEnvelope of [false, true]) {
     const first = harness({ upgraded: true, fenced: false, agentEnvelope });
@@ -551,7 +595,7 @@ test('a populated upgrade from the old exchange protocol drains bank writers onc
   }
   const retry = harness({ upgraded: true, fenced: true });
   await retry.run();
-  assert.deepEqual(retry.order, ['link', 'dry-run', 'invalidate-revision', ...publish]);
+  assert.deepEqual(retry.order, ['link', 'dry-run', 'check-publication', 'invalidate-revision', ...publish]);
 });
 
 test('database version and collation are required before any deployment writes', async () => {
@@ -580,7 +624,7 @@ test('failures and unclear remote state stop before the next deployment step', a
   for (const fail of ['functions deploy', 'verify-release']) {
     const rehearsal = harness({ upgraded: true, fail });
     await assert.rejects(rehearsal.run());
-    assert.deepEqual(rehearsal.order.slice(0, 4), ['link', 'dry-run', 'invalidate-revision', 'db push']);
+    assert.deepEqual(rehearsal.order.slice(0, 5), ['link', 'dry-run', 'check-publication', 'invalidate-revision', 'db push']);
     assert.equal(rehearsal.order.includes('confirm-revision'), false);
     assert.equal(rehearsal.clean(), true);
   }
@@ -592,106 +636,106 @@ test('failures and unclear remote state stop before the next deployment step', a
   for (const fail of ['missing-service-guard', 'missing-service-result']) {
     const interrupted = harness({ upgraded: true, fail });
     await assert.rejects(interrupted.run(), /Could not verify concierge and savings authorization checks/);
-    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'invalidate-revision', 'db push', 'verify-schema']);
+    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'check-publication', 'invalidate-revision', 'db push', 'verify-schema']);
   }
   for (const fail of ['missing-move-check-guard', 'missing-move-check-result']) {
     const interrupted = harness({ upgraded: true, fail });
     await assert.rejects(interrupted.run(), /Could not verify the transaction move recovery migrations and RPCs/);
-    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'invalidate-revision', 'db push', 'verify-schema']);
+    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'check-publication', 'invalidate-revision', 'db push', 'verify-schema']);
   }
   for (const fail of ['missing-savings-guard', 'missing-savings-result']) {
     const interrupted = harness({ upgraded: true, fail });
     await assert.rejects(interrupted.run(), /Could not verify the savings contribution migrations and RPCs/);
-    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'invalidate-revision', 'db push', 'verify-schema']);
+    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'check-publication', 'invalidate-revision', 'db push', 'verify-schema']);
   }
   for (const fail of ['missing-savings-plan-guard', 'missing-savings-plan-result']) {
     const interrupted = harness({ upgraded: true, fail });
     await assert.rejects(interrupted.run(), /Could not verify the savings contribution plan migration, RPC protections, and journal access/);
-    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'invalidate-revision', 'db push', 'verify-schema']);
+    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'check-publication', 'invalidate-revision', 'db push', 'verify-schema']);
   }
   for (const fail of ['missing-goal-scope-guard', 'missing-goal-scope-result']) {
     const interrupted = harness({ upgraded: true, fail });
     await assert.rejects(interrupted.run(), /Could not verify the scoped savings goal migration and RPC protections/);
-    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'invalidate-revision', 'db push', 'verify-schema']);
+    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'check-publication', 'invalidate-revision', 'db push', 'verify-schema']);
   }
   for (const fail of ['missing-csv-guard', 'missing-csv-result']) {
     const interrupted = harness({ upgraded: true, fail });
     await assert.rejects(interrupted.run(), /Could not verify the CSV import migration and RPCs/);
-    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'invalidate-revision', 'db push', 'verify-schema']);
+    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'check-publication', 'invalidate-revision', 'db push', 'verify-schema']);
   }
   for (const fail of ['missing-edit-guard', 'missing-edit-result']) {
     const interrupted = harness({ upgraded: true, fail });
     await assert.rejects(interrupted.run(), /Could not verify the transaction editing migration and RPCs/);
-    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'invalidate-revision', 'db push', 'verify-schema']);
+    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'check-publication', 'invalidate-revision', 'db push', 'verify-schema']);
   }
   for (const fail of ['missing-correction-guard', 'missing-correction-result']) {
     const interrupted = harness({ upgraded: true, fail });
     await assert.rejects(interrupted.run(), /Could not verify the private savings correction migration and RPCs/);
-    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'invalidate-revision', 'db push', 'verify-schema']);
+    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'check-publication', 'invalidate-revision', 'db push', 'verify-schema']);
   }
   for (const fail of ['missing-payment-guard', 'missing-payment-result']) {
     const interrupted = harness({ upgraded: true, fail });
     await assert.rejects(interrupted.run(), /Could not verify the private bill payment migration, storage and RPCs/);
-    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'invalidate-revision', 'db push', 'verify-schema']);
+    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'check-publication', 'invalidate-revision', 'db push', 'verify-schema']);
   }
   for (const fail of ['missing-activity-guard', 'missing-activity-result']) {
     const interrupted = harness({ upgraded: true, fail });
     await assert.rejects(interrupted.run(), /Could not verify the chronological Activity migration and RPCs/);
-    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'invalidate-revision', 'db push', 'verify-schema']);
+    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'check-publication', 'invalidate-revision', 'db push', 'verify-schema']);
   }
   for (const fail of ['missing-search-guard', 'missing-search-result']) {
     const interrupted = harness({ upgraded: true, fail });
     await assert.rejects(interrupted.run(), /Could not verify the Activity search migration and matcher/);
-    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'invalidate-revision', 'db push', 'verify-schema']);
+    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'check-publication', 'invalidate-revision', 'db push', 'verify-schema']);
   }
   for (const fail of ['missing-bridge-guard', 'missing-bridge-result']) {
     const interrupted = harness({ upgraded: true, fail });
     await assert.rejects(interrupted.run(), /Could not verify the private SimpleFIN storage and RPC/);
-    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'invalidate-revision', 'db push', 'verify-schema']);
+    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'check-publication', 'invalidate-revision', 'db push', 'verify-schema']);
   }
   for (const fail of ['missing-statement-guard', 'missing-statement-result']) {
     const interrupted = harness({ upgraded: true, fail });
     await assert.rejects(interrupted.run(), /Could not verify the reviewed bank statement RPC and receipts/);
-    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'invalidate-revision', 'db push', 'verify-schema']);
+    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'check-publication', 'invalidate-revision', 'db push', 'verify-schema']);
   }
   for (const fail of ['missing-final-charge-guard', 'missing-final-charge-result']) {
     const interrupted = harness({ upgraded: true, fail });
     await assert.rejects(interrupted.run(), /Could not verify the final bill charge RPC and private receipts/);
-    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'invalidate-revision', 'db push', 'verify-schema']);
+    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'check-publication', 'invalidate-revision', 'db push', 'verify-schema']);
   }
   for (const fail of ['missing-savings-queue-guard', 'missing-savings-queue-result']) {
     const interrupted = harness({ upgraded: true, fail });
     await assert.rejects(interrupted.run(), /Could not verify the service-only Sandbox savings recovery queue/);
-    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'invalidate-revision', 'db push', 'verify-schema']);
+    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'check-publication', 'invalidate-revision', 'db push', 'verify-schema']);
   }
   for (const fail of ['missing-review-guard', 'missing-review-result']) {
     const interrupted = harness({ upgraded: true, fail });
     await assert.rejects(interrupted.run(), /Could not verify the private credit review dates and RPCs/);
-    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'invalidate-revision', 'db push', 'verify-schema']);
+    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'check-publication', 'invalidate-revision', 'db push', 'verify-schema']);
   }
   for (const fail of ['missing-balance-history-guard', 'missing-balance-history-result']) {
     const interrupted = harness({ upgraded: true, fail });
     await assert.rejects(interrupted.run(), /Could not verify the balance history export migration and its reader scope/);
-    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'invalidate-revision', 'db push', 'verify-schema']);
+    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'check-publication', 'invalidate-revision', 'db push', 'verify-schema']);
   }
   for (const fail of ['missing-balance-coverage-guard', 'missing-balance-coverage-result']) {
     const interrupted = harness({ upgraded: true, fail });
     await assert.rejects(interrupted.run(), /Could not verify the Plaid balance coverage migration and observation receipts/);
-    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'invalidate-revision', 'db push', 'verify-schema']);
+    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'check-publication', 'invalidate-revision', 'db push', 'verify-schema']);
   }
   for (const fail of ['missing-merge-environment-guard', 'missing-merge-environment-result']) {
     const interrupted = harness({ upgraded: true, fail });
     await assert.rejects(interrupted.run(), /Could not verify the Plaid duplicate account environment guard/);
-    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'invalidate-revision', 'db push', 'verify-schema']);
+    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'check-publication', 'invalidate-revision', 'db push', 'verify-schema']);
   }
   for (const fail of ['missing-receipt-upload-guard', 'missing-receipt-upload-result']) {
     const interrupted = harness({ upgraded: true, fail });
     await assert.rejects(interrupted.run(), /Could not verify the receipt upload reservation and retirement/);
-    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'invalidate-revision', 'db push', 'verify-schema']);
+    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'check-publication', 'invalidate-revision', 'db push', 'verify-schema']);
   }
   const unclearedRevision = harness({ upgraded: true, fail: 'invalidate-revision' });
   await assert.rejects(unclearedRevision.run(), /prior backend revision/);
-  assert.deepEqual(unclearedRevision.order, ['link', 'dry-run', 'invalidate-revision']);
+  assert.deepEqual(unclearedRevision.order, ['link', 'dry-run', 'check-publication', 'invalidate-revision']);
   const existingHook = harness({ compatible: false });
   await assert.rejects(existingHook.run(), /effective PostgREST/);
   assert.deepEqual(existingHook.order, ['link', 'dry-run']);
@@ -1208,6 +1252,12 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         }
         return;
       }
+      if (step === '20261221046000' || step === '20261221046400') {
+        // A manual schema push could leave the deployment table with no hold.
+        await db.exec('drop trigger mintea_hold_legacy_writes on public.accounts');
+        await asUser(db, owner, directWrite);
+        await db.exec(hold);
+      }
       milestones.push(step);
       await asUser(db, owner, async () => {
         await assert.rejects(directWrite(), held);
@@ -1340,6 +1390,13 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
       `alter policy financial_mfa_gate on ${planEntries} using (true)`,
       `create policy qa_allow_plan_entries on ${planEntries} for select to authenticated using (true)`,
       `create policy qa_filter_plan_entries on ${planEntries} as restrictive for all to authenticated using (false)`,
+      // The contribution review reads revision after the journal, and Plan loads the complete goal.
+      ...['revision', 'saved_cents'].map((missing) => {
+        const visible = ['id', 'owner_user_id', 'household_id', 'create_request_id', 'name', 'target_cents', 'saved_cents',
+          'monthly_cents', 'target_date', 'revision', 'created_at', 'updated_at'].filter(name => name !== missing);
+        return `revoke select on public.savings_goals from authenticated;
+          grant select (${visible.join(',')}) on public.savings_goals to authenticated`;
+      }),
       'alter policy savings_goals_read_owner on public.savings_goals using (false)',
       'create policy qa_filter_goal on public.savings_goals as restrictive for select to authenticated using (false)',
       `revoke select (contribution_id) on ${planEntries} from authenticated`,
@@ -2328,7 +2385,7 @@ $$;
     assert.deepEqual(await rows(db, 'select receipt_id, sha256 from public.receipt_upload_requests where request_id = $1', [request]),
       [{ receipt_id: null, sha256: null }]);
     assert.deepEqual(await rows(db, 'select id from public.transaction_receipts where upload_request_id = $1', [request]), []);
-    await assert.rejects(db.exec(hold), /already completed/);
+    await assert.rejects(db.exec(hold), /Cannot hold writes after the Mintea compatibility upgrade/);
     await asUser(db, owner, () => assert.rejects(
       db.exec("update mintea_deploy.backend set revision = repeat('a',40)"), (error) => error.code === '42501'));
     await db.query('update mintea_deploy.backend set revision = $1', [revision]);

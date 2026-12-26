@@ -24,7 +24,7 @@ also includes services that require outside partners.
 | Safe alerts | Per-recipient visibility, current conditions, idempotency, preferences and suppression before scheduled delivery |
 | Web receipts | Open a private PDF in the signed-in gallery. Verify the versioned reader, text fallback, page controls and account changes before release. [Private receipts](roadmap/P1-smart-transactions.md#private-receipts) |
 | Native files | Native pickers, camera, sharing and on-device receipt scanning implemented. Verify physical camera, permissions, file integrity and cleanup. [Android receipt verification](ANDROID_RECEIPTS.md) |
-| Store release | Verify signed builds, public Help, Privacy and account deletion URLs, publisher contact, provider registration and device flows. [Builds](STORE_BUILDS.md) · [Submission](STORE_SUBMISSION.md) |
+| Store release | Verify signed builds, the website and backend revision, public Help, Privacy and account deletion URLs, publisher contact, provider registration and device flows. [Builds](STORE_BUILDS.md) · [Submission](STORE_SUBMISSION.md) |
 | Portfolio analysis | Holdings and price history before allocation, performance and tax lots |
 
 Free access applies to the current release. Items 47–50 are parked proposals.

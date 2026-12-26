@@ -40,21 +40,33 @@ metadata without deploying** in the manual CI workflow. Select protected
 uses the existing deployment token for a backup metadata lookup, project
 link, migration dry run and catalog read. It never holds writes, applies
 migrations, changes the revision or deploys workers. Check the preflight
-job itself succeeded. A skipped job is inconclusive. Missing backup metadata
-requires a separate recovery check. The newest completed backup is not a
-restore test. [Preflight](../scripts/check-hosted-backend.mjs)
+job itself succeeded. A skipped job is inconclusive. When backup metadata
+is unavailable, the job can still check the hosted schema and migration plan.
+Verify the recovery point separately, including an isolated restore.
+[Preflight](../scripts/check-hosted-backend.mjs)
+
+While recovery remains unverified, use this read-only preflight for the hosted
+project and continue upgrade and restore rehearsals on isolated fixtures.
+Leave `recovery_revision` empty until the recovery checklist is complete.
+
+The same preflight checks the linked SQL role's table privileges and effective
+RLS in `public`, `auth`, `storage`, `supabase_migrations`, `bill_concierge` and
+the `mintea_` schemas. It reports gaps in read access and missing roles.
+An incomplete or unreadable Storage inventory stops the preflight.
+Verify the actual export role, restored grants and RLS, and the Storage
+object files separately.
 
 - Use an isolated populated database to rehearse from the 19 original
   migrations. Follow the [upgrade checks](PRODUCT_ROADMAP.md#upgrade-checks).
   Confirm the hosted project's recovery point and how to restore it. Keep
   existing bank connections and credentials out of test fixtures.
 - Check how far the hosted project has progressed and how it got there.
-  If a manual database push created the deployment table or applied the
-  authorization fence, confirm that the applicable worker drain actually
-  ran. A migration marker alone cannot prove it. A legacy Plaid sync can
-  use the retired household-wide merchant key against account-scoped
-  records. An unfenced worker may already have obtained a credential for
-  provider removal.
+  If a manual database push or a restore skipped a drain, inspect activity
+  during that interval. A legacy Plaid sync may have used the retired
+  household-wide merchant key against account-scoped records. An unfenced
+  worker may already have obtained a credential for provider removal.
+  The deployer repeats the full drain on an unpublished database. This
+  protects the next migration and cannot reverse earlier activity.
 - Check that the deployment token can link the intended project, read the
   migration history, use the linked SQL API and deploy functions. The
   pinned CLI reads email notification templates relative to `supabase/`.
@@ -90,19 +102,37 @@ The deployment table can exist before worker verification. With a missing or
 `NULL` revision, a populated database still requires owner approval.
 Keep the scheduled backup, private export and restore evidence under
 operator control. Never put records, secrets or export links in a PR or workflow input.
-On a free project without a managed backup, verify an encrypted operator copy
-by restoring it into an isolated environment. Check the migration ledger,
-roles, grants and access boundaries, the rows needed for recovery and any
-external storage separately. Keep the restored instance offline from providers
-and outbound messaging. Remove temporary access and disposable restored data.
+On a free project without a managed backup, use this recovery checklist before
+authorizing the upgrade.
+
+- Capture an encrypted operator copy through existing authorized access with
+  full read coverage. Include the full migration ledger, the application
+  tables and Auth records needed to retain account identities. Record the
+  compatible managed schemas, extensions, object ownership, role memberships
+  and grants. Verify bucket settings and back up any needed Storage object
+  files separately from their SQL metadata.
+- Restore the copy into an isolated environment with equivalent role and
+  extension support. Verify the exact migration history, accounts and Auth
+  identity links, owner and Family visibility, denial for unrelated readers,
+  and recovery of any required object files. Keep the restore offline from
+  providers and outbound messaging. Remove temporary access and disposable
+  restored data after recording the results privately.
+- Record the verified recovery point in UTC and the acceptable data-loss
+  window (RPO). Account for writes between that point and cutover with an
+  independently verified final capture or delta, or quiesce the relevant
+  writers from the verified capture through cutover. Include durable Auth
+  changes, Storage operations, scheduled jobs, and operator writes. The legacy
+  write guard only covers application tables and API roles. Confirm that the
+  remaining window meets the agreed RPO before dispatching CI.
 
 After verifying recovery and the target, the repository owner can run **CI**
 on protected `main`. Leave **Check the hosted database** off and supply the
 current full main commit as `recovery_revision`. This records the operator’s
-decision for one revision. It does not inspect a backup. Both the original
-and rerunning actors must be the owner. A different revision fails before
-linking. The job repeats preflight and checks the remote main tip before
-maintenance, after the drain before any write hold or migration push, and
+decision for the first attempt of that dispatch. For a recovery-sensitive
+retry, recheck the recovery point and start a new owner dispatch. A
+different revision fails before linking on the first attempt. The job
+repeats the target and migration checks. It verifies the remote main tip
+before maintenance, after the drain before any write hold or migration push, and
 before deploying workers and recording their verified revision. If main
 advances during the run, review any changes already applied and follow
 [Recovery](#recovery) from the new main revision.
@@ -162,11 +192,13 @@ catalog before and after the upgrade.
 For the encrypted restore rehearsal, also set
 `MINTEA_LOCAL_LEGACY_FAMILY_SNAPSHOT_QA=1` and install matching `pg_dump`
 and `pg_restore` beside `psql`. The rehearsal snapshots the 22-version
-fictional fixture, rejects a modified archive before restore, and verifies
-the restored rows, schema and Family access. It then upgrades the restored
-database to 266 records. The cluster supplies predefined roles. The test
-discards the encryption key, temporary database and archive. It cannot
-restore a hosted project or prove a production recovery point exists.
+fictional fixture and rejects a modified archive before restore. A separate
+temporary cluster on its own private Unix socket receives explicitly
+created fixture roles and memberships before restoring the original archive.
+The rehearsal verifies restored rows, the owner's Auth identity link, owner
+and Family access, and denial for an unrelated reader. It then upgrades the
+restored database to 266 records and discards both clusters, the archive and
+the encryption key. Verify the hosted recovery point separately.
 
 ## What runs on main
 
@@ -190,9 +222,10 @@ restore a hosted project or prove a production recovery point exists.
 
    | Starting state | Before applying migrations |
    |---|---|
-   | Populated original installation without `mintea_deploy.backend` | Pause the original eleven Edge endpoints, including the Plaid webhook, then apply the legacy write guard after the drain. |
-   | Upgraded installation before the authorization fence | Pause `plaid-link-token`, `plaid-exchange`, `plaid-remove` and `delete-account`. Skip applying the legacy write guard. |
-   | Fresh empty installation or retry with the authorization fence already in place | Proceed to the remaining migration and verification steps without a drain. |
+   | Populated installation before migration `20261221047000`, including an interrupted upgrade with a deployment table | Pause all eleven original Edge endpoints, including Plaid sync and the webhook. Apply or restore the legacy write guard after the drain. |
+   | Populated installation with no published revision at or after `20261221047000` | Repeat the eleven-worker drain even when the bank authorization fence is present. The compatibility upgrade has already removed the guard. |
+   | Published installation before the authorization fence | Pause `plaid-link-token`, `plaid-exchange`, `plaid-remove` and `delete-account`. Skip applying the legacy write guard. |
+   | Fresh empty installation or published installation with the authorization fence in place | Proceed to the remaining migration and verification steps without a drain. |
 
    For either drain, wait until every paused endpoint reports maintenance
    in every region listed by the installed Supabase SDK. Wait 420 seconds,
@@ -200,8 +233,14 @@ restore a hosted project or prove a production recovery point exists.
    and check the same endpoints again before changing the database. A response
    served from another region fails the check.
 4. The original installation's [temporary write guard](../scripts/release/hold-writes.sql)
-   blocks old client and service writes to the existing application tables, including
-   writes through security-definer functions. A blocked write returns
+   starts after the second maintenance check, a fresh read of the hosted
+   migration history and a check of the current main revision. If those checks
+   fail, the run stops before installing a new guard. Any endpoints still paused
+   remain in maintenance. An earlier run may already have installed the guard.
+   The job checks main again immediately before pushing migrations.
+
+   The guard blocks old client and service writes to the existing application
+   tables, including writes through security-definer functions. A blocked write returns
    `PT503`. The migration session remains able to write. This prevents a
    worker using household-wide merchant matching or old removal behavior
    from updating account-scoped records. Keep the guard through the interim
@@ -672,20 +711,34 @@ restore a hosted project or prove a production recovery point exists.
 
 ### Verify the published web revision
 
-After Vercel promotes the approved revision, use a checkout with the project
-dependencies installed. Set `APPROVED_REVISION` to the full Git SHA selected
-for this release. Use the same revision for the backend and both web hosts.
+Before upload, CI records the executing scripts, baseline stylesheets and
+SHA-256 digests for the public pages, sign-in and recovery routes, Family
+invitation, bank callbacks and deletion review. It also records a digest of
+each public page’s metadata, links and content available without JavaScript,
+including any configured publisher contact. After the promotion attempt, a
+separate step compares both production hosts with that manifest. It allows
+up to three probes with five seconds between attempts and has a
+two-minute limit. The check runs even if the Vercel command fails after the
+attempt starts. It keeps checking the attempted revision if main advances.
+A newer commit on main alone gives no evidence of what either host serves.
+
+To check independently, use a checkout with the project dependencies installed.
+Set `APPROVED_REVISION` to the full Git SHA shared by the backend and both web hosts.
 
 ```sh
 node scripts/check-client-export.mjs production-web-revision "$APPROVED_REVISION"
 ```
 
-The check anonymously reads `/` and `/sign-in` on `mintea-ai.app` and
-`mintea-seven.vercel.app`. Each page must serve the selected revision
-directly. The verifier downloads each executing Expo entry from that host
-and checks the bytes against its integrity attribute. If either host is
-stale, inspect its deployment alias before retrying. This check cannot
-verify a user session, email delivery or any bank connection.
+The check reads the pages anonymously on `mintea-ai.app` and
+`mintea-seven.vercel.app`. Each page must serve the selected revision directly.
+Sign-in, recovery, Family and bank return paths require `Cache-Control: no-store`
+and `Referrer-Policy: no-referrer`. The standalone command checks the scripts
+against their declared integrity values and confirms the stylesheets load.
+CI also compares the script and stylesheet paths, full file digests and
+public page content with the verified build. If
+either host fails the check, inspect both aliases and the live backend
+revision before retrying. User sessions, email delivery and bank connections
+require separate verification.
 
 ## Rehearsal and verification
 
@@ -830,11 +883,12 @@ Verify a phone and desktop layout before promotion.
 Use a disposable populated database and a simulated Plaid provider. Run
 these checks on the exact candidate.
 
-- Start with an upgraded database and interrupt the cutover before the
-  fence migration. Verify that the retry clears the revision, pauses the
-  same four workers and waits the full 420 seconds after regional
-  maintenance is confirmed. Verify that a retry after the fence proceeds
-  to schema and worker verification without another drain.
+- Start with a published database before the authorization fence. Check
+  the four-worker drain and interrupt it after the revision is cleared.
+  On a new approved retry, verify that all eleven original handlers enter
+  maintenance in every region before the 420-second wait starts. Repeat
+  with the fence already applied and the revision still missing. After
+  publication, a fenced installation can proceed without another drain.
 - Upgrade with an open legacy receipt and two closed attempts. Use one
   without a known provider Item and one that conflicted with an existing
   Item. Both old close times must be retained for review. Check that the
@@ -1222,8 +1276,12 @@ Supabase redirects, outbound mail and publisher content during rollout.
    with the exact build environment. The check compares the compiled app and
    all four public pages, including Home, with the configured website,
    publisher and email. It also rejects pages referencing stale entry files.
-   After publishing, run `node scripts/check-client-export.mjs store-site`
-   with the same public settings. This reads the entry scripts and checks
+   After publishing, run
+   `node scripts/check-client-export.mjs store-site --revision "$APPROVED_BACKEND_REVISION"`
+   with the same public settings and the full revision shared by the
+   website and backend. Append `--ios-bank-return` for an enabled iOS bank
+   callback. This verifies each active script’s revision and SHA-256
+   integrity and checks
    the deletion review and account returns, including the response privacy
    headers on the [return URLs](#auth-return-allowlist). It never exchanges
    a code or follows a redirect. [Store checks](STORE_SUBMISSION.md)
@@ -1326,7 +1384,9 @@ Check that the deployed `/auth/callback`, `/auth/email-change`,
 `/reset-password`, `/family/accept`, `/sign-in` and `/verify-mfa` responses
 serve `Cache-Control: no-store` and `Referrer-Policy: no-referrer`.
 The `store-site` check probes account callback, recovery and email-change
-URLs using fixed fictional parameters. It also checks each legacy Home
+URLs using fixed fictional parameters. With `--revision` it checks the
+active app scripts on every page, including legacy returns. The combined
+store submission command always supplies the approved revision. It also checks each legacy Home
 query marker (`code`, `error`, `error_code`, and `error_description`)
 independently. Ordinary Home requests keep their existing policy.
 For `https://mintea-ai.app`, the check probes account returns on both the
@@ -1469,13 +1529,12 @@ consent. Follow the [delivery checklist](roadmap/P11-notifications.md).
   database has no published revision, the repository owner starts
   [CI on the reviewed main commit](#start-the-initial-upgrade) with its exact
   `recovery_revision`. This also applies after a later rollout clears its revision
-  and stops before publishing the next one. A populated installation without
-  `mintea_deploy.backend` repeats the eleven-worker drain and reapplies the
-  guard. An upgraded installation without the authorization fence clears
-  the revision and repeats the four-worker drain. A fresh installation or
-  an already-fenced retry proceeds without a drain. Migrations resume
-  from the recorded history. Record only completed migrations. Leave any
-  interim write guard in place until the compatibility migration removes it.
+  and stops before publishing the next one. In both cases the run repeats the
+  eleven-worker drain. It reinstalls the write guard only when the verified
+  history ends before `20261221047000`. The earlier deployment marker
+  `20261221046000` alone does not prove that the compatibility upgrade finished.
+  Record only completed migrations. Leave any interim write guard in place
+  until the compatibility migration removes it.
 - **After the authorization fence**, keep the fenced schema and deploy
   matching workers. Leave the revision empty until their regional checks pass.
   Reconcile potentially dispatched removals when the original drain is
@@ -1484,11 +1543,18 @@ consent. Follow the [delivery checklist](roadmap/P11-notifications.md).
   held receipt. A local Item deletion fences later attachment and leaves
   provider revocation unconfirmed. Unknown outcomes retain their evidence.
   Escrow revocation requires operator review and has no scheduled cleanup.
-- **After worker verification**, if publication timed out,
-  rebuild the same approved web revision. Confirm the served
-  client uses the correct project before asking people to reload. Reopen
-  old reviews, especially duplicate account merges. A stale confirmation
-  must fail.
+- **After a web promotion attempt**, inspect the deployment assigned to each
+  alias in Vercel. Check remote main and the live backend revision, including
+  the [backend readiness probe](../scripts/verify-production-readiness.mjs),
+  and run the [independent alias check](#verify-the-published-web-revision).
+  If either alias or the backend has moved to a newer revision, leave the
+  aliases in place while verifying the newer release. If the approved
+  revision remains current on main and the matching backend still passes
+  verification, correct only aliases that serve the wrong build. Use the
+  verified production deployment. If it is unavailable, rebuild that current
+  revision through the web release checks. Confirm both hosts and the intended
+  project before asking people to reload. Reopen old reviews, especially
+  duplicate account merges. A stale confirmation must fail.
 - Reconcile pending bank updates from the latest committed cursor. Check
   missed schedules and delivery records before retrying external actions.
   Follow the [connection checks](roadmap/P8-connectivity.md) and the

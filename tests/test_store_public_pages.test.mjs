@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { copyPublicVerifier } from './publicIdentityFixture.mjs';
+import { parseStoreSiteOptions } from '../scripts/check-client-export.mjs';
 import project from '../scripts/production-supabase.json' with { type: 'json' };
 
 const origin = 'https://mintea.example.com';
@@ -35,6 +37,7 @@ const legacySettings = {
   EXPO_PUBLIC_MINTEA_WEB_ORIGIN: legacyOrigin,
 };
 const deletionReviewPath = '/security/delete-account';
+const bankReturn = '/link/ios?oauth_state_id=mintea-static-check';
 const attempt = '00000000-0000-4000-8000-000000000000';
 const destinations = [
   '/auth/callback?flow=signup&attempt=mail.' + attempt,
@@ -196,7 +199,6 @@ test('uses a configured personal publisher, approved alternate origin, and encod
 
 test('checks official auth returns on both origins and keeps public pages and the optional bank return on the configured site', async () => {
   const seen = [];
-  const bankReturn = '/link/ios?oauth_state_id=mintea-static-check';
   await checkOfficialSite({
     ...officialSettings,
     EXPO_PUBLIC_MINTEA_SITE_URL: officialOrigin + '/',
@@ -218,6 +220,72 @@ test('checks official auth returns on both origins and keeps public pages and th
   assert.deepEqual(seen.filter((url) => url.startsWith(legacyOrigin)),
     [...returns, legacyStyle, legacyScript].map((path) => legacyOrigin + path));
   assert.equal(seen.length, information.length + 2 * returns.length + 6);
+});
+
+const revision = 'a'.repeat(40);
+const previousRevision = 'b'.repeat(40);
+const approvedSite = { ...officialSettings, MINTEA_PLAID_IOS_TEAM_ID: 'ABCD123456' };
+const approvedWeb = { revision, iosBankReturn: true };
+const scriptIntegrity = (source) => 'sha256-' + createHash('sha256').update(source).digest('base64');
+
+test('store diagnostics accept one explicit revision and an optional bank return in either order', () => {
+  assert.deepEqual(parseStoreSiteOptions([]), { revision: undefined, iosBankReturn: false });
+  assert.deepEqual(parseStoreSiteOptions(['--ios-bank-return']), { revision: undefined, iosBankReturn: true });
+  assert.deepEqual(parseStoreSiteOptions(['--revision', revision, '--ios-bank-return']), approvedWeb);
+  assert.deepEqual(parseStoreSiteOptions(['--ios-bank-return', '--revision=' + revision]), approvedWeb);
+  for (const args of [
+    ['--revision', previousRevision, '--revision=' + revision], ['--ios-bank-return', '--ios-bank-return'],
+    ['--revision'], ['--revision', '--ios-bank-return'], ['--vercel-env'], [revision], ['--'],
+  ]) assert.throws(() => parseStoreSiteOptions(args), /Usage: .*store-site/);
+});
+
+async function approvedSiteResponse(url, changePage = (page) => page) {
+  const request = new URL(url);
+  const response = officialResponse(request);
+  if (request.pathname.startsWith('/_expo/')) return response;
+  const siteSettings = request.origin === legacyOrigin ? legacySettings : officialSettings;
+  const integrity = scriptIntegrity(scriptBody(siteSettings));
+  const stamp = `data-mintea-revision="${revision}" integrity="${integrity}"`;
+  const page = (await response.text()).replace('<script src=', `<script ${stamp} src=`);
+  return html(changePage(page), Object.fromEntries(response.headers));
+}
+
+test('checks the active bundle for the approved revision once per host', async () => {
+  const assets = [];
+  await checkOfficialSite(approvedSite, async (url) => {
+    if (url.endsWith('.js')) assets.push(url);
+    return approvedSiteResponse(url);
+  }, approvedWeb);
+  assert.deepEqual(assets, [officialOrigin + entryScript, legacyOrigin + legacyScript]);
+});
+
+test('rejects a stale or unstamped page even when it still points to the approved bundle', async () => {
+  await assert.rejects(checkOfficialSite(approvedSite, assert.fail, { revision: '' }), /approved full Git SHA/);
+  const staleScript = (page) => page.replace(revision, previousRevision);
+  for (const [target, change, reason] of [
+    [officialOrigin + '/help', staleScript, /\/help page.*approved revision/],
+    [officialOrigin + deletionReviewPath, staleScript, /\/security\/delete-account page.*approved revision/],
+    [legacyOrigin + returns[4], staleScript, /mintea-seven\.vercel\.app\/auth\/callback page.*approved revision/],
+    [officialOrigin + bankReturn, staleScript, /\/link\/ios page.*approved revision/],
+    [officialOrigin + '/privacy', (page) => page.replace(/ integrity="[^"]+"/, ''), /\/privacy page.*release entry integrity/],
+  ]) {
+    await assert.rejects(checkOfficialSite(approvedSite, (url) => {
+      assert.ok(!url.includes('/_expo/'), 'Verify the page before fetching assets');
+      return approvedSiteResponse(url, url === target ? change : undefined);
+    }, approvedWeb), reason);
+  }
+});
+
+test('rejects conflicting declarations and changed script bytes for an approved revision', async () => {
+  const conflict = (page) => page.replace(/integrity="[^"]+"/,
+    `integrity="${scriptIntegrity(scriptBody(officialSettings) + '\n')}"`);
+  await assert.rejects(checkOfficialSite(approvedSite,
+    (url) => approvedSiteResponse(url, url === officialOrigin + '/delete-account' ? conflict : undefined), approvedWeb),
+  /\/delete-account page.*conflicting entry integrity/);
+  await assert.rejects(checkOfficialSite(approvedSite, (url) => {
+    if (url !== legacyOrigin + legacyScript) return approvedSiteResponse(url);
+    return new Response(scriptBody(legacySettings) + '\n', { headers: { 'content-type': 'application/javascript' } });
+  }, approvedWeb), /mintea-seven\.vercel\.app.*does not match the entry integrity/);
 });
 
 test('rejects unusable legacy return pages and assets with only the expected host and path in diagnostics', async () => {

@@ -7,38 +7,80 @@ import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { checkBuiltWebRevision, checkPublishedWebRevision, stampWebRelease } from '../scripts/check-client-export.mjs';
+import { verifyPublishedWeb } from '../scripts/verify-published-web.mjs';
 
 const revision = 'a'.repeat(40);
 const previous = 'b'.repeat(40);
 const entryPath = '/_expo/static/js/web/entry.js';
+const stylesheetPath = '/_expo/static/css/entry.css';
 const entry = Buffer.from('\uFEFFconsole.log("Mintea");\n');
+const css = Buffer.from('.flex-row { flex-direction: row; }\n');
 const integrity = `sha256-${createHash('sha256').update(entry).digest('base64')}`;
+const cssIntegrity = `sha256-${createHash('sha256').update(css).digest('base64')}`;
 const bootstrap = '<script id="mintea-startup-theme">document.title = "Mintea";</script>';
-const index = `<!doctype html><html><head>${bootstrap}</head><body><div id="root"></div><script src="${entryPath}" defer></script></body></html>`;
+const stylesheetLink = `<link rel="stylesheet" href="${stylesheetPath}">`;
+const index = `<!doctype html><html><head>${bootstrap}${stylesheetLink}</head><body><div id="root"></div><script src="${entryPath}" defer></script></body></html>`;
 const marker = `data-mintea-revision="${revision}" integrity="${integrity}"`;
 const stamped = index.replace(`<script src="${entryPath}"`, `<script ${marker} src="${entryPath}"`);
 const origins = ['https://mintea-ai.app', 'https://mintea-seven.vercel.app'];
+const publicRoutes = {
+  '/': ['home', 'Mintea — Free budgeting and personal finance'],
+  '/help': ['help', 'Help · Mintea'],
+  '/privacy': ['privacy', 'Privacy policy · Mintea'],
+  '/delete-account': ['delete-account', 'Delete your Mintea account · Mintea'],
+};
+const returns = ['/sign-in', '/verify-mfa', '/auth/callback', '/reset-password', '/auth/email-change',
+  '/family/accept', '/link/oauth', '/link/ios'];
+const pages = [...Object.keys(publicRoutes), ...returns, '/security/delete-account'];
 
-function writeExport(t) {
+function pageDocument(path, template = stamped, contact = false) {
+  const resource = publicRoutes[path];
+  if (!resource) return template;
+  const [route, title] = resource;
+  const metadata = `<title>${title}</title><link rel="canonical" href="${origins[0] + path}">
+    <meta name="application-name" content="Mintea"><meta name="apple-mobile-web-app-title" content="Mintea">
+    <meta property="og:site_name" content="Mintea"><meta property="og:title" content="${title}">
+    <meta name="twitter:title" content="${title}">`;
+  const marker = route === 'home' ? '' : ` data-mintea-resource="${route}"`;
+  const assistance = contact ? '<a href="mailto:support@example.test">Support</a>' : '';
+  const deletion = route === 'delete-account' ? '<a href="/security/delete-account">Review account deletion</a>' : '';
+  const fallback = `<noscript><main class="mintea-resource"${marker}><h1>${title}</h1>${assistance}${deletion}</main></noscript>`;
+  return template.replace('</head>', `${metadata}</head>`).replace('<div id="root">', `${fallback}<div id="root">`);
+}
+
+function writeAssets(directory) {
+  for (const [path, data] of [[entryPath, entry], [stylesheetPath, css]]) {
+    const file = join(directory, path.slice(1));
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, data);
+  }
+}
+
+function writeExport(t, { contact = false } = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'mintea-web-revision-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
-  const file = join(directory, entryPath.slice(1));
-  mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, entry);
+  writeAssets(directory);
   const resources = join(directory, 'static', 'resources');
   mkdirSync(resources, { recursive: true });
-  for (const file of ['index.html', ...['home', 'help', 'privacy', 'delete-account'].map((route) => `static/resources/${route}.html`)]) {
-    writeFileSync(join(directory, file), stamped);
+  writeFileSync(join(directory, 'index.html'), stamped);
+  for (const [path, [route]] of Object.entries(publicRoutes)) {
+    writeFileSync(join(resources, `${route}.html`), pageDocument(path, stamped, contact));
   }
   return directory;
 }
 
 function html(body) {
-  return new Response(body, { headers: { 'content-type': 'text/html' } });
+  return new Response(body, { headers: {
+    'content-type': 'text/html', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer',
+  } });
 }
 
 function javascript(body) {
   return new Response(body, { headers: { 'content-type': 'application/javascript' } });
+}
+
+function stylesheet(body = css) {
+  return new Response(body, { headers: { 'content-type': 'text/css' } });
 }
 
 test('production stamps the executing entry and verifies both build environments agree', (t) => {
@@ -52,45 +94,74 @@ test('production stamps the executing entry and verifies both build environments
   assert.throws(() => stampWebRelease(stamped, directory, { GITHUB_SHA: revision }), /already sets script integrity/);
 });
 
-test('production metadata binds every public page to the same entry and demo pages omit the stamp', (t) => {
+test('public page exports bind the production entry and offer account deletion only with a configured client', (t) => {
   const cwd = mkdtempSync(join(tmpdir(), 'mintea-release-injection-'));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const dist = join(cwd, 'dist');
-  const asset = join(dist, entryPath.slice(1));
-  mkdirSync(dirname(asset), { recursive: true });
-  writeFileSync(asset, entry);
+  writeAssets(dist);
   const injector = fileURLToPath(new URL('../scripts/inject-web-metadata.mjs', import.meta.url));
   const indexFile = join(dist, 'index.html');
-  for (const demo of [false, true]) {
+  const publicClient = {
+    EXPO_PUBLIC_SUPABASE_URL: 'https://fixture.example.test',
+    EXPO_PUBLIC_SUPABASE_ANON_KEY: 'sb_publishable_fixture',
+  };
+  for (const { demo, configured, production } of [
+    { demo: false, configured: true, production: true },
+    { demo: true, configured: true, production: true },
+    { demo: false, configured: false, production: false },
+  ]) {
     writeFileSync(indexFile, index);
     const env = { PATH: process.env.PATH, EXPO_NO_DOTENV: '1', EXPO_NO_CLIENT_ENV_VARS: demo ? '1' : '0',
-      VERCEL_ENV: 'production', VERCEL_GIT_COMMIT_SHA: revision };
+      ...(production ? { VERCEL_ENV: 'production', VERCEL_GIT_COMMIT_SHA: revision } : {}),
+      ...(configured ? publicClient : {}) };
     execFileSync(process.execPath, ['--experimental-strip-types', injector], { cwd, env, stdio: 'pipe' });
-    if (!demo) checkBuiltWebRevision(dist, env);
+    const hasReleaseStamp = production && !demo;
+    if (hasReleaseStamp) checkBuiltWebRevision(dist, env);
     for (const file of [indexFile, ...['home', 'help', 'privacy', 'delete-account'].map((page) =>
       join(dist, 'static/resources', page + '.html'))]) {
       const content = readFileSync(file, 'utf8');
-      assert.equal(content.includes(marker), !demo);
-      assert.equal(content.includes('integrity='), !demo);
+      assert.equal(content.includes(marker), hasReleaseStamp);
+      assert.equal(content.includes('integrity='), hasReleaseStamp);
     }
+    const deletionPage = readFileSync(join(dist, 'static/resources/delete-account.html'), 'utf8');
+    const reviewAvailable = configured && !demo;
+    assert.equal(deletionPage.includes('href="/security/delete-account"'), reviewAvailable);
+    assert.equal(deletionPage.includes('To open the review, use the Mintea app or website where you created your account.'),
+      !reviewAvailable);
   }
 });
 
 test('prebuilt verification catches a stale resource page or replaced entry after stamping', (t) => {
   const directory = writeExport(t);
   const env = { GITHUB_SHA: revision };
-  checkBuiltWebRevision(directory, env);
+  const verifiedManifest = checkBuiltWebRevision(directory, env);
+  assert.equal(verifiedManifest.revision, revision);
+  assert.deepEqual(verifiedManifest.pages, Object.fromEntries(pages.map((page) => [page, [[entryPath, integrity]]])));
+  assert.deepEqual(verifiedManifest.stylesheets,
+    Object.fromEntries(pages.map((page) => [page, [[stylesheetPath, cssIntegrity]]])));
+  assert.deepEqual(Object.keys(verifiedManifest.publicPages), Object.keys(publicRoutes));
   const home = join(directory, 'static/resources/home.html');
-  writeFileSync(home, stamped.replace(revision, previous));
+  writeFileSync(home, pageDocument('/', stamped.replace(revision, previous)));
   assert.throws(() => checkBuiltWebRevision(directory, env), /static\/resources\/home\.html.*approved revision/);
-  writeFileSync(home, stamped);
+  writeFileSync(home, pageDocument('/'));
   writeFileSync(join(directory, entryPath.slice(1)), 'console.log("old");');
   assert.throws(() => checkBuiltWebRevision(directory, env), /does not match the built web entry/);
 });
 
-test('the public probe verifies the actual entry bytes on both home pages and SPA routes', async () => {
-  const pageUrls = origins.flatMap((origin) => [origin + '/', origin + '/sign-in']);
-  const assetUrls = origins.map((origin) => origin + entryPath);
+test('the build checker can emit a manifest and keeps its original standalone output', (t) => {
+  const directory = writeExport(t);
+  const checker = new URL('../scripts/check-client-export.mjs', import.meta.url);
+  const args = [fileURLToPath(checker), 'built-web-revision', directory];
+  const options = { encoding: 'utf8', env: { PATH: process.env.PATH, GITHUB_SHA: revision } };
+  assert.match(execFileSync(process.execPath, args, options), /Verified the built web pages/);
+  assert.deepEqual(JSON.parse(execFileSync(process.execPath, [...args, '--manifest'], options)),
+    checkBuiltWebRevision(directory, options.env));
+});
+
+test('the public probe checks public and SPA pages and downloads each entry and stylesheet once per host', async (t) => {
+  const verifiedManifest = checkBuiltWebRevision(writeExport(t), { GITHUB_SHA: revision });
+  const pageUrls = origins.flatMap((origin) => pages.map((path) => origin + path));
+  const assetUrls = origins.flatMap((origin) => [origin + entryPath, origin + stylesheetPath]);
   const calls = [];
   await checkPublishedWebRevision(revision, async (url, options) => {
     calls.push(url);
@@ -100,24 +171,133 @@ test('the public probe verifies the actual entry bytes on both home pages and SP
     assert.equal(options.headers.Authorization, undefined);
     if (pageUrls.includes(url)) {
       assert.equal(options.redirect, 'error');
-      return html(stamped);
+      return html(pageDocument(new URL(url).pathname));
     }
     assert.ok(assetUrls.includes(url));
     assert.equal(options.redirect, 'manual');
-    return javascript(entry);
-  });
-  assert.deepEqual(new Set(calls), new Set([...pageUrls, ...assetUrls]));
+    return url.endsWith(stylesheetPath) ? stylesheet() : javascript(entry);
+  }, { manifest: verifiedManifest });
+  assert.deepEqual(calls.toSorted(), [...pageUrls, ...assetUrls].toSorted());
+});
+
+test('both aliases keep sign-in, recovery and bank returns private after promotion', async () => {
+  for (const [host, path, missing] of [
+    [origins[0], '/auth/callback', 'referrer-policy'], [origins[1], '/reset-password', 'cache-control'],
+    [origins[0], '/link/ios', 'cache-control'], [origins[1], '/family/accept', 'referrer-policy'],
+  ]) {
+    await assert.rejects(checkPublishedWebRevision(revision, async (url) => {
+      if (url.endsWith(entryPath)) return javascript(entry);
+      if (url.endsWith(stylesheetPath)) return stylesheet();
+      const response = html(pageDocument(new URL(url).pathname));
+      if (url === host + path) response.headers.delete(missing);
+      return response;
+    }), { message: `The published ${new URL(host).host + path} return page must set Cache-Control no-store and Referrer-Policy no-referrer.` });
+  }
+});
+
+test('an internally consistent deployment for the same revision can still differ from the verified prebuilt entries', async (t) => {
+  const verifiedManifest = checkBuiltWebRevision(writeExport(t), { GITHUB_SHA: revision });
+  const changedEntry = Buffer.from('console.log("Other configuration");');
+  const changedIntegrity = `sha256-${createHash('sha256').update(changedEntry).digest('base64')}`;
+  const request = async (url) => {
+    const legacyHost = url.startsWith(origins[1] + '/');
+    if (url.endsWith(entryPath)) return javascript(legacyHost ? changedEntry : entry);
+    if (url.endsWith(stylesheetPath)) return stylesheet();
+    return html(pageDocument(new URL(url).pathname, legacyHost ? stamped.replace(integrity, changedIntegrity) : stamped));
+  };
+  await checkPublishedWebRevision(revision, request);
+  await assert.rejects(checkPublishedWebRevision(revision, request, { manifest: verifiedManifest }),
+    /mintea-seven\.vercel\.app.*does not match the verified prebuilt entry manifest/);
+});
+
+test('the manifest binds each route to its expected entry path and revision', async (t) => {
+  const verifiedManifest = checkBuiltWebRevision(writeExport(t), { GITHUB_SHA: revision });
+  const differentPath = '/_expo/static/js/web/alternate-entry.js';
+  const request = async (url) => {
+    if (url.endsWith(entryPath) || url.endsWith(differentPath)) return javascript(entry);
+    if (url.endsWith(stylesheetPath)) return stylesheet();
+    return html(pageDocument(new URL(url).pathname, url === origins[0] + '/sign-in' ? stamped.replace(entryPath, differentPath) : stamped));
+  };
+  await checkPublishedWebRevision(revision, request);
+  await assert.rejects(checkPublishedWebRevision(revision, request, { manifest: verifiedManifest }),
+    /mintea-ai\.app\/sign-in.*does not match the verified prebuilt entry manifest/);
+  await assert.rejects(checkPublishedWebRevision(previous, assert.fail, { manifest: verifiedManifest }),
+    /manifest must match the approved revision/);
+});
+
+test('promotion rejects missing or changed stylesheet links on either host', async (t) => {
+  const directory = writeExport(t);
+  const env = { GITHUB_SHA: revision };
+  const verifiedManifest = checkBuiltWebRevision(directory, env);
+  const legacyHelp = origins[1] + '/help';
+  const withoutStylesheet = stamped.replace(stylesheetLink, '');
+  const withOtherStylesheet = stamped.replace(stylesheetPath, '/_expo/static/css/old.css');
+  const withForeignStylesheet = stamped.replace(stylesheetPath, 'https://untrusted.example' + stylesheetPath);
+  writeFileSync(join(directory, 'static/resources/help.html'), pageDocument('/help', withoutStylesheet));
+  assert.throws(() => checkBuiltWebRevision(directory, env), /must link a baseline Expo stylesheet/);
+
+  for (const [destination, changed, expected] of [
+    [legacyHelp, withoutStylesheet, /mintea-seven\.vercel\.app\/help.*must link a baseline Expo stylesheet/],
+    [origins[0] + '/', withOtherStylesheet, /mintea-ai\.app\/.*does not match the verified prebuilt stylesheet manifest/],
+    [legacyHelp, withForeignStylesheet, /mintea-seven\.vercel\.app\/help.*CSS reference.*same-origin Expo asset/],
+  ]) {
+    await assert.rejects(checkPublishedWebRevision(revision, async (url) => {
+      if (url.endsWith(entryPath)) return javascript(entry);
+      if (url.endsWith(stylesheetPath)) return stylesheet();
+      return html(pageDocument(new URL(url).pathname, url === destination ? changed : stamped));
+    }, { manifest: verifiedManifest }), expected);
+  }
+});
+
+test('promotion checks that both hosts serve the actual stylesheet bytes', async (t) => {
+  const verifiedManifest = checkBuiltWebRevision(writeExport(t), { GITHUB_SHA: revision });
+  for (const [response, expected] of [
+    [() => new Response('Not found', { status: 404 }), /mintea-seven\.vercel\.app.*CSS reference.*returned HTTP 404/],
+    [() => stylesheet('<!doctype html><title>Fallback</title>'), /returned fallback HTML instead of CSS/],
+    [() => stylesheet('.flex-row { flex-direction: column; }'), /does not match the verified prebuilt stylesheet/],
+  ]) {
+    await assert.rejects(checkPublishedWebRevision(revision, async (url) => {
+      if (url.endsWith(entryPath)) return javascript(entry);
+      if (url.endsWith(stylesheetPath)) return url.startsWith(origins[1]) ? response() : stylesheet();
+      return html(pageDocument(new URL(url).pathname));
+    }, { manifest: verifiedManifest }), expected);
+  }
+});
+
+test('a stale public route fails even when its app entry declares the approved revision', async (t) => {
+  const verifiedManifest = checkBuiltWebRevision(writeExport(t, { contact: true }), { GITHUB_SHA: revision });
+  for (const [origin, path, change] of [
+    [origins[0], '/help', (page) => page.replace('mailto:support@example.test', 'mailto:old-support@example.test')],
+    [origins[1], '/privacy', (page) => page.replace('https://mintea-ai.app/privacy', 'https://mintea-ai.app/old-privacy')],
+    [origins[0], '/delete-account', (page) => page.replace('/security/delete-account', '/help')],
+  ]) {
+    await assert.rejects(checkPublishedWebRevision(revision, async (url) => {
+      if (url.endsWith(entryPath)) return javascript(entry);
+      if (url.endsWith(stylesheetPath)) return stylesheet();
+      const page = pageDocument(new URL(url).pathname, stamped, true);
+      return html(url === origin + path ? change(page) : page);
+    }, { manifest: verifiedManifest }), {
+      message: `The published ${new URL(origin).host + path} page does not match the verified public page content.`,
+    });
+  }
+  await assert.rejects(checkPublishedWebRevision(revision, async (url) => {
+    if (url.endsWith(entryPath)) return javascript(entry);
+    if (url.endsWith(stylesheetPath)) return stylesheet();
+    return html(url === origins[0] + '/help' ? stamped : pageDocument(new URL(url).pathname, stamped, true));
+  }, { manifest: verifiedManifest }), /mintea-ai\.app\/help page must have one tab title/);
 });
 
 test('a stale legacy SPA page or a stale served bundle fails independently', async () => {
   await assert.rejects(checkPublishedWebRevision(revision, async (url) => {
     if (url.endsWith(entryPath)) return javascript(entry);
+    if (url.endsWith(stylesheetPath)) return stylesheet();
     if (url === origins[1] + '/sign-in') return html(stamped.replace(revision, previous));
-    return html(stamped);
+    return html(pageDocument(new URL(url).pathname));
   }), /mintea-seven\.vercel\.app\/sign-in.*approved revision/);
 
   await assert.rejects(checkPublishedWebRevision(revision, async (url) => {
-    return url.endsWith(entryPath) ? javascript('console.log("old");') : html(stamped);
+    if (url.endsWith(stylesheetPath)) return stylesheet();
+    return url.endsWith(entryPath) ? javascript('console.log("old");') : html(pageDocument(new URL(url).pathname));
   }), /does not match the entry integrity in the served page/);
 });
 
@@ -127,7 +307,8 @@ test('the public probe rejects redirects, foreign entries and nonexecuting revis
   await assert.rejects(checkPublishedWebRevision(revision, async () => redirect()), /HTTP 200 HTML directly/);
   await assert.rejects(checkPublishedWebRevision(revision, async (url) => {
     if (url.endsWith(entryPath)) return redirect();
-    return html(stamped);
+    if (url.endsWith(stylesheetPath)) return stylesheet();
+    return html(pageDocument(new URL(url).pathname));
   }), /redirected away/);
   await assert.rejects(checkPublishedWebRevision(revision, async (url) => {
     assert.ok(origins.some((origin) => url.startsWith(origin + '/')));
@@ -136,4 +317,53 @@ test('the public probe rejects redirects, foreign entries and nonexecuting revis
   const inert = `<template><script ${marker} src="${entryPath}"></script></template>`;
   await assert.rejects(checkPublishedWebRevision(revision, async () => html(index.replace('</body>', inert + '</body>'))),
     /does not declare the approved revision/);
+});
+
+test('production alias verification retries a propagation delay and stops once both hosts verify', async () => {
+  const verifiedManifest = { revision };
+  let probes = 0;
+  const waits = [];
+  await verifyPublishedWeb(revision, {
+    manifest: verifiedManifest,
+    check: async (expected, _request, options) => {
+      assert.equal(expected, revision);
+      assert.equal(options.manifest, verifiedManifest);
+      if (++probes === 1) throw new Error('The legacy alias still serves the previous revision.');
+    },
+    wait: async (ms) => { waits.push(ms); }, log: () => {},
+  });
+  assert.equal(probes, 2);
+  assert.deepEqual(waits, [5_000]);
+});
+
+test('production alias verification fails after a bounded number of attempts and reports the last mismatch', async () => {
+  const waits = [];
+  let probes = 0;
+  await assert.rejects(verifyPublishedWeb(revision, {
+    manifest: { revision },
+    check: async () => { throw new Error(`The legacy alias revision mismatched on attempt ${++probes}.`); },
+    wait: async (ms) => { waits.push(ms); }, log: () => {},
+  }), /failed after 3 attempts.*mismatched on attempt 3/);
+  assert.equal(probes, 3);
+  assert.deepEqual(waits, [5_000, 5_000]);
+});
+
+test('production alias verification requires a valid approved revision and its build manifest', async () => {
+  await assert.rejects(verifyPublishedWeb('main', { check: assert.fail }), /approved full Git SHA/);
+  await assert.rejects(verifyPublishedWeb(revision, { check: assert.fail }), /manifest must match the approved revision/);
+  await assert.rejects(verifyPublishedWeb(previous, { manifest: { revision }, check: assert.fail }),
+    /manifest must match the approved revision/);
+});
+
+test('CI verifies an attempted promotion in a separate step without service credentials', () => {
+  const workflow = readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8');
+  const deploy = workflow.split('\n  deploy:\n')[1].split('\n  deploy-functions:\n')[0];
+  const [publish, verify] = deploy.split('\n      - name: Verify both production web hosts\n');
+  assert.match(publish, /persist-credentials: false/);
+  assert.match(publish, /built-web-revision .vercel\/output\/static --manifest \\\n\s+> "\$RUNNER_TEMP\/mintea-web-entries\.json"/);
+  assert.match(publish, /sh scripts\/check-current-main\.sh\n\s+echo 'attempted=true' >> "\$GITHUB_OUTPUT"\n.*deploy --prebuilt --prod/);
+  assert.match(verify, /if: \$\{\{ !cancelled\(\) && steps\.publish-web\.outputs\.attempted == 'true' \}\}/);
+  assert.match(verify, /timeout-minutes: 2/);
+  assert.match(verify, /node scripts\/verify-published-web\.mjs "\$GITHUB_SHA" "\$RUNNER_TEMP\/mintea-web-entries\.json"/);
+  assert.doesNotMatch(verify, /\benv:|secrets\.|--token|vercel.*deploy/);
 });

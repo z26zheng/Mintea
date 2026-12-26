@@ -14,6 +14,15 @@ listed in `scripts/production-supabase.json`. Keep private keys in their
 credential stores. Set up native push separately if enabled. Store iOS builds
 use the production APNs entitlement. [EAS environments][environments]
 
+Start each production EAS cloud job from a clean checkout of the approved mobile
+commit. Confirm `git status --porcelain` is empty and record
+`git rev-parse HEAD`. A build worker's Git revision identifies the commit
+and a clean checkout ensures pending changes stay out of the uploaded source.
+The worker supplies `EAS_BUILD_PROJECT_ID`, `EAS_BUILD_ID` and
+`EAS_BUILD_GIT_COMMIT_HASH`. Leave these identifiers to EAS and confirm the
+completed job shows the expected project and source revision before
+downloading the signed artifact.
+
 In the EAS production environment for both stores, set
 `EXPO_PUBLIC_MINTEA_PUBLISHER_NAME`, `EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL` and
 `EXPO_PUBLIC_MINTEA_SITE_URL`. Supply the approved publisher name, one
@@ -188,9 +197,13 @@ build removes that permission when push is off. Verify actual delivery on
 a signed device separately. [Notification checks](roadmap/P11-notifications.md)
 
 For Android, set `MINTEA_ANDROID_UPLOAD_SHA256` to the upload certificate
-fingerprint from the app's Play App Integrity page. Use the **upload** certificate
-for the AAB you upload. Play signs the downloaded APKs with the app-signing
-certificate. For iOS, set `MINTEA_IOS_TEAM_ID` to the approved Apple Developer
+fingerprint on the app's Play App Integrity page. Before the first Play
+upload, use the **upload** certificate from the approved EAS project’s
+Android credentials or the independently verified upload keystore. Verify
+its SHA-256 fingerprint separately from the AAB under review. Never derive
+the expected identity from that AAB alone. Confirm the fingerprint against
+Play once registered. Play uses the app-signing certificate for downloaded
+APKs. For iOS, set `MINTEA_IOS_TEAM_ID` to the approved Apple Developer
 Team ID. [Play App Signing][play-signing] · [Apple distribution][apple-signing]
 
 Run from the repository root with the actual files and expected EAS counters:

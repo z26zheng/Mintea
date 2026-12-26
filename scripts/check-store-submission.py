@@ -17,8 +17,9 @@ ROOT = Path(__file__).resolve().parent.parent
 # checksum detects a typo shared by both store and build settings. It is
 # neither a credential nor proof of signing authority. See STORE_SUBMISSION.
 PUBLIC_IDENTITY = json.loads((ROOT / "scripts/production-identity.json").read_text(encoding="utf-8"))
-EAS_PROJECT_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I | re.ASCII)
-BACKEND_REVISION = re.compile(r"(?:[a-f0-9]{40}|[a-f0-9]{64})")
+EAS_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I | re.ASCII)
+GIT_REVISION = re.compile(r"(?:[a-f0-9]{40}|[a-f0-9]{64})")
+SHA256 = re.compile(r"[a-f0-9]{64}", re.I | re.ASCII)
 IOS_CONFIG = re.compile(r"Payload/[^/]+\.app/EXConstants\.bundle/app\.config")
 BACKEND_PROBE = """
 import { ready } from './scripts/verify-production-readiness.mjs';
@@ -28,8 +29,8 @@ if (!await ready(env, undefined, plaidCallbacks)) process.exitCode = 1;
 """
 
 
-def verify_eas_project(artifact, platform, project_id):
-    if not EAS_PROJECT_ID.fullmatch(project_id):
+def verify_eas_build(artifact, platform, project_id, build_id, revision):
+    if not EAS_ID.fullmatch(project_id):
         raise ValueError("Set MINTEA_EAS_PROJECT_ID to the approved EAS project UUID.")
 
     try:
@@ -48,6 +49,13 @@ def verify_eas_project(artifact, platform, project_id):
         raise ValueError("The upload file does not match the approved EAS project.")
     if config.get("name") != "Mintea":
         raise ValueError("The embedded Expo app name must match the Mintea store listings.")
+    store_build = extra.get("storeBuild")
+    if not isinstance(store_build, dict):
+        raise ValueError("The upload file is missing its production EAS build and source metadata.")
+    if store_build.get("id") != build_id:
+        raise ValueError("The upload file does not match the approved EAS build ID.")
+    if store_build.get("revision") != revision:
+        raise ValueError("The upload file does not match the approved mobile source revision.")
     return extra
 
 
@@ -89,8 +97,14 @@ def run_check(command, env, failure, timeout):
 
 
 def check_submission(args, env, run=run_check):
-    if not BACKEND_REVISION.fullmatch(args.backend_revision):
+    if not EAS_ID.fullmatch(args.eas_build_id):
+        raise ValueError("Supply the approved production EAS build UUID.")
+    if not GIT_REVISION.fullmatch(args.mobile_revision):
+        raise ValueError("Supply the approved full mobile source revision.")
+    if not GIT_REVISION.fullmatch(args.backend_revision):
         raise ValueError("Supply the approved full production backend revision.")
+    if args.artifact_sha256 is not None and not SHA256.fullmatch(args.artifact_sha256):
+        raise ValueError("Supply the recorded upload file SHA-256 as 64 hexadecimal digits.")
     artifact = args.artifact.resolve()
     if not artifact.is_file() or artifact.suffix != {"android": ".aab", "ios": ".ipa"}[args.platform]:
         raise ValueError("Supply the exact signed AAB or IPA that will be submitted.")
@@ -101,7 +115,10 @@ def check_submission(args, env, run=run_check):
     # This local comparison needs no extra setting in Expo, the site or the probes.
     env = {key: value for key, value in env.items() if key != "MINTEA_VERIFIED_PUBLISHER_NAME"}
     digest = artifact_digest(artifact)
-    extra = verify_eas_project(artifact, args.platform, env.get("MINTEA_EAS_PROJECT_ID", ""))
+    if args.artifact_sha256 is not None and digest != args.artifact_sha256.lower():
+        raise ValueError("The upload file SHA-256 does not match the recorded candidate.")
+    extra = verify_eas_build(artifact, args.platform, env.get("MINTEA_EAS_PROJECT_ID", ""),
+                             args.eas_build_id, args.mobile_revision)
     ios_bank_return = args.platform == "ios" and "plaidIosLink" in extra
     if args.platform == "ios" and ios_bank_return != bool(env.get("MINTEA_PLAID_IOS_TEAM_ID")):
         raise ValueError("Match MINTEA_PLAID_IOS_TEAM_ID to the IPA's iOS bank return settings.")
@@ -113,7 +130,8 @@ def check_submission(args, env, run=run_check):
     run(["node", "scripts/check-store-listings.mjs"], env,
         "Store listing validation failed. Run scripts/check-store-listings.mjs for details.", 30)
     verify_artifact_digest(artifact, digest)
-    site_command = ["node", "scripts/check-client-export.mjs", "store-site"]
+    # The production website and backend are promoted from the same revision.
+    site_command = ["node", "scripts/check-client-export.mjs", "store-site", "--revision", args.backend_revision]
     if ios_bank_return:
         site_command.append("--ios-bank-return")
     run(site_command, env,
@@ -139,21 +157,39 @@ def check_submission(args, env, run=run_check):
     return digest
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+class SingleValue(argparse.Action):
+    """Reject ambiguous approval inputs before checking a package or making requests."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        if getattr(namespace, self.dest) is not None:
+            raise argparse.ArgumentError(self, "supply this option only once")
+        setattr(namespace, self.dest, values)
+
+
+def parse_arguments(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("platform", choices=("android", "ios"))
     parser.add_argument("artifact", type=Path, help="Exact signed AAB or IPA to submit")
-    parser.add_argument("--build-number", required=True, help="Expected EAS build number or Android versionCode")
-    parser.add_argument("--backend-revision", required=True, help="Approved full production backend Git revision")
-    parser.add_argument("--bundletool", type=Path, help="Android bundletool all-in-one JAR")
-    args = parser.parse_args()
+    parser.add_argument("--build-number", action=SingleValue, required=True, help="Expected EAS build number or Android versionCode")
+    parser.add_argument("--eas-build-id", action=SingleValue, required=True, help="Approved EAS production build UUID")
+    parser.add_argument("--mobile-revision", action=SingleValue, required=True, help="Approved full Git revision of the mobile source")
+    parser.add_argument("--backend-revision", action=SingleValue, required=True, help="Approved full Git revision of the production backend and website")
+    parser.add_argument("--artifact-sha256", action=SingleValue, help="Previously recorded SHA-256 of the approved upload file")
+    parser.add_argument("--bundletool", action=SingleValue, type=Path, help="Android bundletool all-in-one JAR")
+    return parser.parse_args(argv)
+
+
+def main():
+    args = parse_arguments()
     try:
         digest = check_submission(args, os.environ)
     except OSError:
         raise SystemExit("Could not read the upload file.") from None
     except ValueError as error:
         raise SystemExit(str(error)) from None
-    print(f"Verified {args.platform} build {args.build_number}, the approved EAS project, the published store pages, and the production backend.")
+    print(f"Verified {args.platform} build {args.build_number} for EAS build {args.eas_build_id}.")
+    print(f"Mobile source revision: {args.mobile_revision}")
+    print(f"Website and backend revision: {args.backend_revision}")
     print(f"Upload file SHA-256: {digest}")
 
 

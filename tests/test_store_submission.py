@@ -1,4 +1,6 @@
 import argparse
+import contextlib
+import io
 import hashlib
 import json
 import os
@@ -16,6 +18,8 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = runpy.run_path(str(ROOT / "scripts/check-store-submission.py"))
 PROJECT = "71a3f060-43d2-4cb5-8af2-ca25643bddb6"
 OTHER_PROJECT = "f7228bba-a3de-43f1-8fd9-f49248f50fc3"
+BUILD_ID = "564672e9-22a1-4642-aeb0-c02a8019c0d3"
+MOBILE_REVISION = "cd" * 20
 REVISION = "ab" * 20
 PUBLISHER = "Fixture Orchard Publishing LLC"
 SUPPORT = "support@bank.example.com"
@@ -35,7 +39,7 @@ ENTRIES = {
     "android": "base/assets/app.config",
     "ios": "Payload/Mintea.app/EXConstants.bundle/app.config",
 }
-STORE_SITE_CHECK = ["node", "scripts/check-client-export.mjs", "store-site"]
+STORE_SITE_CHECK = ["node", "scripts/check-client-export.mjs", "store-site", "--revision", REVISION]
 IOS_STORE_SITE_CHECK = [*STORE_SITE_CHECK, "--ios-bank-return"]
 
 
@@ -53,21 +57,83 @@ class StoreSubmissionTest(unittest.TestCase):
 
     def package(self, platform, embedded=PROJECT, extra=None, app_name="Mintea"):
         file = self.directory / ("mintea.aab" if platform == "android" else "mintea.ipa")
+        embedded_extra = {
+            "eas": {"projectId": embedded},
+            "storeBuild": {"id": BUILD_ID, "revision": MOBILE_REVISION},
+            **(extra or {}),
+        }
         with ZipFile(file, "w") as archive:
-            archive.writestr(ENTRIES[platform], json.dumps({"name": app_name, "extra": {"eas": {"projectId": embedded}, **(extra or {})}}))
+            archive.writestr(ENTRIES[platform], json.dumps({"name": app_name, "extra": embedded_extra}))
         return file
 
     def verify(self, platform, artifact, *, project=PROJECT, revision=REVISION, run=None, bundletool=True, env=None,
-               verified_publisher=PUBLISHER):
+               verified_publisher=PUBLISHER, build_id=BUILD_ID, mobile_revision=MOBILE_REVISION, digest=None):
         def record(command, env, failure, timeout):
             self.calls.append((command, env))
         args = argparse.Namespace(platform=platform, artifact=artifact, build_number="17",
                                   bundletool=self.directory / "bundletool.jar" if platform == "android" and bundletool else None,
-                                  backend_revision=revision)
+                                  backend_revision=revision, eas_build_id=build_id, mobile_revision=mobile_revision,
+                                  artifact_sha256=digest)
         settings = {"MINTEA_EAS_PROJECT_ID": project, **PUBLIC_PUBLISHER_ENV, **(env or {})}
         if verified_publisher is not None:
             settings["MINTEA_VERIFIED_PUBLISHER_NAME"] = verified_publisher
         return SCRIPT["check_submission"](args, settings, run=run or record)
+
+    def test_submission_cli_rejects_ambiguous_approval_inputs(self):
+        parse = SCRIPT["parse_arguments"]
+        args = ["android", "mintea.aab", "--build-number", "17", "--eas-build-id", BUILD_ID,
+                "--mobile-revision", MOBILE_REVISION, "--backend-revision", REVISION,
+                "--bundletool", "bundletool.jar"]
+        parsed = parse(args)
+        self.assertEqual(parsed.backend_revision, REVISION)
+        self.assertEqual(parsed.mobile_revision, MOBILE_REVISION)
+        self.assertEqual(parsed.eas_build_id, BUILD_ID)
+        self.assertIsNone(parsed.artifact_sha256)
+        sha256 = "f" * 64
+        for invalid in (
+            [*args, "--backend-revision=" + "f" * 40],
+            [*args, "--build-number", "18"],
+            [*args, "--bundletool", "other.jar"],
+            [*args, "--eas-build-id", OTHER_PROJECT],
+            [*args, "--mobile-revision", REVISION],
+            [*args, "--artifact-sha256", sha256, "--artifact-sha256", sha256],
+            ["--backend" if arg == "--backend-revision" else arg for arg in args],
+        ):
+            with self.subTest(arguments=invalid), contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as error:
+                    parse(invalid)
+                self.assertEqual(error.exception.code, 2)
+
+    def test_requires_the_exact_approved_build_and_mobile_revision_on_both_platforms(self):
+        for platform in ENTRIES:
+            with self.subTest(platform=platform):
+                artifact = self.package(platform)
+                for approval, message in (
+                    ({"build_id": "short"}, "approved production EAS build UUID"),
+                    ({"build_id": OTHER_PROJECT}, "does not match the approved EAS build ID"),
+                    ({"mobile_revision": "abcdef0"}, "approved full mobile source revision"),
+                    ({"mobile_revision": REVISION}, "does not match the approved mobile source revision"),
+                ):
+                    with self.subTest(approval=approval), self.assertRaisesRegex(ValueError, message):
+                        self.verify(platform, artifact, **approval)
+                artifact = self.package(platform, extra={"storeBuild": None})
+                with self.assertRaisesRegex(ValueError, "missing its production EAS build and source metadata"):
+                    self.verify(platform, artifact)
+        self.assertEqual(self.calls, [])
+
+    def test_recheck_compares_the_independently_recorded_digest_before_running_checks(self):
+        artifact = self.package("ios")
+        initial_digest = self.verify("ios", artifact)
+        self.assertEqual(self.verify("ios", artifact, digest=initial_digest.upper()), initial_digest)
+        self.calls.clear()
+        # The same project, build ID and source revision can describe different bytes.
+        with ZipFile(artifact, "a") as archive:
+            archive.writestr("changed-entry", b"different candidate")
+        with self.assertRaisesRegex(ValueError, "does not match the recorded candidate"):
+            self.verify("ios", artifact, digest=initial_digest)
+        with self.assertRaisesRegex(ValueError, "64 hexadecimal digits"):
+            self.verify("ios", artifact, digest=initial_digest[:-1])
+        self.assertEqual(self.calls, [])
 
     def test_exact_project_and_file_for_both_platforms(self):
         for platform in ENTRIES:
@@ -211,7 +277,7 @@ class StoreSubmissionTest(unittest.TestCase):
                 raise ValueError(failure)
 
         artifact = self.package("ios", extra=IOS_PLAID_EXTRA)
-        with self.assertRaisesRegex(ValueError, "published store pages could not be verified"):
+        with self.assertRaisesRegex(ValueError, f"published store pages could not be verified.*--revision {REVISION}"):
             self.verify("ios", artifact, env=IOS_PLAID_ENV, run=fail_site)
         self.assertEqual(len(self.calls), 3)
         self.assertEqual(self.calls[-1], IOS_STORE_SITE_CHECK)

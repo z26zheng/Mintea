@@ -35,10 +35,14 @@ Use the same approved UUID when checking the download. Expo embeds it in
 the app's public config even when push is off. If native push is enabled,
 set its project ID to the same UUID.
 
-Use the [store build verification settings](STORE_BUILDS.md#verify-before-upload)
-and supply the exact signed upload file and build number from the approved
-EAS build. Set `APPROVED_BACKEND_REVISION` to the full Git revision of the
-approved production backend deployment.
+Use the [store build verification settings](STORE_BUILDS.md#verify-before-upload).
+Download the signed upload file directly from the approved production EAS
+job and record its build UUID and build number. Confirm the job used the
+full approved mobile source revision and supply that revision as
+`APPROVED_MOBILE_REVISION`. The signed Expo configuration carries the
+EAS worker's build UUID and Git revision. Set `APPROVED_BACKEND_REVISION`
+independently to the full Git revision shared by the approved production
+backend and website. Pass each option once.
 
 For each signed submission, set `MINTEA_VERIFIED_PUBLISHER_NAME` in
 the local verification environment. Copy the exact legal name from the
@@ -76,15 +80,18 @@ and **Settings → Apps**, including each shipped locale. Both should display
 
 ```sh
 python3 scripts/check-store-submission.py ios "$IOS_IPA" \
-  --build-number "$IOS_BUILD_NUMBER" --backend-revision "$APPROVED_BACKEND_REVISION"
+  --build-number "$IOS_BUILD_NUMBER" --eas-build-id "$APPROVED_IOS_EAS_BUILD_ID" \
+  --mobile-revision "$APPROVED_MOBILE_REVISION" --backend-revision "$APPROVED_BACKEND_REVISION"
 
 python3 scripts/check-store-submission.py android "$PLAY_AAB" \
-  --build-number "$PLAY_VERSION_CODE" --backend-revision "$APPROVED_BACKEND_REVISION" \
+  --build-number "$PLAY_VERSION_CODE" --eas-build-id "$APPROVED_PLAY_EAS_BUILD_ID" \
+  --mobile-revision "$APPROVED_MOBILE_REVISION" --backend-revision "$APPROVED_BACKEND_REVISION" \
   --bundletool "$BUNDLETOOL_JAR"
 ```
 
-The check validates the embedded EAS project, signing, package and listing
-text. It also requests `/`, `/help`, `/privacy` and `/delete-account` from the
+The check validates the embedded EAS project, build ID and source revision,
+signing, package and listing text. It requests
+`/`, `/help`, `/privacy` and `/delete-account` from the
 approved site without signing in. Each URL must serve HTML directly over
 HTTPS, declare its own canonical URL, and show the configured publisher and
 support mailbox with JavaScript disabled. Each page must have its own Mintea
@@ -103,18 +110,30 @@ account action pages require `Cache-Control: no-store` and
 `Referrer-Policy: no-referrer`. An explicit policy blocking all app scripts
 or styles fails the check.
 
-The check requests each distinct linked Expo script and stylesheet once
-from the same origin. It rejects redirects, missing files, unexpected
+Before fetching assets, the submission check verifies that every active
+Expo script on each page declares the approved revision and a SHA-256
+integrity value. This includes the old host’s return routes and the iOS
+bank return when enabled. Conflicting values for one script stop the check.
+It requests each distinct linked Expo script and stylesheet once
+from the same origin and verifies the downloaded active scripts against
+the declared integrity values. It rejects redirects, missing files, unexpected
 content types and HTML fallbacks. It checks the beginning of stylesheets
 and inactive preloads. It reads the active entry scripts in full, up to
-24 MiB total after decompression, and looks for the configured Supabase
+24 MiB per host after decompression, and looks for the configured Supabase
 project and public key, site, publisher and support address. Use a browser
 to verify startup, lazy loading, sign-in and the actual provider returns.
 These static requests do not execute the scripts or verify the allowlist.
 
 Use the same public Supabase, site and publisher settings as the signed
-build. For a standalone check after the website deploy, run
-`node scripts/check-client-export.mjs store-site`. Open the pages in a browser
+build. After deploying the website, run
+
+```sh
+node scripts/check-client-export.mjs store-site --revision "$APPROVED_BACKEND_REVISION"
+```
+
+Omitting `--revision` runs standalone content and configuration diagnostics
+without checking the release stamp or script integrity. The combined
+submission check always requires a revision. Open the pages in a browser
 to verify the interactive flow. Confirm the publisher receives and can answer
 support mail.
 
@@ -122,8 +141,8 @@ For an IPA with the iOS Plaid return enabled, supply the build's
 `MINTEA_PLAID_IOS_TEAM_ID` and `EXPO_PUBLIC_MINTEA_SITE_URL`. The check
 uses a fictional OAuth state to verify that `/link/ios` opens the same
 web client with caching and referrer sharing disabled. To test this page
-alone with the other public routes, run
-`node scripts/check-client-export.mjs store-site --ios-bank-return`.
+with the other public routes, run
+`node scripts/check-client-export.mjs store-site --revision "$APPROVED_BACKEND_REVISION" --ios-bank-return`.
 A separate Apple association check verifies the team, app and exact
 `/link/ios` path. Confirm Apple CDN propagation and test the return on a
 signed installation separately. [iOS bank return](STORE_BUILDS.md#ios-bank-return)
@@ -132,10 +151,15 @@ The check uses the build's public Supabase settings to verify the approved
 schema and Edge Function revision in production. For Android, it also checks
 that the deployed `plaid-link-token` function reports the same public package
 ID as the signed AAB. Verify that `com.mintea.app` is registered in the Plaid
-Dashboard and test the bank return on the signed installation. The command
-performs read-only checks and prints the SHA-256 of the verified file. Use
-that exact file for the intended TestFlight or Play testing track. The
-standalone signed-package and listing checks remain available offline.
+Dashboard and test the bank return on the signed installation. For a new
+candidate, record the printed SHA-256 with the platform, EAS project and build
+IDs, build number and mobile revision in the release record. Use that exact
+file for the intended TestFlight or Play testing track. To recheck the same
+candidate before submission or resubmission, add
+`--artifact-sha256 "$APPROVED_ARTIFACT_SHA256"` to the command above, using
+the platform's digest from the retained release record. A replacement binary
+needs a new candidate record and its own device checks. The standalone
+signed-package and listing checks remain available offline.
 
 The first production IPA with a remotely assigned build number greater
 than one should show that number on both Mintea and its widget. Compare
@@ -245,6 +269,9 @@ both named email addresses through forwarding. Verify outbound support
 replies from the business domain separately.
 Verify each candidate URL signed out after the [custom domain rollout](RELEASE.md#custom-public-domain)
 before using it in either console.
+The GitHub Actions promotion check verifies the published Home, Help, Privacy
+and Delete account pages on both hosts against the metadata, no-JavaScript
+content and entry assets of the verified prebuilt deployment.
 
 | Field | Candidate URL | Acceptance check |
 | --- | --- | --- |

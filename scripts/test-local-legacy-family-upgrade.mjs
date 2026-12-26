@@ -3,13 +3,13 @@
 // and MINTEA_LOCAL_LEDGER_PSQL as for the local ledger fixture. Uses only a private Unix socket.
 // Also set MINTEA_LOCAL_LEGACY_FAMILY_SNAPSHOT_QA=1 to rehearse an encrypted snapshot
 // and restore before upgrading. Use pg_dump and pg_restore from the same bin directory as psql.
-// Only the synthetic database below is captured. The restored database shares the fixture's
-// predefined cluster roles. The encrypted file and process-local key are disposable.
+// Capture only the synthetic fixture below and restore into a separate cluster.
+// Both clusters get explicit fixture roles. The archive and process-local key are disposable.
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -25,19 +25,31 @@ const archive = new URL('../supabase/legacy-family/', import.meta.url);
 const pkg = new URL('../', import.meta.url);
 const run = promisify(execFile);
 const id = (n) => `21400000-0000-4000-8000-${String(n).padStart(12, '0')}`;
-const [owner, member, account, transaction, plan, event, contribution, property, unrelated, transfer, departure] =
-  Array.from({ length: 11 }, (_, index) => id(index + 1));
+const [owner, member, account, transaction, plan, event, contribution, property, unrelated, transfer, departure, ownerIdentity] =
+  Array.from({ length: 12 }, (_, index) => id(index + 1));
 
-const bootstrap = `
+// pg_dump covers the database. Recreate the fixture's cluster roles explicitly at each destination.
+const fixtureRoles = `
   create role anon;
   create role authenticated;
   create role service_role bypassrls;
   create role authenticator noinherit;
   create role supabase_auth_admin;
   grant anon, authenticated, service_role to authenticator;
+`;
+
+const bootstrap = `
   create schema auth;
   grant usage on schema auth to anon, authenticated, service_role;
   create table auth.users (id uuid primary key, email text, raw_user_meta_data jsonb default '{}');
+  create table auth.identities (
+    id uuid primary key,
+    user_id uuid not null references auth.users(id) on delete cascade,
+    provider text not null,
+    provider_id text not null,
+    identity_data jsonb not null,
+    unique (provider, provider_id)
+  );
   grant usage on schema auth to supabase_auth_admin;
   grant select, delete on auth.users to supabase_auth_admin;
   create table auth.sessions (id uuid primary key, user_id uuid not null, aal text);
@@ -59,6 +71,9 @@ const bootstrap = `
 const seed = `
   insert into auth.users (id,email) values
     ('${owner}','owner@example.test'), ('${member}','member@example.test'), ('${unrelated}','unrelated@example.test');
+  insert into auth.identities (id, user_id, provider, provider_id, identity_data)
+  values ('${ownerIdentity}', '${owner}', 'email', '${owner}',
+    jsonb_build_object('sub', '${owner}', 'email', 'owner@example.test'));
   update public.household_members
   set household_id = (select household_id from public.profiles where id = '${owner}'), role = 'member'
   where user_id = '${member}';
@@ -120,16 +135,30 @@ const snapshotFingerprint = `
       ...snapshots.map(([, source]) => source),
       'select * from supabase_migrations.schema_migrations',
       'select * from auth.users',
+      'select * from auth.identities',
     ].map(source => `(select jsonb_agg(to_jsonb(entry) order by to_jsonb(entry)) from (${source}) entry)`).join(',\n    ')}
   )::text, 'UTF8')), 'hex');`;
 
 const restoredAccess = `
   set transaction read only;
   do $check$ begin
-    if not pg_has_role('authenticator', 'authenticated', 'MEMBER')
+    if not pg_has_role('authenticator', 'anon', 'MEMBER')
+      or not pg_has_role('authenticator', 'authenticated', 'MEMBER')
+      or not pg_has_role('authenticator', 'service_role', 'MEMBER')
       or not has_function_privilege('authenticated', 'public.get_family_accounts()', 'EXECUTE')
       or has_table_privilege('anon', 'public.family_activity_events', 'SELECT') then
       raise exception 'The restored Family roles or grants are incorrect';
+    end if;
+    if not exists (
+      select from auth.identities auth_identity
+      join auth.users account_user on account_user.id = auth_identity.user_id
+      join public.profiles profile on profile.id = account_user.id
+      where auth_identity.id = '${ownerIdentity}' and account_user.id = '${owner}'
+        and auth_identity.provider = 'email' and auth_identity.provider_id = account_user.id::text
+        and auth_identity.identity_data->>'sub' = account_user.id::text
+        and auth_identity.identity_data->>'email' = account_user.email
+    ) then
+      raise exception 'The restored Auth identity is not linked to the fixture owner';
     end if;
   end $check$;
   set local role authenticated;
@@ -146,6 +175,14 @@ const restoredAccess = `
     if not exists (select from public.accounts where id = '${property}')
       or not exists (select from public.family_activity_events where id = '${event}') then
       raise exception 'The restored Family policies did not preserve owner access';
+    end if;
+  end $check$;
+  select set_config('request.jwt.claims', '{"sub":"${unrelated}","role":"authenticated","aal":"aal1"}', true);
+  do $check$ begin
+    if exists (select from public.accounts where id in ('${account}', '${property}'))
+      or exists (select from public.account_balances where account_id = '${account}')
+      or exists (select from public.family_activity_events where id = '${event}') then
+      raise exception 'The restored Family policies exposed records to an unrelated reader';
     end if;
   end $check$;`;
 
@@ -165,9 +202,9 @@ function openSnapshot(encrypted, key) {
   }
 }
 
-async function rehearseSnapshot({ psql, psqlArgs, connection, temporary, env, signal }) {
+async function rehearseSnapshot({ psql, source, target, temporary, env, signal }) {
   const options = { env, signal, timeout: 30_000 };
-  const fingerprint = async (database) => {
+  const fingerprint = async ({ psqlArgs }, database) => {
     const result = await run(psql, [...psqlArgs, `--dbname=${database}`, '--tuples-only', '--no-align',
       `--command=${snapshotFingerprint}`], options);
     const value = result.stdout.trim();
@@ -176,12 +213,12 @@ async function rehearseSnapshot({ psql, psqlArgs, connection, temporary, env, si
   };
   const pgDump = join(dirname(psql), 'pg_dump');
   const pgRestore = join(dirname(psql), 'pg_restore');
-  const expected = await fingerprint('postgres');
+  const expected = await fingerprint(source, 'postgres');
   const key = randomBytes(32);
   let archive, plaintext;
   try {
     try {
-      const dump = await run(pgDump, [...connection, '--no-password', '--dbname=postgres', '--format=custom'], {
+      const dump = await run(pgDump, [...source.connection, '--no-password', '--dbname=postgres', '--format=custom'], {
         ...options, encoding: 'buffer', maxBuffer: 8 * 1024 * 1024,
       });
       archive = dump.stdout;
@@ -203,8 +240,8 @@ async function rehearseSnapshot({ psql, psqlArgs, connection, temporary, env, si
     plaintext = openSnapshot(encrypted, key);
 
     const restored = 'fixture_restored';
-    await run(psql, [...psqlArgs, '--dbname=postgres', `--command=create database ${restored} template template0`], options);
-    const restore = spawn(pgRestore, [...connection, '--no-password', `--dbname=${restored}`, '--single-transaction'], {
+    await run(psql, [...target.psqlArgs, '--dbname=postgres', `--command=create database ${restored} template template0`], options);
+    const restore = spawn(pgRestore, [...target.connection, '--no-password', `--dbname=${restored}`, '--single-transaction'], {
       env, signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]), stdio: ['pipe', 'ignore', 'ignore'],
     });
     const exited = once(restore, 'close');
@@ -216,7 +253,7 @@ async function rehearseSnapshot({ psql, psqlArgs, connection, temporary, env, si
       await exited.catch(() => {});
       throw new Error('Could not restore the synthetic Family fixture. Verify the matching pg_restore is installed.');
     }
-    if (await fingerprint(restored) !== expected) throw new Error('The restored Family data differs from the snapshot source.');
+    if (await fingerprint(target, restored) !== expected) throw new Error('The restored Family data differs from the snapshot source.');
     return restored;
   } finally {
     key.fill(0);
@@ -401,23 +438,24 @@ async function verify(signal) {
   const executable = (name) => pgBin ? join(pgBin, name) : name;
   const psql = process.env.MINTEA_LOCAL_LEDGER_PSQL ?? executable('psql');
   const temporary = mkdtempSync(join(tmpdir(), 'mt-family-'));
-  const data = join(temporary, 'pg');
-  let database, closed;
-  try {
-    if (Buffer.byteLength(join(temporary, '.s.PGSQL.5432')) >= 104) {
+  const clusters = [];
+
+  async function startCluster(name) {
+    const directory = join(temporary, name);
+    const data = join(directory, 'pg');
+    if (Buffer.byteLength(join(directory, '.s.PGSQL.5432')) >= 104) {
       throw new Error('Use a shorter temporary directory for the Unix socket.');
     }
-    env.PGPASSFILE = join(temporary, 'pgpass-empty');
-    env.PGSSLMODE = 'disable';
-    writeFileSync(env.PGPASSFILE, '', { mode: 0o600, flag: 'wx' });
+    mkdirSync(directory, { mode: 0o700 });
     await run(executable('initdb'), ['-D', data, '-U', 'fixture_admin', '--auth-local=trust',
       '--auth-host=reject', '--no-locale', '--encoding=UTF8'], { env, signal, timeout: 60_000 });
-    database = spawn(executable('postgres'), ['-D', data, '-c', 'listen_addresses=', '-c', 'port=5432',
-      '-c', `unix_socket_directories="${temporary.replaceAll('"', '""')}"`], { env, stdio: 'ignore' });
+    const server = spawn(executable('postgres'), ['-D', data, '-c', 'listen_addresses=', '-c', 'port=5432',
+      '-c', `unix_socket_directories="${directory.replaceAll('"', '""')}"`], { env, stdio: 'ignore' });
     let stopped = false;
-    database.once('error', () => { stopped = true; });
-    closed = new Promise((resolve) => database.once('close', () => { stopped = true; resolve(); }));
-    const connection = [`--host=${temporary}`, '--port=5432', '--username=fixture_admin'];
+    server.once('error', () => { stopped = true; });
+    const closed = new Promise((resolve) => server.once('close', () => { stopped = true; resolve(); }));
+    clusters.push({ server, closed });
+    const connection = [`--host=${directory}`, '--port=5432', '--username=fixture_admin'];
     const psqlArgs = [...connection, '--no-psqlrc', '--no-password', '--quiet', '--set=ON_ERROR_STOP=1'];
     const deadline = Date.now() + 20_000;
     for (;;) {
@@ -431,26 +469,37 @@ async function verify(signal) {
         await delay(100, undefined, { signal });
       }
     }
-    async function runStages(database, steps) {
-      const sql = join(temporary, database + '.sql');
-      writeFileSync(sql, steps.map((step) => `begin;\n${step}\ncommit;\n`).join(''), { mode: 0o600, flag: 'wx' });
-      await run(psql, [...psqlArgs, `--dbname=${database}`, `--file=${sql}`], { cwd: pkg, env, signal, timeout: 90_000 });
-    }
+    await run(psql, [...psqlArgs, '--dbname=postgres', `--command=${fixtureRoles}`], { env, signal, timeout: 30_000 });
+    return { directory, connection, psqlArgs };
+  }
+
+  async function runStages({ directory, psqlArgs }, database, steps) {
+    const sql = join(directory, database + '.sql');
+    writeFileSync(sql, steps.map((step) => `begin;\n${step}\ncommit;\n`).join(''), { mode: 0o600, flag: 'wx' });
+    await run(psql, [...psqlArgs, `--dbname=${database}`, `--file=${sql}`], { cwd: pkg, env, signal, timeout: 90_000 });
+  }
+
+  try {
+    env.PGPASSFILE = join(temporary, 'pgpass-empty');
+    env.PGSSLMODE = 'disable';
+    writeFileSync(env.PGPASSFILE, '', { mode: 0o600, flag: 'wx' });
+    const source = await startCluster('source');
     if (process.env.MINTEA_LOCAL_LEGACY_FAMILY_SNAPSHOT_QA === '1') {
-      await runStages('postgres', baseline);
-      const restored = await rehearseSnapshot({ psql, psqlArgs, connection, temporary, env, signal });
-      await runStages(restored, [restoredAccess, ...stages]);
-      console.log('PASS encrypted Family snapshot: tampering rejected and restored data, schema and access verified before upgrading.');
+      await runStages(source, 'postgres', baseline);
+      const target = await startCluster('restore');
+      const restored = await rehearseSnapshot({ psql, source, target, temporary, env, signal });
+      await runStages(target, restored, [restoredAccess, ...stages]);
+      console.log('PASS encrypted Family snapshot: separate-cluster restore verified data, Auth identity and access. Tampering rejected.');
     } else {
-      await runStages('postgres', [...baseline, ...stages]);
+      await runStages(source, 'postgres', [...baseline, ...stages]);
     }
     console.log(`PASS legacy Family upgrade: ${versions.length} → ${names.length + historical.length} migrations; data, permissions, erasure and release guards verified.`);
   } finally {
-    if (database) {
-      database.kill('SIGTERM');
-      const timer = setTimeout(() => database.kill('SIGKILL'), 3000);
+    await Promise.all(clusters.map(async ({ server, closed }) => {
+      server.kill('SIGTERM');
+      const timer = setTimeout(() => server.kill('SIGKILL'), 3000);
       try { await closed; } finally { clearTimeout(timer); }
-    }
+    }));
     rmSync(temporary, { recursive: true, force: true });
   }
 }

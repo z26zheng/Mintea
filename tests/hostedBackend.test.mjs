@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
-import { checkHostedBackend } from '../scripts/check-hosted-backend.mjs';
+import { PGlite } from '@electric-sql/pglite';
+import { checkHostedBackend, recoveryCatalogSql, storageInventorySql } from '../scripts/check-hosted-backend.mjs';
 import { deployBackend } from '../scripts/deploy-backend.mjs';
 import { canonicalVersions, checkMigrationHistory, historyCatalogSql, legacyBridgeCatalogSql, legacyFiles, pushMigrations } from '../scripts/release/migration-history.mjs';
 import { completed, initial, mixed, preview, reconciled, standard } from './support/hostedHistory.mjs';
@@ -13,6 +14,11 @@ const state = {
   populated: true, upgraded: false, exchange_fenced: false, postgres_17_or_later: true,
   activity_search_collation: true, compatible: true, protected: false,
 };
+const recoveryCatalog = {
+  auth_present: true, buckets_present: true, objects_present: true, storage_readable: true,
+  source_tables_readable: true, standard_roles_present: true,
+};
+const emptyStorage = { storage_unfiltered: true, storage_entries_present: false };
 
 test('the owner can inspect a migration plan without holding writes, changing revisions or deploying', async () => {
   const output = [], calls = [];
@@ -31,22 +37,63 @@ test('the owner can inspect a migration plan without holding writes, changing re
     token, request, log: row => output.push(row),
     run: args => {
       calls.push(args);
+      if (args.at(-1) === recoveryCatalogSql) return JSON.stringify([{ ...recoveryCatalog, details: 'private' }]);
+      if (args.at(-1) === storageInventorySql) {
+        return JSON.stringify({ rows: [{ ...emptyStorage, storage_entries_present: true, details: 'private' }] });
+      }
       return JSON.stringify([args.at(-1) === historyCatalogSql ? standard :
         args.at(-1).includes('json_agg') ? { versions: initial } : state]);
     },
   });
-  assert.equal(calls.length, 5);
+  assert.equal(calls.length, 7);
   assert.deepEqual(calls[0], ['link', '--project-ref', project.projectRef, '--yes']);
   assert.deepEqual(calls[3], ['db', 'push', '--linked', '--dry-run', '--yes']);
-  for (const index of [1, 2, 4]) {
+  for (const index of [1, 2, 4, 5, 6]) {
     assert.deepEqual(calls[index].slice(0, -1), ['db', 'query', '--linked', '--output', 'json', '--agent', 'no']);
     assert.doesNotMatch(calls[index].at(-1), /\b(insert|update|delete|create|drop|alter|grant|revoke|truncate)\b/i);
   }
   assert.equal(calls[1].at(-1), historyCatalogSql);
   assert.match(calls[2].at(-1), /from supabase_migrations.schema_migrations/);
   assert.match(calls[4].at(-1), /pg_catalog\.pg_c_utf8/);
+  assert.equal(calls[5].at(-1), recoveryCatalogSql);
+  assert.doesNotMatch(recoveryCatalogSql, /\b(?:from|join)\s+(?:auth|public|storage)\./i);
+  assert.equal(calls[6].at(-1), storageInventorySql);
+  assert.match(storageInventorySql, /exists \(select from storage\.buckets\) or exists \(select from storage\.objects\)/);
+  assert.doesNotMatch(storageInventorySql, /count\(|select [*]|select (?:id|name)/i);
   assert.match(output.join(' '), /2026-11-01.*initial worker drain/);
+  assert.match(output.join(' '), /Storage catalogs contain entries.*backing objects separately/);
+  assert.match(output.join(' '), /unfiltered SELECT access.*grants and RLS on the restored database/);
   assert.doesNotMatch(output.join(' '), /private|test-only|2026-11-11/);
+});
+
+test('recovery inventory includes private concierge records and checks the effective RLS of the export role', async () => {
+  const db = new PGlite();
+  try {
+    await db.exec(`
+      create role export_reader;
+      create schema bill_concierge;
+      create table bill_concierge.events (id integer);
+      create table bill_concierge.cases (id integer);
+      grant usage on schema bill_concierge to export_reader;
+      grant select on bill_concierge.cases to export_reader;
+    `);
+    async function coverage() {
+      await db.exec('set role export_reader');
+      try {
+        const { rows: [catalog] } = await db.query(recoveryCatalogSql);
+        return catalog.source_tables_readable;
+      } finally {
+        await db.exec('reset role');
+      }
+    }
+    assert.equal(await coverage(), false, 'an unreadable event table invalidates the inventory');
+    await db.exec('grant select on bill_concierge.events to export_reader');
+    assert.equal(await coverage(), true);
+    await db.exec('alter table bill_concierge.cases enable row level security');
+    assert.equal(await coverage(), false, 'table grants do not guarantee unfiltered recovery');
+  } finally {
+    await db.close();
+  }
 });
 
 test('history distinguishes remote versions, missing earlier files and known objects without printing unknown fields', () => {
@@ -125,6 +172,86 @@ const bridgeReady = {
   migration_permissions: true, archive_permissions: true,
 };
 
+function inventoryFixture({ populated = true, catalog = recoveryCatalog, storage = emptyStorage,
+  request = async () => new Response(null, { status: 403 }),
+} = {}) {
+  const calls = [], output = [];
+  const check = () => checkHostedBackend({
+    token, request, log: line => output.push(line),
+    run: args => {
+      const sql = args.at(-1);
+      calls.push(sql);
+      if (args[0] === 'link') return '';
+      if (args[0] === 'db' && args[1] === 'push') {
+        assert.ok(args.includes('--dry-run'));
+        return '';
+      }
+      if (sql === historyCatalogSql) return JSON.stringify([populated ? preview : { ...standard, ledger: false }]);
+      if (sql === legacyBridgeCatalogSql) return JSON.stringify([bridgeReady]);
+      if (sql.includes('json_agg(version')) return JSON.stringify([{ versions: mixed }]);
+      if (sql.includes('postgres_17_or_later')) return JSON.stringify([{ ...state, populated }]);
+      if (sql === recoveryCatalogSql || sql === storageInventorySql) {
+        const flags = sql === recoveryCatalogSql ? catalog : storage;
+        if (flags instanceof Error) throw flags;
+        return typeof flags === 'string' ? flags : JSON.stringify([flags]);
+      }
+      assert.fail('Unexpected preflight command');
+    },
+  });
+  return { check, calls, output };
+}
+
+test('timed-out or malformed backup metadata leaves the read-only preflight available', async () => {
+  for (const request of [
+    async () => { throw new DOMException('private-fixture response', 'TimeoutError'); },
+    async () => new Response('private-fixture body', { status: 200 }),
+    async () => Response.json({ backups: 'private-fixture inventory' }),
+  ]) {
+    const { check, calls, output } = inventoryFixture({ request });
+    await check();
+    assert.equal(calls.includes(recoveryCatalogSql), true);
+    assert.equal(calls.includes(storageInventorySql), true);
+    assert.equal(output[0], 'Backup metadata was unavailable. Confirm a recovery point separately.');
+    assert.match(output.join(' '), /Hosted PostgreSQL compatibility check passed/);
+    assert.doesNotMatch(output.join(' '), /private-fixture|No completed backup was visible/);
+  }
+  const empty = inventoryFixture({ request: async () => Response.json({ backups: [] }) });
+  await empty.check();
+  assert.equal(empty.output[0], 'No completed backup was visible. Confirm a recovery point separately.');
+});
+
+test('recovery inventory distinguishes empty Storage, absent catalogs and incomplete source access', async () => {
+  const populated = inventoryFixture({ catalog: { ...recoveryCatalog, source_tables_readable: false, standard_roles_present: false } });
+  await populated.check();
+  assert.match(populated.output.join(' '), /Hosted history contains 22 migrations/);
+  assert.match(populated.output.join(' '), /Storage catalogs appear empty.*Confirm external Storage coverage/);
+  assert.match(populated.output.join(' '), /lacks unfiltered SELECT access.*roles are absent.*RLS on the restored database/);
+
+  const fresh = inventoryFixture({ populated: false,
+    catalog: { ...recoveryCatalog, buckets_present: false, objects_present: false, storage_readable: false } });
+  await fresh.check();
+  assert.equal(fresh.calls.includes(storageInventorySql), false);
+  assert.match(fresh.output.join(' '), /Storage catalogs are absent.*initial account schema is absent/);
+});
+
+test('unreadable or ambiguous recovery inventories fail without reporting data or inferring empty Storage', async () => {
+  for (const [options, expected, readsStorage] of [
+    [{ catalog: 'invalid private-fixture SQL output' }, /hosted recovery inventory/, false],
+    [{ catalog: { ...recoveryCatalog, source_tables_readable: null } }, /hosted recovery inventory/, false],
+    [{ catalog: { ...recoveryCatalog, auth_present: false } }, /hosted Auth recovery inventory/, false],
+    [{ catalog: { ...recoveryCatalog, objects_present: false } }, /Storage inventory is incomplete/, false],
+    [{ catalog: { ...recoveryCatalog, storage_readable: false } }, /Storage inventory is incomplete/, false],
+    [{ storage: { ...emptyStorage, storage_unfiltered: false } }, /Storage inventory is incomplete/, true],
+    [{ storage: { ...emptyStorage, storage_entries_present: null } }, /hosted recovery inventory/, true],
+    [{ storage: Object.assign(new Error('private-fixture error'), { stderr: 'private-fixture trace' }) }, /hosted recovery inventory/, true],
+  ]) {
+    const { check, calls, output } = inventoryFixture(options);
+    await assert.rejects(check(), expected);
+    assert.equal(calls.includes(storageInventorySql), readsStorage);
+    assert.doesNotMatch(output.join(' '), /private-fixture|appear empty|compatibility check passed/);
+  }
+});
+
 function inspect(row, versions) {
   return checkMigrationHistory(args => {
     if (args.at(-1) === historyCatalogSql) return JSON.stringify([row]);
@@ -134,13 +261,13 @@ function inspect(row, versions) {
 }
 
 test('migration plans require a contiguous ledger and the matching phase of the Family upgrade', () => {
-  assert.deepEqual(inspect({ ...standard, ledger: false }, []), { legacy: false, count: 0, complete: false });
-  assert.deepEqual(inspect(standard, initial), { legacy: false, count: initial.length, complete: false });
-  assert.deepEqual(inspect(standard, canonicalVersions), { legacy: false, count: canonicalVersions.length, complete: true });
-  assert.deepEqual(inspect(preview, mixed), { legacy: true, count: 22, complete: false });
-  assert.deepEqual(inspect(preview, completed.slice(0, 23)), { legacy: true, count: 23, complete: false });
-  assert.deepEqual(inspect(reconciled, completed.slice(0, 24)), { legacy: true, count: 24, complete: false });
-  assert.deepEqual(inspect(reconciled, completed), { legacy: true, count: completed.length, complete: true });
+  assert.deepEqual(inspect({ ...standard, ledger: false }, []), { legacy: false, count: 0, latest: null, complete: false });
+  assert.deepEqual(inspect(standard, initial), { legacy: false, count: initial.length, latest: initial.at(-1), complete: false });
+  assert.deepEqual(inspect(standard, canonicalVersions), { legacy: false, count: canonicalVersions.length, latest: canonicalVersions.at(-1), complete: true });
+  assert.deepEqual(inspect(preview, mixed), { legacy: true, count: 22, latest: mixed.at(-1), complete: false });
+  assert.deepEqual(inspect(preview, completed.slice(0, 23)), { legacy: true, count: 23, latest: completed[22], complete: false });
+  assert.deepEqual(inspect(reconciled, completed.slice(0, 24)), { legacy: true, count: 24, latest: completed[23], complete: false });
+  assert.deepEqual(inspect(reconciled, completed), { legacy: true, count: completed.length, latest: completed.at(-1), complete: true });
   for (const [row, versions] of [
     [standard, ['private']], [standard, initial.slice(1)], [preview, mixed.slice(0, -1)],
     [preview, mixed.filter(v => v !== '20260809000400')], [preview, [...mixed, '20260809000601']],
@@ -178,6 +305,56 @@ test('a Family incompatibility stops the initial deployment before the migration
   assert.deepEqual(calls[3].slice(0, -1), ['db', 'query', '--linked', '--output', 'json', '--agent', 'no']);
   assert.doesNotMatch(calls[3].at(-1).replace(/'[^']*'/g, ''), /\b(insert|update|delete|create|alter|grant|revoke|truncate)\b/i);
   assert.doesNotMatch(output.join(' '), /private|test-only/);
+});
+
+test('the initial Family rollout rechecks history and main before holding writes, then checks main again before pushing', async () => {
+  const revision = 'a'.repeat(40);
+  const staleMain = 'The deployment checkout is no longer the current main revision.';
+  for (const { failure, message, held } of [
+    { failure: 'history changed', message: 'The migration history changed after the dry run. Recheck the deployment.', held: false },
+    { failure: 'history unavailable', message: 'Fixture could not read the migration history.', held: false },
+    { failure: 'main moved before hold', message: staleMain, held: false },
+    { failure: 'main moved after hold', message: staleMain, held: true },
+  ]) {
+    const steps = [];
+    let historyReads = 0;
+    const run = (args) => {
+      const sql = args.at(-1);
+      if (args[0] === 'link') return '';
+      if (sql === historyCatalogSql) return JSON.stringify([preview]);
+      if (sql === legacyBridgeCatalogSql) return JSON.stringify([bridgeReady]);
+      if (sql.includes('json_agg(version')) {
+        if (++historyReads === 1) return JSON.stringify([{ versions: mixed }]);
+        steps.push('recheck history');
+        if (failure === 'history unavailable') throw new Error(message);
+        const versions = failure === 'history changed' ? completed.slice(0, mixed.length + 1) : mixed;
+        return JSON.stringify([{ versions }]);
+      }
+      if (sql.includes('postgres_17_or_later')) return JSON.stringify([state]);
+      if (args[0] === 'db' && args[1] === 'push') {
+        assert.ok(args.includes('--dry-run'), 'No migration push after a failed check');
+        steps.push('dry run');
+      } else if (args[0] === 'functions') {
+        assert.ok(args.includes('plaid-webhook'), 'Only the legacy pause should deploy');
+        steps.push('pause');
+      } else if (args.includes('--file')) {
+        assert.equal(sql, 'scripts/release/hold-writes.sql');
+        steps.push('hold writes');
+      } else assert.fail('Unexpected rollout command: ' + args.slice(0, 2).join(' '));
+      return '';
+    };
+    const checkMain = () => {
+      if ((failure === 'main moved before hold' && historyReads === 2) ||
+          (failure === 'main moved after hold' && steps.includes('hold writes'))) throw new Error(staleMain);
+    };
+    await assert.rejects(deployBackend({
+      run, checkMain, env: { GITHUB_SHA: revision, MINTEA_RECOVERY_REVISION: revision },
+      check: async () => { steps.push('verify pause'); return true; },
+      wait: async (ms) => { steps.push(ms); },
+    }), { message });
+    assert.deepEqual(steps, ['dry run', 'pause', 'verify pause', 420000, 'verify pause', 'recheck history',
+      ...(held ? ['hold writes'] : [])], failure);
+  }
 });
 
 test('the linked dry run and push see only guarded history markers and clean up on errors', () => {

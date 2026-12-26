@@ -285,7 +285,7 @@ export function checkMigrationHistory(run, log = () => {}) {
     if (failures.length) throw new Error('Unexpected migration catalog. Check Family preview ' + failures.join(', ') + '.');
     log('Verified the Family preview definitions, policies, triggers, archive keys and migration privileges.');
   }
-  return { legacy: extra.length > 0, count: versions.length, complete: versions.length === expected.length };
+  return { legacy: extra.length > 0, count: versions.length, latest: versions.at(-1) ?? null, complete: versions.length === expected.length };
 }
 
 // A CLI workdir contains the committed migration files and three non-replayable
