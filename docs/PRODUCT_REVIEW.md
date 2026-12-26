@@ -15,6 +15,13 @@ development environment. Hosted release checks remain separate.
 
 ### Current release candidate
 
+An encrypted restore rehearsal on PostgreSQL 17.12 rejected a modified
+archive and recovered the 22-version fictional Family database in a new
+database on the same isolated cluster. With the fixture’s roles already
+present, the restored database preserved shared and private access, then
+passed the upgrade to 262 migration records. The test discarded the archive
+and encryption key. [Rehearsal instructions](RELEASE.md#family-preview-history)
+
 On December 26 the populated upgrade at `663448b1` applied 257 migrations
 through `20261226013500`. Seven accounts, 303 transactions and 2,708
 balance observations kept their identifiers and totals between migrations

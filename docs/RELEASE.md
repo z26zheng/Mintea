@@ -128,6 +128,15 @@ and run `MINTEA_LOCAL_LEGACY_FAMILY_QA=1 node scripts/test-local-legacy-family-u
 It creates a disposable database on a private Unix socket and checks the
 catalog before and after the upgrade.
 
+For the encrypted restore rehearsal, also set
+`MINTEA_LOCAL_LEGACY_FAMILY_SNAPSHOT_QA=1` and install matching `pg_dump`
+and `pg_restore` beside `psql`. The rehearsal snapshots the 22-version
+fictional fixture, rejects a modified archive before restore, and verifies
+the restored rows, schema and Family access. It then upgrades the restored
+database to 262 records. The cluster supplies predefined roles. The test
+discards the encryption key, temporary database and archive. It cannot
+restore a hosted project or prove a production recovery point exists.
+
 ## What runs on main
 
 1. The [CI jobs](../.github/workflows/ci.yml) verify migration history,
