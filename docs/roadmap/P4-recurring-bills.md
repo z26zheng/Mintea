@@ -79,11 +79,15 @@ reader, household or day cannot complete the current one.
 
 ### Try Bills without an account
 
-The fictional household has four scheduled charges in its 30-day window.
-The count, paid amount and remaining total always cover all four, even
-when a single day or the second month is selected. Marking a bill paid
-updates its calendar marker. Clear the check to undo it, or reset the
-sample to restore all four charges. No money moves.
+The fictional household starts with $1,935.98 due across four charges
+from June 20 through July 19. The agenda shows $74.99 left in June and
+$1,860.99 in July. Marking July’s $1,850 rent paid leaves $10.99 in
+July and $85.98 overall. Clear the check to undo it. No money moves.
+
+On phones, choose **View calendar** to filter by month or day. Larger
+screens show the calendar beside the agenda. **Show 30 days** restores
+the full list. The count, paid amount and remaining total always cover
+the whole window, including when the calendar shows a single day.
 
 ### Calendar reminders
 
@@ -419,6 +423,14 @@ enter. Check **Next charge on current plan** and **First charge under offer**
 separately. Both fields start with the tracked next date when available.
 Each plan starts billing on its own date. The comparison starts on the
 earlier date and ends the day before its first anniversary.
+
+Check **Day of later offer charges** for a monthly, quarterly or annual
+offer. An April 30 start could mean May 30 or May 31 for the next
+monthly payment. If a $10 introductory price ends before May 31 and the
+regular price is $20, those two schedules cost $220 and $230 in the
+first year. Choose **Other day or not sure** to withhold the estimate
+and price target until the provider confirms the billing rule. Review
+the next estimated charge and the comparison anniversary.
 
 Include tax in each price. One-time fees count on the first offer
 charge. A promotion given in months starts from that charge. Charges

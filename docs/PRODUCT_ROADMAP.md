@@ -25,10 +25,20 @@ On a wide display, Overview cards follow the height of the card above
 them in each column. The selected control keeps focus as the cards reflow.
 [Browser checks](PRODUCT_REVIEW.md#daily-use-on-small-screens-december-25)
 
-**Where is Import on my phone?** Open **Activity → Actions → Import
-transactions** on a narrow phone. The same menu has Refresh and Select.
-Add, Search and Filters stay on the page. On a tablet, use the scroll
-control in the sidebar to reach more destinations. Profile stays in place.
+**Where is Import on my phone?** Open **Activity**. An empty ledger
+offers **Import transactions** directly once Mintea verifies access.
+On a narrow phone with existing activity, open **Actions → Import
+transactions**. Use a CSV, OFX, QFX, QBO or CAMT.053 statement.
+
+**Why does Plaid remember another person?** After switching Mintea
+accounts, Plaid may still recognize a previous profile. If you have no
+bank connected, choose **Use a different Plaid profile** during setup.
+Enter the phone number for that profile. Your Mintea sign-in stays the same.
+
+**How do I find help quickly?** Try “cancel my Netflix subscription,”
+“negotiate my internet bill” or “what’s my credit score” in Search or
+Help. These open guides. Opening a guide never contacts a biller or
+requests a credit report.
 
 **Can I bring in Apple Card purchases?** In the development build, use
 the monthly CSV from Wallet. Review the purchases, credits and payments
@@ -216,6 +226,7 @@ after changes to sign-in, navigation or saved drafts.
 | Read the exact charge | Activity can put a long amount on its own line. Each row’s accessible name includes the date. | At 320 pixels and at enlarged text sizes, check the sign, currency and cents. Compare two otherwise identical monthly charges. |
 | Get a removed account back | With no accounts left, open **Review removed accounts** above setup. In Accounts, review the counts and choose **Restore privately**. | Try Escape, then restore. Delay the account list. The confirmation should stay visible until the account can be opened. Check the audience and history after reload. |
 | Check a transfer before recording | Choose the source and destination, switch to Expense and return to Transfer. | Use a different purchase account in the same currency. Verify both original selections before recording. Check the two signed entries and confirm the purchase account stayed untouched. |
+| Check the next 30 days | Sample Bills lists every charge in the total, grouped by month. On a phone, **View calendar** filters the list and **Show 30 days** brings it back. | Mark July rent paid. Confirm that the July subtotal and 30-day total fall by the rent amount and June stays unchanged. Clear the mark and verify both totals recover. |
 | Try the sample | Cash flow shows spending after refunds by category. **Review unplanned purchase** opens the same charge from Budget and Cash flow. Returning to the sample Overview keeps sample edits. | Check Back and exit on a short phone. Categorize a charge, then reopen it and choose **Restore original category**. Check that total spending, other edits and paid bills stay the same. |
 | Check a private PDF | Open **Receipts** to preview a saved PDF. On web, change pages, zoom or choose **Show text** when available. Downloading or sharing is a separate action. | Change accounts during loading. Check Back, a failed page retry and a scanned receipt without text. |
 | Return on a new phone | **Used Google on the web?** lets an existing reader set a Mintea password in an email-only build. **Resend confirmation** is available from sign-in. | Use the same verified email and check the household ID after sign-in. Open an older link, then the latest one. |
@@ -254,7 +265,7 @@ after changes to sign-in, navigation or saved drafts.
 | Change recurring savings | Review the oldest due contribution before changing the plan. Stopping the plan preserves the history. | Try changing the amount just after midnight. Record one due date, skip the next and verify one addition. |
 | Resume a paused savings goal | Choose **Update balance** on an eligible manual account. Confirm an unchanged amount or edit it. **Manage account link** changes the source. | Test two same-day observations and another reader. Verify one observation for the date and no new transaction. |
 | Track a private request | **Review bill requests** finds owner-only follow-ups behind closed cases. **Show all requests** restores history and both templates. Repeated requests show the time when other labels match. | Place an offer behind 20 closed cases. Check privacy with a second member. Close the request without a provider outcome and confirm the bill stays scheduled. |
-| Compare a quote | **Compare prices** uses a shared first year. Confirm what you still owe before a delayed offer starts. **Prepare to negotiate** uses those costs in its price target. | Verify that keeping two equal monthly prices produces no savings. Check a waiver, unknown costs, a moved charge and the next regular date. Verify keyboard and screen reader access, and confirm provider guidance separately. |
+| Compare a quote | **Compare prices** uses a shared first year. Check whether later charges fall on the same day or at month-end. Confirm what you still owe before a delayed offer starts. **Prepare to negotiate** uses those costs in its price target. | Verify that keeping two equal monthly prices produces no savings. Check a waiver, unknown costs, a moved charge and the next regular date. Verify keyboard and screen reader access, and confirm provider guidance separately. |
 | Plan the last payment | **Review final charge** opens a one-time bill after recording a [cancellation](roadmap/P4-recurring-bills.md#record-a-cancellation). | End a subscription on January 15 and save one last payment due January 20. Check the forecast, Back, an unconfirmed earlier bill save and a household change. |
 | Review a subscription charge | **Bills → Subscriptions → Review** can show separate posted debits after cancellation and a possible charge above twice the scheduled price. Both open the original transaction for review. | Check two eligible equal debits on one canceled date, a debit claimed elsewhere, and a debit above twice the active price. Repeat with incomplete history and another reader. [Review rules](roadmap/P4-recurring-bills.md#review-an-unusually-high-charge) |
 | Correct a savings entry | In **Goal activity**, review the latest eligible private contribution and resulting balance before choosing Undo. The history retains the correction. | Cancel, lose a reply, change the goal from a second device and switch users in a second tab. Verify the amount changes at most once and only for its owner. |
