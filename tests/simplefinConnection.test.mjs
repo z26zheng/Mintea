@@ -649,7 +649,7 @@ test('eligible currencies and manual account setup are available before an appro
   app.press('Open SimpleFIN');
   app.render();
   await app.settle();
-  assert.match(app.ui.text.join(' '), /eligible manual accounts use CAD, USD.*Add a matching account first/);
+  assert.match(app.ui.text.join(' '), /eligible manual accounts use CAD, USD.*add a matching account from the preview/);
   app.press('Add manual destination account');
   assert.equal(added, 1);
   assert.deepEqual(calls, ['status']);
@@ -821,11 +821,11 @@ test('a background destination check hides the preview, restores it without spen
   assert.deepEqual(requests, ['status', 'read']);
 });
 
-test('setup waits for verified eligible destinations and rejects a stale token submission', async () => {
+test('setup accepts a verified empty account list and rejects stale or repeated token submissions', async () => {
   const requests = [];
   const app = harness(async (_name, { body }) => {
     requests.push(body.action);
-    return ok({ ...status, connectionId: null });
+    return ok(body.action === 'claim' ? status : { ...status, connectionId: null });
   });
   app.ui.destinations = { state: 'loading' };
   app.render();
@@ -845,22 +845,72 @@ test('setup waits for verified eligible destinations and rejects a stale token s
 
   app.ui.destinations = { state: 'ready', currencies: [] };
   app.render();
-  assert.match(app.ui.text.join(' '), /For a linked account, import a statement into the existing account/);
-  assert.equal(app.ui.buttons.has('Connect SimpleFIN'), false);
-
-  app.ui.destinations = { state: 'ready', currencies: ['USD'] };
-  app.render();
+  assert.match(app.ui.text.join(' '), /Preview your transactions first, then add a matching manual bank or card account/);
   app.ui.field.onChangeText('fictional-token');
   app.render();
   const submit = app.ui.buttons.get('Connect SimpleFIN').onPress;
-  app.ui.destinations = { state: 'ready', currencies: [] };
+  const enterToken = app.ui.field.onChangeText;
+  app.ui.destinations = { state: 'unavailable', retry() {} };
   app.render();
+  enterToken('fictional-token');
   submit();
   await app.settle();
   assert.deepEqual(requests, ['status']);
-  app.ui.destinations = { state: 'ready', currencies: ['USD'] };
+  app.ui.destinations = { state: 'ready', currencies: [] };
   app.render();
   assert.equal(app.ui.field.value, '');
+  app.ui.field.onChangeText('fictional-token');
+  app.render();
+  const claim = app.ui.buttons.get('Connect SimpleFIN').onPress;
+  claim();
+  claim();
+  await app.settle();
+  assert.deepEqual(requests, ['status', 'claim']);
+  assert.equal(app.ui.field, undefined);
+  assert.equal(app.ui.buttons.get('Preview transactions').disabled, false);
+});
+
+test('an empty account list can preview once and offer a first destination after a refresh', async () => {
+  const requests = [];
+  const providerReply = Promise.withResolvers();
+  const app = harness(async (_name, { body }) => {
+    requests.push(body.action);
+    if (body.action === 'read') return providerReply.promise;
+    return ok(status);
+  });
+  const openings = [];
+  const destinationButton = `Add a ${account.currency} manual account`;
+  app.ui.destinations = { state: 'ready', currencies: [] };
+  app.ui.onAddDestination = (_opener, preview) => { openings.push(preview); return true; };
+  app.render();
+  app.press('Open SimpleFIN');
+  app.render();
+  await app.settle();
+  app.press('Preview transactions');
+  app.ui.destinations = { state: 'refreshing' };
+  app.render();
+  providerReply.resolve(ok({ ...status, refreshAfter: new Date(Date.now() + 60_000).toISOString(),
+    snapshot: { accounts: [account], warnings: [], skippedPendingCount: 0 } }));
+  await app.settle();
+  assert.equal(app.ui.buttons.has(destinationButton), false);
+  app.ui.destinations = { state: 'ready', currencies: [] };
+  app.render();
+  assert.equal(app.ui.buttons.has('Review this account'), false);
+  const addDestination = app.ui.buttons.get(destinationButton).onPress;
+
+  app.ui.destinations = { state: 'refreshing' };
+  app.render();
+  addDestination({ currentTarget: {} });
+  assert.deepEqual(openings, []);
+  app.ui.destinations = { state: 'ready', currencies: [] };
+  app.render();
+  app.ui.buttons.get(destinationButton).onPress({ currentTarget: {} });
+  assert.equal(openings.length, 1);
+  assert.deepEqual(openings[0].account, account);
+  assert.equal(openings[0].snapshot.accounts[0], openings[0].account);
+  assert.deepEqual(requests, ['status', 'read']);
+  app.press('Close SimpleFIN');
+  app.render();
 });
 
 test('a saved SimpleFIN connection can be forgotten without an eligible destination', async () => {

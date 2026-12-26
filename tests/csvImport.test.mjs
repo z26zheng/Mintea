@@ -16,6 +16,7 @@ import {
   parseCsvFile,
   parseCsvAmount,
   parseDelimitedCsvFile,
+  parseTransactionCsvForReview,
   parseTransactionCsvFile,
   parseCsvDate,
   planImport,
@@ -1082,6 +1083,40 @@ test('statement header recovery is bounded and never skips data, duplicate heade
   }
   assert.deepEqual(parseTransactionCsvFile(table).lines, [1, 2]);
   assert.equal(parseTransactionCsvFile(`Statement for December\n${semicolonTable}`).delimiter, ',');
+});
+
+test('CSV intake blocks a recognizable table after a rejected preamble instead of mapping the preamble', () => {
+  const table = 'Date,Description,Amount\n2026-12-19,Train ticket,-12.80';
+  const semicolonTable = 'Date;Description;Amount\n2026-12-19;Train ticket;-12,80';
+  for (const [preamble, rows, line] of [
+    ['Statement,Pending only,December', table, 2],
+    ['Account currency,EUR,Checking', semicolonTable, 2],
+    ['Account,"Unclosed description', table, 2],
+    ['Account statement', `${table}\n2026-12-20,Missing amount`, 2],
+    ['Statement,Pending only,December' + '\n'.repeat(16), semicolonTable, 18],
+  ]) {
+    assert.throws(() => parseTransactionCsvForReview(`${preamble}\n${rows}`),
+      new RegExp(`statement header on line ${line}\\. .*Keep currency and pending status`));
+  }
+});
+
+test('CSV intake keeps a custom header and the physical lines of quoted multiline entries', () => {
+  const file = parseTransactionCsvForReview([
+    '',
+    'Datum;Bezeichnung;Betrag',
+    '2026-12-19;"Train ticket',
+    'Date;Description;Amount',
+    'Zone 1";-12,80',
+    '2026-12-20;Bookstore;-5,40',
+  ].join('\r\n'));
+  assert.equal(file.headerLine, undefined);
+  assert.equal(file.delimiter, ';');
+  assert.deepEqual(file.grid[0], ['Datum', 'Bezeichnung', 'Betrag']);
+  assert.deepEqual(file.lines, [2, 3, 6]);
+  const { rows } = buildImportRows(file.grid, { date: 0, description: 1, amount: 2 }, {
+    lines: file.lines, currency: 'EUR', amountSign: 'positive-inflow',
+  });
+  assert.deepEqual(rows.map(({ line, amountCents }) => [line, amountCents]), [[3, -1280], [6, -540]]);
 });
 
 test('synthetic Mint and Rocket Money-style exports retain account scope, refund direction and reviewed dates', () => {

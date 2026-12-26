@@ -351,16 +351,17 @@ On native builds with setup disabled, the bank settings offer **Manage
 SimpleFIN connection** for existing access. Free file imports work on both
 builds. Close Import to return to the bank setup screen.
 
-With approved test access, open **Import → Open SimpleFIN**. Import enables
-setup and previews once it verifies that you own an active, visible manual
-bank or credit card account in the current household. The SimpleFIN API
-checks the current session, household membership and rollout before setup
-or previews. Import checks the destination before you review and save rows.
-Check the listed destination currencies before using the hourly preview.
-If a currency is missing, choose **Add manual destination account**, then
-return to Import and open SimpleFIN again. This step uses the accounts in
-Mintea. It does not contact the bank to check which currencies it supports.
-Use a compatible statement file for an existing linked account.
+With approved test access, open **Import → Open SimpleFIN**. Wait for Mintea
+to check your household’s account list. If you have no accounts yet, you can
+connect, preview the source and add your first manual bank or credit card
+account in the currency shown. You can also choose **Add manual destination
+account** before requesting a preview. An unavailable account list needs
+a retry. Setup and previews require a current session, household membership
+and server approval.
+
+Before saving rows, review the destination. It must be an active, visible
+manual bank or credit card account you own in the current household. Use a
+compatible statement file for an existing linked account.
 
 Enter the one-time Bridge setup token and choose **Connect SimpleFIN**. Mintea keeps
 the resulting read-only access encrypted on the server for the connection owner.
