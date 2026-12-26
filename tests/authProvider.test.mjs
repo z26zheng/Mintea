@@ -5496,6 +5496,47 @@ test('an older resend cannot send after a new confirmation replaces its publishe
   assert.equal(confirmed.render().authReturn?.invite, 'a'.repeat(64));
 });
 
+test('restricted email delivery gives signup, resend and recovery a safe alternative to a retry loop', async () => {
+  for (const flow of ['signup', 'resend', 'reset']) {
+    const error = { status: 403, code: 'email_address_not_authorized', message: 'Private SMTP route for reader@example.test' };
+    const view = authProvider(flow === 'reset' ? '/forgot-password' : '/sign-in', null, null, {
+      confirmationHttp: () => Response.json({ code: error.code, message: error.message },
+        { status: error.status, headers: { 'X-Supabase-Api-Version': '2024-01-01' } }),
+      resetRequest: () => ({ error }),
+    });
+    view.render();
+    await tick();
+    const auth = view.render();
+    const email = 'reader@example.test';
+    const request = flow === 'signup' ? auth.signUp(email, 'Fictional password')
+      : flow === 'resend' ? auth.resendConfirmation(email) : auth.requestPasswordReset(email);
+    await assert.rejects(request, (reported) => {
+      assert.match(reported.message, /can’t send account email.*Help/i, flow);
+      assert.doesNotMatch(reported.message, /SMTP|reader@|already exists|try again|a minute/i);
+      return true;
+    });
+    assert.equal(view.items.has(`${view.key}-code-verifier`), false);
+    assert.equal(view.items.has(view.key), false);
+  }
+});
+
+test('account and email restrictions avoid repeating a blocked action', async () => {
+  for (const [code, expected] of [
+    ['signup_disabled', /New accounts are unavailable.*sign in/i],
+    ['email_provider_disabled', /Email sign-in is unavailable.*Help/i],
+    ['over_email_send_rate_limit', /Too many attempts.*email.*new link later/i],
+  ]) {
+    const view = authProvider('/sign-in', null, null, {
+      confirmationHttp: () => Response.json({ code, message: 'Private response' },
+        { status: code.startsWith('over_') ? 429 : 403, headers: { 'X-Supabase-Api-Version': '2024-01-01' } }),
+    });
+    view.render();
+    await tick();
+    await assert.rejects(view.render().signUp('reader@example.test', 'Fictional password'), expected);
+    assert.equal(view.items.has(`${view.key}-code-verifier`), false);
+  }
+});
+
 test('real SDK signup and resend both send PKCE only while the matching verifier is published', async () => {
   const requests = [];
   const sharedItems = new Map();

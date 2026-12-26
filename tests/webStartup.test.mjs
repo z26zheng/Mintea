@@ -190,6 +190,7 @@ test('production public URLs get independent metadata and readable content witho
     assert.ok(html.includes(`<link rel="canonical" href="https://mintea-ai.app/${slug}" />`));
     assert.ok(html.includes(`<h1>${heading}</h1>`));
     assert.match(html, expected);
+    if (slug === 'privacy') assert.match(html, /Resend.*recipient address.*message.*delivery status.*reminders/i);
     if (slug === 'help') {
       assert.match(html, /<h2>Where can I get a free U\.S\. credit report\?<\/h2>.*<a href="https:\/\/www\.annualcreditreport\.com\/" target="_blank" rel="noopener noreferrer">Open AnnualCreditReport\.com<\/a>/s);
       const protection = html.match(/<h2>How do I dispute a credit report error or freeze my credit\?<\/h2>([\s\S]*?)<\/section>/)?.[1] ?? '';

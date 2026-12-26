@@ -310,6 +310,15 @@ test('public disclosures describe private scores, device-only receipt scans, and
   assert.match(text('test-transfers'), /synthetic accounts.*Dwolla Sandbox.*No real funds move/);
 });
 
+test('account email delivery is visible separately from optional notifications', () => {
+  const storage = guideTopic('privacy', 'storage');
+  for (const phrase of ['account email', 'Resend password reset']) {
+    assert.equal(guideResults('privacy', phrase)[0]?.id, storage.id, phrase);
+  }
+  assert.match(storage.paragraphs.join(' '), /Resend.*recipient address.*message.*delivery status.*reminders/i);
+  assert.match(guideTopic('help', 'sign-in').paragraphs.join(' '), /can’t send account email.*Account support.*passwords/i);
+});
+
 test('privacy search explains how Plaid phone labels and access tokens are used and removed', () => {
   const plaid = guideTopic('privacy', 'providers');
   assert.equal(guideResults('privacy', 'Plaid phone number')[0], plaid);

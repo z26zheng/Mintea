@@ -271,6 +271,7 @@ const help: readonly GuideTopic[] = [
       'If you used Google or Apple, choose Continue with Google or Sign in with Apple when available, then select the same account you used before.',
       'If Continue with Google is unavailable, choose Previously used Google? on the web or Used Google on the web? in the iOS or Android app. Enter the verified email address you used with Google and choose Send reset link. Open the newest link in the browser or on the device that requested it to set a Mintea password for your existing account.',
       'If your confirmation email never arrived, choose Resend confirmation on the sign-in screen. Open the newest link in the browser or on the device that requested it. Check spam if the email is missing.',
+      'If Mintea can’t send account email, try the sign-in method you used before. If you still need help, use the Account support address when shown. Never share passwords, verification codes or sign-in links.',
       'If you enabled two-factor sign-in, use an enrolled authenticator. A password reset still requires that second step.',
     ],
   },
@@ -399,9 +400,11 @@ const privacy: readonly GuideTopic[] = [
   },
   {
     id: 'storage', group: 'Data and services', title: 'Where does Mintea keep my information?',
-    aliases: 'privacy data security hosting server supabase vercel browser cloud apple google session sign in',
+    aliases: 'privacy data security hosting server supabase vercel browser cloud apple google session sign in smtp email delivery',
+    exactAliases: ['account email', 'password reset email', 'email delivery', 'security email'],
     paragraphs: [
       'Vercel hosts the website. Mintea uses Supabase for sign-in and to store your profile, accounts, transactions, synced goals and other records you save online. If you choose Google or Apple sign-in where available, that provider handles sign-in and gives Supabase your account identifier, email and available profile details. Apple may provide a relay email address. Family members can see your sign-in email and any display name.',
+      'Supabase handles account email for sign-up, password resets, address changes and security alerts. When Mintea uses Resend for delivery, Resend processes the recipient address, message and delivery status. Turning off reminders does not stop account email.',
       'For an email change, Supabase sends a confirmation to your current inbox and your proposed address. Both must confirm before the new address becomes your sign-in email.',
       'Your browser stores your sign-in session locally. The mobile apps keep the session in device secure storage. You can sign out under Settings → Profile or Settings → Access.',
     ], command: 'session',

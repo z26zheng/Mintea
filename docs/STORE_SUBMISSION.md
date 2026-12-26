@@ -281,6 +281,7 @@ and confirm the response uses that role address for both From and Reply-To.
 - Set the OAuth consent screen app name to **Mintea** for Google and any
   enabled Apple sign-in flow. Preview the name presented on the actual release
   sign-in paths.
+- Verify [custom SMTP and all six hosted templates](../README.md#transactional-email) before opening public sign-up. Keep click and open tracking off. Use controlled recipients outside the project team to check sign-up, password recovery, both email change confirmations, invitations and the two security notices. A test to a team member alone can pass on the restricted built-in sender.
 - Set the sender display name to **Mintea** for Supabase Auth SMTP, Resend
   product email (`EMAIL_FROM`), and support replies. Check the visible
   sender, reply address, and link destination in controlled messages before

@@ -2568,6 +2568,18 @@ function friendlyAuthError({ code, message }: { code?: string; message: string }
   if (code === 'email_not_confirmed' || lower.includes('email not confirmed')) {
     return new AuthActionError('Confirm your email address before signing in.', true);
   }
+  if (code === 'email_address_not_authorized') {
+    return new AuthActionError('Mintea can’t send account email right now. Open Help for sign-in options.');
+  }
+  if (code === 'email_provider_disabled') {
+    return new AuthActionError('Email sign-in is unavailable. Open Help for other sign-in options.');
+  }
+  if (code === 'signup_disabled') {
+    return new AuthActionError('New accounts are unavailable. If you already have an account, sign in instead.');
+  }
+  if (code === 'over_email_send_rate_limit') {
+    return new AuthActionError('Too many attempts to send email. Request a new link later.');
+  }
   if (code === 'same_password') return new AuthActionError('Choose a password different from your current one.');
   if (code === 'weak_password' || lower.includes('password should be at least')) {
     return new AuthActionError('Choose a stronger password with at least 8 characters.');
