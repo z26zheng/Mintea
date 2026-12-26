@@ -61,7 +61,7 @@ Contact the provider directly for cancellation or a written quote. If you
 want help, choose **Optional concierge help** from the tracked bill’s
 cancellation or negotiation flow. It checks coverage and keeps the provider
 directory and request template available. Concierge intake starts disabled
-and requires a verified, enabled provider and an on-duty concierge. Each
+and requires an enabled provider with a current approved playbook and an on-duty concierge. Each
 request requires separate authorization and appears under **Bill requests**.
 
 If sending takes longer than 15 seconds, choose **Check request status**.
@@ -137,11 +137,11 @@ The [guide catalog](../packages/core/src/domain/billProviderGuides.ts) covers di
 
 ## Availability and operation
 
-Intake and desk work start disabled. The migration seeds one disabled setting and no providers or staff. There is no external vendor, scheduled job, messaging integration, or payment integration. This first version supports monthly quotes with a verified fixed price, currency, taxes, fees, intro rate, term, renewal, and offer deadline. A provider that can’t confirm all material terms can still receive a verified next-step handoff.
+Intake and desk work start disabled. A new deployment has no providers, approved playbooks, or staff. There is no external vendor, scheduled job, messaging integration, or payment integration. This first version supports monthly quotes with a verified fixed price, currency, taxes, fees, intro rate, term, renewal, and offer deadline. A provider that can’t confirm all material terms can still receive a verified next-step handoff.
 
-Before enabling a provider, a maintainer verifies their jurisdiction, supported currency, official HTTPS billing/support page, and permitted process for an assistant. Keep the provider runbook in the private operations workspace. It should include the public entry point, known handoff phrases, how the owner verifies directly, and whether the provider accepts a Mintea reference. Configure a separate provider row for each region or billing channel where the process differs.
+Before enabling a provider, a database maintainer verifies its jurisdiction, currencies, public billing or support page, and permitted process for each supported action. Keep the playbook and approval evidence in the private operations workspace. Include the public entry point, handoff phrases, how the owner verifies directly, and whether the provider accepts a Mintea reference. Configure one provider row per region or billing channel when their processes differ.
 
-Use a dedicated Mintea staff identity with verified MFA and ordinary client credentials. A maintainer who can administer the database provisions staff and provider rows. The following setup uses synthetic data in an isolated environment.
+Use a dedicated Mintea staff identity with verified MFA and ordinary client credentials. The following setup uses fictional data in an isolated environment. For approved providers, save the exact reviewed scope and dates through the private maintenance function. The UTC start and end dates are inclusive and can cover at most 90 days. The day you register the approval must fall within that window.
 
 ```sql
 insert into bill_concierge.staff (user_id, enabled)
@@ -151,14 +151,25 @@ insert into bill_concierge.providers
   (id, name, market, url, channel, currencies, cancellation, negotiation, enabled)
 values
   ('example-ca', 'Example ISP', 'Canada', 'https://support.example.test/billing',
-   'support', array['CAD'], true, true, true);
+   'support', array['CAD'], true, true, false);
 
+select bill_concierge.approve_provider_playbook(
+  'example-ca',
+  '{"id":"example-ca","name":"Example ISP","market":"Canada","url":"https://support.example.test/billing",
+    "channel":"support","currencies":["CAD"],"cancellation":true,"negotiation":true}'::jsonb,
+  (clock_timestamp() at time zone 'UTC')::date,
+  (clock_timestamp() at time zone 'UTC')::date + 29
+);
+
+update bill_concierge.providers set enabled = true where id = 'example-ca';
 update bill_concierge.settings set enabled = true where singleton;
 ```
 
 After signing in with MFA, open **Settings → Tools → Service desk** and start a shift. Only authorized staff see the entry. The desk shows available cases and current assignments. Leaving the screen or backgrounding the app drops desk data and drafts from view, and returning rechecks access. A shift lasts four hours. Its verified Auth session can renew or end it. Starting a shift in a different session moves the shift to that session and ends desk access from the old one. An assignment becomes available for another concierge when its lease ends or its assigned concierge goes off duty, including after signing out. A concierge on a new shift can resume the assignment if nobody has reclaimed it. The assignment lease lasts up to 24 hours. Use **Release request** to return work to the queue while on duty. Each staff member can hold 12 current assignments. Intake allows one open request per tracked bill, five open requests per owner, and up to 50 cases waiting for concierge work. Keep coverage sufficient to review the backlog before consent expires.
 
-Update `settings.enabled` to pause intake and desk work. Existing owners can always read and close their requests while signed in. Deactivate a provider to cancel operator access to that provider’s cases. Changing its public support channel or market also invalidates prior provider scope. Removing a staff member from the allowlist blocks their desk reads and writes.
+Update `settings.enabled` to pause intake and desk work. Owners can still read, close, or withdraw their requests while signed in. A provider needs a current playbook for both new intake and existing cases. The provider name, market, public URL, channel, currencies, and supported actions must match the approval. Sort currency codes before registering the scope.
+
+Renew the same scope before expiry to keep active cases eligible. Changing provider terms, disabling a provider, or renewing after expiry ends earlier request authority. Restoring matching terms later still requires new playbook approval and a new owner request. Requests created before this requirement remain in private history with their recorded results. Removing a staff member from the allowlist blocks their desk reads and writes.
 
 ### Operator readiness review
 
@@ -176,12 +187,7 @@ node scripts/check-assisted-bills-readiness.mjs \
   --playbooks /path/to/approved-provider-scopes.json
 ```
 
-The playbook file records the provider scope approved by the maintainer.
-Keep the actual runbook and approval evidence in the private operations
-workspace. Each entry must match the current provider name, market, public
-URL, channel, currencies and supported actions. Both review dates are
-inclusive UTC dates. Omitting the file leaves enabled providers without
-recorded playbook coverage. Here is a fictional entry.
+Coverage counts come from the approval saved in the database. The optional playbook file compares the private operations records against those saved approvals. Its counts appear separately under `fileComparison`. Supplying a file leaves the database untouched. Each entry includes the exact scope and the inclusive UTC review dates. This file contains a fictional entry.
 
 ```json
 [
@@ -221,7 +227,7 @@ neither changes case state nor starts provider contact.
 
 ## Concierge procedure
 
-1. Check the desk in a verified MFA session, start a shift, and claim an available case. Use **Check contact permission** immediately before any provider contact. A fresh scoped check shows the approved provider channel and separate reference as text. Use your organization’s approved contact channel outside the desk. An assignment can expire or be withdrawn while a human is working outside Mintea.
+1. Check the desk in a verified MFA session, start a shift, and claim an available case. Use **Check contact permission** immediately before any provider contact. A fresh scoped check shows the approved provider channel and separate reference as text. The permission ends by the close of the playbook’s final UTC day, even when the current assignment lasts longer. Use your organization’s approved contact channel outside the desk. An assignment can expire or be withdrawn while a human is working outside Mintea.
 2. Use the approved public provider channel from the case. Introduce yourself as Mintea concierge, explain the scoped request, and ask for the approved owner handoff or nonbinding quote. If the provider can attach a reference, use the case’s separate `MT-…` reference and ask the provider to tell the owner where to enter or mention it. The reference identifies a request and grants no access. The provider must verify the owner directly and wait for the owner to confirm any change.
 3. Use **Record contact** after you contact the provider on the current assignment. If the process requires the owner, publish the verified steps or the owner-required handoff. Staff have no customer account identifier, personal contact details, or login information. Ask the owner to contact their provider directly if the provider requires any of that information.
 4. The currently assigned concierge must record their provider contact before publishing a quote. A new assignment needs its own contact record. Publication rechecks the shift, assignment, owner permission and offer deadline after waiting for concurrent edits. Verify the quote against the provider’s written terms. The recurring and one-time figures must include taxes and required fees. Record the maximum early exit fee separately from the full-period total. Report a limitation if you cannot verify the offer or represent its material conditions in the supported fields. Sign-up restrictions, service credits, rebates and plan changes that alter the cost outside these fields need direct review with the provider.
@@ -270,6 +276,6 @@ Quote fields are `monthly_cents`, `intro_cents` (null for no introduction), `int
 
 ## Ownership and lifecycle
 
-The owner RPCs verify the current Mintea session. Intake also checks the current household, member instance, exact schedule revision, owned visible account when linked, provider snapshot, enabled service, and staff coverage. A saved shared schedule gives a reader no permission over the owner’s requests. Mintea sends intake fields only after explicit versioned consent. Desk access ends when scope changes, the request expires, or the owner revokes permission. Scope changes include account or schedule changes, leaving and rejoining a household, pausing the service, or changes to the provider’s supported process.
+The owner RPCs verify the current Mintea session. Intake also checks the current household, member instance, exact schedule revision, owned visible account when linked, provider snapshot, enabled service, and staff coverage. A saved shared schedule gives a reader no permission over the owner’s requests. Mintea sends intake fields only after explicit versioned consent. Desk access ends when scope changes, the request expires, or the owner revokes permission. Scope changes include account or schedule changes, leaving and rejoining a household, pausing the service, or changing the provider’s approved scope.
 
 The requester can still see private history when the bill was removed or the household changed. New intake links to an existing active request for that bill, including cases outside the first history page. Comparisons use the recorded schedule at intake. Pending account deletion suspends concierge access immediately. Completion of database deletion removes the owner’s cases and events and any staff roster entry. Auth deletion also cascades to those records. The app collects no provider credentials, payment details, customer number, attachments, or arbitrary staff or customer notes. Save reference numbers and written provider confirmations privately on the owner’s device. Verify end-to-end provider workflows with authorized fixtures before opening intake for that provider.

@@ -40,10 +40,22 @@ const resolve = (db, { id, revision }, action, date = null, key = randomUUID(), 
 const resolveLocal = (db, { id, revision }, action, date, zone, key = randomUUID(), actor = owner) =>
   call(db, actor, 'assisted_bill_resolve_local($1,$2,$3,$4,$5,$6)', [id, revision, key, action, date, zone]);
 
-async function registerProvider(db) {
+async function approveProvider(db, id = providerId) {
+  await db.query(`
+    select bill_concierge.approve_provider_playbook(p.id, bill_concierge.provider_scope(p), day, day + 29)
+    from bill_concierge.providers p
+    cross join lateral (select (clock_timestamp() at time zone 'UTC')::date as day) calendar
+    where p.id = $1
+  `, [id]);
+}
+
+async function registerProvider(db, { approved = true } = {}) {
   await db.query(`insert into bill_concierge.providers
     (id,name,market,url,channel,currencies,cancellation,negotiation,enabled)
     values ($1,'Example ISP','Canada','https://support.example.test/billing','support','{CAD}',true,true,true)`, [providerId]);
+  const [{ migrated }] = await rows(db, `select
+    to_regprocedure('bill_concierge.approve_provider_playbook(text,jsonb,date,date)') is not null as migrated`);
+  if (approved && migrated) await approveProvider(db);
 }
 
 async function startShift(db, actor = outsider) {
@@ -261,7 +273,9 @@ test('the new cancellation RPC keeps old receipts and grants and bounds dates by
     cross join lateral (select (statement_timestamp() at time zone zone)::date as day) calendar
     where day <> (statement_timestamp() at time zone 'UTC')::date
     order by abs(extract(hour from statement_timestamp() at time zone zone) - 12) limit 1`);
-  const fresh = { id: await submit(db, owner, bill, 'cancel', provider), revision: 1 };
+  await approveProvider(db);
+  const [currentProvider] = await options(db, owner, bill, 'cancel');
+  const fresh = { id: await submit(db, owner, bill, 'cancel', currentProvider), revision: 1 };
   for (const zone of [null, '+05:30', 'Not/AZone']) {
     await assert.rejects(resolveLocal(db, fresh, 'confirmed_cancelled', boundary.allowed, zone), { code: '22023' });
   }
@@ -271,7 +285,7 @@ test('the new cancellation RPC keeps old receipts and grants and bounds dates by
   const [{ cancellation_effective_date }] = await rows(db, 'select cancellation_effective_date from recurring_bill_plans where id = $1', [bill.id]);
   assert.equal(cancellation_effective_date, null);
 
-  const withdraw = { id: await submit(db, owner, bill, 'cancel', provider), revision: 1 };
+  const withdraw = { id: await submit(db, owner, bill, 'cancel', currentProvider), revision: 1 };
   assert.equal(await call(db, owner, 'assisted_bill_resolve($1,$2,$3,$4)',
     [withdraw.id, withdraw.revision, randomUUID(), 'withdrawn']), withdraw.id);
 }, { deferFrom: confirmationDaysMigration }));
@@ -300,7 +314,7 @@ test('publication rechecks the offer day after a wait and records actual event t
   assert.equal(event.expression, 'clock_timestamp()');
 }));
 
-test('published legacy quotes retain their history and exact replay across the desk upgrade', () => scenario(async (db, migrate) => {
+test('published legacy quotes retain owner history while the upgrade closes previous desk authority', () => scenario(async (db, migrate) => {
   await registerProvider(db);
   await db.exec('update bill_concierge.settings set enabled = true');
   await startShift(db);
@@ -318,8 +332,11 @@ test('published legacy quotes retain their history and exact replay across the d
 
   await migrate();
 
-  assert.equal(await staff(db, assigned, 'quote', quote, publish), id);
-  assert.deepEqual(await history(db, owner), [legacy]);
+  assert.deepEqual(await history(db, owner), [{ ...legacy, authorized: false }]);
+  assert.equal(await submit(db, owner, bill, 'negotiate', provider, id), id);
+  await approveProvider(db);
+  await assert.rejects(staff(db, assigned, 'quote', quote, publish), { code: '42501' });
+  assert.equal(await resolve(db, legacy, 'withdrawn'), id);
 }, { deferFrom: deskGuardMigration }));
 
 test('a stale sign-in cannot end the active shift of a newer sign-in for the same staff member', () => scenario(async (db) => {
@@ -518,4 +535,69 @@ test('membership rejoin invalidates earlier consent, and database deletion purge
   assert.deepEqual(await rows(db, 'select id from bill_concierge.cases where user_id=$1', [member]), []);
   assert.deepEqual(await rows(db, 'select case_id from bill_concierge.events where case_id in ($1,$2)', [id, old]), []);
   assert.deepEqual(await rows(db, 'select user_id from bill_concierge.staff where user_id=$1', [member]), []);
+}));
+
+
+test('approved scope gates intake, expires in UTC, and cannot be reused after provider terms are restored', () => scenario(async (db) => {
+  await registerProvider(db, { approved: false });
+  await db.exec('update bill_concierge.settings set enabled = true');
+  await startShift(db);
+  const bill = await plan(db);
+  const [unapproved] = await rows(db, 'select bill_concierge.provider_option(p) as provider from bill_concierge.providers p');
+  assert.deepEqual(await options(db, owner, bill, 'cancel'), []);
+  await assert.rejects(submit(db, owner, bill, 'cancel', unapproved.provider), { code: '55000' });
+
+  await assert.rejects(db.query(`select bill_concierge.approve_provider_playbook(p.id,
+    bill_concierge.provider_scope(p) || '{"negotiation": false}'::jsonb, current_date, current_date + 10)
+    from bill_concierge.providers p`), { code: '22023' });
+  await assert.rejects(db.query(`select bill_concierge.approve_provider_playbook(p.id,
+    bill_concierge.provider_scope(p), current_date, current_date + 90) from bill_concierge.providers p`),
+    { code: '22023' });
+  await asUser(db, owner, () => assert.rejects(db.query(
+    "select bill_concierge.approve_provider_playbook($1, '{}'::jsonb,current_date,current_date)", [providerId]),
+    { code: '42501' }));
+
+  await approveProvider(db);
+  const [provider] = await options(db, owner, bill, 'cancel');
+  const id = await submit(db, owner, bill, 'cancel', provider);
+  await staff(db, { id, revision: 1 }, 'claim');
+  const [claimed] = (await queue(db)).assigned;
+  const preflight = () => call(db, outsider, 'assisted_bill_staff_prepare_contact($1,$2,$3)',
+    [id, claimed.revision, claimed.reference]);
+  assert.equal((await preflight()).case_id, id);
+  const [boundary] = await rows(db, `
+    select bill_concierge.playbook_state(p, cutoff - interval '1 microsecond') as before_expiry,
+      bill_concierge.playbook_state(p, cutoff) as at_expiry
+    from bill_concierge.providers p
+    cross join lateral (select ((p.playbook_review_through + 1)::timestamp at time zone 'UTC') as cutoff) calendar`);
+  assert.deepEqual(boundary, { before_expiry: 'covered', at_expiry: 'out_of_date' });
+
+  await db.exec(`update bill_concierge.providers set playbook_review_through = (now() at time zone 'UTC')::date - 1,
+    playbook_reviewed_on = (now() at time zone 'UTC')::date - 2`);
+  assert.deepEqual(await options(db, owner, bill, 'cancel'), []);
+  assert.deepEqual((await queue(db)).assigned, []);
+  await assert.rejects(preflight(), { code: '42501' });
+  await assert.rejects(staff(db, claimed, 'provider_contacted'), { code: '42501' });
+
+  await approveProvider(db);
+  assert.deepEqual((await queue(db)).assigned, []);
+  await assert.rejects(preflight(), { code: '42501' });
+  const [saved] = await history(db, owner);
+  assert.equal(saved.authorized, false);
+  assert.deepEqual(saved.history.map(({ action }) => action), ['submitted', 'claim']);
+  await resolve(db, saved, 'withdrawn');
+
+  const [renewed] = await options(db, owner, bill, 'cancel');
+  assert.notEqual(renewed.scope_version, provider.scope_version);
+  const open = await submit(db, owner, bill, 'cancel', renewed);
+  await db.exec('update bill_concierge.providers set negotiation = false');
+  await db.exec('update bill_concierge.providers set negotiation = true');
+  await approveProvider(db);
+  assert.deepEqual((await queue(db)).queue, []);
+  await assert.rejects(staff(db, { id: open, revision: 1 }, 'claim'), { code: '42501' });
+  await resolve(db, { id: open, revision: 1 }, 'withdrawn');
+  await assert.rejects(submit(db, owner, bill, 'cancel', renewed), { code: '55000' });
+  const [latest] = await options(db, owner, bill, 'cancel');
+  assert.notEqual(latest.scope_version, renewed.scope_version);
+  await submit(db, owner, bill, 'cancel', latest);
 }));

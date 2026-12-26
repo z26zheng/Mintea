@@ -9,14 +9,17 @@ const verifiedProvider = {
   url: 'https://support.example.test/billing', channel: 'support', currencies: ['USD', 'CAD'],
   cancellation: true, negotiation: true,
 };
+const day = (offset = 0) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
 const review = {
-  ...verifiedProvider, reviewedOn: '2020-01-01', reviewThrough: '2099-12-31',
+  ...verifiedProvider, reviewedOn: day(-1), reviewThrough: day(30),
 };
+const oldReview = { reviewedOn: '2020-01-01', reviewThrough: '2020-01-02' };
 
 test('playbook input rejects repeated providers, invalid review dates and non-public URLs', () => {
   for (const playbooks of [
     [review, review],
     [{ ...review, reviewedOn: '2026-02-31' }],
+    [{ ...review, reviewThrough: day(90) }],
     [{ ...review, url: review.url + '?case=private' }],
     [{ ...review, caseId: randomUUID() }],
   ]) assert.throws(() => assistedBillReadinessSql(playbooks), /playbook review is invalid/i);
@@ -61,6 +64,22 @@ test('readiness exposes aggregate operational counts while keeping assisted-bill
     `, Object.values(provider));
   }
 
+  await db.query(`
+    select bill_concierge.approve_provider_playbook(p.id, bill_concierge.provider_scope(p), $1, $2)
+    from bill_concierge.providers p where p.id = $3
+  `, [review.reviewedOn, review.reviewThrough, verifiedProvider.id]);
+  // Seed stale records directly to verify that the operator snapshot reports
+  // mismatched and expired stored approval even without a comparison file.
+  await db.query(`
+    update bill_concierge.providers p set
+      playbook_scope = case when p.id = 'changed-scope' then
+        bill_concierge.provider_scope(p) || '{"url":"https://previous.example.test/billing"}'::jsonb
+        else bill_concierge.provider_scope(p) end,
+      playbook_reviewed_on = case when p.id = 'changed-scope' then $1::date else $3::date end,
+      playbook_review_through = case when p.id = 'changed-scope' then $2::date else $4::date end
+    where p.id in ('changed-scope','old-review')
+  `, [review.reviewedOn, review.reviewThrough, oldReview.reviewedOn, oldReview.reviewThrough]);
+
   async function seedCase({ user = owner, status = 'queued', provider = verifiedProvider.id, age = 1, remaining = 72,
       outdatedScope = false, submit = true, assignee = null, contacted = false, revision = 1 } = {}) {
     const id = randomUUID();
@@ -73,7 +92,7 @@ test('readiness exposes aggregate operational counts while keeping assisted-bill
       insert into bill_concierge.cases(id,user_id,household_id,bill_id,reviewed_bill_id,bill_revision,membership_token,
         provider_id,provider,kind,currency,consent_version,created_at,expires_at,status,assigned_to,assigned_until,revision)
       select $1,$2,$3,$4,$4,$5,member.membership_token,p.id,
-        bill_concierge.provider_view(p) || case when $6 then '{"channel":"online"}'::jsonb else '{}'::jsonb end,
+        bill_concierge.provider_option(p) || case when $6 then '{"channel":"online"}'::jsonb else '{}'::jsonb end,
         'cancel','CAD',1,now()-($7*interval '1 hour'),now()+($8*interval '1 hour'),$9,$10,
         case when $10::uuid is not null then now()+interval '1 hour' end,$11
       from household_members member cross join bill_concierge.providers p
@@ -96,7 +115,7 @@ test('readiness exposes aggregate operational counts while keeping assisted-bill
   await seedCase({ status: 'working', assignee: member });
 
   const playbooks = [review, { ...review, id: 'changed-scope' },
-    { ...review, id: 'old-review', reviewThrough: '2020-01-02' }, { ...review, id: 'unknown-provider' }];
+    { ...review, ...oldReview, id: 'old-review' }, { ...review, id: 'unknown-provider' }];
   const paused = await report(playbooks);
   assert.equal(paused.serviceEnabled, false);
   await db.exec('update bill_concierge.settings set enabled=true');
@@ -106,13 +125,17 @@ test('readiness exposes aggregate operational counts while keeping assisted-bill
   assert.deepEqual(active.providers, {
     configured: 5, enabled: 4, enabledWithoutSupportedWork: 1, covered: 1,
     coveredCancellation: 1, coveredNegotiation: 1, missingPlaybook: 1,
-    changedScope: 1, outOfDatePlaybook: 1, unmatchedPlaybooks: 1,
+    changedScope: 1, outOfDatePlaybook: 1,
   });
+  assert.deepEqual(active.fileComparison, {
+    entries: 4, matches: 2, differsFromSavedApproval: 1, withoutEnabledProvider: 1,
+  });
+  assert.deepEqual((await report()).providers, active.providers);
   assert.deepEqual(active.cases, {
-    open: 7, agedOpen: 2, readyForOwner: 1, withdrawn: 1, expiredOpen: 1, invalidUnexpired: 1,
-    expiringCurrent: 1, currentDeskWork: 4, queueAtIntakeLimit: false, agedCurrentDeskWork: 1,
+    open: 7, agedOpen: 2, readyForOwner: 1, withdrawn: 1, expiredOpen: 1, invalidUnexpired: 2,
+    expiringCurrent: 1, currentDeskWork: 3, queueAtIntakeLimit: false, agedCurrentDeskWork: 1,
     currentDeskWorkWithoutStaff: 2, unassignedCurrentWorkWithoutCapacity: 2,
-    currentDeskWorkWithoutPlaybook: 1, reclaimableCurrentAssignments: 1,
+    deskWorkBlockedByPlaybook: 1, reclaimableCurrentAssignments: 1,
   });
   assert.deepEqual(active.audit, {
     openCasesWithoutSubmission: 1, openCasesWithRevisionMismatch: 2,
