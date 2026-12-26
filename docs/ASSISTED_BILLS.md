@@ -6,6 +6,11 @@ schedules are unavailable. You can open the guides in Help while signed
 out under **Can Mintea cancel a subscription for me?** and **How do I ask
 for a lower bill?**
 
+In Search, “stop a subscription” opens cancellation steps. To check an
+existing request, search for “cancellation request status” or “negotiation
+request status” to open your private history. Opening these screens leaves
+the service and your Mintea schedule unchanged.
+
 Use the searchable provider directory and copy or save a request template
 without tracking a bill. The templates leave account details for you to
 provide directly to the biller and include a checklist for saving written
@@ -41,11 +46,12 @@ keeps the check-in outside the bill and request records.
 
 ## Check and track concierge requests
 
-Use **Check concierge availability** from the tracked bill’s cancellation
-or negotiation flow to check coverage. The optional free concierge starts
-disabled. Intake requires a verified, enabled provider and an on-duty
-concierge. Each request requires separate authorization and appears under
-**Bill requests**.
+Contact the provider directly for cancellation or a written quote. If you
+want help, choose **Optional concierge help** from the tracked bill’s
+cancellation or negotiation flow. It checks coverage and keeps the provider
+directory and request template available. Concierge intake starts disabled
+and requires a verified, enabled provider and an on-duty concierge. Each
+request requires separate authorization and appears under **Bill requests**.
 
 The concierge works through the provider’s verified billing channel. In a provider-supported process, a concierge can initiate a handoff for the owner to verify and finish directly. If the provider requires the customer to begin, the concierge supplies the verified next steps. For negotiation, the concierge asks for a nonbinding quote in the schedule’s currency and reports the full terms. The owner decides and confirms any change directly with the provider.
 
@@ -59,8 +65,9 @@ available when the automatic check cannot confirm the status.
 
 Use **Bill requests** to check status, see what the concierge did, withdraw permission, or record what the provider confirmed. Outcomes update request history. After recording a confirmed cancellation or accepted offer, use the link from the request to review the tracked schedule. A cancellation effective date still goes through the schedule’s confirmation step. Review a negotiated price alongside the next bill before editing the recurring schedule.
 
-Search for **Bill requests**, **Cancel a subscription** or **Compare or
-negotiate bills**. When two requests have identical names, types, dates and
+Search for **Find cancellation steps** or **Prepare to negotiate a bill**
+for self-service guidance. Choose **Bill requests** to open your history.
+When two requests have identical names, types, dates and
 status, the list and detail show the submission time in UTC. Ties in the
 same second include a request number. **Close without a provider outcome**
 ends permission and leaves the recurring bill as scheduled.

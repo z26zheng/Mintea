@@ -32,11 +32,21 @@ function findProps(element, matches) {
 function workspace(journal = initial, continuity = {}) {
   const states = [];
   const refs = [];
+  const layoutDependencies = [];
+  const layouts = [];
   let stateIndex = 0;
   let refIndex = 0;
+  let layoutIndex = 0;
   const node = (type, props) => ({ type, props });
   const { CreditScores } = load('../apps/mintea/components/credit/CreditScores.tsx', {
     react: {
+      useEffectEvent: callback => callback,
+      useLayoutEffect(effect, deps) {
+        const slot = layoutIndex++;
+        if (layoutDependencies[slot]?.every((value, index) => Object.is(value, deps[index]))) return;
+        layoutDependencies[slot] = deps;
+        layouts.push(effect);
+      },
       useRef(initialValue) {
         const slot = refIndex++;
         return refs[slot] ?? (refs[slot] = { current: initialValue });
@@ -81,12 +91,16 @@ function workspace(journal = initial, continuity = {}) {
   function render() {
     stateIndex = 0;
     refIndex = 0;
+    layoutIndex = 0;
+    layouts.length = 0;
     return CreditScores(props);
   }
 
   function query(type, label) {
-    return findProps(render(), element => element.type === type &&
+    const match = findProps(render(), element => element.type === type &&
       [element.props.label, element.props.accessibilityLabel, element.props.children].includes(label));
+    for (const layout of layouts) layout();
+    return match;
   }
 
   async function press(type, label) {
@@ -189,6 +203,12 @@ test('report edits keep their reviewed revision and require a new confirmation a
   assert.deepEqual(screen.requests[1], ['set_credit_review_date', {
     p_viewer: 'reader', p_bureau: 'Equifax', p_reviewed_on: '2024-02-29', p_expected_revision: 2,
   }]);
+});
+
+test('the official report link names its public destination and leaves journal data private', () => {
+  const screen = reportWorkspace();
+  assert.equal(screen.query('OfficialLink', 'Open AnnualCreditReport.com').url, 'https://www.annualcreditreport.com/');
+  assert.deepEqual(screen.requests, []);
 });
 
 test('an uncertain clear checks for the current saved date without clearing it twice', async () => {
@@ -361,15 +381,58 @@ const reportMode = { phase: 'off', mode: 'simulator' };
 const lostReply = { error: new Error('Fictional request interrupted') };
 const reportStatus = status => ({ data: { status } });
 
-test('the test-report card stays hidden until the reader has verified test access', async () => {
+test('the test-report card stays hidden when there is no verified test access', async () => {
+  const screen = await testReportWorkspace([reportStatus({ phase: 'off', mode: null })]);
+  assert.equal(screen.render(), null);
+  assert.deepEqual(screen.requests, [{ viewer: 'test-reader', action: 'status' }]);
+});
+
+test('an unavailable initial status offers a neutral retry without exposing test controls', async () => {
   for (const initialStatus of [
-    lostReply, reportStatus({ phase: 'off', mode: null }), reportStatus({ phase: 'off', mode: 'unexpected' }),
+    lostReply, reportStatus({ phase: 'off', mode: 'unexpected' }),
     reportStatus({ mode: 'simulator' }), reportStatus({ phase: 'close', mode: 'simulator' }),
   ]) {
     const screen = await testReportWorkspace([initialStatus]);
-    assert.equal(screen.render(), null);
+    assert.ok(screen.query('Text', 'Couldn’t check all Credit center options.'));
+    assert.ok(screen.query('Button', 'Retry Credit center check'));
+    assert.equal(screen.query('Section', 'Credit report testing'), undefined);
+    assert.equal(screen.query('Section', 'Local report simulation'), undefined);
+    assert.equal(screen.query('Button', 'Review test access'), undefined);
+    assert.equal(screen.query('Button', 'Refresh session status'), undefined);
     assert.deepEqual(screen.requests, [{ viewer: 'test-reader', action: 'status' }]);
   }
+});
+
+test('a failed initial status can recover an existing test session using only status requests', async () => {
+  const pending = Promise.withResolvers();
+  const running = { phase: 'available', mode: 'simulator', id: 'fictional-session',
+    bureau: 'Equifax', expiresAt: '2099-01-01T00:15:00Z' };
+  const screen = await testReportWorkspace([lostReply, pending.promise, reportStatus(running)]);
+
+  await screen.press('Button', 'Retry Credit center check');
+  const retry = screen.query('Button', 'Retry Credit center check');
+  assert.equal(retry.disabled, true);
+  assert.equal(retry.loading, true);
+  retry.onPress();
+  assert.equal(screen.requests.length, 2);
+  pending.resolve(lostReply);
+  await new Promise(setImmediate);
+  assert.ok(screen.query('Text', 'Couldn’t check all Credit center options.'));
+
+  await screen.press('Button', 'Retry Credit center check');
+  assert.equal(screen.query('Button', 'Retry Credit center check'), undefined);
+  assert.ok(screen.query('Button', 'Read existing test report'));
+  assert.ok(screen.query('Button', 'Revoke and close test access'));
+  assert.deepEqual(screen.requests, Array.from({ length: 3 }, () => ({ viewer: 'test-reader', action: 'status' })));
+});
+
+test('the neutral retry disappears when status confirms there is no test access', async () => {
+  const screen = await testReportWorkspace([lostReply, reportStatus({ phase: 'off', mode: null })]);
+  await screen.press('Button', 'Retry Credit center check');
+  assert.equal(screen.render(), null);
+  assert.deepEqual(screen.requests, [
+    { viewer: 'test-reader', action: 'status' }, { viewer: 'test-reader', action: 'status' },
+  ]);
 });
 
 test('Sandbox explains that the score is optional and availability is a request limit', async () => {
@@ -1282,6 +1345,21 @@ test('score Help stays in the workspace while the private journal is reloading a
   screen.close();
 });
 
+test('refresh saved history reloads the signed-in journal without writing', async () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const screen = await creditRoute({ platform });
+    try {
+      const before = screen.reads.length;
+      assert.equal(screen.find('ModalHeader').action.label, 'Refresh saved history');
+      await screen.refresh();
+      assert.deepEqual(screen.reads.slice(before), [initial.userId]);
+      assert.deepEqual(screen.writes, []);
+    } finally {
+      screen.close();
+    }
+  }
+});
+
 test('new entries stay independent of the selected score history', async () => {
   for (const journal of [initial, { ...initial, entries: [] }]) {
     const screen = workspace(journal);
@@ -1338,6 +1416,50 @@ test('checking an edit re-reads the journal, preserves its draft and requires re
   assert.equal(screen.query('Button', 'Save changes').disabled, false);
   await screen.press('Button', 'Save changes');
   assert.deepEqual(screen.writes.map(({ original: reviewed, input }) => [reviewed.revision, input.score]), [[1, 740], [2, 740]]);
+});
+
+test('a recovered score draft survives a brief tab switch only on the reviewed revision', async () => {
+  for (const [editAgain, revisionChanges] of [[false, false], [true, false], [true, true]]) {
+    const route = await creditRoute({ platform: 'web' });
+    try {
+      const scores = workspace(initial, { rememberDraft: value => route.scores().rememberDraft(value) });
+      await scores.press('Pressable', 'Edit score 700 on 2026-12-01');
+      scores.query('Field', 'Credit score').onChangeText('740');
+      await scores.press('Button', 'Save changes');
+
+      const reviewed = { ...original, score: 730, revision: 2 };
+      route.reader.journal = scores.fresh.data = { ...initial, entries: [reviewed] };
+      await scores.press('Button', 'Check latest');
+      await scores.press('Button', 'Keep my score draft');
+      if (editAgain) scores.query('Field', 'Credit score').onChangeText('741');
+      const score = editAgain ? '741' : '740';
+      assert.equal(scores.query('Field', 'Credit score').value, score);
+
+      route.changeVisibility(false);
+      assert.equal(route.render(), null);
+      if (revisionChanges) route.reader.journal = { ...initial, entries: [{ ...reviewed, revision: 3 }] };
+      route.changeVisibility(true);
+      assert.equal(route.scores(), undefined);
+      await new Promise(setImmediate);
+      const restored = route.scores().restored;
+      if (revisionChanges) {
+        assert.equal(restored, undefined);
+      } else {
+        assert.deepEqual(restored, {
+          ...manualDraft,
+          fields: { ...manualDraft.fields, score },
+          original: { id: reviewed.id, revision: reviewed.revision },
+        });
+        const reopened = workspace(route.reader.journal, { restored });
+        assert.equal(reopened.query('Field', 'Credit score').value, score);
+      }
+      assert.deepEqual(route.reads, ['reader', 'reader']);
+      assert.deepEqual(route.writes, []);
+      assert.equal(scores.writes.length, 1);
+    } finally {
+      route.close();
+    }
+  }
 });
 
 test('a stale foreground snapshot keeps an edited score and review date in their drafts', async () => {

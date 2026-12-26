@@ -96,7 +96,7 @@ export function CreditReports({ journal, commit, checkLatest, busy, navigation, 
         <Section ref={heading}>Free U.S. reports</Section>
         <Text className={detail}>Check all three reports free each week at AnnualCreditReport.com. The reports show your credit history. Scores are separate.</Text>
       </View>
-      <OfficialLink url={creditReportSite} primary label="Get your reports" />
+      <OfficialLink url={creditReportSite} primary label="Open AnnualCreditReport.com" />
       <Text className={detail}>Check names, accounts, late payments and inquiries. Keep identity details on the official site. Mintea only records a review date when you choose to.</Text>
       <View>
         {creditBureaus.map(bureau => {

@@ -1,3 +1,5 @@
+import { serviceSearch } from './serviceSearch.js';
+
 /** Public help is the same for every reader. No account, search history or server input. */
 export type GuideKind = 'help' | 'privacy';
 export type GuideTopic = {
@@ -134,6 +136,7 @@ const help: readonly GuideTopic[] = [
   {
     id: 'wrong-charge', group: 'Accounts and activity', title: 'What if a charge is wrong or I don’t recognize it?',
     aliases: 'unrecognized charge unknown suspicious fraud unauthorized dispute duplicate card purchase transaction incorrect amount date merchant bank',
+    exactAliases: ['dispute'],
     paragraphs: [
       'Check the charge in your bank or card issuer’s app. If it looks unauthorized, contact the issuer promptly through its official app or the number on your card. Editing or hiding a transaction in Mintea cannot reverse a charge or open a dispute.',
       'If the bank record is right, compare the account, posted date, amount and merchant with Details in Mintea. A pending authorization can change before posting. Check for a manual or imported copy before treating two entries as separate charges.',
@@ -189,8 +192,17 @@ const help: readonly GuideTopic[] = [
     creditReportLinkLabel: 'Open AnnualCreditReport.com',
   },
   {
+    id: 'credit-protection', group: 'Accounts and activity', title: 'How do I dispute a credit report error or freeze my credit?',
+    aliases: 'equifax experian transunion lift security unfreeze fraud alert identity theft bureau',
+    paragraphs: [
+      'In Credit center, go to Free U.S. reports and choose a bureau. Select Dispute an error for each bureau listing the mistake. Contact the company that supplied the information, too.',
+      'Choose Freeze or unfreeze to manage a free security freeze separately at each bureau. For a Fraud alert, contact one bureau. It must tell the other two.',
+      'Complete each step on the bureau’s own site. Mintea cannot file a dispute, freeze credit or place an alert. For an unfamiliar card charge, contact your card issuer promptly.',
+    ], command: 'credit',
+  },
+  {
     id: 'subscriptions', group: 'Bills and planning', title: 'Can Mintea cancel a subscription for me?',
-    aliases: 'unsubscribe stop payment charge renewal recurring bill saving price',
+    aliases: 'subscriptions unsubscribe stop payment charge renewal recurring bill saving price',
     paragraphs: [
       'Use the provider or app store on your receipt to cancel. Ask when access ends, whether a final charge applies, and how to get written confirmation. You can use the guides and request template without tracking the subscription in Mintea.',
       'For a tracked subscription, open it under Active and choose Cancellation options to record the effective date once the provider confirms it. Recording the date updates your Mintea schedule.',
@@ -199,10 +211,19 @@ const help: readonly GuideTopic[] = [
   {
     id: 'negotiate-bills', group: 'Bills and planning', title: 'How do I ask for a lower bill?',
     aliases: 'negotiate negotiation bills compare prices written quote offers retention lower price reduce provider billing support',
+    exactAliases: ['compare bill', 'compare bills', 'negotiate bill', 'negotiate bills'],
     paragraphs: [
       'Use your provider’s official billing or retention channel. Request a written quote for the same service, including the billing frequency, dates, taxes, fees, and the price after any promotion. Confirm any change directly with your provider.',
       'For a tracked bill, open it in Manage and choose Compare prices to compare the first-year costs using the terms you enter.',
     ], command: 'bill-negotiation', billGuide: 'negotiate',
+  },
+  {
+    id: 'bill-request-status', group: 'Bills and planning', title: 'How do I check a bill request?',
+    aliases: 'private history cancellation negotiation status subscription review',
+    paragraphs: [
+      'Open Bills → Bill requests and choose the request to see its history. If you see Review bill requests, start there. Only you can see your requests in your household.',
+      'A closed request alone does not confirm a change to your service. Check the date and any final charges or new price with your provider. Review your tracked schedule separately in Mintea.',
+    ], command: 'bill-requests',
   },
   {
     id: 'forecast', group: 'Bills and planning', title: 'Will a purchase leave enough cash?',
@@ -520,9 +541,10 @@ export function guideResults(kind: GuideKind, value: string, simplefinActivityAl
   if (!words.length) return available[kind];
   const topics = kind === 'help' ? [...available.help, ...available.privacy] : available.privacy;
   const phrase = aliasPhrase(query);
+  const preferred = kind === 'help' ? serviceSearch(query)?.topic : undefined;
   return topics.flatMap((entry) => {
     const { title, terms, exactAliases } = index.get(entry)!;
-    if (exactAliases?.includes(phrase)) return [{ entry, score: Number.MAX_SAFE_INTEGER }];
+    if (entry.id === preferred || exactAliases?.includes(phrase)) return [{ entry, score: Number.MAX_SAFE_INTEGER }];
     let score = 0;
     for (const word of words) {
       if (title.includes(word)) score += 4;

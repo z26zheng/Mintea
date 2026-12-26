@@ -88,14 +88,40 @@ test('credit journal and exact test-report searches open the private Credit cent
 
 test('questions about getting a score lead to Help and journal tasks open Credit center', () => {
   for (const native of [false, true]) {
-    for (const query of ['get my credit score', 'Where can I find my credit score?', 'free credit score', 'get a free credit score']) {
+    for (const query of ['get my credit score', 'Where can I find my credit score?', 'free credit score',
+      'get a free credit score', 'check my credit score', 'How do I check my current credit score?']) {
       assert.deepEqual(searchWorkspaceCommands(query, native)[0]?.href, { pathname: '/help', params: { topic: 'credit-score' } }, query);
     }
     for (const query of ['credit score reporting', 'export credit history', 'export my credit scores',
       'download my credit history', 'export review dates', 'VantageScore', 'FICO score', 'add a score',
-      'track my credit score', 'check my credit score', 'record a credit score', 'credit report reminder',
+      'track my credit score', 'check my saved credit score', 'view saved credit history', 'record a credit score', 'credit report reminder',
       'plan a report check-in', 'credit report calendar']) {
       assert.equal(searchWorkspaceCommands(query, native)[0]?.href, '/credit', query);
+    }
+  }
+});
+
+test('free score, report and review-date searches distinguish Help from saved records', () => {
+  for (const native of [false, true]) {
+    const search = (query) => searchWorkspaceCommands(query, native);
+    for (const query of ['check my credit score for free', 'free FICO score', 'Where can I get my FICO score?',
+      'How do I find my free VantageScore?', 'see my credit score', 'get my free credit scores']) {
+      const guide = { pathname: '/help', params: { topic: 'credit-score' } };
+      assert.deepEqual(search(query)[0]?.href, guide, query);
+      assert.deepEqual(submittedSearchResult(query, '', 0, [], search)?.href, guide, query);
+    }
+    for (const query of ['review my credit report', 'Where do I check my credit report for free?',
+      'get a credit report for free', 'view my credit reports']) {
+      assert.deepEqual(search(query)[0]?.href, { pathname: '/help', params: { topic: 'free-credit-reports' } }, query);
+    }
+    for (const query of ['record a credit report review date', 'add a report review date',
+      'edit my credit report review date', 'credit report review dates', 'record my FICO score',
+      'VantageScore', 'FICO score', 'check my saved credit score', 'test credit report']) {
+      assert.equal(search(query)[0]?.href, '/credit', query);
+    }
+    for (const query of ['credit card fee', 'FICO credit card payment', 'free trial', 'review expenses',
+      'record credit score 751', 'check my credit score for free reader@example.test']) {
+      assert.ok(!search(query).some(({ id }) => id === 'credit-score-guide' || id === 'public-credit-report'), query);
     }
   }
 });
@@ -203,6 +229,39 @@ test('service task searches open the relevant review screen without running an a
     ['stop transfer', '/(tabs)/plan', { section: 'goals', goalLocation: 'synced', task: 'recurring-contributions' }],
     ['manage bank connections', '/(tabs)/settings', { section: 'banks', task: 'connections' }],
   ]) assert.deepEqual(searchWorkspaceCommands(phrase)[0]?.href, { pathname, params }, phrase);
+});
+
+test('bill searches identify provider actions and preserve access to private request history', () => {
+  for (const native of [false, true]) {
+    for (const phrase of ['stop a subscription', 'end my subscription', 'stop a recurring subscription', 'unsubscribe',
+      'cancel subscriptions', 'cancel my subscriptions', 'end subscriptions']) {
+      assert.deepEqual(searchWorkspaceCommands(phrase, native)[0]?.href,
+        { pathname: '/(tabs)/bills', params: { fromOverview: 'cancel' } }, phrase);
+    }
+    for (const phrase of ['negotiate bills', 'compare bills', 'compare my bills']) {
+      assert.deepEqual(searchWorkspaceCommands(phrase, native)[0]?.href,
+        { pathname: '/(tabs)/bills', params: { fromOverview: 'compare-prices' } }, phrase);
+    }
+    for (const phrase of ['negotiation request status', 'check my cancellation request', 'bill request status',
+      'cancellation request history', 'negotiation request history', 'bill negotiation requests',
+      'subscription cancellation history', 'status of my negotiation request']) {
+      assert.deepEqual(searchWorkspaceCommands(phrase, native)[0]?.href,
+        { pathname: '/(tabs)/bills', params: { fromOverview: 'requests' } }, phrase);
+    }
+    assert.equal(searchWorkspaceCommands('stop a transfer', native)[0]?.id, 'recurring-savings');
+    assert.equal(searchWorkspaceCommands('dispute a credit report error', native)[0]?.id, 'credit');
+    for (const phrase of ['dispute a credit report error 1234', 'negotiation request history reader@example.test']) {
+      assert.ok(!searchWorkspaceCommands(phrase, native).some(({ id }) => ['credit', 'bill-requests'].includes(id)));
+    }
+    assert.ok(!searchWorkspaceCommands('stop payment', native).some(({ id }) => id === 'bill-cancellation'));
+    const [cancellation] = searchWorkspaceCommands('Cancel a subscription', native);
+    assert.equal(cancellation?.label, 'Find cancellation steps');
+    assert.match(cancellation.detail, /provider or app store.*record the confirmed date/);
+    const [negotiation] = searchWorkspaceCommands('Negotiate a bill', native);
+    assert.equal(negotiation?.label, 'Prepare to negotiate a bill');
+    assert.match(negotiation.detail, /Ask your provider for a quote/);
+    assert.equal(searchWorkspaceCommands('Bill requests', native)[0]?.href.params.fromOverview, 'requests');
+  }
 });
 
 test('automated savings search distinguishes contribution tracking from enrolled test transfers', () => {

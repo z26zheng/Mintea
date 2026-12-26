@@ -104,9 +104,9 @@ test('cancellation gives schedule context, equal choices and clear separate acti
     assert.equal(render()('PublicBillGuideLink').providerId, 'apple');
     assert.equal(options('BillProviderDirectory').fullWidth, true);
     assert.match(options('Button', 'I have confirmation').className, /w-full/);
-    assert.equal(options('Button', 'Check concierge availability').variant, 'secondary');
-    assert.match(options('Button', 'Check concierge availability').className, /w-full/);
-    options('Button', 'Check concierge availability').onPress();
+    assert.equal(options('Button', 'Optional concierge help').variant, 'ghost');
+    assert.match(options('Button', 'Optional concierge help').className, /w-full/);
+    options('Button', 'Optional concierge help').onPress();
     assert.equal(requested, 1);
     assert.deepEqual(ui.record, []);
   }
@@ -118,7 +118,7 @@ test('cancellation guidance and the self-service template work without a concier
     const view = ui.dialog({ request: 'Cancellation request template' });
     assert.ok(view('BillProviderDirectory'));
     assert.match(view.text, /Cancellation request template/);
-    assert.equal(view('Button', 'Check concierge availability'), undefined);
+    assert.equal(view('Button', 'Optional concierge help'), undefined);
     assert.ok(view('Button', 'I have confirmation'));
     assert.deepEqual(ui.record, []);
   }

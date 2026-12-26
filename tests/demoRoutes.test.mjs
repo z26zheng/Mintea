@@ -1394,7 +1394,7 @@ test('a public bill guide exposes provider instructions and a template without a
       assert.equal(html.includes(trackedAction), status === 'verified');
       const billLinks = links.filter((href) => href?.pathname === '/(tabs)/bills');
       assert.deepEqual(billLinks, status === 'verified' ? [{ pathname: '/(tabs)/bills', params: { fromOverview: intent } }] : []);
-      assert.doesNotMatch(html, /Send private request|Authorize concierge help|Check concierge availability/);
+      assert.doesNotMatch(html, /Send private request|Authorize concierge help|Optional concierge help/);
       if (kind === 'cancel') assert.match(html, /Official instructions for apple.*Official instructions for google-play/s);
     }
   }

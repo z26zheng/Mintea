@@ -13,8 +13,15 @@ credit history. A credit score comes from a separate source.
 [AnnualCreditReport.com](https://www.annualcreditreport.com/)
 
 Choose **How to find your score** in Credit center, even if private history
-failed to load. The same Help article is available when signed out. Check
-your bank, credit card issuer or lender for a dated score. The
+failed to load. Search for “check my credit score for free” or “free FICO
+score” to open the same Help article. “Review my credit report” opens the
+official report guide, while “record a credit report review date” opens
+your private journal. Both guides are also available when signed out.
+Search for “freeze my credit” or “dispute a credit report” for the bureau
+options in Credit center. “Dispute a card charge” opens the separate issuer
+guidance. Mintea does not submit disputes or place freezes.
+
+Check your bank, credit card issuer or lender for a dated score. The
 [Consumer Financial Protection Bureau](https://www.consumerfinance.gov/ask-cfpb/where-can-i-get-my-credit-scores-en-316/)
 describes where to look. Opening Help sends no score or account details.
 
@@ -26,6 +33,7 @@ dated today. Editing an entry keeps its existing source and date.
 
 Sign in and open **Credit center** from the sidebar, **More** on a phone, **Accounts**, or Search. Try “credit score” or “credit bureau”. Your manual scores and review dates are private to your Mintea identity, including in a shared household. The journal and official links work without a linked bank or provider enrollment.
 
+- **Refresh saved history** reloads the scores and report review dates you recorded in Mintea. Check your lender or bureau for a new score.
 - Copy a whole score from 300 to 850 that you already have from a lender or bureau. Use the date, bureau and model shown with that score. Supported models are VantageScore 3.0 and 4.0 and FICO Score 8, 9 and 10. If the source does not identify the model, ask before recording the score. Mintea compares consecutive entries from the same bureau and model. Edit an entry to correct it. Changing the date, bureau or model can move the entry to another history.
 - The chart shows the score date and how old it is. When you record scores from several sources, use **Score history by bureau and model** beside the chart to see the latest score from each source and open its history.
 - Download your manual scores and review dates from Credit center as `mintea-credit-history.json`. Mintea checks for changes before handing the file to the browser or system share sheet. If any export details changed, review the updated entries and export again. Keep that file private. Account and transaction exports are separate.
@@ -68,7 +76,7 @@ An approved tester can open the fictional report flow from Credit center. It sta
 | Consent | The Sandbox shows the provider’s standard authorization separately from the explanation of the fictional test. Changing the selected bureau clears consent. The local simulation has no SMS action. |
 | Verify | A challenge lasts at most five minutes and allows up to five attempts. The local code is `000000`. Spinwheel sends a real text to the approved test number and presents its [End User Agreement](https://spinwheel.io/legal/end-user-agreement) before sending. |
 | Request | The server reserves the pull before calling the provider. There is at most one request per 24 hours, including when the response is lost. Refresh reads the same request. It never initiates another pull. |
-| Review | A verified summary can include a score, report date, factors and aggregate counts. It stays separate from manually saved scores. A PDF is available only for a verified provider test file. Mintea rechecks the grant after file preparation and rechecks local access before download or sharing. Leaving the screen, locking the device or losing the session interrupts preparation. A remote change after the last server response can race the handoff. An exported copy survives withdrawal. |
+| Review | A verified summary can include a score, report date, factors and aggregate counts. It stays separate from manually saved scores. Mintea can fetch a PDF when the verified provider profile lists exactly one full report and it matches the selected bureau. Mintea rechecks the grant after file preparation and rechecks local access before download or sharing. Leaving the screen, locking the device or losing the session interrupts preparation. A remote change after the last server response can race the handoff. An exported copy survives withdrawal. |
 | Exit | Leaving the screen clears the visible file and codes. Choose **Revoke and close test access** to end the grant. If cleanup remains pending, use **Finish cleanup**. An open connection holds account deletion. |
 
 The client clears a report if it cannot reverify access, including after a withdrawal on another tab. The server sends private, non-cacheable responses. It persists consent, workflow and temporary provider identifiers. It does not add full files, codes, account numbers or scores from a provider to the manual journal. See the [request handler](../supabase/functions/credit-report/run.ts) and [provider adapter](../supabase/functions/credit-report/spinwheel.ts).

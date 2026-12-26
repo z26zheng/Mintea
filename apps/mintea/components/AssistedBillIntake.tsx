@@ -87,14 +87,9 @@ export function AssistedBillIntake({ target, name, currency, current, close, his
   }
 
   return (
-    <BudgetDialog title={reviewingConsent ? 'Authorize concierge help' : 'Check concierge availability'}
+    <BudgetDialog title={reviewingConsent ? 'Authorize concierge help' : 'Optional concierge help'}
       subtitle={name} close={close} busy={submitting} visible={visible} focusKey={reviewingConsent ? 'authorization' : 'options'}
       focusTarget={!reviewingConsent && returnProvider ? providerTrigger : undefined}>
-      {!reviewingConsent ? <View className="gap-2 rounded-2xl bg-mint-50 p-4 dark:bg-mint-950">
-        <Text className={detail}>{cancellation
-          ? 'When available, a concierge can look up cancellation steps. You complete the cancellation with the biller.'
-          : 'When available, a concierge can ask the biller about pricing, fees and terms. You decide whether to accept a quote directly with the biller.'}</Text>
-      </View> : null}
       {reviewingConsent ? (
         <>
           <View className="gap-2">
@@ -120,6 +115,14 @@ export function AssistedBillIntake({ target, name, currency, current, close, his
         </>
       ) : (
         <>
+          <View className="items-start gap-2">
+            <Text accessibilityRole="header" aria-level={3} className={heading}>Contact your provider directly</Text>
+            <Text className={detail}>{cancellation
+              ? 'Open the subscription in the provider or app store account that bills you. Check the notice deadline, any final charges, and the effective date.'
+              : 'Open your provider’s official app or website. Find billing or retention support and ask for a written quote for the same service.'}</Text>
+            <BillProviderDirectory kind={target.kind} />
+            <BillPrivateRequest kind={target.kind} />
+          </View>
           {options.isPending ? <Loading label="Checking concierge availability…" /> : null}
           {options.isError ? <ErrorNotice message="Could not check concierge availability." onRetry={() => void options.refetch()} /> : null}
           {openRequestId ? (
@@ -128,12 +131,15 @@ export function AssistedBillIntake({ target, name, currency, current, close, his
               <Button label="View existing request" variant="secondary" onPress={() => history(openRequestId)} />
             </View>
           ) : current && options.isSuccess && !list.length ? (
-            <Text accessibilityLiveRegion="polite" aria-live="polite" className={detail}>Concierge help is unavailable for this schedule right now. You can contact the provider today.</Text>
+            <Text accessibilityLiveRegion="polite" aria-live="polite" className={detail}>Concierge help is unavailable for this bill.</Text>
           ) : null}
           {!current ? <ErrorNotice message="This schedule changed. Reopen it to check concierge availability." /> : null}
           {current && !openRequestId && !options.isError && list.length ? (
-            <View className="gap-2">
-              <Text accessibilityRole="header" aria-level={3} className={heading}>Choose who bills you</Text>
+            <View className="gap-2 border-t border-ink-100 pt-3 dark:border-ink-800">
+              <Text accessibilityRole="header" aria-level={3} className={heading}>Ask a concierge for guidance</Text>
+              <Text className={detail}>{cancellation
+                ? 'A concierge can look up cancellation steps. You complete the cancellation with the biller.'
+                : 'A concierge can ask about prices, fees and terms. Review and accept any quote directly with the biller.'}</Text>
               <Text className={detail}>Use the company and region shown on your provider statement.</Text>
               {list.length > 5 ? <Field label="Find a provider" value={search} onChangeText={setSearch} autoCorrect={false} /> : null}
               {matching.map((provider) => (
@@ -141,17 +147,9 @@ export function AssistedBillIntake({ target, name, currency, current, close, his
                   label={`${provider.name} · ${provider.market}`} variant="secondary" disabled={options.isFetching}
                   onPress={() => choose(provider)} />
               ))}
-              {search && !matching.length ? <Text className={detail}>No matching providers. Use the self-service request below.</Text> : null}
+              {search && !matching.length ? <Text className={detail}>No matching providers. You can use the provider directory above.</Text> : null}
             </View>
           ) : null}
-          <View className="items-start gap-2 border-t border-ink-100 pt-3 dark:border-ink-800">
-            <Text accessibilityRole="header" aria-level={3} className={heading}>Contact the provider yourself</Text>
-            <Text className={detail}>{cancellation
-              ? 'Open the subscription in the provider or app store account that bills you. Check the notice deadline, any final charges, and the effective date.'
-              : 'Open your provider’s official app or website. Find billing or retention support and ask for a written quote for the same service.'}</Text>
-            <BillProviderDirectory kind={target.kind} />
-            <BillPrivateRequest kind={target.kind} />
-          </View>
           <Button label="View my bill requests" variant="ghost" className="self-start" onPress={() => history()} />
         </>
       )}

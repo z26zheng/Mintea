@@ -112,6 +112,7 @@ function harness(file, { platform = 'web', providers = [provider], cases = [read
     '@tanstack/react-query': {
       useQuery: (options) => {
         const { queryKey } = options;
+        if (queryKey[0] === 'assisted-bill-options') calls.queryOptions.push(options);
         if (queryKey[2] === 'follow-up') {
           calls.queryOptions.push(options);
           return { refetch, ...followUpState };
@@ -544,13 +545,17 @@ test('an independently verified close leaves the filtered list even before the h
 test('intake requires explicit action-specific consent and keeps the self-service path when concierge is off', async () => {
   const off = harness('AssistedBillIntake', { providers: [] });
   const props = { target, name: 'Private schedule label', currency: 'CAD', current: true, close() {}, history() {} };
+  off.render('AssistedBillIntake', { ...props, visible: false });
+  assert.equal(off.calls.queryOptions.at(-1).enabled, false);
   const fallback = off.render('AssistedBillIntake', props);
-  assert.equal(fallback.get('BudgetDialog').title, 'Check concierge availability');
-  assert.match(fallback.text, /Concierge help is unavailable/);
+  assert.equal(off.calls.queryOptions.at(-1).enabled, true);
+  assert.equal(fallback.get('BudgetDialog').title, 'Optional concierge help');
+  assert.match(fallback.text, /Contact your provider directly.*ask for a written quote.*Concierge help is unavailable/s);
   assert.equal(fallback.get('BillProviderDirectory').kind, 'negotiate');
   assert.ok(fallback.get('BillPrivateRequest'));
   const cancel = harness('AssistedBillIntake', { providers: [] }).render('AssistedBillIntake', { ...props, target: { ...target, kind: 'cancel' } });
-  assert.equal(cancel.get('BudgetDialog').title, 'Check concierge availability');
+  assert.equal(cancel.get('BudgetDialog').title, 'Optional concierge help');
+  assert.match(cancel.text, /provider or app store account.*Concierge help is unavailable/s);
   assert.equal(cancel.get('BillProviderDirectory').kind, 'cancel');
   assert.equal(cancel.get('BillPrivateRequest').kind, 'cancel');
 

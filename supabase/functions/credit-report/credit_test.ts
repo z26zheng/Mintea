@@ -188,6 +188,27 @@ Deno.test('PDF is gated on rechecking the matching profile, MIME, size and file 
   await rejects(mismatch.send(task, 'pdf'));
   equal(mismatch.calls.length, 1);
 });
+Deno.test('An unscoped PDF request requires one full report from the selected bureau', async () => {
+  const equifax = { ...report, sourceBureau: 'Equifax' };
+  const mixed = { ...profile, creditReports: [report, equifax] };
+  for (
+    const evidence of [
+      metadata,
+      { ...profile, creditReports: [] },
+      { ...profile, creditReports: [equifax] },
+      mixed,
+      { ...profile, creditReports: [report, report] },
+      { ...profile, creditReports: [report, { ...report, type: '1_BUREAU.SUMMARY' }] },
+    ]
+  ) {
+    const { send, calls } = mock(reply(evidence), new Response('%PDF-1.7\nfixture\n%%EOF\n', {
+      headers: { 'content-type': 'application/pdf' },
+    }));
+    await rejects(send(task, 'pdf'));
+    equal(calls.map((call) => call.url), [cache]);
+  }
+  equal(await mock(reply(mixed)).send(task, 'read'), { report: valid });
+});
 Deno.test('Revocation resolves the exact enrollment and never deletes another provider user', async () => {
   const partial = () => Response.json({ status: { code: 200 }, data: metadata }, { status: 206 });
   const good = mock(partial(), reply(null));
