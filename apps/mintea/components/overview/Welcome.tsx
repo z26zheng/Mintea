@@ -88,7 +88,7 @@ export function AccountSetupCard({ householdId, nextFocus, headingRef, recoveryA
   const csv = useRef<View>(null);
   const fallback = (opener: RefObject<View | null>) => opener.current ?? nextFocus?.current ??
     (Platform.OS === 'web' ? document.getElementById('mintea-content') : null);
-  const skip = onSkip ? <Button label="Skip for now" variant="ghost" className="px-2.5" onPress={onSkip} /> : null;
+  const skip = onSkip ? <Button label="Skip for now" variant="ghost" className={inlineSkip ? '!px-[6px]' : 'px-2.5'} onPress={onSkip} /> : null;
 
   return (
     <View onLayout={(event) => setWidth(event.nativeEvent.layout.width)} className="gap-2">

@@ -336,7 +336,8 @@ function accountEntry(platform, { transferSetup, recordActivity, activityReturn,
       },
     }) : Route());
     effects.splice(0).forEach((effect) => effect());
-    return (label) => nodes.find(({ type, props }) => [props.label, props.accessibilityLabel, props.nativeID, props.children, type].includes(label) ||
+    return (label) => nodes.find(({ type, props }) => typeof label === 'function' ? label(props) :
+      [props.label, props.accessibilityLabel, props.nativeID, props.children, type].includes(label) ||
       props.options?.some((option) => option.label === label))?.props;
   }
   return {
@@ -440,6 +441,38 @@ test('compact first-account setup keeps its defaults visible and follows the exp
   const regular = accountEntry('web', { width: 320 }).render();
   assert.equal(regular('Review type and currency, Cash or bank · USD'), undefined);
   assert.ok(regular('ManualCurrencyPicker'));
+});
+
+test('opening balance choices reflow with the actual form and text size without resetting the draft', () => {
+  const layout = (width) => ({ nativeEvent: { layout: { width } } });
+  for (const platform of ['web', 'ios', 'android']) {
+    const entry = accountEntry(platform, { recordActivity: '1', width: 320, fontScale: platform === 'web' ? 1 : 2 });
+    const start = entry.render();
+    start('Balance held (USD)').onChangeText('82.50');
+    start('Overdrawn balance').onChange('reverse');
+    if (platform === 'web') {
+      assert.notEqual(start('Overdrawn balance').columns, 1);
+      start((props) => props['aria-hidden'] && props.onLayout).onLayout(layout(32));
+    }
+    const narrow = entry.render();
+    assert.equal(narrow('Overdrawn balance').columns, 1);
+    const field = narrow((props) => Array.isArray(props.children) &&
+      props.children.some((child) => child?.props?.children === 'Opening balance'));
+    field.onLayout(layout(220));
+    assert.equal(entry.render()('Family').columns, 1);
+    field.onLayout(layout(360));
+    const medium = entry.render();
+    assert.equal(medium('Overdrawn balance').columns, 1);
+    assert.notEqual(medium('Family').columns, 1);
+    field.onLayout(layout(508));
+    const wide = entry.render();
+    assert.notEqual(wide('Overdrawn balance').columns, 1);
+    assert.equal(wide('Overdrawn balance').value, 'reverse');
+    assert.equal(wide('Overdrawn balance (USD)').value, '82.50');
+    assert.equal(wide('Only me').value, 'private');
+    assert.ok(wide(formatMoney(-8250, { currency: 'USD' })));
+    assert.deepEqual(entry.writes, []);
+  }
 });
 
 test('compact first-account setup retains chosen credit card currency and audience through the exact activity handoff', async () => {

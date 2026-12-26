@@ -116,8 +116,12 @@ export function ManualAccountForm({ currentSessionScope, simplefin }: {
   // Match the Activity label on the bottom bar and rail, and Transactions on the full sidebar.
   const activityLabel = width < 1060 ? 'Open Activity' : 'Open Transactions';
   const [typeWidth, setTypeWidth] = useState(0);
+  const [balanceWidth, setBalanceWidth] = useState(0);
   const [webTextScale, setWebTextScale] = useState(1);
   const textScale = Math.max(1, fontScale, webTextScale);
+  // Both controls share this column, even when account details are collapsed.
+  // Leave room for the longest word in each half at the current text size.
+  const choiceWidth = (balanceWidth || width - 64) / textScale;
   const columns = accountTypeColumns(typeWidth, textScale);
   const firstAccountSetup = recordActivity === '1' && !transferSetup && !statementCreation;
   const compactFirstSetup = firstAccountSetup && width / textScale < BREAKPOINTS.md;
@@ -826,7 +830,7 @@ export function ManualAccountForm({ currentSessionScope, simplefin }: {
         </Card> : null}
         <View className={`gap-4 ${sideBySide ? 'flex-row items-start' : ''}`}>
           <Card className={`${compactForm ? 'gap-[14px] p-[14px] sm:p-5' : 'gap-5 p-5'} ${sideBySide ? 'min-w-0 flex-1' : ''}`}>
-            {(statement || firstAccountSetup) && Platform.OS === 'web' ? (
+            {Platform.OS === 'web' ? (
               <View pointerEvents="none" aria-hidden className="absolute h-px w-4 opacity-0"
                 onLayout={({ nativeEvent }) => setWebTextScale(nativeEvent.layout.width / 16)} />
             ) : null}
@@ -858,9 +862,10 @@ export function ManualAccountForm({ currentSessionScope, simplefin }: {
               </View>
             ) : null}
             {statement ? nameField : null}
-            <View className="gap-2">
+            <View className="gap-2" onLayout={({ nativeEvent }) => setBalanceWidth(nativeEvent.layout.width)}>
               <Text className="text-sm font-medium text-ink-700 dark:text-ink-300">Opening balance</Text>
               <SegmentedControl options={[{ label: usualLabel, value: 'usual' }, { label: reverseLabel, value: 'reverse' }]}
+                columns={choiceWidth < (kind.isAsset ? 204 : 168) ? 1 : undefined}
                 value={direction} compact={compactForm} disabled={formInputsLocked || !balanceReady}
                 onChange={(value) => { if (!saving.current && !completed && balanceReady && direction !== value) updateBalance({ direction: value }); }} />
               <Field ref={balanceInput} label={`${direction === 'reverse' ? reverseLabel : usualLabel}${currency ? ` (${currency})` : ''}`}
@@ -877,6 +882,7 @@ export function ManualAccountForm({ currentSessionScope, simplefin }: {
             <View className="gap-2">
               <Text className="text-sm font-medium text-ink-700 dark:text-ink-300">Who can see this account?</Text>
               <SegmentedControl selectedRef={visibilityChoice} options={[{ value: 'private', label: 'Only me' }, { value: 'family', label: 'Family' }]}
+                columns={choiceWidth < 136 ? 1 : undefined}
                 value={visibility} compact={compactForm} disabled={formInputsLocked} onChange={(value) => { if (!attempt.current && !completed) setVisibility(value); }} />
               {visibility === 'family' ? <NewAccountAudience audience={audience} busy={inputsLocked} records="this account and its transactions" /> : (
                 <Text className="text-xs leading-5 text-ink-600 dark:text-ink-300">Only you can see this account and its transactions.</Text>
