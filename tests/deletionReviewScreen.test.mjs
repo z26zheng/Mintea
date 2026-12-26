@@ -902,7 +902,7 @@ test('the selected action shows progress and announces local removal when the la
 });
 
 test('only an explicit fresh, verified nonpending status can unblock saving for the original attempt', async () => {
-  for (const step of ['pending', 'malformed', 'error', 'replacement', 'new-attempt', 'confirmed']) {
+  for (const step of ['pending', 'malformed', 'unknown-blocker', 'error', 'replacement', 'new-attempt', 'confirmed']) {
     const screen = await nativePlanReview();
     screen.setDeleteReply(() => { throw new Error('Connection lost'); });
     screen.render()('Button', beforeDelete).onPress();
@@ -920,12 +920,35 @@ test('only an explicit fresh, verified nonpending status can unblock saving for 
     if (step === 'error') status.reject(new Error('Read failed'));
     else if (step === 'pending') status.resolve({ ...preview, inProgress: true });
     else if (step === 'malformed') status.resolve({ ...preview, reviewRevision: '' });
+    else if (step === 'unknown-blocker') status.resolve({ ...preview, blockedReason: 'unknown' });
     else status.resolve(preview);
     await screen.read();
     await new Promise(setImmediate);
     assert.deepEqual(screen.clearedGenerations, step === 'confirmed' ? ['reader'] : [], step);
     assert.equal(screen.writes.length, 1);
     if (step === 'confirmed') assert.equal(screen.render()('Button', 'Check deletion status'), undefined);
+  }
+});
+
+test('a cold native status check resumes device saving while account deletion is blocked', async () => {
+  for (const blocked of [
+    { ...preview, blockedReason: 'last-owner' },
+    { ...preview, blockedReason: 'inconsistent-ownership', outcome: null },
+  ]) {
+    const screen = deletionScreen({ platform: 'ios', initial: blocked });
+    screen.setRestorePause(async (publish) => publish(true));
+    screen.render();
+    await screen.read();
+    assert.deepEqual(screen.clearedGenerations, []);
+
+    screen.render()('Button', 'Check deletion status').onPress();
+    await screen.read();
+    await new Promise(setImmediate);
+
+    assert.deepEqual(screen.clearedGenerations, ['reader']);
+    assert.equal(screen.render()('Button', 'Check deletion status'), undefined);
+    assert.equal(screen.render()('Field'), undefined);
+    assert.equal(screen.writes.length, 0);
   }
 });
 

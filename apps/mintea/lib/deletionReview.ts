@@ -11,6 +11,17 @@ export const deletionBlocked = {
   'inconsistent-ownership': 'Mintea couldn’t confirm which records belong to you. Deletion is paused. Ask Mintea support for a private ownership review.',
 } satisfies Record<NonNullable<DeleteAccountPreview['blockedReason']>, string>;
 
+function isDeletionOutcome(outcome: DeleteAccountPreview['outcome']) {
+  return outcome === 'left-household' || outcome === 'household-deleted';
+}
+
+function hasReviewedDeletionDetails(preview: DeleteAccountPreview) {
+  return typeof preview.reviewRevision === 'string' && preview.reviewRevision.length === 64
+    && /^[0-9a-f]{64}$/.test(preview.reviewRevision)
+    && Number.isSafeInteger(preview.ownedAccounts) && preview.ownedAccounts >= 0
+    && Number.isSafeInteger(preview.connections) && preview.connections >= 0;
+}
+
 export function canConfirmDeletion(
   preview: DeleteAccountPreview | undefined,
   confirmation: string,
@@ -18,12 +29,15 @@ export function canConfirmDeletion(
 ) {
   return confirmation === 'DELETE' && preview?.blockedReason === null
     && typeof preview.inProgress === 'boolean'
-    && typeof preview.reviewRevision === 'string' && preview.reviewRevision.length === 64
-    && /^[0-9a-f]{64}$/.test(preview.reviewRevision)
     && (!resumeOnly || preview.inProgress === true)
-    && (preview.outcome === 'left-household' || preview.outcome === 'household-deleted')
-    && Number.isSafeInteger(preview.ownedAccounts) && preview.ownedAccounts >= 0
-    && Number.isSafeInteger(preview.connections) && preview.connections >= 0;
+    && isDeletionOutcome(preview.outcome) && hasReviewedDeletionDetails(preview);
+}
+
+export function canResumeDevicePlanSaving(preview: DeleteAccountPreview | undefined) {
+  if (preview?.inProgress !== false || !hasReviewedDeletionDetails(preview)) return false;
+  if (preview.blockedReason === null) return isDeletionOutcome(preview.outcome);
+  return typeof preview.blockedReason === 'string' && Object.hasOwn(deletionBlocked, preview.blockedReason)
+    && (preview.outcome === null || isDeletionOutcome(preview.outcome));
 }
 
 export function deletionScopeMatches(reviewed: DeleteAccountPreview, fresh: DeleteAccountPreview) {

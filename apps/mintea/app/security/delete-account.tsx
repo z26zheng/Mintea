@@ -10,7 +10,7 @@ import { Switch } from '../../components/Switch';
 import { settingsAccountDeletionKey } from '../../components/settings/settingsMutations';
 import { Button, Card, ErrorNotice, Field, ModalHeader, Screen } from '../../components/ui';
 import { useAuth } from '../../lib/auth';
-import { canConfirmDeletion, deletionBlocked, deletionScopeMatches } from '../../lib/deletionReview';
+import { canConfirmDeletion, canResumeDevicePlanSaving, deletionBlocked, deletionScopeMatches } from '../../lib/deletionReview';
 import { withRequestDeadline } from '../../lib/requestDeadline';
 import { useRouteModal } from '../../lib/routeModal';
 import { useDismiss } from '../../lib/useDismiss';
@@ -378,8 +378,8 @@ function DeletionReview({ resumeOnly, currentAuth, trackDeviceDeletion, deviceDe
       const stillCurrent = () => sameSessionScope() && active.current && !submitting.current &&
         queries.getQueryState(reviewKey) === state;
       if (!stillCurrent() || state?.fetchStatus !== 'idle' || state.status !== 'success' || state.isInvalidated ||
-          !state.data || state.data === previous || state.data.pauseUnreadable || state.data.preview.inProgress !== false ||
-          !canConfirmDeletion(state.data.preview, 'DELETE')) return;
+          !state.data || state.data === previous || state.data.pauseUnreadable ||
+          !canResumeDevicePlanSaving(state.data.preview)) return;
       // Only a deliberate new server check can resume device saving. A refetch
       // on error, tab change or sign-out is insufficient.
       if (generation) {
