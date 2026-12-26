@@ -4,12 +4,15 @@ import { randomUUID } from 'node:crypto';
 const originalCategoryName = 'Fictional reviewed suggestion category';
 const renamedCategory = 'Fictional renamed suggestion category';
 
-// Pause the rename after it has acquired the category row lock. The
-// competing Save has to wait on the row, then check its evidence again.
+// Pause the rename after it locks its category and group removal after it
+// locks its groups, before it updates the categories. Save must return
+// while each competing transaction still holds its lock.
 export const categorySuggestionFixtureSql = `
   create trigger qa_pause_reviewed_suggestion_category_rename after update of name on public.categories
     for each row when (old.name = '${originalCategoryName}' and old.name is distinct from new.name)
     execute function public.qa_pause_capture_visibility_change();
+  create trigger qa_pause_reviewed_suggestion_group_removal before update of group_id on public.categories
+    for each statement execute function public.qa_pause_capture_visibility_change();
 `;
 
 function data(result) {
@@ -17,10 +20,13 @@ function data(result) {
   return result.data;
 }
 
-export async function checkReviewedCategorySuggestions({ client, readers, service, householdId, category,
+export async function checkReviewedCategorySuggestions({ client, readers, service, householdId, category, createCategoryGroup, deleteCategoryGroup,
   readEditor, saveEditor, setGate, waitForLock, signal }) {
   const owner = client(readers.owner);
-  const choice = await category(originalCategoryName);
+  const group = (name) => createCategoryGroup(owner, { householdId, name, type: 'expense' });
+  const originalGroup = await group('Fictional source suggestion group');
+  const destinationGroup = await group('Fictional destination suggestion group');
+  const choice = await category(originalCategoryName, originalGroup.id);
   const item = data(await service.from('plaid_items').insert({
     household_id: householdId, owner_user_id: readers.owner.id, plaid_environment: 'sandbox',
     plaid_item_id: 'fictional-reviewed-suggestion-item', institution_name: 'Fictional suggestion bank',
@@ -72,31 +78,41 @@ export async function checkReviewedCategorySuggestions({ client, readers, servic
     await assert.rejects(saveEditor(reader, snapshot, patchFor(opening)), { code: '40001' });
   }
 
-  await setGate(true);
-  const renaming = service.from('categories').update({ name: renamedCategory }).eq('id', choice.id)
-    .select('id, name').single().abortSignal(signal).then((result) => result);
-  let saving;
-  try {
-    await waitForLock('held', 'The fixture category rename did not hold its row');
-    saving = saveEditor(owner, snapshot, patchFor(opening)).then(
-      (value) => ({ value }),
-      (error) => ({ error }),
-    );
-    await waitForLock('rowBlocked', 'The reviewed suggestion save did not wait for the locked category');
-  } finally {
-    if (!signal.aborted) await setGate(false);
+  const staleSuggestion = { code: '40001', message: /category suggestion changed/ };
+  async function changeCatalogWhileSaving(write, review, message) {
+    await setGate(true);
+    const changing = write().then((value) => ({ value }), (error) => ({ error }));
+    try {
+      await waitForLock('held', message);
+      await assert.rejects(saveEditor(owner, snapshot, patchFor(review)), staleSuggestion);
+      assert.deepEqual((await readEditor(owner, targetId)).transaction, snapshot.transaction);
+    } finally {
+      if (!signal.aborted) await setGate(false);
+      await changing;
+    }
+    const { value, error } = await changing;
+    assert.ifError(error);
+    return value;
   }
-  assert.deepEqual(data(await renaming), { id: choice.id, name: renamedCategory });
-  const rejected = await saving;
-  assert.equal(rejected.error?.code, '40001');
-  assert.match(rejected.error.message, /category suggestion changed/);
-  assert.deepEqual((await readEditor(owner, targetId)).transaction, snapshot.transaction);
+  const renamed = await changeCatalogWhileSaving(async () => data(await service.from('categories')
+    .update({ name: renamedCategory }).eq('id', choice.id).select('id, name').single().abortSignal(signal)),
+  opening, 'The fixture category rename did not hold its row');
+  assert.deepEqual(renamed, { id: choice.id, name: renamedCategory });
+
+  const [beforeGroupRemoval] = await lookup(owner);
+  assert.notEqual(beforeGroupRemoval.review_stamp, opening.review_stamp);
+  const moved = await changeCatalogWhileSaving(() => deleteCategoryGroup(owner, originalGroup, destinationGroup.id, 1),
+    beforeGroupRemoval, 'The reviewed category group removal did not hold its source group');
+  assert.equal(moved, 1);
+  assert.deepEqual(data(await owner.from('category_groups').select('id').eq('id', originalGroup.id)), []);
+  assert.equal(data(await owner.from('categories').select('group_id').eq('id', choice.id).single()).group_id, destinationGroup.id);
+  await assert.rejects(saveEditor(owner, snapshot, patchFor(beforeGroupRemoval)), staleSuggestion);
 
   const [updated] = await lookup(owner);
   assert.equal(updated.category_id, opening.category_id);
   assert.equal(updated.category_name, renamedCategory);
   assert.equal(updated.correction_count, opening.correction_count);
-  assert.notEqual(updated.review_stamp, opening.review_stamp);
+  assert.notEqual(updated.review_stamp, beforeGroupRemoval.review_stamp);
   const applied = await saveEditor(owner, snapshot, patchFor(updated));
   const { updated_at: originalRevision, ...original } = snapshot.transaction;
   const { updated_at: appliedRevision, ...changed } = applied.transaction;
@@ -111,5 +127,5 @@ export async function checkReviewedCategorySuggestions({ client, readers, servic
   assert.notEqual(undoneRevision, appliedRevision);
   assert.deepEqual(restored, original);
   assert.deepEqual(await corrections(), [...evidenceIds].sort());
-  console.log('Passed private category suggestion review, stale Save after a locked category rename, and acceptance and Undo without new correction evidence.');
+  console.log('Passed private category suggestions, stale Save during category rename and group removal, and acceptance and Undo without new correction evidence.');
 }

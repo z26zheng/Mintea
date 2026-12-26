@@ -82,6 +82,8 @@ const deletionRecoveryRelease = '20261226231500';
 const deletionRecoveryMigration = 'supabase/migrations/20261226231500_fence_interrupted_native_account_deletion.sql';
 const subscriptionTransferEvidenceRelease = '20261226233000';
 const subscriptionTransferEvidenceMigration = 'supabase/migrations/20261226233000_exclude_transfers_from_subscription_evidence.sql';
+const suggestionLockRelease = '20261227001000';
+const suggestionLockMigration = 'supabase/migrations/20261227001000_reject_busy_category_suggestions.sql';
 const deletionRecoveryRpc = 'public.recover_native_account_deletion(uuid)';
 const depositoryOverlapRpc = 'mintea_statement_import.depository_credit_overlap_candidates(uuid,uuid,text,date,date)';
 const simplefinReceiptMigration = 'supabase/migrations/20261226130500_check_simplefin_import_receipt.sql';
@@ -222,7 +224,7 @@ const activityTimestamp = 'public.activity_recorded_at(public.transactions)';
 const activityPurchase = 'public.activity_purchase_id(public.transactions)';
 
 test('web promotion verifies the exact schema and all client endpoints without sending a user session', async () => {
-  assert.equal(release, subscriptionTransferEvidenceRelease);
+  assert.equal(release, suggestionLockRelease);
   const observed = [];
   const request = async (url, options) => {
     assert.equal(options.redirect, 'error');
@@ -267,7 +269,7 @@ test('web promotion verifies the exact schema and all client endpoints without s
     renewalRelease + '@' + revision, receiptUploadRelease + '@' + revision, deskRelease + '@' + revision, activationRelease + '@' + revision,
     literalSearchRelease + '@' + revision, confirmationRelease + '@' + revision, appleCardRelease + '@' + revision,
     finalChargeRelease + '@' + revision, lateCardRelease + '@' + revision, walletPaymentRelease + '@' + revision, savingsQueueRelease + '@' + revision,
-    suggestionRelease + '@' + revision, deletionRecoveryRelease + '@' + revision,
+    suggestionRelease + '@' + revision, deletionRecoveryRelease + '@' + revision, subscriptionTransferEvidenceRelease + '@' + revision,
     environmentMergeRelease + '@' + revision, playbookRelease + '@' + revision, returnChecksRelease + '@' + revision,
     recentMatchRelease + '@' + revision, plannedUndoRelease + '@' + revision,
     chargeReadRelease + '@' + revision, savingsAttentionRelease + '@' + revision, publicationRelease + '@' + revision,
@@ -442,7 +444,8 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
       assert.ok(args.at(-1).includes(mergeEnvironmentPreview));
       for (const marker of [playbookRelease, returnChecksRelease, recentMatchRelease, plannedUndoRelease, chargeReadRelease,
         savingsAttentionRelease, publicationRelease, simplefinPostingRelease, simplefinReceiptRelease, simplefinRecheckRelease,
-        simplefinLedgerLockRelease, versionedUndoRelease, scheduleReviewRelease, plannedOutcomeRelease, rateRelease, suggestionRelease]) {
+        simplefinLedgerLockRelease, versionedUndoRelease, scheduleReviewRelease, plannedOutcomeRelease, rateRelease, suggestionRelease,
+        suggestionLockRelease]) {
         assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${marker}'`));
       }
       assert.ok(args.at(-1).includes('bill_concierge.revise_provider_scope()'));
@@ -959,7 +962,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         // New RPCs keep the prior contract until their release step confirms
         // the complete set and required permissions.
-        const expected = step >= subscriptionTransferEvidenceRelease ? subscriptionTransferEvidenceRelease
+        const expected = step >= suggestionLockRelease ? suggestionLockRelease
+          : step >= subscriptionTransferEvidenceRelease ? subscriptionTransferEvidenceRelease
           : step >= deletionRecoveryRelease ? deletionRecoveryRelease
           : step >= depositoryCreditEvidenceRelease ? depositoryCreditEvidenceRelease
           : step >= depositoryOverlapRelease ? depositoryOverlapRelease
@@ -1129,6 +1133,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           [depositoryOverlapRelease, depositoryCreditEvidenceMigration, suggestionRelease],
           [depositoryCreditEvidenceRelease, deletionRecoveryMigration, depositoryOverlapRelease],
           [deletionRecoveryRelease, subscriptionTransferEvidenceMigration, depositoryCreditEvidenceRelease],
+          [subscriptionTransferEvidenceRelease, suggestionLockMigration, deletionRecoveryRelease],
         ];
         const upgrade = upgrades.find(([current]) => current === step);
         if (upgrade) {
@@ -1763,6 +1768,7 @@ $$;
     for (const drift of [
       "delete from supabase_migrations.schema_migrations where version = '20261224050000'",
       `delete from supabase_migrations.schema_migrations where version = '${suggestionRelease}'`,
+      `delete from supabase_migrations.schema_migrations where version = '${suggestionLockRelease}'`,
       'alter table public.transaction_category_corrections disable row level security',
       'grant select (user_id) on public.transaction_category_corrections to authenticated',
       'grant insert on public.transaction_category_corrections to anon',
@@ -1779,6 +1785,10 @@ $$;
       `do $drift$ begin
         execute replace(pg_get_functiondef('${reviewedEditWrite}'::regprocedure),
           'suggestion.review_stamp = reviewed_suggestion.review_stamp', 'true');
+      end; $drift$`,
+      `do $drift$ begin
+        execute replace(pg_get_functiondef('${reviewedEditWrite}'::regprocedure),
+          'for share of category, bucket nowait', 'for share of category, bucket');
       end; $drift$`,
       ...editRpcs.flatMap((rpc) => [
         `drop function ${rpc}`,
