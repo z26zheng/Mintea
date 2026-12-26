@@ -2762,19 +2762,25 @@ test('the signed-in web welcome header links directly to Profile and keeps the d
 
 test('Home keeps an interrupted browser sign-out visible and sends the reader back to the gated app', () => {
   const LandingPage = loadLanding();
-  const auth = { session: {}, verificationExit: 'failed' };
+  const auth = { session: {}, verificationExit: 'failed', isSigningOut: false };
   const { default: Home } = loadRoute('app/index.tsx', {
     '../lib/webAuthStartup': { canShowWelcomeWhileOpening: unexpected }, '../components/BrandMark': { MinteaMark: unexpected },
     '../components/auth/VerificationExit': { PendingVerification: unexpected },
     'expo-router': { Redirect: unexpected, useFocusEffect: empty },
     'react-native': { Platform: { OS: 'web' } },
     '../lib/supabase': { isSupabaseConfigured: true },
-    '../lib/auth': { useAuth: () => auth }, '../components/ui': { Loading: unexpected },
+    '../lib/auth': { useAuth: () => auth }, '../components/ui': { Loading: ({ label }) => label },
     '../components/auth/FinishSignIn': { FinishSignIn: unexpected },
     '../components/SetupScreen': { SetupScreen: unexpected },
     '../components/landing/LandingPage': { LandingPage },
   });
   const page = () => renderToStaticMarkup(createElement(Home));
+  auth.isSigningOut = true;
+  assert.equal(page(), 'Signing out…');
+  auth.isSigningOut = false;
+  auth.verificationExit = 'pending';
+  assert.equal(page(), 'Signing out…');
+  auth.verificationExit = 'failed';
   const paused = page();
   assert.match(paused, /role="alert".*You’re still signed in/);
   assert.match(paused, /href="\/dashboard"[^>]*>Finish signing out/);

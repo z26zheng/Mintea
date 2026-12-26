@@ -48,6 +48,10 @@ function AuthGate() {
     );
   }
 
+  if (Platform.OS === 'web' && session && (isSigningOut || verificationExit === 'pending')) {
+    return <Loading label="Signing out…" />;
+  }
+
   // A recovery link produces a valid session, so this check has to come before
   // the session check or the user sails past the password form.
   if (isRecoveringPassword) return <Redirect href="/(auth)/reset-password" />;
