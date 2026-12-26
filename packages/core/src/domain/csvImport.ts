@@ -379,7 +379,8 @@ const statusLabel = /^(?:(?:transaction|posting) )?status\s*[:=]?$/i;
 const currencyLabel = /^(?:(?:account|statement|base|reporting|transaction|amount) )?currency(?: code)?\s*[:=]?$/i;
 const statementCurrencyLabel = /^(?:account|statement|base|reporting) currency\b/i;
 const statusValue = /^(?:pending|unposted|uncleared|processing|authori[sz]ed|posted|cleared|settled|completed?|void(?:ed)?|cancelled|canceled|declined|failed)(?: only)?$/i;
-const pendingSectionTitle = /^(?:only )?(?:pending|unposted|uncleared)(?: only)? transactions?(?: only)?$/i;
+const pendingSectionTitle = /^(?:only )?(?:pending|unposted|uncleared|processing|authori[sz]ed)(?: only)? transactions?(?: only)?$/i;
+const referenceHeader = /^(?:(?:transaction|bank|payment) )?ref(?:erence)?(?: (?:number|no\.?|#|id|code))?$/i;
 
 function statementStatusKind(value: string) {
   const words = value.replace(/[-_]/g, ' ');
@@ -400,7 +401,7 @@ function hasStatementDeclaration(cells: string[], tableHeader: boolean, datedRow
     if (/^(?:(?:transaction|posting) )?status\s*[:=]\s*(?:pending|unposted|uncleared|processing|authori[sz]ed)\b/i.test(value) ||
         /^(?:(?:account|statement|base|reporting|transaction|amount) )?currency(?: code)?\s*[:=]\s*\S/i.test(value)) return true;
     const title = value.replace(/^(?:statement|transactions?|export|report) (?:for )?/i, '').replace(/[-_]/g, ' ');
-    if (/^(?:only )?(?:pending|unposted|uncleared)(?: only)?(?: transactions?)?(?: only)?$/i.test(title) &&
+    if ((pendingSectionTitle.test(title) || /^(?:only )?(?:pending|unposted|uncleared|processing|authori[sz]ed)(?: only)?$/i.test(title)) &&
         (field !== title || /\b(?:only|transactions?)\b/i.test(title))) return true;
   }
 
@@ -442,7 +443,7 @@ function explicitSectionHeading(label: string) {
   return kind === 'section' || (!!qualifier && kind === 'row');
 }
 
-function isStatementSection(row: string[], columns?: ColumnMapping) {
+function isStatementSection(row: string[], columns?: ColumnMapping, headings?: readonly string[]) {
   const dated = columns?.date === undefined ? hasCsvDate(row) : csvDatePattern.test(row[columns.date]?.trim() ?? '');
   const fields = row.map((cell) => cell.trim().replace(/\s+/g, ' '));
   const memoColumns = [columns?.description, columns?.originalDescription];
@@ -479,8 +480,12 @@ function isStatementSection(row: string[], columns?: ColumnMapping) {
       return labelIndex === first && labelIndex === leading && !mappedMemo && hasStatementDeclaration(row, false, true);
     }
 
+    // A bank reference can separate a posting-status label from its value.
+    // Only cross known reference columns. Ordinary prose ends the pair.
+    const scopedStatus = status && /^(?:transaction|posting) /i.test(label);
     const nextValue = fields.findIndex((field, index) => index > labelIndex && field &&
-      !csvDatePattern.test(field) && !hasCsvAmount(field));
+      !csvDatePattern.test(field) && !hasCsvAmount(field) &&
+      (!scopedStatus || !referenceHeader.test(normalizedHeader(headings?.[index] ?? '')) || !!statementStatusKind(field)));
     // Some exports place the mapped status or currency column before the memo.
     const priorMappedValue = (status ? [columns?.status, columns?.pending] : [columns?.currency])
       .find((index) => index !== undefined && index < labelIndex && fields[index]);
@@ -496,8 +501,11 @@ function isStatementSection(row: string[], columns?: ColumnMapping) {
     const accountCurrency = statementCurrencyLabel.test(label);
     if (dated && columns && valueIndex === columns.currency) {
       // A bare "Currency" can be a merchant even on a row with a bad amount.
-      // An account-level label with no transaction amount declares units for the table.
-      return accountCurrency && !hasMappedAmount();
+      // An explicit account-level label can supply units for the entire
+      // table. An unsigned integer here could just be the account reference.
+      const hasMoneyNotation = [columns.amount, columns.debit, columns.credit].some((index) =>
+        index !== undefined && /[^0-9]/.test(fields[index] ?? '') && hasCsvAmount(fields[index] ?? ''));
+      return accountCurrency && (!hasMappedAmount() || !hasMoneyNotation);
     }
     // A leading currency label can put its written-out value in the
     // description column, with a date and numeric reference beside it.
@@ -519,20 +527,35 @@ function hasAlternateStatementSection(line: string, tableDelimiter: string) {
   });
 }
 
+// A date in a separate cell is sometimes a statement's as-of date. Require
+// full column names here, since detectColumns also guesses from memo text.
+function hasTransactionLabels(cells: string[]) {
+  if (cells.length < 3 || !cells.some(cell => /date/i.test(cell) && HEADER_HINTS.date.includes(normalizedHeader(cell)))) return false;
+  const labels = cells.map(normalizedHeader);
+  return labels.some(label => HEADER_HINTS.description.includes(label) || HEADER_HINTS.originalDescription.includes(label)) &&
+    cells.some(cell => matchesCsvAmountHeader(cell, HEADER_HINTS.amount) ||
+      matchesCsvAmountHeader(cell, HEADER_HINTS.debit) || matchesCsvAmountHeader(cell, HEADER_HINTS.credit));
+}
+
+function hasPurchaseFields(row: string[], columns: ColumnMapping) {
+  return [columns.description, columns.originalDescription].some(index => index !== undefined && row[index]?.trim()) &&
+    [columns.amount, columns.debit, columns.credit].some(index => index !== undefined && hasCsvAmount(row[index] ?? ''));
+}
+
 type CsvHeaderReview = ReturnType<typeof parseTransactionCsvFile> & { headerLine: number };
 
 function inspectTransactionCsvHeader(
   text: string,
   parsed?: ReturnType<typeof parseTransactionCsvFile>,
-  firstRowIsHeader = false,
+  mapped?: ColumnMapping,
 ): CsvHeaderReview | { blockedLine: number } | null {
   const source = stripBom(text);
   const physicalLines = source.matchAll(/([^\r\n]*)(?:\r\n?|\n|$)/g);
   // A mapped first row needs no recovery. Still check the rest of the file
   // for another table that would inherit the first one's units or status.
-  let rowIndex = firstRowIsHeader ? 1 : 0;
+  let rowIndex = mapped ? 1 : 0;
   let headerLine = 0;
-  let safePreamble = !firstRowIsHeader;
+  let safePreamble = !mapped;
   let selected: { delimiter: string; columns: ColumnMapping } | undefined;
 
   for (const match of physicalLines) {
@@ -545,9 +568,11 @@ function inspectTransactionCsvHeader(
     // A comma-separated phrase in an unquoted semicolon-delimited memo
     // can resemble a header. Check the selected delimiter before trying others.
     const row = parsed?.grid[rowIndex];
-    if (rowIndex > 0 && row && hasCsvDate(row) && (!safePreamble || !isStatementMetadata(row))) {
-      // Even a short dated row can contain a memo with another delimiter.
-      // Let row review report missing fields and keep looking for later tables.
+    if (rowIndex > 0 && row && (hasCsvDate(row) || (mapped && hasPurchaseFields(row, mapped))) &&
+        (!safePreamble || !isStatementMetadata(row)) && !hasTransactionLabels(row)) {
+      // Even a short row or one without a date can contain a memo that
+      // looks like a header in another delimiter. Section notices still
+      // go through isStatementSection before we offer column mapping.
       safePreamble = false;
       rowIndex++;
       continue;
@@ -569,7 +594,7 @@ function inspectTransactionCsvHeader(
     const headers = interpretations.flatMap(({ delimiter, cells }) => {
       // The mapper tolerates partial header words. A purchase like "Date
       // night" can otherwise turn an ordinary transaction into a heading.
-      if (cells.length < 3 || hasCsvDate(cells)) return [];
+      if (cells.length < 3 || (hasCsvDate(cells) && !hasTransactionLabels(cells))) return [];
       const columns = detectColumns(cells);
       return hasTransactionColumns(columns) ? [{ delimiter, cells, columns }] : [];
     });
@@ -607,7 +632,8 @@ function inspectTransactionCsvHeader(
     // Recovery requires one continuous transaction table. Another header or a
     // section footer must never become a silently skipped transaction row.
     for (const row of grid.slice(index + 1)) {
-      if (row.length !== width || !csvDatePattern.test(row[columns.date!]!.trim()) || isStatementSection(row, columns)) return blocked;
+      if (row.length !== width || !csvDatePattern.test(row[columns.date!]!.trim()) ||
+          hasTransactionLabels(row) || isStatementSection(row, columns, grid[index])) return blocked;
     }
     return { grid: grid.slice(index), lines: lines.slice(index), delimiter, headerLine };
   } catch {
@@ -634,7 +660,7 @@ export function parseTransactionCsvForReview(text: string): ReturnType<typeof pa
   const columns = firstHeader && detectColumns(firstHeader);
   const firstRowIsHeader = !!columns && !!firstHeader && !hasStatementDeclaration(firstHeader, true) &&
     !importColumnProblem(columns, firstHeader);
-  const result = inspectTransactionCsvHeader(text, csv, firstRowIsHeader);
+  const result = inspectTransactionCsvHeader(text, csv, firstRowIsHeader ? columns : undefined);
   if (result && 'blockedLine' in result) {
     throw new Error(`Mintea couldn’t safely use the statement header on line ${result.blockedLine}. Export one table with column names first. Keep currency and pending status in the table.`);
   }
@@ -646,7 +672,7 @@ export function parseTransactionCsvForReview(text: string): ReturnType<typeof pa
       if (!index && firstRowIsHeader) continue;
       const customHeader = index === 0 && !hasCsvDate(row) && !!next && hasCsvDate(next) && !isStatementMetadata(next);
       const section = index === 0 ? isStatementMetadata(row) || hasStatementDeclaration(row, customHeader)
-        : isStatementSection(row, firstRowIsHeader ? columns : undefined);
+        : isStatementSection(row, firstRowIsHeader ? columns : undefined, firstHeader);
       // A dated row in the table's delimiter may contain a quoted or unquoted
       // memo that resembles another delimiter's notice. Read only standalone lines.
       const line = csv.lines[index]!;

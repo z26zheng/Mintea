@@ -3092,6 +3092,24 @@ test('a dated section notice after a custom purchase stops before column mapping
   }
 });
 
+test('ambiguous currency and pending notices never reach preview or initiate an import', async () => {
+  for (const text of [
+    'Date,Description,Amount,Currency\n2026-12-21,Account currency,1234,EUR\n2026-12-22,Tea,-2.50,',
+    'Date,Description,Amount,Reference,Notes\n2026-12-21,Posting status,1234,REF-123,Pending\n2026-12-22,Tea,-2.50,REF-124,',
+    'Date,Description,Amount (USD)\nDate,Description,Amount (EUR),2026-12-21\n2026-12-22,Tea,-2.50',
+    'Processing transactions,December,Checking\nDatum,Text,Betrag\n2026-12-19,Train ticket,-12.80',
+    'Date,Description,Amount\n2026-12-21,Transaction status: Pending,1234\n2026-12-22,Tea,-2.50',
+  ]) {
+    const view = workflow([account], text);
+    await view.show().button('Choose statement file').onPress();
+    const file = view.show();
+    assert.match(file.error?.message ?? '', /Keep currency and pending status/, text);
+    assert.equal(file.columnMapping, undefined);
+    assert.equal(file.button('Preview import'), undefined);
+    assert.deepEqual(view.requests, []);
+  }
+});
+
 test('missing amounts on leading status memos leave the next valid row available for preview', async () => {
   const view = workflow([account], 'Description,Date,Amount\nStatus: Pending,2026-12-20\nRail,2026-12-21,-8.00');
   await view.show().button('Choose statement file').onPress();

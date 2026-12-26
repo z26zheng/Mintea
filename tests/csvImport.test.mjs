@@ -1122,6 +1122,48 @@ test('dated rows cannot hide a later statement header or change the currency of 
   assert.throws(() => parseTransactionCsvForReview(tabular.join('\n')), /statement header on line 3/);
 });
 
+test('a date in an extra header cell cannot hide a switch in currency or debit columns', () => {
+  for (const delimiter of [',', ';', '\t']) {
+    for (const headings of [
+      ['Date', 'Description', 'Amount (EUR)', '2026-12-21'],
+      ['2026-12-21', 'Posted date', 'Payee', 'Debit (GBP)', 'Credit (GBP)'],
+      ['Merchant', '2026-12-21', 'Transaction amount in EUR', 'Date posted'],
+    ]) {
+      for (const start of ['Date,Description,Amount (USD)', 'Datum,Text,Betrag']) {
+        const text = [start, '2026-12-19,Tea,-4.50', headings.join(delimiter), '2026-12-22,Rail,-10.00'].join('\n');
+        assert.throws(() => parseTransactionCsvForReview(text), /statement header on line 3/, text);
+      }
+    }
+  }
+});
+
+test('a header with an as-of date in the first column also stops preamble recovery', () => {
+  const text = ['Account statement', 'Date,Description,Amount,Reference', '2026-12-19,Tea,-4.50,T1',
+    '2026-12-21,Date,Description,Amount (EUR)', '2026-12-22,Rail,-8.90,T2'].join('\n');
+  assert.equal(recoverTransactionCsvHeader(text), null);
+  assert.throws(() => parseTransactionCsvForReview(text), /statement header on line 2/);
+});
+
+test('a missing date on a purchase with header-like text inside its memo remains a row error', () => {
+  for (const delimiter of [';', '\t']) {
+    const text = [
+      ['Date', 'Description', 'Amount'],
+      ['2026-12-19', 'Train', '-5.50'],
+      ['', 'Date night,Description from receipt,Outstanding amount', '-2.00'],
+      ['bad date', 'Date,Description,Amount', '-3.50'],
+      ['2026-12-22', 'Tea', '-4.50'],
+    ].map(row => row.join(delimiter)).join('\n');
+    const csv = parseTransactionCsvForReview(text);
+    const result = buildImportRows(csv.grid, detectColumns(csv.grid[0]), { lines: csv.lines, currency: 'USD' });
+    assert.deepEqual(result.rows.map(row => [row.line, row.amountCents]), [[2, -550], [5, -450]]);
+    assert.deepEqual(result.problems.map(problem => problem.line), [3, 4]);
+    assert.ok(result.problems.every(problem => /date/i.test(problem.reason)));
+    assert.throws(() => parseTransactionCsvForReview(text + '\nDate,Description,Amount (EUR)'), /statement header on line 6/);
+    assert.throws(() => parseTransactionCsvForReview(text + '\n;Posting status: Pending;1234'.replaceAll(';', delimiter)),
+      /details on line 6/);
+  }
+});
+
 test('a later section is detected beyond the recovery limit and outside a multiline purchase', () => {
   const rows = [
     'Datum;Text;Betrag',
@@ -1176,6 +1218,8 @@ test('status or currency declarations cannot be mapped around unfamiliar column 
     'Status,Pending,2026-12-21', 'Account currency,2026-12-21,EUR', 'Account,Checking\nStatus: Processing',
     'Account: Pending only,December,Checking', 'ACCOUNT NAME = Unposted transactions only,December,Checking',
     'Account currency code,EUR,Checking', 'Currency code,Swiss francs,Checking',
+    'Processing transactions,December,Checking', 'Authorized transactions,December,Checking',
+    'Statement for authorised transactions', 'Account: Processing only,December,Checking',
     'Statement currency code: EUR,December,Checking', 'Amount currency code=EUR,December,Checking',
   ]) {
     assert.throws(() => parseTransactionCsvForReview(intro + '\n' + table), /Keep currency and pending status in the table/, intro);
@@ -1292,6 +1336,7 @@ test('date-first section notices are blocked with ordinary, custom, and recovere
       ['2026-12-21', 'Posting status', 'Pending'], ['2026-12-21', 'Statement currency', 'EUR'],
       ['2026-12-21', 'Pending transactions only', '1234'], ['2026-12-21', 'Posting status: Pending', '1234'],
       ['2026-12-21', 'Status: Pending transactions only', '1234'],
+      ['2026-12-21', 'Transaction status: Pending', '1234'], ['2026-12-21', 'Authorised transactions', '1234'],
       ['2026-12-21', 'Statement currency: EUR', '1234'],
       ['2026-12-21', 'Statement currency: Swiss francs', '1234'],
       ['2026-12-21', 'ACCOUNT currency code = 日本円', '1234'],
@@ -1390,6 +1435,27 @@ test('split statement declarations are caught after dates, amounts, or reference
       assert.throws(() => parseTransactionCsvForReview(source), /details on line 2.*Keep currency and pending status/, source);
     }
   }
+});
+
+test('reference columns cannot hide a split status or a currency notice with a numeric reference', () => {
+  for (const [heading, notice, purchase] of [
+    ['Date,Description,Amount,Reference,Notes', '2026-12-21,Posting status,1234,REF-123,Pending', '2026-12-22,Tea,-3.50,REF-124,'],
+    ['Date,Description,Amount,Reference number,Notes', '2026-12-21,Transaction status,1234,AB12,Authorised', '2026-12-22,Tea,-3.50,AB13,'],
+    ['Date,Description,Amount,Currency', '2026-12-21,Account currency,1234,EUR', '2026-12-22,Tea,-3.50,'],
+    ['Currency,Date,Amount,Description', 'CAD,2026-12-21,1234,Statement currency', ',2026-12-22,-3.50,Tea'],
+  ]) {
+    for (const delimiter of [',', ';', '\t']) {
+      const text = [heading, notice, purchase].map(line => line.replaceAll(',', delimiter)).join('\n');
+      assert.throws(() => parseTransactionCsvForReview(text), /details on line 2.*Keep currency/, text);
+      assert.equal(recoverTransactionCsvHeader('Statement\n' + text), null, text);
+    }
+  }
+  const csv = parseTransactionCsvForReview([
+    'Date,Description,Amount,Reference,Notes,Tags',
+    '2026-12-21,Tea,-3.50,REF-123,Posting status,Pending',
+    '2026-12-22,Posting status,-4.50,REF-124,See receipt,Pending',
+  ].join('\n'));
+  assert.equal(buildImportRows(csv.grid, detectColumns(csv.grid[0]), { currency: 'USD' }).rows.length, 2);
 });
 
 test('a leading currency label with a written-out value cannot become a mapped purchase', () => {
