@@ -4,9 +4,10 @@ import { Component } from 'react';
 import test from 'node:test';
 import ts from 'typescript';
 
-import { ReportingTimeZoneError, reportingTimestampFormatter, tryToIsoDateInTimeZone } from '../packages/core/src/domain/dates.ts';
+import { formatFullDate, formatShortDate, ReportingTimeZoneError, reportingTimestampFormatter, tryToIsoDateInTimeZone } from '../packages/core/src/domain/dates.ts';
 import { addBillDays } from '../packages/core/src/domain/recurring.ts';
 import { parseManualAccountAmount } from '../packages/core/src/domain/manualAccounts.ts';
+import * as statementReconciliation from '../packages/core/src/domain/statementReconciliation.ts';
 import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
 
 function load(file, modules, globals = {}) {
@@ -138,7 +139,7 @@ test('optional timestamps preserve the household date or show that it is unavail
   assert.match(reportingTimestampFormatter('America/Los_Angeles')(instant), /Dec 31, 2025/);
 });
 
-function calendarScreen(file, { withHoldings = false, withDuplicate = false } = {}) {
+function calendarScreen(file, { withHoldings = false, withDuplicate = false, readLedger } = {}) {
   const virtual = (type, props) => ({ type, props });
   const host = new Proxy({}, { get: (_, name) => name });
   const instant = new Date('2027-01-01T03:00:00Z');
@@ -146,11 +147,13 @@ function calendarScreen(file, { withHoldings = false, withDuplicate = false } = 
   const accountList = { data: withDuplicate ? [account, { ...account, id: 'twin' }] : [account], isSuccess: true, isFetchedAfterMount: true };
   const position = { id: 'position', account_id: account.id, currency: 'USD', name: 'Fictional fund' };
   const session = { user: { id: 'viewer' } };
+  const client = {};
   let sessionScope = session;
   const profile = { data: { id: 'viewer', household_id: 'home', timezone: 'America/Los_Angeles' }, isSuccess: true, isFetchedAfterMount: false };
   const reads = [];
   const calls = [];
   const layouts = [];
+  const effects = [];
   let focus;
   const slots = [];
   let slot = 0;
@@ -162,9 +165,19 @@ function calendarScreen(file, { withHoldings = false, withDuplicate = false } = 
       if (!(key in slots)) slots[key] = typeof initial === 'function' ? initial() : initial;
       return [slots[key], (next) => { slots[key] = typeof next === 'function' ? next(slots[key]) : next; }];
     }, useMemo: (read) => read(), useRef: (current) => slots[slot++] ??= { current }, useCallback: (fn) => fn,
-    useEffect: empty, useLayoutEffect: (effect) => layouts.push(effect) },
+    useEffect(effect, deps) {
+      if (!readLedger) return;
+      const key = slot++;
+      const prior = slots[key];
+      if (prior && deps.every((dependency, index) => dependency === prior.deps[index])) return;
+      effects.push(() => {
+        prior?.cleanup?.();
+        slots[key] = { deps, cleanup: effect() };
+      });
+    }, useLayoutEffect: (effect) => layouts.push(effect) },
     'react/jsx-runtime': { jsx: virtual, jsxs: virtual, Fragment: 'Fragment' },
-    'react-native': { ...Object.fromEntries(['Pressable', 'Text', 'ScrollView', 'View'].map((name) => [name, name])), Platform: { OS: 'web' } },
+    'react-native': { ...Object.fromEntries(['Pressable', 'Text', 'ScrollView', 'View'].map((name) => [name, name])), Platform: { OS: 'web' },
+      Keyboard: { dismiss: empty } },
     'react-native-safe-area-context': host,
     'expo-router': { useIsFocused: () => true, useFocusEffect: (callback) => { focus = callback; }, useRouter: () => ({}),
       useLocalSearchParams: () => ({ id: 'test', add: '1', from: '2026-12-01', to: '2026-12-30' }) },
@@ -172,7 +185,8 @@ function calendarScreen(file, { withHoldings = false, withDuplicate = false } = 
       profileQuery: () => ({ queryKey: ['profile'] }), accountsQuery: () => ({ queryKey: ['accounts'] }),
       accountBalanceHistoryQuery: () => ({ queryKey: ['history'] }), recordedBalanceChartSeries: () => [],
       addBillDays, canReconcileManualAccount: () => true, isManualAccountCurrency: () => true, isInvestmentReturnAccount: () => true,
-      isStatementDate: () => false, parseManualAccountAmount, firstInvalidAddressField: () => null,
+      isStatementDate: (date) => !!readLedger && /^\d{4}-\d{2}-\d{2}$/.test(date), parseManualAccountAmount, firstInvalidAddressField: () => null,
+      ...statementReconciliation, readStatementLedger: readLedger, formatFullDate, formatShortDate,
       parsePropertyMeasurement: () => 0, PROPERTY_TYPES: [], queryKeys: { profile: ['profile'], accounts: ['accounts'] },
       summarizeInvestmentHoldings: (_accounts, _holdings, _currency, date) => {
         calls.push(['valuation', date]);
@@ -195,7 +209,7 @@ function calendarScreen(file, { withHoldings = false, withDuplicate = false } = 
       },
       useQueryClient: () => ({}), useMutation: () => ({ mutate: (...args) => calls.push(['write', ...args]), reset: empty }),
     },
-    '../../lib/auth': { useAuth: () => ({ session, client: {}, mfaStatus: 'ready', queryViewer: session.user.id, sessionScope,
+    '../../lib/auth': { useAuth: () => ({ session, client, mfaStatus: 'ready', queryViewer: session.user.id, sessionScope,
       isCurrentSession: () => true }) },
     '../../lib/useReportingDate': { useReportingDate: (zone) => tryToIsoDateInTimeZone(instant, zone) },
     '../../lib/useDismiss': { useDismiss: () => empty }, '../../components/useDraftExit': { useDraftExit: () => ({ confirmReset: (fn) => fn() }) },
@@ -216,7 +230,8 @@ function calendarScreen(file, { withHoldings = false, withDuplicate = false } = 
       './auth': { useAuth: () => ({ queryViewer: 'viewer' }) },
     }),
   };
-  const { default: Screen } = load(file, new Proxy(modules, { get: (object, key) => object[key] ?? host }));
+  const { default: Screen } = load(file, new Proxy(modules, { get: (object, key) => object[key] ?? host }),
+    { requestAnimationFrame: () => 1, cancelAnimationFrame: empty });
   function render() {
     slot = 0;
     reads.length = 0;
@@ -230,6 +245,7 @@ function calendarScreen(file, { withHoldings = false, withDuplicate = false } = 
     }
     visit(Screen());
     layouts.splice(0).forEach((effect) => effect());
+    effects.splice(0).forEach((effect) => effect());
     return (label) => nodes.find(({ type, props }) =>
       typeof label === 'function' ? label(type, props) :
         (props.label ?? props.children?.props?.children ?? props.children ?? type) === label)?.props;
@@ -237,6 +253,41 @@ function calendarScreen(file, { withHoldings = false, withDuplicate = false } = 
   return { accountList, profile, reads, calls, render, focus: () => focus(), setMotionAllowed(value) { motionAllowed = value; },
     changeSessionScope() { sessionScope = { ...session }; } };
 }
+
+test('statement comparison requires confirmation for one hidden duplicate and Undo restores it', async () => {
+  const kept = { id: 'kept', updated_at: 'version', description: 'Book shop', date: '2026-12-15', currency: 'USD',
+    amount_cents: '-5100', is_pending: false, is_hidden: false, transfer_pair_id: null };
+  const extra = { ...kept, id: 'extra', is_hidden: true };
+  const fee = { ...extra, id: 'fee', description: 'Hidden fee', amount_cents: '-500' };
+  let rows = [kept, extra, fee];
+  const screen = calendarScreen('app/account/reconcile.tsx', { readLedger: async () => rows });
+  screen.profile.isFetchedAfterMount = true;
+  screen.render()('Month to date').onPress();
+  screen.render()('Opening balance (USD)').onChangeText('100');
+  screen.render()('Closing balance (USD)').onChangeText('44');
+  const settle = async () => { screen.render(); await new Promise(setImmediate); return screen.render(); };
+  screen.render()('Compare statement').onPress();
+  let view = await settle();
+  assert.ok(view('USD +51.00'));
+  view('Review as duplicate').onPress();
+  view = screen.render();
+  assert.ok(view('USD +51.00'));
+  view('Exclude this duplicate').onPress();
+  view = screen.render();
+  assert.ok(view('The closing balances match.'));
+  view('Undo duplicate exclusion').onPress();
+  view = screen.render();
+  assert.ok(view('USD +51.00'));
+
+  view('Review as duplicate').onPress();
+  screen.render()('Exclude this duplicate').onPress();
+  rows = [kept, { ...extra, updated_at: 'edited' }, fee];
+  screen.render()((type, props) => type === 'Pressable' && props.accessibilityLabel === 'Refresh comparison').onPress();
+  view = await settle();
+  assert.ok(view('USD +51.00'));
+  assert.equal(view('Undo duplicate exclusion'), undefined);
+  assert.ok(view('A previously excluded entry changed or was removed. Review the current activity before excluding it again.'));
+});
 
 test('balance history and reconciliation identify the selected duplicate after checking the household roster', () => {
   for (const [file, title] of [['history', 'Balance history'], ['reconcile', 'Statement reconciliation']]) {

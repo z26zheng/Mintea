@@ -60,7 +60,7 @@ export async function readStatementLedger(
   }
 
   await verifyAccount();
-  const entries = await readPages<StatementLedgerRow & EntryRevision>(ENTRY_FIELDS);
+  const entries = await readPages<StatementLedgerRow>(ENTRY_FIELDS);
   // A second pass over IDs and revisions detects edits, removals and late inserts
   // across pages. Only the first pass supplies amounts for the displayed comparison.
   const versions = await readPages<EntryRevision>('id,updated_at');
