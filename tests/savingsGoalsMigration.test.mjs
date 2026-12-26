@@ -208,7 +208,11 @@ test('goal changes, linked accounts, legacy writes, and scheduled entries preven
       assert.equal(await resolveContributionPlan(db, next, plan, true), true);
       const scheduledGoal = { ...next, revision: next.revision + 1 };
       const scheduled = (await contributionActivity(db, scheduledGoal)).find(({ amount_cents }) => amount_cents === 900);
-      assert.equal(scheduled.can_reverse, true);
+      assert.equal(scheduled.can_reverse, false);
+      await assert.rejects(reverseContribution(db, scheduledGoal, scheduled), { code: '40001' });
+      const planned = (await versionedActivity(db, scheduledGoal)).find(({ id }) => id === scheduled.id);
+      assert.equal(planned.due_on, plan.next_due_on);
+      assert.equal(planned.can_reverse, true);
       await assert.rejects(reverseContribution(db, next, pending), { code: '40001' });
       assert.deepEqual(await unreadContributions(db, next.household_id), [pending]);
       await acknowledge(db, next, pending.id);
