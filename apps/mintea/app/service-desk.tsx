@@ -210,9 +210,10 @@ function DeskWorkspace() {
         (signal) => readBillDeskPublication(client, pending.target, pending.key, command, signal),
         'Checking the publication took too long. Check again.', 15_000, controller);
       if (!isCurrent() || pendingWrite() !== receipt) return;
-      clearRecovery(receipt);
-      setFeedback(published && deskDeadline(state.available_until, Date.now())
-        ? 'Result published for the owner.' : publicationUnconfirmed);
+      const shiftCurrent = deskDeadline(state.available_until, Date.now());
+      // The interrupted write may still commit after this read.
+      if (published || !shiftCurrent) clearRecovery(receipt);
+      setFeedback(published && shiftCurrent ? 'Result published for the owner.' : publicationUnconfirmed);
     } catch (failure) {
       if (!isCurrent()) return;
       showSnapshot(null);
@@ -357,6 +358,7 @@ function DeskWorkspace() {
   }
 
   const retry = recovery?.kind === 'case' && snapshot ? matchingCase(recovery, snapshot, now) : undefined;
+  const receiptRecovery = recovery?.kind === 'case' && recovery.receiptOnly ? recovery : null;
   function leaveRetry(write: CaseWrite) {
     if (!canUseDesk() || pendingWrite() !== write || action.current || load.current) return;
     clearRecovery(write);
@@ -366,6 +368,16 @@ function DeskWorkspace() {
   function retryCase(write: CaseWrite) {
     if (pendingWrite() !== write || !desk.current || load.current || !matchingCase(write, desk.current, Date.now())) return;
     submitCase(write);
+  }
+  function stopChecking(write: CaseWrite) {
+    if (!canUseDesk() || pendingWrite() !== write || action.current) return;
+    clearRecovery(write);
+    const reading = load.current;
+    load.current = null;
+    reading?.abort();
+    setRefreshing(false);
+    setFeedback('Stopped checking. The original update may still arrive.');
+    void refresh();
   }
 
   return (
@@ -404,11 +416,13 @@ function DeskWorkspace() {
                 </>
               ) : (
                 <>
-                  <Text className={detail}>{recovery.kind === 'case' && recovery.receiptOnly
-                    ? 'Check whether the result was published.' : 'Check the current desk before trying again.'}</Text>
-                  <Button label={recovery.kind === 'case' && recovery.receiptOnly ? 'Check publication' : 'Check desk status'}
-                    variant="secondary" className="self-start" loading={refreshing}
-                    disabled={busy} onPress={() => void refresh()} />
+                  <Text className={detail}>{receiptRecovery ? 'Check whether the result was published.' : 'Check the current desk before trying again.'}</Text>
+                  <View className="flex-row flex-wrap gap-2">
+                    <Button label={receiptRecovery ? 'Check publication' : 'Check desk status'}
+                      variant="secondary" loading={refreshing} disabled={busy} onPress={() => void refresh()} />
+                    {receiptRecovery ? <Button label="Stop checking" variant="ghost" disabled={busy}
+                      onPress={() => stopChecking(receiptRecovery)} /> : null}
+                  </View>
                 </>
               )}
             </Card>
