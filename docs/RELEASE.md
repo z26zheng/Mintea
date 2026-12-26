@@ -768,14 +768,21 @@ require separate verification.
 
 ## Rehearsal and verification
 
-The latest local rehearsal applied 264 migrations on a clean database.
+The latest local rehearsal applied 266 migrations on a clean database.
 The encrypted restore test recovered a fictional 22-record Family installation
-and upgraded it to 267 records. All 32 PostgreSQL and PostgREST ledger
+in a separate cluster and upgraded it to 269 records. All 32 PostgreSQL and PostgREST ledger
 checks passed. The cases include provider approval expiring under lock,
-a saved final charge checked from another session, a stale duplicate
-check and concurrent attempts to undo one scheduled
+a final charge checked and renamed in another session, rejected recurring
+or pre-cancellation edits, a stale duplicate check and concurrent attempts to undo one scheduled
 deposit after a lost reply. The deletion suite verified six scenarios.
 These checks leave the hosted database unchanged.
+
+The December 26 [hosted preflight](https://github.com/z26zheng/Mintea/actions/runs/51937499950)
+found 22 migration records through `20260809000600`, including the three
+historical Family versions. No completed managed backup was reported.
+A separate [main run](https://github.com/z26zheng/Mintea/actions/runs/51940143148)
+also completed read-only checks. Verify a hosted recovery point, a restore
+and coverage of writes made after that snapshot before starting the upgrade.
 
 On December 26 a disposable PostgreSQL 17.12 instance with the 22-record
 Family preview history passed the dry run and a full push using Supabase

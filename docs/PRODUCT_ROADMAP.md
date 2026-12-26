@@ -339,6 +339,12 @@ freezes and fraud alerts. A simulator review cannot authorize a verification
 text when the credit test provider changes. In-app bureau pulls remain
 restricted to fictional tests. [Credit center](CREDIT_CENTER.md)
 
+**Check the last bill after cancellation.** A detected monthly payment that
+doesn’t renew stays available for 14 days as **Renewal unconfirmed**. Open
+**Find cancellation steps** to identify the biller, check the last payment
+or prepare a request. A final charge linked to a recorded cancellation
+stays a one-time bill even when edited elsewhere. [Bills and subscriptions](roadmap/P4-recurring-bills.md#record-a-cancellation)
+
 **Keep service permissions current.** [Concierge requests](ASSISTED_BILLS.md)
 require current provider approval and separate owner consent. Removing
 a goal waits for outstanding [Dwolla Sandbox return checks](AUTOMATED_SAVINGS.md).
@@ -351,8 +357,8 @@ currency warning above a recognizable header requires a fresh export.
 [Statement import](roadmap/P8-connectivity.md#review-a-bank-statement)
 
 The release contains 266 migrations plus three earlier records on a Family
-preview installation. A local encrypted restore and upgrade reached 267
-records from 22. The previous PostgreSQL 17.12 rehearsal reached 262 records. It preserved balances, transactions, property
+preview installation. A separate local database restored an encrypted
+22-record Family fixture and upgraded it to 269 records. The previous PostgreSQL 17.12 rehearsal reached 262 records. It preserved balances, transactions, property
 details, household membership and Family history. The earlier 258-migration
 rehearsal passed 25 schema checks, 29 ledger checks and 61 local API scenarios.
 In WebKit, retrying a lost upload reply reused its original request. A

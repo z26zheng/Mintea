@@ -49,12 +49,25 @@ the credit entry available for date review.
 
 ### Current release candidate
 
+In a local browser with two fictional households, switching accounts
+cleared all three open views at 320, 390 and 667 pixels. The next login
+showed only the second household’s balance and activity. At 200% zoom the
+Profile shortcut and both session actions remained accessible. A daily
+chart with 92 readings let the keyboard reach the previous day, the first
+day and the latest day. The Overview shortcut for a December 29 bill
+moved focus to that date in the agenda. A failed sign-in link offered
+sign-in and an expired recovery link reached the reset form.
+
 The development build passed 32 PostgreSQL and PostgREST ledger checks and
-six account-deletion checks at contract `20261226083000`. The final charge
+six account-deletion checks at contract `20261226102500`. A separate local
+cluster restored a fictional encrypted 22-record Family database and upgraded
+it to 269 records. The final charge
 check returned the saved bill after a lost reply and a duplicate attempt.
 It rejected a stale review, another reader and a hidden account on either
 bill. Deleting the charge allowed a new review and preserved the old request
-as used. [Subscription cancellation](roadmap/P4-recurring-bills.md#record-a-cancellation)
+as used. A second session could rename the bill and choose the cancellation
+date. The database rejected changing it to monthly, scheduling it earlier
+or erasing its original cutoff. [Subscription cancellation](roadmap/P4-recurring-bills.md#record-a-cancellation)
 
 Two readers
 acting as the same owner undid the same scheduled deposit while another
