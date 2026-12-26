@@ -934,6 +934,39 @@ slot. Production requires separate business verification and new enrollments.
 Live reads require mutual TLS and an approved provider tenant. The local
 test uses fictional data and mocked transport.
 
+The Sandbox enrollment handoff issues a five-minute nonce tied to the
+authenticated owner and session. A callback can omit `environment`, as in
+the documented Connect example. The signed message always includes
+`sandbox`, and an explicit conflicting environment is rejected. The
+server verifies the signature against its provisioned key and atomically
+consumes the nonce before checking only the reviewed checking account’s
+metadata. The handoff returns a boolean and leaves transaction and balance
+reads to their own workflows.
+[Connect guide](https://teller.io/docs/guides/connect/) · [Handoff library](../../scripts/bank-feed/teller-enrollment.ts)
+
+The standalone PostgreSQL store keeps one active challenge per owner and
+session. It stores the nonce digest and a keyed digest of the owner/session
+binding. Consumption deletes the matching row and checks expiry in the same
+database operation. Run the setup as an operator in a dedicated Sandbox
+rehearsal database. Grant `mintea_teller_challenge_store` only to the
+authenticated server runtime, and supply one private binding key of at least
+32 bytes to all its instances. Issuance clears expired records in batches of
+up to 128. Invoke `pruneExpired()` periodically on idle installations to
+clear expired rows between enrollments.
+[Challenge store](../../scripts/bank-feed/teller-challenge-store.ts) · [Operator SQL](../../scripts/bank-feed/teller-challenge-store.sql)
+
+A hosted integration still needs the authenticated route, deployment of
+the private store and its cleanup schedule, verified conversion from Teller’s
+wire signature to raw Ed25519 bytes, and an approved Sandbox transport with
+mutual TLS. The fixtures use fictional account data, synthetic keys and a mock
+transport. Tenant verification and a browser Connect check belong to the
+hosted rehearsal.
+[Enrollment fixture](../../tests/tellerEnrollment.test.mjs)
+
+```sh
+node --experimental-strip-types --test tests/tellerChallengeStore.test.mjs
+```
+
 The [fictional Teller evidence check](../../tests/fixtures/bank-feed/teller-evidence.ts)
 takes an injected mock transport and independently specified withdrawal and
 deposit IDs, dates and absolute cent amounts. It requests one row per page
