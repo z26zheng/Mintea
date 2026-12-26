@@ -2,10 +2,11 @@ import type { ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
 import { Text, View } from 'react-native';
-import { plaidItemsQuery } from '@mintea/core';
+import { fetchPlaidItems, queryKeys } from '@mintea/core';
 
 import { useAuth } from '../../lib/auth';
 import { bankConnectionIntent, bankConnectionsHref } from '../../lib/bankConnectionNavigation';
+import { withQueryDeadline } from '../../lib/requestDeadline';
 import { plaidExchangeReviewBusy, usePlaidExchangeReview } from '../../lib/usePlaidConnect';
 import { PlaidConnectOptions } from '../PlaidConnectOptions';
 import { LinkAccountButton } from '../PlaidLink';
@@ -19,11 +20,19 @@ export function FirstBankAction({ householdId, fitContent = false, setupActions 
 }) {
   const { client, session } = useAuth();
   const router = useRouter();
-  const connections = useQuery({ ...plaidItemsQuery(client), refetchOnMount: 'always' });
+  const viewer = session?.user.id;
+  const connections = useQuery({
+    queryKey: [...queryKeys.plaidItems, 'first-account', viewer, householdId],
+    queryFn: ({ signal }) => withQueryDeadline(signal, (current) => fetchPlaidItems(client, current),
+      'Couldn’t check bank connections.'),
+    enabled: !!viewer,
+    refetchOnMount: 'always',
+    retry: false,
+    gcTime: 0,
+  });
   const { review } = usePlaidExchangeReview();
   const savingConnection = plaidExchangeReviewBusy(review);
   const availableSetup = savingConnection ? <PlaidConnectionSaving /> : setupActions;
-  const viewer = session?.user.id;
   const changed = connections.data?.some((item) => item.household_id !== householdId);
 
   // A saved-list refresh (or an existing bank) does not settle a lost Link reply.
@@ -37,11 +46,12 @@ export function FirstBankAction({ householdId, fitContent = false, setupActions 
           ? 'Reconnect to check bank connections.' : 'Couldn’t check bank connections.'}
           {savingConnection ? null : ' You can continue without linking a bank.'}</Text>
         {availableSetup}
-        <Button label="Retry bank connections" variant="ghost" className="self-start" onPress={() => void connections.refetch()} />
+        <Button label="Retry bank connections" variant="ghost" className="self-start" loading={connections.isFetching}
+          onPress={() => void connections.refetch()} />
       </View>
     );
   }
-  const checking = !connections.isSuccess || connections.isFetching || !viewer;
+  const checking = !connections.isSuccess || !connections.isFetchedAfterMount || connections.isFetching || !viewer;
   if (checking || connections.data.some((item) => item.owner_user_id === viewer)) {
     return (
       <View className="gap-3">

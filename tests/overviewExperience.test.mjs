@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import test from 'node:test';
+import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import { createElement, useId } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
@@ -709,12 +710,15 @@ test('Overview and Accounts include file import on first use and remember each o
   assert.deepEqual(routes[4], { pathname: '/(tabs)/budget', params: { fromOverview: '1' } });
 });
 
-test('first-account setup keeps manual and budget actions available while bank access is checked', () => {
+test('first-account setup keeps manual and budget actions available while bank access is checked', async (t) => {
   const actions = new Map();
   const routes = [];
   let retries = 0;
   let windowWidth = 320;
   let bankRead = {};
+  let bankQuery;
+  const requests = [];
+  const client = {};
   let exchangeReview = null;
   const profileDraft = [];
   let draftSlot = 0;
@@ -751,11 +755,20 @@ test('first-account setup keeps manual and budget actions available while bank a
     './ui': { ...ui, Field: (props) => { phoneField = props; return props.label; } },
   });
   const { FirstBankAction } = loadOverview('FirstBankAction.tsx', {
-    '@tanstack/react-query': { useQuery: () => ({ ...bankRead, refetch: () => { retries++; } }) },
-    '@mintea/core': { plaidItemsQuery: () => ({}) },
+    '@tanstack/react-query': { useQuery(options) {
+      bankQuery = options;
+      return { isFetchedAfterMount: true, refetch: () => { retries++; }, ...bankRead };
+    } },
+    '@mintea/core': { queryKeys: { plaidItems: ['plaid-items'] }, fetchPlaidItems: (current, signal) => {
+      assert.equal(current, client);
+      const request = Promise.withResolvers();
+      requests.push({ ...request, signal });
+      return request.promise;
+    } },
     'expo-router': { useRouter: () => router }, 'react-native': { Text: pass, View: pass },
-    '../../lib/auth': { useAuth: () => ({ session: { user: { id: 'self' } } }) },
+    '../../lib/auth': { useAuth: () => ({ client, session: { user: { id: 'self' } } }) },
     '../../lib/bankConnectionNavigation': { bankConnectionsHref, bankConnectionIntent: { clear: empty } },
+    '../../lib/requestDeadline': deadlines,
     '../../lib/usePlaidConnect': { plaidExchangeReviewBusy: (review) => ['exchanging', 'recovering'].includes(review?.phase),
       usePlaidExchangeReview },
     '../PlaidConnectOptions': { PlaidConnectOptions }, '../PlaidLink': { LinkAccountButton }, '../ui': ui,
@@ -798,6 +811,8 @@ test('first-account setup keeps manual and budget actions available while bank a
   assert.deepEqual(routes.at(-1), bankConnectionsHref);
   assert.doesNotMatch(render({ data: [{ household_id: 'old-home', owner_user_id: 'self' }], isSuccess: true }), /Connect a bank with Plaid/);
   const ready = { data: [], isSuccess: true };
+  assert.match(render({ ...ready, isFetchedAfterMount: false }), /Checking bank connections/);
+  assert.doesNotMatch(render({ ...ready, isFetchedAfterMount: false }), /Connect a bank with Plaid|Use a different Plaid profile/);
   assert.match(render(ready), /Add manual account.*Optional\. Read-only sync of balances and transactions\..*Connect a bank with Plaid.*Can’t find your bank\?.*Use a different Plaid profile.*Open Budget/);
   actions.get('Use a different Plaid profile')();
   assert.match(render(ready), /Different Plaid account.*Plaid phone number.*Continue with this number.*Cancel/);
@@ -874,6 +889,33 @@ test('first-account setup keeps manual and budget actions available while bank a
   assert.match(retry, /Skip for now.*Couldn’t check bank connections.*Add manual account.*Import statements.*Retry bank connections/);
   windowWidth = 1260;
   assert.match(renderSetup({ data: [], isSuccess: true }), /Add manual account.*Import statements.*Connect a bank with Plaid.*Add real estate.*Skip for now/);
+
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const queries = new QueryClient();
+  const observer = new QueryObserver(queries, bankQuery);
+  const unsubscribe = observer.subscribe(() => {});
+  t.after(() => { unsubscribe(); queries.clear(); });
+  const renderLive = () => render(observer.getCurrentResult());
+  assert.equal(requests.length, 1);
+  assert.match(renderLive(), /Add manual account.*Import statements.*Checking bank connections/);
+  t.mock.timers.tick(15_000);
+  await new Promise(setImmediate);
+
+  assert.equal(requests[0].signal.aborted, true);
+  assert.match(renderLive(), /Couldn’t check bank connections.*Add manual account.*Import statements.*Retry bank connections/);
+  assert.doesNotMatch(renderLive(), /Connect a bank with Plaid|Use a different Plaid profile/);
+  actions.get('Retry bank connections')();
+  assert.equal(requests.length, 2);
+  requests[1].resolve([{ household_id: 'home', owner_user_id: 'self' }]);
+  await new Promise(setImmediate);
+  assert.match(renderLive(), /Review bank connections/);
+
+  requests[0].resolve([]);
+  await new Promise(setImmediate);
+  assert.match(renderLive(), /Review bank connections/);
+  assert.doesNotMatch(renderLive(), /Connect a bank with Plaid|Use a different Plaid profile/);
+  exchangeReview = { phase: 'unconfirmed' };
+  assert.match(renderLive(), /Review the interrupted link/);
 });
 
 test('Plaid offers a free statement route and gates setup while an exchange saves or needs review', async () => {
