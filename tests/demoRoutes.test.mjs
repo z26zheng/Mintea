@@ -3114,15 +3114,16 @@ function webPreview(section, width = 320, { configured = true, signedIn = false,
   const inline = loadRoute('lib/useInlineFocus.ts', { react, 'react-native': { Platform: platform } });
   const native = {
     Platform: platform, Pressable: Button, ScrollView: pass, useWindowDimensions: () => ({ width, fontScale }),
-    View: ({ children, onKeyUp, role, accessibilityLabel, className, 'aria-live': live }) => {
+    View: ({ children, onKeyUp, role, accessibilityLabel, className, dataSet, 'aria-live': live, 'aria-labelledby': labelledBy }) => {
       if (onKeyUp) keyboard = onKeyUp;
       return createElement(role === 'main' ? 'main' : 'div', {
         'aria-live': live, ...(accessibilityLabel === 'Try a change' ? { className, 'aria-label': accessibilityLabel } : {}),
+        ...(dataSet?.sampleCategoryGrid ? { role, 'aria-labelledby': labelledBy, 'data-sample-category-grid': dataSet.sampleCategoryGrid } : {}),
       }, children);
     },
     Text: ({ children, ref, nativeID, 'aria-level': level }) => {
       if (ref) ref.current = control(children);
-      if (level) return createElement(`h${level}`, null, children);
+      if (level) return createElement(`h${level}`, { id: nativeID }, children);
       return nativeID ? createElement('span', { id: nativeID }, children) : children;
     },
   };
@@ -3662,6 +3663,23 @@ test('web sample calendar filters the agenda and synchronizes bill markers and t
   }
 });
 
+test('web sample category choices keep spending and over-limit status associated with their buttons', () => {
+  const screen = webPreview('review', 390);
+  const markup = screen.render();
+  const headingId = markup.match(/<h2 id="([^"]+)">Choose a category<\/h2>/)?.[1];
+  assert.ok(headingId);
+  assert.ok(markup.includes(`role="group" aria-labelledby="${headingId}" data-sample-category-grid="true"`));
+  const subscriptions = screen.actions.get('Subscriptions');
+  assert.equal(subscriptions.accessibilityRole, 'button');
+  assert.equal(subscriptions['aria-pressed'], false);
+  assert.equal(subscriptions.disabled, false);
+  const [spending, overLimit] = subscriptions['aria-describedby'].split(' ');
+  assert.ok(markup.includes(`<span id="${spending}">$97.41 of $80.00</span>`));
+  assert.ok(markup.includes(`<span id="${overLimit}">Over limit</span>`));
+  const groceries = screen.actions.get('Groceries')['aria-describedby'];
+  assert.ok(markup.includes(`<span id="${groceries}">$429.58 of $550.00</span>`));
+});
+
 test('web sample announces the new category spending when moving a refund without changing total cash flow', () => {
   const screen = webPreview('report');
   screen.render();
@@ -3711,7 +3729,12 @@ test('web demo restores one category and returns to the activity it came from', 
   screen.press('Subscriptions');
   screen.render();
   pressRow('Cove Market, June 20, 2026, Groceries,');
-  assert.match(screen.render(), /Current category · Groceries.*Restore original category \(Uncategorized\)/);
+  const review = screen.render();
+  assert.match(review, /Current category · Groceries.*Restore original category \(Uncategorized\)/);
+  const groceries = screen.actions.get('Groceries');
+  assert.equal(groceries['aria-pressed'], true);
+  assert.equal(groceries.disabled, true);
+  assert.ok(review.includes(`<span id="${groceries['aria-describedby']}">$429.58 of $550.00</span>`));
   assert.equal(screen.actions.get(restoreLabel).variant, 'secondary');
   screen.press(restoreLabel);
   const restored = screen.render();
