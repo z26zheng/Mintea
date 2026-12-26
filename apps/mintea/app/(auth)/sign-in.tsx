@@ -303,7 +303,7 @@ export default function SignIn() {
     if (action?.kind !== 'password') return;
     abortActiveAction();
     clearPassword();
-    focusAfterPasswordCancel.current = !isSignUp && (Platform.OS === 'web' || Platform.OS === 'android');
+    focusAfterPasswordCancel.current = Platform.OS === 'web' || (!isSignUp && Platform.OS === 'android');
     setNotice(isSignUp ? 'Stopped waiting for account setup. If a confirmation email arrives, open it to continue.' : 'Sign-in canceled.');
   }
 

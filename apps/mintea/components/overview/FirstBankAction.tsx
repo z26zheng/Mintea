@@ -1,10 +1,11 @@
-import type { ReactNode } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
 import { Text, View } from 'react-native';
 import { fetchPlaidItems, queryKeys } from '@mintea/core';
 
 import { useAuth } from '../../lib/auth';
+import { useAccountAccess } from '../../lib/accountAccessBoundary';
 import { bankConnectionIntent, bankConnectionsHref } from '../../lib/bankConnectionNavigation';
 import { withQueryDeadline } from '../../lib/requestDeadline';
 import { plaidExchangeReviewBusy, usePlaidExchangeReview } from '../../lib/usePlaidConnect';
@@ -16,7 +17,8 @@ const detail = 'text-sm leading-5 text-ink-600 dark:text-ink-300 web:[overflow-w
 export function FirstBankAction({ householdId, fitContent = false, setupActions }: {
   householdId: string; fitContent?: boolean; setupActions?: ReactNode;
 }) {
-  const { client, session } = useAuth();
+  const { client, session, sessionScope, queryViewer, isSigningOut } = useAuth();
+  const access = useAccountAccess();
   const router = useRouter();
   const viewer = session?.user.id;
   const connections = useQuery({
@@ -32,7 +34,16 @@ export function FirstBankAction({ householdId, fitContent = false, setupActions 
   const savingConnection = plaidExchangeReviewBusy(review);
   const needsReview = !!review && !savingConnection;
   const changed = connections.data?.some((item) => item.household_id !== householdId);
+  const hasOwnConnection = connections.data?.some((item) => item.owner_user_id === viewer);
   const checking = !connections.isSuccess || !connections.isFetchedAfterMount || connections.isFetching || !viewer;
+  const draftScope = useMemo(() => ({}), [access?.monitor, access?.revision, householdId, sessionScope, viewer]);
+  // An in-flight refresh can preserve a draft from the last verified read.
+  // The bank status below still blocks new connections until it completes.
+  const alternateProfileScope = viewer && queryViewer === viewer && !isSigningOut && access?.status === 'ready' &&
+    access.recoveryExit?.scope !== sessionScope && access.monitor.lastVerifiedHousehold() === householdId &&
+    connections.isSuccess && connections.isFetchedAfterMount && !connections.isPlaceholderData && !connections.isPaused &&
+    !changed && !hasOwnConnection && !review
+    ? draftScope : undefined;
 
   // Keep setup controls mounted while the bank slot changes. A saved-list
   // refresh (or an existing bank) does not settle a lost Link reply.
@@ -51,7 +62,7 @@ export function FirstBankAction({ householdId, fitContent = false, setupActions 
     bankStatus = savingConnection ? null : (
       <Text accessibilityLiveRegion="polite" aria-live="polite" className={detail}>Checking bank connections…</Text>
     );
-  } else if (!needsReview && connections.data?.some((item) => item.owner_user_id === viewer)) {
+  } else if (!needsReview && hasOwnConnection) {
     bankStatus = (
       <View className="min-w-0 gap-1.5">
         <Text className={detail}>You have a bank connection. Review it to check whether its accounts finished importing.</Text>
@@ -61,5 +72,5 @@ export function FirstBankAction({ householdId, fitContent = false, setupActions 
     );
   }
   return <PlaidConnectOptions primaryLabel="Connect a bank with Plaid" primaryVariant="secondary"
-    firstSetup={{ actions: needsReview ? undefined : setupActions, fitContent, bankStatus }} />;
+    firstSetup={{ actions: needsReview ? undefined : setupActions, fitContent, bankStatus, alternateProfileScope }} />;
 }

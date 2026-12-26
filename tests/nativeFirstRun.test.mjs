@@ -1618,10 +1618,10 @@ test('native Home is disabled while submitting signup and returns on email confi
 });
 
 test('stopping signup or leaving the form retires the request and clears the password', async () => {
-  for (const departure of ['stop', 'blur']) {
+  for (const [platform, departure] of [['ios', 'stop'], ['ios', 'blur'], ['web', 'stop'], ['web', 'blur']]) {
     const response = Promise.withResolvers();
     let signal;
-    const screen = view('app/(auth)/sign-in.tsx', { params: { mode: 'sign-up' }, auth: {
+    const screen = view('app/(auth)/sign-in.tsx', { platform, params: { mode: 'sign-up' }, auth: {
       signUp: (_email, _password, _invite, _familyReview, current) => { signal = current; return response.promise; },
     } });
     screen.render();
@@ -1631,6 +1631,7 @@ test('stopping signup or leaving the form retires the request and clears the pas
     screen.render();
     const submission = screen.actions.get('Create account').onPress();
     screen.render();
+    screen.focus.length = 0;
     if (departure === 'stop') screen.actions.get('Stop waiting').onPress();
     else screen.blurCurrentRoute();
     assert.equal(signal.aborted, true, departure);
@@ -1638,6 +1639,7 @@ test('stopping signup or leaving the form retires the request and clears the pas
     assert.equal(screen.fields.get('Email address').value, 'new@example.test');
     assert.equal(screen.fields.get('Create password').value, '');
     assert.equal(screen.fields.get('Create password').editable, true);
+    assert.deepEqual(screen.focus, platform === 'web' && departure === 'stop' ? ['Create password'] : []);
     response.resolve({ status: 'confirmation-required' });
     await submission;
     assert.doesNotMatch(screen.render(), /Check your inbox/);
