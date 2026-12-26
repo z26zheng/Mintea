@@ -2245,7 +2245,10 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
             onLayout={({ nativeEvent }) => {
               if (!revealFilters.current) return;
               revealFilters.current = false;
-              const inset = typeof controlsHeight === 'number' ? Math.max(0, Math.min(56, controlsHeight - controlHeight)) : 56;
+              // Show results sits below the panel's border and padding.
+              const panelActionHeight = controlHeight + 9;
+              const roomAboveAction = typeof controlsHeight === 'number' ? controlsHeight - clippedTop - panelActionHeight : 56;
+              const inset = clippedTop + Math.min(56, Math.max(0, roomAboveAction));
               controls.current?.scrollTo({ y: Math.max(0, nativeEvent.layout.y - inset), animated: motionAllowed });
             }}
             style={{ maxHeight: filterHeight }}

@@ -3554,6 +3554,30 @@ test('mobile web lays out Activity above the panned keyboard and restores its he
   assert.equal(find('activity-workspace').style.maxHeight, 266);
   assert.equal(find('activity-controls').style.maxHeight, 186);
 
+  const panelTop = 260;
+  const scrolls = [];
+  find('activity-controls').ref.current = { scrollTo: (position) => scrolls.push(position) };
+  screen.action('Search transactions').props.onFocus();
+  function revealFilterPanel() {
+    screen.action('Transaction filters').props.onPress();
+    screen.render();
+    const showResults = screen.action('Show results');
+    const filterPanel = screen.find(({ type, props }) => type === 'ScrollView' && props.children?.[0] === showResults);
+    filterPanel.props.onLayout({ nativeEvent: { layout: { y: panelTop } } });
+    return panelTop - scrolls.at(-1).y;
+  }
+  assert.equal(revealFilterPanel(), 140, 'align the panel to the visible edge when vertical space is limited');
+  screen.action('Transaction filters').props.onPress();
+  screen.render();
+
+  screen.setWebViewport({ top: 140, width: 390, height: 190 });
+  screen.render();
+  screen.render();
+  const revealedTop = revealFilterPanel();
+  const visibleBottom = find('activity-controls').style.maxHeight;
+  assert.ok(revealedTop >= 140);
+  assert.ok(revealedTop + 9 + 44 <= visibleBottom, 'leave room for panel padding and the full Show results button');
+
   screen.setWebViewport({ top: 0, width: 390, height: 844 });
   screen.render();
   assert.equal(find('activity-workspace').style, undefined);
