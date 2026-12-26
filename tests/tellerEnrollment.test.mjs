@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import test from 'node:test';
 import { createTellerSandboxEnrollment } from '../scripts/bank-feed/teller-enrollment.ts';
+import { createTellerSandboxAccountCheck } from '../scripts/bank-feed/teller-sandbox.ts';
 
 const trustedKey = generateKeyPairSync('ed25519');
 const otherKey = generateKeyPairSync('ed25519');
@@ -150,5 +151,64 @@ test('provider account mismatches or sensitive transport failures leave the chal
     assert.equal(await service.complete(scope, nonce, callback, [signature]), false);
     assert.equal(countTransports(), 1);
     assert.deepEqual(requests, [accountPath]);
+  }
+});
+
+test('opt-in Sandbox HTTP transport sends credentials only for the signed reviewed account', async (context) => {
+  const saved = new Map();
+  const check = createTellerSandboxAccountCheck({
+    signingKey: trustedKey.publicKey,
+    store: {
+      async insert(challenge) { saved.set(challenge.nonce, challenge); },
+      async consume({ ownerId, sessionId, nonce }) {
+        const challenge = saved.get(nonce);
+        if (!challenge || challenge.ownerId !== ownerId || challenge.sessionId !== sessionId) return null;
+        saved.delete(nonce);
+        return challenge;
+      },
+    },
+  });
+  const calls = [];
+  const responses = [Response.json(account), Response.redirect('https://elsewhere.example.test/'), new Error('fixture failure')];
+  context.mock.method(globalThis, 'fetch', async (url, init) => {
+    calls.push({ url, init });
+    const next = responses.shift();
+    if (next instanceof Error) throw next;
+    return next;
+  });
+
+  const nonce = await check.begin(scope, review);
+  const production = { ...callback, environment: 'production' };
+  assert.equal(await check.complete(scope, nonce, callback, [signed(nonce, production)]), false);
+  assert.equal(await check.complete(scope, nonce, production, [signed(nonce)]), false);
+  assert.equal(await check.complete({ ...scope, sessionId: 'another' }, nonce, callback, [signed(nonce)]), false);
+  for (const accessToken of ['other:password', 'áccent', 'two words']) {
+    const bad = { ...callback, accessToken };
+    const rejected = await check.begin(scope, review);
+    assert.equal(await check.complete(scope, rejected, bad, [signed(rejected, bad)]), false);
+  }
+  assert.equal(calls.length, 0);
+  assert.equal(await check.complete(scope, nonce, callback, [signed(nonce)]), true);
+  assert.equal(await check.complete(scope, nonce, callback, [signed(nonce)]), false);
+  assert.equal(calls.length, 1);
+  for (let i = 0; i < 2; i++) {
+    const next = await check.begin(scope, review);
+    assert.equal(await check.complete(scope, next, callback, [signed(next)]), false);
+    assert.equal(await check.complete(scope, next, callback, [signed(next)]), false);
+  }
+  assert.equal(calls.length, 3);
+  for (const { url, init } of calls) {
+    assert.equal(url, 'https://api.teller.io' + accountPath);
+    assert.equal(init.method, 'GET');
+    assert.equal(init.redirect, 'error');
+    assert.equal(init.cache, 'no-store');
+    assert.equal(init.credentials, 'omit');
+    assert.equal(init.referrerPolicy, 'no-referrer');
+    assert.ok(init.signal instanceof AbortSignal);
+    assert.deepEqual(init.headers, {
+      Accept: 'application/json',
+      Authorization: 'Basic ' + Buffer.from(callback.accessToken + ':').toString('base64'),
+    });
+    assert.equal(init.body, undefined);
   }
 });

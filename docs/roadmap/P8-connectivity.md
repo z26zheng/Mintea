@@ -955,12 +955,18 @@ up to 128. Invoke `pruneExpired()` periodically on idle installations to
 clear expired rows between enrollments.
 [Challenge store](../../scripts/bank-feed/teller-challenge-store.ts) · [Operator SQL](../../scripts/bank-feed/teller-challenge-store.sql)
 
+The [opt-in account check](../../scripts/bank-feed/teller-sandbox.ts) sends a
+single authenticated GET to the reviewed account path after signature
+verification and challenge consumption. It refuses redirects and supplies
+no client certificate. [Teller’s authentication guide](https://teller.io/docs/api/authentication/)
+makes client certificates optional in Sandbox and requires them for
+Development and Production. The same API hostname serves all three.
+Tests replace the network with fictional responses.
+
 A hosted integration still needs the authenticated route, deployment of
-the private store and its cleanup schedule, verified conversion from Teller’s
-wire signature to raw Ed25519 bytes, and an approved Sandbox transport with
-mutual TLS. The fixtures use fictional account data, synthetic keys and a mock
-transport. Tenant verification and a browser Connect check belong to the
-hosted rehearsal.
+the private store and its cleanup schedule, confirmed conversion from Teller’s
+wire signature to raw Ed25519 bytes, a verified Sandbox application and a
+browser Connect check. No app builds enable this account check.
 [Enrollment fixture](../../tests/tellerEnrollment.test.mjs)
 
 ```sh
