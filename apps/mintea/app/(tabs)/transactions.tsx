@@ -145,14 +145,27 @@ type AccountActivity = { id: string; close: () => void; back: () => void };
 type Selection = { scope: ActivityScope; key: string; pages: TransactionPage[]; ids: Set<string> };
 type ResultFocusRequest = { key: string; scope: ActivityScope };
 type PagingControl = 'summary' | 'footer';
+type PagingJump = { id: string; attempts: number; retry?: ReturnType<typeof setTimeout>; release?: () => void };
 type ManualPaging = {
   control: PagingControl;
   scope: ActivityScope;
   key: string;
-  pages: number;
+  pages: readonly TransactionPage[];
   rows: number;
   opener: HTMLElement | null;
+  jump?: PagingJump;
 };
+const pagingJumpAttempts = 10;
+const pagingJumpDelay = 100;
+
+function stopPagingFocus(request: ManualPaging | null) {
+  if (!request) return;
+  if (request.jump?.retry !== undefined) clearTimeout(request.jump.retry);
+  request.jump?.release?.();
+  request.jump = undefined;
+  request.opener = null;
+}
+
 type CategoryCheck = { kind: 'check'; action: 'categorize'; requestId: string; skipped: number; scope: ActivityScope };
 type Notice = { message: string; error?: boolean; refresh?: boolean; categoryCheck?: CategoryCheck; scope?: ActivityScope };
 type BulkRequest = CategoryCheck | { kind: 'apply'; operation: LedgerBulkOperation } | { kind: 'undo'; action: LedgerBulkOperation['action']; undoId: string };
@@ -345,6 +358,7 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
   const { width, height, fontScale } = useWindowDimensions();
   const workspaceView = useRef<NativeView>(null);
   const ledgerView = useRef<NativeView>(null);
+  const ledgerList = useRef<Pick<SectionList, 'scrollToLocation' | 'getScrollResponder'>>(null);
   const summaryPagingControl = useRef<NativeView>(null);
   const footerPagingControl = useRef<NativeView>(null);
   const firstAddedRow = useRef<NativeView>(null);
@@ -467,6 +481,7 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
     sceneConnected.current = true;
     return () => {
       sceneConnected.current = false;
+      stopPagingFocus(manualPaging.current);
       manualPaging.current = null;
       editUndoRead.current?.abort();
       cancelPickerHandoff(pendingPickerRevision.current);
@@ -1678,12 +1693,14 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
 
   const currentPaging = manualPaging.current && focused && activityScope && !offline && !overlappingSplits &&
     manualPaging.current.key === selectionKey && sameActivityScope(manualPaging.current.scope, activityScope) &&
+    // An append must keep the loaded prefix. A replacement can change which row is new.
+    manualPaging.current.pages.every((loaded, index) => queryResult?.[index] === loaded) &&
     activityAccessIsCurrent() && isCurrentSession()
     ? manualPaging.current : null;
-  const finishedPaging = currentPaging && page.isSuccess && !page.isFetching &&
-    (queryResult?.length ?? 0) > currentPaging.pages ? currentPaging : null;
+  const finishedPaging = currentPaging && !page.isPlaceholderData && (page.isSuccess || page.isFetchNextPageError) &&
+    (queryResult?.length ?? 0) > currentPaging.pages.length ? currentPaging : null;
   const pagingEnd = finishedPaging && !page.hasNextPage ? finishedPaging.control : null;
-  const firstAddedId = finishedPaging?.opener ? transactions[finishedPaging.rows]?.id : undefined;
+  const firstAdded = finishedPaging?.opener ? transactions[finishedPaging.rows] : undefined;
 
   function loadMoreTransactions(control?: PagingControl) {
     if (offline || latestSearchInput.current.trim() !== search || overlappingSplits || !page.hasNextPage || page.isFetching) return;
@@ -1692,30 +1709,84 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
       const target = control === 'summary' ? summaryPagingControl.current : footerPagingControl.current;
       const node = target as unknown as HTMLElement | null;
       const opener = Platform.OS === 'web' && typeof document !== 'undefined' && node === document.activeElement ? node : null;
+      stopPagingFocus(manualPaging.current);
       manualPaging.current = {
-        control, scope: activityScope, key: selectionKey, pages: queryResult?.length ?? 0, rows: transactions.length, opener,
+        control, scope: activityScope, key: selectionKey, pages: [...(queryResult ?? [])], rows: transactions.length, opener,
       };
     }
     void page.fetchNextPage({ cancelRefetch: false });
   }
 
+  function pagingFocusOpener(request: ManualPaging) {
+    const opener = request.opener;
+    if (!opener || manualPaging.current !== request || !sceneConnected.current ||
+      !isCurrentSession() || !activityAccessIsCurrent() || latestSearchInput.current.trim() !== search ||
+      document.visibilityState !== 'visible') return null;
+    const active = document.activeElement;
+    return !active || active === opener || active === document.body || active === document.documentElement ? opener : null;
+  }
+
+  function approximatePagingLocation({ index, averageItemLength }: { index: number; averageItemLength: number }) {
+    if (!finishedPaging?.jump || !pagingFocusOpener(finishedPaging) || !Number.isFinite(averageItemLength) || averageItemLength <= 0) return;
+    ledgerList.current?.getScrollResponder()?.scrollTo({ y: index * averageItemLength, animated: false });
+  }
+
   useLayoutEffect(() => {
     if (!currentPaging || !sceneConnected.current || !activityAccessIsCurrent() || !isCurrentSession()) {
+      stopPagingFocus(manualPaging.current);
       manualPaging.current = null;
       return;
     }
     if (!finishedPaging) return;
-    const opener = finishedPaging.opener;
-    // Stay on the same control through loading and retry. On success keep
-    // the next keyboard stop near the new rows, including the final page.
-    finishedPaging.opener = null;
-    if (!pagingEnd) manualPaging.current = null;
-    if (!opener || Platform.OS !== 'web') return;
-    const row = firstAddedRow.current as unknown as HTMLElement | null;
-    const nextRow = row?.querySelector('button, [role="button"], [role="checkbox"]');
-    const continuation = finishedPaging.control === 'summary' ? summaryPagingControl.current : footerPagingControl.current;
-    if (!nextRow && !pagingEnd && document.activeElement === opener) return;
-    focusReturnedControl({ opener: nextRow ?? continuation, fallback: () => continuation ?? ledgerView.current, replaceFocus: opener }, document);
+    const request = finishedPaging;
+    function finish() {
+      stopPagingFocus(request);
+      if (!pagingEnd && manualPaging.current === request) manualPaging.current = null;
+    }
+    if (!pagingFocusOpener(request)) { finish(); return; }
+    if (request.jump && request.jump.id !== firstAdded?.id) { finish(); return; }
+    if (request.jump?.retry !== undefined) return;
+
+    const sectionIndex = firstAdded ? sections.findIndex(({ key }) => key === firstAdded.date) : -1;
+    const itemIndex = sections[sectionIndex]?.data.findIndex(({ id }) => id === firstAdded?.id) ?? -1;
+    const jump: PagingJump | undefined = firstAdded && sectionIndex >= 0 && itemIndex >= 0
+      ? request.jump ?? { id: firstAdded.id, attempts: 0 } : undefined;
+    request.jump = jump;
+    function focusNewRow() {
+      const opener = pagingFocusOpener(request);
+      if (!opener) { finish(); return; }
+      const row = firstAddedRow.current as unknown as HTMLElement | null;
+      const action = row?.querySelector('button, [role="button"], [role="checkbox"]');
+      if (action && focusReturnedControl({ opener: action, fallback: () => null, replaceFocus: opener }, document) === 'focused') {
+        finish();
+        return;
+      }
+      const list = ledgerList.current;
+      // A section can be outside the mounted window. After an estimated jump,
+      // give the virtualized list time to measure and mount the target row.
+      if (list && jump && jump.attempts < pagingJumpAttempts) {
+        if (!jump.release) {
+          // A footer can unmount during the scroll. Watch for a later reader
+          // interaction even when focus is temporarily on the document body.
+          const cancel = () => stopPagingFocus(request);
+          const events = ['focusin', 'pointerdown', 'wheel', 'visibilitychange'] as const;
+          for (const event of events) document.addEventListener(event, cancel, true);
+          jump.release = () => { for (const event of events) document.removeEventListener(event, cancel, true); };
+        }
+        jump.attempts++;
+        jump.retry = setTimeout(() => {
+          jump.retry = undefined;
+          focusNewRow();
+        }, pagingJumpDelay);
+        list.scrollToLocation({ sectionIndex, itemIndex, viewPosition: 0.35, animated: false });
+        return;
+      }
+      finish();
+      if (!pagingEnd && document.activeElement === opener) return;
+      const continuation = request.control === 'summary' ? summaryPagingControl.current : footerPagingControl.current;
+      focusReturnedControl({ opener: continuation, fallback: () => ledgerView.current, replaceFocus: opener }, document);
+    }
+    focusNewRow();
   });
 
   function pagingControl(control: PagingControl) {
@@ -1732,7 +1803,7 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
         onBlur={Platform.OS === 'web' ? (event) => {
           const next = (event as unknown as FocusEvent).relatedTarget;
           const request = manualPaging.current;
-          if (request?.control === control && next && next !== document.body && next !== document.documentElement) request.opener = null;
+          if (request?.control === control && next && next !== document.body && next !== document.documentElement) stopPagingFocus(request);
         } : undefined}
         onPress={atEnd ? undefined : () => loadMoreTransactions(control)}
         className={`min-h-11 justify-center rounded-lg px-2 ${atEnd ? '' : 'hover:bg-mint-100 dark:hover:bg-mint-900'} ${FOCUS}`}>
@@ -2455,6 +2526,7 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
             </View>
           ) : queryResult ? (
             <SectionList
+              ref={Platform.OS === 'web' ? (list) => { ledgerList.current = list; } : undefined}
               key={JSON.stringify([workspace, query.queryKey])}
               sections={searchPending ? [] : sections}
               extraData={activeSelection}
@@ -2471,6 +2543,7 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
                 if (!page.isFetchNextPageError) loadMoreTransactions();
               }}
               onEndReachedThreshold={0.4}
+              onScrollToIndexFailed={Platform.OS === 'web' ? approximatePagingLocation : undefined}
               renderSectionHeader={({ section }) => (
                 <View onLayout={isCompact && section.key === firstSection?.key ? ({ nativeEvent }) => measureResult('date', nativeEvent.layout.height) : undefined}
                   className={`flex-row flex-wrap items-baseline justify-between gap-x-3 gap-y-1 ${isCompact
@@ -2497,7 +2570,7 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
                 </View>
               )}
               renderItem={({ item, index, section }) => (
-                <View ref={item.id === firstAddedId ? firstAddedRow : undefined}
+                <View ref={item.id === firstAdded?.id ? firstAddedRow : undefined}
                   onLayout={isCompact && item.id === firstRow?.id ? ({ nativeEvent }) => measureResult('row', nativeEvent.layout.height) : undefined}
                   className={isCompact
                   ? `overflow-hidden border-x border-t border-ink-200 bg-white dark:border-ink-800 dark:bg-ink-900 ${index === 0 ? 'rounded-t-2xl' : ''} ${section?.data.at(-1)?.id === item.id ? 'rounded-b-2xl border-b' : ''}`
