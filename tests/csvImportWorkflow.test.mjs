@@ -48,7 +48,8 @@ const { parseCamtStatement } = loadModule('packages/core/src/domain/camtStatemen
 const { simplefinAccountLabel } = loadModule('apps/mintea/components/SimplefinConnection.tsx', {
   'react/jsx-runtime': {}, react: {}, 'react-native': {}, '@tanstack/react-query': {}, 'expo-router': {}, '@mintea/core': {},
   'expo-constants': { __esModule: true, default: {} },
-  '../lib/auth': {}, '../lib/simplefin': {}, '../lib/requestDeadline': {}, '../lib/useInlineFocus': {}, './PublicResources': {}, './ui': {},
+  '../lib/auth': {}, '../lib/simplefin': {}, '../lib/requestDeadline': {}, '../lib/useInlineFocus': {}, '../lib/theme': {},
+  './PublicResources': {}, './ui': {},
 });
 
 function workflow(accounts = [account], csvText = statement, dimensions = { width: 390, fontScale: 1 }, os = 'web', importSource) {
