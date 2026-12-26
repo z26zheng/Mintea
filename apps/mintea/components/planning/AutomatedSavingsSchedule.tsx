@@ -4,6 +4,7 @@ import {
   type AutomatedSavingsReview, type AutomatedSavingsRule, type AutomatedSavingsSetup, type SavingsContributionCadence,
 } from '@mintea/core';
 
+import { accountLabelKey } from '../../lib/accountDisambiguation';
 import { moveInlineRadio } from '../../lib/choiceKeyboard';
 import { useTheme } from '../../lib/theme';
 import { DateInput } from '../DateInput';
@@ -60,6 +61,13 @@ export function newSavingsSchedule(setup: AutomatedSavingsSetup, previous?: Auto
 }
 
 export function getSavingsSchedule(draft: SavingsScheduleDraft, setup: AutomatedSavingsSetup) {
+  const nameCounts = new Map<string, number>();
+  for (const { name } of setup.sources) {
+    const key = accountLabelKey(name);
+    nameCounts.set(key, (nameCounts.get(key) ?? 0) + 1);
+  }
+  const choices = setup.sources.filter(({ name }) => nameCounts.get(accountLabelKey(name)) === 1);
+  const hasAmbiguousNames = choices.length !== setup.sources.length;
   const { amount, reserve, cap, sourceId, cadence } = draft;
   const amountCents = readPlanMoney(amount);
   const reserveCents = readPlanMoney(reserve);
@@ -72,9 +80,9 @@ export function getSavingsSchedule(draft: SavingsScheduleDraft, setup: Automated
   const endMin = startValid ? startOn : minStart;
   const endLimit = addCalendarDays(endMin, 365);
   const amountValid = amountCents !== null && amountCents >= 1 && amountCents <= 100_000;
-  const sourceValid = setup.sources.some((source) => source.id === sourceId);
+  const source = choices.find((choice) => choice.id === sourceId);
   const errors = {
-    sourceId: sourceValid ? undefined : 'Choose a verified checking account.',
+    sourceId: source ? undefined : 'Choose a verified checking account with a distinct name.',
     amount: amountValid ? undefined : 'Enter $0.01 to $1,000.',
     reserve: reserveCents === null || reserveCents < 2_500 || reserveCents > 10_000_000 ? 'Enter $25 to $100,000.' : undefined,
     cap: capCents === null || capCents < 1 || capCents > 1_000_000 ? 'Enter a maximum total of $0.01 to $10,000.'
@@ -84,7 +92,7 @@ export function getSavingsSchedule(draft: SavingsScheduleDraft, setup: Automated
       : startValid && (endOn < endMin || endOn > endLimit) ? 'Choose an end date within one year of the first transfer.' : undefined,
   };
   return {
-    minStart, maxStart, endMin, endLimit, errors, sourceValid,
+    minStart, maxStart, endMin, endLimit, errors, choices, hasAmbiguousNames, source,
     input: Object.values(errors).some(Boolean) || amountCents === null || reserveCents === null || capCents === null
       ? null : { sourceId, amountCents, reserveCents, capCents, cadence, startOn, endOn },
   };
@@ -102,7 +110,7 @@ export function SavingsScheduleEditor({ setup, draft, setDraft, attempted, busy,
   const { colors } = useTheme();
   const { width, fontScale } = useWindowDimensions();
   const compact = Math.min(width, 576) / Math.max(1, fontScale) < 460;
-  const { errors, input, minStart, maxStart, endMin, endLimit, sourceValid } = getSavingsSchedule(draft, setup);
+  const { errors, input, minStart, maxStart, endMin, endLimit, choices, hasAmbiguousNames, source } = getSavingsSchedule(draft, setup);
   const update = (patch: Partial<SavingsScheduleDraft>) => setDraft({ ...draft, ...patch });
   const editable = !disabled && !busy;
 
@@ -111,13 +119,16 @@ export function SavingsScheduleEditor({ setup, draft, setDraft, attempted, busy,
       <Text className={TRANSFER_DETAIL}>{SAVINGS_TRANSFER_PROGRAM[setup.provider]} uses test funds and reports outcomes in this goal’s transfer history.</Text>
       <View className="gap-2">
         <Text className={TRANSFER_HEADING}>From checking</Text>
-        <View accessibilityRole="radiogroup" accessibilityLabel="Checking account" className="gap-1.5"
+        {hasAmbiguousNames ? <Text className={TRANSFER_DETAIL} accessibilityLiveRegion="polite">
+          Some verified checking accounts have the same name. To use one for this schedule, give it a distinct name in Accounts, then reopen this setup.
+        </Text> : null}
+        {choices.length ? <View accessibilityRole="radiogroup" accessibilityLabel="Checking account" className="gap-1.5"
           {...(Platform.OS === 'web' ? { onKeyDown: moveInlineRadio } : {})}>
-          {setup.sources.map(({ id, name }, index) => {
+          {choices.map(({ id, name }, index) => {
             const selected = draft.sourceId === id;
             return (
               <Pressable key={id} accessibilityRole="radio" accessibilityState={{ checked: selected, disabled: !editable }} aria-checked={selected}
-                tabIndex={Platform.OS === 'web' ? (selected || (!sourceValid && index === 0) ? 0 : -1) : undefined}
+                tabIndex={Platform.OS === 'web' ? (selected || (!source && index === 0) ? 0 : -1) : undefined}
                 disabled={!editable} onPress={() => update({ sourceId: id })}
                 className={`${fieldButton} ${optionSurface(selected)} flex-row items-center gap-2`}>
                 <DecorativeIcon name={selected ? 'radio-button-on' : 'radio-button-off'} size={18} color={selected ? colors.accent : colors.textMuted} />
@@ -125,7 +136,7 @@ export function SavingsScheduleEditor({ setup, draft, setDraft, attempted, busy,
               </Pressable>
             );
           })}
-        </View>
+        </View> : null}
         {attempted && errors.sourceId ? <Text role="alert" className="text-sm text-negative">{errors.sourceId}</Text> : null}
       </View>
       <View className="flex-row items-center gap-2 rounded-xl bg-mint-50 px-3 py-2.5 dark:bg-mint-950">
@@ -176,7 +187,7 @@ export function SavingsScheduleEditor({ setup, draft, setDraft, attempted, busy,
       {attempted && !input ? <Text accessibilityRole="alert" className="text-sm text-negative">
         Check the highlighted fields to continue.
       </Text> : null}
-      <Button label="Review schedule" className="self-start" onPress={submit} loading={busy} disabled={disabled} />
+      <Button label="Review schedule" className="self-start" onPress={submit} loading={busy} disabled={disabled || !choices.length} />
     </>
   );
 }

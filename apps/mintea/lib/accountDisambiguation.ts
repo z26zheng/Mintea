@@ -19,12 +19,12 @@ export function accountChoiceLabel(account: Pick<AccountRow, 'id' | 'name'>, qua
 }
 
 type Choice = { id: string; hints: string[] };
-const labelKey = (value: string) => value.normalize('NFKC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('en-US');
+export const accountLabelKey = (value: string) => value.normalize('NFKC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('en-US');
 
 function groupChoices<T>(choices: readonly T[], keyFor: (choice: T) => string) {
   const groups = new Map<string, T[]>();
   for (const choice of choices) {
-    const key = labelKey(keyFor(choice));
+    const key = accountLabelKey(keyFor(choice));
     const group = groups.get(key);
     if (group) group.push(choice);
     else groups.set(key, [choice]);

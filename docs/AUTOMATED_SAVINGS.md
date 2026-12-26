@@ -17,6 +17,11 @@ accounts. No real funds move.
 
 ## What the owner reviews
 
+Give each enrolled checking account a distinct name in **Accounts**. If
+two names differ only in capitalization or spacing, setup leaves both out
+until you rename one and reopen setup. Other sources remain available.
+A name change between selection and review requires a fresh selection.
+
 The review names both accounts, the amount, checking reserve, first and last
 dates, cadence, household time zone and maximum total. It shows up to five
 scheduled dates and the maximum number and total of possible transfers. The

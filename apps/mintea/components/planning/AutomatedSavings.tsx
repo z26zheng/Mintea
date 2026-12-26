@@ -258,15 +258,24 @@ export function AutomatedSavings({ goal, revision, active, visible, disabled, on
   function preview() {
     if (!setup || !draft || needsCheck) return;
     setAttempted(true);
-    const { input } = getSavingsSchedule(draft, setup);
-    if (!input) return;
+    const { input, source } = getSavingsSchedule(draft, setup);
+    if (!input || !source) return;
     // Start the elapsed time at request dispatch. The server validates the
     // exact expiry independently, including the reporting day rolling over.
     const deadline = performance.now() + REVIEW_DURATION_MS;
     const wallDeadline = Date.now() + REVIEW_DURATION_MS;
     void perform(
       (signal) => previewAutomatedSavings(client, scope, { ...input, goalRevision: revision }, signal),
-      (result) => { setOpenReview({ terms: result, deadline, wallDeadline }); setConsent(false); setDialog('review'); },
+      (result) => {
+        if (result.sourceName !== source.name) {
+          setError('The checking account name changed. Review the updated account choices and try again.');
+          refreshSchedules();
+          return;
+        }
+        setOpenReview({ terms: result, deadline, wallDeadline });
+        setConsent(false);
+        setDialog('review');
+      },
       'Couldn’t prepare this review. Check the eligible accounts and try again.',
     );
   }

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
+import { accountLabelKey } from '../apps/mintea/lib/accountDisambiguation.ts';
 import { withQueryDeadline, withRequestDeadline } from '../apps/mintea/lib/requestDeadline.ts';
 
 const fixture = {
@@ -12,6 +13,7 @@ const rule = { id: 'test-schedule', status: 'active', provider: 'simulator', rev
   nextOn: '2027-01-07', endOn: '2027-05-10', timezone: 'America/Los_Angeles',
 };
 const setup = { provider: 'simulator', today: '2027-01-01', destination: 'Savings', sources: [{ id: 'one', name: 'VeryLongCheckingAccountName' }] };
+const previewTerms = { id: 'review-id', startOn: '2027-01-02', sourceName: setup.sources[0].name };
 const passthrough = Object.fromEntries(['Button','ErrorNotice','IconBadge','DecorativeIcon'].map((type) => [type, type]));
 const empty = () => {};
 
@@ -76,6 +78,7 @@ function harness(file, width, fontScale, options = {}) {
     '../../lib/requestDeadline': { withQueryDeadline, withRequestDeadline: (run, message, timeout, controller) =>
       withRequestDeadline(run, message, options.timeout ?? timeout, controller) },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../../lib/accountDisambiguation': { accountLabelKey },
     '../../lib/choiceKeyboard': { moveInlineRadio() {} },
     '../budget/BudgetDialog': { BudgetDialog: 'BudgetDialog' },
     '../DialogFocusReturn': { DialogFocusReturn: 'DialogFocusReturn' },
@@ -85,7 +88,8 @@ function harness(file, width, fontScale, options = {}) {
     './fields': { MoneyField: 'MoneyField', readPlanMoney: (value) => Math.round(Number(value) * 100) },
     './AutomatedSavingsSchedule': { TRANSFER_HEADING: '', TRANSFER_DETAIL: '', SAVINGS_TRANSFER_PROGRAM: { simulator: 'Local simulation' },
       FREQUENCY: { weekly: 'Weekly' }, SavingsScheduleEditor: 'SavingsScheduleEditor', SavingsScheduleReview: 'SavingsScheduleReview',
-      newSavingsSchedule: () => ({}), getSavingsSchedule: () => ({ input: {} }),
+      newSavingsSchedule: () => ({}), getSavingsSchedule: (_draft, current) => ({ input: {}, source: current.sources[0] }),
+      ...options.schedule,
     },
   };
   const source = readFileSync(new URL(`../apps/mintea/components/planning/${file}.tsx`, import.meta.url), 'utf8');
@@ -342,6 +346,51 @@ test('an invalid first date leaves the end calendar usable and a stale checking 
   assert.equal(render('Pressable').props['aria-checked'], false);
 });
 
+test('duplicate checking names require a rename while distinct sources remain selectable', () => {
+  const screen = harness('AutomatedSavingsSchedule', 390, 1);
+  const duplicates = [{ id: 'a', name: 'Primary Checking' }, { id: 'b', name: ' primary   checking ' }];
+  const distinct = { id: 'c', name: 'Travel checking' };
+  const enrollment = { ...setup, sources: [...duplicates, distinct] };
+  const draft = { sourceId: 'a', amount: '5.00', reserve: '25.00', cap: '10.00', cadence: 'weekly',
+    startOn: '2027-01-02', endOn: '2027-03-01' };
+  const props = { draft, attempted: true, busy: false, disabled: false, setDraft: empty, submit: empty };
+  const render = screen('SavingsScheduleEditor', { ...props, setup: enrollment });
+  assert.ok(render('Text', 'Some verified checking accounts have the same name. To use one for this schedule, give it a distinct name in Accounts, then reopen this setup.'));
+  assert.equal(render('Text', 'Primary Checking'), undefined);
+  assert.equal(render('Pressable').props.tabIndex, 0);
+  assert.equal(render('Pressable').props['aria-checked'], false);
+  assert.ok(render('Text', distinct.name));
+  assert.equal(screen.exports.getSavingsSchedule(draft, enrollment).input, null);
+  assert.equal(screen.exports.getSavingsSchedule({ ...draft, sourceId: distinct.id }, enrollment).input.sourceId, distinct.id);
+  const ambiguous = screen('SavingsScheduleEditor', { ...props, setup: { ...setup, sources: duplicates } });
+  assert.equal(ambiguous('Button', 'Review schedule').props.disabled, true);
+});
+
+test('a preview cannot show consent when its checking name differs from the selected name', async () => {
+  const { exports: schedule } = harness('AutomatedSavingsSchedule', 390, 1);
+  let request;
+  let invalidations = 0;
+  const screen = harness('AutomatedSavings', 390, 1, {
+    data: { setup, rule: null, history: [] }, schedule: {
+      newSavingsSchedule: (...args) => ({ ...schedule.newSavingsSchedule(...args), amount: '5.00', cap: '10.00' }),
+      getSavingsSchedule: schedule.getSavingsSchedule,
+    },
+    preview: async (_client, _scope, draft) => {
+      request = draft;
+      return { ...previewTerms, sourceName: 'Renamed checking' };
+    },
+    invalidate: async () => { invalidations++; },
+  });
+  const render = () => screen('AutomatedSavings', { goal: fixture, revision: 2, active: true, visible: true, disabled: false });
+  render()('SavingsGoalAction', 'Set up transfers').props.onPress();
+  render()('SavingsScheduleEditor').props.submit();
+  await nextTurn();
+  assert.equal(request.sourceId, setup.sources[0].id);
+  assert.match(render()('ErrorNotice').props.message, /checking account name changed/);
+  assert.equal(render()('SavingsScheduleReview'), undefined);
+  assert.equal(invalidations, 1);
+});
+
 async function openReview(render) {
   render()('SavingsGoalAction', 'Set up transfers').props.onPress();
   render()('SavingsScheduleEditor').props.submit();
@@ -355,7 +404,7 @@ test('a review crossing its deadline cannot send activation even before the time
   const screen = harness('AutomatedSavings', 390, 1, {
     data: { setup, rule: null, history: [] },
     now: () => currentTime,
-    preview: async () => ({ id: 'review-id', startOn: '2027-01-02' }),
+    preview: async () => previewTerms,
     activate: () => { activationRequests++; },
   });
   const render = () => screen('AutomatedSavings', { goal: fixture, revision: 2, active: true, visible: true, disabled: false });
@@ -369,7 +418,7 @@ test('a review crossing its deadline cannot send activation even before the time
 test('refresh confirms activation by review ID after a lost response', async () => {
   const data = { setup, rule: null, history: [] };
   const screen = harness('AutomatedSavings', 390, 1, {
-    data, preview: async () => ({ id: 'review-id', startOn: '2027-01-02' }),
+    data, preview: async () => previewTerms,
     activate: async () => { throw new Error('Connection interrupted'); },
     invalidate: async () => { data.rule = { ...rule, id: 'review-id' }; },
   });
@@ -388,7 +437,7 @@ test('activation can retry the same reviewed schedule after an unconfirmed reply
   const sent = [];
   const screen = harness('AutomatedSavings', 390, 1, {
     data: { setup, rule: null, history: [] },
-    preview: async () => ({ id: 'review-id', startOn: '2027-01-02' }),
+    preview: async () => previewTerms,
     activate: async (_client, _scope, review, consent) => {
       sent.push({ id: review.id, consent });
       if (sent.length === 1) throw new Error('Connection interrupted');
@@ -411,7 +460,7 @@ test('a delayed activation reply cannot present an older active status as the cu
   const started = Promise.withResolvers();
   const data = { setup, rule: null, history: [] };
   const screen = harness('AutomatedSavings', 390, 1, {
-    data, preview: async () => ({ id: 'review-id', startOn: '2027-01-02' }),
+    data, preview: async () => previewTerms,
     activate: async () => { started.resolve(); return acknowledgment.promise; },
   });
   const render = () => screen('AutomatedSavings', { goal: fixture, revision: 2, active: true, visible: true, disabled: false });
@@ -431,7 +480,7 @@ test('a retired review confirmation cannot activate after the reader clears cons
   let requests = 0;
   const screen = harness('AutomatedSavings', 390, 1, {
     data: { setup, rule: null, history: [] },
-    preview: async () => ({ id: 'review-id', startOn: '2027-01-02' }),
+    preview: async () => previewTerms,
     activate: async () => { requests++; return { ...rule, id: 'review-id' }; },
   });
   const render = () => screen('AutomatedSavings', { goal: fixture, revision: 2, active: true, visible: true, disabled: false });
@@ -454,7 +503,7 @@ test('preview and activation release the dialog when their transports stall', as
   const screen = harness('AutomatedSavings', 390, 1, {
     data, timeout: 15,
     preview: async (_client, _scope, _draft, signal) => {
-      if (++previews > 1) return { id: 'review-id', startOn: '2027-01-02' };
+      if (++previews > 1) return previewTerms;
       signal.addEventListener('abort', expiredPreview.resolve, { once: true });
       return new Promise(() => {});
     },
