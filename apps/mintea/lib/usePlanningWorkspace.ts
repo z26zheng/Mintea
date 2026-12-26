@@ -93,6 +93,13 @@ export async function rememberDevicePlanCleanup(userId: string, householdId: str
   });
 }
 
+export async function readDevicePlanCleanup(userId: string) {
+  if (Platform.OS === 'web') return undefined;
+  const householdId = await withRequestDeadline(() => deviceStorage.read(pendingCleanupKey(userId)),
+    CLEANUP_STORAGE_ERROR, CLEANUP_STORAGE_TIMEOUT_MS);
+  return householdId && householdIdPattern.test(householdId) ? householdId : undefined;
+}
+
 export async function removeDevicePlans(userId: string, householdId?: string) {
   if (Platform.OS === 'web') return;
   // A mutation queued by the deleted account must never recreate these plans.
@@ -101,12 +108,12 @@ export async function removeDevicePlans(userId: string, householdId?: string) {
     const cleanup = pendingCleanupKey(userId);
     const remove = (key: string) => withRequestDeadline(() => deviceStorage.remove(key),
       CLEANUP_STORAGE_ERROR, CLEANUP_STORAGE_TIMEOUT_MS);
-    const remembered = withRequestDeadline(() => deviceStorage.read(cleanup), CLEANUP_STORAGE_ERROR, CLEANUP_STORAGE_TIMEOUT_MS);
+    const remembered = readDevicePlanCleanup(userId);
     // Start known removals even while the marker is unreadable. Leave the
     // marker available for a retry if any read or removal fails.
     const removals = await Promise.allSettled([
       remembered.then((id) => {
-        if (id && id !== householdId && householdIdPattern.test(id)) return remove(oldStorageKey(userId, id));
+        if (id && id !== householdId) return remove(oldStorageKey(userId, id));
       }),
       removeDevicePlanningValue({ ...deviceStorage, remove }, personalStorageKey(userId)),
       ...(householdId ? [remove(oldStorageKey(userId, householdId))] : []),
