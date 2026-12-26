@@ -4,8 +4,9 @@ Production runs the public site and the Supabase project named in
 [production-supabase.json](../scripts/production-supabase.json). A pull request
 to main runs tests and builds. Merging starts the deployment. Vercel’s Git
 integration can start a production build before GitHub Actions finishes.
-The current candidate requires contract `20261226013500` after all 258
-migrations and the exact build revision on the schema and Edge Functions.
+The current candidate requires contract `20261226013500` and the exact build
+revision on the schema and Edge Functions. A clean database has 259 migration
+records. A project with the [Family preview](#family-preview-history) has 262.
 
 ## Before the first upgrade
 
@@ -55,6 +56,39 @@ restore test. [Preflight](../scripts/check-hosted-backend.mjs)
   upgrade also pauses bank sync, property lookups and alerts. Keep
   notification delivery in log-only mode and native push off. Tell active
   testers to finish edits before the window and reopen Mintea after it.
+
+## Family preview history
+
+The original notification migrations ended at `20260809000600`. A project
+that also installed the Family preview has 22 records at this point. The
+three additional versions are `20260809000300`, `20260809000400` and
+`20260809000500`. The earlier `20260809000200` is the notification
+foundation. Keep that version and every hosted history row intact.
+
+The [history check](../scripts/release/migration-history.mjs) requires a
+contiguous prefix of one of the two histories. It verifies the
+[archived SQL](../supabase/legacy-family) against the source commit and
+checks all 26 preview function bodies in PostgreSQL. The dry run and linked
+push use temporary, non-replayable placeholders for the three existing
+versions only on this path. Each placeholder raises an exception if executed.
+A clean project never sees the preview SQL. If the check rejects a partial
+history or a changed definition, inspect the catalog and stop before
+maintenance. Never change the ledger to make the check pass.
+
+The [reconciliation migration](../supabase/migrations/20260809000800_reconcile_legacy_family_schema.sql)
+preserves legacy contributions, activity, review assignments and budget
+attribution in a private schema. It retires old functions, reconciles policy
+and chart signatures, and keeps owner-only account and balance edits.
+Retries after this migration check the archive and the absence of the
+retired public functions. The original activity metadata may still include
+participant identifiers. Restrict recovery access and account for these
+records when processing erasure or retention requests.
+
+To rehearse with fictional data on PostgreSQL 17, use the same database
+tools as the [local ledger check](../CONTRIBUTING.md#optional-local-ledger-integration-check)
+and run `MINTEA_LOCAL_LEGACY_FAMILY_QA=1 node scripts/test-local-legacy-family-upgrade.mjs`.
+It creates a disposable database on a private Unix socket and checks the
+catalog before and after the upgrade.
 
 ## What runs on main
 
@@ -531,6 +565,15 @@ restore test. [Preflight](../scripts/check-hosted-backend.mjs)
    A failed probe leaves the last production web version in place. [Readiness probe](../scripts/verify-production-readiness.mjs)
 
 ## Rehearsal and verification
+
+On December 26 a disposable PostgreSQL 17.12 instance with the 22-record
+Family preview history passed the dry run and a full push using Supabase
+CLI 2.111.0. The dry run skipped the three historical files. The push added
+240 records and left the original versions, names and stored statements
+intact. The 262-record database passed the release checks, the private
+archive checks and the shared balance read and owner-only write checks.
+A separate canonical installation reached 259 records. These local checks
+do not establish a hosted recovery point or deployment.
 
 The 258-migration rehearsal on PostgreSQL 17.12 and PostgREST 16.8
 preserved row fingerprints and cent totals through both upgrade steps.

@@ -267,8 +267,11 @@ after changes to sign-in, navigation or saved drafts.
 
 ## What works in the development branch
 
-The current candidate passed the populated upgrade through all 258
-migrations, 25 schema checks, 29 ledger checks and 61 local API scenarios.
+The release contains 259 migrations. The hosted database also records three
+earlier Family migrations. A local PostgreSQL 17.12 upgrade from that history
+went from 22 to 262 records. It preserved balances, transactions, property
+details, household membership and Family history. The earlier 258-migration
+rehearsal passed 25 schema checks, 29 ledger checks and 61 local API scenarios.
 In WebKit, retrying a lost upload reply reused its original request. A
 confirmed removal required a fresh request. Both paths saved exactly one
 receipt per purchase. Credit bureau scores, additional automatic bank feeds,
@@ -409,6 +412,7 @@ distribution requirements.
 
 | Existing records | What to confirm before release |
 |---|---|
+| Family preview | Verify the [three historical versions](RELEASE.md#family-preview-history) and their stored functions before maintenance. Check the private archive and test owner-only writes. A second Family member must retain read access to a shared balance. |
 | Partly upgraded database | Repeat the legacy write-guard checks at `20261221046000`, `20261221046400` and `20261221047000`. Keep publication blocked through partial upgrades, including `20261221057000`. Verify the [current contract](RELEASE.md), [receipt upload retries](ANDROID_RECEIPTS.md), [service consent checks](ASSISTED_BILLS.md#concierge-procedure), [Activity paging](roadmap/P1-smart-transactions.md#find-a-purchase), [private bill payment evidence](roadmap/P4-recurring-bills.md#confirm-a-posted-payment), [reviewed transaction edits](roadmap/P1-smart-transactions.md), [contribution receipts and corrections](roadmap/P5-goals.md), reviewed descriptions and bulk category recovery, [currency search permissions](RELEASE.md#rehearsal-and-verification), transfer and deletion permissions, carry, private balance observations and restoration, manual confirmations, the bill evidence guard and the matching worker revision before publishing. |
 | Incomplete bank balances | Run a paid refresh with a valid zero, a missing amount, a currency mismatch and an omitted account. Check one new observation and the original count on replay. Refresh during the cooldown, then after it. [Balance checks](RELEASE.md#partial-balance-refreshes) |
 | Interrupted bank authorization | Rehearse the four-worker drain on an upgraded installation, including a retry before the fence is applied. Confirm that legacy receipts are held and that a stale scope, expired review or retired Item blocks attachment. Drop a successful finish reply and check the saved connection before refreshing. [Release checks](RELEASE.md#saved-bank-authorization-checks) |

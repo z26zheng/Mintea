@@ -167,8 +167,9 @@ use the saved environment on each connection. The household setting chooses
 the environment for future connections. Family access to a shared account
 does not reveal the owner’s environment.
 
-The release gate requires schema contract `20261226013500` after 258
-migrations and the matching Edge revision. The service-only
+The release gate requires schema contract `20261226013500` with the matching
+Edge revision. Expect 259 migrations on a clean database or 262 records after
+[upgrading the Family preview](RELEASE.md#family-preview-history). The service-only
 [balance receipt](../supabase/migrations/20261225084000_record_plaid_balance_refresh_coverage.sql)
 counts the eligible accounts and saved balances in the same transaction.
 A retry gets the original counts. A legacy receipt with no expected count

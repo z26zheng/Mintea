@@ -1,0 +1,222 @@
+// MINTEA_LOCAL_LEGACY_FAMILY_QA=1 node scripts/test-local-legacy-family-upgrade.mjs
+// Use PostgreSQL 17+ with pgcrypto and pg_trgm on PATH, or set MINTEA_LOCAL_LEDGER_PG_BIN
+// and MINTEA_LOCAL_LEDGER_PSQL as for the local ledger fixture. Uses only a private Unix socket.
+import { execFile, spawn } from 'node:child_process';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { promisify } from 'node:util';
+
+import { historyCatalogSql, legacyFiles as historical } from './release/migration-history.mjs';
+
+const bridge = '20260809000800_reconcile_legacy_family_schema.sql';
+const migrations = new URL('../supabase/migrations/', import.meta.url);
+const archive = new URL('../supabase/legacy-family/', import.meta.url);
+const pkg = new URL('../', import.meta.url);
+const run = promisify(execFile);
+const id = (n) => `21400000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+const [owner, member, account, transaction, plan, event, contribution, property] =
+  Array.from({ length: 8 }, (_, index) => id(index + 1));
+
+const bootstrap = `
+  create role anon;
+  create role authenticated;
+  create role service_role bypassrls;
+  create role authenticator noinherit;
+  grant anon, authenticated, service_role to authenticator;
+  create schema auth;
+  grant usage on schema auth to anon, authenticated, service_role;
+  create table auth.users (id uuid primary key, email text, raw_user_meta_data jsonb default '{}');
+  create table auth.sessions (id uuid primary key, user_id uuid not null, aal text);
+  create table auth.mfa_factors (user_id uuid not null, status text not null);
+  create function auth.uid() returns uuid language sql stable as $$
+    select (nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'sub')::uuid
+  $$;
+  create schema storage;
+  create table storage.objects (bucket_id text, name text, primary key (bucket_id, name));
+  create table storage.buckets (id text primary key, name text, public boolean, file_size_limit bigint, allowed_mime_types text[]);
+  alter table storage.objects enable row level security;
+  alter table storage.buckets enable row level security;
+  alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
+  alter default privileges in schema public grant all on sequences to anon, authenticated, service_role;
+  create schema supabase_migrations;
+  create table supabase_migrations.schema_migrations (version text primary key);
+`;
+
+const seed = `
+  insert into auth.users (id,email) values ('${owner}','owner@example.test'), ('${member}','member@example.test');
+  update public.household_members
+  set household_id = (select household_id from public.profiles where id = '${owner}'), role = 'member'
+  where user_id = '${member}';
+  update public.profiles set household_id = (select household_id from public.profiles where id = '${owner}')
+  where id = '${member}';
+
+  insert into public.accounts (id, household_id, owner_user_id, name, type, is_manual, visibility, current_balance_cents)
+  select '${account}'::uuid, household_id, id, 'Synthetic shared account', 'depository'::public.account_type, false, 'family', 1000
+  from public.profiles where id = '${owner}'
+  union all
+  select '${property}'::uuid, household_id, id, 'Synthetic home', 'real_estate'::public.account_type, true, 'private', 17200000
+  from public.profiles where id = '${owner}';
+  insert into public.account_balances (account_id, household_id, date, balance_cents)
+  select id, household_id, date '2026-07-29', current_balance_cents from public.accounts
+  where id in ('${account}','${property}');
+  insert into public.property_details (account_id,household_id,address_line,last_valuation_cents)
+  select id, household_id, 'Synthetic address', current_balance_cents from public.accounts where id = '${property}';
+
+  insert into public.transactions (id, household_id, account_id, date, amount_cents, description, review_assignee_user_id)
+  select '${transaction}', household_id, id, date '2026-07-29', -100, 'Synthetic ledger entry', '${member}'
+  from public.accounts where id = '${account}';
+  insert into public.budget_category_plans (id, household_id, category_id, month, planned_cents, created_by_user_id)
+  select '${plan}', profile.household_id, category.id, date '2026-07-01', 7800, profile.id
+  from public.profiles profile join public.categories category on category.household_id = profile.household_id
+  where profile.id = '${owner}' order by category.id limit 1;
+  insert into public.budget_plan_contributions (id, household_id, plan_id, user_id, amount_cents, note)
+  select '${contribution}', household_id, id, '${member}', 500, 'Synthetic contribution'
+  from public.budget_category_plans where id = '${plan}';
+  insert into public.family_activity_events (id, household_id, actor_user_id, event_type, visibility, metadata)
+  select '${event}', household_id, id, 'synthetic_archive', 'private', '{"note":"Retain this evidence"}'
+  from public.profiles where id = '${owner}';
+`;
+
+const snapshots = [
+  ['family_activity', 'select * from public.family_activity_events', 'table mintea_legacy_family.family_activity_events'],
+  ['contributions', 'select * from public.budget_plan_contributions', 'table mintea_legacy_family.budget_plan_contributions'],
+  ['assignees', 'select id, review_assignee_user_id from public.transactions where review_assignee_user_id is not null',
+    'select transaction_id, review_assignee_user_id from mintea_legacy_family.transaction_review_assignees'],
+  ['authors', 'select id, created_by_user_id from public.budget_category_plans where created_by_user_id is not null',
+    'select plan_id, created_by_user_id from mintea_legacy_family.budget_plan_authors'],
+  ['accounts', 'select id, household_id, owner_user_id, name, type, current_balance_cents, visibility from public.accounts'],
+  ['transactions', 'select id, household_id, account_id, date, amount_cents, description from public.transactions'],
+  ['balances', 'select account_id, household_id, date, balance_cents from public.account_balances'],
+  ['properties', 'select account_id, household_id, address_line, last_valuation_cents from public.property_details'],
+  ['members', 'select household_id, user_id, role, created_at from public.household_members'],
+];
+
+async function verify(signal) {
+  // Importing the deployment verifier never runs its CLI. Use its exact catalog assertions.
+  const { ledgerReadySql } = await import('./local-ledger-fixture.mjs');
+  const names = readdirSync(migrations).filter((name) => /^\d{14}_[\w-]+\.sql$/.test(name)).sort();
+  if (!names.includes(bridge)) throw new Error('The legacy Family bridge migration is missing.');
+  for (const name of historical) readFileSync(new URL(name, archive), 'utf8');
+  const original = names.filter((name) => name.slice(0, 14) <= '20260809000600');
+  const versions = [...original, ...historical].sort();
+
+  function migration(name) {
+    const legacy = historical.includes(name);
+    const directory = legacy ? 'legacy-family' : 'migrations';
+    const sql = `\\i supabase/${directory}/${name}
+      insert into supabase_migrations.schema_migrations values ('${name.slice(0, 14)}');`;
+    if (!legacy) return sql;
+    return `alter default privileges in schema public grant execute on functions to anon, authenticated, service_role;
+      ${sql}
+      alter default privileges in schema public revoke execute on functions from anon, authenticated, service_role;`;
+  }
+
+  const stages = [bootstrap, ...versions.map(migration), seed,
+    `do $check$ begin
+      if not exists (select from (${historyCatalogSql}) h where ledger and notification_states and notifications
+        and family_activity and contributions and family_views and owner_controls and public_legacy
+        and definitions_match and not archive and not archive_private) then
+        raise exception 'The deployment check did not recognize the original Family schema';
+      end if;
+    end $check$;`,
+    ...snapshots.map(([name, source]) => `create temporary table before_${name} as ${source};`),
+    readFileSync(new URL('scripts/release/hold-writes.sql', pkg), 'utf8'),
+    ...names.filter((name) => !original.includes(name)).map(migration),
+    `do $check$ begin
+      if not exists (select from (${historyCatalogSql}) h where ledger and notification_states and notifications
+        and not family_activity and not contributions and not family_views and owner_controls and not public_legacy
+        and not definitions_match and archive and archive_private) then
+        raise exception 'The deployment check did not recognize the reconciled Family schema';
+      end if;
+      if (select count(*) from supabase_migrations.schema_migrations) <> ${names.length + historical.length}
+        or not exists (${ledgerReadySql}) then
+        raise exception 'The legacy upgrade did not reach the verified release schema';
+      end if;
+      ${snapshots.map(([name, before, after = before]) => `
+        if exists ((${after}) except all table before_${name})
+          or exists (table before_${name} except all (${after})) then
+          raise exception 'Legacy upgrade changed the ${name} fixture';
+        end if;`).join('\n')}
+      if exists (select from (values ('anon'), ('authenticated'), ('service_role')) as reader(name)
+        where has_schema_privilege(reader.name, 'mintea_legacy_family', 'USAGE')
+           or has_table_privilege(reader.name, 'mintea_legacy_family.budget_plan_contributions', 'DELETE')
+           or has_function_privilege(reader.name, 'mintea_legacy_family.separate_family_member(uuid,jsonb)', 'EXECUTE')) then
+        raise exception 'A legacy Family object remains accessible to an API role';
+      end if;
+    end $check$;
+    set local role authenticated;
+    select set_config('request.jwt.claims', '{"sub":"${member}","role":"authenticated","aal":"aal1"}', true);
+    do $check$ begin
+      if not exists (select from public.account_balances where account_id = '${account}' and balance_cents = 1000) then
+        raise exception 'A Family reader lost their shared balance';
+      end if;
+      update public.account_balances set balance_cents = 1 where account_id = '${account}';
+      if found then raise exception 'A non-owner updated a shared balance'; end if;
+      delete from public.account_balances where account_id = '${account}';
+      if found then raise exception 'A non-owner deleted a shared balance'; end if;
+      update public.accounts set name = 'Changed' where id = '${account}';
+      if found then raise exception 'A non-owner updated a shared account'; end if;
+    end $check$;`,
+  ];
+
+  const env = Object.fromEntries(['PATH', 'DYLD_FALLBACK_LIBRARY_PATH', 'LD_LIBRARY_PATH']
+    .filter((name) => process.env[name] !== undefined).map((name) => [name, process.env[name]]));
+  const pgBin = process.env.MINTEA_LOCAL_LEDGER_PG_BIN;
+  const executable = (name) => pgBin ? join(pgBin, name) : name;
+  const psql = process.env.MINTEA_LOCAL_LEDGER_PSQL ?? executable('psql');
+  const temporary = mkdtempSync(join(tmpdir(), 'mt-family-'));
+  const data = join(temporary, 'pg');
+  let database, closed;
+  try {
+    if (Buffer.byteLength(join(temporary, '.s.PGSQL.5432')) >= 104) {
+      throw new Error('Use a shorter temporary directory for the Unix socket.');
+    }
+    await run(executable('initdb'), ['-D', data, '-U', 'fixture_admin', '--auth-local=trust',
+      '--auth-host=reject', '--no-locale', '--encoding=UTF8'], { env, signal, timeout: 60_000 });
+    database = spawn(executable('postgres'), ['-D', data, '-c', 'listen_addresses=', '-c', 'port=5432',
+      '-c', `unix_socket_directories="${temporary.replaceAll('"', '""')}"`], { env, stdio: 'ignore' });
+    let stopped = false;
+    database.once('error', () => { stopped = true; });
+    closed = new Promise((resolve) => database.once('close', () => { stopped = true; resolve(); }));
+    const args = ['--no-psqlrc', '--no-password', '--quiet', '--set=ON_ERROR_STOP=1',
+      `--host=${temporary}`, '--port=5432', '--username=fixture_admin', '--dbname=postgres'];
+    const deadline = Date.now() + 20_000;
+    for (;;) {
+      signal.throwIfAborted();
+      if (stopped || Date.now() >= deadline) throw new Error('The disposable PostgreSQL socket did not start.');
+      try {
+        await run(psql, [...args, '--command=select 1'], { env, signal, timeout: 3000 });
+        break;
+      } catch (error) {
+        if (error.code !== 2) throw error;
+        await delay(100, undefined, { signal });
+      }
+    }
+    const sql = join(temporary, 'rehearsal.sql');
+    writeFileSync(sql, stages.map((stage) => `begin;\n${stage}\ncommit;\n`).join(''), { mode: 0o600 });
+    await run(psql, [...args, `--file=${sql}`], { cwd: pkg, env, signal, timeout: 90_000 });
+    console.log(`PASS legacy Family upgrade: ${versions.length} → ${names.length + historical.length} migrations; data, permissions and release guards verified.`);
+  } finally {
+    if (database) {
+      database.kill('SIGTERM');
+      const timer = setTimeout(() => database.kill('SIGKILL'), 3000);
+      try { await closed; } finally { clearTimeout(timer); }
+    }
+    rmSync(temporary, { recursive: true, force: true });
+  }
+}
+
+if (process.env.MINTEA_LOCAL_LEGACY_FAMILY_QA !== '1') {
+  console.log('Set MINTEA_LOCAL_LEGACY_FAMILY_QA=1 to run this disposable PostgreSQL rehearsal.');
+} else {
+  const controller = new AbortController();
+  for (const name of ['SIGINT', 'SIGTERM']) process.once(name, () => controller.abort());
+  try {
+    await verify(controller.signal);
+  } catch (error) {
+    console.error(error.stderr?.match(/^.*\b(?:ERROR|FATAL|PANIC):[^\r\n]+/m)?.[0] ?? error.message);
+    process.exitCode = 1;
+  }
+}

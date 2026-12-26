@@ -10,6 +10,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import project from './production-supabase.json' with { type: 'json' };
 import { balanceCoverageGuard } from './release/balance-coverage.mjs';
+import { checkMigrationHistory, pushMigrations } from './release/migration-history.mjs';
 import { plaidExchangeGuard } from './release/plaid-exchange.mjs';
 import { serviceConsentGuard } from './release/service-consent.mjs';
 import { transactionMoveGuard } from './release/transaction-move.mjs';
@@ -1079,10 +1080,13 @@ export const releasedSchemaSql = `
 
 // Also used by the manual preflight. Keep all writes and worker changes in
 // deployBackend, after the linked project has passed these checks.
-export function checkBackendTarget(run) {
+export function checkBackendTarget(run, log) {
   run(['link', '--project-ref', project.projectRef, '--yes']);
-  run(['db', 'push', '--linked', '--dry-run', '--yes']);
-  return readUpgradeState(run);
+  const plan = checkMigrationHistory(run, log);
+  pushMigrations(run, plan, true);
+  const state = readUpgradeState(run);
+  if (state.populated !== (plan.count > 0)) throw new Error('Unexpected migration history for the linked account schema.');
+  return { ...state, plan };
 }
 
 export async function deployBackend({ run = cli, check = checkRegions, wait = delay, env = process.env } = {}) {
@@ -1106,7 +1110,17 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
     if (!await paused()) throw new Error('A legacy Edge handler changed during the drain. This attempt did not apply any migrations.');
     if (initial) run(['db', 'query', '--linked', '--file', 'scripts/release/hold-writes.sql']);
   }
-  run(['db', 'push', '--linked', '--yes']);
+  // The first worker drain takes several minutes. Refuse to apply a different
+  // plan than the one that passed the dry run, including on a partial retry.
+  const current = checkMigrationHistory(run);
+  if (current.legacy !== state.plan.legacy || current.count !== state.plan.count) {
+    throw new Error('The migration history changed after the dry run. Recheck the deployment.');
+  }
+  pushMigrations(run, current, false);
+  const applied = checkMigrationHistory(run);
+  if (!applied.complete || applied.legacy !== current.legacy) {
+    throw new Error('The migration history did not reach the expected release.');
+  }
   const migrated = readUpgradeState(run);
   if (!migrated.upgraded || !migrated.exchange_fenced) throw new Error('The release migration did not finish.');
   const schema = linkedQueryRows(run, releasedSchemaSql);

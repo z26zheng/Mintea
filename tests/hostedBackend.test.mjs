@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
 import test from 'node:test';
-import { checkHostedBackend, checkMigrationHistory } from '../scripts/check-hosted-backend.mjs';
+import { checkHostedBackend } from '../scripts/check-hosted-backend.mjs';
+import { canonicalVersions, checkMigrationHistory, historyCatalogSql, legacyFiles, pushMigrations } from '../scripts/release/migration-history.mjs';
+import { completed, initial, mixed, preview, reconciled, standard } from './support/hostedHistory.mjs';
 import project from '../scripts/production-supabase.json' with { type: 'json' };
 
 const token = 'test-only';
@@ -27,7 +30,8 @@ test('the owner can inspect a migration plan without holding writes, changing re
     token, request, log: row => output.push(row),
     run: args => {
       calls.push(args);
-      return JSON.stringify([args.at(-1).includes('json_agg') ? { versions: [], notification_states: true } : state]);
+      return JSON.stringify([args.at(-1) === historyCatalogSql ? standard :
+        args.at(-1).includes('json_agg') ? { versions: initial } : state]);
     },
   });
   assert.equal(calls.length, 5);
@@ -37,9 +41,9 @@ test('the owner can inspect a migration plan without holding writes, changing re
     assert.deepEqual(calls[index].slice(0, -1), ['db', 'query', '--linked', '--output', 'json', '--agent', 'no']);
     assert.doesNotMatch(calls[index].at(-1), /\b(insert|update|delete|create|drop|alter|grant|revoke|truncate)\b/i);
   }
-  assert.match(calls[1].at(-1), /from supabase_migrations.schema_migrations/);
-  assert.match(calls[2].at(-1), /pg_catalog\.pg_c_utf8/);
-  assert.equal(calls[2].at(-1), calls[4].at(-1));
+  assert.equal(calls[1].at(-1), historyCatalogSql);
+  assert.match(calls[2].at(-1), /from supabase_migrations.schema_migrations/);
+  assert.match(calls[4].at(-1), /pg_catalog\.pg_c_utf8/);
   assert.match(output.join(' '), /2026-11-01.*initial worker drain/);
   assert.doesNotMatch(output.join(' '), /private|test-only|2026-11-11/);
 });
@@ -47,7 +51,9 @@ test('the owner can inspect a migration plan without holding writes, changing re
 test('history distinguishes remote versions, missing earlier files and known objects without printing unknown fields', () => {
   const output = [];
   const row = { versions: ['20260727000100', '20260809000300'], family_views: true, unrelated: 'private' };
-  checkMigrationHistory(() => JSON.stringify({ rows: [row] }), message => output.push(message));
+  assert.throws(() => checkMigrationHistory(args => JSON.stringify({
+    rows: [args.at(-1) === historyCatalogSql ? { ...standard, notification_states: false, notifications: false, family_views: true } : row],
+  }), message => output.push(message)), /Unexpected migration history/);
   assert.equal(output[1], 'Hosted-only versions 20260809000300');
   assert.match(output[2], /^Gaps in hosted history 20260727000200/);
   assert.equal(output[3], 'Detected legacy objects family_views');
@@ -80,5 +86,67 @@ test('manual database checks cannot run deployment jobs or displace a pending ma
   for (const job of ['deploy', 'deploy-functions']) {
     const section = workflow.split('\n  ' + job + ':\n')[1].split('    runs-on:')[0];
     assert.match(section, /if: inputs.backend_preflight != true && github.ref == 'refs\/heads\/main'/);
+  }
+});
+
+function inspect(row, versions) {
+  return checkMigrationHistory(args => JSON.stringify([args.at(-1) === historyCatalogSql ? row : { versions }]));
+}
+
+test('migration plans require a contiguous ledger and the matching phase of the Family upgrade', () => {
+  assert.deepEqual(inspect({ ...standard, ledger: false }, []), { legacy: false, count: 0, complete: false });
+  assert.deepEqual(inspect(standard, initial), { legacy: false, count: initial.length, complete: false });
+  assert.deepEqual(inspect(standard, canonicalVersions), { legacy: false, count: canonicalVersions.length, complete: true });
+  assert.deepEqual(inspect(preview, mixed), { legacy: true, count: 22, complete: false });
+  assert.deepEqual(inspect(preview, completed.slice(0, 23)), { legacy: true, count: 23, complete: false });
+  assert.deepEqual(inspect(reconciled, completed.slice(0, 24)), { legacy: true, count: 24, complete: false });
+  assert.deepEqual(inspect(reconciled, completed), { legacy: true, count: completed.length, complete: true });
+  for (const [row, versions] of [
+    [standard, ['private']], [standard, initial.slice(1)], [preview, mixed.slice(0, -1)],
+    [preview, mixed.filter(v => v !== '20260809000400')], [preview, [...mixed, '20260809000601']],
+    [preview, [...mixed, mixed.at(-1)]], [preview, initial], [standard, mixed], [reconciled, mixed],
+    [preview, completed], [reconciled, canonicalVersions], [{ ...preview, definitions_match: false }, mixed],
+    [{ ...preview, notifications: false }, mixed], [{ ...preview, owner_controls: false }, mixed],
+    [{ ...reconciled, public_legacy: true }, completed], [{ ...reconciled, archive_private: false }, completed],
+    [{ ...reconciled, archive_private: undefined }, completed], [{ ...standard, contributions: true }, initial],
+  ]) assert.throws(() => inspect(row, versions), /Unexpected migration/);
+});
+
+test('the linked dry run and push see only guarded history markers and clean up on errors', () => {
+  for (const dryRun of [true, false]) {
+    const canonical = [];
+    pushMigrations(args => canonical.push(args), inspect(standard, initial), dryRun);
+    assert.deepEqual(canonical, [['db', 'push', '--linked', ...(dryRun ? ['--dry-run'] : []), '--yes']]);
+    for (const failure of [null, 'link', 'push']) {
+      let dir;
+      const run = args => {
+        assert.equal(args.at(-2), '--workdir');
+        const root = args.at(-1);
+        if (args[0] === 'link') {
+          dir = root;
+          assert.deepEqual(args.slice(0, 4), ['link', '--project-ref', project.projectRef, '--yes']);
+          if (failure === 'link') throw new Error('link stopped');
+          return;
+        }
+        assert.equal(dir, root);
+        assert.deepEqual(args.slice(0, -2), canonical[0]);
+        const base = join(dir, 'supabase');
+        const migrations = join(base, 'migrations');
+        assert.deepEqual(readdirSync(base).sort(), ['config.toml', 'migrations', 'templates']);
+        assert.deepEqual(readdirSync(migrations).map(name => name.slice(0, 14)).sort(), completed);
+        for (const name of legacyFiles) {
+          const guard = readFileSync(join(migrations, name), 'utf8');
+          assert.match(guard, /^do \$\$ begin raise exception 'Historical Family migrations cannot be replayed'; end \$\$;\n$/);
+          assert.equal(existsSync(join('supabase', 'migrations', name)), false);
+        }
+        const bridge = '20260809000800_reconcile_legacy_family_schema.sql';
+        assert.deepEqual(readFileSync(join(migrations, bridge)), readFileSync(join('supabase', 'migrations', bridge)));
+        if (failure === 'push') throw new Error('push stopped');
+      };
+      const apply = () => pushMigrations(run, inspect(preview, mixed), dryRun);
+      if (failure) assert.throws(apply, new RegExp(failure + ' stopped'));
+      else apply();
+      assert.ok(dir && !existsSync(dir));
+    }
   }
 });

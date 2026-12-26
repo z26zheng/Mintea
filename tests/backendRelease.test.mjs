@@ -3,6 +3,8 @@ import test from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { canonicalVersions, historyCatalogSql } from '../scripts/release/migration-history.mjs';
+import { initial, standard } from './support/hostedHistory.mjs';
 import { FunctionRegion } from '@supabase/supabase-js';
 import { ledgerReadySql } from '../scripts/local-ledger-fixture.mjs';
 import { bankCutoverFunctions, checkRegions, confirmRevision, deployBackend, edgeRegions, readUpgradeState, releasedSchemaSql } from '../scripts/deploy-backend.mjs';
@@ -259,6 +261,10 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, fail, 
   const stdout = (rows) => JSON.stringify(agentEnvelope ? { rows } : rows);
   const run = (args, capture) => {
     if (capture) assert.deepEqual(args.slice(0, -1), ['db', 'query', '--linked', '--output', 'json', '--agent', 'no']);
+    if (capture && args.at(-1) === historyCatalogSql) return stdout([{ ...standard, ledger: populated || upgraded }]);
+    if (capture && args.at(-1).includes('json_agg(version')) {
+      return stdout([{ versions: upgraded ? canonicalVersions : initial }]);
+    }
     if (capture && args.at(-1).includes('set revision = null')) {
       order.push('invalidate-revision');
       return stdout([{ revision: fail === 'invalidate-revision' ? revision : null }]);
