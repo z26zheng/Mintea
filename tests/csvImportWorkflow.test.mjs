@@ -2213,6 +2213,63 @@ test('typed bank statements guide account setup when no destination matches', as
   }
 });
 
+test('OFX, QFX and QBO exclude explicit transfers before matching and count them as skipped', async () => {
+  const cad = { ...account, currency: 'CAD' };
+  const transfer = webConnectBankRow.replace('>DEBIT<', '>XFER<')
+    .replace('-12.34', '-500.00').replace('web-connect-synthetic-charge', 'transfer-reference')
+    .replace('Maple market', 'Transfer instructions');
+  const credit = webConnectBankRow.replace('>DEBIT<', '>CREDIT<')
+    .replace('-12.34', '10.00').replace('web-connect-synthetic-charge', 'credit-reference')
+    .replace('Maple market', 'Merchant refund');
+  for (const [platform, format] of [['web', 'ofx'], ['ios', 'qfx'], ['android', 'qbo']]) {
+    const view = workflow([cad], statement, { width: 320, fontScale: 1 }, platform);
+    view.choose({ format, name: `statement.${format}`, text: webConnectBank([webConnectBankRow, transfer, credit].join('\n')) });
+    await view.show().button('Choose statement file').onPress();
+    assert.match(view.show().text, /1 bank-marked transfer is excluded/);
+    view.show().accountPicker.onSelect(cad);
+    view.show().singleAccount.onPress();
+    const opening = view.show();
+    const [skipped] = opening.preview.skipped;
+    assert.match(skipped.reason, /bank marked this row as a transfer/i);
+    assert.ok(!opening.preview.rows.some(({ line }) => skipped.line === line));
+    opening.button('Preview import').onPress();
+    const [{ input }] = view.requests;
+    assert.deepEqual(input.rows.map(({ amountCents }) => amountCents), [-1234, 1000]);
+    assert.doesNotMatch(JSON.stringify(input), /Transfer instructions|transfer-reference|50000/);
+    const [duplicate, refund] = input.rows;
+    const plan = { toImport: [refund], duplicates: [duplicate], possibleMatches: [], pendingMatches: [], rows: input.rows };
+    await view.complete({ plan, imported: 0, changed: false });
+    view.show().button('Import 1 transaction').onPress();
+    assert.deepEqual(view.requests.at(-1).approval.approved, [refund.line]);
+    assert.deepEqual(view.requests.at(-1).input.rows, input.rows);
+    await view.complete({ plan, imported: 1, changed: false, statementSaved: true });
+    assert.ok(view.show().section('Imported 1 transaction'));
+    assert.match(view.show().text, /1 bank-marked transfer is excluded/);
+    assert.doesNotMatch(view.show().text, /unreadable or ineligible/);
+  }
+});
+
+test('a transfer-only statement offers Activity without a destination or import request', async () => {
+  const transfer = webConnectBankRow.replace('>DEBIT<', '>XFER<').replace('-12.34', '500.00');
+  const view = workflow([{ ...account, currency: 'CAD' }]);
+  view.choose({ format: 'qbo', name: 'transfer-only.qbo', text: webConnectBank(transfer) });
+  await view.show().button('Choose statement file').onPress();
+  const skipped = view.show();
+  assert.match(skipped.text, /1 bank-marked transfer is excluded.*no other transactions to preview/);
+  assert.match(skipped.text, /use Add activity and choose Transfer/);
+  assert.equal(skipped.preview.skipped.length, 1);
+  assert.equal(skipped.section('Destination account'), undefined);
+  assert.equal(skipped.button('Preview import'), undefined);
+  assert.ok(skipped.button('Choose another file'));
+  view.setAccessStatus('checking');
+  skipped.button('Review activity').onPress();
+  assert.deepEqual(view.destinations, []);
+  view.setAccessStatus('ready');
+  view.show().button('Review activity').onPress();
+  assert.deepEqual(view.destinations, [{ pathname: '/(tabs)/transactions', params: { resetFilters: '1' } }]);
+  assert.deepEqual(view.requests, []);
+});
+
 test('a compatible preselected statement destination persists until its verified details change', async () => {
   const cad = { ...account, id: 'cad-account', currency: 'CAD' };
   const another = { ...cad, id: 'other-cad-account' };

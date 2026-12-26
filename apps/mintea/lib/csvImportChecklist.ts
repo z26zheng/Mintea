@@ -44,6 +44,7 @@ export type AppleCardReview = Omit<NonNullable<ReturnType<typeof parseAppleCardS
 export type StatementSource = ReturnType<typeof parseTransactionCsvFile> & {
   name: string;
   revision: number;
+  transferLines?: readonly number[];
   bankStatement?: { format: BankStatementFileFormat; accountType: 'bank' | 'credit-card'; currency: string } |
     { format: 'simplefin'; accountType: 'unspecified'; currency: string } | AppleCardReview;
 };

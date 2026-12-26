@@ -255,6 +255,14 @@ or ambiguous corrections. Keep the same review open after an interrupted
 submission and choose **Check for imported rows**. The reviewed destination,
 reader and request ID bind the preview to the confirmation. A renamed
 account, changed readers or a different file calls for a fresh review.
+
+OFX, QFX and QBO entries marked `XFER` are listed under **Skipped**.
+They stay out of matching, preview totals and import. A file containing
+only transfers has nothing to post. Choose **Review activity** to check
+both accounts. If neither entry is recorded and you own both manual
+accounts in the same currency, use **Add activity → Transfer** to enter
+the transfer.
+
 A statement and a provider can disagree on the posting day. On a manual
 account, Mintea offers a review when the dates are one day apart, the
 signed amount and currency match, and the payee words agree even if the
