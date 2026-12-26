@@ -219,11 +219,15 @@ function homeFallback() {
   </noscript>`;
 }
 
+function resourceDescription(route, page) {
+  return route === 'delete-account' && !accountReviewAvailable
+    ? 'To open the review, use the Mintea app or website where you created your account.' : page.description;
+}
+
 function resourceFallback(route, page) {
   const deletion = route === 'delete-account';
   const topics = deletion ? deletionSections : guides[route];
-  const introduction = deletion && !accountReviewAvailable
-    ? 'To open the review, use the Mintea app or website where you created your account.' : page.description;
+  const introduction = resourceDescription(route, page);
   const reviewLink = deletion && accountReviewAvailable
     ? '<p>Use the Mintea app or enable JavaScript to <a href="/security/delete-account">open the signed-in deletion review</a>.</p>' : '';
   const related = Object.entries(publicResources).filter(([slug]) => slug !== route)
@@ -249,7 +253,7 @@ const publicHtml = html.replace(/<noscript>\s*You need to enable JavaScript to r
 const home = normalizeMetadata(publicHtml, pageMetadata(landingSiteTitle, description, siteUrl));
 await writeFile(path.join(resourceDir, 'home.html'), home.replace('<div id="root">', (root) => `${homeFallback()}\n    ${root}`));
 await Promise.all(Object.entries(publicResources).map(([route, page]) => {
-  const metadata = pageMetadata(`${page.title} · Mintea`, page.description, new URL(route, siteUrl).href);
+  const metadata = pageMetadata(`${page.title} · Mintea`, resourceDescription(route, page), new URL(route, siteUrl).href);
   const resource = normalizeMetadata(publicHtml, metadata).replace('<div id="root">', `${resourceFallback(route, page)}\n    <div id="root">`);
   return writeFile(path.join(resourceDir, `${route}.html`), resource);
 }));

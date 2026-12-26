@@ -24,6 +24,8 @@ const metadataInjector = fileURLToPath(new URL('../scripts/inject-web-metadata.m
 const contactEnv = { ...process.env, EXPO_NO_CLIENT_ENV_VARS: '0', EXPO_NO_DOTENV: '0', __EXPO_ENV_LOADED: '' };
 // These generated exports model another deployment even on the production runner.
 delete contactEnv.VERCEL_ENV;
+delete contactEnv.EXPO_PUBLIC_SUPABASE_URL;
+delete contactEnv.EXPO_PUBLIC_SUPABASE_ANON_KEY;
 delete contactEnv.EXPO_PUBLIC_MINTEA_PUBLISHER_NAME;
 delete contactEnv.EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL;
 delete contactEnv.EXPO_PUBLIC_MINTEA_SITE_URL;
@@ -218,6 +220,8 @@ test('static public pages use escaped build-time publisher details and a blank s
   writeFileSync(join(cwd, '.env.production.local'), "EXPO_PUBLIC_MINTEA_PUBLISHER_NAME=Local Fixture\nEXPO_PUBLIC_MINTEA_SUPPORT_EMAIL=local@example.test\n");
   const configured = {
     ...contactEnv,
+    EXPO_PUBLIC_SUPABASE_URL: 'https://fixture.example.test',
+    EXPO_PUBLIC_SUPABASE_ANON_KEY: 'sb_publishable_fixture',
     EXPO_PUBLIC_MINTEA_SITE_URL: 'https://mintea.example.com/',
     EXPO_PUBLIC_MINTEA_PUBLISHER_NAME: 'Société d\'Essai & Fils "Test"',
     EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL: 'help+mintea@publisher.example.test',
@@ -229,6 +233,8 @@ test('static public pages use escaped build-time publisher details and a blank s
   const resource = (slug) => readFileSync(join(cwd, 'dist', 'static', 'resources', `${slug}.html`), 'utf8');
 
   decorate(contactEnv);
+  assert.doesNotMatch(resource('delete-account'), /href="\/security\/delete-account"/);
+  assert.match(resource('delete-account'), /<meta name="description" content="To open the review, use the Mintea app or website/);
   for (const [slug] of pages) assert.match(resource(slug), /Published by Local Fixture.*mailto:local@example\.test/s);
 
   decorate(configured);
@@ -278,7 +284,12 @@ test('static public pages use escaped build-time publisher details and a blank s
       assert.match(resource('home'), /try the demo with sample data/);
     }
     assert.match(resource('help'), /Forgot your password.*Known issues/s);
-    assert.match(resource('delete-account'), /href="\/security\/delete-account"/);
+    if (overrides.EXPO_NO_CLIENT_ENV_VARS) {
+      assert.doesNotMatch(resource('delete-account'), /href="\/security\/delete-account"/);
+      assert.match(resource('delete-account'), /<meta property="og:description" content="To open the review, use the Mintea app or website/);
+    } else {
+      assert.match(resource('delete-account'), /href="\/security\/delete-account"/);
+    }
   }
 });
 
