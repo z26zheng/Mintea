@@ -751,6 +751,25 @@ test('an unmatched estimate remains in a bounded review outside the calendar, ev
   assert.deepEqual(workspace('2027-04-20', history, [{ ...schedule, state: 'dismissed' }]).overdueEstimates, []);
 });
 
+test('an overdue weekly estimate stays open when a charge could belong to its next cycle', () => {
+  const today = '2026-12-26';
+  const history = series(['2026-11-14', '2026-11-21', '2026-11-28', '2026-12-05']);
+  function overdueDates(chargeDate) {
+    const rows = [...history, transaction(chargeDate)];
+    const detected = detect(rows, today);
+    const overdueEstimates = detectOverdueEstimates(rows, REFERENCE, today, detected);
+    return buildRecurringWorkspace({
+      accounts: REFERENCE.accounts, today, detected, overdueEstimates,
+      ledger: collectBillPayments(rows, REFERENCE, today), plans: [], overrides: [],
+    }).overdueEstimates.map(({ nextDate }) => nextDate);
+  }
+
+  assert.deepEqual(overdueDates('2026-12-17'), []);
+  for (const chargeDate of ['2026-12-18', '2026-12-19', '2026-12-20']) {
+    assert.deepEqual(overdueDates(chargeDate), ['2026-12-12'], chargeDate);
+  }
+});
+
 test('calendar arithmetic is stable across a leap day and DST boundary', () => {
   assert.equal(addBillMonths('2028-01-31', 1), '2028-02-29');
   assert.equal(addBillDays('2026-03-07', 2), '2026-03-09');

@@ -1093,16 +1093,18 @@ function reconcileUnlinkedBillEstimates(
     groups.set(key, group);
   }
 
-  const claims = new Map<BillEvent, { key: string; tracked: boolean }[]>();
+  const claims = new Map<BillEvent, { key: string; tracked: boolean; matchesRecurringSchedule: boolean }[]>();
   const byOccurrence = new Map<string, BillEvent[]>();
   for (const estimate of estimates) {
     if (estimate.status !== 'expected') continue;
     for (const bill of groups.get(groupKey(estimate.bill)) ?? []) {
       if (bill.cadence !== 'once' && bill.cadence !== estimate.bill.cadence) continue;
       const plan = bill.plan!;
+      const tracked = plan.state === 'tracked';
       const tolerance = paymentTolerance(bill.cadence);
       const range = { start: addBillDays(estimate.date, -tolerance), end: addBillDays(estimate.date, tolerance) };
-      const dates = new Set(billScheduleDates(plan, range));
+      const nominalDates = billScheduleDates(plan, range);
+      const dates = new Set(nominalDates);
       for (const mark of overridesByPlan.get(bill.id) ?? []) {
         if (!mark.moved_date || mark.moved_date < range.start || mark.moved_date > range.end) continue;
         const nominal = mark.nominal_date;
@@ -1114,7 +1116,12 @@ function reconcileUnlinkedBillEstimates(
         matches.push(estimate);
         byOccurrence.set(key, matches);
         const candidates = claims.get(estimate) ?? [];
-        candidates.push({ key, tracked: plan.state === 'tracked' });
+        candidates.push({
+          key, tracked,
+          // A moved date can explain one estimate without matching its recurring schedule.
+          matchesRecurringSchedule: tracked && plan.cadence !== 'once' && !plan.cancellation_effective_date &&
+            nominalDates.includes(date),
+        });
         claims.set(estimate, candidates);
       }
     }
@@ -1122,12 +1129,18 @@ function reconcileUnlinkedBillEstimates(
 
   const replacements = new Map<BillEvent, boolean>();
   const ambiguous = new Set<BillEvent>();
+  const matchedSuggestions = new Set<VisibleBill>();
   for (const [estimate, candidates] of claims) {
     const [candidate, alternative] = candidates;
     if (candidate && (alternative || byOccurrence.get(candidate.key)!.length > 1)) ambiguous.add(estimate);
-    else if (candidate) replacements.set(estimate, candidate.tracked);
+    else if (candidate) {
+      replacements.set(estimate, candidate.tracked);
+      if (candidate.matchesRecurringSchedule && estimate.date === estimate.bill.nextDate) {
+        matchedSuggestions.add(estimate.bill);
+      }
+    }
   }
-  return { replacements, ambiguous };
+  return { replacements, ambiguous, matchedSuggestions };
 }
 
 export function buildRecurringWorkspace({
@@ -1313,7 +1326,6 @@ export function buildRecurringWorkspace({
     const owner = detectedPaymentOwners.get(id);
     return unmatchedEstimatePaymentIds.has(id) || (owner !== undefined && owner !== planId);
   }
-  const suggestions = unmatchedEstimates.filter(({ nextDate }) => nextDate >= today);
   const visibleTracked = tracked.filter(({ plan }) => plan?.state === 'tracked');
   const possibleMatches = new Map<BillEvent, LedgerBillPayment[]>();
   const detectedRenewalCandidates = new Map<BillEvent, LedgerBillPayment[]>();
@@ -1616,12 +1628,18 @@ export function buildRecurringWorkspace({
   const postedIds = new Set(estimateEvents.flatMap(({ paymentId }) => paymentId ? [paymentId] : []));
   const lateClaims = new Map<string, number>();
   const lateMatches = lateCandidates.map((bill) => {
-    const earliest = addBillDays(bill.nextDate, -paymentTolerance(bill.cadence));
+    const { cadence, nextDate, monthAnchorDay } = bill;
+    const tolerance = paymentTolerance(cadence);
+    const earliest = addBillDays(nextDate, -tolerance);
+    // A debit may belong to a later cycle once its ordinary payment window starts.
+    const nextWindowStart = cadence === 'once' ? undefined
+      : addBillDays(cycleDate(nextDate, cadence, 1, monthAnchorDay), -tolerance);
     const latestPayment = bill.payments[0]?.date;
     const payee = bill.payeeKey ?? normalizePayee(bill.name);
     const matches = ledger.filter((payment) => !payment.splitParent &&
       payment.accountId === bill.accountId && isInBillCurrency(payment, bill.currency) &&
       payment.date >= earliest && payment.date <= today && (!latestPayment || payment.date > latestPayment) &&
+      (!nextWindowStart || payment.date < nextWindowStart) &&
       payment.payee === payee && closeAmount(payment.amountCents, bill.estimatedAmountCents) &&
       !postedIds.has(payment.id) && !claimed.has(payment.id));
     for (const { id } of matches) lateClaims.set(id, (lateClaims.get(id) ?? 0) + 1);
@@ -1632,8 +1650,9 @@ export function buildRecurringWorkspace({
   }).map<BillEvent>(([bill]) => ({
     bill, date: bill.nextDate, nominalDate: bill.nextDate, amountCents: bill.estimatedAmountCents, status: 'expected',
   }));
-  const { replacements: replacedEstimates, ambiguous: ambiguousEstimates } =
+  const { replacements: replacedEstimates, ambiguous: ambiguousEstimates, matchedSuggestions } =
     reconcileUnlinkedBillEstimates([...estimateEvents, ...reviewEvents], tracked, byPlan);
+  const suggestions = unmatchedEstimates.filter((bill) => bill.nextDate >= today && !matchedSuggestions.has(bill));
   for (const event of estimateEvents) {
     if (replacedEstimates.has(event)) continue;
     if (ambiguousEstimates.has(event)) event.hasPossibleScheduleOverlap = true;

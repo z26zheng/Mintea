@@ -309,6 +309,23 @@ test('a unique unlinked occurrence replaces the estimate without taking its acco
   assert.equal(model.events.find(({ date }) => date === '2027-01-23').bill.id, estimate.id);
 });
 
+test('a uniquely matched unlinked recurring plan removes its duplicate tracking suggestion', () => {
+  const tracked = plan({ account_id: null });
+  const estimate = suggested({ nextDate: '2026-12-24' });
+  const model = workspace({ plans: [tracked], detected: [estimate] });
+  assert.deepEqual(model.suggestions, []);
+  assert.deepEqual(model.visible.map(({ id }) => id), [tracked.id]);
+  assert.deepEqual(model.bills.map(({ id }) => id), [tracked.id]);
+  assert.equal(model.events.find(({ paymentId }) => paymentId === 'known-history').bill.id, estimate.id);
+
+  for (const separate of [
+    { nextDate: '2026-12-30' }, { estimatedAmountCents: 1200 }, { cadence: 'weekly' }, { currency: 'CAD' },
+  ]) {
+    assert.deepEqual(workspace({ plans: [tracked], detected: [{ ...estimate, ...separate }] }).suggestions
+      .map(({ id }) => id), [estimate.id]);
+  }
+});
+
 test('marks, moves and cancellations govern the same occurrence instead of revealing its estimate', () => {
   const tracked = plan({ account_id: null, classification: 'subscription' });
   const inputs = { plans: [tracked], detected: [suggested()] };
@@ -333,6 +350,7 @@ test('marks, moves and cancellations govern the same occurrence instead of revea
   assert.deepEqual(moved.upcoming.map(({ bill, nominalDate, date }) => [bill.id, nominalDate, date]), [
     [tracked.id, tracked.anchor_date, movedDate],
   ]);
+  assert.deepEqual(moved.suggestions.map(({ id }) => id), ['suggested-pattern']);
 });
 
 test('an ambiguous estimate stays visible and cannot take priority over a second saved schedule', () => {
@@ -343,6 +361,7 @@ test('an ambiguous estimate stays visible and cannot take priority over a second
   const bothEstimates = workspace({ plans: [tracked], detected: [estimate, second], accounts });
   assert.deepEqual(bothEstimates.upcoming.filter(({ hasPossibleScheduleOverlap }) => hasPossibleScheduleOverlap)
     .map(({ bill }) => bill.id), [estimate.id, second.id]);
+  assert.deepEqual(bothEstimates.suggestions.map(({ id }) => id), [estimate.id, second.id]);
   assert.equal(bothEstimates.replacedEstimates.size, 0);
   assert.deepEqual(bothEstimates.totals, [{ currency: 'USD', amountCents: 4500, possibleOverlapCents: 3000 }]);
 
@@ -351,6 +370,7 @@ test('an ambiguous estimate stays visible and cannot take priority over a second
   assert.equal(bothPlans.upcoming.length, 3);
   assert.deepEqual(bothPlans.totals, [{ currency: 'USD', amountCents: 4500, possibleOverlapCents: 1500 }]);
   assert.equal(bothPlans.upcoming.find(({ bill }) => bill.id === estimate.id).hasPossibleScheduleOverlap, true);
+  assert.deepEqual(bothPlans.suggestions.map(({ id }) => id), [estimate.id]);
 
   const deliberatelyTracked = plan({
     id: 'linked-choice', source_payment_id: 'known-history', evidence_ids: ['known-history'],
