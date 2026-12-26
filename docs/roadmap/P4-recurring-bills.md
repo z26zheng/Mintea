@@ -263,7 +263,7 @@ changes cannot be reconstructed from the current amount alone.
 
 ### Track a confirmed rate
 
-After your provider confirms new terms, open **Subscriptions → Review**
+After your provider confirms new terms, open **Subscriptions → Active**
 and choose **Track a confirmed rate** on a subscription linked to your
 private account. Enter the amount in the same currency and the date of
 the first charge. Keep your existing schedule until you decide to edit it.
@@ -278,10 +278,24 @@ a save is unclear, choose **Check saved rate** before trying again.
 
 For a regular $12 monthly subscription reduced to $9, the review shows
 $3 less for that charge only after you confirm the matching $9 debit.
+**Posted subscription spending** counts that debit once in the month it
+posted. Open its details to check the transaction. Returning brings you
+back to the payment, or to the spending section if it no longer qualifies.
+The saved schedule still shows $12. Confirming a price and marking a due
+date paid are separate decisions.
+
+In **Compare prices**, choose **Use confirmed rate** to compare a recent,
+reviewed price with another offer. The choice only changes the current
+price in the comparison. You can still enter a different amount.
+
 A reviewed charge with a different amount stays in **Subscriptions → Review**.
 Open **Review confirmed rate** to compare the amounts before checking with your
 provider. Confirming a matching replacement or removing the saved rate clears
-the follow-up.
+the follow-up. An edited charge or an indistinguishable duplicate can
+invalidate earlier evidence. Check the current debit before relying on it
+again. Bank-reported transfers and card payments cannot set a subscription
+price.
+
 A partial month, promotion, fee, amount mismatch or changed payment
 does not establish savings. Marking an ordinary bill occurrence paid
 preserves the review. If the terms change, remove the old review and
