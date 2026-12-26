@@ -14,6 +14,15 @@ listed in `scripts/production-supabase.json`. Keep private keys in their
 credential stores. Set up native push separately if enabled. Store iOS builds
 use the production APNs entitlement. [EAS environments][environments]
 
+Start each production EAS cloud job from a clean checkout of the approved mobile
+commit. Confirm `git status --porcelain` is empty and record
+`git rev-parse HEAD`. A build worker's Git revision identifies the commit
+and a clean checkout ensures pending changes stay out of the uploaded source.
+The worker supplies `EAS_BUILD_PROJECT_ID`, `EAS_BUILD_ID` and
+`EAS_BUILD_GIT_COMMIT_HASH`. Leave these identifiers to EAS and confirm the
+completed job shows the expected project and source revision before
+downloading the signed artifact.
+
 In the EAS production environment for both stores, set
 `EXPO_PUBLIC_MINTEA_PUBLISHER_NAME`, `EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL` and
 `EXPO_PUBLIC_MINTEA_SITE_URL`. Supply the approved publisher name, one

@@ -55,6 +55,49 @@ test('binds the Expo project independently of native push', () => {
   assert.deepEqual(config({ MINTEA_EAS_PROJECT_ID: projectId }, linked), linked);
 });
 
+test('only the production EAS worker embeds the job and full source revision', () => {
+  const revision = 'ab'.repeat(20);
+  const worker = {
+    EAS_BUILD: 'true', EAS_BUILD_RUNNER: 'eas-build', EAS_BUILD_PROJECT_ID: projectId,
+    EAS_BUILD_ID: otherId, EAS_BUILD_GIT_COMMIT_HASH: revision,
+  };
+  for (const EAS_BUILD_PLATFORM of ['android', 'ios']) {
+    const env = { ...worker, EAS_BUILD_PLATFORM, EAS_BUILD_PROFILE: 'production', MINTEA_EAS_PROJECT_ID: projectId };
+    const result = config(env);
+    assert.deepEqual(result.extra.storeBuild, { id: otherId, revision });
+    assert.equal(result.extra.eas.projectId, projectId);
+    assert.deepEqual(config(env, result).extra, result.extra);
+    assert.equal(config({ ...env, EAS_BUILD_PROFILE: 'preview' }, result).extra.storeBuild, undefined);
+    assert.equal(config({ ...env, EAS_BUILD_RUNNER: 'local-build-plugin' }, result).extra.storeBuild, undefined);
+    assert.equal(config({}, result).extra.storeBuild, undefined);
+    assert.deepEqual(result.extra.storeBuild, { id: otherId, revision });
+    assert.equal(config({ ...env, EAS_BUILD: undefined }).extra?.storeBuild, undefined);
+    assert.equal(config({ ...env, EAS_BUILD_RUNNER: 'local-build-plugin' }).extra?.storeBuild, undefined);
+  }
+  assert.equal(config({ EAS_BUILD_PROFILE: 'production' }).extra?.storeBuild, undefined);
+  assert.equal(config({ MINTEA_STORE_BUILD: '1' }).extra?.storeBuild, undefined);
+});
+
+test('production worker refuses missing or invalid build and source metadata', () => {
+  const env = {
+    EAS_BUILD: 'true', EAS_BUILD_RUNNER: 'eas-build', EAS_BUILD_PROJECT_ID: projectId,
+    EAS_BUILD_PROFILE: 'production', EAS_BUILD_ID: otherId, EAS_BUILD_GIT_COMMIT_HASH: 'ab'.repeat(20),
+  };
+  for (const changed of [
+    { EAS_BUILD_ID: undefined },
+    { EAS_BUILD_ID: 'unapproved' },
+    { EAS_BUILD_GIT_COMMIT_HASH: undefined },
+    { EAS_BUILD_GIT_COMMIT_HASH: 'abcdef0' },
+    { EAS_BUILD_GIT_COMMIT_HASH: env.EAS_BUILD_GIT_COMMIT_HASH + '\n' },
+  ]) {
+    assert.throws(() => config({ ...env, ...changed }), /supply a build UUID and full Git revision/);
+  }
+  assert.equal(config(env).extra.eas.projectId, projectId);
+  assert.throws(() => config({ ...env, EAS_BUILD_PROJECT_ID: undefined }), /must supply the EAS project UUID/);
+  assert.throws(() => config({ ...env, MINTEA_EAS_PROJECT_ID: otherId }), /worker project must match/);
+  assert.throws(() => config(env, { ...expo, extra: { eas: { projectId: otherId } } }), /worker project must match/);
+});
+
 test('a stale push marker cannot enable enrollment on a disabled or conflicting build', () => {
   const stale = { ...expo, extra: { nativePushProjectId: otherId } };
   for (const flags of [{}, { EXPO_PUBLIC_MINTEA_NATIVE_PUSH: 'false' }, {
