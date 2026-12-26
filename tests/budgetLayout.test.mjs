@@ -4410,7 +4410,13 @@ function categoryPlanView({ compact = false, params = {}, deleteBudgetPlan = () 
     '@tanstack/react-query': {
       onlineManager: { isOnline: () => online },
       useQuery: ({ queryKey: [name] }) => ({ isSuccess: true, ...queries[name] }),
-      useQueryClient: () => ({}), useMutation: ({ mutationFn }) => ({ mutate: mutationFn }),
+      useQueryClient: () => ({
+        getQueryState([name]) {
+          const read = queries[name];
+          return read && { ...read, status: read.isError ? 'error' : 'success',
+            fetchStatus: read.isPaused ? 'paused' : read.isFetching ? 'fetching' : 'idle' };
+        },
+      }), useMutation: ({ mutationFn }) => ({ mutate: mutationFn }),
     },
     'react-native': {
       AccessibilityInfo: { sendAccessibilityEvent: (node, action) => focus.push([node, action]) },
@@ -4540,6 +4546,85 @@ test('first Budget limits remain available when only posted spending fails', () 
     assert.equal(view.summary().starter, true);
     assert.equal(view.buttons.has('Retry spending'), false);
   }
+});
+
+test('saving the first cap keeps it editable while the spending read still fails', () => {
+  const view = categoryPlanView({ compact: true });
+  for (const query of Object.values(view.queries)) Object.assign(query, { dataUpdatedAt: 1, isFetchedAfterMount: true });
+  let retries = 0;
+  Object.assign(view.queries.spending, { isSuccess: false, isError: true, error: new Error('TypeError: Failed to fetch'),
+    data: { rows: [categoryActivity('groceries', 'Groceries', [3200])], truncated: true },
+    refetch: () => { retries++; } });
+  assert.match(view.render(), /Start with one limit/);
+  view.buttons.get('Set monthly cap').onPress();
+  view.render();
+  const savedCap = { household_id: 'home', month: '2026-12-01', cap_cents: 175_000, updated_at: 'new cap' };
+  view.queries.cap.data = savedCap;
+  view.queries.cap.dataUpdatedAt++;
+  view.capEditor().applied('Overall cap saved.');
+  view.capEditor().close();
+  const saved = view.render();
+  assert.match(saved, /Overall cap saved\./);
+  assert.match(saved, /Spending totals and remaining amounts are unavailable.*Monthly cap.*\$1,750\.00.*Edit monthly cap.*Retry spending/);
+  assert.doesNotMatch(saved, /Start with one limit|TypeError|Failed to fetch|Net posted|\$32\.00|Posted activity is partial/);
+  view.buttons.get('Retry spending').onPress();
+  assert.equal(retries, 1);
+  view.buttons.get('Edit monthly cap').onPress();
+  assert.match(view.render(), /Monthly cap editor/);
+  assert.deepEqual(view.capEditor().cap, savedCap);
+  view.capEditor().close();
+  Object.assign(view.queries.spending, { isSuccess: true, isError: false, error: null,
+    data: { ...view.queries.spending.data, truncated: false } });
+  assert.match(view.render(), /Net posted \$32\.00/);
+  assert.equal(view.summary().cap.plannedCents, savedCap.cap_cents);
+  assert.equal(view.buttons.has('Retry spending'), false);
+});
+
+test('the spending-only recovery edits verified category limits without reopening the first-limit flow', () => {
+  const params = { fromOverview: 'starter' };
+  const view = categoryPlanView({ compact: true, params });
+  const { plans, spending, targets } = view.queries;
+  for (const query of Object.values(view.queries)) Object.assign(query, { dataUpdatedAt: 1, isFetchedAfterMount: true });
+  const limit = { id: 'saved', household_id: 'home', category_id: 'groceries', month: '2026-12-01',
+    planned_cents: 7500, bucket_type: 'fixed', updated_at: 'current limit' };
+  plans.data = [limit, { ...limit, id: 'inactive', category_id: 'excluded', planned_cents: 4900 },
+    { ...limit, id: 'other-month', month: '2026-11-01', planned_cents: 6200 },
+    { ...limit, id: 'other-household', household_id: 'another-home', planned_cents: 8500 }];
+  targets.data = [{ category_id: 'groceries', start_month: '2026-12-01', due_month: '2027-02-01', target_cents: 9900, opening_cents: 0 }];
+  Object.assign(spending, { isSuccess: false, isError: true, error: new Error('TypeError: Failed to fetch') });
+  const recovery = view.render();
+  assert.equal(params.fromOverview, undefined);
+  assert.match(recovery, /This month’s limits.*Groceries · \$75\.00.*Edit limit.*Retry spending/);
+  assert.doesNotMatch(recovery, /Start with one limit|Monthly cap editor|Excluded|\$49\.00|\$62\.00|\$85\.00|\$99\.00|New target/);
+  const edit = view.buttons.get('Edit Groceries limit').onPress;
+  plans.isFetching = true;
+  edit();
+  assert.doesNotMatch(view.render(), /Monthly limit \(USD\)|TypeError|Edit limit/);
+  plans.isFetching = false;
+  plans.isInvalidated = true;
+  assert.doesNotMatch(view.render(), /Groceries · \$75\.00|Edit limit/);
+  plans.isInvalidated = false;
+  view.render();
+  const staleEdit = view.buttons.get('Edit Groceries limit').onPress;
+  plans.data = [{ ...limit, planned_cents: 9200, updated_at: 'new limit' }];
+  staleEdit();
+  assert.doesNotMatch(view.render(), /Monthly limit \(USD\)/);
+  assert.match(view.render(), /Groceries · \$92\.00/);
+  view.buttons.get('Edit Groceries limit').onPress();
+  view.render();
+  assert.equal(view.getDialog().title, 'Groceries limit');
+  assert.equal(view.fields.get('Monthly limit (USD)').value, '92.00');
+  view.getDialog().close();
+  view.render();
+
+  const latestEdit = view.buttons.get('Edit Groceries limit').onPress;
+  view.setCurrentSession(false);
+  latestEdit();
+  assert.doesNotMatch(view.render(), /Monthly limit \(USD\)|Edit limit/);
+  view.setCurrentSession(true);
+  view.setOffline();
+  latestEdit();
+  assert.doesNotMatch(view.render(), /Monthly limit \(USD\)|Edit limit/);
 });
 
 test('the spending-only Budget fallback requires a verified empty plan and a current calendar and reader', () => {

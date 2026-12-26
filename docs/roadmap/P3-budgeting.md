@@ -22,12 +22,16 @@ the household and its reporting time zone when you return.
   Reloading or returning through Back restores the selection. Changes of
   month wait for an open editor. A conflicting limit or monthly cap retains
   the entered amount while Mintea refreshes the original month's plan.
-- **Start with one limit** appears for the current month after Mintea verifies
-  activity and confirms there is no cap, category limit, or active target.
+- **Start with one limit** appears for the current month after Mintea confirms
+  there is no cap, category limit, or active target.
   Set a monthly cap or start with an eligible expense category and a fixed
   or flexible limit. You can start without spending history. Overview shows
   the current plan even before account setup. Use cash in
   Accounts and recent expenses in Reports to guide the amount.
+- If posted spending fails to load but Mintea can verify this month’s plan,
+  Budget shows the saved monthly cap and eligible category limits. Open a
+  saved limit to edit it, or choose **Retry spending** to restore spending
+  totals and remaining amounts.
 - **Check the categories over their limits.** Overview counts them even
   with money left under the monthly cap. A refund can bring a category
   back within its limit. In the sample household, the category shows the
