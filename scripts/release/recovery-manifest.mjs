@@ -72,6 +72,10 @@ const catalogSql = `
     union all
     select jsonb_build_array('column', schema_name, relation_name, attname), access.*
     from columns cross join lateral aclexplode(attacl) as access
+    union all
+    select jsonb_build_array('schema default privileges', schemas.name, pg_get_userbyid(d.defaclrole), d.defaclobjtype), access.*
+    from schemas join pg_default_acl d on d.defaclnamespace = schemas.oid
+    cross join lateral aclexplode(d.defaclacl) as access
   ), policies as (
     select schema_name, relation_name, pg_policy.*
     from relations join pg_policy on pg_policy.polrelid = relations.oid
@@ -206,6 +210,7 @@ const requiredTables = [
   ['supabase_migrations', 'schema_migrations'],
 ];
 const requiredSchemas = ['public', 'auth', 'storage', 'supabase_migrations'];
+const manifestVersion = 2;
 const tableKinds = new Set(['r', 'p']);
 const relationKinds = new Set(['r', 'p', 'S', 'v', 'i', 'I', 'c']);
 const digestPattern = /^[a-f0-9]{64}$/;
@@ -332,12 +337,12 @@ export async function captureRecoveryManifest(query, { storageObjectsVerified = 
     throw new Error('The recovery snapshot transaction changed during verification.');
   }
   digests.update(JSON.stringify(['catalog', metadataDigest]));
-  return { version: 1, schemas, roles, digest: digests.digest('hex'), storageObjectsPresent: storage.objects_present };
+  return { version: manifestVersion, schemas, roles, digest: digests.digest('hex'), storageObjectsPresent: storage.objects_present };
 }
 
 export function assertRecoveryManifestsMatch(source, restored) {
   for (const manifest of [source, restored]) {
-    if (!exactKeys(manifest, ['version', 'schemas', 'roles', 'digest', 'storageObjectsPresent']) || manifest.version !== 1
+    if (!exactKeys(manifest, ['version', 'schemas', 'roles', 'digest', 'storageObjectsPresent']) || manifest.version !== manifestVersion
       || !validNames(manifest.schemas) || !manifest.schemas.every(coveredSchema) || !includesRequiredSchemas(manifest.schemas)
       || !validNames(manifest.roles)
       || typeof manifest.digest !== 'string' || !digestPattern.test(manifest.digest)

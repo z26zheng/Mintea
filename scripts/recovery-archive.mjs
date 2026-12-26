@@ -8,16 +8,23 @@ import {
   assertIsolated, dumpSnapshot, isolatedDatabase, readSnapshot, restoreIsolated, sourceDatabase,
 } from './release/recovery-postgres.mjs';
 
-const archiveMetadataVersion = 2;
+const archiveMetadataVersion = 3;
 
 // Keep the runtime inventory inside the encrypted copy. Record only the
 // recognized gateway setting outcome, never the value of an arbitrary setting.
 const inventorySql = `
-  with gateway_settings as (
+  with current_db as (
+    select * from pg_database where datname = current_database()
+  ), database_privileges as (
+    select jsonb_build_array(pg_get_userbyid(g.grantor),
+      case when g.grantee <> 0 then pg_get_userbyid(g.grantee) end,
+      g.privilege_type, g.is_grantable) as item
+    from current_db db cross join lateral aclexplode(coalesce(db.datacl, acldefault('d', db.datdba))) as g
+  ), gateway_settings as (
     select setting, c.setrole, c.setdatabase
     from pg_db_role_setting c cross join unnest(c.setconfig) settings(setting)
     where c.setrole in (0, (select oid from pg_roles where rolname = 'authenticator'))
-      and c.setdatabase in (0, (select oid from pg_database where datname = current_database()))
+      and c.setdatabase in (0, (select oid from current_db))
       and split_part(setting, '=', 1) = 'pgrst.db_pre_request'
   ), global_defaults as (
     select jsonb_build_array(pg_get_userbyid(d.defaclrole), d.defaclobjtype, coalesce((
@@ -51,8 +58,10 @@ const inventorySql = `
   )
   select current_setting('server_version_num')::integer / 10000 as major,
     (select jsonb_build_array(datcollate, datctype, datlocprovider, datlocale, daticurules,
-      datcollversion, pg_database_collation_actual_version(oid)) from pg_database
-      where datname = current_database()) as locale,
+      datcollversion, pg_database_collation_actual_version(oid)) from current_db) as locale,
+    (select pg_get_userbyid(datdba) from current_db) as database_owner,
+    (select coalesce(jsonb_agg(item order by item::text collate "C"), '[]'::jsonb)
+      from database_privileges) as database_acl,
     (select pg_get_userbyid(nspowner) from pg_namespace where nspname = 'public') as public_owner,
     (select jsonb_agg(jsonb_build_array(e.extname, e.extversion, n.nspname) order by e.extname collate "C")
       from pg_extension e join pg_namespace n on e.extnamespace = n.oid) as extensions,
@@ -85,6 +94,7 @@ export async function readRecoveryRuntime(query) {
   if (runtime?.major !== 17 || runtime.no_large_objects !== true || !Array.isArray(runtime.roles)
     || !Array.isArray(runtime.memberships) || !Array.isArray(runtime.locale)
     || runtime.locale.length !== 7 || runtime.locale[5] !== runtime.locale[6] || !runtime.public_owner
+    || typeof runtime.database_owner !== 'string' || !runtime.database_owner || !Array.isArray(runtime.database_acl)
     || !Array.isArray(runtime.extensions) || !/^[a-f0-9]{64}$/.test(runtime.code ?? '')
     || !['absent', 'mintea_mfa', 'unsupported'].includes(runtime.gateway_hook)
     || typeof runtime.mfa_function_present !== 'boolean' || !Array.isArray(runtime.global_default_acl)) {
@@ -112,7 +122,8 @@ function gatewayMismatch() {
 }
 
 const prerequisiteLabels = {
-  major: 'PostgreSQL version', locale: 'database collation', public_owner: 'public schema ownership',
+  major: 'PostgreSQL version', locale: 'database collation',
+  database_owner: 'database ownership', database_acl: 'database privileges', public_owner: 'public schema ownership',
   extensions: 'installed extensions', roles: 'database roles', memberships: 'role memberships',
   no_large_objects: 'large-object coverage', gateway_hook: 'the PostgREST MFA pre-request hook',
   global_default_acl: 'global default privileges',
@@ -146,7 +157,8 @@ function inventoryRows(rows, shape) {
 }
 
 function describePrerequisites(runtime) {
-  if (runtime?.major !== 17 || !text(runtime.public_owner) || runtime.no_large_objects !== true
+  if (runtime?.major !== 17 || !text(runtime.database_owner) || !runtime.database_owner
+    || !text(runtime.public_owner) || runtime.no_large_objects !== true
     || !flag(runtime.mfa_function_present)
     || runtime.gateway_hook !== (runtime.mfa_function_present ? 'mintea_mfa' : 'absent')) {
     throw new Error('Unverified recovery prerequisites.');
@@ -156,11 +168,14 @@ function describePrerequisites(runtime) {
     version: nullableText, actualVersion: nullableText,
   });
   if (collation.version !== collation.actualVersion) throw new Error('Unverified database collation.');
+  const privilegeFields = { grantor: text, grantee: nullableText, privilege: text, grantable: flag };
   return {
-    version: 1,
+    version: 2,
     postgresqlMajor: runtime.major,
     encoding: 'UTF8',
     collation,
+    databaseOwner: runtime.database_owner,
+    databasePrivileges: inventoryRows(runtime.database_acl, privilegeFields),
     publicSchemaOwner: runtime.public_owner,
     postgrestPreRequest: runtime.gateway_hook,
     extensions: inventoryRows(runtime.extensions, { name: text, version: text, schema: text }),
@@ -170,7 +185,7 @@ function describePrerequisites(runtime) {
       { role: text, objectType: text, grants: Array.isArray }).map(({ role, objectType, grants }) => ({
       role,
       objectType,
-      grants: inventoryRows(grants, { grantor: text, grantee: nullableText, privilege: text, grantable: flag }),
+      grants: inventoryRows(grants, privilegeFields),
     })),
   };
 }
@@ -238,7 +253,7 @@ export async function runRecovery(operation, env, signal) {
       throw new Error('Wrong recovery target.');
     }
     if (metadata.version !== archiveMetadataVersion) {
-      throw new RecoveryDiagnostic('This archive lacks required gateway or default-privilege coverage. Use a verified copy with the current recovery checks.');
+      throw new RecoveryDiagnostic('This archive lacks current gateway or privilege coverage. Use a verified copy with the current recovery checks.');
     }
     assertRecoveryManifestsMatch(metadata.manifest, metadata.manifest);
     if (operation === 'export-prerequisites') {

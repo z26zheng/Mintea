@@ -98,17 +98,22 @@ MINTEA_RECOVERY_PREREQUISITES_FILE=/absolute/private/restore-prerequisites.json 
 
 The command authenticates the archive and saves an owner-only JSON file without
 connecting to PostgreSQL. It contains the PostgreSQL version and collation,
-schema owner, roles and memberships, extension versions and schemas, global
-default grants, and the recognized PostgREST hook status. In the grants list,
+database owner and grants, public schema owner, roles and memberships,
+extension versions and schemas, global default grants, and the recognized
+PostgREST hook status. In the grants lists,
 a null grantee represents PostgreSQL's `PUBLIC` role. Use the JSON as a
 reference when setting up local roles and configuration. Keep it off shared
 storage, CI and PRs. Remove it with the other disposable rehearsal files.
 
 - Match PostgreSQL 17, UTF-8, the database collation provider and version,
   all role names, inheritance, superuser and RLS bypass flags, role
-  memberships, extension versions and schemas, the `public` owner, and
-  global default privileges. Recreate global default grants and revocations
-  before restoring. The archive records them privately for comparison.
+  memberships, extension versions and schemas, database ownership and grants,
+  the `public` owner, and global default privileges. Apply the recorded database
+  grants and revocations to `mintea_rehearsal` and recreate global default
+  privileges before restoring. The database permission comparison uses role
+  names and effective ACLs so a different database name and implicit default
+  grants can match. The dump restores schema-specific default privileges in the
+  covered schemas. Leave those to the restore and verify them afterward.
   Recreate the necessary roles from the private operator inventory without
   copying production passwords. Managed dependencies outside the selected
   schemas must be provisioned independently. A stock local database can
@@ -118,8 +123,8 @@ storage, CI and PRs. Remove it with the other disposable rehearsal files.
   on the rehearsal database before restore, even while its routine is absent.
   Check both database-level and role-level overrides. The tool reports only
   whether the hook matches, and archives with unrecognized settings or a
-  missing installed gate cannot pass. Earlier archives lack these checks
-  and need a newly verified copy for release recovery.
+  missing installed gate cannot pass. Earlier archive versions lack current
+  gateway or privilege coverage. Use a newly verified copy for release recovery.
 - Provide a fresh database named `mintea_rehearsal` with only the expected
   prerequisites. Use a single private Unix socket directory on port 5432
   and an empty `listen_addresses`. Set `MINTEA_RECOVERY_LOCAL_SOCKET` to the
@@ -148,7 +153,8 @@ another attempt. The tool never cleans or drops an existing target.
 
 The comparison checks row contents and multiplicity, sequence state,
 table definitions, indexes, constraints, enum labels, domains, collations,
-ownership, grants, RLS policies, functions and triggers. Separately
+ownership, database and object grants, schema-specific default grants, RLS
+policies, functions and triggers. Separately
 exercise application and service-role access, Family visibility, private
 account denial, Auth ownership and the provider’s actual restoration path.
 On an isolated PostgREST instance, verify that a reader with an enrolled

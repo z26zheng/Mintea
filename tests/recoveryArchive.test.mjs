@@ -194,6 +194,7 @@ test('restore selects archive IDs in order, excluding only CREATE SCHEMA public'
 
 test('preflight compares PostgreSQL and gateway prerequisites without displaying their values', () => {
   const preflight = { major: 17, locale: ['C'], public_owner: 'postgres', extensions: [['pgcrypto', '1.3', 'public']],
+    database_owner: 'postgres', database_acl: [['postgres', null, 'CONNECT', false]],
     roles: [['reader', true, false, false]], memberships: [], no_large_objects: true, gateway_hook: 'mintea_mfa',
     global_default_acl: [['private-fixture-owner', 'r', [['private-fixture-owner', 'reader', 'SELECT', false]]]] };
   assertRuntimeReady({ ...preflight, mfa_function_present: true, code: 'source' },
@@ -236,19 +237,20 @@ test('archives predating the runtime checks fail before connecting to a rehearsa
   const result = spawnSync(process.execPath, [cli, 'check-local'], { env, encoding: 'utf8', timeout: 15_000 });
   assert.equal(result.status, 1);
   assert.equal(result.stdout, '');
-  assert.match(result.stderr, /archive lacks required gateway or default-privilege coverage/);
+  assert.match(result.stderr, /archive lacks current gateway or privilege coverage/);
   assert.equal(result.stderr.includes(project.projectRef), false);
 });
 
 function inventoryArchive() {
   return {
-    version: 2,
+    version: 3,
     project: project.projectRef,
     captured: '2026-12-26T15:00:00.000Z',
-    manifest: { version: 1, schemas: ['public', 'auth', 'storage', 'supabase_migrations'],
+    manifest: { version: 2, schemas: ['public', 'auth', 'storage', 'supabase_migrations'],
       roles: ['private-inventory-role'], digest: 'a'.repeat(64), storageObjectsPresent: false },
     runtime: {
       major: 17, locale: ['C', 'C', 'c', null, null, null, null],
+      database_owner: 'local-fixture-admin', database_acl: [['local-fixture-admin', null, 'CONNECT', false]],
       public_owner: 'private-inventory-role', no_large_objects: true, mfa_function_present: true, gateway_hook: 'mintea_mfa',
       extensions: [['pgcrypto', '1.3', 'extensions']],
       roles: [['private-inventory-role', true, false, false], ['local-fixture-admin', true, true, true]],
@@ -277,10 +279,12 @@ test('prerequisite export writes only the allowlisted catalog fields and needs n
   assert.equal(result.stderr, '');
   assert.equal(statSync(file).mode & 0o777, 0o600);
   assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), {
-    version: 1,
+    version: 2,
     postgresqlMajor: 17,
     encoding: 'UTF8',
     collation: { collate: 'C', ctype: 'C', provider: 'c', locale: null, icuRules: null, version: null, actualVersion: null },
+    databaseOwner: 'local-fixture-admin',
+    databasePrivileges: [{ grantor: 'local-fixture-admin', grantee: null, privilege: 'CONNECT', grantable: false }],
     publicSchemaOwner: 'private-inventory-role',
     postgrestPreRequest: 'mintea_mfa',
     extensions: [{ name: 'pgcrypto', version: '1.3', schema: 'extensions' }],
@@ -326,7 +330,7 @@ test('prerequisite export refuses tampered, incompatible or malformed archives b
   const { env, paths, files } = fixture(t);
   const output = join(files, 'inventory.json');
   const run = () => runRecovery('export-prerequisites', { ...env, MINTEA_RECOVERY_PREREQUISITES_FILE: output });
-  const unsupported = { ...inventoryArchive(), version: 1 };
+  const unsupported = { ...inventoryArchive(), version: 2 };
   const invalid = inventoryArchive();
   invalid.runtime.roles[0][0] = { private: 'unexpected-nested-data' };
   for (const archive of [unsupported, invalid, { ...inventoryArchive(), project: 'other-project' }]) {

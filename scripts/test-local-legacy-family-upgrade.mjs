@@ -273,7 +273,8 @@ async function rehearseOperatorCopy({ psql, source, target, temporary, env, sign
     { env, signal, timeout: 30_000 });
   // A large compressed payload exercises pg_restore --list closing the
   // input pipe before all data has been written, as a real copy can.
-  await execute(source, 'postgres', `create table public.fixture_padding as
+  await execute(source, 'postgres', `grant connect on database postgres to authenticated with grant option;
+    create table public.fixture_padding as
     select n, gen_random_bytes(1024) as padding from generate_series(1, 1280) as n;`);
   const reader = isolatedDatabase({ ...rehearsal, MINTEA_RECOVERY_LOCAL_SOCKET: source.directory }, signal);
   reader.env.PGDATABASE = 'postgres';
@@ -285,9 +286,18 @@ async function rehearseOperatorCopy({ psql, source, target, temporary, env, sign
   await execute(target, 'postgres', 'create database mintea_rehearsal template template0');
   await assert.rejects(runRecovery('restore-local', rehearsal, signal), /prerequisites differ/);
   await execute(target, 'mintea_rehearsal', 'create extension pgcrypto; create extension pg_trgm;');
+  await assert.rejects(runRecovery('check-local', rehearsal, signal), /database privileges/);
+  await execute(target, 'mintea_rehearsal', 'grant connect on database mintea_rehearsal to authenticated with grant option');
   await runRecovery('check-local', rehearsal, signal);
   await assert.rejects(runRecovery('restore-local', { ...rehearsal, MINTEA_RECOVERY_NO_EGRESS: '' }, signal), /external services/);
   await runRecovery('restore-local', rehearsal, signal);
+  await runRecovery('verify-local', rehearsal, signal);
+  await execute(target, 'mintea_rehearsal', 'revoke grant option for connect on database mintea_rehearsal from authenticated');
+  await assert.rejects(runRecovery('verify-local', rehearsal, signal), /database privileges/);
+  await execute(target, 'mintea_rehearsal', 'grant connect on database mintea_rehearsal to authenticated with grant option');
+  await execute(target, 'mintea_rehearsal', 'alter default privileges in schema public revoke select on tables from anon');
+  await assert.rejects(runRecovery('verify-local', rehearsal, signal), /does not match/);
+  await execute(target, 'mintea_rehearsal', 'alter default privileges in schema public grant select on tables to anon');
   await runRecovery('verify-local', rehearsal, signal);
   await assert.rejects(runRecovery('restore-local', rehearsal, signal), /dedicated offline/);
   await execute(target, 'mintea_rehearsal', 'update public.transactions set amount_cents = amount_cents - 1');
@@ -298,6 +308,7 @@ async function rehearseOperatorCopy({ psql, source, target, temporary, env, sign
       values ('${storageBucket}', '${storageBucket}', false, 1024, array['text/plain'], '${owner}');`);
   await execute(source, 'postgres', insertStorageObject(originalObject));
   await assert.rejects(verifyDatabase(reader, metadata, false), /Nonempty Storage/);
+  await execute(source, 'postgres', 'revoke connect on database postgres from authenticated');
   console.log('PASS private operator archive: isolated restore, occupied target, changed data and external Storage checks.');
 }
 
