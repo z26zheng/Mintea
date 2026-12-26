@@ -1,6 +1,7 @@
 import type { ComponentProps } from 'react';
 import type Ionicons from '@expo/vector-icons/Ionicons';
 import type { Href } from 'expo-router';
+import { serviceSearch } from './serviceSearch.js';
 
 export type WorkspaceCommand = {
   id: string;
@@ -55,18 +56,15 @@ export const workspaceCommands: readonly WorkspaceCommand[] = [
       'download credit history', 'export credit scores', 'export credit score history', 'export review dates', 'credit score reporting',
       'add score', 'add credit score', 'record credit score', 'log score', 'log credit score', 'track credit score',
       'saved credit score', 'saved credit scores', 'check saved credit score', 'view saved credit history',
-      'credit report reminder', 'credit report check in', 'plan report check in', 'plan credit report check in', 'credit report calendar'] },
+      'credit report reminder', 'credit report check in', 'plan report check in', 'plan credit report check in', 'credit report calendar',
+      'record fico score', 'record vantagescore'] },
   { id: 'credit-score-guide', label: 'Where to find a credit score', detail: 'Help → Check a score you already have',
-    icon: 'help-circle-outline', href: { pathname: '/help', params: { topic: 'credit-score' } }, keywords: '', exactMatchOnly: true,
-    exactAliases: ['get credit score', 'get free credit score', 'free credit score', 'free credit scores',
-      'find credit score', 'check credit score', 'check current credit score', 'find current credit score', 'get current credit score',
-      'where find credit score', 'where get credit score', 'where get free credit score',
-      'where is credit score'] },
+    icon: 'help-circle-outline', href: { pathname: '/help', params: { topic: 'credit-score' } }, keywords: '', exactMatchOnly: true },
   { id: 'public-credit-report', label: 'Get a free credit report', detail: 'Help → Official U.S. credit report site', icon: 'document-text-outline',
     href: { pathname: '/help', params: { topic: 'free-credit-reports' } }, keywords: 'annualcreditreport official request obtain copy download',
-    exactAliases: ['get credit report', 'get credit reports', 'get free credit report', 'get free credit reports', 'free credit reports',
-      'request credit report', 'request credit reports', 'download credit report', 'download credit reports', 'check credit report',
-      'find credit report', 'annual credit report', 'annualcreditreport', 'annualcreditreport com'] },
+    exactAliases: ['annual credit report', 'annualcreditreport', 'annualcreditreport com'] },
+  { id: 'dispute-charge', label: 'How to dispute a charge', detail: 'Help → Check a charge with your bank or card issuer',
+    icon: 'help-circle-outline', href: { pathname: '/help', params: { topic: 'wrong-charge' } }, keywords: '', exactMatchOnly: true },
   { id: 'all-currencies', label: 'All currencies', detail: 'Accounts → Combined net worth', icon: 'globe-outline', href: { pathname: '/(tabs)/accounts', params: { currency: 'combined' } }, keywords: 'converted combined exchange rates currency conversion foreign fx ecb balance net worth' },
   { id: 'budget', label: 'Budget', detail: 'Spending limits and weekly pace', icon: 'pie-chart-outline', href: '/(tabs)/budget', keywords: 'plan cap categories weekly target rollover spending irregular fund set aside tag plans carry forward', quick: true },
   { id: 'settings', label: 'Settings', detail: 'Profile, banks, tools and access', icon: 'settings-outline', href: { pathname: '/(tabs)/settings', params: { section: 'profile', task: 'section' } }, keywords: 'preferences options configuration', quick: true },
@@ -75,12 +73,13 @@ export const workspaceCommands: readonly WorkspaceCommand[] = [
   { id: 'bill-calendar', label: 'Bill calendar', detail: 'Upcoming bills and subscriptions', icon: 'calendar-outline', href: { pathname: '/(tabs)/bills', params: { fromOverview: 'calendar' } }, keywords: 'bills recurring calendar due dates subscriptions payments renewals agenda' },
   { id: 'bill-cancellation', label: 'Find cancellation steps', detail: 'Use your provider or app store, then record the confirmed date', icon: 'close-circle-outline',
     href: { pathname: '/(tabs)/bills', params: { fromOverview: 'cancel' } }, keywords: 'cancel subscription cancellation unsubscribe end recurring renewal options',
-    exactAliases: ['cancel subscription'] },
+    exactAliases: ['cancel subscription', 'stop subscription', 'stop subscriptions', 'stop recurring subscription',
+      'end subscription', 'unsubscribe'] },
   { id: 'bill-negotiation', label: 'Prepare to negotiate a bill', detail: 'Ask your provider for a quote and compare the terms', icon: 'pricetags-outline',
     href: { pathname: '/(tabs)/bills', params: { fromOverview: 'compare-prices' } }, keywords: 'negotiation lower price compare prices quotes offers provider',
     exactAliases: ['compare or negotiate bills'] },
   { id: 'bill-requests', label: 'Bill requests', detail: 'Review private request history', icon: 'document-text-outline',
-    href: { pathname: '/(tabs)/bills', params: { fromOverview: 'requests' } }, keywords: 'assisted bills concierge history private request outcome' },
+    href: { pathname: '/(tabs)/bills', params: { fromOverview: 'requests' } }, keywords: 'assisted bills concierge history private request outcome status' },
   { id: 'plan', label: 'Plan', detail: 'Goals, debt payoff and cash outlook', icon: 'flag-outline', href: '/(tabs)/plan', keywords: 'planning forecast goals debt cash flow' },
   { id: 'reports', label: 'Reports', detail: 'Income, spending and trends', icon: 'stats-chart-outline', href: '/(tabs)/reports', keywords: 'analytics reports spending breakdown saved report graphs ask mintea question merchants cash flow business rental sankey calendar' },
   { id: 'notifications', label: 'Alerts and notifications', detail: 'Inbox and alert preferences', icon: 'notifications-outline', href: '/(tabs)/notifications', keywords: 'inbox notification emails reminders alert settings unread' },
@@ -197,11 +196,12 @@ export function searchWorkspaceCommands(query: string, native = false): Workspac
   const words = allWords.length === 1 ? allWords : allWords.filter((word) => !conversationalWords.has(word));
   if (!words.length) return [];
   const phrase = words.join(' ');
+  const preferred = serviceSearch(text)?.command;
   const matches = (words: string[], terms: string[]) =>
     words.every((word) => terms.some((term) => term.startsWith(word)));
   return indexed.flatMap(({ command, title, terms }) => {
     if (!supported(command)) return [];
-    if (command.exactAliases?.includes(phrase)) return [{ command, rank: 1 }];
+    if (command.id === preferred || command.exactAliases?.includes(phrase)) return [{ command, rank: 1 }];
     // Require an explicit entry request so searches for existing activity or
     // managing savings transfers do not offer a new entry by default.
     if (command.exactMatchOnly && title !== text) return [];

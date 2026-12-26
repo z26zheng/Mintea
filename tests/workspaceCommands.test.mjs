@@ -101,6 +101,31 @@ test('questions about getting a score lead to Help and journal tasks open Credit
   }
 });
 
+test('free score, report and review-date searches distinguish Help from saved records', () => {
+  for (const native of [false, true]) {
+    const search = (query) => searchWorkspaceCommands(query, native);
+    for (const query of ['check my credit score for free', 'free FICO score', 'Where can I get my FICO score?',
+      'How do I find my free VantageScore?', 'see my credit score', 'get my free credit scores']) {
+      const guide = { pathname: '/help', params: { topic: 'credit-score' } };
+      assert.deepEqual(search(query)[0]?.href, guide, query);
+      assert.deepEqual(submittedSearchResult(query, '', 0, [], search)?.href, guide, query);
+    }
+    for (const query of ['review my credit report', 'Where do I check my credit report for free?',
+      'get a credit report for free', 'view my credit reports']) {
+      assert.deepEqual(search(query)[0]?.href, { pathname: '/help', params: { topic: 'free-credit-reports' } }, query);
+    }
+    for (const query of ['record a credit report review date', 'add a report review date',
+      'edit my credit report review date', 'credit report review dates', 'record my FICO score',
+      'VantageScore', 'FICO score', 'check my saved credit score', 'test credit report']) {
+      assert.equal(search(query)[0]?.href, '/credit', query);
+    }
+    for (const query of ['credit card fee', 'FICO credit card payment', 'free trial', 'review expenses',
+      'record credit score 751', 'check my credit score for free reader@example.test']) {
+      assert.ok(!search(query).some(({ id }) => id === 'credit-score-guide' || id === 'public-credit-report'), query);
+    }
+  }
+});
+
 test('official credit report searches open the public guide before any external site', () => {
   const help = { pathname: '/help', params: { topic: 'free-credit-reports' } };
   for (const native of [false, true]) {
@@ -208,6 +233,17 @@ test('service task searches open the relevant review screen without running an a
 
 test('bill searches identify provider actions and preserve access to private request history', () => {
   for (const native of [false, true]) {
+    for (const phrase of ['stop a subscription', 'end my subscription', 'stop a recurring subscription', 'unsubscribe']) {
+      assert.deepEqual(searchWorkspaceCommands(phrase, native)[0]?.href,
+        { pathname: '/(tabs)/bills', params: { fromOverview: 'cancel' } }, phrase);
+    }
+    for (const phrase of ['negotiation request status', 'check my cancellation request', 'bill request status',
+      'subscription cancellation history', 'status of my negotiation request']) {
+      assert.deepEqual(searchWorkspaceCommands(phrase, native)[0]?.href,
+        { pathname: '/(tabs)/bills', params: { fromOverview: 'requests' } }, phrase);
+    }
+    assert.equal(searchWorkspaceCommands('stop a transfer', native)[0]?.id, 'recurring-savings');
+    assert.ok(!searchWorkspaceCommands('stop payment', native).some(({ id }) => id === 'bill-cancellation'));
     const [cancellation] = searchWorkspaceCommands('Cancel a subscription', native);
     assert.equal(cancellation?.label, 'Find cancellation steps');
     assert.match(cancellation.detail, /provider or app store.*record the confirmed date/);

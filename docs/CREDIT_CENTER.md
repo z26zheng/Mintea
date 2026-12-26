@@ -13,9 +13,15 @@ credit history. A credit score comes from a separate source.
 [AnnualCreditReport.com](https://www.annualcreditreport.com/)
 
 Choose **How to find your score** in Credit center, even if private history
-failed to load. Search for “check my credit score” to open the same Help
-article. It is also available when signed out. Check your bank, credit card
-issuer or lender for a dated score. The
+failed to load. Search for “check my credit score for free” or “free FICO
+score” to open the same Help article. “Review my credit report” opens the
+official report guide, while “record a credit report review date” opens
+your private journal. Both guides are also available when signed out.
+Search for “freeze my credit” or “dispute a credit report” for the bureau
+options in Credit center. “Dispute a card charge” opens the separate issuer
+guidance. Mintea does not submit disputes or place freezes.
+
+Check your bank, credit card issuer or lender for a dated score. The
 [Consumer Financial Protection Bureau](https://www.consumerfinance.gov/ask-cfpb/where-can-i-get-my-credit-scores-en-316/)
 describes where to look. Opening Help sends no score or account details.
 

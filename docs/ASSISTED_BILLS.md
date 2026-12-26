@@ -6,6 +6,11 @@ schedules are unavailable. You can open the guides in Help while signed
 out under **Can Mintea cancel a subscription for me?** and **How do I ask
 for a lower bill?**
 
+In Search, “stop a subscription” opens cancellation steps. To check an
+existing request, search for “cancellation request status” or “negotiation
+request status” to open your private history. Opening these screens leaves
+the service and your Mintea schedule unchanged.
+
 Use the searchable provider directory and copy or save a request template
 without tracking a bill. The templates leave account details for you to
 provide directly to the biller and include a checklist for saving written
