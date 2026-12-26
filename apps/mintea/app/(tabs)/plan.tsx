@@ -1,4 +1,5 @@
 import { ProfileShortcut } from '../../components/AppNavigation';
+import { useAuth } from '../../lib/auth';
 import { formKeyboardDismissMode } from '../../lib/formKeyboard';
 import { HouseholdCalendar, type Calendar } from '../../lib/householdCalendar';
 import { useReportingDate } from '../../lib/useReportingDate';
@@ -27,7 +28,13 @@ import { useTheme } from '../../lib/theme';
 import { MAX_LOCAL_GOALS, usePlanningWorkspace } from '../../lib/usePlanningWorkspace';
 
 type Section = 'goals' | 'debt' | 'cashflow';
-type DeviceSavingReview = { scope: string; goals: readonly SavingsGoal[]; scenarios: readonly SavedCashFlowScenario[] };
+type DeviceSavingReview = {
+  scope: string;
+  sessionScope: object;
+  isCurrentSession: () => boolean;
+  goals: readonly SavingsGoal[];
+  scenarios: readonly SavedCashFlowScenario[];
+};
 const listenOnline = (listener: () => void) => onlineManager.subscribe(listener);
 const isOnline = () => onlineManager.isOnline();
 const deviceReviewVisible = () => Platform.OS === 'web'
@@ -88,6 +95,7 @@ function PlanCalendar() {
 }
 
 function Plan({ calendar }: { calendar: Calendar }) {
+  const { sessionScope, isCurrentSession } = useAuth();
   const { ready: calendarReady, profile: { data: { timezone, id: reader, household_id: householdId } } } = calendar;
   const router = useRouter();
   const focused = useIsFocused();
@@ -156,6 +164,7 @@ function Plan({ calendar }: { calendar: Calendar }) {
   const canChangeDeviceSaving = showDeviceSaving && focused && calendarReady && workspace.canRemember;
   const deviceSavingScope = `${reader}:${householdId}:${section}`;
   const reviewingDeviceSaving = canChangeDeviceSaving && state?.remember && deviceSavingReview?.scope === deviceSavingScope
+    && deviceSavingReview.sessionScope === sessionScope
     && deviceSavingReview.goals === workspace.localGoals && deviceSavingReview.scenarios === state.scenarios ? deviceSavingReview : null;
   useLayoutEffect(() => {
     if (!deviceSavingReview) return;
@@ -184,10 +193,11 @@ function Plan({ calendar }: { calendar: Calendar }) {
   function closeDeviceReview(expected: DeviceSavingReview, remove: boolean) {
     if (activeDeviceReview.current !== expected) return;
     if (remove && workspace.isSaving) return;
-    const canRemove = remove && deviceReviewVisible();
+    const canRemove = remove && deviceReviewVisible() && expected.isCurrentSession();
     activeDeviceReview.current = null;
     setDeviceSavingReview((current) => current === expected ? null : current);
     if (canRemove) void workspace.update((previous) => {
+      if (!expected.isCurrentSession()) throw new Error('Your sign-in changed. Review device saving again.');
       if (previous.goals !== expected.goals || previous.scenarios !== expected.scenarios) {
         throw new Error('Your plans changed. Review device saving again.');
       }
@@ -484,14 +494,18 @@ function Plan({ calendar }: { calendar: Calendar }) {
               </View>
               {workspace.canRemember ? <Button label={state.remember ? 'Turn off device saving' : 'Save on this device'} variant="secondary"
                 loading={workspace.isSaving} disabled={!canChangeDeviceSaving} onPress={() => {
-                  if (!canChangeDeviceSaving || workspace.isSaving) return;
+                  if (!canChangeDeviceSaving || workspace.isSaving || !isCurrentSession()) return;
                   if (state.remember) {
                     if (!deviceReviewVisible()) return;
-                    const review = { scope: deviceSavingScope, goals: workspace.localGoals, scenarios: state.scenarios };
+                    const review = { scope: deviceSavingScope, sessionScope, isCurrentSession,
+                      goals: workspace.localGoals, scenarios: state.scenarios };
                     activeDeviceReview.current = review;
                     setDeviceSavingReview(review);
                   } else {
-                    void workspace.update((previous) => ({ ...previous, remember: true })).catch(() => {});
+                    void workspace.update((previous) => {
+                      if (!isCurrentSession()) throw new Error('Your sign-in changed. Review device saving again.');
+                      return { ...previous, remember: true };
+                    }).catch(() => {});
                   }
                 }} /> : null}
             </Card>
