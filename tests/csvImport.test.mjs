@@ -16,6 +16,7 @@ import {
   parseCsvFile,
   parseCsvAmount,
   parseDelimitedCsvFile,
+  parseTransactionCsvForReview,
   parseTransactionCsvFile,
   parseCsvDate,
   planImport,
@@ -1082,6 +1083,92 @@ test('statement header recovery is bounded and never skips data, duplicate heade
   }
   assert.deepEqual(parseTransactionCsvFile(table).lines, [1, 2]);
   assert.equal(parseTransactionCsvFile(`Statement for December\n${semicolonTable}`).delimiter, ',');
+});
+
+test('CSV intake blocks a recognizable table after a rejected preamble instead of mapping the preamble', () => {
+  const table = 'Date,Description,Amount\n2026-12-19,Train ticket,-12.80';
+  const semicolonTable = 'Date;Description;Amount\n2026-12-19;Train ticket;-12,80';
+  for (const [preamble, rows, line] of [
+    ['Statement,Pending only,December', table, 2],
+    ['Account currency,EUR,Checking', semicolonTable, 2],
+    ['Account,"Unclosed description', table, 2],
+    ['Account statement', `${table}\n2026-12-20,Missing amount`, 2],
+    ['Statement,Pending only,December' + '\n'.repeat(16), semicolonTable, 18],
+  ]) {
+    assert.throws(() => parseTransactionCsvForReview(`${preamble}\n${rows}`),
+      new RegExp(`statement header on line ${line}\\. .*Keep currency and pending status`));
+  }
+});
+
+test('manual mapping never interprets a dated purchase or its memo as a displaced header', () => {
+  const csv = parseTransactionCsvForReview([
+    'Datum,Text,Betrag,Notiz,Kategorie',
+    '2026-12-19,Date night,-42.50,Description from receipt,Outstanding amount',
+    '2026-12-20,Pending only,-2.00,Status: Pending,Currency: CAD',
+  ].join('\n'));
+  const result = buildImportRows(csv.grid, { date: 0, description: 1, amount: 2 },
+    { lines: csv.lines, currency: 'USD', amountSign: 'positive-inflow' });
+  assert.deepEqual(result.rows.map(row => row.amountCents), [-4250, -200]);
+  assert.equal(csv.headerLine, undefined);
+});
+
+test('status or currency declarations cannot be mapped around unfamiliar column labels', () => {
+  const table = 'Datum,Bezeichnung,Betrag\n2026-12-19,Train ticket,-12.80';
+  for (const intro of [
+    'Statement,Pending only,December', 'Account currency,EUR,Checking',
+    'Account,USD,Checking', 'Status,Pending,Card', 'Statement for pending transactions',
+    'Date,Description,Amount,Pending only', 'Statement for December in Swiss francs',
+    'Account statement\nAccount currency: CAD', 'Statement period,2026-12-21\nStatus: Pending',
+    'Statement,2026-12-21,Pending only', 'Pending-only transactions', 'Currency,Swiss francs,Checking', 'Account,Swiss francs checking,December',
+    'Status,Pending,2026-12-21', 'Account currency,2026-12-21,EUR', 'Account,Checking\nStatus: Processing',
+  ]) {
+    assert.throws(() => parseTransactionCsvForReview(intro + '\n' + table), /Keep currency and pending status in the table/, intro);
+  }
+  assert.throws(() => parseTransactionCsvForReview('Account statement\nDate,Description,Amount,Pending only\n2026-12-19,Bus,-2.10,'),
+    /statement header on line 2/);
+});
+
+test('ordinary status, pending, account and currency headings remain mappable in any position', () => {
+  const values = {
+    Date: '2026-12-19', Description: 'Rail', Amount: '-12.80',
+    Datum: '2026-12-19', Text: 'Rail', Betrag: '-12.80',
+    Status: 'Posted', Pending: 'No', Currency: 'USD', Account: 'Checking',
+  };
+  for (const labels of ['Datum,Text,Betrag,Currency,Pending', 'Date,Description,Amount,Status,Currency',
+    'Status,Pending,Date,Description,Amount', 'Account,Date,Pending,Description,Amount', 'Currency,Datum,Text,Betrag,Pending',
+    'Status,Pending,Datum,Text,Betrag', 'Account,Pending,Datum,Text,Betrag']) {
+    const header = labels.split(',');
+    const csv = parseTransactionCsvForReview(labels + '\n' + header.map(label => values[label]).join(','));
+    assert.deepEqual(csv.grid[0], header);
+    const mapping = detectColumns(header);
+    if (header.includes('Datum')) Object.assign(mapping, {
+      date: header.indexOf('Datum'), description: header.indexOf('Text'), amount: header.indexOf('Betrag'),
+    });
+    const result = buildImportRows(csv.grid, mapping, {
+      lines: csv.lines, currency: 'USD', amountSign: 'positive-inflow',
+      ...(header.includes('Account') && { sourceAccountValue: 'Checking' }),
+    });
+    assert.deepEqual(result.rows.map(row => row.amountCents), [-1280], labels);
+  }
+});
+
+test('CSV intake keeps a custom header and the physical lines of quoted multiline entries', () => {
+  const file = parseTransactionCsvForReview([
+    '',
+    'Datum;Bezeichnung;Betrag',
+    '2026-12-19;"Train ticket',
+    'Date;Description;Amount',
+    'Zone 1";-12,80',
+    '2026-12-20;Bookstore;-5,40',
+  ].join('\r\n'));
+  assert.equal(file.headerLine, undefined);
+  assert.equal(file.delimiter, ';');
+  assert.deepEqual(file.grid[0], ['Datum', 'Bezeichnung', 'Betrag']);
+  assert.deepEqual(file.lines, [2, 3, 6]);
+  const { rows } = buildImportRows(file.grid, { date: 0, description: 1, amount: 2 }, {
+    lines: file.lines, currency: 'EUR', amountSign: 'positive-inflow',
+  });
+  assert.deepEqual(rows.map(({ line, amountCents }) => [line, amountCents]), [[3, -1280], [6, -540]]);
 });
 
 test('synthetic Mint and Rocket Money-style exports retain account scope, refund direction and reviewed dates', () => {

@@ -51,6 +51,11 @@ name the account and enter its opening balance. Back in Import, select
 the new account and confirm the destination. Changing files requires
 a new confirmation. [Statement guide](roadmap/P8-connectivity.md#review-a-bank-statement)
 
+**Have I recorded this deposit already?** Review the due contribution.
+Mintea checks the last 24 hours for an active deposit of the same amount,
+even when the history is long. If it’s the same deposit, skip that due date.
+[Contribution plans](roadmap/P5-goals.md)
+
 **Can I check my statement while entering a credit score?** On the web,
 switch tabs briefly and come back within two minutes. Mintea checks
 your access and history before showing unfinished fields again. Reloading
@@ -325,8 +330,14 @@ require current provider approval and separate owner consent. Removing
 a goal waits for outstanding [Dwolla Sandbox return checks](AUTOMATED_SAVINGS.md).
 Both services remain restricted to workspaces with explicit access.
 
-The release contains 261 migrations plus three earlier records on a Family
-preview installation. A local encrypted restore and upgrade reached 264
+**Start with your first statement.** An approved SimpleFIN subscriber can
+preview a source before creating its manual bank or credit card account. Confirm the currency
+and who can see the account before importing. A CSV with a pending or
+currency warning above a recognizable header requires a fresh export.
+[Statement import](roadmap/P8-connectivity.md#review-a-bank-statement)
+
+The release contains 262 migrations plus three earlier records on a Family
+preview installation. A local encrypted restore and upgrade reached 265
 records from 22. The previous PostgreSQL 17.12 rehearsal reached 262 records. It preserved balances, transactions, property
 details, household membership and Family history. The earlier 258-migration
 rehearsal passed 25 schema checks, 29 ledger checks and 61 local API scenarios.

@@ -11,7 +11,8 @@ const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
 const { recordedSavingsForBudget, savingsBudgetAllocation, savingsBudgetMonthOffset, savingsBudgetTotals } = await import(source);
 const {
   acknowledgeSavingsContribution, checkSavingsContribution, checkSyncedSavingsGoal, deleteSyncedSavingsGoal,
-  fetchReviewedSavingsContributionActivity, fetchReviewedSavingsContributions, fetchSyncedSavingsGoals,
+  fetchReviewedSavingsContributionActivity, fetchReviewedSavingsContributions, fetchSyncedSavingsGoals, findRecentSavingsContribution,
+  SavingsContributionReviewChanged,
   listUnreadSavingsContributions, recordReviewedSavingsContribution, reverseReviewedSavingsContribution, saveSyncedSavingsGoal,
   verifySavingsGoalWorkspace,
 } = await import(savingsDb);
@@ -248,6 +249,38 @@ test('the read-only preview verifies the owner and revision after reading every 
   }
   await assert.rejects(fetchReviewedSavingsContributions(clientFor({ revision: 4, duplicate: true }), scope, selected, controller.signal),
     /Incomplete contribution history/);
+});
+
+test('the scheduled repeat check requests only a scoped amount match and distinguishes a changed review from no match', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2028-02-10T13:20:00Z') });
+  const scope = { userId: 'me', householdId: 'my-household', id: 'goal', revision: 4 };
+  const signal = new AbortController().signal;
+  const entry = { id: 'latest-match', created_at: '2028-02-09T13:20:00Z' };
+  let reads = 0;
+  function clientFor(result) {
+    return {
+      rpc(name, args) {
+        reads++;
+        assert.equal(name, 'find_recent_savings_contribution');
+        assert.deepEqual(args, {
+          p_reader_id: 'me', p_household_id: 'my-household', p_goal_id: 'goal', p_revision: 4,
+          p_amount_cents: 2000, p_cutoff: '2028-02-09T13:20:00.000Z',
+        });
+        return { abortSignal(actual) {
+          assert.equal(actual, signal);
+          return { maybeSingle: async () => result };
+        } };
+      },
+    };
+  }
+
+  const find = (result) => findRecentSavingsContribution(clientFor(result), scope, 2000, signal);
+  assert.deepEqual(await find({ data: entry, error: null }), entry);
+  assert.equal(await find({ data: null, error: null }), null);
+  await assert.rejects(find({ data: null, error: { code: '40001' } }), SavingsContributionReviewChanged);
+  await assert.rejects(find({ data: null, error: { code: '42501', message: 'Workspace access changed.' } }), /Workspace access changed/);
+  await assert.rejects(find({ data: { ...entry, created_at: '2028-02-09T13:19:59Z' }, error: null }), /Couldn’t verify/);
+  assert.equal(reads, 5);
 });
 
 test('contribution activity uses each journal entry’s own recorded timestamp and matches its original due date by ID', async () => {

@@ -369,6 +369,41 @@ export const releasedSchemaSql = `
       select 1 from supabase_migrations.schema_migrations where version = '20261225083000'
     ) and exists (
       select 1 from supabase_migrations.schema_migrations where version = '20261226062000'
+    ) and exists (
+      select 1 from supabase_migrations.schema_migrations where version = '20261226064500'
+    ) and exists (
+      select 1 from pg_catalog.pg_proc rpc
+      join pg_catalog.pg_language lang on lang.oid = rpc.prolang
+      where rpc.oid = to_regprocedure('public.find_recent_savings_contribution(uuid,uuid,uuid,integer,bigint,timestamptz)')
+        and lang.lanname = 'plpgsql' and rpc.prokind = 'f' and rpc.provolatile = 's'
+        and rpc.prosecdef and rpc.proretset and not rpc.proisstrict and rpc.prorettype = 'record'::regtype
+        and rpc.proargnames = array['p_reader_id','p_household_id','p_goal_id','p_revision','p_amount_cents','p_cutoff','id','created_at']
+        and rpc.proargmodes = '{i,i,i,i,i,i,t,t}'::"char"[]
+        and rpc.proallargtypes = array['uuid'::regtype,'uuid'::regtype,'uuid'::regtype,'integer'::regtype,
+          'bigint'::regtype,'timestamptz'::regtype,'uuid'::regtype,'timestamptz'::regtype]::oid[]
+        and rpc.pronargdefaults = 0 and rpc.provariadic = 0 and rpc.proconfig = array['search_path=""']
+        and has_function_privilege('authenticated', rpc.oid, 'EXECUTE')
+        and not has_function_privilege('anon', rpc.oid, 'EXECUTE')
+        and not has_function_privilege('service_role', rpc.oid, 'EXECUTE')
+        and not exists (
+          select 1 from pg_catalog.pg_proc other
+          where other.pronamespace = rpc.pronamespace and other.proname = rpc.proname and other.oid <> rpc.oid
+        )
+        and encode(sha256(convert_to(replace(rpc.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') =
+          '${migrationDigest('20261226064500_find_recent_savings_contribution.sql', 'find_recent_savings_contribution')}'
+    ) and exists (
+      select 1 from pg_catalog.pg_index idx
+      join pg_catalog.pg_class idx_class on idx_class.oid = idx.indexrelid
+      join pg_catalog.pg_am am on am.oid = idx_class.relam
+      where idx.indexrelid = to_regclass('public.savings_contribution_active_match_idx')
+        and idx.indrelid = to_regclass('public.savings_goal_contributions')
+        and idx.indisvalid and idx.indisready and idx.indislive and am.amname = 'btree'
+        and idx.indnkeyatts = 4 and idx.indnatts = 4 and idx.indoption::text = '0 0 3 3'
+        and pg_get_indexdef(idx.indexrelid, 1, true) = 'goal_id'
+        and pg_get_indexdef(idx.indexrelid, 2, true) = 'amount_cents'
+        and pg_get_indexdef(idx.indexrelid, 3, true) = 'created_at'
+        and pg_get_indexdef(idx.indexrelid, 4, true) = 'id'
+        and regexp_replace(pg_get_expr(idx.indpred, idx.indrelid), '[[:space:]()]', '', 'g') = 'reversed_atISNULL'
     ) and not exists (
       select 1 from (values
         ('public.save_scoped_savings_goal(uuid,uuid,uuid,integer,text,text,bigint,bigint,bigint,date)', to_regtype('public.savings_goals'),

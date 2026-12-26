@@ -351,16 +351,17 @@ On native builds with setup disabled, the bank settings offer **Manage
 SimpleFIN connection** for existing access. Free file imports work on both
 builds. Close Import to return to the bank setup screen.
 
-With approved test access, open **Import → Open SimpleFIN**. Import enables
-setup and previews once it verifies that you own an active, visible manual
-bank or credit card account in the current household. The SimpleFIN API
-checks the current session, household membership and rollout before setup
-or previews. Import checks the destination before you review and save rows.
-Check the listed destination currencies before using the hourly preview.
-If a currency is missing, choose **Add manual destination account**, then
-return to Import and open SimpleFIN again. This step uses the accounts in
-Mintea. It does not contact the bank to check which currencies it supports.
-Use a compatible statement file for an existing linked account.
+With approved test access, open **Import → Open SimpleFIN**. Wait for Mintea
+to check your household’s account list. If you have no accounts yet, you can
+connect, preview the source and add your first manual bank or credit card
+account in the currency shown. You can also choose **Add manual destination
+account** before requesting a preview. An unavailable account list needs
+a retry. Setup and previews require a current session, household membership
+and server approval.
+
+Before saving rows, review the destination. It must be an active, visible
+manual bank or credit card account you own in the current household. Use a
+compatible statement file for an existing linked account.
 
 Enter the one-time Bridge setup token and choose **Connect SimpleFIN**. Mintea keeps
 the resulting read-only access encrypted on the server for the connection owner.
@@ -458,9 +459,13 @@ This option looks for a single header in the first 16 lines and 16,384
 characters. It requires a consistent number of fields and a date on each
 transaction. Mintea recognizes simple titles, date ranges, standard account
 labels, masked account numbers and plain opening or closing balances.
-It keeps currency and pending status declarations out of automatic header
-recovery. For those files or files with multiple tables, export one account at a
-time with the currency and other identifying fields in the table.
+Mintea stops before column mapping when it detects a statement-wide
+pending or currency warning, even above unfamiliar column names.
+Export posted activity for one account at a time
+and include the currency and other identifying fields in the table. A file
+with custom column names on the first line can still use manual mapping.
+If you go back while replacing a draft, choose whether to keep or discard
+the earlier edits.
 
 Amounts can use spaces to group thousands, including nonbreaking and
 narrow nonbreaking spaces. Keep the same spacing throughout each amount
@@ -793,6 +798,13 @@ Its [quickstart](https://teller.io/docs/guides/quickstart/) requires an
 application ID. Confirm current enrollment, permitted use, pricing and
 institution overlap before choosing a second provider. Keep test
 connections in the provider's sandbox. Neither candidate is connected.
+
+Teller’s [institution directory](https://teller.io/docs/api/institutions/)
+lists provider IDs and products. On December 26 the public endpoint timed
+out from the test network. An unavailable list leaves coverage unknown.
+Even a matching institution name and a transactions product require a
+separate check of the specific account type and consent on the approved
+tenant. Keep unverified listings out of the [coverage comparison](../INSTITUTION_COVERAGE.md).
 
 ### Provider-neutral schema, done first
 

@@ -7,8 +7,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   accountsQuery, ACTIVITY_SETUP_HELP, buildImportRows, categoryTreeQuery, centsToCsvAmount, CSV_IMPORT_ROW_LIMIT, csvCategorySuggestions,
   csvAmountHeaderCurrency, csvCurrencySymbolsMatch, csvSourceAccountLabel, csvSourceAccounts, defaultCsvSourceAccount, detectColumns,
-  fetchAccounts, fetchActiveAccountsForExport, fetchProfile, fetchSimplefinDestinationMatches, importColumnProblem, isMinteaTransactionExport, parseTransactionCsvFile, prepareCsvImport,
-  recoverTransactionCsvHeader,
+  fetchAccounts, fetchActiveAccountsForExport, fetchProfile, fetchSimplefinDestinationMatches, importColumnProblem, isMinteaTransactionExport, parseTransactionCsvForReview, prepareCsvImport,
   isManualAccountCurrency, manualActivityAccounts, maskCsvAccountText, parseAppleCardStatement, parseCamtStatement, parseCsvAmount, parseOfxStatement, profileQuery, suggestedCsvAmountSign, sumImportAmounts,
   type AccountRow, type AmountSign, type ColumnMapping, type CsvAmountFormat, type CsvImportApproval, type CsvImportInput,
   type CsvSourceAccount, type CsvSourceField, type DateOrder, type ImportPlan,
@@ -51,24 +50,6 @@ import { canPickCsvFiles, pickStatementFile } from '../../lib/pickCsvFile';
 
 type StatementFile = Omit<StatementSource, 'name' | 'revision'>;
 type HeaderReview = { file: StatementFile; name: string; line: number; attempt: string };
-
-function parseSelectedCsv(text: string): ReturnType<typeof parseTransactionCsvFile> & { headerLine?: number } {
-  let csv;
-  try {
-    csv = parseTransactionCsvFile(text);
-  } catch (error) {
-    // A title can hide the delimiter. A quoted semicolon field may then
-    // look like a broken comma-separated field to the ordinary parser.
-    const recovered = recoverTransactionCsvHeader(text);
-    if (recovered) return recovered;
-    throw error;
-  }
-  const header = csv.grid[0] ?? [];
-  if (importColumnProblem(detectColumns(header), header)) {
-    return recoverTransactionCsvHeader(text) ?? csv;
-  }
-  return csv;
-}
 
 const dateOrders: Array<{ value: DateOrder; label: string }> = [
   { value: 'mdy', label: 'Month first' },
@@ -430,7 +411,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   const bridgeDestinationState: SimplefinDestinations = accounts.isError || accounts.isPaused || destinations.scopeChanged
     ? { state: 'unavailable', retry: () => { void accounts.refetch(); } }
     : !accounts.isSuccess || accounts.isPlaceholderData ? { state: 'loading' }
-      : accounts.isFetching ? { state: bridgeCurrencies.length ? 'refreshing' : 'loading' }
+      : accounts.isFetching ? { state: 'refreshing' }
         : { state: 'ready', currencies: bridgeCurrencies };
   const latestBridgeDestinations = useRef(bridgeDestinationState);
   latestBridgeDestinations.current = bridgeDestinationState;
@@ -467,8 +448,9 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   }, [bridge, destinations.scopeChanged, focused, profileUnavailable, receipt, retirePreview]);
 
   function bridgeEditorIsCurrent(editor: BridgeAccountEditor) {
-    return activeBridgeEditor.current === editor && bridgeAccessIsCurrent() && bridgeDestinations.length > 0 &&
-      latestBridgeDestinations.current.state !== 'unavailable' && currentSessionScope.current === editor.suggestion.sessionScope &&
+    const destinationState = latestBridgeDestinations.current.state;
+    return activeBridgeEditor.current === editor && bridgeAccessIsCurrent() &&
+      (destinationState === 'ready' || destinationState === 'refreshing') && currentSessionScope.current === editor.suggestion.sessionScope &&
       (Platform.OS === 'web' ? typeof document === 'undefined' || document.visibilityState === 'visible'
         : !AppState.currentState || AppState.currentState === 'active');
   }
@@ -482,7 +464,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     };
     if (!focused || !bridgeEditorIsCurrent(bridgeEditor) || destinations.scopeChanged) { retire(); return; }
     return watchSimplefinVisibility(navigation, retire);
-  }, [bridgeEditor, bridgeDestinationState.state, bridgeDestinations.length, focused, profileUnavailable, revision, retirePreview]);
+  }, [bridgeEditor, bridgeDestinationState.state, focused, profileUnavailable, revision, retirePreview]);
 
   useLayoutEffect(() => {
     const returning = bridgeEditorReturn.current;
@@ -984,7 +966,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     if (preview) {
       const { account, snapshot } = preview;
       const latest = latestBridgeDestinations.current;
-      if (source || latest.state !== 'ready' || !latest.currencies.length ||
+      if (source || latest.state !== 'ready' ||
           !snapshot.accounts.includes(account) || !isManualAccountCurrency(account.currency) ||
           !account.transactions.length || account.transactions.length > CSV_IMPORT_ROW_LIMIT) return false;
       const editor = { ...preview, suggestion: {
@@ -1332,7 +1314,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
         if (!isManualAccountCurrency(currency)) throw new Error('This statement uses an unsupported currency. Import requires two decimal places.');
         file = { grid, lines, delimiter: ',', bankStatement: { format: picked.format, currency, accountType } };
       } else {
-        const csv = parseSelectedCsv(picked.text);
+        const csv = parseTransactionCsvForReview(picked.text);
         headerLine = csv.headerLine;
         const card = parseAppleCardStatement(csv.grid, CSV_IMPORT_ROW_LIMIT);
         if (card) {
@@ -1469,7 +1451,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     const rows = file.grid.length - 1;
     const cancel = () => finishHeaderReview(headerReview, false);
     return (
-      <Screen scroll="form" maxWidth="5xl" header={<ModalHeader title="Import transactions" onClose={cancel} />}>
+      <Screen scroll="form" maxWidth="5xl" header={<ModalHeader title="Import transactions" onClose={cancel} closeDisabled={!!exit.confirmation} />}>
         <View className="px-4 pb-8 pt-5 md:px-7">
           <Card className="gap-4 p-5">
             <IconBadge name="document-text-outline" size={38} />
@@ -1483,11 +1465,12 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
             </View>
             <Text className={detailText}>Only continue if the earlier lines contain statement details and no transactions. Nothing has been imported.</Text>
             {profileUnavailable ? <ErrorNotice message="Could not verify your household for this import." onRetry={retryProfile} /> : null}
-            <Button label={`Use line ${line} as the header`} disabled={profileUnavailable || headerReview.attempt !== reviewAttempt}
+            <Button label={`Use line ${line} as the header`} disabled={!!exit.confirmation || profileUnavailable || headerReview.attempt !== reviewAttempt}
               onPress={() => finishHeaderReview(headerReview, true)} />
-            <Button label="Cancel file selection" variant="secondary" onPress={cancel} />
+            <Button label="Cancel file selection" variant="secondary" disabled={!!exit.confirmation} onPress={cancel} />
           </Card>
         </View>
+        {exit.confirmation}
       </Screen>
     );
   }

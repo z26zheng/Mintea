@@ -8,9 +8,29 @@ its current state. The owner authorizes the [upgrade or retry](#start-the-initia
 after checking recovery. Normal main deployments resume automatically while
 the backend records a published revision.
 Vercel’s Git build can start before GitHub Actions finishes.
-The current candidate requires contract `20261226062000` and the exact build
-revision on the schema and Edge Functions. A clean database has 261 migration
-records. A project with the [Family preview](#family-preview-history) has 264.
+The current candidate requires contract `20261226064500` and the exact build
+revision on the schema and Edge Functions. A clean database has 262 migration
+records. A project with the [Family preview](#family-preview-history) has 265.
+
+## Backend deployment credentials
+
+Use the GitHub Actions environment `mintea-backend` for both hosted database
+checks and backend deployments. Under **Deployment branches and tags**, choose
+**Selected branches and tags**. Allow the **branch** `main` only. Do not add
+tags, wildcard rules or preview branches. Keep branch protection on `main`.
+
+Store `SUPABASE_ACCESS_TOKEN` as an **environment secret**. GitHub also
+makes repository secrets available to eligible jobs outside the environment.
+A workflow condition alone cannot limit a repository secret to one branch.
+
+When moving an existing installation, create a replacement token with the
+minimum required project access and store it directly in the restricted
+environment. Check the new token with a read-only preflight on protected
+`main`. Remove the repository copy, revoke the superseded token at Supabase
+and repeat the preflight. Check that no organization secret supplies the same
+name. Do not print, export or copy the earlier token through a workflow.
+Until the repository copy is removed and the old token revoked, the move is
+incomplete. Verify the configured scope in GitHub as well as the job result.
 
 ## Before the first upgrade
 
@@ -144,7 +164,7 @@ For the encrypted restore rehearsal, also set
 and `pg_restore` beside `psql`. The rehearsal snapshots the 22-version
 fictional fixture, rejects a modified archive before restore, and verifies
 the restored rows, schema and Family access. It then upgrades the restored
-database to 264 records. The cluster supplies predefined roles. The test
+database to 265 records. The cluster supplies predefined roles. The test
 discards the encryption key, temporary database and archive. It cannot
 restore a hosted project or prove a production recovery point exists.
 
@@ -415,7 +435,13 @@ restore a hosted project or prove a production recovery point exists.
    [savings return checks](../supabase/migrations/20261226062000_preserve_savings_return_checks.sql).
    Confirm that a scheduled or leased return check prevents goal removal until
    reconciliation finishes. Check full account deletion separately.
-   Require `20261226062000` and a cleared deployment revision before
+   After `20261226062000`, apply the
+   [recent deposit lookup](../supabase/migrations/20261226064500_find_recent_savings_contribution.sql).
+   Verify that an active match for the same amount remains visible beyond the
+   first 500 older entries. Check a reversed deposit, a changed goal revision
+   and a second Family member. Confirm that the private lookup returns at
+   most one identifier and timestamp and has its active-entry index.
+   Require `20261226064500` and a cleared deployment revision before
    deploying workers. Check the authenticated transaction read, hide
    and Undo operations and the purchase-only APIs for installed clients.
    Confirm that private receipt metadata stays inaccessible. Check that an imported refund and a
@@ -626,7 +652,7 @@ restore a hosted project or prove a production recovery point exists.
    The readiness probe checks the anonymous version RPC before and after
    15 Edge preflights, including
    `simplefin-connect`. Each result must equal
-   `20261226062000@<full commit SHA>` for the exact build.
+   `20261226064500@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait
@@ -653,11 +679,11 @@ verify a user session, email delivery or any bank connection.
 
 ## Rehearsal and verification
 
-The latest local rehearsal applied 261 migrations on a clean database.
+The latest local rehearsal applied 262 migrations on a clean database.
 The encrypted restore test recovered a fictional 22-record Family installation
-and upgraded it to 264 records. All 30 PostgreSQL and PostgREST ledger checks
-passed, including expiry of a provider approval while a request waited for
-the locked row. The separate deletion suite verified six scenarios. These
+and upgraded it to 265 records. All 31 PostgreSQL and PostgREST ledger checks
+passed. The tests covered a provider approval expiring under lock and a
+scheduled deposit changing after one device reversed the contribution. The separate deletion suite verified six scenarios. These
 checks leave the hosted database unchanged.
 
 On December 26 a disposable PostgreSQL 17.12 instance with the 22-record
@@ -1102,9 +1128,13 @@ signed-in requests to check access and recovery.
   readers and confirm their saved connections are independent. Use a separate
   saved connection to check and forget access as its owner while disabled.
   Verify that checking and forgetting call no provider endpoint.
-- In **Import → Open SimpleFIN**, verify that setup and preview wait for
-  verified destination accounts. An eligible destination is a visible, active
-  manual bank or credit card account the reader owns in the current household.
+- In **Import → Open SimpleFIN**, verify that setup and preview wait for a
+  successful account lookup. A verified empty list allows a read-only preview.
+  Add the first account from the source card in its currency. Refresh the list
+  during setup and drop the save reply. Verify that the same preview returns
+  without another hourly read. A failed lookup must keep setup unavailable.
+  To import, select a visible, active manual bank or credit card account the
+  reader owns in the current household.
   The selected source and destination must share a supported currency. Try a
   linked account, another member’s shared account, and a currency mismatch.
   The reader can use **Choose statement file** for a compatible existing

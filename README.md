@@ -453,8 +453,8 @@ tests, Edge Functions, web output, generated mobile projects and native
 bundles. These checks work without bank credentials. Demo builds can omit
 both public client settings.
 
-On `main`, GitHub Actions deploys the backend using the repository's
-`SUPABASE_ACCESS_TOKEN`. On a populated database without a published backend
+Configure `SUPABASE_ACCESS_TOKEN` only in the [main-only GitHub environment](docs/RELEASE.md#backend-deployment-credentials)
+for Mintea’s backend. On a populated database without a published backend
 revision, merging performs a preflight only. The owner authorizes the
 [upgrade or retry](docs/RELEASE.md#start-the-initial-upgrade) after checking
 recovery. Vercel can publish from its Git integration.

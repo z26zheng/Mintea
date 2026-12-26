@@ -110,7 +110,8 @@ function loseReply(rpc) {
 async function checkContributionReceipts({ client, readers, householdId, signal }) {
   const { saveSyncedSavingsGoal, recordReviewedSavingsContribution, listUnreadSavingsContributions,
     acknowledgeSavingsContribution, checkSavingsContribution, fetchSavingsContributions, fetchSyncedSavingsGoals,
-    fetchReviewedSavingsContributionActivity, reverseReviewedSavingsContribution } = await import(new URL('db/savingsGoals.ts', core));
+    fetchReviewedSavingsContributionActivity, reverseReviewedSavingsContribution, findRecentSavingsContribution,
+    SavingsContributionReviewChanged } = await import(new URL('db/savingsGoals.ts', core));
   const freshReader = () => client(readers.owner);
   const receipts = (reader = freshReader()) => listUnreadSavingsContributions(reader, householdId, signal);
   const goal = await saveSyncedSavingsGoal(freshReader(), {
@@ -180,6 +181,13 @@ async function checkContributionReceipts({ client, readers, householdId, signal 
   const latest = async () => (await fetchSyncedSavingsGoals(freshReader(), householdId, signal))
     .find(({ id }) => id === first.id);
   const reviewed = goalScope(await latest());
+  const recent = (scope, value = added, reader = readers.owner) =>
+    findRecentSavingsContribution(client(reader), { ...goalScope(scope), userId: reader.id }, value, signal);
+  assert.deepEqual(await recent(reviewed), { id: remaining[0].id, created_at: remaining[0].created_at });
+  assert.equal(await recent(reviewed, added + 1), null);
+  await assert.rejects(recent(first), SavingsContributionReviewChanged);
+  await assert.rejects(recent(reviewed, added, readers.member), SavingsContributionReviewChanged);
+  await assert.rejects(recent(reviewed, added, readers.outsider), { code: '42501' });
   const activity = (scope) => fetchReviewedSavingsContributionActivity(freshReader(), owner, scope, signal);
   const [entry] = (await activity(reviewed)).filter(({ canReverse }) => canReverse);
   assert.equal(entry.id, remaining[0].id);
@@ -206,6 +214,10 @@ async function checkContributionReceipts({ client, readers, householdId, signal 
   const corrected = await latest();
   assert.equal(corrected.revision, reviewed.revision + 1);
   assert.equal(corrected.savedCents, saved.savedCents);
+  await assert.rejects(recent(reviewed), SavingsContributionReviewChanged);
+  assert.equal(await recent(corrected), null);
+  assert.equal((await recent(corrected, receipt.amount_cents)).id, receipt.id);
+  console.log('Passed recent deposit matching against the current revision, ownership, exact amount and reversal.');
   const journal = await activity(corrected);
   assert.equal(journal.length, 2);
   assert.equal(journal.some(({ canReverse }) => canReverse), false);

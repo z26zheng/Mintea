@@ -98,7 +98,7 @@ async function thumbnail(image: ImageRef, isCanceled: () => boolean) {
   }
 }
 
-async function preparePhoto(asset: ImagePicker.ImagePickerAsset, signal: AbortSignal) {
+async function preparePhoto(asset: ImagePicker.ImagePickerAsset, signal: AbortSignal, finishPreparation: () => void) {
   // Encode the selected pixels as JPEG, without forwarding a source filename
   // or EXIF data. This also handles HEIC from iPhone cameras.
   const context = ImageManipulator.manipulate(asset.uri);
@@ -116,6 +116,8 @@ async function preparePhoto(asset: ImagePicker.ImagePickerAsset, signal: AbortSi
     const picked = await readReceipt(new File(rendered), 'receipt.jpg', 'image/jpeg', signal);
     if (!picked) return null;
 
+    // The receipt is ready. Let the optional thumbnail use its own deadline.
+    finishPreparation();
     const thumbnailSource = image;
     image = undefined; // The preview operation owns this reference until its native work has finished.
     const preview = await withRequestDeadline((previewSignal) =>
@@ -159,15 +161,15 @@ async function launchPhotoPicker(source: 'camera' | 'photos', cameraRequestState
 }
 
 async function pickReceipt(source: ReceiptSource, cameraRequestState: () => CameraRequestState,
-  signal: AbortSignal, startPreparation: () => void): Promise<PickedReceiptFile | null> {
+  signal: AbortSignal, startPreparation: () => () => void): Promise<PickedReceiptFile | null> {
   if (source === 'file') {
     return withNativePicker('file', (release) => readPickedDocument({
       types: Object.keys(receiptFileTypes), limit: receiptFileSizeLimit, kind: 'receipt',
     }, (copy, asset) => {
       release();
       if (signal.aborted) return Promise.resolve(null);
-      startPreparation();
-      return readReceipt(copy, asset.name, asset.mimeType, signal);
+      const finishPreparation = startPreparation();
+      return readReceipt(copy, asset.name, asset.mimeType, signal).finally(finishPreparation);
     }));
   }
   const result = await withNativePicker('photo', () =>
@@ -187,8 +189,8 @@ async function pickReceipt(source: ReceiptSource, cameraRequestState: () => Came
       throw new Error('This photo is too large to prepare. Crop it or choose a smaller picture.');
     }
     try {
-      startPreparation();
-      return await preparePhoto(asset, signal);
+      const finishPreparation = startPreparation();
+      return await preparePhoto(asset, signal, finishPreparation);
     } catch {
       throw new Error('Could not prepare that photo. Try a smaller image or choose a file up to 5 MB.');
     }
@@ -202,6 +204,10 @@ export async function pickReceiptFile(source: ReceiptSource = 'file',
   if (cancelSignal?.aborted) return null;
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
+  const finishPreparation = () => {
+    clearTimeout(timer);
+    timer = undefined;
+  };
   let stop!: (error?: Error) => void;
   const interrupted = new Promise<null>((resolve, reject) => {
     stop = (error) => {
@@ -218,10 +224,11 @@ export async function pickReceiptFile(source: ReceiptSource = 'file',
     const picking = pickReceipt(source, cameraRequestState, controller.signal, () => {
       timer = setTimeout(() => stop(new Error('Preparing the receipt took too long. Try a smaller photo or choose another file.')),
         receiptPreparationTimeoutMs);
+      return finishPreparation;
     });
     return await Promise.race([picking, interrupted]);
   } finally {
-    clearTimeout(timer);
+    finishPreparation();
     cancelSignal?.removeEventListener('abort', cancel);
   }
 }

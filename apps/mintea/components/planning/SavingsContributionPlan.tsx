@@ -2,11 +2,11 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, typ
 import { Pressable, Text, View } from 'react-native';
 import { onlineManager, skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  formatBudgetAmount, formatFullDate, formatMoney, isCashFlowDate, isPlanningAmount, isSavingsSyncUnavailable,
+  findRecentSavingsContribution, formatBudgetAmount, formatFullDate, formatMoney, isCashFlowDate, isPlanningAmount, isSavingsSyncUnavailable,
   profileQuery, readSavingsContributionPlan, RECENT_SAVINGS_CONTRIBUTION_MS, reportingTimestampFormatter,
   resolveSavingsContributionOccurrence, saveSavingsContributionPlan, SavingsContributionReviewChanged,
   syncedSavingsGoalsKey, tryToIsoDateInTimeZone, type EditableSavingsGoal, type SavingsContributionCadence,
-  type SavingsContributionOccurrence, type SavingsContributionPlanInput, type SavingsContributionRow, type SyncedSavingsGoal,
+  type SavingsContributionOccurrence, type SavingsContributionPlanInput, type SyncedSavingsGoal,
 } from '@mintea/core';
 
 import { useAuth } from '../../lib/auth';
@@ -63,9 +63,8 @@ function changedReview(review: Review, current: ReviewScope | null, status: Plan
   return plan?.id !== previous?.id || plan?.nextDueOn !== previous?.nextDueOn || plan?.dueCount !== previous?.dueCount;
 }
 
-export function SavingsContributionPlan({ goal, revision, today, active, visible = true, disabled, readRecent, renderActions }: {
+export function SavingsContributionPlan({ goal, revision, today, active, visible = true, disabled, renderActions }: {
   goal: EditableSavingsGoal; revision: number; today: string; active: boolean; visible?: boolean; disabled: boolean;
-  readRecent: (id: string, revision: number, signal: AbortSignal) => Promise<SavingsContributionRow[]>;
   renderActions: (separateFromPlan: boolean, setupPlan?: ReactNode) => ReactNode;
 }) {
   const { client, session, sessionScope, isCurrentSession, mfaStatus } = useAuth();
@@ -134,11 +133,15 @@ export function SavingsContributionPlan({ goal, revision, today, active, visible
   const dueReview = review?.kind === 'due' ? review : undefined;
   const canCheckHistory = !!dueReview && !changed && !linked && planReady && canUsePlan && online;
   const history = useQuery({
-    queryKey: ['due-contribution-history', userId, householdId, goal.id, revision, dueReview?.attempt],
-    queryFn: dueReview ? async ({ signal }) => {
-      const rows = await readRecent(dueReview.scope.id, dueReview.scope.revision, signal);
-      return rows.find(({ amount_cents }) => amount_cents === dueReview.occurrence.amountCents) ?? null;
-    } : skipToken,
+    queryKey: ['due-contribution-history', userId, householdId, goal.id, revision, dueReview?.occurrence.amountCents, dueReview?.attempt],
+    queryFn: dueReview ? ({ signal }) => withQueryDeadline(signal, async (current) => {
+      requireCalendar();
+      if (!isCurrentSession()) throw new Error('Couldn’t check recent contributions.');
+      const match = await findRecentSavingsContribution(client, dueReview.scope, dueReview.occurrence.amountCents, current);
+      requireCalendar();
+      if (!isCurrentSession()) throw new Error('Couldn’t check recent contributions.');
+      return match;
+    }, 'Couldn’t check recent contributions.') : skipToken,
     enabled: canCheckHistory,
     retry: false,
     gcTime: 0,
@@ -412,14 +415,14 @@ export function SavingsContributionPlan({ goal, revision, today, active, visible
                   <Text className={DETAIL}>Tracked savings after recording {formatMoney(review.savedCents + review.occurrence.amountCents)}</Text>
                 ) : <ErrorNotice message="This contribution would exceed the supported savings total." />}
                 {historyMatch ? <Text accessibilityLiveRegion="polite" aria-live="polite" className={DETAIL}>
-                  {`You already recorded ${formatMoney(historyMatch.amount_cents)} ${recordedAt ? 'on ' + recordedAt : 'in the last 24 hours'}. Skip this due date if it was the same deposit.`}
+                  {`You already recorded ${formatMoney(review.occurrence.amountCents)} ${recordedAt ? 'on ' + recordedAt : 'in the last 24 hours'}. Skip this due date if it was the same deposit.`}
                 </Text> : null}
                 {canCheckHistory && !historyChanged && historyMatch === undefined ? history.isError && !history.isFetching ? (
                   <ErrorNotice message="Couldn’t check recent contributions."
                     onRetry={() => { if (live.current?.review === review) void history.refetch(); }} />
                 ) : <Text accessibilityLiveRegion="polite" className={DETAIL}>Checking recent contributions…</Text> : null}
                 <View className="flex-row flex-wrap gap-2">
-                  <Button label={historyMatch ? `Record a separate ${formatMoney(historyMatch.amount_cents)} deposit` : 'Record this contribution'}
+                  <Button label={historyMatch ? `Record a separate ${formatMoney(review.occurrence.amountCents)} deposit` : 'Record this contribution'}
                     variant={historyMatch ? 'secondary' : 'primary'}
                     loading={mutation.isPending && mutation.variables?.change.kind === 'due' && mutation.variables.change.occurrence.record}
                     disabled={blocked || reviewChanged || linked || historyMatch === undefined || !isPlanningAmount(review.savedCents + review.occurrence.amountCents)}

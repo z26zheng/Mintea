@@ -524,7 +524,9 @@ test('Import hands SimpleFIN only verified eligible destinations and fences a la
   view.accountRead.data = [{ ...account, is_manual: false, plaid_item_id: 'fixture-bank', plaid_account_id: 'fixture-account' }];
   assert.deepEqual(view.show().bridge.destinations, { state: 'ready', currencies: [] });
   assert.equal(choose(source, snapshot), false);
-  assert.ok(view.show().bridge);
+  view.accountRead.isFetching = true;
+  assert.deepEqual(view.show().bridge.destinations, { state: 'refreshing' });
+  assert.equal(choose(source, snapshot), false);
   assert.deepEqual(view.requests, []);
 });
 
@@ -558,8 +560,10 @@ test('SimpleFIN adds a mismatched destination with only a scoped currency hint',
   assert.equal(setup(opener, { account: accountPreview, snapshot }), false);
   view.accountRead.isFetching = false;
   view.accountRead.data = [];
+  view.accountRead.isPlaceholderData = true;
   view.show();
   assert.equal(setup(opener, { account: accountPreview, snapshot }), false);
+  view.accountRead.isPlaceholderData = false;
   view.accountRead.data = [account];
   view.show();
   assert.deepEqual(view.modalOpeners, []);
@@ -764,9 +768,42 @@ test('adding a same-currency SimpleFIN destination stays in Import and requires 
   assert.equal(view.requests.length, 1);
 });
 
-test('a rotated Import waits for the original account receipt and never guesses from a single new account', async () => {
+test('first SimpleFIN destination still requires source and transaction review', async () => {
+  const accounts = [];
+  const view = workflow(accounts);
+  const source = { ...bridgeAccount('Coffee'), currency: 'CAD' };
+  const snapshot = { accounts: [source], warnings: [], skippedPendingCount: 0 };
+  const firstAccount = { ...account, currency: 'CAD', type: 'credit' };
+
+  const initial = view.show();
+  assert.deepEqual(initial.bridge.destinations, { state: 'ready', currencies: [] });
+  assert.equal(initial.bridge.onChoose(source, snapshot), false);
+  assert.equal(initial.bridge.onAddDestination(null, { account: source, snapshot }), true);
+  const editor = view.show().inlineAccount;
+  view.accountRead.isFetching = true;
+  assert.ok(view.show().inlineAccount);
+  assert.equal(editor.isCurrent(), true);
+  view.accountRead.isFetching = false;
+  view.verifyAfterAccountSave(async () => {
+    accounts.push(firstAccount);
+    view.rotateAccess(firstAccount.id);
+  });
+  await editor.onSaved(firstAccount.id);
+
+  const continued = view.show();
+  assert.equal(continued.bridgeActions.snapshot, snapshot);
+  assert.equal(continued.accountPicker.selectedId, firstAccount.id);
+  assert.equal(continued.button('Preview import'), undefined);
+  assert.deepEqual(view.requests, []);
+  continued.singleAccount.onPress();
+  view.show().button('Preview import').onPress();
+  assert.equal(view.requests[0].input.accountId, firstAccount.id);
+  assert.equal(view.requests[0].approval, undefined);
+});
+
+test('a rotated Import waits for the original first-account receipt before restoring the preview', async () => {
   for (const outcome of ['matching', 'different', 'missing', 'hidden', 'membership', 'replacement', 'second change']) {
-    const accounts = [account];
+    const accounts = [];
     const view = workflow(accounts);
     const source = { ...bridgeAccount('Coffee'), currency: 'CAD' };
     const snapshot = { accounts: [source], warnings: [], skippedPendingCount: 0 };
@@ -2751,16 +2788,64 @@ test('canceling a replacement header keeps the prior review and a retired confir
   assert.deepEqual(view.requests, []);
 });
 
-test('a statement title that changes the meaning of its rows cannot be skipped', async () => {
-  for (const title of ['Statement for pending transactions', 'Statement for December in Swiss francs']) {
+test('back from a replacement header can keep editing or discard the dirty previous file', async () => {
+  for (const os of ['web', 'ios']) {
+    const view = workflow([account], statement, undefined, os);
+    await view.show().button('Choose statement file').onPress();
+    view.show().accountPicker.onSelect(account);
+    view.show().control('mdy').onChange('mdy');
+    view.choose({ name: 'letterhead.csv', text: bankLetterhead });
+    await view.show().button('Choose another file').onPress();
+    const swipe = { type: 'POP', target: 'root-stack' };
+    const back = () => os === 'web' ? view.browserBack() : view.remove(swipe);
+    back();
+    const review = view.show();
+    assert.equal(review.confirmation.title, 'Discard changes?');
+    assert.equal(review.button('Use line 4 as the header').disabled, true);
+    assert.deepEqual(view.departures, []);
+    review.button('Keep editing').onPress();
+    assert.equal(view.show().confirmation, undefined);
+    assert.ok(view.show().section('Check the header row'));
+    view.show().button('Cancel file selection').onPress();
+    assert.equal(view.show().section('Statement file').detail, 'travel.csv');
+    assert.equal(view.show().control('mdy').value, 'mdy');
+
+    await view.show().button('Choose another file').onPress();
+    back();
+    view.show().button('Discard changes').onPress();
+    const closing = view.show();
+    if (os === 'ios') {
+      assert.equal(closing.confirmation.visible, false);
+      closing.confirmation.onDismiss();
+      view.show();
+    }
+    assert.deepEqual(view.departures, [os === 'web' ? ['history', -1] : ['dispatch', swipe]]);
+    assert.deepEqual(view.requests, []);
+  }
+});
+
+test('a rejected preamble never becomes a manually mappable CSV header', async () => {
+  for (const title of ['Statement for pending transactions', 'Statement,Pending only,December',
+    'Account currency,EUR,Checking', 'Account,"Unclosed description']) {
     const view = workflow([account], title + '\nDate,Description,Amount\n2026-12-19,Tea,-4.50');
     await view.show().button('Choose statement file').onPress();
     const file = view.show();
     assert.equal(file.section('Check the header row'), undefined);
-    assert.match(file.section('Statement format').detail, /Keep currency and pending status in the table/);
-    assert.notEqual(file.button('Preview import')?.disabled, false);
+    assert.match(file.error.message, /statement header on line 2.*Keep currency and pending status in the table/);
+    assert.equal(file.columnMapping, undefined);
+    assert.equal(file.button('Preview import'), undefined);
     assert.deepEqual(view.requests, []);
   }
+});
+
+test('a pending-only statement with unfamiliar headings stops before column mapping', async () => {
+  const view = workflow([account], 'Statement,Pending only,December\nDatum,Text,Betrag\n2026-12-19,Train ticket,-12.80');
+  await view.show().button('Choose statement file').onPress();
+  const file = view.show();
+  assert.match(file.error.message, /details on line 1.*Keep currency and pending status in the table/);
+  assert.equal(file.columnMapping, undefined);
+  assert.equal(file.button('Preview import'), undefined);
+  assert.deepEqual(view.requests, []);
 });
 
 test('a recovered multi-account statement still needs a source and a stale account cannot accept the header', async () => {

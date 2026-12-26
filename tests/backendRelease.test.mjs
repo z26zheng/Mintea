@@ -46,6 +46,9 @@ const lateCardMigration = 'supabase/migrations/20261226000500_review_late_card_c
 const savingsQueueRelease = '20261226011000';
 const savingsQueueMigration = 'supabase/migrations/20261226011000_page_sandbox_savings_recovery_queue.sql';
 const savingsQueueRpc = 'public.automated_savings_review_queue_page(uuid,text)';
+const recentMatchRelease = '20261226064500';
+const recentMatchMigration = 'supabase/migrations/20261226064500_find_recent_savings_contribution.sql';
+const recentMatchRpc = 'public.find_recent_savings_contribution(uuid,uuid,uuid,integer,bigint,timestamptz)';
 const returnChecksRelease = '20261226062000';
 const returnChecksMigration = 'supabase/migrations/20261226062000_preserve_savings_return_checks.sql';
 const playbookRelease = '20261226061000';
@@ -163,7 +166,7 @@ const activityTimestamp = 'public.activity_recorded_at(public.transactions)';
 const activityPurchase = 'public.activity_purchase_id(public.transactions)';
 
 test('web promotion verifies the exact schema and all client endpoints without sending a user session', async () => {
-  assert.equal(release, returnChecksRelease);
+  assert.equal(release, recentMatchRelease);
   const observed = [];
   const request = async (url, options) => {
     assert.equal(options.redirect, 'error');
@@ -352,11 +355,11 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
       assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${environmentMergeRelease}'`));
       assert.ok(args.at(-1).includes(environmentReader));
       assert.ok(args.at(-1).includes(mergeEnvironmentPreview));
-      for (const marker of [playbookRelease, returnChecksRelease]) {
+      for (const marker of [playbookRelease, returnChecksRelease, recentMatchRelease]) {
         assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${marker}'`));
       }
       assert.ok(args.at(-1).includes('bill_concierge.revise_provider_scope()'));
-      return stdout([{ contract: fail === 'incomplete' ? '20261221047000' : fail === 'previous-contract' ? playbookRelease : release,
+      return stdout([{ contract: fail === 'incomplete' ? '20261221047000' : fail === 'previous-contract' ? returnChecksRelease : release,
         released: fail !== 'held', bill_guard: fail !== 'missing-bill-guard', deletion_guard: fail !== 'missing-deletion-guard',
         capture_guard: fail !== 'missing-capture-guard',
         csv_guard: fail === 'missing-csv-result' ? undefined : fail !== 'missing-csv-guard',
@@ -793,7 +796,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         // New RPCs keep the prior contract until their release step confirms
         // the complete set and required permissions.
-        const expected = step >= playbookRelease ? playbookRelease
+        const expected = step >= returnChecksRelease ? returnChecksRelease
+          : step >= playbookRelease ? playbookRelease
           : step >= environmentMergeRelease ? environmentMergeRelease
           : step >= savingsQueueRelease ? savingsQueueRelease
           : step >= walletPaymentRelease ? walletPaymentRelease
@@ -926,6 +930,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           [savingsQueueRelease, environmentMergeMigration, walletPaymentRelease],
           [environmentMergeRelease, playbookMigration, savingsQueueRelease],
           [playbookRelease, returnChecksMigration, environmentMergeRelease],
+          [returnChecksRelease, recentMatchMigration, playbookRelease],
         ];
         const upgrade = upgrades.find(([current]) => current === step);
         if (upgrade) {
@@ -1328,6 +1333,23 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
     for (const drift of [
       "delete from supabase_migrations.schema_migrations where version = '20261225083000'",
       `delete from supabase_migrations.schema_migrations where version = '${returnChecksRelease}'`,
+      `delete from supabase_migrations.schema_migrations where version = '${recentMatchRelease}'`,
+      `revoke execute on function ${recentMatchRpc} from authenticated`,
+      `grant execute on function ${recentMatchRpc} to anon`,
+      `grant execute on function ${recentMatchRpc} to service_role`,
+      `alter function ${recentMatchRpc} reset search_path`,
+      `alter function ${recentMatchRpc} volatile`,
+      `alter function ${recentMatchRpc} security invoker`,
+      `create function public.find_recent_savings_contribution(uuid) returns void language sql as $$ select null::void $$`,
+      readFileSync(recentMatchMigration, 'utf8').split('do $release$')[0]
+        .replace(/^[\s\S]*?create function public\./, 'create or replace function public.').replace('limit 1;', 'limit 2;'),
+      'drop index public.savings_contribution_active_match_idx',
+      `drop index public.savings_contribution_active_match_idx;
+        create index savings_contribution_active_match_idx on public.savings_goal_contributions
+          (goal_id, amount_cents, created_at desc, id desc) where reversed_at is not null`,
+      `drop index public.savings_contribution_active_match_idx;
+        create index savings_contribution_active_match_idx on public.savings_goal_contributions
+          (goal_id, amount_cents, created_at, id desc) where reversed_at is null`,
       readFileSync(returnChecksMigration, 'utf8').split('do $release$')[0].replace('work.check_after is not null', 'false'),
       'drop function public.save_scoped_savings_goal(uuid,uuid,uuid,integer,text,text,bigint,bigint,bigint,date)',
       'drop function public.delete_scoped_savings_goal(uuid,uuid,uuid,integer)',
