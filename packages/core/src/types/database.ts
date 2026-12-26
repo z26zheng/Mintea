@@ -1047,6 +1047,32 @@ export type ReviewedBillPaymentMatch = {
   payment_description: string;
 };
 
+export type SubscriptionRateReview = {
+  id: string;
+  bill_id: string;
+  plan_revision: string;
+  baseline_cents: number;
+  confirmed_cents: number;
+  first_charge_on: string;
+  currency: string;
+  cadence: Exclude<BillPlanRow['cadence'], 'once'>;
+  comparable: boolean;
+  revision: number;
+  current: boolean;
+  evidence_needs_review: boolean;
+  payment_id: string | null;
+  payment_date: string | null;
+  payment_cents: number | null;
+};
+
+export type SubscriptionRatePayment = {
+  payment_id: string;
+  payment_revision: string;
+  payment_date: string;
+  payment_cents: number;
+  description: string;
+};
+
 export type BillOccurrenceRow = {
   bill_id: string;
   nominal_date: string;
@@ -1709,6 +1735,31 @@ export type Database = {
       read_reviewed_bill_payment_matches: {
         Args: { p_household_id: string };
         Returns: ReviewedBillPaymentMatch[];
+      };
+      read_subscription_rate_reviews: {
+        Args: { p_household_id: string };
+        Returns: SubscriptionRateReview[];
+      };
+      list_subscription_rate_review_payments: {
+        Args: { p_household_id: string; p_review_id: string; p_revision: number };
+        Returns: SubscriptionRatePayment[];
+      };
+      create_subscription_rate_review: {
+        Args: { p_household_id: string; p_bill_id: string; p_plan_revision: string; p_currency: string; p_review_id: string;
+          p_confirmed_cents: number; p_first_charge_on: string; p_comparable: boolean };
+        Returns: void;
+      };
+      confirm_subscription_rate_review_payment: {
+        Args: { p_household_id: string; p_review_id: string; p_revision: number; p_payment_id: string; p_payment_revision: string };
+        Returns: void;
+      };
+      remove_subscription_rate_review: {
+        Args: { p_household_id: string; p_review_id: string; p_revision: number };
+        Returns: void;
+      };
+      finish_subscription_rate_review_create: {
+        Args: { p_household_id: string; p_review_id: string };
+        Returns: void;
       };
       save_reviewed_bill_payment_match: {
         Args: { p_household_id: string; p_bill_id: string; p_nominal_date: string;

@@ -14,6 +14,7 @@ import {
   canCompareBill,
   canRecordBillCancellation,
   canReviewBillPaymentMatch,
+  formatExactMoney,
   formatFullDate,
   isCardStatementPlan,
   isValidIsoDate,
@@ -49,6 +50,7 @@ import { withRequestDeadline } from '../../lib/requestDeadline';
 import { useRouteModal } from '../../lib/routeModal';
 import { canSaveFiles, saveTextFile } from '../../lib/saveFile';
 import { sessionStorage } from '../../lib/sessionStorage';
+import { useSubscriptionRateReviews } from '../../lib/subscriptionRates';
 import { useTheme } from '../../lib/theme';
 import {
   BillEvents,
@@ -74,6 +76,7 @@ import { BillSavingsDialog, type BillSavingsDraft } from '../../components/BillS
 import { billOverviewIntent, billScheduleDraftStatus, fallsBeforeCancellation, overviewCalendarDay, selectedBillCalendarDay } from '../../components/billCalendarView';
 import { MissedBillReview, billReviewKey } from '../../components/MissedBillReview';
 import { SubscriptionReview, type AmbiguousRenewalTarget } from '../../components/SubscriptionReview';
+import { SubscriptionRateReviewDialog } from '../../components/SubscriptionRateReviewDialog';
 import { subscriptionReviewQueue } from '../../components/subscriptionSavingsComparison';
 import { Button, Card, DecorativeIcon, ErrorNotice, Field, IconButton, Loading } from '../../components/ui';
 import { segmentLabel, segmentSurface } from '../../lib/segmentStyles';
@@ -153,6 +156,7 @@ type Dialog =
   | { kind: 'assisted-intake'; bill: VisibleBill; target: AssistedBillTarget }
   | { kind: 'assisted-history'; initialId?: string | undefined; initialFollowUp?: boolean }
   | AcceptedOfferDialog
+  | { kind: 'subscription-rate-review'; billId: string; sessionScope: object }
   | ({ kind: 'compare-prices'; openedOn: string; acceptedOffer?: AcceptedOffer } & BillSavingsTarget);
 
 function isAcceptedOffer(item: AssistedBillCase): item is AcceptedOffer {
@@ -354,6 +358,14 @@ export default function Bills() {
   const dialogLayers = opened?.scope === reviewScope ? opened.layers : [];
   const activeDialog = dialogLayers.at(-1);
   const dialog = activeDialog?.dialog ?? null;
+  useEffect(() => {
+    if (dialog?.kind === 'subscription-rate-review' && dialog.sessionScope !== sessionScope) {
+      setOpened((previous) => closeBillDialog(previous, reviewScope, activeDialog?.id));
+    }
+  }, [activeDialog?.id, dialog, reviewScope, sessionScope]);
+  const rates = useSubscriptionRateReviews(recurring.verifiedScope, focused && (mode === 'subscriptions' || dialog?.kind === 'subscription-rate-review'));
+  const rateReviews = focused && recurring.verifiedScope && isCurrentSession() && rates.isSuccess ? rates.data : [];
+  const ratesByBill = new Map(rateReviews.map((rate) => [rate.bill_id, rate]));
   useLayoutEffect(() => {
     if (!focused || dialog?.kind !== 'cancel-subscription') return;
     const session = new AbortController();
@@ -369,6 +381,7 @@ export default function Bills() {
     get current() {
       return cancellationFocus?.action.current ?? cancellationFocus?.row.current
         ?? (rootDialog?.kind === 'cancel-estimate' ? estimateListTrigger.current ?? subscriptionsHeading.current : null)
+        ?? (rootDialog?.kind === 'subscription-rate-review' ? subscriptionsHeading.current : null)
         ?? (rootDialog?.kind === 'assisted-history' ? requestsTrigger.current : addTrigger.current);
     },
   }), [cancellationFocus, rootDialog?.kind]);
@@ -1027,6 +1040,22 @@ export default function Bills() {
     const scope = recurring.verifiedScope;
     return scope ? data?.tracked.find((entry) => entry.id === billId && entry.plan?.user_id === scope.userId
       && entry.plan.household_id === scope.householdId) : undefined;
+  }
+
+  function privateRatePlan(billId: string) {
+    const bill = ownedTrackedBill(billId);
+    const plan = bill?.plan;
+    if (!plan || plan.classification !== 'subscription' || plan.state !== 'tracked' || plan.cadence === 'once' ||
+        plan.card_account_id || plan.cancellation_effective_date) return undefined;
+    const account = data?.accounts.find(({ id }) => id === plan.account_id);
+    if (account?.owner_user_id === plan.user_id && account.household_id === plan.household_id && account.visibility === 'private' &&
+        !account.is_hidden && !account.deleted_at && !account.merged_into_account_id && account.type !== 'real_estate' &&
+        account.currency.trim().toUpperCase() === plan.currency) return plan;
+  }
+
+  function openSubscriptionRate(billId: string, navigation: BillDialogNavigation = 'new') {
+    if (!focused || !recurring.verifiedScope || !isCurrentSession()) return;
+    if (ratesByBill.has(billId) || privateRatePlan(billId)) openDialog({ kind: 'subscription-rate-review', billId, sessionScope }, navigation);
   }
 
   function currentCancellation(bill: VisibleBill) {
@@ -1884,6 +1913,14 @@ export default function Bills() {
               ) : null}
 
               {mode === 'subscriptions' && subscriptionAgenda ? (
+                <>
+                {rates.isError ? <ErrorNotice message="Could not check saved subscription rates." onRetry={() => { void rates.refetch(); }} /> : null}
+                {rateReviews.filter((rate) => !subscriptionAgenda.rows.some(({ bill }) => bill.id === rate.bill_id)).map((rate) => (
+                  <Card key={rate.id} className="items-start p-3">
+                    <Button label={`Review saved rate · ${formatExactMoney(rate.confirmed_cents, rate.currency)} · ${formatFullDate(rate.first_charge_on)}`}
+                      variant="ghost" onPress={() => openSubscriptionRate(rate.bill_id)} />
+                  </Card>
+                ))}
                 <SubscriptionReview key={`${reviewScope}:${selectedSubscription?.id ?? ''}:${subscriptionEntry?.visit ?? ''}`}
                   agenda={subscriptionAgenda} today={data.today} busy={recurring.isSaving}
                   spendingHistory={recurring.subscriptionHistory}
@@ -1929,6 +1966,7 @@ export default function Bills() {
                     onTrackSubscription: (bill) => openDialog(estimateDialog(bill, 'subscription')),
                   } : undefined}
                   onExplore={() => { setGroup('tracked'); setMode('manage'); }}
+                  rateReviews={ratesByBill} canTrackRate={(bill) => !!privateRatePlan(bill.id)} onReviewRate={(bill) => openSubscriptionRate(bill.id)}
                   onEdit={actions.onEdit}
                   onComparePrices={actions.onComparePrices}
                   onOpenPayment={(id) => { if (focused && isCurrentSession()) actions.onOpenTransaction(id); }}
@@ -1941,6 +1979,7 @@ export default function Bills() {
                   onRecordCancellation={openCancellationOptions}
                   onUndoCancellation={(bill) => updateSubscription(bill,
                     { cancellation_effective_date: null, cancellation_payee_key: null }, 'Cancellation record cleared. Mintea resumed the schedule.')} />
+                </>
               ) : (
                 <View className={sideBySide && mode === 'upcoming' ? 'flex-row items-start gap-5' : 'gap-4'}>
                   {mode === 'upcoming' || mode === 'manage' ? (
@@ -2466,7 +2505,16 @@ export default function Bills() {
                     void recurring.refetch();
                   }}
                   {...(savingsBill && latestSavingsBill && !savingsTarget.acceptedOffer ? { onConcierge: () => openConcierge(latestSavingsBill, 'negotiate') } : {})}
+                  {...(!savingsTarget.acceptedOffer && privateRatePlan(savingsTarget.billId)
+                    ? { onTrackRate: () => openSubscriptionRate(savingsTarget.billId, 'push') } : {})}
                   onClose={closeDialog} />
+              ) : null}
+              {dialog.kind === 'subscription-rate-review' && dialog.sessionScope === sessionScope && recurring.verifiedScope && today ? (
+                <SubscriptionRateReviewDialog plan={privateRatePlan(dialog.billId)} review={ratesByBill.get(dialog.billId)}
+                  householdId={recurring.verifiedScope.householdId} userId={recurring.verifiedScope.userId}
+                  today={today} nextDue={ownedTrackedBill(dialog.billId)?.nextTrackedDue} visible={active && focused}
+                  checking={rates.isPending || rates.isFetching} loadError={rates.isError}
+                  refresh={async () => (await rates.refetch({ throwOnError: true })).data ?? []} close={closeDialog} />
               ) : null}
               {dialog.kind === 'remove' ? (
                 <BillDialog title="Stop tracking this bill?" onClose={closeDialog} visible={visible} busy={recurring.isSaving}>

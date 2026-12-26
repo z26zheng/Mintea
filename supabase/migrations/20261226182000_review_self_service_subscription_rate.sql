@@ -1,0 +1,294 @@
+-- A reader's provider-confirmed rate is separate from scheduling and the ledger.
+-- Retain only the request identity so a delayed replay cannot recreate a removed rate.
+create table public.subscription_rate_review_requests (
+  id uuid not null,
+  reader_id uuid not null references auth.users(id) on delete cascade,
+  primary key (reader_id, id)
+);
+alter table public.subscription_rate_review_requests enable row level security;
+revoke all on public.subscription_rate_review_requests from public, anon, authenticated, service_role;
+
+create table public.subscription_rate_reviews (
+  id uuid primary key,
+  bill_id uuid not null unique references public.recurring_bill_plans(id) on delete cascade,
+  household_id uuid not null,
+  reader_id uuid not null references auth.users(id) on delete cascade,
+  membership_token uuid not null,
+  account_id uuid not null references public.accounts(id) on delete cascade,
+  plan_revision timestamptz not null,
+  baseline_cents bigint not null check (baseline_cents between 1 and 1000000000000),
+  confirmed_cents bigint not null check (confirmed_cents between 1 and 1000000000000),
+  first_charge_on date not null check (first_charge_on between date '1900-01-01' and date '9999-12-31'),
+  currency text not null check (currency ~ '^[A-Z]{3}$'),
+  cadence text not null check (cadence in ('weekly', 'biweekly', 'monthly', 'quarterly', 'annual')),
+  comparable boolean not null,
+  revision integer not null default 1,
+  payment_id uuid unique,
+  payment_revision timestamptz,
+  foreign key (household_id, reader_id) references public.household_members(household_id, user_id) on delete cascade,
+  check ((payment_id is null) = (payment_revision is null))
+);
+
+create index subscription_rate_reviews_member_idx on public.subscription_rate_reviews(household_id, reader_id);
+alter table public.subscription_rate_reviews enable row level security;
+revoke all on public.subscription_rate_reviews from public, anon, authenticated, service_role;
+
+-- A schedule that moves out of its original private scope cannot carry its review.
+create function public.drop_relocated_subscription_rate_review()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  delete from public.subscription_rate_reviews where bill_id = old.id;
+  return null;
+end;
+$$;
+
+create trigger drop_relocated_subscription_rate_review
+after update on public.recurring_bill_plans for each row
+when ((old.household_id, old.user_id) is distinct from (new.household_id, new.user_id))
+execute function public.drop_relocated_subscription_rate_review();
+
+create function public.invalidate_subscription_rate_payment()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  update public.subscription_rate_reviews set payment_id = null, payment_revision = null, revision = revision + 1
+    where account_id = old.id and payment_id is not null;
+  return null;
+end;
+$$;
+
+create trigger invalidate_subscription_rate_payment
+after update on public.accounts for each row when (
+  (old.visibility, old.owner_user_id, old.household_id, old.is_hidden, old.deleted_at, old.merged_into_account_id, old.type, old.currency)
+  is distinct from
+  (new.visibility, new.owner_user_id, new.household_id, new.is_hidden, new.deleted_at, new.merged_into_account_id, new.type, new.currency)
+) execute function public.invalidate_subscription_rate_payment();
+
+create function public.subscription_rate_plan_is_private(plan public.recurring_bill_plans, funding public.accounts)
+returns boolean language sql stable set search_path = '' as $$
+  select coalesce(plan.state = 'tracked' and plan.classification = 'subscription' and plan.cadence <> 'once'
+    and plan.cancellation_effective_date is null and plan.card_account_id is null
+    and funding.id = plan.account_id and funding.household_id = plan.household_id and funding.owner_user_id = plan.user_id
+    and funding.visibility = 'private' and not funding.is_hidden and funding.deleted_at is null
+    and funding.merged_into_account_id is null and funding.type <> 'real_estate'
+    and upper(btrim(funding.currency)) = plan.currency, false);
+$$;
+
+create function public.subscription_rate_payment_is_eligible(
+  review public.subscription_rate_reviews, plan public.recurring_bill_plans, payment public.transactions, reporting_day date
+)
+returns boolean language sql stable set search_path = '' as $$
+  select payment.account_id = review.account_id and payment.household_id = review.household_id
+    and payment.date between review.first_charge_on - tolerance.days and review.first_charge_on + tolerance.days
+    and payment.date <= reporting_day and payment.amount_cents between -1000000000000 and -1
+    and upper(btrim(payment.currency)) = review.currency and payment.deleted_at is null
+    and not payment.is_pending and not payment.is_hidden and payment.parent_id is null and not payment.has_splits
+    and payment.transfer_pair_id is null and not (payment.id = any(plan.evidence_ids))
+    and (payment.category_id is null or exists (
+      select 1 from public.categories category join public.category_groups category_group on category_group.id = category.group_id
+      where category.id = payment.category_id and category.household_id = plan.household_id
+        and category_group.household_id = plan.household_id and category_group.type = 'expense'
+    ))
+    and exists (
+      select 1 from public.reviewed_bill_inference_payee(payment) candidate
+      where case when plan.source_payment_id is null and plan.cancellation_payee_key is null
+        then candidate.normalized_name = public.recurring_bill_normalized_payee(plan.name)
+        else candidate.payee_key = plan.cancellation_payee_key or exists (
+          select 1 from public.transactions evidence
+          cross join lateral public.reviewed_bill_inference_payee(evidence) original
+          where evidence.id = any(plan.evidence_ids) and evidence.account_id = review.account_id
+            and evidence.household_id = review.household_id and evidence.date < payment.date
+            and upper(btrim(evidence.currency)) = review.currency and evidence.amount_cents < 0
+            and evidence.deleted_at is null and not evidence.is_hidden and not evidence.is_pending
+            and evidence.parent_id is null and not evidence.has_splits and evidence.transfer_pair_id is null
+            and original.payee_key = candidate.payee_key
+        ) end
+    )
+    and not exists (
+      select 1 from public.recurring_bill_plans other where other.id <> plan.id and other.user_id = plan.user_id
+        and other.household_id = plan.household_id and other.account_id = review.account_id
+        and payment.id = any(other.evidence_ids)
+    )
+    and not exists (
+      select 1 from public.subscription_rate_reviews other where other.id <> review.id and other.payment_id = payment.id
+    )
+    and not exists (
+      select 1 from public.current_reviewed_bill_payment_evidence(review.household_id, null) evidence
+      where evidence.payment_id = payment.id and evidence.bill_id <> review.bill_id
+    )
+    and not public.reviewed_bill_payment_other_claim(plan, payment, review.first_charge_on, reporting_day)
+  from (select case review.cadence when 'weekly' then 1 when 'biweekly' then 2 when 'monthly' then 4 else 5 end as days) tolerance;
+$$;
+
+create function public.read_subscription_rate_reviews(p_household_id uuid)
+returns table (
+  id uuid, bill_id uuid, plan_revision timestamptz, baseline_cents bigint, confirmed_cents bigint, first_charge_on date,
+  currency text, cadence text, comparable boolean, revision integer, current boolean, evidence_needs_review boolean,
+  payment_id uuid, payment_date date, payment_cents bigint
+)
+language sql stable security definer set search_path = '' as $$
+  select review.id, review.bill_id, review.plan_revision, review.baseline_cents, review.confirmed_cents, review.first_charge_on,
+    review.currency, review.cadence, review.comparable, review.revision, verified.current,
+    review.payment_id is not null and evidence.id is null, evidence.id, evidence.date, -evidence.amount_cents
+  from public.family_bill_member(p_household_id) viewer
+  join public.subscription_rate_reviews review on review.household_id = p_household_id and review.reader_id = viewer.user_id
+  join public.recurring_bill_plans plan on plan.id = review.bill_id and plan.user_id = viewer.user_id and plan.household_id = p_household_id
+  left join public.accounts funding on funding.id = plan.account_id
+  cross join lateral (select review.membership_token = viewer.membership_token and plan.updated_at = review.plan_revision
+    and public.subscription_rate_plan_is_private(plan, funding) as current) verified
+  left join public.transactions evidence on verified.current and evidence.id = review.payment_id
+    and evidence.updated_at = review.payment_revision
+    and public.subscription_rate_payment_is_eligible(review, plan, evidence, (statement_timestamp() at time zone viewer.timezone)::date)
+  order by review.id;
+$$;
+
+create function public.list_subscription_rate_review_payments(p_household_id uuid, p_review_id uuid, p_revision integer)
+returns table (payment_id uuid, payment_revision timestamptz, payment_date date, payment_cents bigint, description text)
+language sql stable security definer set search_path = '' as $$
+  select payment.id, payment.updated_at, payment.date, -payment.amount_cents, left(payment.description, 240)
+  from public.family_bill_member(p_household_id) viewer
+  join public.subscription_rate_reviews review on review.id = p_review_id and review.revision = p_revision
+    and review.household_id = p_household_id and review.reader_id = viewer.user_id and review.membership_token = viewer.membership_token
+  join public.recurring_bill_plans plan on plan.id = review.bill_id and plan.user_id = viewer.user_id
+    and plan.household_id = p_household_id and plan.updated_at = review.plan_revision
+  join public.accounts funding on funding.id = review.account_id and public.subscription_rate_plan_is_private(plan, funding)
+  join public.transactions payment on payment.account_id = review.account_id and payment.household_id = review.household_id
+    and payment.date between review.first_charge_on - 5 and review.first_charge_on + 5
+    and public.subscription_rate_payment_is_eligible(review, plan, payment, (statement_timestamp() at time zone viewer.timezone)::date)
+  order by payment.date, payment.id limit 26;
+$$;
+
+create function public.create_subscription_rate_review(
+  p_household_id uuid, p_bill_id uuid, p_plan_revision timestamptz, p_currency text, p_review_id uuid,
+  p_confirmed_cents bigint, p_first_charge_on date, p_comparable boolean
+)
+returns void language plpgsql security definer set search_path = '' as $$
+declare
+  viewer record;
+  plan public.recurring_bill_plans;
+  funding public.accounts;
+  reporting_day date;
+begin
+  perform public.lock_family_bill_member(p_household_id);
+  select * into viewer from public.family_bill_member(p_household_id);
+  reporting_day := (statement_timestamp() at time zone viewer.timezone)::date;
+  select bill.* into plan from public.recurring_bill_plans bill
+    where bill.id = p_bill_id and bill.user_id = viewer.user_id and bill.household_id = p_household_id for update;
+  select account.* into funding from public.accounts account where account.id = plan.account_id for share nowait;
+  if not public.subscription_rate_plan_is_private(plan, funding) or plan.updated_at is distinct from p_plan_revision
+    or plan.currency is distinct from p_currency then
+    raise exception 'This subscription changed. Review its current schedule.' using errcode = '40001';
+  end if;
+  if p_review_id is null or p_confirmed_cents is null or p_confirmed_cents not between 1 and 1000000000000
+    or p_first_charge_on is null or p_first_charge_on not between greatest(plan.anchor_date, reporting_day - 7) and reporting_day + 366
+    or p_comparable is null then
+    raise exception 'Check the confirmed rate and first billing date.' using errcode = '22023';
+  end if;
+  if exists (select 1 from public.subscription_rate_reviews review where review.bill_id = plan.id) then
+    raise exception 'A rate review already exists for this subscription.' using errcode = '40001';
+  end if;
+  insert into public.subscription_rate_review_requests (id, reader_id) values (p_review_id, viewer.user_id);
+  insert into public.subscription_rate_reviews (id, bill_id, household_id, reader_id, membership_token, account_id,
+    plan_revision, baseline_cents, confirmed_cents, first_charge_on, currency, cadence, comparable)
+  values (p_review_id, plan.id, p_household_id, viewer.user_id, viewer.membership_token, funding.id,
+    plan.updated_at, plan.amount_cents, p_confirmed_cents, p_first_charge_on, plan.currency, plan.cadence, p_comparable);
+end;
+$$;
+
+create function public.confirm_subscription_rate_review_payment(
+  p_household_id uuid, p_review_id uuid, p_revision integer, p_payment_id uuid, p_payment_revision timestamptz
+)
+returns void language plpgsql security definer set search_path = '' as $$
+declare
+  viewer record;
+  review public.subscription_rate_reviews;
+  plan public.recurring_bill_plans;
+  funding public.accounts;
+  payment public.transactions;
+  stale constant text := 'The saved rate or payment changed. Check again before confirming.';
+begin
+  select * into viewer from public.family_bill_member(p_household_id);
+  if not found then raise exception 'Verify your current Bills workspace.' using errcode = '42501'; end if;
+  -- Serialize with ordinary explicit payment reviews by the same reader.
+  perform pg_advisory_xact_lock(hashtextextended('reviewed bill payment:' || viewer.user_id::text, 0));
+  perform public.lock_family_bill_member(p_household_id);
+  select * into viewer from public.family_bill_member(p_household_id);
+  select saved.* into review from public.subscription_rate_reviews saved
+    where saved.id = p_review_id and saved.household_id = p_household_id and saved.reader_id = viewer.user_id
+      and saved.membership_token = viewer.membership_token and saved.revision = p_revision;
+  if not found then raise exception '%', stale using errcode = '40001'; end if;
+  select bill.* into plan from public.recurring_bill_plans bill where bill.id = review.bill_id
+    and bill.user_id = viewer.user_id and bill.household_id = p_household_id and bill.updated_at = review.plan_revision for share;
+  select account.* into funding from public.accounts account where account.id = review.account_id for share nowait;
+  select debit.* into payment from public.transactions debit where debit.id = p_payment_id and debit.account_id = review.account_id
+    and debit.household_id = review.household_id for share nowait;
+  if payment.category_id is not null then
+    perform 1 from public.categories category join public.category_groups category_group on category_group.id = category.group_id
+      where category.id = payment.category_id for share of category, category_group nowait;
+  end if;
+  if not public.subscription_rate_plan_is_private(plan, funding) or payment.id is null
+    or payment.updated_at is distinct from p_payment_revision
+    or not coalesce(public.subscription_rate_payment_is_eligible(review, plan, payment,
+      (statement_timestamp() at time zone viewer.timezone)::date), false) then
+    raise exception '%', stale using errcode = '40001';
+  end if;
+  if exists (
+    select 1 from public.transactions other
+    where other.id <> payment.id and other.account_id = payment.account_id and other.household_id = payment.household_id
+      and other.date = payment.date and other.amount_cents = payment.amount_cents
+      and left(other.description, 240) is not distinct from left(payment.description, 240)
+      and public.subscription_rate_payment_is_eligible(review, plan, other, (statement_timestamp() at time zone viewer.timezone)::date)
+  ) then
+    raise exception 'More than one eligible charge has the same date, amount and description.' using errcode = '40001';
+  end if;
+  update public.subscription_rate_reviews set payment_id = payment.id, payment_revision = payment.updated_at, revision = revision + 1
+    where id = review.id and revision = p_revision;
+  if not found then raise exception '%', stale using errcode = '40001'; end if;
+end;
+$$;
+
+create function public.remove_subscription_rate_review(p_household_id uuid, p_review_id uuid, p_revision integer)
+returns void language plpgsql security definer set search_path = '' as $$
+begin
+  perform public.lock_family_bill_member(p_household_id);
+  -- A reader can always remove their own record, even when its payment, schedule or account is no longer readable.
+  delete from public.subscription_rate_reviews review using public.family_bill_member(p_household_id) viewer
+    where review.id = p_review_id and review.household_id = p_household_id and review.reader_id = viewer.user_id
+      and review.revision = p_revision;
+  if not found then raise exception 'The saved rate changed. Check again before removing it.' using errcode = '40001'; end if;
+end;
+$$;
+
+create function public.finish_subscription_rate_review_create(p_household_id uuid, p_review_id uuid)
+returns void language plpgsql security definer set search_path = '' as $$
+begin
+  perform public.lock_family_bill_member(p_household_id);
+  -- The same household lock orders this status check after a running create.
+  -- Reserve any missing request ID so a later arrival cannot recreate the review.
+  insert into public.subscription_rate_review_requests (id, reader_id)
+    select p_review_id, viewer.user_id from public.family_bill_member(p_household_id) viewer
+    on conflict (reader_id, id) do nothing;
+end;
+$$;
+
+revoke all on function public.drop_relocated_subscription_rate_review(), public.invalidate_subscription_rate_payment(),
+  public.subscription_rate_plan_is_private(public.recurring_bill_plans, public.accounts),
+  public.subscription_rate_payment_is_eligible(public.subscription_rate_reviews, public.recurring_bill_plans, public.transactions, date)
+  from public, anon, authenticated, service_role;
+revoke all on function public.read_subscription_rate_reviews(uuid), public.list_subscription_rate_review_payments(uuid, uuid, integer),
+  public.create_subscription_rate_review(uuid, uuid, timestamptz, text, uuid, bigint, date, boolean),
+  public.confirm_subscription_rate_review_payment(uuid, uuid, integer, uuid, timestamptz),
+  public.remove_subscription_rate_review(uuid, uuid, integer), public.finish_subscription_rate_review_create(uuid, uuid)
+  from public, anon, service_role;
+grant execute on function public.read_subscription_rate_reviews(uuid), public.list_subscription_rate_review_payments(uuid, uuid, integer),
+  public.create_subscription_rate_review(uuid, uuid, timestamptz, text, uuid, bigint, date, boolean),
+  public.confirm_subscription_rate_review_payment(uuid, uuid, integer, uuid, timestamptz),
+  public.remove_subscription_rate_review(uuid, uuid, integer), public.finish_subscription_rate_review_create(uuid, uuid) to authenticated;
+
+do $release$
+begin
+  update mintea_deploy.backend set contract = '20261226182000', revision = null
+    where singleton and contract = '20261226173000';
+  if not found then raise exception 'Could not verify the previous Mintea backend contract'; end if;
+end
+$release$;
+notify pgrst, 'reload schema';

@@ -183,6 +183,7 @@ function createStub({ revokeAfterRead = false, familyChange = false, incomplete 
   openLotJournals = () => [], openLotHoldings = () => [], investmentDisposals = () => [], irregularFundingChecks = () => [],
   ownedAccountType = 'depository', accountState = (row) => row, activitySearches = () => [], archivedBalances,
   archivedBills = () => [], archivedBillOccurrences = () => [], billPaymentRows = () => [], billPaymentsError = () => null,
+  subscriptionRateRows = () => [],
   ledgerState = (rows) => rows, attributionState = (rows) => rows, catalogState = (_name, rows) => rows,
   deniedCatalogs = new Set() } = {}) {
   let profileReads = 0;
@@ -229,6 +230,7 @@ function createStub({ revokeAfterRead = false, familyChange = false, incomplete 
     recurring_bill_plans: archivedBills,
     recurring_bill_occurrences: archivedBillOccurrences,
     read_reviewed_bill_payment_matches: billPaymentRows,
+    read_subscription_rate_reviews: subscriptionRateRows,
     merchants: () => catalogState('merchants', []),
     tags: () => catalogState('tags', [{ id: 'vacation', household_id: 'family', name: 'Vacation' }, ...tagAssignments.map(({ tag_id }) => ({
       id: tag_id, household_id: 'family', name: 'Archived tag',
@@ -338,12 +340,13 @@ function createStub({ revokeAfterRead = false, familyChange = false, incomplete 
 
 const options = () => ({ readerId: 'reader', localGoals: [], scenarios: [], signal: new AbortController().signal, onProgress: () => {} });
 
-function verifyReviewedLedger(fixture, { access, archive, savingsTransfers, openLots, activitySearches, ledgerRevisions, billPaymentMatches }) {
+function verifyReviewedLedger(fixture, { access, archive, savingsTransfers, openLots, activitySearches, ledgerRevisions, billPaymentMatches, subscriptionRates }) {
   return verifyArchiveBeforeSave(fixture, access, archive.data.account_sharing_history,
     savingsTransfers, openLots, activitySearches, options().signal, {
       ledger: { revisions: ledgerRevisions, transactions: archive.data.transactions,
         attributions: archive.data.family_attributions, catalog: archive.data },
       billPayments: { matches: billPaymentMatches, bills: archive.data.bill_plans, transactions: archive.data.transactions },
+      subscriptionRates: { rates: subscriptionRates, bills: archive.data.bill_plans, transactions: archive.data.transactions },
     });
 }
 
@@ -404,6 +407,27 @@ test('archive preparation rejects match drift and older services omit the option
       ? [portableMatch] : [{ ...portableMatch, payment_revision: '2026-12-21T13:00:00.000Z' }],
   });
   await assert.rejects(prepareArchive(fresh, options()), /verify your bill payment matches/);
+});
+
+test('the archive includes the original reader’s private subscription rates without payment content or unreadable references', async () => {
+  const subscription = { ...portableBill, id: 'subscription', classification: 'subscription', source_payment_id: 'old-anchor' };
+  const review = { id: 'internal-review', revision: 2, bill_id: subscription.id, baseline_cents: 50n, confirmed_cents: 25n,
+    first_charge_on: billMatchDate, currency: 'EUR', cadence: 'monthly', comparable: true, payment_id: 'owned-entry',
+    description: 'PRIVATE PAYMENT CONTENT', membership_token: 'PRIVATE MEMBERSHIP' };
+  let reviews = [review, { ...review, id: 'hidden-review', bill_id: 'other-reader', baseline_cents: 999999n },
+    { ...review, id: 'shared-review', bill_id: 'shared-subscription', payment_id: 'entry' }];
+  const fixture = createStub({ portableMetadata: true, ledgerState: billPaymentLedger,
+    archivedBills: () => [subscription, { ...subscription, id: 'other-reader', user_id: 'partner' },
+      { ...subscription, id: 'shared-subscription', account_id: 'shared' }], subscriptionRateRows: () => reviews });
+  const prepared = await prepareArchive(fixture, options());
+  assert.deepEqual(prepared.archive.data.subscription_rate_reviews, [{ bill_id: subscription.id, baseline_cents: '50', confirmed_cents: '25',
+    first_charge_on: billMatchDate, currency: 'EUR', cadence: 'monthly', comparable: true, transaction_id: 'owned-entry' }]);
+  assert.doesNotMatch(JSON.stringify(prepared.archive.data.subscription_rate_reviews), /internal-review|PRIVATE|other-reader|shared-review/);
+  await verifyReviewedLedger(fixture, prepared);
+  reviews = [{ ...review, revision: 3, payment_id: 'unavailable-entry' }];
+  await assert.rejects(verifyReviewedLedger(fixture, prepared), /verify your saved subscription rates/);
+  const withoutPayment = await prepareArchive(fixture, options());
+  assert.equal(withoutPayment.archive.data.subscription_rate_reviews[0].transaction_id, null);
 });
 
 test('the archive loader pages through scoped data using explicit casts and reader-owned contribution cursors', async () => {

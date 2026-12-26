@@ -3,7 +3,7 @@ import { AccessibilityInfo, Keyboard, Platform, Pressable, Text, View, type Text
 import {
   ANNUAL_RENEWAL_REVIEW_DAYS, SUBSCRIPTION_REVIEW_DAYS, addBillDays, estimatedAnnualSubscriptionCost,
   formatCompactDate, formatExactMoney, formatFullDate, formatMoney,
-  formatMonthLabel, formatShortDate, subscriptionCalendarMonths, canRecordBillCancellation, type AccountRow, type BillEvent,
+  formatMonthLabel, formatShortDate, subscriptionCalendarMonths, canRecordBillCancellation, type AccountRow, type BillEvent, type SubscriptionRateReview,
   type SubscriptionReviewReason, type SubscriptionSpendingHistory, type VisibleBill, type subscriptionReviewAgenda,
 } from '@mintea/core';
 
@@ -204,7 +204,8 @@ export function SubscriptionSpendingReview({ history, busy, onOpenPayment, payme
 export function SubscriptionReview({
   agenda, today, busy, estimates, completeHistory, initialExpanded, initialCharge, entry, canRestoreAnnual, onRestoreAnnual, onReviewAnnual,
   accounts, queue, onDismissDuplicate, onRestoreDuplicates, savingsScope, savingsReady = false, savingsFocused = false, headingRef, spendingHistory, paymentReview,
-  ambiguousRenewalReview, initialAmbiguousRenewal, onRestorePrices, onKeepPrice, onShowRenewalDate, onExplore, cancellationGuide, ...actions
+  ambiguousRenewalReview, initialAmbiguousRenewal, onRestorePrices, onKeepPrice, onShowRenewalDate, onExplore, cancellationGuide,
+  rateReviews, canTrackRate, onReviewRate, ...actions
 }: { agenda: Agenda; today: string; busy: boolean; completeHistory: boolean; initialExpanded?: string;
   entry?: 'subscriptions' | 'cancel' | undefined;
   spendingHistory?: SubscriptionSpendingHistory | undefined;
@@ -213,6 +214,9 @@ export function SubscriptionReview({
   initialAmbiguousRenewal?: AmbiguousRenewalTarget | undefined;
   headingRef?: RefObject<Text | null>;
   cancellationGuide?: ReactNode;
+  rateReviews?: ReadonlyMap<string, SubscriptionRateReview>;
+  canTrackRate?: (bill: VisibleBill) => boolean;
+  onReviewRate?: (bill: VisibleBill) => void;
   estimates?: { bills: VisibleBill[]; actions: BillActions; onTrackSubscription: (bill: VisibleBill) => void;
     onCancelEstimate: NonNullable<BillActions['onCancelEstimate']>;
     expansion?: { id: string | null; set: (id: string | null) => void };
@@ -292,10 +296,18 @@ export function SubscriptionReview({
   const ending = active.filter(({ bill }) => bill.plan?.cancellation_effective_date).length;
   const savedFilter = active.length ? 'active' : 'ended';
   const { duplicates } = queue;
-  const showReview = queue.count || queue.hidden || canRestoreAnnual || agenda.rows.some(({ priceReviewed }) => priceReviewed);
+  const rateFollowUps = new Set(active.flatMap(({ bill }) => {
+    const rate = rateReviews?.get(bill.id);
+    return rate?.current && rate.plan_revision === bill.plan?.updated_at && !rate.payment_id && rate.first_charge_on <= today ? [bill.id] : [];
+  }));
+  const reviewedRows = new Set(agenda.review.map(({ bill }) => bill.id));
+  const rateReviewRows = active.filter(({ bill }) => rateFollowUps.has(bill.id) && !reviewedRows.has(bill.id));
+  const duplicateIds = new Set(duplicates.flatMap(({ schedules }) => schedules.map(({ bill }) => bill.id)));
+  const reviewCount = queue.count + rateReviewRows.filter(({ bill }) => !duplicateIds.has(bill.id)).length;
+  const showReview = reviewCount || queue.hidden || canRestoreAnnual || agenda.rows.some(({ priceReviewed }) => priceReviewed);
   const selectedFilter = filter ?? (!entry && showReview ? 'review' : savedFilter);
   const visibleFilter = completeHistory || selectedFilter !== 'review' ? selectedFilter : savedFilter;
-  const rows = visibleFilter === 'review' ? agenda.review : visibleFilter === 'ended' ? ended : active;
+  const rows = visibleFilter === 'review' ? [...agenda.review, ...rateReviewRows] : visibleFilter === 'ended' ? ended : active;
   const searchTerm = visibleFilter === 'review' ? '' : normalizeSearch(search).trim();
   const matches = searchTerm ? rows.filter(({ bill }) =>
     normalizeSearch(bill.name).includes(searchTerm) || normalizeSearch(bill.accountName ?? '').includes(searchTerm)) : rows;
@@ -318,7 +330,7 @@ export function SubscriptionReview({
   const listHeading = entry && visibleFilter !== 'review' ? visibleFilter === 'active' ? 'Active subscriptions' : 'Ended subscriptions'
     : completeHistory ? 'Review subscriptions' : 'Saved subscriptions';
   const filters: { value: SubscriptionFilter; label: string }[] = [
-    { value: 'review', label: `Review · ${queue.count}` },
+    { value: 'review', label: `Review · ${reviewCount}` },
     { value: 'active', label: completeHistory ? `Active · ${active.length}` : 'Active' },
     { value: 'ended', label: completeHistory ? `Ended · ${ended.length}` : 'Ended' },
   ];
@@ -564,6 +576,7 @@ export function SubscriptionReview({
           </View>
         ) : null}
         {visible.map(({ bill, next, reasons, sharedPayment, overlap, unambiguousUpcoming, priceChange, priceReviewed }, index) => {
+          const savedRate = rateReviews?.get(bill.id);
           const plan = bill.plan!;
           const effectiveDate = plan.cancellation_effective_date;
           const scheduledDate = next?.date ?? bill.scheduledStartBeyondWindow;
@@ -641,6 +654,7 @@ export function SubscriptionReview({
                       {reason === 'price-change' ? priceLabel : reasonLabels[reason]}
                     </Text>
                   ))}
+                  {rateFollowUps.has(bill.id) ? <Text className="mt-1 text-xs font-semibold text-[#4E5DB0] dark:text-[#B3BEFF]">Check the first charge at your confirmed rate</Text> : null}
                   {compact ? amountDetails : null}
                 </View>
                 {compact ? null : amountDetails}
@@ -654,6 +668,8 @@ export function SubscriptionReview({
                     {next.nominalDate !== next.date ? ` · moved from ${formatShortDate(next.nominalDate)}` : ''}
                   </Text> : null}
                   {effectiveDate ? <Text className={subdued}>Cancellation recorded for {formatFullDate(effectiveDate)}.</Text> : null}
+                  {savedRate && onReviewRate ? <Button label="Review confirmed rate" variant="secondary" className="self-start"
+                    disabled={busy} onPress={() => onReviewRate(bill)} /> : null}
                   {laterCharges ? (
                     <View className="items-start gap-2 rounded-xl border border-ink-200 bg-white p-3 dark:border-ink-800 dark:bg-ink-900">
                       <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">
@@ -751,6 +767,8 @@ export function SubscriptionReview({
                         {next ? <Button label={next.hasPossibleMatch ? 'Check due date and matches' : 'View due date on calendar'} variant="ghost"
                           disabled={busy} onPress={() => onShowRenewalDate(bill, next.date)} /> : null}
                         {canOpenBillSavings(bill) ? <Button label="Compare prices" variant="secondary" disabled={busy} onPress={() => actions.onComparePrices(bill)} /> : null}
+                        {!savedRate && canTrackRate?.(bill) && onReviewRate ? <Button label="Track a confirmed rate" variant="ghost"
+                          disabled={busy} onPress={() => onReviewRate(bill)} /> : null}
                         {!effectiveDate ? <Button label="Edit schedule" variant="ghost" disabled={busy} onPress={() => actions.onEdit(bill)} /> : null}
                         {choosingCancellation ? null : cancellation}
                       </View>

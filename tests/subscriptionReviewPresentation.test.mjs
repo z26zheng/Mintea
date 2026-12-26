@@ -126,6 +126,18 @@ function reviewer({ initialExpanded, entry, compact = false } = {}) {
   };
 }
 
+test('a due confirmed rate reopens from the subscription Review list even without a changed amount', () => {
+  const ui = reviewer();
+  const value = { ...bill(), possiblePriceChange: undefined };
+  const rate = { current: true, plan_revision: 'first', payment_id: null, first_charge_on: TODAY };
+  const input = { value, annual: false, savings: { rateReviews: new Map([[value.id, rate]]),
+    onReviewRate: ({ id }) => ui.log.push(['rate', id]) } };
+  assert.match(ui.render(input).text, /Check the first charge at your confirmed rate/);
+  ui.render(input).find('Pressable').onPress();
+  ui.render(input).find('Button', 'Review confirmed rate').onPress();
+  assert.deepEqual(ui.log, [['rate', value.id]]);
+});
+
 test('posted spending opens by month, labels incomplete evidence and links to the verified charge', () => {
   const view = reviewer();
   const charges = [{ id: 'posted-1', date: '2026-02-04', amountCents: 900 }];

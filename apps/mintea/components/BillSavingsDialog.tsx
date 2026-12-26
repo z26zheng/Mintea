@@ -202,7 +202,7 @@ type Step = 'edit' | 'review' | 'guide';
 type BillCheck = 'checking' | 'retry' | 'changed';
 
 export function BillSavingsDialog({
-  bill, draft, acceptedQuote, today, visible, issue, onRetry, onDraft, onClose, onConcierge,
+  bill, draft, acceptedQuote, today, visible, issue, onRetry, onDraft, onClose, onConcierge, onTrackRate,
 }: {
   bill?: SavingsBill | undefined;
   draft?: BillSavingsDraft | undefined;
@@ -214,6 +214,7 @@ export function BillSavingsDialog({
   onDraft: (next: BillSavingsDraft) => void;
   onClose: () => void;
   onConcierge?: () => void;
+  onTrackRate?: () => void;
 }) {
   const [step, setStep] = useState<Step>('edit');
   const [returnStep, setReturnStep] = useState<Exclude<Step, 'guide'>>('edit');
@@ -391,6 +392,10 @@ export function BillSavingsDialog({
     Keyboard.dismiss();
     onConcierge();
   }} /> : null;
+  const rateAction = onTrackRate ? <Button label="Track a confirmed rate" variant="secondary" className={actionWidth} onPress={() => {
+    Keyboard.dismiss();
+    onTrackRate();
+  }} /> : null;
   return (
     <BudgetDialog visible={visible} title={title} subtitle={reviewing ? bill?.plan.name : undefined} close={onClose}
       focusTarget={available && (step === 'guide' || reviewing) ? focusHeading : undefined}
@@ -452,7 +457,7 @@ export function BillSavingsDialog({
             <Button label="Edit terms" className={actionWidth} variant="secondary" onPress={() => setStep('edit')} />
             {returnStep === 'review' && compare ? <Button label="Back to comparison" className={actionWidth} variant="ghost" onPress={() => setStep('review')} /> : null}
           </View>
-          {helpAction ? <View className={actionRow}>{helpAction}</View> : null}
+          {helpAction || rateAction ? <View className={actionRow}>{rateAction}{helpAction}</View> : null}
         </>
       ) : reviewing && compare && current !== null && offer !== null && fee !== null ? (
         <>
@@ -512,6 +517,7 @@ export function BillSavingsDialog({
           <View className={actionRow}>
             <Button label="Edit prices" className={actionWidth} variant="secondary" onPress={() => setStep('edit')} />
             <Button label="Prepare to negotiate" className={actionWidth} variant="ghost" onPress={() => showGuide('review')} />
+            {rateAction}
           </View>
         </>
       ) : (
