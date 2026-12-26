@@ -201,7 +201,8 @@ export function searchWorkspaceCommands(query: string, native = false): Workspac
     words.every((word) => terms.some((term) => term.startsWith(word)));
   return indexed.flatMap(({ command, title, terms }) => {
     if (!supported(command)) return [];
-    if (command.id === preferred || command.exactAliases?.includes(phrase)) return [{ command, rank: 1 }];
+    if (command.id === preferred) return [{ command, rank: -1 }];
+    if (command.exactAliases?.includes(phrase)) return [{ command, rank: 1 }];
     // Require an explicit entry request so searches for existing activity or
     // managing savings transfers do not offer a new entry by default.
     if (command.exactMatchOnly && title !== text) return [];
