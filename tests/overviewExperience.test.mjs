@@ -693,11 +693,13 @@ test('Overview and Accounts include file import on first use and remember each o
     assert.equal(compactBank, contentWidth / scale >= 404);
     assert.match(welcome, /Add manual account.*Start with a balance.*Import statements.*Bring in transactions from a file.*Bank option for home.*Add real estate.*Open Budget/);
     assert.deepEqual([...choices.keys()], ['Add manual account', 'Import statements']);
-    assert.deepEqual(glyphs.filter((name) => name !== 'chevron-forward'), ['wallet-outline', 'document-text-outline']);
+    assert.deepEqual(glyphs.filter((name) => name !== 'chevron-forward'),
+      contentWidth / scale >= 260 ? ['wallet-outline', 'document-text-outline'] : []);
     assert.equal(glyphs.includes('chevron-forward'), contentWidth / scale >= 260);
     for (const [label, choice] of choices) {
       assert.equal(choice.accessibilityRole, 'button');
       assert.equal(choice.accessibilityLabel, label);
+      if (contentWidth / scale < 260) assert.match(choice.className, /p-\[12px\]/);
       assert.match(choice.className, /min-h-\[44px\].*android:min-h-\[48px\]/);
       assert.match(choice.className, /focus-visible:ring-2.*focus-visible:ring-inset/);
       assert.match(choice.className, /hover:bg-.*active:bg-/);
@@ -741,6 +743,7 @@ test('first-account setup keeps manual and budget actions available while bank a
   const routes = [];
   let retries = 0;
   let windowWidth = 320;
+  let windowHeight = 640;
   let fontScale = 1;
   const platform = { OS: 'web' };
   const controls = new Map();
@@ -818,7 +821,7 @@ test('first-account setup keeps manual and budget actions available while bank a
   });
   const { Welcome, AccountSetupCard } = loadOverview('Welcome.tsx', {
     'expo-router': { useRouter: () => router, useNavigation: () => router }, 'react-native': {
-      Platform: platform, View: pass, useWindowDimensions: () => ({ width: windowWidth, fontScale }),
+      Platform: platform, View: pass, useWindowDimensions: () => ({ width: windowWidth, height: windowHeight, fontScale }),
       Pressable: (props) => {
         controls.set(props.accessibilityLabel, props);
         actions.set(props.accessibilityLabel, props.onPress);
@@ -945,6 +948,15 @@ test('first-account setup keeps manual and budget actions available while bank a
       assert.equal(phone.match(action)?.length, 1);
     }
   }
+  windowWidth = 667;
+  windowHeight = 375;
+  fontScale = 1;
+  const landscapeSetup = renderSetup(ready);
+  assert.match(landscapeSetup, /Account setup.*Skip for now.*Add manual account.*Import statements/);
+  assert.doesNotMatch(landscapeSetup, /Enter a balance or bring your transaction history/);
+  windowWidth = 320;
+  windowHeight = 568;
+  fontScale = 2;
   for (const os of ['ios', 'android']) {
     platform.OS = os;
     renderSetup(ready);

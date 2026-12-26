@@ -69,18 +69,21 @@ export function AccountSetupCard({ householdId, nextFocus, headingRef, recoveryA
   firstAccount?: boolean;
 }) {
   const open = useRouteModal();
-  const { width: windowWidth, fontScale } = useWindowDimensions();
+  const { width: windowWidth, height, fontScale } = useWindowDimensions();
   const [width, setWidth] = useState(0);
   const [webTextScale, setWebTextScale] = useState(1);
   const textScale = Math.max(1, fontScale, webTextScale);
   const readableWidth = width / textScale;
   const setupWidth = (width || windowWidth) / textScale;
-  const phoneOverview = !!onSkip && setupWidth < 460;
+  const shortLandscape = windowWidth >= 540 && height < 440;
+  const phoneOverview = !!onSkip && (setupWidth < 460 || shortLandscape);
   const inlineSkip = phoneOverview && setupWidth >= 260;
   const compact = setupWidth < 320;
-  const illustrated = firstAccount && !phoneOverview && readableWidth >= 456;
+  const illustrated = firstAccount && !shortLandscape && !phoneOverview && readableWidth >= 456;
   const sideBySide = readableWidth >= 520;
-  const showArrow = setupWidth >= 260;
+  // Reserve the whole row for text when the icons would split words.
+  const showIcons = setupWidth >= 260;
+  const choiceLayout = !sideBySide ? 'stack' : shortLandscape ? 'row' : 'tile';
   const manual = useRef<View>(null);
   const property = useRef<View>(null);
   const csv = useRef<View>(null);
@@ -96,7 +99,7 @@ export function AccountSetupCard({ householdId, nextFocus, headingRef, recoveryA
       ) : null}
       <Card className="overflow-hidden">
         <View className={`flex-row items-center justify-between gap-3 border-b border-mint-100 bg-mint-50
-          dark:border-mint-900 dark:bg-mint-950 ${phoneOverview ? 'px-3 py-2' : compact ? 'p-4' : 'px-5 py-4'}`}>
+          dark:border-mint-900 dark:bg-mint-950 ${phoneOverview ? 'px-[12px] py-[8px]' : compact ? 'p-[14px]' : 'px-5 py-4'}`}>
           <View className="min-w-0 flex-1 gap-1.5">
             <Text ref={headingRef} tabIndex={headingRef && Platform.OS === 'web' ? -1 : undefined}
               accessibilityRole="header" aria-level={2}
@@ -113,15 +116,15 @@ export function AccountSetupCard({ householdId, nextFocus, headingRef, recoveryA
           {illustrated ? <WelcomeIllustration /> : null}
           {inlineSkip ? skip : null}
         </View>
-        <View className={`min-w-0 gap-3 ${phoneOverview ? 'p-3' : compact ? 'p-4' : 'p-5'}`}>
+        <View className={`min-w-0 gap-3 ${phoneOverview ? 'p-[12px]' : compact ? 'p-[14px]' : 'p-5'}`}>
           {recoveryAction}
           <FirstBankAction householdId={householdId} fitContent={readableWidth >= 404} setupActions={
             <View className={sideBySide ? 'flex-row items-stretch gap-2.5' : 'gap-2'}>
               <SetupChoice ref={manual} kind="manual" label="Add manual account" description="Start with a balance."
-                sideBySide={sideBySide} showArrow={showArrow}
+                layout={choiceLayout} showIcons={showIcons}
                 onPress={() => open({ pathname: '/account/new', params: { recordActivity: '1' } }, manual.current, () => fallback(manual))} />
               <SetupChoice ref={csv} kind="statement" label="Import statements" description="Bring in transactions from a file."
-                sideBySide={sideBySide} showArrow={showArrow}
+                layout={choiceLayout} showIcons={showIcons}
                 onPress={() => open('/import', csv.current, () => fallback(csv))} />
             </View>
           } />
@@ -138,18 +141,19 @@ export function AccountSetupCard({ householdId, nextFocus, headingRef, recoveryA
   );
 }
 
-function SetupChoice({ kind, label, description, sideBySide, showArrow, onPress, ref }: {
+function SetupChoice({ kind, label, description, layout, showIcons, onPress, ref }: {
   kind: 'manual' | 'statement';
   label: string;
   description: string;
-  sideBySide: boolean;
-  showArrow: boolean;
+  layout: 'stack' | 'row' | 'tile';
+  showIcons: boolean;
   onPress: () => void;
   ref: Ref<View>;
 }) {
   const { colors } = useTheme();
   const descriptionId = useId();
   const manual = kind === 'manual';
+  const tile = layout === 'tile';
   const surface = manual
     ? 'border-mint-200 bg-mint-50 hover:border-mint-400 hover:bg-mint-100 active:bg-mint-200 dark:border-mint-800 dark:bg-mint-950 dark:hover:border-mint-500 dark:hover:bg-mint-900 dark:active:bg-mint-800'
     : 'border-ink-200 bg-white hover:border-ink-300 hover:bg-ink-50 active:bg-ink-100 dark:border-ink-700 dark:bg-ink-900 dark:hover:border-ink-500 dark:hover:bg-ink-800 dark:active:bg-ink-700';
@@ -158,19 +162,19 @@ function SetupChoice({ kind, label, description, sideBySide, showArrow, onPress,
     <Pressable ref={ref} accessibilityRole="button" accessibilityLabel={label}
       {...(Platform.OS === 'web' ? { 'aria-describedby': descriptionId } : { accessibilityHint: description })}
       onPress={onPress}
-      className={`relative min-h-[44px] min-w-0 max-w-full rounded-2xl border p-3 android:min-h-[48px]
+      className={`relative min-h-[44px] min-w-0 max-w-full rounded-2xl border p-[12px] android:min-h-[48px]
         focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300
-        ${sideBySide ? 'flex-1 items-start gap-2.5' : 'flex-row items-center gap-2.5'} ${surface}`}>
-      <View className={`h-9 w-9 shrink-0 items-center justify-center rounded-xl
+        ${tile ? 'flex-1 items-start gap-2.5' : 'flex-row items-center gap-[10px]'} ${layout === 'row' ? 'flex-1' : ''} ${surface}`}>
+      {showIcons ? <View className={`h-[36px] w-[36px] shrink-0 items-center justify-center rounded-xl
         ${manual ? 'bg-mint-100 dark:bg-mint-900' : 'bg-ink-100 dark:bg-ink-800'}`}>
         <DecorativeIcon name={manual ? 'wallet-outline' : 'document-text-outline'} size={18}
           color={manual ? colors.accent : colors.textMuted} />
-      </View>
-      <View className={`min-w-0 gap-0.5 ${sideBySide ? 'self-stretch' : 'flex-1'}`}>
+      </View> : null}
+      <View className={`min-w-0 gap-0.5 ${tile ? 'self-stretch' : 'flex-1'}`}>
         <Text className="text-base font-semibold text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">{label}</Text>
         <Text nativeID={descriptionId} className="text-sm text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere]">{description}</Text>
       </View>
-      {showArrow ? <View className={sideBySide ? 'absolute right-3.5 top-4' : 'shrink-0'}>
+      {showIcons ? <View className={tile ? 'absolute right-3.5 top-4' : 'shrink-0'}>
         <DecorativeIcon name="chevron-forward" size={16} color={manual ? colors.accent : colors.textMuted} />
       </View> : null}
     </Pressable>
