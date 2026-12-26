@@ -813,7 +813,7 @@ test('short switch screens compact the same visible sign-in form and keep recove
 });
 
 test('ordinary phone sign-in keeps email first and surfaces configured Google before account help', () => {
-  for (const [width, height, fontScale] of [[320, 568, 1], [390, 844, 1], [320, 568, 2]]) {
+  for (const [width, height, fontScale] of [[320, 568, 1], [390, 844, 1], [320, 568, 2], [390, 844, 2]]) {
     const screen = view('app/(auth)/sign-in.tsx', { platform: 'web', width, height, fontScale });
     screen.render();
     assert.ok(screen.classes.includes('mt-[12px] gap-[10px]'));
@@ -825,7 +825,7 @@ test('ordinary phone sign-in keeps email first and surfaces configured Google be
     ]);
     for (const label of ['Forgot your password?', 'Resend confirmation']) {
       const target = screen.tapTargets.find(({ children }) => children?.props?.children === label);
-      assert.match(target.className, /min-h-11.*web:basis-\[128px\] web:grow web:shrink/);
+      assert.match(target.className, /min-h-11.*web:basis-\[8rem\] web:grow web:shrink/);
     }
     assertAuthResources(screen);
     screen.fields.get('Email address').onChangeText('reader@example.test');

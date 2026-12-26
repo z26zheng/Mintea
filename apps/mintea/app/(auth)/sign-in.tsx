@@ -487,7 +487,8 @@ export default function SignIn() {
   const compactWebForm = Platform.OS === 'web' && width < 480 && !providersFirst;
   const compactWebSignIn = compactWebForm && !isSignUp;
   const fieldClassName = compactWebForm ? narrowAuthField : '';
-  const recoveryAction = compactWebSignIn ? 'min-w-0 max-w-full web:basis-[128px] web:grow web:shrink py-[4px]' : undefined;
+  // Let enlarged text move each recovery action onto its own row.
+  const recoveryAction = compactWebSignIn ? 'min-w-0 max-w-full web:basis-[8rem] web:grow web:shrink py-[4px]' : undefined;
   const webGoogle = Platform.OS === 'web' && busy === 'google' ? activeAction.current : null;
   const providerButtons = providers.length ? (
     <View className="gap-2">

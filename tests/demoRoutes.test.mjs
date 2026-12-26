@@ -3544,7 +3544,7 @@ test('landing tour links describe actions visitors can perform in the sample', (
   assert.doesNotMatch(markup, /split a purchase|make a rule|entries behind each total/i);
 });
 
-test('landing what-if results expose the same cents and goal dates that the sample opens', () => {
+test('landing what-if results and instructions follow Budget and Bills edits, Undo, and the sample link', () => {
   let slot = 0;
   const states = [];
   const { MoneyStories } = loadRoute('components/landing/MoneyStories.web.tsx', {
@@ -3560,12 +3560,14 @@ test('landing what-if results expose the same cents and goal dates that the samp
     },
     '@mintea/core': { ...budget, ...money, ...planning, ...dates }, '../../lib/sample': sample,
   });
-  const render = () => {
+  const render = (returnHref) => {
     slot = 0;
-    const tree = MoneyStories();
+    const tree = MoneyStories({ returnHref });
     const stage = findElement(tree, 'div', ({ id }) => id === 'feature-example');
     const pages = Children.toArray(Children.toArray(stage.props.children).at(-1).props.children);
-    const details = Children.toArray(findElement(tree, 'div', ({ id }) => id === 'feature-detail').props.children);
+    const detail = findElement(tree, 'div', ({ id }) => id === 'feature-detail');
+    assert.equal(detail.props['aria-live'], 'polite');
+    const details = Children.toArray(detail.props.children);
     const labels = ['Budget', 'Bills', 'Goals'];
     const active = labels.findIndex(label => findElement(tree, 'button', props => props.children === label).props['aria-pressed']);
     assert.notEqual(active, -1);
@@ -3579,24 +3581,46 @@ test('landing what-if results expose the same cents and goal dates that the samp
     const example = pages[active].props.children;
     const html = renderToStaticMarkup(tree);
     assert.equal(html.match(/id="features-title"/g)?.length, 1);
-    return { tree, example: example.type(example.props), html: renderToStaticMarkup(example) + renderToStaticMarkup(findElement(tree, landingLink.LandingLink)) };
+    const description = findElement(details[active], 'p', props => !props['aria-hidden']).props.children;
+    return { tree, description, example: example.type(example.props),
+      html: renderToStaticMarkup(example) + renderToStaticMarkup(findElement(tree, landingLink.LandingLink)) };
   };
   const press = (tree, label) => findElement(tree, 'button',
     (props) => props.children === label || props['aria-label']?.startsWith(label)).props.onClick();
 
-  assert.match(render().html, /aria-live="polite" aria-atomic="true"><strong[^>]*>\$868\.32/);
+  const budgetBefore = render();
+  assert.match(budgetBefore.html, /aria-live="polite" aria-atomic="true"><strong[^>]*>\$868\.32/);
+  assert.match(budgetBefore.description, /Put the Cove Market purchase in Groceries/);
   press(render().example, 'Add to Groceries');
   assert.match(render().html, /aria-live="polite" aria-atomic="true"><strong[^>]*>\$781\.90/);
+  assert.match(render().description, /Cove Market is in Groceries\. Undo/);
+  press(render().example, 'Undo category');
+  assert.equal(render().description, budgetBefore.description);
+  assert.match(render().html, /<strong[^>]*>\$868\.32/);
+  press(render().example, 'Add to Groceries');
 
   press(render().tree, 'Bills');
+  const billsBefore = render();
+  assert.match(billsBefore.description, /Mark a bill paid/);
   press(render().example, 'Mark Radio Wave paid');
   assert.match(render().html, /aria-live="polite" aria-atomic="true"><strong[^>]*>\$1,920\.99/);
+  assert.match(render().description, /1 of 4 marked paid\. Uncheck/);
+  press(render().example, 'Mark Beacon Internet paid');
+  assert.match(render().description, /2 of 4 marked paid/);
+  press(render().example, 'Mark Radio Wave paid');
+  assert.match(render().description, /1 of 4 marked paid/);
+  press(render().example, 'Mark Beacon Internet paid');
+  assert.equal(render().description, billsBefore.description);
+  press(render().example, 'Mark Radio Wave paid');
 
   press(render().tree, 'Goals');
   assert.match(render().html, /aria-live="polite" aria-atomic="true"><strong[^>]*>4 months.*dateTime="2026-10-31"/);
   press(render().example, '$800');
   assert.match(render().html, /aria-live="polite" aria-atomic="true"><strong[^>]*>2 months.*dateTime="2026-08-31"/);
   assert.match(render().html, /href="\/preview\?section=goal&amp;basket=1&amp;paid=music&amp;monthly=80000"/);
+
+  states.length = 0;
+  assert.match(render('/preview?section=bills&paid=music,wifi').description, /2 of 4 marked paid/);
 });
 
 let previewKey = 0;
