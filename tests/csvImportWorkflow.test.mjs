@@ -2681,6 +2681,109 @@ test('an included possible match cannot silently acquire an earlier category sel
   assert.deepEqual(view.requests.at(-1).approval.overrides, []);
 });
 
+const bankLetterhead = [
+  'Statement for December',
+  'Account;"Private account; 123456789"',
+  '',
+  'Date;Description;Amount',
+  '2026-12-19;"Train; ticket";-12,80',
+  '2026-12-20;"Book\nshop";-24,50',
+  '2026-12-21;Lunch;-8,70',
+].join('\n');
+
+test('confirming a later CSV header keeps the original line numbers and privately skips only the statement details', async () => {
+  for (const os of ['web', 'ios', 'android']) {
+    const view = workflow([account], bankLetterhead, { width: 320, fontScale: 1.4 }, os);
+    await view.show().button('Choose statement file').onPress();
+    const header = view.show();
+    assert.equal(view.focus.at(-1), 'header');
+    assert.match(header.section('Check the header row').detail, /line 4/);
+    assert.match(header.text, /3 rows to review .*First transaction on line 5/);
+    assert.doesNotMatch(header.text, /123456789|Private account|Train|Lunch/);
+    assert.equal(header.columnMapping, undefined);
+    assert.equal(header.button('Preview import'), undefined);
+    assert.deepEqual(view.requests, []);
+    header.button('Use line 4 as the header').onPress();
+    const selected = view.show();
+    assert.equal(view.focus.at(-1), 'file');
+    assert.deepEqual(selected.columnMapping.header, ['Date', 'Description', 'Amount']);
+    assert.equal(selected.singleAccount['aria-checked'], false);
+    selected.accountPicker.onSelect(account);
+    view.show().singleAccount.onPress();
+    view.show().control('positive-inflow').onChange('positive-inflow');
+    const ready = view.show();
+    assert.equal(ready.button('Preview import').disabled, false);
+    assert.deepEqual(view.requests, []);
+    ready.button('Preview import').onPress();
+    const { input, approval } = view.requests[0];
+    assert.equal(approval, undefined);
+    assert.doesNotMatch(JSON.stringify(input), /123456789|Private account|Statement for December/);
+    assert.deepEqual(input.rows.map(({ line, amountCents }) => [line, amountCents]), [[5, -1280], [6, -2450], [8, -870]]);
+  }
+});
+
+test('canceling a replacement header keeps the prior review and a retired confirmation cannot switch files', async () => {
+  const view = workflow();
+  await view.show().button('Choose statement file').onPress();
+  view.show().accountPicker.onSelect(account);
+  view.show().control('positive-inflow').onChange('positive-inflow');
+  view.show().control('mdy').onChange('mdy');
+  const prior = view.show();
+  view.choose({ name: 'letterhead.csv', text: bankLetterhead });
+  await prior.button('Choose another file').onPress();
+  const candidate = view.show();
+  const retired = candidate.button('Use line 4 as the header').onPress;
+  prior.button('Preview import').onPress();
+  assert.equal(view.requests.length, 0);
+  candidate.button('Cancel file selection').onPress();
+  retired();
+  assert.equal(view.focus.at(-1), 'picker');
+  assert.equal(view.show().section('Statement file').detail, 'travel.csv');
+  assert.equal(view.show().control('mdy').value, 'mdy');
+  await view.show().button('Choose another file').onPress();
+  retired();
+  const second = view.show();
+  assert.ok(second.section('Check the header row'));
+  second.button('Use line 4 as the header').onPress();
+  assert.equal(view.show().confirmation.title, 'Discard changes?');
+  view.show().button('Keep editing').onPress();
+  assert.equal(view.show().section('Statement file').detail, 'travel.csv');
+  assert.deepEqual(view.requests, []);
+});
+
+test('a recovered multi-account statement still needs a source and a stale account cannot accept the header', async () => {
+  const text = 'Statement\nDate,Description,Account,Amount\n2026-12-25,Parking,Card,-5.25\n2026-12-25,Parking,Checking,-5.25';
+  const view = workflow([account], text);
+  await view.show().button('Choose statement file').onPress();
+  view.show().button('Use line 2 as the header').onPress();
+  const reviewed = view.show();
+  assert.equal(reviewed.checklist.groups.length, 2);
+  assert.equal(reviewed.checklist.selected, undefined);
+  assert.deepEqual(view.requests, []);
+  const other = workflow([account], text);
+  await other.show().button('Choose statement file').onPress();
+  const stale = other.show().button('Use line 2 as the header').onPress;
+  other.replaceReader('new-reader');
+  stale();
+  assert.equal(other.show().checklist, undefined);
+  assert.deepEqual(other.requests, []);
+});
+
+test('statement details above an Apple Card table retain card protections and physical line numbers', async () => {
+  const card = { ...account, id: 'private-card', type: 'credit' };
+  const view = workflow([card], 'Statement\n' + walletCsv);
+  await view.show().button('Choose statement file').onPress();
+  const review = view.show();
+  assert.doesNotMatch(review.text, /Hidden Purchaser/);
+  review.button('Use line 2 as the header').onPress();
+  const result = view.show();
+  assert.equal(result.cardReview.format, 'apple-card');
+  assert.equal(result.columnMapping, undefined);
+  assert.equal(result.cardReview.transactionDates.get(3), '2026-12-15');
+  assert.equal(result.cardReview.paymentLines.has(6), true);
+  assert.deepEqual(view.requests, []);
+});
+
 test('a canceled picker keeps a reviewed file but a failed replacement revokes its approval', async () => {
   const view = workflow();
   await view.show().button('Choose statement file').onPress();

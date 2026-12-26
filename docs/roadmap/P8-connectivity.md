@@ -448,6 +448,18 @@ size and decoded text before use. Re-export the file as UTF-8 if the
 original uses a different encoding. Comma, semicolon and tab separators
 work with statements, holdings and dated balances.
 
+For transaction CSVs, **Check the header row** can recognize a short
+statement heading before the column names. Check the proposed line in
+your file. Continue only when the skipped lines contain no transactions.
+Canceling leaves your previous file and review intact. The preview keeps
+the original file line numbers, including gaps and multiline descriptions.
+
+This option looks for a single header in the first 16 lines and 16,384
+characters. It requires a consistent number of fields and a date on each
+transaction. It does not skip currency declarations, ambiguous headers
+or another transaction table. For those files, export one account at a
+time with the currency and other identifying fields in the table.
+
 Amounts can use spaces to group thousands, including nonbreaking and
 narrow nonbreaking spaces. Keep the same spacing throughout each amount
 and use groups of three digits, as in `1 234 567,89`. Review the decimal
@@ -739,6 +751,8 @@ Bridge charges separately and Mintea does not refresh it automatically.
 
 With a configured public support address, choose **Prepare bank coverage
 email** under **Can’t find your bank?** in bank setup or Settings → Banks.
+The same option appears after an unsupported bank response once Mintea has
+ruled out an unfinished connection. Free statement import comes first.
 The draft opens in your email app with a general subject and a blank template.
 Add the institution’s public name, market or country, and the type of account
 you want to connect. Leave out account numbers, statements and credentials.

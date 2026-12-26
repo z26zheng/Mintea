@@ -304,9 +304,11 @@ export function detectColumns(header: string[]): ColumnMapping {
   return mapping;
 }
 
+const csvDelimiters = [',', ';', '\t'];
+
 function parseCsvWithDelimiter(text: string, matchesHeader?: (fields: string[]) => boolean) {
   const header = /^(?:[^\S\r\n]*(?:\r\n?|\n))*([^\r\n]*)/.exec(stripBom(text))?.[1] ?? '';
-  const candidates = [',', ';', '\t'].flatMap((delimiter) => {
+  const candidates = csvDelimiters.flatMap((delimiter) => {
     try {
       const fields = parseCsvFile(header, delimiter).grid[0] ?? [];
       return fields.length > 1 ? [{ delimiter, mapped: matchesHeader?.(fields) }] : [];
@@ -326,6 +328,80 @@ export function parseDelimitedCsvFile(text: string) {
 
 export function parseTransactionCsvFile(text: string) {
   return parseCsvWithDelimiter(text, (fields) => importColumnProblem(detectColumns(fields), fields) === null);
+}
+
+const statementMetadataLabel = /^(?:account(?: (?:name|number|type))?|statement (?:date|period)|date range|period(?: (?:start|end))?|start date|end date|generated(?: on)?|(?:opening|closing) balance)$/i;
+const statementTitle = /^(?:account statement|(?:bank )?statement(?: for\b.*)?|(?:account )?transaction (?:history|report)|transactions(?: for\b.*)?)$/i;
+
+function isStatementMetadata(cells: string[]) {
+  const [label, ...rest] = cells.map((cell) => cell.trim());
+  if (!label) return false;
+  // Omitting a currency from the preamble could silently change the unit
+  // of an entire statement. Let the original column review handle it.
+  if (cells.some((value) => /\p{Sc}|\bcurrency\b/iu.test(value) ||
+    value.toUpperCase().split(/[^A-Z]/).some((word) => currencyCodes.has(word)))) return false;
+  const values = rest.filter(Boolean);
+  if (values.length) return values.length === 1 && statementMetadataLabel.test(label);
+  const colon = label.indexOf(':');
+  return statementTitle.test(label) || (colon !== -1 && statementMetadataLabel.test(label.slice(0, colon).trim()));
+}
+
+function hasTransactionColumns(columns: ColumnMapping) {
+  const { date, description, amount, debit, credit } = columns;
+  return date !== undefined && description !== undefined && date !== description &&
+    [amount, debit, credit].some((column) => column !== undefined && column !== date && column !== description);
+}
+
+/** Recover one header after a short, recognizable statement preamble for explicit review. */
+export function recoverTransactionCsvHeader(text: string) {
+  const source = stripBom(text);
+  const firstLines = source.slice(0, 16_384).matchAll(/([^\r\n]*)(?:\r\n?|\n)/g);
+  let metadataRows = 0;
+  let headerLine = 0;
+  let selected: { delimiter: string; dateColumn: number } | undefined;
+
+  for (const [, line = ''] of firstLines) {
+    if (++headerLine > 16) return null;
+    if (!line.trim()) continue;
+    const interpretations = csvDelimiters.flatMap((delimiter) => {
+      try {
+        const cells = parseCsvFile(line, delimiter).grid[0] ?? [];
+        return [{ delimiter, cells, columns: detectColumns(cells) }];
+      } catch {
+        return [];
+      }
+    });
+    const headers = interpretations.filter(({ columns }) => hasTransactionColumns(columns));
+    if (headers.length) {
+      const [header] = headers;
+      if (!metadataRows || headers.length !== 1 || !header || importColumnProblem(header.columns, header.cells)) return null;
+      selected = { delimiter: header.delimiter, dateColumn: header.columns.date! };
+      break;
+    }
+    // A longer interpretation may contain transaction fields in a different delimiter.
+    // Check it before accepting a shorter interpretation of the same physical line.
+    const widest = Math.max(...interpretations.map(({ cells }) => cells.length));
+    if (!interpretations.length || interpretations.some(({ cells }) => cells.length === widest && !isStatementMetadata(cells))) return null;
+    metadataRows++;
+  }
+  if (!selected) return null;
+
+  const { dateColumn, delimiter } = selected;
+  try {
+    const { grid, lines } = parseCsvFile(text, delimiter);
+    const index = lines.indexOf(headerLine);
+    if (index !== metadataRows || index + 1 >= grid.length) return null;
+    if (grid.slice(0, index).some((row) => !isStatementMetadata(row))) return null;
+    const width = grid[index]!.length;
+    // Recovery requires one continuous transaction table. Another header or a
+    // section footer must never become a silently skipped transaction row.
+    for (const row of grid.slice(index + 1)) {
+      if (row.length !== width || !csvDatePattern.test(row[dateColumn]!.trim())) return null;
+    }
+    return { grid: grid.slice(index), lines: lines.slice(index), delimiter, headerLine };
+  } catch {
+    return null;
+  }
 }
 
 export type CsvSourceAccount = {
