@@ -170,6 +170,7 @@ const reverseRpc = 'public.reverse_reviewed_savings_contribution(uuid,uuid,integ
 const planReaderRpc = 'public.read_savings_contribution_plan(uuid,uuid,integer)';
 const planRecordRpc = 'public.resolve_savings_contribution_plan_occurrence(uuid,uuid,integer,uuid,date,bigint,boolean)';
 const canReverseRpc = 'public.savings_contribution_can_reverse(public.savings_goals,public.savings_goal_contributions)';
+const savingsMonthDate = 'public.savings_contribution_month_date(date,date)';
 const correctionRpcs = [activityRpc, activeContributionsRpc, reverseRpc, planReaderRpc, planRecordRpc];
 const listBillPayments = 'public.list_reviewed_bill_payment_candidates(uuid,uuid,date,integer)';
 const readBillPayments = 'public.read_reviewed_bill_payment_matches(uuid)';
@@ -1601,13 +1602,39 @@ $$;
       .match(/create or replace function public\.list_savings_contributions\([\s\S]*?\$\$;/)?.[0];
     const activeFilter = 'and contribution.reversed_at is null';
     assert.ok(activeContributions?.includes(activeFilter));
+    await db.exec('begin');
+    try {
+      await db.exec(`grant execute on function ${savingsMonthDate} to service_role`);
+      assert.deepEqual(await rows(db, releasedSchemaSql), [expectedSchema]);
+    } finally {
+      await db.exec('rollback');
+    }
     for (const drift of [
       "delete from supabase_migrations.schema_migrations where version = '20261224060000'",
       `delete from supabase_migrations.schema_migrations where version = '${plannedUndoRelease}'`,
+      `drop function ${canReverseRpc}`,
       `grant execute on function ${canReverseRpc} to authenticated`,
       `grant execute on function ${canReverseRpc} to service_role`,
       `alter function ${canReverseRpc} security definer`,
       `alter function ${canReverseRpc} volatile`,
+      `drop function ${savingsMonthDate}`,
+      `alter function ${savingsMonthDate} called on null input`,
+      `alter function ${savingsMonthDate} stable`,
+      `alter function ${savingsMonthDate} security definer`,
+      `alter function ${savingsMonthDate} reset search_path`,
+      ...['public', 'anon', 'authenticated'].map((role) => `grant execute on function ${savingsMonthDate} to ${role}`),
+      'create function public.savings_contribution_month_date(date) returns date language sql as $$ select $1 $$',
+      `create or replace function public.savings_contribution_month_date(p_month date, p_anchor date)
+        returns date language sql immutable strict set search_path = '' as $$ select p_month $$`,
+      ...[planReaderRpc, planRecordRpc, activityRpc, reverseRpc].map((rpc) => `
+        create role mintea_savings_rpc_owner nologin;
+        grant usage on schema public to mintea_savings_rpc_owner;
+        alter function ${rpc} owner to mintea_savings_rpc_owner`,
+      ),
+      `create role mintea_savings_rpc_owner nologin;
+        revoke usage on schema public from public;
+        grant execute on function ${savingsMonthDate} to mintea_savings_rpc_owner;
+        alter function ${planReaderRpc} owner to mintea_savings_rpc_owner`,
       `alter function ${planRecordRpc} strict`,
       `alter function ${planReaderRpc} volatile`,
       plannedBodies.replace('and contribution.amount_cents <= goal.saved_cents', 'and true'),
