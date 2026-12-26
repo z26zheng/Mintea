@@ -32,7 +32,7 @@ function agenda(value, { complete, ended, overlap, annual, reviewed }) {
   };
 }
 
-function reviewer({ initialExpanded, browseActive, compact = false } = {}) {
+function reviewer({ initialExpanded, entry, compact = false } = {}) {
   const source = new URL('../apps/mintea/components/SubscriptionReview.tsx', import.meta.url);
   const { outputText } = ts.transpileModule(readFileSync(source, 'utf8'), {
     fileName: source.pathname, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
@@ -44,7 +44,7 @@ function reviewer({ initialExpanded, browseActive, compact = false } = {}) {
   const dismissed = new Set();
   let position = 0;
   const node = (type, props) => ({ type, props });
-  const components = Object.fromEntries(['Button', 'Card', 'DecorativeIcon', 'IconBadge', 'Money', 'SegmentedControl'].map((name) => [name, name]));
+  const components = Object.fromEntries(['Button', 'Card', 'DecorativeIcon', 'Field', 'IconBadge', 'IconButton', 'Money', 'SegmentedControl'].map((name) => [name, name]));
   const dependencies = {
     react: {
       useState(initial) {
@@ -55,7 +55,7 @@ function reviewer({ initialExpanded, browseActive, compact = false } = {}) {
       useEffect() {}, useId: () => 'subscription-renewals', useMemo(compute) { return compute(); }, useRef(current) { return { current }; },
     },
     'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
-    'react-native': { Pressable: 'Pressable', Text: 'Text', View: 'View' },
+    'react-native': { Platform: { OS: 'web' }, Pressable: 'Pressable', Text: 'Text', View: 'View' },
     '@mintea/core': { ANNUAL_RENEWAL_REVIEW_DAYS, SUBSCRIPTION_REVIEW_DAYS, addBillDays, canRecordBillCancellation,
       formatCompactDate, formatExactMoney, formatFullDate, formatMoney, formatMonthLabel, formatShortDate, subscriptionCalendarMonths },
     '../lib/theme': { useTheme: () => ({ colors: {} }) },
@@ -88,12 +88,14 @@ function reviewer({ initialExpanded, browseActive, compact = false } = {}) {
         if (!element?.props) return;
         elements.push(element);
         visit(element.props.children);
+        if (element.type === 'Field') visit(element.props.accessory);
       }
       const current = savedAgenda ? { ...savedAgenda } : firstVisit ? {
         rows: [], review: [], upcoming: [], through: '2027-12-21', totals: [],
       } : agenda(value, { complete, ended, overlap, annual, reviewed });
       current.possibleDuplicates = duplicates;
-      for (const item of extra) current.rows.push(...agenda(item, { complete, reviewed }).rows);
+      for (const item of extra) current.rows.push(...agenda(item, { complete, reviewed,
+        ended: Boolean(item.plan.cancellation_effective_date && item.plan.cancellation_effective_date <= TODAY) }).rows);
       if (spending) visit(exports.SubscriptionSpendingReview({
         history: spending, busy: false, onOpenPayment: (id) => log.push(['charge', id]), paymentReview,
         ambiguousRenewalReview, initialAmbiguousRenewal, renewalTrigger,
@@ -102,7 +104,7 @@ function reviewer({ initialExpanded, browseActive, compact = false } = {}) {
         agenda: current, today: TODAY, busy: false,
         queue: subscriptionReviewQueue(current, complete && savings.savingsFocused && savings.savingsReady ? savings.savingsScope : undefined, dismissed),
         onDismissDuplicate: (key) => dismissed.add(key), onRestoreDuplicates: () => dismissed.clear(),
-        completeHistory: complete, initialExpanded, browseActive, canRestoreAnnual: false,
+        completeHistory: complete, initialExpanded, entry, canRestoreAnnual: false,
         onReviewAnnual: (item, event) => log.push(['annual', item.id, event.nominalDate]),
         onUseAmount: (item, amount) => log.push(['amount', item.plan.updated_at, amount]),
         onShowRenewalDate: (item, date) => log.push(['calendar', item.id, date]),
@@ -116,6 +118,7 @@ function reviewer({ initialExpanded, browseActive, compact = false } = {}) {
       return {
         find(type, label) { return elements.find((element) => element.type === type &&
           (label === undefined || element.props.label === label || element.props.accessibilityLabel === label))?.props; },
+        all(type) { return elements.filter((element) => element.type === type).map(({ props }) => props); },
         text: elements.flatMap(({ props }) => [props.label, ...[props.children].flat(Infinity)]
           .filter((part) => typeof part === 'string')).join(' ').replace(/\s+/g, ' ').trim(),
       };
@@ -209,7 +212,7 @@ test('posted spending keeps ambiguous renewals in a compact inspection list sepa
 test('the public cancellation guide remains in the subscription list when nothing is tracked', () => {
   const cancellationGuide = { type: 'Button', props: { label: 'Open cancellation guide' } };
   for (const firstVisit of [true, false]) {
-    const view = reviewer({ browseActive: true }).render({ firstVisit, savings: { cancellationGuide, savingsReady: true } });
+    const view = reviewer({ entry: 'cancel' }).render({ firstVisit, savings: { cancellationGuide, savingsReady: true } });
     assert.ok(view.find('Button', 'Open cancellation guide'));
     if (firstVisit) assert.ok(view.find('Button', 'Manage existing bills'));
   }
@@ -322,6 +325,68 @@ test('compact subscription rows keep the due amount and date together below the 
   }
 });
 
+test('saved subscriptions can be searched by name or account on compact screens', () => {
+  const gym = { ...bill(), id: 'gym', name: 'Gym', accountName: 'Rewards Card' };
+  const archive = { ...bill({ ended: true }), id: 'archive', name: 'Old music' };
+  const ui = reviewer({ compact: true, entry: 'subscriptions' });
+  const input = { extra: [gym, archive] };
+  let page = ui.render(input);
+  const search = () => page.find('Field', 'Search subscriptions');
+  assert.equal(search().role, 'searchbox');
+  search().onChangeText('  ＭUSIC  ');
+  page = ui.render(input);
+  assert.match(page.text, /1 match.*Annual music/);
+  assert.doesNotMatch(page.text, /Gym|Old music/);
+  page.find('SegmentedControl').onChange('ended');
+  page = ui.render(input);
+  assert.match(page.text, /1 match.*Old music/);
+  assert.doesNotMatch(page.text, /Annual music/);
+  page.find('SegmentedControl').onChange('active');
+  page = ui.render(input);
+  search().onChangeText('rewards');
+  page = ui.render(input);
+  assert.match(page.text, /1 match.*Gym/);
+  search().onChangeText('unknown');
+  page = ui.render({ ...input, complete: false });
+  assert.match(page.text, /No matching subscriptions/);
+  assert.doesNotMatch(page.text, /No active subscriptions|Next 12 months|Annual music|Gym/);
+  let focused = false;
+  search().ref.current = { focus() { focused = true; } };
+  page.find('IconButton', 'Clear subscription search').onPress();
+  assert.equal(focused, true);
+  assert.match(ui.render(input).text, /Annual music.*Gym/);
+});
+
+test('highest charge sorts saved schedules within each currency and retains the due-date ordering as an option', () => {
+  const first = { ...bill({ amount: 1000 }), name: 'Music' };
+  const usd = { ...bill({ amount: 8000 }), id: 'usd', name: 'TV' };
+  const cad = { ...bill({ amount: 400 }), id: 'cad', name: 'Mobile', currency: 'CAD' };
+  const largerCad = { ...bill({ amount: 3000 }), id: 'cad-plus', name: 'Network', currency: 'CAD' };
+  const ui = reviewer({ entry: 'subscriptions' });
+  const input = { value: first, extra: [usd, cad, largerCad] };
+  let page = ui.render(input);
+  assert.match(page.text, /Music.*TV.*Mobile.*Network/);
+  const sort = () => page.all('SegmentedControl').find(({ options }) => options.some(({ label }) => label === 'Highest charge'));
+  assert.equal(sort().value, 'due');
+  sort().onChange('amount');
+  page = ui.render(input);
+  assert.deepEqual(page.all('Text').filter(({ accessibilityRole, 'aria-level': level }) => accessibilityRole === 'header' && level === 3)
+    .map(({ children }) => children), ['CAD', 'USD']);
+  assert.match(page.text, /CAD.*Network.*Mobile.*USD.*TV.*Music/);
+  page.find('Pressable').onPress();
+  page = ui.render(input);
+  page.find('Button', 'View due date on calendar').onPress();
+  assert.deepEqual(ui.log, [['calendar', 'cad-plus', DUE]]);
+  page.find('Field', 'Search subscriptions').onChangeText('tv');
+  page = ui.render(input);
+  assert.match(page.text, /1 match.*TV/);
+  assert.doesNotMatch(page.text, /Network|Mobile|Music/);
+  page.find('IconButton', 'Clear subscription search').onPress();
+  page = ui.render(input);
+  sort().onChange('due');
+  assert.match(ui.render(input).text, /Music.*TV.*Mobile.*Network/);
+});
+
 test('a changed schedule requires confirming the currently displayed charge and opens the exact renewal day', () => {
   const ui = reviewer();
   assert.match(ui.render().text, /\$120\.00.*Check a possible price increase.*Annual renewal ahead/);
@@ -372,7 +437,7 @@ test('cancellation browsing puts the Active schedules ahead of summaries even wh
   const standard = reviewer().render();
   assert.equal(standard.find('SegmentedControl').value, 'review');
   assert.match(standard.text, /Next 12 months.*Review subscriptions.*Annual music/);
-  const ui = reviewer({ browseActive: true, initialExpanded: undefined });
+  const ui = reviewer({ entry: 'cancel' });
   const active = ui.render();
   assert.equal(active.find('SegmentedControl').value, 'active');
   assert.match(active.text, /Active subscriptions.*Open a subscription for cancellation options.*Annual music.*Next 12 months/);
@@ -390,7 +455,7 @@ test('cancellation browsing puts the Active schedules ahead of summaries even wh
 test('the shortcut heading targets both the empty setup and the active list and clears when removed', () => {
   for (const firstVisit of [false, true]) {
     const headingRef = { current: null };
-    const ui = reviewer({ browseActive: true });
+    const ui = reviewer({ entry: 'cancel' });
     const page = ui.render({ firstVisit, savings: { headingRef, savingsFocused: true, savingsReady: true } });
     const title = page.find('Text');
     assert.equal(title.accessibilityRole, 'header');
@@ -404,10 +469,31 @@ test('the shortcut heading targets both the empty setup and the active list and 
   }
 });
 
+test('the subscription list shortcut starts with saved schedules and keeps cancellation guidance contextual', () => {
+  for (const [options, label, filter] of [
+    [{}, 'Active subscriptions', 'active'],
+    [{ ended: true, value: bill({ ended: true }) }, 'Ended subscriptions', 'ended'],
+    [{ firstVisit: true }, 'No subscriptions tracked', undefined],
+  ]) {
+    const headingRef = { current: null };
+    const ui = reviewer({ entry: 'subscriptions' });
+    const page = ui.render({ ...options, savings: { headingRef, savingsReady: true, savingsFocused: true } });
+    const title = page.find('Text');
+    assert.equal(title.children, label);
+    assert.equal(title.accessibilityRole, 'header');
+    assert.equal(title['aria-level'], 2);
+    assert.equal(title.tabIndex, -1);
+    assert.equal(page.find('SegmentedControl')?.value, filter);
+    title.ref('heading');
+    assert.equal(headingRef.current, 'heading');
+    assert.doesNotMatch(page.text, /Open a subscription for cancellation options/);
+  }
+});
+
 test('the cancellation entry shows the empty state before estimated payments', () => {
   const estimate = { id: 'source', name: 'Gym', nextDate: '2026-12-20' };
   const estimates = { bills: [estimate], actions: {}, onTrackSubscription() {}, onCancelEstimate() {} };
-  const cancellation = reviewer({ browseActive: true });
+  const cancellation = reviewer({ entry: 'cancel' });
   const empty = cancellation.render({ firstVisit: true, savings: { savingsFocused: true, savingsReady: true, estimates } });
   assert.match(empty.text, /No subscriptions tracked.*Manage existing bills.*1 repeating payment/);
   assert.match(empty.text, /Open a repeating payment below to review cancellation steps/);
@@ -517,11 +603,20 @@ test('possible duplicates display posted evidence and open the chosen schedule o
   assert.equal(page.find('SegmentedControl').options[0].label, 'Review · 2', 'a renewal with two subscriptions still counts two schedules');
   assert.match(page.text, /Possible duplicate subscriptions.*Stream Plus · USD.*Last paid \$120\.00 on November 5, 2026.*Card · ••1234 · Monthly.*Last paid \$11\.00 on December 9, 2026/);
   page.find('Pressable', 'Review Stream Plus on Card ending in 1234, Monthly, last paid $11.00 on December 9, 2026').onPress();
-  const opened = ui.render(input);
+  let opened = ui.render(input);
   assert.equal(opened.find('SegmentedControl').value, 'active');
   assert.match(opened.text, /Monthly · Card.*Next scheduled payment/);
   assert.deepEqual(ui.focusRequests, ['schedule:monthly']);
   assert.deepEqual(ui.log, []);
+  opened.find('Field', 'Search subscriptions').onChangeText('something else');
+  ui.render(input).find('SegmentedControl').onChange('review');
+  const withSearch = ui.render(input);
+  assert.equal(withSearch.find('Field', 'Search subscriptions'), undefined);
+  withSearch.find('Pressable', 'Review Stream Plus on Card ending in 1234, Monthly, last paid $11.00 on December 9, 2026').onPress();
+  opened = ui.render(input);
+  assert.equal(opened.find('Field', 'Search subscriptions').value, '');
+  assert.match(opened.text, /Monthly · Card.*Next scheduled payment/);
+  assert.deepEqual(ui.focusRequests, ['schedule:monthly', 'schedule:monthly']);
   opened.find('SegmentedControl').onChange('review');
   for (const refresh of [{ complete: false }, { savings: { ...savings, savingsReady: false } },
     { savings: { ...savings, savingsFocused: false } },

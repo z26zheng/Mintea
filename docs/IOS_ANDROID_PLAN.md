@@ -20,6 +20,18 @@ found three prices. The ARM64 APK also passed 16 KiB ELF alignment
 checks on all 27 bundled libraries and Android's 16 KiB ZIP alignment
 check. Store upload files require separate signing and verification.
 
+The iPhone 17e simulator at `077856b5` read three prices on a new
+receipt and again after reopening it in the gallery. Both scans worked
+with the local backend unavailable. Retrying the interrupted save kept
+one attachment. The test began each scan with verified account access.
+A longer outage can hide the account at the next access check.
+[Receipt evidence](PRODUCT_REVIEW.md#current-release-candidate)
+
+The Android manifest declares camera hardware and autofocus optional.
+Check the merged manifest and Play device catalog before publication.
+Keep the system picker and manual entry available on devices without
+a camera. [Store build checks](STORE_BUILDS.md#verify-before-upload)
+
 On December 26, the three native signup and recovery rules were prepared
 for Supabase. Saving them and checking the returns from a signed client
 remain open. Keep provider sign-in and verified email changes off on
@@ -610,7 +622,8 @@ navigation and real hosted returns for the device review.
   selection without uploading it. Reading a saved picture reuses the
   downloaded file. Android uses bundled offline English recognition. The
   emulator split one $11.32 purchase from a saved PNG and retained one
-  attachment. Repeat on iOS. Check the Play artifact for the model, libraries,
+  attachment. The iOS simulator reopened and read the saved image. Applying
+  the split on iOS still needs verification. Check the Play artifact for the model, libraries,
   permissions and declarations. [Android receipts](ANDROID_RECEIPTS.md)
 - **Review files.** Import positions from a holdings CSV into one
   investment account. Check the column mapping, invalid rows, duplicates

@@ -405,8 +405,27 @@ use a shorter statement file or choose another eligible account from the same
 preview. Only confirmed rows are imported. Recorded balances stay as entered,
 and Family members with access to a shared destination can see its saved rows.
 
-Before importing, Mintea compares the selected rows with posted activity
-in your other active, visible bank and credit card accounts. A possible match
+Each saved posting gets a private import receipt for the importing reader in
+that household. If SimpleFIN returns the same posting, Mintea skips it even
+after you edit, move, split or delete the saved transaction, or choose another
+destination. If the bank changes the posting time, amount, currency or
+displayed description, Mintea flags the change and skips the posting.
+Compare it with Activity and make any confirmed correction manually.
+Changing your reporting time zone can shift the date in a new preview.
+That alone leaves the saved posting and its original date intact.
+
+Earlier imports without a receipt still depend on transaction comparison.
+If SimpleFIN changes a posting’s identifier, a saved entry may show up as a
+possible match. Check the destination’s **Possible matches** before including
+one of those rows. Each posted entry in the destination can explain
+one incoming row. Mintea checks the same amount and payee on the same
+day, then looks one day earlier or later. It considers a same-day
+amount alone last. For example, when a coffee purchase posts a day
+late and a bakery charges the same price, the saved coffee purchase
+can match the coffee on the statement while the bakery stays new.
+
+Mintea also compares the selected rows with posted activity in your other
+active, visible bank and credit card accounts. A possible match
 has the same currency, signed amount and bank description after masking long
 numeric references on both entries. Mintea matches occurrences on the same
 posting date first, then checks one calendar day on either side. Separate
@@ -441,15 +460,39 @@ instructions and keep file import available.
 After an interrupted preview, check the connection for the remaining
 wait. Leaving Import, switching browser windows, hiding the tab, changing
 reader or household, or sending the app to the background clears the preview.
-An account access check that covers the review also clears it. If you already
-submitted an import and the preview cleared, check Activity before trying again.
+An account access check that covers the review also clears it.
+
+If the preview disappears during a save, return to the open Import screen
+and choose **Check import receipt**. The original session can confirm how
+many transactions Mintea saved, even if an entry later changed. The check
+adds no rows and makes no request to SimpleFIN. A missing receipt can mean
+the save is still finishing. Review Activity before trying again if the
+save stays unconfirmed. Closing Import, switching users or changing
+households clears the request ID from memory.
+
+The server authorizes new imports from a preview for up to two hours. A newer
+successful preview replaces the previous authorization and its comparison
+references. Expired references can remain on the server until a successful
+refresh or until the connection is removed.
+
+Mintea’s server derives comparison references from SimpleFIN’s connection,
+account and transaction identifiers. The app preview and the import receipt
+omit the raw provider identifiers and posting timestamp. The receipt
+keeps derived references for
+the source, posting and reported details, plus Mintea IDs for the destination
+and the saved transaction while it exists. The [save record](../../supabase/migrations/20261226130500_check_simplefin_import_receipt.sql)
+also records the destination’s visibility. A receipt check requires the same
+session and membership, a currently accessible destination and unchanged
+visibility.
 
 Choose **Forget SimpleFIN connection**, then **Forget connection**, to remove
-Mintea’s saved credential. This is available to the verified connection owner
-while the feature is disabled or no destination qualifies. Revoke access
-separately in SimpleFIN. Imported transactions remain in the destination.
+Mintea’s saved credential and server preview references. This is available to
+the verified connection owner while the feature is disabled or no destination
+qualifies. Revoke access separately in SimpleFIN. Imported transactions and
+private import receipts stay in Mintea. Mintea removes the receipts when the
+importing reader’s membership in that household ends.
 Refresh and import each require action in Mintea.
-[Bridge developer guide](https://beta-bridge.simplefin.org/info/developers) · [SimpleFIN protocol](https://www.simplefin.org/protocol.html)
+[Bridge developer guide](https://beta-bridge.simplefin.org/info/developers) · [SimpleFIN protocol](https://www.simplefin.org/protocol.html) · [Private posting reviews and receipts](../../supabase/migrations/20261226113000_review_simplefin_posting_receipts.sql)
 
 Verify setup, timeouts, interrupted requests, the hourly wait and revocation
 with a simulated Bridge and fictional accounts before enabling the integration.
@@ -479,8 +522,12 @@ Mintea stops before column mapping when it detects a statement-wide
 pending or currency warning, even above unfamiliar column names or
 between purchases. This includes a currency written out in words, such
 as “Statement currency: Swiss francs”, even beside a date or a numeric
-reference.
-A second recognized table after a purchase also stops the import. Export
+reference. A pending or authorized section can split its status
+across fields with a reference in between. A numeric reference beside
+an account currency declaration can look like a charge. Mintea stops
+the import in both cases.
+A second recognized table after a purchase also stops the import, even
+when its header includes an extra date. Export
 each table separately so purchases keep their own currency and status.
 A purchase memo can contain header words and commas in a semicolon-delimited
 file. With column names on the first line, a missing amount stays in
@@ -889,22 +936,34 @@ transactions already recorded.
 
 The runner collects at most 20 pages, 500 posted entries and 1 MiB of
 fixture responses within 15 seconds by default. Page cursors last only for
-that fetch. The final page supplies the requested end date and checkpoint.
-The fixture checks the end date against the household’s reporting day even
-when a window contains no postings. An empty refresh at the current
-checkpoint requires no write. The database saves the checkpoint, posting
-identities and ledger rows together. A repeated batch or posting cannot add
-the same entry twice. After a lost reply, a fresh read can find the committed
-checkpoint. An existing posting ID with different retained details or a
-possible match in the reader’s eligible accounts pauses the batch. A same-day
+that fetch. The final page supplies the observed date range and checkpoint.
+The fixture checks the range against the household’s reporting day even
+when a window contains no postings. An empty read at the current checkpoint
+requires no write.
+
+The service stages a private review with the exact destination, masked rows
+and dates. A review authorizes confirmation for up to ten minutes and ends
+earlier if consent expires. A newly staged review replaces the previous one
+for that connection. Confirmation accepts only the review ID and rechecks
+the session, membership, consent, source, checkpoint and destination before
+writing. The review writes no ledger rows. The database saves the confirmed
+checkpoint, posting identities, result and ledger rows together.
+
+After a lost confirmation reply, the same owner can check the result by its
+review ID from a current authorized session, even after locally stopping
+the feed or after consent expires. The receipt returns a saved row count.
+Checking it requires neither provider access nor a second confirmation.
+
+An existing posting ID with different retained details or a possible match
+in the reader’s eligible accounts pauses the review or confirmation. A same-day
 match uses the signed amount and currency. An adjacent-day match also
 requires the same normalized, masked description. A matching pending debit
 holds the batch through settlement so it cannot produce a second posted
 purchase. A similar memo can describe a distinct payment. The fixture
 leaves that decision unresolved until the operator can reconcile the
-source history. Postings already recorded by the same
-feed are excluded from that overlap check, so separately identified equal
-transactions can both be recorded. Missing pages leave the checkpoint
+source history. The review marks postings already recorded by the same feed.
+Those postings are excluded from the overlap check, so separately identified
+equal transactions can both be recorded. Missing pages leave the checkpoint
 unchanged. Existing ledger edits, removals and the manual balance stay in effect.
 
 The [server-side Teller reader](../../scripts/bank-feed/teller.ts) verifies
@@ -922,10 +981,10 @@ and masks long numeric references in their descriptions. The caller verifies
 the sign convention against a known debit and credit.
 
 The [Teller rehearsal](../../tests/tellerBankFeedMigration.test.mjs) feeds
-mocked responses through the disposable fixture to exercise overlap,
-late postings, pending-to-posted changes, failed continuation and
-revocation before commit. The reader uses an injected server transport and
-returns its observations in memory.
+mocked responses through the disposable fixture to exercise preview and
+confirmation, late postings, pending-to-posted changes, failed continuations,
+provider corrections and revocation before confirmation. The reader uses an
+injected server transport and returns its observations in memory.
 Verify the enrollment environment independently of the API host. Use
 [Teller Sandbox](https://teller.io/docs/guides/sandbox/) for fictional tests.
 Teller’s [environment guide](https://teller.io/docs/guides/environments/)
@@ -964,10 +1023,21 @@ makes client certificates optional in Sandbox and requires them for
 Development and Production. The same API hostname serves all three.
 Tests replace the network with fictional responses.
 
-A hosted integration still needs the authenticated route, deployment of
-the private store and its cleanup schedule, confirmed conversion from Teller’s
-wire signature to raw Ed25519 bytes, a verified Sandbox application and a
-browser Connect check. No app builds enable this account check.
+The [Sandbox route](../../scripts/bank-feed/teller-sandbox-route.ts)
+accepts same-origin JSON requests to begin or complete a check. Its host
+must resolve the signed-in owner, session, workspace eligibility and
+approved account on each request. Give every new approval a fresh review
+ID. The route binds each challenge to that review and expires it at the
+earlier of five minutes or the authorization deadline. A revoked approval
+cannot return success. The response contains a challenge, a check result
+or a generic error. Exclude request bodies from logs and traces.
+
+No app build mounts this route. A hosted check still needs the live review
+resolver, deployment of the private store and its cleanup schedule,
+confirmed conversion from Teller’s wire signature to raw Ed25519 bytes, a
+verified Sandbox application with its signing key and a browser Connect
+check. The [route tests](../../tests/tellerSandboxRoute.test.mjs) use a
+fictional signature encoding and simulated account responses.
 [Enrollment fixture](../../tests/tellerEnrollment.test.mjs)
 
 ```sh

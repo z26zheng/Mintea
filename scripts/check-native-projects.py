@@ -283,6 +283,22 @@ def check_android_display_name(source, application):
     require(default_names == 1, "Define one default Android app_name string for Mintea.")
 
 
+def check_android_camera_features(manifest, *, merged=False):
+    features = manifest.findall("uses-feature")
+    for name in ("android.hardware.camera", "android.hardware.camera.autofocus", "android.hardware.camera.any"):
+        entries = [entry for entry in features if entry.get(ANDROID + "name") == name]
+        require(len(entries) == 1 and entries[0].get(ANDROID + "required") == "false",
+                f"Declare {name} optional so Mintea works without camera hardware.")
+        # The Android merger consumes tools:node before packaging the AAB.
+        if not merged:
+            require(entries[0].get(TOOLS + "node") == "replace",
+                    f"Replace any library declaration of {name} in the generated Android project.")
+    for feature in features:
+        name = feature.get(ANDROID + "name", "")
+        if name.startswith("android.hardware.camera."):
+            require(feature.get(ANDROID + "required") == "false", f"Do not require {name} for Android installation.")
+
+
 def check_android():
     source = APP / "android/app/src/main"
     gradle = (APP / "android/app/build.gradle").read_text()
@@ -293,6 +309,7 @@ def check_android():
     )
     manifest = ElementTree.parse(source / "AndroidManifest.xml")
     application = manifest.find("application")
+    check_android_camera_features(manifest.getroot())
     activity = (source / "java/com/mintea/app/MainActivity.kt").read_text()
     require(
         activity.count("setRecentsScreenshotEnabled(false)") == 1
@@ -349,6 +366,7 @@ def check_android_release(path):
     require("android.permission.ACCESS_NETWORK_STATE" in permissions,
             "Keep network status available for reconnect checks.")
     require("android.permission.CAMERA" in permissions, "Keep receipt capture available in the packaged application.")
+    check_android_camera_features(root, merged=True)
 
 
 if __name__ == "__main__":

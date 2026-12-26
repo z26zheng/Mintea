@@ -57,7 +57,7 @@ import { ForecastExcludedBills } from './ForecastExcludedBills';
 import { ForecastBeforePayday } from './ForecastBeforePayday';
 import { ForecastPaycheckEntry } from './ForecastPaycheckEntry';
 import { cashBalanceReviewMessage, forecastCashAccountKey, forecastCashDrafts, forecastLimitations, forecastOverdueBills,
-  forecastScope, readAccountCashDraft, readPooledCashDraft, retainForecastCashDrafts, reviewCashBalance } from './forecastScope';
+  forecastScope, pooledForecastCurrencies, readAccountCashDraft, readPooledCashDraft, retainForecastCashDrafts, reviewCashBalance } from './forecastScope';
 import { ForecastDayReview, ForecastShortfallReview, type ForecastEvidenceActions } from './ForecastDayReview';
 import { ForecastPurchaseCheck, type RevealBudgetPurchase } from './ForecastPurchaseCheck';
 import type { BudgetPurchaseTransfer } from './useBudgetPurchase';
@@ -270,10 +270,8 @@ function Forecast({ scope, scenarios, active, refreshCalendar, debtPlan, onClear
       const code = reportCurrencyCode(plan.currency);
       return code ? [code] : [];
     }) ?? [] : [];
-  const currencies = [...new Set([scope.currency || PLAN_CURRENCY, ...manualBillCurrencies,
-    ...Object.keys(manualCash), ...eligibleAccounts.map((account) => account.currency)])].sort();
-  const pooledCurrency = chosenCurrency && currencies.includes(chosenCurrency) ? chosenCurrency
-    : currencies.includes(scope.currency) ? scope.currency : currencies[0] ?? (scope.currency || PLAN_CURRENCY);
+  const { selection: pooledCurrency, options: currencies } = pooledForecastCurrencies(scope.currency, eligibleAccounts,
+    [...manualBillCurrencies, ...Object.keys(manualCash)], chosenCurrency);
   const { account, currency, currencyAccounts, scopedAccounts: cashAccounts } = useMemo(
     () => forecastScope(accountId && !accountsChecked ? [] : choices, accountId, pooledCurrency),
     [accountId, accountsChecked, choices, pooledCurrency],

@@ -170,6 +170,7 @@ function Preview({ signedIn, authPending = false }: { signedIn: boolean; authPen
   const spending = sampleSpending(rows, limits);
   const report = sampleCashFlow(rows);
   const budget = budgetTotal(spending);
+  const overLimitCount = spending.filter(item => item.spentCents > item.plannedCents).length;
   const goal = estimateSavingsGoal({ ...sampleGoal, monthlyCents }, sampleDate);
   const goalPace = samplePace(goal.months, estimateSavingsGoal(sampleGoal, sampleDate).months,
     formatMoney(sampleGoal.monthlyCents, { hideCents: true }));
@@ -386,7 +387,7 @@ function Preview({ signedIn, authPending = false }: { signedIn: boolean; authPen
                 </View>
                 <View className={`gap-4 sm:gap-5 ${wide ? 'min-w-0 flex-1' : pairedCards ? 'flex-row' : ''}`}>
                   <View className={pairedCards ? 'min-w-0 flex-1' : 'grow'}>
-                    <BudgetSnapshot total={budget} month="June" onPress={(event) => go('budget', event.currentTarget)} navigationHint="Opens the sample budget" />
+                    <BudgetSnapshot total={budget} month="June" overLimitCount={overLimitCount} onPress={(event) => go('budget', event.currentTarget)} navigationHint="Opens the sample budget" />
                   </View>
                   <View className={pairedCards ? 'min-w-0 flex-1' : 'grow'}>
                     <CashSnapshot month="June" report={report} currency="USD" onPress={(event) => go('report', event.currentTarget)} navigationHint="Opens the sample cash flow report" />
@@ -510,53 +511,65 @@ function Preview({ signedIn, authPending = false }: { signedIn: boolean; authPen
           ) : null}
           {page === 'budget' ? (
             <>
-              <BudgetSnapshot total={budget} month="June" />
+              <BudgetSnapshot total={budget} month="June" overLimitCount={overLimitCount} />
               {needsReview ? <Button ref={reviewButton} variant="secondary" label="Review unplanned purchase"
                 onPress={(event) => inspect(needsReview.id, event.currentTarget)} /> : null}
               <Card className="gap-5 p-5 sm:p-7">
                 <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">Select a category to try a different limit. The amount above covers planned categories.</Text>
-                {spending.map((item) => (
-                  <View key={item.category} className="gap-2">
-                    <Pressable ref={(node) => {
-                      if (node) limitButtons.current.set(item.category, node);
-                      else limitButtons.current.delete(item.category);
-                    }} onPress={(event) => editing === item.category ? returnTo('budget') : editLimit(item.category, item.plannedCents, event.currentTarget)}
-                      accessibilityRole="button" accessibilityLabel={`Edit ${item.category} limit`}
-                      aria-describedby={`${categoryAmounts}-${item.category}`}
-                      aria-expanded={editing === item.category}
-                      accessibilityState={{ expanded: editing === item.category }}
-                      className={`${touchSize} flex-row items-center gap-3 rounded-lg ${focus}`}>
-                      <View className="min-w-0 flex-1 gap-2">
-                        <View className="flex-row flex-wrap items-center justify-between gap-1">
-                          <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">{item.category}</Text>
-                          <Text nativeID={`${categoryAmounts}-${item.category}`}
-                            className="text-sm tabular-nums text-ink-600 dark:text-ink-300">
-                            {sampleSpentAgainstLimit(item.spentCents, item.plannedCents)}
-                          </Text>
-                        </View>
-                        <Progress ratio={budgetProgress(item.plannedCents, item.spentCents).spentShare ?? 0} />
-                      </View>
-                      <Ionicons name="pencil-outline" color={colors.textMuted} size={17} />
-                    </Pressable>
-                    {editing === item.category ? (
-                      <View {...inlineEscape(() => returnTo('budget'))} className="gap-3 rounded-xl bg-ink-50 p-4 dark:bg-ink-950">
-                        <Field label={`${editing} limit (USD)`} value={draft} keyboardType="decimal-pad"
-                          onChangeText={(value) => setLimitDraft({ category: item.category, value, revision })}
-                          autoFocus selectTextOnFocus returnKeyType="done" submitBehavior="submit" onSubmitEditing={() => saveLimit(item)}
-                          {...(invalidAmount ? { error: 'Enter $0 to $10,000, with up to two decimal places.' } : {})} />
-                        <View accessibilityLiveRegion="polite" aria-live="polite" aria-atomic="true">
-                          {!invalidAmount && amount !== null ? (
-                            <Text className="text-sm font-semibold text-ink-800 dark:text-ink-200">
-                              {sampleLimitProjection(item.spentCents, amount)}
+                {spending.map((item) => {
+                  const progress = budgetProgress(item.plannedCents, item.spentCents);
+                  const over = progress.status === 'over';
+                  const amountId = `${categoryAmounts}-budget-${item.category}`;
+                  const overId = `${amountId}-over`;
+                  return (
+                    <View key={item.category} className="gap-2">
+                      <Pressable ref={(node) => {
+                        if (node) limitButtons.current.set(item.category, node);
+                        else limitButtons.current.delete(item.category);
+                      }} onPress={(event) => editing === item.category ? returnTo('budget') : editLimit(item.category, item.plannedCents, event.currentTarget)}
+                        accessibilityRole="button" accessibilityLabel={`Edit ${item.category} limit`}
+                        aria-describedby={over ? `${amountId} ${overId}` : amountId}
+                        aria-expanded={editing === item.category}
+                        accessibilityState={{ expanded: editing === item.category }}
+                        className={`${touchSize} flex-row items-center gap-3 rounded-lg ${focus}`}>
+                        <View className="min-w-0 flex-1 gap-2">
+                          <View className="flex-row flex-wrap items-center justify-between gap-1">
+                            <View className="max-w-full flex-row flex-wrap items-center gap-x-2 gap-y-1">
+                              <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">{item.category}</Text>
+                              {over ? (
+                                <Text nativeID={overId} className="text-sm font-semibold tabular-nums text-orange-800 dark:text-orange-300">
+                                  {`${formatMoney(-progress.remainingCents)} over limit`}
+                                </Text>
+                              ) : null}
+                            </View>
+                            <Text nativeID={amountId} className="text-sm tabular-nums text-ink-600 dark:text-ink-300">
+                              {sampleSpentAgainstLimit(item.spentCents, item.plannedCents)}
                             </Text>
-                          ) : null}
+                          </View>
+                          <Progress ratio={progress.spentShare ?? 0} />
                         </View>
-                        <Button disabled={invalidAmount} label="Apply limit" onPress={() => saveLimit(item)} />
-                        <Button variant="ghost" label="Cancel" onPress={() => returnTo('budget')} />
-                      </View>
-                    ) : null}
-                  </View>
-                ))}
+                        <Ionicons name="pencil-outline" color={colors.textMuted} size={17} aria-hidden accessible={false} />
+                      </Pressable>
+                      {editing === item.category ? (
+                        <View {...inlineEscape(() => returnTo('budget'))} className="gap-3 rounded-xl bg-ink-50 p-4 dark:bg-ink-950">
+                          <Field label={`${editing} limit (USD)`} value={draft} keyboardType="decimal-pad"
+                            onChangeText={(value) => setLimitDraft({ category: item.category, value, revision })}
+                            autoFocus selectTextOnFocus returnKeyType="done" submitBehavior="submit" onSubmitEditing={() => saveLimit(item)}
+                            {...(invalidAmount ? { error: 'Enter $0 to $10,000, with up to two decimal places.' } : {})} />
+                          <View accessibilityLiveRegion="polite" aria-live="polite" aria-atomic="true">
+                            {!invalidAmount && amount !== null ? (
+                              <Text className="text-sm font-semibold text-ink-800 dark:text-ink-200">
+                                {sampleLimitProjection(item.spentCents, amount)}
+                              </Text>
+                            ) : null}
+                          </View>
+                          <Button disabled={invalidAmount} label="Apply limit" onPress={() => saveLimit(item)} />
+                          <Button variant="ghost" label="Cancel" onPress={() => returnTo('budget')} />
+                        </View>
+                      ) : null}
+                    </View>
+                  );
+                })}
               </Card>
             </>
           ) : null}

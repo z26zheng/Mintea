@@ -13,7 +13,7 @@ import { overviewBillScopeMatches, overviewEmptyActivity, overviewHistoryScope, 
 import { addBillDays, recurringTotals } from '../packages/core/src/domain/recurring.ts';
 import * as dates from '../packages/core/src/domain/dates.ts';
 import { formatCompactDate, formatFullDate, formatMonthLabel, formatShortDate } from '../packages/core/src/domain/dates.ts';
-import { BUDGET_CURRENCY, monthlyBudget } from '../packages/core/src/domain/budget.ts';
+import { BUDGET_CURRENCY, isBudgetCategory, monthlyBudget } from '../packages/core/src/domain/budget.ts';
 import * as financialCharts from '../packages/core/src/domain/financialCharts.ts';
 import * as manualAccounts from '../packages/core/src/domain/manualAccounts.ts';
 import { formatExactMoney, formatMoney } from '../packages/core/src/domain/money.ts';
@@ -1434,7 +1434,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   const inline = loadOverview('../../lib/useInlineFocus.ts', { react, 'react-native': native },
     { document: { visibilityState: 'visible', activeElement: null, body: null } });
   const core = {
-    ...dates, ...reports, ...manualAccounts, BUDGET_CURRENCY, monthlyBudget, formatMoney, addBillDays, recurringTotals,
+    ...dates, ...reports, ...manualAccounts, BUDGET_CURRENCY, isBudgetCategory, monthlyBudget, formatMoney, addBillDays, recurringTotals,
     accountsQuery: query('accounts'), profileQuery: query('profile'), budgetMonthCapQuery: query('cap'),
     budgetPlansQuery: query('plans'), budgetIrregularTargetsQuery: query('targets'), categoriesQuery: query('categories'),
     transactionsQuery: (_client, options) => ({ queryKey: [options.needsReview ? 'review' : 'activity'] }),
@@ -1723,7 +1723,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   const skipped = render();
   assert.doesNotMatch(skipped, /Add your first account|Add manual account|Review removed accounts|Set your first monthly cap/);
   assert.equal(calls.get('recent-manual-account-removals'), false);
-  assert.match(skipped, /December budget.*\$150\.00.*Left under the cap.*Show account setup/);
+  assert.match(skipped, /Show account setup.*December budget.*\$150\.00.*Left under the cap/);
   assert.doesNotMatch(skipped, /Open Budget|Weekly review/);
   assert.equal(focused.at(-1), 'Show account setup');
   actions.get('Show account setup')();
@@ -1740,8 +1740,23 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   assert.doesNotMatch(paused, /Add your first account|Review removed accounts|December budget/);
   assert.match(paused, /Search<\/button>.*Reconnect to load your overview/);
 
-  reads.accounts = successful([account('cash', { household_id: 'home', owner_user_id: 'reader',
-    visibility: 'private', is_manual: true, current_balance_cents: 0 })]);
+  const hiddenLedger = account('hidden-cash', { household_id: 'home', owner_user_id: 'reader',
+    visibility: 'private', is_manual: true, is_hidden: true, currency: 'CAD' });
+  reads.accounts = successful([hiddenLedger]);
+  assert.match(render(), /Review accounts/);
+  assert.equal(actions.has('Add manual account'), false);
+  actions.get('Review accounts')();
+  assert.deepEqual(routes.pop(), { pathname: '/(tabs)/accounts', params: { currency: 'combined', reviewHidden: '1' } });
+  hideDetails = true;
+  assert.doesNotMatch(render(), /Review accounts|hidden-cash/);
+  hideDetails = false;
+
+  const cash = account('cash', { household_id: 'home', owner_user_id: 'reader',
+    visibility: 'private', is_manual: true, current_balance_cents: 0 });
+  reads.accounts = successful([cash, hiddenLedger]);
+  assert.match(render(), /Add your first transaction/);
+  assert.equal(actions.has('Review accounts'), false);
+  reads.accounts = successful([cash]);
   const opened = render();
   assert.match(opened, /Search<\/button>.*Add your first transaction/);
   assert.match(opened, /Add your first transaction.*Balance chart.*Recent activity.*No activity yet.*Opening balances are tracked separately.*Import statement/);
@@ -2273,6 +2288,23 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   const posted = render();
   assert.match(posted, /December budget.*\$137\.25.*\$12\.75 spent.*December cash flow.*Posted entries1/);
   assert.doesNotMatch(posted, /Review uncategorized inflows/);
+  await context.test('an overspent category stays visible with money left under the cap and clears after a refund', () => {
+    const prior = { ...reads };
+    const food = { id: 'food', group_id: 'expenses', household_id: 'home', name: 'Groceries', system_key: null, exclude_from_budget: false };
+    const group = { id: 'expenses', type: 'expense', household_id: 'home' };
+    const entry = { ...purchase, category_id: food.id, category: food };
+    const report = { transactions: [entry], categories: [food], groups: [group] };
+    reads.plans = successful([{ category_id: food.id, month: '2026-12-01', planned_cents: 1_000, bucket_type: 'fixed' }]);
+    reads.reports = successful(report);
+    assert.match(render(), /\$137\.25.*Left under the cap.*1 category over its limit/);
+    reads.reports = successful({ ...report, truncated: true });
+    assert.doesNotMatch(render(), /category over its limit/);
+    reads.reports = successful({ ...report, transactions: [entry, { ...entry, id: 'credit', amount_cents: 275 }] });
+    assert.doesNotMatch(render(), /category over its limit/);
+    reads.reports = successful({ ...report, categories: [{ ...food, exclude_from_budget: true }] });
+    assert.doesNotMatch(render(), /category over its limit/);
+    Object.assign(reads, prior);
+  });
   await context.test('667px landscape keeps the review queue and Weekly review beside the phone tools', () => {
     const previousQueue = reads.review;
     width = 667;

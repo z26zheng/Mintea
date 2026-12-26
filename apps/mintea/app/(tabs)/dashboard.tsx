@@ -446,7 +446,8 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
       month, eligible, capCents: monthCap.data?.cap_cents ?? null,
       plans: plans.data ?? [], targets: targets.data ?? [], activity: activity.rows,
     }) : null;
-    return { budget, report, inflows: summarizeUncategorizedInflows(reportActivity.income), spending: activity.rows };
+    const overLimitCount = budget ? [...budget.rows.values()].filter(({ progress }) => progress.status === 'over').length : 0;
+    return { budget, overLimitCount, report, inflows: summarizeUncategorizedInflows(reportActivity.income), spending: activity.rows };
   }, [monthlyAccounts, household, currency, month, period.data, plans.data, monthCap.data, targets.data]);
 
   const reviewQueue = () => router.navigate({ pathname: '/(tabs)/transactions', params: { review: '1', fromOverview: '1' } });
@@ -462,8 +463,14 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   const openBills = () => router.navigate({ pathname: '/(tabs)/bills', params: { fromOverview: 'upcoming' } });
   const entryAccounts = manualActivityAccounts(accounts, household, profile.id);
   const setup = verified ? entryAccounts.setup : null;
-  const add = () => open(setup ? { pathname: '/account/new', params: { recordActivity: '1' } } : '/transaction/new',
-    addAction.current, () => addAction.current);
+  const add = () => {
+    if (setup === 'hidden') {
+      router.navigate({ pathname: '/(tabs)/accounts', params: { currency: 'combined', reviewHidden: '1' } });
+      return;
+    }
+    open(setup ? { pathname: '/account/new', params: { recordActivity: '1' } } : '/transaction/new',
+      addAction.current, () => addAction.current);
+  };
   const openHistory = useCallback((id: string) => open({ pathname: '/account/history', params: { id, add: '1' } },
     historyTrigger.current, () => historyTrigger.current ?? addAction.current), [addAction, open]);
   const openBalance = useCallback((id: string, purpose: 'today' | 'update') => {
@@ -699,6 +706,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   );
   const actions = (
     <OverviewActions width={phoneToolbar ? phoneActionWidth : actionWidth} fontScale={textScale} add={add} addRef={addAction} firstTransaction={firstTransaction} needsAccount={!!setup}
+      reviewHiddenAccounts={setup === 'hidden'}
       controls={shortcuts ? controls : undefined} phoneToolbar={phoneToolbar} weeklyInToolbar={weeklyInToolbar} billsShortcut={billsShortcut}
       weeklyRef={weeklyRef} queueRef={queueRef}
       weekly={(event) => open({ pathname: '/review', params: { currency } }, event.currentTarget,
@@ -733,6 +741,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
     ) : budgetQueries.some((query) => query.isPending) ? <Card><BusyPanel /></Card> : monthlyBudgetAmounts?.room &&
       (monthlyBudgetAmounts.headline || (monthlyBudgetAmounts.cap.status === 'unplanned' && monthlyBudgetAmounts.total.status === 'unplanned')) ? (
       <BudgetSnapshot variant="overview" total={monthlyBudgetAmounts.total} summary={monthlyBudgetAmounts.headline}
+        overLimitCount={monthly?.overLimitCount ?? 0}
         irregularCents={monthlyBudgetAmounts.irregularCents} month={monthName} onPress={budget}
         onStart={() => router.navigate({ pathname: '/(tabs)/budget', params: { fromOverview: 'starter' } })} />
     ) : (
@@ -929,7 +938,10 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
           ) : null}
           <View ref={gridContent} className="gap-3 sm:gap-5" onLayout={(event) => setContentWidth(event.nativeEvent.layout.width)}
             {...(grid ? { dataSet: { overviewGrid: grid } } : {})}>
-            {details && !hasAccounts && !skipSetup ? (
+            {details && !hasAccounts ? skipSetup ? (
+              <Button ref={setupFocus.target('resume')} label="Show account setup" variant="secondary" className="self-start"
+                onPress={() => { setupFocus.request('setup'); setSkipSetup(false); }} />
+            ) : (
               <AccountSetupCard householdId={household} nextFocus={addAction} headingRef={setupFocus.target('setup')}
                 onSkip={() => { setupFocus.request('resume'); setSkipSetup(true); }}
                 firstAccount={!!removalPages && !canRecover} recoveryAction={canRecover ? (
@@ -1003,10 +1015,6 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
                 </View>
               );
             })}
-            {details && !hasAccounts && skipSetup ? (
-              <Button ref={setupFocus.target('resume')} label="Show account setup" variant="secondary" className="self-start"
-                onPress={() => { setupFocus.request('setup'); setSkipSetup(false); }} />
-            ) : null}
           </View>
         </View>
       </ScrollView>

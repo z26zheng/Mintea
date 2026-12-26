@@ -28,6 +28,12 @@ the household and its reporting time zone when you return.
   or flexible limit. You can start without spending history. Overview shows
   the current plan even before account setup. Use cash in
   Accounts and recent expenses in Reports to guide the amount.
+- **Check the categories over their limits.** Overview counts them even
+  with money left under the monthly cap. A refund can bring a category
+  back within its limit. In the sample household, the category shows the
+  exact overage after you close the editor. For example, $429.58 spent
+  against a $400 limit leaves $29.58 over, regardless of the room in
+  other categories.
 - See planned, spent, and remaining amounts by category and group.
   **View transactions** opens the posted entries behind a total. Credits
   reduce spending. Transfers, hidden or pending entries, deleted entries, and

@@ -98,7 +98,7 @@ type BillGroup = (typeof GROUPS)[number]['value'];
 type BillMode = (typeof MODES)[number]['value'];
 type SubscriptionTarget = { id: string; scope: string; charge?: { date: string; nominalDate: string };
   ambiguousRenewal?: AmbiguousRenewalTarget };
-type SubscriptionVisit = SubscriptionTarget | { scope: string; activeVisit: number };
+type SubscriptionVisit = SubscriptionTarget | { scope: string; sessionScope: object; visit: number; entry: 'subscriptions' | 'cancel' };
 type PaymentTarget = { scope: string; billId: string; nominalDate: string };
 type PaymentFeedback = { message: string; target: PaymentTarget } &
   ({ status: 'paid' | 'skipped' } | { movedDate: string | null } | { match: string | null });
@@ -208,10 +208,13 @@ export default function Bills() {
   const navigation = useNavigation();
   const openRouteModal = useRouteModal();
   const focused = useIsFocused();
-  const { fromOverview, billDay, billPlanId, billNominalDate, billAlert, forecastDay, forecastBillId, fromStatement } = useLocalSearchParams<{
+  const { fromOverview, billDay, billPlanId, billNominalDate, billAlert, forecastDay, forecastBillId, fromStatement, section } = useLocalSearchParams<{
     fromOverview?: string | string[]; billDay?: string | string[]; forecastDay?: string | string[]; fromStatement?: string;
     billPlanId?: string | string[]; billNominalDate?: string | string[]; billAlert?: string | string[]; forecastBillId?: string | string[];
+    section?: string | string[];
   }>();
+  const subscriptionsSection = section === 'subscriptions';
+  const overviewShortcut = fromOverview ?? (subscriptionsSection ? 'subscriptions' : undefined);
   const consumedOverview = useRef<string | null>(null);
   const { colors } = useTheme();
   const { width } = useBreakpoint();
@@ -258,7 +261,7 @@ export default function Bills() {
   const estimateListTrigger = useRef<View>(null);
   const estimatePaymentReturn = useRef<EstimatePaymentReturn | null>(null);
   const [estimateExpansion, setEstimateExpansion] = useState<{ id: string; scope: string; sessionScope: object } | null>(null);
-  const lastCancellationEntry = useRef<SubscriptionVisit | null>(null);
+  const lastSubscriptionEntry = useRef<SubscriptionVisit | null>(null);
   const cancelEntryFocus = useRef<(() => void) | null>(null);
   const upcomingHeading = useRef<Text>(null);
   const overdueEstimatesHeading = useRef<Text>(null);
@@ -370,9 +373,10 @@ export default function Bills() {
     },
   }), [cancellationFocus, rootDialog?.kind]);
   const savingsTarget = comparison?.scope === reviewScope ? comparison : undefined;
-  const subscriptionVisit = requestedSubscription?.scope === reviewScope ? requestedSubscription : undefined;
+  const subscriptionVisit = requestedSubscription && requestedSubscription.scope === reviewScope &&
+    (!('visit' in requestedSubscription) || requestedSubscription.sessionScope === sessionScope) ? requestedSubscription : undefined;
   const selectedSubscription = subscriptionVisit && 'id' in subscriptionVisit ? subscriptionVisit : undefined;
-  const activeSubscriptionVisit = subscriptionVisit && 'activeVisit' in subscriptionVisit ? subscriptionVisit.activeVisit : undefined;
+  const subscriptionEntry = subscriptionVisit && 'visit' in subscriptionVisit ? subscriptionVisit : undefined;
   const historyChecked = recurring.historyStatus === 'ready' || recurring.historyStatus === 'partial';
   const completeHistory = recurring.historyStatus === 'ready';
   const review = completeHistory ? recurring.reviewData : undefined;
@@ -515,14 +519,14 @@ export default function Bills() {
     if (!focused) { pending.departed = true; return; }
     if (!pending.departed) return;
     nativeGuideReturn.current = null;
-    if (fromOverview === 'cancel' || fromOverview === 'compare-prices') return;
+    if (overviewShortcut === 'cancel' || overviewShortcut === 'compare-prices' || overviewShortcut === 'subscriptions') return;
     const frame = requestAnimationFrame(() => {
       const trigger = pending.kind === 'cancel' ? cancellationGuideTrigger : negotiationGuideTrigger;
       const target = trigger.current ?? billsHeading.current;
       if (target) AccessibilityInfo.sendAccessibilityEvent(target, 'focus');
     });
     return () => cancelAnimationFrame(frame);
-  }, [focused, fromOverview, reviewScope]);
+  }, [focused, overviewShortcut, reviewScope]);
   useLayoutEffect(() => navigation.addListener('blur', () => {
     const pending = estimatePaymentReturn.current;
     if (!pending) return;
@@ -536,7 +540,7 @@ export default function Bills() {
       if (estimatePaymentReturn.current === pending) estimatePaymentReturn.current = null;
     };
     if (pending.scope !== reviewScope || pending.sessionScope !== sessionScope || mode !== 'subscriptions' || dialog ||
-        fromOverview !== undefined || !isCurrentSession()) { cancel(); return; }
+        overviewShortcut !== undefined || !isCurrentSession()) { cancel(); return; }
     if (!focused || !navigation.isFocused()) {
       if (pending.phase === 'returning') cancel();
       else pending.phase = 'away';
@@ -581,7 +585,7 @@ export default function Bills() {
       if (frame !== undefined) cancelAnimationFrame(frame);
       for (const event of interrupts) doc?.removeEventListener(event, cancel, true);
     };
-  }, [dialog, focused, fromOverview, isCurrentSession, mode, navigation, recurring.historyStatus, recurring.isRefreshing,
+  }, [dialog, focused, overviewShortcut, isCurrentSession, mode, navigation, recurring.historyStatus, recurring.isRefreshing,
     reviewScope, sessionScope, subscriptionEstimates]);
   useEffect(() => {
     if (!alertRequest && !(mode === 'calendar' && agendaEntry?.scope === reviewScope)) {
@@ -602,14 +606,15 @@ export default function Bills() {
   // list or coming back to this tab must preserve the reader's position.
   const visibleAgendaEntry = mode === 'calendar' && !alertRequest && agendaEntry?.scope === reviewScope &&
     agendaEntry.day === activeDay ? agendaEntry : null;
+  const visibleSubscriptionEntry = mode === 'subscriptions' && overviewShortcut === undefined && !fromStatement && data
+    ? subscriptionEntry : undefined;
   useLayoutEffect(() => {
     if (visibleAgendaEntry) {
       if (lastAgendaEntry.current === visibleAgendaEntry) return;
       lastAgendaEntry.current = visibleAgendaEntry;
     } else {
-      if (!subscriptionVisit || !('activeVisit' in subscriptionVisit) || lastCancellationEntry.current === subscriptionVisit) return;
-      lastCancellationEntry.current = subscriptionVisit;
-      if (mode !== 'subscriptions') return;
+      if (!visibleSubscriptionEntry || lastSubscriptionEntry.current === visibleSubscriptionEntry) return;
+      lastSubscriptionEntry.current = visibleSubscriptionEntry;
     }
     if (!focused || dialog || recurring.isError) return;
     const headingRef = visibleAgendaEntry ? agendaHeading : subscriptionsHeading;
@@ -644,7 +649,7 @@ export default function Bills() {
       else arrive();
     });
     return () => { cancelAnimationFrame(frame); cancel(); };
-  }, [visibleAgendaEntry, subscriptionVisit, focused, dialog, recurring.isError, mode]);
+  }, [visibleAgendaEntry, visibleSubscriptionEntry, focused, dialog, recurring.isError, mode, sessionScope]);
   useEffect(() => {
     if (!focused || (mode !== 'upcoming' && !managePayment) || !paymentFeedback) return;
     const frame = requestAnimationFrame(() => {
@@ -808,17 +813,18 @@ export default function Bills() {
   const today = data?.today;
   const resetSave = recurring.resetSave;
   useEffect(() => {
-    if (fromOverview === undefined) {
+    if (overviewShortcut === undefined) {
       consumedOverview.current = null;
       return;
     }
-    const billGuide = fromOverview === 'cancel' || fromOverview === 'compare-prices';
-    const intent = billOverviewIntent(fromOverview, fromOverview === 'requests' ? requestsReady
-      : billGuide ? focused && !dialog && !changing.current && !recurring.isSaving && calendarPhase !== 'saving' : ready);
+    const viewShortcut = overviewShortcut === 'cancel' || overviewShortcut === 'compare-prices' || overviewShortcut === 'subscriptions';
+    const intent = billOverviewIntent(overviewShortcut, overviewShortcut === 'requests' ? requestsReady
+      : viewShortcut ? focused && !dialog && !changing.current && !recurring.isSaving && calendarPhase !== 'saving' : ready);
     const alertVisit = intent === 'calendar' && billAlert !== undefined;
     const visit = alertVisit ? `alert:${billAlert}`
       : intent === 'calendar' && typeof billDay === 'string' ? `calendar:${billDay}` : intent;
-    if (!intent || visit === consumedOverview.current || (!billGuide && intent !== 'requests' && (!today || !defaultCurrency))) return;
+    if (!intent || visit === consumedOverview.current || (!viewShortcut && intent !== 'requests' && (!today || !defaultCurrency))) return;
+    if (intent === 'subscriptions' && (fromStatement || !data || recurring.isError || !isCurrentSession())) return;
     const addFromShortcut = intent === 'add' || intent === 'add-subscription';
     if (addFromShortcut && (!recurring.hasScope || changing.current || calendarPhase === 'saving')) return;
     if (intent === 'past-due' && !completeHistory) return;
@@ -828,28 +834,30 @@ export default function Bills() {
     consumedOverview.current = visit;
     cancelEntryFocus.current?.();
     const cleared = { fromOverview: undefined, billDay: undefined, forecastDay: undefined, forecastBillId: undefined,
-      billPlanId: undefined, billNominalDate: undefined, billAlert: undefined };
+      billPlanId: undefined, billNominalDate: undefined, billAlert: undefined,
+      ...(subscriptionsSection ? { section: undefined } : {}) };
     if (!alertVisit) router.setParams(cleared);
     if (intent === 'requests') {
       if (calendarPhase === 'checking') cancelCalendar();
       resetSave();
       setFeedback(null);
       setOpened(openBillDialog(null, reviewScope, { id: ++dialogId.current, dialog: { kind: 'assisted-history' } }, 'new'));
-    } else if (intent === 'cancel' || intent === 'compare-prices') {
+    } else if (intent === 'cancel' || intent === 'compare-prices' || intent === 'subscriptions') {
       if (calendarPhase === 'checking') cancelCalendar();
       setReturnSubscription(null);
       setCalendarPayment(null);
-      if (intent === 'cancel') {
-        setRequestedSubscription((previous) => ({
-          scope: reviewScope,
-          activeVisit: previous?.scope === reviewScope && 'activeVisit' in previous ? previous.activeVisit + 1 : 1,
-        }));
-      } else {
+      if (intent === 'compare-prices') {
         setRequestedSubscription(undefined);
         setGroup('tracked');
         setManageSearch(null);
+        setMode('manage');
+      } else {
+        setRequestedSubscription((previous) => ({
+          scope: reviewScope, sessionScope, entry: intent,
+          visit: previous?.scope === reviewScope && 'visit' in previous ? previous.visit + 1 : 1,
+        }));
+        setMode('subscriptions');
       }
-      setMode(intent === 'cancel' ? 'subscriptions' : 'manage');
       setFeedback(null);
       scroll.current?.scrollTo({ y: 0, animated: false });
     } else if ((intent === 'calendar' || intent === 'past-due' || intent === 'forecast-bill') && today) {
@@ -931,12 +939,13 @@ export default function Bills() {
       setMode(subscription ? 'subscriptions' : 'upcoming');
       openManualBill(today, defaultCurrency, subscription ? 'subscription' : 'bill');
     }
-  }, [billAlert, billDay, billNominalDate, billPlanId, calendarPhase, completeHistory, data, defaultCurrency, dialog, focused, forecastBillId, forecastDay, fromOverview, mode, monthChoice, paymentLink, ready,
-    recurring.hasScope, recurring.historyStatus, recurring.isRefreshing, recurring.isSaving, recurring.verifiedScope, pendingManual, requestsReady, resetSave, reviewScope, router, selectedDay, today]);
+  }, [billAlert, billDay, billNominalDate, billPlanId, calendarPhase, completeHistory, data, defaultCurrency, dialog, focused, forecastBillId, forecastDay, fromStatement, isCurrentSession, mode, monthChoice, overviewShortcut, paymentLink, ready,
+    recurring.hasScope, recurring.historyStatus, recurring.isError, recurring.isRefreshing, recurring.isSaving, recurring.verifiedScope, pendingManual, requestsReady, resetSave, reviewScope, router, selectedDay, sessionScope, subscriptionsSection, today]);
   useEffect(() => {
     if (!fromStatement || !ready || !data || recurring.isRefreshing || recurring.historyStatus === 'checking') return;
     const statement = data.events.find(({ bill }) => bill.id === fromStatement && isCardStatementPlan(bill.plan));
-    router.setParams({ fromStatement: undefined });
+    router.setParams({ fromStatement: undefined, ...(subscriptionsSection ? { section: undefined } : {}),
+      ...(fromOverview === 'subscriptions' ? { fromOverview: undefined } : {}) });
     setReturnSubscription(null);
     setCalendarPayment(null);
     setMode('calendar');
@@ -949,7 +958,7 @@ export default function Bills() {
       setSelectedDay(null);
       setFeedback(completeHistory ? 'This statement is unavailable on the calendar.' : null);
     }
-  }, [completeHistory, data, fromStatement, ready, recurring.historyStatus, recurring.isRefreshing, router]);
+  }, [completeHistory, data, fromOverview, fromStatement, ready, recurring.historyStatus, recurring.isRefreshing, router, subscriptionsSection]);
 
   function openDialog(input: Dialog, navigation: BillDialogNavigation = 'new') {
     if (!recurring.hasScope || (recurring.isError && input.kind !== 'assisted-history') || changing.current || calendarPhase === 'saving') return;
@@ -1749,6 +1758,7 @@ export default function Bills() {
         onLayout={({ nativeEvent }) => setWebTextScale(nativeEvent.layout.width / 16)} /> : null}
       <ScrollView
         ref={scroll}
+        keyboardShouldPersistTaps={mode === 'subscriptions' ? 'handled' : undefined}
         onTouchStart={Platform.OS === 'web' ? undefined : () => {
           estimatePaymentReturn.current = null;
           calendarStatusFocus.current?.cancel();
@@ -1869,13 +1879,13 @@ export default function Bills() {
               ) : null}
 
               {mode === 'subscriptions' && subscriptionAgenda ? (
-                <SubscriptionReview key={`${reviewScope}:${selectedSubscription?.id ?? ''}:${activeSubscriptionVisit ?? ''}`}
+                <SubscriptionReview key={`${reviewScope}:${selectedSubscription?.id ?? ''}:${subscriptionEntry?.visit ?? ''}`}
                   agenda={subscriptionAgenda} today={data.today} busy={recurring.isSaving}
                   spendingHistory={recurring.subscriptionHistory}
                   paymentReview={actions.paymentReview}
                   ambiguousRenewalReview={ambiguousRenewals.length ? { events: ambiguousRenewals, open: inspectAmbiguousRenewal } : undefined}
                   initialAmbiguousRenewal={selectedSubscription?.ambiguousRenewal}
-                  browseActive={activeSubscriptionVisit !== undefined}
+                  entry={subscriptionEntry?.entry}
                   headingRef={subscriptionsHeading}
                   cancellationGuide={billGuideAction('cancel')}
                   accounts={data.accounts}

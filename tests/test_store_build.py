@@ -71,6 +71,9 @@ def android_manifest(*, permission="", flags="", version=BUILD, package=PACKAGE,
         '<manifest xmlns:android="http://schemas.android.com/apk/res/android" '
         f'package="{package}" android:versionName="{APP["version"]}" android:versionCode="{version}">'
         f'<uses-sdk android:minSdkVersion="{sdk["minSdkVersion"]}" android:targetSdkVersion="{sdk["targetSdkVersion"]}"/>'
+        '<uses-feature android:name="android.hardware.camera" android:required="false"/>'
+        '<uses-feature android:name="android.hardware.camera.autofocus" android:required="false"/>'
+        '<uses-feature android:name="android.hardware.camera.any" android:required="false"/>'
         f'{permissions}{permission}<application android:allowBackup="false" {flags}>'
         f'{activity}{components}</application></manifest>'
     )
@@ -160,6 +163,8 @@ class TestStoreBuild(unittest.TestCase):
         for manifest, message in (
             (android_manifest(package="com.example.demo"), "package"),
             (android_manifest(version="7"), "versionCode"),
+            (android_manifest().replace('camera.autofocus" android:required="false"', 'camera.autofocus" android:required="true"'),
+             "android.hardware.camera.autofocus"),
             (android_manifest(permission='<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>'),
              "Unexpected permission"),
             (android_manifest(permission='<uses-permission-sdk-23 android:name="android.permission.READ_MEDIA_IMAGES"/>'),

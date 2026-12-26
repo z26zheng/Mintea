@@ -15,7 +15,7 @@ export const phoneWeeklyReviewMinWidth = 350;
 export const landscapeWeeklyReviewMinWidth = 560;
 const compactPhoneOverviewWidth = 280;
 
-export function OverviewActions({ add, addRef, weekly, weeklyRef, review, queue, queueRef, issue, retry, width, fontScale, firstTransaction = false, needsAccount = false, controls, phoneToolbar = false, weeklyInToolbar = !review?.count, billsShortcut = false }: {
+export function OverviewActions({ add, addRef, weekly, weeklyRef, review, queue, queueRef, issue, retry, width, fontScale, firstTransaction = false, needsAccount = false, reviewHiddenAccounts = false, controls, phoneToolbar = false, weeklyInToolbar = !review?.count, billsShortcut = false }: {
   add: () => void;
   addRef?: Ref<View>;
   weekly: (event: GestureResponderEvent) => void;
@@ -29,6 +29,7 @@ export function OverviewActions({ add, addRef, weekly, weeklyRef, review, queue,
   fontScale: number;
   firstTransaction?: boolean;
   needsAccount?: boolean;
+  reviewHiddenAccounts?: boolean;
   controls?: ReactNode;
   phoneToolbar?: boolean;
   weeklyInToolbar?: boolean;
@@ -43,7 +44,9 @@ export function OverviewActions({ add, addRef, weekly, weeklyRef, review, queue,
   const compactQueueLabel = `${visibleCount} to review`;
   const scale = Math.max(1, fontScale);
   const readableWidth = width / scale;
-  const addLabel = needsAccount ? 'Add manual account' : firstTransaction ? 'Add your first transaction' : 'Add transaction';
+  const addLabel = reviewHiddenAccounts ? 'Review accounts'
+    : needsAccount ? 'Add manual account' : firstTransaction ? 'Add your first transaction' : 'Add transaction';
+  const addIcon = reviewHiddenAccounts ? 'eye-outline' : 'add';
   const reviewError = !review && issue ? (
     <View className="min-w-0 max-w-full flex-row flex-wrap items-center gap-x-2">
       <Text accessibilityLiveRegion="polite" className="max-w-full text-sm leading-5 text-ink-600 dark:text-ink-300">{issue}</Text>
@@ -55,7 +58,7 @@ export function OverviewActions({ add, addRef, weekly, weeklyRef, review, queue,
     const inlineWeekly = !hasReview && weeklyInToolbar && readableWidth >= phoneWeeklyReviewMinWidth && readableWidth < 380;
     const shortAdd = compact || (billsShortcut && (inlineWeekly || (hasReview && readableWidth < 352)));
     const showIcons = billsShortcut ? readableWidth >= 460 : readableWidth >= 380 || (!hasReview && !weeklyInToolbar && readableWidth >= 260);
-    const shownAdd = shortAdd ? needsAccount ? 'Add account' : 'Add'
+    const shownAdd = reviewHiddenAccounts ? addLabel : shortAdd ? needsAccount ? 'Add account' : 'Add'
       : firstTransaction && readableWidth < 320 ? 'Add transaction' : addLabel;
     const addSizing = shortAdd || (!hasReview && !weeklyInToolbar) ? 'grow'
       : showIcons ? 'flex-[1.15] web:!min-w-[7rem]'
@@ -74,7 +77,7 @@ export function OverviewActions({ add, addRef, weekly, weeklyRef, review, queue,
           <Pressable ref={addRef} accessibilityRole="button" accessibilityLabel={addLabel} onPress={add}
             style={inlineWeekly && !shortAdd ? { minWidth: Math.ceil(120 * scale) } : undefined}
             className={`${touch} max-w-[192px] web:!max-w-[12rem] ${addSizing} bg-mint-600 hover:bg-mint-700 active:bg-mint-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-200`}>
-            {showIcons || (inlineWeekly && shortAdd) ? <Ionicons name="add" size={18} color="#FFFFFF" accessible={false} aria-hidden /> : null}
+            {showIcons || (inlineWeekly && shortAdd) ? <Ionicons name={addIcon} size={18} color="#FFFFFF" accessible={false} aria-hidden /> : null}
             <Text className={`${text} text-white`}>{shownAdd}</Text>
           </Pressable>
           {hasReview ? <Pressable key="review-queue" ref={queueRef} accessibilityRole="button"
@@ -136,7 +139,7 @@ export function OverviewActions({ add, addRef, weekly, weeklyRef, review, queue,
       <Pressable ref={addRef} accessibilityRole="button" accessibilityLabel={addLabel} onPress={add}
         style={inlineControls ? { width: toolbarAddWidth } : short ? { width: addWidth } : undefined}
         className={`${action} ${target} ${size} ${inlineControls ? 'gap-1' : 'gap-1.5'} bg-mint-600 hover:bg-mint-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-200`}>
-        {!inlineControls || roomForPlus ? <Ionicons name="add" size={18} color="#FFFFFF" accessible={false} aria-hidden /> : null}
+        {!inlineControls || roomForPlus ? <Ionicons name={addIcon} size={18} color="#FFFFFF" accessible={false} aria-hidden /> : null}
         <Text style={inlineControls ? { width: toolbarAddWidth - (roomForPlus ? 30 : 8) } : undefined}
           className={`${label} ${inlineControls ? 'text-xs leading-[14px]' : brief ? 'text-xs' : 'text-sm'} text-white`}>{addLabel}</Text>
       </Pressable>

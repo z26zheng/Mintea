@@ -517,6 +517,9 @@ export function createAccountFormReceipt() {
     viewer: string; household: string; revision: number; scope: string; draft: CsvAccountSetup;
   } | null = null;
   let simplefin: SimplefinAccountContinuation | null = null;
+  // An interrupted posting can survive the loss of its preview within this
+  // route. Keep only an opaque request handle and its reader boundaries.
+  let posting: { viewer: string; householdId: string; sessionScope: object; route: string; requestId: string } | null = null;
   function clearSimplefin(continuation = simplefin) {
     if (!continuation || simplefin !== continuation) return;
     simplefin = null;
@@ -573,6 +576,16 @@ export function createAccountFormReceipt() {
       return simplefin;
     },
     clearSimplefin,
+    rememberSimplefinPosting(viewer: string, householdId: string, sessionScope: object, route: string, requestId: string) {
+      posting = { viewer, householdId, sessionScope, route, requestId };
+    },
+    pendingSimplefinPosting(viewer: string, householdId: string, sessionScope: object, route: string) {
+      return posting?.viewer === viewer && posting.householdId === householdId &&
+        posting.sessionScope === sessionScope && posting.route === route ? posting.requestId : null;
+    },
+    clearSimplefinPosting(requestId: string) {
+      if (posting?.requestId === requestId) posting = null;
+    },
     getOutcome: () => outcome,
     report(next: AccountOutcome | null) {
       if (next === outcome) return;

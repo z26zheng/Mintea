@@ -112,7 +112,9 @@ The scanner runs offline and starts only when you tap the reader button. Scan
 input and recognized text stay on the device during OCR. Saving a split sends
 the reviewed category totals through the transaction split flow. Saving a
 receipt separately sends the selected file to Mintea's private receipt storage
-in Supabase.
+in Supabase. Have the picture on the device and open the verified
+account before starting. If a periodic access check fails while you are
+offline, Mintea hides the private view until it can confirm access again.
 
 [ML Kit offers a bundled text recognizer][mlkit] that can recognize text without
 fetching a model. Google also documents diagnostic and usage collection by

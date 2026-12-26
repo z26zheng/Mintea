@@ -10,6 +10,7 @@ import * as categoryImpact from '../apps/mintea/lib/categoryImpact.ts';
 import * as presentation from '../apps/mintea/components/transactionPresentation.ts';
 import * as bulkPicker from '../apps/mintea/lib/bulkPicker.ts';
 import * as segmentStyles from '../apps/mintea/lib/segmentStyles.ts';
+import * as searchStyles from '../apps/mintea/lib/searchFieldStyles.ts';
 import * as modalRouteFocus from '../apps/mintea/lib/modalRouteFocus.ts';
 import * as recordingOutcome from '../apps/mintea/lib/recordedActivityOutcome.ts';
 import * as deadlines from '../apps/mintea/lib/requestDeadline.ts';
@@ -225,7 +226,9 @@ function activityScreen({ locale, params = {}, fontScale = 1, online = true, wid
     '../../lib/categoryImpact': categoryImpact,
     '../../lib/useIosDismissalRecovery': dismissal.hook,
     '../../lib/segmentStyles': segmentStyles,
+    '../../lib/searchFieldStyles': searchStyles,
     'expo-router': { useIsFocused: () => focused, useLocalSearchParams: () => params, useNavigation: () => navigation,
+      useRouter: () => ({ navigate: (route) => opened.push(route) }),
       useRoute: () => ({ key: routeKey }) },
     '../../components/transactionPresentation': presentation,
     '../../components/LedgerFilters': {
@@ -825,7 +828,7 @@ test('Activity offers account setup only for a verified household without a tran
   const [bank] = screen.accountCatalog.data;
   screen.page.data.pages[0].transactions = [];
   for (const [data, help] of [[[], /cash, checking/], [[{ ...bank, type: 'real_estate' }], /Properties track/],
-    [[{ ...bank, is_hidden: true }], /Hidden/], [[{ ...bank, currency: 'JPY' }], /two decimal places/]]) {
+    [[{ ...bank, currency: 'JPY' }], /two decimal places/]]) {
     screen.accountCatalog.data = data;
     screen.render();
     screen.action('Import transactions').props.onPress({ currentTarget: {} });
@@ -848,6 +851,25 @@ test('Activity offers account setup only for a verified household without a tran
       assert.equal(screen.opened.length, previousCount);
     }
   }
+});
+
+test('Activity directs readers with only hidden eligible accounts to Accounts', () => {
+  const screen = activityScreen({ width: 320, wide: false, effects: true });
+  const [bank] = screen.accountCatalog.data;
+  const hidden = { ...bank, id: 'hidden-ledger', name: 'Private account', is_hidden: true };
+  screen.page.data.pages[0].transactions = [];
+  screen.accountCatalog.data = [hidden];
+  screen.render();
+  assert.match(renderedText(screen.list().props.ListEmptyComponent), /Hidden/);
+  assert.equal(screen.action('Add manual account'), undefined);
+  screen.action('Review accounts').props.onPress({ currentTarget: {} });
+  assert.deepEqual(screen.opened, [{ pathname: '/(tabs)/accounts', params: { currency: 'combined', reviewHidden: '1' } }]);
+
+  screen.accountCatalog.data = [hidden, bank];
+  screen.render();
+  assert.equal(screen.action('Review accounts'), undefined);
+  screen.action('Add transaction').props.onPress({ currentTarget: {} });
+  assertAddRoute(screen.opened.at(-1));
 });
 
 test('adding from a single account view calls for an explicit choice when that account is unavailable', () => {
@@ -1201,7 +1223,7 @@ test('a first statement can open on every platform before an eligible ledger exi
       if (!rows.length) assert.match(renderedText(screen.list().props.ListEmptyComponent), /create one during import/);
       button.props.onPress({ currentTarget: {} });
       assert.equal(screen.opened.at(-1), '/import');
-      assert.ok(screen.action('Add manual account'));
+      assert.ok(screen.action(rows[0]?.is_hidden ? 'Review accounts' : 'Add manual account'));
       screen.profile.isFetching = true;
       screen.render();
       assert.equal(emptyLedgerImport(screen), undefined);
@@ -3309,6 +3331,14 @@ test('a narrow filtered Activity shares one row between search and its controls 
   const toolbar = () => screen.find(({ props }) => props.testID === 'transaction-search-toolbar');
   assert.match(toolbar().props.className, /\bflex-row\b/);
   const [searchRow, actionsRow] = toolbar().props.children;
+  assert.match(searchRow.props.className, /\bborder-field-outline\b/);
+  for (const label of ['Search transactions', 'Clear transaction search']) {
+    const classes = screen.action(label).props.className.split(' ');
+    for (const token of ['web:focus-visible:ring-inset', 'web:focus-visible:ring-mint-600', 'dark:web:focus-visible:ring-mint-300',
+      'ios:border-2', 'ios:focus:border-mint-600', 'android:border-2', 'dark:android:focus:border-mint-300']) {
+      assert.ok(classes.includes(token), `${label} uses ${token}`);
+    }
+  }
   assert.ok([...elements(searchRow)].some(({ props }) => props.value === 'Cove Coffee'));
   assert.deepEqual(actionsRow.props.children.filter(Boolean).map(({ props }) => props.accessibilityLabel),
     ['Transaction filters, 1 active', 'Saved searches']);
@@ -3451,7 +3481,7 @@ test('the desktop and tablet ledgers paint only loaded rows and keep virtual pag
     assert.equal(list.renderSectionHeader({ section: first }).props.className.includes('rounded-t-2xl'), width < 820);
     assert.doesNotMatch(list.renderItem({ item: first.data[0], section: first }).props.className, /rounded-b-2xl/);
     assert.match(list.renderItem({ item: last.data[0], section: last }).props.className, /bg-white.*rounded-b-2xl/);
-    assert.ok([...elements(list.ListFooterComponent)].find(({ props }) => props.label === 'Load more transactions'));
+    assert.ok([...elements(list.ListFooterComponent)].find(({ props }) => props.accessibilityLabel === 'Load more transactions'));
     list.onEndReached();
     assert.deepEqual(screen.reads, ['next page']);
   }
@@ -3523,6 +3553,30 @@ test('mobile web lays out Activity above the panned keyboard and restores its he
   screen.render();
   assert.equal(find('activity-workspace').style.maxHeight, 266);
   assert.equal(find('activity-controls').style.maxHeight, 186);
+
+  const panelTop = 260;
+  const scrolls = [];
+  find('activity-controls').ref.current = { scrollTo: (position) => scrolls.push(position) };
+  screen.action('Search transactions').props.onFocus();
+  function revealFilterPanel() {
+    screen.action('Transaction filters').props.onPress();
+    screen.render();
+    const showResults = screen.action('Show results');
+    const filterPanel = screen.find(({ type, props }) => type === 'ScrollView' && props.children?.[0] === showResults);
+    filterPanel.props.onLayout({ nativeEvent: { layout: { y: panelTop } } });
+    return panelTop - scrolls.at(-1).y;
+  }
+  assert.equal(revealFilterPanel(), 140, 'align the panel to the visible edge when vertical space is limited');
+  screen.action('Transaction filters').props.onPress();
+  screen.render();
+
+  screen.setWebViewport({ top: 140, width: 390, height: 190 });
+  screen.render();
+  screen.render();
+  const revealedTop = revealFilterPanel();
+  const visibleBottom = find('activity-controls').style.maxHeight;
+  assert.ok(revealedTop >= 140);
+  assert.ok(revealedTop + 9 + 44 <= visibleBottom, 'leave room for panel padding and the full Show results button');
 
   screen.setWebViewport({ top: 0, width: 390, height: 844 });
   screen.render();
@@ -3855,7 +3909,11 @@ test('partial Activity results label loaded matches and offer paging and retry t
   screen.page.isFetchingNextPage = true;
   screen.render();
   assert.match(renderedText(screen.summary()), /^3 matches loaded.*Loading more…$/);
-  assert.equal(screen.action('Load more matching transactions').props.disabled, true);
+  const loadingControl = screen.action('Load more matching transactions').props;
+  assert.equal(loadingControl['aria-busy'], true);
+  assert.equal(loadingControl.disabled, undefined);
+  loadingControl.onPress();
+  assert.deepEqual(screen.reads, ['next page']);
 
   Object.assign(screen.page, { isFetching: false, isFetchingNextPage: false, isSuccess: false, isError: true, isFetchNextPageError: true });
   screen.render();
@@ -3864,10 +3922,126 @@ test('partial Activity results label loaded matches and offer paging and retry t
   assert.deepEqual(screen.reads, ['next page', 'next page']);
 
   Object.assign(screen.page, { isSuccess: true, isError: false, isFetchNextPageError: false, hasNextPage: false });
+  screen.page.data.pages.push({ ...first, transactions: [] });
   screen.render();
   assert.match(renderedText(screen.summary()), /^3 matchesPosted net/);
   assert.equal(screen.action('Load more matching transactions'), undefined);
+  assert.equal(screen.action('All transactions loaded').props.accessibilityRole, 'text');
 });
+
+test('manual Activity paging keeps its control through a retry and focuses the new rows or final status', () => {
+  for (const control of ['summary', 'footer']) {
+    const { screen, document, Control, locate, append } = pagingFocusScreen(control);
+    const initial = locate('Load more');
+    const opener = new Control();
+    initial.ref.current = opener;
+    opener.focus();
+    initial.onPress();
+
+    Object.assign(screen.page, { isFetching: true, isFetchingNextPage: true });
+    screen.render();
+    assert.equal(locate('Load more').ref, initial.ref);
+    assert.equal(document.activeElement, opener);
+    Object.assign(screen.page, {
+      isFetching: false, isFetchingNextPage: false, isSuccess: false, isError: true, isFetchNextPageError: true,
+    });
+    screen.render();
+    const retry = locate('Retry');
+    assert.equal(retry.ref.current, opener);
+    assert.equal(document.activeElement, opener);
+    retry.onPress();
+
+    append(control === 'summary' ? [{ ...transaction, id: 'older', date: '2026-12-20' }] : []);
+    const end = new Control();
+    locate('All transactions loaded').ref.current = end;
+    const row = new Control();
+    if (control === 'summary') {
+      const list = screen.list().props;
+      const section = list.sections.at(-1);
+      list.renderItem({ item: section.data[0], index: 0, section }).props.ref.current = { querySelector: () => row };
+    }
+    screen.flushEffects();
+    assert.equal(document.activeElement, control === 'summary' ? row : end);
+    assert.deepEqual(screen.reads, ['next page', 'next page']);
+  }
+});
+
+test('Activity paging leaves a newer focus, filter, session or automatic request alone', () => {
+  const changes = [
+    ['moved focus', (_screen, _document, node) => node.focus(), true],
+    ['changed filters', (screen) => screen.action('Needs review').props.onPress(), false],
+    ['left the tab', (screen) => screen.setFocused(false), false],
+    ['suspended the scene', (screen) => screen.suspend(), false],
+    ['changed session', (screen) => screen.changeSession(), false],
+    ['revoked access', (screen) => screen.revokeSession(), false],
+    ['automatic request', null, false],
+  ];
+  for (const [label, change, showEnd] of changes) {
+    const { screen, document, Control, locate, append } = pagingFocusScreen('footer');
+    const opener = new Control();
+    const other = new Control();
+    const ledger = new Control();
+    screen.find(({ props }) => props.testID === 'transaction-ledger').props.ref.current = ledger;
+    locate('Load more').ref.current = opener;
+    opener.focus();
+    if (change) {
+      locate('Load more').onPress();
+      change(screen, document, other);
+      screen.render();
+    } else screen.list().props.onEndReached();
+    append([]);
+    const end = locate('All transactions loaded');
+    if (end) end.ref.current = new Control();
+    screen.flushEffects();
+    assert.equal(Boolean(end), showEnd, label);
+    assert.equal(document.activeElement, label === 'moved focus' ? other : opener, label);
+    assert.deepEqual(screen.reads, ['next page']);
+  }
+});
+
+test('Activity does not reclaim paging focus after the reader moves to a control that later disappears', () => {
+  const { screen, document, Control, locate, append } = pagingFocusScreen('footer');
+  const opener = new Control();
+  const other = new Control();
+  locate('Load more').ref.current = opener;
+  opener.focus();
+  locate('Load more').onPress();
+  locate('Load more').onBlur({ relatedTarget: other });
+  document.activeElement = document.body;
+  append([]);
+  locate('All transactions loaded').ref.current = new Control();
+  screen.flushEffects();
+  assert.equal(document.activeElement, document.body);
+});
+
+function pagingFocusScreen(control) {
+  class Control {
+    ownerDocument = document;
+    isConnected = true;
+    closest() { return null; }
+    getClientRects() { return [{}]; }
+    focus() { document.activeElement = this; }
+    scrollIntoView() {}
+  }
+  const document = { activeElement: null, visibilityState: 'visible', body: {}, querySelectorAll: () => [],
+    defaultView: { HTMLElement: Control, getComputedStyle: () => ({ visibility: 'visible' }) } };
+  const screen = activityScreen({ effects: true, document, params: control === 'summary' ? { review: '1' } : {} });
+  const [first] = screen.page.data.pages;
+  screen.page.hasNextPage = true;
+  screen.render();
+  return {
+    screen, document, Control,
+    locate: (prefix) => (control === 'summary' ? [...elements(screen.summary())] : [...elements(screen.list()?.props.ListFooterComponent)])
+      .find(({ props }) => props.accessibilityLabel?.startsWith(prefix))?.props,
+    append(transactions) {
+      screen.page.data = { pages: [first, { ...first, transactions }] };
+      Object.assign(screen.page, {
+        isFetching: false, isFetchingNextPage: false, isSuccess: true, isError: false, isFetchNextPageError: false, hasNextPage: false,
+      });
+      screen.render({ flushEffects: false });
+    },
+  };
+}
 
 test('Activity omits cached totals during verification, offline use, and a failed refresh', () => {
   const params = { visibility: 'hidden' };

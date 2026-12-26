@@ -168,7 +168,7 @@ test('Apple Card sends the original date as review evidence alongside the same c
   assert.equal(calls.at(-1).args.p_rows[0].card_payment, true);
   await prepareCsvImport(client, { ...input, rows: [{ ...paid, transferCandidate: false }] });
   assert.equal('card_payment' in calls.at(-1).args.p_rows[0], false);
-  for (const format of ['ofx', 'qfx', 'camt', 'simplefin']) {
+  for (const format of ['ofx', 'qfx', 'camt']) {
     await prepareCsvImport(client, { ...input, bankStatement: { ...input.bankStatement, format }, rows: [paid] });
     assert.equal(calls.at(-1).name, 'import_reviewed_bank_statement');
     assert.equal('card_payment' in calls.at(-1).args.p_rows[0], false);

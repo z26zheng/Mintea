@@ -10,6 +10,7 @@ import ts from 'typescript';
 import * as commands from '../apps/mintea/lib/workspaceCommands.ts';
 import { destinationHref, destinations, profileIdentityHref, tools } from '../apps/mintea/lib/appDestinations.ts';
 import * as webRecovery from '../apps/mintea/lib/webSignInRecovery.ts';
+import * as searchStyles from '../apps/mintea/lib/searchFieldStyles.ts';
 import * as drafts from '../apps/mintea/components/settings/settingsDrafts.ts';
 import * as catalog from '../apps/mintea/components/settings/settingsCatalog.ts';
 import * as mutations from '../apps/mintea/components/settings/settingsMutations.ts';
@@ -244,6 +245,7 @@ test('the phone compare-and-set request posts both labels in the body and saniti
 });
 
 test('Settings returns to the previous tab and scopes retained drafts to the verified reader', (t) => {
+  let searchFieldClasses;
   Object.defineProperty(globalThis, 'window', { configurable: true, value: {
     addEventListener: empty, removeEventListener: empty,
   } });
@@ -300,7 +302,10 @@ test('Settings returns to the previous tab and scopes retained drafts to the ver
       Text: pass, ScrollView: ({ children, ref }) => {
         if (ref) ref.current = { scrollTo: () => focusEvents.push('scroll'), getScrollableNode: empty };
         return createElement('section', null, children);
-      }, View: pass,
+      }, View: (props) => {
+        if (props.testID === 'settings-search-field') searchFieldClasses = props.className;
+        return props.children;
+      },
       TextInput: (props) => { fields.set(props.accessibilityLabel, props); return props.accessibilityLabel; },
       Pressable: (props) => { buttons.set(props.accessibilityLabel, props); return props.children; },
     },
@@ -318,6 +323,7 @@ test('Settings returns to the previous tab and scopes retained drafts to the ver
     '../../lib/appDestinations': { destinations },
     '../../lib/breakpoints': { ...compactBreakpoint, useBreakpoint: () => ({ isCompact: dimensions.width < 768 }) },
     '../../lib/workspaceCommands': commands,
+    '../../lib/searchFieldStyles': searchStyles,
     '../../lib/webSignInRecovery': webRecovery,
     '../../lib/routeModal': { useRememberRouteModal: empty },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
@@ -424,6 +430,9 @@ test('Settings returns to the previous tab and scopes retained drafts to the ver
     }
     fields.get('Search settings').onChangeText('hide balances');
     render();
+    assert.match(searchFieldClasses, /\bborder-field-outline\b/);
+    assert.ok(fields.get('Search settings').className.includes(searchStyles.searchControlFocus));
+    assert.ok(buttons.get('Clear settings search').className.includes(searchStyles.searchControlFocus));
     results.get('Overview privacy').onPress();
     assert.deepEqual(visits.at(-1), { pathname: '/(tabs)/dashboard', params: { task: 'overview-privacy' } });
     fields.get('Search settings').onChangeText('');
@@ -642,6 +651,7 @@ test('a short Android window scrolls the Settings header, even on a tall display
     '@tanstack/react-query': { useIsMutating: () => 0 },
     '../../lib/auth': { useAuth: () => ({ queryViewer: 'reader' }) },
     '../../lib/breakpoints': compactBreakpoint,
+    '../../lib/searchFieldStyles': searchStyles,
     '../../lib/routeModal': { useRememberRouteModal: empty },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../../components/ui': { Screen: pass, Title: pass },

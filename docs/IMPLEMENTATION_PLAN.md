@@ -177,8 +177,18 @@ reopens the saved one-time bill after a cancellation. A lost reply still
 requires checking the original request. A confirmed duplicate can go
 directly to the existing charge.
 
-The release gate requires schema contract `20261226102500` with the matching
-Edge revision. Expect 266 migrations on a clean database or 269 records after
+The [SimpleFIN posting review](roadmap/P8-connectivity.md#preview-through-simplefin-bridge)
+compares each posted entry with a private receipt before allowing a save.
+Changing the destination or editing or deleting a transaction cannot reopen
+a saved posting. Changed provider details require manual comparison.
+[The migration](../supabase/migrations/20261226113000_review_simplefin_posting_receipts.sql)
+also closes the original statement import path for SimpleFIN.
+The [receipt lookup](../supabase/migrations/20261226130500_check_simplefin_import_receipt.sql)
+lets the original session confirm the saved count after a preview clears.
+It requires current membership and the original destination visibility.
+
+The release gate requires schema contract `20261226130500` with the matching
+Edge revision. Expect 268 migrations on a clean database or 271 records after
 [upgrading the Family preview](RELEASE.md#family-preview-history). The service-only
 [balance receipt](../supabase/migrations/20261225084000_record_plaid_balance_refresh_coverage.sql)
 counts the eligible accounts and saved balances in the same transaction.

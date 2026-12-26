@@ -7,6 +7,7 @@ const denied = (error) => error.code === '42501';
 const changed = (error) => error.code === '40001';
 const envelope = 'v1:' + 'a'.repeat(16) + ':' + 'b'.repeat(64);
 const empty = { eligible: true, connectionId: null, refreshAfter: null };
+const receiptMigration = '20261226130500_check_simplefin_import_receipt.sql';
 
 test('SimpleFIN checks a live owner, serializes provider requests, and removes access with membership', () =>
   scenario(async (db) => {
@@ -89,3 +90,204 @@ test('SimpleFIN checks a live owner, serializes provider requests, and removes a
     assert.equal(await count(), 0);
     assert.equal((await rows(db, 'select count(*)::int as n from public.transactions'))[0].n, 0);
   }));
+
+test('SimpleFIN posts each verified source identity once while preserving edits, deletions, and reviewed ambiguity', () =>
+  scenario(async (db, installReceiptCheck) => {
+    const [session, secondSession, memberSession, connection, firstDestination, secondDestination] =
+      Array.from({ length: 6 }, () => randomUUID());
+    await db.query("insert into auth.sessions values ($1,$4,'aal1'),($2,$4,'aal1'),($3,$5,'aal1')",
+      [session, secondSession, memberSession, owner, member]);
+    await db.query(`insert into mintea_bridge.connections(owner_id,household_id,connection_id,envelope,refresh_after)
+      values ($1,$2,$3,$4,now() + interval '1 hour')`, [owner, home, connection, envelope]);
+    await db.query(`insert into accounts(id,household_id,owner_user_id,name,type,is_manual,visibility,currency)
+      values ($1,$3,$4,'First manual account','depository',true,'private','CAD'),
+        ($2,$3,$4,'Second manual account','depository',true,'private','CAD')`, [firstDestination, secondDestination, home, owner]);
+    const destination = (id) => ({ name: id === firstDestination ? 'First manual account' : 'Second manual account',
+      owner_user_id: owner, household_id: home, visibility: 'private', type: 'depository', is_manual: true,
+      plaid_item_id: null, plaid_account_id: null });
+    const digest = (n) => String(n).padStart(64, '0');
+    const first = { posting_digest: digest(1), date: '2026-12-22', amount_cents: -850, description: 'Coffee' };
+    const second = { ...first, posting_digest: digest(2) };
+    const third = { ...first, posting_digest: digest(3) };
+    const display = (postings) => postings.map(({ date, amount_cents, description }, index) =>
+      ({ date, amount_cents, description, line: index + 2 }));
+
+    async function asRole(role, work, { actor = owner, device = session, assurance = 'aal1' } = {}) {
+      await db.query(`select set_config('request.jwt.claim.sub',$1,false), set_config('request.jwt.claims',$2,false)`,
+        [actor, JSON.stringify({ session_id: device, aal: assurance })]);
+      await db.exec('set role ' + role);
+      try { return await work(); } finally { await db.exec('reset role'); }
+    }
+    const stage = (rowsToStage, role = 'service_role', zone = 'Etc/GMT+12') => asRole(role, async () => {
+      // Fixture dates use UTC minus twelve hours. 01:00 UTC the following
+      // day is still the original local date when the owner first imports it.
+      const postings = rowsToStage.map(row => ({ posted: Date.parse(row.date) / 1000 + 25 * 3600, ...row }));
+      const [{ status }] = await rows(db, 'select public.stage_simplefin_posting_reviews($1,$2,$3,$4,$5,$6,$7) as status',
+        [owner, home, session, 'aal1', connection, zone, JSON.stringify([{ currency: 'CAD', source_digest: digest(20), postings }])]);
+      return status.reviewIds[0];
+    });
+    const request = (review, postings, options = {}) => asRole(options.role ?? 'authenticated', async () => {
+      const target = options.target ?? firstDestination;
+      return (await rows(db, `select * from public.import_reviewed_simplefin_statement($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+        [target, 'CAD', JSON.stringify(options.display ?? display(postings)), options.actor ?? owner, options.id ?? randomUUID(),
+          JSON.stringify(destination(target)), review, options.approved ?? null, options.possible ?? null,
+          options.overrides ?? null, options.approved ? [] : null, options.previous ?? null]))[0];
+    }, options);
+    const checkReceipt = (id, options = {}) => asRole(options.role ?? 'authenticated', async () => (
+      await rows(db, 'select public.check_simplefin_import_receipt($1,$2) as count', [options.family ?? home, id])
+    )[0].count, options);
+
+    await assert.rejects(stage([first], 'authenticated'), denied);
+    for (const posted of [undefined, 0, '1797987600', Date.parse('2026-12-26') / 1000]) {
+      await assert.rejects(stage([{ ...first, posted }]), (error) => error.code === '22023');
+    }
+    const firstReview = await stage([first]);
+    assert.deepEqual((await rows(db, `select column_name from information_schema.columns
+      where table_schema = 'mintea_bridge' and table_name = 'review_postings' order by ordinal_position`))
+      .map(({ column_name }) => column_name), ['review_id', 'line', 'posting_digest', 'fact_digest', 'display_digest']);
+    await assert.rejects(request(firstReview, [first], { device: secondSession }), changed);
+    await assert.rejects(request(firstReview, [first], { actor: member }), changed);
+    await assert.rejects(request(firstReview, [first], { role: 'service_role' }), denied);
+    await assert.rejects(request(firstReview, [first], { display: [{ ...display([first])[0], amount_cents: -800 }] }), changed);
+
+    const approval = { id: randomUUID(), approved: [2], possible: [], overrides: [] };
+    assert.deepEqual((await request(firstReview, [first])).new_lines, [2]);
+    assert.equal((await request(firstReview, [first], approval)).inserted_count, 1);
+    await installReceiptCheck();
+    assert.equal(await checkReceipt(approval.id), null, 'an older receipt has no verified visibility stamp');
+    const utcDisplay = { ...first, posted: Date.parse('2026-12-23T01:00:00Z') / 1000, date: '2026-12-23' };
+    await db.query("update households set timezone = 'UTC' where id=$1", [home]);
+    const utcReview = await stage([utcDisplay], 'service_role', 'UTC');
+    const timezoneOnly = await request(utcReview, [utcDisplay]);
+    assert.deepEqual(timezoneOnly.exact_match_lines, [2], 'a new reporting day is not a provider correction');
+    assert.deepEqual(timezoneOnly.changed_posting_lines, []);
+    await assert.rejects(request(utcReview, [first]), changed, 'a receipt does not authorize a different display date');
+    const bankChange = { ...utcDisplay, posted: utcDisplay.posted + 3600 };
+    const bankReview = await stage([bankChange], 'service_role', 'UTC');
+    assert.deepEqual((await request(bankReview, [bankChange])).changed_posting_lines, [2],
+      'a revised provider time is flagged even within the same local day');
+    await db.query("update households set timezone = 'Etc/GMT+12' where id=$1", [home]);
+    const rekeyed = await stage([second]);
+    assert.deepEqual((await request(rekeyed, [second])).possible_match_lines, [2], 'an absent old identity still supplies fuzzy evidence');
+    const nextReview = await stage([first, second]);
+    assert.equal((await request(firstReview, [first], approval)).inserted_count, 1, 'accepted receipt survived the retired review');
+    await assert.rejects(request(firstReview, [first], { ...approval, target: secondDestination }), changed);
+    const next = await request(nextReview, [first, second]);
+    assert.deepEqual(next.exact_match_lines, [2]);
+    assert.deepEqual(next.new_lines, [3]);
+    assert.deepEqual(next.possible_match_lines, []);
+    const newApproval = { id: randomUUID(), approved: [3], possible: [], overrides: [] };
+    assert.equal(await checkReceipt(newApproval.id), null);
+    assert.equal((await request(nextReview, [first, second], newApproval)).inserted_count, 1);
+    assert.equal(await checkReceipt(newApproval.id), 1);
+    assert.equal(await checkReceipt(newApproval.id, { family: otherHome }), null);
+    assert.equal(await checkReceipt(newApproval.id, { device: secondSession }), null);
+    assert.equal(await checkReceipt(newApproval.id, { actor: member, device: memberSession }), null);
+    assert.equal(await checkReceipt(null), null);
+    await assert.rejects(checkReceipt(newApproval.id, { role: 'anon' }), denied);
+    await assert.rejects(checkReceipt(newApproval.id, { role: 'service_role' }), denied);
+    const differentDestination = await request(nextReview, [first, second], { target: secondDestination });
+    assert.deepEqual(differentDestination.exact_match_lines, [2, 3]);
+    assert.deepEqual(differentDestination.new_lines, []);
+
+    await db.query(`update transactions set amount_cents = -800, date = date '2026-12-24'
+      where id in (select transaction_id from mintea_bridge.posting_receipts where posting_digest = decode($1,'hex'))`, [first.posting_digest]);
+    await db.query(`delete from transactions
+      where id in (select transaction_id from mintea_bridge.posting_receipts where posting_digest = decode($1,'hex'))`, [second.posting_digest]);
+    const unchanged = await stage([first, second]);
+    assert.deepEqual((await request(unchanged, [first, second])).exact_match_lines, [2, 3]);
+    assert.equal(await checkReceipt(newApproval.id), 1, 'a removed ledger row does not undo the committed outcome');
+
+    await db.query(`insert into transactions (household_id,account_id,date,amount_cents,currency,description)
+      values ($1,$2,'2026-12-22',-850,'CAD','Coffee')`, [home, firstDestination]);
+    const updatedFirst = { ...first, amount_cents: -900 };
+    const updated = await stage([updatedFirst, second, third]);
+    const preview = await request(updated, [updatedFirst, second, third]);
+    assert.deepEqual(preview.changed_posting_lines, [2]);
+    assert.deepEqual(preview.exact_match_lines, [3]);
+    assert.deepEqual(preview.possible_match_lines, [4], 'known rows cannot use the separate untracked fuzzy candidate');
+    assert.equal((await request(updated, [updatedFirst, second, third], { approved: [2], possible: [4], overrides: [2] })).preview_changed, true);
+    await db.query("update mintea_bridge.posting_reviews set expires_at = now() - interval '1 minute' where id=$1", [updated]);
+    await assert.rejects(request(updated, [updatedFirst, second, third]), changed);
+    assert.deepEqual(await rows(db, `select amount_cents::integer as cents from transactions where account_id=$1 order by amount_cents`,
+      [firstDestination]), [{ cents: -850 }, { cents: -800 }]);
+
+    const before = { ...first, posting_digest: digest(4), date: '2026-12-21' };
+    const same = { ...first, posting_digest: digest(5) };
+    const after = { ...first, posting_digest: digest(6), date: '2026-12-23' };
+    const target = { target: secondDestination };
+    const previewAtSecondDestination = async (postings) => request(await stage(postings), postings, target);
+    const addLedgerCoffee = (description, { date = '2026-12-22', id = randomUUID() } = {}) => db.query(`insert into transactions
+      (id,household_id,account_id,date,amount_cents,currency,description)
+      values ($1,$2,$3,$4,-850,'CAD',$5)`, [id, home, secondDestination, date, description]);
+    await addLedgerCoffee('Coffee', { id: '0017feed-0000-4000-8000-000000000001' });
+    const sameDay = await previewAtSecondDestination([after, same, before]);
+    assert.deepEqual(sameDay.possible_match_lines, [3], 'the same-day occurrence takes priority');
+    assert.deepEqual(sameDay.new_lines, [2, 4]);
+    const bakery = { ...same, description: 'Bakery' };
+    const competing = await previewAtSecondDestination([bakery, after]);
+    assert.deepEqual(competing.possible_match_lines, [3], 'the adjacent Coffee is stronger than an unrelated charge for the same amount');
+    assert.deepEqual(competing.new_lines, [2]);
+    assert.deepEqual((await previewAtSecondDestination([after, bakery])).possible_match_lines, [2],
+      'the stronger payee match does not depend on incoming order');
+    assert.deepEqual((await previewAtSecondDestination([bakery])).possible_match_lines, [2],
+      'the amount on the same day is still evidence when there is no better payee match');
+    const adjacent = await previewAtSecondDestination([after, before]);
+    assert.deepEqual(adjacent.possible_match_lines, [3], 'the earliest adjacent date takes priority');
+    assert.deepEqual(adjacent.new_lines, [2]);
+
+    await db.query(`update transactions set description='Cafe Patio', original_description='Coffee' where account_id=$1`,
+      [secondDestination]);
+    const renamedAfter = { ...after, description: 'Cafe Patio' };
+    const renamedBefore = { ...before, description: 'Cafe Patio' };
+    const sameOriginal = { ...same, description: 'Coffee!' };
+    assert.deepEqual((await previewAtSecondDestination([after, sameOriginal])).possible_match_lines, [3],
+      'punctuation on the original payee keeps same-day priority after a local rename');
+    assert.deepEqual((await previewAtSecondDestination([renamedAfter, before])).possible_match_lines, [3],
+      'the original payee can claim a renamed ledger row');
+    assert.deepEqual((await previewAtSecondDestination([after, renamedBefore])).possible_match_lines, [3],
+      'the current payee can claim the same row only once');
+
+    await addLedgerCoffee('Coffee', { id: '0017feed-0000-4000-8000-000000000002' });
+    assert.deepEqual((await previewAtSecondDestination([renamedAfter, before])).possible_match_lines, [2, 3],
+      'Coffee can move to the plain ledger row so the later payee can match the renamed row');
+    const repeatBefore = { ...before, posting_digest: digest(7) };
+    const bakeryRepeat = { ...bakery, posting_digest: digest(8) };
+    const withSpare = await previewAtSecondDestination([bakery, renamedAfter, bakeryRepeat]);
+    assert.deepEqual(withSpare.possible_match_lines, [2, 3], 'one adjacent payee and one remaining same-day occurrence');
+    assert.deepEqual(withSpare.new_lines, [4]);
+    const multiple = await previewAtSecondDestination([renamedAfter, before, repeatBefore]);
+    assert.deepEqual(multiple.possible_match_lines, [3, 4], 'two ledger occurrences can explain exactly two incoming rows');
+    assert.deepEqual(multiple.new_lines, [2]);
+
+    await db.query(`delete from transactions where account_id=$1 and description='Coffee'`, [secondDestination]);
+    await addLedgerCoffee('Coffee', { date: '2026-12-20' });
+    assert.deepEqual((await previewAtSecondDestination([after, before])).possible_match_lines, [2, 3],
+      'the earliest eligible ledger date leaves the later ledger row for the next incoming date');
+
+    await db.query('delete from mintea_bridge.connections where connection_id = $1', [connection]);
+    assert.equal(await checkReceipt(newApproval.id), 1, 'a confirmed count survives forgetting Bridge access');
+    await db.query("update accounts set name = 'Renamed manual account' where id = $1", [firstDestination]);
+    assert.equal(await checkReceipt(newApproval.id), 1);
+    await db.query("update accounts set visibility = 'family' where id = $1", [firstDestination]);
+    assert.equal(await checkReceipt(newApproval.id), null);
+    await db.query("update accounts set visibility = 'private', is_hidden = true where id = $1", [firstDestination]);
+    assert.equal(await checkReceipt(newApproval.id), null);
+    await db.query("update accounts set is_hidden = false where id = $1", [firstDestination]);
+    assert.equal(await checkReceipt(newApproval.id), 1);
+
+    await db.exec('alter table auth.sessions add column not_after timestamptz');
+    await db.query("update auth.sessions set not_after = clock_timestamp() - interval '1 second' where id = $1", [session]);
+    assert.equal(await checkReceipt(newApproval.id), null);
+    await db.query("update auth.sessions set not_after = null, aal = 'aal2' where id = $1", [session]);
+    await db.query("insert into auth.mfa_factors values ($1,'verified')", [owner]);
+    assert.equal(await checkReceipt(newApproval.id), null);
+    assert.equal(await checkReceipt(newApproval.id, { assurance: 'aal2' }), 1);
+
+    await db.query('update accounts set deleted_at = clock_timestamp() where id = $1', [firstDestination]);
+    assert.equal(await checkReceipt(newApproval.id, { assurance: 'aal2' }), null);
+    await db.query('update accounts set deleted_at = null where id = $1', [firstDestination]);
+    assert.equal(await checkReceipt(newApproval.id, { assurance: 'aal2' }), 1);
+    await db.query('update household_members set membership_token = gen_random_uuid() where household_id = $1 and user_id = $2', [home, owner]);
+    assert.equal(await checkReceipt(newApproval.id, { assurance: 'aal2' }), null);
+  }, { deferFrom: receiptMigration }));

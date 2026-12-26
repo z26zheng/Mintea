@@ -112,6 +112,10 @@ function accountsPage(rows, width = 390, fontScale = 1) {
       tree,
       profile: tree.find(({ type }) => type === 'PageHeader')?.props.action,
       rows: tree.filter(({ props }) => props.account && props.label).map(({ props }) => props),
+      addManual: () => {
+        const add = tree.find(({ type }) => type?.name === 'AddAccounts');
+        return add && nodes(add.type(add.props)).find(({ props }) => props.label === 'Add manual account')?.props;
+      },
       input: tree.find(({ type }) => type === 'TextInput')?.props,
       summary: tree.find(({ type }) => type?.name === 'AccountsSummary')?.props,
       balances: () => {
@@ -482,6 +486,31 @@ test('show hidden uses the authorized search scope and returns to the selected c
   page.render().clear();
   assert.deepEqual(page.render().rows.map(({ account }) => account.id), ['Cash']);
   assert.equal(page.render().hidden, undefined);
+});
+
+test('the hidden-account shortcut reveals verified accounts across currencies and keeps manual creation available', () => {
+  const usd = account('Stored wallet', 'USD', { is_hidden: true });
+  const cad = account('Canadian savings', 'CAD', { is_hidden: true });
+  const page = accountsPage([usd, cad]);
+  page.render().input.onChangeText('yesterday’s search');
+  page.openRecovery({ currency: 'combined', reviewHidden: '1' });
+  page.reads.accounts = { isFetching: true };
+  assert.deepEqual(page.render().rows, []);
+  assert.deepEqual(page.visits, []);
+  page.reads.accounts = {};
+  page.data.profile = { ...page.data.profile, id: 'another-reader' };
+  assert.deepEqual(page.render().rows, []);
+  assert.deepEqual(page.visits, []);
+  page.data.profile = { ...page.data.profile, id: 'reader' };
+  page.render();
+  const shown = page.render();
+  assert.equal(shown.input.value, '');
+  assert.equal(shown.hidden['aria-expanded'], true);
+  assert.deepEqual(shown.rows.map(({ account }) => account.id).sort(), [usd.id, cad.id].sort());
+  assert.deepEqual(page.visits, [{ fromOverview: undefined, reviewHidden: undefined }]);
+  shown.tree.find(({ props }) => props.label === 'Add account').props.onPress();
+  page.render().addManual().onPress();
+  assert.equal(page.visits.at(-1), '/account/new');
 });
 
 test('a single account has the same search and clear path', () => {

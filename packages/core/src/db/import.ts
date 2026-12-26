@@ -1,5 +1,5 @@
 import type { MinteaClient } from './client';
-import type { ImportPlan, ParsedRow } from '../domain/csvImport';
+import { CSV_IMPORT_ROW_LIMIT, type ImportPlan, type ParsedRow } from '@mintea/core/domain/csvImport';
 import type { DateRange } from '../domain/dates';
 import type { AccountRow, AccountVisibility, Json } from '../types/database';
 
@@ -14,6 +14,8 @@ export type CsvImportInput = {
     readerId: string;
     requestId: string;
     previousRequestId?: string;
+    /** Opaque preview handle for one SimpleFIN account, issued by Mintea. */
+    simplefinReviewId?: string | null;
     destination: Pick<AccountRow, 'name' | 'owner_user_id' | 'household_id' | 'visibility' | 'type' |
       'is_manual' | 'plaid_item_id' | 'plaid_account_id'>;
   };
@@ -71,10 +73,8 @@ export async function prepareCsvImport(
   };
   const categoryReview = approval?.categoryReview;
   if (statement && categoryReview?.assignments.length) throw new Error('Review transaction categories after importing the statement.');
-  const statementRpc = statement?.format === 'apple-card' ? 'import_reviewed_apple_card' : 'import_reviewed_bank_statement';
-  const request = statement ? client.rpc(statementRpc, {
+  const reviewedStatement = statement && {
     ...args,
-    p_format: statement.format,
     p_reader_id: statement.readerId,
     p_request_id: statement.requestId,
     ...(statement.previousRequestId ? { p_previous_request_id: statement.previousRequestId } : {}),
@@ -88,7 +88,18 @@ export async function prepareCsvImport(
       plaid_item_id: statement.destination.plaid_item_id,
       plaid_account_id: statement.destination.plaid_account_id,
     },
-  }) : approval && categoryReview?.assignments.length
+  };
+  const simplefin = statement?.format === 'simplefin';
+  const reviewId = statement?.simplefinReviewId;
+  if (simplefin && (!reviewId || !uuidPattern.test(reviewId))) {
+    throw new Error('Refresh the SimpleFIN preview before importing.');
+  }
+  const request = statement && reviewedStatement
+    ? statement.format === 'simplefin'
+      ? client.rpc('import_reviewed_simplefin_statement', { ...reviewedStatement, p_simplefin_review_id: reviewId! })
+      : client.rpc(statement.format === 'apple-card' ? 'import_reviewed_apple_card' : 'import_reviewed_bank_statement',
+        { ...reviewedStatement, p_format: statement.format })
+    : approval && categoryReview?.assignments.length
     ? client.rpc('import_reviewed_csv_transactions_v4', {
       ...args,
       p_approved_lines: approval.approved,
@@ -119,7 +130,37 @@ export async function prepareCsvImport(
     if (categoryReview?.assignments.length && ['PGRST202', '42883'].includes(error.code)) {
       throw new Error('Reviewed categories are currently unavailable. Your import was not saved.');
     }
+    if (simplefin) {
+      if (error.code === '40001') throw new Error('The SimpleFIN preview or destination changed. Refresh your preview and check the account.');
+      throw new Error('Could not verify this SimpleFIN review. Check Activity and refresh your preview.');
+    }
     throw new Error(error.message);
+  }
+  const changedPostings = new Set<number>();
+  if (simplefin) {
+    // A partially upgraded backend must not turn a held posting into an
+    // editable match or silently omit it from review.
+    const invalid = () => new Error('Could not confirm the SimpleFIN results. Check Activity before continuing.');
+    if (!data || typeof data !== 'object' || !('changed_posting_lines' in data) ||
+        !Array.isArray(data.changed_posting_lines) || typeof data.preview_changed !== 'boolean' ||
+        (!approval && data.preview_changed) || data.inserted_count !== (approval && !data.preview_changed ? approval.approved.length : 0)) {
+      throw invalid();
+    }
+    const remaining = new Set(input.rows.map(({ line }) => line));
+    if (remaining.size !== input.rows.length || (approval && !data.preview_changed && (
+      !approval.approved.length || new Set(approval.approved).size !== approval.approved.length ||
+      approval.approved.some(line => !remaining.has(line))))) throw invalid();
+    for (const group of [data.new_lines, data.exact_match_lines, data.possible_match_lines,
+      data.pending_match_lines, data.changed_posting_lines]) {
+      if (!Array.isArray(group)) throw invalid();
+      for (const line of group) if (!remaining.delete(line)) throw invalid();
+    }
+    if (remaining.size) throw invalid();
+    for (const line of data.changed_posting_lines) changedPostings.add(line);
+    if (approval && !data.preview_changed) {
+      const held = new Set([...changedPostings, ...data.pending_match_lines]);
+      if (approval.approved.some(line => held.has(line))) throw invalid();
+    }
   }
   const saved = 'statement_saved' in data ? data.statement_saved : undefined;
   if (statement && (typeof saved !== 'boolean' || (approval && !data.preview_changed && !saved))) {
@@ -141,6 +182,7 @@ export async function prepareCsvImport(
       rows,
       toImport: rows.filter((row) => newLines.has(row.line)),
       duplicates: rows.filter((row) => exactLines.has(row.line)),
+      ...(simplefin ? { changedPostings: rows.filter((row) => changedPostings.has(row.line)) } : {}),
       possibleMatches: rows.filter((row) => possibleLines.has(row.line)),
       pendingMatches,
     },
@@ -154,6 +196,23 @@ const simplefinMatchPageSize = 500;
 const simplefinMatchLedgerLimit = 10_000;
 const simplefinMatchUnavailable = 'Could not check for matching transactions in other accounts. Review the import again.';
 const uuidPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+
+/** Read only the outcome. A missing receipt cannot rule out an in-flight save. */
+export async function checkSimplefinImportReceipt(client: MinteaClient, householdId: string,
+  requestId: string, signal: RequestSignal): Promise<number | null> {
+  const failure = 'Could not check the SimpleFIN import.';
+  if (signal.aborted || !uuidPattern.test(householdId) || !uuidPattern.test(requestId)) throw new Error(failure);
+  try {
+    const { data, error } = await client.rpc('check_simplefin_import_receipt', {
+      p_household_id: householdId, p_request_id: requestId,
+    }).abortSignal(signal);
+    if (!error && !signal.aborted && (data === null ||
+        (typeof data === 'number' && Number.isSafeInteger(data) && data > 0 && data <= CSV_IMPORT_ROW_LIMIT))) return data;
+  } catch {
+    // Provider, database and network diagnostics can contain private values.
+  }
+  throw new Error(failure);
+}
 
 type SimplefinNearbyMatch = { line: number; ledgerDate: string };
 type SimplefinDestinationMatch = { accountId: string; lines: number[]; nearby?: SimplefinNearbyMatch[] };

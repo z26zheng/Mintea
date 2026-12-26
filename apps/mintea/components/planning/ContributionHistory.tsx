@@ -223,11 +223,23 @@ function UndoContribution({ name, savedCents, amount, dueDate, recorded, toggle,
   const [review, setReview] = useState<{ sessionScope: object } | null>(null);
   const selected = review?.sessionScope === sessionScope ? review : null;
   const current = useRef<object | null>(null);
+  const mountedScope = useRef<object | null>(null);
   const trigger = useRef<View>(null);
   useLayoutEffect(() => {
-    current.current = selected;
-    return () => { current.current = null; };
-  }, [selected]);
+    mountedScope.current = sessionScope;
+    // Activity can reconnect with its previous state. Require a fresh Undo review.
+    setReview(null);
+    return () => {
+      mountedScope.current = null;
+      current.current = null;
+    };
+  }, [sessionScope]);
+  function open() {
+    if (mountedScope.current !== sessionScope || current.current) return;
+    const next = { sessionScope };
+    current.current = next;
+    setReview(next);
+  }
   function close(confirm: boolean) {
     if (!selected || current.current !== selected) return;
     current.current = null;
@@ -240,7 +252,7 @@ function UndoContribution({ name, savedCents, amount, dueDate, recorded, toggle,
     <>
       <Button ref={trigger} label={`Undo ${contribution}`} variant="ghost"
         accessibilityLabel={`Undo ${formattedAmount} ${contribution} to ${name}${dueDate ? ` for ${dueDate}` : ''}`}
-        onPress={() => setReview({ sessionScope })} />
+        onPress={open} />
       {selected ? <>
         <DialogFocusReturn fallback={trigger} section={toggle} />
         <BudgetDialog title={`Undo ${contribution}?`} subtitle={name} close={() => close(false)}>

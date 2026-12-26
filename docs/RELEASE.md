@@ -8,9 +8,9 @@ its current state. The owner authorizes the [upgrade or retry](#start-the-initia
 after checking recovery. Normal main deployments resume automatically while
 the backend records a published revision.
 Vercel’s Git build can start before GitHub Actions finishes.
-The current candidate requires contract `20261226102500` and the exact build
-revision on the schema and Edge Functions. A clean database has 266 migration
-records. A project with the [Family preview](#family-preview-history) has 269.
+The current candidate requires contract `20261226130500` and the exact build
+revision on the schema and Edge Functions. A clean database has 268 migration
+records. A project with the [Family preview](#family-preview-history) has 271.
 
 ## Backend deployment credentials
 
@@ -200,7 +200,7 @@ corrupt file and a revoked Storage grant.
 
 The final restore checks the owner's Auth identity link, owner and Family
 visibility, denial for an unrelated reader and the bytes behind the Storage
-metadata. The upgrade to 269 records must preserve the original migration
+metadata. The upgrade to 271 records must preserve the original migration
 versions, names and SQL. Each fixture migration uses one statement array
 entry containing the full SQL file. Use the CLI rehearsal to check its own
 statement splitting. The test discards both clusters, files, archives and
@@ -520,7 +520,18 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    confirm the exact result after the assignment disappears. Another worker,
    a changed offer, a closed request or expired permission must yield no
    confirmation. An ended shift must deny the check.
-   Require `20261226102500` and a cleared deployment revision before
+   After `20261226102500`, apply the
+   [SimpleFIN posting review](../supabase/migrations/20261226113000_review_simplefin_posting_receipts.sql).
+   This retires SimpleFIN imports through the older statement function.
+   Keep the connection feature gated until both the worker and the client
+   use source-specific review IDs. Clear any older open preview before
+   testing the new flow. Verify that approved file formats still work.
+   After `20261226113000`, apply the
+   [SimpleFIN receipt check](../supabase/migrations/20261226130500_check_simplefin_import_receipt.sql).
+   Check the original count from a second request in the same session.
+   Earlier saves lack a destination visibility record and still require
+   the original review for exact replay.
+   Require `20261226130500` and a cleared deployment revision before
    deploying workers. Check the authenticated transaction read, hide
    and Undo operations and the purchase-only APIs for installed clients.
    Confirm that private receipt metadata stays inaccessible. Check that an imported refund and a
@@ -689,7 +700,10 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    corrections and chronological Activity, including the split purchase
    time field.
    It checks the SimpleFIN storage permissions, household cleanup triggers
-   and service-only connection RPC. It verifies the private credit journal
+   and service-only connection RPC. The posting check verifies the private
+   tables, service-only preview, authenticated import and retirement of
+   the old SimpleFIN path. It also checks the authenticated receipt lookup
+   and destination permissions. It verifies the private credit journal
    and its authenticated review date functions. The statement gate checks
    the caller-rights import RPC and its reader-scoped receipt storage.
    The authorization gate checks receipt storage, worker permissions,
@@ -731,7 +745,7 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    The readiness probe checks the anonymous version RPC before and after
    15 Edge preflights, including
    `simplefin-connect`. Each result must equal
-   `20261226102500@<full commit SHA>` for the exact build.
+   `20261226130500@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait
@@ -777,10 +791,15 @@ require separate verification.
 
 ## Rehearsal and verification
 
-The latest local rehearsal applied 266 migrations on a clean database.
+The latest local rehearsal applied 268 migrations on a clean database.
 The encrypted restore test recovered a fictional 22-record Family installation
-in a separate cluster and upgraded it to 269 records. All 32 PostgreSQL and PostgREST ledger
-checks passed. The cases include provider approval expiring under lock,
+in a separate cluster and upgraded it to 271 records. All 34 PostgreSQL
+and PostgREST ledger checks passed. Two clients tried to save the same
+SimpleFIN posting to different destinations. One import committed and
+its original request recovered the result after a lost reply. A concurrent
+receipt check waited for the save and confirmed its original row count.
+A different session or changed destination visibility withheld the result.
+Other cases include provider approval expiring under lock,
 a final charge checked and renamed in another session, rejected recurring
 or pre-cancellation edits, a stale duplicate check and concurrent attempts to undo one scheduled
 deposit after a lost reply. The deletion suite verified six scenarios.
@@ -1271,11 +1290,36 @@ signed-in requests to check access and recovery.
   again at save and ensure only the approved rows reach Activity, with the
   recorded account balance and balance history intact. Family members with
   access to a shared destination can see the saved rows. If the save reply is
-  lost, check the same review for imported rows while it remains open. If the
-  preview cleared, check Activity before starting another review.
+  lost, check the same review for imported rows while it remains open.
+- Interrupt a save by hiding the tab or backgrounding the app. Return
+  to the open Import screen and choose **Check import receipt**. Verify
+  the preview disappeared and the request returns only the original count,
+  with no new import, balance change or provider call. Check while the save
+  holds its lock, then release it. Confirm that another session, revoked
+  membership, changed visibility or a hidden destination withholds the count.
+  A missing receipt leaves the save uncertain. Check Activity before retrying.
+  Closing Import, switching users or changing households must clear the
+  in-memory request ID. Late replies must stay out of the next screen.
+- Try another source’s review ID, a different session, a changed reporting
+  timezone, an expired preview and the previous statement function.
+  Each must reject a new SimpleFIN import. Refresh successfully and verify
+  that the earlier preview no longer authorizes new rows.
+- Save the same posting concurrently to two destinations. Verify a single
+  entry, then edit, split or delete it and refresh. Verify the same source
+  posting stays excluded. Change the provider posting time, amount, currency
+  or displayed description with the same provider IDs. Confirm that the
+  change is flagged and cannot be forced through as a new posting.
+  In a fresh preview, change only the reporting time zone so an unchanged
+  posting moves across midnight. Verify it remains an exact match and
+  that the reviewed date cannot be replaced with the previous local date.
+  For an earlier import without a receipt, check an adjacent-day payee
+  against an unrelated charge for the same amount on the original date.
+  The matching payee should be the possible duplicate.
 - Open **Forget SimpleFIN connection** and try **Keep connection** before
   confirming **Forget connection**. Verify that confirmation removes saved
-  access from Mintea and preserves imported rows. After a lost reply, use
+  access and preview references from Mintea and preserves imported rows
+  and private posting receipts. Verify that ending the importing reader’s
+  membership clears their receipts. After a lost reply, use
   **Check connection** to verify the result. Revoke provider access separately
   in SimpleFIN. [Privacy worksheet](store/privacy-worksheet.md)
 - Before enabling SimpleFIN for a distributed build, verify provider terms,

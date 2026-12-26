@@ -15,6 +15,7 @@ export type GuideTopic = {
 };
 
 const bankCoverageHelp = 'When Mintea’s support address is configured, Settings → Banks → Can’t find your bank? offers Prepare bank coverage email. Fill in the institution’s public name, country or market, and account type in your email app. Review the draft before sending and leave out personal financial details.';
+const simplefinReceiptPrivacy = 'For each posting you import, Mintea keeps a private receipt with comparison references for the source, posting and reported details. It also records which Mintea account received the transaction and links to the saved entry while it exists. The receipt stays after you delete the transaction or forget the connection. Mintea removes the receipt when your membership in that household ends, including when you delete your Mintea account.';
 
 const help: readonly GuideTopic[] = [
   {
@@ -52,11 +53,16 @@ const help: readonly GuideTopic[] = [
   {
     id: 'simplefin', group: 'Getting started', title: 'Can I use another service if Plaid misses my bank?',
     aliases: 'simple fin simplefin bridge bank feed alternate bank connector other bank provider',
-    exactAliases: ['simplefin', 'simplefin bridge'],
+    exactAliases: ['simplefin', 'simplefin bridge', 'simplefin already imported', 'simplefin changed transaction',
+      'simplefin duplicate transaction', 'simplefin import receipt', 'check import receipt', 'simplefin import interrupted'],
     paragraphs: [
       'Bank coverage varies. Statement files are free to import. SimpleFIN Bridge is a separate paid service. Existing subscribers can open SimpleFIN in Import where available.',
-      'Add your own manual bank or card account first. Paste a one-time setup token from SimpleFIN. Never enter your bank password here. Request a preview to see up to 30 days of posted transactions. You can refresh once an hour.',
-      'Review each source and destination. Importing keeps your manual balance unchanged. Leaving Import or switching apps clears the preview. To remove saved access, choose Forget SimpleFIN connection in Import and revoke access in SimpleFIN.',
+      'Paste a one-time setup token from SimpleFIN. Never enter your bank password here. Request a preview to see posted transactions from today and the previous 29 days in your household’s reporting time zone. You can refresh once an hour. An interrupted refresh still uses that hour’s attempt.',
+      'Choose a manual bank or card account you own in the same currency, or add one from the preview. Review each source and destination before you import. Update your manual balance separately in Accounts.',
+      'Mintea keeps a private import receipt for each saved posting. If the same posting comes back, Mintea skips it even if you edited, moved, split or deleted the transaction, or choose a different destination. Review possible matches in Activity before including them.',
+      'If SimpleFIN sends the same posting with a different date, amount, currency or description, Mintea flags it as changed and skips it. Compare SimpleFIN with Activity and make any confirmed correction manually.',
+      'If a save is interrupted and the preview disappears, stay in Import and choose Check import receipt. This shows how many transactions Mintea originally saved without adding rows or contacting your bank. If you closed Import or the check can’t confirm a save, check Activity before trying again.',
+      'Leaving Import or switching apps clears the preview. To remove saved access, choose Forget SimpleFIN connection in Import and revoke access in SimpleFIN. Your imported transactions and private import receipts stay in Mintea.',
     ], command: 'import',
   },
   {
@@ -428,8 +434,12 @@ const privacy: readonly GuideTopic[] = [
     aliases: 'simple fin setup token encrypted credential import disconnect revoke',
     paragraphs: [
       'If SimpleFIN Bridge is available to you, Mintea exchanges your one-time setup token for read-only access and stores the resulting credential encrypted on its server. The connection belongs to you in your current household.',
-      'When you request a preview, Mintea receives account names, currencies, balances and posted transaction details from SimpleFIN. Its server uses provider identifiers to process the response. Mintea holds the preview temporarily and clears it when you leave Import or switch apps. Transactions you confirm are saved to the selected Mintea account. People with access to a shared account can see them there.',
-      'Forget the connection in Import to remove the saved credential from Mintea. Leaving your current household or deleting your account also removes it. Revoke access separately in SimpleFIN. After you forget the connection, imported transactions stay in Activity.',
+      'When you request a preview, Mintea receives account names, currencies, balances and posted transaction details. Its server turns SimpleFIN connection, account and transaction identifiers into comparison references. The raw identifiers stay out of the app preview and Mintea’s import receipts.',
+      'Mintea clears the preview from the app when you leave Import, switch apps or change access. A preview can authorize new imports for up to two hours. Expired preview references can stay on the server until a newer preview replaces them or you remove the connection.',
+      'Transactions you confirm are saved to the selected Mintea account. People with access to a shared account can see them there.',
+      simplefinReceiptPrivacy,
+      'After an interrupted save, the open Import screen can keep a request ID in memory to check the original count. Closing Import, switching users or changing households clears that ID. Mintea verifies the original session and your access to the destination before showing a count.',
+      'Forget the connection in Import to remove the saved credential and preview references from Mintea. Leaving your current household or deleting your account also removes them. Revoke access separately in SimpleFIN. Imported transactions stay in Activity when you forget the connection.',
     ],
   },
   {
@@ -526,14 +536,15 @@ const connectionManagementGuides = {
     ] };
     if (entry.id === 'simplefin') return { ...entry, title: 'How do I manage existing SimpleFIN access?', paragraphs: [
       'Statement files are free to import. To check saved SimpleFIN access, open Import and choose Manage SimpleFIN connection.',
-      'Choose Forget SimpleFIN connection to remove access from Mintea, then revoke access separately in SimpleFIN.',
+      'Choose Forget SimpleFIN connection to remove access from Mintea, then revoke access separately in SimpleFIN. Your imported transactions and private import receipts stay in Mintea.',
     ] };
     return entry;
   }),
   privacy: privacy.map((entry) => entry.id === 'simplefin-data' ? { ...entry, paragraphs: [
     'Any saved SimpleFIN connection belongs to you in your current household. Mintea stores its read-only credential encrypted on the server.',
     'Previously imported transactions stay in the selected Mintea account. People with access to a shared account can see transactions saved there.',
-    'Open Manage SimpleFIN connection in Import to check or forget access. Leaving your current household or deleting your account also removes the saved credential. Revoke access separately in SimpleFIN.',
+    simplefinReceiptPrivacy,
+    'Open Manage SimpleFIN connection in Import to check or forget access. Forget removes the saved credential and any server preview references. Leaving your current household or deleting your account also removes them. Revoke access separately in SimpleFIN.',
   ] } : entry),
 };
 const normalize = (value: string) => value.toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '')

@@ -160,7 +160,7 @@ async function collectPostings({ accountId, positiveAmount, firstDate, throughDa
         if (!amountCents) fail('invalid_response');
         if (postings.length === maximumPostings) fail('too_large');
         const description = entry.description.replace(/\p{Cf}/gu, '').trim()
-          .replace(/(?:\p{Nd}[./\p{Zs}\u2010-\u2015-]*){6,}\p{Nd}/gu, '••••');
+          .replace(/(?:\p{Nd}[./\p{Zs}\p{Dash}]*){6,}\p{Nd}/gu, '••••');
         if (!description) fail('invalid_response');
         postings.push({ id: entry.id, date: entry.date, amountCents, currency: 'USD', description, posted: true });
       }
@@ -173,14 +173,13 @@ async function collectPostings({ accountId, positiveAmount, firstDate, throughDa
 }
 
 async function withTellerAccount<T>({ accountId, institutionId, enrollmentId, transport, signal, timeoutMs = 15_000 }: AccountOptions,
-  useAccount: (read: ReadJson, transactionsUrl: URL) => T | Promise<T>): Promise<T> {
+  useAccount: (read: ReadJson, account: Record<string, unknown>) => T | Promise<T>): Promise<T> {
   if (![accountId, institutionId, enrollmentId].every(validId) || typeof transport !== 'function' ||
       !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 60_000) fail('invalid_request');
   if (signal?.aborted) fail('cancelled');
   const deadline = new AbortController();
   const scope = signal ? AbortSignal.any([signal, deadline.signal]) : deadline.signal;
   const accountUrl = new URL(`/accounts/${accountId}`, origin);
-  const transactionsUrl = new URL(`/accounts/${accountId}/transactions`, origin);
   let bytes = 0;
   const read: ReadJson = (url) => readJson(transport, url, scope, (count) => {
     bytes += count;
@@ -190,10 +189,10 @@ async function withTellerAccount<T>({ accountId, institutionId, enrollmentId, tr
     const account = object(await read(accountUrl));
     if (!account || account.id !== accountId || account.enrollment_id !== enrollmentId ||
         object(account.institution)?.id !== institutionId || account.currency !== 'USD' || account.status !== 'open' ||
-        account.type !== 'depository' || account.subtype !== 'checking' || object(account.links)?.transactions !== transactionsUrl.href) {
+        account.type !== 'depository' || account.subtype !== 'checking') {
       fail('account_changed');
     }
-    return useAccount(read, transactionsUrl);
+    return useAccount(read, account);
   }
 
   let stop!: () => void;
@@ -221,8 +220,12 @@ export function verifyTellerAccount(options: AccountOptions): Promise<void> {
 /** Traverse the bounded window as observed. The caller supplies the trusted reporting day. */
 export async function readTellerPostedTransactions(options: Options) {
   const request = { ...options };
-  const { firstDate, throughDate, reportingDay, positiveAmount, pageSize = 100 } = request;
+  const { accountId, firstDate, throughDate, reportingDay, positiveAmount, pageSize = 100 } = request;
   if (!validWindow(firstDate, throughDate, reportingDay) || (positiveAmount !== 'inflow' && positiveAmount !== 'outflow') ||
       !Number.isSafeInteger(pageSize) || pageSize < 1 || pageSize > 100) fail('invalid_request');
-  return withTellerAccount(request, (read, transactionsUrl) => collectPostings(request, read, transactionsUrl));
+  return withTellerAccount(request, (read, account) => {
+    const transactionsUrl = new URL(`/accounts/${accountId}/transactions`, origin);
+    if (object(account.links)?.transactions !== transactionsUrl.href) fail('account_changed');
+    return collectPostings(request, read, transactionsUrl);
+  });
 }

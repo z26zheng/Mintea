@@ -7,6 +7,8 @@ import ts from 'typescript';
 import * as reviewHelpers from '../apps/mintea/lib/deletionReview.ts';
 import * as requestDeadline from '../apps/mintea/lib/requestDeadline.ts';
 import * as mutations from '../apps/mintea/components/settings/settingsMutations.ts';
+import { createModalRouteFocus, focusReturnedControl, modalRouteName } from '../apps/mintea/lib/modalRouteFocus.ts';
+import { keyboardFocus } from './support/keyboardFocus.mjs';
 
 function compile(path) {
   const source = readFileSync(new URL(path, import.meta.url), 'utf8');
@@ -38,6 +40,7 @@ function deletionScreen({ resume, initial = preview, platform = 'web', profile =
   const finishes = [];
   const cleanupMarkers = [];
   const destinations = [];
+  const routeOpeners = [];
   const replies = [];
   const profileReads = [];
   let sessionScope = {};
@@ -126,6 +129,10 @@ function deletionScreen({ resume, initial = preview, platform = 'web', profile =
     '../../lib/auth': { useAuth: () => ({ client, session, sessionScope, signOut: async () => { finishes.push('sign-out'); } }) },
     '../../lib/deletionReview': reviewHelpers,
     '../../lib/requestDeadline': requestDeadline,
+    '../../lib/routeModal': { useRouteModal: () => (destination, opener, fallback) => {
+      destinations.push(destination);
+      routeOpeners.push({ destination, opener, fallback });
+    } },
     '../../lib/useDismiss': { useDismiss: () => () => {} },
     '../../lib/usePlanningWorkspace': {
       rememberDevicePlanCleanup: async (user, household) => {
@@ -162,7 +169,7 @@ function deletionScreen({ resume, initial = preview, platform = 'web', profile =
       (typeof match === 'function' ? match(item.props) : !match || item.props.label === match))?.props;
   }
   return {
-    cache, requests, finishes, replies, destinations, profileReads, cleanupMarkers,
+    cache, requests, finishes, replies, destinations, routeOpeners, profileReads, cleanupMarkers,
     render, setPreview(next) { currentPreview = next; },
     setDeleteReply(next) { deleteReply = next; },
     setProfileReply(next) { profileReply = next; },
@@ -214,6 +221,49 @@ test('repeated review failures offer deletion help with no private route paramet
   assert.deepEqual(screen.writes, []);
 });
 
+for (const [label, destination, detailRouteName, blockedReason, changedBlocker] of [
+  ['Get help with deletion', '/delete-account', 'delete-account', 'household-review', null],
+  ['Open Credit center', '/credit', 'credit', 'credit-session', 'last-owner'],
+  ['Open Credit center', '/credit', 'credit', null, 'last-owner'],
+  ['Manage family', '/family', 'family/index', 'last-owner', null],
+  ['Export first', '/export', 'export/index', null, 'last-owner'],
+]) {
+  test(`Back from ${label} (${blockedReason ?? 'ready'}) restores the opener or the review title`, async () => {
+    for (const openerStillPresent of [true, false]) {
+      const screen = deletionScreen({ initial: { ...preview, blockedReason } });
+      screen.render();
+      await screen.read();
+      const find = screen.render();
+      const { document, Control } = keyboardFocus();
+      const opener = new Control();
+      const title = new Control();
+      const button = find('Button', label);
+      if (button.ref) button.ref.current = opener;
+      find('ModalHeader').titleRef.current = title;
+      button.onPress();
+      assert.deepEqual(screen.destinations, [destination]);
+      assert.equal(screen.routeOpeners.length, 1);
+      const targets = screen.routeOpeners[0];
+      assert.equal(targets.opener, opener);
+      const review = { name: 'security/delete-account', key: 'deletion-review' };
+      const reviewRoute = { routes: [review] };
+      const focus = createModalRouteFocus();
+      focus.arm(reviewRoute, review.key, '/security/delete-account', { name: modalRouteName(targets.destination) }, targets);
+      focus.observe({ routes: [review, { name: detailRouteName, key: 'detail' }], index: 1 });
+      if (!openerStillPresent) {
+        screen.setPreview({ ...preview, blockedReason: changedBlocker });
+        await screen.refresh();
+        assert.equal(screen.render()('Button', label), undefined);
+        opener.isConnected = false;
+      }
+      focus.observe(reviewRoute);
+      assert.equal(focusReturnedControl(focus.pending()?.focus, document), 'focused');
+      assert.equal(document.activeElement, openerStillPresent ? opener : title);
+      assert.deepEqual(screen.writes, []);
+    }
+  });
+}
+
 test('the totals offer relevant review links and leaving clears typed consent', async () => {
   const screen = deletionScreen();
   screen.render();
@@ -231,6 +281,7 @@ test('the totals offer relevant review links and leaving clears typed consent', 
   screen.render()('Button', 'View bank connections').onPress();
   assert.deepEqual(screen.destinations, ['/(tabs)/accounts',
     { pathname: '/(tabs)/settings', params: { section: 'banks', task: 'connections' } }]);
+  assert.deepEqual(screen.routeOpeners, []);
 });
 
 test('leaving for Credit or Export also retires consent before navigation', async () => {

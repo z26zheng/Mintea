@@ -35,6 +35,29 @@ accounts, Plaid may still recognize a previous profile. If you have no
 bank connected, choose **Use a different Plaid profile** during setup.
 Enter the phone number for that profile. Your Mintea sign-in stays the same.
 
+**Where are my subscriptions?** Choose **Subscriptions** in Search.
+The link opens that section in Bills, even when you need to sign in first.
+Search **Active** or **Ended** by name or account. With two or more
+active schedules, **Highest charge** sorts the next charges within each
+currency. To follow up on a cancellation or negotiation, search for
+“check the status of my cancellation request” and open **Bill requests**.
+[Subscription review](roadmap/P4-recurring-bills.md)
+
+**What changed in my spending?** In a personal report with two complete
+periods, choose **Explain spending change**. Check which categories
+contributed to the difference and open the posted entries from either
+period. [Comparing periods](roadmap/P2-reports.md#coverage-and-comparisons)
+
+**Can I be over budget with money left this month?** A category can be
+over its limit while the monthly cap still has room. Overview now counts
+the categories over their limits. Open Budget to check each one. In the
+sample household, the overage stays beside the category after you finish
+editing. [Monthly budgeting](roadmap/P3-budgeting.md)
+
+**Can I use the keyboard?** The search field and Clear button show
+focus independently. When you load another page in Activity, focus
+follows the new transactions unless you have already moved elsewhere.
+
 **How do I find help quickly?** Try “cancel my Netflix subscription,”
 “negotiate my internet bill” or “what’s my credit score” in Search or
 Help. These open guides. Opening a guide never contacts a biller or
@@ -48,11 +71,14 @@ the payment to its withdrawal in Activity when both appear. Import
 a new file for each month. [Apple Card guide](roadmap/P8-connectivity.md#apple-card-monthly-csv)
 
 **Do I have to connect a bank?** You can use **Skip for now** at the
-top of the setup card on a phone. Use **Show account setup** to come
-back. Manual balances and file imports remain available. With a linked
+top of the setup card on a phone. **Show account setup** stays above
+Budget so you can come back. Manual balances and file imports remain available. With a linked
 account and no activity, Home offers **Import transactions**. Check the
 last sync before importing the same dates. When the only account was
 removed, **Review removed accounts** opens the recovery dialog.
+If the accounts are hidden, **Review accounts** opens the existing list.
+The cash forecast starts in an available account currency and respects
+a currency you choose.
 
 **Why can’t I choose my account?** For a bank or card statement, Mintea
 shows accounts with the right currency and account type. If none match,
@@ -68,7 +94,9 @@ even when the history is long. If it’s the same deposit, skip that due date.
 
 **Can I check my statement while entering a credit score?** On the web,
 switch tabs briefly and come back within two minutes. Mintea checks
-your access and history before showing unfinished fields again. Reloading
+your access and history before showing unfinished fields again. Each
+score with a prior entry shows the point change and the earlier score
+and date for that bureau and model. Reloading
 or switching accounts clears them. **Today** updates with the reporting
 time zone while the editor keeps your chosen date. [Credit center](CREDIT_CENTER.md)
 
@@ -356,9 +384,24 @@ and who can see the account before importing. A CSV with a pending or
 currency warning above a recognizable header requires a fresh export.
 [Statement import](roadmap/P8-connectivity.md#review-a-bank-statement)
 
-The release contains 266 migrations plus three earlier records on a Family
+**Keep bank imports unique.** A [SimpleFIN review](roadmap/P8-connectivity.md#preview-through-simplefin-bridge)
+can approve new transactions for up to two hours. Private receipts prevent
+a second import of a saved posting, including after an edit or deletion.
+If the bank changes the date, amount, currency or displayed description,
+compare the change with Activity before correcting the saved transaction.
+Older imports without receipts still rely on transaction matching.
+If your preview closes during a save, choose **Check import receipt**
+in the open Import screen. The original session can check the count
+without contacting the bank. If the result is unclear, check Activity
+before importing again.
+The [Teller rehearsal](roadmap/P8-connectivity.md) now separates preview,
+confirmation and read-only recovery. It uses fictional responses.
+
+The release contains 268 migrations plus three earlier records on a Family
 preview installation. A separate local database restored an encrypted
-22-record Family fixture and upgraded it to 269 records. The previous PostgreSQL 17.12 rehearsal reached 262 records. It preserved balances, transactions, property
+22-record Family fixture and upgraded it to 271 records. The local checks
+passed 34 ledger and six account-deletion scenarios. The previous PostgreSQL
+17.12 rehearsal reached 262 records. It preserved balances, transactions, property
 details, household membership and Family history. The earlier 258-migration
 rehearsal passed 25 schema checks, 29 ledger checks and 61 local API scenarios.
 In WebKit, retrying a lost upload reply reused its original request. A
@@ -440,7 +483,7 @@ before release. Physical testing is deferred.
 | [P5 · Goals](roadmap/P5-goals.md) | Private or shared goals, linked balances, deadline pacing, interrupted save recovery, due-date checks, contribution receipts and reviewed Undo of the latest eligible private manual or planned contribution, private transfer receipts and debt strategy comparisons. Test-only automated schedules use synthetic accounts | Reconcile linked savings across institutions. External Dwolla Sandbox testing and all live transfer approvals remain pending. [Automated savings](AUTOMATED_SAVINGS.md) |
 | [P6 · Households](roadmap/P6-family-accounts.md) | Invitation review, roles, shared summaries, withdrawable reports, named readers for eligible bills, participant-only goals, assignments, attribution, reviewed readers on account creation, owner-only visibility history, private recovery of removed accounts and a two-step exit for eligible non-owners without dependent data | Account moves between populated households, ownership transfers and more history of shared changes |
 | [P7 · Investments](roadmap/P7-investments.md) | Manual positions, reviewed CSV, cross-account overlap and allocation comparisons, private open purchase lots, statement sales with reviewed lot reconciliation and gains where basis is known, private annual sales CSV, allocation, price and quantity changes, gains on positions with known basis, checked cash-flow history, Modified Dietz, time-weighted account returns with a manually entered benchmark, and a same-currency comparison of two accounts over common verified dates | Verify partial results and access changes. Verified quotes, fund contents, benchmark feeds and provider reconciliation |
-| [P8 · Connectivity](roadmap/P8-connectivity.md) | Plaid and manual entry, first-run CSV import, partial balance warnings, reviewed Apple Card CSV, OFX, QFX, QBO and CAMT.053 files, a gated on-demand SimpleFIN Bridge preview, opt-in category matching, masked account labels, a choice before sending flagged descriptions, protected drafts, validation of currency, split and transfer evidence, pending-match holds, late purchase, refund and card payment review with Undo, balance histories, resumable setup, paged sync, owner review of removed transfer entries, automatic recovery on eligible exact reposts and reviewed split corrections | Verify late postings and provider recovery in Plaid Sandbox. Keep SimpleFIN gated pending an approved test, then validate setup, preview, cooldown and revocation. Use the [institution snapshot](INSTITUTION_RELIABILITY.md) and missing-bank feedback to evaluate another automatic aggregator |
+| [P8 · Connectivity](roadmap/P8-connectivity.md) | Plaid and manual entry, first-run CSV import, partial balance warnings, reviewed Apple Card CSV, OFX, QFX, QBO and CAMT.053 files, a gated on-demand SimpleFIN Bridge preview with posting receipts, opt-in category matching, masked account labels, a choice before sending flagged descriptions, protected drafts, validation of currency, split and transfer evidence, pending-match holds, late purchase, refund and card payment review with Undo, balance histories, resumable setup, paged sync, owner review of removed transfer entries, automatic recovery on eligible exact reposts and reviewed split corrections | Verify late postings and provider recovery in Plaid Sandbox. Keep SimpleFIN gated pending an approved test, then validate setup, preview, cooldown and revocation. Use the [institution snapshot](INSTITUTION_RELIABILITY.md) and missing-bank feedback to evaluate another automatic aggregator |
 | [P9 · Planning and usability](roadmap/P9-advanced-planning.md) | Linked sample decisions with Back and focus recovery, reduced-motion scrolling, web pages loaded on demand with per-page recovery, responsive navigation, sign-in return to requested pages, keyboard search and a skip link, Settings with private draft search and conflict review, a configurable Overview with a per-reader detail switch, first-day history guidance and dated changes by account, cash-flow bars and the 30-day bill total by currency, weekly review, purchase tests with a daily shortfall breakdown and alternative amounts and dates against a minimum cash balance, a before-payday low balance, manual pay dates, explicit forecast omissions and custom cash cushions, unlinked bills in Weekly review even without a matching account, five local scenarios, native shortcuts and launcher widgets | Inspect widget links and locked-app behavior on hardware and test with assistive technology |
 | [P10 · Currency](roadmap/P10-multi-currency.md) | Optional current and recent net worth in 25 display currencies with source-history links and separate changes for original balances, exchange rates and newly represented accounts | Hosted rate imports, longer history, freshness monitoring and a household planning currency |
 | [P11 · Notifications](roadmap/P11-notifications.md) | Recipient-specific alerts that reconcile bank corrections on splits, private preferences, in-app budget deadlines, weekly review reminders, optional email with signed bounce and complaint handling, and separately authorized native push | Hosted schedule, real delivery and suppression checks, and consent on physical devices |
@@ -459,9 +502,11 @@ with one active receipt after a simulated HTTP 503.
 
 At `89ac1b18`, the Android 16 emulator read three prices while the
 test backend was unavailable. The first upload happened only after
-**Save receipt**. Retrying a lost reply left one attachment. Repeat
-the [photo-picker check](PRODUCT_REVIEW.md#current-release-candidate)
-on iOS and verify the gallery can reopen and read a saved picture.
+**Save receipt**. Retrying a lost reply left one attachment. The
+[iPhone simulator check](PRODUCT_REVIEW.md#current-release-candidate)
+at `077856b5` also read the same three prices from a saved picture
+without a new upload. The Play build checks now require camera and
+autofocus hardware to be optional for people who use file import.
 
 An earlier iPhone 17e simulator run checked local sign-in, reports and Apple
 Vision with synthetic receipts. An earlier Android run read a saved

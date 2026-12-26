@@ -24,7 +24,7 @@ function serviceSearch(text) {
       /^(?:freeze|unfreeze) credit(?: report)?$/.test(phrase) ||
       /^(?:credit|experian|equifax|transunion) (?:freeze|unfreeze)$/.test(phrase)) return protection;
 
-  const request = phrase.replace(/^(?:check |(?:what is )?status )/, '');
+  const request = phrase.replace(/^check /, '').replace(/^(?:what is |what s |whats )?status /, '');
   if (/^(?:bill|(?:subscription )?cancellation|(?:bill )?negotiation|cancel subscription) (?:requests?(?: status| history)?|status|history)$/.test(request)) {
     return billHistory;
   }

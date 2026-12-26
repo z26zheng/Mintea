@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { previewBankFeedFixture } from '../tests/fixtures/bank-feed/runner.ts';
 
 const core = new URL('../packages/core/src/', import.meta.url);
+const bankFeedFixtures = new URL('../tests/fixtures/bank-feed/', import.meta.url);
 const stale = { code: '40001' };
 const sharingChanged = { code: 'MT409' };
 
@@ -42,6 +44,17 @@ const fixtureSql = `
   create trigger qa_pause_move after update of account_id on public.transactions
     for each row when (old.account_id is distinct from new.account_id)
     execute function public.qa_pause_capture_visibility_change();
+
+  create trigger qa_pause_simplefin_save after insert on mintea_bridge.posting_imports
+    for each row execute function public.qa_pause_capture_visibility_change();
+
+  create function public.qa_expire_simplefin_refresh(p_connection_id uuid) returns void
+  language sql security definer set search_path = '' as $$
+    update mintea_bridge.connections set refresh_after = clock_timestamp()
+      where connection_id = p_connection_id and envelope is not null;
+  $$;
+  revoke all on function public.qa_expire_simplefin_refresh(uuid) from public, anon, authenticated, service_role;
+  grant execute on function public.qa_expire_simplefin_refresh(uuid) to service_role;
 
   create function public.qa_capture_visibility_lock_state() returns jsonb language sql as $$
     select coalesce((select jsonb_build_object('held', true, 'blocked', exists (
@@ -86,6 +99,8 @@ const fixtureSql = `
 
   ${assistedBillConfirmationFixtureSql()}
   ${savingsActivationFixtureSql()}
+  ${readFileSync(new URL('pilot.sql', bankFeedFixtures), 'utf8')}
+  ${readFileSync(new URL('postgrest.sql', bankFeedFixtures), 'utf8')}
 `;
 
 function resultData(result) {
@@ -1218,6 +1233,337 @@ async function checkSimplefinDestinationMatches({ client, readers, service, hous
   console.log('Passed SimpleFIN cross-account matching, per-account occurrences and reader isolation through PostgREST.');
 }
 
+async function checkSimplefinPostingReceipts({ client, readers, service, householdId, account, date, signal,
+  writeWhileChangingSharing, setGate, waitForLock, readEditor, saveEditor }) {
+  const { checkSimplefinImportReceipt, prepareCsvImport } = await import(new URL('db/import.ts', core));
+  const { applyReviewedTransactionAction } = await import(new URL('db/transactions.ts', core));
+  const owner = client(readers.owner);
+  const member = client(readers.member);
+  const scope = { p_owner: readers.owner.id, p_household: householdId, p_session: readers.owner.session, p_aal: 'aal1' };
+  const connectionAction = (action, connection = null, envelope = null) => service.rpc('simplefin_connection_action', {
+    ...scope, p_action: action, p_connection: connection, p_envelope: envelope, p_calendar: null,
+  }).abortSignal(signal).then(resultData);
+  const { connectionId } = await connectionAction('begin');
+  assert.ok(connectionId);
+  await connectionAction('finish', connectionId, 'v1:' + 'a'.repeat(16) + ':' + 'b'.repeat(64));
+
+  const digest = (...parts) => createHash('sha256').update(JSON.stringify(['mintea:simplefin:posting:v1', ...parts])).digest('hex');
+  const posting = (key, description, amountCents = -850) => ({ key, date, description, amountCents });
+  const source = (key, ...postings) => ({ key, postings });
+  async function stage(...sources) {
+    // Advance only the fixture cooldown. The real service RPC still verifies
+    // the session, current connection and calendar for every fictional read.
+    resultData(await service.rpc('qa_expire_simplefin_refresh', { p_connection_id: connectionId }).abortSignal(signal));
+    const { calendar } = await connectionAction('read', connectionId);
+    const accounts = sources.map(({ key, postings }) => {
+      const accountDigest = digest('fictional-bridge-connection', key);
+      return { currency: 'USD', source_digest: accountDigest,
+        postings: postings.map((row) => ({ posting_digest: digest(accountDigest, row.key), date: row.date,
+          posted: Date.parse(row.date + 'T12:00:00Z') / 1000,
+          amount_cents: row.amountCents, description: row.description })) };
+    });
+    const { reviewIds } = resultData(await service.rpc('stage_simplefin_posting_reviews', {
+      ...scope, p_connection: connectionId, p_calendar: calendar, p_accounts: accounts,
+    }).abortSignal(signal));
+    assert.equal(reviewIds.length, sources.length);
+    assert.ok(reviewIds.every(Boolean));
+    return sources.map(({ postings }, index) => ({ reviewId: reviewIds[index],
+      rows: postings.map(({ date, description, amountCents }, row) => ({ line: row + 2, date, description, amountCents })) }));
+  }
+
+  const statement = (destination, { reviewId, rows }) => ({ accountId: destination.id, currency: 'USD', rows,
+    bankStatement: { format: 'simplefin', readerId: readers.owner.id, requestId: randomUUID(), destination, simplefinReviewId: reviewId } });
+  const approval = (...lines) => ({ approved: lines, reviewedPossible: [], reviewedPending: [], overrides: [] });
+  const check = (input) => prepareCsvImport(owner, input, undefined, signal);
+  const checkReceipt = (who, input) => checkSimplefinImportReceipt(who, householdId, input.bankStatement.requestId, signal);
+  const entries = (who, accountId) => who.from('transactions').select('id,account_id,date,description,amount_cents,updated_at')
+    .eq('account_id', accountId).is('deleted_at', null).order('id').abortSignal(signal).then(resultData);
+
+  const visibilityDestination = await account(owner, householdId, 'Private SimpleFIN visibility fixture', 'private');
+  const [visibilityReview] = await stage(source('visibility', posting('purchase', 'Fictional purchase reviewed for a private account')));
+  const visibilityInput = statement(visibilityDestination, visibilityReview);
+  assert.deepEqual((await check(visibilityInput)).plan.toImport.map(({ line }) => line), [2]);
+  const visibilityRace = await writeWhileChangingSharing(visibilityDestination.id, 'family',
+    () => prepareCsvImport(owner, visibilityInput, approval(2), signal));
+  assert.match(visibilityRace.error?.message ?? '', /destination changed/i);
+  assert.deepEqual(await entries(owner, visibilityDestination.id), []);
+  assert.deepEqual(await entries(member, visibilityDestination.id), []);
+  console.log('Passed the concurrent Family visibility change during a reviewed SimpleFIN import.');
+
+  const firstDestination = await account(owner, householdId, 'Private SimpleFIN receipt fixture', 'private');
+  const secondDestination = await account(owner, householdId, 'Alternate SimpleFIN receipt destination', 'private');
+  const purchase = posting('first-purchase', 'Fictional SimpleFIN bakery');
+  const distinct = posting('second-purchase', purchase.description);
+  const independent = posting(purchase.key, 'Fictional SimpleFIN bookshop');
+  const [firstReview, otherSource] = await stage(source('checking', purchase), source('credit', independent));
+  const selected = statement(firstDestination, firstReview);
+  const competing = statement(secondDestination, firstReview);
+  for (const input of [selected, competing]) assert.deepEqual((await check(input)).plan.toImport.map(({ line }) => line), [2]);
+  const foreignReview = { ...selected, bankStatement: { ...selected.bankStatement, simplefinReviewId: otherSource.reviewId } };
+  await assert.rejects(check(foreignReview), /SimpleFIN preview or destination changed/);
+  assert.equal(await checkReceipt(owner, selected), null);
+
+  const lost = loseReply('import_reviewed_simplefin_statement');
+  await setGate(true);
+  const firstSave = prepareCsvImport(client(readers.owner, lost.adapt), selected, approval(2), signal)
+    .then((value) => ({ value }), (error) => ({ error }));
+  let secondSave;
+  try {
+    await waitForLock('held', 'The first SimpleFIN import did not hold its posting receipt');
+    secondSave = prepareCsvImport(client(readers.owner), competing, approval(2), signal)
+      .then((value) => ({ value }), (error) => ({ error }));
+    await waitForLock('blocked', 'The second SimpleFIN import did not wait for the first posting receipt');
+  } finally {
+    if (!signal.aborted) await setGate(false);
+  }
+  assert.ok((await firstSave).error);
+  assert.equal(lost.committed, true);
+  assert.equal(await checkReceipt(owner, selected), 1);
+  assert.equal(await checkReceipt(member, selected), null);
+  const concurrent = await secondSave;
+  assert.ifError(concurrent.error);
+  assert.equal(concurrent.value.changed, true);
+  assert.equal(concurrent.value.imported, 0);
+  assert.deepEqual(concurrent.value.plan.duplicates.map(({ line }) => line), [2]);
+  assert.equal(await checkReceipt(owner, competing), null);
+  assert.deepEqual(await entries(owner, secondDestination.id), []);
+  const savedRows = await entries(owner, firstDestination.id);
+  assert.equal(savedRows.length, 1);
+  const [saved] = savedRows;
+
+  const [combinedReview] = await stage(source('checking', purchase, distinct));
+  const combined = statement(firstDestination, combinedReview);
+  const duplicates = (result) => result.plan.duplicates.map(({ line }) => line);
+  const combinedPlan = await check(combined);
+  assert.deepEqual(duplicates(combinedPlan), [2]);
+  assert.deepEqual(combinedPlan.plan.toImport.map(({ line }) => line), [3]);
+  assert.deepEqual(combinedPlan.plan.possibleMatches, []);
+  assert.equal((await prepareCsvImport(owner, combined, approval(3), signal)).imported, 1);
+  const [removed] = (await entries(owner, firstDestination.id)).filter(({ id }) => id !== saved.id);
+  assert.ok(removed);
+  const revision = await readEditor(owner, saved.id);
+  const edited = await saveEditor(owner, revision, { description: 'Fictional owner edit to SimpleFIN bakery', amount_cents: -875 });
+  assert.equal(edited.transaction.amount_cents, -875);
+  await applyReviewedTransactionAction(owner, removed.id, { kind: 'remove', rows: [{ id: removed.id, updated_at: removed.updated_at }] });
+
+  const [refreshed, independentReview] = await stage(source('checking', purchase, distinct), source('credit', independent));
+  for (const destination of [firstDestination, secondDestination]) {
+    const result = await check(statement(destination, refreshed));
+    assert.deepEqual(duplicates(result), [2, 3]);
+    assert.deepEqual(result.plan.toImport, []);
+  }
+  const recovered = await prepareCsvImport(client(readers.owner), selected, undefined, signal);
+  assert.equal(recovered.statementSaved, true);
+  assert.equal(recovered.imported, 0);
+  assert.deepEqual(duplicates(recovered), [2]);
+  const replay = await prepareCsvImport(owner, selected, approval(2), signal);
+  assert.equal(replay.statementSaved, true);
+  assert.equal(replay.imported, 1);
+  assert.deepEqual((await entries(owner, firstDestination.id)).map(({ id, description, amount_cents }) => ({ id, description, amount_cents })),
+    [{ id: saved.id, description: edited.transaction.description, amount_cents: -875 }]);
+
+  // A provider may reuse a posting ID in another account. The independently
+  // staged source can post its own purchase despite the matching raw ID.
+  const independentInput = statement(secondDestination, independentReview);
+  assert.deepEqual((await check(independentInput)).plan.toImport.map(({ line }) => line), [2]);
+  assert.equal((await prepareCsvImport(owner, independentInput, approval(2), signal)).imported, 1);
+  assert.deepEqual((await entries(owner, secondDestination.id)).map(({ description }) => description), [independent.description]);
+
+  const [changedReview] = await stage(source('checking', { ...purchase, amountCents: -900 }, distinct));
+  const changedInput = statement(firstDestination, changedReview);
+  const changed = await check(changedInput);
+  assert.deepEqual(changed.plan.changedPostings.map(({ line }) => line), [2]);
+  assert.deepEqual(duplicates(changed), [3]);
+  assert.deepEqual(changed.plan.toImport, []);
+  const attempted = await prepareCsvImport(owner, changedInput, approval(2), signal);
+  assert.equal(attempted.imported, 0);
+  assert.equal(attempted.changed, true);
+  assert.deepEqual(await entries(member, firstDestination.id), []);
+  assert.deepEqual(await entries(member, secondDestination.id), []);
+
+  const overlapDestination = await account(owner, householdId, 'Private SimpleFIN overlap fixture', 'private');
+  const overlapDay = (offset) => new Date(Date.parse(date) + offset * 86_400_000).toISOString().slice(0, 10);
+  const earlierDay = overlapDay(-4);
+  const ledgerDay = overlapDay(-3);
+  const laterDay = overlapDay(-2);
+  const coffee = 'Fictional Coffee';
+  const renamedCoffee = 'Fictional Cafe Patio';
+  const plainId = '0017feed-0000-4000-8000-000000000002';
+  const ledgerCoffee = { household_id: householdId, account_id: overlapDestination.id, date: ledgerDay,
+    currency: 'USD', amount_cents: -850 };
+  resultData(await service.from('transactions').insert([
+    { ...ledgerCoffee, id: '0017feed-0000-4000-8000-000000000001', description: renamedCoffee, original_description: coffee },
+    { ...ledgerCoffee, id: plainId, description: coffee, original_description: null },
+  ]).abortSignal(signal));
+  const [priorityReview] = await stage(source('priority',
+    { ...posting('new-bakery', 'Fictional Bakery'), date: ledgerDay },
+    { ...posting('later-coffee', coffee), date: laterDay },
+    { ...posting('later-patio', renamedCoffee), date: laterDay },
+  ));
+  const priority = statement(overlapDestination, priorityReview);
+  const preferred = await check(priority);
+  assert.deepEqual(preferred.plan.possibleMatches.map(({ line }) => line), [3, 4]);
+  assert.deepEqual(preferred.plan.toImport.map(({ line }) => line), [2]);
+  const obsoleteSelection = await prepareCsvImport(owner, priority, { ...approval(4), reviewedPossible: [2, 3] }, signal);
+  assert.equal(obsoleteSelection.changed, true);
+  assert.equal(obsoleteSelection.imported, 0);
+  assert.equal((await entries(owner, overlapDestination.id)).length, 2);
+  const [overlapReview] = await stage(source('overlap',
+    { ...posting('later-renamed', renamedCoffee), date: laterDay },
+    { ...posting('earlier-coffee', coffee), date: earlierDay },
+    { ...posting('later-coffee', coffee), date: laterDay },
+    { ...posting('earlier-coffee-repeat', coffee), date: earlierDay },
+    { ...posting('same-day-coffee', coffee), date: ledgerDay },
+  ));
+  const overlap = statement(overlapDestination, overlapReview);
+  const assertOverlapLines = (result, possible, available) => {
+    assert.deepEqual(result.plan.possibleMatches.map(({ line }) => line), possible);
+    assert.deepEqual(result.plan.toImport.map(({ line }) => line), available);
+  };
+  // The earlier Coffee can use the plain row, leaving the renamed row for its later alias.
+  assertOverlapLines(await check({ ...overlap, rows: overlap.rows.slice(0, 3) }), [2, 3], [4]);
+  // Both earlier occurrences take precedence over a later line that appears first in the preview.
+  assertOverlapLines(await check({ ...overlap, rows: overlap.rows.slice(0, 4) }), [3, 5], [2, 4]);
+  assertOverlapLines(await check(overlap), [3, 6], [2, 4, 5]);
+
+  resultData(await service.from('transactions').update({ date: laterDay }).eq('id', plainId).abortSignal(signal));
+  const beforeOverlapApproval = await entries(owner, overlapDestination.id);
+  const staleOverlap = await prepareCsvImport(owner, overlap, { ...approval(2, 4, 5), reviewedPossible: [3, 6] }, signal);
+  assert.equal(staleOverlap.changed, true);
+  assert.equal(staleOverlap.imported, 0);
+  assert.equal(staleOverlap.statementSaved, false);
+  assertOverlapLines(staleOverlap, [4, 6], [2, 3, 5]);
+  assert.deepEqual(await entries(owner, overlapDestination.id), beforeOverlapApproval);
+
+  await setGate(true);
+  const savingOverlap = prepareCsvImport(owner, overlap, { ...approval(2, 3, 5), reviewedPossible: [4, 6] }, signal)
+    .then((value) => ({ value }), (error) => ({ error }));
+  let checkingOverlap;
+  try {
+    await waitForLock('held', 'The SimpleFIN import did not hold its overlap receipt');
+    checkingOverlap = checkReceipt(client(readers.owner), overlap).then((value) => ({ value }), (error) => ({ error }));
+    await waitForLock('blocked', 'The SimpleFIN receipt check did not wait for the in-flight import');
+  } finally {
+    if (!signal.aborted) await setGate(false);
+  }
+  const overlapOutcome = await savingOverlap;
+  assert.ifError(overlapOutcome.error);
+  const savedOverlap = overlapOutcome.value;
+  assert.equal(savedOverlap.changed, false);
+  assert.equal(savedOverlap.statementSaved, true);
+  assert.equal(savedOverlap.imported, 3);
+  const checkedOverlap = await checkingOverlap;
+  assert.ifError(checkedOverlap.error);
+  assert.equal(checkedOverlap.value, 3);
+  const originalIds = new Set(beforeOverlapApproval.map(({ id }) => id));
+  const added = (await entries(owner, overlapDestination.id)).filter(({ id }) => !originalIds.has(id));
+  assert.deepEqual(added.map(({ date, description, amount_cents }) => [date, description, amount_cents]).sort(),
+    [[earlierDay, coffee, -850], [earlierDay, coffee, -850], [laterDay, renamedCoffee, -850]]);
+  await connectionAction('forget', connectionId);
+  assert.equal(await checkReceipt(owner, selected), 1);
+  assert.equal(await checkReceipt(owner, overlap), 3);
+
+  console.log('Passed SimpleFIN source isolation, concurrent saves and receipt checks, lost reply recovery, replay, and one-to-one overlaps with stale approval rejection.');
+}
+
+async function checkTellerPilot({ client, readers, memberAgain, service, householdId, account, expense, signal, setGate, waitForLock }) {
+  const depositor = client(readers.member);
+  const destination = await account(depositor, householdId, 'Fictional Teller pilot destination', 'private');
+  const otherAccount = await account(depositor, householdId, 'Fictional Teller overlap account', 'private');
+  const connection = resultData(await service.rpc('qa_seed_teller_pilot', { p_account: destination.id }).abortSignal(signal));
+  assert.ok(connection);
+
+  const scope = { p_owner: readers.member.id, p_household: householdId, p_session: readers.member.session,
+    p_aal: 'aal1', p_connection: connection };
+  const rpc = (name, params, requestSignal = signal) => service.rpc(name, params).abortSignal(requestSignal);
+  const open = (requestSignal) => rpc('read_bank_feed_pilot', scope, requestSignal).then(resultData);
+  const check = (reviewId, reader = readers.member) => rpc('check_bank_feed_pilot_receipt', {
+    ...scope, p_owner: reader.id, p_session: reader.session, p_review: reviewId,
+  }).then(resultData);
+  const date = '2025-01-18';
+  const posting = (id, amountCents) => ({
+    id, date, amountCents, description: 'Fictional Teller purchase', currency: 'USD', posted: true,
+  });
+  const stage = (checkpoints, postings) => previewBankFeedFixture({
+    open,
+    async page({ checkpoint, pageCursor }) {
+      assert.equal(checkpoint, checkpoints.from);
+      assert.equal(pageCursor, null);
+      return { externalAccountId: 'fictional-teller-checking', currency: 'USD', pageCursor, complete: true,
+        checkpoint: checkpoints.to, startDate: date, throughDate: date, postings };
+    },
+    stage: ({ source, nextCheckpoint, startDate, throughDate, complete, postings: rows }, requestSignal) =>
+      rpc('stage_bank_feed_pilot', { ...scope, p_source: source, p_next_checkpoint: nextCheckpoint,
+        p_start_date: startDate, p_through_date: throughDate, p_complete: complete, p_postings: rows }, requestSignal).then(resultData),
+  }, { signal });
+  const confirm = async (reviewId, withheldReply) => {
+    const request = rpc('confirm_bank_feed_pilot', { ...scope, p_review: reviewId });
+    // Adapt only this PostgREST builder. The fixture's service JWT and Unix
+    // socket transport stay in place for both approvals.
+    if (withheldReply) request.fetch = withheldReply.adapt(request.fetch);
+    return request;
+  };
+  const entries = (who) => who.from('transactions').select('id,date,amount_cents,description')
+    .eq('account_id', destination.id).is('deleted_at', null).order('id').abortSignal(signal).then(resultData);
+
+  const first = await stage({ from: null, to: 'first-teller-checkpoint' }, [posting('one', -1650), posting('two', -1650)]);
+  assert.equal(first.kind, 'preview');
+  assert.deepEqual(first.rows.map(({ status }) => status), ['new', 'new']);
+  assert.equal(await check(first.reviewId), null);
+  const lost = loseReply('confirm_bank_feed_pilot');
+  await setGate(true);
+  const original = confirm(first.reviewId, lost);
+  let competing;
+  try {
+    await waitForLock('held', 'The first Teller approval did not hold its uncommitted receipt');
+    competing = confirm(first.reviewId);
+    await waitForLock('blocked', 'The competing Teller approval did not wait for the first write');
+  } finally {
+    if (!signal.aborted) await setGate(false);
+  }
+  assert.match((await original).error?.message ?? '', /Simulated lost reply/);
+  assert.equal(lost.committed, true);
+  assert.deepEqual(resultData(await competing), { inserted: 2, replayed: true });
+  assert.deepEqual(await check(first.reviewId), { inserted: 2 });
+  assert.equal((await open()).checkpoint, 'first-teller-checkpoint');
+  const saved = await entries(depositor);
+  assert.deepEqual(saved.map(({ amount_cents, description }) => [amount_cents, description]), [
+    [-1650, 'Fictional Teller purchase'], [-1650, 'Fictional Teller purchase'],
+  ]);
+
+  const existing = await expense(depositor, otherAccount, 'Fictional Teller overlap race ledger row', undefined, date);
+  const overlap = await stage({ from: 'first-teller-checkpoint', to: 'overlap-teller-checkpoint' }, [posting('overlap', -7813)]);
+  assert.equal(overlap.kind, 'preview');
+  assert.deepEqual(overlap.rows.map(({ status }) => status), ['new']);
+  await setGate(true);
+  const editing = service.from('transactions').update({ amount_cents: -7813 }).eq('id', existing.transaction_id)
+    .select('amount_cents').single().abortSignal(signal).then((result) => result);
+  let waiting;
+  try {
+    await waitForLock('held', 'The Teller overlap edit did not hold the ledger write');
+    waiting = confirm(overlap.reviewId);
+    await waitForLock('blocked', 'The Teller approval did not wait for the overlap edit');
+  } finally {
+    if (!signal.aborted) await setGate(false);
+  }
+  assert.deepEqual(resultData(await editing), { amount_cents: -7813 });
+  const rejected = await waiting;
+  assert.equal(rejected.error?.code, '40001');
+  assert.match(rejected.error.message, /may already be in the ledger/);
+  assert.deepEqual(await entries(depositor), saved);
+  assert.equal(await check(overlap.reviewId), null);
+  assert.equal((await open()).checkpoint, 'first-teller-checkpoint');
+
+  assert.equal(resultData(await rpc('revoke_bank_feed_pilot', scope)), true);
+  assert.equal((await confirm(first.reviewId)).error?.code, '40001');
+  assert.deepEqual(await check(first.reviewId, memberAgain), { inserted: 2 });
+  assert.equal(await check(overlap.reviewId, memberAgain), null);
+  assert.equal(await check(first.reviewId, readers.owner), null);
+  assert.deepEqual(await entries(depositor), saved);
+  assert.deepEqual(await entries(client(readers.owner)), []);
+  console.log('Passed competing Teller approvals, withheld reply, overlap during a ledger write, and receipt recovery after revocation.');
+}
+
 async function checkLedger({ client, readers, memberAgain, service }, signal) {
   const source = (path) => import(new URL(`db/${path}.ts`, core));
   const { unwrap } = await source('client');
@@ -1525,25 +1871,12 @@ async function checkLedger({ client, readers, memberAgain, service }, signal) {
   assert.deepEqual(resultData(await member.from('transactions').select('id').eq('id', held.id)), []);
   console.log('Passed rejection of a private purchase move after waiting for a concurrent Family sharing change.');
 
-  const { prepareCsvImport } = await source('import');
-  const bankDestination = await account(owner, householdId, 'Private statement fixture account', 'private');
-  const statementDescription = 'Fictional purchase reviewed for a private account';
-  const statement = {
-    accountId: bankDestination.id, currency: 'USD', rows: [{ line: 2, date, description: statementDescription, amountCents: -500 }],
-    bankStatement: { format: 'simplefin', readerId: readers.owner.id, requestId: randomUUID(), destination: bankDestination },
-  };
-  const statementPreview = await prepareCsvImport(owner, statement, undefined, signal);
-  assert.deepEqual(statementPreview.plan.toImport.map(({ line }) => line), [2]);
-  const statementRace = await writeWhileChangingSharing(bankDestination.id, 'family', () => prepareCsvImport(owner, statement, {
-    approved: [2], reviewedPossible: [], reviewedPending: [], overrides: [],
-  }, signal));
-  assert.match(statementRace.error?.message ?? '', /destination account changed/);
-  assert.deepEqual(await rowsNamed(statementDescription), []);
-  assert.deepEqual(resultData(await member.from('transactions').select('id').eq('description', statementDescription)), []);
-  console.log('Passed the concurrent Family visibility change during a reviewed SimpleFIN import.');
+  await checkSimplefinPostingReceipts({ client, readers, service, householdId, account, date, signal, writeWhileChangingSharing,
+    setGate: setVisibilityGate, waitForLock: waitForVisibilityLock, readEditor, saveEditor });
 
   // Parse a bank export locally. Only the reviewed ledger fields may leave
   // the device, including when the first successful POST loses its reply.
+  const { prepareCsvImport } = await source('import');
   const { parseCamtStatement } = await import(new URL('domain/camtStatement.ts', core));
   const { buildImportRows, detectColumns } = await import(new URL('domain/csvImport.ts', core));
   const camtAccount = await account(owner, householdId, 'Private XML statement fixture', 'private');
@@ -1759,6 +2092,8 @@ async function checkLedger({ client, readers, memberAgain, service }, signal) {
   await checkSimplefinDestinationMatches({ client, readers, service, householdId, outsiderHome, signal });
   await checkAppleCardImport({ client, readers, service, householdId, signal, writeWhileChangingSharing });
   await checkAssistedBillConfirmationDays({ client, readers, service, householdId, signal,
+    setGate: setVisibilityGate, waitForLock: waitForVisibilityLock });
+  await checkTellerPilot({ client, readers, memberAgain, service, householdId, account, expense, signal,
     setGate: setVisibilityGate, waitForLock: waitForVisibilityLock });
 }
 

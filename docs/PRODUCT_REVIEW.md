@@ -58,7 +58,37 @@ day and the latest day. The Overview shortcut for a December 29 bill
 moved focus to that date in the agenda. A failed sign-in link offered
 sign-in and an expired recovery link reached the reset form.
 
-The development build passed 32 PostgreSQL and PostgREST ledger checks and
+In the browser at 390 pixels, opening the November 24 Juniper Stream
+payment and returning restored the expanded subscription and keyboard focus.
+A second Experian FICO 8 entry for December 1 showed the saved 717 next
+to the proposed 724. **Back to draft** restored 724, the date, bureau
+and model, with focus in the score field. Profile offered both account
+actions. Signing out returned to an empty form. All data was fictional.
+
+On the Vercel preview of [#167](https://github.com/z26zheng/Mintea/pull/167),
+moving the fictional $86.42 Cove Market purchase to Groceries reduced the
+remaining budget from $868.32 to $781.90. Lowering the Groceries limit to
+$400 left $631.90 overall. Focus returned to **Edit Groceries limit**.
+Reopening Budget showed $429.58 of $400 and a colored meter. The $29.58
+overage was missing from the text. The new tests check the exact warning
+after returning, a zero limit, a limit equal to spending and the
+category count on both phones. The signed-in Overview tests cover a
+refund, an excluded category and an incomplete report.
+
+The candidate at `20261226130500` passed 34 local PostgreSQL and PostgREST
+ledger checks and six account-deletion checks. The clean database applied
+268 migrations. A separate cluster restored the encrypted 22-record Family
+fixture and upgraded it to 271 records. When two clients saved the same
+SimpleFIN posting to different accounts, only one save succeeded. The
+original request recovered the result after a lost response. A read-only
+receipt check waited for the save and returned its original count. The
+check withheld the count for another session or a visibility change. A later
+preview skipped the same posting after edits and deletion, and held
+changed bank details for manual review. A concurrent sharing change
+invalidated the original destination. These tests used synthetic bank data.
+[Import checks](RELEASE.md#simplefin-operator-checks)
+
+The previous build passed 32 PostgreSQL and PostgREST ledger checks and
 six account-deletion checks at contract `20261226102500`. A separate local
 cluster restored a fictional encrypted 22-record Family database and upgraded
 it to 269 records. The final charge
@@ -94,9 +124,24 @@ purchase from the file picker. The [three item prices](ANDROID_RECEIPTS.md#verif
 totaled $10.49. The local server refused requests throughout the scan
 and received no upload until **Save receipt**. It committed the first
 save and withheld the reply. The retry returned the same request and
-attachment. A later iPhone simulator run at `077856b5` reached the
-purchase and opened Photos, which remained on its loading screen.
-Repeat that run before relying on the latest iOS scan.
+attachment.
+
+On an iPhone 17e simulator running iOS 27, the Release build at
+`077856b5` opened the fictional receipt from Photos. A slow initial
+load and six default simulator pictures made the first attempts
+unreliable. The successful run selected the paper receipt, then blocked
+the test backend during recognition. Vision found $3.49, $4.75 and
+$2.25, totaling $10.49. It excluded $0.83 in tax and the $11.32 total.
+The first save committed and lost its reply. Retrying the same request
+left one receipt and one stored file. The gallery downloaded that file,
+and a second scan with the backend blocked returned the same three
+prices with no further upload. The split draft was discarded.
+
+This test isolates recognition from the network. During a separate run,
+the routine foreground access check fell inside the outage. Mintea hid
+the private screen until it could verify access. Both successful scans
+started with verified access and an image already on the device.
+The test used neither a physical camera nor a store-signed binary.
 
 A native photo test finished validating the main image at 29 seconds.
 A stalled preview crossed the original 30-second deadline. The image
@@ -1571,7 +1616,7 @@ purchases, accounts, email addresses and provider responses were fictional.
 
 | Task | Result with fictional data |
 |---|---|
-| Read a saved picture | On Android 16, the account owner opened a saved PNG on an unsplit purchase and chose **Read item prices on this device**. **Keep reviewing** retained three selected items after a close attempt. The calculator distributed $0.83 over $10.49 of items. The adjusted prices were $3.77, $5.12 and $2.43. The review grouped these into $3.77 and $7.55. After saving, the local database held one $11.32 parent, two matching parts and the same single attachment. Recheck saved pictures on iOS and physical hardware. |
+| Read a saved picture | On Android 16, the account owner opened a saved PNG on an unsplit purchase and chose **Read item prices on this device**. **Keep reviewing** retained three selected items after a close attempt. The calculator distributed $0.83 over $10.49 of items. The adjusted prices were $3.77, $5.12 and $2.43. The review grouped these into $3.77 and $7.55. After saving, the local database held one $11.32 parent, two matching parts and the same single attachment. The [iPhone simulator check](#current-release-candidate) covered reopening and scanning without saving a split. Physical camera checks remain open. |
 | Check the savings rate | With $92.99 of spending, an unclassified $1.13 refund was the only income. The review explained why the rate came to −8,129.2%. Moving the refund to Groceries left $91.86 of spending and no income. Net cash flow remained −$91.86. The explanation now said positive net income was needed. |
 | Reach Profile without scrolling the whole sidebar | At 1280 × 720 the desktop sidebar kept Search, Appearance and Profile visible around the navigation links. The links can scroll independently. |
 

@@ -262,6 +262,9 @@ export function NativeSampleHousehold({ configured, signedIn, authPending = fals
   const report = sampleCashFlow(rows);
   const plans = sampleSpending(rows, limits);
   const budget = budgetTotal(plans);
+  const overLimitCount = plans.filter(plan => plan.spentCents > plan.plannedCents).length;
+  const categoryWarning = overLimitCount === 0 ? '' : overLimitCount === 1
+    ? '1 category over its limit' : `${overLimitCount} categories over their limits`;
   const unplannedPurchase = purchase ? (
     <Button label="Review unplanned purchase" variant="secondary" className="self-start"
       onPress={() => inspect(purchase.id)} />
@@ -439,7 +442,10 @@ export function NativeSampleHousehold({ configured, signedIn, authPending = fals
                     <Text accessibilityRole="header" aria-level={2} className={`${title} px-2 pt-2`}>Try a change</Text>
                     {purchase ? <Task label="Categorize a purchase" description={`${purchase.name} · ${formatMoney(Math.abs(purchase.amountCents))}`}
                       icon="pricetag-outline" onPress={() => inspect(purchase.id)} /> : null}
-                    <Task label="Adjust a budget limit" description={`${formatMoney(Math.abs(budget.remainingCents))} ${budget.remainingCents < 0 ? 'over' : 'left in'} planned categories`}
+                    <Task label="Adjust a budget limit" description={[
+                      `${formatMoney(Math.abs(budget.remainingCents))} ${budget.remainingCents < 0 ? 'over' : 'left in'} planned categories`,
+                      categoryWarning,
+                    ].filter(Boolean).join(' · ')}
                       icon="pie-chart-outline" onPress={() => go('budget')} />
                     <Task label={activeBillTotal ? 'Mark a bill paid' : 'Review sample bills'}
                       description={activeBillTotal ? `${formatMoney(activeBillTotal)} still expected` : 'All sample bills are marked paid.'}
@@ -581,6 +587,7 @@ export function NativeSampleHousehold({ configured, signedIn, authPending = fals
             ) : page === 'budget' ? <>
               <View className="gap-3 rounded-[26px] bg-[#0B3D30] p-4">
                 <Figure compact={tight} label={budget.remainingCents < 0 ? 'Over planned limits' : 'Room in planned categories'} cents={Math.abs(budget.remainingCents)} />
+                {categoryWarning ? <Text className="text-sm font-semibold leading-5 text-orange-200">{categoryWarning}</Text> : null}
                 <Progress ratio={budget.spentShare ?? 0} dark tone={budget.status === 'over' ? 'amber' : 'pale'} />
                 <Text className="text-sm leading-5 text-mint-100">{sampleSpentAgainstLimit(budget.spentCents, budget.plannedCents)}</Text>
               </View>

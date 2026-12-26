@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import test from 'node:test';
 import { buildRecurringWorkspace, collectBillPayments } from '../packages/core/src/domain/recurring.ts';
-import { forecastCashAccountKey, forecastCashDrafts, forecastLimitations, forecastOverdueBills, forecastScope,
+import { forecastCashAccountKey, forecastCashDrafts, forecastLimitations, forecastOverdueBills, forecastScope, pooledForecastCurrencies,
   readPooledCashDraft, retainForecastCashDrafts, reviewCashBalance } from '../apps/mintea/components/planning/forecastScope.ts';
 import { accountAccessFingerprint } from '../apps/mintea/lib/accountAccess.ts';
 
@@ -41,6 +41,21 @@ const {
 } = await import(forecastUrl);
 const { observedCashActivity } = await import(forecastAdapterUrl);
 hooks.deregister();
+
+test('pooled cash defaults to an account currency while keeping profile and explicit choices available', () => {
+  const cad = { id: 'cad-cash', currency: 'CAD' };
+  const usd = { id: 'usd-cash', currency: 'USD' };
+  const eur = { id: 'eur-cash', currency: 'EUR' };
+  const initial = pooledForecastCurrencies('USD', [cad], ['EUR']);
+  assert.deepEqual(initial, { selection: 'CAD', options: ['CAD', 'EUR', 'USD'] });
+  assert.deepEqual(forecastScope([cad], null, initial.selection).scopedAccounts, [cad]);
+  assert.deepEqual(pooledForecastCurrencies('USD', [], ['EUR']), { selection: 'USD', options: ['EUR', 'USD'] });
+  assert.deepEqual(pooledForecastCurrencies('USD', [cad, usd], []), { selection: 'USD', options: ['CAD', 'USD'] });
+  assert.deepEqual(pooledForecastCurrencies('USD', [eur, cad], [], 'EUR'), { selection: 'EUR', options: ['CAD', 'EUR', 'USD'] });
+  assert.deepEqual(pooledForecastCurrencies('USD', [cad], [], 'USD'), { selection: 'USD', options: ['CAD', 'USD'] });
+  assert.deepEqual(pooledForecastCurrencies('USD', [cad], [], 'EUR'), { selection: 'EUR', options: ['CAD', 'EUR', 'USD'] });
+  assert.equal(forecastScope([cad, usd], cad.id, 'USD').currency, 'CAD');
+});
 
 test('everyday spending excludes an income correction on a bank split', () => {
   const scope = { householdId: 'home', accountIds: new Set(['cash']), currency: 'USD' };

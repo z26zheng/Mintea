@@ -245,8 +245,10 @@ Confirm which sign-in holds the shift before starting another one.
 A published offer, limitation or cancellation guide leaves your assignments.
 If the reply is lost, Mintea checks the original publication against the
 current result. **Check publication** repeats only this read. A connection
-error keeps the check available while your verified session is active.
-The desk never restores a draft once its assignment has changed.
+error or a first check that finds no result keeps the check available
+while your verified session is active. **Stop checking** leaves the
+publication unchanged and dismisses this lookup. A late response cannot
+reopen it. The desk never restores a draft once its assignment has changed.
 Only the exact publication under current permission confirms success.
 If the owner closed the request, staff access ended or the authorization
 changed, leave the result unconfirmed. Avoid calling the provider again

@@ -118,8 +118,8 @@ Deno.test('normalizes signed exact cents, timezone, pending, duplicate records a
     id: 'account-a', connectionId: 'connection-a', name: 'Checking ••••', currency: 'USD',
     balanceCents: -1234, availableBalanceCents: 2, balanceDate: '2026-03-08',
     transactions: [
-      { id: 'payment', date: '2026-03-08', amountCents: -301, description: 'Grocer' },
-      { id: 'deposit', date: '2026-03-08', amountCents: 1, description: 'Deposit' },
+      { id: 'payment', posted, date: '2026-03-08', amountCents: -301, description: 'Grocer' },
+      { id: 'deposit', posted, date: '2026-03-08', amountCents: 1, description: 'Deposit' },
     ],
   };
   equal(result, { accounts: [account, { ...account, connectionId: 'connection-b', transactions: [] }],

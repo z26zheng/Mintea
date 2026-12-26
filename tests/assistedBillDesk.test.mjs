@@ -318,7 +318,7 @@ test('staff can review a delayed offer and continue without replaying it', async
   assert.equal(view.screen().get('AssistedBillOffer'), undefined);
 });
 
-test('an absent case with no exact publication receipt remains unconfirmed and does not permit replay', async (t) => {
+test('an expired assignment keeps checking the exact publication receipt after an initial miss', async (t) => {
   const view = deskWorkspace(t);
   view.screen();
   view.calls[0].finish({ ...snapshot, assigned: [{ ...item, contacted: true }] });
@@ -330,7 +330,8 @@ test('an absent case with no exact publication receipt remains unconfirmed and d
   write.reject('');
   await view.settle();
   assert.match(view.screen().text, /Could not confirm the request update/);
-  view.calls.at(-1).finish({ ...snapshot, assigned: [] });
+  const expired = { ...snapshot, assigned: [{ ...item, assigned_until: '2026-12-22T19:59:59Z' }] };
+  view.calls.at(-1).finish(expired);
   await view.settle();
   const receipt = view.calls.at(-1);
   assert.equal(receipt.name, 'assisted_bill_staff_published');
@@ -338,10 +339,22 @@ test('an absent case with no exact publication receipt remains unconfirmed and d
   assert.doesNotMatch(view.screen().text, /Result published/);
   receipt.finish(false);
   await view.settle();
-  assert.match(view.screen().text, /Could not confirm that the result was published/);
-  assert.doesNotMatch(view.screen().text, /Result published/);
-  assert.equal(view.screen().get('Button', 'Retry same action'), undefined);
+  const unconfirmed = view.screen();
+  assert.match(unconfirmed.text, /Could not confirm that the result was published/);
+  assert.doesNotMatch(unconfirmed.text, /Result published|Example ISP|MT-SYNTHETIC/);
+  assert.equal(unconfirmed.get('Button', 'Retry same action'), undefined);
+  assert.equal(unconfirmed.get('AssistedBillOffer'), undefined);
   submission({ action: 'quote', result: { monthly_cents: 3500 } });
+  unconfirmed.get('Button', 'Check publication').onPress();
+  view.calls.at(-1).finish(expired);
+  await view.settle();
+  const recheck = view.calls.at(-1);
+  assert.equal(recheck.name, receipt.name);
+  assert.deepEqual(recheck.input, write.input);
+  recheck.finish(true);
+  await view.settle();
+  assert.match(view.screen().text, /Result published for the owner/);
+  assert.equal(view.screen().get('Button', 'Check publication'), undefined);
   assert.equal(view.calls.filter(({ name }) => name === 'assisted_bill_staff_case').length, 1);
 });
 
@@ -440,11 +453,57 @@ test('the receipt check uses the exact failed cancellation and limitation public
     assert.equal(receipt.name, 'assisted_bill_staff_published');
     assert.deepEqual(receipt.input, write.input);
     assert.equal(view.screen().get('Button', 'Retry same action'), undefined);
-    receipt.finish(true);
+    receipt.finish(false);
+    await view.settle();
+    view.poll();
+    view.calls.at(-1).finish({ ...snapshot, assigned: [] });
+    await view.settle();
+    const recheck = view.calls.at(-1);
+    assert.equal(recheck.name, receipt.name);
+    assert.deepEqual(recheck.input, write.input);
+    recheck.finish(true);
     await view.settle();
     assert.match(view.screen().text, /Result published for the owner/);
     assert.equal(view.calls.filter(({ name }) => name === write.name).length, 1);
   });
+});
+
+test('stopping an in-flight publication check ignores its late success and clears read-only recovery', async (t) => {
+  const view = deskWorkspace(t);
+  const { write } = await dispatchOffer(view);
+  write.reject('');
+  await view.settle();
+  const deskWithoutAssignment = { ...snapshot, assigned: [] };
+  view.calls.at(-1).finish(deskWithoutAssignment);
+  await view.settle();
+  const firstCheck = view.calls.at(-1);
+  firstCheck.finish(false);
+  await view.settle();
+
+  const retry = view.screen().get('Button', 'Check publication').onPress;
+  retry();
+  view.calls.at(-1).finish(deskWithoutAssignment);
+  await view.settle();
+  const inFlight = view.calls.at(-1);
+  assert.equal(inFlight.name, firstCheck.name);
+  const stop = view.screen().get('Button', 'Stop checking');
+  assert.equal(Boolean(stop.disabled), false);
+  stop.onPress();
+  assert.equal(inFlight.signal.aborted, true);
+  inFlight.finish(true);
+  await view.settle();
+  assert.doesNotMatch(view.screen().text, /Result published|Could not confirm the request update/);
+  assert.equal(view.screen().get('Button', 'Check publication'), undefined);
+  assert.equal(view.screen().get('Button', 'Stop checking'), undefined);
+
+  view.calls.at(-1).finish(deskWithoutAssignment);
+  await view.settle();
+  view.poll();
+  view.calls.at(-1).finish(deskWithoutAssignment);
+  await view.settle();
+  assert.equal(view.screen().get('Button', 'End shift').disabled, false);
+  assert.equal(view.calls.filter(({ name }) => name === inFlight.name).length, 2);
+  assert.equal(view.calls.filter(({ name }) => name === write.name).length, 1);
 });
 
 test('a timed-out publication lookup can be rechecked without showing the retired draft', async (t) => {
@@ -516,6 +575,12 @@ test('publication receipt authorization or shift loss clears private recovery st
     await view.settle();
     view.calls.at(-1).finish({ ...snapshot, assigned: [] });
     await view.settle();
+    const firstCheck = view.calls.at(-1);
+    firstCheck.finish(false);
+    await view.settle();
+    view.screen().get('Button', 'Check publication').onPress();
+    view.calls.at(-1).finish({ ...snapshot, assigned: [] });
+    await view.settle();
     const denied = view.calls.at(-1);
     assert.equal(denied.name, 'assisted_bill_staff_published');
     denied.reject(code);
@@ -524,11 +589,12 @@ test('publication receipt authorization or shift loss clears private recovery st
     assert.doesNotMatch(unavailable.text, /Result published|Could not confirm the request update|MT-SYNTHETIC/);
     assert.equal(unavailable.get('AssistedBillOffer'), undefined);
     assert.equal(unavailable.get('Button', 'Check publication'), undefined);
+    assert.equal(unavailable.get('Button', 'Stop checking'), undefined);
     unavailable.get('ErrorNotice').onRetry();
     view.calls.at(-1).finish({ ...snapshot, available_until: null, assigned: [] });
     await view.settle();
     assert.equal(view.screen().get('Button', 'Start shift').disabled, false);
-    assert.equal(view.calls.filter(({ name }) => name === denied.name).length, 1);
+    assert.equal(view.calls.filter(({ name }) => name === denied.name).length, 2);
   });
 });
 

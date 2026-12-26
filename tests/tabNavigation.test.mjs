@@ -11,6 +11,7 @@ import { dismissalHarness } from './support/iosDismissal.mjs';
 import * as appDestinations from '../apps/mintea/lib/appDestinations.ts';
 import * as modalRouteFocus from '../apps/mintea/lib/modalRouteFocus.ts';
 import * as publicResources from '../apps/mintea/lib/publicResources.ts';
+import * as searchStyles from '../apps/mintea/lib/searchFieldStyles.ts';
 import * as workspaceCommands from '../apps/mintea/lib/workspaceCommands.ts';
 
 const { destinations, workspacePages } = appDestinations;
@@ -1419,6 +1420,7 @@ function searchPanel(os = 'web', viewportSize = {}) {
     '@expo/vector-icons/Ionicons': { default: 'Icon' },
     '../SceneModal': { SceneModal: 'SceneModal' },
     '../ui': { Button: 'Button' },
+    '../../lib/searchFieldStyles': searchStyles,
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../../lib/useWebVisualViewport': { useWebVisualViewport: (enabled) => enabled ? dimensions.bounds : undefined },
     '../../lib/workspaceCommands': workspaceCommands,
@@ -1464,6 +1466,12 @@ test('an unmatched search selects the Activity lookup and clearing it returns to
   const panel = searchPanel();
   panel.render().input.onChangeText('zebra unknown task');
   const empty = panel.render();
+  const searchRow = empty.elements.find(({ props }) =>
+    Array.isArray(props.children) && props.children.some((child) => child?.type === 'TextInput'));
+  assert.match(searchRow.props.className, /\bborder-field-outline\b/);
+  assert.ok(empty.input.className.includes(searchStyles.searchControlFocus));
+  assert.ok(empty.button('Clear search').className.includes(searchStyles.searchControlFocus));
+  assert.ok(empty.button('Close search').className.includes(searchStyles.searchControlFocus));
   assert.equal(empty.input['aria-expanded'], true);
   assert.equal(empty.input['aria-activedescendant'], empty.button('Search transactions').nativeID);
   assert.equal(empty.options.length, 1);

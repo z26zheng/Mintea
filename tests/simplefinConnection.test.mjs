@@ -14,6 +14,7 @@ const connectionId = '251718ea-1544-4811-95f3-e6a045439a03';
 const scope = { ownerId, householdId };
 const status = { enabled: true, connectionId, refreshAfter: null };
 const account = {
+  reviewId: 'f530365c-8906-4210-8820-f81b01a32554',
   name: 'Fictional checking', currency: 'USD', balanceCents: 5_000, availableBalanceCents: 4_000,
   balanceDate: '2026-11-27', transactions: [{ date: '2026-11-27', amountCents: -444, description: 'Bakery' }],
 };
@@ -64,6 +65,10 @@ test('SimpleFIN replaces server error text and requires explicit status recovery
     (error) => error.checkStatus && !/private|quota/.test(error.message));
 
   const invalidPayloads = [
+    ...[undefined, null, 'raw-provider-id'].map((reviewId) => ({
+      ...status, snapshot: { accounts: [{ ...account, reviewId }], skippedPendingCount: 0, warnings: [] },
+    })),
+    { ...status, snapshot: { accounts: [account, { ...account, name: 'Second' }], skippedPendingCount: 0, warnings: [] } },
     { ...status, refreshAfter: '2026-02-31T11:00:00.000Z' },
     { ...status, claimState: 'unconfirmed' },
     { ...status, connectionId: 'raw provider data' },
@@ -582,8 +587,8 @@ test('an old forget confirmation cannot run after the household changes', async 
 });
 
 test('same-name SimpleFIN choices have stable positions before and during review', async () => {
-  const excluded = { ...account, currency: 'EUR' };
-  const other = { ...account, providerId: 'private account reference',
+  const excluded = { ...account, reviewId: '37b91110-6e0a-47aa-ba45-3757d4a3a11b', currency: 'EUR' };
+  const other = { ...account, reviewId: '7ef6f080-b196-4a64-bc4b-c7be07042d28', providerId: 'private account reference',
     transactions: [{ ...account.transactions[0], description: 'Books' }] };
   const app = harness(async (_name, { body }) => ok(body.action === 'read' ? {
     ...status, snapshot: { accounts: [account, excluded, other], warnings: [], skippedPendingCount: 0 },
@@ -681,8 +686,8 @@ test('eligible currencies and manual account setup are available before an appro
 test('a preview offers account setup even when the currency is already available, without another hourly read', async (t) => {
   const actions = [];
   const eligible = { ...account, name: 'Fictional Canadian card', currency: 'CAD' };
-  const empty = { ...account, name: 'Empty history', currency: 'EUR', transactions: [] };
-  const oversized = { ...account, name: 'Large history', currency: 'GBP',
+  const empty = { ...account, reviewId: null, name: 'Empty history', currency: 'EUR', transactions: [] };
+  const oversized = { ...account, reviewId: null, name: 'Large history', currency: 'GBP',
     transactions: Array(CSV_IMPORT_ROW_LIMIT + 1).fill(account.transactions[0]) };
   const result = { ...status, refreshAfter: new Date(Date.now() + 60_000).toISOString() };
   const app = harness(async (_name, { body }) => {
@@ -788,7 +793,7 @@ test('an access change before a read reply discards the data and releases the pa
 });
 
 test('an oversized SimpleFIN account does not consume the usable preview', async () => {
-  const oversized = { ...account, name: 'Large history', transactions: Array(CSV_IMPORT_ROW_LIMIT + 1).fill(account.transactions[0]) };
+  const oversized = { ...account, reviewId: null, name: 'Large history', transactions: Array(CSV_IMPORT_ROW_LIMIT + 1).fill(account.transactions[0]) };
   let accept = false;
   const app = harness(async (_name, { body }) => ok(body.action === 'read' ? {
     ...status, snapshot: { accounts: [account, oversized], warnings: [], skippedPendingCount: 0 },

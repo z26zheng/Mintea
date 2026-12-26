@@ -248,6 +248,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
       fetchActiveAccountsForExport: (...args) => backend.accounts(...args),
       fetchAccounts: (...args) => backend.accountList(...args),
       fetchSimplefinDestinationMatches: (...args) => backend.simplefinMatches(...args),
+      checkSimplefinImportReceipt: (...args) => backend.checkReceipt(...args),
       prepareCsvImport: (...args) => backend.import(...args),
       profileQuery: () => ({ queryKey: ['profile'] }), categoryTreeQuery: () => ({ queryKey: ['categoryTree'] }) },
     '../../components/AccountPicker': { AccountPicker: 'AccountPicker' },
@@ -496,7 +497,7 @@ test('the bank setup shortcut can open SimpleFIN and an ordinary file choice ret
 
 test('Import hands SimpleFIN only verified eligible destinations and fences a late account choice', () => {
   const view = workflow([account]);
-  const source = { name: 'Fictional bank', currency: 'USD', transactions: [{ date: '2026-12-20', amountCents: -120, description: 'Coffee' }] };
+  const source = { reviewId: randomUUID(), name: 'Fictional bank', currency: 'USD', transactions: [{ date: '2026-12-20', amountCents: -120, description: 'Coffee' }] };
   const snapshot = { accounts: [source] };
   assert.deepEqual(view.show().bridge.destinations, { state: 'ready', currencies: ['USD'] });
   const choose = view.show().bridge.onChoose;
@@ -547,7 +548,7 @@ test('SimpleFIN uses the existing manual account editor without requesting a pre
 
 test('SimpleFIN adds a mismatched destination with only a scoped currency hint', () => {
   const view = workflow([account]);
-  const accountPreview = { name: 'Private preview name', currency: 'CAD', balanceCents: 12345,
+  const accountPreview = { reviewId: randomUUID(), name: 'Private preview name', currency: 'CAD', balanceCents: 12345,
     transactions: [{ date: '2026-12-20', amountCents: -120, description: 'Private preview purchase' }] };
   const snapshot = { accounts: [accountPreview] };
   const setup = view.show().bridge.onAddDestination;
@@ -578,7 +579,7 @@ test('SimpleFIN adds a mismatched destination with only a scoped currency hint',
 });
 
 test('canceling inline destination setup restores the live Add button or the SimpleFIN heading', () => {
-  const provider = { name: 'Fictional card', currency: 'CAD', transactions: [
+  const provider = { reviewId: randomUUID(), name: 'Fictional card', currency: 'CAD', transactions: [
     { date: '2026-12-20', amountCents: -120, description: 'Fictional purchase' },
   ] };
   const snapshot = { accounts: [provider] };
@@ -610,11 +611,11 @@ test('SimpleFIN previews select only matching member-owned manual accounts and r
   const other = { ...family, id: 'other', owner_user_id: 'partner' };
   const linked = { ...account, id: 'plaid', is_manual: false };
   const euro = { ...account, id: 'euro', type: 'credit', currency: 'EUR' };
-  const checking = { name: 'First bank', currency: 'USD', balanceCents: 2500, transactions: [
+  const checking = { reviewId: randomUUID(), name: 'First bank', currency: 'USD', balanceCents: 2500, transactions: [
     { date: '2026-12-12', amountCents: -149, description: 'Coffee' },
     { date: '2026-12-21', amountCents: 2199, description: 'Return' },
   ] };
-  const card = { ...checking, name: 'Second bank', currency: 'EUR' };
+  const card = { ...checking, reviewId: randomUUID(), name: 'Second bank', currency: 'EUR' };
   const snapshot = { accounts: [checking, card], skippedPendingCount: 1, warnings: [] };
   for (const os of ['web', 'ios', 'android']) {
     const view = workflow([account, family, other, linked, euro], statement, undefined, os);
@@ -640,6 +641,8 @@ test('SimpleFIN previews select only matching member-owned manual accounts and r
     assert.equal(request.input.accountId, 'family');
     assert.match(request.input.bankStatement.requestId, /^[a-f0-9-]{36}$/);
     assert.equal(request.input.bankStatement.format, 'simplefin');
+    assert.equal(request.input.bankStatement.simplefinReviewId, checking.reviewId);
+    assert.doesNotMatch(view.show().text, new RegExp(checking.reviewId));
     assert.equal(request.input.bankStatement.readerId, 'reader');
     assert.deepEqual(request.input.bankStatement.destination, {
       household_id: 'home', owner_user_id: 'reader', visibility: 'family',
@@ -669,10 +672,10 @@ test('SimpleFIN previews select only matching member-owned manual accounts and r
 });
 
 test('switching indistinguishable SimpleFIN accounts preserves the selected position and exact import rows', async () => {
-  const first = { name: 'Checking', currency: 'USD', balanceCents: 2500, transactions: [
+  const first = { reviewId: randomUUID(), name: 'Checking', currency: 'USD', balanceCents: 2500, transactions: [
     { date: '2026-12-12', amountCents: -149, description: 'Coffee' },
   ] };
-  const second = { ...first, transactions: [
+  const second = { ...first, reviewId: randomUUID(), transactions: [
     { date: '2026-12-12', amountCents: -305, description: 'Books' },
   ] };
   const snapshot = { accounts: [first, second], skippedPendingCount: 0, warnings: [] };
@@ -688,6 +691,8 @@ test('switching indistinguishable SimpleFIN accounts preserves the selected posi
   view.show().singleAccount.onPress();
   view.show().button('Preview import').onPress();
   const { input } = view.requests[0];
+  assert.equal(input.bankStatement.simplefinReviewId, second.reviewId);
+  assert.notEqual(input.bankStatement.simplefinReviewId, first.reviewId);
   assert.deepEqual(input.rows.map(({ amountCents, description }) => [amountCents, description]), [[-305, 'Books']]);
   await view.complete({ plan: { toImport: input.rows, duplicates: [], possibleMatches: [],
     pendingMatches: [], rows: input.rows }, imported: 0, changed: false });
@@ -702,8 +707,69 @@ function simplefinApprovalResult(input, approval) {
     imported: approval?.approved.length ?? 0, changed: false };
 }
 
-const bridgeAccount = (description) => ({ name: 'Checking', currency: 'USD', balanceCents: 2500,
+const bridgeAccount = (description) => ({ reviewId: randomUUID(), name: 'Checking', currency: 'USD', balanceCents: 2500,
   transactions: [{ date: '2026-12-12', amountCents: -149, description }] });
+
+test('a SimpleFIN source needs its own active review before setup or preview', () => {
+  for (const reviewId of [null, undefined, '']) {
+    const source = { ...bridgeAccount('Coffee'), reviewId };
+    const snapshot = { accounts: [source] };
+    const view = workflow();
+    assert.equal(view.show().bridge.onChoose(source, snapshot), false);
+    assert.equal(view.show().preview, undefined);
+    assert.deepEqual(view.requests, []);
+    const setup = workflow([]);
+    assert.equal(setup.show().bridge.onAddDestination({}, { account: source, snapshot }), false);
+    assert.equal(setup.show().inlineAccount, undefined);
+  }
+});
+
+test('previously imported and changed SimpleFIN postings stay out of approval across destinations', async () => {
+  for (const kind of ['imported', 'changed', 'mixed']) {
+    const source = bridgeAccount('Card purchase');
+    if (kind === 'mixed') source.transactions.push(
+      { ...source.transactions[0], description: 'Prior payment' },
+      { ...source.transactions[0], description: 'Corrected charge' },
+    );
+    const view = workflow();
+    view.show().bridge.onChoose(source, { accounts: [source] });
+    view.show().accountPicker.onSelect(account);
+    view.show().singleAccount.onPress();
+    view.show().button('Preview import').onPress();
+    const { input } = view.requests[0];
+    const rows = input.rows;
+    const plan = { rows, possibleMatches: [], pendingMatches: [],
+      toImport: kind === 'mixed' ? [rows[0]] : [],
+      duplicates: kind === 'changed' ? [] : [rows[kind === 'mixed' ? 1 : 0]],
+      changedPostings: kind === 'imported' ? [] : [rows[kind === 'mixed' ? 2 : 0]],
+    };
+    await view.complete({ plan, imported: 0, changed: false });
+    const screen = view.show();
+    assert.doesNotMatch(screen.text + screen.previewText(), /exact match in this account|Include as a separate transaction/);
+    if (plan.duplicates.length) assert.match(screen.previewText(), /Already imported/);
+    if (plan.changedPostings.length) {
+      assert.match(screen.previewText(), /Changed by bank/);
+      assert.match(screen.previewText(), /Check Activity/);
+    }
+    if (kind !== 'mixed') {
+      assert.equal(screen.button('Import 1 transaction'), undefined);
+      assert.match(screen.text, kind === 'changed' ? /No new transactions to import/ : /already imported/);
+      assert.match(screen.previewText(), /Card purchase/);
+      assert.deepEqual(screen.preview.approvedRows, []);
+      continue;
+    }
+    screen.preview.onOverride(4);
+    assert.deepEqual(view.show().preview.overrides, []);
+    view.show().button('Import 1 transaction').onPress();
+    assert.deepEqual(view.requests[1].approval.approved, [2]);
+    assert.deepEqual(view.requests[1].approval.overrides, []);
+    await view.complete({ plan, imported: 1, changed: false, statementSaved: true });
+    const done = view.show();
+    assert.match(done.text, /1 previously imported transaction/);
+    assert.match(done.text, /1 changed transaction/);
+    assert.doesNotMatch(done.text, new RegExp(source.reviewId));
+  }
+});
 
 test('adding a same-currency SimpleFIN destination stays in Import and requires separate transaction and possible-match reviews', async () => {
   const accounts = [account];
@@ -1241,7 +1307,7 @@ test('SimpleFIN can recover a saved receipt when the cross-account check is unav
   view.show().button('Check for imported rows').onPress();
   await view.runRequest();
   const checked = view.show();
-  assert.match(checked.text, /Your selected row now has an exact match.*This check added no transactions/);
+  assert.match(checked.text, /Your selected row was already imported.*This check added no transactions/);
   assert.equal(checked.simplefinMatches, undefined);
   assert.equal(checked.error, undefined);
   assert.equal(view.requests.at(-1).approval, undefined);
@@ -1410,6 +1476,115 @@ test('a SimpleFIN import reply arriving before the access cover cannot restore r
   assert.equal(restored.bridgeActions, undefined);
   assert.equal(restored.button('Review account in Activity'), undefined);
   assert.ok(restored.bridge);
+  const original = view.requests.at(-1).input.bankStatement;
+  const reads = [];
+  view.backend.checkReceipt = async (_client, ...input) => { reads.push(input); return 1; };
+  await restored.button('Check import receipt').onPress();
+  assert.equal(reads.length, 1);
+  assert.deepEqual(reads[0].slice(0, 2), ['home', original.requestId]);
+  assert.equal(reads[0].length, 3);
+  assert.equal(reads[0][2] instanceof AbortSignal, true);
+  const checked = view.show();
+  assert.match(checked.section('SimpleFIN saved 1 transaction').detail, /added no transactions/);
+  assert.equal(checked.bridgeActions, undefined);
+  assert.equal(checked.preview, undefined);
+  assert.doesNotMatch(checked.text, /Private posted transaction/);
+  assert.equal(view.requests.length, 2);
+});
+
+async function interruptedSimplefinImport(interruption) {
+  const view = workflow([account], statement, undefined, interruption === 'background' ? 'android' : 'web');
+  const source = bridgeAccount('Private posted transaction');
+  view.backend.import = (_client, input, approval) => {
+    if (approval) throw new Error('No reply');
+    return simplefinApprovalResult(input, approval);
+  };
+  view.show().bridge.onChoose(source, { accounts: [source] });
+  selectBridgeDestination(view, account).button('Preview import').onPress();
+  await view.runRequest();
+  view.show().button('Import 1 transaction').onPress();
+  await view.runRequest();
+  assert.equal(view.show().button('Check import receipt'), undefined);
+  view[interruption]();
+  view.show();
+  return view;
+}
+
+test('an interrupted SimpleFIN posting can be checked without its preview or another import', async () => {
+  for (const interruption of ['blurRoute', 'blurWindow', 'background', 'cover', 'rotateAccess']) {
+    const view = await interruptedSimplefinImport(interruption);
+    const reads = [];
+    view.backend.checkReceipt = async (_client, householdId, requestId) => {
+      reads.push([householdId, requestId]);
+      if (reads.length === 1) return null;
+      if (reads.length === 2) throw new Error('Private diagnostic');
+      return 2;
+    };
+    const check = () => view.show().button('Check import receipt').onPress();
+    await check();
+    assert.match(view.show().section('Check your last SimpleFIN import').detail, /may still finish.*Activity/i);
+    await check();
+    assert.match(view.show().section('Check your last SimpleFIN import').detail, /couldn’t check.*Activity/i);
+    await check();
+    const result = view.show();
+    assert.ok(result.section('SimpleFIN saved 2 transactions'), interruption);
+    assert.equal(result.bridgeActions, undefined);
+    assert.equal(result.preview, undefined);
+    assert.equal(view.requests.length, 2);
+    assert.deepEqual(reads, Array(3).fill(['home', view.requests.at(-1).input.bankStatement.requestId]));
+    view[interruption]();
+    view.show();
+    assert.equal(view.show().section('SimpleFIN saved 2 transactions'), undefined);
+  }
+});
+
+test('late receipt results stay hidden across interruptions, a household change and a new login', async () => {
+  for (const interruption of ['blurWindow', 'cover', 'reader', 'household', 'session', 'access']) {
+    const view = await interruptedSimplefinImport('blurWindow');
+    const delayed = Promise.withResolvers();
+    const reads = [];
+    view.backend.checkReceipt = (_client, _home, _id, signal) => { reads.push(signal); return delayed.promise; };
+    const check = view.show().button('Check import receipt').onPress;
+    const waiting = check();
+    await check();
+    assert.equal(reads.length, 1);
+    assert.equal(view.show().button('Check import receipt').disabled, true);
+    if (interruption === 'reader' || interruption === 'session') view.replaceReader(interruption === 'reader' ? 'other' : 'reader');
+    else if (interruption === 'household') view.profile.data.household_id = 'another';
+    else if (interruption === 'access') view.setAccessStatus('checking');
+    else view[interruption]();
+    view.show();
+    view.show();
+    assert.equal(reads[0].aborted, true, interruption);
+    delayed.resolve(1);
+    await waiting;
+    const result = view.show();
+    assert.equal(result.section('SimpleFIN saved 1 transaction'), undefined);
+    if (['reader', 'household', 'session'].includes(interruption)) {
+      assert.equal(result.button('Check import receipt'), undefined);
+      await check();
+      assert.equal(reads.length, 1);
+    }
+  }
+});
+
+test('no posting check appears before an approval can reach the server or after a confirmed save', async () => {
+  for (const outcome of ['preflight', 'saved', 'preview']) {
+    const view = workflow([account]);
+    const source = bridgeAccount('Fictional transaction');
+    view.backend.import = (_client, input, approval) => simplefinApprovalResult(input, approval);
+    view.show().bridge.onChoose(source, { accounts: [source] });
+    selectBridgeDestination(view, account).button('Preview import').onPress();
+    await view.runRequest();
+    if (outcome !== 'preview') {
+      if (outcome === 'preflight') view.backend.accounts = () => [];
+      view.show().button('Import 1 transaction').onPress();
+      await view.runRequest();
+    }
+    view.blurWindow();
+    const result = view.show();
+    assert.equal(result.button('Check import receipt'), undefined, outcome);
+  }
 });
 
 test('browser blur during the ordinary statement picker preserves the chosen file', async () => {
@@ -2006,7 +2181,7 @@ test('CAMT.053 keeps statement signs and requires the original bank account in t
 test('a lost statement reply keeps its receipt for Check and rotates it after a confirmed partial import', async () => {
   const destination = { ...account, plaid_item_id: null, plaid_account_id: null, current_balance_cents: 34100 };
   const view = workflow([destination]);
-  const source = { name: 'Sample', currency: 'USD', balanceCents: -104, transactions: [
+  const source = { reviewId: randomUUID(), name: 'Sample', currency: 'USD', balanceCents: -104, transactions: [
     { date: '2026-12-12', amountCents: -149, description: 'Coffee' },
     { date: '2026-12-20', amountCents: -149, description: 'Coffee' },
   ] };
@@ -2049,7 +2224,7 @@ test('a lost statement reply keeps its receipt for Check and rotates it after a 
 test('a confirmed statement check supports a direct continuation and a second lost reply keeps both IDs', async () => {
   const destination = { ...account, plaid_item_id: null, plaid_account_id: null };
   const view = workflow([destination]);
-  const source = { name: 'Sample', currency: 'USD', balanceCents: 5200, transactions: [
+  const source = { reviewId: randomUUID(), name: 'Sample', currency: 'USD', balanceCents: 5200, transactions: [
     { date: '2026-12-12', amountCents: -149, description: 'Tea' },
     { date: '2026-12-13', amountCents: -241, description: 'Coffee' },
     { date: '2026-12-14', amountCents: -334, description: 'Milk' },
@@ -2077,7 +2252,7 @@ test('a confirmed statement check supports a direct continuation and a second lo
   assert.equal(view.requests.at(-1).approval, undefined);
   const confirmed = { ...plan, toImport: [], duplicates: [ready, alternate], possibleMatches: [remaining] };
   await view.complete({ plan: confirmed, imported: 0, changed: false, statementSaved: true });
-  assert.match(view.show().text, /2 of 2 selected rows now have an exact match/);
+  assert.match(view.show().text, /2 of 2 selected rows were already imported/);
   assert.equal(view.show().button('Import 1 transaction'), undefined);
 
   view.show().preview.onOverride(remaining.line);
@@ -2911,6 +3086,24 @@ test('a dated section notice after a custom purchase stops before column mapping
     await view.show().button('Choose statement file').onPress();
     const file = view.show();
     assert.match(file.error?.message ?? '', /details on line 3.*Keep currency and pending status/);
+    assert.equal(file.columnMapping, undefined);
+    assert.equal(file.button('Preview import'), undefined);
+    assert.deepEqual(view.requests, []);
+  }
+});
+
+test('ambiguous currency and pending notices never reach preview or initiate an import', async () => {
+  for (const text of [
+    'Date,Description,Amount,Currency\n2026-12-21,Account currency,1234,EUR\n2026-12-22,Tea,-2.50,',
+    'Date,Description,Amount,Reference,Notes\n2026-12-21,Posting status,1234,REF-123,Pending\n2026-12-22,Tea,-2.50,REF-124,',
+    'Date,Description,Amount (USD)\nDate,Description,Amount (EUR),2026-12-21\n2026-12-22,Tea,-2.50',
+    'Processing transactions,December,Checking\nDatum,Text,Betrag\n2026-12-19,Train ticket,-12.80',
+    'Date,Description,Amount\n2026-12-21,Transaction status: Pending,1234\n2026-12-22,Tea,-2.50',
+  ]) {
+    const view = workflow([account], text);
+    await view.show().button('Choose statement file').onPress();
+    const file = view.show();
+    assert.match(file.error?.message ?? '', /Keep currency and pending status/, text);
     assert.equal(file.columnMapping, undefined);
     assert.equal(file.button('Preview import'), undefined);
     assert.deepEqual(view.requests, []);
