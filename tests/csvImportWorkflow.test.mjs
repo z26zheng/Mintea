@@ -2903,7 +2903,8 @@ test('a later table after a dated row blocks the preview before any mapping or w
 
 test('a dated section notice after a custom purchase stops before column mapping or preview', async () => {
   for (const notice of ['Status,Pending,2026-12-21,1234', 'Account currency,2026-12-21,EUR',
-    '2026-12-21,Posting status,Pending', '2026-12-21,Statement currency,EUR', '2026-12-21,Pending transactions only,1234']) {
+    '2026-12-21,Posting status,Pending', '2026-12-21,Statement currency,EUR', '2026-12-21,Pending transactions only,1234',
+    '2026-12-21,Statement currency: Swiss francs,1234', '2026-12-21,Account currency code: 新台幣,1234']) {
     const view = workflow([account], [
       'Datum,Text,Betrag', '2026-12-19,Tea,-4.50', notice, '2026-12-22,Rail,-10.00',
     ].join('\n'));
@@ -2914,6 +2915,21 @@ test('a dated section notice after a custom purchase stops before column mapping
     assert.equal(file.button('Preview import'), undefined);
     assert.deepEqual(view.requests, []);
   }
+});
+
+test('missing amounts on leading status memos leave the next valid row available for preview', async () => {
+  const view = workflow([account], 'Description,Date,Amount\nStatus: Pending,2026-12-20\nRail,2026-12-21,-8.00');
+  await view.show().button('Choose statement file').onPress();
+  assert.equal(view.show().error, undefined);
+  view.show().accountPicker.onSelect(account);
+  view.show().singleAccount.onPress();
+  view.show().control('positive-inflow').onChange('positive-inflow');
+  const review = view.show();
+  assert.deepEqual(review.preview.skipped.map(row => row.line), [2]);
+  assert.deepEqual(review.preview.rows.map(row => row.line), [3]);
+  assert.deepEqual(view.requests, []);
+  review.button('Preview import').onPress();
+  assert.deepEqual(view.requests[0].input.rows.map(row => [row.line, row.amountCents]), [[3, -800]]);
 });
 
 test('status and currency notices with unfamiliar headings stop before column mapping', async () => {

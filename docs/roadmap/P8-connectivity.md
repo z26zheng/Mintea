@@ -476,14 +476,17 @@ transaction. Mintea recognizes simple titles, date ranges, standard account
 labels, masked account numbers and plain opening or closing balances.
 Mintea stops before column mapping when it detects a statement-wide
 pending or currency warning, even above unfamiliar column names or
-between purchases. A date or reference number in the notice does not
-turn it into a purchase.
+between purchases. This includes a currency written out in words, such
+as “Statement currency: Swiss francs”, even beside a date or a numeric
+reference.
 A second recognized table after a purchase also stops the import. Export
 each table separately so purchases keep their own currency and status.
 A purchase memo can contain header words and commas in a semicolon-delimited
-file. A missing amount stays in row review. Export posted activity for
-one account at a time and include the currency and other identifying fields in the table. A file
-with custom column names on the first line can still use manual mapping.
+file. With column names on the first line, a missing amount stays in
+row review even when the description mentions a status or currency.
+Export posted activity for one account at a time and include the currency
+and other identifying fields in the table. You can map custom column
+names on the first line by hand.
 If you go back while replacing a draft, choose whether to keep or discard
 the earlier edits.
 
@@ -866,6 +869,128 @@ institution mappings, account-type coverage and consent terms from approved
 local lists. Use it to distinguish confirmed coverage gaps from missing
 evidence and rehearse the routing and reconnect rules with fictional data.
 Plaid remains the automatic feed and the SimpleFIN review flow remains separate.
+
+### Local transaction-only rehearsal
+
+The [PostgreSQL test](../../tests/bankFeedPilotMigration.test.mjs) installs
+the [private feed fixture](../../tests/fixtures/bank-feed/pilot.sql) in a
+disposable database after loading the application schema. The fixture
+accepts only a manually provisioned fictional Sandbox source. The
+[fixture runner](../../tests/fixtures/bank-feed/runner.ts) has no network
+client, public setup flow, scheduled runner or provider credentials. The
+service-only database calls require the current owner’s
+session, MFA when required, active Sandbox membership and an eligible
+private manual deposit account in the explicitly recorded currency.
+Sharing, moving, archiving or changing the destination’s financial type or
+currency retires the grant. Changing the household’s bank environment also
+retires it. The owner can revoke it while retaining the
+transactions already recorded.
+
+The runner collects at most 20 pages, 500 posted entries and 1 MiB of
+fixture responses within 15 seconds by default. Page cursors last only for
+that fetch. The final page supplies the requested end date and checkpoint.
+The fixture checks the end date against the household’s reporting day even
+when a window contains no postings. An empty refresh at the current
+checkpoint requires no write. The database saves the checkpoint, posting
+identities and ledger rows together. A repeated batch or posting cannot add
+the same entry twice. After a lost reply, a fresh read can find the committed
+checkpoint. An existing posting ID with different retained details or a
+possible match in the reader’s eligible accounts pauses the batch. A same-day
+match uses the signed amount and currency. An adjacent-day match also
+requires the same normalized, masked description. A matching pending debit
+holds the batch through settlement so it cannot produce a second posted
+purchase. A similar memo can describe a distinct payment. The fixture
+leaves that decision unresolved until the operator can reconcile the
+source history. Postings already recorded by the same
+feed are excluded from that overlap check, so separately identified equal
+transactions can both be recorded. Missing pages leave the checkpoint
+unchanged. Existing ledger edits, removals and the manual balance stay in effect.
+
+The [server-side Teller reader](../../scripts/bank-feed/teller.ts) verifies
+the reviewed enrollment, institution and open USD checking account before
+reading transactions. Each refresh re-reads the full explicitly approved
+window of up to 31 inclusive calendar dates, bounded by a trusted reporting
+day supplied by the caller. A delayed or backdated posting inside that window
+can be found on a later read. The reader follows Teller’s exclusive `from_id`
+after each nonempty page and stops at an empty page within the 20-page limit.
+An empty page ends the cursor traversal. A posting can arrive ahead of a
+cursor that has already moved past it, so each result describes the postings
+observed during that read. Closing a reporting range requires separate
+reconciliation. The reader returns posted entries with exact integer cents
+and masks long numeric references in their descriptions. The caller verifies
+the sign convention against a known debit and credit.
+
+The [Teller rehearsal](../../tests/tellerBankFeedMigration.test.mjs) feeds
+mocked responses through the disposable fixture to exercise overlap,
+late postings, pending-to-posted changes, failed continuation and
+revocation before commit. The reader uses an injected server transport and
+returns its observations in memory.
+Verify the enrollment environment independently of the API host. Use
+[Teller Sandbox](https://teller.io/docs/guides/sandbox/) for fictional tests.
+Teller’s [environment guide](https://teller.io/docs/guides/environments/)
+distinguishes development from Sandbox. Development connects to real banks
+and permits up to 100 total enrollments. Deleting one does not restore a
+slot. Production requires separate business verification and new enrollments.
+Live reads require mutual TLS and an approved provider tenant. The local
+test uses fictional data and mocked transport.
+
+The Sandbox enrollment handoff issues a five-minute nonce tied to the
+authenticated owner and session. A callback can omit `environment`, as in
+the documented Connect example. The signed message always includes
+`sandbox`, and an explicit conflicting environment is rejected. The
+server verifies the signature against its provisioned key and atomically
+consumes the nonce before checking only the reviewed checking account’s
+metadata. The handoff returns a boolean and leaves transaction and balance
+reads to their own workflows.
+[Connect guide](https://teller.io/docs/guides/connect/) · [Handoff library](../../scripts/bank-feed/teller-enrollment.ts)
+
+The standalone PostgreSQL store keeps one active challenge per owner and
+session. It stores the nonce digest and a keyed digest of the owner/session
+binding. Consumption deletes the matching row and checks expiry in the same
+database operation. Run the setup as an operator in a dedicated Sandbox
+rehearsal database. Grant `mintea_teller_challenge_store` only to the
+authenticated server runtime, and supply one private binding key of at least
+32 bytes to all its instances. Issuance clears expired records in batches of
+up to 128. Invoke `pruneExpired()` periodically on idle installations to
+clear expired rows between enrollments.
+[Challenge store](../../scripts/bank-feed/teller-challenge-store.ts) · [Operator SQL](../../scripts/bank-feed/teller-challenge-store.sql)
+
+The [opt-in account check](../../scripts/bank-feed/teller-sandbox.ts) sends a
+single authenticated GET to the reviewed account path after signature
+verification and challenge consumption. It refuses redirects and supplies
+no client certificate. [Teller’s authentication guide](https://teller.io/docs/api/authentication/)
+makes client certificates optional in Sandbox and requires them for
+Development and Production. The same API hostname serves all three.
+Tests replace the network with fictional responses.
+
+A hosted integration still needs the authenticated route, deployment of
+the private store and its cleanup schedule, confirmed conversion from Teller’s
+wire signature to raw Ed25519 bytes, a verified Sandbox application and a
+browser Connect check. No app builds enable this account check.
+[Enrollment fixture](../../tests/tellerEnrollment.test.mjs)
+
+```sh
+node --experimental-strip-types --test tests/tellerChallengeStore.test.mjs
+```
+
+The [fictional Teller evidence check](../../tests/fixtures/bank-feed/teller-evidence.ts)
+takes an injected mock transport and independently specified withdrawal and
+deposit IDs, dates and absolute cent amounts. It requests one row per page
+and checks the sign convention against both observed postings after the
+reader reaches the empty final page. It returns the convention or a fixed
+failure reason.
+Run the focused fixture check with Node 22.
+
+```sh
+node --experimental-strip-types --test tests/tellerFictionalEvidence.test.mjs
+```
+
+A live pilot needs an approved provider tenant, verified account-type
+coverage and consent, a reviewed account binding and history overlap check,
+and a provider-specific authorization, correction and remote-revocation
+workflow. Balance observations and pending transactions need their own
+verification. The fictional consent and local revocation exercise the
+write boundary without authorizing access to any provider.
 
 ### Cross-provider duplicate detection, before MX goes live
 

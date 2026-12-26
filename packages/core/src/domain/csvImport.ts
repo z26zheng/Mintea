@@ -416,38 +416,55 @@ function isStatementCurrencyValue(value: string) {
   return currencyCodes.has(value.toUpperCase()) || /^\p{Sc}$/u.test(value);
 }
 
+function explicitSectionHeading(label: string) {
+  // These explicit section headings can carry a numeric reference in an amount column.
+  if (/^(?:only )?(?:pending|unposted|uncleared)(?: only)? transactions(?: only)?$/i.test(label.replace(/[-_]/g, ' '))) return true;
+  // Explicit account-level units can be written out in any language. A
+  // reference in the amount position does not make this a purchase.
+  const statementCurrency = /^(?:account|statement|base|reporting) currency(?: code)?\s*[:=]\s*\S/i;
+  if (statementCurrency.test(label)) return true;
+  const [, postingStatus] = /^posting status\s*[:=]\s*(.+)$/i.exec(label) ?? [];
+  return !!postingStatus && statusValue.test(postingStatus);
+}
+
 function isStatementSection(row: string[], columns?: ColumnMapping) {
   const dated = columns?.date === undefined ? hasCsvDate(row) : csvDatePattern.test(row[columns.date]?.trim() ?? '');
   if (!dated) return hasStatementDeclaration(row, false);
   const first = row.findIndex(cell => cell.trim() !== '');
   const dateFirst = csvDatePattern.test(row[first]?.trim() ?? '');
-  const labelIndex = dateFirst ? row.findIndex((cell, index) => index > first && cell.trim() !== '') : first;
+  const leading = dateFirst ? row.findIndex((cell, index) => index > first && cell.trim() !== '') : first;
+
+  // A bank can export the amount or a reference before the description.
+  // Keep free-form notes out of this check when the header identifies them.
+  if (!columns && row.some(cell => explicitSectionHeading(cell.trim().replace(/\s+/g, ' ')))) return true;
+  for (const index of new Set([leading, columns?.description, columns?.originalDescription])) {
+    if (index !== undefined && index >= 0 && isDatedSectionLabel(row, index, columns, index === leading && !dateFirst)) return true;
+  }
+  return false;
+}
+
+function isDatedSectionLabel(row: string[], labelIndex: number, columns: ColumnMapping | undefined, startsRow: boolean) {
   const label = (row[labelIndex] ?? '').trim().replace(/\s+/g, ' ');
   if (!label) return false;
-
-  // These explicit section headings can carry a numeric reference in an amount column.
-  if (/^(?:only )?(?:pending|unposted|uncleared)(?: only)? transactions(?: only)?$/i.test(label.replace(/[-_]/g, ' '))) return true;
-  const [, statementCurrency] = /^(?:account|statement|base|reporting) currency(?: code)?\s*[:=]\s*(.+)$/i.exec(label) ?? [];
-  if (statementCurrency && isStatementCurrencyValue(statementCurrency)) return true;
-  const [, postingStatus] = /^posting status\s*[:=]\s*(.+)$/i.exec(label) ?? [];
-  if (postingStatus && statusValue.test(postingStatus)) return true;
-
+  if (explicitSectionHeading(label)) return true;
   const status = statusLabel.test(label);
   const currency = currencyLabel.test(label);
-  if (!status && !currency && (dateFirst || !hasStatementDeclaration(row, false, true))) return false;
+  if (!status && !currency && (!startsRow || !hasStatementDeclaration(row, false, true))) return false;
   const valueIndex = row.findIndex((cell, index) => index > labelIndex && cell.trim() !== '' && !csvDatePattern.test(cell.trim()));
   const value = (row[valueIndex] ?? '').trim().replace(/\s+/g, ' ');
-  const purchase = (columns?.description === labelIndex || columns?.originalDescription === labelIndex) &&
-    [columns?.amount, columns?.debit, columns?.credit].some(index => index !== undefined && hasCsvAmount(row[index] ?? ''));
+  // The date and description positions distinguish a memo from an
+  // unmatched declaration. Row review handles missing or invalid amounts.
+  const mappedMemo = columns?.description === labelIndex || columns?.originalDescription === labelIndex;
   if (status && statusValue.test(value)) {
-    return !purchase || (valueIndex !== columns?.status && valueIndex !== columns?.pending);
+    return !mappedMemo || (valueIndex !== columns?.status && valueIndex !== columns?.pending);
   }
   if (currency && /[\p{L}\p{Sc}]/u.test(value) && !hasCsvAmount(value)) {
-    return !purchase || (valueIndex !== columns?.currency && isStatementCurrencyValue(value));
+    if (mappedMemo && valueIndex === columns?.currency) return false;
+    return !mappedMemo || /^(?:account|statement|base|reporting) /i.test(label) || isStatementCurrencyValue(value);
   }
 
   // A bare label can be a merchant, and dated memos may mention currency or status.
-  return !purchase && !status && !currency;
+  return !mappedMemo && !status && !currency;
 }
 
 type CsvHeaderReview = ReturnType<typeof parseTransactionCsvFile> & { headerLine: number };
