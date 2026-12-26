@@ -239,6 +239,7 @@ jobs:
           fi
 
       - name: Deploy
+        id: publish-web
         if: steps.creds.outputs.ready == 'true'
         env:
           VERCEL_ENV: production
@@ -259,16 +260,19 @@ jobs:
           npx --yes "vercel@$VERCEL_CLI_VERSION" build --prod \
             --token="$vercel_token"
           node scripts/check-client-export.mjs production-web .vercel/output/static --vercel-env
-          node scripts/check-client-export.mjs built-web-revision .vercel/output/static
+          node scripts/check-client-export.mjs built-web-revision .vercel/output/static --manifest \
+            > "$RUNNER_TEMP/mintea-web-entries.json"
           node scripts/verify-production-readiness.mjs
           sh scripts/check-current-main.sh
+          echo 'attempted=true' >> "$GITHUB_OUTPUT"
           npx --yes "vercel@$VERCEL_CLI_VERSION" deploy --prebuilt --prod \
             --token="$vercel_token"
 
       - name: Verify both production web hosts
-        if: success() && steps.creds.outputs.ready == 'true'
+        # The deploy command can fail after Vercel has already moved an alias.
+        if: ${{ !cancelled() && steps.publish-web.outputs.attempted == 'true' }}
         timeout-minutes: 2
-        run: node scripts/verify-published-web.mjs "$GITHUB_SHA"
+        run: node scripts/verify-published-web.mjs "$GITHUB_SHA" "$RUNNER_TEMP/mintea-web-entries.json"
 
   deploy-functions:
     name: Deploy Supabase backend

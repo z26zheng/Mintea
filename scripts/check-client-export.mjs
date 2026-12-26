@@ -72,6 +72,10 @@ const releaseAttribute = 'data-mintea-revision';
 const fullRevision = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 const entryIntegrity = /^sha256-[a-zA-Z0-9+/]{43}=$/;
 const storeSiteUsage = 'store-site [--revision <full-git-sha>] [--ios-bank-return]';
+const publishedRevisionPages = {
+  '/': 'static/resources/home.html',
+  '/sign-in': 'index.html',
+};
 const publishedAssetTypes = {
   script: { label: 'JavaScript', file: /^\/_expo\/static\/js\/web\/[\w.+-]+\.js$/, accept: 'text/javascript, application/javascript',
     mime: /^(?:(?:text|application)\/(?:x-)?(?:java|ecma)script|text\/(?:javascript1\.[0-5]|jscript|livescript))$/ },
@@ -624,28 +628,43 @@ function checkedWebRevisionEntries(html, pageUrl, page, revision) {
   return activeWebRevisionEntries(html, pageUrl, page).map((entry) => checkWebEntryRevision(entry, revision));
 }
 
+function webEntryManifest(entries) {
+  return entries.map(({ url, integrity }) => [new URL(url).pathname, integrity]);
+}
+
 export function checkBuiltWebRevision(directory, env) {
   const revision = webBuildRevision(env);
   const files = ['index.html', ...publicPageRoutes.map((route) => `static/resources/${route}.html`)];
+  const manifests = new Map();
   for (const file of files) {
     const html = readFileSync(join(directory, file), 'utf8');
-    for (const entry of checkedWebRevisionEntries(html, new URL(canonicalMinteaOrigin), file, revision)) {
+    const entries = checkedWebRevisionEntries(html, new URL(canonicalMinteaOrigin), file, revision);
+    for (const entry of entries) {
       if (entry.integrity !== builtWebEntryIntegrity(directory, entry)) {
         throw new Error(`${entry.label} does not match the built web entry. Rebuild before deploying.`);
       }
     }
+    manifests.set(file, webEntryManifest(entries));
   }
+  const pages = Object.fromEntries(Object.entries(publishedRevisionPages).map(([path, file]) => [path, manifests.get(file)]));
+  return { revision, pages };
 }
 
-export async function checkPublishedWebRevision(revision, request = fetch) {
+export async function checkPublishedWebRevision(revision, request = fetch, { manifest } = {}) {
   requireFullWebRevision(revision);
+  if (manifest !== undefined && manifest?.revision !== revision) {
+    throw new Error('The verified web entry manifest must match the approved revision.');
+  }
   const signal = AbortSignal.timeout(20_000);
   const pages = [canonicalMinteaOrigin, legacyMinteaOrigin].flatMap((origin) =>
-    ['/', '/sign-in'].map((path) => new URL(path, origin)));
+    Object.keys(publishedRevisionPages).map((path) => new URL(path, origin)));
   await Promise.all(pages.map(async (pageUrl) => {
     const page = pageUrl.host + pageUrl.pathname;
     const { html } = await readPublishedPage(pageUrl, page, request, signal);
     const entries = checkedWebRevisionEntries(html, pageUrl, page, revision);
+    if (manifest && JSON.stringify(webEntryManifest(entries)) !== JSON.stringify(manifest.pages?.[pageUrl.pathname])) {
+      throw new Error(`The published ${page} page does not match the verified prebuilt entry manifest.`);
+    }
     const budget = { remaining: maximumEntryBytes };
     await Promise.all(entries.map((entry) => checkPublishedAsset(entry, request, signal, budget)));
   }));
@@ -833,17 +852,20 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const [, , mode, ...args] = process.argv;
   const [directory, option, ...extra] = args;
   try {
-    if (mode !== 'store-site' && option !== undefined && (mode !== 'production-web' || option !== '--vercel-env' || extra.length)) {
-      throw new Error('Pass --vercel-env only after production-web and its export directory.');
+    const pulledEnv = mode === 'production-web' && option === '--vercel-env';
+    const outputManifest = mode === 'built-web-revision' && option === '--manifest';
+    if (mode !== 'store-site' && option !== undefined && (extra.length || (!pulledEnv && !outputManifest))) {
+      throw new Error('Pass --vercel-env after the production-web export directory or --manifest after the built-web-revision export directory.');
     }
-    const env = mode === 'production-web' && option === '--vercel-env' ? readPulledEnv(process.env) : process.env;
+    const env = pulledEnv ? readPulledEnv(process.env) : process.env;
     const productionWeb = mode === 'production-web' || mode === 'store-web';
     if (mode === 'web-styles' && directory) {
       checkWebStyles(directory);
       console.log('Verified the compiled styles linked from the web export.');
     } else if (mode === 'built-web-revision' && directory) {
-      checkBuiltWebRevision(directory, env);
-      console.log('Verified the built web pages and their entry integrity against the release revision.');
+      const manifest = checkBuiltWebRevision(directory, env);
+      if (outputManifest) console.log(JSON.stringify(manifest));
+      else console.log('Verified the built web pages and their entry integrity against the release revision.');
     } else if (mode === 'production-web-revision') {
       await checkPublishedWebRevision(directory);
       console.log(`Verified web revision ${directory} and its entry integrity on both Mintea production hosts.`);

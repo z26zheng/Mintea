@@ -19,6 +19,7 @@ const index = `<!doctype html><html><head>${bootstrap}</head><body><div id="root
 const marker = `data-mintea-revision="${revision}" integrity="${integrity}"`;
 const stamped = index.replace(`<script src="${entryPath}"`, `<script ${marker} src="${entryPath}"`);
 const origins = ['https://mintea-ai.app', 'https://mintea-seven.vercel.app'];
+const verifiedManifest = { revision, pages: { '/': [[entryPath, integrity]], '/sign-in': [[entryPath, integrity]] } };
 
 function writeExport(t) {
   const directory = mkdtempSync(join(tmpdir(), 'mintea-web-revision-'));
@@ -95,13 +96,22 @@ test('public page exports bind the production entry and offer account deletion o
 test('prebuilt verification catches a stale resource page or replaced entry after stamping', (t) => {
   const directory = writeExport(t);
   const env = { GITHUB_SHA: revision };
-  checkBuiltWebRevision(directory, env);
+  assert.deepEqual(checkBuiltWebRevision(directory, env), verifiedManifest);
   const home = join(directory, 'static/resources/home.html');
   writeFileSync(home, stamped.replace(revision, previous));
   assert.throws(() => checkBuiltWebRevision(directory, env), /static\/resources\/home\.html.*approved revision/);
   writeFileSync(home, stamped);
   writeFileSync(join(directory, entryPath.slice(1)), 'console.log("old");');
   assert.throws(() => checkBuiltWebRevision(directory, env), /does not match the built web entry/);
+});
+
+test('the build checker can emit a manifest and keeps its original standalone output', (t) => {
+  const directory = writeExport(t);
+  const checker = new URL('../scripts/check-client-export.mjs', import.meta.url);
+  const args = [fileURLToPath(checker), 'built-web-revision', directory];
+  const options = { encoding: 'utf8', env: { PATH: process.env.PATH, GITHUB_SHA: revision } };
+  assert.match(execFileSync(process.execPath, args, options), /Verified the built web pages/);
+  assert.deepEqual(JSON.parse(execFileSync(process.execPath, [...args, '--manifest'], options)), verifiedManifest);
 });
 
 test('the public probe verifies the actual entry bytes on both home pages and SPA routes', async () => {
@@ -121,8 +131,34 @@ test('the public probe verifies the actual entry bytes on both home pages and SP
     assert.ok(assetUrls.includes(url));
     assert.equal(options.redirect, 'manual');
     return javascript(entry);
-  });
+  }, { manifest: verifiedManifest });
   assert.deepEqual(new Set(calls), new Set([...pageUrls, ...assetUrls]));
+});
+
+test('an internally consistent deployment for the same revision can still differ from the verified prebuilt entries', async () => {
+  const changedEntry = Buffer.from('console.log("Other configuration");');
+  const changedIntegrity = `sha256-${createHash('sha256').update(changedEntry).digest('base64')}`;
+  const request = async (url) => {
+    const legacyHost = url.startsWith(origins[1] + '/');
+    if (url.endsWith(entryPath)) return javascript(legacyHost ? changedEntry : entry);
+    return html(legacyHost ? stamped.replace(integrity, changedIntegrity) : stamped);
+  };
+  await checkPublishedWebRevision(revision, request);
+  await assert.rejects(checkPublishedWebRevision(revision, request, { manifest: verifiedManifest }),
+    /mintea-seven\.vercel\.app.*does not match the verified prebuilt entry manifest/);
+});
+
+test('the manifest binds each route to its expected entry path and revision', async () => {
+  const differentPath = '/_expo/static/js/web/alternate-entry.js';
+  const request = async (url) => {
+    if (url.endsWith(entryPath) || url.endsWith(differentPath)) return javascript(entry);
+    return html(url === origins[0] + '/sign-in' ? stamped.replace(entryPath, differentPath) : stamped);
+  };
+  await checkPublishedWebRevision(revision, request);
+  await assert.rejects(checkPublishedWebRevision(revision, request, { manifest: verifiedManifest }),
+    /mintea-ai\.app\/sign-in.*does not match the verified prebuilt entry manifest/);
+  await assert.rejects(checkPublishedWebRevision(previous, assert.fail, { manifest: verifiedManifest }),
+    /manifest must match the approved revision/);
 });
 
 test('a stale legacy SPA page or a stale served bundle fails independently', async () => {
@@ -157,15 +193,15 @@ test('the public probe rejects redirects, foreign entries and nonexecuting revis
 test('production alias verification retries a propagation delay and stops once both hosts verify', async () => {
   let probes = 0;
   const waits = [];
-  const verified = await verifyPublishedWeb(revision, {
-    currentMain: () => revision,
-    check: async (expected) => {
+  await verifyPublishedWeb(revision, {
+    manifest: verifiedManifest,
+    check: async (expected, _request, options) => {
       assert.equal(expected, revision);
+      assert.equal(options.manifest, verifiedManifest);
       if (++probes === 1) throw new Error('The legacy alias still serves the previous revision.');
     },
     wait: async (ms) => { waits.push(ms); }, log: () => {},
   });
-  assert.equal(verified, true);
   assert.equal(probes, 2);
   assert.deepEqual(waits, [5_000]);
 });
@@ -174,7 +210,7 @@ test('production alias verification fails after a bounded number of attempts and
   const waits = [];
   let probes = 0;
   await assert.rejects(verifyPublishedWeb(revision, {
-    currentMain: () => revision,
+    manifest: verifiedManifest,
     check: async () => { throw new Error(`The legacy alias revision mismatched on attempt ${++probes}.`); },
     wait: async (ms) => { waits.push(ms); }, log: () => {},
   }), /failed after 3 attempts.*mismatched on attempt 3/);
@@ -182,48 +218,22 @@ test('production alias verification fails after a bounded number of attempts and
   assert.deepEqual(waits, [5_000, 5_000]);
 });
 
-test('production alias verification reports supersession before probing, during a probe, and during a wait', async () => {
-  for (const { revisions, fail, expectedProbes, expectedWaits } of [
-    { revisions: [previous], fail: false, expectedProbes: 0, expectedWaits: 0 },
-    { revisions: [revision, previous], fail: false, expectedProbes: 1, expectedWaits: 0 },
-    { revisions: [revision, previous], fail: true, expectedProbes: 1, expectedWaits: 0 },
-    { revisions: [revision, revision, previous], fail: true, expectedProbes: 1, expectedWaits: 1 },
-  ]) {
-    let probes = 0;
-    let waits = 0;
-    const verified = await verifyPublishedWeb(revision, {
-      currentMain: () => {
-        assert.ok(revisions.length);
-        return revisions.shift();
-      },
-      check: async () => {
-        probes++;
-        if (fail) throw new Error('The alias is being promoted.');
-      },
-      wait: async () => { waits++; }, log: () => {},
-    });
-    assert.equal(verified, false);
-    assert.equal(probes, expectedProbes);
-    assert.equal(waits, expectedWaits);
-    assert.deepEqual(revisions, []);
-  }
+test('production alias verification requires a valid approved revision and its build manifest', async () => {
+  await assert.rejects(verifyPublishedWeb('main', { check: assert.fail }), /approved full Git SHA/);
+  await assert.rejects(verifyPublishedWeb(revision, { check: assert.fail }), /manifest must match the approved revision/);
+  await assert.rejects(verifyPublishedWeb(previous, { manifest: verifiedManifest, check: assert.fail }),
+    /manifest must match the approved revision/);
 });
 
-test('production alias verification requires a valid approved revision and a reachable Git remote', async () => {
-  await assert.rejects(verifyPublishedWeb('main', { currentMain: assert.fail }), /approved full Git SHA/);
-  await assert.rejects(verifyPublishedWeb(revision, {
-    currentMain: () => { throw new Error('Could not verify the current main revision on origin.'); }, check: assert.fail,
-  }), /Could not verify the current main revision/);
-});
-
-test('production alias verification is a separate post-deploy step without service credentials', () => {
+test('CI verifies an attempted promotion in a separate step without service credentials', () => {
   const workflow = readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8');
   const deploy = workflow.split('\n  deploy:\n')[1].split('\n  deploy-functions:\n')[0];
   const [publish, verify] = deploy.split('\n      - name: Verify both production web hosts\n');
   assert.match(publish, /persist-credentials: false/);
-  assert.match(publish, /deploy --prebuilt --prod/);
-  assert.match(verify, /if: success\(\) && steps\.creds\.outputs\.ready == 'true'/);
+  assert.match(publish, /built-web-revision .vercel\/output\/static --manifest \\\n\s+> "\$RUNNER_TEMP\/mintea-web-entries\.json"/);
+  assert.match(publish, /sh scripts\/check-current-main\.sh\n\s+echo 'attempted=true' >> "\$GITHUB_OUTPUT"\n.*deploy --prebuilt --prod/);
+  assert.match(verify, /if: \$\{\{ !cancelled\(\) && steps\.publish-web\.outputs\.attempted == 'true' \}\}/);
   assert.match(verify, /timeout-minutes: 2/);
-  assert.match(verify, /node scripts\/verify-published-web\.mjs "\$GITHUB_SHA"/);
+  assert.match(verify, /node scripts\/verify-published-web\.mjs "\$GITHUB_SHA" "\$RUNNER_TEMP\/mintea-web-entries\.json"/);
   assert.doesNotMatch(verify, /\benv:|secrets\.|--token|vercel.*deploy/);
 });

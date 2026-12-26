@@ -44,6 +44,10 @@ job itself succeeded. A skipped job is inconclusive. Missing backup metadata
 requires a separate recovery check. The newest completed backup is not a
 restore test. [Preflight](../scripts/check-hosted-backend.mjs)
 
+While recovery remains unverified, use this read-only preflight for the hosted
+project and continue upgrade and restore rehearsals on isolated fixtures.
+Leave `recovery_revision` empty until the recovery checklist is complete.
+
 The same preflight checks the linked SQL role's table privileges and effective
 RLS, the presence of expected roles, and whether the Storage catalogs contain
 entries. It reports those results as status messages. Incomplete or unreadable
@@ -701,11 +705,13 @@ restore a hosted project or prove a production recovery point exists.
 
 ### Verify the published web revision
 
-After Vercel promotes the approved revision, CI checks both production hosts
-in a separate step. The step allows up to three probes with five seconds
-between attempts and has a two-minute limit. It checks remote main before and
-after each probe. If main advances, the step reports that verification was
-superseded. Verify the release for the current main revision.
+Before upload, CI records the verified prebuilt entry paths and integrity
+values for Home and the sign-in route. After the promotion attempt, a separate
+step checks those pages on both production hosts against that manifest. It
+allows up to three probes with five seconds between attempts and has a
+two-minute limit. The check runs even if the Vercel command fails after the
+attempt starts. It keeps checking the attempted revision if main advances.
+A newer commit on main alone gives no evidence of what either host serves.
 
 To check independently, use a checkout with the project dependencies installed.
 Set `APPROVED_REVISION` to the full Git SHA shared by the backend and both web hosts.
@@ -717,9 +723,12 @@ node scripts/check-client-export.mjs production-web-revision "$APPROVED_REVISION
 The check anonymously reads `/` and `/sign-in` on `mintea-ai.app` and
 `mintea-seven.vercel.app`. Each page must serve the selected revision
 directly. The verifier downloads each executing Expo entry from that host
-and checks the bytes against its integrity attribute. If either host is
-stale, inspect its deployment alias before retrying. This check cannot
-verify a user session, email delivery or any bank connection.
+and checks the bytes against its integrity attribute. The standalone command
+uses the integrity values declared by the served pages. The CI check also
+compares those values and paths against the verified prebuilt output. If
+either host fails the check, inspect both aliases and the live backend
+revision before retrying. User sessions, email delivery and bank connections
+require separate verification.
 
 ## Rehearsal and verification
 
@@ -1524,13 +1533,18 @@ consent. Follow the [delivery checklist](roadmap/P11-notifications.md).
   held receipt. A local Item deletion fences later attachment and leaves
   provider revocation unconfirmed. Unknown outcomes retain their evidence.
   Escrow revocation requires operator review and has no scheduled cleanup.
-- **After worker verification**, a production web verification failure can
-  follow a successful deployment. Run the [independent alias check](#verify-the-published-web-revision)
-  again. If either alias still serves an older revision, correct it in Vercel
-  for the verified production deployment. If that deployment is unavailable,
-  rebuild the approved web revision through the web release checks. Confirm
-  both hosts and the intended project before asking people to reload. Reopen
-  old reviews, especially duplicate account merges. A stale confirmation must fail.
+- **After a web promotion attempt**, inspect the deployment assigned to each
+  alias in Vercel. Check remote main and the live backend revision, including
+  the [backend readiness probe](../scripts/verify-production-readiness.mjs),
+  and run the [independent alias check](#verify-the-published-web-revision).
+  If either alias or the backend has moved to a newer revision, leave the
+  aliases in place while verifying the newer release. If the approved
+  revision remains current on main and the matching backend still passes
+  verification, correct only aliases that serve the wrong build. Use the
+  verified production deployment. If it is unavailable, rebuild that current
+  revision through the web release checks. Confirm both hosts and the intended
+  project before asking people to reload. Reopen old reviews, especially
+  duplicate account merges. A stale confirmation must fail.
 - Reconcile pending bank updates from the latest committed cursor. Check
   missed schedules and delivery records before retrying external actions.
   Follow the [connection checks](roadmap/P8-connectivity.md) and the

@@ -1,44 +1,38 @@
 #!/usr/bin/env node
-import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { checkPublishedWebRevision } from './check-client-export.mjs';
 
-const mainRef = 'refs/heads/main';
 const fullRevision = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 const attempts = 3;
 
-function readCurrentMain() {
+function readManifest(file) {
   try {
-    const ref = execFileSync('git', ['ls-remote', '--exit-code', 'origin', mainRef], {
-      encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 5_000,
-    }).trimEnd();
-    const [revision] = ref.split('\t');
-    if (fullRevision.test(revision) && ref === `${revision}\t${mainRef}`) return revision;
+    return JSON.parse(readFileSync(file, 'utf8'));
   } catch {
-    // Keep raw Git output out of the release log.
+    throw new Error('Could not read the verified web entry manifest.');
   }
-  throw new Error('Could not verify the current main revision on origin.');
 }
 
 export async function verifyPublishedWeb(revision, {
-  currentMain = readCurrentMain, check = checkPublishedWebRevision, wait = delay, log = console.log,
+  manifest, check = checkPublishedWebRevision, wait = delay, log = console.log,
 } = {}) {
   if (typeof revision !== 'string' || !fullRevision.test(revision)) {
     throw new Error('Supply the approved full Git SHA for the production web release.');
   }
+  if (manifest?.revision !== revision) {
+    throw new Error('The verified web entry manifest must match the approved revision.');
+  }
 
   let lastError;
   for (let attempt = 1; attempt <= attempts; attempt++) {
-    if (await currentMain() !== revision) return false;
     try {
-      await check(revision);
-      lastError = null;
+      await check(revision, undefined, { manifest });
+      return;
     } catch (error) {
       lastError = error;
     }
-    if (await currentMain() !== revision) return false;
-    if (lastError === null) return true;
     if (attempt < attempts) {
       log('Waiting for both production hosts to serve the approved web revision.');
       await wait(5_000);
@@ -49,12 +43,9 @@ export async function verifyPublishedWeb(revision, {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    const revision = process.argv[2];
-    if (await verifyPublishedWeb(revision)) {
-      console.log(`Verified web revision ${revision} and its entry integrity on both Mintea production hosts.`);
-    } else {
-      console.log('::notice title=Production web verification superseded::Main advanced. Check the production web release for the current main revision.');
-    }
+    const [, , revision, manifestFile] = process.argv;
+    await verifyPublishedWeb(revision, { manifest: readManifest(manifestFile) });
+    console.log(`Verified both Mintea production hosts serve the prebuilt web entries for ${revision}.`);
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;
