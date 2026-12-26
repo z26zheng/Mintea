@@ -71,6 +71,7 @@ export function CreditReportSession({ viewer, reveal }: { viewer: string; reveal
   const [report, setReport] = useState<Report | null>(null);
   const [now, setNow] = useState(Date.now);
   const [operations] = useState(creditOperations);
+  const withdrawnRequest = useRef<string | null>(null);
   const checkPendingPdf = useRef<(() => boolean) | null>(null);
   const heading = useRef<Text>(null);
   const codeInput = useRef<TextInput>(null);
@@ -114,7 +115,7 @@ export function CreditReportSession({ viewer, reveal }: { viewer: string; reveal
       (next.phase === 'off' ? !!next.id : next.mode === null || typeof next.id !== 'string' || !next.id)) {
       throw new Error('Unavailable');
     }
-    return next;
+    return next.id && next.id === withdrawnRequest.current ? { ...next, phase: 'close' as const } : next;
   }, [client, viewer]);
 
   const lostAccess = useCallback(() => {
@@ -263,11 +264,12 @@ export function CreditReportSession({ viewer, reveal }: { viewer: string; reveal
     const connectionReview = action === 'connect' ? consent : null;
     if (action === 'connect' && !connectionReview) return;
     if (action === 'pdf' && (!status || !report)) return;
+    if (action === 'revoke' && !status?.id) return;
     const request = operations.start(action === 'revoke' ? 'withdraw' : 'action');
     if (!request) return;
     const { signal, current } = request;
     const confirmRemoval = (next: CreditStatus) => {
-      if (action !== 'revoke') return false;
+      if (action !== 'revoke' && !(action === 'status' && status?.phase === 'close' && status.id)) return false;
       setExpanded(false);
       setSource(null);
       if (next.phase !== 'off') return false;
@@ -302,6 +304,14 @@ export function CreditReportSession({ viewer, reveal }: { viewer: string; reveal
         });
         if (result.error || !result.data) throw new Error('Session changed');
         if (!current()) return;
+        // The server records withdrawal before returning a pending cleanup
+        // result. Retain that state until a status check confirms removal.
+        if (action === 'revoke' && status?.id && result.data.closing === true) {
+          withdrawnRequest.current = status.id;
+          setStatus({ ...status, phase: 'close' });
+          setNow(Date.now());
+          return;
+        }
         fetched = result.data.report ?? null;
         progress = result.data.reportState;
       }
@@ -327,6 +337,7 @@ export function CreditReportSession({ viewer, reveal }: { viewer: string; reveal
       setStatus(next);
       setNow(checkedAt);
       if (confirmRemoval(next)) return;
+      if (action === 'revoke' && next.phase === 'close') return;
       if ((action === 'pull' || action === 'read') && sameReportRequest(status, next, checkedAt)) {
         if (action === 'pull') setNotice('Your test report was already requested. Read the existing test report to check its result.');
         else setError('Couldn’t read this test report. Try reading the existing test report again.');
@@ -339,7 +350,6 @@ export function CreditReportSession({ viewer, reveal }: { viewer: string; reveal
         return;
       }
       setError(action === 'verify' ? 'Verification failed. Check the code and its expiry.'
-        : action === 'revoke' && next.phase === 'close' ? 'Access stopped. Provider cleanup is still pending.'
         : action === 'revoke' ? 'Cleanup is unconfirmed. Refresh the session and retry if needed.'
         : action === 'connect' ? 'Couldn’t open the test session. Refresh before retrying. Up to three attempts are available per day.'
         : action === 'pdf' ? 'Couldn’t prepare this file. Reopen your report to check access.'
@@ -424,7 +434,12 @@ export function CreditReportSession({ viewer, reveal }: { viewer: string; reveal
         ) : <Button variant="secondary" label="Read existing test report" loading={busy === 'read'} disabled={!!busy} onPress={() => void perform('read')} />
       ) : null}
       {notice ? <Text role="status" accessibilityLiveRegion="polite" className={detail}>{notice}</Text> : null}
-      {expired || status?.phase === 'close' ? <Text className={detail}>Access is closed. Provider cleanup may take longer. Try again here or contact support if the connection remains.</Text> : null}
+      {expired || status?.phase === 'close' ? (
+        <Text role="status" accessibilityLiveRegion="polite" className={detail}>
+          Report access is unavailable. Provider cleanup is still pending. Cleanup must finish before you can delete your account.
+          Check the session status, retry cleanup, or contact support if it stays pending.
+        </Text>
+      ) : null}
       {error ? <Text accessibilityRole="alert" className="text-sm text-negative dark:text-red-300">{error}</Text> : null}
       {status?.id ? <Button variant="secondary" label={expired || status.phase === 'close' ? 'Finish cleanup' : 'Revoke and close test access'}
         loading={busy === 'revoke'} disabled={busy === 'revoke'} onPress={() => void perform('revoke')} /> : null}

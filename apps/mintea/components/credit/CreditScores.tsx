@@ -19,7 +19,7 @@ import type { CreditManualDraft, ScoreFields } from './creditDraft';
 type Dialog = { action: 'edit'; original: ScoreEntry | null; fields?: ScoreFields } | { action: 'remove'; original: ScoreEntry }
   | { action: 'export' } | { action: 'compare'; reader: string; historyKey: string; monitor?: object; revision?: number };
 type ScoreRecovery = ScoreRecheck
-  | { kind: 'check'; change: ScoreChange; error: string }
+  | { kind: 'check'; change: ScoreChange; error: string; usesToday?: true | undefined }
   | { kind: 'duplicate'; entry: ScoreEntry; input: ScoreInput; refreshed?: boolean }
   | { kind: 'ready'; focusDraft: true };
 type History = ReturnType<typeof creditHistories>[number];
@@ -29,7 +29,7 @@ const modelChoices = (Object.keys(creditModels) as CreditModel[]).map(id => ({ i
 function ScoreForm({ journal, original, initial, change, save, busy, close, recovery, recoveryText, recoveryKind, focusKey, focusDraft, blocked, finished, today }: {
   journal: CreditJournal; original: ScoreEntry | null;
   initial?: ScoreFields; change: (fields: ScoreFields) => void;
-  save: (value: ScoreInput) => void; busy: boolean; close: () => void;
+  save: (value: ScoreInput, usesToday?: true) => void; busy: boolean; close: () => void;
   recovery: ReactNode; recoveryText: RefObject<Text | null>; recoveryKind: ScoreRecovery['kind'] | undefined;
   focusKey: string | undefined; focusDraft: boolean; blocked: boolean; finished: boolean; today?: string;
 }) {
@@ -54,6 +54,7 @@ function ScoreForm({ journal, original, initial, change, save, busy, close, reco
   function edit(update: Partial<ScoreFields>) {
     if (readOnly) return;
     const next = { ...current.current, ...update };
+    if (!next.usesToday) delete next.usesToday;
     current.current = next;
     setFields(next);
     if (!recoveryKind || reviewedRecovery) change(next);
@@ -66,7 +67,7 @@ function ScoreForm({ journal, original, initial, change, save, busy, close, reco
     const invalid = scoreIssue(input, journal.today);
     if (invalid) { setIssue(invalid); return; }
     setIssue('');
-    save(input);
+    save(input, fields.usesToday);
   };
   return (
     <BudgetDialog title={comparing ? 'Review saved score' : original ? 'Edit score' : 'Add a score'} close={close} busy={busy}
@@ -79,7 +80,8 @@ function ScoreForm({ journal, original, initial, change, save, busy, close, reco
         <CreditOptions label="Scoring model" options={modelChoices} current={model} disabled={readOnly} change={(model) => edit({ model })} />
         <Text className={detail}>If the model is missing, check with the source before adding the score.</Text>
         <DateInput label="Score date" today={today} min="2000-01-01" max={journal.today}
-          value={date} onChange={(date) => edit({ date })} editable={!readOnly} />
+          value={date} onChange={(date) => edit({ date, usesToday: undefined })}
+          onChooseToday={(date) => edit({ date, usesToday: true })} editable={!readOnly} />
         {issue ? <Text accessibilityRole="alert" className="text-sm text-negative dark:text-red-300">{issue}</Text> : null}
       </> : null}
       {recovery}
@@ -348,7 +350,7 @@ function ScoreHero({ history, today, open, disabled }: { history: History | unde
 
 export function CreditScores({ journal, busy, commit, download, checkLatest, navigation, refreshNeeded, restored, rememberDraft }: {
   navigation: { choice: string; limit: number }; refreshNeeded: CreditRefresh | null;
-  journal: CreditJournal; busy: boolean; commit: (change: ScoreChange) => Promise<void>; download: () => Promise<void>;
+  journal: CreditJournal; busy: boolean; commit: (change: ScoreChange, usesToday?: true) => Promise<void>; download: () => Promise<void>;
   checkLatest: () => Promise<CreditJournal | null>;
   restored?: Extract<CreditManualDraft, { kind: 'score' }>;
   rememberDraft?: (draft: CreditManualDraft | null) => void;
@@ -411,9 +413,9 @@ export function CreditScores({ journal, busy, commit, download, checkLatest, nav
       monitor: comparisonAccess?.monitor, revision: comparisonAccess?.revision });
   }
 
-  const apply = async (change: ScoreChange | null) => {
+  const apply = async (change: ScoreChange | null, usesToday?: true) => {
     if (blocked || actionsPaused || working.current) return;
-    if (change?.action === 'save') {
+    if (change?.action === 'save' && !usesToday) {
       const entry = otherScoreForDate(journal, change.input, change.original);
       if (entry) {
         setRecovery(change.original ? { kind: 'occupied' } : { kind: 'duplicate', entry, input: change.input });
@@ -424,7 +426,7 @@ export function CreditScores({ journal, busy, commit, download, checkLatest, nav
     working.current = true;
     setError('');
     try {
-      if (change) await commit(change);
+      if (change) await commit(change, usesToday);
       else await download();
       if (change?.action === 'save') {
         setChoice(change.input.bureau + '/' + change.input.model);
@@ -433,7 +435,7 @@ export function CreditScores({ journal, busy, commit, download, checkLatest, nav
       open(null);
     } catch (problem) {
       const message = problem instanceof Error ? problem.message : 'Check your latest credit history.';
-      if (change) setRecovery({ kind: 'check', change, error: message });
+      if (change) setRecovery({ kind: 'check', change, error: message, usesToday });
       else setError(message);
     } finally {
       working.current = false;
@@ -442,11 +444,15 @@ export function CreditScores({ journal, busy, commit, download, checkLatest, nav
 
   async function check() {
     if (recovery?.kind !== 'check' || busy || working.current) return;
-    const { change } = recovery;
+    const { change, usesToday } = recovery;
     working.current = true;
     try {
       const latest = await checkLatest();
       if (!latest) return;
+      if (usesToday && change.action === 'save' && latest.today !== change.input.asOf) {
+        setRecovery({ kind: 'ready', focusDraft: true });
+        return;
+      }
       const result = recheckScoreChange(latest, change);
       if ((result.kind === 'occupied' || result.kind === 'matches') && change.action === 'save' && !change.original) {
         const entry = otherScoreForDate(latest, change.input, null);
@@ -457,7 +463,8 @@ export function CreditScores({ journal, busy, commit, download, checkLatest, nav
       }
       setRecovery(result);
     } catch (problem) {
-      setRecovery({ kind: 'check', change, error: problem instanceof Error ? problem.message : 'Couldn’t check the latest credit history.' });
+      setRecovery({ kind: 'check', change, usesToday,
+        error: problem instanceof Error ? problem.message : 'Couldn’t check the latest credit history.' });
     } finally {
       working.current = false;
     }
@@ -561,7 +568,7 @@ export function CreditScores({ journal, busy, commit, download, checkLatest, nav
           } })}
           recovery={recoveryNotice} recoveryText={recoveryText} recoveryKind={recovery?.kind} focusKey={recoveryFocusKey}
           focusDraft={recovery?.kind === 'ready' && 'focusDraft' in recovery} blocked={blocked || !!refreshNeeded} finished={finished}
-          save={input => void apply({ action: 'save', input, original: dialog.original })} />
+          save={(input, usesToday) => void apply({ action: 'save', input, original: dialog.original }, usesToday)} />
       ) : dialog && dialog.action !== 'compare' ? (
         <BudgetDialog title={dialog.action === 'remove' ? finished ? 'Score removal status' : 'Remove this score?' : 'Export a private copy?'} close={close} busy={busy}
           focusKey={recovery?.kind} focusTarget={recovery ? recoveryText : undefined}>

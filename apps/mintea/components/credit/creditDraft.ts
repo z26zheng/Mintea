@@ -1,9 +1,9 @@
 import type { CreditBureau, CreditJournal, CreditModel } from '@mintea/core';
 
-export type ScoreFields = { bureau: CreditBureau | null; model: CreditModel | null; date: string; score: string };
+export type ScoreFields = { bureau: CreditBureau | null; model: CreditModel | null; date: string; score: string; usesToday?: true | undefined };
 export type CreditManualDraft =
   | { kind: 'score'; fields: ScoreFields; original: { id: string; revision: number } | null }
-  | { kind: 'review'; bureau: CreditBureau; date: string; revision: number };
+  | { kind: 'review'; bureau: CreditBureau; date: string; revision: number; usesToday?: true };
 
 const MAX_TAB_PAUSE_MS = 120_000;
 

@@ -14,6 +14,7 @@ export type DateInputProps = {
   label: string;
   value: string;
   onChange: (date: string) => void;
+  onChooseToday?: (date: string) => void;
   today?: string;
   min?: string;
   max?: string;
@@ -34,7 +35,7 @@ const calendarButton = `shrink-0 items-center justify-center rounded-xl border b
 type CalendarKeyEvent = { key: string; preventDefault(): void; stopPropagation(): void };
 
 export function DateInput({
-  label, value, onChange, today, min, max, optional = false, editable = true, compact = false, error, ref,
+  label, value, onChange, onChooseToday, today, min, max, optional = false, editable = true, compact = false, error, ref,
   accessibilityLabel = `${label}, year month day`, returnKeyType, submitBehavior, onSubmitEditing,
 }: DateInputProps) {
   const id = useId();
@@ -70,10 +71,10 @@ export function DateInput({
     }
   }
 
-  function choose(date: string) {
+  function choose(date: string, change = onChange) {
     if (!editable || date < lower || date > upper) return;
     close(true);
-    onChange(date);
+    change(date);
   }
 
   function changeMonth(date: string, months: number) {
@@ -173,7 +174,7 @@ export function DateInput({
           <View className="flex-row flex-wrap items-center justify-between gap-x-2">
             {validChooserDate(today) && today >= lower && today <= upper ? (
               <Pressable accessibilityRole="button" accessibilityLabel={`Use today for ${label.toLowerCase()}`}
-                onPress={() => choose(today)} className={`min-h-11 justify-center rounded-lg px-2.5 ${focus}`}>
+                onPress={() => choose(today, onChooseToday)} className={`min-h-11 justify-center rounded-lg px-2.5 ${focus}`}>
                 <Text className="text-sm font-semibold text-mint-800 dark:text-mint-200">Today</Text>
               </Pressable>
             ) : null}

@@ -394,6 +394,25 @@ Deno.test('Storage commit is required and a stale claim cannot return data, IDs,
     status: { phase: 'close', id, bureau: task.bureau, mode: task.mode },
   });
 });
+Deno.test('A leased withdrawal reports pending cleanup without invoking the provider', async () => {
+  const access: Access = {
+    status: () => Promise.resolve({ phase: 'busy', id, bureau: task.bureau, mode: task.mode }),
+    claim: (_mode, action) => {
+      equal(action, 'revoke');
+      return Promise.resolve({ waiting: true });
+    },
+    finish: () => Promise.reject(new Error('The cleanup lease was not acquired')),
+  };
+  const provider: Provider = () => Promise.reject(new Error('The provider should not be called'));
+  let calls = 0;
+  const pending = await executeCreditRequest(access, { id, action: 'revoke' }, () => (...args) => {
+    calls++;
+    return provider(...args);
+  });
+  equal(pending, { closing: true });
+  equal(calls, 0);
+});
+
 Deno.test('Local-only illustration stays separate from partner responses and rejects any other verifier', async () => {
   const sample = { ...task, mode: 'simulator' } as const;
   await rejects(simulatedReport(task, 'connect'));
