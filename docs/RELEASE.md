@@ -100,6 +100,26 @@ independently.
   notification delivery in log-only mode and native push off. Tell active
   testers to finish edits before the window and reopen Mintea after it.
 
+### Rehearse the production web build locally
+
+Before authorizing the initial upgrade, verify the exact approved commit in a
+clean worktree with dependencies already installed. Use the checked public
+settings from Vercel **Production**, including the pinned Supabase URL and
+publishable or anon key and the approved `EXPO_PUBLIC_MINTEA_SITE_URL`. Match
+any configured web return origin or web sign-in settings. For a personal
+site, omit the company contact fields and leave `MINTEA_STORE_BUILD` unset.
+Keep privileged credentials out of the build settings.
+
+```sh
+node scripts/rehearse-production-web.mjs "$APPROVED_REVISION" --max-workers 1
+```
+
+The rehearsal runs Expo in offline mode with dotenv loading disabled. It checks the
+compiled production client, its revision, public pages and linked assets in
+`apps/mintea/dist`. Compare Vercel's project, Production settings and deployment
+capacity separately. Vercel still checks the matching live backend before
+publication, and both public hosts need verification after release.
+
 ### Start the initial upgrade
 
 The **Initial upgrade deferred** and **Unpublished deployment deferred**

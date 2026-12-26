@@ -3,9 +3,7 @@ set -eu
 
 case "${VERCEL_ENV:-}" in
   production)
-    node scripts/check-client-export.mjs production-target
-    npm run build:web --workspace=@mintea/app
-    node scripts/check-client-export.mjs production-web apps/mintea/dist
+    sh scripts/build-production-web.sh
     node scripts/verify-production-readiness.mjs
     ;;
   preview|development)

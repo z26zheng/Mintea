@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { checkClientExport, checkProductionClientTarget, checkWebStyles } from '../scripts/check-client-export.mjs';
+import { checkClientExport, checkProductionClientTarget, checkProductionWebSettings, checkWebStyles } from '../scripts/check-client-export.mjs';
 import { copyPublicVerifier, reviewedIdentity } from './publicIdentityFixture.mjs';
 import { styleLink, utilities, writeWebStyles } from './webStylesFixture.mjs';
 
@@ -445,6 +445,19 @@ test('the production target requires both client values and the deployed Supabas
   }
 });
 
+test('the operator rehearsal rejects unsafe production web settings before the export', () => {
+  const env = { ...production, VERCEL_ENV: 'production', GITHUB_REPOSITORY: 'z26zheng/Mintea' };
+  assert.throws(() => checkProductionWebSettings(env), /approved Mintea domain/);
+  const approved = { ...env, EXPO_PUBLIC_MINTEA_SITE_URL: 'https://mintea-ai.app' };
+  assert.doesNotThrow(() => checkProductionWebSettings(approved));
+  assert.throws(() => checkProductionWebSettings({ ...approved, EXPO_PUBLIC_MINTEA_WEB_ORIGIN: 'http://127.0.0.1' }),
+    /HTTPS DNS origin/);
+  assert.throws(() => checkProductionWebSettings({ ...approved, EXPO_PUBLIC_SUPABASE_ANON_KEY: 'sb_secret_fixture' }),
+    /publishable key or the project’s legacy anon key/);
+  assert.throws(() => checkProductionWebSettings({ ...approved, EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL: 'fixture@example.test' }),
+    /valid public publisher name and support email/);
+});
+
 test('the production command rejects a demo, stale or wrong-target Vercel artifact', () => {
   const output = mkdtempSync(join(tmpdir(), 'mintea-vercel-'));
   try {
@@ -655,7 +668,7 @@ test('Vercel checks production and builds previews offline even with production 
     const bin = join(cwd, 'bin');
     copyPublicVerifier(cwd, storePublicConfig);
     mkdirSync(bin);
-    for (const filename of ['build-vercel.sh', 'build-web-demo.sh']) {
+    for (const filename of ['build-vercel.sh', 'build-production-web.sh', 'build-web-demo.sh']) {
       copyFileSync(new URL(`../scripts/${filename}`, import.meta.url), join(scripts, filename));
     }
     writeFileSync(join(scripts, 'verify-production-readiness.mjs'), `
