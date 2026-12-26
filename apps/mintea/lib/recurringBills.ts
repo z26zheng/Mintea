@@ -228,6 +228,8 @@ export function useRecurringBills(
     const plan = await fetchBillPlan(client, scope, id, signal);
     if (signal.aborted || !plan || plan.id !== id || plan.user_id !== userId || plan.household_id !== householdId ||
         plan.state !== 'tracked' || plan.card_account_id) throw new Error(unavailable);
+    const cutoff = plan.final_charge_on_or_after;
+    if (!cutoff || !isValidIsoDate(cutoff) || cutoff < '1900-01-01') throw new Error(unavailable);
     if (plan.account_id) {
       const accounts = await fetchAccounts(client, signal);
       if (!accounts.some((account) => account.id === plan.account_id && account.household_id === householdId &&
@@ -262,6 +264,7 @@ export function useRecurringBills(
       await verifyWorkspaceScope(unavailable, requestSignal);
       const id = await readReviewedFinalBillCharge(client, scope, reviewed, requestSignal);
       const plan = id === null ? null : await visibleFinalCharge(id, requestSignal, unavailable);
+      if (plan && plan.final_charge_on_or_after !== reviewed.cancellationDate) throw new Error(unavailable);
       await verifyWorkspaceScope(unavailable, requestSignal);
       return plan;
     }, unavailable);

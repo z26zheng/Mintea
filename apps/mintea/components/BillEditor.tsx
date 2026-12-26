@@ -91,7 +91,10 @@ export function BillEditor({
   onClose: () => void;
   onSave: (input: BillPlanInput) => void;
 }) {
-  const [draft, setDraft] = useState(initial);
+  const startingDraft: BillPlanInput = finalChargeOnOrAfter
+    ? { ...initial, cadence: 'once', classification: 'bill', month_anchor_day: null }
+    : initial;
+  const [draft, setDraft] = useState(startingDraft);
   const initialAmount = initial.amount_cents ? (initial.amount_cents / 100).toFixed(2) : '';
   const [amount, setAmount] = useState(initialAmount);
   const [attempted, setAttempted] = useState(false);
@@ -122,10 +125,10 @@ export function BillEditor({
   const savedMonthDay = initial.month_anchor_day;
   const monthChoices = [{ value: null, label: 'Same day as first payment' }, { value: 31, label: 'Last day of the month' }];
   if (savedMonthDay && savedMonthDay !== 31) monthChoices.splice(1, 0, { value: savedMonthDay, label: `Day ${savedMonthDay}` });
-  const dirty = optIn || draft.name !== initial.name || amount !== initialAmount || draft.currency !== initial.currency ||
-    draft.anchor_date !== initial.anchor_date || draft.cadence !== initial.cadence || draft.account_id !== initial.account_id ||
-    (draft.month_anchor_day ?? null) !== (initial.month_anchor_day ?? null) ||
-    (draft.classification ?? 'bill') !== (initial.classification ?? 'bill');
+  const dirty = optIn || draft.name !== startingDraft.name || amount !== initialAmount || draft.currency !== startingDraft.currency ||
+    draft.anchor_date !== startingDraft.anchor_date || draft.cadence !== startingDraft.cadence || draft.account_id !== startingDraft.account_id ||
+    (draft.month_anchor_day ?? null) !== (startingDraft.month_anchor_day ?? null) ||
+    (draft.classification ?? 'bill') !== (startingDraft.classification ?? 'bill');
   const checkingCreation = creationCheck?.status === 'checking';
   const mustCheckCreation = creationCheck?.status === 'unconfirmed' || checkingCreation;
   const savedPlan = creationCheck?.status === 'found' ? creationCheck.plan : undefined;
@@ -176,7 +179,9 @@ export function BillEditor({
       focusKey={creationCheck?.status}>
       {finalChargeOnOrAfter ? (
         <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
-          Enter the confirmed amount and due date for this one-time bill.
+          {initial.cadence !== 'once' || initial.classification === 'subscription'
+            ? 'Review the confirmed amount and due date. Saving this final charge restores it to a one-time bill.'
+            : 'Enter the confirmed amount and due date for this one-time bill.'}
         </Text>
       ) : null}
       {reviewingAcceptedOffer ? (

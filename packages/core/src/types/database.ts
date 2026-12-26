@@ -1013,6 +1013,7 @@ export type BillPlanRow = {
   reviewed_renewal_date: string | null;
   cancellation_effective_date: string | null;
   cancellation_payee_key: string | null;
+  final_charge_on_or_after: string | null;
   subscription_price_history: { before: string; amount_cents: number }[];
   source_payment_id: string | null;
   evidence_ids: string[];
@@ -1358,7 +1359,7 @@ export type Database = {
         BillPlanRow,
         'id' | 'state' | 'account_id' | 'source_payment_id' | 'evidence_ids' | 'month_anchor_day'
         | 'classification' | 'review_renewal' | 'reviewed_renewal_date' | 'cancellation_effective_date' | 'cancellation_payee_key'
-        | 'subscription_price_history'
+        | 'subscription_price_history' | 'final_charge_on_or_after'
         | 'card_account_id' | 'statement_date' | 'statement_amount_cents' | 'statement_minimum_cents' | 'statement_planned_cents' | Timestamps
       >;
       recurring_bill_occurrences: TableDef<BillOccurrenceRow, 'moved_date' | 'updated_at' | 'status' | 'ignored_payment_ids'>;

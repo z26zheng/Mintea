@@ -143,7 +143,7 @@ type AcceptedOfferDialog = { kind: 'accepted-offer'; item: AcceptedOffer; planRe
 type Dialog =
   | { kind: 'payment-match'; event: BillEvent }
   | { kind: 'schedule'; title: string; input: BillPlanInput; id?: string; editedAt?: string; manual?: true; estimate?: VisibleBill; draftVersion?: number;
-    savedFinalCharge?: true; finalCharge?: FinalBillReview | undefined }
+    savedFinalCharge?: true; finalChargeOnOrAfter?: string | undefined; finalCharge?: FinalBillReview | undefined }
   | { kind: 'move'; event: BillEvent; fromReview?: boolean }
   | { kind: 'restore-moved-date'; move: MovedBillDate }
   | { kind: 'remove'; plan: BillPlanRow }
@@ -170,12 +170,18 @@ function paymentStatusMessage(attempt: PaymentAttempt): string | PaymentFeedback
   return status !== 'expected' && fromUpcoming ? { message, status, target } : message;
 }
 
-function editablePlan(plan: BillPlanRow): BillPlanInput {
+function scheduleDialog(plan: BillPlanRow): Extract<Dialog, { kind: 'schedule' }> {
   return {
-    name: plan.name, amount_cents: plan.amount_cents, currency: plan.currency,
-    cadence: plan.cadence, account_id: plan.account_id, anchor_date: plan.anchor_date, month_anchor_day: plan.month_anchor_day,
-    state: plan.state, classification: plan.classification,
-    source_payment_id: plan.source_payment_id, evidence_ids: plan.evidence_ids,
+    kind: 'schedule', id: plan.id, editedAt: plan.updated_at,
+    title: plan.final_charge_on_or_after ? 'Edit saved final charge'
+      : plan.classification === 'subscription' ? 'Edit subscription' : 'Edit bill',
+    finalChargeOnOrAfter: plan.final_charge_on_or_after ?? undefined,
+    input: {
+      name: plan.name, amount_cents: plan.amount_cents, currency: plan.currency,
+      cadence: plan.cadence, account_id: plan.account_id, anchor_date: plan.anchor_date, month_anchor_day: plan.month_anchor_day,
+      state: plan.state, classification: plan.classification,
+      source_payment_id: plan.source_payment_id, evidence_ids: plan.evidence_ids,
+    },
   };
 }
 
@@ -965,8 +971,7 @@ export default function Bills() {
       if (!stillCurrent()) return;
       if (saved) {
         void recurring.refetchTracking?.({ cancelRefetch: false });
-        openDialog({ kind: 'schedule', id: saved.id, editedAt: saved.updated_at, savedFinalCharge: true,
-          title: 'Edit saved final charge', input: editablePlan(saved) }, 'push');
+        openDialog({ ...scheduleDialog(saved), savedFinalCharge: true }, 'push');
       } else if (existingOnly) {
         updateCancellationDialog(parentId, (current) => ({ ...current, finalChargeDuplicate: false }));
         setFinalChargeLookup({ ...request, status: 'missing' });
@@ -1237,8 +1242,7 @@ export default function Bills() {
   function reviewCreatedBill(plan: BillPlanRow) {
     if (changing.current || recurring.isSaving || recurring.isError || !recurring.hasScope) return;
     void recurring.refetchTracking?.();
-    openDialog({ kind: 'schedule', title: plan.classification === 'subscription' ? 'Edit subscription' : 'Edit bill',
-      id: plan.id, editedAt: plan.updated_at, input: editablePlan(plan) }, 'replace');
+    openDialog(scheduleDialog(plan), 'replace');
     setManualAttempt(null);
     void billCreationStore.forget(reviewScope, plan.id).catch(() => {});
   }
@@ -1389,13 +1393,7 @@ export default function Bills() {
       openDialog(estimateDialog(bill, 'bill'), navigation);
       return;
     }
-    openDialog({
-      kind: 'schedule',
-      id: bill.plan.id,
-      editedAt: bill.plan.updated_at,
-      title: bill.plan.classification === 'subscription' ? 'Edit subscription' : 'Edit bill',
-      input: editablePlan(bill.plan),
-    }, navigation);
+    openDialog(scheduleDialog(bill.plan), navigation);
   }
 
   const matchDates = useMemo(() => {
@@ -1595,6 +1593,8 @@ export default function Bills() {
   }
 
   async function saveMove(event: BillEvent, date: string, fromReview: boolean | undefined, restoring = false) {
+    const finalChargeCutoff = event.bill.plan?.final_charge_on_or_after;
+    if (finalChargeCutoff && date < finalChargeCutoff) return;
     const nextMonth = `${date.slice(0, 7)}-01`;
     const isInCalendar = Boolean(today && date >= addBillMonths(today, -12) && date <= addBillMonths(today, 12));
     const movedDate = date === event.nominalDate ? null : date;
@@ -1611,8 +1611,12 @@ export default function Bills() {
 
   const addLabel = mode === 'subscriptions' ? 'Add subscription' : 'Add bill';
   const cancellationCutoff = dialog?.kind === 'move' ? dialog.event.bill.plan?.cancellation_effective_date : null;
-  const validMove = isValidIsoDate(moveDate) && moveDate >= '1900-01-01' && fallsBeforeCancellation(moveDate, cancellationCutoff);
+  const finalChargeMoveCutoff = dialog?.kind === 'move' ? dialog.event.bill.plan?.final_charge_on_or_after : null;
+  const earliestMove = finalChargeMoveCutoff ?? '1900-01-01';
+  const validMove = isValidIsoDate(moveDate) && moveDate >= earliestMove && fallsBeforeCancellation(moveDate, cancellationCutoff);
   const moveError = moveDate && (!isValidIsoDate(moveDate) || moveDate < '1900-01-01') ? 'Enter a valid due date as YYYY-MM-DD.'
+    : finalChargeMoveCutoff && moveDate && moveDate < finalChargeMoveCutoff
+      ? `Choose a date on or after ${formatFullDate(finalChargeMoveCutoff)}, when the subscription ended.`
     : cancellationCutoff && !fallsBeforeCancellation(moveDate, cancellationCutoff)
       ? `Choose a date before ${formatFullDate(cancellationCutoff)}, when the subscription ends.` : undefined;
   const latestSchedule = dialog?.kind === 'schedule' && dialog.id ? data?.bills.find(({ id }) => id === dialog.id)?.plan : null;
@@ -2122,6 +2126,7 @@ export default function Bills() {
           const finalCharge = dialog.kind === 'schedule' ? dialog.finalCharge
             : dialog.kind === 'cancel-subscription' && dialog.recordedDate ? { billId: dialog.bill.id, cancellationDate: dialog.recordedDate }
               : undefined;
+          const finalChargeOnOrAfter = dialog.kind === 'schedule' ? dialog.finalChargeOnOrAfter ?? finalCharge?.cancellationDate : undefined;
           const finalChargeUnavailable = Boolean(active && finalCharge && !currentFinalCharge(finalCharge));
           const parent = index > 0 ? dialogLayers[index - 1]?.dialog.kind : undefined;
           const offerEditor = parent === 'accepted-offer' && dialog.kind === 'schedule';
@@ -2223,7 +2228,7 @@ export default function Bills() {
                   initial={dialog.input} accounts={data?.accounts ?? []} today={today ?? dialog.input.anchor_date}
                   saving={recurring.isSaving || Boolean(dialog.manual && manualSaving)}
                   visible={!offerEditorUnavailable && (visible || Boolean(manual && active && focused && recurring.hasScope))} stale={staleSchedule}
-                  finalChargeOnOrAfter={finalCharge?.cancellationDate}
+                  finalChargeOnOrAfter={finalChargeOnOrAfter}
                   backLabel={parent === 'cancel-subscription' ? 'Back to cancellation' : offerEditor ? 'Back to accepted offer' : undefined}
                   reviewingAcceptedOffer={offerEditor}
                   creating={!dialog.id} reviewingEstimate={Boolean(source)} saveBlocked={finalChargeUnavailable || offerEditorUnavailable || Boolean(manual && recurring.isError)}
@@ -2234,14 +2239,13 @@ export default function Bills() {
                   onReviewCreated={createdPlan && !recurring.isError && (!createdPlan.account_id || (historyChecked && visibleAccounts.has(createdPlan.account_id)))
                     ? () => manual?.kind === 'final-charge' ? void checkManualBill(manual, createdPlan) : reviewCreatedBill(createdPlan)
                     : undefined}
-                  onReload={offerEditor ? undefined : latestSchedule ? () => openDialog({ ...dialog, editedAt: latestSchedule.updated_at, input: editablePlan(latestSchedule),
-                    title: latestSchedule.classification === 'subscription' ? 'Edit subscription' : 'Edit bill' }, 'replace')
+                  onReload={offerEditor ? undefined : latestSchedule ? () => openDialog({ ...dialog, ...scheduleDialog(latestSchedule) }, 'replace')
                     : latestEstimate ? () => openDialog(estimateDialog(latestEstimate, dialog.input.classification ?? 'bill', (dialog.draftVersion ?? 0) + 1), 'replace') : undefined}
                   onSave={(input) => {
                     if (offerEditor && (!visible || !isCurrentSession() || currentOffer.current?.dialogId !== id)) return;
-                    if (finalCharge && (!visible || finalChargeUnavailable || input.cadence !== 'once' ||
-                        !isValidIsoDate(input.anchor_date) || input.anchor_date < finalCharge.cancellationDate)) return;
-                    const message = finalCharge ? 'Final charge saved as a one-time bill.'
+                    if (finalChargeOnOrAfter && (!visible || finalChargeUnavailable || input.cadence !== 'once' || input.classification !== 'bill' ||
+                        !isValidIsoDate(input.anchor_date) || input.anchor_date < finalChargeOnOrAfter)) return;
+                    const message = finalChargeOnOrAfter ? 'Final charge saved as a one-time bill.'
                       : input.classification === 'subscription' ? 'Subscription saved.'
                         : mode === 'subscriptions' ? 'Saved as a bill. Find the schedule in Manage.' : 'Bill schedule saved.';
                     if (dialog.manual) void saveManualBill(input, message, dialog.finalCharge);
@@ -2272,12 +2276,13 @@ export default function Bills() {
                     This moves the payment originally due {formatFullDate(dialog.event.nominalDate)}. Later dates keep their original schedule.
                   </Text>
                   <BillDateInput label="New due date" value={moveDate} onChange={setMoveDate}
-                    today={today} min="1900-01-01" max={cancellationCutoff ? addBillDays(cancellationCutoff, -1) : undefined}
+                    today={today} min={earliestMove} max={cancellationCutoff ? addBillDays(cancellationCutoff, -1) : undefined}
                     editable={!recurring.isSaving} error={moveError} />
                   {recurring.saveError ? <Text className="text-sm text-red-700 dark:text-red-300">{recurring.saveError.message}</Text> : null}
                   <Button label="Save due date" loading={recurring.isSaving} disabled={!validMove}
                     onPress={() => void saveMove(dialog.event, moveDate, dialog.fromReview)} />
-                  {dialog.event.override?.moved_date && fallsBeforeCancellation(dialog.event.nominalDate, cancellationCutoff) ? (
+                  {dialog.event.override?.moved_date && dialog.event.nominalDate >= earliestMove &&
+                    fallsBeforeCancellation(dialog.event.nominalDate, cancellationCutoff) ? (
                     <Button label="Restore original date" variant="secondary" disabled={recurring.isSaving}
                       onPress={() => void saveMove(dialog.event, dialog.event.nominalDate, dialog.fromReview, true)} />
                   ) : null}

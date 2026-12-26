@@ -2722,7 +2722,8 @@ test('the bill mutation sends a reviewed final charge through the checked writer
 });
 
 test('request recovery requires the exact visible final charge in the same Bills workspace', async () => {
-  const saved = { ...plan, id: 'request', user_id: 'reader', household_id: 'home', account_id: 'family' };
+  const saved = { ...plan, id: 'request', user_id: 'reader', household_id: 'home', account_id: 'family',
+    final_charge_on_or_after: '2026-12-23' };
   const scope = { userId: 'reader', householdId: 'home' };
   const account = { id: 'family', household_id: 'home' };
   let accounts = [account];
@@ -2756,7 +2757,8 @@ test('request recovery requires the exact visible final charge in the same Bills
   const check = () => bills.checkManualBill(saved.id, 'final-charge');
   assert.equal(await check(), saved);
   for (const unavailable of [null, { ...saved, user_id: 'other' }, { ...saved, household_id: 'other' },
-    { ...saved, id: 'another-plan' }, { ...saved, state: 'hidden' }, { ...saved, card_account_id: 'card' }]) {
+    { ...saved, id: 'another-plan' }, { ...saved, state: 'hidden' }, { ...saved, card_account_id: 'card' },
+    { ...saved, final_charge_on_or_after: null }, { ...saved, final_charge_on_or_after: '2027-02-30' }]) {
     result = unavailable;
     await assert.rejects(check(), /Could not verify your Bills workspace/);
   }
@@ -2785,7 +2787,8 @@ test('request recovery requires the exact visible final charge in the same Bills
 test('the final charge lookup verifies the exact bill and current reader and aborts on dismissal', async () => {
   const reviewed = { billId: 'original', cancellationDate: '2027-01-15', revision: 'reviewed cancellation' };
   const scope = { userId: 'reader', householdId: 'home' };
-  const saved = { ...plan, id: 'saved-final', user_id: 'reader', household_id: 'home' };
+  const saved = { ...plan, id: 'saved-final', user_id: 'reader', household_id: 'home',
+    final_charge_on_or_after: reviewed.cancellationDate };
   let foundId = saved.id;
   let foundPlan = saved;
   let changedReader = false;
@@ -2809,7 +2812,8 @@ test('the final charge lookup verifies the exact bill and current reader and abo
   });
   const check = () => bills.checkFinalCharge(reviewed, new AbortController().signal);
   assert.equal(await check(), saved);
-  for (const unavailable of [{ ...saved, user_id: 'another-reader' }, { ...saved, state: 'hidden' }, null]) {
+  for (const unavailable of [{ ...saved, user_id: 'another-reader' }, { ...saved, state: 'hidden' },
+    { ...saved, final_charge_on_or_after: '2027-01-16' }, null]) {
     foundPlan = unavailable;
     await assert.rejects(check(), /Could not check the final charge/);
   }
@@ -2857,7 +2861,7 @@ function recordedCancellationWorkspace(options) {
   } };
   const saved = { ...bill, id: 'existing-final-bill', payments: [], plan: {
     ...plan, id: 'existing-final-bill', name: 'Final bill under a different name', user_id: 'reader', household_id: 'home',
-    amount_cents: 5400, anchor_date: '2027-01-25', source_payment_id: null,
+    amount_cents: 5400, anchor_date: '2027-01-25', source_payment_id: null, final_charge_on_or_after: '2027-01-15',
   } };
   const ui = workspace({ historyStatus: 'ready', bills: [subscription, saved], width: 320, fontScale: 2, ...options });
   ui.render().find('Pressable', 'Subscriptions').onPress();
@@ -2885,11 +2889,40 @@ test('a cancellation checks once at a time and opens the exact saved charge afte
   const opened = ui.render().find('BillEditor');
   assert.equal(opened.title, 'Edit saved final charge');
   assert.equal(opened.creating, false);
-  assert.equal(opened.finalChargeOnOrAfter, undefined);
+  assert.equal(opened.finalChargeOnOrAfter, '2027-01-15');
   assert.equal(opened.initial.name, saved.name);
   assert.equal(opened.initial.amount_cents, saved.amount_cents);
   assert.equal(opened.initial.anchor_date, saved.anchor_date);
   assert.equal(opened.backLabel, 'Back to cancellation');
+});
+
+test('Manage and the cancellation editor retain the original cutoff while allowing a valid edit', async () => {
+  for (const entry of ['manage', 'cancellation']) {
+    const { ui, saved, cancellation } = recordedCancellationWorkspace();
+    const writes = [];
+    ui.result.change = async (input) => { writes.push(input); };
+    if (entry === 'cancellation') {
+      ui.result.checkFinalCharge = async () => saved;
+      await cancellation().onReviewFinalCharge();
+    } else {
+      cancellation().onClose();
+      ui.render().find('Pressable', 'Manage').onPress();
+      ui.render().find('BillScheduleRows').onEdit(ui.data.tracked.find(({ id }) => id === saved.id));
+    }
+    const editor = ui.render().find('BillEditor');
+    assert.equal(editor.title, 'Edit saved final charge', entry);
+    assert.equal(editor.finalChargeOnOrAfter, '2027-01-15', entry);
+    for (const invalid of [{ cadence: 'monthly' }, { classification: 'subscription' }, { anchor_date: '2027-01-14' }]) {
+      editor.onSave({ ...editor.initial, ...invalid });
+    }
+    assert.deepEqual(writes, [], entry);
+    editor.onSave({ ...editor.initial, name: 'Updated final charge', anchor_date: '2027-01-15' });
+    await new Promise(setImmediate);
+    assert.equal(writes.length, 1, entry);
+    assert.equal(writes[0].id, saved.id, entry);
+    assert.equal(writes[0].input.name, 'Updated final charge', entry);
+    assert.equal(writes[0].input.cadence, 'once', entry);
+  }
 });
 
 test('a late final charge lookup cannot open a bill after dismissal, a reader switch, or a cancellation edit', async () => {
@@ -3142,7 +3175,8 @@ test('a stale found charge must be checked again after refresh, access loss or a
   await billCreationStore.createBillCreationStore(storage).reserve('reader.home', id, 'final-charge', new AbortController().signal);
   const ui = workspace({ historyStatus: 'ready', storage });
   const editor = () => ui.render().find('BillEditor');
-  const saved = { ...plan, id, user_id: 'reader', household_id: 'home', account_id: 'visible', updated_at: 'original revision' };
+  const saved = { ...plan, id, user_id: 'reader', household_id: 'home', account_id: 'visible', updated_at: 'original revision',
+    anchor_date: '2027-01-25', final_charge_on_or_after: '2027-01-15' };
   ui.data.accounts = [{ id: 'visible' }];
   ui.result.trackingUpdatedAt = 1;
   const nextRead = Promise.withResolvers();
@@ -3195,6 +3229,8 @@ test('a stale found charge must be checked again after refresh, access loss or a
   await new Promise(setImmediate);
   assert.equal(editor().creating, false);
   assert.equal(editor().initial.name, 'Current bill');
+  assert.equal(editor().title, 'Edit saved final charge');
+  assert.equal(editor().finalChargeOnOrAfter, '2027-01-15');
   assert.equal(storage.values.size, 0);
 });
 

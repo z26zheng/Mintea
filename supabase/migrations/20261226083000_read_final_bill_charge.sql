@@ -1,3 +1,88 @@
+-- Keep the original cancellation cutoff on its separate bill. A later change
+-- to the subscription does not change the conditions of a payment already reviewed.
+alter table public.recurring_bill_plans add column final_charge_on_or_after date;
+
+update public.recurring_bill_plans bill
+set final_charge_on_or_after = request.cancellation_date
+from public.reviewed_final_bill_charge_requests request
+where bill.id = request.bill_id;
+
+create function public.guard_reviewed_final_bill_charge()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  if tg_op = 'INSERT' then
+    if new.final_charge_on_or_after is not null then
+      raise exception 'A final charge must be linked to a reviewed cancellation.' using errcode = '23514';
+    end if;
+    return new;
+  end if;
+
+  if new.final_charge_on_or_after is distinct from old.final_charge_on_or_after
+    and (old.final_charge_on_or_after is not null or not exists (
+      select 1 from public.reviewed_final_bill_charge_requests request
+      where request.bill_id = old.id and request.cancellation_date = new.final_charge_on_or_after
+    )) then
+    raise exception 'The original cancellation date cannot be changed on a final charge.' using errcode = '23514';
+  end if;
+
+  -- Leave legacy dates and cadence intact during migration and unrelated
+  -- edits. A change to the schedule itself must satisfy the original cutoff.
+  if new.final_charge_on_or_after is not null and
+    row(new.final_charge_on_or_after, new.cadence, new.classification, new.anchor_date, new.card_account_id)
+      is distinct from row(old.final_charge_on_or_after, old.cadence, old.classification, old.anchor_date, old.card_account_id)
+    and (new.cadence <> 'once' or new.classification <> 'bill' or new.card_account_id is not null
+      or new.anchor_date < new.final_charge_on_or_after) then
+    raise exception 'Keep the final charge as a one-time bill due on or after cancellation.' using errcode = '23514';
+  end if;
+  if new.final_charge_on_or_after is not null and old.classification = 'subscription' and new.classification = 'bill' then
+    new.review_renewal := false;
+    new.reviewed_renewal_date := null;
+    new.cancellation_effective_date := null;
+    new.cancellation_payee_key := null;
+  end if;
+  return new;
+end;
+$$;
+revoke all on function public.guard_reviewed_final_bill_charge() from public, anon, authenticated, service_role;
+
+create trigger recurring_bill_final_charge_guard
+before insert or update of final_charge_on_or_after, cadence, classification, anchor_date, card_account_id
+on public.recurring_bill_plans for each row execute function public.guard_reviewed_final_bill_charge();
+
+create function public.record_final_bill_charge_cutoff()
+returns trigger language plpgsql security invoker set search_path = '' as $$
+begin
+  update public.recurring_bill_plans set final_charge_on_or_after = new.cancellation_date where id = new.bill_id;
+  return null;
+end;
+$$;
+revoke all on function public.record_final_bill_charge_cutoff() from public, anon, authenticated, service_role;
+
+create trigger reviewed_final_bill_charge_cutoff
+after insert on public.reviewed_final_bill_charge_requests
+for each row when (new.bill_id is not null) execute function public.record_final_bill_charge_cutoff();
+
+create function public.guard_reviewed_final_bill_move()
+returns trigger language plpgsql security invoker set search_path = '' as $$
+begin
+  if tg_op = 'UPDATE' and row(new.bill_id, new.moved_date) is not distinct from row(old.bill_id, old.moved_date) then
+    return new;
+  end if;
+  if exists (
+    select 1 from public.recurring_bill_plans bill
+    where bill.id = new.bill_id and new.moved_date < bill.final_charge_on_or_after
+  ) then
+    raise exception 'The final charge is due on or after cancellation.' using errcode = '23514';
+  end if;
+  return new;
+end;
+$$;
+revoke all on function public.guard_reviewed_final_bill_move() from public, anon, authenticated, service_role;
+
+create trigger recurring_bill_final_charge_move_guard
+before insert or update of bill_id, moved_date on public.recurring_bill_occurrences
+for each row when (new.moved_date is not null) execute function public.guard_reviewed_final_bill_move();
+
 -- Read the bill attached to the current reviewed cancellation without reopening the write request.
 create function public.read_reviewed_final_bill_charge(
   p_household_id uuid, p_subscription_id uuid, p_plan_revision timestamptz, p_cancellation_date date
@@ -51,7 +136,7 @@ begin
   if not exists (
     select 1 from public.recurring_bill_plans bill
     where bill.id = saved_charge.bill_id and bill.household_id = p_household_id and bill.user_id = viewer.user_id
-      and bill.state = 'tracked' and bill.card_account_id is null
+      and bill.state = 'tracked' and bill.card_account_id is null and bill.final_charge_on_or_after = p_cancellation_date
       and (bill.account_id is null or exists (
         select 1 from public.accounts account where account.id = bill.account_id and account.household_id = p_household_id
           and account.id in (select public.current_visible_account_ids()) and not account.is_hidden
@@ -88,7 +173,7 @@ begin
     where member.membership_token = scope.membership_token;
   if not found then raise exception '%', unavailable using errcode = '42501'; end if;
 
-  select request.household_id, request.membership_token, request.bill_id, request.subscription_id into receipt
+  select request.household_id, request.membership_token, request.bill_id, request.subscription_id, request.cancellation_date into receipt
   from public.reviewed_final_bill_charge_requests request
   where request.reader_id = viewer.user_id and request.request_id = p_request_id;
   if not found then return 'missing'; end if;
@@ -99,7 +184,7 @@ begin
   if receipt.bill_id <> p_request_id or receipt.subscription_id = p_request_id or not exists (
     select 1 from public.recurring_bill_plans bill
     where bill.id = receipt.bill_id and bill.household_id = p_household_id and bill.user_id = viewer.user_id
-      and bill.state = 'tracked' and bill.card_account_id is null
+      and bill.state = 'tracked' and bill.card_account_id is null and bill.final_charge_on_or_after = receipt.cancellation_date
       and (bill.account_id is null or exists (
         select 1 from public.accounts account where account.id = bill.account_id and account.household_id = p_household_id
           and account.id in (select public.current_visible_account_ids()) and not account.is_hidden
