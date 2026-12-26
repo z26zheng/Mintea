@@ -17,6 +17,14 @@ provide directly to the biller and include a checklist for saving written
 confirmation or quotes privately. Use the provider or app store on your
 receipt and confirm changes directly with them.
 
+Search **Disney Bundle** and choose Hulu or Disney+ according to the
+biller on your receipt. Subscriptions bought through an app store or
+TV platform may have separate instructions. The directory includes
+guides for Paramount+, YouTube TV, Fubo, SiriusXM, Adobe, Microsoft 365,
+Google One and The New York Times. CenturyLink has both cancellation and
+billing guides. Astound Broadband has a billing guide. Opening a guide
+leaves your subscription in place.
+
 When the biller confirms a cancellation, record the effective date in
 **Cancellation options**. For a separate last payment due on or after
 that date, choose **Review final charge**. Check for an existing bill

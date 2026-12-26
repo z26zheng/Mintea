@@ -63,6 +63,13 @@ is available only to readers with access to that separate service and an
 enabled Mintea integration. Institution and account-type availability can
 vary between services.
 
+If a new connection fails and there is no exchange to review, open
+**Other ways to add activity**. Use the existing statement import or
+check access to SimpleFIN where offered. After an interrupted browser
+return, a verified clear status also offers **Record activity** for a
+purchase you can enter yourself. An unresolved connection still needs
+review before adding the same account.
+
 On web, iOS and Android, known Plaid exit errors distinguish a rejected bank
 sign-in or verification, a temporary outage and an unsupported connection.
 Check credentials directly with your bank, then retry inside Plaid. An exit
@@ -873,6 +880,13 @@ The December 26 dashboard offered a login. MX also offers a
 [demo request](https://www.mx.com/request-demo/). We have no evidence
 of access to an approved Mintea tenant.
 
+The [MX Integration check](../MX_INTEGRATION.md) verifies an exact
+institution against its catalog detail and reports available products,
+OAuth support and operational status. An unnamed entry cannot confirm a
+match. Verify individual account types and coverage separately before
+recommending a route. The Integration catalog can omit institutions
+that appear in production.
+
 ### Mastercard Open Finance US
 
 Start with the [Quick Start Guide](https://developer.mastercard.com/open-finance-us/documentation/quick-start-guide/).
@@ -905,10 +919,12 @@ environments. Its [OpenAPI specification](https://github.com/Mastercard/open-ban
 limits testing customers to mock institutions.
 
 The command requests account transactions without pending entries. It
-prints only counts for observed credits and debits, [shadow transactions](https://developer.mastercard.com/open-finance-us/documentation/products/manage/transaction-data/understanding-transaction-data/#transaction-status)
+prints only counts for observed credits and debits, zero-value entries, [shadow transactions](https://developer.mastercard.com/open-finance-us/documentation/products/manage/transaction-data/understanding-transaction-data/#transaction-status)
 and how many of the posted rows settled outside the requested window.
 A shadow means the bank no longer reports a transaction. The check
-never removes entries from Mintea.
+never removes entries from Mintea. Zero-value entries still participate in
+pagination and duplicate checks. Missing date evidence stops the check.
+Failures return a fixed error code without provider responses or identifiers.
 The provider orders by transaction date where available. A posted date can
 differ. A February purchase that settled in March stays in the February
 transaction count and contributes to the outside-window count. Offsets

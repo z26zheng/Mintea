@@ -39,7 +39,8 @@ Enter the phone number for that profile. Your Mintea sign-in stays the same.
 The link opens that section in Bills, even when you need to sign in first.
 Search **Active** or **Ended** by name or account. With two or more
 active schedules, **Highest charge** sorts the next charges within each
-currency. To follow up on a cancellation or negotiation, search for
+currency. **Annual cost** compares weekly, monthly and yearly prices at
+the current rate. To follow up on a cancellation or negotiation, search for
 “check the status of my cancellation request” and open **Bill requests**.
 [Subscription review](roadmap/P4-recurring-bills.md)
 
@@ -100,8 +101,8 @@ even when the history is long. If it’s the same deposit, skip that due date.
 switch tabs briefly and come back within two minutes. Mintea checks
 your access and history before showing unfinished fields again. Each
 score with a prior entry shows the point change and the earlier score
-and date for that bureau and model. Choose **Compare scores** to check
-the latest score against an earlier entry in that history. Reloading
+and date for that bureau and model. Choose **Compare scores** for the
+latest pair or select any two dates in that history. Reloading
 or switching accounts clears unfinished fields. **Today** updates with the reporting
 time zone while the editor keeps your chosen date. [Credit center](CREDIT_CENTER.md)
 
@@ -189,7 +190,11 @@ statements**. Check the latest sync before importing overlapping dates.
 If Plaid finds no eligible accounts or cannot connect a supported product,
 choose **Import statements** in the recovery panel. File imports are free.
 New users can add a manual account and returning users can record activity.
-Where available, SimpleFIN Bridge requires its own paid subscription.
+After a retryable connection failure, **Other ways to add activity**
+keeps the alternatives available. Where available, SimpleFIN Bridge
+requires its own paid subscription. Plaid remains the automatic feed.
+The [MX catalog check](MX_INTEGRATION.md) and [Finicity Sandbox check](roadmap/P8-connectivity.md#mastercard-open-finance-us)
+need approved test access to verify additional institutions and account types.
 [Connection alternatives](roadmap/P8-connectivity.md#preview-through-simplefin-bridge)
 
 An expired [web Sandbox return](roadmap/P8-connectivity.md#returning-from-bank-sign-in)

@@ -49,6 +49,20 @@ the credit entry available for date review.
 
 ### Current release candidate
 
+The [read-only production check](https://github.com/z26zheng/Mintea/actions/runs/51969637344)
+at `cd0f7060` found 22 migrations and no visible completed backup.
+The linked role could read the checked schemas, tables and sequences.
+The Storage catalogs were empty. Keep the hosted upgrade separate until
+the operator has verified backup coverage, a restore and the final writes.
+
+At `7c6da51e` all 4,847 Node tests, 69 Python tests and 113 Edge tests
+passed. Web, iOS and Android exports passed. The local database passed
+35 ledger, 6 deletion and 3 Family checks including the encrypted
+22-to-272 rehearsal. At 390 × 202 in Chrome, Tab reached **Show results**
+with a blank search. Enter focused **Transaction results**. The next
+three purchases stayed readable as focus moved below the date header.
+Signing out removed the previous identity and cleared the email field.
+
 In Chrome at 390 pixels, a search for 125 fictional $5 purchases showed a
 net of −$250 for 50, −$500 for 100 and −$625 for all 125. **Load more**
 moved keyboard focus to purchases 51 and 101 as they appeared. Tab
