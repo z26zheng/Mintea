@@ -13,6 +13,7 @@ import { balanceCoverageGuard } from './release/balance-coverage.mjs';
 import { checkMigrationHistory, pushMigrations } from './release/migration-history.mjs';
 import { plaidExchangeGuard } from './release/plaid-exchange.mjs';
 import { serviceConsentGuard } from './release/service-consent.mjs';
+import { subscriptionRateReviewGuard } from './release/subscription-rate-review.mjs';
 import { transactionMoveGuard } from './release/transaction-move.mjs';
 import { checkWorkers, clientFunctions, legacyFunctions, release, releaseRevision, waitForRelease } from './verify-production-readiness.mjs';
 
@@ -1535,6 +1536,7 @@ export const releasedSchemaSql = `
       )
     ) as plaid_merge_environment_guard,
     (${serviceConsentGuard(migrationDigest)}) as service_consent_guard,
+    (${subscriptionRateReviewGuard(migrationDigest)}) as subscription_rate_review_guard,
     exists (
       select 1 from supabase_migrations.schema_migrations where version = '20261221012610'
     ) and exists (
@@ -1723,6 +1725,9 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
   }
   if (schema[0].service_consent_guard !== true) {
     throw new DeploymentError('Could not verify concierge and savings authorization checks. Keep the current workers in place.');
+  }
+  if (schema[0].subscription_rate_review_guard !== true) {
+    throw new DeploymentError('Could not verify private subscription rate reviews and payment checks. Keep the current workers in place.');
   }
   if (schema[0].receipt_upload_guard !== true) {
     throw new DeploymentError('Could not verify the receipt upload reservation and retirement. Keep the current workers in place.');
