@@ -70,10 +70,12 @@ export function AccountSetupCard({ householdId, nextFocus, headingRef, recoveryA
   const open = useRouteModal();
   const { width: windowWidth, fontScale } = useWindowDimensions();
   const [width, setWidth] = useState(0);
-  const readableWidth = width / Math.max(1, fontScale);
+  const [webTextScale, setWebTextScale] = useState(1);
+  const textScale = Math.max(1, fontScale, webTextScale);
+  const readableWidth = width / textScale;
   const illustrated = readableWidth >= 720;
   const compact = readableWidth < 320;
-  const phoneOverview = !!onSkip && windowWidth < 460;
+  const phoneOverview = !!onSkip && (width || windowWidth) / textScale < 460;
   const manual = useRef<View>(null);
   const property = useRef<View>(null);
   const csv = useRef<View>(null);
@@ -83,6 +85,10 @@ export function AccountSetupCard({ householdId, nextFocus, headingRef, recoveryA
 
   return (
     <View onLayout={(event) => setWidth(event.nativeEvent.layout.width)} className="gap-2">
+      {Platform.OS === 'web' ? (
+        <View aria-hidden pointerEvents="none" className="absolute h-px w-4 opacity-0"
+          onLayout={({ nativeEvent }) => setWebTextScale(nativeEvent.layout.width / 16)} />
+      ) : null}
       <Card className={`overflow-hidden ${illustrated ? 'flex-row items-stretch' : ''}`}>
         <View className={`min-w-0 ${phoneOverview ? '' : illustrated ? 'flex-[1.2] justify-center gap-5 p-8' : compact ? 'gap-3 p-4' : 'gap-4 p-4 sm:p-6'}`}>
           <View className={phoneOverview

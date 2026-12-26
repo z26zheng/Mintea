@@ -633,19 +633,26 @@ test('Overview and Accounts include file import on first use and remember each o
   let refIndex = 0;
   let width = 0;
   let fontScale = 1;
+  let webTextScale = 1;
   let layout;
+  let measureWebText;
   let manualStyle;
   let compactBank;
   let outsideEdges;
   const platform = { OS: 'web' };
   const { Welcome } = loadOverview('Welcome.tsx', {
-    react: { useRef: () => [manual, property, csv][refIndex++], useState: () => [width, (value) => { width = value; }] },
+    react: { useRef: () => [manual, property, csv][refIndex++], useState: (initial) => initial === 0
+      ? [width, (value) => { width = value; }] : [webTextScale, (value) => { webTextScale = value; }] },
     'expo-router': { useRouter: () => ({ navigate: (route) => routes.push(route) }),
       useNavigation: () => ({ navigate: (route) => routes.push(route) }) },
     'react-native': {
       Platform: platform, useWindowDimensions: () => ({ fontScale }),
       Text: ({ children, 'aria-level': level }) => createElement(level ? 'h' + level : 'span', null, children),
-      View: ({ children, onLayout }) => { if (onLayout) layout = onLayout; return children; },
+      View: ({ children, onLayout, 'aria-hidden': hidden }) => {
+        if (onLayout && hidden) measureWebText = onLayout;
+        else if (onLayout) layout = onLayout;
+        return children;
+      },
     },
     'react-native-safe-area-context': { SafeAreaView: ({ edges, children }) => { outsideEdges = edges; return children; } },
     '../../lib/routeModal': { useRouteModal: () => (...args) => routes.push(args) },
@@ -692,6 +699,14 @@ test('Overview and Accounts include file import on first use and remember each o
     assert.equal(manualStyle, isWide ? 'self-start' : undefined);
     assert.match(welcome, /Add manual account.*Bank option for home.*Add real estate.*Open Budget/);
   }
+
+  fontScale = 1;
+  assert.match(render(), /Balance illustration/);
+  measureWebText({ nativeEvent: { layout: { width: 32 } } });
+  assert.doesNotMatch(render(), /Balance illustration/);
+  assert.equal(compactBank, false);
+  assert.equal(manualStyle, undefined);
+  assert.match(render(), /Add manual account.*Import statements.*Add real estate/);
 
   actions.get('Add manual account')();
   actions.get('Add real estate')();

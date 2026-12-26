@@ -238,6 +238,7 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale, cate
     const get = (type, label) => nodes.find((node) => (node.type === type || node.type.name === type)
       && (label === undefined || (typeof label === 'function' ? label(node.props) : node.props.label === label)
         || (node.type === 'Pressable' && [].concat(node.props.children).some((child) => child?.props?.children === label))))?.props;
+    get.position = (props) => nodes.findIndex((node) => node.props === props);
     attachRefs?.(get);
     queue.forEach((effect) => effect());
     return get;
@@ -2292,7 +2293,12 @@ test('a fresh editor lets the reader check unfiltered Activity without saving or
   const form = fresh.render();
   assert.equal(form('Field', 'Description').value, '');
   assert.equal(form('Button', 'Retry recording'), undefined);
-  form('Pressable', ({ accessibilityLabel }) => accessibilityLabel === 'Review recent Activity').onPress();
+  const earlierReview = form('ManualRecordingReview');
+  const modes = form('SegmentedControl');
+  const shortcut = form('Pressable', ({ accessibilityLabel }) => accessibilityLabel === 'Review recent Activity');
+  assert.ok(form.position(earlierReview) < form.position(modes));
+  assert.ok(form.position(form('Field', 'Description')) < form.position(shortcut));
+  shortcut.onPress();
   assert.deepEqual(fresh.commands, [['dismissTo', { pathname: '/(tabs)/transactions', params: { resetFilters: '1' } }]]);
   assert.deepEqual(fresh.requests, []);
   assert.deepEqual(fresh.persisted, []);

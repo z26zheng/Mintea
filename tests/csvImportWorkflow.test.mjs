@@ -469,6 +469,9 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
           props.accessibilityLabel.includes(label))?.props,
         matchPageButton: (label) => matchNodes.find(({ type, props }) => type === 'Button' && props.accessibilityLabel === label)?.props,
         matchText: matchNodes.flatMap(({ type, props }) => type === 'Text' && typeof props.children === 'string' ? [props.children] : []).join(' '),
+        formatLayout: nodes.find(({ type, props }) => type === 'View' && props.onLayout &&
+          elements(props.children).some(({ type, props }) => type.name === 'SectionHeading' && props.title === 'Date order'))?.props,
+        textScaleProbe: nodes.find(({ type, props }) => type === 'View' && props.onLayout && props.pointerEvents === 'none')?.props,
         singleAccount: checkboxes.find((node) => node !== sameDestination && node !== simplefinMatches)?.props,
         checklist: nodes.find(({ type }) => type === 'CsvImportChecklist')?.props,
         categories: nodes.find(({ type }) => type === 'CsvImportCategories')?.props,
@@ -2822,6 +2825,46 @@ test('a hidden, changed or signed-out destination cannot be used by a stale sugg
   }
 });
 
+test('a first single-account statement shows the next step without skipping consent', async () => {
+  const view = workflow([account], 'Date,Description,Amount\n2026-12-16,Market,-12.00');
+  await view.show().button('Choose statement file').onPress();
+  const chosen = view.show();
+  assert.match(chosen.text, /Choose where these transactions belong under Destination account/);
+  chosen.accountPicker.onSelect(account);
+  const destination = view.show();
+  assert.match(destination.text, /Confirm this file under Source account/);
+  assert.equal(destination.button('Preview import'), undefined);
+  assert.equal(destination.singleAccount['aria-checked'], false);
+  assert.deepEqual(view.requests, []);
+  destination.singleAccount.onPress();
+  assert.match(view.show().text, /Finish checking the date and amount settings under Statement format/);
+  view.show().control('positive-inflow').onChange('positive-inflow');
+  const ready = view.show();
+  assert.match(ready.text, /Select Preview import to check for existing matches/);
+  assert.equal(ready.button('Preview import').disabled, false);
+  assert.deepEqual(view.requests, []);
+});
+
+test('statement format controls use the measured card width and browser text scale', async () => {
+  const view = workflow([account], statement, { width: 1200, fontScale: 1 });
+  await view.show().button('Choose statement file').onPress();
+  view.show().accountPicker.onSelect(account);
+  const layout = (width) => view.show().formatLayout.onLayout({ nativeEvent: { layout: { width } } });
+  const scale = (width) => view.show().textScaleProbe.onLayout({ nativeEvent: { layout: { width } } });
+  layout(900);
+  scale(16);
+  assert.equal(view.show().formatLayout.className, 'flex-row');
+  assert.equal(view.show().control('mdy').columns, undefined);
+  scale(32);
+  assert.equal(view.show().formatLayout.className, 'gap-4');
+  assert.equal(view.show().control('mdy').columns, undefined);
+  layout(360);
+  assert.equal(view.show().control('mdy').columns, 1);
+  assert.equal(view.show().control('positive-inflow').columns, 1);
+  assert.equal(view.show().control('decimal-point').columns, 1);
+  assert.deepEqual(view.requests, []);
+});
+
 test('a first CSV stays open through account setup and requires an explicit destination before preview', async () => {
   for (const os of ['web', 'ios', 'android']) {
     const accounts = [];
@@ -2831,6 +2874,7 @@ test('a first CSV stays open through account setup and requires an explicit dest
     view.show().control('positive-inflow').onChange('positive-inflow');
     const empty = view.show();
     assert.equal(empty.overlaps, undefined);
+    assert.match(empty.text, /Add an account under Destination account/);
     assert.equal(empty.button('Preview import').disabled, true);
     empty.button('Add manual account').onPress();
     assert.equal(view.modalOpeners[0].href, '/account/new');
@@ -2840,6 +2884,7 @@ test('a first CSV stays open through account setup and requires an explicit dest
     const back = view.show();
     assert.equal(view.focus.at(-1), 'destination');
     assert.equal(back.section('Statement file').detail, 'travel.csv');
+    assert.match(back.text, /Choose where these transactions belong under Destination account/);
     assert.equal(back.button('Preview import').disabled, true);
     assert.equal(back.control('mdy').value, 'mdy');
     assert.equal(back.control('positive-inflow').value, 'positive-inflow');
