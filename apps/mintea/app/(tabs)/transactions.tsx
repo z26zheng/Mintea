@@ -332,20 +332,25 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
   const { width, height, fontScale } = useWindowDimensions();
   const workspaceView = useRef<NativeView>(null);
   const ledgerView = useRef<NativeView>(null);
-  const firstResultHeading = useRef<Text>(null);
+  const [resultHeading, setResultHeading] = useState<Text | null>(null);
+  const [nativeResultFocus, setNativeResultFocus] = useState<{ search: string } | null>(null);
   const [contentSize, setContentSize] = useState({ width: 0, height: 0 });
   const [resultSize, setResultSize] = useState<{ key: string; date?: number; row?: number }>();
   const webViewport = useWebVisualViewport(Platform.OS === 'web' && isCompact && focused);
   // Mobile web can pan the layout viewport underneath the on-screen keyboard.
   const webKeyboard = webViewport && webViewport.width >= width - 2 && webViewport.height < height - 24;
-  const [visibleWebHeight, setVisibleWebHeight] = useState<number>();
+  const [webKeyboardLayout, setWebKeyboardLayout] = useState<{ height: number; clippedTop: number }>();
   useLayoutEffect(() => {
-    if (!webKeyboard) { setVisibleWebHeight(undefined); return; }
+    if (!webKeyboard) { setWebKeyboardLayout(undefined); return; }
     const top = (workspaceView.current as unknown as HTMLElement | null)?.getBoundingClientRect().top ?? webViewport.top;
-    setVisibleWebHeight(Math.max(0, webViewport.height - Math.max(0, top - webViewport.top)));
+    const offset = webViewport.top - top;
+    setWebKeyboardLayout({ height: Math.max(0, webViewport.height + offset), clippedTop: Math.max(0, offset) });
   }, [webKeyboard, webViewport]);
-  const webHeight = webKeyboard ? visibleWebHeight : undefined;
-  const availableHeight = webHeight === undefined ? contentSize.height : Math.min(contentSize.height || webHeight, webHeight);
+  const keyboardLayout = webKeyboard ? webKeyboardLayout : undefined;
+  const webHeight = keyboardLayout?.height;
+  const workspaceHeight = webHeight === undefined ? contentSize.height : Math.min(contentSize.height || webHeight, webHeight);
+  const clippedTop = Math.min(workspaceHeight, keyboardLayout?.clippedTop ?? 0);
+  const availableHeight = workspaceHeight - clippedTop;
   const [webTextScale, setWebTextScale] = useState(1);
   const textScale = Math.max(1, fontScale, webTextScale);
   const activityWidth = contentSize.width || (isWide ? 0 : width);
@@ -491,12 +496,13 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
   }
 
   function showResults() {
-    changeSearch(latestSearchInput.current, true);
+    const input = latestSearchInput.current;
+    changeSearch(input, true);
     revealFilters.current = false;
     setShowFilters(false);
     searchField.current?.blur();
     if (Platform.OS === 'web') ledgerView.current?.focus();
-    else if (firstResultHeading.current) AccessibilityInfo.sendAccessibilityEvent(firstResultHeading.current, 'focus');
+    else setNativeResultFocus({ search: input.trim() });
   }
 
   function clearSearch() {
@@ -1714,6 +1720,58 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
     onChange: (direction: Direction) => setState((value) => ({ ...value, direction })),
   };
 
+  // Account access can change in place. Keep all hooks above the loading and denial states.
+  // Keep a complete first entry below its date while the independent controls scroll.
+  const firstSection = sections[0];
+  const firstRow = firstSection?.data[0];
+  const resultSizeKey = JSON.stringify([workspace, firstSection?.key, firstRow?.id, activityWidth, textScale]);
+  const measuredResult = resultSize?.key === resultSizeKey ? resultSize : undefined;
+  const resultHeight = (measuredResult?.date ?? 20 + 20 * textScale) + (measuredResult?.row ?? 28 + 44 * textScale);
+  const controlHeight = Math.max(Platform.OS === 'android' ? 48 : 44, 24 + 22 * textScale);
+  const compactHeight = isCompact && availableHeight > 0;
+  const cramped = compactHeight && availableHeight < controlHeight + resultHeight;
+  const controlsFloor = Math.min(controlHeight, availableHeight / 2);
+  const controlsBudget = Math.max(controlsFloor, availableHeight - resultHeight);
+  const controlsHeight = compactHeight ? clippedTop + Math.min(availableHeight * 0.78, controlsBudget) : '78%';
+  const filterHeight = Math.max(64, Math.min(126, (compactHeight ? availableHeight : height) * 0.22));
+
+  function measureResult(part: 'date' | 'row', height: number) {
+    const size = Math.ceil(height);
+    if (size <= 0) return;
+    setResultSize((current) => {
+      if (current?.key !== resultSizeKey) return { key: resultSizeKey, [part]: size };
+      return current[part] === size ? current : { ...current, [part]: size };
+    });
+  }
+
+  useLayoutEffect(() => {
+    if (!accountActivityReady || !focused || !editingSearch || showFilters || typeof controlsHeight !== 'number') return;
+    const { refinements, toolbar, inputEnd } = searchBox.current;
+    const bottom = refinements + toolbar + inputEnd;
+    if (inputEnd && bottom > controlsHeight) controls.current?.scrollTo({ y: bottom - controlsHeight, animated: false });
+  }, [accountActivityReady, controlsHeight, editingSearch, focused, showFilters]);
+
+  useLayoutEffect(() => {
+    if (!nativeResultFocus) return;
+    if (!accountActivityReady || !focused || showFilters || nativeResultFocus.search !== searchInput.trim()) {
+      setNativeResultFocus(null);
+      return;
+    }
+    // The current section can unmount while a submitted search loads. Use
+    // the heading from the committed rows or the settled empty result.
+    if (updatingLedger || page.isPlaceholderData) return;
+    if (!queryResult || (!firstSection && (offline || page.isError))) {
+      setNativeResultFocus(null);
+      return;
+    }
+    if (!resultHeading) return;
+    const frame = requestAnimationFrame(() => {
+      if (activityAccessIsCurrent()) AccessibilityInfo.sendAccessibilityEvent(resultHeading, 'focus');
+      setNativeResultFocus(current => current === nativeResultFocus ? null : current);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [accountActivityReady, firstSection, focused, nativeResultFocus, offline, page.isError, page.isPlaceholderData, queryResult, resultHeading, searchInput, showFilters, updatingLedger]);
+
   const accountHeader = accountActivity ? <ModalHeader title="Account activity" titleRef={heading}
     subtitle={accountActivityLabel} backLabel={accountActivityReady ? 'Back to account' : undefined}
     onClose={accountActivityReady ? accountActivity.back : accountActivity.close} /> : null;
@@ -1807,36 +1865,6 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
       </Text>
     </Pressable>
   ) : null;
-
-  // Keep a complete first entry below its date while the independent controls scroll.
-  const firstSection = sections[0];
-  const firstRow = firstSection?.data[0];
-  const resultSizeKey = JSON.stringify([workspace, firstSection?.key, firstRow?.id, activityWidth, textScale]);
-  const measuredResult = resultSize?.key === resultSizeKey ? resultSize : undefined;
-  const resultHeight = (measuredResult?.date ?? 20 + 20 * textScale) + (measuredResult?.row ?? 28 + 44 * textScale);
-  const controlHeight = Math.max(Platform.OS === 'android' ? 48 : 44, 24 + 22 * textScale);
-  const compactHeight = isCompact && availableHeight > 0;
-  const cramped = compactHeight && availableHeight < controlHeight + resultHeight;
-  const controlsFloor = Math.min(controlHeight, availableHeight / 2);
-  const controlsBudget = Math.max(controlsFloor, availableHeight - resultHeight);
-  const controlsHeight = compactHeight ? Math.min(availableHeight * 0.78, controlsBudget) : '78%';
-  const filterHeight = Math.max(64, Math.min(126, (compactHeight ? availableHeight : height) * 0.22));
-
-  function measureResult(part: 'date' | 'row', height: number) {
-    const size = Math.ceil(height);
-    if (size <= 0) return;
-    setResultSize((current) => {
-      if (current?.key !== resultSizeKey) return { key: resultSizeKey, [part]: size };
-      return current[part] === size ? current : { ...current, [part]: size };
-    });
-  }
-
-  useLayoutEffect(() => {
-    if (!focused || !editingSearch || showFilters || typeof controlsHeight !== 'number') return;
-    const { refinements, toolbar, inputEnd } = searchBox.current;
-    const bottom = refinements + toolbar + inputEnd;
-    if (inputEnd && bottom > controlsHeight) controls.current?.scrollTo({ y: bottom - controlsHeight, animated: false });
-  }, [controlsHeight, editingSearch, focused, showFilters]);
 
   const header = (
       <ScrollView ref={controls} testID="activity-controls" keyboardShouldPersistTaps="handled" nestedScrollEnabled
@@ -2009,7 +2037,7 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
                 {...(searchInput ? inlineEscape(clearSearch) : {})}
                 value={searchInput}
                 onChangeText={changeSearch}
-                onFocus={() => setEditingSearch(true)}
+                onFocus={() => { setEditingSearch(true); setNativeResultFocus(null); }}
                 onBlur={() => setEditingSearch(false)}
                 onSubmitEditing={({ nativeEvent }) => submitSearch(nativeEvent.text)}
                 returnKeyType="search"
@@ -2343,7 +2371,7 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
                   ? 'border-x border-transparent bg-ink-50 px-3 pb-2 pt-3 dark:bg-ink-950 sm:px-4'
                   : `border-x border-b bg-ink-100 px-4 py-2 dark:bg-ink-950 ${wideLedgerBorder} ${
                     !ledgerColumns && section.key === sections[0]?.key ? 'rounded-t-2xl border-t' : ''}`}`}>
-                  <Text ref={section.key === firstSection?.key ? firstResultHeading : undefined}
+                  <Text ref={Platform.OS !== 'web' && section.key === firstSection?.key ? setResultHeading : undefined}
                     accessibilityRole="header" aria-level={2} className={`min-w-0 max-w-full font-semibold text-ink-800 dark:text-ink-200 ${isCompact ? 'text-sm' : 'text-xs'}`}>
                     {section.title}
                   </Text>
@@ -2398,7 +2426,7 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
                     <Ionicons aria-hidden accessible={false} name={state.scope === 'assigned' ? 'person-circle-outline'
                       : state.scope === 'review' ? 'checkmark-done' : state.scope === 'hidden' ? 'eye-off-outline' : 'receipt-outline'} size={21} color={colors.accent} />
                   </View>}
-                  <Text ref={firstResultHeading} accessibilityRole="header" aria-level={2} className="max-w-full text-center text-lg font-semibold text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">
+                  <Text ref={Platform.OS === 'web' ? undefined : setResultHeading} accessibilityRole="header" aria-level={2} className="max-w-full text-center text-lg font-semibold text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">
                     {narrowed || search ? 'No matching transactions'
                       : state.scope === 'assigned' ? 'No reviews assigned to you'
                       : state.scope === 'review' ? 'Nothing to review'

@@ -71,6 +71,7 @@ function activityScreen({ locale, params = {}, fontScale = 1, online = true, wid
   const dismissal = dismissalHarness(platform);
   const slots = [];
   let index = 0;
+  let hookCount;
   let tree;
   let queryKey;
   let queryEnabled;
@@ -243,6 +244,8 @@ function activityScreen({ locale, params = {}, fontScale = 1, online = true, wid
       index = 0;
       queuedEffects = [];
       tree = exports.Transactions({ accountActivity });
+      hookCount ??= index;
+      assert.equal(index, hookCount, 'Activity must render the same hooks across access and navigation changes');
       if (flushEffects) this.flushEffects();
     },
     flushEffects() { queuedEffects.splice(0).forEach((effect) => effect()); },
@@ -3500,7 +3503,8 @@ test('mobile web lays out Activity above the panned keyboard and restores its he
   const screen = activityScreen({ platform: 'web', width: 390, height: 844, wide: false, effects: true });
   screen.render();
   const find = (id) => screen.find(({ props }) => props.testID === id).props;
-  find('activity-workspace').ref.current = { getBoundingClientRect: () => ({ top: 130 }) };
+  let workspaceTop = 130;
+  find('activity-workspace').ref.current = { getBoundingClientRect: () => ({ top: workspaceTop }) };
   screen.measure(390, 742);
   screen.render();
   assert.equal(find('activity-workspace').style, undefined);
@@ -3511,6 +3515,14 @@ test('mobile web lays out Activity above the panned keyboard and restores its he
   screen.render();
   assert.equal(find('activity-workspace').style.maxHeight, 250);
   assert.equal(find('activity-controls').style.maxHeight, 138);
+
+  workspaceTop = 0;
+  screen.setWebViewport({ top: 140, width: 390, height: 126 });
+  screen.render();
+  screen.render();
+  assert.equal(find('activity-workspace').style.maxHeight, 266);
+  assert.equal(find('activity-controls').style.maxHeight, 186);
+
   screen.setWebViewport({ top: 0, width: 390, height: 844 });
   screen.render();
   assert.equal(find('activity-workspace').style, undefined);
@@ -3548,7 +3560,7 @@ test('phone Activity can commit search and reveal results without clearing filte
     const section = list.sections[0];
     const dateHeading = [...elements(list.renderSectionHeader({ section }))].find(({ props }) => props['aria-level'] === 2);
     const resultControl = {};
-    dateHeading.props.ref.current = resultControl;
+    if (platform !== 'web') dateHeading.props.ref(resultControl);
     const firstItem = { section, item: section.data[0], index: 0 };
     list.renderItem(firstItem).props.children.props.onToggleSelect();
     screen.render();
@@ -3560,6 +3572,7 @@ test('phone Activity can commit search and reveal results without clearing filte
     ledger.props.ref.current = { focus: () => { webFocus++; } };
     screen.action('Show results').props.onPress();
     screen.render();
+    screen.paint();
     assert.equal(blurs, 2, platform);
     if (platform === 'web') assert.equal(webFocus, 1);
     else assert.deepEqual(screen.nativeFocus.at(-1), { control: resultControl, event: 'focus' });
@@ -3570,6 +3583,44 @@ test('phone Activity can commit search and reveal results without clearing filte
     assert.equal(screen.list().key, key);
     assert.equal(screen.list().props.renderItem(firstItem).props.children.props.selected, true);
   }
+});
+
+test('native Activity waits for the submitted results heading and focuses an empty result', () => {
+  const screen = activityScreen({ platform: 'ios', width: 320, wide: false, effects: true });
+  screen.page.data.pages[0].transactions = [{ ...transaction, is_hidden: false, account_id: accountId }];
+  screen.render();
+  screen.measure(320, 126);
+  screen.render();
+  const previousList = screen.list().props;
+  const oldSection = [...elements(previousList.renderSectionHeader({ section: previousList.sections[0] }))]
+    .find(({ props }) => props['aria-level'] === 2);
+  oldSection.props.ref({});
+  const search = screen.action('Search transactions').props;
+  search.onFocus();
+  search.onChangeText('missing merchant');
+  screen.render();
+  screen.action('Show results').props.onPress();
+  oldSection.props.ref(null);
+  Object.assign(screen.page, { data: undefined, isPending: true, isFetching: true });
+  screen.render();
+  screen.paint();
+  assert.deepEqual(screen.nativeFocus, []);
+
+  Object.assign(screen.page, { data: { pages: [{ transactions: [], merchants: [], tagIdsByTransaction: {} }] },
+    isPending: false, isFetching: false });
+  screen.render();
+  screen.paint();
+  assert.deepEqual(screen.nativeFocus, []);
+
+  const resultHeading = [...elements(screen.list().props.ListEmptyComponent)]
+    .find(({ props }) => props.children === 'No matching transactions');
+  const resultControl = {};
+  resultHeading.props.ref(resultControl);
+  screen.render();
+  screen.paint();
+  screen.render();
+  screen.paint();
+  assert.deepEqual(screen.nativeFocus, [{ control: resultControl, event: 'focus' }]);
 });
 
 test('short landscape keeps the Activity search and scopes on a second row with room to reflow', () => {
