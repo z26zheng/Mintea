@@ -1,5 +1,6 @@
 import { useCallback } from 'react';
 import { useRouter, type Href } from 'expo-router';
+import { useCurrentRoute } from './useCurrentRoute';
 
 /**
  * Closes a modal route safely.
@@ -12,9 +13,11 @@ import { useRouter, type Href } from 'expo-router';
  */
 export function useDismiss(fallback: Href): () => void {
   const router = useRouter();
+  const isCurrent = useCurrentRoute();
 
   return useCallback(() => {
+    if (!isCurrent()) return;
     if (router.canGoBack()) router.back();
     else router.replace(fallback);
-  }, [router, fallback]);
+  }, [router, fallback, isCurrent]);
 }

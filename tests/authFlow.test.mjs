@@ -4,7 +4,7 @@ import test from 'node:test';
 import {
   normalizeSignInStatus,
   signInStatusCopy,
-  signOutCurrentDevice,
+  revokeCurrentDeviceSession,
 } from '../apps/mintea/lib/authFlow.ts';
 
 test('normalizes only supported sign-in status values', () => {
@@ -23,30 +23,40 @@ test('account switching gives the user a clear next step', () => {
   assert.equal(signInStatusCopy(null), null);
 });
 
-test('sign out ends only the current device session', async () => {
+test('revocation targets the exact departing login on this device', async () => {
   let receivedOptions;
   const client = {
     auth: {
-      signOut: async (options) => {
+      admin: { signOut: async (...options) => {
         receivedOptions = options;
         return { error: null };
-      },
+      } },
     },
   };
 
-  await signOutCurrentDevice(client);
-  assert.deepEqual(receivedOptions, { scope: 'local' });
+  await revokeCurrentDeviceSession(client, 'old-login');
+  assert.deepEqual(receivedOptions, ['old-login', 'local']);
 });
 
-test('sign out surfaces provider errors', async () => {
+test('switching on an email-only device does not direct people to Google', () => {
+  const copy = signInStatusCopy('switch-account', false);
+  assert.match(copy.subtitle, /another Mintea email and password/);
+  assert.doesNotMatch(copy.subtitle + copy.notice, /Google/);
+  assert.equal(signInStatusCopy('signed-out', false).notice,
+    'You’re signed out of Mintea on this device.');
+});
+
+test('a remote revocation failure cannot undo a local exit', async () => {
+  let called = false;
   const client = {
     auth: {
-      signOut: async () => ({ error: { message: 'Session could not end' } }),
+      admin: { signOut: async () => {
+        called = true;
+        throw new Error('Server offline');
+      } },
     },
   };
 
-  await assert.rejects(
-    () => signOutCurrentDevice(client),
-    /Session could not end/,
-  );
+  await revokeCurrentDeviceSession(client, 'departing-login');
+  assert.equal(called, true);
 });

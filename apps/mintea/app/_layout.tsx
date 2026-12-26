@@ -1,14 +1,15 @@
 import "../global.css";
 
-import { useState } from "react";
+import { Fragment, useEffect, useMemo } from "react";
 import { Stack } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
-import { AuthProvider } from "../lib/auth";
+import { AuthProvider, useAuth } from "../lib/auth";
 import { supabase } from "../lib/supabase";
 import { ThemeProvider, useTheme } from "../lib/theme";
+import { SessionGuard } from "../components/SessionGuard";
 
 function makeQueryClient() {
   return new QueryClient({
@@ -29,8 +30,14 @@ function ThemedStatusBar() {
   return <StatusBar style={isDark ? "light" : "dark"} />;
 }
 
-export default function RootLayout() {
-  const [queryClient] = useState(makeQueryClient);
+function SessionStack() {
+  const { sessionVersion } = useAuth();
+  return <MinteaStack sessionVersion={sessionVersion} />;
+}
+
+function MinteaStack({ sessionVersion = 0 }: { sessionVersion?: number }) {
+  const queryClient = useMemo(makeQueryClient, [sessionVersion]);
+  useEffect(() => () => queryClient.clear(), [queryClient]);
 
   const stack = (
     <Stack
@@ -38,6 +45,15 @@ export default function RootLayout() {
         headerShown: false,
         contentStyle: { backgroundColor: "transparent" },
       }}
+      // Remount drafts and query observers while preserving the active route
+      // and its deep-link parameters in the root navigator.
+      // Keep the auth navigator mounted, or leaving password recovery can
+      // reset it to an unrelated route and lose the chosen exit destination.
+      screenLayout={({ children, route }) => route.name === '(auth)' ? children : (
+        <Fragment key={sessionVersion}>
+          {supabase ? <SessionGuard name={route.name}>{children}</SessionGuard> : children}
+        </Fragment>
+      )}
     >
       <Stack.Screen name="index" />
       <Stack.Screen name="(auth)" />
@@ -74,19 +90,22 @@ export default function RootLayout() {
     </Stack>
   );
 
+  return <QueryClientProvider client={queryClient}>{stack}</QueryClientProvider>;
+}
+
+export default function RootLayout() {
   return (
     <SafeAreaProvider>
       <ThemeProvider>
         <ThemedStatusBar />
-        <QueryClientProvider client={queryClient}>
-          {/* Without configuration there's no client to build, so the auth
-              context is skipped entirely and `index` renders the setup guide. */}
-          {supabase ? (
-            <AuthProvider client={supabase}>{stack}</AuthProvider>
-          ) : (
-            stack
-          )}
-        </QueryClientProvider>
+        {/* Without configuration `index` renders the setup guide. */}
+        {supabase ? (
+          <AuthProvider client={supabase}>
+            <SessionStack />
+          </AuthProvider>
+        ) : (
+          <MinteaStack />
+        )}
       </ThemeProvider>
     </SafeAreaProvider>
   );

@@ -19,12 +19,15 @@ export function normalizeSignInStatus(
 
 export function signInStatusCopy(
   status: SignInStatus | null,
+  googleAvailable = true,
 ): SignInStatusCopy | null {
   if (status === 'switch-account') {
     return {
       googleLabel: 'Choose a Google account',
       notice: 'You’re signed out. Choose another account to continue.',
-      subtitle: 'Use a different Google account or enter another email.',
+      subtitle: googleAvailable
+        ? 'Use a different Google account or enter another email.'
+        : 'Sign in with another Mintea email and password.',
     };
   }
 
@@ -39,11 +42,11 @@ export function signInStatusCopy(
   return null;
 }
 
-/**
- * Ends only this device's session. Account switching should not revoke active
- * sessions on the user's phone, tablet, or another browser.
- */
-export async function signOutCurrentDevice(client: MinteaClient): Promise<void> {
-  const { error } = await client.auth.signOut({ scope: 'local' });
-  if (error) throw new Error(error.message);
+/** Revoke the departing server session without changing local credentials. */
+export async function revokeCurrentDeviceSession(client: MinteaClient, accessToken: string): Promise<void> {
+  try {
+    await client.auth.admin.signOut(accessToken, 'local');
+  } catch {
+    // Local sign-out has already committed. Remote revocation is best effort.
+  }
 }

@@ -1,6 +1,7 @@
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
-import { useRouter, type Href } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useNavigation, useRouter, type Href } from "expo-router";
+import type { BottomTabNavigationProp } from "expo-router/js-tabs";
 import { Ionicons } from "@expo/vector-icons";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -37,9 +38,9 @@ import {
 } from "../../components/ConnectionHealth";
 import { LinkAccountButton } from "../../components/PlaidLink";
 import { PlaidConnectOptions } from "../../components/PlaidConnectOptions";
+import { ProfileAccess } from "../../components/ProfileAccess";
 
 type IconName = React.ComponentProps<typeof Ionicons>["name"];
-type SessionAction = "sign-out" | "switch-account";
 
 /** Typed exactly, so deleting an account is never a mis-tap. */
 const DELETE_CONFIRMATION = "DELETE";
@@ -101,6 +102,19 @@ export default function Settings() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const { session, signOut } = useAuth();
+  const { section } = useLocalSearchParams<{ section?: string }>();
+  const scroll = useRef<ScrollView>(null);
+  const viewport = useRef(0);
+  const navigation = useNavigation<BottomTabNavigationProp<{ settings: { section?: string } | undefined }>>();
+  // Explicit tab presses return to Profile. Closing a Settings subpage with
+  // Back still preserves the scroll position in the rest of Settings.
+  useEffect(() => navigation.addListener("tabPress", () => {
+    scroll.current?.scrollTo({ y: 0, animated: false });
+  }), [navigation]);
+  useFocusEffect(useCallback(() => {
+    // A previously visited tab may still be scrolled down to a connected bank.
+    if (section === "profile") scroll.current?.scrollTo({ y: 0, animated: false });
+  }, [section]));
   const { isLarge } = useBreakpoint();
   const {
     colors,
@@ -118,8 +132,6 @@ export default function Settings() {
   const [confirmingDisconnectId, setConfirmingDisconnectId] = useState<
     string | null
   >(null);
-  const [sessionAction, setSessionAction] = useState<SessionAction | null>(null);
-  const [signingOut, setSigningOut] = useState(false);
   const [isDeletingAccount, setIsDeletingAccount] = useState(false);
   const [deleteConfirmation, setDeleteConfirmation] = useState("");
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -154,14 +166,9 @@ export default function Settings() {
     mutationFn: () => deleteAccount(client),
     onMutate: () => setDeleteError(null),
     onSuccess: async () => {
-      // The Auth user no longer exists, so this only clears local storage —
-      // `signOut` is scoped to this device and never calls the server.
-      await signOut().catch(() => {});
-      queryClient.clear();
-      router.replace({
-        pathname: "/(auth)/sign-in",
-        params: { status: "signed-out" },
-      });
+      // A failed local exit stays covered. Never replace a newer reader's
+      // route if the server finishes deleting the old account after a switch.
+      await signOut("signed-out").catch(() => {});
     },
     onError: (caught) => {
       setDeleteError(
@@ -212,17 +219,33 @@ export default function Settings() {
     }
   };
 
+  const deletingAccount = deleteAccountMutation.isPending && !deleteAccountMutation.isPaused;
+  const exitBlockedMessage = deletingAccount
+    ? "Wait for account deletion to finish before signing out or switching accounts."
+    : removingId !== null
+      ? "Wait for the bank disconnection to finish before signing out or switching accounts."
+      : undefined;
+
   return (
     <ScrollView
+      ref={scroll}
+      onLayout={(event) => { viewport.current = event.nativeEvent.layout.height; }}
       className="flex-1 bg-ink-50 dark:bg-ink-950"
       contentContainerClassName="pb-20"
       showsVerticalScrollIndicator={false}
     >
       <View className="w-full max-w-6xl self-center">
-        <PageHeader
-          eyebrow="Preferences"
-          title="Settings"
-          subtitle="Manage your profile, organization tools, and connected institutions."
+        <PageHeader title="Profile & settings" />
+
+        <ProfileAccess
+          name={profile.data?.display_name}
+          fromDashboard={section === "profile"}
+          revealReview={(y, height) => {
+            if (viewport.current && y + height > viewport.current) {
+              scroll.current?.scrollTo({ y, animated: false });
+            }
+          }}
+          busyMessage={exitBlockedMessage}
         />
 
         {error ? <ErrorNotice message={error} /> : null}
@@ -240,12 +263,6 @@ export default function Settings() {
                 description="Your household defaults and reporting context."
               />
               <Card className="overflow-hidden">
-                <SettingRow
-                  label={profile.data?.display_name ?? "Your profile"}
-                  description={session?.user.email ?? undefined}
-                  leading={<IconBadge name="person-outline" size={34} />}
-                />
-                <Divider />
                 <SettingRow
                   label="Currency"
                   description="Used for household totals and reports."
@@ -442,97 +459,6 @@ export default function Settings() {
                   </View>
                 ))}
               </Card>
-            </View>
-
-            <View>
-              <SectionIntro
-                icon="shield-checkmark-outline"
-                title="Session"
-                description="Control access on this device."
-              />
-              {sessionAction ? (
-                <Card className="border-amber-200 p-4 dark:border-amber-900">
-                  <Text className="text-base font-semibold text-ink-900 dark:text-ink-50">
-                    {sessionAction === "switch-account"
-                      ? "Switch Mintea accounts?"
-                      : "Sign out of Mintea?"}
-                  </Text>
-                  <Text className="mt-1 mb-4 text-sm text-ink-500 dark:text-ink-400">
-                    {sessionAction === "switch-account"
-                      ? "This device will sign out. Your linked accounts and data stay with this account, and you can choose another Google account or email next."
-                      : "This device will sign out. Your connected accounts and data stay safely linked to your Mintea account."}
-                  </Text>
-                  <View className="flex-row gap-3">
-                    <Button
-                      label="Cancel"
-                      variant="secondary"
-                      onPress={() => setSessionAction(null)}
-                      className="flex-1"
-                    />
-                    <Button
-                      label={
-                        signingOut
-                          ? "Signing out…"
-                          : sessionAction === "switch-account"
-                            ? "Switch account"
-                            : "Sign out"
-                      }
-                      variant={
-                        sessionAction === "switch-account" ? "primary" : "danger"
-                      }
-                      disabled={signingOut}
-                      onPress={async () => {
-                        setSigningOut(true);
-                        try {
-                          // Drop cached data before the session goes so a
-                          // different account never flashes the previous one.
-                          await signOut();
-                          queryClient.clear();
-                          router.replace({
-                            pathname: "/(auth)/sign-in",
-                            params: {
-                              status:
-                                sessionAction === "switch-account"
-                                  ? "switch-account"
-                                  : "signed-out",
-                            },
-                          });
-                        } catch (caught) {
-                          setError(
-                            caught instanceof Error
-                              ? caught.message
-                              : "Could not sign out",
-                          );
-                          setSigningOut(false);
-                        }
-                      }}
-                      className="flex-1"
-                    />
-                  </View>
-                </Card>
-              ) : (
-                <Card className="p-4">
-                  <Text className="text-sm text-ink-500 dark:text-ink-400">
-                    Signed in as
-                  </Text>
-                  <Text className="mt-0.5 text-base font-semibold text-ink-900 dark:text-ink-50">
-                    {session?.user.email ?? "Your Mintea account"}
-                  </Text>
-                  <View className="mt-4 flex-row gap-3">
-                    <Button
-                      label="Switch account"
-                      onPress={() => setSessionAction("switch-account")}
-                      className="flex-1"
-                    />
-                    <Button
-                      label="Sign out"
-                      variant="secondary"
-                      onPress={() => setSessionAction("sign-out")}
-                      className="flex-1"
-                    />
-                  </View>
-                </Card>
-              )}
             </View>
 
             <View>

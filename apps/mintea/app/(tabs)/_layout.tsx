@@ -1,14 +1,14 @@
-import { Redirect, Tabs } from 'expo-router';
+import { Tabs } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { StyleSheet, View, type ColorValue } from 'react-native';
+import { StyleSheet, Text, useWindowDimensions, View, type ColorValue } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useQuery } from '@tanstack/react-query';
 import { countUnreadNotifications, notificationsQuery } from '@mintea/core';
 
 import { useAuth, useClient } from '../../lib/auth';
-import { useTheme } from '../../lib/theme';
+import { palette, useTheme } from '../../lib/theme';
 import { useBreakpoint } from '../../lib/breakpoints';
 import { useAdoptDeviceTimezone } from '../../lib/useAdoptDeviceTimezone';
-import { Loading } from '../../components/ui';
 import { MinteaLockup } from '../../components/BrandMark';
 
 type IconName = React.ComponentProps<typeof Ionicons>['name'];
@@ -32,37 +32,37 @@ const icon =
   );
 
 export default function TabsLayout() {
-  const { session, isLoading } = useAuth();
+  const { session } = useAuth();
   const client = useClient();
-  const { colors } = useTheme();
-  const { isCompact } = useBreakpoint();
+  const { colors, isDark } = useTheme();
+  const { isCompact, width } = useBreakpoint();
+  const insets = useSafeAreaInsets();
+  const { height, fontScale } = useWindowDimensions();
+  // A six-item rail cannot scroll. In landscape or a short browser window
+  // keep every destination, including Profile, in the visible bottom row.
+  const compactTabs = isCompact || height - insets.top - insets.bottom < 520 * Math.max(1, fontScale);
   const notifications = useQuery({
     ...notificationsQuery(client),
     enabled: Boolean(session),
   });
   const unreadCount = countUnreadNotifications(notifications.data ?? []);
 
-  // Before the gates below: hooks cannot sit after an early return.
-  useAdoptDeviceTimezone();
+  const alertsLabel = compactTabs ? 'Alerts' : 'Notifications';
 
-  if (isLoading) return <Loading />;
-  if (!session) return <Redirect href="/(auth)/sign-in" />;
+  useAdoptDeviceTimezone();
 
   return (
     <Tabs
       initialRouteName="dashboard"
       screenOptions={{
         headerShown: false,
-        // A bottom bar is right on a phone and wrong on a desktop browser,
-        // where navigation belongs at the side. React Navigation 7 can place
-        // the same tab bar either way, so this is the whole responsive nav.
-        tabBarPosition: isCompact ? 'bottom' : 'left',
-        tabBarActiveTintColor: colors.accent,
-        tabBarInactiveTintColor: colors.textMuted,
+        tabBarPosition: compactTabs ? 'bottom' : 'left',
+        tabBarActiveTintColor: isDark ? colors.accent : palette.mint[700],
+        tabBarInactiveTintColor: isDark ? colors.textMuted : palette.ink[600],
         // The sidebar's default active pill is iOS system blue. Left alone it
         // is the one un-branded element on the whole page.
-        tabBarActiveBackgroundColor: isCompact ? undefined : colors.accentSoft,
-        ...(!isCompact
+        tabBarActiveBackgroundColor: compactTabs ? undefined : colors.accentSoft,
+        ...(!compactTabs
           ? {
               tabBarBackground: () => (
                 <View
@@ -83,16 +83,18 @@ export default function TabsLayout() {
           // The desktop brand lives in `tabBarBackground`; keeping the tab
           // container opaque can cover that layer after a tab transition on
           // React Navigation web.
-          backgroundColor: isCompact ? colors.surface : 'transparent',
+          backgroundColor: compactTabs ? colors.surface : 'transparent',
           borderTopColor: colors.border,
           borderRightColor: colors.border,
           // minWidth as well as width: the sidebar sets its own minWidth from
           // a proportion of the window (25%), which silently beats `width`.
-          ...(isCompact
+          ...(compactTabs
             ? {
-                minHeight: 68,
+                // Custom padding replaces the navigator's safe-area padding.
+                // Keep the entire row above Android buttons and the home indicator.
+                height: 68 + insets.bottom,
                 paddingTop: 6,
-                paddingBottom: 6,
+                paddingBottom: 6 + insets.bottom,
               }
             : {
                 width: 240,
@@ -102,20 +104,24 @@ export default function TabsLayout() {
                 paddingHorizontal: 12,
               }),
         },
-        tabBarLabelStyle: isCompact
-          ? { fontSize: 11, fontWeight: '600' }
+        tabBarLabelPosition: compactTabs ? 'below-icon' : 'beside-icon',
+        tabBarLabelStyle: compactTabs
+          // Reclaim the tab button’s 5px inset for longer labels on small phones.
+          ? { fontSize: 11, fontWeight: '600', marginHorizontal: -5, maxWidth: Math.floor(width / 6) }
           : { fontSize: 15, fontWeight: '600' },
-        tabBarItemStyle: isCompact
+        tabBarItemStyle: compactTabs
           ? { paddingTop: 4 }
           : { borderRadius: 12, marginBottom: 4, paddingVertical: 7 },
         tabBarHideOnKeyboard: true,
-        sceneStyle: { backgroundColor: colors.background },
+        sceneStyle: { backgroundColor: colors.background, paddingTop: insets.top },
       }}
     >
       <Tabs.Screen
         name="dashboard"
         options={{
           title: 'Dashboard',
+          tabBarAccessibilityLabel: compactTabs ? 'Home' : 'Dashboard',
+          tabBarLabel: compactTabs ? 'Home' : 'Dashboard',
           tabBarIcon: icon('grid-outline', 'grid'),
         }}
       />
@@ -123,6 +129,7 @@ export default function TabsLayout() {
         name="accounts"
         options={{
           title: 'Accounts',
+          tabBarAccessibilityLabel: 'Accounts',
           tabBarIcon: icon('wallet-outline', 'wallet'),
         }}
       />
@@ -130,6 +137,8 @@ export default function TabsLayout() {
         name="transactions"
         options={{
           title: 'Transactions',
+          tabBarAccessibilityLabel: compactTabs ? 'Activity' : 'Transactions',
+          tabBarLabel: compactTabs ? 'Activity' : 'Transactions',
           tabBarIcon: icon('swap-horizontal-outline', 'swap-horizontal'),
         }}
       />
@@ -137,6 +146,7 @@ export default function TabsLayout() {
         name="budget"
         options={{
           title: 'Budget',
+          tabBarAccessibilityLabel: 'Budget',
           tabBarIcon: icon('pie-chart-outline', 'pie-chart'),
         }}
       />
@@ -144,6 +154,8 @@ export default function TabsLayout() {
         name="notifications"
         options={{
           title: 'Notifications',
+          tabBarLabel: alertsLabel,
+          tabBarAccessibilityLabel: unreadCount > 0 ? `${alertsLabel}, ${unreadCount} unread` : alertsLabel,
           tabBarIcon: icon('notifications-outline', 'notifications'),
           tabBarBadge:
             unreadCount > 0 ? (unreadCount > 99 ? '99+' : unreadCount) : undefined,
@@ -152,7 +164,14 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="settings"
         options={{
-          title: 'Settings',
+          title: 'Profile & settings',
+          tabBarAccessibilityLabel: 'Profile and settings. Switch account or sign out.',
+          tabBarLabel: compactTabs ? 'Profile' : ({ color }) => (
+            <View style={{ flexShrink: 1, marginStart: 10, gap: 2 }}>
+              <Text style={{ color, fontSize: 15, fontWeight: '600' }}>Profile &amp; settings</Text>
+              <Text style={{ color, fontSize: 12 }}>Switch account or sign out</Text>
+            </View>
+          ),
           tabBarIcon: icon('settings-outline', 'settings'),
         }}
       />

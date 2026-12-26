@@ -40,12 +40,12 @@ import {
   Card,
   Divider,
   EmptyState,
+  ErrorNotice,
   Money,
-  PageHeader,
   Reveal,
   Skeleton,
+  Title,
 } from '../../components/ui';
-import { MinteaMark } from '../../components/BrandMark';
 import {
   FinancialChart,
   type FinancialChartType,
@@ -140,6 +140,32 @@ function ActionCard({
   );
 }
 
+// Navigating to Profile never requires a balance or a successful bank fetch.
+function DashboardHeader() {
+  const router = useRouter();
+  const { colors } = useTheme();
+
+  return (
+    <View className="flex-row flex-wrap items-center justify-between gap-3 px-4 pt-7 pb-5">
+      <Title>Dashboard</Title>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Profile. Switch account or sign out."
+        onPress={() => router.navigate({
+          pathname: '/(tabs)/settings',
+          params: { section: 'profile' },
+        })}
+        className="min-h-[48px] flex-row items-center justify-center gap-2 rounded-full bg-mint-100 px-4 py-2 hover:bg-mint-200 active:bg-mint-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-700 dark:bg-mint-900 dark:hover:bg-mint-800 dark:focus-visible:ring-mint-300"
+      >
+        <Ionicons name="person-outline" size={18} color={colors.accent} />
+        <Text className="text-sm font-semibold text-mint-900 dark:text-mint-100">
+          Profile
+        </Text>
+      </Pressable>
+    </View>
+  );
+}
+
 function DashboardSkeleton({ large }: { large: boolean }) {
   return (
     <ScrollView
@@ -147,11 +173,7 @@ function DashboardSkeleton({ large }: { large: boolean }) {
       contentContainerClassName="pb-16"
     >
       <View className="w-full max-w-6xl self-center">
-        <View className="px-4 pt-8 pb-5">
-          <Skeleton className="h-3 w-36" rounded="full" />
-          <Skeleton className="mt-3 h-9 w-52" />
-          <Skeleton className="mt-3 h-4 w-72 max-w-full" rounded="full" />
-        </View>
+        <DashboardHeader />
         <View className={large ? 'flex-row gap-4 px-4' : ''}>
           <Card className={`${large ? 'flex-[1.7]' : 'mx-4'} overflow-hidden p-4`}>
             <Skeleton className="h-4 w-32" rounded="full" />
@@ -259,6 +281,29 @@ export default function Dashboard() {
     return <DashboardSkeleton large={isLarge} />;
   }
 
+  // The chart and recent activity use separate views of the same accounts.
+  // Recover all failed reads together after a connection outage.
+  const retryDashboard = () => {
+    void queryClient.refetchQueries({
+      type: 'active',
+      predicate: (query) => query.state.status === 'error',
+    });
+  };
+
+  if (accounts.isError && !accounts.data) {
+    return (
+      <ScrollView className="flex-1 bg-ink-50 dark:bg-ink-950">
+        <View className="w-full max-w-6xl self-center">
+          <DashboardHeader />
+          <ErrorNotice
+            message="Couldn’t load your accounts. Check your connection and try again."
+            onRetry={retryDashboard}
+          />
+        </View>
+      </ScrollView>
+    );
+  }
+
   const summary = summarizeNetWorth(accounts.data ?? []);
   const metricDefinition = FINANCIAL_METRIC_DEFINITIONS[metric];
   const headlineCents = financialMetricHeadline(chartSeries, metric);
@@ -268,17 +313,13 @@ export default function Dashboard() {
       ? change.changeCents <= 0
       : change.changeCents >= 0;
   const needsReview = reviewQueue.data?.pages[0]?.transactions.length ?? 0;
+  const activityQueries = [recent, categories, merchants, allAccounts];
 
   if ((accounts.data?.length ?? 0) === 0) {
     return (
       <ScrollView className="flex-1 bg-ink-50 dark:bg-ink-950">
         <View className="w-full max-w-5xl self-center">
-          <PageHeader
-            eyebrow="Welcome"
-            title="Let's see the whole picture"
-            subtitle="Connect an institution or add an account manually to build your financial overview."
-            action={<MinteaMark size={40} />}
-          />
+          <DashboardHeader />
           <EmptyState
             icon="✦"
             title="Your dashboard is ready"
@@ -336,12 +377,7 @@ export default function Dashboard() {
       }
     >
       <View className="w-full max-w-6xl self-center">
-        <PageHeader
-          eyebrow="Financial overview"
-          title="Dashboard"
-          subtitle="Your balances, trends, and the next things worth reviewing."
-          action={<MinteaMark size={40} />}
-        />
+        <DashboardHeader />
 
         <View className={isLarge ? 'flex-row items-start gap-4 px-4' : ''}>
           <Reveal className={isLarge ? 'flex-[1.7]' : ''}>
@@ -627,7 +663,14 @@ export default function Dashboard() {
           </View>
 
           <Card className="mx-4 overflow-hidden">
-            {transactions.length === 0 ? (
+            {activityQueries.some((query) => query.isError && !query.data) ? (
+              <ErrorNotice
+                message="Couldn’t load recent activity."
+                onRetry={retryDashboard}
+              />
+            ) : activityQueries.some((query) => query.isPending) ? (
+              <Skeleton className="m-4 h-16" />
+            ) : transactions.length === 0 ? (
               <View className="p-6">
                 <Text className="text-sm text-ink-500 dark:text-ink-400 text-center">
                   No transactions yet.

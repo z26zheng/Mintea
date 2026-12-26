@@ -1,6 +1,89 @@
 # Mintea Product Roadmap
 
-Last updated: August 9, 2026
+Updated December 24, 2026
+
+## First release priority for shared devices
+
+The existing **Settings → Session** controls are easy to miss below the
+organization tools. The focused update puts **Profile** on Dashboard even
+while accounts are loading or unavailable. Every main screen also has a
+**Profile** tab on phones and short windows, or **Profile & settings** in
+the sidebar. Both routes open Settings at the current email with
+**Switch account** and **Sign out** together. Each action asks for
+confirmation. Banks remain connected and other devices stay signed in.
+
+For the release check, open two browser tabs with one fictional account.
+Scroll Settings down. Return through the Profile tab from Activity and
+then through Dashboard’s Profile button. In a short window, verify that
+the bottom bar and both actions are in reach. Check the email,
+cancel once and switch to a second account. Check both tabs, Back and reload.
+Repeat with browser messaging unavailable and with a failed storage removal.
+The earlier account’s balances, forms and transactions must stay out of the
+new session. Delay a save or Family invitation response until the new reader
+has opened a different screen. The reply must leave that screen in place.
+On an email-only native build, someone who used Google on the web can choose
+**Set a Mintea password** and use the original email for recovery.
+
+After a failed local sign-out, keep the old workspace covered.
+Choose **Retry account switch** or **Try signing out again**. The saved
+credential cannot reopen the old workspace from this screen. Wait for
+sign-in before handing over the device. With site storage available,
+check both a new tab and an existing tab, even without browser messaging.
+If shared storage is denied, the original tab can still keep its own warning.
+Try both exits during a slow reporting time zone or bank phone update.
+Profile explains when a password save, bank disconnection or account deletion
+must finish before leaving.
+Repeat with an expired login while offline. Local sign-out should finish
+without waiting for server revocation. A delayed response must leave the
+next login intact.
+Hold a password, registration or sign-in link response while a different
+browser tab signs out or signs in. Releasing the earlier response must leave
+the newer decision intact. Repeat with a delayed return to a phone.
+
+While waiting for a password sign-in, choose **Cancel sign-in** and immediately
+use a different account. The late response must leave the second login alone.
+Check that opening **Forgot your password?**, leaving the screen, switching
+between registration and sign-in, and restoring a cached page clear the
+password. A new login with the same email must clear private forms before
+the replacement finishes loading. Renewing the existing login keeps drafts.
+
+Request a new reset link as the last login exits. Its verifier must survive
+the earlier cleanup. A valid phone recovery link should open the password
+form even if its short-lived token needs refreshing. Financial requests
+must stay blocked during recovery. Replace the login before submitting,
+then again while the response is in flight. The earlier form must never
+change the new account’s password or dismiss its recovery screen.
+Leave a valid reset form open past access-token expiry. Save once and check
+that only the reviewed login renews. A different login in the meantime,
+even with the same email, must stop the save.
+
+The reset form identifies the account and offers **Switch account** and
+**Sign out**. Cancel must keep the draft. Confirming, changing accounts or
+leaving the screen must clear it. A password save temporarily disables both
+exits. A fresh link should open the form without leaving a code in browser
+history. Refresh the page, open a second tab, and restart the app while a
+reset is pending. All three must keep financial records hidden until the
+reset is complete or the login changes. Test an expired link, a stalled
+exchange and a verified save followed by a storage error. Credentials saved
+by earlier builds without recovery information cannot be classified retroactively.
+
+If the server rejects a request for an older login, the phone must keep
+the replacement signed in. A failed cleanup of a single reset verifier
+must not stop the other records from being cleared after a confirmed exit.
+
+On iPhone and Android, check that the Settings label and tap target clear
+the device’s navigation controls. Restart after switching and after sign-out.
+Repeat with a failed keystore write. The interrupted exit warning uses a
+login identifier or a generic flag in app storage. If both storage systems
+reject writes, the app can only keep that warning until the process ends.
+Never hand off a device until sign-out succeeds.
+
+On iOS 27, check a cold launch of the Release build before testing account
+switching. Expo SDK 57 needs scene support enabled. CI checks the generated
+scene delegate and React Native startup after prebuild.
+
+These checks take priority over the broader feature sequence below.
+They require no bank connection or changes to the hosted database.
 
 ## Product direction
 
