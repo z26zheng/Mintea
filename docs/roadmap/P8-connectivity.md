@@ -476,6 +476,8 @@ transaction. Mintea recognizes simple titles, date ranges, standard account
 labels, masked account numbers and plain opening or closing balances.
 Mintea stops before column mapping when it detects a statement-wide
 pending or currency warning, even above unfamiliar column names.
+A second recognized table after a purchase also stops the import. Export
+each table separately so purchases keep their own currency and status.
 A purchase memo can contain header words and commas in a semicolon-delimited
 file. A missing amount stays in row review. Export posted activity for
 one account at a time and include the currency and other identifying fields in the table. A file
