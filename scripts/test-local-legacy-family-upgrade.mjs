@@ -1,15 +1,15 @@
 // MINTEA_LOCAL_LEGACY_FAMILY_QA=1 node scripts/test-local-legacy-family-upgrade.mjs
 // Use PostgreSQL 17+ with pgcrypto and pg_trgm on PATH, or set MINTEA_LOCAL_LEDGER_PG_BIN
 // and MINTEA_LOCAL_LEDGER_PSQL as for the local ledger fixture. Uses only a private Unix socket.
-// Also set MINTEA_LOCAL_LEGACY_FAMILY_SNAPSHOT_QA=1 to rehearse an encrypted snapshot
-// and restore before upgrading. Use pg_dump and pg_restore from the same bin directory as psql.
+// Also set MINTEA_LOCAL_LEGACY_FAMILY_SNAPSHOT_QA=1 to rehearse encrypted database
+// and Storage snapshots before upgrading. Use matching pg_dump and pg_restore.
 // Capture only the synthetic fixture below and restore into a separate cluster.
 // Both clusters get explicit fixture roles. The archive and process-local key are disposable.
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
-import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -20,6 +20,7 @@ import { promisify } from 'node:util';
 import { historyCatalogSql, legacyBridgeCatalogSql, legacyFiles as historical } from './release/migration-history.mjs';
 
 const bridge = '20260809000800_reconcile_legacy_family_schema.sql';
+const legacyThrough = '20260809000600';
 const migrations = new URL('../supabase/migrations/', import.meta.url);
 const archive = new URL('../supabase/legacy-family/', import.meta.url);
 const pkg = new URL('../', import.meta.url);
@@ -27,6 +28,9 @@ const run = promisify(execFile);
 const id = (n) => `21400000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const [owner, member, account, transaction, plan, event, contribution, property, unrelated, transfer, departure, ownerIdentity] =
   Array.from({ length: 12 }, (_, index) => id(index + 1));
+const storageBucket = 'synthetic-private-recovery';
+const originalObject = { id: id(13), name: `${owner}/statement.txt`, bytes: Buffer.from('Fictional statement: $10.00\n') };
+const lateObject = { id: id(14), name: `${owner}/correction.txt`, bytes: Buffer.from('Fictional correction: $1.25\n') };
 
 // pg_dump covers the database. Recreate the fixture's cluster roles explicitly at each destination.
 const fixtureRoles = `
@@ -58,15 +62,32 @@ const bootstrap = `
     select (nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'sub')::uuid
   $$;
   create schema storage;
-  create table storage.objects (bucket_id text, name text, primary key (bucket_id, name));
-  create table storage.buckets (id text primary key, name text, public boolean, file_size_limit bigint, allowed_mime_types text[]);
+  create table storage.buckets (
+    id text primary key, name text, public boolean, file_size_limit bigint, allowed_mime_types text[], owner_id text
+  );
+  create table storage.objects (
+    id uuid primary key default gen_random_uuid(), bucket_id text not null references storage.buckets(id),
+    name text not null, owner_id text, metadata jsonb, unique (bucket_id, name)
+  );
   alter table storage.objects enable row level security;
   alter table storage.buckets enable row level security;
+  grant usage on schema storage to authenticated;
+  grant select on storage.buckets, storage.objects to authenticated;
+  create policy fixture_bucket_owner on storage.buckets for select to authenticated
+    using (id = '${storageBucket}' and not public and owner_id = (select auth.uid())::text);
+  create policy fixture_object_owner on storage.objects for select to authenticated
+    using (bucket_id = '${storageBucket}' and owner_id = (select auth.uid())::text);
   alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
   alter default privileges in schema public grant all on sequences to anon, authenticated, service_role;
   create schema supabase_migrations;
-  create table supabase_migrations.schema_migrations (version text primary key);
+  create table supabase_migrations.schema_migrations (version text primary key, statements text[], name text);
 `;
+
+function insertStorageObject({ id, name, bytes }) {
+  return `insert into storage.objects (id, bucket_id, name, owner_id, metadata)
+    values ('${id}', '${storageBucket}', '${name}', '${owner}',
+      jsonb_build_object('size', ${bytes.length}, 'mimetype', 'text/plain'));`;
+}
 
 const seed = `
   insert into auth.users (id,email) values
@@ -116,6 +137,8 @@ const seed = `
 `;
 
 const snapshots = [
+  ['migration_ledger', 'select version, name, statements from supabase_migrations.schema_migrations',
+    `select version, name, statements from supabase_migrations.schema_migrations where version <= '${legacyThrough}'`],
   ['family_activity', 'select * from public.family_activity_events', 'table mintea_legacy_family.family_activity_events'],
   ['contributions', 'select * from public.budget_plan_contributions', 'table mintea_legacy_family.budget_plan_contributions'],
   ['assignees', 'select id, review_assignee_user_id from public.transactions where review_assignee_user_id is not null',
@@ -127,25 +150,31 @@ const snapshots = [
   ['balances', 'select account_id, household_id, date, balance_cents from public.account_balances'],
   ['properties', 'select account_id, household_id, address_line, last_valuation_cents from public.property_details'],
   ['members', 'select household_id, user_id, role, created_at from public.household_members'],
+  ['storage_buckets', `select * from storage.buckets where id = '${storageBucket}'`],
+  ['storage_objects', `select * from storage.objects where bucket_id = '${storageBucket}'`],
 ];
 
-const snapshotFingerprint = `
-  select encode(sha256(convert_to(jsonb_build_array(
+const snapshotInventorySql = `
+  select jsonb_build_object('databaseDigest', encode(sha256(convert_to(jsonb_build_array(
     ${[
       ...snapshots.map(([, source]) => source),
-      'select * from supabase_migrations.schema_migrations',
       'select * from auth.users',
       'select * from auth.identities',
     ].map(source => `(select jsonb_agg(to_jsonb(entry) order by to_jsonb(entry)) from (${source}) entry)`).join(',\n    ')}
-  )::text, 'UTF8')), 'hex');`;
+  )::text, 'UTF8')), 'hex'), 'objects', (
+    select coalesce(jsonb_agg(jsonb_build_object('id', id, 'size', (metadata->>'size')::integer) order by id), '[]'::jsonb)
+    from storage.objects where bucket_id = '${storageBucket}'
+  ));`;
 
 const restoredAccess = `
-  set transaction read only;
   do $check$ begin
     if not pg_has_role('authenticator', 'anon', 'MEMBER')
       or not pg_has_role('authenticator', 'authenticated', 'MEMBER')
       or not pg_has_role('authenticator', 'service_role', 'MEMBER')
       or not has_function_privilege('authenticated', 'public.get_family_accounts()', 'EXECUTE')
+      or not has_schema_privilege('authenticated', 'storage', 'USAGE')
+      or not has_table_privilege('authenticated', 'storage.buckets', 'SELECT')
+      or not has_table_privilege('authenticated', 'storage.objects', 'SELECT')
       or has_table_privilege('anon', 'public.family_activity_events', 'SELECT') then
       raise exception 'The restored Family roles or grants are incorrect';
     end if;
@@ -166,14 +195,17 @@ const restoredAccess = `
   do $check$ begin
     if not exists (select from public.account_balances where account_id = '${account}' and balance_cents = 1000)
       or exists (select from public.accounts where id = '${property}')
-      or exists (select from public.family_activity_events where id = '${event}') then
+      or exists (select from public.family_activity_events where id = '${event}')
+      or exists (select from storage.objects where bucket_id = '${storageBucket}') then
       raise exception 'The restored Family policies did not preserve member access';
     end if;
   end $check$;
   select set_config('request.jwt.claims', '{"sub":"${owner}","role":"authenticated","aal":"aal1"}', true);
   do $check$ begin
     if not exists (select from public.accounts where id = '${property}')
-      or not exists (select from public.family_activity_events where id = '${event}') then
+      or not exists (select from public.family_activity_events where id = '${event}')
+      or not exists (select from storage.buckets where id = '${storageBucket}' and not public and owner_id = '${owner}')
+      or (select count(*) from storage.objects where bucket_id = '${storageBucket}' and owner_id = '${owner}') <> 2 then
       raise exception 'The restored Family policies did not preserve owner access';
     end if;
   end $check$;
@@ -181,13 +213,21 @@ const restoredAccess = `
   do $check$ begin
     if exists (select from public.accounts where id in ('${account}', '${property}'))
       or exists (select from public.account_balances where account_id = '${account}')
-      or exists (select from public.family_activity_events where id = '${event}') then
+      or exists (select from public.family_activity_events where id = '${event}')
+      or exists (select from storage.buckets where id = '${storageBucket}')
+      or exists (select from storage.objects where bucket_id = '${storageBucket}') then
       raise exception 'The restored Family policies exposed records to an unrelated reader';
     end if;
   end $check$;`;
 
 const nonceBytes = 12;
 const tagBytes = 16;
+
+function sealSnapshot(plaintext, key) {
+  const nonce = randomBytes(nonceBytes);
+  const cipher = createCipheriv('aes-256-gcm', key, nonce);
+  return Buffer.concat([nonce, cipher.update(plaintext), cipher.final(), cipher.getAuthTag()]);
+}
 
 function openSnapshot(encrypted, key) {
   const decipher = createDecipheriv('aes-256-gcm', key, encrypted.subarray(0, nonceBytes));
@@ -202,46 +242,66 @@ function openSnapshot(encrypted, key) {
   }
 }
 
+function readStorageFiles(directory, objects) {
+  assert.deepEqual(readdirSync(directory).sort(), objects.map(({ id }) => id).sort(),
+    'The synthetic Storage metadata and backing files have different object inventories.');
+  return objects.map(({ id, size }) => {
+    const bytes = readFileSync(join(directory, id));
+    assert.equal(bytes.length, size, 'The synthetic Storage object length differs from its metadata.');
+    return { id, bytes };
+  });
+}
+
+function storageDigests(files) {
+  return files.map(({ id, bytes }) => ({ id, digest: createHash('sha256').update(bytes).digest('hex') }));
+}
+
 async function rehearseSnapshot({ psql, source, target, temporary, env, signal }) {
   const options = { env, signal, timeout: 30_000 };
-  const fingerprint = async ({ psqlArgs }, database) => {
+  const privateFile = { mode: 0o600, flag: 'wx' };
+  const sourceStorage = join(source.directory, 'storage');
+  const inventory = async ({ psqlArgs }, database) => {
     const result = await run(psql, [...psqlArgs, `--dbname=${database}`, '--tuples-only', '--no-align',
-      `--command=${snapshotFingerprint}`], options);
-    const value = result.stdout.trim();
-    if (!/^[a-f0-9]{64}$/.test(value)) throw new Error('Could not fingerprint the synthetic Family snapshot.');
+      `--command=${snapshotInventorySql}`], options);
+    const value = JSON.parse(result.stdout);
+    assert.match(value.databaseDigest, /^[a-f0-9]{64}$/, 'Could not fingerprint the synthetic Family snapshot.');
     return value;
   };
   const pgDump = join(dirname(psql), 'pg_dump');
   const pgRestore = join(dirname(psql), 'pg_restore');
-  const expected = await fingerprint(source, 'postgres');
   const key = randomBytes(32);
-  let archive, plaintext;
-  try {
+  async function captureSnapshot(label) {
+    const directory = join(temporary, label);
+    mkdirSync(directory, { mode: 0o700 });
+    const { databaseDigest, objects } = await inventory(source, 'postgres');
+    const files = readStorageFiles(sourceStorage, objects);
+    assert.ok(files.length, 'The synthetic recovery copy must contain Storage bytes.');
+    const archivePath = join(directory, 'family.snapshot');
+    let archive;
     try {
       const dump = await run(pgDump, [...source.connection, '--no-password', '--dbname=postgres', '--format=custom'], {
         ...options, encoding: 'buffer', maxBuffer: 8 * 1024 * 1024,
       });
       archive = dump.stdout;
+      writeFileSync(archivePath, sealSnapshot(archive, key), privateFile);
     } catch {
       throw new Error('Could not dump the synthetic Family fixture. Verify the matching pg_dump is installed.');
+    } finally {
+      archive?.fill(0);
     }
-    const nonce = randomBytes(nonceBytes);
-    const cipher = createCipheriv('aes-256-gcm', key, nonce);
-    const snapshot = join(temporary, 'family.snapshot');
-    writeFileSync(snapshot, Buffer.concat([nonce, cipher.update(archive), cipher.final(), cipher.getAuthTag()]), {
-      mode: 0o600, flag: 'wx',
-    });
-    archive.fill(0);
-    const encrypted = readFileSync(snapshot);
-    const tampered = Buffer.from(encrypted);
-    tampered[nonceBytes] ^= 1;
-    assert.throws(() => openSnapshot(tampered, key), { message: 'The encrypted Family snapshot could not be authenticated.' });
-    // Authenticate the whole archive before giving any of it to pg_restore.
-    plaintext = openSnapshot(encrypted, key);
+    const storageDigest = storageDigests(files);
+    for (const { id, bytes } of files) {
+      writeFileSync(join(directory, id), sealSnapshot(bytes, key), privateFile);
+      bytes.fill(0);
+    }
+    return { directory, archivePath, databaseDigest, storageDigest };
+  }
 
-    const restored = 'fixture_restored';
-    await run(psql, [...target.psqlArgs, '--dbname=postgres', `--command=create database ${restored} template template0`], options);
-    const restore = spawn(pgRestore, [...target.connection, '--no-password', `--dbname=${restored}`, '--single-transaction'], {
+  async function restoreDatabase({ archivePath }, database) {
+    await run(psql, [...target.psqlArgs, '--dbname=postgres', `--command=create database ${database} template template0`], options);
+    // Authenticate the whole archive before giving any of it to pg_restore.
+    const plaintext = openSnapshot(readFileSync(archivePath), key);
+    const restore = spawn(pgRestore, [...target.connection, '--no-password', `--dbname=${database}`, '--single-transaction'], {
       env, signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]), stdio: ['pipe', 'ignore', 'ignore'],
     });
     const exited = once(restore, 'close');
@@ -252,13 +312,65 @@ async function rehearseSnapshot({ psql, source, target, temporary, env, signal }
       restore.kill();
       await exited.catch(() => {});
       throw new Error('Could not restore the synthetic Family fixture. Verify the matching pg_restore is installed.');
+    } finally {
+      plaintext.fill(0);
     }
-    if (await fingerprint(target, restored) !== expected) throw new Error('The restored Family data differs from the snapshot source.');
+  }
+
+  async function verifyDatabase(database, expected) {
+    const result = await inventory(target, database);
+    if (result.databaseDigest !== expected.databaseDigest) throw new Error('The restored Family data differs from the snapshot source.');
+    return result.objects;
+  }
+
+  try {
+    mkdirSync(sourceStorage, { mode: 0o700 });
+    writeFileSync(join(sourceStorage, originalObject.id), originalObject.bytes, privateFile);
+    const preliminary = await captureSnapshot('preliminary');
+
+    // The preliminary copy is internally sound but misses writes accepted before cutover.
+    writeFileSync(join(sourceStorage, lateObject.id), lateObject.bytes, privateFile);
+    await run(psql, [...source.psqlArgs, '--dbname=postgres', `--command=
+      update public.transactions set amount_cents = -125 where id = '${transaction}';
+      ${insertStorageObject(lateObject)}`], options);
+    const final = await captureSnapshot('final');
+
+    const stale = 'fixture_preliminary';
+    await restoreDatabase(preliminary, stale);
+    await verifyDatabase(stale, preliminary);
+    await assert.rejects(verifyDatabase(stale, final), { message: 'The restored Family data differs from the snapshot source.' });
+
+    const tampered = readFileSync(final.archivePath);
+    tampered[nonceBytes] ^= 1;
+    assert.throws(() => openSnapshot(tampered, key), { message: 'The encrypted Family snapshot could not be authenticated.' });
+    const restored = 'fixture_restored';
+    await restoreDatabase(final, restored);
+    const restoredObjects = await verifyDatabase(restored, final);
+
+    const restoredStorage = join(target.directory, 'storage');
+    mkdirSync(restoredStorage, { mode: 0o700 });
+    for (const { id } of restoredObjects) {
+      const bytes = openSnapshot(readFileSync(join(final.directory, id)), key);
+      writeFileSync(join(restoredStorage, id), bytes, privateFile);
+      bytes.fill(0);
+    }
+    const verifyStorage = () => assert.deepEqual(storageDigests(readStorageFiles(restoredStorage, restoredObjects)),
+      final.storageDigest, 'The restored synthetic Storage bytes differ from the snapshot.');
+    verifyStorage();
+
+    const restoredObject = join(restoredStorage, lateObject.id);
+    const recovered = readFileSync(restoredObject);
+    unlinkSync(restoredObject);
+    assert.throws(verifyStorage, /metadata and backing files have different object inventories/);
+    const corrupted = Buffer.from(recovered);
+    corrupted[0] ^= 1;
+    writeFileSync(restoredObject, corrupted, privateFile);
+    assert.throws(verifyStorage, /restored synthetic Storage bytes differ/);
+    writeFileSync(restoredObject, recovered);
+    verifyStorage();
     return restored;
   } finally {
     key.fill(0);
-    archive?.fill(0);
-    plaintext?.fill(0);
   }
 }
 
@@ -364,15 +476,21 @@ async function verify(signal) {
   const { ledgerReadySql } = await import('./local-ledger-fixture.mjs');
   const names = readdirSync(migrations).filter((name) => /^\d{14}_[\w-]+\.sql$/.test(name)).sort();
   if (!names.includes(bridge)) throw new Error('The legacy Family bridge migration is missing.');
-  for (const name of historical) readFileSync(new URL(name, archive), 'utf8');
-  const original = names.filter((name) => name.slice(0, 14) <= '20260809000600');
+  const original = names.filter((name) => name.slice(0, 14) <= legacyThrough);
   const versions = [...original, ...historical].sort();
 
   function migration(name) {
     const legacy = historical.includes(name);
     const directory = legacy ? 'legacy-family' : 'migrations';
+    const version = name.slice(0, 14);
+    const recordedName = name.slice(15, -4);
+    // Keep the full source as one fixture entry. The Supabase CLI splits it into statements.
+    const statements = readFileSync(new URL(name, legacy ? archive : migrations), 'utf8');
+    const delimiter = `$fixture_migration_${version}$`;
+    assert.ok(!statements.includes(delimiter));
     const sql = `\\i supabase/${directory}/${name}
-      insert into supabase_migrations.schema_migrations values ('${name.slice(0, 14)}');`;
+      insert into supabase_migrations.schema_migrations (version, name, statements)
+      values ('${version}', '${recordedName}', array[${delimiter}${statements}${delimiter}]);`;
     if (!legacy) return sql;
     return `alter default privileges in schema public grant execute on functions to anon, authenticated, service_role;
       ${sql}
@@ -382,6 +500,11 @@ async function verify(signal) {
   const baseline = [bootstrap, ...versions.map(migration), seed];
   const stages = [
     `do $check$ begin
+      if (select count(*) from supabase_migrations.schema_migrations) <> ${versions.length}
+        or exists (select from supabase_migrations.schema_migrations
+          where nullif(name, '') is null or coalesce(cardinality(statements), 0) = 0) then
+        raise exception 'The original Family migration ledger is incomplete';
+      end if;
       if not exists (select from (${historyCatalogSql}) h where ledger and notification_states and notifications
         and family_activity and contributions and family_views and owner_controls and public_legacy
         and definitions_match and not archive and not archive_private and can_install_erasure and not erasure_installed) then
@@ -485,11 +608,21 @@ async function verify(signal) {
     writeFileSync(env.PGPASSFILE, '', { mode: 0o600, flag: 'wx' });
     const source = await startCluster('source');
     if (process.env.MINTEA_LOCAL_LEGACY_FAMILY_SNAPSHOT_QA === '1') {
-      await runStages(source, 'postgres', baseline);
+      await runStages(source, 'postgres', [...baseline, `
+        insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types, owner_id)
+        values ('${storageBucket}', '${storageBucket}', false, 1024, array['text/plain'], '${owner}');
+        ${insertStorageObject(originalObject)}`]);
       const target = await startCluster('restore');
       const restored = await rehearseSnapshot({ psql, source, target, temporary, env, signal });
-      await runStages(target, restored, [restoredAccess, ...stages]);
-      console.log('PASS encrypted Family snapshot: separate-cluster restore verified data, Auth identity and access. Tampering rejected.');
+      await assert.rejects(run(psql, [...target.psqlArgs, `--dbname=${restored}`, `--command=
+        begin;
+        revoke select on storage.objects from authenticated;
+        ${restoredAccess}
+        rollback;`], { env, signal, timeout: 30_000 }),
+      (error) => /The restored Family roles or grants are incorrect/.test(error.stderr ?? ''));
+      await runStages(target, restored, [`set transaction read only; ${restoredAccess}`, ...stages]);
+      console.log('PASS encrypted Family snapshot: verified the final ledger, Auth identity, Storage bytes, and access.');
+      console.log('PASS recovery drift checks: rejected a stale snapshot, tampering, missing or corrupt Storage bytes, and a missing grant.');
     } else {
       await runStages(source, 'postgres', [...baseline, ...stages]);
     }
