@@ -1903,6 +1903,17 @@ test('both comparison dates can change from a paged list at 320px with large tex
     const result = screen.query('Text', 'Up 20 points\nEarlier saved score 730 on 2026-12-04\nLatest saved score 750 on 2026-12-24');
     const dialog = screen.query('BudgetDialog', undefined);
     assert.equal(dialog.focusTarget, result.ref);
+    assert.equal(result.accessibilityRole, 'header');
+    assert.equal(result['aria-level'], 3);
+    assert.equal(result.children, 'Up 20 points');
+    assert.equal(result.accessibilityLabel, 'Up 20 points\nEarlier saved score 730 on 2026-12-04\nLatest saved score 750 on 2026-12-24');
+    const table = findProps(dialog.children, ({ type, props }) => type === 'View' && props['aria-hidden'] === true);
+    assert.equal(table.accessibilityElementsHidden, true);
+    assert.equal(table.importantForAccessibility, 'no-hide-descendants');
+    assert.deepEqual(table.children.map(({ props }) => {
+      const [date, score] = props.children;
+      return [...date.props.children.map(({ props }) => props.children), score.props.children];
+    }), [['Earlier', '2026-12-04', 730], ['Latest', '2026-12-24', 750]]);
     assert.notEqual(dialog.focusKey, lastPage.focusKey);
     assert.equal(result.tabIndex, -1);
     assert.equal(result['aria-live'], 'polite');
@@ -1969,6 +1980,8 @@ test('refresh hides the old pair and comparison resumes only from verified score
   let checks = 0;
   screen.props.refreshNeeded = { pending: true, retry() { checks++; } };
   assert.equal(screen.query('Text', previous), undefined);
+  assert.equal(screen.query('Text', 'Earlier'), undefined);
+  assert.equal(screen.query('Text', 'Later'), undefined);
   assert.equal(screen.query('Button', 'Change earlier date'), undefined);
   assert.equal(screen.query('Button', 'Compare scores').disabled, true);
   assert.ok(screen.query('Text', 'Checking saved scores…'));

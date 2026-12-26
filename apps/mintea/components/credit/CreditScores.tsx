@@ -179,6 +179,10 @@ function ScoreComparison({ history, refreshNeeded, close }: { history: History; 
   const pages = Math.max(1, Math.ceil(options.length / pageSize));
   const page = step.kind === 'choose' ? Math.min(step.page, pages - 1) : 0;
   const needsRefresh = !!refreshNeeded;
+  const result = !needsRefresh && !anchor && validPair ? {
+    change: scoreChangeLabel(later.score - earlier.score),
+    rows: [{ label: 'Earlier', entry: earlier }, { label: later.id === latest.id ? 'Latest' : 'Later', entry: later }],
+  } : null;
   let summary: string;
   let focusKey: string;
   if (refreshNeeded) {
@@ -187,9 +191,9 @@ function ScoreComparison({ history, refreshNeeded, close }: { history: History; 
   } else if (anchor) {
     summary = `Choose a date to compare with ${datedScore(anchor)}.${pages > 1 ? `\nPage ${page + 1} of ${pages}` : ''}`;
     focusKey = `choose:${anchor.id}:${page}`;
-  } else if (validPair) {
-    summary = `${scoreChangeLabel(later.score - earlier.score)}\nEarlier saved score ${datedScore(earlier)}\n${later.id === latest.id ? 'Latest' : 'Later'} saved score ${datedScore(later)}`;
-    focusKey = `result:${earlier.id}:${later.id}`;
+  } else if (result) {
+    summary = [result.change, ...result.rows.map(({ label, entry }) => `${label} saved score ${datedScore(entry)}`)].join('\n');
+    focusKey = `result:${result.rows.map(({ entry }) => entry.id).join(':')}`;
   } else {
     summary = history.prior ? 'Choose a new comparison of your saved scores.' : 'Add another score from this bureau and model to compare.';
     focusKey = 'unavailable';
@@ -208,8 +212,28 @@ function ScoreComparison({ history, refreshNeeded, close }: { history: History; 
     <BudgetDialog title="Compare saved scores" subtitle={`${latest.bureau} · ${creditModels[latest.model]}`} close={close}
       focusKey={focusKey} focusTarget={focus}
       footer={<Button label="Done" variant="ghost" onPress={close} />}>
-      <Text ref={focus} tabIndex={-1} accessibilityLiveRegion="polite" aria-live="polite" aria-atomic={true}
-        className={`rounded-sm text-base leading-6 text-ink-900 dark:text-ink-50 ${ring}`}>{summary}</Text>
+      {result ? (
+        <View className="gap-3">
+          <Text ref={focus} tabIndex={-1} accessibilityRole="header" aria-level={3} accessibilityLabel={summary}
+            accessibilityLiveRegion="polite" aria-live="polite" aria-atomic={true}
+            className={`rounded-sm text-2xl font-semibold leading-8 tracking-tight text-ink-950 dark:text-ink-50 ${ring}`}>{result.change}</Text>
+          <View aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+            className="rounded-2xl bg-ink-50 px-3 dark:bg-ink-800">
+            {result.rows.map(({ label, entry }, index) => (
+              <View key={entry.id} className={`flex-row flex-wrap items-center justify-between gap-x-3 gap-y-1 py-3 ${index ? 'border-t border-ink-200 dark:border-ink-700' : ''}`}>
+                <View className="min-w-0 max-w-full grow basis-[152px]">
+                  <Text className={emphasis}>{label}</Text>
+                  <Text className={detail}>{formatFullDate(entry.asOf)}</Text>
+                </View>
+                <Text className="max-w-full text-2xl font-semibold leading-8 tracking-tight text-ink-950 tabular-nums dark:text-ink-50">{entry.score}</Text>
+              </View>
+            ))}
+          </View>
+        </View>
+      ) : (
+        <Text ref={focus} tabIndex={-1} accessibilityLiveRegion="polite" aria-live="polite" aria-atomic={true}
+          className={`rounded-sm text-base leading-6 text-ink-900 dark:text-ink-50 ${ring}`}>{summary}</Text>
+      )}
       {refreshNeeded ? (
         !refreshNeeded.pending ? <Button label="Check latest" variant="secondary" onPress={refreshNeeded.retry} /> : null
       ) : step.kind === 'choose' && anchor ? (
