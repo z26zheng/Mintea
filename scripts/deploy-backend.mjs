@@ -302,9 +302,12 @@ const csvDigest = migrationDigest('20261225080000_review_camt_bank_statement_imp
 const balanceHistoryExportDigest = migrationDigest('20261225081500_verify_balance_history_export.sql', 'verify_balance_history_export');
 const manualCorrection = '20261224060000_reverse_private_goal_contribution.sql';
 const plannedCorrection = '20261226075000_reverse_planned_savings_contribution.sql';
+const versionedCorrection = '20261226170000_version_planned_contribution_undo.sql';
 const recurringSavingsMigration = '20261221015400_private_recurring_savings_contributions.sql';
 const savingsMonthDate = 'public.savings_contribution_month_date(date,date)';
 const savingsCanReverse = 'public.savings_contribution_can_reverse(public.savings_goals,public.savings_goal_contributions)';
+const savingsCanReverseV2 = 'public.savings_contribution_can_reverse_v2(public.savings_goals,public.savings_goal_contributions)';
+const reverseSavingsV2 = 'public.reverse_reviewed_savings_contribution_v2(uuid,uuid,integer,uuid,bigint,date)';
 const savingsPlanDigest = migrationDigest('20261225082000_preserve_due_savings_contributions.sql', 'save_savings_contribution_plan');
 const savingsPlanLockDigest = migrationDigest(recurringSavingsMigration, 'lock_savings_contribution_plan_goal');
 const scopedSavingsGoalMigration = '20261225083000_scope_private_savings_goal_edits.sql';
@@ -643,6 +646,8 @@ export const releasedSchemaSql = `
     ) and exists (
       select 1 from supabase_migrations.schema_migrations where version = '20261226075000'
     ) and exists (
+      select 1 from supabase_migrations.schema_migrations where version = '20261226170000'
+    ) and exists (
       select 1 from pg_catalog.pg_attribute attribute
       where attribute.attrelid = to_regclass('public.savings_goal_contributions')
         and attribute.attname = 'reviewed_revision' and attribute.attnum > 0 and not attribute.attisdropped
@@ -663,7 +668,15 @@ export const releasedSchemaSql = `
           '${migrationDigest(manualCorrection, 'list_savings_contributions')}', true, false),
         ('public.reverse_reviewed_savings_contribution(uuid,uuid,integer,uuid,bigint)',
           array['p_household_id', 'p_goal_id', 'p_revision', 'p_contribution_id', 'p_amount_cents'],
-          'v', 'boolean'::regtype, null, null, '${migrationDigest(manualCorrection, 'reverse_reviewed_savings_contribution')}', true, false),
+          'v', 'boolean'::regtype, null, null, '${migrationDigest(versionedCorrection, 'reverse_reviewed_savings_contribution')}', true, false),
+        ('public.list_savings_contribution_activity_v2(uuid,uuid,integer,uuid)',
+          array['p_household_id', 'p_after_id', 'p_limit', 'p_goal_id', 'id', 'goal_id', 'amount_cents', 'created_at', 'reversed_at', 'can_reverse', 'due_on'],
+          's', 'record'::regtype, '{i,i,i,i,t,t,t,t,t,t,t}'::"char"[],
+          array['uuid', 'uuid', 'bigint', 'timestamptz', 'timestamptz', 'boolean', 'date']::regtype[],
+          '${migrationDigest(versionedCorrection, 'list_savings_contribution_activity_v2')}', true, false),
+        ('${reverseSavingsV2}',
+          array['p_household_id', 'p_goal_id', 'p_revision', 'p_contribution_id', 'p_amount_cents', 'p_due_on'],
+          'v', 'boolean'::regtype, null, null, '${migrationDigest(versionedCorrection, 'reverse_reviewed_savings_contribution_v2')}', true, false),
         ('public.read_savings_contribution_plan(uuid,uuid,integer)',
           array['p_household_id', 'p_goal_id', 'p_revision', 'id', 'cadence', 'amount_cents', 'first_due_on', 'next_due_on',
             'reporting_date', 'last_resolved_on', 'due_count', 'recorded_count', 'linked'],
@@ -675,7 +688,10 @@ export const releasedSchemaSql = `
           'v', 'boolean'::regtype, null, null, '${migrationDigest(plannedCorrection, 'resolve_savings_contribution_plan_occurrence')}', true, false),
         ('${savingsCanReverse}',
           array['goal', 'contribution'], 's', 'boolean'::regtype, null, null,
-          '${migrationDigest(plannedCorrection, 'savings_contribution_can_reverse')}', false, false),
+          '${migrationDigest(versionedCorrection, 'savings_contribution_can_reverse')}', false, false),
+        ('${savingsCanReverseV2}',
+          array['goal', 'contribution'], 's', 'boolean'::regtype, null, null,
+          '${migrationDigest(versionedCorrection, 'savings_contribution_can_reverse_v2')}', false, false),
         ('${savingsMonthDate}',
           array['p_month', 'p_anchor'], 'i', 'date'::regtype, null, null,
           '${migrationDigest(recurringSavingsMigration, 'savings_contribution_month_date')}', false, true)
@@ -699,7 +715,10 @@ export const releasedSchemaSql = `
         or exists (
           select 1 from (values
             ('list_savings_contribution_activity', '${savingsCanReverse}'),
-            ('reverse_reviewed_savings_contribution', '${savingsCanReverse}'),
+            ('savings_contribution_can_reverse', '${savingsCanReverseV2}'),
+            ('list_savings_contribution_activity_v2', '${savingsCanReverseV2}'),
+            ('reverse_reviewed_savings_contribution', '${reverseSavingsV2}'),
+            ('reverse_reviewed_savings_contribution_v2', '${savingsCanReverseV2}'),
             ('read_savings_contribution_plan', '${savingsMonthDate}'),
             ('resolve_savings_contribution_plan_occurrence', '${savingsMonthDate}')
           ) as dependency(caller, signature)

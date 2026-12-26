@@ -304,17 +304,20 @@ test('contribution activity uses each journal entry’s own recorded timestamp a
   ];
 
   function clientFor({ decisions, error = null, revision = 4, historyError, laterError, rows = historyRows,
-    onSchedule, onGoal, goalError = null }) {
+    onSchedule, onGoal, goalError = null, versioned = false }) {
     let datesRead = false;
     const reads = [];
     return {
       rpc(name, input) {
         const { p_after_id: cursor } = input;
         assert.deepEqual(input, { p_household_id: 'my-household', p_goal_id: 'goal', p_after_id: cursor, p_limit: 500 });
+        if (name === 'list_savings_contribution_activity_v2' && !versioned) {
+          return { abortSignal: () => ({ data: null, error: { code: 'PGRST202' } }) };
+        }
         reads.push([name, cursor]);
         return { abortSignal(actual) {
           assert.equal(actual, signal);
-          if (name === 'list_savings_contribution_activity') {
+          if (name === (versioned ? 'list_savings_contribution_activity_v2' : 'list_savings_contribution_activity')) {
             assert.equal(cursor, [null, 'one', 'two'][reads.length - 1]);
             const failure = cursor === null ? historyError : laterError;
             if (failure) return { data: null, error: failure };
@@ -328,6 +331,7 @@ test('contribution activity uses each journal entry’s own recorded timestamp a
       from(table) {
         const filters = [];
         const activity = table === 'savings_contribution_plan_entries';
+        assert.ok(!versioned || !activity, 'The versioned history returns the verified scheduled date with each row.');
         return {
           select(columns) { assert.equal(columns, activity ? 'contribution_id,due_on' : 'revision'); return this; },
           eq(...filter) { filters.push(filter); return this; },
@@ -346,7 +350,7 @@ test('contribution activity uses each journal entry’s own recorded timestamp a
             }
             assert.equal(table, 'savings_goals');
             assert.deepEqual(filters, [['id', 'goal'], ['household_id', 'my-household'], ['owner_user_id', 'me']]);
-            assert.equal(datesRead, true);
+            assert.equal(datesRead, !versioned);
             onGoal?.();
             return { data: [{ revision }], error: goalError };
           },
@@ -356,11 +360,15 @@ test('contribution activity uses each journal entry’s own recorded timestamp a
   }
 
   const decisions = [{ contribution_id: 'one', due_on: '2028-01-31' }];
-  assert.deepEqual(await fetchReviewedSavingsContributionActivity(clientFor({ decisions }), scope, selected, signal), expected);
+  const versionedRows = historyRows.map((row) => ({ ...row, due_on: row.id === recurring.id ? '2028-01-31' : null }));
+  assert.deepEqual(await fetchReviewedSavingsContributionActivity(clientFor({ versioned: true, rows: versionedRows }), scope, selected, signal), expected);
+  const plannedCurrent = versionedRows.map((row) => ({ ...row, can_reverse: row.id === recurring.id }));
+  assert.deepEqual(await fetchReviewedSavingsContributionActivity(clientFor({ versioned: true, rows: plannedCurrent }), scope, selected, signal),
+    expected.map((row) => ({ ...row, canReverse: row.id === recurring.id })));
   const plannedFirst = historyRows.map((row) => ({ ...row, can_reverse: row.id === recurring.id }));
   assert.deepEqual(await fetchReviewedSavingsContributionActivity(clientFor({ decisions, rows: plannedFirst }), scope, selected, signal),
-    expected.map((row) => ({ ...row, canReverse: row.id === recurring.id })));
-  const readOnly = expected.map((row) => ({ ...row, dueOn: null, canReverse: false, datesUnavailable: true }));
+    expected.map((row) => ({ ...row, canReverse: false, undoUnavailable: true })));
+  const readOnly = expected.map((row) => ({ ...row, dueOn: null, canReverse: false, datesUnavailable: true, undoUnavailable: true }));
   for (const rows of [historyRows, plannedFirst]) {
     for (const failure of [
       { error: { code: 'PGRST205' } }, { error: { code: '42501' } }, { error: { code: 'PGRST003' } },
@@ -378,7 +386,7 @@ test('contribution activity uses each journal entry’s own recorded timestamp a
   for (const historyError of [{ code: 'PGRST202' },
     { code: '42883', message: 'function public.list_savings_contribution_activity(uuid, uuid, integer, uuid) does not exist' }]) {
     assert.deepEqual(await fetchReviewedSavingsContributionActivity(clientFor({ decisions, historyError }), scope, selected, signal),
-      [expected[0], { ...expected[2], canReverse: false }]);
+      [expected[0], expected[2]].map((row) => ({ ...row, canReverse: false, undoUnavailable: true })));
   }
   for (const historyError of [{ code: '42501' }, { code: 'PGRST205' }, { code: '42883', message: 'function other() does not exist' }]) {
     await assert.rejects(fetchReviewedSavingsContributionActivity(clientFor({ historyError }), scope, selected, signal),
@@ -386,6 +394,15 @@ test('contribution activity uses each journal entry’s own recorded timestamp a
   }
   await assert.rejects(fetchReviewedSavingsContributionActivity(clientFor({ laterError: { code: 'PGRST202' } }), scope, selected, signal),
     { code: 'PGRST202' });
+  await assert.rejects(fetchReviewedSavingsContributionActivity(clientFor({ versioned: true, rows: versionedRows,
+    laterError: { code: 'PGRST202' } }), scope, selected, signal), { code: 'PGRST202' });
+  await assert.rejects(fetchReviewedSavingsContributionActivity(clientFor({ versioned: true, rows: versionedRows,
+    historyError: { code: '42501' } }), scope, selected, signal), { code: '42501' });
+  for (const due_on of [undefined, '2028-02-31', ['2028-01-31']]) {
+    const rows = [{ ...versionedRows[0], due_on }, ...versionedRows.slice(1)];
+    await assert.rejects(fetchReviewedSavingsContributionActivity(clientFor({ versioned: true, rows }), scope, selected, signal),
+      /Incomplete contribution history/);
+  }
   for (const patch of [{ goal_id: 'foreign-goal' }, { reversed_at: 'bad date' }, { reversed_at: reversedAt }, { can_reverse: 1 }]) {
     const rows = [historyRows[0], historyRows[1], { ...historyRows[2], ...patch }];
     await assert.rejects(fetchReviewedSavingsContributionActivity(clientFor({ rows }), scope, selected, signal), /Incomplete contribution history/);
@@ -419,6 +436,9 @@ test('a later schedule batch failure preserves all activity and clears planned d
   let scheduleError;
   const client = {
     rpc(name, input) {
+      if (name === 'list_savings_contribution_activity_v2') {
+        return { abortSignal: () => ({ data: null, error: { code: 'PGRST202' } }) };
+      }
       assert.equal(name, 'list_savings_contribution_activity');
       return { abortSignal: () => ({ data: input.p_after_id === null ? rows : [], error: null }) };
     },
@@ -449,7 +469,7 @@ test('a later schedule batch failure preserves all activity and clears planned d
     assert.deepEqual(batches, [rows.map((row) => row.id).reverse().slice(0, 50), ['000']]);
     assert.equal(goalChecks, 1);
     assert.deepEqual(activity, rows.toReversed().map(({ reversed_at, can_reverse: _, ...row }) => ({
-      ...row, reversedAt: reversed_at, canReverse: false, dueOn: null, datesUnavailable: true,
+      ...row, reversedAt: reversed_at, canReverse: false, dueOn: null, datesUnavailable: true, undoUnavailable: true,
     })));
   }
 });
@@ -479,6 +499,27 @@ test('reverse contribution sends the reviewed amount, revision and ID once with 
     assert.deepEqual(input, { p_household_id: 'my-household', p_goal_id: 'goal', p_revision: 9,
       p_contribution_id: 'selected-entry', p_amount_cents: 1_250 });
   }
+});
+
+test('planned Undo sends the verified due date and never retries through the legacy RPC', async () => {
+  const signal = new AbortController().signal;
+  const scope = { householdId: 'my-household', id: 'goal', revision: 9 };
+  const contribution = { id: 'selected-entry', amount_cents: 1_250, dueOn: '2028-01-31' };
+  const calls = [];
+  const client = { rpc(name, input) {
+    calls.push([name, input]);
+    return { abortSignal(actual) {
+      assert.equal(actual, signal);
+      return { data: null, error: { code: 'PGRST202' } };
+    } };
+  } };
+  await assert.rejects(reverseReviewedSavingsContribution(client, scope, contribution, signal), { code: 'PGRST202' });
+  await assert.rejects(reverseReviewedSavingsContribution(client, scope, { ...contribution, dueOn: '2028-02-31' }, signal),
+    { code: '40001' });
+  assert.deepEqual(calls, [['reverse_reviewed_savings_contribution_v2', {
+    p_household_id: 'my-household', p_goal_id: 'goal', p_revision: 9, p_contribution_id: 'selected-entry',
+    p_amount_cents: 1_250, p_due_on: '2028-01-31',
+  }]]);
 });
 
 test('synced goals reject a funding snapshot from a different goal revision or household view', async () => {

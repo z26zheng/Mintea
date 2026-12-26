@@ -64,6 +64,8 @@ const simplefinRecheckRelease = '20261226145500';
 const simplefinRecheckMigration = 'supabase/migrations/20261226145500_reverify_simplefin_after_lock.sql';
 const simplefinLedgerLockRelease = '20261226160000';
 const simplefinLedgerLockMigration = 'supabase/migrations/20261226160000_serialize_simplefin_ledger_review.sql';
+const versionedUndoRelease = '20261226170000';
+const versionedUndoMigration = 'supabase/migrations/20261226170000_version_planned_contribution_undo.sql';
 const simplefinReceiptMigration = 'supabase/migrations/20261226130500_check_simplefin_import_receipt.sql';
 const simplefinReviewRpc = 'public.stage_simplefin_posting_reviews(uuid,uuid,uuid,text,uuid,text,jsonb)';
 const simplefinImportRpc = 'public.import_reviewed_simplefin_statement(uuid,text,jsonb,uuid,uuid,jsonb,uuid,integer[],integer[],integer[],integer[],uuid)';
@@ -176,13 +178,16 @@ const reviewedRead = 'public.read_reviewed_transaction_edit_snapshot(uuid)';
 const reviewedEditWrite = 'public.save_reviewed_transaction_edit(uuid,timestamptz,text,uuid[],jsonb,timestamptz,boolean,boolean)';
 const editRpcs = [audienceStamp, reviewedRead, reviewedEditWrite];
 const activityRpc = 'public.list_savings_contribution_activity(uuid,uuid,integer,uuid)';
+const activityV2Rpc = 'public.list_savings_contribution_activity_v2(uuid,uuid,integer,uuid)';
 const activeContributionsRpc = 'public.list_savings_contributions(uuid,uuid,integer,uuid)';
 const reverseRpc = 'public.reverse_reviewed_savings_contribution(uuid,uuid,integer,uuid,bigint)';
+const reverseV2Rpc = 'public.reverse_reviewed_savings_contribution_v2(uuid,uuid,integer,uuid,bigint,date)';
 const planReaderRpc = 'public.read_savings_contribution_plan(uuid,uuid,integer)';
 const planRecordRpc = 'public.resolve_savings_contribution_plan_occurrence(uuid,uuid,integer,uuid,date,bigint,boolean)';
 const canReverseRpc = 'public.savings_contribution_can_reverse(public.savings_goals,public.savings_goal_contributions)';
+const canReverseV2Rpc = 'public.savings_contribution_can_reverse_v2(public.savings_goals,public.savings_goal_contributions)';
 const savingsMonthDate = 'public.savings_contribution_month_date(date,date)';
-const correctionRpcs = [activityRpc, activeContributionsRpc, reverseRpc, planReaderRpc, planRecordRpc];
+const correctionRpcs = [activityRpc, activityV2Rpc, activeContributionsRpc, reverseRpc, reverseV2Rpc, planReaderRpc, planRecordRpc];
 const listBillPayments = 'public.list_reviewed_bill_payment_candidates(uuid,uuid,date,integer)';
 const readBillPayments = 'public.read_reviewed_bill_payment_matches(uuid)';
 const saveBillPayment = 'public.save_reviewed_bill_payment_match(uuid,uuid,date,timestamptz,timestamptz,uuid,timestamptz,text,boolean,uuid)';
@@ -196,7 +201,7 @@ const activityTimestamp = 'public.activity_recorded_at(public.transactions)';
 const activityPurchase = 'public.activity_purchase_id(public.transactions)';
 
 test('web promotion verifies the exact schema and all client endpoints without sending a user session', async () => {
-  assert.equal(release, simplefinLedgerLockRelease);
+  assert.equal(release, versionedUndoRelease);
   const observed = [];
   const request = async (url, options) => {
     assert.equal(options.redirect, 'error');
@@ -395,11 +400,12 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
       assert.ok(args.at(-1).includes(environmentReader));
       assert.ok(args.at(-1).includes(mergeEnvironmentPreview));
       for (const marker of [playbookRelease, returnChecksRelease, recentMatchRelease, plannedUndoRelease, chargeReadRelease,
-        savingsAttentionRelease, publicationRelease, simplefinPostingRelease, simplefinReceiptRelease, simplefinRecheckRelease, simplefinLedgerLockRelease]) {
+        savingsAttentionRelease, publicationRelease, simplefinPostingRelease, simplefinReceiptRelease, simplefinRecheckRelease,
+        simplefinLedgerLockRelease, versionedUndoRelease]) {
         assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${marker}'`));
       }
       assert.ok(args.at(-1).includes('bill_concierge.revise_provider_scope()'));
-      return stdout([{ contract: fail === 'incomplete' ? '20261221047000' : fail === 'previous-contract' ? simplefinRecheckRelease : release,
+      return stdout([{ contract: fail === 'incomplete' ? '20261221047000' : fail === 'previous-contract' ? simplefinLedgerLockRelease : release,
         released: fail !== 'held', bill_guard: fail !== 'missing-bill-guard', deletion_guard: fail !== 'missing-deletion-guard',
         capture_guard: fail !== 'missing-capture-guard',
         csv_guard: fail === 'missing-csv-result' ? undefined : fail !== 'missing-csv-guard',
@@ -891,7 +897,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         // New RPCs keep the prior contract until their release step confirms
         // the complete set and required permissions.
-        const expected = step >= simplefinRecheckRelease ? simplefinRecheckRelease
+        const expected = step >= simplefinLedgerLockRelease ? simplefinLedgerLockRelease
+          : step >= simplefinRecheckRelease ? simplefinRecheckRelease
           : step >= simplefinReceiptRelease ? simplefinReceiptRelease
           : step >= simplefinPostingRelease ? simplefinPostingRelease
           : step >= publicationRelease ? publicationRelease
@@ -1042,6 +1049,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           [simplefinPostingRelease, simplefinReceiptMigration, publicationRelease],
           [simplefinReceiptRelease, simplefinRecheckMigration, simplefinPostingRelease],
           [simplefinRecheckRelease, simplefinLedgerLockMigration, simplefinReceiptRelease],
+          [simplefinLedgerLockRelease, versionedUndoMigration, simplefinRecheckRelease],
         ];
         const upgrade = upgrades.find(([current]) => current === step);
         if (upgrade) {
@@ -1058,8 +1066,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           assert.equal(previous.private_bill_payment_guard, step >= renewalRelease);
           assert.equal(previous.service_consent_guard, step >= publicationRelease);
           assert.equal(previous.savings_goal_scope_guard, step >= recentMatchRelease);
-          assert.equal(previous.private_goal_correction_guard, step >= plannedUndoRelease);
-          assert.equal(previous.simplefin_posting_guard, false);
+          assert.equal(previous.private_goal_correction_guard, false);
+          assert.equal(previous.simplefin_posting_guard, step >= simplefinLedgerLockRelease);
           assert.equal(previous.savings_recovery_queue_guard, step >= savingsQueueRelease);
           assert.equal(previous.plaid_merge_environment_guard, step >= environmentMergeRelease);
           assert.equal(previous.activity_search_guard, step >= literalSearchRelease);
@@ -1626,7 +1634,12 @@ $$;
       revoke all on function ${activityRpc} from public;
       grant execute on function ${activityRpc} to authenticated;
     `;
-    const plannedBodies = readFileSync(plannedUndoMigration, 'utf8').split('do $release$')[0];
+    const plannedBodies = readFileSync(plannedUndoMigration, 'utf8');
+    const plannedRead = plannedBodies.match(/create or replace function public\.read_savings_contribution_plan\([\s\S]*?\$\$;/)?.[0];
+    const plannedRecord = plannedBodies.match(/create or replace function public\.resolve_savings_contribution_plan_occurrence\([\s\S]*?\$\$;/)?.[0];
+    const versionedBodies = readFileSync(versionedUndoMigration, 'utf8');
+    const versionedEligibility = versionedBodies.match(/create function public\.savings_contribution_can_reverse_v2\([\s\S]*?\$\$;/)?.[0];
+    assert.ok(plannedRead && plannedRecord && versionedEligibility);
     const activeContributions = readFileSync('supabase/migrations/20261224060000_reverse_private_goal_contribution.sql', 'utf8')
       .match(/create or replace function public\.list_savings_contributions\([\s\S]*?\$\$;/)?.[0];
     const activeFilter = 'and contribution.reversed_at is null';
@@ -1641,6 +1654,7 @@ $$;
     for (const drift of [
       "delete from supabase_migrations.schema_migrations where version = '20261224060000'",
       `delete from supabase_migrations.schema_migrations where version = '${plannedUndoRelease}'`,
+      `delete from supabase_migrations.schema_migrations where version = '${versionedUndoRelease}'`,
       'alter table public.savings_goal_contributions drop column reviewed_revision',
       'alter table public.savings_goal_contributions alter column reviewed_revision type bigint',
       'alter table public.savings_goal_contributions alter column reviewed_revision set not null',
@@ -1649,6 +1663,8 @@ $$;
       `grant execute on function ${canReverseRpc} to service_role`,
       `alter function ${canReverseRpc} security definer`,
       `alter function ${canReverseRpc} volatile`,
+      `drop function ${canReverseV2Rpc}`,
+      `grant execute on function ${canReverseV2Rpc} to authenticated`,
       `drop function ${savingsMonthDate}`,
       `alter function ${savingsMonthDate} called on null input`,
       `alter function ${savingsMonthDate} stable`,
@@ -1658,7 +1674,7 @@ $$;
       'create function public.savings_contribution_month_date(date) returns date language sql as $$ select $1 $$',
       `create or replace function public.savings_contribution_month_date(p_month date, p_anchor date)
         returns date language sql immutable strict set search_path = '' as $$ select p_month $$`,
-      ...[planReaderRpc, planRecordRpc, activityRpc, reverseRpc].map((rpc) => `
+      ...[planReaderRpc, planRecordRpc, activityRpc, activityV2Rpc, reverseRpc, reverseV2Rpc].map((rpc) => `
         create role mintea_savings_rpc_owner nologin;
         grant usage on schema public to mintea_savings_rpc_owner;
         alter function ${rpc} owner to mintea_savings_rpc_owner`,
@@ -1669,9 +1685,10 @@ $$;
         alter function ${planReaderRpc} owner to mintea_savings_rpc_owner`,
       `alter function ${planRecordRpc} strict`,
       `alter function ${planReaderRpc} volatile`,
-      plannedBodies.replace('and contribution.amount_cents <= goal.saved_cents', 'and true'),
-      plannedBodies.replace('and contribution.reversed_at is null)', ')'),
-      plannedBodies.replace("errcode = 'MT410'", "errcode = '40001'"),
+      versionedEligibility.replace('create function', 'create or replace function')
+        .replace('and contribution.amount_cents <= goal.saved_cents', 'and true'),
+      plannedRead.replace('and contribution.reversed_at is null)', ')'),
+      plannedRecord.replace("errcode = 'MT410'", "errcode = '40001'"),
       activeContributions.replace(activeFilter, ''),
       ...correctionRpcs.flatMap((rpc) => [
         `drop function ${rpc}`,

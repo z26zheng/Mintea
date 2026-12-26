@@ -70,7 +70,7 @@ type SavingsContributionReview = {
   onFind: (id: string, cents: number, request: string) => Promise<string | null>;
   onCheck: (id: string) => Promise<{ goal: SyncedSavingsGoal; receipt?: SavingsContributionRow }>;
   onAcknowledge: (id: string, contributionId: string) => Promise<unknown>;
-  onReverse: (id: string, revision: number, contributionId: string, cents: number) => Promise<unknown>;
+  onReverse: (id: string, revision: number, contributionId: string, cents: number, dueOn: string | null) => Promise<unknown>;
 };
 const UNCONFIRMED_CONTRIBUTION = 'Couldn’t confirm whether this contribution was recorded.';
 const GOAL_DETAIL = 'min-w-0 max-w-full shrink text-sm leading-5 text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere]';
@@ -592,14 +592,14 @@ function GoalCard({
             scope: contributionScope, savedCents: goal.savedCents,
             blocked: disabled || !receiptReady || checkingReceipt || Boolean(pendingContribution || contributionDraft),
             refresh: async () => (await contributionReview.onCheck(goal.id)).goal.revision,
-            reverse: async (id, cents) => {
+            reverse: async (id, cents, dueOn) => {
               if (contributing.current || goal.revision == null || queryClient.getQueryData(pendingKey)) {
                 throw new Error('Check your pending contribution first.');
               }
               contributing.current = true;
               setContributionNotice((notice) => notice?.id === id ? undefined : notice);
               try {
-                await contributionReview.onReverse(goal.id, goal.revision, id, cents);
+                await contributionReview.onReverse(goal.id, goal.revision, id, cents, dueOn);
                 setUnconfirmedAcknowledgment((previous) => previous === id ? undefined : previous);
               } finally {
                 contributing.current = false;

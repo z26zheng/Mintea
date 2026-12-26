@@ -193,14 +193,20 @@ export async function recordReviewedSavingsContribution(
 export async function reverseReviewedSavingsContribution(
   client: MinteaClient,
   scope: SavingsPlanScope,
-  contribution: Pick<SavingsContributionRow, 'id' | 'amount_cents'>,
+  contribution: Pick<SavingsContributionRow, 'id' | 'amount_cents'> & { dueOn?: string | null },
   signal: RequestSignal,
 ): Promise<boolean> {
-  const result = await client.rpc('reverse_reviewed_savings_contribution', {
+  const args = {
     ...savingsPlanScope(scope),
     p_contribution_id: contribution.id,
     p_amount_cents: contribution.amount_cents,
-  }).abortSignal(signal);
+  };
+  if (contribution.dueOn != null && !isCashFlowDate(contribution.dueOn)) {
+    throw Object.assign(new Error('Review the scheduled date before undoing this contribution.'), { code: '40001' });
+  }
+  const write = contribution.dueOn == null ? client.rpc('reverse_reviewed_savings_contribution', args)
+    : client.rpc('reverse_reviewed_savings_contribution_v2', { ...args, p_due_on: contribution.dueOn });
+  const result = await write.abortSignal(signal);
   if (result.error) unwrap(result);
   if (result.data !== true) throw new Error('Couldn’t verify the reversal. Check contribution activity.');
   return true;
@@ -353,36 +359,38 @@ async function verifyContributionGoal(
   }
 }
 
-type ContributionActivity = SavingsContributionRow & { reversedAt: string | null; canReverse: boolean };
+type ContributionActivity = SavingsContributionRow & {
+  reversedAt: string | null; canReverse: boolean; dueOn: string | null; datesUnavailable?: true; undoUnavailable?: true;
+};
 
 async function fetchSavingsContributionActivity(
   client: MinteaClient, householdId: string, goalId: string, signal: RequestSignal,
-): Promise<ContributionActivity[]> {
+  rpc: 'list_savings_contribution_activity' | 'list_savings_contribution_activity_v2',
+): Promise<ContributionActivity[] | null> {
   const rows: ContributionActivity[] = [];
   let after: string | null = null;
   for (;;) {
-    const result = await client.rpc('list_savings_contribution_activity', {
+    const result = await client.rpc(rpc, {
       p_household_id: householdId, p_goal_id: goalId, p_after_id: after, p_limit: 500,
     }).abortSignal(signal);
     const { error } = result;
     // Only an unavailable history RPC can fall back, before any page has loaded.
     if (after === null && !signal.aborted && (error?.code === 'PGRST202' || error?.code === '42883' &&
-        /^function (?:public\.)?list_savings_contribution_activity\(/.test(error.message))) {
-      const legacy = await fetchSavingsContributions(client, householdId, goalId, signal);
-      return legacy.map((row) => ({ ...row, reversedAt: null, canReverse: false }));
-    }
-    const page: SavingsContributionActivityRow[] = unwrap(result);
+        new RegExp(`^function (?:public\\.)?${rpc}\\(`).test(error.message))) return null;
+    const page: (SavingsContributionActivityRow & { due_on?: string | null })[] = unwrap(result);
     if (!Array.isArray(page)) throw new Error('Incomplete contribution history.');
     if (!page.length) break;
     for (const row of page) {
+      const dueOn = rpc === 'list_savings_contribution_activity_v2' ? row?.due_on : null;
       if (!row || row.goal_id !== goalId || typeof row.id !== 'string' || !row.id.trim() || (after && row.id <= after) ||
           !Number.isSafeInteger(row.amount_cents) || row.amount_cents <= 0 ||
           typeof row.created_at !== 'string' || !Number.isFinite(Date.parse(row.created_at)) || typeof row.can_reverse !== 'boolean' ||
+          (dueOn !== null && (typeof dueOn !== 'string' || !isCashFlowDate(dueOn))) ||
           (row.reversed_at !== null && (typeof row.reversed_at !== 'string' || !Number.isFinite(Date.parse(row.reversed_at)) || row.can_reverse))) {
         throw new Error('Incomplete contribution history.');
       }
       const { id, goal_id, amount_cents, created_at, reversed_at: reversedAt, can_reverse: canReverse } = row;
-      rows.push({ id, goal_id, amount_cents, created_at, reversedAt, canReverse });
+      rows.push({ id, goal_id, amount_cents, created_at, reversedAt, canReverse, dueOn });
       after = row.id;
     }
   }
@@ -422,20 +430,31 @@ async function contributionDates(
   return dates;
 }
 
-/** Attach the reviewed schedule date to recurring additions without redating the journal. */
+/** Read the scheduled date and Undo eligibility together for the reviewed goal. */
 export async function fetchReviewedSavingsContributionActivity(
   client: MinteaClient,
   scope: { userId: string; householdId: string },
   goal: Pick<SyncedSavingsGoal, 'id' | 'revision'>,
   signal: RequestSignal,
-) {
-  const rows = await fetchSavingsContributionActivity(client, scope.householdId, goal.id, signal);
+): Promise<ContributionActivity[]> {
+  const read = (rpc: 'list_savings_contribution_activity' | 'list_savings_contribution_activity_v2') =>
+    fetchSavingsContributionActivity(client, scope.householdId, goal.id, signal, rpc);
+  const current = await read('list_savings_contribution_activity_v2');
+  checkActivitySignal(signal);
+  if (current) {
+    await verifyContributionGoal(client, scope, goal, signal);
+    checkActivitySignal(signal);
+    return current;
+  }
+  const rows = await read('list_savings_contribution_activity') ??
+    (await fetchSavingsContributions(client, scope.householdId, goal.id, signal))
+      .map((row) => ({ ...row, reversedAt: null, canReverse: false, dueOn: null }));
   const dates = await contributionDates(client, rows, goal.id, signal);
   checkActivitySignal(signal);
   await verifyContributionGoal(client, scope, goal, signal);
   checkActivitySignal(signal);
   return rows.map((row) => ({
-    ...row, canReverse: dates !== null && row.canReverse, dueOn: dates?.get(row.id) ?? null,
+    ...row, canReverse: false, dueOn: dates?.get(row.id) ?? null, undoUnavailable: true,
     ...(dates === null ? { datesUnavailable: true } : {}),
   }));
 }

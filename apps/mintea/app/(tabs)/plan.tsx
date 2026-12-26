@@ -436,8 +436,8 @@ function Plan({ calendar }: { calendar: Calendar }) {
                           return { goal, receipt: result.data.find(({ goal_id }) => goal_id === id) };
                         },
                         onAcknowledge: (id, contributionId) => workspace.sync.mutate({ kind: 'acknowledge-contribution', id, contributionId }),
-                        onReverse: (id, revision, contributionId, cents) =>
-                          workspace.sync.mutate({ kind: 'reverse-contribution', id, revision, contributionId, cents }),
+                        onReverse: (id, revision, contributionId, cents, dueOn) =>
+                          workspace.sync.mutate({ kind: 'reverse-contribution', id, revision, contributionId, cents, dueOn }),
                       }}
                       active={focused && section === 'goals' && goalLocation === 'synced'} visible={showSyncedGoals}
                       onManageFunding={({ id }) => {
