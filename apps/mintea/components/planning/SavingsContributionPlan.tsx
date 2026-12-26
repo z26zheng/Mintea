@@ -432,9 +432,9 @@ export function SavingsContributionPlan({ goal, revision, today, active, visible
                 {isPlanningAmount(review.savedCents + review.occurrence.amountCents) ? (
                   <Text className={DETAIL}>Tracked savings after recording {formatMoney(review.savedCents + review.occurrence.amountCents)}</Text>
                 ) : <ErrorNotice message="This contribution would exceed the supported savings total." />}
-                {historyMatch ? <Text accessibilityLiveRegion="polite" aria-live="polite" className={DETAIL}>
-                  {`You already recorded ${formatMoney(review.occurrence.amountCents)} ${recordedAt ? 'on ' + recordedAt : 'in the last 24 hours'}. Skip this due date if it was the same deposit.`}
-                </Text> : null}
+                <Text accessibilityLiveRegion="polite" aria-live="polite" aria-atomic={true} className={historyMatch ? DETAIL : 'absolute'}>
+                  {historyMatch ? `You already recorded ${formatMoney(review.occurrence.amountCents)} ${recordedAt ? 'on ' + recordedAt : 'in the last 24 hours'}. Skip this due date if it was the same deposit.` : null}
+                </Text>
                 {canCheckHistory && !historyChanged && historyMatch === undefined ? history.isError && !history.isFetching ? (
                   <ErrorNotice message="Couldn’t check recent contributions."
                     onRetry={() => { if (live.current?.review === review) void history.refetch(); }} />

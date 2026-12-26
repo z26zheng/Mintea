@@ -1,10 +1,11 @@
 import { useId, useLayoutEffect, useRef, useState, type RefObject } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { Platform, Pressable, Text, View } from 'react-native';
 import { useQuery } from '@tanstack/react-query';
 import { fetchReviewedSavingsContributionActivity, formatFullDate, formatMoney, profileQuery, reportingTimestampFormatter } from '@mintea/core';
 
 import { useAuth } from '../../lib/auth';
 import { useHouseholdCalendar, useRequireHouseholdCalendar } from '../../lib/householdCalendar';
+import { focusReturnedControl } from '../../lib/modalRouteFocus';
 import { withQueryDeadline } from '../../lib/requestDeadline';
 import { useTheme } from '../../lib/theme';
 import { BudgetDialog } from '../budget/BudgetDialog';
@@ -56,6 +57,8 @@ function Entries({ id, name, revision, correction, toggle }: {
 }) {
   const { client, session, mfaStatus, sessionScope, isCurrentSession } = useAuth();
   const [count, setCount] = useState(6);
+  const retryButton = useRef<View>(null);
+  const [retryFocus, setRetryFocus] = useState<{ sessionScope: object } | null>(null);
   const [outcome, setOutcome] = useState<{
     id: string; revision: number; status: 'saving' | 'stale' | 'unknown' | 'checking' | 'saved';
   }>();
@@ -78,6 +81,30 @@ function Entries({ id, name, revision, correction, toggle }: {
     gcTime: 0,
     refetchOnWindowFocus: 'always',
   });
+  const offline = profile.isPaused || history.isPaused;
+  const failed = profile.error || history.error || (!profile.isPending && !household);
+  const loading = history.isPending || history.isFetching || !profile.data;
+  useLayoutEffect(() => {
+    if (!retryFocus) return;
+    if (retryFocus.sessionScope !== sessionScope || mfaStatus !== 'ready' || !calendarReady || !isCurrentSession()) {
+      setRetryFocus(null);
+      return;
+    }
+    if (profile.isFetching || history.isFetching || (!offline && !failed && loading)) return;
+    setRetryFocus(null);
+    focusReturnedControl({ opener: retryButton.current, fallback: () => toggle.current }, document);
+  }, [calendarReady, failed, history.isFetching, isCurrentSession, loading, mfaStatus, offline, profile.isFetching, retryFocus, sessionScope, toggle]);
+
+  async function retry(read: () => Promise<unknown>) {
+    const restoreFocus = Platform.OS === 'web' && typeof document !== 'undefined' &&
+      retryButton.current !== null && (retryButton.current as unknown) === document.activeElement;
+    try {
+      await read();
+    } finally {
+      if (restoreFocus && isCurrentSession()) setRetryFocus({ sessionScope });
+    }
+  }
+
   if (mfaStatus !== 'ready' || !calendarReady) return null;
   const reviewed = correction?.scope === `${user}:${household}` ? correction : undefined;
   async function refresh() {
@@ -107,14 +134,12 @@ function Entries({ id, name, revision, correction, toggle }: {
       setOutcome({ ...request, status: stale ? 'stale' : 'unknown' });
     }
   }
-  if (profile.isPaused || history.isPaused) return <ErrorNotice message="Connect to verify contribution history." />;
-  if (profile.error || history.error || (!profile.isPending && !household)) {
-    return <ErrorNotice message="Couldn’t load contribution history." onRetry={() => {
-      if (profile.error || !household) void profile.refetch();
-      else void refresh();
-    }} />;
+  if (offline) return <ErrorNotice message="Connect to verify contribution history." />;
+  if (failed) {
+    return <ErrorNotice message="Couldn’t load contribution history." retryRef={retryButton}
+      onRetry={() => { void retry(profile.error || !household ? () => profile.refetch() : refresh); }} />;
   }
-  if (history.isPending || history.isFetching || !profile.data) return <Skeleton className="my-3 h-16" />;
+  if (loading) return <Skeleton className="my-3 h-16" />;
   const dateTime = reportingTimestampFormatter(profile.data.timezone);
   const reviewedEntry = outcome && history.data.find((entry) => entry.id === outcome.id);
   const unresolved = outcome && revision === outcome.revision && !reviewedEntry?.reversedAt;
@@ -132,7 +157,8 @@ function Entries({ id, name, revision, correction, toggle }: {
           <Text accessibilityLiveRegion="polite" aria-live="polite" className="text-sm text-ink-700 dark:text-ink-200">
             {reviewed ? 'Couldn’t verify planned dates. Undo is paused.' : 'Couldn’t verify planned dates.'}
           </Text>
-          {!unresolved ? <Button label="Retry planned dates" variant="ghost" onPress={() => { void history.refetch(); }} /> : null}
+          {!unresolved ? <Button ref={retryButton} label="Retry planned dates" variant="ghost"
+            onPress={() => { void retry(() => history.refetch()); }} /> : null}
         </View>
       ) : null}
       {stillRecorded && reviewed ? (

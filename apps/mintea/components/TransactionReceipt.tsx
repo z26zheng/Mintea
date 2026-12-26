@@ -14,6 +14,7 @@ import { useAuth } from '../lib/auth';
 import { withQueryDeadline, withRequestDeadline } from '../lib/requestDeadline';
 import { ProtectOlderAndroid } from '../lib/deviceLock';
 import { useAccountAccess } from '../lib/accountAccessBoundary';
+import { focusReturnedControl } from '../lib/modalRouteFocus';
 import { canCaptureReceipt, pickReceiptFile, prepareReceiptView, saveReceiptFile, type CameraRequestState, type PickedReceiptFile, type ReceiptSource } from '../lib/receiptFile';
 import { ReceiptCameraPermissionError } from '../lib/receiptCameraAccess';
 import { canReadReceiptImage, receiptTextReader } from '../lib/receiptScan';
@@ -198,6 +199,9 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
   const { colors } = useTheme();
   const localWork = useRef<LocalWork | null>(null);
   const heading = useRef<Text>(null);
+  const cancelSelection = useRef<View>(null);
+  const filePicker = useRef<View>(null);
+  const wasChoosing = useRef(false);
   const wasConfirmingDiscard = useRef(false);
   const mounted = useRef(false);
   const fileRequest = useRef<AbortController | null>(null);
@@ -366,6 +370,17 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
     });
     return () => cancelAnimationFrame(frame);
   }, [discard, panel?.kind]);
+
+  useEffect(() => {
+    const changed = wasChoosing.current !== choosing;
+    wasChoosing.current = choosing;
+    if (Platform.OS !== 'web' || typeof document === 'undefined' || !changed || !focused) return;
+    const frame = requestAnimationFrame(() => {
+      if (!mounted.current || !navigation.isFocused() || !isCurrentSession()) return;
+      focusReturnedControl({ opener: choosing ? cancelSelection.current : filePicker.current, fallback: () => heading.current }, document);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [choosing, focused, isCurrentSession, navigation]);
 
   const canUpload = canAttach && !offline && receipts.isSuccess && !receipts.isFetching;
   const refresh = () => { void queryClient.invalidateQueries({ queryKey: key }); };
@@ -789,7 +804,7 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
         <Text className={detail}>Mintea uploads the file only when you choose Save receipt. If this takes too long, cancel and try another file.</Text>
       </View>
       <ReceiptEntryControl>
-        <Button label="Cancel selection" variant="secondary" onPress={cancelLocalWork} />
+        <Button ref={cancelSelection} label="Cancel selection" variant="secondary" onPress={cancelLocalWork} />
       </ReceiptEntryControl>
     </ReceiptDialogContent>
   ) : (
@@ -906,7 +921,7 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
                   <Button label="Open device settings" variant="secondary" disabled={busy} onPress={() => { void openCameraSettings(); }} />
                 ) : null}
                 {Platform.OS !== 'web' ? <Button label="Choose a photo" variant="secondary" disabled={busy} onPress={() => { void choose('photos'); }} /> : null}
-                <Button label="Choose a file" variant="secondary" disabled={busy} onPress={() => { void choose(); }} />
+                <Button ref={filePicker} label="Choose a file" variant="secondary" disabled={busy} onPress={() => { void choose(); }} />
               </>
             )}
             {!scanning ? <Button label="Cancel" variant="ghost" disabled={busy} onPress={() => {

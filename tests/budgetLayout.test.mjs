@@ -24,6 +24,8 @@ import { withQueryDeadline, withRequestDeadline } from '../apps/mintea/lib/reque
 import { enterPickerResults, movePickerFocus } from '../apps/mintea/lib/choiceKeyboard.ts';
 import * as webRecovery from '../apps/mintea/lib/webSignInRecovery.ts';
 import * as exitHistory from '../apps/mintea/lib/transactionEditorExit.ts';
+import * as modalRouteFocus from '../apps/mintea/lib/modalRouteFocus.ts';
+import { keyboardFocus } from './support/keyboardFocus.mjs';
 import { budgetFundingLabel } from '../apps/mintea/components/budget/budgetFundingLabel.ts';
 import * as budgetCopyReview from '../apps/mintea/components/budget/budgetCopyReview.ts';
 import { compareCompletedPayoffs } from '../apps/mintea/components/planning/debtComparison.ts';
@@ -104,7 +106,10 @@ function budgetView(name, overrides = {}, exportName = name, directory = budgetC
         return [state[slot], (next) => { state[slot] = typeof next === 'function' ? next(state[slot]) : next; }];
       },
     },
-    'react-native': { Text: pass, View: pass, Pressable: button, Platform: { OS: 'web' }, Keyboard: { dismiss() {} },
+    'react-native': {
+      Text: ({ children, 'aria-live': live, 'aria-atomic': atomic }) =>
+        atomic ? createElement('span', { 'aria-live': live, 'aria-atomic': atomic }, children) : children,
+      View: pass, Pressable: button, Platform: { OS: 'web' }, Keyboard: { dismiss() {} },
       useWindowDimensions: () => dimensions },
     'expo-router': { useIsFocused: () => true, usePathname: () => '/budget' },
     '../../lib/billAlertHandoff': billAlertHandoff,
@@ -116,6 +121,7 @@ function budgetView(name, overrides = {}, exportName = name, directory = budgetC
     '@mintea/core': { formatMoney, parseBudgetAmount },
     '../../lib/formKeyboard': { decimalFormAmount },
     '../../lib/requestDeadline': {},
+    '../../lib/modalRouteFocus': modalRouteFocus,
     '../../lib/useIosDismissalRecovery': {},
     '../../lib/householdCalendar': {
       useHouseholdCalendar: () => null,
@@ -130,7 +136,11 @@ function budgetView(name, overrides = {}, exportName = name, directory = budgetC
     '../SpendingTransactions': { SpendingTransactions: empty },
     '../DialogFocusReturn': { DialogFocusReturn: empty },
     '../ui': {
-      ErrorNotice: ({ message }) => message, Button: button, Card: pass, DecorativeIcon: empty, IconButton: button, Money: ({ cents }) => formatMoney(cents),
+      ErrorNotice: ({ message, onRetry, retryRef }) => {
+        if (retryRef) buttons.set('Try again', { onPress: onRetry, ref: retryRef });
+        return message;
+      },
+      Button: button, Card: pass, DecorativeIcon: empty, IconButton: button, Money: ({ cents }) => formatMoney(cents), Skeleton: empty,
       Field: (props) => { fields.set(props.label, props); return null; },
     },
     // This fixture has no verified transfer enrollment. Schedule-specific
@@ -1027,7 +1037,7 @@ test('a reversed private contribution clears the exact pending request from both
   }
 });
 
-function contributionActivity(dueOn = null) {
+function contributionActivity(dueOn = null, browser) {
   const state = {
     entry: { id: dueOn ? 'planned' : 'manual', goal_id: 'goal', created_at: '2026-12-18T16:45:00Z', amount_cents: 200,
       dueOn, reversedAt: null, canReverse: true },
@@ -1038,7 +1048,8 @@ function contributionActivity(dueOn = null) {
     '@mintea/core': { formatFullDate, formatMoney, reportingTimestampFormatter, profileQuery: () => ({ queryKey: ['profile'] }) },
     '@tanstack/react-query': {
       useQuery: ({ queryKey, enabled }) => queryKey[0] === 'profile' ? { data: state.profile, isSuccess: true }
-        : { data: enabled ? [state.entry] : undefined, isPending: !enabled, refetch: state.refetch ?? (async () => ({ isSuccess: true })) },
+        : { data: enabled ? [state.entry] : undefined, isPending: !enabled, ...state.history,
+          refetch: state.refetch ?? (async () => ({ isSuccess: true })) },
     },
     '../../lib/auth': { useAuth: () => {
       const { sessionScope, user, mfaStatus } = state;
@@ -1050,7 +1061,7 @@ function contributionActivity(dueOn = null) {
       useRequireHouseholdCalendar: () => () => { if (!state.calendarReady) throw new Error('Calendar unavailable'); },
     },
     './SavingsTransferEvidence': { SavingsTransferEvidence: empty },
-  }, 'ContributionHistory', planningComponents);
+  }, 'ContributionHistory', planningComponents, browser);
   const writes = [];
   const props = {
     id: 'goal', name: 'Vacation', revision: 4, linked: false, active: true, expanded: true,
@@ -1085,6 +1096,48 @@ test('read-only activity explains unavailable dates and rechecks them without wr
   assert.doesNotMatch(restored, /Retry planned dates/);
   assert.equal(reads, 1);
   assert.deepEqual(writes, []);
+});
+
+test('contribution history restores keyboard focus after retry unless the reader moved', async () => {
+  for (const [label, outcome] of [
+    ['Retry planned dates', 'retry'],
+    ['Retry planned dates', 'toggle'],
+    ['Try again', 'retry'],
+    ['Try again', 'moved'],
+  ]) {
+    const { document, Control } = keyboardFocus();
+    const { state, render, view } = contributionActivity('2026-12-18', { document });
+    const entry = state.entry;
+    if (label === 'Try again') state.history = { error: new Error('History unavailable') };
+    else state.entry = { ...entry, dueOn: null, canReverse: false, datesUnavailable: true };
+    const read = Promise.withResolvers();
+    state.refetch = async () => {
+      state.history = { isFetching: true };
+      await read.promise;
+      state.history = label === 'Try again' ? { error: new Error('History still unavailable') } : {};
+      if (outcome === 'toggle') state.entry = entry;
+      return { isSuccess: outcome === 'toggle' };
+    };
+
+    render();
+    const toggle = new Control();
+    view.buttons.get('Goal activity for Vacation').ref.current = toggle;
+    const retry = view.buttons.get(label);
+    retry.ref.current = new Control();
+    retry.ref.current.focus();
+    retry.onPress();
+    if (label === 'Try again') await setImmediate();
+    render();
+    assert.equal(view.buttons.has(label), false);
+    const retryControl = new Control();
+    const elsewhere = new Control();
+    retry.ref.current = outcome === 'toggle' ? null : retryControl;
+    document.activeElement = outcome === 'moved' ? elsewhere : document.body;
+    read.resolve();
+    await setImmediate();
+    render();
+    assert.equal(document.activeElement, outcome === 'toggle' ? toggle : outcome === 'moved' ? elsewhere : retryControl);
+  }
 });
 
 test('reviewing a contribution previews the corrected balance and cancellation retires an old confirmation', async () => {
@@ -1787,8 +1840,9 @@ test('a recent matching contribution offers a separate deposit and a skip with d
       return recentContribution;
     };
     openDueContribution(view);
+    assert.match(view.render(), /<span aria-live="polite" aria-atomic="true"><\/span>/);
     await view.readHistory();
-    assert.match(view.render(), /You already recorded \$5\.00 on Dec 20, 2026.*6:30 PM UTC.*Skip this due date if it was the same deposit/);
+    assert.match(view.render(), /<span aria-live="polite" aria-atomic="true">You already recorded \$5\.00 on Dec 20, 2026.*6:30 PM UTC.*Skip this due date if it was the same deposit\.<\/span>/);
     assert.equal(view.buttons.has('Record this contribution'), false);
     assert.equal(view.buttons.get('Skip this due date').variant, 'primary');
     view.press(record ? 'Record a separate $5.00 deposit' : 'Skip this due date');
