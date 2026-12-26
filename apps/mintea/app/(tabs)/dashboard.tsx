@@ -725,6 +725,19 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   );
   const actionRowClass = shortcuts ? (condensed || landscapeToolbar ? 'gap-[6px] pb-[8px]' : shortPhoneOverview ? 'gap-2 pb-2' : 'gap-2 pb-3 sm:pb-5')
     : `max-w-full flex-row flex-wrap items-center gap-x-3 gap-y-2 ${showActions && !inlineActions ? 'w-full justify-between' : 'justify-end'}`;
+  const budgetSnapshot = monthlyBudgetAmounts?.room &&
+    (monthlyBudgetAmounts.headline || (monthlyBudgetAmounts.cap.status === 'unplanned' && monthlyBudgetAmounts.total.status === 'unplanned')) ? (
+      <BudgetSnapshot variant="overview" total={monthlyBudgetAmounts.total} summary={monthlyBudgetAmounts.headline}
+        overLimitCount={monthly?.overLimitCount ?? 0}
+        irregularCents={monthlyBudgetAmounts.irregularCents} month={monthName} onPress={budget}
+        onStart={() => router.navigate({ pathname: '/(tabs)/budget', params: { fromOverview: 'starter' } })} />
+    ) : null;
+  const showAccountSetup = details && !hasAccounts;
+  const showSetupBudget = showAccountSetup && prefs.ready && budgetVisible;
+  // Keep the setup and Budget in the same reading order and mounted as the workspace reflows.
+  const pairSetupAndBudget = showSetupBudget && !skipSetup && !shortcuts && verified && layoutWidth >= 880 &&
+    !periodFallback && !budgetUnavailable && !!budgetSnapshot && period.isSuccess && !period.isPlaceholderData &&
+    budgetQueries.every((query) => query.isSuccess && !query.isPlaceholderData);
   const cards: Record<OverviewCard, ReactNode> = {
     trend: (
       <TrendPanel allowPreview={phoneOverview || landscapeChart} data={unavailable ? undefined : chart.data} summary={summary} currency={currency} currencies={currencies}
@@ -746,13 +759,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
     ),
     budget: periodFallback ?? (budgetUnavailable ? (
       <Card><ErrorNotice message={budgetQueries.some((query) => query.isPaused) ? 'Reconnect to check your budget.' : 'Your budget couldn’t load.'} onRetry={() => budgetQueries.forEach((query) => { void query.refetch(); })} /></Card>
-    ) : budgetQueries.some((query) => query.isPending) ? <Card><BusyPanel /></Card> : monthlyBudgetAmounts?.room &&
-      (monthlyBudgetAmounts.headline || (monthlyBudgetAmounts.cap.status === 'unplanned' && monthlyBudgetAmounts.total.status === 'unplanned')) ? (
-      <BudgetSnapshot variant="overview" total={monthlyBudgetAmounts.total} summary={monthlyBudgetAmounts.headline}
-        overLimitCount={monthly?.overLimitCount ?? 0}
-        irregularCents={monthlyBudgetAmounts.irregularCents} month={monthName} onPress={budget}
-        onStart={() => router.navigate({ pathname: '/(tabs)/budget', params: { fromOverview: 'starter' } })} />
-    ) : (
+    ) : budgetQueries.some((query) => query.isPending) ? <Card><BusyPanel /></Card> : budgetSnapshot ?? (
       <Card className="gap-3 p-5">
         <Text className="text-sm leading-5 text-ink-700 dark:text-ink-200">This month’s budget exceeds the supported range.</Text>
         <Button label="Review limits" variant="secondary" onPress={budget} />
@@ -946,19 +953,31 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
           ) : null}
           <View ref={gridContent} className="gap-3 sm:gap-5" onLayout={(event) => setContentWidth(event.nativeEvent.layout.width)}
             {...(grid ? { dataSet: { overviewGrid: grid } } : {})}>
-            {details && !hasAccounts ? skipSetup ? (
-              <Button ref={setupFocus.target('resume')} label="Show account setup" variant="secondary" className="self-start"
-                onPress={() => { setupFocus.request('setup'); setSkipSetup(false); }} />
-            ) : (
-              <AccountSetupCard householdId={household} nextFocus={addAction} headingRef={setupFocus.target('setup')}
-                onSkip={() => { setupFocus.request('resume'); setSkipSetup(true); }}
-                firstAccount={!!removalPages && !canRecover} recoveryAction={canRecover ? (
-                  <Button label={reviewRemovedAccountsCommand.label} variant="secondary" className="self-start"
-                    onPress={() => router.navigate(reviewRemovedAccountsCommand.href)} />
+            {showAccountSetup ? (
+              <View testID="overview-account-setup" className={`gap-3 sm:gap-5 ${pairSetupAndBudget ? 'flex-row items-start' : ''}`}>
+                <View className={pairSetupAndBudget ? 'min-w-0 flex-[1.4]' : 'min-w-0'}>
+                  {skipSetup ? (
+                    <Button ref={setupFocus.target('resume')} label="Show account setup" variant="secondary" className="self-start"
+                      onPress={() => { setupFocus.request('setup'); setSkipSetup(false); }} />
+                  ) : (
+                    <AccountSetupCard householdId={household} nextFocus={addAction} headingRef={setupFocus.target('setup')}
+                      onSkip={() => { setupFocus.request('resume'); setSkipSetup(true); }}
+                      firstAccount={!!removalPages && !canRecover} recoveryAction={canRecover ? (
+                        <Button label={reviewRemovedAccountsCommand.label} variant="secondary" className="self-start"
+                          onPress={() => router.navigate(reviewRemovedAccountsCommand.href)} />
+                      ) : null}
+                      secondaryAction={!budgetVisible || periodError || budgetUnavailable ? (
+                        <Button label="Open Budget" variant="ghost" className="px-2.5" onPress={budget} />
+                      ) : null} />
+                  )}
+                </View>
+                {showSetupBudget ? (
+                  <View className={pairSetupAndBudget ? 'min-w-0 flex-1' : 'min-w-0'}
+                    {...(Platform.OS === 'web' ? { dataSet: { overviewCard: 'budget' } } : {})}>
+                    {cards.budget}
+                  </View>
                 ) : null}
-                secondaryAction={!budgetVisible || periodError || budgetUnavailable ? (
-                  <Button label="Open Budget" variant="ghost" className="px-2.5" onPress={budget} />
-                ) : null} />
+              </View>
             ) : null}
             {!prefs.ready || !privacy.ready ? (
               <Card>
@@ -986,7 +1005,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
                 </Text>
                 <Button label="Edit overview" onPress={prefs.edit} />
               </Card>
-            ) : overviewRows(displayedCards, true).map((group) => {
+            ) : showAccountSetup ? null : overviewRows(displayedCards, true).map((group) => {
               // Keep Activity, Bills and Goals in the same keyed groups so
               // restoring the summaries leaves their controls mounted.
               const row = compactFirstOverview ? {

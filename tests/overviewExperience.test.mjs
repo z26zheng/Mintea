@@ -1571,7 +1571,10 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   };
   const native = {
     Platform: { OS: 'web' }, AppState: { currentState: 'active' }, Keyboard: { dismiss: empty },
-    View: ({ className, onLayout, onKeyUp, children, ref, dataSet }) => {
+    View: ({ className, onLayout, onKeyUp, children, ref, dataSet, testID }) => {
+      if (testID === 'overview-account-setup') return createElement('section', {
+        'data-overview-setup': className.includes('flex-row') ? 'side-by-side' : 'stacked',
+      }, children);
       if (ref) ref.current = { measureInWindow: (complete) => complete(0, 0, width, 1200) };
       if (onKeyUp && className === 'gap-2 pb-3 sm:pb-5') dismissOptions = onKeyUp;
       if (className === 'absolute h-px w-4 opacity-0') measureTextScale = onLayout;
@@ -1935,6 +1938,47 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   assert.equal(focused.at(-1), 'Overview');
   recurringBills.data.tracked = [];
   assert.doesNotMatch(render(), /Open Budget|Weekly review/);
+  await context.test('wide empty Overview puts one ready Budget card alongside setup and reflows it in place', () => {
+    measureContent({ nativeEvent: { layout: { width: 914 } } });
+    const wide = render();
+    assert.match(wide, /data-overview-setup="side-by-side".*Add manual account.*data-overview-card="budget".*Set your first monthly cap/);
+    assert.equal(wide.match(/data-overview-card="budget"/g)?.length, 1);
+    const cap = reads.cap;
+    reads.cap = successful({ cap_cents: 15_000 });
+    assert.match(render(), /data-overview-setup="side-by-side".*December budget.*\$150\.00.*Left under the cap/);
+
+    fontScale = 2;
+    assert.match(render(), /data-overview-setup="stacked".*Add manual account.*data-overview-card="budget".*\$150\.00/);
+    fontScale = 1;
+    measureContent({ nativeEvent: { layout: { width: 860 } } });
+    assert.match(render(), /data-overview-setup="stacked".*data-overview-card="budget"/);
+    measureContent({ nativeEvent: { layout: { width: 914 } } });
+    render();
+
+    actions.get('Skip for now')();
+    assert.match(render(), /data-overview-setup="stacked".*Show account setup.*data-overview-card="budget".*\$150\.00/);
+    assert.equal(focused.at(-1), 'Show account setup');
+    actions.get('Show account setup')();
+    assert.match(render(), /data-overview-setup="side-by-side".*Add manual account.*\$150\.00/);
+    assert.equal(focused.at(-1), 'Add your first account');
+
+    hideDetails = true;
+    assert.doesNotMatch(render(), /data-overview-setup|Add manual account|\$150\.00/);
+    hideDetails = false;
+    overviewCards = { ...overviewCards, hidden: [...overviewCards.hidden, 'budget'] };
+    const hiddenBudget = render();
+    assert.match(hiddenBudget, /data-overview-setup="stacked".*Open Budget/);
+    assert.doesNotMatch(hiddenBudget, /data-overview-card="budget"|\$150\.00/);
+    overviewCards = overviewLayout.DEFAULT_OVERVIEW;
+
+    reads.cap = { isPending: true };
+    assert.match(render(), /data-overview-setup="stacked".*data-overview-card="budget"/);
+    reads.cap = { isError: true };
+    assert.match(render(), /data-overview-setup="stacked".*Open Budget.*Your budget couldn’t load/);
+    reads.cap = cap;
+    measureContent({ nativeEvent: { layout: { width: 0 } } });
+    render();
+  });
   recurringBills = {};
   width = 390;
   const emptyRemovals = reads['recent-manual-account-removals'];
