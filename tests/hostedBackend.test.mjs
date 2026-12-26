@@ -16,9 +16,10 @@ const state = {
 };
 const recoveryCatalog = {
   auth_present: true, buckets_present: true, objects_present: true, storage_readable: true,
-  source_tables_readable: true, standard_roles_present: true,
+  source_schema_usage: true, source_tables_readable: true, source_sequences_readable: true, standard_roles_present: true,
 };
-const emptyStorage = { storage_unfiltered: true, storage_entries_present: false };
+const emptyStorage = { storage_unfiltered: true, bucket_rows_present: false, object_rows_present: false };
+const bucketOnly = { ...emptyStorage, bucket_rows_present: true };
 
 test('the owner can inspect a migration plan without holding writes, changing revisions or deploying', async () => {
   const output = [], calls = [];
@@ -39,7 +40,7 @@ test('the owner can inspect a migration plan without holding writes, changing re
       calls.push(args);
       if (args.at(-1) === recoveryCatalogSql) return JSON.stringify([{ ...recoveryCatalog, details: 'private' }]);
       if (args.at(-1) === storageInventorySql) {
-        return JSON.stringify({ rows: [{ ...emptyStorage, storage_entries_present: true, details: 'private' }] });
+        return JSON.stringify({ rows: [{ ...bucketOnly, object_rows_present: true, details: 'private' }] });
       }
       return JSON.stringify([args.at(-1) === historyCatalogSql ? standard :
         args.at(-1).includes('json_agg') ? { versions: initial } : state]);
@@ -58,15 +59,17 @@ test('the owner can inspect a migration plan without holding writes, changing re
   assert.equal(calls[5].at(-1), recoveryCatalogSql);
   assert.doesNotMatch(recoveryCatalogSql, /\b(?:from|join)\s+(?:auth|public|storage)\./i);
   assert.equal(calls[6].at(-1), storageInventorySql);
-  assert.match(storageInventorySql, /exists \(select from storage\.buckets\) or exists \(select from storage\.objects\)/);
+  assert.match(storageInventorySql, /exists \(select from storage\.buckets\) as bucket_rows_present/);
+  assert.match(storageInventorySql, /exists \(select from storage\.objects\) as object_rows_present/);
   assert.doesNotMatch(storageInventorySql, /count\(|select [*]|select (?:id|name)/i);
   assert.match(output.join(' '), /2026-11-01.*initial worker drain/);
   assert.match(output.join(' '), /Storage catalogs contain entries.*backing objects separately/);
   assert.match(output.join(' '), /unfiltered SELECT access.*grants and RLS on the restored database/);
+  assert.match(output.join(' '), /has USAGE on the checked source schemas.*has SELECT access to the checked source sequences/);
   assert.doesNotMatch(output.join(' '), /private|test-only|2026-11-11/);
 });
 
-test('recovery inventory includes private concierge records and checks the effective RLS of the export role', async () => {
+test('recovery inventory checks schema usage, sequence reads and effective table RLS', async () => {
   const db = new PGlite();
   try {
     await db.exec(`
@@ -74,23 +77,58 @@ test('recovery inventory includes private concierge records and checks the effec
       create schema bill_concierge;
       create table bill_concierge.events (id integer);
       create table bill_concierge.cases (id integer);
+      create sequence bill_concierge.fixture_sequence;
+      create schema mintea_fixture;
       grant usage on schema bill_concierge to export_reader;
       grant select on bill_concierge.cases to export_reader;
+      grant usage on sequence bill_concierge.fixture_sequence to export_reader;
     `);
     async function coverage() {
       await db.exec('set role export_reader');
       try {
         const { rows: [catalog] } = await db.query(recoveryCatalogSql);
-        return catalog.source_tables_readable;
+        return [catalog.source_schema_usage, catalog.source_tables_readable, catalog.source_sequences_readable];
       } finally {
         await db.exec('reset role');
       }
     }
-    assert.equal(await coverage(), false, 'an unreadable event table invalidates the inventory');
+    assert.deepEqual(await coverage(), [false, false, false]);
     await db.exec('grant select on bill_concierge.events to export_reader');
-    assert.equal(await coverage(), true);
+    assert.deepEqual(await coverage(), [false, true, false], 'sequence USAGE does not grant SELECT');
+    await db.exec(`
+      grant usage on schema mintea_fixture to export_reader;
+      grant select on sequence bill_concierge.fixture_sequence to export_reader;
+    `);
+    assert.deepEqual(await coverage(), [true, true, true]);
     await db.exec('alter table bill_concierge.cases enable row level security');
-    assert.equal(await coverage(), false, 'table grants do not guarantee unfiltered recovery');
+    assert.deepEqual(await coverage(), [true, false, true], 'table grants do not guarantee unfiltered recovery');
+  } finally {
+    await db.close();
+  }
+});
+
+test('Storage inventory distinguishes bucket settings from object rows and identifies active RLS', async () => {
+  const db = new PGlite();
+  try {
+    await db.exec(`
+      create role export_reader;
+      create schema storage;
+      create table storage.buckets (id text primary key);
+      create table storage.objects (id text primary key, bucket_id text references storage.buckets(id));
+      grant usage on schema storage to export_reader;
+      grant select on storage.buckets, storage.objects to export_reader;
+    `);
+    const inventory = async () => (await db.query(storageInventorySql)).rows[0];
+    assert.deepEqual(await inventory(), emptyStorage);
+    await db.exec("insert into storage.buckets values ('fixture-bucket')");
+    assert.deepEqual(await inventory(), bucketOnly);
+    await db.exec("insert into storage.objects values ('fixture-object', 'fixture-bucket')");
+    assert.deepEqual(await inventory(), { ...bucketOnly, object_rows_present: true });
+
+    await db.exec('alter table storage.objects enable row level security; set role export_reader');
+    assert.deepEqual(await inventory(), { ...bucketOnly, storage_unfiltered: false });
+    await db.exec('reset role; alter table storage.objects disable row level security; alter table storage.buckets enable row level security; set role export_reader');
+    assert.deepEqual(await inventory(), { ...emptyStorage, storage_unfiltered: false, object_rows_present: true });
   } finally {
     await db.close();
   }
@@ -220,12 +258,19 @@ test('timed-out or malformed backup metadata leaves the read-only preflight avai
   assert.equal(empty.output[0], 'No completed backup was visible. Confirm a recovery point separately.');
 });
 
-test('recovery inventory distinguishes empty Storage, absent catalogs and incomplete source access', async () => {
-  const populated = inventoryFixture({ catalog: { ...recoveryCatalog, source_tables_readable: false, standard_roles_present: false } });
+test('recovery inventory distinguishes empty Storage, bucket settings, absent catalogs and incomplete source access', async () => {
+  const populated = inventoryFixture({ catalog: { ...recoveryCatalog,
+    source_schema_usage: false, source_tables_readable: false, source_sequences_readable: false, standard_roles_present: false } });
   await populated.check();
   assert.match(populated.output.join(' '), /Hosted history contains 22 migrations/);
   assert.match(populated.output.join(' '), /Storage catalogs appear empty.*Confirm external Storage coverage/);
   assert.match(populated.output.join(' '), /lacks unfiltered SELECT access.*roles are absent.*RLS on the restored database/);
+  assert.match(populated.output.join(' '), /lacks USAGE on some checked source schemas.*lacks SELECT access to some checked source sequences/);
+
+  const configured = inventoryFixture({ storage: { ...bucketOnly, details: 'private-fixture' } });
+  await configured.check();
+  assert.match(configured.output.join(' '), /Storage buckets are configured.*unfiltered object inventory is empty/);
+  assert.doesNotMatch(configured.output.join(' '), /private-fixture|Storage catalogs appear empty|backing objects separately/);
 
   const fresh = inventoryFixture({ populated: false,
     catalog: { ...recoveryCatalog, buckets_present: false, objects_present: false, storage_readable: false } });
@@ -237,12 +282,17 @@ test('recovery inventory distinguishes empty Storage, absent catalogs and incomp
 test('unreadable or ambiguous recovery inventories fail without reporting data or inferring empty Storage', async () => {
   for (const [options, expected, readsStorage] of [
     [{ catalog: 'invalid private-fixture SQL output' }, /hosted recovery inventory/, false],
+    [{ catalog: { ...recoveryCatalog, source_schema_usage: undefined } }, /hosted recovery inventory/, false],
     [{ catalog: { ...recoveryCatalog, source_tables_readable: null } }, /hosted recovery inventory/, false],
+    [{ catalog: { ...recoveryCatalog, source_sequences_readable: null } }, /hosted recovery inventory/, false],
     [{ catalog: { ...recoveryCatalog, auth_present: false } }, /hosted Auth recovery inventory/, false],
     [{ catalog: { ...recoveryCatalog, objects_present: false } }, /Storage inventory is incomplete/, false],
+    [{ catalog: { ...recoveryCatalog, buckets_present: false } }, /Storage inventory is incomplete/, false],
     [{ catalog: { ...recoveryCatalog, storage_readable: false } }, /Storage inventory is incomplete/, false],
     [{ storage: { ...emptyStorage, storage_unfiltered: false } }, /Storage inventory is incomplete/, true],
-    [{ storage: { ...emptyStorage, storage_entries_present: null } }, /hosted recovery inventory/, true],
+    [{ storage: { ...emptyStorage, bucket_rows_present: null } }, /hosted recovery inventory/, true],
+    [{ storage: { ...bucketOnly, object_rows_present: undefined } }, /hosted recovery inventory/, true],
+    [{ storage: { ...emptyStorage, object_rows_present: true } }, /Storage inventory is incomplete/, true],
     [{ storage: Object.assign(new Error('private-fixture error'), { stderr: 'private-fixture trace' }) }, /hosted recovery inventory/, true],
   ]) {
     const { check, calls, output } = inventoryFixture(options);

@@ -49,12 +49,14 @@ While recovery remains unverified, use this read-only preflight for the hosted
 project and continue upgrade and restore rehearsals on isolated fixtures.
 Leave `recovery_revision` empty until the recovery checklist is complete.
 
-The same preflight checks the linked SQL role's table privileges and effective
-RLS in `public`, `auth`, `storage`, `supabase_migrations`, `bill_concierge` and
-the `mintea_` schemas. It reports gaps in read access and missing roles.
-An incomplete or unreadable Storage inventory stops the preflight.
-Verify the actual export role, restored grants and RLS, and the Storage
-object files separately.
+The same preflight checks the linked SQL role's schema usage, sequence and
+table privileges, and effective RLS in `public`, `auth`, `storage`,
+`supabase_migrations`, `bill_concierge` and the `mintea_` schemas. It reports
+access gaps and missing roles. It distinguishes configured Storage buckets
+from stored objects without printing names or counts. An incomplete or
+unreadable Storage inventory stops the preflight. Verify the actual export
+role, restored grants and RLS, and any Storage object files separately. Recheck
+Storage coverage at the final recovery point.
 
 - Use an isolated populated database to rehearse from the 19 original
   migrations. Follow the [upgrade checks](PRODUCT_ROADMAP.md#upgrade-checks).

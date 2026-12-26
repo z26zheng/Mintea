@@ -6,16 +6,24 @@ import { checkBackendTarget } from './deploy-backend.mjs';
 import project from './production-supabase.json' with { type: 'json' };
 
 export const recoveryCatalogSql = `
-  with source_tables as (
+  with source_schemas as (
+    select oid, pg_catalog.has_schema_privilege(oid, 'USAGE') as usable
+    from pg_catalog.pg_namespace
+    where nspname in ('public', 'auth', 'storage', 'supabase_migrations', 'bill_concierge')
+      or pg_catalog.starts_with(nspname::text, 'mintea_')
+  ), source_tables as (
     select relation.oid,
-      pg_catalog.has_schema_privilege(namespace.oid, 'USAGE')
+      source.usable
         and pg_catalog.has_table_privilege(relation.oid, 'SELECT')
         and not pg_catalog.row_security_active(relation.oid::regclass) as readable
     from pg_catalog.pg_class relation
-    join pg_catalog.pg_namespace namespace on namespace.oid = relation.relnamespace
+    join source_schemas source on source.oid = relation.relnamespace
     where relation.relkind in ('r', 'p')
-      and (namespace.nspname in ('public', 'auth', 'storage', 'supabase_migrations', 'bill_concierge')
-        or pg_catalog.starts_with(namespace.nspname::text, 'mintea_'))
+  ), source_sequences as (
+    select source.usable and pg_catalog.has_sequence_privilege(relation.oid, 'SELECT') as readable
+    from pg_catalog.pg_class relation
+    join source_schemas source on source.oid = relation.relnamespace
+    where relation.relkind = 'S'
   )
   select pg_catalog.to_regclass('auth.users') is not null as auth_present,
     pg_catalog.to_regclass('storage.buckets') is not null as buckets_present,
@@ -23,7 +31,9 @@ export const recoveryCatalogSql = `
     coalesce((select readable from source_tables where oid = pg_catalog.to_regclass('storage.buckets')), false)
       and coalesce((select readable from source_tables where oid = pg_catalog.to_regclass('storage.objects')), false)
       as storage_readable,
+    not exists (select from source_schemas where not usable) as source_schema_usage,
     not exists (select from source_tables where not readable) as source_tables_readable,
+    not exists (select from source_sequences where not readable) as source_sequences_readable,
     not exists (
       select from (values ('anon'), ('authenticated'), ('authenticator'), ('service_role'),
         ('supabase_auth_admin'), ('supabase_storage_admin')) as expected(name)
@@ -34,7 +44,8 @@ export const recoveryCatalogSql = `
 export const storageInventorySql = `
   select not pg_catalog.row_security_active('storage.buckets'::regclass)
       and not pg_catalog.row_security_active('storage.objects'::regclass) as storage_unfiltered,
-    exists (select from storage.buckets) or exists (select from storage.objects) as storage_entries_present
+    exists (select from storage.buckets) as bucket_rows_present,
+    exists (select from storage.objects) as object_rows_present
 `;
 
 function runCli(args) {
@@ -58,7 +69,8 @@ function readInventoryFlags(run, sql, fields) {
 
 function checkRecoveryInventory(run, log, populated) {
   const inventory = readInventoryFlags(run, recoveryCatalogSql, [
-    'auth_present', 'buckets_present', 'objects_present', 'storage_readable', 'source_tables_readable', 'standard_roles_present',
+    'auth_present', 'buckets_present', 'objects_present', 'storage_readable',
+    'source_schema_usage', 'source_tables_readable', 'source_sequences_readable', 'standard_roles_present',
   ]);
   if (populated && !inventory.auth_present) throw new Error('Could not verify the hosted Auth recovery inventory.');
 
@@ -66,18 +78,30 @@ function checkRecoveryInventory(run, log, populated) {
     if (!inventory.buckets_present || !inventory.objects_present || !inventory.storage_readable) {
       throw new Error('The linked Storage inventory is incomplete or unreadable.');
     }
-    const storage = readInventoryFlags(run, storageInventorySql, ['storage_unfiltered', 'storage_entries_present']);
-    if (!storage.storage_unfiltered) throw new Error('The linked Storage inventory is incomplete or unreadable.');
-    log(storage.storage_entries_present
-      ? 'Storage catalogs contain entries. Verify bucket settings and the backing objects separately.'
-      : 'Storage catalogs appear empty. Confirm external Storage coverage separately.');
+    const storage = readInventoryFlags(run, storageInventorySql, ['storage_unfiltered', 'bucket_rows_present', 'object_rows_present']);
+    if (!storage.storage_unfiltered || (storage.object_rows_present && !storage.bucket_rows_present)) {
+      throw new Error('The linked Storage inventory is incomplete or unreadable.');
+    }
+    if (storage.object_rows_present) {
+      log('Storage catalogs contain entries. Verify bucket settings and the backing objects separately.');
+    } else if (storage.bucket_rows_present) {
+      log('Storage buckets are configured. The unfiltered object inventory is empty. Verify bucket settings and confirm external Storage coverage separately.');
+    } else {
+      log('Storage catalogs appear empty. Confirm external Storage coverage separately.');
+    }
   } else {
     log('Storage catalogs are absent. Confirm external Storage coverage separately.');
   }
 
+  log(inventory.source_schema_usage
+    ? 'The linked role has USAGE on the checked source schemas.'
+    : 'The linked role lacks USAGE on some checked source schemas. Verify export permissions separately.');
   log(inventory.source_tables_readable
     ? 'The linked role has unfiltered SELECT access to the checked source tables.'
     : 'The linked role lacks unfiltered SELECT access to some checked source tables. Verify export permissions separately.');
+  log(inventory.source_sequences_readable
+    ? 'The linked role has SELECT access to the checked source sequences.'
+    : 'The linked role lacks SELECT access to some checked source sequences. Verify export permissions separately.');
   log(inventory.standard_roles_present
     ? 'The expected API and service roles are present. Verify their grants and RLS on the restored database.'
     : 'Some expected API or service roles are absent. Verify roles, grants, and RLS on the restored database.');
