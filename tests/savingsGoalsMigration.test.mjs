@@ -958,9 +958,15 @@ function resolveContributionPlan(db, goal, plan, record, dueOn = plan.next_due_o
     [goal.household_id, goal.id, goal.revision, plan.id, dueOn, plan.amount_cents, record]).then(({ rows: [result] }) => result.recorded);
 }
 
+function checkPlannedDate(db, goal, plan, user = alice) {
+  return db.query('select check_savings_contribution_plan_occurrence($1, $2, $3, $4, $5, $6, $7) as outcome',
+    [user, goal.household_id, goal.id, goal.revision, plan.id, plan.next_due_on, plan.amount_cents])
+    .then(({ rows: [result] }) => result.outcome);
+}
+
 test('planned Undo requires the versioned read and exact due date while preserving the original decision', async () => {
   await withDatabase(async (db, households, old) => {
-    const [recorded, entry] = await asUser(db, alice, async () => {
+    const { recorded, entry, checkedPlan, checkedGoal } = await asUser(db, alice, async () => {
       const latest = () => db.query('select * from savings_goals where id = $1', [old.id]).then(({ rows: [goal] }) => goal);
       const decisions = () => db.query(`select due_on::text, amount_cents, contribution_id, resolved_at
         from savings_contribution_plan_entries where goal_id = $1 order by due_on`, [old.id]).then(({ rows }) => rows);
@@ -971,6 +977,10 @@ test('planned Undo requires the versioned read and exact due date while preservi
       await assert.rejects(reverseContribution(db, old, legacy), { code: '40001' });
 
       const feb = await readContributionPlan(db, old);
+      assert.equal(await checkPlannedDate(db, old, feb), 'open');
+      assert.equal(await checkPlannedDate(db, old, { ...feb, id: old.id }), 'changed');
+      await assert.rejects(checkPlannedDate(db, old, feb, bob), { code: '42501' });
+      await assert.rejects(checkPlannedDate(db, old, { ...feb, amount_cents: 0 }), { code: '22023' });
       assert.equal(feb.next_due_on, '2024-02-29');
       assert.equal(feb.recorded_count, 1);
       assert.equal(await resolveContributionPlan(db, old, feb, true), true);
@@ -978,6 +988,10 @@ test('planned Undo requires the versioned read and exact due date while preservi
       const recorded = await latest();
       assert.equal(recorded.revision, old.revision + 1);
       assert.equal(recorded.saved_cents, old.saved_cents + feb.amount_cents);
+      await assert.rejects(checkPlannedDate(db, old, feb), { code: '40001' });
+      assert.equal(await checkPlannedDate(db, recorded, feb), 'recorded');
+      assert.equal(await checkPlannedDate(db, recorded, { ...feb, amount_cents: feb.amount_cents + 1 }), 'changed');
+      assert.equal(await checkPlannedDate(db, recorded, { ...feb, id: old.id }), 'changed');
 
       const originalDecisions = await decisions();
       const [janDecision, febDecision] = originalDecisions;
@@ -1008,6 +1022,7 @@ test('planned Undo requires the versioned read and exact due date while preservi
       const undone = await latest();
       assert.equal(undone.revision, recorded.revision + 1);
       assert.equal(undone.saved_cents, old.saved_cents);
+      assert.equal(await checkPlannedDate(db, undone, feb), 'reversed');
       const activity = (await versionedActivity(db, undone)).find(({ id }) => id === entry.id);
       assert.ok(activity.reversed_at instanceof Date);
       assert.deepEqual(activity, { ...entry, reversed_at: activity.reversed_at, can_reverse: false });
@@ -1028,6 +1043,7 @@ test('planned Undo requires the versioned read and exact due date while preservi
 
       assert.equal(await resolveContributionPlan(db, undone, march, false), false);
       const skipped = await latest();
+      assert.equal(await checkPlannedDate(db, skipped, march), 'skipped');
       assert.equal(await resolveContributionPlan(db, undone, march, false), false);
       const [retainedJan, retainedFeb, marchDecision] = await decisions();
       assert.deepEqual([retainedJan, retainedFeb], originalDecisions);
@@ -1045,25 +1061,31 @@ test('planned Undo requires the versioned read and exact due date while preservi
       assert.ok(nextEntry);
       await saveContributionPlan(db, next, null, null, null);
       const stopped = await latest();
+      assert.equal(await checkPlannedDate(db, stopped, feb), 'reversed');
+      assert.equal(await checkPlannedDate(db, stopped, march), 'skipped');
+      assert.equal(await checkPlannedDate(db, stopped, april), 'recorded');
       await assert.rejects(reversePlannedContribution(db, next, nextEntry), { code: '40001' });
       await assert.rejects(saveContributionPlan(db, stopped, 'monthly', feb.amount_cents, feb.next_due_on), { code: '22023' });
       await assert.rejects(resolveContributionPlan(db, old, feb, true), { code: 'MT410' });
       assert.equal(await resolveContributionPlan(db, undone, march, false), false);
-      return [recorded, entry];
+      return { recorded, entry, checkedPlan: feb, checkedGoal: stopped };
     });
 
     await asUser(db, bob, async () => {
       assert.equal(recorded.household_id, households[alice]);
       assert.deepEqual(await contributionActivity(db, recorded), []);
       assert.deepEqual(await versionedActivity(db, recorded), []);
+      await assert.rejects(checkPlannedDate(db, checkedGoal, checkedPlan, bob), { code: '40001' });
       await assert.rejects(reversePlannedContribution(db, recorded, entry), { code: '40001' });
     });
     await asUser(db, carol, async () => {
+      await assert.rejects(checkPlannedDate(db, checkedGoal, checkedPlan, carol), { code: '42501' });
       await assert.rejects(reversePlannedContribution(db, recorded, entry), { code: '42501' });
     });
     await db.query("insert into auth.mfa_factors values ($1, 'verified')", [alice]);
     await asUser(db, alice, async () => {
       await assert.rejects(versionedActivity(db, recorded), { code: '42501' });
+      await assert.rejects(checkPlannedDate(db, checkedGoal, checkedPlan), { code: '42501' });
       await assert.rejects(reversePlannedContribution(db, recorded, entry), { code: '42501' });
     });
   }, (db) => asUser(db, alice, async () => {

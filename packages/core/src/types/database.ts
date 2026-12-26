@@ -2007,6 +2007,13 @@ export type Database = {
         };
         Returns: undefined;
       };
+      check_savings_contribution_plan_occurrence: {
+        Args: {
+          p_reader_id: string; p_household_id: string; p_goal_id: string; p_revision: number;
+          p_plan_id: string; p_due_on: string; p_amount_cents: number;
+        };
+        Returns: string;
+      };
       resolve_savings_contribution_plan_occurrence: {
         Args: {
           p_household_id: string; p_goal_id: string; p_revision: number;
