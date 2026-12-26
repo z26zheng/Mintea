@@ -320,6 +320,7 @@ const balanceHistoryExportDigest = migrationDigest('20261225081500_verify_balanc
 const manualCorrection = '20261224060000_reverse_private_goal_contribution.sql';
 const plannedCorrection = '20261226075000_reverse_planned_savings_contribution.sql';
 const versionedCorrection = '20261226170000_version_planned_contribution_undo.sql';
+const plannedOutcome = '20261226173000_check_planned_contribution_outcome.sql';
 const recurringSavingsMigration = '20261221015400_private_recurring_savings_contributions.sql';
 const savingsMonthDate = 'public.savings_contribution_month_date(date,date)';
 const savingsCanReverse = 'public.savings_contribution_can_reverse(public.savings_goals,public.savings_goal_contributions)';
@@ -665,6 +666,8 @@ export const releasedSchemaSql = `
     ) and exists (
       select 1 from supabase_migrations.schema_migrations where version = '20261226170000'
     ) and exists (
+      select 1 from supabase_migrations.schema_migrations where version = '20261226173000'
+    ) and exists (
       select 1 from pg_catalog.pg_attribute attribute
       where attribute.attrelid = to_regclass('public.savings_goal_contributions')
         and attribute.attname = 'reviewed_revision' and attribute.attnum > 0 and not attribute.attisdropped
@@ -700,6 +703,9 @@ export const releasedSchemaSql = `
           's', 'record'::regtype, '{i,i,i,t,t,t,t,t,t,t,t,t,t}'::"char"[],
           array['uuid', 'text', 'bigint', 'date', 'date', 'date', 'date', 'integer', 'integer', 'boolean']::regtype[],
           '${migrationDigest(plannedCorrection, 'read_savings_contribution_plan')}', true, false),
+        ('public.check_savings_contribution_plan_occurrence(uuid,uuid,uuid,integer,uuid,date,bigint)',
+          array['p_reader_id', 'p_household_id', 'p_goal_id', 'p_revision', 'p_plan_id', 'p_due_on', 'p_amount_cents'],
+          's', 'text'::regtype, null, null, '${migrationDigest(plannedOutcome, 'check_savings_contribution_plan_occurrence')}', true, false),
         ('public.resolve_savings_contribution_plan_occurrence(uuid,uuid,integer,uuid,date,bigint,boolean)',
           array['p_household_id', 'p_goal_id', 'p_revision', 'p_plan_id', 'p_due_on', 'p_amount_cents', 'p_record'],
           'v', 'boolean'::regtype, null, null, '${migrationDigest(plannedCorrection, 'resolve_savings_contribution_plan_occurrence')}', true, false),
@@ -729,6 +735,11 @@ export const releasedSchemaSql = `
         or has_function_privilege('anon', rpc.oid, 'EXECUTE')
         -- The original date helper retains compatible hosted defaults for the worker role.
         or (correction.signature <> '${savingsMonthDate}' and has_function_privilege('service_role', rpc.oid, 'EXECUTE'))
+        or (rpc.proname = 'check_savings_contribution_plan_occurrence' and exists (
+          select 1 from (values ('public.savings_goals'), ('public.savings_contribution_plans'),
+              ('public.savings_contribution_plan_entries'), ('public.savings_goal_contributions')) as required(relation)
+          where has_table_privilege(rpc.proowner, to_regclass(required.relation), 'SELECT') is not true
+        ))
         or exists (
           select 1 from (values
             ('list_savings_contribution_activity', '${savingsCanReverse}'),
@@ -737,6 +748,8 @@ export const releasedSchemaSql = `
             ('reverse_reviewed_savings_contribution', '${reverseSavingsV2}'),
             ('reverse_reviewed_savings_contribution_v2', '${savingsCanReverseV2}'),
             ('read_savings_contribution_plan', '${savingsMonthDate}'),
+            ('check_savings_contribution_plan_occurrence', 'public.current_savings_household_id()'),
+            ('check_savings_contribution_plan_occurrence', 'public.financial_mfa_authorized()'),
             ('resolve_savings_contribution_plan_occurrence', '${savingsMonthDate}')
           ) as dependency(caller, signature)
           where rpc.proname = dependency.caller

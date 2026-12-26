@@ -90,7 +90,7 @@ test('questions about getting a score lead to Help and journal tasks open Credit
   for (const native of [false, true]) {
     for (const query of ['get my credit score', 'Where can I find my credit score?', 'free credit score',
       'get a free credit score', 'check my credit score', 'How do I check my current credit score?',
-      'current credit score', 'my latest credit score']) {
+      'current credit score', 'my latest credit score', 'request my credit score', 'request a free VantageScore']) {
       assert.deepEqual(searchWorkspaceCommands(query, native)[0]?.href, { pathname: '/help', params: { topic: 'credit-score' } }, query);
     }
     for (const query of ['credit score reporting', 'export credit history', 'export my credit scores',

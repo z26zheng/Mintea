@@ -17,51 +17,90 @@ const requiredSql = `
   create table supabase_migrations.schema_migrations (version text, statements text[]);
 `;
 
+function readRuntime(db, database) {
+  return readRecoveryRuntime(async sql => {
+    // The fixture uses a newer PostgreSQL build than the operator tool allows.
+    sql = sql.replace("current_setting('server_version_num')::integer / 10000", '17');
+    if (database) sql = sql.replace('datname = current_database()', 'datname = $1');
+    return (await db.query(sql, database ? [database] : [])).rows;
+  });
+}
+
 test('runtime inventory verifies the effective gateway hook and global defaults without reading gateway values into JS', async () => {
   const db = new PGlite();
   try {
     await db.exec('create role authenticator; create role fixture_reader;');
     const [{ database, owner }] = (await db.query('select quote_ident(current_database()) as database, quote_ident(current_user) as owner')).rows;
-    const readRuntime = () => readRecoveryRuntime(async sql => {
-      // The manifest fixture uses a newer PostgreSQL build than the operator tool allows.
-      const syntheticSql = sql.replace("current_setting('server_version_num')::integer / 10000", '17');
-      const { rows } = await db.query(syntheticSql);
-      return rows;
-    });
-    const baseline = await readRuntime();
+    const baseline = await readRuntime(db);
     assert.equal(baseline.gateway_hook, 'absent');
     assert.equal(baseline.mfa_function_present, false);
     assert.deepEqual(baseline.global_default_acl, []);
 
     await db.exec(`alter database ${database} set pgrst.db_pre_request = '';
       alter role authenticator set pgrst.db_pre_request = 'public.enforce_financial_mfa';`);
-    const configured = await readRuntime();
+    const configured = await readRuntime(db);
     assert.equal(configured.gateway_hook, 'mintea_mfa');
     assert.equal(configured.mfa_function_present, false);
     await db.exec('create function public.enforce_financial_mfa() returns void language sql as $$ select null::void $$;');
-    assert.equal((await readRuntime()).mfa_function_present, true);
+    assert.equal((await readRuntime(db)).mfa_function_present, true);
 
     await db.exec(`alter role authenticator in database ${database} set pgrst.db_pre_request = '';`);
-    const overridden = await readRuntime();
+    const overridden = await readRuntime(db);
     assert.equal(overridden.gateway_hook, 'absent');
     assert.throws(() => assertRuntimeReady(configured, overridden), /PostgREST MFA pre-request hook/);
     await db.exec(`alter role authenticator in database ${database} reset pgrst.db_pre_request;
       alter database ${database} set pgrst.db_pre_request = 'private_fixture_setting';`);
-    const unsupported = await readRuntime();
+    const unsupported = await readRuntime(db);
     assert.equal(unsupported.gateway_hook, 'unsupported');
     assert.equal(JSON.stringify(unsupported).includes('private_fixture_setting'), false);
 
     await db.exec(`alter database ${database} reset pgrst.db_pre_request;
       alter default privileges in schema public grant insert on tables to fixture_reader;`);
-    assert.deepEqual((await readRuntime()).global_default_acl, []);
+    assert.deepEqual((await readRuntime(db)).global_default_acl, []);
     await db.exec(`alter default privileges grant select on tables to fixture_reader with grant option;
       alter default privileges revoke execute on functions from public, ${owner};`);
-    const changed = await readRuntime();
+    const changed = await readRuntime(db);
     assert.deepEqual(changed.global_default_acl.find(([, type]) => type === 'f')?.[2], []);
     const tableGrants = changed.global_default_acl.find(([, type]) => type === 'r')?.[2];
     assert.ok(tableGrants?.some(([, grantee, privilege, grantable]) =>
       grantee === 'fixture_reader' && privilege === 'SELECT' && grantable === true));
     assert.throws(() => assertRuntimeReady(configured, changed), /global default privileges/);
+  } finally {
+    await db.close();
+  }
+});
+
+test('database owner and effective ACL are compared independently of the database name', async () => {
+  const db = new PGlite();
+  try {
+    await db.exec('create role fixture_db_owner; create role fixture_db_reader;');
+    await db.exec('create database mintea_rehearsal template template0');
+    const [{ database }] = (await db.query('select quote_ident(current_database()) as database')).rows;
+    const baseline = await readRuntime(db);
+    const initialTarget = await readRuntime(db, 'mintea_rehearsal');
+    assertRuntimeReady(baseline, initialTarget);
+    assert.ok(baseline.database_acl.some(([, grantee, privilege]) => grantee === null && privilege === 'CONNECT'));
+
+    await db.exec(`grant connect on database ${database} to fixture_db_reader with grant option;
+      revoke connect on database ${database} from fixture_db_reader;`);
+    assertRuntimeReady(await readRuntime(db), initialTarget);
+
+    await db.exec('grant connect on database mintea_rehearsal to fixture_db_reader with grant option');
+    const granted = await readRuntime(db, 'mintea_rehearsal');
+    assert.ok(granted.database_acl.some(([, grantee, privilege, grantable]) =>
+      grantee === 'fixture_db_reader' && privilege === 'CONNECT' && grantable));
+    assert.throws(() => assertRuntimeReady(baseline, granted), /database privileges/);
+
+    await db.exec(`grant connect on database ${database} to fixture_db_reader;`);
+    const withoutGrantOption = await readRuntime(db);
+    assert.throws(() => assertRuntimeReady(withoutGrantOption, granted), /database privileges/);
+    await db.exec(`grant connect on database ${database} to fixture_db_reader with grant option;`);
+    assertRuntimeReady(await readRuntime(db), granted);
+
+    await db.exec('alter database mintea_rehearsal owner to fixture_db_owner');
+    const newOwner = await readRuntime(db, 'mintea_rehearsal');
+    assert.equal(newOwner.database_owner, 'fixture_db_owner');
+    assert.throws(() => assertRuntimeReady(granted, newOwner), /database ownership/);
   } finally {
     await db.close();
   }
@@ -81,6 +120,30 @@ async function capture(db, options) {
     await db.exec('rollback');
   }
 }
+
+test('covered schema default privileges affect the restored manifest but are not prerequisites', async () => {
+  const db = new PGlite();
+  try {
+    await db.exec(requiredSql + 'create role fixture_reader; create schema ignored_fixture;');
+    const emptyRuntime = await readRuntime(db);
+    const noDefaults = await capture(db);
+    await db.exec('alter default privileges in schema storage grant insert on tables to fixture_reader with grant option');
+    const withDefaults = await capture(db);
+    assertRuntimeReady(await readRuntime(db), emptyRuntime);
+    assert.throws(() => assertRecoveryManifestsMatch(withDefaults, noDefaults), /does not match/);
+
+    await db.exec('alter default privileges in schema storage revoke grant option for insert on tables from fixture_reader');
+    const withoutGrantOption = await capture(db);
+    assert.throws(() => assertRecoveryManifestsMatch(withDefaults, withoutGrantOption), /does not match/);
+    await db.exec('alter default privileges in schema ignored_fixture grant insert on tables to fixture_reader with grant option');
+    assertRecoveryManifestsMatch(withoutGrantOption, await capture(db));
+
+    await db.exec('alter default privileges in schema storage revoke insert on tables from fixture_reader');
+    assertRecoveryManifestsMatch(noDefaults, await capture(db));
+  } finally {
+    await db.close();
+  }
+});
 
 test('manifest compares all covered rows and normalized metadata independent of insert order and physical column slots', async () => {
   const source = new PGlite();

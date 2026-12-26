@@ -720,7 +720,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   const cards: Record<OverviewCard, ReactNode> = {
     trend: (
       <TrendPanel allowPreview={phoneOverview || landscapeChart} data={unavailable ? undefined : chart.data} summary={summary} currency={currency} currencies={currencies}
-        revealChart={landscapeChart ? revealChart : undefined}
+        revealChart={width < BREAKPOINTS.md || landscapeChart ? revealChart : undefined}
         onCurrency={choose} preset={preset} onPreset={setPreset}
         error={historyError}
         balancesStale={unavailable}

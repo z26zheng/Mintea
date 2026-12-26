@@ -18,6 +18,7 @@ import * as sample from '../apps/mintea/lib/sample.ts';
 import * as graph from '../apps/mintea/components/landing/sampleGraph.ts';
 import * as formKeyboard from '../apps/mintea/lib/formKeyboard.ts';
 import * as modalRouteFocus from '../apps/mintea/lib/modalRouteFocus.ts';
+import * as overviewLayout from '../apps/mintea/lib/overviewLayout.ts';
 import * as plot from '../apps/mintea/lib/plot.ts';
 import * as choiceKeyboard from '../apps/mintea/lib/choiceKeyboard.ts';
 import * as billCalendarView from '../apps/mintea/components/billCalendarView.ts';
@@ -31,6 +32,7 @@ import { reviewRemovedAccountsCommand, workspaceCommands } from '../apps/mintea/
 import { cashFlowBars } from '../apps/mintea/lib/overview.ts';
 import * as budget from '../packages/core/src/domain/budget.ts';
 import * as dates from '../packages/core/src/domain/dates.ts';
+import * as financialCharts from '../packages/core/src/domain/financialCharts.ts';
 import { creditBureaus, creditProtectionDirectory, creditReportSite, creditResources, creditScoreGuideSite } from '../packages/core/src/domain/creditJournal.ts';
 import * as money from '../packages/core/src/domain/money.ts';
 import * as planning from '../packages/core/src/domain/planning.ts';
@@ -3473,7 +3475,8 @@ test('welcome opens the sample and its exit dismisses back to welcome without au
   };
   const hosts = {
     '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
-    'react-native': { Image: empty, Pressable, ScrollView: pass, Text: pass, View: pass, Platform: { OS: 'ios' } },
+    'react-native': { Image: empty, Pressable, ScrollView: pass, Text: pass, View: pass, Platform: { OS: 'ios' },
+      useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1 }) },
     'react-native-safe-area-context': { SafeAreaView: pass },
     '../lib/theme': theme,
   };
@@ -3502,12 +3505,13 @@ test('welcome opens the sample and its exit dismisses back to welcome without au
     },
     '@mintea/core': { ...budget, ...dates, ...money, ...planning },
     '../lib/auth': { useAuth: unexpected },
-    '../lib/breakpoints': { useBreakpoint: () => ({ width: 390 }) },
+    '../lib/breakpoints': { BREAKPOINTS: { md: 768, lg: 1024 }, useBreakpoint: () => ({ width: 390 }) },
     '../lib/supabase': { isSupabaseConfigured: false },
     '../lib/sample': sample,
     '../lib/sampleBudget': sampleBudget,
     '../lib/formKeyboard': formKeyboard,
     '../lib/modalRouteFocus': modalRouteFocus,
+    '../lib/overviewLayout': overviewLayout,
     '../lib/samplePreviewNavigation': previewNavigation,
     '../lib/useInlineFocus': { inlineEscape: () => ({}) },
     '../components/BrandMark': { MinteaLockup: empty },
@@ -3597,7 +3601,8 @@ test('landing what-if results expose the same cents and goal dates that the samp
 
 let previewKey = 0;
 
-function webPreview(section, width = 320, { configured = true, signedIn = false, auth = {}, fontScale = 1, limit, fromLanding = false } = {}) {
+function webPreview(section, width = 320, { configured = true, signedIn = false, auth = {}, fontScale = 1, limit, fromLanding = false,
+  chart = false, height = 568 } = {}) {
   const params = section ? { section, ...(limit ? { limit } : {}) } : {};
   const entries = [{ name: 'preview', key: `preview-${++previewKey}`, params, slots: [], controls: new Map() }];
   if (fromLanding) entries.unshift({ name: 'index', key: 'landing', params: {}, slots: [], controls: new Map() });
@@ -3607,7 +3612,13 @@ function webPreview(section, width = 320, { configured = true, signedIn = false,
   const summaries = new Map();
   const focused = [];
   const frames = [];
+  const layouts = [];
+  const scrolls = [];
   const document = { activeElement: null, visibilityState: 'visible', querySelectorAll: () => [] };
+  let scrollOffset = 0;
+  const viewport = { measureInWindow: (done) => done(0, 56, width, height - 56) };
+  const scrollContent = { measureInWindow: (done) => done(0, 56 - scrollOffset, width, 1200) };
+  const panelScroll = { getNativeScrollRef: () => viewport, scrollTo: (options) => { scrolls.push(options); scrollOffset = options.y; } };
   let index = entries.length - 1;
   let lastPanel;
   let onFocus;
@@ -3650,6 +3661,7 @@ function webPreview(section, width = 320, { configured = true, signedIn = false,
     ownerDocument = document;
     closest() { return null; }
     getClientRects() { return [{}]; }
+    measureLayout(parent, done) { assert.equal(parent, scrollContent); done(0, 210, 144, 44); }
     scrollIntoView(options) { this.scrollOptions = options; }
     focus() { document.activeElement = this; focused.push(this.label); }
   }
@@ -3674,7 +3686,8 @@ function webPreview(section, width = 320, { configured = true, signedIn = false,
       const index = slot++;
       return current().slots[index] ??= { current: initial };
     },
-    useEffect: empty, useCallback: (callback) => callback, useMemo: (callback) => callback(), useSyncExternalStore: (_subscribe, read) => read(),
+    useEffect: empty, useLayoutEffect: (effect) => layouts.push(effect), useCallback: (callback) => callback,
+    useMemo: (callback) => callback(), useSyncExternalStore: (_subscribe, read) => read(),
     useId,
   };
   const platform = { OS: 'web' };
@@ -3689,8 +3702,10 @@ function webPreview(section, width = 320, { configured = true, signedIn = false,
   };
   const inline = loadRoute('lib/useInlineFocus.ts', { react, 'react-native': { Platform: platform } });
   const native = {
-    Platform: platform, Pressable: Button, ScrollView: pass, useWindowDimensions: () => ({ width, fontScale }),
-    View: ({ children, onKeyUp, role, accessibilityLabel, className, dataSet, 'aria-live': live, 'aria-labelledby': labelledBy }) => {
+    Platform: platform, Pressable: Button, useWindowDimensions: () => ({ width, height, fontScale }),
+    ScrollView: ({ ref, children }) => { if (ref) ref.current = panelScroll; return children; },
+    View: ({ children, ref, onKeyUp, role, accessibilityLabel, className, dataSet, 'aria-live': live, 'aria-labelledby': labelledBy }) => {
+      if (ref && role === 'main') ref.current = scrollContent;
       if (onKeyUp) keyboard = onKeyUp;
       return createElement(role === 'main' ? 'main' : 'div', {
         'aria-live': live, ...(accessibilityLabel === 'Try a change' ? { className, 'aria-label': accessibilityLabel } : {}),
@@ -3717,6 +3732,22 @@ function webPreview(section, width = 320, { configured = true, signedIn = false,
   const { ComingUp } = loadRoute('components/overview/Activity.tsx', {
     ...shared, '../../lib/theme': theme, '../ActivityGlyph': { ActivityGlyph: empty },
   });
+  const icons = { __esModule: true, default: empty };
+  const chartModules = { ...shared, '@mintea/core': { ...core, ...financialCharts }, '@expo/vector-icons/Ionicons': icons,
+    '../../lib/theme': theme, '../../lib/choiceKeyboard': choiceKeyboard };
+  const trend = chart ? loadRoute('components/overview/TrendPanel.tsx', {
+    ...chartModules, '../../lib/overviewLayout': overviewLayout,
+    '../../lib/useMotionAllowed': { useMotionAllowed: () => false },
+    './MonthlyCards': { LeafContours: empty }, '../accounts/FittedAccountBalance': { FittedAccountBalance: empty },
+    './TrendControls': loadRoute('components/overview/TrendControls.tsx', chartModules, { Node: Control, HTMLElement: Control }),
+    '../FinancialChart': { FinancialChart: ({ onOverviewAxisReady, chartType, height: plotHeight }) => {
+      onOverviewAxisReady?.({ measureLayout(parent, done) {
+        assert.equal(parent, scrollContent);
+        done(0, 460 + plotHeight, width - 32, 16);
+      } });
+      return `Financial plot ${chartType}`;
+    }, balancePointStatus: empty },
+  }, { document, requestAnimationFrame: (callback) => frames.push(callback), cancelAnimationFrame: empty }) : { TrendPanel: empty };
   const { default: Preview } = loadRoute('app/preview.tsx', {
     '../sample-preview.css': {},
     react, '@expo/vector-icons/Ionicons': { __esModule: true, default: empty }, 'react-native-safe-area-context': { SafeAreaView: pass },
@@ -3731,19 +3762,24 @@ function webPreview(section, width = 320, { configured = true, signedIn = false,
       },
       useFocusEffect: (effect) => onFocus.push(effect),
       useLocalSearchParams: () => current().params, useRouter: () => router, useRoute: current,
-      useNavigation: () => ({ getState: () => ({ routes: entries.slice(0, index + 1) }), setParams }),
+      useNavigation: () => {
+        const key = current().key;
+        return { getState: () => ({ routes: entries.slice(0, index + 1) }), setParams, isFocused: () => current().key === key };
+      },
     },
     '@mintea/core': core,
-    '../lib/auth': { useAuth: () => ({ session: signedIn ? {} : null, ...auth }) }, '../lib/breakpoints': { useBreakpoint: native.useWindowDimensions },
+    '../lib/auth': { useAuth: () => ({ session: signedIn ? {} : null, ...auth }) },
+    '../lib/breakpoints': { BREAKPOINTS: { md: 768, lg: 1024 }, useBreakpoint: native.useWindowDimensions },
     '../lib/supabase': { isSupabaseConfigured: configured }, '../lib/sample': sample, '../lib/useInlineFocus': inline,
     '../lib/sampleBudget': sampleBudget,
     '../lib/formKeyboard': formKeyboard,
     '../lib/modalRouteFocus': modalRouteFocus,
+    '../lib/overviewLayout': overviewLayout,
     '../lib/samplePreviewNavigation': previewNavigation,
     '../lib/theme': theme, '../components/BrandMark': { MinteaMark: ({ size }) => 'Mark ' + size, MinteaLockup: () => 'Mintea' },
     '../components/ActivityGlyph': { ActivityGlyph: empty },
     '../components/overview/Activity': { Activity: empty, ComingUp },
-    '../components/overview/TrendPanel': { TrendPanel: empty },
+    '../components/overview/TrendPanel': trend,
     '../components/overview/MonthlyCards': {
       BudgetSnapshot: (props) => { summaries.set('budget', props); return null; },
       CashSnapshot: (props) => { summaries.set('report', props); return null; },
@@ -3753,7 +3789,7 @@ function webPreview(section, width = 320, { configured = true, signedIn = false,
     '../components/ui': { ...ui, Loading: () => 'Opening Mintea' },
   }, { document, HTMLElement: Control, requestAnimationFrame: (callback) => frames.push(callback), cancelAnimationFrame: empty });
   return {
-    actions, fields, focused, summaries, control,
+    actions, fields, focused, summaries, control, scrolls,
     active: () => document.activeElement,
     routeName: () => current().name,
     params: () => current().params,
@@ -3794,11 +3830,32 @@ function webPreview(section, width = 320, { configured = true, signedIn = false,
       const panel = JSON.stringify([current().key, current().params]);
       if (lastPanel !== panel) onFocus.forEach((effect) => effect());
       lastPanel = panel;
+      layouts.splice(0).forEach((effect) => effect());
       frames.splice(0).forEach((callback) => callback());
       return markup;
     },
   };
 }
+
+test('chart options in the demo reveal the changed plot at 320 × 568 and keep keyboard focus', () => {
+  const trigger = 'Chart options, Net worth';
+  for (const [width, height, expectedScrolls] of [[320, 568, [{ y: 80, animated: false }]], [1280, 900, []]]) {
+    const screen = webPreview('overview', width, { chart: true, height });
+    assert.match(screen.render(), /Financial plot line/);
+    screen.press(trigger);
+    screen.render();
+    screen.press('Bar chart');
+    assert.match(screen.render(), /Financial plot bar/);
+    assert.equal(screen.active(), screen.control(trigger));
+    assert.deepEqual(screen.scrolls, expectedScrolls);
+
+    screen.press(trigger);
+    screen.render();
+    screen.press('Bar chart');
+    screen.render();
+    assert.deepEqual(screen.scrolls, expectedScrolls);
+  }
+});
 
 test('sample overview cards navigate to detail summaries that leave navigation to the back controls', () => {
   for (const [page, hint, heading] of [

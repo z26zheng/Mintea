@@ -50,33 +50,64 @@ export function simplefinAccountLabel(account: SimplefinPreviewAccount, snapshot
   const { name, currency, transactions } = account;
   const count = transactions.length;
   const label = `${name} · ${currency} · ${count} posted ${count === 1 ? 'transaction' : 'transactions'}`;
-  // The position belongs to the full snapshot, even when some accounts are
-  // hidden from the list of eligible alternatives.
+  // Keep the same position wherever the account appears in this snapshot.
   const needsPosition = snapshot.accounts.some((other) => other !== account &&
     other.name === name && other.currency === currency && other.transactions.length === count);
   return needsPosition ? `${label} · Account ${snapshot.accounts.indexOf(account) + 1}` : label;
 }
 
-export function SimplefinStatementActions({ snapshot, account, currencies, disabled, onChange, onClear }: {
-  snapshot: SimplefinSnapshot; account: SimplefinPreviewAccount; currencies: readonly string[]; disabled: boolean;
-  onChange: (account: SimplefinPreviewAccount) => void; onClear: () => void;
+function simplefinAccountBalance(account: SimplefinPreviewAccount) {
+  return `${formatExactMoney(account.balanceCents, account.currency)} ${account.currency} balance as of ${formatFullDate(account.balanceDate)}`;
+}
+
+export function SimplefinStatementActions({ snapshot, account, destinations, disabled, onChange, onAddDestination, onClear }: {
+  snapshot: SimplefinSnapshot; account: SimplefinPreviewAccount; destinations: SimplefinDestinations; disabled: boolean;
+  onChange: (account: SimplefinPreviewAccount) => void;
+  onAddDestination: (preview: SimplefinDestinationPreview) => void;
+  onClear: () => void;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const alternativesControl = useRef<View>(null);
+  const addControls = useRef(new Map<SimplefinPreviewAccount, View>());
   if (!canStartActivity()) return <Button label="Clear SimpleFIN preview" variant="ghost" disabled={disabled} onPress={onClear} />;
-  const alternatives = snapshot.accounts.filter((candidate) => candidate !== account && candidate.transactions.length &&
-    candidate.transactions.length <= CSV_IMPORT_ROW_LIMIT && currencies.includes(candidate.currency));
+  const alternatives = snapshot.accounts.filter((candidate) => candidate !== account && candidate.reviewId &&
+    candidate.transactions.length > 0 && candidate.transactions.length <= CSV_IMPORT_ROW_LIMIT);
   return (
     <View className="gap-2">
+      <Text className={detail}>{simplefinAccountBalance(account)}</Text>
       <Text className={detail}>Import adds reviewed transactions only. Your account balance stays unchanged.</Text>
       {snapshot.warnings.includes('unsupported_currency') ? <Text className={detail}>{simplefinWarningCopy.unsupported_currency}</Text> : null}
       {snapshot.warnings.some((warning) => warning !== 'unsupported_currency') ?
         <Text className={detail}>SimpleFIN reported a problem. Some transactions or accounts may be missing.</Text> : null}
-      {alternatives.length ? <Button label={expanded ? 'Hide other accounts' : 'Review another SimpleFIN account'}
+      {alternatives.length ? <Button ref={alternativesControl} label={expanded ? 'Hide other accounts' : 'Review another SimpleFIN account'}
         variant="secondary" disabled={disabled} onPress={() => { if (canStartActivity()) setExpanded(!expanded); }} /> : null}
-      {expanded ? alternatives.map((candidate) => (
-        <Button key={snapshot.accounts.indexOf(candidate)} label={simplefinAccountLabel(candidate, snapshot)}
-          variant="secondary" disabled={disabled} onPress={() => { if (canStartActivity()) onChange(candidate); }} />
-      )) : null}
+      {expanded && destinations.state === 'ready' ? alternatives.map((candidate) => {
+        const label = simplefinAccountLabel(candidate, snapshot);
+        const balance = simplefinAccountBalance(candidate);
+        return (
+          <View key={snapshot.accounts.indexOf(candidate)} className="gap-2 rounded-lg border border-ink-200 p-3 dark:border-ink-700">
+            <Text className={balanceHeading}>{label}</Text>
+            <Text className={detail}>{balance}</Text>
+            {destinations.currencies.includes(candidate.currency)
+              ? <Button label="Review this account" accessibilityLabel={`Review ${label}. ${balance}`} variant="secondary"
+                disabled={disabled} onPress={() => { if (canStartActivity()) onChange(candidate); }} />
+              : <Button label={`Add a ${candidate.currency} manual account`} variant="secondary" disabled={disabled}
+                accessibilityLabel={`Add a ${candidate.currency} manual account for ${label}. ${balance}`}
+                ref={(node) => {
+                  if (node) addControls.current.set(candidate, node);
+                  else addControls.current.delete(candidate);
+                }}
+                onPress={() => {
+                  if (canStartActivity()) onAddDestination({ account: candidate, snapshot,
+                    getOpener: () => addControls.current.get(candidate) ?? alternativesControl.current ?? undefined });
+                }} />}
+          </View>
+        );
+      }) : null}
+      {expanded && destinations.state === 'unavailable' ? <ErrorNotice message="Could not verify destination accounts."
+        onRetry={disabled ? undefined : destinations.retry} /> : null}
+      {expanded && (destinations.state === 'loading' || destinations.state === 'refreshing') ?
+        <Text accessibilityLiveRegion="polite" className={detail}>Checking destination accounts…</Text> : null}
       <Button label="Clear SimpleFIN preview" variant="ghost" disabled={disabled} onPress={onClear} />
     </View>
   );
@@ -462,11 +493,12 @@ function ConnectionPanel({ client, scope, signal, isCurrent, disabled, onBusyCha
         </Text> : null}
         {snapshot.accounts.map((account, index) => {
           const label = simplefinAccountLabel(account, snapshot);
+          const balance = simplefinAccountBalance(account);
           const hasMatchingCurrency = destinationCurrencies.includes(account.currency);
           return (
             <View key={index} className="gap-2 rounded-lg border border-ink-200 p-3 dark:border-ink-700">
               <Text className={balanceHeading}>{label}</Text>
-              <Text className={detail}>{formatExactMoney(account.balanceCents, account.currency)} {account.currency} balance as of {formatFullDate(account.balanceDate)}</Text>
+              <Text className={detail}>{balance}</Text>
               {account.availableBalanceCents !== null && account.availableBalanceCents !== account.balanceCents ? <Text className={detail}>
                 {formatExactMoney(account.availableBalanceCents, account.currency)} available on that date
               </Text> : null}
@@ -474,7 +506,7 @@ function ConnectionPanel({ client, scope, signal, isCurrent, disabled, onBusyCha
                 ? <Text className={detail}>This account has too many transactions for one preview. Import a statement file for a shorter date range.</Text>
                 : <View className="gap-2">
                   {hasMatchingCurrency
-                    ? <Button label="Review this account" accessibilityLabel={`Review ${label}`} variant="secondary"
+                    ? <Button label="Review this account" accessibilityLabel={`Review ${label}. ${balance}`} variant="secondary"
                       disabled={stopped || !!forgetReview || !account.transactions.length}
                       onPress={() => {
                         const liveDestinations = current.current.destinations;
@@ -486,7 +518,7 @@ function ConnectionPanel({ client, scope, signal, isCurrent, disabled, onBusyCha
                     ref={(node) => {
                       if (node) previewOpeners.current.set(account, node);
                       else previewOpeners.current.delete(account);
-                    }} accessibilityLabel={`Add a ${account.currency} manual account for ${label}`}
+                    }} accessibilityLabel={`Add a ${account.currency} manual account for ${label}. ${balance}`}
                     accessibilityHint="Opens account setup in Import."
                     variant="secondary" disabled={stopped || !!forgetReview}
                     onPress={(event) => {

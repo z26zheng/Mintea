@@ -586,13 +586,17 @@ test('an old forget confirmation cannot run after the household changes', async 
   assert.equal(app.ui.buttons.has('Open SimpleFIN'), true);
 });
 
-test('same-name SimpleFIN choices have stable positions before and during review', async () => {
-  const excluded = { ...account, reviewId: '37b91110-6e0a-47aa-ba45-3757d4a3a11b', currency: 'EUR' };
+test('SimpleFIN switching shows source balances and can add a missing currency from the same preview', async () => {
+  const canadian = { ...account, reviewId: '37b91110-6e0a-47aa-ba45-3757d4a3a11b', currency: 'CAD' };
   const other = { ...account, reviewId: '7ef6f080-b196-4a64-bc4b-c7be07042d28', providerId: 'private account reference',
+    balanceCents: 9000, balanceDate: '2026-11-26',
     transactions: [{ ...account.transactions[0], description: 'Books' }] };
-  const app = harness(async (_name, { body }) => ok(body.action === 'read' ? {
-    ...status, snapshot: { accounts: [account, excluded, other], warnings: [], skippedPendingCount: 0 },
-  } : status));
+  const actions = [];
+  const app = harness(async (_name, { body }) => {
+    actions.push(body.action);
+    return ok(body.action === 'read' ? { ...status, refreshAfter: new Date(Date.now() + 60_000).toISOString(),
+      snapshot: { accounts: [account, canadian, other], warnings: [], skippedPendingCount: 0 } } : status);
+  });
   app.render();
   app.press('Open SimpleFIN');
   app.render();
@@ -603,20 +607,31 @@ test('same-name SimpleFIN choices have stable positions before and during review
   assert.match(app.ui.text.join(' '), /Fictional checking · USD · 1 posted transaction · Account 1/);
   assert.match(app.ui.text.join(' '), /Fictional checking · USD · 1 posted transaction · Account 3/);
   assert.doesNotMatch(app.ui.text.join(' '), /private account reference/);
-  app.press(`Review ${label} · Account 1`);
+  app.press(`Review ${label} · Account 1. 5000 USD balance as of 2026-11-27`);
   const [selected] = app.ui.chosen;
   assert.deepEqual(selected, account);
   const switched = [];
-  app.ui.statement = { snapshot: app.ui.chosenSnapshot, account: selected, currencies: ['USD'],
-    onChange: (entry) => switched.push(entry) };
+  const setups = [];
+  app.ui.statement = { snapshot: app.ui.chosenSnapshot, account: selected, destinations: { state: 'ready', currencies: ['USD'] },
+    onChange: (entry) => switched.push(entry), onAddDestination: (preview) => setups.push(preview) };
   app.render();
   app.press('Review another SimpleFIN account');
   app.render();
-  assert.equal(app.ui.buttons.has(`${label} · Account 2`), false);
-  app.press(`${label} · Account 3`);
+  assert.match(app.ui.text.join(' '), /5000 USD balance as of 2026-11-27/);
+  assert.match(app.ui.text.join(' '), /9000 USD balance as of 2026-11-26/);
+  assert.doesNotMatch(app.ui.text.join(' '), /private account reference/);
+  const add = app.ui.buttons.get('Add a CAD manual account');
+  const opener = {};
+  add.ref(opener);
+  add.onPress();
+  assert.equal(setups[0].getOpener(), opener);
+  assert.equal(setups[0].account, app.ui.chosenSnapshot.accounts[1]);
+  assert.equal(setups[0].snapshot, app.ui.chosenSnapshot);
+  app.press(`Review ${label} · Account 3. 9000 USD balance as of 2026-11-26`);
   assert.equal(switched[0], app.ui.chosenSnapshot.accounts[2]);
   assert.equal(switched[0].transactions[0].description, 'Books');
   assert.equal(Object.hasOwn(switched[0], 'providerId'), false);
+  assert.deepEqual(actions, ['status', 'read']);
 });
 
 test('choosing a preview account hands off the normalized rows and clears the private panel', async () => {

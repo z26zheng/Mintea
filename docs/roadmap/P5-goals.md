@@ -201,6 +201,12 @@ Each confirmation resolves one date. Use **Review oldest due date** to
 record or skip each open date before changing the amount, frequency or first
 date. The database rechecks the reporting date when the edit arrives. After
 an interrupted change, use **Check current plan** before trying again.
+When a Record or Skip response is lost, keep the goal open. The
+[decision check](../../supabase/migrations/20261226173000_check_planned_contribution_outcome.sql)
+uses the original plan, due date and amount and the refreshed goal
+revision. It reports a recorded, skipped, undone or still open date
+without sending another decision. If the plan changed, review Goal
+activity before adding a deposit. A change of reader clears the check.
 Linking an account pauses reviews. Unlinking restores the open dates.
 **Stop plan** asks for confirmation before removing unreviewed and future
 dates. It preserves recorded contributions and past decisions.

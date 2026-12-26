@@ -328,14 +328,23 @@ test('a cancellation request opens only its verified schedule and stops showing 
   ui.result.subscriptionSavingsReady = true;
   ui.render().find('Button', 'Review bill requests').onPress();
   const request = { bill_id: subscription.id, kind: 'cancel', status: 'closed',
+    schedule_review_revision: subscription.plan.updated_at,
     resolution: { action: 'confirmed_cancelled', date: '2026-12-22' } };
   const history = () => ui.render().find('AssistedBillHistory');
-  assert.equal(history().cancellationSchedules.renewableBillIds.has(subscription.id), true);
+  assert.equal(history().scheduleReviews.renewableBillIds.has(subscription.id), true);
   assert.equal(history().titleFor(subscription.id), subscription.name);
   assert.equal(history().canReviewSchedule({ ...request, bill_id: 'gone' }), false);
+  assert.equal(history().canReviewSchedule({ ...request, schedule_review_revision: null }), false);
+
+  const changed = { ...subscription, name: 'Another service', plan: { ...subscription.plan, updated_at: 'revised' } };
+  ui.data.tracked = [changed];
+  assert.equal(history().canReviewSchedule(request), false);
+  history().reviewSchedule(request);
+  assert.equal(ui.render().find('BillCancellationDialog'), undefined);
+  ui.data.tracked = [subscription];
 
   ui.result.isRefreshing = true;
-  assert.equal(history().cancellationSchedules, undefined);
+  assert.equal(history().scheduleReviews, undefined);
   assert.equal(history().titleFor(subscription.id), undefined);
   assert.equal(history().canReviewSchedule(request), false);
   history().reviewSchedule(request);
@@ -361,6 +370,7 @@ test('an accepted monthly quote reviews the actual quarterly schedule before off
   let writes = 0;
   ui.result.change = async () => { writes++; };
   const request = { id: 'accepted', revision: 6, bill_id: subscription.id, kind: 'negotiate', status: 'closed', currency: 'USD',
+    schedule_review_revision: subscription.plan.updated_at,
     provider: { name: 'Lake Internet' }, resolution: { action: 'confirmed_offer', date: '2026-12-19' },
     result: { type: 'quote', intro_cents: 2000, intro_months: 3, monthly_cents: 4000, setup_cents: 1000, exit_cents: 500,
       commitment_months: 12, renewal: 'month_to_month', service: 'same', verified_terms: true, expires_on: '2026-12-20' } };
@@ -370,6 +380,7 @@ test('an accepted monthly quote reviews the actual quarterly schedule before off
   const editor = () => ui.render().find('BillEditor');
   assert.equal(history().canReviewSchedule({ ...request, bill_id: 'other' }), false);
   assert.equal(history().canReviewSchedule({ ...request, result: null }), false);
+  assert.equal(history().canReviewSchedule({ ...request, schedule_review_revision: undefined }), false);
   assert.equal(history().canReviewSchedule(request), true);
   history().reviewSchedule(request);
   assert.equal(editor(), undefined);
@@ -399,15 +410,12 @@ test('an accepted monthly quote reviews the actual quarterly schedule before off
   ui.render().find('Button', 'Back to accepted offer').onPress();
   assert.equal(offer().changed, true);
   offer().onClose();
+  assert.equal(history().canReviewSchedule(request), false);
   history().reviewSchedule(request);
-  assert.equal(offer().plan.currency, 'CAD');
-  assert.equal(offer().currency, 'USD');
-  offer().onEdit();
-  offer().onCompare();
+  assert.equal(offer(), undefined);
   assert.equal(editor(), undefined);
   assert.equal(ui.render().find('BillSavingsDialog'), undefined);
 
-  offer().onClose();
   ui.data.tracked = [subscription];
   ui.data.bills = [subscription];
   for (const unsupported of [{ renewal: 'ends' }, { service: 'reduced' }]) {
@@ -438,6 +446,7 @@ test('a confirmed request keeps cancellation recovery and final charge available
     ui.result.checkCancellationStatus = async () => { reads++; return updated.plan; };
     ui.render().find('Button', 'Review bill requests').onPress();
     ui.render().find('AssistedBillHistory').reviewSchedule({ bill_id: subscription.id, kind: 'cancel', status: 'closed',
+      schedule_review_revision: subscription.plan.updated_at,
       resolution: { action: 'confirmed_cancelled', date } });
     const editor = () => ui.render().find('BillCancellationDialog');
     editor().onRecord(date);
@@ -453,6 +462,37 @@ test('a confirmed request keeps cancellation recovery and final charge available
     assert.equal(writes, 1);
     assert.equal(reads, Number(lostReply));
   }
+});
+
+test('a lost concierge cancellation save cannot be retried on a different schedule revision', async () => {
+  const subscription = { ...bill, nextTrackedDue: '2026-12-23',
+    plan: { ...plan, classification: 'subscription', cadence: 'monthly', user_id: 'reader', household_id: 'home' } };
+  const ui = workspace({ bills: [subscription], hasBillFollowUp: true, historyStatus: 'ready' });
+  const changed = { ...subscription, plan: { ...subscription.plan, updated_at: 'new' } };
+  const date = '2026-12-22';
+  let writes = 0;
+  ui.result.subscriptionSavingsReady = true;
+  ui.result.change = async () => {
+    writes++;
+    throw new Error('Synthetic lost confirmation');
+  };
+  ui.result.checkCancellationStatus = async () => changed.plan;
+  ui.render().find('Button', 'Review bill requests').onPress();
+  ui.render().find('AssistedBillHistory').reviewSchedule({
+    bill_id: subscription.id, schedule_review_revision: subscription.plan.updated_at, kind: 'cancel', status: 'closed',
+    resolution: { action: 'confirmed_cancelled', date },
+  });
+  const editor = () => ui.render().find('BillCancellationDialog');
+  editor().onRecord(date);
+  await new Promise(setImmediate);
+  assert.equal(editor().recovery, 'unconfirmed');
+  ui.data.tracked = [changed];
+  editor().onCheckStatus();
+  await new Promise(setImmediate);
+  assert.equal(editor().recovery, 'unavailable');
+  assert.equal(editor().onReviewAgain, undefined);
+  assert.equal(editor().onReload, undefined);
+  assert.equal(writes, 1);
 });
 
 test('a private posted-payment review is available from Upcoming and Manage and never outlives its scope', () => {

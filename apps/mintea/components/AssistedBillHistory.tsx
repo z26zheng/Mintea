@@ -148,15 +148,23 @@ function caseSummary(item: AssistedBillCase, name: string | undefined, now: Date
   };
 }
 
-const currentScheduleNotice = 'Provider cancellation recorded. Review the Mintea schedule.';
-type RequestSummary = ReturnType<typeof caseSummary> & { distinction?: string; scheduleReview?: boolean };
+type RequestSummary = ReturnType<typeof caseSummary> & { distinction?: string; scheduleReview?: string };
+type ScheduleTitle = (billId: string, revision?: string) => string | undefined;
 
-function requestHistoryRows(items: AssistedBillCase[], titleFor: (billId: string) => string | undefined, now: Date,
-  schedules?: CancellationSchedules) {
+function requestScheduleTitle(item: AssistedBillCase, titleFor: ScheduleTitle) {
+  if (!item.bill_id) return;
+  if (!scheduleReviewBillId(item)) return titleFor(item.bill_id);
+  return item.schedule_review_revision ? titleFor(item.bill_id, item.schedule_review_revision) : undefined;
+}
+
+function requestHistoryRows(items: AssistedBillCase[], titleFor: ScheduleTitle, now: Date,
+  schedules?: AssistedBillSchedules) {
   const groups = new Map<string, RequestSummary[]>();
   const rows = items.map((entry) => {
-    const summary: RequestSummary = caseSummary(entry, entry.bill_id ? titleFor(entry.bill_id) : undefined, now);
-    summary.scheduleReview = needsCancellationSchedule(entry, schedules);
+    const summary: RequestSummary = caseSummary(entry, requestScheduleTitle(entry, titleFor), now);
+    if (needsScheduleReview(entry, schedules)) summary.scheduleReview = entry.kind === 'cancel'
+      ? 'Provider cancellation recorded. Review the Mintea schedule.'
+      : 'Offer acceptance recorded. Review the Mintea schedule.';
     const signature = JSON.stringify([summary.title, summary.name, summary.status, summary.date]);
     const group = groups.get(signature);
     if (group) group.push(summary);
@@ -189,7 +197,7 @@ function CaseSummary({ summary }: { summary: RequestSummary }) {
       <Text className={strong}>{summary.title}</Text>
       {summary.name ? <Text className={detail}>{summary.name}</Text> : null}
       <Text className={detail}>{[summary.status, summary.date, summary.distinction].filter(Boolean).join(' · ')}</Text>
-      {summary.scheduleReview ? <Text className="text-sm font-medium text-mint-800 dark:text-mint-300">{currentScheduleNotice}</Text> : null}
+      {summary.scheduleReview ? <Text className="text-sm font-medium text-mint-800 dark:text-mint-300">{summary.scheduleReview}</Text> : null}
     </View>
   );
 }
@@ -241,7 +249,11 @@ function isConfirmationDay(date: string, days: ReturnType<typeof confirmationDay
   return Boolean(days && isValidIsoDate(date) && date >= days.min && date <= days.max);
 }
 
-type CancellationSchedules = { scope: string; renewableBillIds: ReadonlySet<string> };
+type AssistedBillSchedules = {
+  scope: string;
+  billRevisions: ReadonlyMap<string, string>;
+  renewableBillIds: ReadonlySet<string>;
+};
 
 export function canReviewAssistedCancellation(bill: VisibleBill, scope: { userId: string; householdId: string }) {
   const plan = bill.plan;
@@ -250,29 +262,34 @@ export function canReviewAssistedCancellation(bill: VisibleBill, scope: { userId
     [bill.nextTrackedDue, bill.scheduledStartBeyondWindow].some((day) => day && isValidIsoDate(day));
 }
 
-function cancellationScheduleId(item: AssistedBillCase) {
+function scheduleReviewBillId(item: AssistedBillCase) {
   const date = item.resolution?.date;
-  return item.kind === 'cancel' && item.status === 'closed' && item.resolution?.action === 'confirmed_cancelled' &&
-    date && isValidIsoDate(date) && date >= '1900-01-01' ? item.bill_id : null;
+  if (item.status !== 'closed' || !date || !isValidIsoDate(date)) return null;
+  if (item.kind === 'cancel' && item.resolution?.action === 'confirmed_cancelled' && date >= '1900-01-01') return item.bill_id;
+  return item.kind === 'negotiate' && item.resolution?.action === 'confirmed_offer' &&
+    item.result?.type === 'quote' && item.result.verified_terms === true ? item.bill_id : null;
 }
 
-function needsCancellationSchedule(item: AssistedBillCase, schedules?: CancellationSchedules) {
-  const id = cancellationScheduleId(item);
-  return Boolean(id && schedules?.renewableBillIds.has(id));
+function needsScheduleReview(item: AssistedBillCase, schedules?: AssistedBillSchedules) {
+  const id = scheduleReviewBillId(item);
+  if (!id || !item.schedule_review_revision || !schedules) return false;
+  return schedules.billRevisions.get(id) === item.schedule_review_revision &&
+    (item.kind === 'negotiate' || schedules.renewableBillIds.has(id));
 }
 
-function scheduleQueryKey(schedules?: CancellationSchedules) {
-  return schedules ? [schedules.scope, ...[...schedules.renewableBillIds].sort()] : [];
+function scheduleQueryKey(schedules?: AssistedBillSchedules) {
+  return schedules ? [schedules.scope, [...schedules.billRevisions].sort(([left], [right]) => left.localeCompare(right)),
+    [...schedules.renewableBillIds].sort()] : [];
 }
 
-function needsFollowUp(item: AssistedBillCase, now: number, schedules?: CancellationSchedules) {
+function needsFollowUp(item: AssistedBillCase, now: number, schedules?: AssistedBillSchedules) {
   if (item.status === 'ready') return true;
   const open = item.status === 'queued' || item.status === 'working';
   return (open && (item.service_paused === true || !item.authorized || Date.parse(item.expires_at) <= now)) ||
-    needsCancellationSchedule(item, schedules);
+    needsScheduleReview(item, schedules);
 }
 
-export function useAssistedBillFollowUp(active: boolean, schedules?: CancellationSchedules) {
+export function useAssistedBillFollowUp(active: boolean, schedules?: AssistedBillSchedules) {
   const { client, session, queryViewer, mfaStatus, isCurrentSession } = useAuth();
   const canCheck = active && mfaStatus === 'ready' && Boolean(queryViewer && queryViewer === session?.user.id);
   const query = useQuery({
@@ -316,7 +333,7 @@ export function useAssistedBillFollowUp(active: boolean, schedules?: Cancellatio
 }
 
 export function AssistedBillHistory({ initialId, initialFollowUp = false, close, titleFor, canReviewSchedule, reviewSchedule,
-  cancellationSchedules, refreshSchedules, visible = true, backLabel, notice, browseBills }: {
+  scheduleReviews, refreshSchedules, visible = true, backLabel, notice, browseBills }: {
   initialId?: string | undefined;
   initialFollowUp?: boolean | undefined;
   visible?: boolean;
@@ -324,10 +341,10 @@ export function AssistedBillHistory({ initialId, initialFollowUp = false, close,
   notice?: string | null;
   browseBills?: (() => void) | undefined;
   close: () => void;
-  titleFor: (billId: string) => string | undefined;
+  titleFor: ScheduleTitle;
   canReviewSchedule: (item: AssistedBillCase) => boolean;
   reviewSchedule: (item: AssistedBillCase) => void;
-  cancellationSchedules?: CancellationSchedules | undefined;
+  scheduleReviews?: AssistedBillSchedules | undefined;
   refreshSchedules?: (() => void) | undefined;
 }) {
   const { client, session, queryViewer, mfaStatus, isCurrentSession } = useAuth();
@@ -367,7 +384,7 @@ export function AssistedBillHistory({ initialId, initialFollowUp = false, close,
   // Filter after loading the server pages so pagination and row identity stay stable.
   const verifiedHistory = visible && Boolean(owner) && history.isSuccess && history.isFetchedAfterMount &&
     !history.isError && !history.isPaused && !history.isPlaceholderData;
-  const verifiedSchedules = verifiedHistory && !history.isFetching ? cancellationSchedules : undefined;
+  const verifiedSchedules = verifiedHistory && !history.isFetching ? scheduleReviews : undefined;
   const rows = requestHistoryRows(owner ? history.data?.pages.flat() ?? [] : [], titleFor, summaryTime, verifiedSchedules);
   const followUps = verifiedHistory ? rows.filter(({ entry }) => needsFollowUp(entry, summaryTime.getTime(), verifiedSchedules)) : [];
   const olderCursor = findOlderFollowUps && onlyFollowUp && !selectedId && verifiedHistory && !followUps.length && history.hasNextPage
@@ -435,7 +452,8 @@ export function AssistedBillHistory({ initialId, initialFollowUp = false, close,
   });
   const checkedDetail = owner && detailQuery.data?.id === selectedId ? detailQuery.data : null;
   const item = checkedDetail && (!listed || checkedDetail.revision > listed.entry.revision) ? checkedDetail : listed?.entry;
-  const selectedSummary = item && (item === listed?.entry ? listed.summary : caseSummary(item, item.bill_id ? titleFor(item.bill_id) : undefined, summaryTime));
+  const selectedSummary = item && (item === listed?.entry
+    ? listed.summary : caseSummary(item, requestScheduleTitle(item, titleFor), summaryTime));
   const detailError = unlisted && detailQuery.isError;
   const terminal = item ? isTerminal(item) : false;
   const currentConfirmation = item && !terminal && confirmation?.review.caseId === item.id &&
@@ -469,16 +487,14 @@ export function AssistedBillHistory({ initialId, initialFollowUp = false, close,
     ? detailQuery.isSuccess && detailQuery.isFetchedAfterMount && !detailQuery.isFetching &&
       !detailQuery.isError && !detailQuery.isPaused && !detailQuery.isPlaceholderData
     : verifiedHistory && !history.isFetching);
-  const scheduleCandidate = item && (cancellationScheduleId(item) ||
-    (item.status === 'closed' && item.resolution?.action === 'confirmed_offer' && item.bill_id));
-  const cancellationReady = item && needsCancellationSchedule(item, cancellationSchedules);
-  const scheduleToReview = item && requestChecked && terminal &&
-    (cancellationReady || item.resolution?.action === 'confirmed_offer') && canReviewSchedule(item) ? item : null;
+  const scheduleCandidate = item && scheduleReviewBillId(item);
+  const scheduleToReview = item && requestChecked && needsScheduleReview(item, scheduleReviews) && canReviewSchedule(item) ? item : null;
   const currentScheduleReview = useRef<{ item: AssistedBillCase; open: typeof reviewSchedule } | null>(null);
   currentScheduleReview.current = scheduleToReview ? { item: scheduleToReview, open: reviewSchedule } : null;
-  const unknownSchedules = Boolean(visible && owner && refreshSchedules && !cancellationSchedules &&
-    ((requestChecked && scheduleCandidate) ||
-      (verifiedHistory && !selectedId && onlyFollowUp && rows.some(({ entry }) => cancellationScheduleId(entry)))));
+  const unknownSchedules = Boolean(visible && owner && refreshSchedules && !scheduleReviews &&
+    ((requestChecked && scheduleCandidate && item?.schedule_review_revision) ||
+      (verifiedHistory && !selectedId && onlyFollowUp &&
+        rows.some(({ entry }) => entry.schedule_review_revision && scheduleReviewBillId(entry)))));
   const listTitle = onlyFollowUp ? 'Bill requests needing review' : 'Bill requests';
   const backToList = onlyFollowUp ? 'Back to requests needing review' : 'Back to all requests';
 
@@ -661,7 +677,7 @@ export function AssistedBillHistory({ initialId, initialFollowUp = false, close,
             <Pressable key={entry.id} ref={entry.id === returnId ? requestRow : undefined}
               accessibilityRole="button"
               accessibilityLabel={[summary.title, summary.name, summary.status, summary.date, summary.distinction,
-                summary.scheduleReview ? currentScheduleNotice : undefined].filter(Boolean).join(', ')}
+                summary.scheduleReview].filter(Boolean).join(', ')}
               className={`min-h-14 flex-row items-center gap-3 ${panel} ${focus}`}
               onPress={() => openCase(entry.id)}>
               <CaseSummary summary={summary} />
@@ -757,13 +773,15 @@ export function AssistedBillHistory({ initialId, initialFollowUp = false, close,
           ) : null}
           {scheduleToReview ? (
             <View className={`${panel} items-start`}>
-              {cancellationReady ? <Text className={detail}>The provider outcome is recorded. Review the effective date before changing your Mintea schedule.</Text> : null}
-              <Button label={cancellationReady ? 'Review Mintea subscription schedule' : 'Review accepted offer'}
+              {scheduleToReview.kind === 'cancel' ? <Text className={detail}>The provider outcome is recorded. Review the effective date before changing your Mintea schedule.</Text> : null}
+              <Button label={scheduleToReview.kind === 'cancel' ? 'Review Mintea subscription schedule' : 'Review accepted offer'}
                 variant="secondary" onPress={() => {
                   const current = currentScheduleReview.current;
                   if (current?.item.id === item.id && current.item.revision === item.revision && isCurrentSession()) current.open(current.item);
                 }} />
             </View>
+          ) : requestChecked && scheduleCandidate && !unknownSchedules ? (
+            <Text className={detail}>This provider outcome is in your history. Open Bills to review your current schedule separately.</Text>
           ) : null}
           <View className={panel}>
             <Text accessibilityRole="header" aria-level={3} className={strong}>Request history</Text>

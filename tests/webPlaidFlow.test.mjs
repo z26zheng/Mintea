@@ -47,7 +47,7 @@ const flowModule = compile('lib/useWebPlaidFlow.ts');
 const returnModule = compile('components/PlaidBankReturn.web.tsx');
 const failureModule = compile('components/PlaidLinkFailure.tsx');
 
-function returnFixture({ support = {}, openMail = async () => {} } = {}) {
+function returnFixture({ support = {}, openMail = async () => {}, platform = 'web' } = {}) {
   const routes = [];
   const received = [];
   const checks = [];
@@ -116,7 +116,7 @@ function returnFixture({ support = {}, openMail = async () => {} } = {}) {
       useSyncExternalStore: (_subscribe, read) => { hookIndex++; return read(); },
     },
     'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
-    'react-native': { Linking: { openURL: openMail }, Platform: { OS: 'web' }, Text: 'Text', View: 'View' },
+    'react-native': { Linking: { openURL: openMail }, Platform: { OS: platform }, Text: 'Text', View: 'View' },
     'expo-constants': { default: {} },
     'expo-router': { useIsFocused: () => true, useRouter: () => ({ replace: (route) => routes.push(route) }) },
     '../lib/bankConnectionNavigation': { bankConnectionsHref, simplefinAccessLabel, simplefinImportHref,
@@ -130,7 +130,7 @@ function returnFixture({ support = {}, openMail = async () => {} } = {}) {
     '../lib/useWebPlaidFlow': { useWebPlaidFlow: () => flow },
     './ui': { Button: 'Button', Card: 'Card', Screen: 'Screen' },
   };
-  const { BankCoverageRequest, PlaidStatementHelp, SimplefinBankOption } = failureModule(modules, {}, {});
+  const { BankCoverageRequest, PlaidLinkFailure, PlaidStatementHelp, SimplefinBankOption } = failureModule(modules, {}, {});
   const { PlaidBankReturn } = returnModule({ ...modules, './PlaidLinkFailure': { BankCoverageRequest, SimplefinBankOption } }, {}, {});
   function render(component = PlaidBankReturn) {
     hookIndex = 0;
@@ -156,7 +156,9 @@ function returnFixture({ support = {}, openMail = async () => {} } = {}) {
     flow.error = 'This bank connection expired or was already used.';
     return render();
   }
-  return { render, statementHelp: () => render(PlaidStatementHelp), flow, routes, checks, received, expire, beginAttempt, clearIntent: () => clearIntent,
+  return { render, statementHelp: () => render(PlaidStatementHelp),
+    linkFailure: (props) => render(() => PlaidLinkFailure({ message: 'Fictional institution unavailable.', preferImport: true, ...props })),
+    flow, routes, checks, received, expire, beginAttempt, clearIntent: () => clearIntent,
     changeScope(householdId = flow.householdId) { scope = createScope(); flow.householdId = householdId; } };
 }
 
@@ -200,6 +202,26 @@ test('missing-bank help keeps free import and hides email when the support conta
     assert.ok(actions.has('Import a statement'));
     assert.equal(actions.has(coverageLabel), false);
     assert.deepEqual(selectable, []);
+  }
+});
+
+test('default native Plaid fallbacks offer SimpleFIN management after free statement import', () => {
+  for (const platform of ['ios', 'android']) {
+    const { statementHelp, linkFailure, routes } = returnFixture({ platform });
+    const label = 'Manage SimpleFIN connection';
+    const opener = {};
+    statementHelp().actions.get('Can’t find your bank?').onPress();
+    const help = statementHelp();
+    assert.deepEqual([...help.actions.keys()], ['Can’t find your bank?', 'Import a statement', label]);
+    assert.match(help.copy, /import it for free.*availability for browser setup/);
+    help.actions.get(label).onPress({ currentTarget: opener });
+
+    const failure = linkFailure();
+    assert.deepEqual([...failure.actions.keys()], ['Import statements', 'Record activity', label]);
+    assert.match(failure.copy, /File imports are free.*availability for browser setup/);
+    failure.actions.get(label).onPress({ currentTarget: opener });
+    assert.deepEqual(routes.map(([href, target]) => [href, target]), [[simplefinImportHref, opener], [simplefinImportHref, opener]]);
+    assert.deepEqual([...linkFailure({ reviewConnections: true }).actions.keys()], ['Review bank connections']);
   }
 });
 

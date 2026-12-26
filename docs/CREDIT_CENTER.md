@@ -13,10 +13,11 @@ credit history. A credit score comes from a separate source.
 [AnnualCreditReport.com](https://www.annualcreditreport.com/)
 
 Choose **How to find your score** in Credit center, even if private history
-failed to load. Search for “check my credit score for free” or “free FICO
-score” to open the same Help article. “Review my credit report” opens the
-official report guide, while “record a credit report review date” opens
-your private journal. Both guides are also available when signed out.
+failed to load. Search for “request my credit score”, “check my credit score
+for free” or “free FICO score” to open the same Help article. “Request my
+credit report” or “review my credit report” opens the official report guide.
+“Record a credit report review date” opens your private journal. Both guides
+are also available when signed out.
 Search for “freeze my credit” or “dispute a credit report” for the bureau
 options in Credit center. “Dispute a card charge” opens the separate issuer
 guidance. Mintea does not submit disputes or place freezes.
@@ -128,7 +129,7 @@ An approved tester can open the fictional report flow from Credit center. It sta
 | Consent | The Sandbox shows the provider’s standard authorization separately from the explanation of the fictional test. Consent applies to the reviewed test mode and bureau. Changing the bureau clears consent. If your test mode changes, review the new terms before continuing. The local simulation has no SMS action. |
 | Verify | A challenge lasts at most five minutes and allows up to five attempts. The local code is `000000`. Spinwheel sends a real text to the approved test number and presents its [End User Agreement](https://spinwheel.io/legal/end-user-agreement) before sending. |
 | Request | The server reserves the pull before calling the provider. There is at most one request per 24 hours, including when the response is lost. Refresh reads the same request. It never initiates another pull. |
-| Review | A verified summary can include a score, report date, factors and aggregate counts. It stays separate from manually saved scores. Mintea can fetch a PDF when the verified provider profile lists exactly one full report and it matches the selected bureau. The PDF request allows 30 seconds for both provider calls. The 45-second action limit includes a final grant check and local access verification before download or sharing. Leaving the screen, locking the device or losing the session interrupts preparation. A remote change after the last server response can race the handoff. An exported copy survives withdrawal. |
+| Review | A verified summary can include a score, the provider’s file timestamp, factors and aggregate counts. It stays separate from manually saved scores. **Save available test PDF** fetches the file Spinwheel has available when the verified provider profile lists exactly one full report matching the selected bureau. The PDF request allows 30 seconds for both provider calls. The 45-second action limit includes a final grant check and local access verification before download or sharing. Leaving the screen, locking the device or losing the session interrupts preparation. A remote change after the last server response can race the handoff. An exported copy survives withdrawal. |
 | Exit | Leaving the screen clears the visible file and codes. Choose **Revoke and close test access** to end the grant. If cleanup remains pending, use **Finish cleanup**. An open connection holds account deletion. |
 
 If a test request loses its reply, choose **Refresh session status** and
@@ -137,6 +138,12 @@ starting a second pull. A [partial provider profile](https://docs.spinwheel.io/r
 may contain an older score even when the file is frozen. Mintea withholds
 the score and PDF for a partial profile. A complete verified report can
 still show its summary if the score or its date is missing.
+
+Read and PDF operations use the existing request. The file’s created or
+updated date describes provider file activity. The separate **Score as of**
+date shows the date attached to the score. A complete profile can include
+an older file or score, and the PDF can reflect a provider update after
+you open the summary.
 
 The client clears a report if it cannot reverify access, including after a withdrawal on another tab. The server sends private, non-cacheable responses. It persists consent, workflow and temporary provider identifiers. It does not add full files, codes, account numbers or scores from a provider to the manual journal. See the [request handler](../supabase/functions/credit-report/run.ts) and [provider adapter](../supabase/functions/credit-report/spinwheel.ts).
 
@@ -167,8 +174,11 @@ deno run --no-lock --node-modules-dir=none \
   --allow-net=127.0.0.1:54321 scripts/credit-cleanup.ts
 ```
 
-- The command reports aggregate counts. One pass checks up to 20 eligible connections and honors retry delays. Arrange regular cleanup and monitor outstanding work before enabling any provider tests. A missed run delays deletion. No recurring infrastructure is created by the command.
-- Exit 1 means the pass could not be verified. Exit 2 means a case needs provider evidence. Decide from `open`, `retryScheduled` and `awaitingProviderEvidence` whether more work remains. A successful HTTP response alone does not clear the backlog.
+- The command reports aggregate counts. One pass checks up to 20 eligible connections and honors retry delays. The operator schedules each run.
+- The 15-minute expiry closes Mintea access. Remote removal still depends on successful cleanup. Account deletion remains on hold while the temporary connection is unresolved. Keep Sandbox disabled until a monitored cleanup schedule and an operator escalation path are in place.
+- Append `--check` after `scripts/credit-cleanup.ts` to read aggregate cleanup counts with the same two credentials. The check uses GET, queries the existing database summary, and works without provider credentials. It leaves provider connections, retention and the queue untouched. An older worker rejects the check without running a pass.
+- `open` counts cases that already need cleanup. `retryScheduled` counts cases waiting for a future retry. `awaitingProviderEvidence` counts unresolved cases that need confirmation from the provider. The latter two counts can overlap. The check omits active sessions that do not yet need cleanup and cannot identify exactly which cases are overdue, ready to run or leased. Verify credentials, provider availability and cleanup cadence separately before enabling tests.
+- Exit 1 means the check or pass could not be verified. Exit 2 means a case needs provider evidence. For `--check`, exit 3 means the queue still has open cases and exit 0 means it has none. A mutating pass can exit 0 with work remaining. Use the returned counts to decide whether to follow up.
 - An authorized operator can inspect `credit_report_cleanup_review()` privately. A lost creation response or an isolated 404 cannot prove a connection never existed. Obtain affirmative provider evidence that creation cannot complete later before using `confirm_credit_report_provider_absence` with the matching owner, consent and unique evidence reference. Keep original evidence in an approved private system. Never manually clear a deletion hold.
 - Resolved consent metadata becomes eligible for deletion in a cleanup run once removal is more than 30 days old. Expired, unresolved records become eligible for minimization once the authorization is more than 30 days old. Cleanup retains the information needed to resolve outstanding work and processes up to 200 records of each type per pass. Manual scores and review dates follow the user's edits and account deletion. [Retention rules](../supabase/migrations/20261222120200_credit_report_recovery.sql)
 

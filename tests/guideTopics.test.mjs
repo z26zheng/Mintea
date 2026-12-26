@@ -221,7 +221,8 @@ test('public Help separates finding a score from getting an official report and 
 test('Help and Search separate scores, official reports and recorded dates in everyday questions', () => {
   for (const [topic, queries] of [
     ['credit-score', ['get my free credit score', 'What is my credit score?', 'check my credit score for free',
-      'where can I get my FICO score?', 'show me my VantageScore', 'how do I find my free Vantage Score?']],
+      'where can I get my FICO score?', 'show me my VantageScore', 'how do I find my free Vantage Score?',
+      'request my credit score', 'where can I request a free FICO score?']],
     ['free-credit-reports', ['review my credit report', 'show my free credit report', 'get my credit reports for free',
       'where can I view my credit reports?', 'get a copy of my credit report',
       'get a free copy of my credit report', 'request a copy of my free credit report',

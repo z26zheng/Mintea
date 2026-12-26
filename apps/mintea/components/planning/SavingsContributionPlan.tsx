@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, typ
 import { Pressable, Text, View } from 'react-native';
 import { onlineManager, skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  findRecentSavingsContribution, formatBudgetAmount, formatFullDate, formatMoney, isCashFlowDate, isPlanningAmount, isSavingsSyncUnavailable,
+  checkSavingsContributionOccurrence, findRecentSavingsContribution, formatBudgetAmount, formatFullDate, formatMoney, isCashFlowDate, isPlanningAmount, isSavingsSyncUnavailable,
   profileQuery, readSavingsContributionPlan, RECENT_SAVINGS_CONTRIBUTION_MS, reportingTimestampFormatter,
   resolveSavingsContributionOccurrence, saveSavingsContributionPlan, SavingsContributionReviewChanged,
   syncedSavingsGoalsKey, tryToIsoDateInTimeZone, type EditableSavingsGoal, type SavingsContributionCadence,
@@ -44,6 +44,17 @@ const planReadFailed = 'Couldn’t check the current contribution plan. Try agai
 const writeUnconfirmed = 'Couldn’t confirm this change. Check the current plan before trying again.';
 const staleReview = 'This goal or reporting date changed. Check the current plan.';
 const editDue = 'Record or skip the due contributions before changing the plan.';
+
+function decisionNotice(occurrence: SavingsContributionOccurrence, outcome: Awaited<ReturnType<typeof checkSavingsContributionOccurrence>>) {
+  const label = `${formatMoney(occurrence.amountCents)} due ${formatFullDate(occurrence.dueOn)}`;
+  switch (outcome) {
+    case 'recorded': return `${label} was recorded. Open Goal activity to review it.`;
+    case 'skipped': return `${label} was skipped. No deposit was added for this date.`;
+    case 'reversed': return `${label} was recorded and later undone. The date stays resolved.`;
+    case 'open': return `${label} is still open. Review this date before recording or skipping it.`;
+    default: return `The plan changed. Check Goal activity for ${label} before adding another deposit.`;
+  }
+}
 
 function sameReader(a: ReviewScope, b: ReviewScope) {
   return a.sessionScope === b.sessionScope && a.userId === b.userId && a.householdId === b.householdId && a.id === b.id;
@@ -94,6 +105,7 @@ export function SavingsContributionPlan({ goal, revision, today, active, visible
   const reviewTrigger = useRef<View>(null);
   const checkTrigger = useRef<View>(null);
   const dueAttempt = useRef(0);
+  const pendingDue = useRef<{ scope: ReviewScope; occurrence: SavingsContributionOccurrence } | null>(null);
   const savingNow = useRef(false);
   const checkingNow = useRef(false);
   const returnFromCheck = useRef<ReviewScope>(null);
@@ -105,18 +117,20 @@ export function SavingsContributionPlan({ goal, revision, today, active, visible
   const [notice, setNotice] = useState<{ message: string; throughRevision?: number }>();
   const [error, setError] = useState('');
 
-  const workspace = useRef<{ id: string; householdId: string; sessionScope: object }>(null);
-  useEffect(() => {
-    if (!householdId) return;
+  const workspace = useRef<{ id: string; householdId?: string; userId?: string; sessionScope: object }>(null);
+  useLayoutEffect(() => {
     const previous = workspace.current;
-    workspace.current = { id: goal.id, householdId, sessionScope };
-    if (!previous || (previous.id === goal.id && previous.householdId === householdId && previous.sessionScope === sessionScope)) return;
+    const sameSession = previous?.sessionScope === sessionScope && previous.userId === userId && previous.id === goal.id;
+    if (sameSession && (!householdId || previous.householdId === householdId)) return;
+    workspace.current = { id: goal.id, householdId, userId, sessionScope };
+    if (!previous) return;
+    pendingDue.current = null;
     setReview(undefined);
     setPlanDraft(undefined);
     setNotice(undefined);
     setError('');
     setNeedsCheck(false);
-  }, [goal.id, householdId, sessionScope]);
+  }, [goal.id, householdId, userId, sessionScope]);
 
   useEffect(() => {
     if (!active) setReview(undefined);
@@ -237,8 +251,9 @@ export function SavingsContributionPlan({ goal, revision, today, active, visible
     if (!expected || !currentReader(expected)?.canUsePlan || !isOnline() || checkingNow.current) return;
     checkingNow.current = true;
     setChecking(true);
+    const pending = pendingDue.current;
     try {
-      await withRequestDeadline(async (signal) => {
+      const checked = await withRequestDeadline(async (signal) => {
         requireCalendar();
         await queryClient.invalidateQueries({ queryKey: goalsKey }, { throwOnError: true });
         const latest = currentReader(expected);
@@ -256,8 +271,20 @@ export function SavingsContributionPlan({ goal, revision, today, active, visible
         const verified = currentReader(expected);
         if (!verified?.scope || !sameCalendar(expected, verified.scope) || next.reportingDate !== expected.today ||
             signal.aborted || !isOnline()) throw new Error(planReadFailed);
+        if (!pending || !sameReader(pending.scope, expected)) return;
+        requireCalendar();
+        const outcome = await checkSavingsContributionOccurrence(client, nextScope, pending.occurrence, signal);
+        const complete = currentReader(expected);
+        if (!complete?.scope || !sameCalendar(expected, complete.scope) || pendingDue.current !== pending ||
+            signal.aborted || !isOnline() || queryClient.getQueryData<SyncedSavingsGoal[]>(goalsKey)
+              ?.find(({ id }) => id === expected.id)?.revision !== nextScope.revision) throw new Error(planReadFailed);
+        return { message: decisionNotice(pending.occurrence, outcome), throughRevision: nextScope.revision };
       }, planReadFailed, 20_000);
       if (currentReader(expected)) {
+        if (checked) {
+          pendingDue.current = null;
+          setNotice(checked);
+        }
         returnFromCheck.current = typeof document !== 'undefined' && (returnToReview ||
           (!!checkTrigger.current && document.activeElement === (checkTrigger.current as unknown))) ? expected : null;
         setNeedsCheck(false);
@@ -323,8 +350,11 @@ export function SavingsContributionPlan({ goal, revision, today, active, visible
         setNotice({ message: `The ${formatMoney(amountCents)} contribution for ${formatFullDate(dueOn)} was already undone. The planned date stays resolved.` });
         await refresh(true);
       } else {
-        setError(code === '40001' || code === '22023' || code === '42501' || code === '55000'
-          ? (cause as Error).message : writeUnconfirmed);
+        const rejected = code === '40001' || code === '22023' || code === '42501' || code === '55000';
+        if (change.kind === 'due' && !rejected) {
+          pendingDue.current = { scope: selected.scope, occurrence: change.occurrence };
+          setError('Couldn’t confirm this contribution. Check the current plan to see what happened to this date.');
+        } else setError(rejected ? (cause as Error).message : writeUnconfirmed);
       }
     } finally {
       savingNow.current = false;

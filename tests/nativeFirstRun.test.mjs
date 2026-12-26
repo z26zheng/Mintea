@@ -94,7 +94,8 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
       }
     };
   }
-  const button = ({ label, accessibilityLabel, children, onPress, disabled, accessibilityRole, accessibilityState }) => {
+  const button = ({ label, accessibilityLabel, children, onPress, disabled, accessibilityRole, accessibilityState, ref, loading }) => {
+    if (ref && label) ref.current = { focus: () => { if (!disabled && !loading) focus.push(label); } };
     actions.set(label ?? accessibilityLabel ?? children?.props?.children, { onPress, disabled, accessibilityRole, accessibilityState });
     return children ?? label;
   };
@@ -1195,16 +1196,75 @@ test('canceling a pending native provider return opens a signed-out welcome rout
   assert.deepEqual(home.calls, []);
 });
 
+test('web Cancel restores focus to Google and makes the email form available during a stalled launch', async () => {
+  for (const familySwitch of [false, true]) {
+    const first = Promise.withResolvers();
+    const second = Promise.withResolvers();
+    const replies = [first, second];
+    const requests = [];
+    let cancellations = 0;
+    const invite = 'd'.repeat(64);
+    const screen = view('app/(auth)/sign-in.tsx', {
+      platform: 'web', width: 320, height: 530,
+      params: familySwitch ? { resume: 'family-switch', status: 'switch-account' } : {},
+      auth: {
+        familySwitch: familySwitch ? { token: invite, pasted: true } : null,
+        cancelWebSignIn: () => { cancellations++; },
+        signInWithProvider: (provider, token, switching, review, signal) => {
+          requests.push({ provider, token, switching, review, signal });
+          return replies.shift().promise;
+        },
+      },
+    });
+    screen.render();
+    const label = familySwitch ? 'Choose a Google account' : 'Continue with Google';
+    screen.fields.get('Email address').onChangeText('reader@example.test');
+    const old = screen.actions.get(label).onPress();
+    assert.match(screen.render(), /Opening Google…/);
+    assert.equal(screen.actions.get('Forgot your password?').disabled, true);
+    const cancel = screen.actions.get('Cancel sign-in').onPress;
+    cancel();
+    assert.equal(requests[0].signal.aborted, true);
+    assert.equal(cancellations, 1);
+    assert.match(screen.render(), /Sign-in canceled/);
+    assert.deepEqual(screen.focus, [label]);
+    assert.equal(screen.actions.get('Cancel sign-in'), undefined);
+    assert.equal(screen.actions.get('Forgot your password?').disabled, false);
+    assert.equal(screen.fields.get('Email address').value, 'reader@example.test');
+    assert.equal(screen.fields.get('Email address').editable, true);
+    assert.deepEqual(screen.calls, []);
+
+    const retry = screen.actions.get(label).onPress();
+    cancel();
+    const { signal, ...request } = requests[1];
+    assert.deepEqual(request, { provider: 'google', token: null, switching: familySwitch, review: familySwitch ? true : undefined });
+    assert.equal(signal.aborted, false);
+    assert.equal(cancellations, 1);
+    first.reject(new AuthActionError('Abandoned provider response'));
+    await old;
+    assert.doesNotMatch(screen.render(), /Abandoned provider response/);
+    assert.equal(screen.fields.get('Email address').editable, false);
+    second.resolve(false);
+    await retry;
+    screen.render();
+    assert.equal(screen.actions.get('Sign in').disabled, false);
+  }
+});
+
 test('web sign-in cancels Google on blur and ignores a late result after refocus', async () => {
   const first = Promise.withResolvers();
   const second = Promise.withResolvers();
   const requests = [first, second];
   let cancellations = 0;
+  const signals = [];
   const screen = view('app/(auth)/sign-in.tsx', {
     platform: 'web',
     auth: {
       cancelWebSignIn: () => { cancellations++; },
-      signInWithProvider: () => requests.shift().promise,
+      signInWithProvider: (_provider, _invite, _switching, _review, signal) => {
+        signals.push(signal);
+        return requests.shift().promise;
+      },
     },
   });
   screen.render();
@@ -1215,10 +1275,12 @@ test('web sign-in cancels Google on blur and ignores a late result after refocus
 
   screen.blurCurrentRoute();
   assert.equal(cancellations, 1);
+  assert.equal(signals[0].aborted, true);
   screen.render();
   screen.focusCurrentRoute();
   assert.equal(screen.actions.get('Sign in').disabled, false);
   const newAction = screen.actions.get('Continue with Google').onPress();
+  assert.equal(signals[1].aborted, false);
 
   first.reject(new AuthActionError('Abandoned provider response'));
   await oldAction;
@@ -1229,6 +1291,26 @@ test('web sign-in cancels Google on blur and ignores a late result after refocus
   await newAction;
   screen.render();
   assert.equal(screen.actions.get('Sign in').disabled, false);
+});
+
+test('web sign-in becomes usable again when Back restores the Google launch page', async () => {
+  let signal;
+  let cancellations = 0;
+  const screen = view('app/(auth)/sign-in.tsx', { platform: 'web', auth: {
+    cancelWebSignIn: () => { cancellations++; },
+    signInWithProvider: async (_provider, _invite, _switching, _review, current) => { signal = current; },
+  } });
+  screen.render();
+  screen.focusCurrentRoute();
+  await screen.actions.get('Continue with Google').onPress();
+  assert.match(screen.render(), /Opening Google…/);
+  for (const hide of screen.browserListeners.get('pagehide')) hide({ persisted: true });
+  assert.equal(signal.aborted, true);
+  assert.equal(cancellations, 0);
+  for (const show of screen.browserListeners.get('pageshow')) show({ persisted: true });
+  assert.equal(cancellations, 1);
+  assert.doesNotMatch(screen.render(), /Opening Google…/);
+  assert.equal(screen.fields.get('Email address').editable, true);
 });
 
 test('leaving password sign-in clears the password and aborts the pending action', async () => {
@@ -2176,11 +2258,8 @@ test('returning from password help keeps account switching and the provider pick
     assert.equal(providerCalls.length, 1);
     const [provider, invite, switching, review, signal] = providerCalls[0];
     assert.deepEqual([provider, invite, switching, review], [platform === 'ios' ? 'apple' : 'google', invitation, true, undefined]);
-    if (platform === 'web') assert.equal(signal, undefined);
-    else {
-      assert.ok(signal instanceof AbortSignal);
-      assert.equal(signal.aborted, false);
-    }
+    assert.ok(signal instanceof AbortSignal);
+    assert.equal(signal.aborted, false);
   }
 });
 

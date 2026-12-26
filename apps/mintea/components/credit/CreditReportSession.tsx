@@ -18,6 +18,7 @@ import { CreditOptions, detail, emphasis, OfficialLink, ring, Section } from './
 
 type Report = {
   bureau: CreditSource; model: 'VANTAGE_SCORE_4_0'; score: number | null; asOf: string | null; reportedOn: string;
+  fileDateKind?: 'created' | 'updated';
   inquiries: number | null; bankruptcies: number | null; secured: number | null; unsecured: number | null; factors: string[];
 };
 type Action = 'status' | 'connect' | 'verify' | 'pull' | 'read' | 'pdf' | 'revoke';
@@ -30,15 +31,18 @@ const pdfDownloadTimeoutMs = 30_000;
 const pdfHandoffTimeoutMs = 12_000;
 const pdfActionTimeoutMs = pdfDownloadTimeoutMs + pdfHandoffTimeoutMs + 3_000;
 
-function Summary({ report }: { report: Report }) {
+function Summary({ report, sample }: { report: Report; sample: boolean }) {
+  const fileDateLabel = sample ? 'Sample date' : report.fileDateKind === 'created' ? 'Provider file created'
+    : report.fileDateKind === 'updated' ? 'Provider file updated' : 'Provider file timestamp';
   return (
     <View className="gap-3 rounded-2xl bg-ink-50 p-4 dark:bg-ink-800">
       <Text accessibilityRole="header" aria-level={3} className={emphasis}>{report.bureau} · Test report</Text>
-      <Text className={detail}>Report dated {formatFullDate(report.reportedOn)}</Text>
+      <Text className={detail}>{`${fileDateLabel} ${formatFullDate(report.reportedOn)}`}</Text>
+      {!sample ? <Text className={detail}>Spinwheel made this file available under your existing test request. The file may contain older credit information.</Text> : null}
       {report.score && report.asOf ? <View className="gap-0.5">
         <Text className="text-[42px] font-semibold tracking-tight text-ink-900 tabular-nums dark:text-ink-50">{report.score}</Text>
-        <Text className={detail}>VantageScore 4.0 · {formatFullDate(report.asOf)}</Text>
-      </View> : <Text className={detail}>This report has no score.</Text>}
+        <Text className={detail}>{`VantageScore 4.0 · Score as of ${formatFullDate(report.asOf)}`}</Text>
+      </View> : <Text className={detail}>A dated VantageScore 4.0 is unavailable for this file.</Text>}
       {report.factors.map((factor, index) => <Text key={index} className={detail}>• {factor}</Text>)}
       {[['Secured debts', report.secured], ['Unsecured debts', report.unsecured],
         ['Inquiries', report.inquiries], ['Bankruptcies', report.bankruptcies]].map(([label, value]) => (
@@ -410,10 +414,10 @@ export function CreditReportSession({ viewer, reveal }: { viewer: string; reveal
       {active && (status.phase === 'requested' || status.phase === 'available') ? (
         report ? (
           <>
-            <Summary report={report} />
+            <Summary report={report} sample={sample} />
             {!sample ? <>
-              <Text className={detail}>A saved PDF includes the full test file. Closing this session won’t remove downloaded copies.</Text>
-              <Button label="Save full test report" variant="secondary" loading={busy === 'pdf'}
+              <Text className={detail}>The PDF contains the full file available under this request. It may reflect a later provider update. Any saved copy remains after this session closes.</Text>
+              <Button label="Save available test PDF" variant="secondary" loading={busy === 'pdf'}
                 disabled={!!busy || accountStatus !== 'ready'} onPress={() => void perform('pdf')} />
             </> : null}
           </>

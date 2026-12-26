@@ -65,6 +65,7 @@ const amountFormats: Array<{ value: CsvAmountFormat; label: string }> = [
   { value: 'decimal-point', label: 'Period (1.23)' },
   { value: 'decimal-comma', label: 'Comma (1,23)' },
 ];
+const formatGroupGap = 16;
 const detailText = 'max-w-full text-sm leading-5 text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere]';
 const sourceFieldLabels: Record<CsvSourceField, string> = {
   category: 'Categories', note: 'Notes', tag: 'Tags', reportExclusion: 'Report exclusions',
@@ -301,7 +302,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   }, [source, openSimplefinOnArrival]);
   const [bridge, setBridge] = useState<BridgePreview | null>(() => resumedBridge ? {
     account: resumedBridge.account, snapshot: resumedBridge.snapshot,
-    createdDestinationId: resumedBridge.accountId, submittedSourcePositions: new Map(),
+    createdDestinationId: resumedBridge.accountId, submittedSourcePositions: resumedBridge.submittedSourcePositions ?? new Map(),
   } : null);
   const liveBridge = useRef<SimplefinSnapshot | null>(bridge?.snapshot ?? null);
   const [bridgeEditor, setBridgeEditor] = useState<BridgeAccountEditor | null>(null);
@@ -424,9 +425,11 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     if (Platform.OS !== 'web' || typeof document === 'undefined' || document.activeElement === document.body ||
         document.activeElement?.matches('main,[inert] *,[aria-hidden="true"] *')) focus.request('destination');
   }, [focused, receipt, monitor, resumeFocus, routeKey, statementDestination]);
-  const { width, fontScale } = useWindowDimensions();
-  // Three equal desktop columns have less room than a wide phone.
-  const formatWidth = (width >= 1024 ? 290 : width - 74) / fontScale;
+  const { fontScale } = useWindowDimensions();
+  const [webTextScale, setWebTextScale] = useState(1);
+  const [formatGroupWidth, setFormatGroupWidth] = useState(0);
+  const [descriptionOptionsWidth, setDescriptionOptionsWidth] = useState(0);
+  const textScale = Math.max(1, fontScale, webTextScale);
 
   const destinations = useMemo(() => {
     const result = manualActivityAccounts(accounts.data ?? [], householdId, readerId);
@@ -635,6 +638,11 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     return () => { liveSuggestedAccount.current = undefined; };
   }, [suggestedAccount]);
   const fromMintea = header ? isMinteaTransactionExport(header) : false;
+  const formatGroups = fromMintea ? 2 : 3;
+  const formatColumnWidth = (formatGroupWidth - formatGroupGap * (formatGroups - 1)) / formatGroups / textScale;
+  const inlineFormat = formatColumnWidth >= 215;
+  const formatWidth = inlineFormat ? formatColumnWidth : formatGroupWidth / textScale;
+  const formatGroupClass = inlineFormat ? 'min-w-0 flex-1 gap-2' : 'min-w-0 gap-2';
   const suggestedSign = header && !fromMintea ? suggestedCsvAmountSign(header, columns) : undefined;
   const selectedAmountSign = bankStatement ? 'positive-inflow' : amountSign ?? suggestedSign?.sign;
   const needsSign = columns.amount !== undefined && !fromMintea &&
@@ -774,6 +782,25 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     : numberLines.size && !descriptionChoice ? 'Choose how to handle numbers in descriptions before previewing.'
     : descriptionChoice === 'skip-rows' && !parsed?.rows.length ? 'No rows left to preview. Choose another file or review the descriptions.'
     : null;
+  let statementNextStep: string | undefined;
+  if (source && !bridge && !plan && !profileUnavailable) {
+    if (multiSource && !sourceConfirmed) {
+      statementNextStep = 'Choose a source account from this file to continue.';
+    } else if (!selected && canChooseDestination) {
+      statementNextStep = destinationSetupHelp ? 'Add an account under Destination account to continue.'
+        : 'Choose where these transactions belong under Destination account.';
+    } else if (columnError) {
+      statementNextStep = 'Match the required columns under Statement format.';
+    } else if (selected && !sourceConfirmed) {
+      statementNextStep = appleCard ? 'Review and confirm the Apple Card statement.' : sourceAccounts
+        ? 'Choose the source account for these transactions.'
+        : 'Confirm this file under Source account to continue.';
+    } else if (canPreview) {
+      statementNextStep = 'Select Preview import to check for existing matches.';
+    } else if (selected && (parsed?.dateOrderAssumed || needsSign || parsed?.amountFormatAssumed)) {
+      statementNextStep = 'Finish checking the date and amount settings under Statement format.';
+    }
+  }
   const currentMapping = resolvedSourceValue === undefined ? undefined : mappings.get(resolvedSourceValue);
   const previousDestination = currentMapping?.destination;
   const reusableDestination = previousDestination && !selected ? destinationAccounts.find((account) =>
@@ -1025,7 +1052,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     });
     return () => cancelAnimationFrame(frame);
   }, [confirmingDiscard, isCurrentSession, navigation]);
-  const accountEditorBlocked = Boolean(bridgeEditor) || exitBusy || bridgeBusy || !!bridge || profileUnavailable || Boolean(exit.confirmation) || appleLocked;
+  const accountEditorBlocked = Boolean(bridgeEditor) || exitBusy || bridgeBusy || profileUnavailable || Boolean(exit.confirmation) || appleLocked;
 
   function stageSourceChange(change: SourceChange | null) {
     pendingSourceChange.current = change;
@@ -1056,23 +1083,35 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   }, [exit.confirmation, exit.confirmReset, focused, sourceChange]);
 
   function addManualAccount(opener: unknown = manualAccountTrigger.current, preview?: SimplefinDestinationPreview) {
-    if (activeRequest.current || accountEditorBlocked || appleSelectionLocked() || bridge || !navigation.isFocused() || !isCurrentSession()) return false;
+    if (activeRequest.current || accountEditorBlocked || appleSelectionLocked() || !navigation.isFocused() || !isCurrentSession()) return false;
     const access = monitor.getSnapshot();
     if (!scope || access.status !== 'ready' || access.revision !== revision) return false;
     if (activeBridgeEditor.current) return false;
     if (preview) {
-      const { account, snapshot } = preview;
-      const latest = latestBridgeDestinations.current;
-      if (source || latest.state !== 'ready' ||
-          !snapshot.accounts.includes(account) || !isManualAccountCurrency(account.currency) ||
-          !account.reviewId || !account.transactions.length || account.transactions.length > CSV_IMPORT_ROW_LIMIT) return false;
-      const editor = { ...preview, suggestion: {
-        currency: account.currency, originatingRoute: routeKey, viewer: readerId, householdId, revision, sessionScope,
-      } };
-      activeBridgeEditor.current = editor;
-      setBridgeEditor(editor);
+      const { account, snapshot, getOpener } = preview;
+      if (!snapshot.accounts.includes(account) || !isManualAccountCurrency(account.currency) || !account.reviewId ||
+          !account.transactions.length || account.transactions.length > CSV_IMPORT_ROW_LIMIT) return false;
+      function canOpenEditor() {
+        const latest = latestBridgeDestinations.current;
+        return !activeRequest.current && !activeBridgeEditor.current && !pendingSourceChange.current && bridgeAccessIsCurrent() &&
+          currentReview.current === reviewAttempt && latest.state === 'ready' && (bridge
+            ? liveBridge.current === snapshot && !latest.currencies.includes(account.currency)
+            : !source && !liveBridge.current);
+      }
+      if (!canOpenEditor()) return false;
+      function openEditor() {
+        if (!canOpenEditor()) return;
+        const editor = { account, snapshot, getOpener, suggestion: {
+          currency: account.currency, originatingRoute: routeKey, viewer: readerId, householdId, revision, sessionScope,
+        } };
+        activeBridgeEditor.current = editor;
+        setBridgeEditor(editor);
+      }
+      if (bridge) exit.confirmReset(openEditor);
+      else openEditor();
       return true;
     }
+    if (bridge) return false;
     receipt.rememberStatement(readerId, householdId, revision, scope, source ? {
       source, columns, showColumns, sourceValue, confirmedSingleAccount, formats, mappings, sessionScope,
     } : null);
@@ -1285,7 +1324,8 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     readReceipt?: (signal: AbortSignal) => Promise<string | undefined>) {
     if (!bridgeEditorIsCurrent(editor)) return;
     const controller = new AbortController();
-    const continuation = { ...editor.suggestion, accountId, account: editor.account, snapshot: editor.snapshot, release };
+    const continuation = { ...editor.suggestion, accountId, account: editor.account, snapshot: editor.snapshot,
+      submittedSourcePositions: bridge?.submittedSourcePositions, release };
     const clear = () => receipt.clearSimplefin(continuation);
     let reading = false;
     let stopVisibilityWatch: (() => void) | undefined;
@@ -1539,8 +1579,9 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   const reviewSourceName = bridgeLabel ?? sourceName;
   const bridgeActions = bridge ? (
     <SimplefinStatementActions key={source?.revision} snapshot={bridge.snapshot} account={bridge.account}
-      currencies={bridgeDestinationState.state === 'ready' ? bridgeDestinationState.currencies : []} disabled={busy || exitBusy || !!exit.confirmation}
+      destinations={bridgeDestinationState} disabled={busy || accountEditorBlocked}
       onChange={(next) => chooseBridgeAccount(next, bridge.snapshot)}
+      onAddDestination={(preview) => addManualAccount(undefined, preview)}
       onClear={() => {
         if (liveBridge.current !== bridge.snapshot) return;
         exit.confirmReset(() => { if (liveBridge.current === bridge.snapshot) clearBridge(false); });
@@ -1579,6 +1620,10 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   const importScreen = (
     <Screen scroll="form" maxWidth="5xl" className={bridgeEditor ? 'hidden' : undefined}
       header={<ModalHeader title="Import transactions" onClose={exit.close} closeDisabled={exitBusy} />}>
+      {Platform.OS === 'web' ? (
+        <View aria-hidden pointerEvents="none" className="absolute h-px w-4 opacity-0"
+          onLayout={({ nativeEvent }) => setWebTextScale(nativeEvent.layout.width / 16)} />
+      ) : null}
       {profileUnavailable ? (
         <View className="px-4 pt-5 md:px-7">
           <ErrorNotice message="Could not verify your household for this import." onRetry={retryProfile} />
@@ -1682,6 +1727,9 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                             : 'Choose a CSV (including Apple Card), OFX, QFX, QuickBooks Web Connect (.qbo) or CAMT.053 statement.')} />
                     </View>
                   </View>
+                  {statementNextStep ? (
+                    <Text role="status" accessibilityLiveRegion="polite" className={detailText}>{statementNextStep}</Text>
+                  ) : null}
                   {bridgeActions ?? <Button ref={pickerFocus} label={source ? 'Choose another file' : 'Choose statement file'} variant={source ? 'secondary' : 'primary'} onPress={chooseFile} loading={choosingFile} disabled={run.isPending || bridgeBusy} />}
                   {!source ? <SimplefinConnection disabled={!!bridgeEditor || exitBusy || profileUnavailable || !!exit.confirmation}
                     headingRef={simplefinHeading} openOnArrival={openSimplefinOnArrival}
@@ -1861,8 +1909,9 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                   </View>
                   {columnError ? <ErrorNotice message={columnError} /> : null}
                   {parsed && !parsed.fileProblem ? (
-                    <View className="gap-4 lg:flex-row">
-                      <View className="min-w-0 gap-2 lg:flex-1">
+                    <View onLayout={({ nativeEvent }) => setFormatGroupWidth(nativeEvent.layout.width)}
+                      className={inlineFormat ? 'flex-row' : 'gap-4'} style={inlineFormat ? { gap: formatGroupGap } : undefined}>
+                      <View className={formatGroupClass}>
                         <SectionHeading title="Date order" level={3} detail={parsed.dateOrderAssumed
                           ? 'Choose the order in your statement. 03/04 can mean March 4 or April 3.'
                           : undefined} />
@@ -1871,7 +1920,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                             if (value && (parsed.dateOrderAssumed || value !== parsed.dateOrder)) changeFormat({ dateOrder: value });
                           }} />
                       </View>
-                      <View className="min-w-0 gap-2 lg:flex-1">
+                      <View className={formatGroupClass}>
                         <SectionHeading title="Amount signs" level={3} detail={suggestedSign && !amountSign
                           ? `Using ${suggestedSign.source}’s format. Check the purchase and refund amounts before importing.`
                           : selectedAmountSign === 'direction-column'
@@ -1891,7 +1940,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                         )}
                       </View>
                       {!fromMintea ? (
-                        <View className="min-w-0 gap-2 lg:flex-1">
+                        <View className={formatGroupClass}>
                           <SectionHeading title="Decimal separator" level={3} detail={parsed.amountFormatAssumed
                             ? 'Choose the format used in this account’s amounts.' : undefined} />
                           <SegmentedControl columns={formatWidth < 215 ? 1 : undefined} options={amountFormats} value={parsed.amountFormatAssumed ? '' : parsed.amountFormat ?? ''}
@@ -1943,19 +1992,21 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                       <Text className={detailText}>
                         These rows may contain account or reference numbers, including in the bank’s original description. This screen hides most digits.
                       </Text>
-                      <SegmentedControl<DescriptionChoice | ''> columns={formatWidth < 275 ? 1 : undefined}
-                        options={[{ value: 'skip-rows', label: 'Skip flagged rows' }, { value: 'full-text', label: 'Keep full text' }]}
-                        value={descriptionChoice ?? ''} disabled={busy || appleLocked} onChange={(value) => {
-                          if (!value || value === descriptionChoice || appleSelectionLocked() || activeRequest.current ||
-                              currentReview.current !== reviewAttempt) return;
-                          if (appleSelectionKey && value === 'skip-rows') {
-                            updateAppleSelection(new Set([...(appleExcluded ?? []), ...numberLines]));
-                            return;
-                          }
-                          invalidateCurrentOutcome();
-                          resetPreview();
-                          setNumberChoice({ key: setupKey, value });
-                        }} />
+                      <View onLayout={({ nativeEvent }) => setDescriptionOptionsWidth(nativeEvent.layout.width)}>
+                        <SegmentedControl<DescriptionChoice | ''> columns={descriptionOptionsWidth / textScale < 275 ? 1 : undefined}
+                          options={[{ value: 'skip-rows', label: 'Skip flagged rows' }, { value: 'full-text', label: 'Keep full text' }]}
+                          value={descriptionChoice ?? ''} disabled={busy || appleLocked} onChange={(value) => {
+                            if (!value || value === descriptionChoice || appleSelectionLocked() || activeRequest.current ||
+                                currentReview.current !== reviewAttempt) return;
+                            if (appleSelectionKey && value === 'skip-rows') {
+                              updateAppleSelection(new Set([...(appleExcluded ?? []), ...numberLines]));
+                              return;
+                            }
+                            invalidateCurrentOutcome();
+                            resetPreview();
+                            setNumberChoice({ key: setupKey, value });
+                          }} />
+                      </View>
                       <Text accessibilityLiveRegion="polite" aria-live="polite" className={detailText}>
                         {descriptionChoice === 'skip-rows'
                           ? bankStatement ? 'Preview and import will leave these rows out.'

@@ -42,13 +42,10 @@ export function signInStatusCopy(
   if (!status) return null;
   const notice = `You’re signed out of Mintea ${scope === 'browser' ? 'in this browser' : 'on this device'}.`;
   if (status === 'switch-account') {
-    return {
-      googleLabel: 'Choose a Google account',
-      notice,
-      subtitle: appleAvailable ? 'Choose another Google or Apple account, or enter another email.' : googleAvailable
-        ? 'Use a different Google account or enter another email.'
-        : 'Enter the email and password for the other account.',
-    };
+    const subtitle = appleAvailable
+      ? (googleAvailable ? 'Choose a Google account, sign in with Apple, or use email.' : 'Sign in with Apple or use email.')
+      : (googleAvailable ? 'Use a different Google account or enter another email.' : 'Enter the email and password for the other account.');
+    return { googleLabel: 'Choose a Google account', notice, subtitle };
   }
 
   return {

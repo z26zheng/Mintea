@@ -504,7 +504,23 @@ export async function resolveSavingsContributionOccurrence(
     ...savingsPlanScope(scope), p_plan_id: occurrence.planId, p_due_on: occurrence.dueOn,
     p_amount_cents: occurrence.amountCents, p_record: occurrence.record,
   });
-  return unwrap(await (signal ? query.abortSignal(signal) : query));
+  const recorded = unwrap(await (signal ? query.abortSignal(signal) : query));
+  if (recorded !== occurrence.record) throw new Error('Check the contribution outcome before trying again.');
+  return recorded;
+}
+
+/** Check the original due date without resending the decision or changing the plan. */
+export async function checkSavingsContributionOccurrence(
+  client: MinteaClient, scope: SavingsPlanScope & { userId: string },
+  occurrence: Omit<SavingsContributionOccurrence, 'record'>, signal: RequestSignal,
+) {
+  const outcome = unwrap(await client.rpc('check_savings_contribution_plan_occurrence', {
+    p_reader_id: scope.userId, ...savingsPlanScope(scope), p_plan_id: occurrence.planId,
+    p_due_on: occurrence.dueOn, p_amount_cents: occurrence.amountCents,
+  }).abortSignal(signal));
+  if (outcome === 'recorded' || outcome === 'skipped' || outcome === 'reversed' ||
+      outcome === 'open' || outcome === 'changed') return outcome;
+  throw new Error('Couldn’t verify this planned contribution.');
 }
 
 export const savingsTransferEvidenceKey = (userId?: string, householdId?: string, goalId?: string) =>

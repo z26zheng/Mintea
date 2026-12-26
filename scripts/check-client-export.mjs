@@ -542,18 +542,48 @@ async function readPublishedBody(response, limit, prefixOnly = false, budget, ha
   }
 }
 
+// Inspect the encoded frame as well as the RIFF wrapper. This runs in the
+// dependency-free publisher, which has no browser or native image decoder.
+function webPFrameSize(type, frame) {
+  if (type === 'VP8L') {
+    // Lossless signature, 14-bit width and height, alpha, three version bits.
+    if (frame.length <= 5 || frame[0] !== 0x2f || (frame[4] & 0xe0)) return null;
+    const dimensions = frame.readUInt32LE(1);
+    return [(dimensions & 0x3fff) + 1, ((dimensions >>> 14) & 0x3fff) + 1];
+  }
+  // Lossy still images require a shown keyframe, a supported VP8 profile,
+  // a valid start code, and data beyond the first partition.
+  if (frame.length <= 10 || (frame[0] & 0x19) !== 0x10 || frame.readUIntBE(3, 3) !== 0x9d012a) return null;
+  const partition = frame.readUIntLE(0, 3) >>> 5;
+  const width = frame.readUInt16LE(6) & 0x3fff;
+  const height = frame.readUInt16LE(8) & 0x3fff;
+  return width && height && partition && 10 + partition < frame.length ? [width, height] : null;
+}
+
 function isStaticWebP(bytes) {
-  if (bytes.length < 21 || bytes.toString('latin1', 0, 4) !== 'RIFF' || bytes.toString('latin1', 8, 12) !== 'WEBP' ||
+  if (bytes.length < 20 || bytes.toString('latin1', 0, 4) !== 'RIFF' || bytes.toString('latin1', 8, 12) !== 'WEBP' ||
       bytes.readUInt32LE(4) !== bytes.length - 8) return false;
   let offset = 12;
-  let hasImage = false;
+  let canvas;
+  let image;
   while (offset + 8 <= bytes.length) {
     const type = bytes.toString('latin1', offset, offset + 4);
     const length = bytes.readUInt32LE(offset + 4);
-    offset += 8 + length + (length % 2);
-    if (length > 0 && (type === 'VP8 ' || type === 'VP8L')) hasImage = true;
+    const end = offset + 8 + length;
+    if (end > bytes.length || (length % 2 && bytes[end] !== 0)) return false;
+    if (type === 'VP8X') {
+      if (offset !== 12 || length !== 10 || (bytes[offset + 8] & 0xc3) || bytes.readUIntLE(offset + 9, 3)) return false;
+      canvas = [bytes.readUIntLE(offset + 12, 3) + 1, bytes.readUIntLE(offset + 15, 3) + 1];
+    } else if (type === 'ANIM' || type === 'ANMF') {
+      return false;
+    } else if (type === 'VP8 ' || type === 'VP8L') {
+      if (image) return false;
+      image = webPFrameSize(type, bytes.subarray(offset + 8, end));
+      if (!image || (canvas && (image[0] !== canvas[0] || image[1] !== canvas[1]))) return false;
+    } else if (!canvas && !image) return false;
+    offset = end + (length % 2);
   }
-  return offset === bytes.length && hasImage;
+  return offset === bytes.length && Boolean(image);
 }
 
 async function readPublishedLandingImage(response) {

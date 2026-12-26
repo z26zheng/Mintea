@@ -1690,6 +1690,9 @@ function recurringContributionPlanner(browser) {
         planReads++;
         return await data.read?.(signal) ?? data.serverStatus;
       },
+      async checkSavingsContributionOccurrence(_client, scope, occurrence, signal) {
+        return data.checkDecision(scope, occurrence, signal);
+      },
       async saveSavingsContributionPlan(_client, scope, plan, signal) {
         writes.push({ scope, plan, signal });
         await data.write?.(plan, signal);
@@ -2158,6 +2161,86 @@ test('stale recurring contribution confirmation sends no write after the calenda
     await setImmediate();
     assert.deepEqual(view.writes, []);
   }
+});
+
+test('checking a lost decision reports the exact due date even after the plan advances, without writing again', async () => {
+  for (const [action, outcome, message] of [
+    ['Record this contribution', 'recorded', 'was recorded. Open Goal activity'],
+    ['Skip this due date', 'skipped', 'was skipped. No deposit'],
+    ['Record this contribution', 'reversed', 'was recorded and later undone'],
+    ['Skip this due date', 'recorded', 'was recorded. Open Goal activity'],
+    ['Record this contribution', 'skipped', 'was skipped. No deposit'],
+    ['Skip this due date', 'open', 'is still open'],
+    ['Record this contribution', 'changed', 'before adding another deposit'],
+  ]) {
+    const view = recurringContributionPlanner();
+    openDueContribution(view);
+    view.data.resolve = () => { throw new Error('private transport details'); };
+    view.press(action);
+    await setImmediate();
+    assert.match(view.render(), /Couldn’t confirm this contribution.*Check current plan/);
+    assert.equal(view.buttons.get(reviewContribution).disabled, true);
+    if (outcome !== 'open') {
+      view.data.revision += outcome === 'reversed' ? 2 : 1;
+      view.data.serverStatus = { ...view.data.status, plan: upcomingContribution };
+    }
+    let checks = 0;
+    view.data.checkDecision = (scope, occurrence, signal) => {
+      checks++;
+      assert.equal(scope.revision, view.data.revision);
+      assert.equal(scope.userId, 'owner');
+      assert.equal(scope.householdId, 'household');
+      assert.deepEqual(occurrence, { planId: 'plan', dueOn: '2026-12-15', amountCents: 500, record: action.startsWith('Record') });
+      assert.equal(signal.aborted, false);
+      return outcome;
+    };
+    view.press('Check current plan');
+    await setImmediate();
+    const result = view.render();
+    assert.ok(result.includes('$5.00 due December 15, 2026'), result);
+    assert.ok(result.includes(message), result);
+    assert.doesNotMatch(result, /private transport details|Check current plan|Couldn’t confirm/);
+    assert.equal(checks, 1);
+    assert.equal(view.writes.length, 1);
+    view.data.revision++;
+    assert.doesNotMatch(view.render(), /\$5\.00 due December 15, 2026/);
+    view.unmount();
+  }
+});
+
+test('a failed or stale occurrence read keeps the pending check and never shares its result with another session', async () => {
+  const view = recurringContributionPlanner();
+  openDueContribution(view);
+  view.data.resolve = () => { throw new Error('unavailable'); };
+  view.press('Record this contribution');
+  await setImmediate();
+  view.render();
+  let attempts = 0;
+  const wait = Promise.withResolvers();
+  view.data.checkDecision = () => {
+    attempts++;
+    if (attempts === 1) throw new Error('private');
+    if (attempts === 2) { view.data.revision++; return 'recorded'; }
+    return wait.promise;
+  };
+  for (let i = 0; i < 2; i++) {
+    view.press('Check current plan');
+    await setImmediate();
+    const markup = view.render();
+    assert.match(markup, /Couldn’t check the current contribution plan/);
+    assert.doesNotMatch(markup, /was recorded|private/);
+    assert.equal(view.buttons.get(reviewContribution).disabled, true);
+  }
+  view.press('Check current plan');
+  await setImmediate();
+  assert.equal(attempts, 3);
+  view.data.sessionScope = {};
+  view.render();
+  wait.resolve('recorded');
+  await setImmediate();
+  assert.doesNotMatch(view.render(), /was recorded|couldn’t check|couldn’t confirm/i);
+  assert.equal(view.writes.length, 1);
+  view.unmount();
 });
 
 test('a lost contribution schedule write or stalled refresh releases the dialog and requires a read before retry', async (t) => {

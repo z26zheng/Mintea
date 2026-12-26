@@ -1,4 +1,4 @@
-import { type ReactNode, type RefObject, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, Animated, Easing, type LayoutChangeEvent, Platform, Pressable, Text, useWindowDimensions, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import Svg, {
@@ -75,7 +75,7 @@ export function FinancialChart({
   webTextScale = 1,
   overviewPreview = false,
   overviewDisclosure,
-  overviewPlotRef,
+  onOverviewAxisReady,
   onExplorePreview,
   takeTransition,
   comparison,
@@ -96,8 +96,8 @@ export function FinancialChart({
   featured?: boolean;
   webTextScale?: number;
   overviewPreview?: boolean;
-  overviewDisclosure?: { id: string; view: string; trigger: ReactNode; ranges: ReactNode; dateAxis?: RefObject<View | null> };
-  overviewPlotRef?: RefObject<View | null>;
+  overviewDisclosure?: { id: string; view: string; trigger: ReactNode; ranges: ReactNode };
+  onOverviewAxisReady?: (axis: View) => void | (() => void);
   onExplorePreview?: () => void;
   takeTransition?: () => boolean;
   comparison?: ReactNode;
@@ -142,8 +142,8 @@ export function FinancialChart({
 
   const valuesView = overviewDisclosure?.view;
   const [values, setValues] = useState<{ view?: string; date: string | undefined; offset: number | undefined } | null>(null);
-  const localPlotControl = useRef<View>(null);
-  const plotControl = overviewPlotRef ?? localPlotControl;
+  const plotControl = useRef<View>(null);
+  const dateAxis = useRef<View>(null);
   const valueHeading = useRef<Text>(null);
   const reading = useRef<View>(null);
   const pendingReading = useRef<object | null>(null);
@@ -293,6 +293,12 @@ export function FinancialChart({
       : indexAtPosition(locationX - PADDING.left, plot.innerWidth, series.length, chartType), pinned);
   };
 
+  // A new metric can mount with zero width. Wait until the real labels
+  // and width-dependent headline are laid out before revealing the chart.
+  const axisReady = Boolean(plot && canInspect);
+  useLayoutEffect(() => {
+    if (axisReady && dateAxis.current) return onOverviewAxisReady?.(dateAxis.current);
+  }, [axisReady, onOverviewAxisReady]);
   const active = activeIndex === null ? null : series[activeIndex];
   const displayedValue = active?.valueCents ?? headlineCents;
   const selectedPoint = activeIndex === null ? null : plot?.points[activeIndex];
@@ -899,7 +905,7 @@ export function FinancialChart({
           only make sense once there's a range to describe. */}
       {plot && !tooShortForLine && (!balanceLine || series.length > 1) ? (
         <>
-          <View ref={overviewDisclosure?.dateAxis} collapsable={false} className="flex-row justify-between px-4">
+          <View ref={dateAxis} collapsable={false} className="flex-row justify-between px-4">
             {tickIndices.map((index) => {
               const point = series[index];
               return point ? (

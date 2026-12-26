@@ -25,6 +25,13 @@ found three prices. The ARM64 APK also passed 16 KiB ELF alignment
 checks on all 27 bundled libraries and Android's 16 KiB ZIP alignment
 check. Store upload files require separate signing and verification.
 
+At `074ba64f`, an iPhone 17e simulator running an iOS 27 Release build
+read the fictional receipt twice with the local API unavailable. After
+an interrupted upload, the saved photo reopened with three prices.
+The reader approved, withdrew and reapproved a $0.83 adjustment. The
+database kept one attachment and two allocations totaling $11.32.
+[Receipt evidence](PRODUCT_REVIEW.md#current-release-candidate)
+
 The iPhone 17e simulator at `077856b5` read three prices on a new
 receipt and again after reopening it in the gallery. Both scans worked
 with the local backend unavailable. Retrying the interrupted save kept
@@ -72,6 +79,14 @@ Store signing, enrollment,
 hosted release validation and hardware verification remain open.
 
 ### Daily tasks to verify on both platforms
+
+- Review account deletion with a fictional account. Change **Remove
+  device copies first** after typing the confirmation. Only one deletion
+  action should be visible and it should require a new confirmation.
+  Try a locked device store, a failed review after cleanup and a lost
+  server response. Verify that local cleanup and account deletion have
+  separate results. On a second login, check that old controls cannot
+  change the new reader's plans or sign them out.
 
 - Tap the Overview balance plot, then use **Explore chart** with a screen
   reader. Check a day with a recorded value and one that carries a balance

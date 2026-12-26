@@ -78,6 +78,35 @@ export function assertCapturePaths(paths) {
   });
 }
 
+function writePrivateOutput(file, write) {
+  privateDirectory(file);
+  const fd = openSync(file, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | constants.O_NOFOLLOW, 0o600);
+  let completed = false;
+  try {
+    write(fd);
+    fsyncSync(fd);
+    const directory = openSync(dirname(file), constants.O_DIRECTORY | constants.O_RDONLY | constants.O_NOFOLLOW);
+    try {
+      fsyncSync(directory);
+    } finally {
+      closeSync(directory);
+    }
+    completed = true;
+  } finally {
+    closeSync(fd);
+    if (!completed) unlinkSync(file);
+  }
+}
+
+export function saveRecoveryPrerequisites(file, inventory) {
+  const bytes = Buffer.from(JSON.stringify(inventory, null, 2) + '\n');
+  try {
+    writePrivateOutput(file, fd => writeFileSync(fd, bytes));
+  } finally {
+    bytes.fill(0);
+  }
+}
+
 export function saveRecoveryCopy(paths, metadata, dump) {
   const info = Buffer.from(JSON.stringify(metadata));
   try {
@@ -96,23 +125,10 @@ function sealCopy(paths, info, dump) {
     const nonce = randomBytes(nonceSize);
     const cipher = createCipheriv('aes-256-gcm', key, nonce);
     cipher.setAAD(magic);
-    const fd = openSync(paths.file, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | constants.O_NOFOLLOW, 0o600);
-    let completed = false;
-    try {
+    writePrivateOutput(paths.file, fd => {
       for (const part of [magic, nonce, cipher.update(length), cipher.update(info), cipher.update(dump),
         cipher.final(), cipher.getAuthTag()]) writeFileSync(fd, part);
-      fsyncSync(fd);
-      completed = true;
-    } finally {
-      closeSync(fd);
-      if (!completed) unlinkSync(paths.file);
-    }
-    const directory = openSync(dirname(paths.file), constants.O_DIRECTORY | constants.O_RDONLY | constants.O_NOFOLLOW);
-    try {
-      fsyncSync(directory);
-    } finally {
-      closeSync(directory);
-    }
+    });
   });
 }
 

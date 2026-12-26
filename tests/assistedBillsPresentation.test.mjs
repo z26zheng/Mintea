@@ -35,10 +35,19 @@ const ready = {
 };
 const closedCancellation = {
   ...ready, id: 'closed-cancellation', kind: 'cancel', status: 'closed', revision: 5, authorized: false,
+  schedule_review_revision: 'original-schedule',
   result: { type: 'cancellation_steps', next_step: 'contact_support' },
   resolution: { action: 'confirmed_cancelled', date: '2026-12-24' },
   history: [{ revision: 5, action: 'confirmed_cancelled', occurred_at: time }],
 };
+const acceptedOffer = {
+  ...ready, status: 'closed', authorized: false, revision: 5, schedule_review_revision: 'original-schedule',
+  resolution: { action: 'confirmed_offer', date: '2026-12-24' },
+};
+const currentSchedules = (item, revision = item.schedule_review_revision) => ({
+  scope: 'private-user.home', billRevisions: new Map([[item.bill_id, revision]]),
+  renewableBillIds: new Set(item.kind === 'cancel' ? [item.bill_id] : []),
+});
 
 function harness(file, { platform = 'web', providers = [provider], cases = [ready], openRequestId = null, detailCase = null,
   resolveOutcome, readRequest, prepareSave, openShare, configured = true, readHistory, historyState = {}, followUpState = {},
@@ -379,7 +388,7 @@ test('an older provider-confirmed cancellation contributes to the Bills cue only
   const closed = Array.from({ length: 20 }, (_, index) => ({ ...ready, id: `closed-${index}`, status: 'closed' }));
   let candidates = [closedCancellation];
   const fixture = harness('AssistedBillHistory', { readHistory: (cursor) => cursor ? candidates : closed });
-  const current = { scope: 'private-user.home', renewableBillIds: new Set([closedCancellation.bill_id]) };
+  const current = currentSchedules(closedCancellation);
   const read = (schedules) => {
     fixture.followUp(true, schedules);
     return fixture.calls.queryOptions.at(-1);
@@ -388,7 +397,7 @@ test('an older provider-confirmed cancellation contributes to the Bills cue only
   const eligible = read(current);
   assert.equal(await eligible.queryFn({ signal }), true);
   const finished = read({ ...current, renewableBillIds: new Set() });
-  const otherHousehold = read({ scope: 'private-user.other', renewableBillIds: new Set() });
+  const otherHousehold = read({ scope: 'private-user.other', billRevisions: new Map(), renewableBillIds: new Set() });
   assert.notDeepEqual(eligible.queryKey, finished.queryKey);
   assert.notDeepEqual(finished.queryKey, otherHousehold.queryKey);
   for (const unavailable of [finished, otherHousehold, read(undefined)]) {
@@ -396,6 +405,8 @@ test('an older provider-confirmed cancellation contributes to the Bills cue only
   }
   for (const item of [
     { ...closedCancellation, bill_id: null },
+    { ...closedCancellation, schedule_review_revision: null },
+    { ...closedCancellation, schedule_review_revision: 'earlier-schedule' },
     { ...closedCancellation, status: 'withdrawn' },
     { ...closedCancellation, status: 'working', authorized: true },
     { ...closedCancellation, resolution: { ...closedCancellation.resolution, date: '2026-02-30' } },
@@ -425,13 +436,12 @@ test('only an active subscription with a verified renewal in the current househo
 test('request history keeps a closed cancellation actionable without recording a schedule outcome', () => {
   const historyState = { isFetching: false };
   const fixture = harness('AssistedBillHistory', { cases: [closedCancellation], historyState });
-  const scope = 'private-user.home';
-  let schedules = { scope, renewableBillIds: new Set([closedCancellation.bill_id]) };
+  let schedules = currentSchedules(closedCancellation);
   let refreshes = 0;
   const render = () => fixture.render('AssistedBillHistory', {
     initialFollowUp: true, close() {}, titleFor() {}, canReviewSchedule: () => true,
     reviewSchedule: (item) => fixture.calls.view.push(item),
-    cancellationSchedules: schedules, refreshSchedules: () => refreshes++,
+    scheduleReviews: schedules, refreshSchedules: () => refreshes++,
   });
   const row = render().get('Pressable', 'button');
   assert.match(row.accessibilityLabel, /Closed.*Provider cancellation recorded. Review the Mintea schedule./);
@@ -455,18 +465,17 @@ test('request history keeps a closed cancellation actionable without recording a
   assert.equal(refreshes, 1);
   render().get('Button', 'Back to requests needing review').onPress();
   assert.doesNotMatch(render().text, /No requests currently need review/);
-  schedules = { scope, renewableBillIds: new Set() };
+  schedules = { ...currentSchedules(closedCancellation), renewableBillIds: new Set() };
   assert.match(render().text, /No requests currently need review/);
   assert.equal(render().get('Pressable', 'button'), undefined);
 });
 
 test('a verified closed negotiation enters accepted-offer review and stops exposing a stale handoff', () => {
   const historyState = { isFetching: false };
-  const closed = { ...ready, status: 'closed', authorized: false, revision: 5,
-    resolution: { action: 'confirmed_offer', date: '2026-12-24' } };
+  const closed = acceptedOffer;
   const fixture = harness('AssistedBillHistory', { cases: [closed], historyState });
   const render = () => fixture.render('AssistedBillHistory', { initialId: closed.id, close() {}, titleFor() {},
-    canReviewSchedule: () => true, reviewSchedule: (item) => fixture.calls.view.push(item) });
+    scheduleReviews: currentSchedules(closed), canReviewSchedule: () => true, reviewSchedule: (item) => fixture.calls.view.push(item) });
   const review = render().get('Button', 'Review accepted offer');
   review.onPress();
   assert.deepEqual(fixture.calls.view, [closed]);
@@ -475,6 +484,35 @@ test('a verified closed negotiation enters accepted-offer review and stops expos
   review.onPress();
   assert.equal(fixture.calls.view.length, 1);
   assert.deepEqual(fixture.calls.writes, []);
+});
+
+test('an accepted offer remains discoverable from Bills until its original schedule changes', async () => {
+  const fixture = harness('AssistedBillHistory', { cases: [acceptedOffer] });
+  let scheduleReviews = currentSchedules(acceptedOffer);
+  const checkCue = () => {
+    fixture.followUp(true, scheduleReviews);
+    return fixture.calls.queryOptions.at(-1).queryFn({ signal: new AbortController().signal });
+  };
+  const render = () => fixture.render('AssistedBillHistory', { initialFollowUp: true, close() {}, titleFor() {},
+    scheduleReviews, canReviewSchedule: () => true, reviewSchedule: (item) => fixture.calls.view.push(item) });
+  assert.equal(await checkCue(), true);
+  const row = render().get('Pressable', 'button');
+  assert.match(row.accessibilityLabel, /Offer acceptance recorded. Review the Mintea schedule./);
+  row.onPress();
+  const review = render().get('Button', 'Review accepted offer');
+  render().get('Button', 'Back to requests needing review').onPress();
+  assert.ok(render().get('Pressable', 'button'));
+  render().get('Pressable', 'button').onPress();
+  scheduleReviews = currentSchedules(acceptedOffer, 'revised-schedule');
+  assert.equal(await checkCue(), false);
+  assert.equal(render().get('Button', 'Review accepted offer'), undefined);
+  review.onPress();
+  assert.deepEqual(fixture.calls.view, []);
+  assert.match(render().text, /This provider outcome is in your history/);
+  render().get('Button', 'Back to requests needing review').onPress();
+  assert.match(render().text, /No requests currently need review/);
+  render().get('Button', 'Show all requests').onPress();
+  assert.ok(render().get('Pressable', 'button'));
 });
 
 test('accepted-offer review separates quote and schedule terms and requires a checked current revision', () => {
@@ -520,7 +558,7 @@ test('the filtered request history finds an older closed cancellation with a cur
   } });
   const render = () => fixture.render('AssistedBillHistory', {
     initialFollowUp: true, close() {}, titleFor() {}, canReviewSchedule: () => true, reviewSchedule() {},
-    cancellationSchedules: { scope: 'private-user.home', renewableBillIds: new Set([closedCancellation.bill_id]) },
+    scheduleReviews: currentSchedules(closedCancellation),
   });
   assert.equal(render().get('Pressable', 'button'), undefined);
   const lookup = fixture.calls.queryOptions.at(-1);

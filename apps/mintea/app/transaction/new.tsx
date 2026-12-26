@@ -864,18 +864,6 @@ function NewTransaction() {
         ) : create.error ? (
           <ErrorNotice message={create.error.message} />
         ) : null}
-        {!busy && !pendingRequest.current && !earlierRecording.marker && !earlierRecording.loading && !earlierRecording.loadFailed ? (
-          <Pressable accessibilityRole="button" accessibilityLabel="Review recent Activity"
-            accessibilityHint="Check for a previous recording before entering it again."
-            disabled={accountEditorBlocked} onPress={() => {
-              if (!focused || saving.current || accountEditorBlocked) return;
-              exit.confirmExit(() => router.dismissTo({ pathname: '/(tabs)/transactions', params: { resetFilters: '1' } }));
-            }} className={`min-h-11 justify-center self-start rounded-lg px-2 ${FOCUS}`}>
-            <Text className="text-sm text-ink-600 dark:text-ink-300">
-              Re-entering a transaction? <Text className="font-semibold text-mint-800 underline dark:text-mint-200">Review recent Activity</Text>
-            </Text>
-          </Pressable>
-        ) : null}
         <SegmentedControl options={MODES} value={kind} columns={modeColumns} compact={compactForm} onChange={changeKind} disabled={busy} />
         {categoryNotice ? <Text role="status" accessibilityLiveRegion="polite" className="text-sm text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere]">
           {categoryNotice}
@@ -1023,6 +1011,18 @@ function NewTransaction() {
               onPress={() => submit(true)} disabled={recordDisabled || busy} /> : null}
           </View>
         </View>
+        {!busy && !pendingRequest.current && !earlierRecording.marker && !earlierRecording.loading && !earlierRecording.loadFailed ? (
+          <Pressable accessibilityRole="button" accessibilityLabel="Review recent Activity"
+            accessibilityHint="Check for a previous recording before entering it again."
+            disabled={accountEditorBlocked} onPress={() => {
+              if (!focused || saving.current || accountEditorBlocked) return;
+              exit.confirmExit(() => router.dismissTo({ pathname: '/(tabs)/transactions', params: { resetFilters: '1' } }));
+            }} className={`min-h-11 justify-center self-start rounded-lg px-2 ${FOCUS}`}>
+            <Text className="text-sm text-ink-600 dark:text-ink-300">
+              Re-entering a transaction? <Text className="font-semibold text-mint-800 underline dark:text-mint-200">Review recent Activity</Text>
+            </Text>
+          </Pressable>
+        ) : null}
       </ScrollView>
 
       <AccountPicker

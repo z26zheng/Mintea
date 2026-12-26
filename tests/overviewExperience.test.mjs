@@ -633,19 +633,26 @@ test('Overview and Accounts include file import on first use and remember each o
   let refIndex = 0;
   let width = 0;
   let fontScale = 1;
+  let webTextScale = 1;
   let layout;
+  let measureWebText;
   let manualStyle;
   let compactBank;
   let outsideEdges;
   const platform = { OS: 'web' };
   const { Welcome } = loadOverview('Welcome.tsx', {
-    react: { useRef: () => [manual, property, csv][refIndex++], useState: () => [width, (value) => { width = value; }] },
+    react: { useRef: () => [manual, property, csv][refIndex++], useState: (initial) => initial === 0
+      ? [width, (value) => { width = value; }] : [webTextScale, (value) => { webTextScale = value; }] },
     'expo-router': { useRouter: () => ({ navigate: (route) => routes.push(route) }),
       useNavigation: () => ({ navigate: (route) => routes.push(route) }) },
     'react-native': {
       Platform: platform, useWindowDimensions: () => ({ fontScale }),
       Text: ({ children, 'aria-level': level }) => createElement(level ? 'h' + level : 'span', null, children),
-      View: ({ children, onLayout }) => { if (onLayout) layout = onLayout; return children; },
+      View: ({ children, onLayout, 'aria-hidden': hidden }) => {
+        if (onLayout && hidden) measureWebText = onLayout;
+        else if (onLayout) layout = onLayout;
+        return children;
+      },
     },
     'react-native-safe-area-context': { SafeAreaView: ({ edges, children }) => { outsideEdges = edges; return children; } },
     '../../lib/routeModal': { useRouteModal: () => (...args) => routes.push(args) },
@@ -692,6 +699,14 @@ test('Overview and Accounts include file import on first use and remember each o
     assert.equal(manualStyle, isWide ? 'self-start' : undefined);
     assert.match(welcome, /Add manual account.*Bank option for home.*Add real estate.*Open Budget/);
   }
+
+  fontScale = 1;
+  assert.match(render(), /Balance illustration/);
+  measureWebText({ nativeEvent: { layout: { width: 32 } } });
+  assert.doesNotMatch(render(), /Balance illustration/);
+  assert.equal(compactBank, false);
+  assert.equal(manualStyle, undefined);
+  assert.match(render(), /Add manual account.*Import statements.*Add real estate/);
 
   actions.get('Add manual account')();
   actions.get('Add real estate')();
@@ -1089,12 +1104,15 @@ test('Plaid offers a free statement route and gates setup while an exchange save
     assert.deepEqual(modals.pop().slice(0, 2), ['/import', statementOpener]);
     if (canStartSimplefin) {
       assert.match(expanded, /existing paid SimpleFIN Bridge subscription.*Availability depends on your Mintea account/);
-      actions.get(simplefinAccessLabel).onPress({ currentTarget: statementOpener });
-      assert.deepEqual(modals.pop().slice(0, 2), [simplefinImportHref, statementOpener]);
+      assert.equal(actions.has('Manage SimpleFIN connection'), false);
     } else {
-      assert.doesNotMatch(expanded, /SimpleFIN/);
+      assert.match(expanded, /Check SimpleFIN availability for browser setup or manage a saved connection/);
+      assert.doesNotMatch(expanded, /existing paid SimpleFIN Bridge subscription/);
       assert.equal(actions.has(simplefinAccessLabel), false);
     }
+    const bridgeAction = canStartSimplefin ? simplefinAccessLabel : 'Manage SimpleFIN connection';
+    actions.get(bridgeAction).onPress({ currentTarget: statementOpener });
+    assert.deepEqual(modals.pop().slice(0, 2), [simplefinImportHref, statementOpener]);
     actions.get('Can’t find your bank?').onPress();
     hook.failToOpen();
     const failed = render({ beforeLink, description });
@@ -1115,6 +1133,7 @@ test('Plaid offers a free statement route and gates setup while an exchange save
     assert.equal(actions.has('Can’t find your bank?'), false);
     assert.equal(actions.get(recoveryLabel).expanded, false);
     assert.equal(actions.has(simplefinAccessLabel), false);
+    assert.equal(actions.has('Manage SimpleFIN connection'), false);
     actions.get(recoveryLabel).onPress();
     assert.match(render({ beforeLink, statementHelp: true }), /Other ways to add activity.*Use Import statements/);
     assert.equal(actions.has('Import a statement'), false);
@@ -1122,10 +1141,8 @@ test('Plaid offers a free statement route and gates setup while an exchange save
     render({ statementHelp: true });
     assert.equal(actions.has('Import statements'), true, 'the failure panel offers import without first setup');
     assert.equal(actions.has('Import a statement'), false);
-    if (canStartSimplefin) {
-      actions.get(simplefinAccessLabel).onPress({ currentTarget: statementOpener });
-      assert.deepEqual(modals.pop().slice(0, 2), [simplefinImportHref, statementOpener]);
-    }
+    actions.get(bridgeAction).onPress({ currentTarget: statementOpener });
+    assert.deepEqual(modals.pop().slice(0, 2), [simplefinImportHref, statementOpener]);
 
     assert.match(render({}), /Plaid Link could not open.*You can continue without a bank connection.*Add manual account.*Import statements/);
     for (const [label, href] of setupActions) {
@@ -1396,6 +1413,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   let measureTextScale;
   let cardGroups;
   let overviewHeader;
+  let chartReveal;
   const descriptions = new Map();
   let reportingDate = '2026-12-21';
   let dashboardFocused = true;
@@ -1469,7 +1487,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   const native = {
     Platform: { OS: 'web' }, AppState: { currentState: 'active' }, Keyboard: { dismiss: empty },
     View: ({ className, onLayout, onKeyUp, children, ref, dataSet }) => {
-      if (ref) ref.current = {};
+      if (ref) ref.current = { measureInWindow: (complete) => complete(0, 0, width, 1200) };
       if (onKeyUp && className === 'gap-2 pb-3 sm:pb-5') dismissOptions = onKeyUp;
       if (className === 'absolute h-px w-4 opacity-0') measureTextScale = onLayout;
       if (className?.includes('justify-between gap-[4px]')) controlRows.push(children);
@@ -1494,7 +1512,8 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
       return children;
     },
     ScrollView: ({ children, ref }) => {
-      if (ref) ref.current = { scrollTo: (options) => scrolled.push(options) };
+      const viewport = { measureInWindow: (complete) => complete(0, 0, width, height - 56) };
+      if (ref) ref.current = { getNativeScrollRef: () => viewport, scrollTo: (options) => scrolled.push(options) };
       return children;
     }, RefreshControl: empty,
     AccessibilityInfo: { sendAccessibilityEvent: (target, event) => focused.push([target.name, event]) },
@@ -1632,10 +1651,11 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     '../../components/overview/OverviewActions': actualActions, '../../components/overview/overviewReadScope': overviewReadScope,
     '../../components/overview/BalanceChanges': {}, '../../components/overview/OverviewDetails': { TopSpending: empty, AccountBalances: empty },
     '../../components/overview/TrendPanel': { DEFAULT_TREND_DISPLAY: { metric: 'netWorth' }, TrendPanel: ({
-      noBalanceHistory: emptyHistory, todayBalance, updateBalance, earlierBalances, onCurrency, openAccounts, openCombined, allowPreview,
+      noBalanceHistory: emptyHistory, todayBalance, updateBalance, earlierBalances, onCurrency, openAccounts, openCombined, allowPreview, revealChart,
     }) => {
       noBalanceHistory = emptyHistory;
       chartAllowsPreview = allowPreview;
+      chartReveal = revealChart;
       actions.set('View accounts in selected currency', openAccounts);
       actions.set('All currencies in Accounts', openCombined);
       actions.set('Select trend currency', onCurrency);
@@ -1846,6 +1866,32 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   const opened = render();
   assert.match(opened, /Search<\/button>.*Add your first transaction/);
   assert.match(opened, /Add your first transaction.*Balance chart.*Recent activity.*No activity yet.*Opening balances are tracked separately.*Import statement/);
+  await context.test('Overview supplies a chart reveal at 320 × 568 and keeps it scoped to the current route', () => {
+    const previousSize = { width, height };
+    const control = { measureLayout: (_parent, done) => done(0, 210, 144, 44) };
+    const plot = { measureLayout: (_parent, done) => done(0, 460, 288, 108) };
+    const startingScrolls = scrolled.length;
+    try {
+      width = 320;
+      height = 568;
+      render();
+      chartReveal(control, plot, () => true);
+      assert.deepEqual(scrolled.slice(startingScrolls), [{ y: 64, animated: false }]);
+      chartReveal(control, plot, () => false);
+      dashboardFocused = false;
+      chartReveal(control, plot, () => true);
+      assert.equal(scrolled.length, startingScrolls + 1);
+      dashboardFocused = true;
+      width = 1280;
+      height = 720;
+      render();
+      assert.equal(chartReveal, undefined);
+    } finally {
+      ({ width, height } = previousSize);
+      dashboardFocused = true;
+      render();
+    }
+  });
   assert.equal(buttons.get('Import statement').variant, 'ghost');
   assert.equal(buttons.get('Import statement').describedBy, undefined);
   assert.equal(actions.has('Weekly review'), false);
@@ -3833,7 +3879,8 @@ test('chart choices stay keyboard reachable, close after selection and return fo
 
 test('chart choices reveal the updated plot on short screens while the opener still has focus', () => {
   const opener = {};
-  const plot = {};
+  const dateAxis = {};
+  let axisReady;
   const document = { activeElement: opener };
   const viewport = { width: 320, height: 568, fontScale: 1 };
   const states = [];
@@ -3857,7 +3904,7 @@ test('chart choices reveal the updated plot on short screens while the opener st
     '../../lib/useMotionAllowed': { useMotionAllowed: () => false },
     '../../lib/choiceKeyboard': { moveInlineRadio: empty },
     '../ui': { Card: pass, ErrorNotice: empty, Money: empty },
-    '../FinancialChart': { FinancialChart: (props) => { props.overviewPlotRef.current = plot; return null; }, balancePointStatus: empty },
+    '../FinancialChart': { FinancialChart: (props) => { axisReady = props.onOverviewAxisReady; return null; }, balancePointStatus: empty },
     './TrendControls': { TrendControls: (props) => { options = props; return null; } },
   }, { document, requestAnimationFrame: (callback) => frames.push(callback), cancelAnimationFrame: empty });
   const render = () => {
@@ -3875,17 +3922,30 @@ test('chart choices reveal the updated plot on short screens while the opener st
   render();
   options.onDisplay({ metric: 'netWorth', chart: 'bar' }, opener);
   render();
+  assert.equal(frames.length, 0, 'a new chart can still be waiting for its width');
+  axisReady(dateAxis);
+  axisReady(dateAxis);
   frames.splice(0).forEach((frame) => frame());
-  assert.deepEqual(reveals, [[opener, plot, true]]);
+  assert.deepEqual(reveals, [[opener, dateAxis, true]]);
   options.onDisplay({ metric: 'netWorth', chart: 'line' }, opener);
   render();
+  axisReady(dateAxis);
   document.activeElement = {};
   frames.splice(0).forEach((frame) => frame());
   assert.equal(reveals.length, 1);
-  Object.assign(viewport, { width: 1200, height: 900 });
-  render();
+  document.activeElement = opener;
+  document.hidden = true;
   options.onDisplay({ metric: 'netWorth', chart: 'bar' }, opener);
   render();
+  axisReady(dateAxis);
+  frames.splice(0).forEach((frame) => frame());
+  assert.equal(reveals.length, 1);
+  document.hidden = false;
+  Object.assign(viewport, { width: 1200, height: 900 });
+  render();
+  options.onDisplay({ metric: 'netWorth', chart: 'line' }, opener);
+  render();
+  axisReady(dateAxis);
   assert.equal(frames.length, 0);
 });
 
@@ -3997,7 +4057,8 @@ test('a phone trend preview keeps verified dates and amounts and expands in the 
   Object.assign(window, { width: 667, height: 375 });
   render();
   assert.equal(chart.height, 120);
-  assert.ok(chart.overviewDisclosure.dateAxis);
+  render({ revealChart: empty });
+  assert.equal(typeof chart.onOverviewAxisReady, 'function');
   Object.assign(window, { width: 320, height: 568 });
   assert.match(render({ historyScope: ['second', 'home', [['bank']]] }), /Explore chart/);
   assert.match(render({ currency: 'CAD' }), /Explore chart.*View accounts in CAD/);
@@ -4024,6 +4085,7 @@ function renderBalanceChart(platform, options = {}, fontScale = 1) {
   const states = [];
   const refs = [];
   const frames = [];
+  const effects = [];
   let stateSlot;
   let refSlot;
   let views;
@@ -4057,13 +4119,17 @@ function renderBalanceChart(platform, options = {}, fontScale = 1) {
       const index = stateSlot++;
       if (!(index in states)) states[index] = typeof initial === 'function' ? initial() : initial;
       return [states[index], (next) => { states[index] = typeof next === 'function' ? next(states[index]) : next; }];
-    }, useRef(initial) { return refs[refSlot++] ??= { current: initial }; } },
+    }, useRef(initial) { return refs[refSlot++] ??= { current: initial }; },
+    useLayoutEffect: options.onOverviewAxisReady ? (effect) => effects.push(effect) : React.useLayoutEffect },
     'react-native': {
       Platform: { OS: platform }, useWindowDimensions: () => ({ fontScale }),
       Animated: { View: pass, Value: class {} },
       AccessibilityInfo: { sendAccessibilityEvent: focus },
       View: (props) => {
         views.push(props);
+        if (props.ref && props.collapsable === false && props.className === 'flex-row justify-between px-4') {
+          props.ref.current = new Control('date labels');
+        }
         if (props.role === 'group' && props.tabIndex === -1 && props.ref) {
           props.ref.current = reading;
           readingProps = props;
@@ -4099,6 +4165,7 @@ function renderBalanceChart(platform, options = {}, fontScale = 1) {
       series, label: 'Net worth', headlineLabel: 'Latest net worth', headlineCents: 15010,
       chartType: 'line', granularity: 'daily', featured: true, ...options,
     }));
+    effects.splice(0).forEach((effect) => effect());
     frames.splice(0).forEach((callback) => callback());
     return { html, buttons, texts, focusMoves, readingProps, moves: [...moves], focusRow: () => { doc.activeElement = row; },
       focusNext: () => { doc.activeElement = nextControl; }, layout: views[0].onLayout, chart: views.find(({ onPointerDown }) => onPointerDown),
@@ -4107,6 +4174,18 @@ function renderBalanceChart(platform, options = {}, fontScale = 1) {
       title: views[0].children[0].props.children[0] };
   };
 }
+
+test('a remounted overview waits for the measured axis, including without an expandable preview', () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const targets = [];
+    const render = renderBalanceChart(platform, { onOverviewAxisReady: (target) => { targets.push(target.name); } });
+    const initial = render();
+    assert.deepEqual(targets, []);
+    initial.layout({ nativeEvent: { layout: { width: 278 } } });
+    render();
+    assert.deepEqual(targets, ['date labels']);
+  }
+});
 
 test('an enlarged web balance keeps its exact cents and reserves the widest chart amount before interaction', () => {
   const valueCents = Number.MAX_SAFE_INTEGER;

@@ -278,7 +278,7 @@ async function checkContributionReceipts({ client, readers, householdId, signal 
 }
 
 async function checkPlannedContributionUndo({ client, readers, householdId, signal }) {
-  const { checkSyncedSavingsGoal, fetchReviewedSavingsContributionActivity, fetchSavingsContributions, findRecentSavingsContribution,
+  const { checkSavingsContributionOccurrence, checkSyncedSavingsGoal, fetchReviewedSavingsContributionActivity, fetchSavingsContributions, findRecentSavingsContribution,
     readSavingsContributionPlan, resolveSavingsContributionOccurrence, reverseReviewedSavingsContribution, saveSavingsContributionPlan,
     saveSyncedSavingsGoal, SavingsContributionReviewChanged } = await import(new URL('db/savingsGoals.ts', core));
   const freshOwner = () => client(readers.owner);
@@ -291,6 +291,8 @@ async function checkPlannedContributionUndo({ client, readers, householdId, sign
   const readPlan = (review) => readSavingsContributionPlan(freshOwner(), scope(review), signal);
   const resolve = (review, occurrence, reader = freshOwner()) =>
     resolveSavingsContributionOccurrence(reader, scope(review), occurrence, signal);
+  const check = (review, occurrence, reader = readers.owner) => checkSavingsContributionOccurrence(
+    client(reader), { ...scope(review), userId: reader.id }, occurrence, signal);
   const history = (reader = freshOwner()) => fetchSavingsContributions(reader, householdId, goal.id, signal);
   const activity = (review, reader = readers.owner) =>
     fetchReviewedSavingsContributionActivity(client(reader), { householdId, userId: reader.id }, review, signal);
@@ -314,10 +316,17 @@ async function checkPlannedContributionUndo({ client, readers, householdId, sign
   const beforeSecond = await latest();
   assert.equal(beforeSecond.savedCents, goal.savedCents + amountCents);
   const second = { ...first, dueOn: reportingDate };
+  assert.equal(await check(beforeSecond, second), 'open');
 
   const lostRecord = loseReply('resolve_savings_contribution_plan_occurrence');
   await assert.rejects(resolve(beforeSecond, second, client(readers.owner, lostRecord.adapt)));
   assert.equal(lostRecord.committed, true);
+  const committed = await latest();
+  assert.equal(await check(committed, second), 'recorded');
+  assert.equal(await check(committed, { ...second, planId: randomUUID() }), 'changed');
+  await assert.rejects(check(beforeSecond, second), stale);
+  await assert.rejects(check(committed, second, readers.member), stale);
+  await assert.rejects(check(committed, second, readers.outsider), { code: '42501' });
   assert.equal(await resolve(beforeSecond, second), true);
   const reviewed = await latest();
   assert.equal(reviewed.revision, beforeSecond.revision + 1);
@@ -387,6 +396,9 @@ async function checkPlannedContributionUndo({ client, readers, householdId, sign
   assert.ok(Number.isFinite(Date.parse(reversed.reversedAt)));
   assert.deepEqual(reversed, { ...entry, canReverse: false, reversedAt: reversed.reversedAt });
   assert.deepEqual(await recent(corrected), { id: retained.id, created_at: retained.created_at });
+  assert.equal(await check(corrected, second), 'reversed');
+  assert.equal(await check(corrected, first), 'recorded');
+  assert.deepEqual(await latest(), corrected);
   console.log('Passed private planned contribution Undo, immutable decisions, preserved schedule, and concurrent Record replay.');
 }
 

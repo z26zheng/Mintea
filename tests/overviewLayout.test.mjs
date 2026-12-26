@@ -24,8 +24,8 @@ test('short landscape can use a shallower chart at ordinary and enlarged text si
   assert.equal(isShortOverviewLandscape(390, 844, 2), false);
 });
 
-test('expanding a landscape chart reveals the plot and keeps the toggle in the actual scroll viewport', () => {
-  function open({ offset = 0, available = 310, retire = false, replace = false } = {}) {
+test('chart reveals keep the visible control in the actual scroll viewport', () => {
+  function open({ offset = 0, available = 310, controlTop = 255, retire = false, replace = false } = {}) {
     const moves = [];
     let active = true;
     const viewport = { measureInWindow: (done) => done(0, 37, 667, available) };
@@ -40,13 +40,14 @@ test('expanding a landscape chart reveals the plot and keeps the toggle in the a
       assert.equal(parent, content);
       done(0, y, 600, height);
     } });
-    revealOverviewChart(row(255, 44), row(376, 183), panel, content, () => active);
+    revealOverviewChart(row(controlTop, 44), row(376, 183), panel, content, () => active);
     return moves;
   }
   assert.deepEqual(open(), [{ y: 247, animated: false }]);
   assert.deepEqual(open({ available: 390, offset: 50 }), [{ y: 177, animated: false }]);
   assert.deepEqual(open({ available: 390, offset: 185 }), []);
   assert.deepEqual(open({ available: 0 }), []);
+  assert.deepEqual(open({ controlTop: 340 }), []);
   assert.deepEqual(open({ retire: true }), []);
   assert.deepEqual(open({ replace: true }), []);
 });

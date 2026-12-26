@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { AccessibilityInfo, BackHandler, Keyboard, Platform, Pressable, ScrollView, Text, View } from 'react-native';
+import { AccessibilityInfo, BackHandler, Keyboard, Platform, Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import { Link, Redirect, useFocusEffect, useLocalSearchParams, useNavigation, useRoute, useRouter, type LinkProps } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@expo/vector-icons/Ionicons';
@@ -9,8 +9,9 @@ import {
 } from '@mintea/core';
 import { useAuth } from '../lib/auth';
 import { decimalFormAmount } from '../lib/formKeyboard';
-import { useBreakpoint } from '../lib/breakpoints';
+import { BREAKPOINTS, useBreakpoint } from '../lib/breakpoints';
 import { focusReturnedControl, routePressOpener } from '../lib/modalRouteFocus';
+import { isShortOverviewLandscape, revealOverviewChart } from '../lib/overviewLayout';
 import { isSupabaseConfigured } from '../lib/supabase';
 import { useTheme } from '../lib/theme';
 import { inlineEscape } from '../lib/useInlineFocus';
@@ -97,6 +98,7 @@ function Preview({ signedIn, authPending = false }: { signedIn: boolean; authPen
   const navigation = useNavigation();
   const route = useRoute();
   const { width, fontScale } = useBreakpoint();
+  const { height } = useWindowDimensions();
   const { colors } = useTheme();
   const params = useLocalSearchParams<{ section?: string; entry?: string; limit?: string; monthly?: string; basket?: string; paid?: string }>();
   const isWeb = Platform.OS === 'web';
@@ -131,6 +133,14 @@ function Preview({ signedIn, authPending = false }: { signedIn: boolean; authPen
   const preset = range.revision === revision ? range.preset : '6M';
   const setPreset = (preset: RangePreset) => setRange({ preset, revision });
   const scroll = useRef<ScrollView>(null);
+  const scrollContent = useRef<View>(null);
+  const revealChart = useCallback((toggle: View, plot: View, current: () => boolean) => {
+    const parent = scroll.current;
+    const content = scrollContent.current;
+    if (parent && content) revealOverviewChart(toggle, plot, parent, content,
+      () => current() && navigation.isFocused() && parent === scroll.current && content === scrollContent.current);
+  }, [navigation]);
+  const canRevealChart = width < BREAKPOINTS.md || (width < BREAKPOINTS.lg && isShortOverviewLandscape(width, height, textScale));
   const heading = useRef<Text>(null);
   const categoryAmounts = useId();
   const sampleNotice = useId();
@@ -360,7 +370,7 @@ function Preview({ signedIn, authPending = false }: { signedIn: boolean; authPen
       </View>
       <ScrollView ref={scroll} contentContainerClassName="pb-16" keyboardShouldPersistTaps="handled"
         automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}>
-        <View role={isWeb ? 'main' : undefined}
+        <View ref={scrollContent} collapsable={false} role={isWeb ? 'main' : undefined}
           className={`w-full gap-4 self-center px-4 pt-5 sm:gap-5 sm:px-8 sm:pt-8 ${page === 'overview' ? 'max-w-[1232px]' : 'max-w-[820px]'}`}>
           <View className="flex-row flex-wrap items-center justify-between gap-3">
             <View className="min-w-[144px] flex-1 gap-1">
@@ -396,6 +406,7 @@ function Preview({ signedIn, authPending = false }: { signedIn: boolean; authPen
               <View className={`gap-4 sm:gap-5 ${wide ? 'flex-row' : ''}`}>
                 <View className={wide ? 'min-w-0 flex-[1.8]' : ''}>
                   <TrendPanel key={revision} data={chart} summary={sampleSummary} currency="USD" currencies={['USD']}
+                    revealChart={canRevealChart ? revealChart : undefined}
                     onCurrency={() => {}} preset={preset} onPreset={setPreset} error={false} retry={reset} openAccounts={(event) => go('accounts', event.currentTarget)} />
                 </View>
                 {compactAccountActions}

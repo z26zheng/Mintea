@@ -161,7 +161,7 @@ function Plan({ calendar }: { calendar: Calendar }) {
     hasLocalPlan: workspace.localGoals.length > 0,
   });
   const showDeviceSaving = section === 'cashflow' || (section === 'goals' && goalLocation === 'local');
-  const canChangeDeviceSaving = showDeviceSaving && focused && calendarReady && workspace.canRemember;
+  const canChangeDeviceSaving = showDeviceSaving && focused && calendarReady && workspace.canRemember && !workspace.savingBlocked;
   const deviceSavingScope = `${reader}:${householdId}:${section}`;
   const reviewingDeviceSaving = canChangeDeviceSaving && state?.remember && deviceSavingReview?.scope === deviceSavingScope
     && deviceSavingReview.sessionScope === sessionScope
@@ -344,7 +344,8 @@ function Plan({ calendar }: { calendar: Calendar }) {
           {workspace.error && (section === 'goals' && goalLocation === 'local' || section === 'cashflow') ? (
             <ErrorNotice message="Could not load your local plan. Try again before saving changes to it." onRetry={() => { void workspace.retry(); }} />
           ) : null}
-          {workspace.saveError && section !== 'debt' ? <ErrorNotice message={workspace.saveError.message} /> : null}
+          {workspace.savingBlocked && showDeviceSaving ? <ErrorNotice message={workspace.savingBlocked} />
+            : workspace.saveError && section !== 'debt' ? <ErrorNotice message={workspace.saveError.message} /> : null}
 
           {visited.includes('goals') || section === 'goals' ? (
             <View className={section === 'goals' ? 'gap-4' : 'hidden'} accessibilityElementsHidden={section !== 'goals'} importantForAccessibility={section === 'goals' ? 'auto' : 'no-hide-descendants'}>

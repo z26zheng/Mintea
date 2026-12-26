@@ -85,21 +85,22 @@ The concierge works through the provider’s verified billing channel. In a prov
 
 When a private request needs attention, Bills shows **Review bill requests**.
 Open it to see requests with a reply, paused service, permission that
-has ended, or a confirmed cancellation whose Mintea subscription is still
-scheduled to renew. The button shows no provider, amount or case count. The list
+has ended, or a confirmed cancellation or accepted offer whose original
+Mintea schedule still needs review. The button shows no provider, amount or case count. The list
 checks older pages until it finds a match. If the check stops, use **Load
 older requests** to continue. **Show all requests** brings back the full
 history and both templates. A plain **Bill requests** button is also
 available when the automatic check cannot confirm the status.
 
-Use **Bill requests** to check status, see what the concierge did, withdraw permission, or record what the provider confirmed. Recording an outcome closes the request. For a cancellation, reopen the closed request in **Bill requests needing review** and choose **Review Mintea subscription schedule**. Check the provider’s effective date and confirm it in the schedule before Mintea changes any future renewals. If Mintea can’t verify the schedule, use **Check tracked schedules**.
+Use **Bill requests** to check status, see what the concierge did, withdraw permission, or record what the provider confirmed. Recording an outcome closes the request. For a cancellation, reopen the closed request in **Bill requests needing review** and choose **Review Mintea subscription schedule**. Check the provider’s effective date and confirm it in the schedule before Mintea changes any future renewals. Use **Check tracked schedules** to refresh the schedule. Clearing a cancellation in Subscriptions resumes the schedule and keeps the old confirmation in history.
 
-For an accepted offer, open the closed request and choose **Review accepted
+For an accepted offer, open the closed request in **Bill requests needing review** and choose **Review accepted
 offer**. Compare the current amount, currency and frequency with the quote.
 The acceptance date records when you agreed with the provider. Verify the
-first charge separately. A currency mismatch keeps the quote and schedule
-visible for comparison and directs you back to Manage. If the schedule changes
-during review, reopen the request and check the latest terms before editing.
+first charge separately. Mintea links a provider outcome to the exact schedule
+authorized when the request was sent. A changed schedule or unavailable
+account leaves the outcome in private history. To make further changes,
+open the current schedule in Bills and verify it against the provider’s terms.
 
 For a supported ongoing offer for the same service, **Compare first-year
 costs** opens an estimate with the quoted monthly prices, promotion and setup

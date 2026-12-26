@@ -49,6 +49,30 @@ the credit entry available for date review.
 
 ### Current release candidate
 
+At `07d7bd8f`, typechecking and 477 focused checks passed across sign-in,
+deletion, planning and recovery. The browser harness covered canceling
+Google sign-in, restoring focus and ignoring a delayed attempt after
+another login. The native deletion tests changed the cleanup choice,
+interrupted the final review after removing local copies and dropped a
+server reply. Only the affected reader's local plan saves pause after an
+unconfirmed device-first attempt. The pause lasts for the current app
+process. A fresh **Check deletion status** result can release that pause
+when it verifies deletion is no longer in progress. A stale response
+cannot clear a newer attempt. These tests used simulated providers and
+device storage.
+
+At `074ba64f`, a Release build on an iPhone 17e simulator read $3.49,
+$4.75 and $2.25 from a fictional receipt and again from its saved photo.
+Both scans completed with the loopback backend unavailable and no upload
+during recognition. The first **Save receipt** committed and lost its
+reply. The second call reused the request. PostgreSQL contained one
+available attachment and one matching image. **Save split** stayed
+disabled until the reader approved allocating the $0.83 difference,
+then disabled again on withdrawal. Reapproval and an explicit save
+recorded $3.77 for Groceries and $7.55 for Uncategorized against the
+original $11.32 purchase. Authentication and object storage were local
+substitutes. The test left the simulator's radios unchanged.
+
 On December 26 Chrome opened the older home page instead of the
 requested content on **both** production addresses. Direct navigation
 to `/help`, `/privacy`, `/delete-account` and `/security/delete-account`

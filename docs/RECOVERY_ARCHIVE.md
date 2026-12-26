@@ -85,11 +85,35 @@ encrypted temporary storage for the restored database and its logs.
 Copy in the archive and provide the separate key through the agreed
 private channel. Configure the three local binary and file paths again.
 
+To prepare the fresh database, choose a new absolute
+`MINTEA_RECOVERY_PREREQUISITES_FILE` path in a canonical, owner-only directory
+outside every repository. Use the same private storage and ACL checks as for the
+archive. Run this on the offline rehearsal machine with the archive and key
+paths configured.
+
+```sh
+MINTEA_RECOVERY_PREREQUISITES_FILE=/absolute/private/restore-prerequisites.json \
+  node scripts/recovery-archive.mjs export-prerequisites
+```
+
+The command authenticates the archive and saves an owner-only JSON file without
+connecting to PostgreSQL. It contains the PostgreSQL version and collation,
+database owner and grants, public schema owner, roles and memberships,
+extension versions and schemas, global default grants, and the recognized
+PostgREST hook status. In the grants lists,
+a null grantee represents PostgreSQL's `PUBLIC` role. Use the JSON as a
+reference when setting up local roles and configuration. Keep it off shared
+storage, CI and PRs. Remove it with the other disposable rehearsal files.
+
 - Match PostgreSQL 17, UTF-8, the database collation provider and version,
   all role names, inheritance, superuser and RLS bypass flags, role
-  memberships, extension versions and schemas, the `public` owner, and
-  global default privileges. Recreate global default grants and revocations
-  before restoring. The archive records them privately for comparison.
+  memberships, extension versions and schemas, database ownership and grants,
+  the `public` owner, and global default privileges. Apply the recorded database
+  grants and revocations to `mintea_rehearsal` and recreate global default
+  privileges before restoring. The database permission comparison uses role
+  names and effective ACLs so a different database name and implicit default
+  grants can match. The dump restores schema-specific default privileges in the
+  covered schemas. Leave those to the restore and verify them afterward.
   Recreate the necessary roles from the private operator inventory without
   copying production passwords. Managed dependencies outside the selected
   schemas must be provisioned independently. A stock local database can
@@ -99,8 +123,8 @@ private channel. Configure the three local binary and file paths again.
   on the rehearsal database before restore, even while its routine is absent.
   Check both database-level and role-level overrides. The tool reports only
   whether the hook matches, and archives with unrecognized settings or a
-  missing installed gate cannot pass. Earlier archives lack these checks
-  and need a newly verified copy for release recovery.
+  missing installed gate cannot pass. Earlier archive versions lack current
+  gateway or privilege coverage. Use a newly verified copy for release recovery.
 - Provide a fresh database named `mintea_rehearsal` with only the expected
   prerequisites. Use a single private Unix socket directory on port 5432
   and an empty `listen_addresses`. Set `MINTEA_RECOVERY_LOCAL_SOCKET` to the
@@ -129,7 +153,8 @@ another attempt. The tool never cleans or drops an existing target.
 
 The comparison checks row contents and multiplicity, sequence state,
 table definitions, indexes, constraints, enum labels, domains, collations,
-ownership, grants, RLS policies, functions and triggers. Separately
+ownership, database and object grants, schema-specific default grants, RLS
+policies, functions and triggers. Separately
 exercise application and service-role access, Family visibility, private
 account denial, Auth ownership and the provider’s actual restoration path.
 On an isolated PostgREST instance, verify that a reader with an enrolled
@@ -153,3 +178,26 @@ pause or a final capture or delta for [all relevant writers](RECOVERY_INVENTORY.
 through cutover. Confirm the acceptable data-loss window separately.
 Revoke temporary access, remove disposable data and keep recovery materials
 according to the approved retention plan.
+
+## Fence a later hosted restore before rollout
+
+Before restoring a previously published database, pause and drain Edge workers,
+webhooks, scheduled jobs and other writers. Hold application and provider
+ingress, and suspend automatic deployment paths, including CI and production
+promotion. Use the [writer inventory](RECOVERY_INVENTORY.md) to identify the
+controls to check. Verify each hold and drain at the service that controls it.
+Keep the restored target isolated while verifying data, privileges, Auth,
+Storage coverage and the final write window.
+
+A later archive can contain a published revision in `mintea_deploy.backend`.
+With workers, ingress and automatic deployments still fenced, use the approved
+administrative path to clear the singleton row’s `revision` and verify that it is
+`NULL`. Keep the contract, schema and migration ledger intact. The restored
+revision records what shipped before capture. Fresh recovery approval is
+required before release.
+
+After those checks, the owner can authorize a new deployment through the
+[release recovery checklist](RELEASE.md#start-the-initial-upgrade). Keep ingress
+held until the expected worker versions and restored access are verified. Record
+the recovery point, fence checks, and authorized revision in the private
+operator record.

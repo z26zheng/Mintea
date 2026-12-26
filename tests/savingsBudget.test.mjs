@@ -12,7 +12,7 @@ const { recordedSavingsForBudget, savingsBudgetAllocation, savingsBudgetMonthOff
 const {
   acknowledgeSavingsContribution, checkSavingsContribution, checkSyncedSavingsGoal, deleteSyncedSavingsGoal,
   fetchReviewedSavingsContributionActivity, fetchReviewedSavingsContributions, fetchSyncedSavingsGoals, findRecentSavingsContribution,
-  SavingsContributionReviewChanged,
+  checkSavingsContributionOccurrence, resolveSavingsContributionOccurrence, SavingsContributionReviewChanged,
   listUnreadSavingsContributions, recordReviewedSavingsContribution, reverseReviewedSavingsContribution, saveSyncedSavingsGoal,
   verifySavingsGoalWorkspace,
 } = await import(savingsDb);
@@ -249,6 +249,28 @@ test('the read-only preview verifies the owner and revision after reading every 
   }
   await assert.rejects(fetchReviewedSavingsContributions(clientFor({ revision: 4, duplicate: true }), scope, selected, controller.signal),
     /Incomplete contribution history/);
+});
+
+test('planned decision checks verify the owner, current revision and original occurrence and reject malformed results', async () => {
+  const scope = { userId: 'me', householdId: 'home', id: 'goal', revision: 9 };
+  const occurrence = { planId: 'original', amountCents: 500, dueOn: '2026-12-15', record: true };
+  const signal = new AbortController().signal;
+  const clientFor = (data, write = false) => ({
+    rpc(name, args) {
+      assert.equal(name, (write ? 'resolve' : 'check') + '_savings_contribution_plan_occurrence');
+      assert.deepEqual(args, {
+        ...(write ? { p_record: true } : { p_reader_id: 'me' }),
+        p_household_id: 'home', p_goal_id: 'goal', p_revision: 9, p_plan_id: 'original', p_due_on: '2026-12-15', p_amount_cents: 500,
+      });
+      return { async abortSignal(actual) { assert.equal(actual, signal); return { data, error: null }; } };
+    },
+  });
+  const check = (outcome) => checkSavingsContributionOccurrence(clientFor(outcome), scope, occurrence, signal);
+  for (const outcome of ['recorded', 'skipped', 'reversed', 'open', 'changed']) assert.equal(await check(outcome), outcome);
+  for (const bad of ['done', {}, 1, null, false]) await assert.rejects(check(bad));
+  for (const bad of [false, null, 'true']) {
+    await assert.rejects(resolveSavingsContributionOccurrence(clientFor(bad, true), scope, occurrence, signal));
+  }
 });
 
 test('the scheduled repeat check requests only a scoped amount match and distinguishes a changed review from no match', async (t) => {
