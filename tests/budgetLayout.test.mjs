@@ -1220,6 +1220,30 @@ test('a planned Undo confirmation is retired when the same owner signs in again'
   }
 });
 
+test('hiding goal activity retires the Undo confirmation even when the same session returns', async () => {
+  const { open, view, render, state, writes } = contributionActivity('2026-12-18');
+  const scope = state.sessionScope;
+  open();
+  const stale = view.buttons.get('Undo $2.00').onPress;
+
+  // Disconnect the layout effects while preserving the render state, as Activity does.
+  view.unmount();
+  stale();
+  assert.deepEqual(writes, []);
+  render();
+  stale();
+  assert.equal(state.sessionScope, scope);
+  assert.deepEqual(writes, []);
+  assert.doesNotMatch(render(), /After undo/);
+
+  open();
+  stale();
+  assert.deepEqual(writes, []);
+  view.buttons.get('Undo $2.00').onPress();
+  await setImmediate();
+  assert.deepEqual(writes, [['planned', 200]]);
+});
+
 test('a lost or stale contribution Undo requires a fresh read before another review, never an automatic write', async () => {
   for (const code of ['40001', undefined]) {
     const { open, props, press, render } = contributionActivity('2026-12-18');
@@ -1990,6 +2014,34 @@ test('a verified scheduled contribution history mismatch refreshes the goal and 
   assert.deepEqual(readRevisions, [privateGoal.revision, privateGoal.revision + 1]);
   assert.equal(view.writes.length, 1);
   assert.equal(view.writes[0].scope.revision, privateGoal.revision + 1);
+});
+
+test('a failed stale contribution review check focuses the mounted retry unless the reader moved', async () => {
+  for (const moveFocus of [false, true]) {
+    const { document, Control } = keyboardFocus();
+    const view = recurringContributionPlanner({ document });
+    openDueContribution(view);
+    view.data.revision++;
+    assert.match(view.render(), /This goal or due date changed/);
+    const reply = Promise.withResolvers();
+    view.data.invalidate = () => reply.promise;
+
+    view.press('Check current plan');
+    assert.match(view.render(), /Checking current contribution plan/);
+    assert.equal(view.buttons.has('Check current plan'), false);
+    const elsewhere = new Control();
+    if (moveFocus) elsewhere.focus();
+    reply.reject(new Error('Plan unavailable'));
+    await setImmediate();
+    assert.equal(document.activeElement, moveFocus ? elsewhere : document.body);
+
+    const retry = new Control();
+    view.data.checkTarget.current = retry;
+    assert.match(view.render(), /Couldn’t check the current contribution plan/);
+    assert.equal(view.buttons.get('Check current plan').ref, view.data.checkTarget);
+    assert.equal(document.activeElement, moveFocus ? elsewhere : retry);
+    assert.deepEqual(view.writes, []);
+  }
 });
 
 test('stopping during arrears requires explicit confirmation and explains which dates it clears', async () => {

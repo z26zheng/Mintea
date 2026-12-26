@@ -212,19 +212,22 @@ export function SavingsContributionPlan({ goal, revision, today, active, visible
   const dueDate = plan?.nextDueOn;
   const due = Boolean(!linked && dueDate && plan && plan.dueCount > 0);
 
-  // A verified refresh can remove the due action or the retry button.
-  // Restore focus only while this goal is visible and focus is otherwise lost.
+  // The dialog can close before the check finishes. Return focus after the
+  // relevant action mounts, while this goal is visible and focus is lost.
   useLayoutEffect(() => {
     const expected = returnFromCheck.current;
-    if (!expected || needsCheck || checking) return;
+    if (!expected || checking) return;
     const latest = currentReader(expected);
     if (!latest?.canUsePlan || !latest.scope || !sameCalendar(expected, latest.scope)) {
       returnFromCheck.current = null;
       return;
     }
-    if (blocked) return;
+    if (!needsCheck && blocked) return;
     returnFromCheck.current = null;
-    if (document.visibilityState === 'visible' && document.activeElement === document.body) {
+    if (document.visibilityState !== 'visible' || document.activeElement !== document.body) return;
+    if (needsCheck) {
+      if (online) checkTrigger.current?.focus();
+    } else {
       (due ? reviewTrigger : manageTrigger).current?.focus();
     }
   });
@@ -262,6 +265,7 @@ export function SavingsContributionPlan({ goal, revision, today, active, visible
       }
     } catch {
       if (currentReader(expected)) {
+        if (returnToReview && typeof document !== 'undefined') returnFromCheck.current = expected;
         setNeedsCheck(true);
         setError(planReadFailed);
       }

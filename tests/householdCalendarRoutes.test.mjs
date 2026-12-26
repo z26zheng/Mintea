@@ -476,6 +476,41 @@ test('Plan requires confirmation before turning off device storage for local goa
   assert.equal(view.limitControls.has('Save on this device'), true);
 });
 
+test('a deferred device-copy removal preserves saving if local goals or kept scenarios changed after confirmation', async () => {
+  for (const collection of ['goals', 'scenarios']) {
+    const view = screen('plan', {}, 'ios');
+    const verified = { isSuccess: true, data: reader };
+    const saved = { remember: true, goals: [{ id: 'local' }], scenarios: [{ id: 'scenario' }] };
+    const release = Promise.withResolvers();
+    const updates = [];
+    const workspace = {
+      data: saved, localGoals: saved.goals, canRemember: true, sync: { goals: [] },
+      update(change) {
+        const operation = release.promise.then(() => { workspace.data = change(workspace.data); });
+        updates.push(operation);
+        return operation;
+      },
+    };
+    view.setPlanningWorkspace(workspace);
+    view.render(verified);
+    view.limitControls.get('Turn off device saving').onPress();
+    view.render(verified);
+    view.limitControls.get('Remove device copies').onPress();
+    assert.equal(updates.length, 1);
+
+    const changed = { ...saved, [collection]: [...saved[collection], { id: `new-${collection}` }] };
+    workspace.data = changed;
+    workspace.localGoals = changed.goals;
+    release.resolve();
+    await assert.rejects(updates[0], /Your plans changed\. Review device saving again\./);
+
+    assert.equal(workspace.data, changed);
+    assert.match(view.render(verified), /Local goals and kept scenarios are stored securely on this device/);
+    assert.equal(view.limitControls.has('Turn off device saving'), true);
+    assert.equal(view.limitControls.has('Remove device copies'), false);
+  }
+});
+
 test('retained device-copy reviews cannot confirm or cancel after effects reconnect or the app hides', () => {
   for (const [platform, interruption] of [['ios', 'disconnect'], ['ios', 'hide'], ['web', 'disconnect'], ['web', 'hide']]) {
     const view = screen('plan', {}, platform);
