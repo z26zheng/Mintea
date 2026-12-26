@@ -278,6 +278,13 @@ return destinations served HTML but failed the privacy header check,
 including the sample success and error variants. Test messages reached
 both named email addresses through forwarding. Verify outbound support
 replies from the business domain separately.
+On December 26 a signed-out Chrome check on both hosts opened the older
+home page at `/help`, `/privacy`, `/delete-account` and
+`/security/delete-account`. None of those four links was ready for
+review. In the local candidate, the three public guides opened separately
+and Privacy linked to the deletion guide. Validate the authenticated
+review and the full round trip on the deployed site before submission.
+
 Verify each candidate URL signed out after the [custom domain rollout](RELEASE.md#custom-public-domain)
 before using it in either console.
 The GitHub Actions promotion check verifies the published Home, Help, Privacy

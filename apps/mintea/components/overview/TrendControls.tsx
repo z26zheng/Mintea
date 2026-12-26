@@ -1,10 +1,10 @@
 import { useEffect, useId, useRef, useState, type ComponentProps, type ReactNode } from 'react';
-import { Platform, Pressable, Text, View } from 'react-native';
+import { AccessibilityInfo, Platform, Pressable, Text, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { FINANCIAL_METRIC_DEFINITIONS, FINANCIAL_METRICS, type FinancialMetric } from '@mintea/core';
 
 import { useTheme } from '../../lib/theme';
-import { moveInlineRadio, movePickerFocus } from '../../lib/choiceKeyboard';
+import { movePickerFocus } from '../../lib/choiceKeyboard';
 import type { FinancialChartType } from '../FinancialChart';
 
 const chartTypes = [
@@ -40,7 +40,7 @@ export function TrendControls({
   display, onDisplay, currency, currencies, onCurrency, onCombined, onWidth, ranges, balanceAction,
 }: {
   display: TrendDisplay;
-  onDisplay: (next: TrendDisplay) => void;
+  onDisplay: (next: TrendDisplay, opener?: View | null) => void;
   currency: string;
   currencies: string[];
   onCurrency: (code: string) => void;
@@ -56,6 +56,7 @@ export function TrendControls({
   const metricTrigger = useRef<View>(null);
   const currencyTrigger = useRef<View>(null);
   const selected = useRef<View>(null);
+  const restoreNativeOptionsFocus = useRef(false);
   const definition = FINANCIAL_METRIC_DEFINITIONS[metric];
   const multiple = currencies.length > 1;
   const toggle = (name: Panel) => setPanel((previous) => previous === name ? null : name);
@@ -63,8 +64,19 @@ export function TrendControls({
     if (web) (panel === 'currency' && multiple ? currencyTrigger : metricTrigger).current?.focus();
     setPanel(null);
   }
+  function chooseDisplay(next: TrendDisplay) {
+    restoreNativeOptionsFocus.current = !web;
+    close();
+    if (next.metric !== metric || next.chart !== chart) onDisplay(next, metricTrigger.current);
+  }
   useEffect(() => {
-    if (!panel) return;
+    if (!panel) {
+      if (restoreNativeOptionsFocus.current && metricTrigger.current) {
+        AccessibilityInfo.sendAccessibilityEvent(metricTrigger.current, 'focus');
+      }
+      restoreNativeOptionsFocus.current = false;
+      return;
+    }
     if (panel === 'currency' && !multiple) {
       setPanel(null);
       if (web) metricTrigger.current?.focus();
@@ -121,12 +133,26 @@ export function TrendControls({
         <View key="metric" nativeID={id} role="group" accessibilityLabel="Chart options"
           {...(web ? { onKeyDown: movePickerFocus } : {})}
           className="mx-3 mb-3 gap-1 rounded-2xl bg-ink-50 p-1.5 dark:bg-ink-950">
+          <View role="group" accessibilityLabel="Chart style"
+            {...(web ? { onKeyDown: movePickerFocus } : {})}
+            className="mb-1 flex-row flex-wrap items-center gap-1 border-b border-ink-200 pb-2 dark:border-ink-800">
+            {chartTypes.map(({ key, icon, label }) => (
+              <Pressable key={key} accessibilityRole="button" accessibilityLabel={label}
+                ref={key === chart ? selected : undefined}
+                aria-pressed={chart === key} accessibilityState={{ selected: chart === key }}
+                onPress={() => chooseDisplay({ metric, chart: key })}
+                className={`min-h-11 max-w-full flex-row items-center gap-2 rounded-lg border px-3 py-2 ${focus} ${chart === key
+                  ? 'border-mint-200 bg-white dark:border-mint-800 dark:bg-ink-800' : 'border-transparent hover:bg-ink-100 dark:hover:bg-ink-900'}`}>
+                <Ionicons name={icon} color={chart === key ? colors.accent : colors.textMuted} size={17} accessible={false} />
+                <Text className="min-w-0 shrink text-sm font-semibold text-ink-800 dark:text-ink-100 web:[overflow-wrap:anywhere]">{label}</Text>
+              </Pressable>
+            ))}
+          </View>
           {FINANCIAL_METRICS.map((option) => (
             <Pressable key={option} accessibilityRole="button"
               accessibilityLabel={`${FINANCIAL_METRIC_DEFINITIONS[option].label}. ${descriptions[option][1]}`}
-              ref={option === metric ? selected : undefined}
               aria-pressed={option === metric} accessibilityState={{ selected: option === metric }}
-              onPress={() => { onDisplay({ metric: option, chart }); close(); }}
+              onPress={() => chooseDisplay({ metric: option, chart })}
               className={`min-h-11 flex-row items-center gap-3 rounded-xl px-3 py-2 ${focus} ${option === metric ? 'bg-white shadow-sm dark:bg-ink-800' : 'hover:bg-ink-100 dark:hover:bg-ink-900'}`}>
               <Ionicons name={descriptions[option][0]} color={option === metric ? colors.accent : colors.textMuted} size={18} accessible={false} />
               <View className="min-w-0 flex-1 flex-row flex-wrap items-baseline gap-x-3 gap-y-0.5">
@@ -136,19 +162,6 @@ export function TrendControls({
               {option === metric ? <Ionicons name="checkmark" color={colors.accent} size={18} accessible={false} /> : null}
             </Pressable>
           ))}
-          <View accessibilityRole="radiogroup" accessibilityLabel="Chart style"
-            {...(web ? { onKeyDown: moveInlineRadio } : {})}
-            className="mt-1 flex-row flex-wrap items-center gap-1 border-t border-ink-200 pt-2 dark:border-ink-800">
-            {chartTypes.map(({ key, icon, label }) => (
-              <Pressable key={key} accessibilityRole="radio" accessibilityLabel={label}
-                tabIndex={web ? chart === key ? 0 : -1 : undefined} aria-checked={chart === key}
-                accessibilityState={{ checked: chart === key }} onPress={() => onDisplay({ metric, chart: key })}
-                className={`min-h-11 max-w-full flex-row items-center gap-2 rounded-lg px-3 py-2 ${focus} ${chart === key ? 'bg-white dark:bg-ink-800' : ''}`}>
-                <Ionicons name={icon} color={chart === key ? colors.accent : colors.textMuted} size={17} accessible={false} />
-                <Text className="min-w-0 shrink text-sm font-semibold text-ink-800 dark:text-ink-100">{label}</Text>
-              </Pressable>
-            ))}
-          </View>
         </View>
       ) : panel === 'currency' && multiple ? (
         <View key="currency" nativeID={id} className="mx-3 mb-3 gap-1.5 rounded-2xl bg-ink-50 p-2 dark:bg-ink-950">

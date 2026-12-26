@@ -31,7 +31,7 @@ export function TabScene({ children, route }: { children: ReactElement; label: s
   const root = useRootNavigationState();
   const navigation = useNavigationContainerRef();
   const reviewing = Platform.OS === 'ios' && fromDeletionReview === '1' &&
-    (route === 'accounts' || (route === 'settings' && section === 'banks'));
+    (route === 'accounts' || route === 'plan' || (route === 'settings' && section === 'banks'));
   const destination = reviewing ? deletionReviewReturn(root, route) : undefined;
 
   return (

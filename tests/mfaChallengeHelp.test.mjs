@@ -241,7 +241,7 @@ test('a slow first security check offers a scoped exit without navigating away o
     assert.ok(stale);
     assert.deepEqual(view.fixture.replaced, []);
     const prompt = view.render().find(({ type }) => type === 'AuthFrame').props;
-    assert.match(prompt.description, platform === 'web' ? /all tabs/ : /on this device/);
+    assert.match(prompt.description, platform === 'web' ? /all tabs at this Mintea web address/ : /on this device/);
     assert.doesNotMatch(prompt.description, new RegExp(invite));
     const helpLink = view.render().find(({ type, props }) => type === 'Link' && props.children.props.accessibilityLabel === 'Sign-in help');
     assert.equal(helpLink.props.push, true);
@@ -283,7 +283,7 @@ test('an interrupted verification exit offers retry without letting a new reader
     const failed = view.render();
     const warning = failed.find(({ type }) => type === 'AuthFrame')?.props;
     assert.equal(warning.title, 'You’re still signed in');
-    assert.match(warning.description, /Your details are hidden.*Close other Mintea tabs/);
+    assert.match(warning.description, /Your details are hidden.*Close other tabs at this Mintea web address/);
     assert.equal(warning.announceDescription, true);
     assert.ok(warning.webFocus);
     assert.equal(warning.webFocus, button('Try signing out again').ref);

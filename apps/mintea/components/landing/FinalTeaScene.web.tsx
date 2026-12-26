@@ -582,10 +582,11 @@ export function FinalTeaScene({
         let frame = 0;
         cleanups.push(() => window.cancelAnimationFrame(frame));
         const renderScene = () => {
-          if (!context.isActive()) return;
+          if (!mintLeaf) return;
+          const sceneProgress = clamp01(getProgress());
+          if (!context.allowsFrame(sceneProgress)) return;
           const mobile = width <= 560;
           const tablet = width <= 1120;
-          const sceneProgress = clamp01(getProgress());
           const journeyProgress = clamp01(journeyProgressRef?.current ?? 1);
           const leafTravel = leafTravelAt(sceneProgress);
           const impact = smoothstep(0.53, 0.66, sceneProgress);
@@ -631,9 +632,9 @@ export function FinalTeaScene({
           leafRig.scale.setScalar(
             mix(journeyLeafScale, finalLeafScale, finalConvergence),
           );
-          leafRig.visible = Boolean(mintLeaf) && (Boolean(journeyProgressRef) || sceneProgress > 0.025);
-          mintLeaf?.setOpacity(leafOpacity(journeyProgress, sceneProgress));
-          mintLeaf?.update(
+          leafRig.visible = Boolean(journeyProgressRef) || sceneProgress > 0.025;
+          mintLeaf.setOpacity(leafOpacity(journeyProgress, sceneProgress));
+          mintLeaf.update(
             journeyProgress * 3.1 + sceneProgress * 4.2,
             Math.max(journeyProgress * 0.35, sceneProgress),
           );
@@ -692,6 +693,7 @@ export function FinalTeaScene({
           // being position-anchored to the section, it can never cross the
           // section's edge in the first place.
           renderer.render(scene, camera);
+          if (context.present() && !renderer.getContext().isContextLost()) setReady(true);
         };
         const resize = () => {
           if (!context.isActive()) return;
@@ -735,7 +737,7 @@ export function FinalTeaScene({
         resizeObserver.observe(container);
 
         const scheduleRender = () => {
-          if (!context.isActive() || !visible || frame) return;
+          if (!mintLeaf || !context.isActive() || !visible || frame) return;
           frame = window.requestAnimationFrame(() => {
             frame = 0;
             renderScene();
@@ -787,7 +789,6 @@ export function FinalTeaScene({
             mintLeaf = model;
             leafRig.add(model.object);
             renderScene();
-            if (!renderer.getContext().isContextLost()) setReady(true);
           });
       })
       .catch((error: unknown) => {
@@ -830,8 +831,7 @@ export function FinalTeaScene({
         ...style,
       }}
     >
-      {/* This is the settled frame of this scene. Swap the two layers in one
-          paint so the leaf cannot appear both in the tea and in midair. */}
+      {/* Keep the settled frame for a visit when the animated scene loads late. */}
       <img
         alt=""
         className="landing-final-tea-poster"

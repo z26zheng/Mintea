@@ -2032,7 +2032,7 @@ test('web tab checks hide the contents, badge and search while leaving the selec
     assert.doesNotMatch(html, /private/);
     assert.match(html, phase === 'unavailable' ? /Could not verify account access/ : /Checking account access/);
     if (phase === 'checking') assert.doesNotMatch(html, /Sign out|Check account deletion status/);
-    else assert.match(html, /Switch account.*Sign out of this browser.*Check account deletion status.*href="\/help">Help.*href="\/privacy">Privacy policy/);
+    else assert.match(html, /Switch account.*Sign out here.*Check account deletion status.*href="\/help">Help.*href="\/privacy">Privacy policy/);
   }
   status.status = 'ready';
   reader.mfaStatus = 'checking';
@@ -2043,7 +2043,7 @@ test('web tab checks hide the contents, badge and search while leaving the selec
   for (const phase of ['checking-slow', 'unavailable', 'retrying']) {
     status.status = phase;
     const delayed = render();
-    assert.match(delayed, /selected navigator.*Switch account.*Sign out of this browser/);
+    assert.match(delayed, /selected navigator.*Switch account.*Sign out here/);
     assert.doesNotMatch(delayed, /private|Check account deletion status|Try again/);
   }
   status.status = 'ready';
@@ -2256,7 +2256,7 @@ test('slow and failed account access offer public help and review safe exits bef
     controls.get(opener).onPress();
     const reviewed = render();
     assert.match(reviewed, /Other devices stay signed in.*You can sign out offline.*Cancel/);
-    assert.match(reviewed, platform === 'web' ? /All Mintea tabs in this browser will sign out/ : /You’ll sign out on this device/);
+    assert.match(reviewed, platform === 'web' ? /You’ll sign out in all tabs at this Mintea web address/ : /You’ll sign out on this device/);
     if (status === 'switch-account') assert.match(reviewed, /Connect to the internet to sign in with another account/);
     accessRead.reject(new Error('Still offline'));
     await inspector.verify();
@@ -2569,13 +2569,14 @@ test('the signed-out marketing page publishes About and its public routes only w
   assert.match(about, /free personal finance app.*Connecting a bank is optional/);
   assert.match(about, /href="mailto:help%2Bmintea@example\.test">help\+mintea@example\.test/);
   for (const route of ['/help', '/privacy', '/delete-account']) assert.ok(about.includes(`href="${route}"`));
-  assert.match(about, /href="\/privacy">Privacy policy/);
+  assert.match(about, /href="\/privacy"[^>]*data-landing-resource[^>]*>Privacy policy/);
   assert.doesNotMatch(about, /href="\/sign-in|href="\/dashboard/);
   const header = visible.match(/<header[\s\S]*?<\/header>/)?.[0];
   assert.match(header, /<nav aria-label="Main navigation">.*href="#features".*href="#how".*href="#questions".*<a class="mt-about-link" href="#about" aria-label="About Mintea">About<\/a><\/nav>/);
   assert.match(header, /<div class="mt-account">.*href="\/sign-in"[^>]*>Sign in.*href="\/sign-in\?mode=sign-up"[^>]*>Start free/);
   assert.match(visible, /<main[\s\S]*?href="\/preview"[^>]*>Try the demo/);
-  assert.match(visible, /<footer.*href="#about">About Mintea.*href="\/privacy">Privacy policy/);
+  assert.match(visible, /<footer.*href="#about">About Mintea.*href="\/privacy"[^>]*data-landing-resource[^>]*>Privacy policy/);
+  assert.match(visible, /<footer.*href="\/delete-account"[^>]*data-landing-resource[^>]*>Delete account/);
 
   for (const [publisher, email] of [
     [undefined, undefined], ['Fixture & Company LLC', ''], ['', 'help@example.test'],
@@ -2696,7 +2697,7 @@ test('Welcome keeps public links stable and reserves inert account space for eit
   const pending = render(pendingProps);
   const matches = (page, selector) => page.match(selector)?.[0];
   const publicDemo = /<a href="\/preview"[^>]*>Try the demo<\/a>/;
-  const footerHelp = /<a href="\/help"[^>]*data-landing-help[^>]*>Help<\/a>/;
+  const footerHelp = /<a href="\/help"[^>]*data-landing-resource[^>]*>Help<\/a>/;
   const header = /<header id="top"[\s\S]*?<\/header>/;
   const closing = /<section class="landing-final-cta[\s\S]*?<\/section>/;
   const footer = /<footer[\s\S]*?<\/footer>/;
@@ -2869,7 +2870,7 @@ test('returning from preview, Help or an account form restores the exact Welcome
   onFocus();
   flush();
   assert.deepEqual(restored, [tour]);
-  page.props.onClick({ target: new Element(help, 'help'), defaultPrevented: true, currentTarget });
+  page.props.onClick({ target: new Element(help, 'resource'), defaultPrevented: true, currentTarget });
   onFocus();
   flush();
   assert.deepEqual(restored, [tour, help]);
@@ -3109,8 +3110,9 @@ test('Welcome restores the matching route link or the heading after the reset no
 
   function returnToWelcome(opener, returnedLinks, {
     remount = true, signedIn = true, authPending = false, failedHomeLink, heading = null, activeElement = document.body,
+    originLinks = [opener],
   } = {}) {
-    const currentTarget = { querySelectorAll: () => [opener] };
+    const currentTarget = { querySelectorAll: () => originLinks };
     const page = LandingPage({ authPending, isAuthenticated: signedIn, failedHomeLink });
     if (failedHomeLink) assert.ok(findElement(page, landingLink.LandingLink, ({ href }) => href === opener.href));
     page.props.onClickCapture();
@@ -3131,12 +3133,28 @@ test('Welcome restores the matching route link or the heading after the reset no
   assert.equal(restoredProfile.revealed, true);
 
   for (const signedIn of [false, true]) {
-    const pendingHelp = new Anchor('/help', { kind: 'help' });
-    const restoredHelp = new Anchor('/help', { kind: 'help' });
+    const pendingHelp = new Anchor('/help', { kind: 'resource' });
+    const restoredHelp = new Anchor('/help', { kind: 'resource' });
     const account = signedIn ? restoredProfile : new Anchor('/sign-in', { kind: 'auth' });
     returnToWelcome(pendingHelp, () => [account, restoredHelp], { signedIn, authPending: true });
     assert.equal(document.activeElement, restoredHelp);
     assert.equal(restoredHelp.revealed, true);
+  }
+
+  for (const path of ['/privacy', '/delete-account']) {
+    const aboutLink = new Anchor(path, { kind: 'resource' });
+    const footerLink = new Anchor(path, { kind: 'resource' });
+    const returnedAbout = new Anchor(path, { kind: 'resource' });
+    const returnedFooter = new Anchor(path, { kind: 'resource' });
+    const signIn = new Anchor('/sign-in', { kind: 'auth' });
+    const returned = () => [signIn, returnedAbout, returnedFooter];
+    const options = { signedIn: false, authPending: true, originLinks: [aboutLink, footerLink] };
+    returnToWelcome(footerLink, returned, options);
+    assert.equal(document.activeElement, returnedFooter);
+    assert.equal(returnedFooter.revealed, true);
+    assert.equal(returnedAbout.revealed, undefined);
+    returnToWelcome(footerLink, returned, { ...options, activeElement: signIn });
+    assert.equal(document.activeElement, signIn);
   }
 
   for (const remount of [false, true]) {
@@ -3542,8 +3560,22 @@ test('landing what-if results expose the same cents and goal dates that the samp
     slot = 0;
     const tree = MoneyStories();
     const stage = findElement(tree, 'div', ({ id }) => id === 'feature-example');
-    const example = Children.toArray(stage.props.children).at(-1).props.children;
-    return { tree, example: example.type(example.props), html: renderToStaticMarkup(tree) };
+    const pages = Children.toArray(Children.toArray(stage.props.children).at(-1).props.children);
+    const details = Children.toArray(findElement(tree, 'div', ({ id }) => id === 'feature-detail').props.children);
+    const labels = ['Budget', 'Bills', 'Goals'];
+    const active = labels.findIndex(label => findElement(tree, 'button', props => props.children === label).props['aria-pressed']);
+    assert.notEqual(active, -1);
+    for (const panels of [pages, details]) {
+      assert.equal(panels.length, labels.length);
+      for (const [i, { props }] of panels.entries()) {
+        assert.equal(props.inert, i !== active);
+        assert.equal(props['aria-hidden'], i !== active);
+      }
+    }
+    const example = pages[active].props.children;
+    const html = renderToStaticMarkup(tree);
+    assert.equal(html.match(/id="features-title"/g)?.length, 1);
+    return { tree, example: example.type(example.props), html: renderToStaticMarkup(example) + renderToStaticMarkup(findElement(tree, landingLink.LandingLink)) };
   };
   const press = (tree, label) => findElement(tree, 'button',
     (props) => props.children === label || props['aria-label']?.startsWith(label)).props.onClick();
@@ -4059,6 +4091,24 @@ test('configured web demos visibly offer Exit demo to return home on small and w
       assert.equal(screen.actions.get('Exit demo').accessibilityRole, 'link');
     }
   }
+});
+
+test('the short web demo header leaves room for the first activity without hiding account actions', () => {
+  const narrow = webPreview('overview', 320);
+  const [header, content] = narrow.render().split('<main>');
+  assert.match(header, /Exit demo.*Reset.*Sign in/);
+  assert.doesNotMatch(header, /Create account/);
+  assert.match(content, /Choose a category.*Create account/);
+  assert.equal(narrow.actions.get('Create account').accessibilityRole, 'link');
+
+  const [zoomHeader, zoomContent] = webPreview('overview', 320, { fontScale: 2 }).render().split('<main>');
+  assert.match(zoomHeader, /Exit demo.*Reset/);
+  assert.doesNotMatch(zoomHeader, /Sign in|Create account/);
+  assert.match(zoomContent, /Create account.*Sign in/);
+
+  const [desktopHeader, desktopContent] = webPreview('overview', 1080).render().split('<main>');
+  assert.match(desktopHeader, /Exit demo.*Reset.*Sign in.*Create account/);
+  assert.doesNotMatch(desktopContent, /Create account/);
 });
 
 test('Exit demo returns to the landing entry and Back does not reopen a prior sample panel', () => {

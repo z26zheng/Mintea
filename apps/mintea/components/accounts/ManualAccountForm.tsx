@@ -15,7 +15,7 @@ import { ManualCurrencyPicker } from '../ManualCurrencyPicker';
 import { NewAccountAudience, useNewAccountAudience } from '../family/NewAccountAudience';
 import { Button, Card, ErrorNotice, Field, IconBadge, ModalHeader, Screen, SegmentedControl } from '../ui';
 import { useAuth } from '../../lib/auth';
-import { useBreakpoint } from '../../lib/breakpoints';
+import { BREAKPOINTS, useBreakpoint } from '../../lib/breakpoints';
 import { moveInlineRadio } from '../../lib/choiceKeyboard';
 import { useDraftExit } from '../useDraftExit';
 import { verifiedOutcomeAccount, type AccountRecordingReceipt, type StatementAccountSuggestion } from '../../lib/accountAccess';
@@ -117,7 +117,11 @@ export function ManualAccountForm({ currentSessionScope, simplefin }: {
   const activityLabel = width < 1060 ? 'Open Activity' : 'Open Transactions';
   const [typeWidth, setTypeWidth] = useState(0);
   const [webTextScale, setWebTextScale] = useState(1);
-  const columns = accountTypeColumns(typeWidth, Math.max(fontScale, webTextScale));
+  const textScale = Math.max(1, fontScale, webTextScale);
+  const columns = accountTypeColumns(typeWidth, textScale);
+  const firstAccountSetup = recordActivity === '1' && !transferSetup && !statementCreation;
+  const compactFirstSetup = firstAccountSetup && width / textScale < BREAKPOINTS.md;
+  const sideBySide = isLarge && !compactFirstSetup;
   const profile = useQuery(profileQuery(client));
   const householdId = profile.data?.id === session?.user.id ? profile.data?.household_id : undefined;
   const creationScope = householdId && queryViewer && queryViewer === session?.user.id && profile.isSuccess && !profile.isPaused &&
@@ -150,9 +154,9 @@ export function ManualAccountForm({ currentSessionScope, simplefin }: {
   const [selectedCurrency, setSelectedCurrency] = useState<string | null>(null);
   const [selectedKind, setSelectedKind] = useState<typeof cash | null>(null);
   const [statementSuggestion, setStatementSuggestion] = useState<StatementAccountSuggestion | null | undefined>(simplefin?.suggestion);
-  const [reviewStatement, setReviewStatement] = useState(false);
-  const statementDetailsId = useId();
-  const statementFocus = useInlineFocus<'details' | 'save'>();
+  const [reviewDetails, setReviewDetails] = useState(false);
+  const detailsId = useId();
+  const detailsFocus = useInlineFocus<'details' | 'save'>();
   const creationViewer = creationScope?.viewerId;
   useLayoutEffect(() => {
     if (!statementCreation || simplefin) return;
@@ -181,7 +185,11 @@ export function ManualAccountForm({ currentSessionScope, simplefin }: {
   const needsDestinationType = bridgeDestination && !selectedKind;
   const balanceReady = canUseCurrency && !needsDestinationType;
   const statementMismatch = Boolean(statement && (currency !== statement.currency || (statement.type && kind.type !== statement.type)));
-  const statementSelection = `${currency} ${kind.type === 'depository' ? 'bank account' : kind.name.toLowerCase()}`;
+  const summarizeDetails = Boolean(statement?.type) || compactFirstSetup;
+  const compactForm = Boolean(statement) || compactFirstSetup;
+  const detailSelection = statement
+    ? `${currency} ${kind.type === 'depository' ? 'bank account' : kind.name.toLowerCase()}`
+    : [kind.name, currency].filter(Boolean).join(' · ');
   const liveStatement = useRef<{ suggestion: StatementAccountSuggestion; matches: boolean } | null>(null);
   liveStatement.current = statementSuggestion ? { suggestion: statementSuggestion, matches: Boolean(statement && !statementMismatch && !needsDestinationType) } : null;
   function statementIsCurrent(suggestion: StatementAccountSuggestion | undefined) {
@@ -248,6 +256,7 @@ export function ManualAccountForm({ currentSessionScope, simplefin }: {
   const retryButton = useRef<View>(null);
   const nameInput = useRef<TextInput>(null);
   const balanceInput = useRef<TextInput>(null);
+  const typeChoice = useRef<View>(null);
   const visibilityChoice = useRef<View>(null);
   const magnitude = parseManualAccountAmount(normalizeOpeningBalance(balance));
   const balanceValid = magnitude !== null && magnitude >= 0;
@@ -487,17 +496,26 @@ export function ManualAccountForm({ currentSessionScope, simplefin }: {
       [code, draft && { ...draft, direction: 'usual' as const }])));
   }
 
-  function closeStatementDetails() {
-    statementFocus.request('details');
-    setReviewStatement(false);
+  function closeDetails() {
+    detailsFocus.request('details');
+    setReviewDetails(false);
   }
 
   function restoreStatementDetails() {
     if (inputsLocked || attempt.current || !statementIsCurrent(statement)) return;
-    statementFocus.request('save');
+    detailsFocus.request('save');
     if (!bridgeDestination) setSelectedKind(null);
     setSelectedCurrency(null);
-    setReviewStatement(false);
+    setReviewDetails(false);
+  }
+
+  function focusChoice(choice: View | null) {
+    if (!choice) return;
+    if (Platform.OS === 'web') choice.focus();
+    else {
+      Keyboard.dismiss();
+      AccessibilityInfo.sendAccessibilityEvent(choice, 'focus');
+    }
   }
 
   function reviewVisibility() {
@@ -507,13 +525,7 @@ export function ManualAccountForm({ currentSessionScope, simplefin }: {
       balanceInput.current?.focus();
       return;
     }
-    const choice = visibilityChoice.current;
-    if (!choice) return;
-    if (Platform.OS === 'web') choice.focus();
-    else {
-      Keyboard.dismiss();
-      AccessibilityInfo.sendAccessibilityEvent(choice, 'focus');
-    }
+    focusChoice(visibilityChoice.current);
   }
 
   function send(next: AccountAttempt) {
@@ -667,6 +679,9 @@ export function ManualAccountForm({ currentSessionScope, simplefin }: {
 
   const usualLabel = kind.isAsset ? 'Balance held' : 'Amount owed';
   const reverseLabel = kind.isAsset ? 'Overdrawn balance' : 'Credit balance';
+  const balanceHint = compactFirstSetup && !kind.isAsset && direction === 'usual'
+    ? 'Enter the amount you owe as a positive number, or 0 if you owe nothing.'
+    : 'Enter 0 if you’re starting with an empty account.';
   const canOpenActivity = Boolean(mayVerifyReceipt && profileMatchesReceipt && online);
   const canRetryReceipt = canOpenActivity && !receiptPaused && !checkingSavedAccount && !savedAccount && !verifiedAccount;
   const verificationMessage = receiptPaused ? 'Reconnect to verify this account and record activity.'
@@ -740,7 +755,8 @@ export function ManualAccountForm({ currentSessionScope, simplefin }: {
             const selected = option.key === kind.key && !needsDestinationType;
             const tabbable = selected || (needsDestinationType && option === cash);
             return (
-              <Pressable key={option.key} accessibilityRole="radio" accessibilityLabel={option.name}
+              <Pressable key={option.key} ref={firstAccountSetup && tabbable ? typeChoice : undefined}
+                accessibilityRole="radio" accessibilityLabel={option.name}
                 tabIndex={Platform.OS === 'web' ? (tabbable && !formInputsLocked ? 0 : -1) : undefined} aria-checked={selected} accessibilityState={{ checked: selected, disabled: formInputsLocked }}
                 disabled={formInputsLocked} onPress={() => changeKind(option)}
                 style={{ flexBasis: columns === 3 ? '30%' : columns === 2 ? '45%' : '100%' }}
@@ -770,10 +786,15 @@ export function ManualAccountForm({ currentSessionScope, simplefin }: {
     </>
   );
   const nameField = <Field ref={nameInput} label="Account name" value={name} onChangeText={setName} onBlur={() => setNameTouched(true)}
-    compact={Boolean(statement)} editable={!formInputsLocked}
+    compact={compactForm} editable={!formInputsLocked}
     placeholder={statement ? kind.type === 'credit' ? 'Travel card' : 'Checking account' : 'Emergency fund'}
     returnKeyType="next" submitBehavior="submit"
-    onSubmitEditing={() => { setNameTouched(true); if (name.trim()) balanceInput.current?.focus(); }}
+    onSubmitEditing={() => {
+      setNameTouched(true);
+      if (!name.trim() || formInputsLocked) return;
+      if (firstAccountSetup && (!summarizeDetails || reviewDetails)) focusChoice(typeChoice.current);
+      else balanceInput.current?.focus();
+    }}
     error={nameTouched && !name.trim() ? 'Enter an account name.' : undefined} />;
   return (
     <Screen maxWidth="5xl">
@@ -781,7 +802,7 @@ export function ManualAccountForm({ currentSessionScope, simplefin }: {
         closeDisabled={create.isPending}
         onClose={() => { if (!saving.current) exit.close(); }} />
       {exit.confirmation}
-      <ScrollView ref={saveFocus.scroll} contentContainerClassName={statement ? 'gap-[12px] p-[12px] pb-16 sm:p-4' : 'gap-3 p-4 pb-16'} keyboardShouldPersistTaps="handled"
+      <ScrollView ref={saveFocus.scroll} contentContainerClassName={compactForm ? 'gap-[12px] p-[12px] pb-16 sm:p-4' : 'gap-3 p-4 pb-16'} keyboardShouldPersistTaps="handled"
         automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
         keyboardDismissMode={formKeyboardDismissMode(Platform.OS)}>
         {setupNotice}
@@ -803,34 +824,35 @@ export function ManualAccountForm({ currentSessionScope, simplefin }: {
           {inactiveConflict ? <Button label="Start a different account" variant="ghost" loading={forgetting}
             onPress={() => void startDifferentAccount()} /> : null}
         </Card> : null}
-        <View className={`gap-4 ${isLarge ? 'flex-row items-start' : ''}`}>
-          <Card className={`${statement ? 'gap-[14px] p-[14px] sm:p-5' : 'gap-5 p-5'} ${isLarge ? 'min-w-0 flex-1' : ''}`}>
-            {statement && Platform.OS === 'web' ? (
+        <View className={`gap-4 ${sideBySide ? 'flex-row items-start' : ''}`}>
+          <Card className={`${compactForm ? 'gap-[14px] p-[14px] sm:p-5' : 'gap-5 p-5'} ${sideBySide ? 'min-w-0 flex-1' : ''}`}>
+            {(statement || firstAccountSetup) && Platform.OS === 'web' ? (
               <View pointerEvents="none" aria-hidden className="absolute h-px w-4 opacity-0"
                 onLayout={({ nativeEvent }) => setWebTextScale(nativeEvent.layout.width / 16)} />
             ) : null}
-            {statement?.type ? (
-              <Pressable ref={statementFocus.target('details')} accessibilityRole="button"
-                accessibilityLabel={`Review type and currency, ${statementSelection}`} accessibilityState={{ expanded: reviewStatement, disabled: formInputsLocked }}
-                aria-expanded={reviewStatement} aria-controls={reviewStatement ? statementDetailsId : undefined} disabled={formInputsLocked}
+            {!statement ? nameField : null}
+            {summarizeDetails ? (
+              <Pressable ref={detailsFocus.target('details')} accessibilityRole="button"
+                accessibilityLabel={`Review type and currency, ${detailSelection}`} accessibilityState={{ expanded: reviewDetails, disabled: formInputsLocked }}
+                aria-expanded={reviewDetails} aria-controls={reviewDetails ? detailsId : undefined} disabled={formInputsLocked}
                 onPress={() => {
-                  if (attempt.current || !statementIsCurrent(statement)) return;
-                  if (reviewStatement) closeStatementDetails();
-                  else setReviewStatement(true);
+                  if (formInputsLocked || attempt.current || !focused || !isCurrentSession() || (statement && !statementIsCurrent(statement))) return;
+                  if (reviewDetails) closeDetails();
+                  else setReviewDetails(true);
                 }}
                 className="min-h-[56px] flex-row items-center gap-[10px] rounded-2xl border border-mint-200 bg-mint-50 px-[10px] py-[8px] hover:bg-mint-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-600 dark:border-mint-900 dark:bg-mint-950 dark:hover:bg-mint-900">
                 <View className="h-[36px] w-[36px] shrink-0 items-center justify-center rounded-xl bg-white dark:bg-mint-900">
-                  <Ionicons name={kind.type === 'depository' ? 'business-outline' : kind.icon} size={20} color={colors.accent} accessible={false} aria-hidden />
+                  <Ionicons name={statement && kind.type === 'depository' ? 'business-outline' : kind.icon} size={20} color={colors.accent} accessible={false} aria-hidden />
                 </View>
                 <View className="min-w-0 flex-1 gap-[2px]">
-                  <Text className="text-base font-semibold text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">{statementSelection}</Text>
+                  <Text className="text-base font-semibold text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">{detailSelection}</Text>
                   <Text className="text-sm text-mint-800 dark:text-mint-200 web:[overflow-wrap:anywhere]">Review type and currency</Text>
                 </View>
-                <Ionicons name={reviewStatement ? 'chevron-up' : 'chevron-down'} size={16} color={colors.accent} accessible={false} aria-hidden />
+                <Ionicons name={reviewDetails ? 'chevron-up' : 'chevron-down'} size={16} color={colors.accent} accessible={false} aria-hidden />
               </Pressable>
-            ) : !statement ? nameField : null}
-            {!statement?.type || reviewStatement ? (
-              <View nativeID={statement?.type ? statementDetailsId : undefined} {...(statement?.type ? inlineEscape(closeStatementDetails) : {})}
+            ) : null}
+            {!summarizeDetails || reviewDetails ? (
+              <View nativeID={summarizeDetails ? detailsId : undefined} {...(summarizeDetails ? inlineEscape(closeDetails) : {})}
                 className="gap-5">
                 {accountDetails}
               </View>
@@ -839,15 +861,15 @@ export function ManualAccountForm({ currentSessionScope, simplefin }: {
             <View className="gap-2">
               <Text className="text-sm font-medium text-ink-700 dark:text-ink-300">Opening balance</Text>
               <SegmentedControl options={[{ label: usualLabel, value: 'usual' }, { label: reverseLabel, value: 'reverse' }]}
-                value={direction} compact={Boolean(statement)} disabled={formInputsLocked || !balanceReady}
+                value={direction} compact={compactForm} disabled={formInputsLocked || !balanceReady}
                 onChange={(value) => { if (!saving.current && !completed && balanceReady && direction !== value) updateBalance({ direction: value }); }} />
               <Field ref={balanceInput} label={`${direction === 'reverse' ? reverseLabel : usualLabel}${currency ? ` (${currency})` : ''}`}
                 value={balance} onChangeText={(amount) => updateBalance({ amount })} onBlur={() => updateBalance({ touched: true })} placeholder="Enter amount"
                 returnKeyType="next" submitBehavior="submit" onSubmitEditing={reviewVisibility}
-                inputMode="decimal" keyboardType="decimal-pad" compact={Boolean(statement)} editable={!formInputsLocked && balanceReady}
+                inputMode="decimal" keyboardType="decimal-pad" compact={compactForm} editable={!formInputsLocked && balanceReady}
                 error={balanceTouched && !balanceValid ? 'Enter 0 or a positive amount with up to two decimal places.' : undefined}
                 description={canUseCurrency ? !balance.trim() && otherBalanceEntered
-                  ? 'Amounts entered in other currencies are kept in this draft.' : 'Enter 0 if you’re starting with an empty account.' : undefined} />
+                  ? 'Amounts entered in other currencies are kept in this draft.' : balanceHint : undefined} />
               {!statement ? <Text className="text-xs leading-5 text-ink-600 dark:text-ink-300">
                 {canUseCurrency ? 'Balance history starts today.' : !setupError && !setupPaused && !currency ? 'Loading household currency…' : null}
               </Text> : null}
@@ -855,18 +877,18 @@ export function ManualAccountForm({ currentSessionScope, simplefin }: {
             <View className="gap-2">
               <Text className="text-sm font-medium text-ink-700 dark:text-ink-300">Who can see this account?</Text>
               <SegmentedControl selectedRef={visibilityChoice} options={[{ value: 'private', label: 'Only me' }, { value: 'family', label: 'Family' }]}
-                value={visibility} compact={Boolean(statement)} disabled={formInputsLocked} onChange={(value) => { if (!attempt.current && !completed) setVisibility(value); }} />
+                value={visibility} compact={compactForm} disabled={formInputsLocked} onChange={(value) => { if (!attempt.current && !completed) setVisibility(value); }} />
               {visibility === 'family' ? <NewAccountAudience audience={audience} busy={inputsLocked} records="this account and its transactions" /> : (
                 <Text className="text-xs leading-5 text-ink-600 dark:text-ink-300">Only you can see this account and its transactions.</Text>
               )}
             </View>
           </Card>
-          <View className={`gap-4 ${isLarge ? 'w-[296px]' : ''}`}>
-            <Card className={`border-mint-200 bg-mint-50 dark:border-mint-900 dark:bg-mint-950 ${statement ? 'p-[14px]' : 'gap-3 p-5'}`}>
-              {!statement ? <IconBadge name={kind.icon} size={42} /> : null}
+          <View className={`gap-4 ${sideBySide ? 'w-[296px]' : ''}`}>
+            <Card className={`border-mint-200 bg-mint-50 dark:border-mint-900 dark:bg-mint-950 ${compactForm ? 'p-[14px]' : 'gap-3 p-5'}`}>
+              {!compactForm ? <IconBadge name={kind.icon} size={42} /> : null}
               <View>
                 <Text className="text-sm font-semibold text-mint-900 dark:text-mint-100">Net worth contribution</Text>
-                <Text accessibilityLiveRegion="polite" aria-live="polite" className={`mt-1 max-w-full font-semibold tabular-nums tracking-tight web:[overflow-wrap:anywhere] text-ink-950 dark:text-ink-50 ${statement ? 'text-xl' : 'text-3xl'}`}>
+                <Text accessibilityLiveRegion="polite" aria-live="polite" className={`mt-1 max-w-full font-semibold tabular-nums tracking-tight web:[overflow-wrap:anywhere] text-ink-950 dark:text-ink-50 ${compactForm ? 'text-xl' : 'text-3xl'}`}>
                   {balanceValid && currency && canUseCurrency ? formatMoney(contribution, { currency }) : '—'}
                 </Text>
               </View>
@@ -888,11 +910,11 @@ export function ManualAccountForm({ currentSessionScope, simplefin }: {
               <ErrorNotice message={earlierAttempt ? 'Check the earlier account save before adding another.'
                 : 'This device couldn’t keep an account recovery key. An interrupted save may need to be checked in Accounts.'}
                 onRetry={() => void reloadRecovery()} />
-              {storageUnavailable && !earlierAttempt ? <Button ref={statement ? statementFocus.target('save') : undefined} label="Add without recovery" variant="secondary"
+              {storageUnavailable && !earlierAttempt ? <Button ref={statement ? detailsFocus.target('save') : undefined} label="Add without recovery" variant="secondary"
                 onPress={() => save(true)} disabled={inputsLocked || saveBlocked || !householdReady || !canUseCurrency ||
                   (visibility === 'family' && !audience.expectedReaders)} /> : null}
             </View> : null}
-            {!saveIssue && !storageUnavailable ? <Button ref={statement ? statementFocus.target('save') : undefined}
+            {!saveIssue && !storageUnavailable ? <Button ref={statement ? detailsFocus.target('save') : undefined}
               label={create.isPending ? 'Adding account…' : 'Add account'} onPress={() => save()}
               className={statement ? '!px-[12px] !py-[6px] web:!min-h-[44px]' : undefined}
               loading={create.isPending} disabled={!householdReady || !canUseCurrency || inputsLocked || saveBlocked ||

@@ -12,13 +12,13 @@ So: copy the real household into a throwaway user, test against the copy, and
 delete it afterwards.
 
     python3 scripts/e2e_household.py clone      # create + copy
-    python3 scripts/e2e_household.py login      # print a sign-in link
+    python3 scripts/e2e_household.py login      # write to E2E_LOGIN_LINK_FILE
     python3 scripts/e2e_household.py status     # what exists right now
     python3 scripts/e2e_household.py teardown   # remove it
 
-Authentication comes from the Supabase CLI (`supabase login`), which is also
-what CI uses. Nothing is written to disk and no password is ever created — the
-test user signs in through a one-time admin link.
+The CLI supplies administrative access. The passwordless fixture can use a
+private one-time admin link in a compatible harness. The current Mintea web
+client requires a browser-initiated PKCE attempt. Use e2e_sandbox.py for it.
 
 Deliberately NOT copied: plaid_item_secrets. It holds Plaid access tokens under
 RLS with no policies, so copying it would let the test household drive real
@@ -28,10 +28,13 @@ any sync attempt fails cleanly instead of reaching Plaid.
 from __future__ import annotations
 
 import json
+import os
 import pathlib
+import stat
 import subprocess
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 
@@ -74,7 +77,10 @@ TEARDOWN_ORDER = [
 def project_ref() -> str:
     linked = pathlib.Path(__file__).resolve().parents[1] / 'supabase/.temp/project-ref'
     if linked.exists():
-        return linked.read_text().strip()
+        ref = linked.read_text().strip()
+        if len(ref) == 20 and ref.isascii() and ref.isalnum() and ref == ref.lower():
+            return ref
+        sys.exit('invalid linked Supabase project reference')
     sys.exit('no linked project — run `supabase link` first')
 
 
@@ -89,9 +95,19 @@ def service_key() -> str:
         capture_output=True, text=True,
     )
     if result.returncode != 0:
-        sys.exit(f'could not read API keys — is the CLI logged in?\n{result.stderr}')
-    return next(k['api_key'] for k in json.loads(result.stdout)
-                if k.get('name') == 'service_role')
+        sys.exit('Could not read API keys. Check the Supabase CLI login.')
+    try:
+        return next(k['api_key'] for k in json.loads(result.stdout)
+                    if k.get('name') == 'service_role')
+    except (KeyError, TypeError, AttributeError, StopIteration, json.JSONDecodeError):
+        sys.exit('Supabase CLI did not return a service-role key.')
+
+
+class DirectOnly(urllib.request.HTTPRedirectHandler):
+    """Never forward an administrative request to a redirect destination."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
 
 
 def call(key, path, method='GET', body=None, extra_headers=None):
@@ -102,12 +118,13 @@ def call(key, path, method='GET', body=None, extra_headers=None):
     req = urllib.request.Request(HOST + path, data=data, headers=headers,
                                  method=method)
     try:
-        with urllib.request.urlopen(req) as response:
+        with urllib.request.build_opener(DirectOnly()).open(req, timeout=30) as response:
             raw = response.read()
             return json.loads(raw) if raw else None
     except urllib.error.HTTPError as error:
-        raise SystemExit(
-            f'{method} {path} -> {error.code}: {error.read().decode()[:400]}')
+        raise SystemExit(f'Fixture request failed with HTTP {error.code}.') from None
+    except (OSError, ValueError):
+        raise SystemExit('Fixture request failed. Check the project and connection.') from None
 
 
 def select_all(key, table, params=''):
@@ -183,8 +200,7 @@ def cmd_clone(key) -> None:
     user = call(key, '/auth/v1/admin/users', 'POST', {
         'email': TEST_EMAIL,
         'email_confirm': True,
-        # No password at all. Sign-in is via `login`, so there is no credential
-        # to leak, reuse, or accidentally commit.
+        # Keep the shared fixture passwordless. An admin link is a credential.
         'user_metadata': {'display_name': 'E2E (test)',
                           'timezone': source.get('timezone') or 'UTC'},
     })
@@ -238,18 +254,57 @@ def cmd_clone(key) -> None:
 
     print(f'\ntest user {TEST_EMAIL} ({uid})')
     print(f'household {dst}')
-    print('\nnext: python3 scripts/e2e_household.py login')
+    print('\nSee the shared fixture instructions before requesting access.')
+
+
+def private_destination() -> pathlib.Path:
+    path = pathlib.Path(os.environ.get('E2E_LOGIN_LINK_FILE', ''))
+    message = ('Set E2E_LOGIN_LINK_FILE to an approved new file in a private '
+               'directory outside Git. Use e2e_sandbox.py for browser tests.')
+    if not path.is_absolute() or not path.name:
+        sys.exit(message)
+    try:
+        parent = path.parent.resolve(strict=True)
+        info = parent.stat()
+        if (parent != path.parent or not stat.S_ISDIR(info.st_mode) or
+                info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700 or
+                any(os.path.lexists(folder / '.git') for folder in path.parents)):
+            sys.exit(message)
+    except (OSError, RuntimeError):
+        sys.exit(message)
+    return path
 
 
 def cmd_login(key) -> None:
-    if not find_test_user(key):
-        sys.exit(f'{TEST_EMAIL} does not exist — run clone first')
-    result = call(key, '/auth/v1/admin/generate_link', 'POST',
-                  {'type': 'magiclink', 'email': TEST_EMAIL})
-    print(result['action_link'])
-    print('\nOne-time link. If the app drops the session on redirect, exchange '
-          'the hash directly:')
-    print(f'  token_hash = {result["hashed_token"]}')
+    # Reserve a private file before minting a credential. Do not send either
+    # the link or its redeemable hash through stdout, even on an interactive run.
+    path = private_destination()
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    except OSError:
+        sys.exit('Could not reserve the private destination. Choose a new file.')
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as output:
+            user = find_test_user(key)
+            if not user or not user.get('id'):
+                sys.exit('The shared fixture is unavailable. Check with the maintainer.')
+            result = call(key, '/auth/v1/admin/generate_link', 'POST',
+                          {'type': 'magiclink', 'email': TEST_EMAIL})
+            link = result.get('action_link') if isinstance(result, dict) else None
+            if (not isinstance(link, str) or result.get('id') != user['id'] or
+                    result.get('email') != TEST_EMAIL or not link.isascii() or
+                    any(ord(c) <= 32 or ord(c) == 127 for c in link) or
+                    not link.startswith(HOST + '/auth/v1/verify?') or '#' in link):
+                sys.exit('Supabase did not return a valid fixture link.')
+            query = urllib.parse.parse_qs(urllib.parse.urlsplit(link).query, keep_blank_values=True)
+            if (query.get('type') != ['magiclink'] or len(query.get('token', [])) != 1
+                    or not query['token'][0]):
+                sys.exit('Supabase did not return a valid fixture link.')
+            output.write(link + '\n')
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
+    print('One-time link saved privately. Remove the file after use.')
 
 
 def cmd_teardown(key) -> None:
@@ -287,6 +342,8 @@ COMMANDS = {'clone': cmd_clone, 'login': cmd_login,
 def main() -> None:
     if len(sys.argv) != 2 or sys.argv[1] not in COMMANDS:
         sys.exit(f'usage: {sys.argv[0]} {{{"|".join(COMMANDS)}}}')
+    if sys.argv[1] == 'login':
+        private_destination()
     COMMANDS[sys.argv[1]](service_key())
 
 

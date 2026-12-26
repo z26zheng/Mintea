@@ -323,7 +323,7 @@ function AccessRecovery({ access }: { access: AccessContext }) {
         </Text>
         <Text className="mb-2 text-base leading-6 text-ink-600 dark:text-ink-300">
           {action ? <>
-            {web ? 'All Mintea tabs in this browser will sign out. ' : 'You’ll sign out on this device. '}
+            {web ? 'You’ll sign out in all tabs at this Mintea web address. ' : 'You’ll sign out on this device. '}
             Unsaved changes will close. Other devices stay signed in. Banks stay connected.
             {switching ? ' You can sign out offline. Connect to the internet to sign in with another account.' : ' You can sign out offline.'}
           </> : retrying || slow ? <>
@@ -331,7 +331,7 @@ function AccessRecovery({ access }: { access: AccessContext }) {
           </> : 'Your financial details are hidden. Check your connection and try again, or switch accounts.'}
         </Text>
         {decision?.phase === 'failed' ? <ErrorNotice message={Platform.OS === 'web'
-          ? 'Couldn’t sign out. Close other Mintea tabs, allow site data and try again.'
+          ? 'Couldn’t sign out. Close other tabs at this Mintea web address, allow site data, and try again.'
           : 'Couldn’t sign out on this device. Unlock your device and try again.'} /> : null}
         {!action && !slow ? <Button label={retrying ? 'Checking access…' : 'Try again'} loading={retrying}
           onPress={() => { if (canReview()) void monitor.verify({ block: true }); }} /> : null}
@@ -340,7 +340,7 @@ function AccessRecovery({ access }: { access: AccessContext }) {
           {exitActions.map((entry) => action && action !== entry ? null : (
             <Button key={entry} ref={entry === 'switch-account' ? switchButton : signOutButton}
               label={action ? 'Cancel' : entry === 'switch-account' ? 'Switch account'
-                : web ? 'Sign out of this browser' : 'Sign out on this device'} variant="secondary" disabled={pending}
+                : web ? 'Sign out here' : 'Sign out on this device'} variant="secondary" disabled={pending}
               className="android:focus:border-mint-700 dark:android:focus:border-mint-300"
               onPress={() => {
                 if (action) cancel();

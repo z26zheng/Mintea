@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Use the same client environment as the export. Never print either value.
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { closeSync, constants, fstatSync, openSync, readFileSync, readSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs, parseEnv } from 'node:util';
@@ -75,6 +75,10 @@ const publishedReturns = authDestinations.flatMap((path) => {
 ]);
 const maximumEntryBytes = 24 * 1024 * 1024;
 const maximumPublicAssets = 24;
+const maximumLandingImageBytes = 512 * 1024;
+// LandingPage's hero image and FinalTeaScene's static fallback. The leaf GLB
+// is an enhancement that can fail independently of these two still images.
+const requiredLandingImages = ['/static/landing/glass-mint-v1.webp', '/static/landing/tea-still-v1.webp'];
 const releaseAttribute = 'data-mintea-revision';
 const fullRevision = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 const entryIntegrity = /^sha256-[a-zA-Z0-9+/]{43}=$/;
@@ -94,6 +98,7 @@ const publishedAssetTypes = {
   script: { label: 'JavaScript', file: /^\/_expo\/static\/js\/web\/[\w.+-]+\.js$/, accept: 'text/javascript, application/javascript',
     mime: /^(?:(?:text|application)\/(?:x-)?(?:java|ecma)script|text\/(?:javascript1\.[0-5]|jscript|livescript))$/ },
   style: { label: 'CSS', file: /^\/_expo\/static\/css\/[\w.+-]+\.css$/, accept: 'text/css', mime: /^text\/css$/ },
+  landingImage: { label: 'WebP image', accept: 'image/webp', mime: /^image\/webp$/ },
 };
 
 function readPulledEnv(env) {
@@ -537,6 +542,42 @@ async function readPublishedBody(response, limit, prefixOnly = false, budget, ha
   }
 }
 
+function isStaticWebP(bytes) {
+  if (bytes.length < 21 || bytes.toString('latin1', 0, 4) !== 'RIFF' || bytes.toString('latin1', 8, 12) !== 'WEBP' ||
+      bytes.readUInt32LE(4) !== bytes.length - 8) return false;
+  let offset = 12;
+  let hasImage = false;
+  while (offset + 8 <= bytes.length) {
+    const type = bytes.toString('latin1', offset, offset + 4);
+    const length = bytes.readUInt32LE(offset + 4);
+    offset += 8 + length + (length % 2);
+    if (length > 0 && (type === 'VP8 ' || type === 'VP8L')) hasImage = true;
+  }
+  return offset === bytes.length && hasImage;
+}
+
+async function readPublishedLandingImage(response) {
+  const reader = response.body?.getReader();
+  if (!reader) throw new Error('Missing image response body.');
+  try {
+    const declared = response.headers.get('content-length');
+    if (declared !== null && (!/^\d+$/.test(declared) || Number(declared) > maximumLandingImageBytes)) {
+      throw new Error('Image exceeds the size limit.');
+    }
+    const bytes = Buffer.allocUnsafe(maximumLandingImageBytes);
+    let length = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return bytes.subarray(0, length);
+      if (value.byteLength > bytes.length - length) throw new Error('Image exceeds the size limit.');
+      bytes.set(value, length);
+      length += value.byteLength;
+    }
+  } finally {
+    void reader.cancel().catch(() => {});
+  }
+}
+
 async function checkPublishedAsset({ url, kind, label, active, integrity }, request, signal, budget) {
   const asset = publishedAssetTypes[kind];
   let response;
@@ -561,6 +602,19 @@ async function checkPublishedAsset({ url, kind, label, active, integrity }, requ
   if (problem) {
     void response.body?.cancel().catch(() => {});
     throw new Error(`${label} ${problem}.`);
+  }
+  if (kind === 'landingImage') {
+    let bytes;
+    try {
+      bytes = await readPublishedLandingImage(response);
+    } catch {
+      throw new Error(`${label} could not be read within the landing image size limit.`);
+    }
+    if (!isStaticWebP(bytes)) throw new Error(`${label} did not return a complete static WebP image.`);
+    if (integrity && assetIntegrity(bytes) !== integrity) {
+      throw new Error(`${label} does not match the verified prebuilt landing image.`);
+    }
+    return;
   }
   const executed = kind === 'script' && active;
   const hash = integrity ? createHash('sha256') : undefined;
@@ -611,7 +665,34 @@ function activeWebRevisionAssets(html, pageUrl, page, withLocations = false) {
 
 function builtWebAssetIntegrity(directory, { url }) {
   const file = new URL(url).pathname.slice(1);
-  return 'sha256-' + createHash('sha256').update(readFileSync(join(directory, file))).digest('base64');
+  return assetIntegrity(readFileSync(join(directory, file)));
+}
+
+function assetIntegrity(bytes) {
+  return 'sha256-' + createHash('sha256').update(bytes).digest('base64');
+}
+
+function builtLandingImageIntegrity(directory, path) {
+  let fd;
+  try {
+    fd = openSync(join(directory, path.slice(1)), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    const info = fstatSync(fd);
+    if (!info.isFile() || info.size > maximumLandingImageBytes) throw new Error('Image exceeds the size limit.');
+    const buffer = Buffer.allocUnsafe(info.size + 1);
+    let length = 0;
+    while (length < buffer.length) {
+      const read = readSync(fd, buffer, length, buffer.length - length, null);
+      if (!read) break;
+      length += read;
+    }
+    const bytes = buffer.subarray(0, length);
+    if (length !== info.size || !isStaticWebP(bytes)) throw new Error('Invalid image.');
+    return assetIntegrity(bytes);
+  } catch {
+    throw new Error(`The built landing image ${path} must be a complete static WebP within the size limit.`);
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
 }
 
 // Put the revision and browser-enforced integrity on the executing script.
@@ -688,7 +769,8 @@ export function checkBuiltWebRevision(directory, env) {
     })));
     if (route) publicPages[path] = publicPageFingerprint(html, route, file);
   }
-  return { revision, pages, stylesheets, publicPages };
+  const landingImages = requiredLandingImages.map((path) => [path, builtLandingImageIntegrity(directory, path)]);
+  return { revision, pages, stylesheets, publicPages, landingImages };
 }
 
 export async function checkPublishedWebRevision(revision, request = fetch, { manifest } = {}) {
@@ -696,6 +778,13 @@ export async function checkPublishedWebRevision(revision, request = fetch, { man
   if (manifest !== undefined && manifest?.revision !== revision) {
     throw new Error('The verified web entry manifest must match the approved revision.');
   }
+  const expectedImages = manifest?.landingImages;
+  if (manifest && (!Array.isArray(expectedImages) || expectedImages.length !== requiredLandingImages.length ||
+      requiredLandingImages.some((path, index) => {
+        const entry = expectedImages[index];
+        return !Array.isArray(entry) || entry.length !== 2 || entry[0] !== path ||
+          typeof entry[1] !== 'string' || !entryIntegrity.test(entry[1]);
+      }))) throw new Error('The verified web manifest must include the required landing images.');
   const signal = AbortSignal.timeout(20_000);
   await Promise.all([canonicalMinteaOrigin, legacyMinteaOrigin].map(async (origin) => {
     const homePages = new Map();
@@ -745,7 +834,14 @@ export async function checkPublishedWebRevision(revision, request = fetch, { man
     }
     const entries = distinctPublishedAssets(byPage.flat(), new URL(origin).host + ' web client');
     const budgets = { script: { remaining: maximumEntryBytes }, style: { remaining: maximumEntryBytes } };
-    await Promise.all(entries.map((entry) => checkPublishedAsset(entry, request, signal, budgets[entry.kind])));
+    const landingImages = requiredLandingImages.map((path, index) => ({
+      url: new URL(path, origin).href, kind: 'landingImage',
+      label: `The published ${new URL(origin).host} landing image ${path}`, integrity: expectedImages?.[index]?.[1],
+    }));
+    await Promise.all([
+      ...entries.map((entry) => checkPublishedAsset(entry, request, signal, budgets[entry.kind])),
+      ...landingImages.map((entry) => checkPublishedAsset(entry, request, signal)),
+    ]);
   }));
 }
 

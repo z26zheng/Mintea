@@ -40,6 +40,10 @@ const bankConnections = { pathname: '/(tabs)/settings', params: { section: 'bank
 const accounts = Platform.OS === 'ios' ? { pathname: '/(tabs)/accounts', params: { fromDeletionReview: '1' } } as const : '/(tabs)/accounts';
 const banks = Platform.OS === 'ios'
   ? { ...bankConnections, params: { ...bankConnections.params, fromDeletionReview: '1' } } : bankConnections;
+const devicePlans = {
+  pathname: '/(tabs)/plan',
+  params: { section: 'goals', goalLocation: 'local', ...(Platform.OS === 'ios' ? { fromDeletionReview: '1' } : {}) },
+} as const;
 
 function DeletionReview({ resumeOnly, currentAuth }: { resumeOnly: boolean; currentAuth: RefObject<{ scope: object; signedIn: boolean }> }) {
   const { client, session, sessionScope, signOut } = useAuth();
@@ -57,18 +61,13 @@ function DeletionReview({ resumeOnly, currentAuth }: { resumeOnly: boolean; curr
   const reviewKey = ['deletion-review', user, useId()] as const;
   const active = useRef(false);
   const submitting = useRef(false);
+  const refreshAfterPlan = useRef(false);
   const cleanupStarted = useRef(false);
   const plansCleared = useRef(false);
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const [completed, setCompleted] = useState<CompletedDeletion | null>(null);
   const [finishError, setFinishError] = useState<'plans' | 'session' | null>(null);
   const [finishing, setFinishing] = useState(false);
-
-  useLayoutEffect(() => {
-    active.current = focused;
-    if (!focused) setConfirmation(null);
-    return () => { active.current = false; };
-  }, [focused]);
 
   function sameSessionScope() {
     return currentAuth.current.scope === sessionScope;
@@ -100,6 +99,17 @@ function DeletionReview({ resumeOnly, currentAuth }: { resumeOnly: boolean; curr
   });
   const preview = review.data?.preview;
   const confirmationText = confirmation && confirmation.review === review.data ? confirmation.text : '';
+
+  useLayoutEffect(() => {
+    active.current = focused;
+    if (!focused) {
+      setConfirmation(null);
+    } else if (refreshAfterPlan.current) {
+      refreshAfterPlan.current = false;
+      void review.refetch();
+    }
+    return () => { active.current = false; };
+  }, [focused, review.refetch]);
 
   function requireCurrentReview(reviewed: DeletionReviewResult) {
     if (!sameSessionScope()) throw new Error(changedSession);
@@ -221,6 +231,7 @@ function DeletionReview({ resumeOnly, currentAuth }: { resumeOnly: boolean; curr
   function openReviewDestination(destination: Href, opener?: View | null) {
     if (!active.current || !sameSessionScope() || submitting.current) return;
     active.current = false;
+    if (destination === devicePlans) refreshAfterPlan.current = true;
     setConfirmation(null);
     if (opener === undefined) router.push(destination);
     else openRouteModal(destination, opener, () => titleRef.current);
@@ -318,6 +329,16 @@ function DeletionReview({ resumeOnly, currentAuth }: { resumeOnly: boolean; curr
                       onPress={() => openReviewDestination('/credit', creditOpener.current)} />
                     <Button ref={exportOpener} label="Export first" variant="ghost" disabled={busy} className="self-start"
                       onPress={() => openReviewDestination('/export', exportOpener.current)} />
+                    {Platform.OS !== 'web' ? (
+                      <View className="gap-1">
+                        <Text className="text-sm text-ink-600 dark:text-ink-300">
+                          Saved copies of local goals and cash flow scenarios may remain if this device can’t confirm deletion.
+                          To remove them first, choose Turn off device saving in Plan, then Remove device copies.
+                        </Text>
+                        <Button label="Open device plans" variant="ghost" disabled={busy} className="self-start"
+                          onPress={() => openReviewDestination(devicePlans)} />
+                      </View>
+                    ) : null}
                   </> : null}
                   <Field label="Type DELETE to confirm" autoCapitalize="characters" autoCorrect={false}
                     autoComplete="off" value={confirmationText} editable={!busy} onChangeText={(text) => {

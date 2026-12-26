@@ -4,9 +4,10 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import test from 'node:test';
 import { QueryClient, QueryObserver } from '@tanstack/react-query';
-import { createElement, useId } from 'react';
+import { act, createElement, useId } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
+import { mountDomFixture } from './support/mountDomFixture.mjs';
 
 import * as overviewReadScope from '../apps/mintea/components/overview/overviewReadScope.ts';
 import { overviewBillScopeMatches, overviewEmptyActivity, overviewHistoryScope, overviewReviewAction } from '../apps/mintea/components/overview/overviewReadScope.ts';
@@ -24,6 +25,7 @@ import { cashFlowBars } from '../apps/mintea/lib/overview.ts';
 import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
 import * as overviewLayout from '../apps/mintea/lib/overviewLayout.ts';
 import * as plot from '../apps/mintea/lib/plot.ts';
+import { sampleDate, sampleHistory, sampleStart } from '../apps/mintea/lib/sample.ts';
 import * as savingsRates from '../apps/mintea/components/reports/savingsRatePresentation.ts';
 import * as modalRouteFocus from '../apps/mintea/lib/modalRouteFocus.ts';
 import * as todayBalanceStatus from '../apps/mintea/lib/todayBalanceStatus.ts';
@@ -730,10 +732,11 @@ test('first-account setup keeps manual and budget actions available while bank a
     Card: pass, Screen: pass, IconBadge: empty };
   const Saving = () => createElement('p', { 'aria-live': 'polite' }, 'Saving your bank connection…');
   const usePlaidExchangeReview = () => ({ review: exchangeReview });
-  function LinkAccountButton({ label, beforeLink, description, statementHelp, disabled, phoneNumber }) {
-    if (['exchanging', 'recovering'].includes(exchangeReview?.phase)) return createElement(Saving);
+  function LinkAccountButton({ label, beforeLink, bankStatus, description, statementHelp, disabled, phoneNumber }) {
+    if (['exchanging', 'recovering'].includes(exchangeReview?.phase)) return createElement('div', null, createElement(Saving), bankStatus);
     if (exchangeReview) return 'Review the interrupted link';
     if (label === 'Continue with this number') continued = { phoneNumber, disabled };
+    if (bankStatus !== undefined) return createElement('div', null, beforeLink, bankStatus);
     return createElement('div', null, beforeLink, description, label, statementHelp ? 'Can’t find your bank?' : null);
   }
   const { PlaidConnectOptions } = loadOverview('../PlaidConnectOptions.tsx', {
@@ -792,7 +795,7 @@ test('first-account setup keeps manual and budget actions available while bank a
   };
   assert.match(render({ data: [], isSuccess: true, isFetching: true }), /Add manual account.*Checking bank connections.*Open Budget/);
   const failed = render({ data: [], isError: true });
-  assert.match(failed, /Couldn’t check bank connections.*Add manual account.*Import statements.*Retry bank connections.*Open Budget/);
+  assert.match(failed, /Add manual account.*Import statements.*Couldn’t check bank connections.*Retry bank connections.*Open Budget/);
   assert.equal(failed.match(/Add manual account/g)?.length, 1);
   assert.equal(failed.match(/Import statements/g)?.length, 1);
   assert.doesNotMatch(failed, /Connect a bank with Plaid|Use a different Plaid profile/);
@@ -886,7 +889,7 @@ test('first-account setup keeps manual and budget actions available while bank a
   const recovery = renderSetup({ data: [{ household_id: 'home', owner_user_id: 'self' }], isSuccess: true }, 'Review removed accounts');
   assert.match(recovery, /Add an account.*Skip for now.*Review removed accounts.*Add manual account.*Import statements.*Review bank connections/);
   const retry = renderSetup({ isError: true });
-  assert.match(retry, /Skip for now.*Couldn’t check bank connections.*Add manual account.*Import statements.*Retry bank connections/);
+  assert.match(retry, /Skip for now.*Add manual account.*Import statements.*Couldn’t check bank connections.*Retry bank connections/);
   windowWidth = 1260;
   assert.match(renderSetup({ data: [], isSuccess: true }), /Add manual account.*Import statements.*Connect a bank with Plaid.*Add real estate.*Skip for now/);
 
@@ -902,7 +905,7 @@ test('first-account setup keeps manual and budget actions available while bank a
   await new Promise(setImmediate);
 
   assert.equal(requests[0].signal.aborted, true);
-  assert.match(renderLive(), /Couldn’t check bank connections.*Add manual account.*Import statements.*Retry bank connections/);
+  assert.match(renderLive(), /Add manual account.*Import statements.*Couldn’t check bank connections.*Retry bank connections/);
   assert.doesNotMatch(renderLive(), /Connect a bank with Plaid|Use a different Plaid profile/);
   actions.get('Retry bank connections')();
   assert.equal(requests.length, 2);
@@ -916,6 +919,63 @@ test('first-account setup keeps manual and budget actions available while bank a
   assert.doesNotMatch(renderLive(), /Connect a bank with Plaid|Use a different Plaid profile/);
   exchangeReview = { phase: 'unconfirmed' };
   assert.match(renderLive(), /Review the interrupted link/);
+});
+
+test('first-account bank checks keep the focused manual and import buttons mounted', async (t) => {
+  const { root, document, visibleNodes } = mountDomFixture(t);
+  const actions = ['Add manual account', 'Import statements'];
+  const Text = ({ children }) => createElement('span', null, children);
+  const Button = ({ label, ref, onPress }) => createElement('button', { ref, onClick: onPress }, label);
+  const views = { View: 'div', Text, Platform: { OS: 'web' }, Pressable: ({ children }) => createElement('button', null, children) };
+  const ui = { Button };
+  let bankRead;
+  const usePlaidExchangeReview = () => ({ review: null });
+  const { LinkAccountButton } = loadOverview('../PlaidLink.web.tsx', {
+    'react-native': views, './ui': ui,
+    '../lib/useWebPlaidFlow': { useWebPlaidFlow: () => ({ phase: 'idle' }) },
+    './PlaidLinkFailure': { PlaidLinkFailure: empty, PlaidConnectionSaving: empty, PlaidStatementHelp: empty },
+  });
+  const { PlaidConnectOptions } = loadOverview('../PlaidConnectOptions.tsx', {
+    'react-native': views, './ui': ui, './PlaidLink': { LinkAccountButton },
+    'expo-router': { useRouter: empty }, '@mintea/core': { normalizePlaidPhoneNumber },
+    '../lib/usePlaidConnect': { usePlaidExchangeReview }, '../lib/bankConnectionNavigation': {},
+  });
+  const { FirstBankAction } = loadOverview('FirstBankAction.tsx', {
+    'react-native': views, '../ui': ui, '../PlaidConnectOptions': { PlaidConnectOptions },
+    '@tanstack/react-query': { useQuery: () => bankRead },
+    '@mintea/core': { queryKeys: { plaidItems: ['plaid-items'] } },
+    'expo-router': { useRouter: empty }, '../../lib/auth': { useAuth: () => ({ session: { user: { id: 'reader' } } }) },
+    '../../lib/bankConnectionNavigation': {}, '../../lib/requestDeadline': deadlines,
+    '../../lib/usePlaidConnect': { usePlaidExchangeReview, plaidExchangeReviewBusy: () => false },
+  });
+  const button = (label) => visibleNodes().find(node => node.tagName === 'BUTTON' && node.textContent === label);
+  const render = async (read) => {
+    bankRead = read;
+    await act(() => root.render(createElement(FirstBankAction, {
+      householdId: 'home',
+      setupActions: createElement('div', null, actions.map(label => createElement(Button, { label, key: label }))),
+    })));
+  };
+  const ready = { data: [], isSuccess: true, isFetchedAfterMount: true };
+  await render({ ...ready, isFetching: true });
+  const [manual, importer] = actions.map(button);
+  manual.focus();
+  assert.equal(button('Connect a bank with Plaid'), undefined);
+  await render(ready);
+  assert.equal(document.activeElement, manual);
+  assert.equal(button(actions[0]), manual);
+  assert.ok(button('Use a different Plaid profile'));
+
+  importer.focus();
+  for (const status of [
+    { ...ready, isFetching: true }, { isError: true },
+    { ...ready, data: [{ household_id: 'home', owner_user_id: 'reader' }] },
+    ready,
+  ]) {
+    await render(status);
+    assert.equal(document.activeElement, importer);
+    assert.equal(button(actions[1]), importer);
+  }
 });
 
 test('Plaid offers a free statement route and gates setup while an exchange saves or needs review', async () => {
@@ -3703,6 +3763,132 @@ test('Overview keeps one balance update above the chart with several currencies 
   assert.equal(enlargedWide.match(/Update balance/g)?.length, 1);
 });
 
+test('chart choices stay keyboard reachable, close after selection and return focus to the chart trigger', () => {
+  const actions = new Map();
+  const groups = new Map();
+  const effects = [];
+  const focused = [];
+  const changes = [];
+  const nodes = new Map();
+  const movePickerFocus = () => {};
+  let panel = null;
+  let display = { metric: 'netWorth', chart: 'line' };
+  const { TrendControls } = loadOverview('TrendControls.tsx', {
+    react: { ...createRequire(import.meta.url)('react'), useEffect: (effect) => effects.push(effect),
+      useState: () => [panel, (next) => { panel = typeof next === 'function' ? next(panel) : next; }] },
+    'react-native': { Platform: { OS: 'web' }, Text: pass, View: (props) => {
+      if (props.accessibilityLabel) groups.set(props.accessibilityLabel, props);
+      return props.children;
+    }, Pressable: (props) => {
+      const label = props.accessibilityLabel;
+      if (!nodes.has(label)) nodes.set(label, { focus: () => focused.push(label) });
+      if (props.ref) props.ref.current = nodes.get(label);
+      actions.set(label, props);
+      return props.children;
+    } },
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
+    '@mintea/core': financialCharts,
+    '../../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../../lib/choiceKeyboard': { movePickerFocus },
+  });
+  const render = () => {
+    actions.clear();
+    groups.clear();
+    renderToStaticMarkup(createElement(TrendControls, {
+      display, onDisplay: (next, opener) => { display = next; changes.push({ next, opener }); },
+      currency: 'USD', currencies: ['USD', 'CAD'], onWidth: empty, onCurrency: empty,
+    }));
+    effects.splice(0).forEach((effect) => effect());
+  };
+
+  render();
+  const trigger = 'Chart options, Net worth';
+  actions.get(trigger).onPress();
+  render();
+  assert.equal(focused.at(-1), 'Line chart');
+  assert.equal(groups.get('Chart style').onKeyDown, movePickerFocus);
+  assert.equal(actions.get('Bar chart').accessibilityRole, 'button');
+  assert.equal(actions.get('Line chart')['aria-pressed'], true);
+  actions.get('Bar chart').onPress();
+  assert.deepEqual(changes, [{ next: { metric: 'netWorth', chart: 'bar' }, opener: nodes.get(trigger) }]);
+  assert.equal(focused.at(-1), trigger);
+  render();
+  assert.equal(actions.has('Bar chart'), false);
+
+  actions.get(trigger).onPress();
+  render();
+  assert.equal(focused.at(-1), 'Bar chart');
+  actions.get('Bar chart').onPress();
+  assert.equal(changes.length, 1);
+  render();
+  actions.get(trigger).onPress();
+  render();
+  actions.get('Cash. Balances in cash accounts').onPress();
+  assert.deepEqual(display, { metric: 'cash', chart: 'bar' });
+  assert.equal(focused.at(-1), trigger);
+  render();
+  assert.equal(actions.get('Chart options, Cash')['aria-expanded'], false);
+  assert.ok(actions.has('Overview currency, USD'));
+});
+
+test('chart choices reveal the updated plot on short screens while the opener still has focus', () => {
+  const opener = {};
+  const plot = {};
+  const document = { activeElement: opener };
+  const viewport = { width: 320, height: 568, fontScale: 1 };
+  const states = [];
+  const effects = [];
+  const frames = [];
+  const reveals = [];
+  let slot = 0;
+  let options;
+  let display = { metric: 'netWorth', chart: 'line' };
+  const { TrendPanel } = loadOverview('TrendPanel.tsx', {
+    react: { ...createRequire(import.meta.url)('react'), useState(initial) {
+      const index = slot++;
+      if (!(index in states)) states[index] = initial;
+      return [states[index], (value) => { states[index] = value; }];
+    }, useRef(initial) { return states[slot++] ??= { current: initial }; },
+    useLayoutEffect: (effect) => effects.push(effect) },
+    'react-native': { Platform: { OS: 'web' }, Text: pass, View: pass, Pressable: pass, useWindowDimensions: () => viewport },
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
+    '@mintea/core': { ...financialCharts, formatFullDate, formatShortDate, formatMoney, RANGE_PRESETS: ['1M', '6M'] },
+    '../../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../../lib/useMotionAllowed': { useMotionAllowed: () => false },
+    '../../lib/choiceKeyboard': { moveInlineRadio: empty },
+    '../ui': { Card: pass, ErrorNotice: empty, Money: empty },
+    '../FinancialChart': { FinancialChart: (props) => { props.overviewPlotRef.current = plot; return null; }, balancePointStatus: empty },
+    './TrendControls': { TrendControls: (props) => { options = props; return null; } },
+  }, { document, requestAnimationFrame: (callback) => frames.push(callback), cancelAnimationFrame: empty });
+  const render = () => {
+    slot = 0;
+    renderToStaticMarkup(createElement(TrendPanel, {
+      data: [{ date: '2026-12-20', netCents: 1000 }, { date: '2026-12-21', netCents: 2000 }],
+      summary: { netCents: 2000, assetsCents: 2000, liabilitiesCents: 0 },
+      currency: 'USD', currencies: ['USD'], onCurrency: empty, preset: '1M', onPreset: empty, openAccounts: empty,
+      display, onDisplay: (next) => { display = next; },
+      revealChart: (control, target, current) => reveals.push([control, target, current()]),
+    }));
+    effects.splice(0).forEach((effect) => effect());
+  };
+
+  render();
+  options.onDisplay({ metric: 'netWorth', chart: 'bar' }, opener);
+  render();
+  frames.splice(0).forEach((frame) => frame());
+  assert.deepEqual(reveals, [[opener, plot, true]]);
+  options.onDisplay({ metric: 'netWorth', chart: 'line' }, opener);
+  render();
+  document.activeElement = {};
+  frames.splice(0).forEach((frame) => frame());
+  assert.equal(reveals.length, 1);
+  Object.assign(viewport, { width: 1200, height: 900 });
+  render();
+  options.onDisplay({ metric: 'netWorth', chart: 'bar' }, opener);
+  render();
+  assert.equal(frames.length, 0);
+});
+
 test('a phone trend preview keeps verified dates and amounts and expands in the current reader and currency only', () => {
   let slot;
   let evidence;
@@ -3844,6 +4030,26 @@ function renderBalanceChart(platform, options = {}, fontScale = 1) {
   let buttons;
   let texts;
   let focusMoves = 0;
+  let readingProps;
+  const moves = [];
+  const doc = { visibilityState: 'visible', body: {}, documentElement: {}, querySelectorAll: () => [] };
+  doc.activeElement = doc.body;
+  class Control {
+    constructor(name) { this.name = name; }
+    ownerDocument = doc;
+    isConnected = true;
+    closest() { return null; }
+    getClientRects() { return [{}]; }
+    focus(options) {
+      doc.activeElement = this;
+      moves.push(['focus', this.name, options]);
+    }
+    scrollIntoView(options) { moves.push(['scroll', this.name, options]); }
+  }
+  doc.defaultView = { HTMLElement: Control, getComputedStyle: () => ({ visibility: 'visible' }) };
+  const reading = new Control('reading');
+  const row = new Control('row');
+  const nextControl = new Control('next');
   const focus = () => { focusMoves++; };
   const React = createRequire(import.meta.url)('react');
   const { FinancialChart } = loadOverview('../FinancialChart.tsx', {
@@ -3856,7 +4062,14 @@ function renderBalanceChart(platform, options = {}, fontScale = 1) {
       Platform: { OS: platform }, useWindowDimensions: () => ({ fontScale }),
       Animated: { View: pass, Value: class {} },
       AccessibilityInfo: { sendAccessibilityEvent: focus },
-      View: (props) => { views.push(props); return props.children; },
+      View: (props) => {
+        views.push(props);
+        if (props.role === 'group' && props.tabIndex === -1 && props.ref) {
+          props.ref.current = reading;
+          readingProps = props;
+        }
+        return props.children;
+      },
       Text: (props) => {
         texts.push(props);
         if (props.ref && props.accessibilityRole === 'header') props.ref.current = { focus };
@@ -3870,6 +4083,7 @@ function renderBalanceChart(platform, options = {}, fontScale = 1) {
     'react-native-svg': { __esModule: true, default: pass,
       ...Object.fromEntries(['Circle', 'ClipPath', 'Defs', 'Line', 'LinearGradient', 'Path', 'Rect', 'Stop'].map((name) => [name, empty])) },
     '../lib/theme': { useTheme: () => ({ colors: { textMuted: '#536663' } }) }, '../lib/plot': plot,
+    '../lib/modalRouteFocus': modalRouteFocus,
   }, { requestAnimationFrame: (callback) => frames.push(callback) });
   const balance = (date, valueCents, recordedAccounts, lastRecordedDate = date, eligibleAccounts = 2) => ({
     date, valueCents, coverage: { eligibleAccounts, coveredAccounts: 2, recordedAccounts, lastRecordedDate },
@@ -3886,7 +4100,8 @@ function renderBalanceChart(platform, options = {}, fontScale = 1) {
       chartType: 'line', granularity: 'daily', featured: true, ...options,
     }));
     frames.splice(0).forEach((callback) => callback());
-    return { html, buttons, texts, focusMoves, layout: views[0].onLayout, chart: views.find(({ onPointerDown }) => onPointerDown),
+    return { html, buttons, texts, focusMoves, readingProps, moves: [...moves], focusRow: () => { doc.activeElement = row; },
+      focusNext: () => { doc.activeElement = nextControl; }, layout: views[0].onLayout, chart: views.find(({ onPointerDown }) => onPointerDown),
       carrySwatch: views.find(({ className }) => className?.includes('w-4 border-t-2 border-dashed')),
       comparison: views.find(({ className }) => className === 'mt-1 justify-center'),
       title: views[0].children[0].props.children[0] };
@@ -4002,7 +4217,7 @@ test('compact balance dates and status leave the plot in place at large text siz
   }
 });
 
-test('selected balance dates show their provenance and evidence keeps row focus on selection', () => {
+test('selected balance dates show their provenance and selecting a value focuses the chart reading', () => {
   const render = renderBalanceChart('web');
   render().layout({ nativeEvent: { layout: { width: 320 } } });
   const key = (key) => render().chart.onKeyDown({ key, preventDefault() {} });
@@ -4027,11 +4242,50 @@ test('selected balance dates show their provenance and evidence keeps row focus 
   assert.equal(evidence.focusMoves, 1);
   assert.equal(evidence.buttons.get('December 2, 2026 · Carried from December 1, 2026, $100.10').accessibilityState.selected, true);
   const mixed = 'December 3, 2026 · 1 of 2 balances updated · 2 of 3 accounts represented, $150.10';
+  evidence.focusRow();
   evidence.buttons.get(mixed).onPress();
   const inspected = render();
   assert.equal(inspected.focusMoves, 1);
+  assert.deepEqual(inspected.moves, [
+    ['focus', 'reading', { preventScroll: true }],
+    ['scroll', 'reading', { block: 'start', inline: 'nearest', behavior: 'instant' }],
+  ]);
   assert.equal(inspected.buttons.get(mixed).accessibilityState.selected, true);
   assert.match(inspected.html, /Dec 3, 2026 · 2 of 3 accounts\$150\.10Partly updated.*1 of 2 balances updated/);
+});
+
+test('a June 8 selection on the earlier 1M values page reveals the headline without losing the page', () => {
+  const { start } = dates.resolveRange('1M', { todayIso: sampleDate, earliest: sampleStart });
+  const series = financialCharts.buildFinancialChartSeries(sampleHistory().filter(({ date }) => date >= start), 'netWorth', 'daily');
+  for (const options of [
+    {},
+    { overviewDisclosure: { id: 'overview', view: 'netWorth-line-1M', trigger: null, ranges: null }, webTextScale: 2 },
+  ]) {
+    const render = renderBalanceChart('web', { ...options, series, headlineCents: series.at(-1).valueCents });
+    render().layout({ nativeEvent: { layout: { width: 288 } } });
+    render().buttons.get('View values').onPress();
+    render().buttons.get('Show earlier values').onPress();
+    const earlier = render();
+    const name = 'June 8, 2026, $72,694.10';
+    earlier.focusRow();
+    earlier.buttons.get(name).onPress();
+    const selected = render();
+    assert.equal(selected.readingProps.accessibilityLabel, name);
+    assert.equal(selected.readingProps.tabIndex, -1);
+    assert.match(selected.readingProps.className, /web:scroll-mt-2/);
+    assert.match(selected.html, /June 8, 2026\$72,694\.10|\$72,694\.10June 8, 2026/);
+    assert.equal(selected.buttons.get(name).accessibilityState.selected, true);
+    assert.ok(selected.buttons.has('Show newer values'));
+    assert.deepEqual(selected.moves, [
+      ['focus', 'reading', { preventScroll: true }],
+      ['scroll', 'reading', { block: 'start', inline: 'nearest', behavior: 'instant' }],
+    ]);
+
+    selected.focusRow();
+    selected.buttons.get(name).onPress();
+    selected.focusNext();
+    assert.deepEqual(render().moves, selected.moves, 'leave focus alone if the reader moved to another control');
+  }
 });
 
 test('wide Overview gives a sparse balance trend a shorter stage and keeps its real dates and amounts', () => {
@@ -4117,7 +4371,7 @@ test('Overview retains the unverified closing date for evidence without drawing 
 test('Overview separates current account totals from the partial chart and keeps freshness details', () => {
   const { balancePointStatus } = loadOverview('../FinancialChart.tsx', {
     'react-native': {}, 'react-native-svg': {}, 'd3-shape': {}, '@expo/vector-icons/Ionicons': {},
-    '@mintea/core': { formatFullDate }, '../lib/plot': {}, '../lib/theme': {},
+    '@mintea/core': { formatFullDate }, '../lib/plot': {}, '../lib/theme': {}, '../lib/modalRouteFocus': modalRouteFocus,
   });
   const { TrendPanel } = loadOverview('TrendPanel.tsx', {
     'react-native': { Platform: { OS: 'web' }, Pressable: pass, Text: pass, View: pass, useWindowDimensions: () => ({ fontScale: 1 }) },

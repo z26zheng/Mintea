@@ -277,6 +277,9 @@ function Preview({ signedIn, authPending = false }: { signedIn: boolean; authPen
   const accountDestination = signedIn ? '/(tabs)/dashboard' : { pathname: '/(auth)/sign-in', params: { mode: 'sign-up' } } as const;
   const showAccountActions = isSupabaseConfigured && !authPending;
   const showAccountSetup = showAccountActions && !signedIn;
+  const compactDemoHeader = isWeb && readableWidth < 400;
+  const headerSignIn = !compactDemoHeader || readableWidth >= 295;
+  const headerAccountLink = !compactDemoHeader || (signedIn && headerSignIn);
   const categorize = (category: string) => {
     const updated = changeSampleCategory(assignments, row, category);
     if (updated === assignments) return;
@@ -287,12 +290,32 @@ function Preview({ signedIn, authPending = false }: { signedIn: boolean; authPen
     <Pressable accessibilityRole={isSupabaseConfigured ? 'link' : 'button'}
       onPress={isSupabaseConfigured ? discardOnExitLink : exitDemo}
       aria-describedby={showAccountSetup ? sampleNotice : undefined}
-      className={`${touchSize} justify-center rounded-full bg-ink-900 px-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 focus-visible:ring-offset-2 hover:bg-ink-700 dark:bg-mint-300 dark:focus-visible:ring-mint-300 dark:focus-visible:ring-offset-ink-950 dark:hover:bg-mint-200`}>
-      <Text className="text-sm font-semibold text-white dark:text-ink-950">
+      className={`${touchSize} max-w-full justify-center rounded-full px-4 ${focus} ${!headerAccountLink && showAccountActions
+        ? 'border border-mint-200 bg-mint-50 hover:bg-mint-100 dark:border-mint-800 dark:bg-mint-950 dark:hover:bg-mint-900'
+        : 'bg-ink-900 hover:bg-ink-700 dark:bg-mint-300 dark:hover:bg-mint-200'}`}>
+      <Text className={`text-sm font-semibold web:[overflow-wrap:anywhere] ${!headerAccountLink && showAccountActions
+        ? 'text-mint-800 dark:text-mint-200' : 'text-white dark:text-ink-950'}`}>
         {!isSupabaseConfigured ? 'Exit demo' : signedIn ? 'Open app' : 'Create account'}
       </Text>
     </Pressable>
   );
+  const signInLink = showAccountSetup ? (
+    <Link href="/(auth)/sign-in" asChild>
+      <Pressable accessibilityRole="link" onPress={discardOnExitLink}
+        className={`${touchSize} max-w-full justify-center rounded-xl px-2 ${focus}`}>
+        <Text className="text-sm font-semibold text-ink-700 dark:text-ink-200 web:[overflow-wrap:anywhere]">Sign in</Text>
+      </Pressable>
+    </Link>
+  ) : null;
+  const accountLink = showAccountActions ? (
+    <Link href={accountDestination} push={!signedIn} replace={signedIn} asChild>{primaryExit}</Link>
+  ) : null;
+  const compactAccountActions = !headerAccountLink && accountLink ? (
+    <View role="group" accessibilityLabel="Demo account options" className="flex-row flex-wrap items-center gap-2 self-start">
+      {accountLink}
+      {!headerSignIn ? signInLink : null}
+    </View>
+  ) : null;
   const accounts = (
     <Card className="gap-5 p-5 sm:p-6">
       <Text accessibilityRole="header" aria-level={2} className="text-base font-semibold text-ink-900 dark:text-ink-50">Five sample accounts</Text>
@@ -330,18 +353,8 @@ function Preview({ signedIn, authPending = false }: { signedIn: boolean; authPen
               <Ionicons name="refresh-outline" size={16} color={colors.textMuted} accessible={false} />
               <Text className="text-sm font-medium text-ink-600 dark:text-ink-300">Reset</Text>
             </Pressable>
-            {showAccountSetup ? (
-              <Link href="/(auth)/sign-in" asChild>
-                <Pressable accessibilityRole="link" onPress={discardOnExitLink} className={`${touchSize} justify-center rounded-xl px-2 ${focus}`}>
-                  <Text className="text-sm font-semibold text-ink-700 dark:text-ink-200">Sign in</Text>
-                </Pressable>
-              </Link>
-            ) : null}
-            {showAccountActions ? (
-              <Link href={accountDestination} push={!signedIn} replace={signedIn} asChild>
-                {primaryExit}
-              </Link>
-            ) : isSupabaseConfigured ? null : primaryExit}
+            {headerSignIn ? signInLink : null}
+            {!isSupabaseConfigured ? primaryExit : headerAccountLink ? accountLink : null}
           </View>
         </View>
       </View>
@@ -385,6 +398,7 @@ function Preview({ signedIn, authPending = false }: { signedIn: boolean; authPen
                   <TrendPanel key={revision} data={chart} summary={sampleSummary} currency="USD" currencies={['USD']}
                     onCurrency={() => {}} preset={preset} onPreset={setPreset} error={false} retry={reset} openAccounts={(event) => go('accounts', event.currentTarget)} />
                 </View>
+                {compactAccountActions}
                 <View className={`gap-4 sm:gap-5 ${wide ? 'min-w-0 flex-1' : pairedCards ? 'flex-row' : ''}`}>
                   <View className={pairedCards ? 'min-w-0 flex-1' : 'grow'}>
                     <BudgetSnapshot total={budget} month="June" overLimitCount={overLimitCount} onPress={(event) => go('budget', event.currentTarget)} navigationHint="Opens the sample budget" />
@@ -679,7 +693,10 @@ function Preview({ signedIn, authPending = false }: { signedIn: boolean; authPen
               </View>
             </Card>
           ) : null}
-          {page !== 'overview' ? <Button variant="ghost" label={backLabel} onPress={() => returnTo(previous)} /> : null}
+          {page !== 'overview' ? <>
+            {compactAccountActions}
+            <Button variant="ghost" label={backLabel} onPress={() => returnTo(previous)} />
+          </> : null}
         </View>
       </ScrollView>
     </SafeAreaView>

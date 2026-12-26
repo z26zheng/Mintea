@@ -532,12 +532,12 @@ into Mintea.
   creates a fresh set of fake accounts and transactions for that household.
 - **Shared E2E fixture:** the shared development project uses the disposable,
   passwordless identity `mintea-e2e@example.com` for tests that need its existing
-  fixture dataset. It has no password and no password belongs in the vault. A
-  maintainer generates a one-time sign-in link with
-  `python3 scripts/e2e_household.py login`. Treat that link as an authentication
-  credential and deliver it only through an approved secure channel—never a commit,
-  PR, issue, chat, screenshot, or log. If no secure delivery destination is available,
-  the maintainer should run the command locally instead of asking an agent to print it.
+  fixture dataset. It has no password. The current web client requires a
+  PKCE return from the browser that started a sign-in. A separately generated
+  admin link has no such attempt. Use a
+  [fresh Sandbox user](#fresh-disposable-sandbox-users-maintainers)
+  for browser and app sign-in. Never paste a token hash or session into
+  the app or browser console.
 
 Do not run `clone` or `teardown` merely to sign in to an existing fixture. Those are
 fixture-lifecycle commands: `clone` creates and populates the disposable account, and
@@ -545,26 +545,28 @@ fixture-lifecycle commands: `clone` creates and populates the disposable account
 
 ### E2E fixture lifecycle (maintainers)
 
-Browser testing needs to create, edit and delete records, which is not something to do
-against the real household. A hand-built fixture household is the usual answer, but it
-never resembles production closely enough to catch the bugs that matter — an empty
-filter menu, a query that only breaks past a few hundred rows, a split whose parent
-sits on another page.
-
-Instead, copy the real household into a throwaway user, test against the copy, and
-delete it afterwards:
+Use fictional data in a disposable development project. The legacy copy
+tool duplicates a household, including financial rows. Only run it for
+explicitly authorized fixture maintenance. Keep real household data out
+of the shared development project.
 
 ```bash
 python3 scripts/e2e_household.py clone      # create the test user and copy into it
-python3 scripts/e2e_household.py login      # print a one-time sign-in link
+python3 scripts/e2e_household.py login      # write an approved private link
 python3 scripts/e2e_household.py status     # what exists right now
 python3 scripts/e2e_household.py teardown   # remove the user and its household
 ```
 
-Authentication comes from the Supabase CLI (`supabase login`) — the same credential CI
-uses. Nothing is written to disk, and the test user never gets a password: sign-in is a
-one-time admin link. The link itself is a short-lived authentication credential, so
-capture and deliver it securely rather than pasting it into chat or logs.
+Only use `login` for a compatible test harness. It uses the linked
+Supabase project and CLI credentials. Get explicit approval for the
+secure delivery destination before generating a link. Set
+`E2E_LOGIN_LINK_FILE` to the canonical absolute path of a new file in
+a private local directory owned by you (mode 0700) outside repositories
+and synced folders. On macOS, resolve any directory symlinks first.
+The command writes the link once with owner-only permissions. Read it
+directly from the file in the approved harness and remove it after use.
+Keep links, token hashes and credentials out of commits, PRs, issues,
+chat, screenshots and logs.
 
 `plaid_item_secrets` is deliberately not copied. It holds Plaid access tokens under RLS
 with no policies, so copying it would let the test household drive real syncs against

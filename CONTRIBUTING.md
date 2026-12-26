@@ -84,10 +84,10 @@ create your own account through the app's **Sign up** screen — a plus-address 
 account gets its own household and cannot see another household's data, including the
 shared E2E fixture, because RLS keeps them isolated.
 
-The shared development project does have a disposable, passwordless E2E identity,
-`mintea-e2e@example.com`, for testing against the existing fixture dataset. A
-maintainer generates its one-time sign-in link; there is no password to request or
-store in the vault. See *E2E testing* below.
+The shared fixture `mintea-e2e@example.com` has no password. Use a
+[fresh Sandbox user](#fresh-disposable-sandbox-users) for a browser or
+mobile sign-in. A standalone admin link lacks the code verifier created by
+a Mintea sign-in attempt. The web client rejects unbound token returns.
 
 If the confirmation email doesn't arrive: on **your own** project, confirm the user
 yourself in the Supabase dashboard under **Authentication → Users**. On the **shared
@@ -356,12 +356,11 @@ Choose the identity that matches the test:
 - **Fresh, isolated data:** sign in with your personal Mintea account, have its
   household confirmed as `sandbox`, then link with Plaid's `user_good` / `pass_good`.
   Plaid generates fake accounts and transactions for that household only.
-- **The existing E2E fixture:** ask the maintainer for a one-time link to the
-  passwordless `mintea-e2e@example.com` account. The maintainer generates it with
-  `python3 scripts/e2e_household.py login`. Treat the link as an authentication
-  credential and never paste it into a PR, issue, chat, screenshot, or log. Do not
-  run `clone` or `teardown` merely to sign in; those commands create or destroy the
-  fixture.
+- **Shared fixture data:** use only a harness that supports an admin
+  link and follow the [private delivery procedure](README.md#e2e-fixture-lifecycle-maintainers).
+  Never paste a link or token into the app, console, PR, issue, chat,
+  screenshot or log. Creating or destroying a fixture requires a separate
+  maintenance decision.
 
 In both cases, `user_good` / `pass_good` belong inside Plaid Link. They are not
 Mintea sign-in credentials.

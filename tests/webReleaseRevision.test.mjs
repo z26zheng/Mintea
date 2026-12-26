@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { checkBuiltWebRevision, checkPublishedWebRevision, stampWebRelease } from '../scripts/check-client-export.mjs';
+import { checkBuiltWebRevision, checkPublishedWebRevision as checkPublishedRelease, stampWebRelease } from '../scripts/check-client-export.mjs';
 import { verifyPublishedWeb } from '../scripts/verify-published-web.mjs';
 
 const revision = 'a'.repeat(40);
@@ -23,6 +23,11 @@ const index = `<!doctype html><html><head>${bootstrap}${stylesheetLink}</head><b
 const marker = `data-mintea-revision="${revision}" integrity="${integrity}"`;
 const stamped = index.replace(`<script src="${entryPath}"`, `<script ${marker} src="${entryPath}"`);
 const origins = ['https://mintea-ai.app', 'https://mintea-seven.vercel.app'];
+const landingImages = new Map(['glass-mint-v1.webp', 'tea-still-v1.webp'].map((file) => {
+  const path = `/static/landing/${file}`;
+  return [path, readFileSync(new URL(`../apps/mintea/public${path}`, import.meta.url))];
+}));
+const [heroImage, teaImage] = landingImages.keys();
 const publicRoutes = {
   '/': ['home', 'Mintea — Free budgeting and personal finance'],
   '/help': ['help', 'Help · Mintea'],
@@ -56,7 +61,7 @@ function pageDocument(path, template = stamped, contact = false) {
 }
 
 function writeAssets(directory) {
-  for (const [path, data] of [[entryPath, entry], [stylesheetPath, css]]) {
+  for (const [path, data] of [[entryPath, entry], [stylesheetPath, css], ...landingImages]) {
     const file = join(directory, path.slice(1));
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, data);
@@ -88,6 +93,18 @@ function javascript(body) {
 
 function stylesheet(body = css) {
   return new Response(body, { headers: { 'content-type': 'text/css' } });
+}
+
+function webp(body, headers = {}) {
+  return new Response(body, { headers: { 'content-type': 'image/webp', ...headers } });
+}
+
+function checkPublishedWebRevision(expected, request, options) {
+  return checkPublishedRelease(expected, (url, init) => {
+    const { origin, pathname } = new URL(url);
+    const image = origins.includes(origin) && landingImages.get(pathname);
+    return image ? webp(image) : request(url, init);
+  }, options);
 }
 
 test('production stamps the executing entry and verifies both build environments agree', (t) => {
@@ -165,12 +182,12 @@ test('the build checker can emit a manifest and keeps its original standalone ou
     checkBuiltWebRevision(directory, options.env));
 });
 
-test('the public probe checks public and SPA pages and downloads each entry and stylesheet once per host', async (t) => {
+test('the public probe checks public and SPA pages and downloads each required asset once per host', async (t) => {
   const verifiedManifest = checkBuiltWebRevision(writeExport(t), { GITHUB_SHA: revision });
   const pageUrls = origins.flatMap((origin) => [...pages, ...homeReturns].map((path) => origin + path));
-  const assetUrls = origins.flatMap((origin) => [origin + entryPath, origin + stylesheetPath]);
+  const assetUrls = origins.flatMap((origin) => [entryPath, stylesheetPath, ...landingImages.keys()].map((path) => origin + path));
   const calls = [];
-  await checkPublishedWebRevision(revision, async (url, options) => {
+  await checkPublishedRelease(revision, async (url, options) => {
     calls.push(url);
     assert.equal(options.credentials, 'omit');
     assert.equal(options.cache, 'no-store');
@@ -182,9 +199,65 @@ test('the public probe checks public and SPA pages and downloads each entry and 
     }
     assert.ok(assetUrls.includes(url));
     assert.equal(options.redirect, 'manual');
+    const image = landingImages.get(new URL(url).pathname);
+    if (image) {
+      assert.equal(options.headers.Accept, 'image/webp');
+      return webp(image);
+    }
     return url.endsWith(stylesheetPath) ? stylesheet() : javascript(entry);
   }, { manifest: verifiedManifest });
   assert.deepEqual(calls.toSorted(), [...pageUrls, ...assetUrls].toSorted());
+});
+
+test('the prebuilt manifest hashes both required WebPs and rejects missing, invalid, and oversized images', (t) => {
+  const directory = writeExport(t);
+  const env = { GITHUB_SHA: revision };
+  const referenced = ['LandingPage.web.tsx', 'FinalTeaScene.web.tsx'].flatMap((file) => {
+    const source = readFileSync(new URL(`../apps/mintea/components/landing/${file}`, import.meta.url), 'utf8');
+    return [...source.matchAll(/<img\b[^>]*\bsrc="(\/static\/landing\/[^"\s]+\.webp)"/g)].map((match) => match[1]);
+  });
+  assert.deepEqual(referenced, [...landingImages.keys()]);
+  assert.deepEqual(checkBuiltWebRevision(directory, env).landingImages, [...landingImages].map(([path, bytes]) =>
+    [path, `sha256-${createHash('sha256').update(bytes).digest('base64')}`]));
+  const file = join(directory, teaImage.slice(1));
+  const rejected = () => assert.throws(() => checkBuiltWebRevision(directory, env), /tea-still-v1\.webp.*static WebP/);
+  rmSync(file);
+  rejected();
+  writeFileSync(file, landingImages.get(teaImage).subarray(0, 20));
+  rejected();
+  writeFileSync(file, Buffer.alloc(512 * 1024 + 1));
+  rejected();
+});
+
+test('promotion rejects stale, redirected, mislabeled, and unbounded landing image responses', async (t) => {
+  const manifest = checkBuiltWebRevision(writeExport(t), { GITHUB_SHA: revision });
+  const target = origins[1] + teaImage;
+  const get = (changed) => async (url) => {
+    if (url === target) return changed();
+    const path = new URL(url).pathname;
+    if (landingImages.has(path)) return webp(landingImages.get(path));
+    if (path === entryPath) return javascript(entry);
+    if (path === stylesheetPath) return stylesheet();
+    return html(pageDocument(path));
+  };
+  const cases = [
+    [() => new Response('Not found', { status: 404 }), /landing image.*HTTP 404/],
+    [() => Response.redirect('https://untrusted.example/art.webp'), /landing image.*redirected away/],
+    [() => html('<!doctype html><title>Fallback</title>'), /landing image.*fallback HTML/],
+    [() => webp('<!doctype html><title>Fallback</title>'), /landing image.*complete static WebP/],
+    [() => webp(landingImages.get(teaImage), { 'content-type': 'image/png' }), /landing image.*content type/],
+    [() => webp(landingImages.get(heroImage)), /landing image.*does not match the verified prebuilt landing image/],
+    [() => webp(landingImages.get(teaImage), { 'content-length': '524289' }), /landing image.*size limit/],
+    [() => webp(new ReadableStream({ start(controller) { controller.enqueue(new Uint8Array(524289)); } })),
+      /landing image.*size limit/],
+  ];
+  for (const [response, expected] of cases) {
+    await assert.rejects(checkPublishedRelease(revision, get(response), { manifest }), expected);
+  }
+  await assert.rejects(checkPublishedRelease(revision, get(cases[3][0])), /landing image.*complete static WebP/);
+  await assert.rejects(checkPublishedRelease(revision, assert.fail, { manifest: {
+    ...manifest, landingImages: [['https://untrusted.example/art.webp', manifest.landingImages[0][1]], manifest.landingImages[1]],
+  } }), /manifest must include the required landing images/);
 });
 
 test('both aliases keep sign-in, recovery and bank returns private after promotion', async () => {

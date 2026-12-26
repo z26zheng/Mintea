@@ -171,7 +171,8 @@ export function TrendPanel({
   const [expandedScope, setExpandedScope] = useState<string | null>(null);
   const toggle = useRef<View>(null);
   const dateAxis = useRef<View>(null);
-  const revealRequested = useRef<string | null>(null);
+  const choicePlot = useRef<View>(null);
+  const revealRequested = useRef<{ scope: string; view: string; opener?: View } | null>(null);
   const chartId = useId();
   // Keep the full explanation when history and current balances disagree,
   // or when a change in coverage would make a short comparison misleading.
@@ -189,19 +190,25 @@ export function TrendPanel({
   const canTransition = canRequestTransition && !preview && !noBalanceScope && !outOfRange && !singleBalance && !partialSingleBalance;
   const openPreview = () => {
     if (canRequestTransition) pendingTransition.current = { scope, view };
-    revealRequested.current = revealChart ? scope : null;
+    revealRequested.current = revealChart ? { scope, view } : null;
     setExpandedScope(scope);
   };
   useLayoutEffect(() => {
     const requested = revealRequested.current;
     revealRequested.current = null;
-    if (!revealChart || !canPreview || preview || requested !== scope) return;
+    if (!revealChart || !requested || requested.scope !== scope || requested.view !== view || preview ||
+      (!requested.opener && !canPreview)) return;
+    // A newly selected chart may still be measuring its date axis. The plot
+    // already occupies its reserved height and can be revealed immediately.
+    const target = requested.opener ? choicePlot : dateAxis;
     let live = true;
     const frame = requestAnimationFrame(() => {
-      const control = toggle.current;
-      const plot = dateAxis.current;
-      if (control && plot) revealChart(control, plot, () =>
-        live && toggle.current === control && dateAxis.current === plot);
+      const control = requested.opener ?? toggle.current;
+      const plot = target.current;
+      const current = () => live && target.current === plot && (requested.opener
+        ? Platform.OS !== 'web' || document.activeElement === (control as unknown as HTMLElement)
+        : toggle.current === control);
+      if (control && plot && current()) revealChart(control, plot, current);
     });
     return () => { live = false; cancelAnimationFrame(frame); };
   }, [canPreview, preview, revealChart, scope, view]);
@@ -380,6 +387,7 @@ export function TrendPanel({
         ? `${unverifiedNotice ? `Verified ${definition.label.toLowerCase()}` : definition.periodLabel}, ${formatFullDate(latest.date)}` : definition.periodLabel}
       chartType={chart} granularity={granularity} currency={currency} featured webTextScale={webTextScale} comparison={comparison}
       overviewPreview={preview} overviewDisclosure={disclosure}
+      overviewPlotRef={revealChart ? choicePlot : undefined}
       onExplorePreview={preview ? openPreview : undefined} height={preview ? previewHeight : canPreview && isShortOverviewLandscape(windowWidth, windowHeight, fontScale)
         ? Math.min(plotHeight, 120) : plotHeight}
       takeTransition={canTransition && series.length > 1 ? takeTransition : undefined} includeZero={metric === 'cashFlow'} />
@@ -405,7 +413,13 @@ export function TrendPanel({
           onLayout={({ nativeEvent }) => setWebTextScale(nativeEvent.layout.width / 16)} />
       ) : null}
       <TrendControls balanceAction={updateInHeading ? balanceButton : null} display={{ metric, chart }} onWidth={setPanelWidth} ranges={inlineRanges ? selector : null}
-        onDisplay={(next) => { changeView(next, preset); setDisplay(next); }}
+        onDisplay={(next, opener) => {
+          if (opener && revealChart && (windowHeight / fontScale <= 620 || windowWidth / fontScale < 600)) {
+            revealRequested.current = { scope, view: `${next.metric}-${next.chart}-${preset}`, opener };
+          }
+          changeView(next, preset);
+          setDisplay(next);
+        }}
         currency={currency} currencies={currencies} onCurrency={(next) => {
           if (currency !== next) pendingTransition.current = null;
           onCurrency(next);
