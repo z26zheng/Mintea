@@ -166,7 +166,9 @@ test('Help and Search separate scores, official reports and recorded dates in ev
     ['credit-score', ['get my free credit score', 'What is my credit score?', 'check my credit score for free',
       'where can I get my FICO score?', 'show me my VantageScore', 'how do I find my free Vantage Score?']],
     ['free-credit-reports', ['review my credit report', 'show my free credit report', 'get my credit reports for free',
-      'where can I view my credit reports?', 'get a copy of my credit report']],
+      'where can I view my credit reports?', 'get a copy of my credit report',
+      'get a free copy of my credit report', 'request a copy of my free credit report',
+      'where can I get a copy of my credit report for free?']],
   ]) {
     for (const query of queries) {
       assert.equal(guideResults('help', query)[0]?.id, topic, query);
@@ -182,7 +184,8 @@ test('Help and Search separate scores, official reports and recorded dates in ev
 });
 
 test('credit report protections and card disputes lead to different instructions', () => {
-  for (const query of ['dispute credit report', 'dispute an error on my credit report', 'freeze my credit',
+  for (const query of ['dispute credit report', 'dispute an error on my credit report',
+    'dispute a credit report error', 'dispute errors on my credit reports', 'freeze my credit',
     'credit freeze', 'how do I unfreeze my credit?', 'credit fraud alert', 'fraud alert', 'Equifax freeze']) {
     assert.equal(guideResults('help', query)[0]?.id, 'credit-protection', query);
     assert.equal(searchWorkspaceCommands(query)[0]?.href, '/credit', query);
@@ -201,7 +204,8 @@ test('credit report protections and card disputes lead to different instructions
 
 test('bill status searches lead to history while starting a cancellation still opens provider steps', () => {
   for (const query of ['check my cancellation request', 'cancel subscription status', 'subscription cancellation history',
-    'negotiation request status', 'what is the status of my bill negotiation request?', 'cancellation status']) {
+    'negotiation request status', 'what is the status of my bill negotiation request?', 'cancellation status',
+    'cancellation request history', 'negotiation request history', 'my subscription cancellation requests']) {
     const help = guideResults('help', query)[0];
     assert.equal(help?.id, 'bill-request-status', query);
     assert.equal(help.command, 'bill-requests');
@@ -213,6 +217,12 @@ test('bill status searches lead to history while starting a cancellation still o
   assert.equal(guideResults('help', 'stop a subscription')[0]?.id, 'subscriptions');
   assert.equal(guideResults('help', 'cancel a subscription')[0]?.id, 'subscriptions');
   assert.equal(searchWorkspaceCommands('cancel a subscription')[0]?.id, 'bill-cancellation');
+  for (const query of ['cancel subscriptions', 'cancel my subscriptions', 'stop my subscriptions']) {
+    assert.equal(guideResults('help', query)[0]?.id, 'subscriptions', query);
+  }
+  for (const query of ['negotiate bills', 'compare bills', 'compare a bill', 'compare my bills']) {
+    assert.equal(guideResults('help', query)[0]?.id, 'negotiate-bills', query);
+  }
 });
 
 test('public Help explains where to get free credit reports without a Mintea account', () => {

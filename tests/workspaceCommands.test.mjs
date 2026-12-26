@@ -233,16 +233,26 @@ test('service task searches open the relevant review screen without running an a
 
 test('bill searches identify provider actions and preserve access to private request history', () => {
   for (const native of [false, true]) {
-    for (const phrase of ['stop a subscription', 'end my subscription', 'stop a recurring subscription', 'unsubscribe']) {
+    for (const phrase of ['stop a subscription', 'end my subscription', 'stop a recurring subscription', 'unsubscribe',
+      'cancel subscriptions', 'cancel my subscriptions', 'end subscriptions']) {
       assert.deepEqual(searchWorkspaceCommands(phrase, native)[0]?.href,
         { pathname: '/(tabs)/bills', params: { fromOverview: 'cancel' } }, phrase);
     }
+    for (const phrase of ['negotiate bills', 'compare bills', 'compare my bills']) {
+      assert.deepEqual(searchWorkspaceCommands(phrase, native)[0]?.href,
+        { pathname: '/(tabs)/bills', params: { fromOverview: 'compare-prices' } }, phrase);
+    }
     for (const phrase of ['negotiation request status', 'check my cancellation request', 'bill request status',
+      'cancellation request history', 'negotiation request history', 'bill negotiation requests',
       'subscription cancellation history', 'status of my negotiation request']) {
       assert.deepEqual(searchWorkspaceCommands(phrase, native)[0]?.href,
         { pathname: '/(tabs)/bills', params: { fromOverview: 'requests' } }, phrase);
     }
     assert.equal(searchWorkspaceCommands('stop a transfer', native)[0]?.id, 'recurring-savings');
+    assert.equal(searchWorkspaceCommands('dispute a credit report error', native)[0]?.id, 'credit');
+    for (const phrase of ['dispute a credit report error 1234', 'negotiation request history reader@example.test']) {
+      assert.ok(!searchWorkspaceCommands(phrase, native).some(({ id }) => ['credit', 'bill-requests'].includes(id)));
+    }
     assert.ok(!searchWorkspaceCommands('stop payment', native).some(({ id }) => id === 'bill-cancellation'));
     const [cancellation] = searchWorkspaceCommands('Cancel a subscription', native);
     assert.equal(cancellation?.label, 'Find cancellation steps');

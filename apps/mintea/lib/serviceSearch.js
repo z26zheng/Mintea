@@ -16,13 +16,13 @@ function serviceSearch(text) {
   const phrase = text.split(' ').filter((word) => !filler.has(word)).join(' ');
   if (/^(?:(?:add|edit|log|record) )?(?:(?:credit )?report )?review dates?$/.test(phrase)) return journal;
   if (/^dispute (?:(?:debit |credit )?card )?(?:charge|payment|transaction)$/.test(phrase)) return charge;
-  if (/^dispute (?:error )?credit reports?$/.test(phrase) ||
+  if (/^dispute (?:errors? )?credit reports?(?: errors?)?$/.test(phrase) ||
       /^(?:credit )?fraud alerts?$/.test(phrase) ||
       /^(?:freeze|unfreeze) credit(?: report)?$/.test(phrase) ||
       /^(?:credit|experian|equifax|transunion) (?:freeze|unfreeze)$/.test(phrase)) return protection;
 
   const request = phrase.replace(/^(?:check |(?:what is )?status )/, '');
-  if (/^(?:bill|(?:subscription )?cancellation|(?:bill )?negotiation|cancel subscription) (?:request(?: status)?|status|history)$/.test(request)) {
+  if (/^(?:bill|(?:subscription )?cancellation|(?:bill )?negotiation|cancel subscription) (?:requests?(?: status| history)?|status|history)$/.test(request)) {
     return billHistory;
   }
 
@@ -32,7 +32,7 @@ function serviceSearch(text) {
   const subject = lookup.replace(/^free | for free$/g, '');
   if (subject !== phrase && /^(?:credit scores?|(?:fico|current credit) score|vantage ?score)$/.test(subject)) return score;
   const reportSubject = lookup.replace(/^(?:where )?(?:review|request|download) /, '')
-    .replace(/^copy /, '').replace(/^free | for free$/g, '');
+    .replace(/^(?:free )?copy /, '').replace(/^free | for free$/g, '');
   if (reportSubject !== phrase && /^credit reports?$/.test(reportSubject)) return report;
   return undefined;
 }

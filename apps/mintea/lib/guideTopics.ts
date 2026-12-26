@@ -202,7 +202,7 @@ const help: readonly GuideTopic[] = [
   },
   {
     id: 'subscriptions', group: 'Bills and planning', title: 'Can Mintea cancel a subscription for me?',
-    aliases: 'unsubscribe stop payment charge renewal recurring bill saving price',
+    aliases: 'subscriptions unsubscribe stop payment charge renewal recurring bill saving price',
     paragraphs: [
       'Use the provider or app store on your receipt to cancel. Ask when access ends, whether a final charge applies, and how to get written confirmation. You can use the guides and request template without tracking the subscription in Mintea.',
       'For a tracked subscription, open it under Active and choose Cancellation options to record the effective date once the provider confirms it. Recording the date updates your Mintea schedule.',
@@ -211,6 +211,7 @@ const help: readonly GuideTopic[] = [
   {
     id: 'negotiate-bills', group: 'Bills and planning', title: 'How do I ask for a lower bill?',
     aliases: 'negotiate negotiation bills compare prices written quote offers retention lower price reduce provider billing support',
+    exactAliases: ['compare bill', 'compare bills', 'negotiate bill', 'negotiate bills'],
     paragraphs: [
       'Use your provider’s official billing or retention channel. Request a written quote for the same service, including the billing frequency, dates, taxes, fees, and the price after any promotion. Confirm any change directly with your provider.',
       'For a tracked bill, open it in Manage and choose Compare prices to compare the first-year costs using the terms you enter.',
