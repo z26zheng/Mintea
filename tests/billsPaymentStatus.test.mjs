@@ -21,6 +21,15 @@ const file = new URL('../apps/mintea/app/(tabs)/bills.tsx', import.meta.url);
 const { outputText } = ts.transpileModule(readFileSync(file, 'utf8'), {
   fileName: file.pathname, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
 });
+const subscriptionsFile = new URL('../apps/mintea/components/SubscriptionReview.tsx', import.meta.url);
+const { outputText: subscriptionsOutput } = ts.transpileModule(readFileSync(subscriptionsFile, 'utf8'), {
+  fileName: subscriptionsFile.pathname, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
+});
+const { hasSubscriptionCharge } = (() => {
+  const exports = {};
+  new Function('require', 'exports', subscriptionsOutput)(() => ({}), exports);
+  return exports;
+})();
 const node = (type, props, key) => ({ type, props, key });
 const elements = (...names) => Object.fromEntries(names.map((name) => [name, name]));
 const today = '2026-12-21';
@@ -241,7 +250,7 @@ function workspace({ historyStatus = 'checking', bills = [], events = [], initia
     '../../components/SubscriptionRateReviewDialog': elements('SubscriptionRateReviewDialog'),
     '../../components/billCalendarView': calendar,
     '../../components/MissedBillReview': { ...elements('MissedBillReview'), billReviewKey: (event) => event.bill.id },
-    '../../components/SubscriptionReview': elements('SubscriptionReview'),
+    '../../components/SubscriptionReview': { ...elements('SubscriptionReview'), hasSubscriptionCharge },
     '../../components/subscriptionSavingsComparison': subscriptions,
     '../../components/AppNavigation': elements('ProfileShortcut'),
     '../../components/ui': elements('Button', 'Card', 'DecorativeIcon', 'ErrorNotice', 'Field', 'IconButton', 'Loading'),
@@ -1027,6 +1036,83 @@ test('posted spending abandons pending focus after an interaction or a different
     assert.equal(ui.render().find('SubscriptionReview').postedPaymentFocus, undefined);
     ui.flushFrames();
     assert.deepEqual(ui.focusEvents, [], platform);
+  }
+});
+
+function subscriptionChargeVisit(width) {
+  const target = { billId: 'audio', accountId: 'checking', paymentId: 'changed-charge', source: 'priceChange',
+    filter: 'review', search: '', sort: 'due' };
+  const subscription = { ...bill, id: target.billId, name: 'Dew Audio', accountId: target.accountId,
+    cadence: 'monthly', estimatedAmountCents: 1200, payments: [],
+    possiblePriceChange: { id: target.paymentId, date: today, amountCents: 1300 },
+    plan: { ...plan, id: target.billId, classification: 'subscription', account_id: target.accountId, cadence: 'monthly' } };
+  const ui = workspace({ platform: 'web', width, historyStatus: 'ready', bills: [subscription] });
+  const checking = { id: target.accountId };
+  ui.data.accounts = [checking];
+  ui.render().find('Pressable', 'Subscriptions').onPress();
+  const review = ui.render().find('SubscriptionReview');
+  assert.equal(review.onOpenSubscriptionCharge({ ...target, paymentId: 'different-charge' }), false);
+  assert.equal(review.onOpenSubscriptionCharge({ ...target, source: 'latestPayment' }), false);
+  ui.data.accounts = [];
+  ui.render();
+  assert.equal(review.onOpenSubscriptionCharge(target), false);
+  ui.data.accounts = [checking];
+  ui.render();
+  assert.deepEqual(ui.destinations, []);
+  assert.equal(review.onOpenSubscriptionCharge(target), true);
+  assert.deepEqual(ui.destinations, [{ pathname: '/transaction/[id]', params: { id: target.paymentId } }]);
+  ui.focus(false);
+  ui.result.historyStatus = 'checking';
+  ui.render();
+  ui.focus(true);
+  ui.render();
+  ui.flushFrames();
+  assert.deepEqual(ui.focusEvents, []);
+  return { ui, target };
+}
+
+test('returning to a subscription charge waits for history and focuses the exact control or its disclosure', () => {
+  for (const width of [320, 1024]) {
+    for (const fallback of ['action', 'row', 'heading']) {
+      const { ui, target } = subscriptionChargeVisit(width);
+      ui.result.historyStatus = 'ready';
+      ui.result.subscriptionRates.isFetching = true;
+      const waiting = ui.render().find('SubscriptionReview');
+      const heading = ui.control();
+      waiting.headingRef.current = heading;
+      ui.flushFrames();
+      assert.deepEqual(ui.focusEvents, []);
+      ui.result.subscriptionRates.isFetching = false;
+      const current = ui.render().find('SubscriptionReview').subscriptionChargeFocus;
+      assert.equal(current, waiting.subscriptionChargeFocus);
+      for (const [field, value] of Object.entries(target)) assert.equal(current[field], value);
+      const row = ui.control();
+      const action = ui.control();
+      if (fallback !== 'heading') current.row.current = row;
+      if (fallback === 'action') current.action.current = action;
+      ui.flushFrames();
+      assert.deepEqual(ui.focusEvents, [[{ action, row, heading }[fallback], 'focus']]);
+      assert.equal(ui.render().find('SubscriptionReview').subscriptionChargeFocus, undefined);
+    }
+  }
+});
+
+test('returning to a subscription charge respects navigation, focus, and reader changes', () => {
+  for (const interrupt of [
+    (ui) => ui.browserEvent('pointerdown', ui.control()),
+    (ui) => ui.setActive(ui.control()),
+    (ui) => ui.render().find('Pressable', 'Upcoming').onPress(),
+    (ui) => { ui.result.reviewScope = 'reader.other'; },
+    (ui) => ui.replaceSession(),
+  ]) {
+    const { ui } = subscriptionChargeVisit(320);
+    interrupt(ui);
+    ui.result.historyStatus = 'ready';
+    const review = ui.render().find('SubscriptionReview');
+    assert.equal(review?.subscriptionChargeFocus, undefined);
+    if (review) review.headingRef.current = ui.control();
+    ui.flushFrames();
+    assert.deepEqual(ui.focusEvents, []);
   }
 });
 
