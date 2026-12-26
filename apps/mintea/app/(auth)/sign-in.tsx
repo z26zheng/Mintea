@@ -253,10 +253,14 @@ export default function SignIn() {
 
   const emailError = emailTouched ? validateAuthEmail(email) : undefined;
   const passwordError = passwordTouched ? validateAuthPassword(password, isSignUp) : undefined;
-  const nativeHome = !invite && !reviewFamily && (!linkError || shortcut) ? {
+  const failedSwitch = Platform.OS !== 'web' && statusKey === 'switch-account' && authReturn?.flow === 'oauth' &&
+    authReturn.outcome === 'failed' && authReturn.retryAccountSwitch && !authReturn.invite && !resumedInvite &&
+    !familySwitch && params.resume !== 'family';
+  const nativeHome = !invite && !reviewFamily && (!linkError || shortcut || failedSwitch) ? {
     disabled: Boolean(busy),
     onPress: () => {
-      // Otherwise the welcome route sees the old destination and reopens sign-in.
+      if (failedSwitch && linkError) clearLinkError();
+      // Welcome would reopen sign-in for a pending destination.
       authTask.abandon();
       if (shortcut) homeShortcutInbox.abandon(shortcut.id);
     },

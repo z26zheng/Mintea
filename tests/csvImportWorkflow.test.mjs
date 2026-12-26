@@ -2838,14 +2838,16 @@ test('a rejected preamble never becomes a manually mappable CSV header', async (
   }
 });
 
-test('a pending-only statement with unfamiliar headings stops before column mapping', async () => {
-  const view = workflow([account], 'Statement,Pending only,December\nDatum,Text,Betrag\n2026-12-19,Train ticket,-12.80');
-  await view.show().button('Choose statement file').onPress();
-  const file = view.show();
-  assert.match(file.error.message, /details on line 1.*Keep currency and pending status in the table/);
-  assert.equal(file.columnMapping, undefined);
-  assert.equal(file.button('Preview import'), undefined);
-  assert.deepEqual(view.requests, []);
+test('status and currency notices with unfamiliar headings stop before column mapping', async () => {
+  for (const notice of ['Statement,Pending only,December', 'Account: Pending only,December,Checking', 'Account currency code,EUR,Checking']) {
+    const view = workflow([account], notice + '\nDatum,Text,Betrag\n2026-12-19,Train ticket,-12.80');
+    await view.show().button('Choose statement file').onPress();
+    const file = view.show();
+    assert.match(file.error.message, /details on line 1.*Keep currency and pending status in the table/);
+    assert.equal(file.columnMapping, undefined);
+    assert.equal(file.button('Preview import'), undefined);
+    assert.deepEqual(view.requests, []);
+  }
 });
 
 test('a recovered multi-account statement still needs a source and a stale account cannot accept the header', async () => {

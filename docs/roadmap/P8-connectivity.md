@@ -8,6 +8,21 @@ A pending charge that posts retains applicable user edits. Local fixtures
 exercise interrupted pages, retries and concurrent refreshes. Validate provider
 behavior and Link return paths against Sandbox separately.
 
+## Choose a Plaid profile
+
+After switching Mintea accounts on a shared device, Plaid may remember
+a different profile. During first-bank setup on Home or Accounts, choose
+**Use a different Plaid profile**. Enter the phone number associated
+with that profile and choose **Continue with this number**. Mintea
+keeps the number with the connection to identify the profile.
+
+This option appears once Mintea verifies that you have no bank
+connections of your own and no pending connection to review. Changing
+the Plaid profile leaves your Mintea sign-in and household unchanged.
+If the initial lookup takes more than 15 seconds, choose **Retry bank
+connections**. You can still enter an account or import a statement while
+the bank list is unavailable.
+
 ## Returning from bank sign-in
 
 In a configured web Sandbox build, a bank can return to the same tab
@@ -461,8 +476,9 @@ transaction. Mintea recognizes simple titles, date ranges, standard account
 labels, masked account numbers and plain opening or closing balances.
 Mintea stops before column mapping when it detects a statement-wide
 pending or currency warning, even above unfamiliar column names.
-Export posted activity for one account at a time
-and include the currency and other identifying fields in the table. A file
+A purchase memo can contain header words and commas in a semicolon-delimited
+file. A missing amount stays in row review. Export posted activity for
+one account at a time and include the currency and other identifying fields in the table. A file
 with custom column names on the first line can still use manual mapping.
 If you go back while replacing a draft, choose whether to keep or discard
 the earlier edits.
@@ -476,8 +492,10 @@ An unused zero debit or credit does not choose the decimal format. Use
 whole cents for statement transactions. A two-digit year that would put a
 charge in a future year is skipped until you supply all four digits.
 
-Choose **Import** in Activity or **Import CSV** on the first account
-screen. Searching for Monarch Money, Rocket Money or Mint CSV also opens
+Choose **Import statements** during first-account setup or **Import**
+in Activity. On a narrow phone, use **Import transactions** in an empty
+ledger or find it under **Actions** when you have transactions.
+Searching for Monarch Money, Rocket Money or Mint CSV also opens
 the importer. Once Activity verifies the account list, you can choose a
 file before adding an eligible ledger, including when the existing list
 contains only properties, hidden ledgers or unsupported currencies.

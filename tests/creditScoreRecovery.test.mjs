@@ -1060,6 +1060,77 @@ test('an unchanged device day retries after clock skew until the server date cat
   assert.deepEqual(route.writes, []);
 });
 
+test('a score selected with Today just before the first midnight check stays in the draft', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: Date.parse('2026-12-24T23:59:50Z') });
+  const route = await creditRoute({ platform: 'web', timezone: 'UTC' });
+  t.after(route.close);
+  const score = workspace();
+  Object.assign(score.props, route.scores());
+  await score.press('Pressable', 'Add a score');
+  score.query('CreditOptions', 'Credit bureau').change('Experian');
+  score.query('CreditOptions', 'Scoring model').change('FICO_SCORE_8');
+  score.query('Field', 'Credit score').onChangeText('735');
+
+  t.mock.timers.tick(11_000);
+  route.reader.journal = { ...initial, today: '2026-12-25' };
+  const date = score.query('DateInput', 'Score date');
+  assert.equal(date.today, '2026-12-24');
+  date.onChange(date.today);
+  assert.equal(route.reads.length, 1);
+  await score.press('Button', 'Save score');
+
+  assert.deepEqual(route.writes, []);
+  assert.ok(score.query('Button', 'Check latest'));
+  assert.equal(score.query('DateInput', 'Score date').value, '2026-12-24');
+  assert.equal(score.query('Field', 'Credit score').value, '735');
+
+  route.changeVisibility(false);
+  assert.equal(route.render(), null);
+  route.changeVisibility(true);
+  route.render();
+  await new Promise(setImmediate);
+  assert.equal(route.scores().journal.today, '2026-12-25');
+  assert.deepEqual(route.scores().restored, { kind: 'score', original: null,
+    fields: { bureau: 'Experian', model: 'FICO_SCORE_8', date: '2026-12-24', score: '735' } });
+  assert.deepEqual(route.writes, []);
+});
+
+test('a historical score saves the selected date when the reporting day rolls over', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: Date.parse('2026-12-24T23:59:50Z') });
+  const route = await creditRoute({ timezone: 'UTC' });
+  t.after(route.close);
+  const commit = route.scores().commit;
+  t.mock.timers.tick(11_000);
+  route.reader.journal = { ...initial, today: '2026-12-25' };
+  await commit({ action: 'save', input: { score: 735, asOf: '2026-12-22', bureau: 'Experian', model: 'FICO_SCORE_8' }, original: null });
+  assert.deepEqual(route.writes, [['save_credit_entry', { p_viewer: 'reader', p_bureau: 'Experian', p_model: 'FICO_SCORE_8',
+    p_score: 735, p_as_of: '2026-12-22', p_id: null, p_revision: null }]]);
+});
+
+test('a report review using the previous Today requires confirmation after checking the new day', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: Date.parse('2026-12-24T23:59:50Z') });
+  const route = await creditRoute({ timezone: 'UTC' });
+  t.after(route.close);
+  const report = reportWorkspace();
+  Object.assign(report.props, route.find('CreditReports'), { navigation: { expanded: 'Equifax' } });
+  await report.press('Add Equifax review date');
+  assert.equal(report.query('DateInput', 'Report review date').value, '2026-12-24');
+  await report.press('Review date change');
+
+  t.mock.timers.tick(11_000);
+  route.reader.journal = { ...initial, today: '2026-12-25' };
+  await report.press('Save date');
+  assert.deepEqual(route.writes, []);
+
+  await report.press('Check latest');
+  Object.assign(report.props, route.find('CreditReports'));
+  assert.equal(report.props.journal.today, '2026-12-25');
+  assert.ok(report.query('Text', 'Save 2026-12-24 as your review date?'));
+  await report.press('Save date');
+  assert.deepEqual(route.writes, [['set_credit_review_date', { p_viewer: 'reader', p_bureau: 'Equifax',
+    p_reviewed_on: '2026-12-24', p_expected_revision: 0 }]]);
+});
+
 test('a skew retry cannot replace a journal read under a newer check of the same reporting zone', async (t) => {
   t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: Date.parse('2026-12-24T23:59:50Z') });
   t.mock.method(performance, 'now', () => Date.now());

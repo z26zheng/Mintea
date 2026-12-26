@@ -414,6 +414,8 @@ test('native sample, welcome and sign-in controls have device-sized tap targets 
     for (const label of ['Exit sample', 'Start free', 'Sign in', 'Categorize a purchase']) assertTarget(preview, label);
     assertTarget(preview, 'Mark a bill paid').onPress();
     preview.render();
+    preview.actions.get('View calendar').onPress();
+    preview.render();
     for (const label of ['Back to Sample household', 'Sign in', 'Start free', 'Previous month', 'Next month']) assertTarget(preview, label);
 
     const signIn = view('app/(auth)/sign-in.tsx', options);
@@ -1371,6 +1373,41 @@ test('an Apple sign-in retry uses account switch mode only when the route restor
   }
 });
 
+test('native Home dismisses a failed account switch and its previous destination without dropping Family invitations', () => {
+  for (const [platform, provider] of [['ios', 'Apple'], ['android', 'Google']]) {
+    const authTask = authFlow.createAuthTask();
+    authTask.receiveNative('mintea://bills', true);
+    const failure = `Could not finish ${provider} sign-in. Try again.`;
+    const auth = {
+      authTask, linkError: failure,
+      authReturn: { flow: 'oauth', outcome: 'failed', invite: null, retryAccountSwitch: true },
+      clearLinkError: () => { auth.linkError = null; },
+    };
+    const options = { platform, auth, width: 320, height: 568, fontScale: 2 };
+    const welcome = view('app/index.tsx', options);
+    welcome.render();
+    const retry = { pathname: '/(auth)/sign-in', params: { status: 'switch-account' } };
+    assert.deepEqual(welcome.calls, [['redirect', retry]]);
+    const signIn = view('app/(auth)/sign-in.tsx', { ...options, params: retry.params });
+    assert.ok(signIn.render().includes(failure));
+    assert.deepEqual(signIn.links.find(({ href }) => href === '/'), { href: '/', dismissTo: true, asChild: true });
+    signIn.actions.get('Home').onPress();
+    assert.equal(auth.linkError, null);
+    assert.equal(authTask.peek(), null);
+    assert.match(welcome.render(), /Welcome to Mintea/);
+    assert.deepEqual(welcome.calls, [['redirect', retry]]);
+
+    auth.linkError = failure;
+    auth.authReturn.invite = 'a'.repeat(64);
+    welcome.render();
+    const invitation = { ...retry, params: { resume: 'family', status: 'switch-account' } };
+    assert.deepEqual(welcome.calls.at(-1), ['redirect', invitation]);
+    const familySignIn = view('app/(auth)/sign-in.tsx', { ...options, params: invitation.params });
+    assert.match(familySignIn.render(), /Use the email address your family invitation was sent to/);
+    assert.equal(familySignIn.actions.has('Home'), false);
+  }
+});
+
 test('the web sign-in form keeps its retry marker for password corrections and retires it on an email edit', async () => {
   const attempts = [];
   const screen = view('app/(auth)/sign-in.tsx', { platform: 'web',
@@ -2110,7 +2147,10 @@ test('native sample budget, bill, and savings controls recompute their fictional
   const bills = view('components/sample/NativeSampleHousehold.tsx', { params: { section: 'bills' } });
   const initialBills = bills.render();
   assert.match(initialBills, /\$1,935\.98/);
-  assert.match(initialBills, /Jun 2026/);
+  assert.match(initialBills, /Jun 2026.*\$74\.99 left.*Jul 2026.*\$1,860\.99 left.*Apartment rent/);
+  assert.ok(bills.actions.has('Mark Apartment rent paid'));
+  bills.actions.get('View calendar').onPress();
+  assert.doesNotMatch(bills.render(), /Apartment rent/);
   assert.ok(bills.actions.has('June 22, 2026, 1 scheduled'));
   bills.actions.get('Mark Radio Wave paid').onPress();
   assert.match(bills.render(), /\$1,920\.99/);
@@ -2124,6 +2164,15 @@ test('native sample budget, bill, and savings controls recompute their fictional
   assert.match(bills.render(), /\$1,935\.98/);
   assert.deepEqual(bills.accessibilityEvents.at(-1),
     ['announcement', 'Radio Wave restored to upcoming bills. $1,935.98 still expected.', { queue: true }]);
+
+  bills.actions.get('Show 30 days').onPress();
+  bills.render();
+  bills.actions.get('Mark Apartment rent paid').onPress();
+  assert.match(bills.render(), /\$85\.98.*\$74\.99 left.*\$10\.99 left/);
+  bills.actions.get('Mark Clover Cinema paid').onPress();
+  assert.match(bills.render(), /Jul 2026.*All paid/);
+  bills.actions.get('Undo Apartment rent payment').onPress();
+  assert.match(bills.render(), /Jul 2026.*\$1,850\.00 left/);
 
   const savings = view('components/sample/NativeSampleHousehold.tsx', { params: { section: 'goal' } });
   assert.match(savings.render(), /4 months at this pace/);

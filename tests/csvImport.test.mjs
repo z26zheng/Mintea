@@ -1121,6 +1121,9 @@ test('status or currency declarations cannot be mapped around unfamiliar column 
     'Account statement\nAccount currency: CAD', 'Statement period,2026-12-21\nStatus: Pending',
     'Statement,2026-12-21,Pending only', 'Pending-only transactions', 'Currency,Swiss francs,Checking', 'Account,Swiss francs checking,December',
     'Status,Pending,2026-12-21', 'Account currency,2026-12-21,EUR', 'Account,Checking\nStatus: Processing',
+    'Account: Pending only,December,Checking', 'ACCOUNT NAME = Unposted transactions only,December,Checking',
+    'Account currency code,EUR,Checking', 'Currency code,Swiss francs,Checking',
+    'Statement currency code: EUR,December,Checking', 'Amount currency code=EUR,December,Checking',
   ]) {
     assert.throws(() => parseTransactionCsvForReview(intro + '\n' + table), /Keep currency and pending status in the table/, intro);
   }
@@ -1149,6 +1152,37 @@ test('ordinary status, pending, account and currency headings remain mappable in
       ...(header.includes('Account') && { sourceAccountValue: 'Checking' }),
     });
     assert.deepEqual(result.rows.map(row => row.amountCents), [-1280], labels);
+  }
+});
+
+test('a custom table keeps its delimiter when a dated purchase memo resembles another header', () => {
+  for (const delimiter of [';', '\t']) {
+    const file = parseTransactionCsvForReview([
+      ['Datum', 'Text', 'Betrag'],
+      ['2026-12-19', 'Date night,Description from receipt,Outstanding amount', '-12,80'],
+      ['2026-12-20', 'Status: Pending,Description,Amount', '-4,00'],
+    ].map(row => row.join(delimiter)).join('\n'));
+    assert.equal(file.headerLine, undefined);
+    assert.equal(file.delimiter, delimiter);
+    assert.deepEqual(file.lines, [1, 2, 3]);
+    const { rows } = buildImportRows(file.grid, { date: 0, description: 1, amount: 2 }, {
+      lines: file.lines, currency: 'EUR', amountSign: 'positive-inflow',
+    });
+    assert.deepEqual(rows.map(row => row.amountCents), [-1280, -400]);
+  }
+});
+
+test('a dated first purchase with a missing amount keeps the custom currency column and later rows', () => {
+  for (const name of ['Currency', 'Currency code', 'Account currency code']) {
+    const file = parseTransactionCsvForReview([
+      name + ',Datum,Text,Betrag', 'USD,2026-12-19,Tea,', 'USD,2026-12-20,Market,-5.00', 'EUR,2026-12-21,Train,-9.40',
+    ].join('\n'));
+    assert.equal(file.headerLine, undefined);
+    const mapping = { ...detectColumns(file.grid[0]), date: 1, description: 2, amount: 3 };
+    assert.equal(mapping.currency, 0);
+    const result = buildImportRows(file.grid, mapping, { lines: file.lines, currency: 'USD', amountSign: 'positive-inflow' });
+    assert.deepEqual(result.rows.map(row => [row.line, row.amountCents]), [[3, -500]]);
+    assert.deepEqual(result.problems.map(problem => problem.line), [2, 4]);
   }
 });
 

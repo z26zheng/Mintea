@@ -17,7 +17,7 @@ const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
   return nextResolve(context.parentURL === library && specifier.startsWith('.') ? specifier + '.ts' : specifier, context);
 } });
 const savings = await import(library);
-const { addBillDays, buildRecurringWorkspace } = await import('../packages/core/src/domain/recurring.ts');
+const { addBillDays, billScheduleDates, buildRecurringWorkspace, isCalendarBillCadence } = await import('../packages/core/src/domain/recurring.ts');
 hooks.deregister();
 
 const source = readFileSync(new URL('../apps/mintea/components/BillSavingsDialog.tsx', import.meta.url), 'utf8');
@@ -33,6 +33,7 @@ function dialog(latestPayment = { date: '2027-03-02', amountCents: 2_550 }, widt
   const effects = [];
   const actions = new Map();
   const inputs = new Map();
+  const focused = [];
   const props = {
     bill: { plan: { name: 'Fixture account 12345', cadence: 'monthly', classification: 'subscription',
       currency: 'USD', amount_cents: 2_400, anchor_date: '2027-01-31', month_anchor_day: 31 }, nextTrackedDue: '2027-03-31', latestPayment,
@@ -54,13 +55,15 @@ function dialog(latestPayment = { date: '2027-03-02', amountCents: 2_550 }, widt
       Keyboard: { dismiss: empty }, Platform: { OS: 'web' }, View: pass,
       useWindowDimensions: () => ({ width, fontScale }),
       Text: ({ children, selectable }) => createElement(selectable ? 'blockquote' : 'span', null, children),
-      Pressable: ({ accessibilityLabel, children, onPress }) => {
-        actions.set(accessibilityLabel ?? children?.props?.children, onPress);
+      Pressable: ({ accessibilityLabel, children, onPress, ref }) => {
+        const label = accessibilityLabel ?? children?.props?.children;
+        if (ref) ref.current = { focus: () => focused.push(label) };
+        actions.set(label, onPress);
         return children;
       },
     },
     '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
-    '@mintea/core': { ...budget, ...dates, ...money, ...savings, addBillDays },
+    '@mintea/core': { ...budget, ...dates, ...money, ...savings, addBillDays, billScheduleDates, isCalendarBillCadence },
     '../lib/formKeyboard': keyboard,
     './budget/BudgetDialog': { BudgetDialog: ({ children, title, visible }) => visible ? createElement('section', { 'aria-label': title }, children) : null },
     './BillProviderDirectory': { BillProviderDirectory: ({ kind }) => 'Official provider directory for ' + kind },
@@ -88,7 +91,7 @@ function dialog(latestPayment = { date: '2027-03-02', amountCents: 2_550 }, widt
   new Function('require', 'exports', summary)(resolve, modules['./BillSheetSummary']);
   new Function('require', 'exports', outputText)(resolve, exports);
   return {
-    props, actions,
+    props, actions, focused,
     render() {
       cursor = 0;
       actions.clear();
@@ -188,6 +191,141 @@ test('each first billing date is reviewed over the same year with the actual bre
   assert.match(screen.render(), /Next charge on current plan 2027-01-15.*First charge under offer 2027-01-15/);
 });
 
+test('a month-end offer requires its repeat day and uses it for the promotional cutoff and target', () => {
+  const screen = dialog();
+  screen.props.bill.nextTrackedDue = '2027-04-30';
+  screen.props.bill.plan.amount_cents = 2_000;
+  screen.render();
+  screen.press('End date');
+  screen.render();
+  screen.enter('Introductory price per charge', '10.00');
+  screen.enter('First date outside the promotion', '2027-05-31');
+  screen.enter('Price per charge after promotion', '20.00');
+
+  screen.press('Review comparison');
+  assert.equal(screen.focused.at(-1), 'Other day or not sure');
+  assert.doesNotMatch(screen.render(), /First-year comparison/);
+  screen.press('Prepare to negotiate');
+  let guide = screen.render();
+  assert.match(guide, /Confirm the day of later offer charges/);
+  assert.doesNotMatch(guide, /Price to ask for/);
+  screen.press('Edit terms');
+  screen.render();
+
+  screen.press('Last day of the month');
+  screen.render();
+  screen.press('Review comparison');
+  let comparison = screen.render();
+  assert.match(comparison, /\$10\.00 less with the offer.*April 30, 2027 through April 29, 2028/);
+  assert.match(comparison, /\$230\.00.*First charge April 30, 2027.*last day of each billing month.*1 × \$10\.00 monthly before May 31, 2027.*11 × \$20\.00 monthly/);
+  screen.press('Show assumptions');
+  assert.match(screen.render(), /Its anniversary is April 30, 2028/);
+  screen.press('Prepare to negotiate');
+  guide = screen.render();
+  assert.match(guide, /\$20\.90 monthly or less.*11 regular charges/);
+
+  screen.press('Edit terms');
+  screen.render();
+  screen.press('Same day as first charge');
+  screen.render();
+  screen.press('Review comparison');
+  comparison = screen.render();
+  assert.match(comparison, /\$20\.00 less with the offer.*\$220\.00.*day 30 of each billing month.*2 × \$10\.00 monthly/);
+});
+
+test('the offer repeat day is cleared when changing the first charge or cadence', () => {
+  const screen = dialog();
+  screen.props.bill.nextTrackedDue = '2027-04-30';
+  screen.render();
+  screen.press('Offer billing frequency, Monthly');
+  screen.render();
+  screen.press('Quarterly');
+  assert.match(screen.render(), /Day of later offer charges/);
+  screen.press('Last day of the month');
+  assert.match(screen.render(), /Later charges fall on the last day of each billing month/);
+  screen.enter('First charge under offer', '2027-06-30');
+  assert.equal(screen.props.draft.offerBillingDay, undefined);
+  assert.match(screen.render(), /Confirm the day of later offer charges/);
+  screen.press('Last day of the month');
+  screen.render();
+  screen.press('Annual');
+  assert.match(screen.render(), /Day of later offer charges/);
+  assert.equal(screen.props.draft.offerBillingDay, undefined);
+  screen.press('Last day of the month');
+  screen.render();
+  screen.press('Weekly');
+  assert.doesNotMatch(screen.render(), /Day of later offer charges|last day of each billing month/);
+  assert.equal(screen.props.draft.offerBillingDay, undefined);
+  screen.press('Monthly');
+  assert.match(screen.render(), /Confirm the day of later offer charges/);
+});
+
+test('a suggested first charge that moves requires the offer billing day to be confirmed again', () => {
+  const screen = dialog();
+  screen.props.bill.nextTrackedDue = '2027-04-30';
+  screen.render();
+  screen.press('Last day of the month');
+  screen.render();
+  screen.press('Prepare to negotiate');
+  assert.match(screen.render(), /Price to ask for/);
+
+  screen.props.bill.nextTrackedDue = '2027-05-31';
+  const guide = screen.render();
+  assert.match(guide, /Confirm the day of later offer charges/);
+  assert.doesNotMatch(guide, /Price to ask for/);
+  screen.press('Edit terms');
+  assert.match(screen.render(), /First charge under offer 2027-05-31/);
+  screen.press('Last day of the month');
+  assert.match(screen.render(), /Later charges fall on the last day of each billing month/);
+});
+
+test('the next estimated charge reflects monthly and quarterly February starts', () => {
+  for (const [firstCharge, cadence, nextCharge] of [
+    ['2027-02-28', 'Monthly', 'March 31, 2027'],
+    ['2027-02-28', 'Quarterly', 'May 31, 2027'],
+    ['2028-02-29', 'Monthly', 'March 31, 2028'],
+    ['2028-02-29', 'Quarterly', 'May 31, 2028'],
+  ]) {
+    const screen = dialog();
+    screen.props.today = firstCharge;
+    screen.props.bill.nextTrackedDue = firstCharge;
+    screen.props.bill.plan.anchor_date = firstCharge;
+    screen.render();
+    if (cadence !== 'Monthly') {
+      screen.press('Offer billing frequency, Monthly');
+      screen.render();
+      screen.press(cadence);
+      screen.render();
+    }
+    assert.match(screen.render(), /Confirm the day of later offer charges/);
+    screen.press('Last day of the month');
+    assert.ok(screen.render().includes(`Next estimated charge ${nextCharge}.`));
+    screen.press('Prepare to negotiate');
+    assert.match(screen.render(), /Price to ask for/);
+    assert.ok(screen.render().includes(`Would the next charge be on ${nextCharge}?`));
+  }
+});
+
+test('a quote with an off-cycle first charge keeps the entered date and confirms the next modeled charge', () => {
+  const screen = dialog();
+  screen.props.today = '2027-02-10';
+  screen.props.bill.nextTrackedDue = '2027-02-28';
+  screen.props.acceptedQuote = { type: 'quote', monthly_cents: 2_000, intro_cents: 1_000, intro_months: 1, setup_cents: 0, exit_cents: 0,
+    commitment_months: 12, renewal: 'month_to_month', service: 'same', verified_terms: true, expires_on: '2027-02-25' };
+  screen.render();
+  screen.enter('First charge under offer', '2027-02-15');
+  screen.press('Last day of the month');
+  screen.render();
+  screen.press('Review comparison');
+  const comparison = screen.render();
+  assert.match(comparison, /First charge February 15, 2027.*Next estimated charge March 31, 2027.*1 × \$10\.00 monthly before March 15, 2027.*11 × \$20\.00 monthly/);
+  screen.press('Prepare to negotiate');
+  const guide = screen.render();
+  assert.match(guide, /February 15, 2027 through February 14, 2028/);
+  assert.match(guide, /Would the next charge be on March 31, 2027\?/);
+  assert.match(guide, /\$25\.27 monthly or less.*11 regular charges/);
+});
+
 test('a delayed offer with unknown transition costs blocks savings and the negotiation target', () => {
   const screen = dialog();
   screen.props.today = '2027-01-01';
@@ -228,13 +366,24 @@ test('a delayed offer with unknown transition costs blocks savings and the negot
   assert.match(screen.render(), /\$200\.00 monthly or less/);
 });
 
-test('editing a date, price, frequency, or fee clears a transition confirmation', () => {
+test('review returns to the unanswered transition choice when all other fields are valid', () => {
+  const screen = dialog();
+  screen.render();
+  screen.enter('First charge under offer', '2027-05-02');
+  screen.enter('Offer price per charge', '21.00');
+  screen.press('Review comparison');
+  assert.equal(screen.focused.at(-1), 'Not sure');
+  assert.doesNotMatch(screen.render(), /First-year comparison/);
+});
+
+test('editing a date, price, frequency, billing day, or fee clears a transition confirmation', () => {
   for (const edit of [
     (screen) => screen.enter('Next charge on current plan', '2027-04-01'),
     (screen) => screen.enter('First charge under offer', '2027-07-01'),
     (screen) => screen.enter('Current price per charge', '26.00'),
     (screen) => screen.enter('Offer price per charge', '27.00'),
     (screen) => screen.enter('One-time fees (optional)', '5.00'),
+    (screen) => screen.press('Last day of the month'),
     (screen) => {
       screen.press('Current billing frequency, Monthly');
       screen.render();
@@ -265,6 +414,8 @@ test('a confirmed delayed transition can set a negotiation target before the off
   const screen = dialog();
   screen.render();
   screen.enter('First charge under offer', '2027-04-30');
+  screen.press('Same day as first charge');
+  screen.render();
   screen.press('I’ll pay all scheduled charges');
   screen.render();
   screen.press('Prepare to negotiate');
@@ -381,6 +532,8 @@ test('missing tracked dates and promotion dates before the offer block compariso
   screen.props.bill.nextTrackedDue = undefined;
   screen.render();
   screen.enter('First charge under offer', '2027-04-30');
+  screen.press('Same day as first charge');
+  screen.render();
   screen.enter('Offer price per charge', '18.00');
   screen.press('Review comparison');
   assert.match(screen.render(), /Next charge on current plan\s+Enter today or a future billing date/);

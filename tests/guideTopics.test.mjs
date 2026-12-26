@@ -265,6 +265,48 @@ test('bill status searches lead to history while starting a cancellation still o
   }
 });
 
+test('everyday questions about a service or free score open fixed guidance in Help and Search', () => {
+  const cancellation = { pathname: '/(tabs)/bills', params: { fromOverview: 'cancel' } };
+  const negotiation = { pathname: '/(tabs)/bills', params: { fromOverview: 'compare-prices' } };
+  const score = { pathname: '/help', params: { topic: 'credit-score' } };
+  for (const [query, topic, href] of [
+    ['Cancel my Netflix subscription!', 'subscriptions', cancellation],
+    ['negotiate my internet bill', 'negotiate-bills', negotiation],
+    ['How do I lower my phone bill?', 'negotiate-bills', negotiation],
+    ['Reduce my cell-phone bill', 'negotiate-bills', negotiation],
+    ["what's my credit score", 'credit-score', score],
+    ['What’s my credit score?', 'credit-score', score],
+    ['Where can I get a free credit score without a credit card?', 'credit-score', score],
+  ]) {
+    assert.equal(guideResults('help', query)[0]?.id, topic, query);
+    for (const native of [false, true]) {
+      assert.deepEqual(searchWorkspaceCommands(query, native)[0]?.href, href, query);
+    }
+  }
+});
+
+test('related tasks do not trigger cancellation, negotiation or a public credit score lookup', () => {
+  const topics = ['subscriptions', 'negotiate-bills', 'credit-score'];
+  const commands = ['bill-cancellation', 'bill-negotiation', 'credit-score-guide'];
+  for (const query of [
+    'cancel tracking my Netflix subscription',
+    'cancel notifications for my Netflix subscription',
+    'cancel my Netflix subscription reminder',
+    'cancel my subscription and add another subscription',
+    'stop my credit card payment',
+    'negotiate my internet service',
+    'pay my phone bill',
+    'lower my credit card interest',
+    'where can I get a free credit score without a credit card reader@example.test',
+    'what is my credit score 751',
+  ]) {
+    assert.ok(!guideResults('help', query).some(({ id }) => topics.includes(id)), query);
+    for (const native of [false, true]) {
+      assert.ok(!searchWorkspaceCommands(query, native).some(({ id }) => commands.includes(id)), query);
+    }
+  }
+});
+
 test('public Help explains where to get free credit reports without a Mintea account', () => {
   const topic = guideTopic('help', 'free-credit-reports');
   assert.equal(guideResults('help', 'get my credit report')[0], topic);

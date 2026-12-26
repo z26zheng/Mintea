@@ -53,7 +53,10 @@ reporting day changes, Mintea checks the new date with the server and keeps
 any date you entered for a score or report review. If your device reaches
 midnight before the server, the journal uses the last verified date and
 checks again about five minutes later. Check the date on the original
-document before saving.
+document before saving. When the day changes between checks, saving
+the displayed **Today** pauses for review. The draft keeps the original
+score or review date. Review the date after checking the latest history.
+Explicit earlier dates remain available.
 
 If a save or removal loses its reply, check the latest entry before
 trying again. A temporary network error lets you keep editing in the
