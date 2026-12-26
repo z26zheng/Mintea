@@ -870,6 +870,42 @@ local lists. Use it to distinguish confirmed coverage gaps from missing
 evidence and rehearse the routing and reconnect rules with fictional data.
 Plaid remains the automatic feed and the SimpleFIN review flow remains separate.
 
+### Local transaction-only rehearsal
+
+The [PostgreSQL test](../../tests/bankFeedPilotMigration.test.mjs) installs
+the [private feed fixture](../../tests/fixtures/bank-feed/pilot.sql) in a
+disposable database after loading the application schema. The fixture
+accepts only a manually provisioned fictional Sandbox source. The
+[fixture runner](../../tests/fixtures/bank-feed/runner.ts) has no network
+client, public setup flow, scheduled runner or provider credentials. The
+service-only database calls require the current owner’s
+session, MFA when required, active Sandbox membership and an eligible
+private manual deposit account in the explicitly recorded currency.
+Sharing, moving, archiving or changing the destination’s financial type or
+currency retires the grant. Changing the household’s bank environment also
+retires it. The owner can revoke it while retaining the
+transactions already recorded.
+
+The runner collects at most 20 pages, 500 posted entries and 1 MiB of
+fixture responses within 15 seconds by default. Page cursors last only for
+that fetch. The final page supplies the checkpoint, and an empty refresh at
+the current checkpoint requires no write. The database saves an advancing
+checkpoint, posting identities and ledger rows together. A repeated batch
+or posting cannot add the same entry twice. After a lost reply, a fresh
+read can find the committed checkpoint. A reused identity with different
+bank details or a possible matching posting in any of the reader’s eligible
+accounts pauses the entire batch. Two separately identified postings with
+the same date and amount may both be recorded. Missing pages leave the
+checkpoint unchanged. Existing ledger edits and removals stay in effect,
+and the manual balance never changes as a result of this feed.
+
+A live pilot needs an approved provider tenant, verified account-type
+coverage and consent, a reviewed account binding and history overlap check,
+and a provider-specific authorization, correction and remote-revocation
+workflow. Balance observations and pending transactions need their own
+verification. The fictional consent and local revocation exercise the
+write boundary without authorizing access to any provider.
+
 ### Cross-provider duplicate detection, before MX goes live
 
 [Account matching](../../packages/core/src/domain/dataTrust.ts) currently
