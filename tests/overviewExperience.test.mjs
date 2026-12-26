@@ -883,6 +883,7 @@ test('Plaid offers a free statement route and gates setup while an exchange save
       '../lib/deviceLockState': { deviceLockCoversSession: empty },
       '../lib/routeModal': { useRouteModal: () => (...args) => modals.push(args) },
       '../lib/simplefin': { allowsSimplefinActivity },
+      '../lib/publicResources': { getPublicSupportContact: () => null },
       '../lib/nativePlaidLink': {
         createNativePlaidLauncher: () => ({ getSnapshot: () => phase }),
         PLAID_RESTART_REQUIRED: 'Restart Mintea to connect a bank.',

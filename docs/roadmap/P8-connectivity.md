@@ -737,6 +737,14 @@ use free [statement files](#review-a-bank-statement), including
 existing Bridge subscriber review posted activity and choose what to import.
 Bridge charges separately and Mintea does not refresh it automatically.
 
+With a configured public support address, choose **Prepare bank coverage
+email** under **Can’t find your bank?** in bank setup or Settings → Banks.
+The draft opens in your email app with a general subject and a blank template.
+Add the institution’s public name, market or country, and the type of account
+you want to connect. Leave out account numbers, statements and credentials.
+You decide whether to send the message to Mintea support. If your email app
+doesn’t open, copy the address to start a draft yourself.
+
 MX is a candidate for additional automatic coverage. Direct Wallet sync,
 vehicle valuation and bill sync are also planned. Prioritize verified gaps
 in the accounts readers need.
@@ -754,7 +762,7 @@ leaves the result unknown. Local tests use fictional connections.
 
 The snapshot cannot count failed attempts before a connection was saved,
 prompt delivery or failures repaired since the last observation. Pair it
-with consented feedback about missing institutions and verify that a
+with the coverage requests readers choose to email and verify that a
 candidate can connect the affected account types. Compare actual freshness,
 required permissions, duplicate handling and the price at expected volume
 before enabling automatic aggregation. Verify current developer access

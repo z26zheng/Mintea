@@ -82,6 +82,7 @@ test('an unsupported bank leads to free statement import across Help and Search'
   const topic = guideTopic('help', 'unsupported-bank');
   assert.equal(topic.command, 'import');
   assert.match(topic.paragraphs.join(' '), /File imports are free.*existing account.*manual account.*separate paid SimpleFIN/);
+  assert.match(topic.paragraphs.join(' '), /support address is configured.*Prepare bank coverage email.*public name, country or market, and account type.*your email app/);
   for (const query of ['CSV', 'OFX', 'QFX', 'QBO', 'QuickBooks Web Connect', 'CAMT.053', 'camt.053.001.10', 'ISO 20022 XML', 'SimpleFIN Bridge']) {
     assert.ok(searchSettings(query, false).some((result) => result.path === '/import'), query);
   }
@@ -352,6 +353,7 @@ test('native management-only Help retains free imports and existing access contr
   assert.equal(guideResults('help', 'OFX', false)[0].id, 'import');
   assert.equal(bank.command, 'import');
   assert.match(bank.paragraphs.join(' '), /CSV, OFX, QFX, QBO or CAMT\.053.*File imports are free/);
+  assert.match(bank.paragraphs.join(' '), /support address is configured.*Prepare bank coverage email/);
   assert.match(help.paragraphs.join(' '), /Manage SimpleFIN connection.*Forget SimpleFIN connection/);
   assert.match(privacy.paragraphs.join(' '), /Previously imported transactions stay.*check or forget access/);
   for (const entry of [bank, help, privacy]) {

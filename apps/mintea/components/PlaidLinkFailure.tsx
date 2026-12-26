@@ -1,9 +1,10 @@
 import { useRef, useState, type Ref } from 'react';
 import Constants from 'expo-constants';
 import { useRouter, type Href } from 'expo-router';
-import { Platform, Text, View, type GestureResponderEvent } from 'react-native';
+import { Linking, Platform, Text, View, type GestureResponderEvent } from 'react-native';
 
 import { bankConnectionIntent, bankConnectionsHref, simplefinAccessLabel, simplefinImportHref } from '../lib/bankConnectionNavigation';
+import { getPublicSupportContact } from '../lib/publicResources';
 import { useRouteModal } from '../lib/routeModal';
 import { allowsSimplefinActivity } from '../lib/simplefin';
 import { Button } from './ui';
@@ -12,6 +13,35 @@ export type BankLinkAlternatives = { manualHref: Href; importCsv?: boolean };
 
 const detail = 'text-sm leading-5 text-ink-700 dark:text-ink-200';
 export const statementAccountGuidance = 'Choose the existing account that matches the statement and review the transactions. Add a manual account only if it’s missing.';
+
+const bankCoverageSubject = encodeURIComponent('Mintea bank coverage request');
+const bankCoverageTemplate = encodeURIComponent(['Public institution name: ', 'Country or market: ', 'Account type: '].join('\r\n'));
+
+export function BankCoverageRequest() {
+  const [mailUnavailable, setMailUnavailable] = useState(false);
+  const contact = getPublicSupportContact();
+  if (!contact) return null;
+  const { email, href } = contact;
+
+  async function openDraft() {
+    setMailUnavailable(false);
+    try {
+      await Linking.openURL(`${href}?subject=${bankCoverageSubject}&body=${bankCoverageTemplate}`);
+    } catch {
+      setMailUnavailable(true);
+    }
+  }
+
+  return (
+    <View className="gap-1">
+      <Text className={detail}>To suggest a bank, include only its public name, country or market, and account type. Leave out account numbers, statements, passwords and verification codes.</Text>
+      <Button label="Prepare bank coverage email" variant="ghost" className="self-start"
+        accessibilityHint="Opens a draft in your email app for you to review and send." onPress={() => { void openDraft(); }} />
+      {mailUnavailable ? <Text className={detail} accessibilityRole="alert">Couldn’t open your email app. Copy the address below to start a draft yourself.</Text> : null}
+      <Text selectable className={`${detail} web:[overflow-wrap:anywhere]`}>{email}</Text>
+    </View>
+  );
+}
 
 export function SimplefinBankOption({ onPress, allowManagement = false, disabled, ref }: {
   onPress: (event: GestureResponderEvent) => void;
@@ -52,6 +82,7 @@ export function PlaidStatementHelp() {
             onPress={(event) => open('/import', event.currentTarget, () => trigger.current)} />
           <SimplefinBankOption
             onPress={(event) => open(simplefinImportHref, event.currentTarget, () => trigger.current)} />
+          <BankCoverageRequest />
         </View>
       ) : null}
     </View>

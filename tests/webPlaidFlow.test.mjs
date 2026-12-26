@@ -9,6 +9,7 @@ import ts from 'typescript';
 import { localSessionId } from '../apps/mintea/lib/authSession.ts';
 import { bankConnectionsHref, simplefinAccessLabel, simplefinImportHref } from '../apps/mintea/lib/bankConnectionNavigation.ts';
 import * as callback from '../apps/mintea/lib/plaidWebCallback.ts';
+import { getPublicSupportContact } from '../apps/mintea/lib/publicResources.ts';
 import * as deadlines from '../apps/mintea/lib/requestDeadline.ts';
 import { allowsSimplefinActivity } from '../apps/mintea/lib/simplefin.ts';
 import { createWebPlaidLauncher } from '../apps/mintea/lib/webPlaidLink.ts';
@@ -46,7 +47,7 @@ const flowModule = compile('lib/useWebPlaidFlow.ts');
 const returnModule = compile('components/PlaidBankReturn.web.tsx');
 const failureModule = compile('components/PlaidLinkFailure.tsx');
 
-function returnFixture() {
+function returnFixture({ support = {}, openMail = async () => {} } = {}) {
   const routes = [];
   const received = [];
   const checks = [];
@@ -115,12 +116,13 @@ function returnFixture() {
       useSyncExternalStore: (_subscribe, read) => { hookIndex++; return read(); },
     },
     'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
-    'react-native': { Platform: { OS: 'web' }, Text: 'Text', View: 'View' },
+    'react-native': { Linking: { openURL: openMail }, Platform: { OS: 'web' }, Text: 'Text', View: 'View' },
     'expo-constants': { default: {} },
     'expo-router': { useIsFocused: () => true, useRouter: () => ({ replace: (route) => routes.push(route) }) },
     '../lib/bankConnectionNavigation': { bankConnectionsHref, simplefinAccessLabel, simplefinImportHref,
       bankConnectionIntent: { clear: () => { clearIntent++; } } },
-    '../lib/routeModal': {},
+    '../lib/publicResources': { getPublicSupportContact: () => getPublicSupportContact(support) },
+    '../lib/routeModal': { useRouteModal: () => (...args) => routes.push(args) },
     '../lib/simplefin': { allowsSimplefinActivity },
     '../lib/plaidWebReturn': { clearPlaidWebAttempt: () => assert.fail('Return cleanup belongs to the resumed flow') },
     '../lib/plaidWebStartup': { takeInitialPlaidWebReturn: () => receivedRedirectUri },
@@ -128,22 +130,24 @@ function returnFixture() {
     '../lib/useWebPlaidFlow': { useWebPlaidFlow: () => flow },
     './ui': { Button: 'Button', Card: 'Card', Screen: 'Screen' },
   };
-  const { SimplefinBankOption } = failureModule(modules, {}, {});
+  const { BankCoverageRequest, PlaidStatementHelp, SimplefinBankOption } = failureModule(modules, {}, {});
   const { PlaidBankReturn } = returnModule({ ...modules, './PlaidLinkFailure': { SimplefinBankOption } }, {}, {});
-  function render() {
+  function render(component = PlaidBankReturn) {
     hookIndex = 0;
     const actions = new Map();
     const copy = [];
+    const selectable = [];
     function visit(entry) {
       if (Array.isArray(entry)) return entry.forEach(visit);
       if (typeof entry === 'string') copy.push(entry);
-      if (entry?.type === SimplefinBankOption) return visit(SimplefinBankOption(entry.props));
+      if (entry?.type === SimplefinBankOption || entry?.type === BankCoverageRequest) return visit(entry.type(entry.props));
       if (entry?.type === 'Button') actions.set(entry.props.label, entry.props);
+      if (entry?.type === 'Text' && entry.props.selectable) selectable.push(entry.props.children);
       if (entry?.props) visit(entry.props.children);
     }
-    visit(PlaidBankReturn());
+    visit(component());
     effects.splice(0).forEach((effect) => effect());
-    return { actions, copy: copy.join(' ') };
+    return { actions, copy: copy.join(' '), selectable };
   }
   function expire() {
     flow.loadingHousehold = false;
@@ -152,12 +156,63 @@ function returnFixture() {
     flow.error = 'This bank connection expired or was already used.';
     return render();
   }
-  return { render, flow, routes, checks, received, expire, beginAttempt, clearIntent: () => clearIntent,
+  return { render, statementHelp: () => render(PlaidStatementHelp), flow, routes, checks, received, expire, beginAttempt, clearIntent: () => clearIntent,
     changeScope(householdId = flow.householdId) { scope = createScope(); flow.householdId = householdId; } };
 }
 
 const importLabel = 'Import statements';
 const reviewLabel = 'Review bank connections';
+const coverageLabel = 'Prepare bank coverage email';
+
+test('missing-bank help offers free import before an opt-in email draft with only a static template', () => {
+  const email = 'support+coverage@example.test';
+  const drafted = [];
+  const { statementHelp } = returnFixture({ support: { publisherName: 'Fixture Publisher', email },
+    openMail: async (url) => { drafted.push(url); } });
+  assert.equal(statementHelp().actions.has(coverageLabel), false);
+  statementHelp().actions.get('Can’t find your bank?').onPress();
+  const { actions, copy, selectable } = statementHelp();
+  assert.deepEqual([...actions.keys()], ['Can’t find your bank?', 'Import a statement', simplefinAccessLabel, coverageLabel]);
+  assert.match(copy, /import it for free.*public name, country or market, and account type.*Leave out account numbers, statements, passwords and verification codes/);
+  assert.deepEqual(selectable, [email]);
+  assert.equal(actions.get(coverageLabel).variant, 'ghost');
+  assert.deepEqual(drafted, []);
+
+  actions.get(coverageLabel).onPress();
+  assert.equal(drafted.length, 1);
+  const draft = new URL(drafted[0]);
+  assert.equal(draft.protocol, 'mailto:');
+  assert.equal(decodeURIComponent(draft.pathname), email);
+  assert.equal(draft.hash, '');
+  assert.deepEqual([...draft.searchParams], [
+    ['subject', 'Mintea bank coverage request'],
+    ['body', 'Public institution name: \r\nCountry or market: \r\nAccount type: '],
+  ]);
+});
+
+test('missing-bank help keeps free import and hides email when the support contact is missing or invalid', () => {
+  for (const support of [{}, { publisherName: 'Fixture Publisher', email: 'support@example.test?bcc=other@example.test' },
+    { publisherName: 'Fixture Publisher\n', email: 'support@example.test' }]) {
+    const { statementHelp } = returnFixture({ support, openMail: async () => assert.fail('Unexpected email draft') });
+    statementHelp().actions.get('Can’t find your bank?').onPress();
+    const { actions, selectable } = statementHelp();
+    assert.ok(actions.has('Import a statement'));
+    assert.equal(actions.has(coverageLabel), false);
+    assert.deepEqual(selectable, []);
+  }
+});
+
+test('missing-bank help retains the selectable support address when its email opener fails', async () => {
+  const email = 'support@example.test';
+  const { statementHelp } = returnFixture({ support: { publisherName: 'Fixture Publisher', email },
+    openMail: async () => { throw new Error('No mail handler'); } });
+  statementHelp().actions.get('Can’t find your bank?').onPress();
+  statementHelp().actions.get(coverageLabel).onPress();
+  await flush();
+  const { copy, selectable } = statementHelp();
+  assert.match(copy, /Couldn’t open your email app\. Copy the address/);
+  assert.deepEqual(selectable, [email]);
+});
 
 test('an expired browser return offers generic import only after its scoped check is clear', async () => {
   const { flow, render, received, checks, routes, clearIntent } = returnFixture();
