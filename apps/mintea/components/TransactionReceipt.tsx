@@ -1,4 +1,4 @@
-import { Activity, useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { Activity, useCallback, useEffect, useInsertionEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { AccessibilityInfo, ActivityIndicator, AppState, Image, Linking, Platform, Text, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useIsFocused, useNavigation } from 'expo-router';
@@ -278,6 +278,18 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
     localWork.current = null;
     work.controller.abort();
   }, []);
+
+  const retireSelection = useCallback(() => {
+    const work = localWork.current;
+    if (work?.kind !== 'choose') return false;
+    localWork.current = null;
+    work.controller.abort();
+    return true;
+  }, []);
+
+  // An Activity can disconnect passive effects during a temporary access check.
+  // Cancel the picker when React removes the dialog, without updating its state.
+  useInsertionEffect(() => () => { retireSelection(); }, [retireSelection]);
 
   const retireScan = useCallback(() => {
     scanTicket.current++;
@@ -673,13 +685,8 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
   }
 
   function cancelLocalWork() {
-    const work = localWork.current;
-    if (work?.kind === 'scan') retireScan();
-    else if (work?.kind === 'choose') {
-      localWork.current = null;
-      work.controller.abort();
-      setChoosing(false);
-    }
+    if (localWork.current?.kind === 'scan') retireScan();
+    else if (retireSelection()) setChoosing(false);
   }
 
   async function readImage(source: ReceiptScanImage | LoadScanImage, preview?: ReceiptPreview) {

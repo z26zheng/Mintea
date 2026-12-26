@@ -122,6 +122,10 @@ function gallery({ initiallyAdding = false, read, chooseFile, prepare = async ()
           state[slot] = { deps, cleanup: effect() };
         });
       },
+      useInsertionEffect(effect) {
+        const slot = index++;
+        if (!state[slot]) effects.push(() => { state[slot] = { cleanup: effect() }; });
+      },
       useRef(current) {
         const slot = index++;
         return state[slot] ??= { current };
@@ -244,12 +248,16 @@ function gallery({ initiallyAdding = false, read, chooseFile, prepare = async ()
     changeFocus(value) { focused = value; },
     changeAppState(value) { AppState.currentState = value; listeners.forEach((listener) => listener(value)); },
     suspend() {
-      // React Activity tears down the effects but keeps state and refs.
+      // React Activity disconnects passive effects while preserving insertion effects, state, and refs.
       for (const [slot, entry] of state.entries()) {
         if (!entry?.deps) continue;
         entry.cleanup?.();
         delete state[slot];
       }
+    },
+    unmount() {
+      state.forEach((entry) => entry?.cleanup?.());
+      state.length = 0;
     },
     render(scanTarget, scanCategoryStatus) {
       index = 0;
@@ -1622,6 +1630,45 @@ test('while preparing a receipt the only body action cancels without uploading o
     assert.equal(restored('Button', label).disabled, false);
     assert.equal(restored('Button', 'Save receipt'), undefined);
     assert.equal(view.calls.some(([action]) => action === 'upload'), false);
+  }
+});
+
+test('receipt dialog teardown cancels picker resources and ignores late results after remount', async () => {
+  for (const [platform, label] of [['web', 'Choose a file'], ['ios', 'Take a photo'], ['android', 'Choose a photo']]) {
+    const first = Promise.withResolvers();
+    const second = Promise.withResolvers();
+    let initialSignal;
+    const cleanup = [];
+    const view = gallery({ platform, initiallyAdding: true, chooseFile: (_source, cameraState, signal) => {
+      if (initialSignal) return second.promise;
+      initialSignal = signal;
+      signal.addEventListener('abort', () => cleanup.push(cameraState()), { once: true });
+      return first.promise;
+    } });
+    view.connect();
+    view.render()('Button', label).onPress();
+    assert.ok(view.render()('Button', 'Cancel selection'));
+    assert.equal(initialSignal.aborted, false);
+
+    view.unmount();
+    assert.equal(initialSignal.aborted, true, platform);
+    assert.deepEqual(cleanup, ['canceled'], platform);
+    const resumed = view.render();
+    assert.equal(resumed('Button', 'Cancel selection'), undefined);
+    assert.equal(resumed('Button', 'Save receipt'), undefined);
+    resumed('Button', label).onPress();
+    if (platform === 'ios') first.reject(new Error('Old picker callback'));
+    else first.resolve(view.chosen);
+    await flush();
+
+    const preparing = view.render();
+    assert.equal(preparing('ErrorNotice'), undefined);
+    assert.ok(preparing('Button', 'Cancel selection'));
+    assert.equal(preparing('Button', 'Save receipt'), undefined);
+    second.resolve(view.chosen);
+    await flush();
+    assert.equal(view.render()('Button', 'Save receipt').disabled, false);
+    assert.deepEqual(view.calls, []);
   }
 });
 
