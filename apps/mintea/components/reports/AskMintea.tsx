@@ -42,10 +42,8 @@ const askTriggerId = 'reports-ask-mintea';
 const explanationTriggerId = 'reports-spending-change';
 type OpenEvidence = NonNullable<ComponentProps<typeof SpendingTransactions>['openTransaction']>;
 
-function evidenceReturnTarget(triggerId: string) {
-  // Reports unmounts its answers while a transaction is open and rechecks access on return.
-  return document.getElementById(triggerId) ?? document.getElementById('mintea-content');
-}
+// Reports rechecks account access and reloads its periods before remounting these controls.
+const reportsFallback = { delayMs: 2_000, fallback: () => document.getElementById('mintea-content') };
 
 function askPeriod({ range, data }: AskMinteaProps['current'], scope: Pick<AskMinteaProps, 'currency' | 'filters' | 'visibleIds' | 'householdId' | 'accountLabels'>) {
   const types = buildGroupTypeByCategoryId(data.categories, data.groups);
@@ -514,7 +512,7 @@ function AskEntry({ checking, canSubmit, ...props }: AskMinteaProps & { checking
   const openEvidence: OpenEvidence = (id, _evidenceKey, opener) => {
     if (!canSubmit()) return;
     const openTransaction = () => openModal(
-      { pathname: '/transaction/[id]', params: { id } }, opener, () => evidenceReturnTarget(askTriggerId),
+      { pathname: '/transaction/[id]', params: { id } }, opener, () => document.getElementById(askTriggerId), reportsFallback,
     );
     if (!native) {
       openTransaction();
@@ -556,7 +554,9 @@ function SpendingChangeExplanation({ checking, canSubmit, ...props }: AskMinteaP
   }
 
   const openEvidence: OpenEvidence = (id, _evidenceKey, opener) => {
-    if (canSubmit()) openModal({ pathname: '/transaction/[id]', params: { id } }, opener, () => evidenceReturnTarget(explanationTriggerId));
+    if (!canSubmit()) return;
+    openModal({ pathname: '/transaction/[id]', params: { id } }, opener,
+      () => document.getElementById(explanationTriggerId), reportsFallback);
   };
 
   return (

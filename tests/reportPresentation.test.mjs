@@ -536,7 +536,7 @@ test('Ask discovers purchase comparisons and opens scoped evidence for both peri
       getQueryState: () => ({ status: 'success', fetchStatus: 'idle', isInvalidated: false }),
       getQueryData: ([key]) => snapshots.get(key),
     }) },
-    '../../lib/routeModal': { useRouteModal: () => (route, opener, fallback) => routes.push({ route, opener, fallback }) },
+    '../../lib/routeModal': { useRouteModal: () => (route, opener, fallback, deferredFallback) => routes.push({ route, opener, fallback, deferredFallback }) },
     '../../lib/breakpoints': { useBreakpoint: () => ({ width: 390 }) },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
     './askMinteaEngine': engine,
@@ -573,6 +573,11 @@ test('Ask discovers purchase comparisons and opens scoped evidence for both peri
   earlier.openTransaction('earlier-a', undefined, opener);
   assert.deepEqual(routes[0].route, { pathname: '/transaction/[id]', params: { id: 'earlier-a' } });
   assert.equal(routes[0].opener, opener);
+  const reports = {};
+  controls.set('mintea-content', reports);
+  assert.equal(routes[0].fallback(), undefined);
+  assert.ok(routes[0].deferredFallback.delayMs > 500);
+  assert.equal(routes[0].deferredFallback.fallback(), reports);
   const mountedAsk = {};
   controls.set(askAction.nativeID, mountedAsk);
   assert.equal(routes[0].fallback(), mountedAsk);
@@ -632,7 +637,7 @@ test('Reports explains the spending change inline and verifies both periods befo
         getQueryState: () => ({ status: 'success', fetchStatus: 'idle', isInvalidated: false }),
         getQueryData: ([key]) => snapshots.get(key),
       }) },
-      '../../lib/routeModal': { useRouteModal: () => (route, opener, fallback) => routes.push({ route, opener, fallback }) },
+      '../../lib/routeModal': { useRouteModal: () => (route, opener, fallback, deferredFallback) => routes.push({ route, opener, fallback, deferredFallback }) },
       '../../lib/breakpoints': { useBreakpoint: () => ({ width: 360 }) },
       '../../lib/theme': { useTheme: () => ({ colors: {} }) },
       './askMinteaEngine': engine,
@@ -662,7 +667,7 @@ test('Reports explains the spending change inline and verifies both periods befo
     const evidenceRow = new Control();
     action.onPress({ currentTarget: evidenceRow });
     assert.equal(routes.length, 1);
-    const { route, opener, fallback } = routes[0];
+    const { route, opener, fallback, deferredFallback } = routes[0];
     assert.deepEqual(route, { pathname: '/transaction/[id]', params: { id: 'earlier-purchase' } });
     assert.equal(opener, evidenceRow);
 
@@ -678,8 +683,10 @@ test('Reports explains the spending change inline and verifies both periods befo
       const reports = new Control();
       controls.set('mintea-content', reports);
       document.activeElement = document.body;
-      assert.equal(focusReturnedControl({ opener, fallback }, document), 'focused');
-      assert.equal(document.activeElement, reports);
+      assert.equal(focusReturnedControl({ opener, fallback }, document), 'wait');
+      assert.equal(document.activeElement, document.body);
+      assert.ok(deferredFallback.delayMs > 500);
+      assert.equal(deferredFallback.fallback(), reports);
 
       assert.equal(explanation().nativeID, triggerId);
       const remountedTrigger = new Control();

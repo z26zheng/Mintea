@@ -365,9 +365,9 @@ test('closing a dialog never moves focus across routes, a new action, another di
   }
 });
 
-function accountRouteFixture(monitor) {
+function accountRouteFixture(monitor, tab = 'accounts') {
   const { doc, Element } = documentFixture();
-  const owner = tabs('accounts');
+  const owner = tabs(tab);
   const account = { ...route('account-card', 'account/[id]'), params: { id: 'card' } };
   const access = { revision: 0, status: 'ready' };
   const openButton = new Element();
@@ -377,7 +377,7 @@ function accountRouteFixture(monitor) {
   const frames = new Map();
   let frameId = 0;
   let state = stack(owner);
-  let leaf = 'accounts';
+  let leaf = tab;
   let context;
   let effect;
   let cleanup;
@@ -395,8 +395,9 @@ function accountRouteFixture(monitor) {
       return () => listeners.delete(name);
     },
   };
-  doc.addEventListener = () => {};
-  doc.removeEventListener = () => {};
+  const documentListeners = new Map();
+  doc.addEventListener = (name, listener) => documentListeners.set(name, listener);
+  doc.removeEventListener = (name) => documentListeners.delete(name);
   doc.getElementById = (id) => id === 'mintea-content' ? heading : null;
   const require = createRequire(import.meta.url);
   const source = readFileSync(new URL('../apps/mintea/lib/routeModal.tsx', import.meta.url), 'utf8');
@@ -416,7 +417,8 @@ function accountRouteFixture(monitor) {
       },
       useCallback: (fn) => fn,
     },
-    'expo-router': { useNavigationContainerRef: () => nav, useRoute: () => route(leaf), useRouter: () => ({ replace() {} }) },
+    'expo-router': { useNavigationContainerRef: () => nav, useRoute: () => route(leaf),
+      useRouter: () => ({ replace() {}, push: () => navigate(editor) }) },
     'react-native': { Platform: { OS: 'web' } },
     './modalRouteFocus': { ...routeFocus,
       focusReturnedControl: (targets) => routeFocus.focusReturnedControl(targets, doc),
@@ -426,7 +428,7 @@ function accountRouteFixture(monitor) {
   const exports = {};
   new Function('require', 'exports', 'document', 'window', 'requestAnimationFrame', 'cancelAnimationFrame', 'performance', outputText)(
     (name) => modules[name] ?? require(name), exports, doc,
-    { location: { pathname: '/accounts', search: '' } },
+    { location: { pathname: `/${tab}`, search: '' } },
     (fn) => { frames.set(++frameId, fn); return frameId; },
     (id) => frames.delete(id), { now: () => elapsed },
   );
@@ -439,7 +441,7 @@ function accountRouteFixture(monitor) {
     cleanup = effect();
   }
   function navigate(next) {
-    leaf = next?.key ?? 'accounts';
+    leaf = next?.key ?? tab;
     state = next ? stack(owner, next) : stack(owner);
     listeners.get('state')();
   }
@@ -453,6 +455,12 @@ function accountRouteFixture(monitor) {
         opener, () => replacement ?? heading);
       navigate(account);
     },
+    openEvidence(fallback) {
+      doc.activeElement = openButton;
+      exports.useRouteModal()({ pathname: '/transaction/[id]', params: { id: 'sample' } }, doc,
+        fallback, { delayMs: 2_000, fallback: () => heading });
+    },
+    interact(name) { documentListeners.get(name)?.(); },
     openSetup() {
       doc.activeElement = openButton;
       exports.useRememberRouteModal()({ pathname: '/account/new', params: { recordActivity: '1' } },
@@ -542,6 +550,55 @@ test('focus returns to the same account after its opener unmounts and recovers f
   back();
   frame();
   assert.equal(doc.activeElement, heading);
+});
+
+test('Back from report evidence waits for the trigger to remount after the report refresh', () => {
+  const { doc, openButton, openEvidence, back, frame } = accountRouteFixture(undefined, 'reports');
+  let trigger = null;
+  openEvidence(() => trigger);
+  openButton.isConnected = false;
+  back();
+  frame(16);
+  assert.equal(doc.activeElement, doc.body);
+  frame(650);
+  assert.equal(doc.activeElement, doc.body);
+  trigger = new doc.defaultView.HTMLElement();
+  frame(32);
+  assert.equal(doc.activeElement, trigger);
+});
+
+test('Back from report evidence uses the Reports region when its trigger stays missing or disabled', () => {
+  for (const mounted of [false, true]) {
+    const { doc, openButton, heading, openEvidence, back, frame } = accountRouteFixture(undefined, 'reports');
+    const trigger = new doc.defaultView.HTMLElement();
+    trigger.disabled = true;
+    openEvidence(() => mounted ? trigger : null);
+    openButton.isConnected = false;
+    back();
+    frame(900);
+    assert.equal(doc.activeElement, doc.body);
+    frame(1_110);
+    assert.equal(doc.activeElement, heading);
+    trigger.disabled = false;
+    frame();
+    assert.equal(doc.activeElement, heading);
+  }
+});
+
+test('manual interaction cancels delayed report focus before its trigger remounts', () => {
+  for (const event of ['keydown', 'pointerdown']) {
+    const { doc, openButton, openEvidence, back, frame, interact } = accountRouteFixture(undefined, 'reports');
+    let trigger = null;
+    openEvidence(() => trigger);
+    openButton.isConnected = false;
+    back();
+    frame();
+    interact(event);
+    trigger = new doc.defaultView.HTMLElement();
+    frame(650);
+    frame(2_000);
+    assert.equal(doc.activeElement, doc.body, event);
+  }
 });
 
 test('a pending live access check defers focus and a membership change discards the original opener', () => {
