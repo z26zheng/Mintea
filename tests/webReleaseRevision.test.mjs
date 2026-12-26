@@ -124,6 +124,8 @@ function invalidLandingImages() {
   return [
     container(['VP8L', [0x2f]]),
     container(['VP8L', [0x2f, 0, 0, 0, 0]]),
+    // Valid dimensions and version, but the lossless bitstream is truncated.
+    container(['VP8L', [0x2f, 0, 0, 0, 0, 0]]),
     container(['VP8L', [0x2f, 0, 0, 0, 0x20, 1]]),
     container(['VP8 ', vp8.subarray(0, 11)]),
     corruptFrame(3, [0, 0, 0]),
@@ -245,7 +247,7 @@ test('the public probe checks public and SPA pages and downloads each required a
   assert.deepEqual(calls.toSorted(), [...pageUrls, ...assetUrls].toSorted());
 });
 
-test('the prebuilt manifest hashes both required WebPs and rejects missing, invalid, and oversized images', (t) => {
+test('the prebuilt manifest verifies the pinned WebP for each immutable URL', (t) => {
   const directory = writeExport(t);
   const env = { GITHUB_SHA: revision };
   const referenced = ['LandingPage.web.tsx', 'FinalTeaScene.web.tsx'].flatMap((file) => {
@@ -262,6 +264,8 @@ test('the prebuilt manifest hashes both required WebPs and rejects missing, inva
   writeFileSync(file, landingImages.get(teaImage).subarray(0, 20));
   rejected();
   writeFileSync(file, Buffer.alloc(512 * 1024 + 1));
+  rejected();
+  writeFileSync(file, landingImages.get(heroImage));
   rejected();
   for (const bytes of invalidLandingImages()) {
     writeFileSync(file, bytes);
@@ -286,7 +290,7 @@ test('promotion rejects stale, redirected, mislabeled, and unbounded landing ima
     [() => html('<!doctype html><title>Fallback</title>'), /landing image.*fallback HTML/],
     [() => webp('<!doctype html><title>Fallback</title>'), /landing image.*complete static WebP/],
     [() => webp(landingImages.get(teaImage), { 'content-type': 'image/png' }), /landing image.*content type/],
-    [() => webp(landingImages.get(heroImage)), /landing image.*does not match the verified prebuilt landing image/],
+    [() => webp(landingImages.get(heroImage)), /landing image.*does not match the pinned, complete static WebP/],
     [() => webp(landingImages.get(teaImage), { 'content-length': '524289' }), /landing image.*size limit/],
     [() => webp(new ReadableStream({ start(controller) { controller.enqueue(new Uint8Array(524289)); } })),
       /landing image.*size limit/],
@@ -294,14 +298,19 @@ test('promotion rejects stale, redirected, mislabeled, and unbounded landing ima
   for (const [response, expected] of cases) {
     await assert.rejects(checkPublishedRelease(revision, get(response), { manifest }), expected);
   }
+  await checkPublishedRelease(revision, get(() => webp(landingImages.get(teaImage))));
   for (const bytes of invalidLandingImages()) {
     const hash = 'sha256-' + createHash('sha256').update(bytes).digest('base64');
-    const matching = { ...manifest, landingImages: [manifest.landingImages[0], [teaImage, hash]] };
-    const fetchImage = (url) => new URL(url).pathname === teaImage ? webp(bytes) : get(assert.fail)(url);
-    await assert.rejects(checkPublishedRelease(revision, fetchImage, { manifest: matching }),
+    const forged = { ...manifest, landingImages: [manifest.landingImages[0], [teaImage, hash]] };
+    const fetchImage = get(() => webp(bytes));
+    await assert.rejects(checkPublishedRelease(revision, fetchImage),
       /landing image.*complete static WebP/);
+    await assert.rejects(checkPublishedRelease(revision, assert.fail, { manifest: forged }),
+      /manifest.*required landing images.*pinned SHA-256/);
   }
   await assert.rejects(checkPublishedRelease(revision, get(cases[3][0])), /landing image.*complete static WebP/);
+  await assert.rejects(checkPublishedRelease(revision, get(() => webp(landingImages.get(heroImage)))),
+    /landing image.*pinned, complete static WebP/);
   await assert.rejects(checkPublishedRelease(revision, assert.fail, { manifest: {
     ...manifest, landingImages: [['https://untrusted.example/art.webp', manifest.landingImages[0][1]], manifest.landingImages[1]],
   } }), /manifest must include the required landing images/);

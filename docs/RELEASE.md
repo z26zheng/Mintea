@@ -826,10 +826,30 @@ must match the public metadata and fallback content at the bare Home URL
 on that host. The standalone command checks the
 scripts against their declared integrity values and confirms the stylesheets load.
 CI also compares the script and stylesheet paths, full file digests and
-public page content with the verified build. If
-either host fails the check, inspect both aliases and the live backend
-revision before retrying. User sessions, email delivery and bank connections
-require separate verification.
+public page content with the verified build. The production export and the
+responses on both published hosts must match the pinned SHA-256 of each
+fully decoded landing WebP. The standalone check enforces the same pins
+without a prebuilt manifest. If either host fails the check, inspect both
+aliases and the live backend revision before retrying. User sessions, email
+delivery and bank connections require separate verification.
+
+Verify the source images from a trusted checkout with libwebp's `dwebp` on
+`PATH` (the `webp` package on Ubuntu or Homebrew).
+
+```sh
+node scripts/landing-webp.mjs
+```
+
+When replacing an image, give it a new versioned filename so previously
+cached URLs keep serving the same bytes. Update the component and the path in
+[landing-webp.mjs](../scripts/landing-webp.mjs), then run the command below.
+It prints the new SHA-256 pins after fully decoding both source files. Update
+the pins and the release test fixture paths in the same reviewed change, then
+run verification again.
+
+```sh
+node scripts/landing-webp.mjs --print
+```
 
 ## Rehearsal and verification
 
