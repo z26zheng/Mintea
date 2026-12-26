@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { createOverviewPrivacy } from '../apps/mintea/lib/overviewPrivacy.ts';
 import {
@@ -281,6 +282,14 @@ test('the default grid still fits when a wider sidebar replaces the navigation r
     assert.equal(fitsDefaultOverviewGrid(visible, window - sidebar - 72), true);
   }
   assert.equal(fitsDefaultOverviewGrid(visible, (1060 - 236 - 72) / 1.3), false);
+});
+
+test('wide Overview keeps visual grid placement in card reading order', () => {
+  const css = readFileSync(new URL('../apps/mintea/global.css', import.meta.url), 'utf8');
+  const gridStyles = css.match(/@supports \(display: grid\) and \(display: contents\) \{([\s\S]*?)\n\}/)?.[1] ?? '';
+  assert.match(gridStyles, /grid-auto-flow: row;/);
+  assert.doesNotMatch(gridStyles, /\border:|\bgrid-row-start:/);
+  assert.match(gridStyles, /data-overview-grid="summary"[^\n]*data-overview-card="spending"[\s\S]*?grid-column: 1 \/ -1;/);
 });
 
 test('only a complete default Overview uses the web grid', () => {

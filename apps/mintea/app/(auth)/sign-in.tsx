@@ -253,13 +253,15 @@ export default function SignIn() {
 
   const emailError = emailTouched ? validateAuthEmail(email) : undefined;
   const passwordError = passwordTouched ? validateAuthPassword(password, isSignUp) : undefined;
-  const failedSwitch = Platform.OS !== 'web' && statusKey === 'switch-account' && authReturn?.flow === 'oauth' &&
-    authReturn.outcome === 'failed' && authReturn.retryAccountSwitch && !authReturn.invite && !resumedInvite &&
-    !familySwitch && params.resume !== 'family';
-  const nativeHome = !invite && !reviewFamily && (!linkError || shortcut || failedSwitch) ? {
+  const failedNativeOAuth = Platform.OS !== 'web' && authReturn?.flow === 'oauth' && authReturn.outcome === 'failed' &&
+    !authReturn.invite && !resumedInvite && !familySwitch && params.resume !== 'family';
+  const canLeaveFailedOAuth = failedNativeOAuth && (authReturn.retryAccountSwitch
+    ? statusKey === 'switch-account'
+    : (!statusKey || statusKey === 'signed-out') && !params.resume && !params.invite && !params['#']);
+  const nativeHome = !invite && !reviewFamily && (!linkError || shortcut || canLeaveFailedOAuth) ? {
     disabled: Boolean(busy),
     onPress: () => {
-      if (failedSwitch && linkError) clearLinkError();
+      if (canLeaveFailedOAuth && linkError) clearLinkError();
       // Welcome would reopen sign-in for a pending destination.
       authTask.abandon();
       if (shortcut) homeShortcutInbox.abandon(shortcut.id);

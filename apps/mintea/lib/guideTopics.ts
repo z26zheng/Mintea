@@ -119,6 +119,7 @@ const help: readonly GuideTopic[] = [
     paragraphs: [
       'Open Search on Overview or in the sidebar. On a phone, you can also open More → Find pages or transactions. Type a merchant, a description or an amount, then choose Search transactions.',
       'Try coffee seattle. Mintea can find Coffee Shop #123 with Seattle in the note, even if you type the words in reverse order. For a reference with digits or punctuation, type it as it appears on the transaction.',
+      'On a small screen, choose Show results when it appears to close the keyboard or filter controls and return to the list. Your search and filters stay in place.',
       'If you already have a search open, choose Start new search to replace it and clear the filters. Choose Keep current search to leave it as it was.',
     ], command: 'transactions',
   },
@@ -271,7 +272,7 @@ const help: readonly GuideTopic[] = [
     aliases: 'login forgot password reset locked out confirmation email recovery link verify 2fa mfa two factor code',
     paragraphs: [
       'If you use a Mintea password, choose Forgot your password? on the sign-in screen. To change your Mintea password while signed in, open Settings → Access → Password and sign-in and choose Email me a reset link. Stay signed in and open the newest link in the browser or on the device that requested it.',
-      'If you used Google or Apple, choose Continue with Google or Sign in with Apple when available, then select the same account you used before.',
+      'If you used Google or Apple, choose Continue with Google or Sign in with Apple when available, then select the same account you used before. If sign-in fails while opening the iOS or Android app, choose Home when it appears to return to Welcome.',
       'If Continue with Google is unavailable, choose Previously used Google? on the web or Used Google on the web? in the iOS or Android app. Enter the verified email address you used with Google and choose Send reset link. Open the newest link in the browser or on the device that requested it to set a Mintea password for your existing account.',
       'If your confirmation email never arrived, choose Resend confirmation on the sign-in screen. Open the newest link in the browser or on the device that requested it. Check spam if the email is missing.',
       'If Mintea can’t send account email, try the sign-in method you used before. If you still need help, use the Account support address when shown. Never share passwords, verification codes or sign-in links.',
@@ -508,7 +509,7 @@ const privacy: readonly GuideTopic[] = [
     id: 'delete', group: 'Your records', title: 'How do I delete my Mintea account?',
     aliases: 'deletion erase remove sign in close permanently data recovery locked out',
     paragraphs: [
-      'Sign in and open Settings → Access → Review account deletion. Save any exports and receipt files you want to keep first. Check the list of accounts and bank connections. You can cancel before confirming.',
+      'Sign in and open Settings → Access → Review account deletion. Save any exports and receipt files you want to keep first. The review shows account and bank connection totals. Open Accounts or Bank connections to see individual records, then return to the review. You can cancel before confirming.',
       'In a solo household, deletion removes your sign-in and household records. If others remain, the Family keeps its shared history and other members’ data. Mintea removes your own private records, including private credit history, bill requests and uploaded receipts, and disconnects your bank connections.',
       'If others remain in the household, the review may ask you to resolve shared accounts or make another member an owner first. It also shows any provider cleanup that must finish before deletion can continue.',
       'To proceed, type DELETE and choose Delete permanently. This cannot be undone. If interrupted, sign back in with the same account and use Check account deletion status when shown.',

@@ -732,8 +732,11 @@ node scripts/check-client-export.mjs production-web-revision "$APPROVED_REVISION
 The check reads the pages anonymously on `mintea-ai.app` and
 `mintea-seven.vercel.app`. Each page must serve the selected revision directly.
 Sign-in, recovery, Family and bank return paths require `Cache-Control: no-store`
-and `Referrer-Policy: no-referrer`. The standalone command checks the scripts
-against their declared integrity values and confirms the stylesheets load.
+and `Referrer-Policy: no-referrer`. The probe requests Home with each of
+`code`, `error`, `error_code` and `error_description` separately. It uses
+fictional query values, verifies each response against the Home entry
+and checks the same privacy headers. The standalone command checks the
+scripts against their declared integrity values and confirms the stylesheets load.
 CI also compares the script and stylesheet paths, full file digests and
 public page content with the verified build. If
 either host fails the check, inspect both aliases and the live backend
@@ -1094,6 +1097,11 @@ scheduled operations and enabled services separately.
   on a real account. Check the package and declarations against
   [store build verification](STORE_BUILDS.md) and the
   [submission checklist](STORE_SUBMISSION.md).
+  On a signed native build, also rehearse deletion with a cold profile cache
+  and a legacy device plan. A new deletion records the household in secure
+  device storage before confirmation so an Auth-only retry can clear that
+  legacy plan. An older interrupted request whose profile is already gone
+  may lack the identifier needed to locate its legacy plan on that device.
 
 ### Reviewed statements and SimpleFIN
 

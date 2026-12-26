@@ -38,19 +38,29 @@ export function Guide({ kind }: { kind: GuideKind }) {
 type GuideProps = { kind: GuideKind; initial: GuideTopic | undefined; fromVerification: boolean; simplefinActivityAllowed: boolean };
 
 function ConfiguredGuide(props: GuideProps) {
-  const { session, isRecoveringPassword, mfaStatus, isLoading, retainingSession } = useAuth();
+  const {
+    session, isRecoveringPassword, mfaStatus, isLoading, retainingSession, queryViewer,
+    isSigningOut, verificationExit, signInRestore, authReturn, authTask, linkError, resumedInvite, familySwitch,
+  } = useAuth();
   const signInAction = isLoading || retainingSession ? undefined
     : !session ? 'reset' : mfaStatus !== 'ready' ? 'verify'
     : isRecoveringPassword ? 'finish-reset' : undefined;
+  const canOpenAccount = Boolean(session && !isLoading && !retainingSession && !isRecoveringPassword && mfaStatus === 'ready');
+  // Only a direct Help visit needs a destination. Leave verification and
+  // unfinished account flows to their usual routes.
+  const returnToOverview = props.kind === 'help' && !props.fromVerification &&
+    canOpenAccount && !!queryViewer && queryViewer === session?.user.id &&
+    !isSigningOut && !verificationExit && !signInRestore && !linkError && !resumedInvite && !familySwitch &&
+    !authReturn?.invite && !authReturn?.reviewFamily &&
+    !authTask.peek() && !authTask.signInStatus();
   return <GuideBody {...props} key={session?.user.id}
-    signInAction={signInAction}
-    canOpenAccount={Boolean(session && !isLoading && !retainingSession && !isRecoveringPassword && mfaStatus === 'ready')} />;
+    signInAction={signInAction} canOpenAccount={canOpenAccount} returnToOverview={returnToOverview} />;
 }
 
-function GuideBody({ kind, initial, fromVerification, simplefinActivityAllowed, canOpenAccount, signInAction }: GuideProps & {
-  canOpenAccount: boolean; signInAction?: 'reset' | 'verify' | 'finish-reset' | undefined;
+function GuideBody({ kind, initial, fromVerification, simplefinActivityAllowed, canOpenAccount, returnToOverview, signInAction }: GuideProps & {
+  canOpenAccount: boolean; returnToOverview?: boolean; signInAction?: 'reset' | 'verify' | 'finish-reset' | undefined;
 }) {
-  const dismiss = useDismiss('/');
+  const dismiss = useDismiss(returnToOverview ? '/(tabs)/dashboard' : '/');
   // Return to the original screen so it can resume its invitation or recovery.
   const continueVerification = useDismiss('/(auth)/verify-mfa');
   const remember = useRememberRouteModal();

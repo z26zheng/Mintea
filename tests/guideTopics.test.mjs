@@ -137,6 +137,7 @@ test('sign-in recovery guidance names both Google recovery controls and keeps th
     assert.match(copy, /Enter the verified email address you used with Google and choose Send reset link.*newest link in the browser or on the device that requested it.*Mintea password for your existing account/);
     assert.match(copy, /If you enabled two-factor sign-in, use an enrolled authenticator/);
   }
+  assert.match(help, /If sign-in fails while opening the iOS or Android app, choose Home when it appears to return to Welcome/);
   assert.match(guideTopic('help', 'session').paragraphs.join(' '), /When you see Choose a Google account, use it to select the other account/);
 });
 

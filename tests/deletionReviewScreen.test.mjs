@@ -5,6 +5,7 @@ import { AuthSessionMissingError, isAuthSessionMissingError } from '@supabase/su
 import { MutationObserver, onlineManager, QueryClient } from '@tanstack/react-query';
 import ts from 'typescript';
 import * as reviewHelpers from '../apps/mintea/lib/deletionReview.ts';
+import * as requestDeadline from '../apps/mintea/lib/requestDeadline.ts';
 import * as mutations from '../apps/mintea/components/settings/settingsMutations.ts';
 
 function compile(path) {
@@ -31,18 +32,22 @@ const preview = {
 };
 const changed = { ...preview, reviewRevision: 'b'.repeat(64) };
 
-function deletionScreen({ resume, initial = preview } = {}) {
+function deletionScreen({ resume, initial = preview, platform = 'web', profile = null } = {}) {
   const cache = new QueryClient();
   const requests = [];
   const finishes = [];
+  const cleanupMarkers = [];
   const destinations = [];
   const replies = [];
+  const profileReads = [];
   let sessionScope = {};
   let session = { user: { id: 'reader', email: 'test@example.test' }, access_token: 'first-login' };
   let stored = session;
   let storedError = null;
   let currentPreview = initial;
   let deleteReply = () => ({ deleted: true });
+  let profileReply = () => ({ data: profile, error: null });
+  let cleanupMarkerReply = () => Promise.resolve();
   let refresh;
   let read;
   let mutation;
@@ -72,11 +77,22 @@ function deletionScreen({ resume, initial = preview } = {}) {
       return body.preview ? (replies.length ? replies.shift()() : currentPreview) : deleteReply();
     },
   } });
-  const client = { auth: { getSession: async () => ({ data: { session: stored }, error: storedError }) } };
+  const client = {
+    auth: { getSession: async () => ({ data: { session: stored }, error: storedError }) },
+    from(table) {
+      assert.equal(table, 'profiles');
+      return {
+        select(columns) { assert.equal(columns, 'id,household_id'); return this; },
+        eq(key, value) { assert.equal(key, 'id'); profileReads.push(value); return this; },
+        abortSignal(signal) { assert.ok(signal instanceof AbortSignal); return this; },
+        maybeSingle() { return Promise.resolve(profileReply()); },
+      };
+    },
+  };
   const { default: Route } = loadScreen({
     react,
     'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
-    'react-native': { ScrollView: 'ScrollView', Text: 'Text', View: 'View' },
+    'react-native': { Platform: { OS: platform }, ScrollView: 'ScrollView', Text: 'Text', View: 'View' },
     'expo-router': {
       useIsFocused: () => true, useLocalSearchParams: () => ({ resume }),
       useRouter: () => ({ replace: (location) => finishes.push(['replace', location]), push: (location) => destinations.push(location) }),
@@ -109,8 +125,17 @@ function deletionScreen({ resume, initial = preview } = {}) {
     '../../components/ui': Object.fromEntries(['Button', 'Card', 'ErrorNotice', 'Field', 'ModalHeader', 'Screen'].map((type) => [type, type])),
     '../../lib/auth': { useAuth: () => ({ client, session, sessionScope, signOut: async () => { finishes.push('sign-out'); } }) },
     '../../lib/deletionReview': reviewHelpers,
+    '../../lib/requestDeadline': requestDeadline,
     '../../lib/useDismiss': { useDismiss: () => () => {} },
-    '../../lib/usePlanningWorkspace': { removeDevicePlans: async (user) => { finishes.push(['plans', user]); } },
+    '../../lib/usePlanningWorkspace': {
+      rememberDevicePlanCleanup: async (user, household) => {
+        cleanupMarkers.push([user, household]);
+        await cleanupMarkerReply();
+      },
+      removeDevicePlans: async (user, household) => {
+        finishes.push(household ? ['plans', user, household] : ['plans', user]);
+      },
+    },
   });
   function render() {
     slots = outer;
@@ -137,8 +162,11 @@ function deletionScreen({ resume, initial = preview } = {}) {
       (typeof match === 'function' ? match(item.props) : !match || item.props.label === match))?.props;
   }
   return {
-    cache, requests, finishes, replies, destinations, render, setPreview(next) { currentPreview = next; },
+    cache, requests, finishes, replies, destinations, profileReads, cleanupMarkers,
+    render, setPreview(next) { currentPreview = next; },
     setDeleteReply(next) { deleteReply = next; },
+    setProfileReply(next) { profileReply = next; },
+    setCleanupMarkerReply(next) { cleanupMarkerReply = next; },
     read: () => read,
     refresh: () => refresh(),
     mutation: () => mutation,
@@ -151,8 +179,8 @@ function deletionScreen({ resume, initial = preview } = {}) {
   };
 }
 
-test('an unfinished bank review provides owner-only navigation without starting deletion', async () => {
-  for (const blockedReason of ['bank-review', 'household-review']) {
+test('bank and ownership blockers offer private deletion help without starting deletion', async () => {
+  for (const blockedReason of ['bank-review', 'household-review', 'inconsistent-ownership']) {
     const screen = deletionScreen({ initial: { ...preview, blockedReason } });
     screen.render();
     await screen.read();
@@ -160,15 +188,110 @@ test('an unfinished bank review provides owner-only navigation without starting 
     assert.equal(find('Field', 'Type DELETE to confirm'), undefined);
     const bank = find('Button', 'Open Bank connections');
     assert.equal(Boolean(bank), blockedReason === 'bank-review');
-    bank?.onPress();
-    find('Button', 'Open Mintea support').onPress();
     find('Button', 'Check again').onPress();
     await screen.read();
+    bank?.onPress();
+    screen.render()('Button', 'Get help with deletion').onPress();
     assert.deepEqual(screen.destinations, bank
-      ? [{ pathname: '/(tabs)/settings', params: { section: 'banks', task: 'connections' } }, '/help']
-      : ['/help']);
+      ? [{ pathname: '/(tabs)/settings', params: { section: 'banks', task: 'connections' } }, '/delete-account']
+      : ['/delete-account']);
     assert.deepEqual(screen.writes, []);
   }
+});
+
+test('repeated review failures offer deletion help with no private route parameters', async () => {
+  const screen = deletionScreen();
+  const fail = () => { throw new Error('Review cannot be loaded.'); };
+  screen.replies.push(fail, fail);
+  screen.render();
+  await screen.read();
+  screen.render()('ErrorNotice').onRetry();
+  await screen.read();
+  const find = screen.render();
+  assert.equal(find('Field', 'Type DELETE to confirm'), undefined);
+  find('Button', 'Get help with deletion').onPress();
+  assert.deepEqual(screen.destinations, ['/delete-account']);
+  assert.deepEqual(screen.writes, []);
+});
+
+test('the totals offer relevant review links and leaving clears typed consent', async () => {
+  const screen = deletionScreen();
+  screen.render();
+  await screen.read();
+  screen.confirm();
+  const find = screen.render();
+  const totals = find('Text', ({ children }) => Array.isArray(children) &&
+    children.join('').includes('3 accounts and 2 bank connections.'));
+  assert.equal(totals.children[0], 'This review covers ');
+  const staleConfirm = find('Button', 'Delete permanently');
+  find('Button', 'View accounts').onPress();
+  staleConfirm.onPress();
+  assert.deepEqual(screen.writes, []);
+  assert.equal(screen.render()('Field').value, '');
+  screen.render()('Button', 'View bank connections').onPress();
+  assert.deepEqual(screen.destinations, ['/(tabs)/accounts',
+    { pathname: '/(tabs)/settings', params: { section: 'banks', task: 'connections' } }]);
+});
+
+test('leaving for Credit or Export also retires consent before navigation', async () => {
+  for (const label of ['Open Credit center', 'Export first']) {
+    const screen = deletionScreen();
+    screen.render();
+    await screen.read();
+    screen.confirm();
+    const find = screen.render();
+    find('Button', label).onPress();
+    find('Button', 'Delete permanently').onPress();
+    assert.equal(screen.render()('Field').value, '');
+    assert.deepEqual(screen.writes, []);
+  }
+});
+
+test('a cold native profile is scoped to the reader and saved for cleanup before deletion', async () => {
+  const household = 'eb33e23b-7ce4-4890-91fb-9510988f9551';
+  const screen = deletionScreen({ platform: 'ios', profile: { id: 'reader', household_id: household } });
+  screen.setDeleteReply(() => {
+    assert.deepEqual(screen.cleanupMarkers, [['reader', household]]);
+    return { deleted: true };
+  });
+  screen.render();
+  await screen.read();
+  screen.confirm();
+  screen.render()('Button', 'Delete permanently').onPress();
+  await screen.mutation();
+  assert.deepEqual(screen.profileReads, ['reader']);
+  assert.deepEqual(screen.finishes[0], ['plans', 'reader', household]);
+});
+
+test('failure to save a native cleanup marker leaves deletion and immediate cleanup available', async () => {
+  const household = 'eb33e23b-7ce4-4890-91fb-9510988f9551';
+  const screen = deletionScreen({ platform: 'android', profile: { id: 'reader', household_id: household } });
+  screen.setCleanupMarkerReply(() => Promise.reject(new Error('Device storage is unavailable.')));
+  screen.render();
+  await screen.read();
+  screen.confirm();
+  screen.render()('Button', 'Delete permanently').onPress();
+  await screen.mutation();
+  assert.equal(screen.writes.length, 1);
+  assert.deepEqual(screen.finishes[0], ['plans', 'reader', household]);
+});
+
+test('a login replacement during the cold native profile lookup cannot start deletion or save a cleanup marker', async () => {
+  const screen = deletionScreen({ platform: 'ios' });
+  const started = Promise.withResolvers();
+  const profile = Promise.withResolvers();
+  screen.setProfileReply(() => { started.resolve(); return profile.promise; });
+  screen.render();
+  await screen.read();
+  screen.confirm();
+  screen.render()('Button', 'Delete permanently').onPress();
+  await started.promise;
+  screen.replaceStorage();
+  profile.resolve({ data: { id: 'reader', household_id: 'eb33e23b-7ce4-4890-91fb-9510988f9551' }, error: null });
+  await screen.mutation();
+  assert.deepEqual(screen.profileReads, ['reader']);
+  assert.deepEqual(screen.cleanupMarkers, []);
+  assert.deepEqual(screen.writes, []);
 });
 
 test('typing DELETE sends only the exact reviewed revision under the original credential', async () => {
@@ -184,6 +307,7 @@ test('typing DELETE sends only the exact reviewed revision under the original cr
   await screen.mutation();
   assert.deepEqual(screen.requests.map(({ body }) => body), [{ preview: true }, { preview: true },
     { confirm: true, reviewRevision: preview.reviewRevision }]);
+  assert.deepEqual(screen.profileReads, []);
   assert.ok(screen.requests.every(({ Authorization }) => Authorization === 'Bearer first-login'));
   assert.deepEqual(screen.finishes, [['plans', 'reader'], 'sign-out',
     ['replace', { pathname: '/(auth)/sign-in', params: { status: 'signed-out' } }]]);

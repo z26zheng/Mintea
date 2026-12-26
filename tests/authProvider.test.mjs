@@ -2960,6 +2960,87 @@ test('web startup cleans auth returns before navigation and hands off each callb
   }
 });
 
+test('legacy Home failures retain a safe retry after scrubbing the original address', async () => {
+  for (const path of ['/?code=private-fixture', '/?error=private-fixture', '/?error_code=private-fixture',
+    '/?error_description=private-fixture', '/#type=recovery&error=private-fixture', '/#access_token=private-fixture']) {
+    const location = new URL('https://example.test' + path);
+    const startup = loadWebAuthStartup({ location, history: {
+      replaceState(_state, _title, clean) { location.href = location.origin + clean; },
+    } });
+    assert.equal(location.href, 'https://example.test/', path);
+    assert.equal(startup.startedWithHomeAuthReturn, true, path);
+    assert.ok(startup.takeInitialWebAuthReturn());
+    assert.equal(startup.startedWithHomeAuthReturn, true);
+    const view = authProvider(path, null, null);
+    view.render();
+    await tick();
+    const current = view.render();
+    assert.equal(view.browser.location.href, view.browser.location.origin + '/');
+    assert.equal(current.isLoading, false, path);
+    assert.equal(current.session, null);
+    assert.match(current.linkError, /expired/);
+    assert.doesNotMatch(current.linkError, /private-fixture/);
+    assert.equal(current.authReturn?.flow, path.includes('recovery') ? 'recovery' : undefined);
+    current.clearLinkError();
+    assert.equal(view.render().linkError, null);
+  }
+  for (const path of ['/', '/#features', '/auth/callback?error=fixture', '/reset-password?error=fixture']) {
+    const startup = loadWebAuthStartup({ location: new URL('https://example.test' + path), history: { replaceState() {} } });
+    assert.equal(startup.startedWithHomeAuthReturn, false, path);
+  }
+});
+
+test('early web Welcome requires a bare original root and readable empty sign-in storage', () => {
+  const origin = 'https://example.test';
+  function start(path = '/', localKeys = [], tabKeys = []) {
+    const location = new URL(origin + path);
+    const browser = {
+      location,
+      localStorage: { get length() { return localKeys.length; }, key: (index) => localKeys[index] },
+      sessionStorage: { get length() { return tabKeys.length; } },
+      history: { replaceState(_state, _title, href) { location.href = origin + href; } },
+    };
+    return { ...loadWebAuthStartup(browser), browser };
+  }
+  assert.equal(start().canShowWelcomeWhileOpening(), true);
+  assert.equal(start('/', ['mintea.theme-preference']).canShowWelcomeWhileOpening(), true);
+  for (const [path, local, tab] of [
+    ['/?flow=recovery&code=fixture'],
+    ['/#access_token=fixture'],
+    ['/#features'],
+    ['/family/accept#token=fixture'],
+    ['/sign-in?status=switch-account'],
+    ['/?resume=family'],
+    ['/', ['sb-project-auth-token']],
+    ['/', ['mintea.auth-recovery']],
+    ['/', ['sb-project-auth-token-leaving-fixture']],
+    ['/', ['sb-project-auth-token-web-exchange']],
+    ['/', [], ['sb-project-auth-token-interrupted-exit']],
+    ['/', [], ['sb-project-auth-token-web-oauth']],
+  ]) {
+    const startup = start(path, local, tab);
+    startup.takeInitialWebAuthReturn();
+    startup.browser.location.href = origin + '/';
+    assert.equal(startup.canShowWelcomeWhileOpening(), false, path + String(local ?? tab ?? ''));
+  }
+  const local = [];
+  const startup = start('/', local);
+  for (const section of ['#top', '#main-content', '#features', '#how', '#questions', '#about']) {
+    startup.browser.location.hash = section;
+    assert.equal(startup.canShowWelcomeWhileOpening(), true, section);
+  }
+  for (const path of ['/#unknown', '/#access_token=fixture', '/?resume=family#questions', '/preview#questions']) {
+    startup.browser.location.href = origin + path;
+    assert.equal(startup.canShowWelcomeWhileOpening(), false, path);
+  }
+  startup.browser.location.href = origin + '/#questions';
+  local.push('sb-project-auth-token');
+  assert.equal(startup.canShowWelcomeWhileOpening(), false);
+  local.length = 0;
+  Object.defineProperty(startup.browser, 'sessionStorage', { get() { throw new Error('Unavailable'); } });
+  assert.equal(startup.canShowWelcomeWhileOpening(), false);
+});
+
 test('a denied history update keeps startup available without an exchangeable code', () => {
   const startup = loadWebAuthStartup({
     location: new URL('https://example.test/reset-password?code=fixture-code'),

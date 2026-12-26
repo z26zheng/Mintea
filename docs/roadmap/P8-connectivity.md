@@ -348,8 +348,9 @@ household owners and members requires a separate rollout setting.
 The default iOS and Android builds offer **Import → Manage SimpleFIN connection**
 to check or forget saved access. Setup and new previews require platform
 review, `MINTEA_NATIVE_SIMPLEFIN=true` in that build, and server approval.
-Web setup follows the server policy. Free statement imports remain available
-on all three platforms.
+After the server confirms availability, existing subscribers can sign in to the
+same Mintea account in a browser and choose **Import → Open SimpleFIN** for
+setup or previews. Free statement imports remain available on all three platforms.
 
 When Plaid finds no eligible accounts or cannot support the requested
 products, the recovery panel offers **Import statements** first. Check for

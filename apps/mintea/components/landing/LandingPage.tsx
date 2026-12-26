@@ -25,7 +25,10 @@ function SampleBalance({ size, scale }: { size: number; scale: number }) {
   );
 }
 
-export function LandingPage({ configured = true }: { configured?: boolean; isAuthenticated?: boolean; interruptedSignOut?: boolean }) {
+export function LandingPage({ configured = true }: {
+  configured?: boolean; isAuthenticated?: boolean; interruptedSignOut?: boolean; authPending?: boolean;
+  failedHomeLink?: 'sign-in' | 'recovery' | null;
+}) {
   const router = useRouter();
   const { width, height, fontScale } = useWindowDimensions();
   const { top, bottom, left, right } = useSafeAreaInsets();

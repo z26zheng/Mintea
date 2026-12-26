@@ -93,9 +93,20 @@ export const sampleGoal = {
   monthlyCents: 40_000, targetDate: null,
 };
 
+export const sampleContributions = [20_000, sampleGoal.monthlyCents, 80_000] as const;
+
 export function sampleContribution(value: unknown): number {
-  if (value === '20000' || value === '40000' || value === '80000') return Number(value);
-  return sampleGoal.monthlyCents;
+  return sampleContributions.find(cents => String(cents) === value) ?? sampleGoal.monthlyCents;
+}
+
+/** Compare two estimates from the same saved balance and start month. */
+export function samplePace(months: number | null, baseline: number | null, usualAmount: string) {
+  if (!months) return '';
+  const time = `${months} ${months === 1 ? 'month' : 'months'} at this pace.`;
+  if (!baseline || months === baseline) return time;
+  const distance = Math.abs(months - baseline);
+  const change = months < baseline ? 'sooner' : 'later';
+  return `${time} ${distance} ${distance === 1 ? 'month' : 'months'} ${change} than at ${usualAmount} a month.`;
 }
 
 /** Starting a preview and resetting it both use a fresh copy. */

@@ -250,6 +250,8 @@ export default function Bills() {
   const manageSearchInput = useRef<TextInput>(null);
   const [monthChoice, setMonthChoice] = useState<string | null>(null);
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
+  const [agendaEntry, setAgendaEntry] = useState<{ scope: string; day: string } | null>(null);
+  const lastAgendaEntry = useRef<typeof agendaEntry>(null);
   const [calendarPayment, setCalendarPayment] = useState<CalendarPayment | null>(null);
   const calendarReview = useRef(0);
   const calendarStatusFocus = useRef<CalendarStatusFocus | null>(null);
@@ -464,15 +466,35 @@ export default function Bills() {
     return () => cancelAnimationFrame(frame);
   }, [focused, fromOverview, reviewScope]);
   useEffect(() => {
-    if (!alertRequest) scroll.current?.scrollTo({ y: 0, animated: false });
-    if (mode !== 'calendar') setCalendarPayment(null);
+    if (!alertRequest && !(mode === 'calendar' && agendaEntry?.scope === reviewScope)) {
+      scroll.current?.scrollTo({ y: 0, animated: false });
+    }
+    if (mode !== 'calendar') {
+      setCalendarPayment(null);
+      setAgendaEntry(null);
+    }
   }, [mode]);
+  const currentMonth = data ? `${data.today.slice(0, 7)}-01` : '';
+  const earliestMonth = data ? addBillMonths(currentMonth, -12) : '';
+  const latestMonth = data ? addBillMonths(currentMonth, 12) : '';
+  const outsideMonth = monthChoice && data ? data.events.some(({ date }) => date.slice(0, 7) === monthChoice.slice(0, 7)) : false;
+  const month = !staleCalendarReview && monthChoice && (outsideMonth || monthChoice >= earliestMonth && monthChoice <= latestMonth) ? monthChoice : currentMonth;
+  const activeDay = selectedBillCalendarDay(staleCalendarReview ? null : selectedDay, data?.today, month);
   // A shortcut is a single arrival. Returning from options, refreshing the
   // list or coming back to this tab must preserve the reader's position.
+  const visibleAgendaEntry = mode === 'calendar' && !alertRequest && agendaEntry?.scope === reviewScope &&
+    agendaEntry.day === activeDay ? agendaEntry : null;
   useLayoutEffect(() => {
-    if (!subscriptionVisit || !('activeVisit' in subscriptionVisit) || lastCancellationEntry.current === subscriptionVisit) return;
-    lastCancellationEntry.current = subscriptionVisit;
-    if (!focused || dialog || recurring.isError || mode !== 'subscriptions') return;
+    if (visibleAgendaEntry) {
+      if (lastAgendaEntry.current === visibleAgendaEntry) return;
+      lastAgendaEntry.current = visibleAgendaEntry;
+    } else {
+      if (!subscriptionVisit || !('activeVisit' in subscriptionVisit) || lastCancellationEntry.current === subscriptionVisit) return;
+      lastCancellationEntry.current = subscriptionVisit;
+      if (mode !== 'subscriptions') return;
+    }
+    if (!focused || dialog || recurring.isError) return;
+    const headingRef = visibleAgendaEntry ? agendaHeading : subscriptionsHeading;
     const doc = Platform.OS === 'web' ? document : null;
     const origin = doc?.activeElement;
     const interrupts = ['keydown', 'pointerdown', 'wheel', 'visibilitychange'] as const;
@@ -485,18 +507,16 @@ export default function Bills() {
     cancelEntryFocus.current = cancel;
     for (const event of interrupts) doc?.addEventListener(event, cancel, true);
     const frame = requestAnimationFrame(() => {
-      const heading = subscriptionsHeading.current;
-      if (interrupted || !heading) { cancel(); return; }
+      const heading = headingRef.current;
+      if (interrupted || !heading || !isCurrentSession()) { cancel(); return; }
       if (doc) {
         cancel();
         const node = heading as unknown as HTMLElement;
-        if (focusReturnedControl({ opener: node, fallback: () => null, replaceFocus: origin as HTMLElement | null }, doc) === 'focused') {
-          node.scrollIntoView({ block: 'start', inline: 'nearest', behavior: 'instant' });
-        }
+        focusReturnedControl({ opener: node, fallback: () => null, replaceFocus: origin as HTMLElement | null, scrollBlock: 'start' }, doc);
         return;
       }
       function arrive(y?: number) {
-        if (!interrupted && heading && heading === subscriptionsHeading.current) {
+        if (!interrupted && heading && heading === headingRef.current && isCurrentSession()) {
           if (y !== undefined) scroll.current?.scrollTo({ y: Math.max(0, y - 12), animated: false });
           AccessibilityInfo.sendAccessibilityEvent(heading, 'focus');
         }
@@ -506,7 +526,7 @@ export default function Bills() {
       else arrive();
     });
     return () => { cancelAnimationFrame(frame); cancel(); };
-  }, [subscriptionVisit, focused, dialog, recurring.isError, mode]);
+  }, [visibleAgendaEntry, subscriptionVisit, focused, dialog, recurring.isError, mode]);
   useEffect(() => {
     if (!focused || (mode !== 'upcoming' && !managePayment) || !paymentFeedback) return;
     const frame = requestAnimationFrame(() => {
@@ -553,12 +573,6 @@ export default function Bills() {
   const reviewEvents = new Set(review?.bills.map(billReviewKey));
   const otherPastDue = (data?.overdue ?? []).filter((event) => !reviewEvents.has(billReviewKey(event)) &&
     (!event.bill.accountId || visibleAccounts.has(event.bill.accountId)));
-  const currentMonth = data ? `${data.today.slice(0, 7)}-01` : '';
-  const earliestMonth = data ? addBillMonths(currentMonth, -12) : '';
-  const latestMonth = data ? addBillMonths(currentMonth, 12) : '';
-  const outsideMonth = monthChoice && data ? data.events.some(({ date }) => date.slice(0, 7) === monthChoice.slice(0, 7)) : false;
-  const month = !staleCalendarReview && monthChoice && (outsideMonth || monthChoice >= earliestMonth && monthChoice <= latestMonth) ? monthChoice : currentMonth;
-  const activeDay = selectedBillCalendarDay(staleCalendarReview ? null : selectedDay, data?.today, month);
   const due = data ? upcomingBillWindow(data.upcoming, data.today, days) : null;
   const summaryHistoryStatus = completeHistory && recurring.hasSavedBillSchedules === undefined ? 'checking' : recurring.historyStatus;
   const needsBillSetup = Boolean(summaryHistoryStatus === 'ready' && recurring.hasSavedBillSchedules === false && data &&
@@ -684,7 +698,8 @@ export default function Bills() {
     const intent = billOverviewIntent(fromOverview, fromOverview === 'requests' ? requestsReady
       : billGuide ? focused && !dialog && !changing.current && !recurring.isSaving && calendarPhase !== 'saving' : ready);
     const alertVisit = intent === 'calendar' && billAlert !== undefined;
-    const visit = alertVisit ? `alert:${billAlert}` : intent;
+    const visit = alertVisit ? `alert:${billAlert}`
+      : intent === 'calendar' && typeof billDay === 'string' ? `calendar:${billDay}` : intent;
     if (!intent || visit === consumedOverview.current || (!billGuide && intent !== 'requests' && (!today || !defaultCurrency))) return;
     const addFromShortcut = intent === 'add' || intent === 'add-subscription';
     if (addFromShortcut && (!recurring.hasScope || changing.current || calendarPhase === 'saving')) return;
@@ -693,6 +708,7 @@ export default function Bills() {
       (intent === 'calendar' && (alertVisit || billDay !== undefined || forecastDay !== undefined))) &&
       (!data || recurring.isRefreshing || recurring.historyStatus === 'checking')) return;
     consumedOverview.current = visit;
+    cancelEntryFocus.current?.();
     const cleared = { fromOverview: undefined, billDay: undefined, forecastDay: undefined, forecastBillId: undefined,
       billPlanId: undefined, billNominalDate: undefined, billAlert: undefined };
     if (!alertVisit) router.setParams(cleared);
@@ -762,23 +778,9 @@ export default function Bills() {
           previousMode: previous.previousMode, previousMonth: previous.previousMonth, previousDay: previous.previousDay });
       } else setCalendarPayment(null);
       setMode('calendar');
+      setAgendaEntry(selected && !alertVisit ? { scope: reviewScope, day: selected } : null);
       if (alertVisit) router.setParams(cleared);
-      else scroll.current?.scrollTo({ y: 0, animated: false });
-      if (selected && !alertVisit) requestAnimationFrame(() => {
-        const heading = agendaHeading.current;
-        if (!heading) return;
-        if (Platform.OS === 'web') heading.focus();
-        else if (intent === 'forecast-bill' && scrollContent.current) {
-          const focusHeading = () => {
-            if (heading === agendaHeading.current) AccessibilityInfo.sendAccessibilityEvent(heading, 'focus');
-          };
-          heading.measureLayout(scrollContent.current, (_x, y) => {
-            if (heading !== agendaHeading.current) return;
-            scroll.current?.scrollTo({ y: Math.max(0, y - 12), animated: false });
-            focusHeading();
-          }, focusHeading);
-        } else AccessibilityInfo.sendAccessibilityEvent(heading, 'focus');
-      });
+      else if (!selected) scroll.current?.scrollTo({ y: 0, animated: false });
     } else if (intent === 'upcoming' || intent === 'estimate-review') {
       // A prior visit can leave the seven-day list or a different calendar month open.
       setMode('upcoming');
@@ -1533,7 +1535,10 @@ export default function Bills() {
           cancelEntryFocus.current?.();
           alertArrival.current?.cancel();
         }}
-        onScrollBeginDrag={Platform.OS === 'web' ? undefined : () => alertArrival.current?.cancel()}
+        onScrollBeginDrag={Platform.OS === 'web' ? undefined : () => {
+          cancelEntryFocus.current?.();
+          alertArrival.current?.cancel();
+        }}
         className="flex-1 bg-ink-50 dark:bg-ink-950"
         contentContainerClassName="pb-16"
         refreshControl={

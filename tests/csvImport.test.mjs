@@ -1263,6 +1263,7 @@ test('date-first section notices are blocked with ordinary, custom, and recovere
     for (const notice of [
       ['2026-12-21', 'Posting status', 'Pending'], ['2026-12-21', 'Statement currency', 'EUR'],
       ['2026-12-21', 'Pending transactions only', '1234'], ['2026-12-21', 'Posting status: Pending', '1234'],
+      ['2026-12-21', 'Status: Pending transactions only', '1234'],
       ['2026-12-21', 'Statement currency: EUR', '1234'],
       ['2026-12-21', 'Statement currency: Swiss francs', '1234'],
       ['2026-12-21', 'ACCOUNT currency code = 日本円', '1234'],
@@ -1343,6 +1344,57 @@ test('explicit statement currency names in separate fields remain declarations e
       assert.equal(recoverTransactionCsvHeader(text), null);
     }
   }
+});
+
+test('split statement declarations are caught after dates, amounts, or references with recognized and custom headings', () => {
+  for (const [headings, notice, purchase] of [
+    [['Datum', 'Betrag', 'Text', 'Referenz'], ['2026-12-19', '1234', 'Account currency', 'Swiss francs'], ['2026-12-21', '-8.00', 'Rail', 'receipt']],
+    [['Description', 'Date', 'Amount', 'Currency'], ['Statement currency', '2026-12-20', '', 'EUR'], ['Rail', '2026-12-21', '-8.00', '']],
+    [['Currency', 'Description', 'Date', 'Amount'], ['EUR', 'Account currency', '2026-12-20', '0.00'], ['', 'Rail', '2026-12-21', '-8.00']],
+    [['Date', 'Description', 'Amount'], ['2026-12-21', 'Posting status: Pending transactions only', '1234'], ['2026-12-22', 'Rail', '-8.00']],
+    [['Date', 'Reference', 'Description', 'Amount'], ['2026-12-21', '1234', 'Posting status', 'Pending'], ['2026-12-22', 'receipt', 'Rail', '-8.00']],
+    [['Date', 'Reference', 'Description', 'Amount', 'Notes'], ['2026-12-21', '1234', '', 'Posting status', 'Pending'], ['2026-12-22', 'receipt', 'Rail', '-8.00', '']],
+    [['Date', 'Description', 'Amount', 'Status'], ['2026-12-21', 'Posting status', '1234', 'Pending transactions only'], ['2026-12-22', 'Rail', '-8.00', '']],
+    [['Reference', 'Text', 'Betrag', 'Datum', 'Notiz'], ['receipt', 'Reporting currency code', '1234', '', '人民幣'], ['receipt', 'Rail', '-8.00', '2026-12-21', '']],
+  ]) {
+    for (const delimiter of [',', ';', '\t']) {
+      const source = [headings, notice, purchase].map(row => row.join(delimiter)).join('\r\n');
+      assert.throws(() => parseTransactionCsvForReview(source), /details on line 2.*Keep currency and pending status/, source);
+    }
+  }
+});
+
+test('standalone notices in another supported delimiter block a file without inspecting alternate delimiters in dated memos', () => {
+  for (const tableDelimiter of [',', ';', '\t']) {
+    for (const noticeDelimiter of [',', ';', '\t'].filter(delimiter => delimiter !== tableDelimiter)) {
+      const heading = ['Date', 'Description', 'Amount'].join(tableDelimiter);
+      const noticeRows = [['Status', 'Pending', '2026-12-21', '1234'], ['Account currency', '2026-12-21', 'EUR'], ['Account currency', 'Swiss francs']];
+      const purchase = (memo) => ['2026-12-22', memo, '-8.00'].join(tableDelimiter);
+      for (const cells of noticeRows) {
+        const notice = cells.join(noticeDelimiter);
+        const memo = purchase(notice);
+        assert.throws(() => parseTransactionCsvForReview([heading, purchase('Rail'), '', notice, memo].join('\n')),
+          /details on line 4.*Keep currency and pending status/);
+        const parsed = parseTransactionCsvForReview([heading, memo, purchase(`"Train\n${notice}"`)].join('\n'));
+        assert.deepEqual(parsed.lines, [1, 2, 3]);
+        const result = buildImportRows(parsed.grid, detectColumns(parsed.grid[0]), { lines: parsed.lines, currency: 'USD' });
+        assert.deepEqual(result.rows.map(row => row.description), [notice, `Train\n${notice}`]);
+      }
+    }
+  }
+});
+
+test('dates and mapped transaction details keep ordinary purchase memos distinct from file declarations', () => {
+  const file = parseTransactionCsvForReview([
+    'Date,Reference,Description,Amount,Currency,Posting status,Notes',
+    '2026-12-19,1234,Currency,-4.50,USD,Posted,Statement currency: EUR',
+    '2026-12-20,1235,Statement currency,-5.60,USD,Posted,Posting status: Pending transactions only',
+    '2026-12-21,1236,Posting status,-6.70,USD,Posted,For review',
+    '2026-12-22,1237,Status: Pending,-7.80,USD,Posted,For review',
+  ].join('\n'));
+  const result = buildImportRows(file.grid, detectColumns(file.grid[0]), { lines: file.lines, currency: 'USD' });
+  assert.deepEqual(result.rows.map(row => row.description), ['Currency', 'Statement currency', 'Posting status', 'Status: Pending']);
+  assert.deepEqual(result.problems, []);
 });
 
 test('mapped descriptions and per-row fields survive missing amounts without changing the rest of the file', () => {

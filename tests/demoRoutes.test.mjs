@@ -18,6 +18,7 @@ import * as sample from '../apps/mintea/lib/sample.ts';
 import * as graph from '../apps/mintea/components/landing/sampleGraph.ts';
 import * as formKeyboard from '../apps/mintea/lib/formKeyboard.ts';
 import * as modalRouteFocus from '../apps/mintea/lib/modalRouteFocus.ts';
+import * as plot from '../apps/mintea/lib/plot.ts';
 import * as choiceKeyboard from '../apps/mintea/lib/choiceKeyboard.ts';
 import * as billCalendarView from '../apps/mintea/components/billCalendarView.ts';
 import * as authFlow from '../apps/mintea/lib/authFlow.ts';
@@ -108,6 +109,7 @@ function findElement(node, type, match = () => true) {
   return Children.toArray(node.props.children).map((child) => findElement(child, type, match)).find(Boolean);
 }
 
+const lisbonSkyline = loadRoute('components/sample/LisbonSkyline.web.tsx', {});
 const previewNavigation = loadRoute('lib/samplePreviewNavigation.ts', { './sample': sample });
 const sampleBudget = loadRoute('lib/sampleBudget.ts', { '@mintea/core': { ...budget, ...money } });
 
@@ -1701,7 +1703,7 @@ test('public sign-in Help offers only the action available for the current auth 
     '../lib/guideTopics': guideTopics, '../lib/publicResources': publicResources, '../lib/formKeyboard': formKeyboard,
     '../lib/routeModal': { useRememberRouteModal: () => empty }, '../lib/supabase': { isSupabaseConfigured: true }, '../lib/theme': theme,
     '../lib/useDismiss': loadRoute('lib/useDismiss.ts', {
-        'expo-router': { useNavigation: () => ({ isFocused: () => true }), ...expo }, './auth': { useOptionalAuth: () => null },
+        'expo-router': { useNavigation: () => ({ isFocused: () => true }), ...expo }, './auth': { useOptionalAuth: () => auth },
       }),
     '../lib/workspaceCommands': { workspaceCommands: [] }, './ui': { DecorativeIcon: empty },
     ...billGuideComponents, './PublicResources': {
@@ -1710,7 +1712,7 @@ test('public sign-in Help offers only the action available for the current auth 
       PublicResourceLink: ({ href, label }) => createElement('a', { href: typeof href === 'string' ? href : href.pathname }, label),
     },
   });
-  const render = () => renderToStaticMarkup(createElement(Guide, { kind: 'help' }));
+  const render = (kind = 'help') => renderToStaticMarkup(createElement(Guide, { kind }));
   auth = { session: null, isLoading: true, mfaStatus: 'checking' };
   assert.doesNotMatch(render(), /href="\/\(auth\)\/forgot-password"/);
   auth = { session: null, isLoading: false };
@@ -1746,6 +1748,52 @@ test('public sign-in Help offers only the action available for the current auth 
   from = undefined;
   auth = { session, isLoading: false, mfaStatus: 'ready', isRecoveringPassword: true };
   assert.match(render(), /href="\/\(auth\)\/reset-password">Continue password reset/);
+
+  navigation.length = 0;
+  const verified = {
+    session, queryViewer: session.user.id, mfaStatus: 'ready', isCurrentSession: () => true,
+    authTask: authFlow.createAuthTask(),
+  };
+  auth = { ...verified, authReturn: { flow: 'oauth', outcome: 'success', invite: null } };
+  render();
+  close();
+  canGoBack = true;
+  close();
+  assert.deepEqual(navigation, ['/(tabs)/dashboard', 'back']);
+
+  navigation.length = 0;
+  canGoBack = false;
+  auth = { ...verified, isCurrentSession: () => false };
+  render();
+  close();
+  assert.deepEqual(navigation, []);
+
+  const guardedTask = authFlow.createAuthTask();
+  guardedTask.rememberGuarded('/bills');
+  for (const state of [
+    { session: null, queryViewer: null },
+    { isLoading: true, queryViewer: null },
+    { isRecoveringPassword: true, queryViewer: null },
+    { retainingSession: true, mfaStatus: 'checking' },
+    { isSigningOut: true },
+    { verificationExit: 'failed', queryViewer: null },
+    { authReturn: { flow: 'oauth', outcome: 'success', invite: 'a'.repeat(64) } },
+    { authTask: guardedTask },
+  ]) {
+    auth = { ...verified, ...state };
+    render();
+    close();
+    assert.equal(navigation.pop(), '/', JSON.stringify(state));
+  }
+
+  auth = verified;
+  from = 'verification';
+  render();
+  close();
+  from = undefined;
+  render('privacy');
+  close();
+  assert.deepEqual(navigation, ['/', '/']);
 });
 
 test('the fictional preview remains available without an account check and private destinations stay gated', () => {
@@ -2365,6 +2413,7 @@ function loadLanding(overrides = {}, globals = {}) {
     'expo-router': { useFocusEffect: empty },
     '../../lib/appDestinations': appDestinations,
     '../../lib/modalRouteFocus': modalRouteFocus,
+    '../../lib/plot': plot,
     '../../lib/publicResources': { getPublicSupportContact: () => null },
     './LandingLink.web': landingLink,
     './PublicCompany.web': publicCompany,
@@ -2403,7 +2452,7 @@ test('narrow Welcome balances text scaling with reachable account and demo contr
   assert.match(smallPhone, /\.mt-hero h1 \{ font-size: clamp\(2\.5rem, 14\.4vw, 3\.375rem\);/);
   const welcome = renderToStaticMarkup(createElement(loadLanding()));
   assert.match(welcome, /<header[^>]*>.*?href="\/sign-in"[^>]*>Sign in.*?href="\/sign-in\?mode=sign-up"[^>]*class="mt-pill"[^>]*>Start free/);
-  assert.match(welcome, /<h1 id="headline">.*?<\/h1>.*?href="\/preview"[^>]*>Try the demo/);
+  assert.match(welcome, /<h1 id="headline"[^>]*>.*?<\/h1>.*?href="\/preview"[^>]*>Try the demo/);
   assert.match(welcome, /<main[^>]*>.*?href="\/sign-in\?mode=sign-up"[^>]*>Create account/);
 });
 
@@ -2420,8 +2469,14 @@ test('Welcome describes the demo separately from signup and uses the resolved th
   }
   for (const interruptedSignOut of [true, false]) {
     const page = renderToStaticMarkup(createElement(Landing, { isAuthenticated: true, interruptedSignOut }));
-    assert.doesNotMatch(page, /demo-note|Create account/);
-    if (interruptedSignOut) assert.match(page, /<div class="mt-account"><a [^>]*class="mt-pill"[^>]*>Finish signing out/);
+    assert.doesNotMatch(page, /href="\/sign-in\?mode=sign-up"|demo-note/);
+    if (interruptedSignOut) {
+      assert.match(page, /<div class="mt-account"><a [^>]*class="mt-pill"[^>]*>Finish signing out/);
+      assert.match(page, /<div class="mt-actions"><a href="\/dashboard"[^>]*class="mt-pill mt-green"[^>]*>Finish signing out/);
+      assert.doesNotMatch(page, /href="\/preview"|class="mt-balance"|interactive examples|closing scene/);
+    } else {
+      assert.match(page, /<div class="mt-actions"><a href="\/dashboard"[^>]*class="mt-pill mt-green"[^>]*>Open app<\/a><a href="\/preview"[^>]*class="mt-plain"[^>]*>Try the demo/);
+    }
   }
 });
 
@@ -2556,6 +2611,7 @@ test('a direct About fragment restores keyboard focus and scroll after the landi
 test('release previews show the entire welcome page without offering unavailable account actions', () => {
   const LandingPage = loadLanding();
   const { default: Home } = loadRoute('app/index.tsx', {
+    '../lib/webAuthStartup': { canShowWelcomeWhileOpening: unexpected }, '../components/BrandMark': { MinteaMark: unexpected },
     '../components/auth/VerificationExit': { PendingVerification: unexpected },
     'expo-router': { Redirect: unexpected, useFocusEffect: unexpected },
     'react-native': { Platform: { OS: 'web' } },
@@ -2581,6 +2637,111 @@ test('release previews show the entire welcome page without offering unavailable
   assert.doesNotMatch(signedIn, /href="\/sign-in/);
 });
 
+test('a fresh web Welcome opens during startup with only public actions', () => {
+  const LandingPage = loadLanding();
+  const fresh = { isLoading: true, authTask: authFlow.createAuthTask() };
+  let auth = fresh;
+  let freshBrowser = true;
+  const { default: Home } = loadRoute('app/index.tsx', {
+    '../components/auth/VerificationExit': { PendingVerification: unexpected },
+    'expo-router': { Redirect: ({ href }) => `Redirect ${href}`, useFocusEffect: empty },
+    'react-native': { Platform: { OS: 'web' }, View: pass, Text: ({ children, role }) => createElement('span', { role }, children) },
+    '../lib/webAuthStartup': { canShowWelcomeWhileOpening: () => freshBrowser },
+    '../components/BrandMark': { MinteaMark: () => 'Mintea mark' },
+    '../lib/supabase': { isSupabaseConfigured: true },
+    '../lib/auth': { useAuth: () => auth }, '../components/ui': { Loading: unexpected },
+    '../components/auth/FinishSignIn': { FinishSignIn: unexpected },
+    '../components/SetupScreen': { SetupScreen: unexpected },
+    '../components/landing/LandingPage': { LandingPage },
+  });
+  const page = () => renderToStaticMarkup(createElement(Home));
+  const opening = page();
+  assert.match(opening, /Your money/);
+  assert.match(opening, /href="\/preview"[^>]*>Try the demo/);
+  assert.match(opening, /href="\/help"[^>]*>Help/);
+  assert.doesNotMatch(opening, /href="\/(?:sign-in|dashboard|settings)|Personal accounts.*unavailable/);
+
+  freshBrowser = false;
+  assert.match(page(), /^Mintea mark<span role="status">Opening Mintea…<\/span>$/);
+  freshBrowser = true;
+  const task = authFlow.createAuthTask();
+  task.rememberGuarded('/bills');
+  for (const state of [
+    { session: { user: { id: 'reader' } } },
+    { signInRestore: { canForget: true } },
+    { verificationExit: 'failed' },
+    { isSigningOut: true },
+    { isRecoveringPassword: true },
+    { authReturn: { flow: 'oauth', outcome: 'failed', retryAccountSwitch: true } },
+    { linkError: 'Interrupted callback' },
+    { resumedInvite: 'a'.repeat(64) },
+    { familySwitch: { token: 'a'.repeat(64) } },
+    { authTask: task },
+    { authTask: { peek: () => null, signInStatus: () => 'switch-account' } },
+  ]) {
+    auth = { ...fresh, ...state };
+    assert.doesNotMatch(page(), /Try the demo|Open app|href="\/sign-in/);
+  }
+
+  auth = { ...fresh, isLoading: false };
+  assert.match(page(), /href="\/sign-in"[^>]*>Sign in/);
+  auth.isRecoveringPassword = true;
+  assert.equal(page(), 'Redirect /(auth)/reset-password');
+});
+
+test('Welcome keeps public links stable and reserves inert account space for either startup outcome', () => {
+  const LandingPage = loadLanding();
+  const render = (props) => renderToStaticMarkup(createElement(LandingPage, props));
+  const pendingProps = { authPending: true };
+  const pending = render(pendingProps);
+  const matches = (page, selector) => page.match(selector)?.[0];
+  const publicDemo = /<a href="\/preview"[^>]*>Try the demo<\/a>/;
+  const footerHelp = /<a href="\/help"[^>]*data-landing-help[^>]*>Help<\/a>/;
+  const header = /<header id="top"[\s\S]*?<\/header>/;
+  const closing = /<section class="landing-final-cta[\s\S]*?<\/section>/;
+  const footer = /<footer[\s\S]*?<\/footer>/;
+  const placeholders = (page) => Array.from(page.matchAll(/<span class="[^"]*mt-account-placeholder" aria-hidden="true">([^<]+)<\/span>/g), ([, label]) => label);
+  const reserved = ['Sign in', 'Profile', 'Start free', 'Open app', 'Start free', 'Open app', 'Sign in', 'Overview'];
+  const reservedWithSignup = [...reserved.slice(0, 4), 'Create account', ...reserved.slice(4)];
+
+  assert.deepEqual(placeholders(pending), reservedWithSignup);
+  assert.doesNotMatch(matches(pending, header), /href="\/(?:help|preview|sign-in|dashboard|settings)/);
+  assert.doesNotMatch(matches(pending, closing), /<a |tabindex=/);
+  assert.match(matches(pending, footer), footerHelp);
+  assert.match(pending, publicDemo);
+
+  const inspectLanding = loadLanding({ react: {
+    ...require('react'), useEffect: empty, useRef: (current) => ({ current }), useCallback: (fn) => fn,
+  } });
+  const heroLinks = (props) => Children.toArray(findElement(inspectLanding(props), 'div', ({ className }) => className === 'mt-actions').props.children);
+  const pendingDemo = heroLinks(pendingProps)[0];
+  assert.ok(pendingDemo.key);
+  for (const [authenticated, destination, label] of [[false, '/sign-in?mode=sign-up', 'Start free'], [true, '/dashboard', 'Open app']]) {
+    const props = { isAuthenticated: authenticated };
+    const ready = render(props);
+    assert.deepEqual(placeholders(ready), authenticated ? reserved : reservedWithSignup);
+    const links = heroLinks(props);
+    const readyDemo = links.find(({ props }) => props.href === '/preview');
+    assert.equal(readyDemo.type, pendingDemo.type);
+    assert.equal(readyDemo.key, pendingDemo.key);
+    if (authenticated) {
+      assert.equal(links[0].props.href, '/dashboard');
+      assert.notEqual(links[0].key, readyDemo.key);
+      assert.match(matches(ready, publicDemo), /class="mt-plain"/);
+    } else {
+      assert.equal(matches(ready, publicDemo), matches(pending, publicDemo));
+    }
+    assert.equal(matches(matches(ready, footer), footerHelp), matches(matches(pending, footer), footerHelp));
+    for (const section of [header, closing]) {
+      const links = matches(ready, section).match(/<a\b[^>]*>[^<]*<\/a>/g);
+      assert.ok(links.some((link) => link.includes('href="' + destination + '"') && link.endsWith('>' + label + '</a>')));
+    }
+  }
+  const css = readFileSync(new URL('../apps/mintea/landing.css', import.meta.url), 'utf8');
+  assert.match(css, /\.mt-account-placeholder \{ visibility: hidden; pointer-events: none; \}/);
+  assert.match(css, /@container landing \(max-width: 27rem\) \{[^}]*\.mt-account \.mt-plain \+ \.mt-pill \{ display: none; \}\s*\.mt-account > \.mt-account-slot \+ \.mt-account-slot \{ display: none; \}/);
+});
+
 test('the signed-in web welcome header links directly to Profile and keeps the demo in the page', () => {
   const LandingPage = loadLanding({ '../../lib/publicResources': {
     getPublicSupportContact: () => publicResources.getPublicSupportContact({ publisherName: 'Fixture Company', email: 'help@example.test' }),
@@ -2599,25 +2760,66 @@ test('the signed-in web welcome header links directly to Profile and keeps the d
   }
 });
 
-test('Home keeps an interrupted browser sign-out visible and sends the reader back to the gated app', () => {
-  const LandingPage = loadLanding();
-  const auth = { session: {}, verificationExit: 'failed' };
+test('a failed legacy Home link shows a safe retry only for the matching browser entry', () => {
+  const auth = { session: null, linkError: 'untrusted fixture-code and private@example.test' };
+  const startup = { canShowWelcomeWhileOpening: unexpected, startedWithHomeAuthReturn: true };
   const { default: Home } = loadRoute('app/index.tsx', {
+    '../lib/webAuthStartup': startup, '../components/BrandMark': { MinteaMark: unexpected },
     '../components/auth/VerificationExit': { PendingVerification: unexpected },
     'expo-router': { Redirect: unexpected, useFocusEffect: empty },
     'react-native': { Platform: { OS: 'web' } },
     '../lib/supabase': { isSupabaseConfigured: true },
-    '../lib/auth': { useAuth: () => auth }, '../components/ui': { Loading: unexpected },
+    '../lib/auth': { useAuth: () => auth }, '../components/ui': { Loading: ({ label }) => label },
+    '../components/auth/FinishSignIn': { FinishSignIn: unexpected },
+    '../components/SetupScreen': { SetupScreen: unexpected },
+    '../components/landing/LandingPage': { LandingPage: loadLanding() },
+  });
+  const page = () => renderToStaticMarkup(createElement(Home));
+  assert.match(page(), /role="alert".*This link didn’t work.*href="\/sign-in"[^>]*>Try signing in/);
+  assert.doesNotMatch(page(), /fixture-code|private@|\?code=|attempt=/);
+  auth.authReturn = { flow: 'recovery', outcome: 'failed' };
+  assert.match(page(), /href="\/forgot-password"[^>]*data-landing-auth[^>]*>Request a new reset link/);
+  auth.session = { user: { id: 'fixture-user' } };
+  assert.match(page(), /role="alert".*This link didn’t work.*href="\/reset-password"[^>]*>Review reset options/);
+  assert.doesNotMatch(page(), /href="\/sign-in|fixture-user/);
+  auth.authReturn = null;
+  assert.match(page(), /role="alert".*This link didn’t work.*still signed in.*href="\/help"/);
+  auth.verificationExit = 'failed';
+  assert.doesNotMatch(page(), /This link didn’t work/);
+  auth.verificationExit = null;
+  auth.session = null;
+  startup.startedWithHomeAuthReturn = false;
+  assert.doesNotMatch(page(), /This link didn’t work/);
+  startup.startedWithHomeAuthReturn = true;
+  auth.linkError = null;
+  assert.doesNotMatch(page(), /This link didn’t work/);
+});
+
+test('Home keeps an interrupted browser sign-out visible and sends the reader back to the gated app', () => {
+  const LandingPage = loadLanding();
+  const auth = { session: {}, verificationExit: 'failed', isSigningOut: false };
+  const { default: Home } = loadRoute('app/index.tsx', {
+    '../lib/webAuthStartup': { canShowWelcomeWhileOpening: unexpected }, '../components/BrandMark': { MinteaMark: unexpected },
+    '../components/auth/VerificationExit': { PendingVerification: unexpected },
+    'expo-router': { Redirect: unexpected, useFocusEffect: empty },
+    'react-native': { Platform: { OS: 'web' } },
+    '../lib/supabase': { isSupabaseConfigured: true },
+    '../lib/auth': { useAuth: () => auth }, '../components/ui': { Loading: ({ label }) => label },
     '../components/auth/FinishSignIn': { FinishSignIn: unexpected },
     '../components/SetupScreen': { SetupScreen: unexpected },
     '../components/landing/LandingPage': { LandingPage },
   });
   const page = () => renderToStaticMarkup(createElement(Home));
+  auth.isSigningOut = true;
+  assert.equal(page(), 'Signing out…');
+  auth.isSigningOut = false;
+  auth.verificationExit = 'pending';
+  assert.equal(page(), 'Signing out…');
+  auth.verificationExit = 'failed';
   const paused = page();
   assert.match(paused, /role="alert".*You’re still signed in/);
   assert.match(paused, /href="\/dashboard"[^>]*>Finish signing out/);
-  assert.match(paused, /href="\/preview"[^>]*>Try the demo/);
-  assert.doesNotMatch(paused, /Open app|task=identity|href="\/sign-in/);
+  assert.doesNotMatch(paused, /<a[^>]*>Open app|task=identity|href="\/(?:sign-in|preview)/);
   auth.verificationExit = null;
   assert.match(page(), /Open app/);
   assert.doesNotMatch(page(), /Finish signing out|still signed in/);
@@ -2627,7 +2829,7 @@ test('Home keeps an interrupted browser sign-out visible and sends the reader ba
   assert.doesNotMatch(page(), /Finish signing out|still signed in/);
 });
 
-test('returning from preview or an account form restores the exact homepage link once', () => {
+test('returning from preview, Help or an account form restores the exact Welcome link once', () => {
   let onFocus;
   const restored = [];
   const frames = new Map();
@@ -2640,6 +2842,7 @@ test('returning from preview or an account form restores the exact homepage link
   const tour = new Element();
   const child = new Element(tour, 'preview');
   const signup = new Element();
+  const help = new Element();
   const document = {};
   const LandingPage = loadLanding({
     react: { ...require('react'), useCallback: (fn) => fn, useEffect: empty, useRef: (current) => ({ current }) },
@@ -2647,8 +2850,8 @@ test('returning from preview or an account form restores the exact homepage link
     '../../lib/modalRouteFocus': { focusReturnedControl: (target, doc) => { assert.equal(doc, document); restored.push(target.opener); } },
   }, { Element, document, requestAnimationFrame: (run) => { frames.set(++frame, run); return frame; },
     cancelAnimationFrame: (id) => frames.delete(id) });
-  const page = LandingPage({});
-  const currentTarget = { querySelectorAll: () => [tour, signup] };
+  const page = LandingPage({ authPending: true });
+  const currentTarget = { querySelectorAll: () => [tour, help] };
   function flush() {
     for (const run of frames.values()) run();
     frames.clear();
@@ -2666,14 +2869,22 @@ test('returning from preview or an account form restores the exact homepage link
   onFocus();
   flush();
   assert.deepEqual(restored, [tour]);
-  page.props.onClick({ target: new Element(signup, 'auth'), defaultPrevented: true, currentTarget });
+  page.props.onClick({ target: new Element(help, 'help'), defaultPrevented: true, currentTarget });
   onFocus();
   flush();
-  assert.deepEqual(restored, [tour, signup]);
-  page.props.onClick({ target: child, defaultPrevented: true, currentTarget });
+  assert.deepEqual(restored, [tour, help]);
+  const ready = LandingPage({});
+  ready.props.onClick({
+    target: new Element(signup, 'auth'), defaultPrevented: true,
+    currentTarget: { querySelectorAll: () => [tour, signup, help] },
+  });
+  onFocus();
+  flush();
+  assert.deepEqual(restored, [tour, help, signup]);
+  ready.props.onClick({ target: child, defaultPrevented: true, currentTarget });
   onFocus()();
   flush();
-  assert.deepEqual(restored, [tour, signup]);
+  assert.deepEqual(restored, [tour, help, signup]);
 });
 
 test('a remounted welcome page only restores the initiating link on the same browser entry', () => {
@@ -2721,7 +2932,7 @@ test('a remounted welcome page only restores the initiating link on the same bro
   assert.equal(restored.length, 1);
 });
 
-test('Welcome returns focus to Profile or a visible link for the same account action', () => {
+test('Welcome returns focus to a visible link for the same route and account action', () => {
   const frames = [];
   const document = { visibilityState: 'visible', body: {}, querySelectorAll: () => [] };
   const window = { history: { state: { id: 'welcome' } } };
@@ -2742,10 +2953,10 @@ test('Welcome returns focus to Profile or a visible link for the same account ac
     'expo-router': { useFocusEffect: (effect) => { onFocus = effect; } },
   }, { Element: Anchor, document, window, requestAnimationFrame: (run) => frames.push(run), cancelAnimationFrame: empty });
 
-  function returnToWelcome(opener, returnedLinks, { remount = true, signedIn = true } = {}) {
+  function returnToWelcome(opener, returnedLinks, { remount = true, signedIn = true, authPending = false } = {}) {
     document.activeElement = document.body;
     const currentTarget = { querySelectorAll: () => [opener] };
-    const page = LandingPage({ isAuthenticated: signedIn });
+    const page = LandingPage(authPending ? { authPending: true } : { isAuthenticated: signedIn });
     page.props.onClickCapture();
     page.props.onClick({ target: opener, defaultPrevented: true, currentTarget });
     const landing = remount ? LandingPage({ isAuthenticated: signedIn }) : page;
@@ -2760,6 +2971,15 @@ test('Welcome returns focus to Profile or a visible link for the same account ac
   returnToWelcome(originalProfile, () => [restoredProfile]);
   assert.equal(document.activeElement, restoredProfile);
   assert.equal(restoredProfile.revealed, true);
+
+  for (const signedIn of [false, true]) {
+    const pendingHelp = new Anchor('/help', { kind: 'help' });
+    const restoredHelp = new Anchor('/help', { kind: 'help' });
+    const account = signedIn ? restoredProfile : new Anchor('/sign-in', { kind: 'auth' });
+    returnToWelcome(pendingHelp, () => [account, restoredHelp], { signedIn, authPending: true });
+    assert.equal(document.activeElement, restoredHelp);
+    assert.equal(restoredHelp.revealed, true);
+  }
 
   for (const remount of [false, true]) {
     const signup = '/sign-in?mode=sign-up';
@@ -2781,6 +3001,79 @@ test('Welcome returns focus to Profile or a visible link for the same account ac
   assert.equal(document.activeElement, document.body);
 });
 
+test('Welcome moves focus to the heading when a live sign-in change removes the focused link', async () => {
+  const listeners = new Map();
+  const document = {
+    visibilityState: 'visible', body: {}, querySelectorAll: () => [],
+    hasFocus: () => document.visibilityState === 'visible',
+    addEventListener: (type, listener) => listeners.set(type, listener),
+    removeEventListener: (type, listener) => { if (listeners.get(type) === listener) listeners.delete(type); },
+  };
+  class Element {
+    constructor(kind) { Object.assign(this, { kind, isConnected: true, ownerDocument: document }); }
+    closest(selector) { return this.kind && selector.includes(`a[data-landing-${this.kind}]`) ? this : null; }
+    getClientRects() { return [{}]; }
+    focus() { document.activeElement = this; }
+    scrollIntoView() {}
+  }
+  document.defaultView = { HTMLElement: Element, getComputedStyle: () => ({ visibility: 'visible' }) };
+  const effects = [];
+  const refs = [];
+  let refIndex = 0;
+  const LandingPage = loadLanding({ react: {
+    ...require('react'), useCallback: (fn) => fn, useEffect: (effect) => effects.push(effect),
+    useRef: (current) => refs[refIndex++] ??= { current },
+  } }, { window: { location: { hash: '' } } });
+  const headline = new Element();
+  let cleanups = [];
+  function render(isAuthenticated) {
+    for (const cleanup of cleanups) cleanup();
+    refIndex = 0;
+    const page = LandingPage({ isAuthenticated });
+    const heading = findElement(page, 'h1');
+    assert.equal(heading.props.tabIndex, -1);
+    heading.props.ref.current = headline;
+    cleanups = effects.splice(0).map((effect) => effect()).filter(Boolean);
+    return page;
+  }
+  function focus(page, anchor) {
+    anchor.focus();
+    page.props.onFocusCapture({ target: anchor });
+  }
+
+  let page = render(false);
+  const signIn = new Element('auth');
+  focus(page, signIn);
+  page.props.onBlurCapture({ target: signIn, relatedTarget: null });
+  signIn.isConnected = false;
+  document.activeElement = document.body;
+  page = render(true);
+  assert.equal(document.activeElement, headline);
+
+  const profile = new Element('account');
+  focus(page, profile);
+  document.visibilityState = 'hidden';
+  page.props.onBlurCapture({ target: profile, relatedTarget: null });
+  await Promise.resolve();
+  profile.isConnected = false;
+  document.activeElement = document.body;
+  page = render(false);
+  assert.equal(document.activeElement, document.body);
+  document.visibilityState = 'visible';
+  listeners.get('visibilitychange')();
+  assert.equal(document.activeElement, headline);
+  assert.equal(listeners.size, 0);
+
+  const createAccount = new Element('auth');
+  const help = new Element('help');
+  focus(page, createAccount);
+  page.props.onBlurCapture({ target: createAccount, relatedTarget: help });
+  focus(page, help);
+  createAccount.isConnected = false;
+  render(true);
+  assert.equal(document.activeElement, help);
+});
+
 test('native cold provider failures restore the switch form alongside any family invitation', () => {
   const invite = 'a'.repeat(64);
   const auth = {
@@ -2790,6 +3083,7 @@ test('native cold provider failures restore the switch form alongside any family
   };
   const Redirect = empty;
   const { default: Home } = loadRoute('app/index.tsx', {
+    '../lib/webAuthStartup': { canShowWelcomeWhileOpening: unexpected }, '../components/BrandMark': { MinteaMark: unexpected },
     '../components/auth/VerificationExit': { PendingVerification: unexpected },
     react: { useCallback: (callback) => callback },
     'expo-router': { Redirect, useFocusEffect: empty },
@@ -2899,12 +3193,16 @@ test('landing sample net worth reveals the plotted date, amount and change for m
     return screen;
   }
 
-  const [first, interior, keyboard] = [sampleGraph.points[0], sampleGraph.points[16], sampleGraph.points[28]];
+  const first = sampleGraph.points[0];
+  const interior = sampleGraph.points.find(({ date }) => date === '2026-01-03');
+  const keyboardIndex = sampleGraph.points.findIndex(({ date }) => date === '2026-06-19');
+  const keyboard = sampleGraph.points[keyboardIndex];
   const latest = sampleGraph.points.at(-1);
   const summary = expectPoint(latest, false);
   assert.deepEqual(summary.amountParts.map((part) => typeof part === 'string' ? part : part.type),
     ['$76', ',', 'wbr', '502.68']);
   assert.equal(summary.input.type, 'range');
+  assert.equal(summary.input.max, 182);
   assert.equal(summary.input['aria-label'], 'Inspect sample net worth');
   const css = readFileSync(new URL('../apps/mintea/landing.css', import.meta.url), 'utf8');
   const rangeStyles = css.match(/\.mt-spark-range \{([^}]*)\}/)?.[1];
@@ -2921,7 +3219,7 @@ test('landing sample net worth reveals the plotted date, amount and change for m
   expectPoint(latest, false);
 
   render().input.onFocus();
-  expectPoint(latest).input.onChange({ currentTarget: { valueAsNumber: 28 } });
+  expectPoint(latest).input.onChange({ currentTarget: { valueAsNumber: keyboardIndex } });
   const keyValue = expectPoint(keyboard).input['aria-valuetext'];
   assert.ok(keyValue.includes(dates.formatFullDate(keyboard.date)));
   assert.ok(keyValue.includes(money.formatMoney(keyboard.cents)));
@@ -2956,8 +3254,21 @@ test('landing sample net worth reveals the plotted date, amount and change for m
   render().plot.onPointerMove(move);
   expectPoint(interior).plot.onPointerUp(move);
   expectPoint(interior).plot.onPointerLeave(move);
-  const oneMonth = Children.toArray(expectPoint(interior).choices.props.children).find(({ props }) => props.children === '1 month');
-  oneMonth.props.onClick();
+  function selectPeriod(label) {
+    const option = Children.toArray(render().choices.props.children).find(({ props }) => props.children === label);
+    option.props.onClick();
+  }
+  expectPoint(interior);
+  selectPeriod('1 year');
+  const year = fixture('1Y');
+  const yearLow = year.points.find(({ date }) => date === '2025-07-03');
+  const yearScreen = expectPoint(year.points.at(-1), false);
+  assert.equal(yearScreen.input.max, 365);
+  const yearTap = pointer(yearLow, { type: 'touch' });
+  yearScreen.plot.onPointerDown(yearTap);
+  render().plot.onPointerUp(yearTap);
+  expectPoint(yearLow);
+  selectPeriod('1 month');
   expectPoint(fixture('1M').points.at(-1), false);
   assert.equal(render().input.max, fixture('1M').points.length - 1);
   cleanup?.();
@@ -3019,6 +3330,7 @@ test('welcome opens the sample and its exit dismisses back to welcome without au
     '../components/overview/Activity': {},
     '../components/overview/MonthlyCards': { BudgetSnapshot: empty, CashSnapshot: empty },
     '../components/overview/TrendPanel': {},
+    '../components/sample/LisbonSkyline.web': lisbonSkyline,
     '../components/sample/SampleBillCalendar': { SampleBillCalendar: unexpected },
     '../components/ui': { Button: empty, Card: pass, IconBadge: empty, IconButton: empty, Money: empty },
   });
@@ -3047,6 +3359,7 @@ test('landing what-if results expose the same cents and goal dates that the samp
   let slot = 0;
   const states = [];
   const { MoneyStories } = loadRoute('components/landing/MoneyStories.web.tsx', {
+    '../sample/LisbonSkyline.web': lisbonSkyline,
     './LandingLink.web': landingLink,
     react: {
       useState(initial) {
@@ -3235,6 +3548,7 @@ function webPreview(section, width = 320, { configured = true, signedIn = false,
       BudgetSnapshot: (props) => { summaries.set('budget', props); return null; },
       CashSnapshot: (props) => { summaries.set('report', props); return null; },
     },
+    '../components/sample/LisbonSkyline.web': lisbonSkyline,
     '../components/sample/SampleBillCalendar': sampleBillCalendar,
     '../components/ui': { ...ui, Loading: () => 'Opening Mintea' },
   }, { document, HTMLElement: Control, requestAnimationFrame: (callback) => frames.push(callback), cancelAnimationFrame: empty });
@@ -3588,6 +3902,29 @@ test('Exit demo returns to the landing entry and Back does not reopen a prior sa
   assert.equal(screen.routeName(), 'index');
   screen.back();
   assert.equal(screen.routeName(), 'index');
+});
+
+test('sample goals compare every monthly pace against the same balance on compact and wide screens', () => {
+  for (const [width, fontScale] of [[320, 1], [390, 1], [667, 1], [1280, 1], [320, 2]]) {
+    const screen = webPreview('goal', width, { fontScale });
+    const initial = screen.render();
+    assert.match(initial, /\$1,600.*to go.*\$2,400 of \$4,000 saved · 60%/);
+    assert.match(initial, /October 31, 2026.*4 months at this pace\./);
+    assert.doesNotMatch(initial, /sooner than|later than/);
+    assert.equal(initial.includes('viewBox="0 0 400 100"'), width / fontScale >= 380);
+    for (const [label, expected] of [
+      ['$800', /August 31, 2026.*2 months at this pace\. 2 months sooner than at \$400 a month/],
+      ['$200', /February 28, 2027.*8 months at this pace\. 4 months later than at \$400 a month/],
+      ['$400', /October 31, 2026.*4 months at this pace\./],
+    ]) {
+      screen.press(label);
+      const markup = screen.render();
+      assert.match(markup, expected);
+      assert.match(markup, /\$1,600.*to go.*\$2,400 of \$4,000 saved · 60%/);
+      assert.equal(screen.actions.get(label)['aria-pressed'], true);
+      assert.equal(['$200', '$400', '$800'].filter(key => screen.actions.get(key)['aria-pressed']).length, 1);
+    }
+  }
 });
 
 test('the web demo stays interactive and offers Exit while a saved sign-in is restoring', () => {

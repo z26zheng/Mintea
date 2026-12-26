@@ -296,6 +296,24 @@ test('default-closed iOS and Android show connection management without setup or
   }
 });
 
+test('only eligible native readers are directed to SimpleFIN in the browser', async () => {
+  for (const platform of ['ios', 'android']) for (const enabled of [true, false]) {
+    const app = harness(async () => ok({ ...status, enabled, connectionId: null }));
+    Object.assign(app.ui, { platform, nativeSimplefin: false });
+    app.render();
+    const guidance = /sign in to the same Mintea account in a browser\. In Import, choose Open SimpleFIN/;
+    assert.doesNotMatch(app.ui.text.join(' '), guidance);
+    app.press('Manage SimpleFIN connection');
+    app.render();
+    await app.settle();
+    const text = app.ui.text.join(' ');
+    assert.equal(guidance.test(text), enabled);
+    assert.match(text, /Use a statement file to import transactions on this device/);
+    assert.equal(app.ui.buttons.has('Connect SimpleFIN'), false);
+    assert.equal(app.ui.buttons.has('Preview transactions'), false);
+  }
+});
+
 test('boolean true opens the native flow and web stays subject to the service response', async () => {
   for (const [platform, nativeSimplefin, enabled] of [['ios', true, true], ['android', true, true], ['web', false, true], ['web', 'true', false]]) {
     const calls = [];

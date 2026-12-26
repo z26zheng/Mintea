@@ -53,14 +53,17 @@ const authDestinations = [
   '/reset-password?flow=recovery&attempt=signed-in.' + testAttempt,
   '/auth/email-change',
 ];
-const publishedReturns = authDestinations.flatMap((path) => {
-  const joiner = path.includes('?') ? '&' : '?';
-  return [path, path + joiner + 'code=mintea-static-check', path + joiner + 'error=access_denied'];
-}).concat([
+const legacyHomeReturns = [
   '/?code=mintea-static-check',
   '/?error=access_denied',
   '/?error_code=otp_expired',
   '/?error_description=mintea-static-check',
+];
+const publishedReturns = authDestinations.flatMap((path) => {
+  const joiner = path.includes('?') ? '&' : '?';
+  return [path, path + joiner + 'code=mintea-static-check', path + joiner + 'error=access_denied'];
+}).concat([
+  ...legacyHomeReturns,
   '/family/accept',
   '/sign-in',
   '/verify-mfa',
@@ -77,6 +80,11 @@ const publishedRevisionPages = [
   ...['/sign-in', '/verify-mfa', '/auth/callback', '/reset-password', '/auth/email-change',
     '/family/accept', '/link/oauth', PLAID_IOS_CALLBACK_PATH].map((path) => ({ path, file: 'index.html', privateReturn: true })),
   { path: deletionReviewPath, file: 'index.html' },
+];
+// Home returns share the built Home document. Vercel applies a separate
+// privacy rule for each query key, so probe each one on both live aliases.
+const promotionPages = [...publishedRevisionPages,
+  ...legacyHomeReturns.map((path) => ({ path, route: 'home', privateReturn: true })),
 ];
 const publishedAssetTypes = {
   script: { label: 'JavaScript', file: /^\/_expo\/static\/js\/web\/[\w.+-]+\.js$/, accept: 'text/javascript, application/javascript',
@@ -686,25 +694,27 @@ export async function checkPublishedWebRevision(revision, request = fetch, { man
   }
   const signal = AbortSignal.timeout(20_000);
   await Promise.all([canonicalMinteaOrigin, legacyMinteaOrigin].map(async (origin) => {
-    const byPage = await Promise.all(publishedRevisionPages.map(async ({ path, route, privateReturn }) => {
+    const byPage = await Promise.all(promotionPages.map(async ({ path, route, privateReturn }) => {
       const pageUrl = new URL(path, origin);
-      const page = pageUrl.host + path;
+      const pageKey = pageUrl.pathname;
+      const queryKey = pageUrl.searchParams.keys().next().value;
+      const page = pageUrl.host + pageKey + (queryKey ? ` (${queryKey})` : '');
       const { html, headers } = await readPublishedPage(pageUrl, page, request, signal);
       if (privateReturn && !privateReturnHeaders(headers)) {
         throw new Error(`The published ${page} return page must set Cache-Control no-store and Referrer-Policy no-referrer.`);
       }
       const { scripts, styles } = checkedWebRevisionAssets(html, pageUrl, page, revision);
-      if (manifest && JSON.stringify(webEntryManifest(scripts)) !== JSON.stringify(manifest.pages?.[path])) {
+      if (manifest && JSON.stringify(webEntryManifest(scripts)) !== JSON.stringify(manifest.pages?.[pageKey])) {
         throw new Error(`The published ${page} page does not match the verified prebuilt entry manifest.`);
       }
       if (route) {
         const fingerprint = publicPageFingerprint(html, route, page);
-        if (manifest && fingerprint !== manifest.publicPages?.[path]) {
+        if (manifest && fingerprint !== manifest.publicPages?.[pageKey]) {
           throw new Error(`The published ${page} page does not match the verified public page content.`);
         }
       }
       if (!manifest) return [...scripts, ...styles];
-      const expectedStyles = manifest.stylesheets?.[path];
+      const expectedStyles = manifest.stylesheets?.[pageKey];
       const stylesheetMismatch = `The published ${page} page does not match the verified prebuilt stylesheet manifest.`;
       if (!Array.isArray(expectedStyles) || expectedStyles.length !== styles.length) throw new Error(stylesheetMismatch);
       const verifiedStyles = styles.map((entry, index) => {

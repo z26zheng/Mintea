@@ -57,7 +57,7 @@ const hook = registerHooks({ resolve(specifier, context, nextResolve) {
   return nextResolve(context.parentURL === moduleUrl && specifier === '@mintea/core' ? helpers : specifier, context);
 } });
 const { readDevicePlanningValue, removeDevicePlanningValue, writeDevicePlanningValue } = await import(moduleUrl);
-const { preparePlanningForFamilyJoin, removeDevicePlans, usePlanningWorkspace } = await import(workspaceUrl);
+const { preparePlanningForFamilyJoin, rememberDevicePlanCleanup, removeDevicePlans, usePlanningWorkspace } = await import(workspaceUrl);
 hook.deregister();
 delete globalThis.minteaPlanDevice;
 
@@ -484,6 +484,46 @@ test('deleting an account clears plans even when a legacy copy was being loaded'
   await new Promise(setImmediate);
   releaseRead.resolve();
   await Promise.all([preparing, deleting]);
+  assert.equal(store.data.size, 0);
+});
+
+test('a remembered deletion scope clears only that reader’s legacy plans during an Auth-only resume', async () => {
+  const store = memory();
+  const household = 'eb33e23b-7ce4-4890-91fb-9510988f9551';
+  const legacyKey = 'mintea.plans.v1.auth-only-reader.' + household;
+  const unrelatedKey = 'mintea.plans.v1.other-reader.' + household;
+  store.data.set(legacyKey, 'legacy plan');
+  store.data.set(unrelatedKey, 'another reader’s legacy plan');
+  store.data.set('mintea.plans.v2.auth-only-reader', 'current plan');
+  native.platform = 'ios';
+  native.storage = store;
+
+  await rememberDevicePlanCleanup('auth-only-reader', household);
+  assert.equal(store.data.get(legacyKey), 'legacy plan');
+  await removeDevicePlans('auth-only-reader');
+  assert.deepEqual([...store.data], [[unrelatedKey, 'another reader’s legacy plan']]);
+});
+
+test('an unreadable cleanup marker still allows known plans to be removed and remaining cleanup to be retried', async () => {
+  const store = memory();
+  const prior = 'f7778205-f00e-4750-9abe-851b70ffa7f0';
+  const reader = 'cleanup-test';
+  const marker = 'mintea.plans.cleanup.' + reader;
+  const oldPlan = 'mintea.plans.v1.' + reader + '.' + prior;
+  native.platform = 'android';
+  native.storage = store;
+  await rememberDevicePlanCleanup(reader, prior);
+  store.data.set(oldPlan, 'older');
+  store.data.set('mintea.plans.v1.' + reader + '.current', 'legacy');
+  store.data.set('mintea.plans.v2.' + reader, 'current');
+  native.storage = { ...store, read: async (key) => {
+    if (key === marker) throw new Error('Temporarily unavailable');
+    return store.read(key);
+  } };
+  await assert.rejects(removeDevicePlans(reader, 'current'), /Temporarily unavailable/);
+  assert.deepEqual([...store.data], [[marker, prior], [oldPlan, 'older']]);
+  native.storage = store;
+  await removeDevicePlans(reader);
   assert.equal(store.data.size, 0);
 });
 

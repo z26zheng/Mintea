@@ -374,6 +374,10 @@ function ConnectionPanel({ client, scope, signal, isCurrent, disabled, onBusyCha
           ? 'You have a saved SimpleFIN connection in this household.'
           : 'You have no saved SimpleFIN connection in this household.'}</Text>
       ) : null}
+      {result?.enabled && !activityAllowed ? <Text className={detail}>
+        If you already subscribe to SimpleFIN Bridge, sign in to the same Mintea account in a browser.
+        In Import, choose Open SimpleFIN to connect or preview transactions.
+      </Text> : null}
       {result && !activityAllowed ? <Text className={detail}>Use a statement file to import transactions on this device.</Text> : null}
       {activityAllowed && result?.enabled && !destinationsReady ? (
         destinations.state === 'unavailable' ? <ErrorNotice message="Could not verify destination accounts."

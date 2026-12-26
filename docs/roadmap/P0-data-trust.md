@@ -338,7 +338,12 @@ out again** retries the local exit. **Retry account switch** opens the
 blank sign-in form after successful removal. Sign in again to return
 to the same household. Preserve the original route for a Family invitation or
 password reset. Browser startup clears authentication response fields before
-the router captures its initial address.
+the router captures its initial address. When an older link returns to
+Home and fails, Welcome offers **Try signing in** or **Request a new
+reset link** without displaying the original address or provider error.
+An existing session stays signed in. Recovery then offers **Review
+reset options** for the current account. A pending sign-out keeps
+Welcome covered until the local result is known.
 
 The new form clears the previous email, password, notices and link errors.
 Only the tab that chose **Switch account** asks for a different account.

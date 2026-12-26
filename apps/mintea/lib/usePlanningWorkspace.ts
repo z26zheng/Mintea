@@ -64,6 +64,8 @@ function readGoal(value: unknown): value is SavingsGoal {
 const planningKey = (userId?: string) => ['personal-plans', userId] as const;
 const personalStorageKey = (userId: string) => `mintea.plans.v2.${userId}`;
 const oldStorageKey = (userId: string, householdId: string) => `mintea.plans.v1.${userId}.${householdId}`;
+const pendingCleanupKey = (userId: string) => `mintea.plans.cleanup.${userId}`;
+const householdIdPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const deviceOperations = new Map<string, Promise<void>>();
 const deletedPlanOwners = new Set<string>();
 
@@ -78,14 +80,36 @@ function inDevicePlanOrder<T>(userId: string, operation: () => Promise<T>): Prom
   return result;
 }
 
+export async function rememberDevicePlanCleanup(userId: string, householdId: string) {
+  if (Platform.OS === 'web' || !householdIdPattern.test(householdId)) return;
+  await inDevicePlanOrder(userId, async () => {
+    if (!deletedPlanOwners.has(userId)) await deviceStorage.write(pendingCleanupKey(userId), householdId);
+  });
+}
+
 export async function removeDevicePlans(userId: string, householdId?: string) {
   if (Platform.OS === 'web') return;
   // A mutation queued by the deleted account must never recreate these plans.
   deletedPlanOwners.add(userId);
-  await inDevicePlanOrder(userId, () => Promise.all([
-    removeDevicePlanningValue(deviceStorage, personalStorageKey(userId)),
-    ...(householdId ? [deviceStorage.remove(oldStorageKey(userId, householdId))] : []),
-  ]));
+  await inDevicePlanOrder(userId, async () => {
+    const cleanup = pendingCleanupKey(userId);
+    // A damaged marker must not prevent removal of the keys we already know.
+    // Retain it if a read or removal failed so the device can retry cleanup.
+    const [remembered] = await Promise.allSettled([deviceStorage.read(cleanup)]);
+    const households = new Set<string>();
+    if (householdId) households.add(householdId);
+    if (remembered.status === 'fulfilled' && remembered.value && householdIdPattern.test(remembered.value)) {
+      households.add(remembered.value);
+    }
+    const removals = await Promise.allSettled([
+      removeDevicePlanningValue(deviceStorage, personalStorageKey(userId)),
+      ...[...households].map((id) => deviceStorage.remove(oldStorageKey(userId, id))),
+    ]);
+    if (remembered.status === 'rejected') throw remembered.reason;
+    const failure = removals.find((item) => item.status === 'rejected');
+    if (failure) throw failure.reason;
+    await deviceStorage.remove(cleanup);
+  });
 }
 
 async function loadWorkspace(userId: string, householdId: string, migrate = true): Promise<PlanningWorkspace> {

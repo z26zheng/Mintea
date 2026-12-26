@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import {
   changeSampleCategory, createSampleEdits, sampleAccounts, sampleBills, sampleBillSummary, sampleCashFlow, sampleContribution, sampleDate, sampleGoal, sampleHistory,
-  sampleRows, sampleSpending, sampleStart, sampleSummary, sampleBudgetGroups, samplePurchase,
+  sampleRows, sampleSpending, sampleStart, sampleSummary, sampleBudgetGroups, samplePurchase, sampleContributions, samplePace,
   sampleStoryEdits, sampleStoryLink, toggleSampleBill,
 } from '../apps/mintea/lib/sample.ts';
 import { budgetTotal } from '../packages/core/src/domain/budget.ts';
@@ -70,7 +70,11 @@ test('demo goals and calendar use the visible sample date', () => {
   for (const input of [undefined, '-100', '80000x', '90000', ['80000']]) {
     assert.equal(sampleContribution(input), 40_000);
   }
-  assert.deepEqual([20_000,40_000,80_000].map((monthlyCents) =>
+  assert.deepEqual(sampleContributions, [20_000, 40_000, 80_000]);
+  assert.equal(samplePace(null, 4, '$400'), '');
+  assert.equal(samplePace(1, 2, '$400'), '1 month at this pace. 1 month sooner than at $400 a month.');
+  assert.equal(samplePace(3, 2, '$400'), '3 months at this pace. 1 month later than at $400 a month.');
+  assert.deepEqual(sampleContributions.map((monthlyCents) =>
     estimateSavingsGoal({ ...sampleGoal, monthlyCents }, sampleDate).completionDate),
     ['2027-02-28','2026-10-31','2026-08-31']);
   const lastDay = addBillDays(sampleDate, 29);
@@ -134,7 +138,7 @@ test('landing decisions carry into the fictional household and the visible categ
 
 test('demo holds edits in memory and contains no database, storage or bank action', async () => {
   for (const file of ['lib/sample.ts', 'lib/sampleBudget.ts', 'lib/samplePreviewNavigation.ts', 'app/preview.tsx', 'app/preview.native.tsx',
-    'components/sample/NativeSampleHousehold.tsx', 'components/sample/SampleBillCalendar.tsx', 'components/BillCalendar.tsx',
+    'components/sample/LisbonSkyline.web.tsx', 'components/sample/NativeSampleHousehold.tsx', 'components/sample/SampleBillCalendar.tsx', 'components/BillCalendar.tsx',
     'components/landing/LandingPage.tsx', 'components/sample/SampleBalanceCard.tsx',
     'components/landing/LandingPage.web.tsx', 'components/landing/MoneyStories.web.tsx', 'components/landing/HowItWorks.web.tsx']) {
     const text = await readFile(new URL('../apps/mintea/' + file, import.meta.url), 'utf-8');
