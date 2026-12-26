@@ -2932,10 +2932,70 @@ test('a remounted welcome page only restores the initiating link on the same bro
   assert.equal(restored.length, 1);
 });
 
+test('Back to a remounted Welcome story restores its example and the exact demo link before the fragment fallback', () => {
+  const { MoneyStories } = loadRoute('components/landing/MoneyStories.web.tsx', {
+    '../sample/LisbonSkyline.web': lisbonSkyline, './LandingLink.web': landingLink,
+    '@mintea/core': { ...budget, ...money, ...planning, ...dates }, '../../lib/sample': sample,
+  });
+  const frames = [];
+  const effects = [];
+  const window = { location: { hash: '#features' }, history: { state: { id: 'welcome' } } };
+  const document = { body: {}, visibilityState: 'visible', querySelectorAll: () => [], getElementById: () => fragment };
+  class Control {
+    constructor(href = null) { this.href = href; this.isConnected = true; this.ownerDocument = document; }
+    closest(selector) { return this.href && selector.includes('a[data-landing-preview]') ? this : null; }
+    getAttribute(name) { return name === 'href' ? this.href : null; }
+    getClientRects() { return [{}]; }
+    focus() { document.activeElement = this; }
+    scrollIntoView(options) { this.scroll = options; }
+  }
+  const fragment = new Control();
+  document.defaultView = { HTMLElement: Control, getComputedStyle: () => ({ visibility: 'visible' }) };
+  let focus;
+  const LandingPage = loadLanding({ react: {
+    ...require('react'), useRef: (current) => ({ current }), useCallback: (callback) => callback,
+    useEffect: (effect) => effects.push(effect),
+  }, 'expo-router': { useFocusEffect: (effect) => { focus = effect; } }, './MoneyStories.web': { Arrow: empty, MoneyStories } }, {
+    Element: Control, window, document, requestAnimationFrame: (run) => frames.push(run), cancelAnimationFrame: empty,
+  });
+  const launchHref = '/preview?section=goal&basket=1&paid=music&monthly=80000';
+  for (const [entry, linkPresent] of [['welcome', true], ['welcome', false], ['unrelated', true]]) {
+    const original = new Control(launchHref);
+    window.history.state.id = 'welcome';
+    const before = LandingPage({});
+    before.props.onClickCapture();
+    window.history.state.id = 'preview';
+    before.props.onClick({ defaultPrevented: true, target: original, currentTarget: { querySelectorAll: () => [original] } });
+    original.isConnected = false;
+
+    window.history.state.id = entry;
+    effects.length = 0;
+    document.activeElement = document.body;
+    const landing = LandingPage({});
+    const story = renderToStaticMarkup(findElement(landing, MoneyStories));
+    const href = /<a href="([^"]+)" class="mt-story-link"/.exec(story)?.[1]?.replaceAll('&amp;', '&');
+    const restored = new Control(href);
+    landing.props.ref.current = { querySelectorAll: () => linkPresent ? [restored] : [] };
+    focus();
+    for (const effect of effects.splice(0)) effect();
+    for (const run of frames.splice(0)) run();
+
+    if (entry === 'welcome') {
+      assert.equal(href, launchHref);
+      assert.match(story, /2 months.*2026-08-31/);
+    } else {
+      assert.equal(href, '/preview?section=budget');
+    }
+    const focused = entry === 'welcome' && linkPresent ? restored : fragment;
+    assert.equal(document.activeElement, focused);
+    assert.equal(focused.scroll?.behavior, 'instant');
+  }
+});
+
 test('Welcome returns focus to a visible link for the same route and account action', () => {
   const frames = [];
   const document = { visibilityState: 'visible', body: {}, querySelectorAll: () => [] };
-  const window = { history: { state: { id: 'welcome' } } };
+  const window = { location: { hash: '' }, history: { state: { id: 'welcome' } } };
   let onFocus;
   class Anchor {
     constructor(href, { kind = 'account', action = null, hidden = false } = {}) {
@@ -3362,6 +3422,7 @@ test('landing what-if results expose the same cents and goal dates that the samp
     '../sample/LisbonSkyline.web': lisbonSkyline,
     './LandingLink.web': landingLink,
     react: {
+      useMemo: (compute) => compute(),
       useState(initial) {
         const index = slot++;
         states[index] ??= typeof initial === 'function' ? initial() : initial;

@@ -1,9 +1,9 @@
 import { LisbonSkyline } from '../sample/LisbonSkyline.web';
-import { useState, type Dispatch, type SetStateAction } from 'react';
+import { useMemo, useState, type Dispatch, type SetStateAction } from 'react';
 import { budgetTotal, estimateSavingsGoal, formatFullDate, formatMoney, formatShortDate } from '@mintea/core';
 import {
   createSampleEdits, sampleBills, sampleBillSummary, sampleBudgetGroups, sampleContributions, sampleDate, sampleGoal, samplePurchase,
-  sampleRows, sampleSpending, sampleStoryLink, toggleSampleBill, type SampleEdits, type SampleStory,
+  sampleRows, sampleSpending, sampleStoryEdits, sampleStoryLink, toggleSampleBill, type SampleEdits, type SampleStory,
 } from '../../lib/sample';
 import { LandingLink } from './LandingLink.web';
 
@@ -142,9 +142,19 @@ function GoalExample({ edits, onChange }: ExampleProps) {
   );
 }
 
-export function MoneyStories() {
-  const [story, choose] = useState(stories[0]!);
-  const [edits, change] = useState(() => createSampleEdits());
+export function MoneyStories({ returnHref }: { returnHref?: string | undefined } = {}) {
+  const restored = useMemo(() => {
+    const [path, query] = returnHref?.split('?') ?? [];
+    if (path !== '/preview') return null;
+    const params = new URLSearchParams(query);
+    const section = params.get('section');
+    const story = stories.find(({ key }) => key === section);
+    if (!story) return null;
+    const edits = sampleStoryEdits({ section, basket: params.get('basket'), paid: params.get('paid'), monthly: params.get('monthly') });
+    return { story, edits };
+  }, [returnHref]);
+  const [story, choose] = useState(restored?.story ?? stories[0]!);
+  const [edits, change] = useState(() => restored?.edits ?? createSampleEdits());
   const Example = story.key === 'budget' ? BudgetExample : story.key === 'bills' ? BillsExample : GoalExample;
   return (
     <section className="mt-stories" id="features" tabIndex={-1} aria-labelledby="features-title">

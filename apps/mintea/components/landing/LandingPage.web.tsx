@@ -323,6 +323,14 @@ type ReturnLink = { href: string; action: string | null; position: number };
 // Browser Back can remount Welcome. Store the link details for that entry.
 let pendingReturn: { entry: string; link: ReturnLink } | undefined;
 
+function focusLandingFragment() {
+  const section = window.location.hash.slice(1);
+  if (!['top', 'features', 'how', 'questions', 'main-content', 'about'].includes(section)) return;
+  const target = document.getElementById(section);
+  target?.focus({ preventScroll: true });
+  target?.scrollIntoView({ behavior: 'instant', block: 'start' });
+}
+
 export function LandingPage({ configured = true, isAuthenticated = false, interruptedSignOut = false, authPending = false, failedHomeLink }: {
   configured?: boolean; isAuthenticated?: boolean; interruptedSignOut?: boolean; authPending?: boolean;
   failedHomeLink?: 'sign-in' | 'recovery' | null;
@@ -332,6 +340,8 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
   const focusedRouteLink = useRef<HTMLAnchorElement | null>(null);
   const originEntry = useRef<string | null>(null);
   const routeOpener = useRef<{ node: HTMLAnchorElement; link: ReturnLink } | null>(null);
+  const historyEntry = typeof window === 'undefined' ? undefined : window.history?.state?.id;
+  const initialReturn = useRef(pendingReturn?.entry === historyEntry ? pendingReturn : undefined);
   useFocusEffect(useCallback(() => {
     const target = routeOpener.current;
     routeOpener.current = null;
@@ -349,18 +359,15 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
       // A narrower layout can hide the header link. Find a visible link for
       // the same action, including when two account actions share a URL.
       const fallback = () => links.find((node) => matches(node) && node.getClientRects().length > 0) ?? null;
-      focusReturnedControl({ opener: matches(exact) ? exact : null, fallback }, document);
+      const restored = focusReturnedControl({ opener: matches(exact) ? exact : null, fallback }, document);
+      if (restored === 'wait' && initialReturn.current?.link === link) focusLandingFragment();
     });
     return () => cancelAnimationFrame(frame);
   }, []));
-  // On a direct visit the SPA resolves the session before mounting the
-  // landing sections. The browser's initial fragment jump may already have run.
+  // On direct visits the initial fragment jump can run before the sections mount.
+  // When returning from a route, give its opener priority over the fragment.
   useEffect(() => {
-    const section = window.location.hash.slice(1);
-    if (!['top', 'features', 'how', 'questions', 'main-content', 'about'].includes(section)) return;
-    const target = document.getElementById(section);
-    target?.focus({ preventScroll: true });
-    target?.scrollIntoView({ behavior: 'instant', block: 'start' });
+    if (!initialReturn.current) focusLandingFragment();
   }, []);
   const showAccountActions = configured && !authPending;
   const signedIn = showAccountActions && isAuthenticated;
@@ -499,7 +506,7 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
           </div>
           {resumeExit ? null : <BalanceStory />}
         </section>
-        {resumeExit ? null : <><MoneyStories /><HowItWorks /></>}
+        {resumeExit ? null : <><MoneyStories returnHref={initialReturn.current?.link.href} /><HowItWorks /></>}
         <section className="mt-shell mt-faq" id="questions" tabIndex={-1} aria-labelledby="faq-title">
           <h2 id="faq-title">Common questions.</h2>
           <div>
