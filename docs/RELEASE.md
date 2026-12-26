@@ -732,8 +732,11 @@ node scripts/check-client-export.mjs production-web-revision "$APPROVED_REVISION
 The check reads the pages anonymously on `mintea-ai.app` and
 `mintea-seven.vercel.app`. Each page must serve the selected revision directly.
 Sign-in, recovery, Family and bank return paths require `Cache-Control: no-store`
-and `Referrer-Policy: no-referrer`. The standalone command checks the scripts
-against their declared integrity values and confirms the stylesheets load.
+and `Referrer-Policy: no-referrer`. The probe requests Home with each of
+`code`, `error`, `error_code` and `error_description` separately. It uses
+fictional query values, verifies each response against the Home entry
+and checks the same privacy headers. The standalone command checks the
+scripts against their declared integrity values and confirms the stylesheets load.
 CI also compares the script and stylesheet paths, full file digests and
 public page content with the verified build. If
 either host fails the check, inspect both aliases and the live backend

@@ -32,6 +32,8 @@ const publicRoutes = {
 const returns = ['/sign-in', '/verify-mfa', '/auth/callback', '/reset-password', '/auth/email-change',
   '/family/accept', '/link/oauth', '/link/ios'];
 const pages = [...Object.keys(publicRoutes), ...returns, '/security/delete-account'];
+const homeReturns = ['/?code=mintea-static-check', '/?error=access_denied', '/?error_code=otp_expired',
+  '/?error_description=mintea-static-check'];
 
 function pageDocument(path, template = stamped, contact = false) {
   const resource = publicRoutes[path];
@@ -160,7 +162,7 @@ test('the build checker can emit a manifest and keeps its original standalone ou
 
 test('the public probe checks public and SPA pages and downloads each entry and stylesheet once per host', async (t) => {
   const verifiedManifest = checkBuiltWebRevision(writeExport(t), { GITHUB_SHA: revision });
-  const pageUrls = origins.flatMap((origin) => pages.map((path) => origin + path));
+  const pageUrls = origins.flatMap((origin) => [...pages, ...homeReturns].map((path) => origin + path));
   const assetUrls = origins.flatMap((origin) => [origin + entryPath, origin + stylesheetPath]);
   const calls = [];
   await checkPublishedWebRevision(revision, async (url, options) => {
@@ -192,6 +194,30 @@ test('both aliases keep sign-in, recovery and bank returns private after promoti
       if (url === host + path) response.headers.delete(missing);
       return response;
     }), { message: `The published ${new URL(host).host + path} return page must set Cache-Control no-store and Referrer-Policy no-referrer.` });
+  }
+});
+
+test('legacy Home return queries on both hosts retain private headers and the verified Home page', async (t) => {
+  const manifest = checkBuiltWebRevision(writeExport(t), { GITHUB_SHA: revision });
+  for (const origin of origins) {
+    for (const path of homeReturns) {
+      const key = new URL(path, origin).searchParams.keys().next().value;
+      for (const missing of ['cache-control', 'referrer-policy']) {
+        await assert.rejects(checkPublishedWebRevision(revision, async (url) => {
+          if (url.endsWith(entryPath)) return javascript(entry);
+          if (url.endsWith(stylesheetPath)) return stylesheet();
+          const response = html(pageDocument(new URL(url).pathname));
+          if (url === origin + path) response.headers.delete(missing);
+          return response;
+        }, { manifest }), { message: `The published ${new URL(origin).host}/ (${key}) return page must set Cache-Control no-store and Referrer-Policy no-referrer.` });
+      }
+    }
+    await assert.rejects(checkPublishedWebRevision(revision, async (url) => {
+      if (url.endsWith(entryPath)) return javascript(entry);
+      if (url.endsWith(stylesheetPath)) return stylesheet();
+      const path = new URL(url).pathname;
+      return html(pageDocument(path, stamped, url === origin + homeReturns[0]));
+    }, { manifest }), /does not match the verified public page content/);
   }
 });
 
