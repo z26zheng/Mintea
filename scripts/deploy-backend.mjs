@@ -1354,18 +1354,17 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
     console.log('Waiting for old Edge requests to finish.');
     await wait(drainMs);
     if (!await paused()) throw new DeploymentError('A legacy Edge handler changed during the drain. This attempt did not apply any migrations.');
-    if (initial) {
-      await checkMain();
-      run(['db', 'query', '--linked', '--file', 'scripts/release/hold-writes.sql']);
-    }
   }
-  // The first worker drain takes several minutes. Refuse to apply a different
-  // plan than the one that passed the dry run, including on a partial retry.
+  // Recheck the plan after the drain and before installing the write hold.
   const current = checkMigrationHistory(run);
   if (current.legacy !== state.plan.legacy || current.count !== state.plan.count) {
     throw new DeploymentError('The migration history changed after the dry run. Recheck the deployment.');
   }
   await checkMain();
+  if (initial) {
+    run(['db', 'query', '--linked', '--file', 'scripts/release/hold-writes.sql']);
+    await checkMain();
+  }
   pushMigrations(run, current, false);
   const applied = checkMigrationHistory(run);
   if (!applied.complete || applied.legacy !== current.legacy) {

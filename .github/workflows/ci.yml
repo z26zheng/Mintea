@@ -215,6 +215,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
@@ -262,6 +264,11 @@ jobs:
           sh scripts/check-current-main.sh
           npx --yes "vercel@$VERCEL_CLI_VERSION" deploy --prebuilt --prod \
             --token="$vercel_token"
+
+      - name: Verify both production web hosts
+        if: success() && steps.creds.outputs.ready == 'true'
+        timeout-minutes: 2
+        run: node scripts/verify-published-web.mjs "$GITHUB_SHA"
 
   deploy-functions:
     name: Deploy Supabase backend

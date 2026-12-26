@@ -7,6 +7,7 @@ import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { checkBuiltWebRevision, checkPublishedWebRevision, stampWebRelease } from '../scripts/check-client-export.mjs';
+import { verifyPublishedWeb } from '../scripts/verify-published-web.mjs';
 
 const revision = 'a'.repeat(40);
 const previous = 'b'.repeat(40);
@@ -151,4 +152,78 @@ test('the public probe rejects redirects, foreign entries and nonexecuting revis
   const inert = `<template><script ${marker} src="${entryPath}"></script></template>`;
   await assert.rejects(checkPublishedWebRevision(revision, async () => html(index.replace('</body>', inert + '</body>'))),
     /does not declare the approved revision/);
+});
+
+test('production alias verification retries a propagation delay and stops once both hosts verify', async () => {
+  let probes = 0;
+  const waits = [];
+  const verified = await verifyPublishedWeb(revision, {
+    currentMain: () => revision,
+    check: async (expected) => {
+      assert.equal(expected, revision);
+      if (++probes === 1) throw new Error('The legacy alias still serves the previous revision.');
+    },
+    wait: async (ms) => { waits.push(ms); }, log: () => {},
+  });
+  assert.equal(verified, true);
+  assert.equal(probes, 2);
+  assert.deepEqual(waits, [5_000]);
+});
+
+test('production alias verification fails after a bounded number of attempts and reports the last mismatch', async () => {
+  const waits = [];
+  let probes = 0;
+  await assert.rejects(verifyPublishedWeb(revision, {
+    currentMain: () => revision,
+    check: async () => { throw new Error(`The legacy alias revision mismatched on attempt ${++probes}.`); },
+    wait: async (ms) => { waits.push(ms); }, log: () => {},
+  }), /failed after 3 attempts.*mismatched on attempt 3/);
+  assert.equal(probes, 3);
+  assert.deepEqual(waits, [5_000, 5_000]);
+});
+
+test('production alias verification reports supersession before probing, during a probe, and during a wait', async () => {
+  for (const { revisions, fail, expectedProbes, expectedWaits } of [
+    { revisions: [previous], fail: false, expectedProbes: 0, expectedWaits: 0 },
+    { revisions: [revision, previous], fail: false, expectedProbes: 1, expectedWaits: 0 },
+    { revisions: [revision, previous], fail: true, expectedProbes: 1, expectedWaits: 0 },
+    { revisions: [revision, revision, previous], fail: true, expectedProbes: 1, expectedWaits: 1 },
+  ]) {
+    let probes = 0;
+    let waits = 0;
+    const verified = await verifyPublishedWeb(revision, {
+      currentMain: () => {
+        assert.ok(revisions.length);
+        return revisions.shift();
+      },
+      check: async () => {
+        probes++;
+        if (fail) throw new Error('The alias is being promoted.');
+      },
+      wait: async () => { waits++; }, log: () => {},
+    });
+    assert.equal(verified, false);
+    assert.equal(probes, expectedProbes);
+    assert.equal(waits, expectedWaits);
+    assert.deepEqual(revisions, []);
+  }
+});
+
+test('production alias verification requires a valid approved revision and a reachable Git remote', async () => {
+  await assert.rejects(verifyPublishedWeb('main', { currentMain: assert.fail }), /approved full Git SHA/);
+  await assert.rejects(verifyPublishedWeb(revision, {
+    currentMain: () => { throw new Error('Could not verify the current main revision on origin.'); }, check: assert.fail,
+  }), /Could not verify the current main revision/);
+});
+
+test('production alias verification is a separate post-deploy step without service credentials', () => {
+  const workflow = readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8');
+  const deploy = workflow.split('\n  deploy:\n')[1].split('\n  deploy-functions:\n')[0];
+  const [publish, verify] = deploy.split('\n      - name: Verify both production web hosts\n');
+  assert.match(publish, /persist-credentials: false/);
+  assert.match(publish, /deploy --prebuilt --prod/);
+  assert.match(verify, /if: success\(\) && steps\.creds\.outputs\.ready == 'true'/);
+  assert.match(verify, /timeout-minutes: 2/);
+  assert.match(verify, /node scripts\/verify-published-web\.mjs "\$GITHUB_SHA"/);
+  assert.doesNotMatch(verify, /\benv:|secrets\.|--token|vercel.*deploy/);
 });

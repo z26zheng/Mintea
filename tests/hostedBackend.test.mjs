@@ -180,6 +180,56 @@ test('a Family incompatibility stops the initial deployment before the migration
   assert.doesNotMatch(output.join(' '), /private|test-only/);
 });
 
+test('the initial Family rollout rechecks history and main before holding writes, then checks main again before pushing', async () => {
+  const revision = 'a'.repeat(40);
+  const staleMain = 'The deployment checkout is no longer the current main revision.';
+  for (const { failure, message, held } of [
+    { failure: 'history changed', message: 'The migration history changed after the dry run. Recheck the deployment.', held: false },
+    { failure: 'history unavailable', message: 'Fixture could not read the migration history.', held: false },
+    { failure: 'main moved before hold', message: staleMain, held: false },
+    { failure: 'main moved after hold', message: staleMain, held: true },
+  ]) {
+    const steps = [];
+    let historyReads = 0;
+    const run = (args) => {
+      const sql = args.at(-1);
+      if (args[0] === 'link') return '';
+      if (sql === historyCatalogSql) return JSON.stringify([preview]);
+      if (sql === legacyBridgeCatalogSql) return JSON.stringify([bridgeReady]);
+      if (sql.includes('json_agg(version')) {
+        if (++historyReads === 1) return JSON.stringify([{ versions: mixed }]);
+        steps.push('recheck history');
+        if (failure === 'history unavailable') throw new Error(message);
+        const versions = failure === 'history changed' ? completed.slice(0, mixed.length + 1) : mixed;
+        return JSON.stringify([{ versions }]);
+      }
+      if (sql.includes('postgres_17_or_later')) return JSON.stringify([state]);
+      if (args[0] === 'db' && args[1] === 'push') {
+        assert.ok(args.includes('--dry-run'), 'No migration push after a failed check');
+        steps.push('dry run');
+      } else if (args[0] === 'functions') {
+        assert.ok(args.includes('plaid-webhook'), 'Only the legacy pause should deploy');
+        steps.push('pause');
+      } else if (args.includes('--file')) {
+        assert.equal(sql, 'scripts/release/hold-writes.sql');
+        steps.push('hold writes');
+      } else assert.fail('Unexpected rollout command: ' + args.slice(0, 2).join(' '));
+      return '';
+    };
+    const checkMain = () => {
+      if ((failure === 'main moved before hold' && historyReads === 2) ||
+          (failure === 'main moved after hold' && steps.includes('hold writes'))) throw new Error(staleMain);
+    };
+    await assert.rejects(deployBackend({
+      run, checkMain, env: { GITHUB_SHA: revision, MINTEA_RECOVERY_REVISION: revision },
+      check: async () => { steps.push('verify pause'); return true; },
+      wait: async (ms) => { steps.push(ms); },
+    }), { message });
+    assert.deepEqual(steps, ['dry run', 'pause', 'verify pause', 420000, 'verify pause', 'recheck history',
+      ...(held ? ['hold writes'] : [])], failure);
+  }
+});
+
 test('the linked dry run and push see only guarded history markers and clean up on errors', () => {
   for (const dryRun of [true, false]) {
     const canonical = [];

@@ -200,8 +200,14 @@ restore a hosted project or prove a production recovery point exists.
    and check the same endpoints again before changing the database. A response
    served from another region fails the check.
 4. The original installation's [temporary write guard](../scripts/release/hold-writes.sql)
-   blocks old client and service writes to the existing application tables, including
-   writes through security-definer functions. A blocked write returns
+   starts after the second maintenance check, a fresh read of the hosted
+   migration history and a check of the current main revision. If those checks
+   fail, the run stops before installing a new guard. Any endpoints still paused
+   remain in maintenance. An earlier run may already have installed the guard.
+   The job checks main again immediately before pushing migrations.
+
+   The guard blocks old client and service writes to the existing application
+   tables, including writes through security-definer functions. A blocked write returns
    `PT503`. The migration session remains able to write. This prevents a
    worker using household-wide merchant matching or old removal behavior
    from updating account-scoped records. Keep the guard through the interim
@@ -672,9 +678,14 @@ restore a hosted project or prove a production recovery point exists.
 
 ### Verify the published web revision
 
-After Vercel promotes the approved revision, use a checkout with the project
-dependencies installed. Set `APPROVED_REVISION` to the full Git SHA selected
-for this release. Use the same revision for the backend and both web hosts.
+After Vercel promotes the approved revision, CI checks both production hosts
+in a separate step. The step allows up to three probes with five seconds
+between attempts and has a two-minute limit. It checks remote main before and
+after each probe. If main advances, the step reports that verification was
+superseded. Verify the release for the current main revision.
+
+To check independently, use a checkout with the project dependencies installed.
+Set `APPROVED_REVISION` to the full Git SHA shared by the backend and both web hosts.
 
 ```sh
 node scripts/check-client-export.mjs production-web-revision "$APPROVED_REVISION"
@@ -1490,11 +1501,13 @@ consent. Follow the [delivery checklist](roadmap/P11-notifications.md).
   held receipt. A local Item deletion fences later attachment and leaves
   provider revocation unconfirmed. Unknown outcomes retain their evidence.
   Escrow revocation requires operator review and has no scheduled cleanup.
-- **After worker verification**, if publication timed out,
-  rebuild the same approved web revision. Confirm the served
-  client uses the correct project before asking people to reload. Reopen
-  old reviews, especially duplicate account merges. A stale confirmation
-  must fail.
+- **After worker verification**, a production web verification failure can
+  follow a successful deployment. Run the [independent alias check](#verify-the-published-web-revision)
+  again. If either alias still serves an older revision, correct it in Vercel
+  for the verified production deployment. If that deployment is unavailable,
+  rebuild the approved web revision through the web release checks. Confirm
+  both hosts and the intended project before asking people to reload. Reopen
+  old reviews, especially duplicate account merges. A stale confirmation must fail.
 - Reconcile pending bank updates from the latest committed cursor. Check
   missed schedules and delivery records before retrying external actions.
   Follow the [connection checks](roadmap/P8-connectivity.md) and the
