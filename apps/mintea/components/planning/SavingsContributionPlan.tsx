@@ -96,7 +96,7 @@ export function SavingsContributionPlan({ goal, revision, today, active, visible
   const dueAttempt = useRef(0);
   const savingNow = useRef(false);
   const checkingNow = useRef(false);
-  const returnFromCheck = useRef(false);
+  const returnFromCheck = useRef<ReviewScope>(null);
   const [review, setReview] = useState<Review>();
   const [, refreshHistoryTime] = useState(0);
   const [planDraft, setPlanDraft] = useState<PlanDraft>();
@@ -212,15 +212,22 @@ export function SavingsContributionPlan({ goal, revision, today, active, visible
   const dueDate = plan?.nextDueOn;
   const due = Boolean(!linked && dueDate && plan && plan.dueCount > 0);
 
-  // When a verified check retires the focused retry button, keep the
-  // keyboard at this goal. Never override a reader who moved elsewhere.
+  // A verified refresh can remove the due action or the retry button.
+  // Restore focus only while this goal is visible and focus is otherwise lost.
   useLayoutEffect(() => {
-    if (!returnFromCheck.current || needsCheck || checking) return;
-    returnFromCheck.current = false;
-    if (!blocked && document.activeElement === document.body) {
+    const expected = returnFromCheck.current;
+    if (!expected || needsCheck || checking) return;
+    const latest = currentReader(expected);
+    if (!latest?.canUsePlan || !latest.scope || !sameCalendar(expected, latest.scope)) {
+      returnFromCheck.current = null;
+      return;
+    }
+    if (blocked) return;
+    returnFromCheck.current = null;
+    if (document.visibilityState === 'visible' && document.activeElement === document.body) {
       (due ? reviewTrigger : manageTrigger).current?.focus();
     }
-  }, [blocked, checking, due, needsCheck]);
+  });
 
   async function refresh(returnToReview = false) {
     const expected = live.current?.scope;
@@ -249,7 +256,7 @@ export function SavingsContributionPlan({ goal, revision, today, active, visible
       }, planReadFailed, 20_000);
       if (currentReader(expected)) {
         returnFromCheck.current = typeof document !== 'undefined' && (returnToReview ||
-          (!!checkTrigger.current && document.activeElement === (checkTrigger.current as unknown)));
+          (!!checkTrigger.current && document.activeElement === (checkTrigger.current as unknown))) ? expected : null;
         setNeedsCheck(false);
         setError('');
       }
@@ -301,7 +308,7 @@ export function SavingsContributionPlan({ goal, revision, today, active, visible
       }
       setReview(undefined);
       setNeedsCheck(true);
-      await refresh();
+      await refresh(true);
     } catch (cause) {
       if (!currentReader(selected.scope)) return;
       const code = cause && typeof cause === 'object' && 'code' in cause ? cause.code : null;
@@ -310,7 +317,7 @@ export function SavingsContributionPlan({ goal, revision, today, active, visible
       if (code === 'MT410' && change.kind === 'due' && change.occurrence.record) {
         const { amountCents, dueOn } = change.occurrence;
         setNotice({ message: `The ${formatMoney(amountCents)} contribution for ${formatFullDate(dueOn)} was already undone. The planned date stays resolved.` });
-        await refresh();
+        await refresh(true);
       } else {
         setError(code === '40001' || code === '22023' || code === '42501' || code === '55000'
           ? (cause as Error).message : writeUnconfirmed);

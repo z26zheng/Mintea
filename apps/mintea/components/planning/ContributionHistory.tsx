@@ -127,6 +127,14 @@ function Entries({ id, name, revision, correction, toggle }: {
       <Text className="text-xs leading-5 text-ink-500 dark:text-ink-400">
         {history.data.length ? 'Starting amounts, edits and linked balances are separate.' : 'No contributions recorded yet.'}
       </Text>
+      {history.data[0]?.datesUnavailable ? (
+        <View className="items-start gap-1">
+          <Text accessibilityLiveRegion="polite" aria-live="polite" className="text-sm text-ink-700 dark:text-ink-200">
+            {reviewed ? 'Couldn’t verify planned dates. Undo is paused.' : 'Couldn’t verify planned dates.'}
+          </Text>
+          {!unresolved ? <Button label="Retry planned dates" variant="ghost" onPress={() => { void history.refetch(); }} /> : null}
+        </View>
+      ) : null}
       {stillRecorded && reviewed ? (
         <View className="items-start gap-1">
           <Text accessibilityLiveRegion="polite" aria-live="polite" className="text-sm text-ink-800 dark:text-ink-200">

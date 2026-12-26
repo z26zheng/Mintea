@@ -61,7 +61,12 @@ function screen(name, limitStore, platform = 'web') {
   const nextLayouts = new Map();
   const limitControls = new Map();
   const focusEvents = [];
-  const document = { body: {}, activeElement: null, visibilityState: 'visible' };
+  const document = Object.assign(new EventTarget(), { body: {}, activeElement: null, visibilityState: 'visible' });
+  const appStateListeners = new Set();
+  const appState = { currentState: 'active', addEventListener(_event, listener) {
+    appStateListeners.add(listener);
+    return { remove: () => appStateListeners.delete(listener) };
+  } };
   let mountedControls = new Map();
   let nextControls = new Map();
   document.activeElement = document.body;
@@ -132,7 +137,7 @@ function screen(name, limitStore, platform = 'web') {
         }
         return props.children;
       },
-      View: pass, ScrollView: pass, Platform: { OS: platform },
+      View: pass, ScrollView: pass, Platform: { OS: platform }, AppState: appState,
       AccessibilityInfo: { sendAccessibilityEvent: (node, event) => { focusEvents.push([node.label, event]); } },
       Pressable: (props) => {
         if (props.accessibilityLabel === 'Cash flow' && props.ref) props.ref.current = cashFlowTab;
@@ -306,6 +311,20 @@ function screen(name, limitStore, platform = 'web') {
     setPlanningWorkspace(workspace) { planningWorkspace = workspace; },
     setOnline(value) { online = value; },
     setFocused(value) { focused = value; },
+    setVisible(value) {
+      document.visibilityState = value ? 'visible' : 'hidden';
+      document.dispatchEvent(new Event('visibilitychange'));
+      appState.currentState = value ? 'active' : 'background';
+      for (const listener of appStateListeners) listener(appState.currentState);
+    },
+    disconnectLayouts() {
+      const disconnected = [...layouts];
+      layouts.clear();
+      for (const [, { cleanup }] of disconnected) cleanup?.();
+      return () => {
+        for (const [index, { effect, deps }] of disconnected) layouts.set(index, { effect, deps, cleanup: effect() });
+      };
+    },
     setWidth(value) { width = value; },
     render(nextProfile = { isPending: true }, nextViewer = reader.id) {
       slot = 0;
@@ -332,7 +351,7 @@ function screen(name, limitStore, platform = 'web') {
           layouts.delete(index);
         }
       }
-      for (const [index, { effect, deps }] of nextLayouts) layouts.set(index, { deps, cleanup: effect() });
+      for (const [index, { effect, deps }] of nextLayouts) layouts.set(index, { effect, deps, cleanup: effect() });
       nextLayouts.clear();
       for (const effect of effects.splice(0)) effect();
       return html;
@@ -455,6 +474,53 @@ test('Plan requires confirmation before turning off device storage for local goa
   assert.deepEqual(writes, [{ ...saved, remember: false }]);
   assert.match(view.render(verified), /Local plans stay in this session/);
   assert.equal(view.limitControls.has('Save on this device'), true);
+});
+
+test('retained device-copy reviews cannot confirm or cancel after effects reconnect or the app hides', () => {
+  for (const [platform, interruption] of [['ios', 'disconnect'], ['ios', 'hide'], ['web', 'disconnect'], ['web', 'hide']]) {
+    const view = screen('plan', {}, platform);
+    const verified = { isSuccess: true, data: reader };
+    const saved = { remember: true, goals: [{ id: 'local' }], scenarios: [{ id: 'scenario' }] };
+    const writes = [];
+    const workspace = {
+      data: saved, localGoals: saved.goals, canRemember: true, sync: { goals: [] },
+      async update(change) {
+        workspace.data = change(workspace.data);
+        writes.push(workspace.data);
+      },
+    };
+    view.setPlanningWorkspace(workspace);
+    view.render(verified);
+    view.limitControls.get('Turn off device saving').onPress();
+    view.render(verified);
+    const staleConfirm = view.limitControls.get('Remove device copies').onPress;
+    const staleCancel = view.limitControls.get('Keep saving').onPress;
+    const staleDismiss = view.limitControls.get('dialog').close;
+
+    if (interruption === 'disconnect') {
+      const reconnect = view.disconnectLayouts();
+      staleConfirm();
+      reconnect();
+    } else {
+      view.setVisible(false);
+      staleConfirm();
+      view.setVisible(true);
+    }
+    staleConfirm();
+    assert.deepEqual(writes, [], `${platform}: ${interruption}`);
+    view.render(verified);
+    assert.equal(view.limitControls.has('Remove device copies'), false);
+
+    view.limitControls.get('Turn off device saving').onPress();
+    view.render(verified);
+    staleConfirm();
+    staleCancel();
+    staleDismiss();
+    assert.deepEqual(writes, []);
+    view.render(verified);
+    view.limitControls.get('Remove device copies').onPress();
+    assert.deepEqual(writes, [{ ...saved, remember: false }]);
+  }
 });
 
 test('an overdue-bill return focuses Cash flow once the reporting calendar is verified', () => {
