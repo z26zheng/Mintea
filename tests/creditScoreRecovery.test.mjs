@@ -531,6 +531,71 @@ async function openTestPdf(platform, ...responses) {
   return screen;
 }
 
+test('a slow test PDF still has time to verify its grant before handoff', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const ready = reportStatus(testPdfGrant);
+  const pdf = new Blob(['%PDF-fictional\n%%EOF'], { type: 'application/pdf' });
+  const settleAfter = (delay, result) => new Promise(resolve => setTimeout(() => resolve(result), delay));
+  const screen = await openTestPdf('web', async () => {
+    await settleAfter(11_000);
+    return settleAfter(11_000, { data: pdf });
+  }, () => settleAfter(11_000, ready), ready);
+  screen.reader.waitForDispatch = () => settleAfter(3_000);
+
+  await screen.press('Button', 'Save full test report');
+  t.mock.timers.tick(11_000);
+  await new Promise(setImmediate);
+  t.mock.timers.tick(11_000);
+  await new Promise(setImmediate);
+  assert.equal(screen.signals[3].aborted, false);
+  assert.deepEqual(screen.requests.map(({ action }) => action), ['status', 'read', 'status', 'pdf', 'status']);
+  assert.equal(screen.files.length, 0);
+
+  t.mock.timers.tick(11_000);
+  await new Promise(setImmediate);
+  t.mock.timers.tick(3_000);
+  await new Promise(setImmediate);
+  assert.equal(screen.files.length, 1);
+  assert.equal(await screen.files[0].blob.text(), '%PDF-fictional\n%%EOF');
+  assert.equal(screen.requests.at(-1).action, 'status');
+});
+
+test('a stalled test PDF stops at its fetch deadline and ignores a late file', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const pdf = Promise.withResolvers();
+  const screen = await openTestPdf('web', pdf.promise, reportStatus(testPdfGrant));
+  await screen.press('Button', 'Save full test report');
+  t.mock.timers.tick(29_999);
+  assert.equal(screen.signals[3].aborted, false);
+  t.mock.timers.tick(1);
+  await new Promise(setImmediate);
+  assert.equal(screen.signals[3].aborted, true);
+  assert.ok(screen.query('Text', 'Couldn’t prepare this file. Reopen your report to check access.'));
+
+  pdf.resolve({ data: new Blob(['%PDF-fictional\n%%EOF']) });
+  await new Promise(setImmediate);
+  assert.equal(screen.files.length, 0);
+  assert.deepEqual(screen.requests.map(({ action }) => action), ['status', 'read', 'status', 'pdf', 'status']);
+});
+
+test('losing focus during a slow test PDF cancels even a transport that ignores abort', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const pdf = Promise.withResolvers();
+  const screen = await openTestPdf('web', pdf.promise);
+  await screen.press('Button', 'Save full test report');
+  t.mock.timers.tick(16_000);
+  assert.equal(screen.signals[3].aborted, false);
+
+  screen.blurRoute();
+  assert.equal(screen.signals[3].aborted, true);
+  await new Promise(setImmediate);
+  assert.equal(screen.query('Button', 'Read existing test report').disabled, false);
+  pdf.resolve({ data: new Blob(['%PDF-fictional\n%%EOF']) });
+  await new Promise(setImmediate);
+  assert.equal(screen.files.length, 0);
+  assert.deepEqual(screen.requests.map(({ action }) => action), ['status', 'read', 'status', 'pdf']);
+});
+
 test('the test PDF verifies its grant after file decoding and native share preparation', async () => {
   for (const platform of ['web', 'ios']) {
     const decoded = Promise.withResolvers();

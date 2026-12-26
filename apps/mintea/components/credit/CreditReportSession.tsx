@@ -11,7 +11,7 @@ import { useDeviceLock } from '../../lib/deviceLock';
 import { deviceLockCoversSession } from '../../lib/deviceLockState';
 import { watchBrowserFileHandoff } from '../../lib/fileHandoff';
 import { saveReceiptFile } from '../../lib/receiptFile';
-import { withQueryDeadline } from '../../lib/requestDeadline';
+import { withRequestDeadline } from '../../lib/requestDeadline';
 import { Button, Card, DecorativeIcon, Field } from '../ui';
 import { CreditOptions, detail, emphasis, OfficialLink, ring, Section } from './CreditParts';
 
@@ -23,6 +23,10 @@ type Action = 'status' | 'connect' | 'verify' | 'pull' | 'read' | 'pdf' | 'revok
 const sources = [{ id: 'TransUnion', name: 'TransUnion' }, { id: 'Equifax', name: 'Equifax' }] as const;
 const disclosure = '2026-12-22';
 const serverPhases: readonly CreditStatus['phase'][] = ['off', 'busy', 'verification', 'verified', 'requested', 'available', 'close'];
+// Spinwheel checks the profile before fetching the PDF. Each call can take 12 seconds.
+const pdfDownloadTimeoutMs = 30_000;
+const pdfHandoffTimeoutMs = 12_000;
+const pdfActionTimeoutMs = pdfDownloadTimeoutMs + pdfHandoffTimeoutMs + 3_000;
 
 function Summary({ report }: { report: Report }) {
   return (
@@ -219,12 +223,15 @@ export function CreditReportSession({ viewer, reveal }: { viewer: string; reveal
     };
     signal.addEventListener('abort', stopWatching, { once: true });
 
+    const downloadController = new AbortController();
+    const cancelDownload = () => downloadController.abort();
+    signal.addEventListener('abort', cancelDownload, { once: true });
     try {
       if (!isCurrent()) return false;
-      const { data, error } = await withQueryDeadline(signal, (requestSignal) =>
+      const { data, error } = await withRequestDeadline((downloadSignal) =>
         client.functions.invoke<Blob>('credit-report', {
-          body: { viewer, action: 'pdf', id: grant.id }, signal: requestSignal,
-        }), 'Couldn’t prepare this file.');
+          body: { viewer, action: 'pdf', id: grant.id }, signal: downloadSignal,
+        }), 'Couldn’t prepare this file.', pdfDownloadTimeoutMs, downloadController);
       if (!isCurrent()) return false;
       if (error || !(data instanceof Blob)) throw new Error('Unavailable');
       return await saveReceiptFile('mintea-test-credit.pdf', data, 'application/pdf', isCurrent, async (verifySignal) => {
@@ -233,11 +240,12 @@ export function CreditReportSession({ viewer, reveal }: { viewer: string; reveal
         if (verifySignal.aborted || !isCurrent()) return;
         if (!sameReport(grant, latest, Date.now())) throw new Error('Unavailable');
         verified = latest;
-      }, { signal, timeoutMs: 12_000, onHandoff: stopWatching });
+      }, { signal, timeoutMs: pdfHandoffTimeoutMs, onHandoff: stopWatching });
     } catch (problem) {
       if (signal.aborted) return false;
       throw problem;
     } finally {
+      signal.removeEventListener('abort', cancelDownload);
       stopWatching();
     }
   }
@@ -263,7 +271,7 @@ export function CreditReportSession({ viewer, reveal }: { viewer: string; reveal
       lostAccess();
       setBusy(null);
       moveFocus();
-    }, 35000);
+    }, action === 'pdf' ? pdfActionTimeoutMs : 35_000);
     setBusy(action);
     setError('');
     setNotice('');
