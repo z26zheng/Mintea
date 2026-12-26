@@ -51,6 +51,9 @@ row appears. For 125 matching entries, two requests should focus entries
 no more transactions, focus moves to the end of the list. If the request
 fails, the same control offers a retry. Moving elsewhere while waiting keeps
 focus there. The search field and Clear button have separate focus outlines.
+On very short screens, **Show results** stays in the web tab order even
+after leaving an empty search. Dates scroll with the purchases until
+there is enough room to pin one without covering the first entry.
 [Release checks](../RELEASE.md#rehearsal-and-verification)
 
 From **Accounts**, open the account and select **Activity** to look through

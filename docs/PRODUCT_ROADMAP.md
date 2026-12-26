@@ -407,8 +407,9 @@ confirmation and read-only recovery. It uses fictional responses.
 
 The release contains 269 migrations plus three earlier records on a Family
 preview installation. A separate local database restored an encrypted
-22-record Family fixture and upgraded it to 271 records. The local checks
-passed 34 ledger and six account-deletion scenarios. The previous PostgreSQL
+22-record Family fixture and upgraded it to 272 records. The local checks
+passed 35 ledger and six account-deletion scenarios. Both preview and
+replay withheld SimpleFIN details after the test session expired under lock. The previous PostgreSQL
 17.12 rehearsal reached 262 records. It preserved balances, transactions, property
 details, household membership and Family history. The earlier 258-migration
 rehearsal passed 25 schema checks, 29 ledger checks and 61 local API scenarios.

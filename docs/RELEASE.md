@@ -798,14 +798,17 @@ require separate verification.
 
 ## Rehearsal and verification
 
-The latest local rehearsal applied 268 migrations on a clean database.
+The latest local rehearsal applied 269 migrations on a clean database.
 The encrypted restore test recovered a fictional 22-record Family installation
-in a separate cluster and upgraded it to 271 records. All 34 PostgreSQL
+in a separate cluster and upgraded it to 272 records. All 35 PostgreSQL
 and PostgREST ledger checks passed. Two clients tried to save the same
 SimpleFIN posting to different destinations. One import committed and
 its original request recovered the result after a lost reply. A concurrent
 receipt check waited for the save and confirmed its original row count.
 A different session or changed destination visibility withheld the result.
+The destination-lock test expired the session while an account update
+was in flight. The blocked preview and exact replay both refused to return
+data. A retry with the valid test session left just one saved purchase.
 Other cases include provider approval expiring under lock,
 a final charge checked and renamed in another session, rejected recurring
 or pre-cancellation edits, a stale duplicate check and concurrent attempts to undo one scheduled
@@ -816,7 +819,8 @@ The December 26 [hosted preflight](https://github.com/z26zheng/Mintea/actions/ru
 found 22 migration records through `20260809000600`, including the three
 historical Family versions. No completed managed backup was reported.
 A separate [main run](https://github.com/z26zheng/Mintea/actions/runs/51940143148)
-also completed read-only checks. Verify a hosted recovery point, a restore
+also completed read-only checks. [The next main check](https://github.com/z26zheng/Mintea/actions/runs/51962912982)
+confirmed that the upgrade remains deferred. Verify a hosted recovery point, a restore
 and coverage of writes made after that snapshot before starting the upgrade.
 
 On December 26 a disposable PostgreSQL 17.12 instance with the 22-record
