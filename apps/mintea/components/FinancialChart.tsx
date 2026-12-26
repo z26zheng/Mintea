@@ -23,6 +23,7 @@ import {
 } from '@mintea/core';
 
 import { balancePlotPaths, recordedBalanceArea, chartHeadlineSize, chartTouchDirection, chartValueOffset, chartValueWindow, forecastScale, indexAtPosition, moveCursor, nearestPlotMarker } from '../lib/plot';
+import { focusReturnedControl } from '../lib/modalRouteFocus';
 import { useTheme } from '../lib/theme';
 
 export type FinancialChartType = 'line' | 'bar';
@@ -144,6 +145,9 @@ export function FinancialChart({
   const localPlotControl = useRef<View>(null);
   const plotControl = overviewPlotRef ?? localPlotControl;
   const valueHeading = useRef<Text>(null);
+  const reading = useRef<View>(null);
+  const pendingReading = useRef<object | null>(null);
+  useLayoutEffect(() => () => { pendingReading.current = null; }, [scope]);
   const pinned = selection?.scope === scope && selection.pinned && selectedIndex !== null;
   if (selection && selectedIndex === null) setSelection(null);
   if (preview !== null && (!canInspect || !dateIndices.has(preview))) setPreview(null);
@@ -476,6 +480,23 @@ export function FinancialChart({
       else AccessibilityInfo.sendAccessibilityEvent(valueHeading.current, 'focus');
     });
   }
+  function selectListedValue(index: number) {
+    selectIndex(index, true);
+    const current = featuredWeb ? reading.current : null;
+    if (!current) return;
+    const target = current as unknown as HTMLElement;
+    const doc = target.ownerDocument;
+    const from = doc.activeElement as HTMLElement | null;
+    const request = {};
+    pendingReading.current = request;
+    requestAnimationFrame(() => {
+      if (pendingReading.current !== request || reading.current !== current) return;
+      pendingReading.current = null;
+      // Once the reading has updated, reveal it inside the chart's scroll
+      // area. If the reader already moved focus, leave their new target alone.
+      focusReturnedControl({ opener: target, fallback: () => null, replaceFocus: from, scrollBlock: 'start' }, doc);
+    });
+  }
   const webControls = Platform.OS === 'web' ? {
     'aria-valuemin': 1,
     'aria-valuemax': series.length,
@@ -670,7 +691,9 @@ export function FinancialChart({
     </View>
   ) : null;
   const headline = (
-    <View className={compact ? "px-4" : "px-4 pb-1"}>
+    <View ref={featuredWeb ? reading : undefined} tabIndex={featuredWeb ? -1 : undefined}
+      role={featuredWeb ? 'group' : undefined} accessibilityLabel={featuredWeb && active ? announcedValue : undefined}
+      className={`${compact ? 'px-4' : 'px-4 pb-1'} web:scroll-mt-2 web:focus-visible:outline-offset-[-2px]`}>
       {headlineLabel && !overviewPreview && !overviewDisclosure ? (
         <Text accessibilityLabel={visibleTitle !== spokenTitle ? spokenTitle : undefined}
           className={`text-sm leading-5 text-ink-500 dark:text-ink-400 ${featured ? 'font-medium' : ''} ${titleSpace}`}
@@ -934,7 +957,7 @@ export function FinancialChart({
                 const amount = formatMoney(point.valueCents, { currency });
                 return (
                   <Pressable key={point.date} accessibilityRole="button" accessibilityLabel={`${description}, ${amount}`}
-                    accessibilityState={{ selected }} aria-pressed={selected} onPress={() => selectIndex(index, true)}
+                    accessibilityState={{ selected }} aria-pressed={selected} onPress={() => selectListedValue(index)}
                     className={`min-h-11 flex-row flex-wrap items-center justify-between gap-2 rounded-lg border-t border-ink-100 px-2 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-500 dark:border-ink-800 ${
                       selected ? 'bg-mint-50 dark:bg-mint-950' : 'hover:bg-ink-50 dark:hover:bg-ink-900'}`}>
                     <View className="min-w-0 max-w-full flex-row items-center gap-1.5">

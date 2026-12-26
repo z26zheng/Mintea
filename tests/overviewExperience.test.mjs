@@ -25,6 +25,7 @@ import { cashFlowBars } from '../apps/mintea/lib/overview.ts';
 import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
 import * as overviewLayout from '../apps/mintea/lib/overviewLayout.ts';
 import * as plot from '../apps/mintea/lib/plot.ts';
+import { sampleDate, sampleHistory, sampleStart } from '../apps/mintea/lib/sample.ts';
 import * as savingsRates from '../apps/mintea/components/reports/savingsRatePresentation.ts';
 import * as modalRouteFocus from '../apps/mintea/lib/modalRouteFocus.ts';
 import * as todayBalanceStatus from '../apps/mintea/lib/todayBalanceStatus.ts';
@@ -4029,6 +4030,26 @@ function renderBalanceChart(platform, options = {}, fontScale = 1) {
   let buttons;
   let texts;
   let focusMoves = 0;
+  let readingProps;
+  const moves = [];
+  const doc = { visibilityState: 'visible', body: {}, documentElement: {}, querySelectorAll: () => [] };
+  doc.activeElement = doc.body;
+  class Control {
+    constructor(name) { this.name = name; }
+    ownerDocument = doc;
+    isConnected = true;
+    closest() { return null; }
+    getClientRects() { return [{}]; }
+    focus(options) {
+      doc.activeElement = this;
+      moves.push(['focus', this.name, options]);
+    }
+    scrollIntoView(options) { moves.push(['scroll', this.name, options]); }
+  }
+  doc.defaultView = { HTMLElement: Control, getComputedStyle: () => ({ visibility: 'visible' }) };
+  const reading = new Control('reading');
+  const row = new Control('row');
+  const nextControl = new Control('next');
   const focus = () => { focusMoves++; };
   const React = createRequire(import.meta.url)('react');
   const { FinancialChart } = loadOverview('../FinancialChart.tsx', {
@@ -4041,7 +4062,14 @@ function renderBalanceChart(platform, options = {}, fontScale = 1) {
       Platform: { OS: platform }, useWindowDimensions: () => ({ fontScale }),
       Animated: { View: pass, Value: class {} },
       AccessibilityInfo: { sendAccessibilityEvent: focus },
-      View: (props) => { views.push(props); return props.children; },
+      View: (props) => {
+        views.push(props);
+        if (props.role === 'group' && props.tabIndex === -1 && props.ref) {
+          props.ref.current = reading;
+          readingProps = props;
+        }
+        return props.children;
+      },
       Text: (props) => {
         texts.push(props);
         if (props.ref && props.accessibilityRole === 'header') props.ref.current = { focus };
@@ -4055,6 +4083,7 @@ function renderBalanceChart(platform, options = {}, fontScale = 1) {
     'react-native-svg': { __esModule: true, default: pass,
       ...Object.fromEntries(['Circle', 'ClipPath', 'Defs', 'Line', 'LinearGradient', 'Path', 'Rect', 'Stop'].map((name) => [name, empty])) },
     '../lib/theme': { useTheme: () => ({ colors: { textMuted: '#536663' } }) }, '../lib/plot': plot,
+    '../lib/modalRouteFocus': modalRouteFocus,
   }, { requestAnimationFrame: (callback) => frames.push(callback) });
   const balance = (date, valueCents, recordedAccounts, lastRecordedDate = date, eligibleAccounts = 2) => ({
     date, valueCents, coverage: { eligibleAccounts, coveredAccounts: 2, recordedAccounts, lastRecordedDate },
@@ -4071,7 +4100,8 @@ function renderBalanceChart(platform, options = {}, fontScale = 1) {
       chartType: 'line', granularity: 'daily', featured: true, ...options,
     }));
     frames.splice(0).forEach((callback) => callback());
-    return { html, buttons, texts, focusMoves, layout: views[0].onLayout, chart: views.find(({ onPointerDown }) => onPointerDown),
+    return { html, buttons, texts, focusMoves, readingProps, moves: [...moves], focusRow: () => { doc.activeElement = row; },
+      focusNext: () => { doc.activeElement = nextControl; }, layout: views[0].onLayout, chart: views.find(({ onPointerDown }) => onPointerDown),
       carrySwatch: views.find(({ className }) => className?.includes('w-4 border-t-2 border-dashed')),
       comparison: views.find(({ className }) => className === 'mt-1 justify-center'),
       title: views[0].children[0].props.children[0] };
@@ -4187,7 +4217,7 @@ test('compact balance dates and status leave the plot in place at large text siz
   }
 });
 
-test('selected balance dates show their provenance and evidence keeps row focus on selection', () => {
+test('selected balance dates show their provenance and selecting a value focuses the chart reading', () => {
   const render = renderBalanceChart('web');
   render().layout({ nativeEvent: { layout: { width: 320 } } });
   const key = (key) => render().chart.onKeyDown({ key, preventDefault() {} });
@@ -4212,11 +4242,50 @@ test('selected balance dates show their provenance and evidence keeps row focus 
   assert.equal(evidence.focusMoves, 1);
   assert.equal(evidence.buttons.get('December 2, 2026 · Carried from December 1, 2026, $100.10').accessibilityState.selected, true);
   const mixed = 'December 3, 2026 · 1 of 2 balances updated · 2 of 3 accounts represented, $150.10';
+  evidence.focusRow();
   evidence.buttons.get(mixed).onPress();
   const inspected = render();
   assert.equal(inspected.focusMoves, 1);
+  assert.deepEqual(inspected.moves, [
+    ['focus', 'reading', { preventScroll: true }],
+    ['scroll', 'reading', { block: 'start', inline: 'nearest', behavior: 'instant' }],
+  ]);
   assert.equal(inspected.buttons.get(mixed).accessibilityState.selected, true);
   assert.match(inspected.html, /Dec 3, 2026 · 2 of 3 accounts\$150\.10Partly updated.*1 of 2 balances updated/);
+});
+
+test('a June 8 selection on the earlier 1M values page reveals the headline without losing the page', () => {
+  const { start } = dates.resolveRange('1M', { todayIso: sampleDate, earliest: sampleStart });
+  const series = financialCharts.buildFinancialChartSeries(sampleHistory().filter(({ date }) => date >= start), 'netWorth', 'daily');
+  for (const options of [
+    {},
+    { overviewDisclosure: { id: 'overview', view: 'netWorth-line-1M', trigger: null, ranges: null }, webTextScale: 2 },
+  ]) {
+    const render = renderBalanceChart('web', { ...options, series, headlineCents: series.at(-1).valueCents });
+    render().layout({ nativeEvent: { layout: { width: 288 } } });
+    render().buttons.get('View values').onPress();
+    render().buttons.get('Show earlier values').onPress();
+    const earlier = render();
+    const name = 'June 8, 2026, $72,694.10';
+    earlier.focusRow();
+    earlier.buttons.get(name).onPress();
+    const selected = render();
+    assert.equal(selected.readingProps.accessibilityLabel, name);
+    assert.equal(selected.readingProps.tabIndex, -1);
+    assert.match(selected.readingProps.className, /web:scroll-mt-2/);
+    assert.match(selected.html, /June 8, 2026\$72,694\.10|\$72,694\.10June 8, 2026/);
+    assert.equal(selected.buttons.get(name).accessibilityState.selected, true);
+    assert.ok(selected.buttons.has('Show newer values'));
+    assert.deepEqual(selected.moves, [
+      ['focus', 'reading', { preventScroll: true }],
+      ['scroll', 'reading', { block: 'start', inline: 'nearest', behavior: 'instant' }],
+    ]);
+
+    selected.focusRow();
+    selected.buttons.get(name).onPress();
+    selected.focusNext();
+    assert.deepEqual(render().moves, selected.moves, 'leave focus alone if the reader moved to another control');
+  }
 });
 
 test('wide Overview gives a sparse balance trend a shorter stage and keeps its real dates and amounts', () => {
@@ -4302,7 +4371,7 @@ test('Overview retains the unverified closing date for evidence without drawing 
 test('Overview separates current account totals from the partial chart and keeps freshness details', () => {
   const { balancePointStatus } = loadOverview('../FinancialChart.tsx', {
     'react-native': {}, 'react-native-svg': {}, 'd3-shape': {}, '@expo/vector-icons/Ionicons': {},
-    '@mintea/core': { formatFullDate }, '../lib/plot': {}, '../lib/theme': {},
+    '@mintea/core': { formatFullDate }, '../lib/plot': {}, '../lib/theme': {}, '../lib/modalRouteFocus': modalRouteFocus,
   });
   const { TrendPanel } = loadOverview('TrendPanel.tsx', {
     'react-native': { Platform: { OS: 'web' }, Pressable: pass, Text: pass, View: pass, useWindowDimensions: () => ({ fontScale: 1 }) },

@@ -1025,6 +1025,7 @@ async function chartImports() {
     },
     '../lib/theme': { useTheme: () => ({ colors }) },
     '../lib/plot': await import('../apps/mintea/lib/plot.ts'),
+    '../lib/modalRouteFocus': { focusReturnedControl },
     'react-native-svg': svg,
     '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Icon' },
   };
