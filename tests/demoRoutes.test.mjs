@@ -3646,6 +3646,9 @@ test('shared monthly cards expose navigation cues only when attached to a destin
     assert.ok(linked.includes(`role="button" data-hint="${hint}"`));
     assert.match(linked, /data-icon="arrow-forward"/);
     if (Component === BudgetSnapshot) {
+      assert.doesNotMatch(linked, /categor(?:y|ies) over/);
+      const multiple = renderToStaticMarkup(createElement(Component, { ...props, overLimitCount: 2 }));
+      assert.match(multiple, /2 categories over their limits/);
       assert.match(linked, /<h2>June budget<\/h2>.*\$868\.32.*<button [^>]*aria-label="Open June budget"><\/button>/);
     }
     actions.get(hint)();
@@ -4085,6 +4088,43 @@ test('web sample calendar filters the agenda and synchronizes bill markers and t
     assert.match(screen.render(), /<h3>Jul 2026<\/h3>.*All paid/);
     screen.press('Paid, Apartment rent');
     assert.match(screen.render(), /<h3>Jul 2026<\/h3>.*\$1,850\.00 left/);
+  }
+});
+
+test('sample budget keeps exact overages available after leaving the editor and returning', () => {
+  for (const [width, fontScale] of [[320, 2], [390, 1], [1440, 1]]) {
+    const screen = webPreview('overview', width, { fontScale });
+    screen.render();
+    screen.pressSummary('budget');
+    screen.render();
+    screen.press('Review unplanned purchase');
+    screen.render();
+    screen.actions.get('Groceries').onPress();
+    screen.render();
+    const edit = value => {
+      screen.press('Edit Groceries limit');
+      screen.render();
+      screen.fields.get('Groceries limit (USD)').onChangeText(value);
+      screen.render();
+      screen.press('Apply limit');
+      screen.render();
+    };
+    edit('400');
+    screen.back();
+    screen.render();
+    assert.equal(screen.summaries.get('budget').total.remainingCents, 63190);
+    assert.equal(screen.summaries.get('budget').overLimitCount, 1);
+    screen.pressSummary('budget');
+    const markup = screen.render();
+    const ids = screen.actions.get('Edit Groceries limit')['aria-describedby'].split(' ');
+    assert.ok(markup.includes('<span id="' + ids[0] + '">$429.58 of $400.00</span>'));
+    assert.ok(markup.includes('<span id="' + ids[1] + '">$29.58 over limit</span>'));
+    edit('0');
+    assert.match(screen.render(), /\$429\.58 over limit/);
+    edit('429.58');
+    assert.equal(screen.summaries.get('budget').overLimitCount, 0);
+    assert.doesNotMatch(screen.render(), /over limit/);
+    assert.equal(screen.actions.get('Edit Groceries limit')['aria-describedby'].split(' ').length, 1);
   }
 });
 

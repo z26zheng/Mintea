@@ -34,8 +34,8 @@ export function LeafContours({ quiet = false }: { quiet?: boolean } = {}) {
   );
 }
 
-export function BudgetSnapshot({ total, month, summary, irregularCents, onPress, onStart, variant = 'preview', navigationHint = 'Opens this month in Budget' }: {
-  total: BudgetProgress; month: string; summary?: ReturnType<typeof budgetHeadline>; irregularCents?: number;
+export function BudgetSnapshot({ total, month, summary, irregularCents, overLimitCount = 0, onPress, onStart, variant = 'preview', navigationHint = 'Opens this month in Budget' }: {
+  total: BudgetProgress; month: string; summary?: ReturnType<typeof budgetHeadline>; irregularCents?: number; overLimitCount?: number;
   onPress?: (event: GestureResponderEvent) => void; onStart?: () => void; navigationHint?: string;
   variant?: 'overview' | 'preview';
 }) {
@@ -68,6 +68,11 @@ export function BudgetSnapshot({ total, month, summary, irregularCents, onPress,
                 {formatMoney(Math.abs(remaining))}
               </Text>
               <Text className="text-sm leading-5 text-mint-100">{caption}</Text>
+              {overLimitCount > 0 ? (
+                <Text className="text-sm font-semibold leading-5 text-orange-200">
+                  {overLimitCount === 1 ? '1 category over its limit' : `${overLimitCount.toLocaleString()} categories over their limits`}
+                </Text>
+              ) : null}
           </View>
           <View className="gap-2">
             {planned > 0 ? <View aria-hidden className="h-1.5 overflow-hidden rounded-full bg-white/20">

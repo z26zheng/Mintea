@@ -2213,6 +2213,25 @@ test('native recovery and MFA still take priority over the sign-in form', () => 
   }
 });
 
+test('the sample budget shows a category overage separately from overall room on both phones', () => {
+  for (const platform of ['ios', 'android']) {
+    const screen = view('components/sample/NativeSampleHousehold.tsx', {
+      platform, width: 320, fontScale: 2, params: { section: 'budget', basket: '1' },
+    });
+    screen.render();
+    [...screen.actions].find(([label]) => label?.startsWith('Groceries,'))[1].onPress();
+    screen.render();
+    screen.fields.get('Groceries limit (USD)').onChangeText('400.00');
+    screen.render();
+    screen.actions.get('Apply limit').onPress();
+    assert.match(screen.render(), /Room in planned categories\$631\.90.*1 category over its limit.*\$29\.58 over limit/);
+    screen.actions.get('Back to Sample household').onPress();
+    assert.match(screen.render(), /Adjust a budget limit.*\$631\.90 left in planned categories.*1 category over its limit/);
+    screen.actions.get('Reset sample').onPress();
+    assert.doesNotMatch(screen.render(), /category over its limit/);
+  }
+});
+
 test('native sample budget, bill, and savings controls recompute their fictional summaries', () => {
   const plans = view('components/sample/NativeSampleHousehold.tsx', { params: { section: 'budget' } });
   plans.render();

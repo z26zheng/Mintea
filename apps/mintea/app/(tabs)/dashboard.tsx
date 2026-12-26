@@ -446,7 +446,8 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
       month, eligible, capCents: monthCap.data?.cap_cents ?? null,
       plans: plans.data ?? [], targets: targets.data ?? [], activity: activity.rows,
     }) : null;
-    return { budget, report, inflows: summarizeUncategorizedInflows(reportActivity.income), spending: activity.rows };
+    const overLimitCount = budget ? [...budget.rows.values()].filter(({ progress }) => progress.status === 'over').length : 0;
+    return { budget, overLimitCount, report, inflows: summarizeUncategorizedInflows(reportActivity.income), spending: activity.rows };
   }, [monthlyAccounts, household, currency, month, period.data, plans.data, monthCap.data, targets.data]);
 
   const reviewQueue = () => router.navigate({ pathname: '/(tabs)/transactions', params: { review: '1', fromOverview: '1' } });
@@ -740,6 +741,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
     ) : budgetQueries.some((query) => query.isPending) ? <Card><BusyPanel /></Card> : monthlyBudgetAmounts?.room &&
       (monthlyBudgetAmounts.headline || (monthlyBudgetAmounts.cap.status === 'unplanned' && monthlyBudgetAmounts.total.status === 'unplanned')) ? (
       <BudgetSnapshot variant="overview" total={monthlyBudgetAmounts.total} summary={monthlyBudgetAmounts.headline}
+        overLimitCount={monthly?.overLimitCount ?? 0}
         irregularCents={monthlyBudgetAmounts.irregularCents} month={monthName} onPress={budget}
         onStart={() => router.navigate({ pathname: '/(tabs)/budget', params: { fromOverview: 'starter' } })} />
     ) : (
