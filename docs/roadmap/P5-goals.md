@@ -154,7 +154,10 @@ Search for **Plan recurring savings** to open the synced Savings guide.
 Set up, change or stop an actual transfer through your bank. For a linked
 goal, **Transfer receipts** reviews eligible deposits already reflected in
 the account balance. **Test savings transfers** opens guidance for enrolled
-simulator and Dwolla Sandbox workspaces.
+simulator and Dwolla Sandbox workspaces. Pending return checks on a
+settled Dwolla Sandbox transfer keep the goal available for reconciliation.
+Revoke the schedule to stop future transfers. Remove the goal after
+the worker finishes its checks. [Return monitoring](../AUTOMATED_SAVINGS.md)
 
 In **Plan → Savings**, open a private synced goal that tracks savings manually.
 Choose an amount, frequency and first contribution date. Monthly plans use the

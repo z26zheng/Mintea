@@ -35,7 +35,8 @@ function validatePlaybooks(value) {
         !review.currencies.every(currency => typeof currency === 'string' && /^[A-Z]{3}$/.test(currency)) ||
         new Set(review.currencies).size !== review.currencies.length ||
         typeof review.cancellation !== 'boolean' || typeof review.negotiation !== 'boolean' ||
-        !validDate(review.reviewedOn) || !validDate(review.reviewThrough) || review.reviewedOn > review.reviewThrough) {
+        !validDate(review.reviewedOn) || !validDate(review.reviewThrough) || review.reviewedOn > review.reviewThrough ||
+        Date.parse(review.reviewThrough) - Date.parse(review.reviewedOn) > 89 * 86_400_000) {
       throw new Error('A playbook review is invalid or repeats an approved provider ID.');
     }
     ids.add(review.id);
@@ -52,20 +53,17 @@ export function assistedBillReadinessSql(playbooks = []) {
   const reviews = Buffer.from(JSON.stringify(validatePlaybooks(playbooks))).toString('base64');
   return `
   with clock as (
-    select statement_timestamp() as as_of, (statement_timestamp() at time zone 'UTC')::date as utc_day
+    select statement_timestamp() as as_of
   ), playbooks as (
     select * from jsonb_to_recordset(convert_from(decode('${reviews}', 'base64'), 'UTF8')::jsonb)
       as review(id text, scope jsonb, reviewed_on date, review_through date)
   ), providers as (
     select p.id, p.enabled, p.cancellation, p.negotiation,
-      case
-        when review.id is null then 'missing'
-        when review.scope <> (bill_concierge.provider_view(p) || jsonb_build_object(
-          'currencies', array(select distinct currency collate "C" from unnest(p.currencies) currency order by 1),
-          'cancellation', p.cancellation, 'negotiation', p.negotiation)) then 'changed'
-        when not (clock.utc_day between review.reviewed_on and review.review_through) then 'out_of_date'
-        else 'covered'
-      end as playbook
+      bill_concierge.playbook_state(p, clock.as_of) as playbook,
+      case when review.id is null then null
+        else (review.scope, review.reviewed_on, review.review_through)
+          is not distinct from (p.playbook_scope, p.playbook_reviewed_on, p.playbook_review_through)
+      end as file_matches
     from bill_concierge.providers p
     left join playbooks review on review.id = p.id
     cross join clock
@@ -114,10 +112,15 @@ export function assistedBillReadinessSql(playbooks = []) {
       'coveredNegotiation', count(*) filter (where enabled and negotiation and playbook = 'covered'),
       'missingPlaybook', count(*) filter (where enabled and playbook = 'missing'),
       'changedScope', count(*) filter (where enabled and playbook = 'changed'),
-      'outOfDatePlaybook', count(*) filter (where enabled and playbook = 'out_of_date'),
-      'unmatchedPlaybooks', (select count(*) from playbooks review where not exists (
-        select from providers p where p.id = review.id and p.enabled))
+      'outOfDatePlaybook', count(*) filter (where enabled and playbook = 'out_of_date')
     ) from providers),
+    'fileComparison', jsonb_build_object(
+      'entries', (select count(*) from playbooks),
+      'matches', (select count(*) from providers where enabled and file_matches),
+      'differsFromSavedApproval', (select count(*) from providers where enabled and file_matches = false),
+      'withoutEnabledProvider', (select count(*) from playbooks review where not exists (
+        select from providers p where p.id = review.id and p.enabled))
+    ),
     'cases', (select jsonb_build_object(
       'open', count(*), 'agedOpen', count(*) filter (where c.created_at <= clock.as_of - interval '24 hours'),
       'readyForOwner', count(*) filter (where c.status = 'ready'),
@@ -131,9 +134,9 @@ export function assistedBillReadinessSql(playbooks = []) {
         where c.current_consent and c.status in ('queued', 'working') and c.created_at <= clock.as_of - interval '24 hours'),
       'currentDeskWorkWithoutStaff', (select count(*) from staffed_work where not staffed),
       'unassignedCurrentWorkWithoutCapacity', (select count(*) from staffed_work where not assigned and not can_claim),
-      'currentDeskWorkWithoutPlaybook', (select count(*) from staffed_work work
-        join open_cases pending on pending.id = work.id
-        where not exists (select from providers p where p.id = pending.provider_id and p.enabled and p.playbook = 'covered')),
+      'deskWorkBlockedByPlaybook', count(*) filter (where c.status in ('queued', 'working')
+        and c.expires_at > clock.as_of and exists (
+          select from providers p where p.id = c.provider_id and p.enabled and p.playbook <> 'covered')),
       'reclaimableCurrentAssignments', (select count(*) from assignments where not current_assignment)
     ) from open_cases c),
     'audit', jsonb_build_object(

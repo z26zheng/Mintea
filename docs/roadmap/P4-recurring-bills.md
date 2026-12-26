@@ -482,8 +482,10 @@ Closing a request leaves the payment schedule unchanged.
 
 Intake and desk work start disabled. **Optional concierge help** checks
 coverage for an eligible tracked bill and keeps direct provider steps
-available. Intake requires an enabled, verified
-provider and staff on duty with verified MFA. The owner authorizes each
+available. An enabled provider needs a current
+approval for its exact channel, currencies and supported actions. Staff
+must be on duty with verified MFA. A lapsed approval or changed provider
+scope ends desk access even if the original terms later return. The owner authorizes each
 private request and can withdraw it from **Bill requests**. A maintainer
 verifies each provider’s authorized billing channel and handoff and tests
 scope changes before opening intake. The owner confirms cancellations or

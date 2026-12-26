@@ -204,8 +204,10 @@ python3 scripts/check-store-build.py ios "$IOS_ARCHIVE_OR_IPA" \
 
 The Android check verifies that every payload entry has the approved JAR
 signer. It validates the base manifest, build and SDK versions, permissions,
-backup and transport settings, and the native 16 KiB packaging configuration.
-It also checks that the exported launcher can receive Mintea's browser
+backup and transport settings, the AAB's 16 KiB ZIP alignment setting, and
+16 KiB ELF load segment alignment for all bundled 64-bit native libraries.
+Verify the Play-delivered build on a 16 KiB Android device. The checker
+also verifies that the exported launcher can receive Mintea's browser
 callbacks through the packaged `mintea` scheme.
 The iOS check validates the signed app and widget, approved team, App Store
 provisioning profiles, entitlements, versions, and permission descriptions.

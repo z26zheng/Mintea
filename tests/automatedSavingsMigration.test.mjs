@@ -78,8 +78,8 @@ async function seedAccount(db, household, name, subtype, owner, available, behav
   return account.id;
 }
 
-async function privateGoal(db, destination, suffix) {
-  return asRole(db, 'authenticated', alice, async () => {
+async function privateGoal(db, destination, suffix, owner = alice) {
+  return asRole(db, 'authenticated', owner, async () => {
     const { rows: [created] } = await db.query(
       `select * from save_savings_goal(null, null, $1, $2, 20000, 200, 100, null)`,
       [`savings-automation-e2e-${suffix}`, `Goal ${suffix}`]);
@@ -307,6 +307,8 @@ test('scheduled worker reconciles a lost submission response once and leaves Min
         (select count(*)::int from savings_goal_contributions) as contributions`, [source, destination]);
     assert.deepEqual(balances, { source: 45000, destination: 6000, ledger_balance: 1234, transactions: 0, contributions: 0 });
     assert.equal(await rpc(db, 'automated_savings_deletion_blocked', alice), false);
+    await asRole(db, 'authenticated', alice, () => rpc(db, 'delete_savings_goal', goal.id, goal.revision));
+    assert.deepEqual((await db.query('select id from automated_savings_rules where id = $1', [rule.id])).rows, []);
   });
 });
 
@@ -440,6 +442,12 @@ test('sandbox reconciliation preserves settlement during an outage and blocks fu
     await checkAgain();
     const settled = { status: 'settled', monitored: true, review_required: false, provider_id_verified: true };
     assert.deepEqual(await state(), settled);
+    const remove = () => asRole(db, 'authenticated', alice, () =>
+      rpc(db, 'delete_scoped_savings_goal', alice, household, goal.id, goal.revision));
+    await assert.rejects(asRole(db, 'authenticated', bob, () => rpc(db, 'delete_savings_goal', goal.id, goal.revision)),
+      { code: '40001' });
+    await assert.rejects(remove(), { code: 'MT423', message: /still has return checks/ });
+    assert.deepEqual(await state(), settled);
     assert.equal(await operator('revoke_automated_savings_sandbox_enrollment', ...proof), true);
     assert.equal(await operator('check_automated_savings_customer_attestation', ...proof), false);
     const stopped = await asRole(db, 'authenticated', alice, () => rpc(db, 'read_automated_savings', household, goal.id));
@@ -454,6 +462,7 @@ test('sandbox reconciliation preserves settlement during an outage and blocks fu
     await checkAgain();
     assert.deepEqual(await state(), underReview);
     assert.equal(await rpc(db, 'automated_savings_deletion_blocked', alice), true);
+    await assert.rejects(remove(), { code: '55000' });
     const { rows: [reviewItem] } = await db.query('select * from automated_savings_review_queue()');
     const reviewHistory = await asRole(db, 'authenticated', alice, () => rpc(db, 'read_automated_savings', household, goal.id));
     assert.equal(reviewHistory.history[0].requiresReview, true);
@@ -481,6 +490,64 @@ test('sandbox reconciliation preserves settlement during an outage and blocks fu
     const reenrolled = await asRole(db, 'authenticated', alice, () => rpc(db, 'read_automated_savings', household, goal.id));
     assert.equal(reenrolled.setup.provider, provider);
     assert.equal(reenrolled.rule.ready, false);
+    await remove();
+    assert.equal(await state(), undefined);
+  });
+});
+
+test('goal removal waits for the last leased Dwolla return check and full account deletion remains available', async () => {
+  await withDatabase(async (db, household) => {
+    async function settledOccurrence(goal, owner, home, checkIn) {
+      const { rows: [occurrence] } = await db.query(`
+        with rule as (
+          insert into automated_savings_rules (
+            id, goal_id, household_id, owner_user_id, timezone, provider, customer_reference, source_id, destination_id,
+            source_reference, destination_reference, source_verification_id, destination_verification_id, amount_cents,
+            reserve_cents, cap_cents, cadence, start_on, end_on, terms_version, accepted_at, status, changed_at
+          ) values (gen_random_uuid(), $1, $2, $3, 'UTC', 'dwolla-sandbox', 'synthetic-customer', gen_random_uuid(),
+            gen_random_uuid(), 'synthetic-source', 'synthetic-destination', gen_random_uuid(), gen_random_uuid(),
+            100, 2500, 10000, 'weekly', current_date - 66, current_date, 1, now() - interval '66 days', 'revoked', now())
+          returning id, source_id
+        )
+        insert into automated_savings_occurrences (
+          id, rule_id, due_on, amount_cents, provider, source_id, status, authorized_at, provider_transfer_id,
+          provider_id_verified, credit_leg_seen, check_after
+        ) select gen_random_uuid(), rule.id, current_date - 65, 100, 'dwolla-sandbox', rule.source_id,
+          'settled', now() - interval '65 days', 'synthetic-debit-' || rule.id, true, true, now() + $4::interval
+          from rule returning id, provider_transfer_id`, [goal.id, home, owner, checkIn]);
+      return occurrence;
+    }
+    const provider = 'dwolla-sandbox';
+    const goal = await privateGoal(db, null, 'settled-last-check');
+    const occurrence = await settledOccurrence(goal, alice, household, '-1 second');
+    const operator = (operation, ...args) => asRole(db, 'service_role', null, () => rpc(db, operation, ...args));
+    const claim = await operator('claim_automated_savings', provider);
+    assert.equal(claim.kind, 'reconcile');
+    assert.equal(claim.checkAvailability, false);
+    assert.equal(claim.intent.id, occurrence.id);
+    const remove = (owner, draft) => asRole(db, 'authenticated', owner, () =>
+      rpc(db, 'delete_savings_goal', draft.id, draft.revision));
+    await assert.rejects(remove(alice, goal), { code: 'MT423' });
+    assert.equal(await operator('authorize_automated_savings_submission', occurrence.id, claim.leaseToken, 50000,
+      new Date().toISOString()), null);
+    assert.equal(await operator('record_automated_savings_observation', occurrence.id, claim.leaseToken, 'settled',
+      occurrence.provider_transfer_id, false, true), true);
+    await remove(alice, goal);
+    assert.deepEqual((await db.query('select id from automated_savings_occurrences where id = $1', [occurrence.id])).rows, []);
+
+    const otherOwner = '00000000-aaaa-4000-8000-000000000003';
+    await db.query("insert into auth.users (id, email) values ($1, 'owner@example.com')", [otherOwner]);
+    const { rows: [profile] } = await db.query('select household_id from profiles where id = $1', [otherOwner]);
+    const otherGoal = await privateGoal(db, null, 'settled-delete-account', otherOwner);
+    const held = await settledOccurrence(otherGoal, otherOwner, profile.household_id, '1 day');
+    await assert.rejects(remove(otherOwner, otherGoal), { code: 'MT423' });
+    const review = await operator('review_account_deletion', otherOwner);
+    assert.equal(review.blockedReason, null);
+    assert.equal(review.outcome, 'household-deleted');
+    assert.deepEqual(await operator('prepare_reviewed_account_deletion', otherOwner, review.reviewRevision),
+      { blockedReason: null, itemIds: [] });
+    assert.equal((await operator('finish_account_deletion', otherOwner)).outcome, 'household-deleted');
+    assert.deepEqual((await db.query('select id from automated_savings_occurrences where id = $1', [held.id])).rows, []);
   });
 });
 

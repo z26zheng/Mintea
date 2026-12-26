@@ -167,8 +167,13 @@ use the saved environment on each connection. The household setting chooses
 the environment for future connections. Family access to a shared account
 does not reveal the owner’s environment.
 
-The release gate requires schema contract `20261226013500` with the matching
-Edge revision. Expect 259 migrations on a clean database or 262 records after
+[Concierge intake](ASSISTED_BILLS.md) now checks the approved provider scope
+and UTC review window again after waiting for a lock. A changed scope or
+lapsed approval ends existing staff access. Removing a goal must preserve
+[return monitoring](AUTOMATED_SAVINGS.md) while a Dwolla Sandbox check is pending.
+
+The release gate requires schema contract `20261226062000` with the matching
+Edge revision. Expect 261 migrations on a clean database or 264 records after
 [upgrading the Family preview](RELEASE.md#family-preview-history). The service-only
 [balance receipt](../supabase/migrations/20261225084000_record_plaid_balance_refresh_coverage.sql)
 counts the eligible accounts and saved balances in the same transaction.

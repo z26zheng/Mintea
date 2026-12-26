@@ -367,6 +367,8 @@ export const releasedSchemaSql = `
     ) as savings_plan_guard,
     exists (
       select 1 from supabase_migrations.schema_migrations where version = '20261225083000'
+    ) and exists (
+      select 1 from supabase_migrations.schema_migrations where version = '20261226062000'
     ) and not exists (
       select 1 from (values
         ('public.save_scoped_savings_goal(uuid,uuid,uuid,integer,text,text,bigint,bigint,bigint,date)', to_regtype('public.savings_goals'),
@@ -383,7 +385,7 @@ export const releasedSchemaSql = `
           array['p_goal_id', 'p_revision', 'p_request_id', 'p_name', 'p_target_cents', 'p_saved_cents', 'p_monthly_cents', 'p_target_date'],
           '${migrationDigest(legacySavingsGoalMigration, 'save_savings_goal')}', true, true, true, false),
         ('public.delete_savings_goal(uuid,integer)', 'void'::regtype, array['p_goal_id', 'p_revision'],
-          '${migrationDigest(legacySavingsGoalMigration, 'delete_savings_goal')}', true, false, true, false)
+          '${migrationDigest('20261226062000_preserve_savings_return_checks.sql', 'delete_savings_goal')}', true, false, true, false)
       ) as expected(signature, result_type, argument_names, digest, definer, returns_rows, reader, restrict_worker)
       where not exists (
         select 1 from pg_catalog.pg_proc rpc

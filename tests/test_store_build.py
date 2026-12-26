@@ -204,6 +204,7 @@ class TestStoreBuild(unittest.TestCase):
                 archive.writestr("base/manifest/AndroidManifest.xml", b"fixture")
                 archive.writestr("base/assets/app.config", json.dumps({"name": APP["name"]}))
                 archive.writestr("base/assets/index.android.bundle", b"fixture")
+                archive.writestr("base/lib/arm64-v8a/libthirdparty.so", b"checked by check_package")
             checked = []
 
             def run(command, _):
@@ -222,9 +223,13 @@ class TestStoreBuild(unittest.TestCase):
 
             read_script = runpy.run_path
 
+            def check_package(package):
+                self.assertEqual(package, bundle)
+                checked.append("native libraries")
+
             def read_receipt_or_manifest(path):
                 if Path(path).name == "check-android-receipts.py":
-                    return {"check_package": lambda package: self.assertEqual(package, bundle)}
+                    return {"check_package": check_package}
                 return read_script(path)
 
             with patch.dict(os.environ, {"MINTEA_ANDROID_UPLOAD_SHA256": "a" * 64}, clear=True), patch.dict(check.__globals__, {
@@ -232,7 +237,7 @@ class TestStoreBuild(unittest.TestCase):
                 "check_bundle": lambda data, url, key: self.assertEqual(data, b"fixture"),
             }):
                 check(bundle, bundletool, BUILD, "https://example.test", "fixture")
-            self.assertEqual(checked, ["labels"])
+            self.assertEqual(checked, ["labels", "native libraries"])
 
     def test_simplefin_is_off_by_default_and_matches_reviewed_native_build(self):
         check = script["check_native_simplefin"]

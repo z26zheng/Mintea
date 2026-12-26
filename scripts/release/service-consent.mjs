@@ -1,5 +1,6 @@
 // Keep the callable desk and savings RPCs tied to the consent checks in the
 // approved migrations. Never invoke either service from a deployment probe.
+const playbooks = '20261226061000_enforce_assisted_bill_playbooks.sql';
 const desk = '20261225170000_guard_assisted_bill_desk_actions.sql';
 const savings = '20261225171000_check_savings_activation_time.sql';
 const verification = '20261222110200_verified_savings_sandbox_enrollment.sql';
@@ -22,7 +23,26 @@ const definitions = [
     'boolean', 'internal'],
   [intake, 'public', 'assisted_bill_request', 'uuid', 'p_case_id', 'jsonb', 'read'],
   [desk, 'public', 'assisted_bill_staff_shift', 'boolean', 'p_on_duty', 'timestamptz', 'action'],
-  [desk, 'public', 'assisted_bill_staff_case', 'uuid,integer,uuid,text,jsonb',
+  [playbooks, 'public', 'assisted_bill_options', 'uuid,timestamptz,text',
+    'p_bill_id,p_plan_revision,p_kind', 'jsonb', 'read'],
+  [playbooks, 'public', 'assisted_bill_submit', 'uuid,uuid,timestamptz,text,jsonb,integer',
+    'p_case_id,p_bill_id,p_plan_revision,p_kind,p_provider,p_consent_version', 'uuid', 'action'],
+  [playbooks, 'public', 'assisted_bill_staff_prepare_contact', 'uuid,integer,text',
+    'p_case_id,p_revision,p_reference', 'jsonb', 'action'],
+  [assistedBills, 'bill_concierge', 'provider_view', 'bill_concierge.providers', 'p', 'jsonb', 'immutable'],
+  [assistedBills, 'bill_concierge', 'provider_supports', 'bill_concierge.providers,text,text',
+    'p,requested,currency', 'boolean', 'immutable'],
+  [playbooks, 'bill_concierge', 'provider_scope', 'bill_concierge.providers', 'p', 'jsonb', 'immutable'],
+  [playbooks, 'bill_concierge', 'provider_option', 'bill_concierge.providers', 'p', 'jsonb', 'immutable'],
+  [playbooks, 'bill_concierge', 'playbook_state', 'bill_concierge.providers,timestamptz', 'p,checked_at', 'text', 'internal'],
+  [playbooks, 'bill_concierge', 'revise_provider_scope', '', '', 'trigger', 'operator'],
+  [playbooks, 'bill_concierge', 'approve_provider_playbook', 'text,jsonb,date,date',
+    'provider_id,approved_scope,reviewed_on,review_through', 'void', 'operator'],
+  [playbooks, 'bill_concierge', 'scope_is_current_at', 'bill_concierge.cases,timestamptz', 'c,checked_at', 'boolean', 'internal'],
+  [playbooks, 'bill_concierge', 'scope_is_current', 'bill_concierge.cases', 'c', 'boolean', 'internal'],
+  [playbooks, 'bill_concierge', 'intake_is_open_at', 'uuid,timestamptz', 'actor,checked_at', 'boolean', 'internal'],
+  [playbooks, 'bill_concierge', 'intake_is_open', 'uuid', 'actor', 'boolean', 'internal'],
+  [playbooks, 'public', 'assisted_bill_staff_case', 'uuid,integer,uuid,text,jsonb',
     'p_case_id,p_revision,p_request_id,p_action,p_result', 'uuid', 'action', 'NULL::jsonb'],
   [desk, 'bill_concierge', 'assignment_contact_recorded', 'bill_concierge.cases', 'c', 'boolean', 'internal'],
   [desk, 'bill_concierge', 'staff_view', 'bill_concierge.cases', 'c', 'jsonb', 'internal'],
@@ -35,15 +55,30 @@ const definitions = [
 export function serviceConsentGuard(migrationDigest) {
   const functions = definitions.map(([file, schema, name, args, names, result, kind, defaultValue]) => {
     const callable = kind === 'read' || kind === 'action';
-    const mutating = kind === 'action' || kind === 'internal-write';
+    const language = callable || kind === 'operator' ? 'plpgsql' : 'sql';
+    const volatility = kind === 'immutable' ? 'i' : ['action', 'operator', 'internal-write'].includes(kind) ? 'v' : 's';
     const fallback = defaultValue ? `'${defaultValue}'` : 'null';
     return `('${schema}.${name}(${args})', '${names}', '${result}'::regtype, ${callable},
-      ${mutating}, ${fallback}, '${migrationDigest(file, name, schema)}')`;
+      '${language}', '${volatility}', ${fallback}, '${migrationDigest(file, name, schema)}')`;
   }).join(',\n      ');
   return `
   exists (select 1 from supabase_migrations.schema_migrations where version = '20261225170000')
   and exists (select 1 from supabase_migrations.schema_migrations where version = '20261225171000')
   and exists (select 1 from supabase_migrations.schema_migrations where version = '20261225213500')
+  and exists (select 1 from supabase_migrations.schema_migrations where version = '20261226061000')
+  and exists (
+    select 1 from pg_catalog.pg_trigger t
+    where t.tgrelid = to_regclass('bill_concierge.providers')
+      and t.tgname = 'bill_concierge_revise_provider_scope'
+      and t.tgfoid = to_regprocedure('bill_concierge.revise_provider_scope()')
+      and t.tgenabled in ('O', 'A') and t.tgtype = 19 and not t.tgisinternal
+      and t.tgnargs = 0 and t.tgattr = ''::int2vector and t.tgqual is null
+  )
+  and not exists (
+    select 1 from (values ('anon'), ('authenticated'), ('service_role')) api(name)
+    where has_table_privilege(api.name, to_regclass('bill_concierge.providers'), 'INSERT,UPDATE,DELETE,TRUNCATE')
+       or has_any_column_privilege(api.name, to_regclass('bill_concierge.providers'), 'INSERT,UPDATE')
+  )
   and exists (
     select 1 from pg_catalog.pg_proc tz
     join pg_catalog.pg_language lang on lang.oid = tz.prolang
@@ -68,7 +103,11 @@ export function serviceConsentGuard(migrationDigest) {
       ('${localResolution}', 'bill_concierge.identity()'),
       ('${localResolution}', 'bill_concierge.replayed(bill_concierge.cases,uuid,uuid,text,jsonb)'),
       ('${localResolution}', '${eventWriter}'),
-      ('${staffAction}', '${eventWriter}')
+      ('${staffAction}', '${eventWriter}'),
+      ('${staffAction}', 'bill_concierge.scope_is_current_at(bill_concierge.cases,timestamptz)'),
+      ('public.assisted_bill_submit(uuid,uuid,timestamptz,text,jsonb,integer)', 'bill_concierge.intake_is_open_at(uuid,timestamptz)'),
+      ('public.assisted_bill_options(uuid,timestamptz,text)', 'bill_concierge.playbook_state(bill_concierge.providers,timestamptz)'),
+      ('public.assisted_bill_staff_prepare_contact(uuid,integer,text)', 'bill_concierge.scope_is_current_at(bill_concierge.cases,timestamptz)')
     ) as dependencies(caller, helper)
     where not exists (
       select 1 from pg_catalog.pg_proc caller
@@ -81,19 +120,19 @@ export function serviceConsentGuard(migrationDigest) {
   and not exists (
     select 1 from (values
       ${functions}
-    ) as expected(signature, names, result_type, callable, mutating, default_value, digest)
+    ) as expected(signature, names, result_type, callable, language, volatility, default_value, digest)
     where not exists (
       select 1 from pg_catalog.pg_proc rpc
       join pg_catalog.pg_language lang on lang.oid = rpc.prolang
       where rpc.oid = to_regprocedure(expected.signature) and rpc.prokind = 'f'
-        and rpc.proargnames = string_to_array(expected.names, ',') and rpc.proargmodes is null
+        and rpc.proargnames is not distinct from string_to_array(nullif(expected.names, ''), ',') and rpc.proargmodes is null
         and rpc.pronargdefaults = case when expected.default_value is null then 0 else 1 end and rpc.provariadic = 0
         and pg_catalog.pg_get_expr(rpc.proargdefaults, 0) is not distinct from expected.default_value
         and rpc.prorettype = expected.result_type and not rpc.proretset
         and rpc.prosecdef = expected.callable and not rpc.proisstrict and not rpc.proleakproof
         and rpc.proparallel = 'u' and rpc.proconfig = array['search_path=""']
-        and lang.lanname = case when expected.callable then 'plpgsql' else 'sql' end
-        and rpc.provolatile::text = case when expected.mutating then 'v' else 's' end
+        and lang.lanname = expected.language
+        and rpc.provolatile::text = expected.volatility
         and encode(sha256(convert_to(replace(rpc.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = expected.digest
         and has_function_privilege('authenticated', rpc.oid, 'EXECUTE') = expected.callable
         and not has_function_privilege('anon', rpc.oid, 'EXECUTE')

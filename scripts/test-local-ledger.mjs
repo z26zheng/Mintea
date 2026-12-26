@@ -474,7 +474,7 @@ async function checkReviewedBillPayments({ client, readers, householdId, account
   console.log('Passed detected subscription renewal ambiguity, private confirmation, and exact replay without ledger or balance changes.');
 }
 
-async function checkAssistedBillConfirmationDays({ client, readers, service, householdId, signal }) {
+async function checkAssistedBillConfirmationDays({ client, readers, service, householdId, signal, setGate, waitForLock }) {
   const { assistedBillRequestDetail, resolveAssistedBill } = await import(new URL('db/assistedBills.ts', core));
   const { saveBillPlan } = await import(new URL('db/recurring.ts', core));
   const owner = client(readers.owner);
@@ -544,6 +544,38 @@ async function checkAssistedBillConfirmationDays({ client, readers, service, hou
     assert.deepEqual(await details(owner, caseId), closed);
     assert.deepEqual(await schedule(billId), before);
   }
+  const billId = randomUUID();
+  await saveBillPlan(owner, scope, {
+    name: 'Fixture subscription for playbook review', amount_cents: 5000, currency: 'USD', cadence: 'monthly',
+    anchor_date: '2001-04-01', state: 'tracked', classification: 'subscription',
+    account_id: null, source_payment_id: null, evidence_ids: [],
+  }, undefined, undefined, billId, signal);
+  const bill = await schedule(billId);
+  resultData(await rpc(service, 'qa_approve_assisted_playbook', {
+    p_actor: readers.outsider.id, p_session: readers.outsider.session,
+  }));
+  const [provider] = resultData(await rpc(owner, 'assisted_bill_options', {
+    p_bill_id: billId, p_plan_revision: bill.updated_at, p_kind: 'cancel',
+  }));
+  assert.ok(provider?.scope_version);
+  const caseId = randomUUID();
+  await setGate(true);
+  let revoke, submit;
+  try {
+    revoke = rpc(service, 'qa_expire_assisted_playbook', {}).then((result) => result);
+    await waitForLock('held', 'The fixture did not hold the provider approval row');
+    submit = rpc(owner, 'assisted_bill_submit', {
+      p_case_id: caseId, p_bill_id: billId, p_plan_revision: bill.updated_at, p_kind: 'cancel',
+      p_provider: provider, p_consent_version: 1,
+    }).then((result) => result);
+    await waitForLock('blocked', 'The intake write did not wait for the provider approval');
+  } finally {
+    if (!signal.aborted) await setGate(false);
+  }
+  resultData(await revoke);
+  assert.equal((await submit).error?.code, '55000');
+  assert.equal(await details(owner, caseId), null);
+  console.log('Passed concierge playbook expiry while intake was waiting for provider approval.');
   console.log('Passed concierge confirmation dates across both UTC midnight boundaries, private outcomes, legacy and exact retries, and unchanged schedules.');
 }
 
@@ -1539,7 +1571,8 @@ async function checkLedger({ client, readers, memberAgain, service }, signal) {
   await checkActivityPaging({ client, owner, member, outsider, service, account, category, householdId, otherHousehold, signal });
   await checkSimplefinDestinationMatches({ client, readers, service, householdId, outsiderHome, signal });
   await checkAppleCardImport({ client, readers, service, householdId, signal, writeWhileChangingSharing });
-  await checkAssistedBillConfirmationDays({ client, readers, service, householdId, signal });
+  await checkAssistedBillConfirmationDays({ client, readers, service, householdId, signal,
+    setGate: setVisibilityGate, waitForLock: waitForVisibilityLock });
 }
 
 function assistedBillConfirmationFixtureSql() {
@@ -1547,6 +1580,38 @@ function assistedBillConfirmationFixtureSql() {
     insert into bill_concierge.providers (id, name, market, url, channel, currencies, cancellation, negotiation)
     values ('local-qa-confirmation', 'Fictional fixture provider', 'Fixture market',
       'https://support.example.test/billing', 'support', '{USD}', true, true);
+
+    create trigger qa_pause_assisted_playbook_expiry after update of playbook_review_through on bill_concierge.providers
+      for each row when (old.playbook_review_through is distinct from new.playbook_review_through)
+      execute function public.qa_pause_capture_visibility_change();
+
+    create function public.qa_approve_assisted_playbook(p_actor uuid, p_session uuid)
+    returns void language plpgsql security definer set search_path = '' as $$
+    declare
+      provider bill_concierge.providers;
+      today date := (clock_timestamp() at time zone 'UTC')::date;
+    begin
+      insert into auth.sessions(id,user_id,aal) values (p_session,p_actor,'aal2')
+        on conflict (id) do update set aal = 'aal2';
+      insert into bill_concierge.staff(user_id,enabled,available_until,shift_session_id)
+        values(p_actor,true,clock_timestamp() + interval '2 hours',p_session);
+      update bill_concierge.settings set enabled = true;
+      update bill_concierge.providers set enabled = true where id = 'local-qa-confirmation' returning * into strict provider;
+      perform bill_concierge.approve_provider_playbook(provider.id,bill_concierge.provider_scope(provider),today,today);
+    end;
+    $$;
+
+    create function public.qa_expire_assisted_playbook()
+    returns void language sql security definer set search_path = '' as $$
+      update bill_concierge.providers set
+        playbook_reviewed_on = (clock_timestamp() at time zone 'UTC')::date - 2,
+        playbook_review_through = (clock_timestamp() at time zone 'UTC')::date - 1
+      where id = 'local-qa-confirmation';
+    $$;
+
+    revoke all on function public.qa_approve_assisted_playbook(uuid,uuid), public.qa_expire_assisted_playbook()
+      from public, anon, authenticated, service_role;
+    grant execute on function public.qa_approve_assisted_playbook(uuid,uuid), public.qa_expire_assisted_playbook() to service_role;
 
     create function public.qa_seed_assisted_confirmation_case(p_bill_id uuid, p_published_at timestamptz, p_expiration_day date)
     returns uuid language plpgsql security definer set search_path = '' as $$

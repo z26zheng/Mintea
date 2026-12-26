@@ -251,6 +251,17 @@ test('a definitive goal rejection permits correcting the draft', async (t) => {
   assert.equal(use().goalEditor.notice, 'Goal created.');
 });
 
+test('a settled transfer return check gives definite removal guidance without an uncertain write', async (t) => {
+  const { use } = syncedEditor(t);
+  const removal = { kind: 'remove', id: 'saved-goal', revision: 3 };
+  native.deleteGoal = async () => { throw Object.assign(new Error('Scheduled provider return check'), { code: 'MT423' }); };
+  await assert.rejects(use().mutate(removal), /return checks.*Revoke.*try removing the goal/i);
+  assert.equal(use().goalEditor.pending, undefined);
+  native.deleteGoal = async () => {};
+  await use().mutate(removal);
+  assert.equal(use().goalEditor.notice, 'Goal removed.');
+});
+
 test('a new session, household or access cache cannot accept an old goal response', async (t) => {
   const { use } = syncedEditor(t);
   const writing = Promise.withResolvers();

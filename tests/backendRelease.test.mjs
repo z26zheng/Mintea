@@ -46,6 +46,10 @@ const lateCardMigration = 'supabase/migrations/20261226000500_review_late_card_c
 const savingsQueueRelease = '20261226011000';
 const savingsQueueMigration = 'supabase/migrations/20261226011000_page_sandbox_savings_recovery_queue.sql';
 const savingsQueueRpc = 'public.automated_savings_review_queue_page(uuid,text)';
+const returnChecksRelease = '20261226062000';
+const returnChecksMigration = 'supabase/migrations/20261226062000_preserve_savings_return_checks.sql';
+const playbookRelease = '20261226061000';
+const playbookMigration = 'supabase/migrations/20261226061000_enforce_assisted_bill_playbooks.sql';
 const environmentMergeRelease = '20261226013500';
 const environmentMergeMigration = 'supabase/migrations/20261226013500_guard_cross_environment_account_merges.sql';
 const environmentReader = 'public.get_visible_bank_connections_with_environment()';
@@ -159,7 +163,7 @@ const activityTimestamp = 'public.activity_recorded_at(public.transactions)';
 const activityPurchase = 'public.activity_purchase_id(public.transactions)';
 
 test('web promotion verifies the exact schema and all client endpoints without sending a user session', async () => {
-  assert.equal(release, environmentMergeRelease);
+  assert.equal(release, returnChecksRelease);
   const observed = [];
   const request = async (url, options) => {
     assert.equal(options.redirect, 'error');
@@ -204,6 +208,7 @@ test('web promotion verifies the exact schema and all client endpoints without s
     renewalRelease + '@' + revision, receiptUploadRelease + '@' + revision, deskRelease + '@' + revision, activationRelease + '@' + revision,
     literalSearchRelease + '@' + revision, confirmationRelease + '@' + revision, appleCardRelease + '@' + revision,
     finalChargeRelease + '@' + revision, lateCardRelease + '@' + revision, walletPaymentRelease + '@' + revision, savingsQueueRelease + '@' + revision,
+    environmentMergeRelease + '@' + revision, playbookRelease + '@' + revision,
     release, release + '@' + 'a'.repeat(40)]) {
     // A migration marker with no verified worker revision must not promote.
     assert.equal(await ready(env, async () => Response.json(prior)), false);
@@ -347,7 +352,11 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
       assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${environmentMergeRelease}'`));
       assert.ok(args.at(-1).includes(environmentReader));
       assert.ok(args.at(-1).includes(mergeEnvironmentPreview));
-      return stdout([{ contract: fail === 'incomplete' ? '20261221047000' : fail === 'previous-contract' ? savingsQueueRelease : release,
+      for (const marker of [playbookRelease, returnChecksRelease]) {
+        assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${marker}'`));
+      }
+      assert.ok(args.at(-1).includes('bill_concierge.revise_provider_scope()'));
+      return stdout([{ contract: fail === 'incomplete' ? '20261221047000' : fail === 'previous-contract' ? playbookRelease : release,
         released: fail !== 'held', bill_guard: fail !== 'missing-bill-guard', deletion_guard: fail !== 'missing-deletion-guard',
         capture_guard: fail !== 'missing-capture-guard',
         csv_guard: fail === 'missing-csv-result' ? undefined : fail !== 'missing-csv-guard',
@@ -784,7 +793,9 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         // New RPCs keep the prior contract until their release step confirms
         // the complete set and required permissions.
-        const expected = step >= savingsQueueRelease ? savingsQueueRelease
+        const expected = step >= playbookRelease ? playbookRelease
+          : step >= environmentMergeRelease ? environmentMergeRelease
+          : step >= savingsQueueRelease ? savingsQueueRelease
           : step >= walletPaymentRelease ? walletPaymentRelease
           : step >= lateCardRelease ? lateCardRelease
           : step >= finalChargeRelease ? finalChargeRelease
@@ -913,6 +924,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           [lateCardRelease, walletPaymentMigration, finalChargeRelease],
           [walletPaymentRelease, savingsQueueMigration, lateCardRelease],
           [savingsQueueRelease, environmentMergeMigration, walletPaymentRelease],
+          [environmentMergeRelease, playbookMigration, savingsQueueRelease],
+          [playbookRelease, returnChecksMigration, environmentMergeRelease],
         ];
         const upgrade = upgrades.find(([current]) => current === step);
         if (upgrade) {
@@ -926,9 +939,10 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           assert.equal(previous.statement_import_guard, step >= walletPaymentRelease);
           assert.equal(previous.final_bill_charge_guard, step >= finalChargeRelease);
           assert.equal(previous.private_bill_payment_guard, step >= renewalRelease);
-          assert.equal(previous.service_consent_guard, step >= confirmationRelease);
+          assert.equal(previous.service_consent_guard, step >= playbookRelease);
+          assert.equal(previous.savings_goal_scope_guard, false);
           assert.equal(previous.savings_recovery_queue_guard, step >= savingsQueueRelease);
-          assert.equal(previous.plaid_merge_environment_guard, false);
+          assert.equal(previous.plaid_merge_environment_guard, step >= environmentMergeRelease);
           assert.equal(previous.activity_search_guard, step >= literalSearchRelease);
           assert.equal(previous.receipt_upload_guard, step >= receiptUploadRelease);
           await db.exec('begin');
@@ -964,7 +978,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           const marker = readFileSync(balanceCoverageMigration, 'utf8');
           await db.query('update mintea_deploy.backend set revision = $1', [revision]);
           const [previous] = await rows(db, releasedSchemaSql);
-          assert.equal(previous.savings_goal_scope_guard, true);
+          assert.equal(previous.savings_goal_scope_guard, false);
           assert.equal(previous.balance_coverage_guard, false);
           await db.exec('begin');
           try {
@@ -1313,6 +1327,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
     }
     for (const drift of [
       "delete from supabase_migrations.schema_migrations where version = '20261225083000'",
+      `delete from supabase_migrations.schema_migrations where version = '${returnChecksRelease}'`,
+      readFileSync(returnChecksMigration, 'utf8').split('do $release$')[0].replace('work.check_after is not null', 'false'),
       'drop function public.save_scoped_savings_goal(uuid,uuid,uuid,integer,text,text,bigint,bigint,bigint,date)',
       'drop function public.delete_scoped_savings_goal(uuid,uuid,uuid,integer)',
       'revoke execute on function public.save_scoped_savings_goal(uuid,uuid,uuid,integer,text,text,bigint,bigint,bigint,date) from authenticated',
@@ -2105,6 +2121,15 @@ $$;
       "delete from supabase_migrations.schema_migrations where version = '20261225170000'",
       "delete from supabase_migrations.schema_migrations where version = '20261225171000'",
       `delete from supabase_migrations.schema_migrations where version = '${confirmationRelease}'`,
+      `delete from supabase_migrations.schema_migrations where version = '${playbookRelease}'`,
+      'alter table bill_concierge.providers disable trigger bill_concierge_revise_provider_scope',
+      'grant update(playbook_review_through) on bill_concierge.providers to authenticated',
+      'grant execute on function bill_concierge.approve_provider_playbook(text,jsonb,date,date) to service_role',
+      'alter function public.assisted_bill_staff_prepare_contact(uuid,integer,text) stable',
+      'alter function public.assisted_bill_options(uuid,timestamptz,text) security invoker',
+      'revoke execute on function public.assisted_bill_submit(uuid,uuid,timestamptz,text,jsonb,integer) from authenticated',
+      `create or replace function bill_concierge.playbook_state(p bill_concierge.providers, checked_at timestamptz)
+        returns text language sql stable set search_path = '' as $$ select 'covered'::text $$`,
       `grant execute on function ${resolveLocal} to anon`,
       `alter function ${resolveLocal} security invoker`,
       `revoke execute on function ${resolveLegacy} from authenticated`,

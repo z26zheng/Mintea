@@ -763,7 +763,7 @@ test('intake requires explicit action-specific consent and keeps the self-servic
   screen().get('Button', 'Example internet · Canada').onPress();
   const consent = screen();
   assert.match(consent.text, /I manage this account and authorize Mintea concierge to\s+ask for a lower price/);
-  assert.match(consent.text, /ends after 14 days/);
+  assert.match(consent.text, /lasts up to 14 days/);
   assert.equal(consent.get('Button', 'Send private request').disabled, true);
   consent.get('Button', 'Send private request').onPress();
   assert.deepEqual(available.calls.submits, []);
@@ -775,6 +775,32 @@ test('intake requires explicit action-specific consent and keeps the self-servic
   await flush();
   assert.deepEqual(available.calls.submits, [[target, provider, 'fixture-request-id']]);
   assert.deepEqual(available.calls.view, ['fixture-request-id']);
+});
+
+test('renewed provider scope requires fresh consent even when all public fields match', async () => {
+  const oldScope = { ...provider, scope_version: 'old-scope' };
+  const newScope = { ...provider, scope_version: 'new-scope' };
+  const providers = [oldScope];
+  const fixture = harness('AssistedBillIntake', { providers });
+  const screen = () => renderIntake(fixture);
+
+  authorizeIntake(screen);
+  assert.equal(screen().get('Button', 'Send private request').disabled, false);
+  providers[0] = newScope;
+  assert.match(screen().get('ErrorNotice').message, /provider or schedule changed/);
+  assert.equal(screen().get('Pressable', 'checkbox').disabled, true);
+  const staleSend = screen().get('Button', 'Send private request');
+  assert.equal(staleSend.disabled, true);
+  staleSend.onPress();
+  assert.deepEqual(fixture.calls.submits, []);
+
+  screen().get('Button', 'Back to providers').onPress();
+  screen().get('Button', 'Example internet · Canada').onPress();
+  assert.equal(screen().get('Pressable', 'checkbox').accessibilityState.checked, false);
+  screen().get('Pressable', 'checkbox').onPress();
+  screen().get('Button', 'Send private request').onPress();
+  await flush();
+  assert.deepEqual(fixture.calls.submits, [[target, newScope, 'fixture-request-id']]);
 });
 
 test('review Back targets the provider or request row that opened the detail', () => {
@@ -1611,10 +1637,12 @@ test('the case RPCs attach the abort signal and require the exact case ID in rep
   }
 });
 
-test('a stalled send releases the dialog and can recover its exact case after reopening', async () => {
+test('a stalled send can recover an exact legacy case after reopening with a new provider scope', async () => {
+  const providers = [provider];
   const expired = Promise.withResolvers();
   const lostReply = Promise.withResolvers();
   const fixture = harness('AssistedBillIntake', {
+    providers,
     intakeDeadline: 15,
     submitOutcome: (_id, signal) => {
       signal.addEventListener('abort', expired.resolve, { once: true });
@@ -1639,6 +1667,7 @@ test('a stalled send releases the dialog and can recover its exact case after re
   assert.ok(screen().get('Button', 'View my bill requests'));
   screen().get('Button', 'Back to bill').onPress();
   assert.equal(closed, 1);
+  providers[0] = { ...provider, scope_version: 'new-scope' };
   fixture.remount();
 
   assert.ok(screen().get('Button', 'Check request status'));

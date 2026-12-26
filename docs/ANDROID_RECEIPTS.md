@@ -176,9 +176,13 @@ for local SDK setup and host compiler flags.
 
 Run `python3 scripts/check-android-receipts.py <path-to-apk-or-aab>` on the
 actual distribution file. This checks the model, license notices, native
-libraries, absence of OCR PNG dependencies, and 16 KB ELF segment alignment.
-Use Android's `zipalign -c -P 16 4` for APK ZIP alignment and verify APK/AAB
-signatures and app-wide permissions separately. On a device, check the receipt UI end to end, including denying
+OCR libraries and absence of OCR PNG dependencies. It checks 16 KiB ELF
+load segment alignment for every packaged 64-bit native library, including
+third-party SDKs and libraries in additional AAB modules. The 32-bit
+libraries can use 4 KiB ELF alignment. Use Android's `zipalign -c -P 16 4`
+for APK ZIP alignment and verify APK/AAB signatures and app-wide permissions
+separately. Check the receipt UI end to end in the Play-delivered build on a
+16 KiB Android device, including denying
 camera permission, picking a picture, scanning while offline, returning from
 review, replacing the file, reviewing a split and saving a receipt. Delay an
 upload reply past 60 seconds. Verify that you can close the review or use

@@ -8,9 +8,9 @@ its current state. The owner authorizes the [upgrade or retry](#start-the-initia
 after checking recovery. Normal main deployments resume automatically while
 the backend records a published revision.
 Vercel’s Git build can start before GitHub Actions finishes.
-The current candidate requires contract `20261226013500` and the exact build
-revision on the schema and Edge Functions. A clean database has 259 migration
-records. A project with the [Family preview](#family-preview-history) has 262.
+The current candidate requires contract `20261226062000` and the exact build
+revision on the schema and Edge Functions. A clean database has 261 migration
+records. A project with the [Family preview](#family-preview-history) has 264.
 
 ## Before the first upgrade
 
@@ -144,7 +144,7 @@ For the encrypted restore rehearsal, also set
 and `pg_restore` beside `psql`. The rehearsal snapshots the 22-version
 fictional fixture, rejects a modified archive before restore, and verifies
 the restored rows, schema and Family access. It then upgrades the restored
-database to 262 records. The cluster supplies predefined roles. The test
+database to 264 records. The cluster supplies predefined roles. The test
 discards the encryption key, temporary database and archive. It cannot
 restore a hosted project or prove a production recovery point exists.
 
@@ -406,7 +406,16 @@ restore a hosted project or prove a production recovery point exists.
    A new Sandbox connection must not qualify with either Production one.
    Verify that confirmation also rejects a previously reviewed pair after
    an environment change, with no transaction move or account removal.
-   Require `20261226013500` and a cleared deployment revision before
+   After `20261226013500`, apply the
+   [concierge playbook checks](../supabase/migrations/20261226061000_enforce_assisted_bill_playbooks.sql).
+   Verify that a missing or expired review prevents intake and staff contact.
+   Confirm an owner can still read and withdraw the request after permission ends.
+   Changing the provider terms must invalidate past consent even if they change back.
+   After `20261226061000`, apply the
+   [savings return checks](../supabase/migrations/20261226062000_preserve_savings_return_checks.sql).
+   Confirm that a scheduled or leased return check prevents goal removal until
+   reconciliation finishes. Check full account deletion separately.
+   Require `20261226062000` and a cleared deployment revision before
    deploying workers. Check the authenticated transaction read, hide
    and Undo operations and the purchase-only APIs for installed clients.
    Confirm that private receipt metadata stays inaccessible. Check that an imported refund and a
@@ -617,7 +626,7 @@ restore a hosted project or prove a production recovery point exists.
    The readiness probe checks the anonymous version RPC before and after
    15 Edge preflights, including
    `simplefin-connect`. Each result must equal
-   `20261226013500@<full commit SHA>` for the exact build.
+   `20261226062000@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait
@@ -625,7 +634,31 @@ restore a hosted project or prove a production recovery point exists.
    request time.
    A failed probe leaves the last production web version in place. [Readiness probe](../scripts/verify-production-readiness.mjs)
 
+### Verify the published web revision
+
+After Vercel promotes the approved revision, use a checkout with the project
+dependencies installed. Set `APPROVED_REVISION` to the full Git SHA selected
+for this release. Use the same revision for the backend and both web hosts.
+
+```sh
+node scripts/check-client-export.mjs production-web-revision "$APPROVED_REVISION"
+```
+
+The check anonymously reads `/` and `/sign-in` on `mintea-ai.app` and
+`mintea-seven.vercel.app`. Each page must serve the selected revision
+directly. The verifier downloads each executing Expo entry from that host
+and checks the bytes against its integrity attribute. If either host is
+stale, inspect its deployment alias before retrying. This check cannot
+verify a user session, email delivery or any bank connection.
+
 ## Rehearsal and verification
+
+The latest local rehearsal applied 261 migrations on a clean database.
+The encrypted restore test recovered a fictional 22-record Family installation
+and upgraded it to 264 records. All 30 PostgreSQL and PostgREST ledger checks
+passed, including expiry of a provider approval while a request waited for
+the locked row. The separate deletion suite verified six scenarios. These
+checks leave the hosted database unchanged.
 
 On December 26 a disposable PostgreSQL 17.12 instance with the 22-record
 Family preview history passed the dry run and a full push using Supabase

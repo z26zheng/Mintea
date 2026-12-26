@@ -1,6 +1,6 @@
 # Capability Sequence
 
-Updated December 26, 2026 for backend contract `20261226013500`. **Shipped** refers to the
+Updated December 26, 2026 for backend contract `20261226062000`. **Shipped** refers to the
 earlier inventory on main at `f19c439`. **Implemented** describes work in this development
 branch. Hosted, provider and store checks are separate.
 
@@ -14,7 +14,7 @@ also includes services that require outside partners.
 | Outcome | Prerequisites |
 |---|---|
 | Daily access | Keep sign-out and switching visible on Profile and on the native lock screen. Recover a password, return from a link and switch households without carrying over a previous reader’s work. [Session checks](roadmap/P0-data-trust.md#sign-in-and-recovery) |
-| Trustworthy numbers | Visible posted activity with transfers excluded, refunds reconciled and full date ranges. Verify contract `20261226013500` and the matching Edge revision before publishing a client. Expect 259 migrations or 262 records with the [Family preview history](RELEASE.md#family-preview-history). |
+| Trustworthy numbers | Visible posted activity with transfers excluded, refunds reconciled and full date ranges. Verify contract `20261226062000` and the matching Edge revision before publishing a client. Expect 261 migrations or 264 records with the [Family preview history](RELEASE.md#family-preview-history). |
 | Recover from an interruption | Distinguish Retry from a read-only confirmation. Require the original session, current account access and a live receipt. [Recording checks](roadmap/P1-smart-transactions.md#check-an-interrupted-save) |
 | Recover a bank connection | Check status and saved connections in the original login. Confirm one eligible authorization, then refresh to import its accounts and activity. Verify the authorization cutover and cold web return before publication. [Bank recovery](roadmap/P8-connectivity.md#finish-a-saved-authorization) |
 | Correct a saved transaction | Keep one confirmation per entry, offer Undo only for reversible edits and verify who can see both sides of a transfer before saving. [Editor checks](roadmap/P1-smart-transactions.md) |

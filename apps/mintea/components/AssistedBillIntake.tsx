@@ -51,7 +51,7 @@ function intakeFor(sessionScope: object) {
 
 function sameProvider(provider: AssistedBillProvider | null | undefined, reviewed: AssistedBillProvider) {
   return provider?.id === reviewed.id && provider.name === reviewed.name && provider.market === reviewed.market &&
-    provider.url === reviewed.url && provider.channel === reviewed.channel;
+    provider.url === reviewed.url && provider.channel === reviewed.channel && provider.scope_version === reviewed.scope_version;
 }
 
 export function AssistedBillIntake({ target, name, currency, current, close, history, visible = true, backLabel }: {
@@ -104,6 +104,7 @@ export function AssistedBillIntake({ target, name, currency, current, close, his
   const providerStillCurrent = Boolean(selected && list.some((provider) => sameProvider(provider, selected)));
   const checkingOptions = options.isFetching || options.isPending || options.isPlaceholderData;
   const optionsUnavailable = options.isError || options.isPaused;
+  const canConsent = current && providerStillCurrent && !checkingOptions && !optionsUnavailable && !working;
   const canSend = ready && current && consent && reviewingConsent && providerStillCurrent &&
     options.isSuccess && !checkingOptions && !optionsUnavailable;
   const canRetry = Boolean(feedback?.canRetry);
@@ -267,12 +268,12 @@ export function AssistedBillIntake({ target, name, currency, current, close, his
           <View className="gap-2">
             <Text accessibilityRole="header" aria-level={3} className={heading}>{selected.name} · {selected.market}</Text>
             <Text className={detail}>Concierge staff see this provider, your request type and currency ({currency}), a Mintea reference, and the request status. Your schedule name, transactions, account details, and Mintea contact information stay private.</Text>
-            <Text className={detail}>This permission ends after 14 days. Withdraw it at any time in Bill requests. Staff may contact the provider through its official channel. You verify your account and confirm any changes directly with the provider.</Text>
+            <Text className={detail}>This permission lasts up to 14 days. Withdraw it at any time in Bill requests. Staff may contact the provider through its official channel. You verify your account and confirm any changes directly with the provider.</Text>
           </View>
           {!current || !providerStillCurrent || optionsUnavailable ? <ErrorNotice message={changed} /> : null}
-          <Pressable accessibilityRole="checkbox" aria-checked={consent} accessibilityState={{ checked: consent, disabled: Boolean(working) }}
-            disabled={Boolean(working)} className={`min-h-11 flex-row items-center gap-2 rounded-xl border border-ink-200 p-3 dark:border-ink-800 ${focus}`}
-            onPress={() => { if (currentView() && !pending.current) setReview({ ...selection, consent: !consent }); }}>
+          <Pressable accessibilityRole="checkbox" aria-checked={consent} accessibilityState={{ checked: consent, disabled: !canConsent }}
+            disabled={!canConsent} className={`min-h-11 flex-row items-center gap-2 rounded-xl border border-ink-200 p-3 dark:border-ink-800 ${focus}`}
+            onPress={() => { if (canConsent && currentView() && !pending.current) setReview({ ...selection, consent: !consent }); }}>
             <DecorativeIcon name={consent ? 'checkbox' : 'square-outline'} size={20} color={colors.accent} />
             <Text className="min-w-0 flex-1 text-sm text-ink-900 dark:text-ink-100">
               I manage this account and authorize Mintea concierge to {cancellation ? 'help me cancel' : 'ask for a lower price'} with {selected.name} for this bill.

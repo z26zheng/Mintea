@@ -7,6 +7,7 @@ export type AssistedBillProvider = {
   market: string;
   url: string;
   channel: 'online' | 'support' | 'app_store';
+  scope_version?: string;
 };
 
 export type AssistedBillQuote = {

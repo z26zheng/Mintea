@@ -256,6 +256,7 @@ jobs:
           npx --yes "vercel@$VERCEL_CLI_VERSION" build --prod \
             --token="$vercel_token"
           node scripts/check-client-export.mjs production-web .vercel/output/static --vercel-env
+          node scripts/check-client-export.mjs built-web-revision .vercel/output/static
           node scripts/verify-production-readiness.mjs
           sh scripts/check-current-main.sh
           npx --yes "vercel@$VERCEL_CLI_VERSION" deploy --prebuilt --prod \

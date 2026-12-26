@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Use the same client environment as the export. Never print either value.
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -67,6 +68,9 @@ const publishedReturns = authDestinations.flatMap((path) => {
 ]);
 const maximumEntryBytes = 24 * 1024 * 1024;
 const maximumPublicAssets = 24;
+const releaseAttribute = 'data-mintea-revision';
+const fullRevision = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
+const entryIntegrity = /^sha256-[a-zA-Z0-9+/]{43}=$/;
 const publishedAssetTypes = {
   script: { label: 'JavaScript', file: /^\/_expo\/static\/js\/web\/[\w.+-]+\.js$/, accept: 'text/javascript, application/javascript',
     mime: /^(?:(?:text|application)\/(?:x-)?(?:java|ecma)script|text\/(?:javascript1\.[0-5]|jscript|livescript))$/ },
@@ -194,7 +198,7 @@ export function checkWebStyles(directory, html = readFileSync(join(directory, 'i
 
 export function checkClientExport(platform, directory, env, { productionWeb = false, storeWeb = false } = {}) {
   if (!directory || !['web', 'ios', 'android'].includes(platform)) {
-    throw new Error('Usage: node scripts/check-client-export.mjs <web|web-styles|ios|android|production-web|store-web> <export-directory> [--vercel-env] or production-target, store-target, store-contact, or store-site [--ios-bank-return]');
+    throw new Error('Usage: node scripts/check-client-export.mjs <web|web-styles|ios|android|production-web|built-web-revision|store-web> <export-directory> [--vercel-env], production-web-revision <full-git-sha>, production-target, store-target, store-contact, or store-site [--ios-bank-return]');
   }
   const url = env.EXPO_PUBLIC_SUPABASE_URL;
   const key = env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
@@ -258,8 +262,8 @@ function publicPagePath(route) {
 // The deploy job checks its target before installing project dependencies.
 // Load the parser only for web artifacts and the public store-site check.
 const require = createRequire(import.meta.url);
-function parsePage(html, scriptingEnabled = true) {
-  return require('parse5').parse(html, { scriptingEnabled });
+function parsePage(html, scriptingEnabled = true, sourceCodeLocationInfo = false) {
+  return require('parse5').parse(html, { scriptingEnabled, sourceCodeLocationInfo });
 }
 
 // These elements hide descendants or render them as fallback content in
@@ -444,7 +448,7 @@ function publishedAppEntries(document, pageUrl, page) {
   const entries = [];
   let hasScript = false;
   let hasStylesheet = false;
-  for (const { tag, attributes } of htmlElements(document)) {
+  for (const { node, tag, attributes } of htmlElements(document)) {
     if (!['base', 'link', 'script'].includes(tag)) continue;
     if (tag === 'base' && attributes.has('href')) {
       throw new Error(`The published ${page} page changes the base URL for app assets.`);
@@ -470,7 +474,7 @@ function publishedAppEntries(document, pageUrl, page) {
         ![target.pathname, target.pathname.slice(1), '.' + target.pathname, pageUrl.origin + target.pathname].includes(reference)) {
       throw new Error(`${label} must point to a same-origin Expo asset without credentials, a query, or a fragment.`);
     }
-    entries.push({ url: target.href, kind, label, active });
+    entries.push({ url: target.href, kind, label, active, attributes, startTag: node.sourceCodeLocation?.startTag });
     if (entries.length > maximumPublicAssets * 2) throw new Error(`The published ${page} page references too many app assets.`);
   }
   return { entries, hasScript, hasStylesheet };
@@ -486,7 +490,7 @@ function publishedContentType(response) {
   return response.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase() ?? '';
 }
 
-async function readPublishedBody(response, limit, prefixOnly = false, budget) {
+async function readPublishedBody(response, limit, prefixOnly = false, budget, hash) {
   if (!response.body) return '';
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
@@ -503,6 +507,7 @@ async function readPublishedBody(response, limit, prefixOnly = false, budget) {
         budget.remaining -= value.byteLength;
       }
       if (value.length > remaining && !prefixOnly) throw new Error('Response exceeds the size limit.');
+      hash?.update(value);
       text += decoder.decode(value.subarray(0, remaining), { stream: true });
       remaining -= value.length;
       if (prefixOnly && remaining <= 0) break;
@@ -513,7 +518,7 @@ async function readPublishedBody(response, limit, prefixOnly = false, budget) {
   }
 }
 
-async function checkPublishedAsset({ url, kind, label, active }, request, signal, budget) {
+async function checkPublishedAsset({ url, kind, label, active, integrity }, request, signal, budget) {
   const asset = publishedAssetTypes[kind];
   let response;
   try {
@@ -539,9 +544,10 @@ async function checkPublishedAsset({ url, kind, label, active }, request, signal
     throw new Error(`${label} ${problem}.`);
   }
   const executed = kind === 'script' && active;
+  const hash = integrity ? createHash('sha256') : undefined;
   let source;
   try {
-    source = executed ? await readPublishedBody(response, maximumEntryBytes, false, budget)
+    source = executed ? await readPublishedBody(response, maximumEntryBytes, false, budget, hash)
       : await readPublishedBody(response, 1024, true);
   } catch {
     throw new Error(`${label} could not be read on the approved website.`);
@@ -551,7 +557,95 @@ async function checkPublishedAsset({ url, kind, label, active }, request, signal
     throw new Error(`${label} returned fallback HTML instead of ${asset.label}.`);
   }
   if (!source.trim()) throw new Error(`${label} returned an empty response.`);
+  if (hash && integrity !== 'sha256-' + hash.digest('base64')) {
+    throw new Error(`${label} does not match the entry integrity in the served page.`);
+  }
   return executed ? source : undefined;
+}
+
+function requireFullWebRevision(revision) {
+  if (typeof revision !== 'string' || !fullRevision.test(revision)) {
+    throw new Error('Supply the approved full Git SHA for the production web release.');
+  }
+  return revision;
+}
+
+function webBuildRevision(env) {
+  const revision = requireFullWebRevision(env.VERCEL_GIT_COMMIT_SHA || env.GITHUB_SHA);
+  if (env.GITHUB_SHA && env.GITHUB_SHA !== revision) {
+    throw new Error('The Vercel and GitHub SHAs disagree. Rebuild the approved revision.');
+  }
+  return revision;
+}
+
+function activeWebRevisionEntries(html, pageUrl, page, withLocations = false) {
+  const document = parsePage(html, true, withLocations);
+  const { entries } = publishedAppEntries(document, pageUrl, page);
+  const scripts = entries.filter(({ kind, active }) => kind === 'script' && active);
+  if (!scripts.length || scripts.length > maximumPublicAssets || !hasUsableAppRoot(document)) {
+    throw new Error(`The ${page} page must have a usable app root and a linked Expo web entry.`);
+  }
+  return scripts;
+}
+
+function builtWebEntryIntegrity(directory, { url }) {
+  const file = new URL(url).pathname.slice(1);
+  return 'sha256-' + createHash('sha256').update(readFileSync(join(directory, file))).digest('base64');
+}
+
+// Put the revision and browser-enforced integrity on the executing script.
+// The generated public pages inherit these tags from the same Expo index.
+export function stampWebRelease(html, directory, env) {
+  const revision = webBuildRevision(env);
+  const scripts = activeWebRevisionEntries(html, new URL(canonicalMinteaOrigin), 'production index', true);
+  for (const entry of scripts.toSorted((left, right) => right.startTag?.startOffset - left.startTag?.startOffset)) {
+    if (!entry.startTag || entry.attributes.has(releaseAttribute) || entry.attributes.has('integrity')) {
+      throw new Error('The production index already sets script integrity or revision. Rebuild the Expo export.');
+    }
+    const offset = entry.startTag.startOffset + '<script'.length;
+    const integrity = builtWebEntryIntegrity(directory, entry);
+    html = html.slice(0, offset) + ` ${releaseAttribute}="${revision}" integrity="${integrity}"` + html.slice(offset);
+  }
+  return html;
+}
+
+function checkedWebRevisionEntries(html, pageUrl, page, revision) {
+  return activeWebRevisionEntries(html, pageUrl, page).map((entry) => {
+    const { attributes, label } = entry;
+    if (attributes.get(releaseAttribute) !== revision) {
+      throw new Error(`${label} does not declare the approved revision ${revision}. Confirm the production alias targets that build.`);
+    }
+    const integrity = attributes.get('integrity') ?? '';
+    if (!entryIntegrity.test(integrity)) throw new Error(`${label} is missing its release entry integrity.`);
+    return { ...entry, integrity };
+  });
+}
+
+export function checkBuiltWebRevision(directory, env) {
+  const revision = webBuildRevision(env);
+  const files = ['index.html', ...publicPageRoutes.map((route) => `static/resources/${route}.html`)];
+  for (const file of files) {
+    const html = readFileSync(join(directory, file), 'utf8');
+    for (const entry of checkedWebRevisionEntries(html, new URL(canonicalMinteaOrigin), file, revision)) {
+      if (entry.integrity !== builtWebEntryIntegrity(directory, entry)) {
+        throw new Error(`${entry.label} does not match the built web entry. Rebuild before deploying.`);
+      }
+    }
+  }
+}
+
+export async function checkPublishedWebRevision(revision, request = fetch) {
+  requireFullWebRevision(revision);
+  const signal = AbortSignal.timeout(20_000);
+  const pages = [canonicalMinteaOrigin, legacyMinteaOrigin].flatMap((origin) =>
+    ['/', '/sign-in'].map((path) => new URL(path, origin)));
+  await Promise.all(pages.map(async (pageUrl) => {
+    const page = pageUrl.host + pageUrl.pathname;
+    const { html } = await readPublishedPage(pageUrl, page, request, signal);
+    const entries = checkedWebRevisionEntries(html, pageUrl, page, revision);
+    const budget = { remaining: maximumEntryBytes };
+    await Promise.all(entries.map((entry) => checkPublishedAsset(entry, request, signal, budget)));
+  }));
 }
 
 function privateReturnHeaders(headers) {
@@ -578,6 +672,28 @@ function blocksAppAssets(headers) {
       return effective?.every((value) => value === "'none'");
     });
   });
+}
+
+async function readPublishedPage(pageUrl, page, request, signal) {
+  let html;
+  let headers;
+  try {
+    const response = await request(pageUrl.href, publishedRequestOptions('text/html', signal));
+    if (response.status !== 200 || response.redirected || (response.url && response.url !== pageUrl.href) ||
+        publishedContentType(response) !== 'text/html') {
+      void response.body?.cancel().catch(() => {});
+      throw new Error('Unexpected page response.');
+    }
+    headers = response.headers;
+    html = await readPublishedBody(response, 512 * 1024);
+  } catch {
+    // The response, redirect destination or network error may contain private data.
+    throw new Error(`The published ${page} page must return HTTP 200 HTML directly from the approved website.`);
+  }
+  if (blocksAppAssets(headers)) {
+    throw new Error(`The published ${page} page blocks app scripts or styles in its Content-Security-Policy.`);
+  }
+  return { html, headers };
 }
 
 function hasWebOrigin(entries, origin) {
@@ -629,24 +745,8 @@ export async function checkPublishedStorePages(env, request = fetch, { iosBankRe
     const privateReturn = privateReturns.includes(route);
     const pageUrl = new URL(information ? publicPagePath(route) : route, origin);
     const page = checkLegacy && privateReturn ? pageUrl.host + pageUrl.pathname : pageUrl.pathname;
-    let html;
-    let responseHeaders;
-    try {
-      const response = await request(pageUrl.href, publishedRequestOptions('text/html', signal));
-      if (response.status !== 200 || response.redirected || (response.url && response.url !== pageUrl.href) || publishedContentType(response) !== 'text/html') {
-        void response.body?.cancel().catch(() => {});
-        throw new Error('Unexpected page response.');
-      }
-      responseHeaders = response.headers;
-      html = await readPublishedBody(response, 512 * 1024);
-    } catch {
-      // The response, redirect destination or network error may contain private data.
-      throw new Error(`The published ${page} page must return HTTP 200 HTML directly from the approved website.`);
-    }
-    if (blocksAppAssets(responseHeaders)) {
-      throw new Error(`The published ${page} page blocks app scripts or styles in its Content-Security-Policy.`);
-    }
-    if (privateReturn && !privateReturnHeaders(responseHeaders)) {
+    const { html, headers } = await readPublishedPage(pageUrl, page, request, signal);
+    if (privateReturn && !privateReturnHeaders(headers)) {
       throw new Error(`The published ${page} return page must set Cache-Control no-store and Referrer-Policy no-referrer.`);
     }
     if (information) {
@@ -710,6 +810,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     if (mode === 'web-styles' && directory) {
       checkWebStyles(directory);
       console.log('Verified the compiled styles linked from the web export.');
+    } else if (mode === 'built-web-revision' && directory) {
+      checkBuiltWebRevision(directory, env);
+      console.log('Verified the built web pages and their entry integrity against the release revision.');
+    } else if (mode === 'production-web-revision') {
+      await checkPublishedWebRevision(directory);
+      console.log(`Verified web revision ${directory} and its entry integrity on both Mintea production hosts.`);
     } else if (mode === 'store-target') {
       checkProductionClientTarget(env, { store: true });
       console.log('Verified the production Supabase target, custom site origin, and public publisher contact.');

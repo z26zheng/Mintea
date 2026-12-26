@@ -274,9 +274,6 @@ def check_android(bundle, bundletool, build_number, url, key):
         check_native_simplefin(embedded_config, os.environ)
         push = check_native_push_config(embedded_config, os.environ)
         check_bundle(archive.read("base/assets/index.android.bundle"), url, key)
-        for name in names:
-            if re.fullmatch(r"base/lib/(arm64-v8a|x86_64)/[^/]+\.so", name):
-                receipt_package["check_16kb_elf"](name, archive.read(name))
     command = ["java", "-jar", str(bundletool)]
     bundle_arg = f"--bundle={bundle}"
     run([*command, "validate", bundle_arg], "bundletool rejected the AAB.")

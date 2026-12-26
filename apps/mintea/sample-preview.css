@@ -1,3 +1,8 @@
+#root [data-sample-category-grid] {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, max(8.75rem, calc((100% - 1rem) / 3))), 1fr));
+}
+
 @media (prefers-reduced-motion: no-preference) {
   [data-sample-motion="control"] {
     transition: background-color .18s ease-out, border-color .18s ease-out;

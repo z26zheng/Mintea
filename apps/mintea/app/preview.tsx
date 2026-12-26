@@ -35,6 +35,7 @@ const noSnapshot = () => null;
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300';
 const touchSize = 'min-h-11 ios:min-h-[44px] android:min-h-[48px] ios:min-w-[44px] android:min-w-[48px]';
 // React Native Web forwards dataSet as DOM data attributes.
+const categoryGrid = { dataSet: { sampleCategoryGrid: 'true' } };
 const sampleMotion = {
   control: { dataSet: { sampleMotion: 'control' } },
   meter: { dataSet: { sampleMotion: 'meter' } },
@@ -441,32 +442,43 @@ function Preview({ signedIn, authPending = false }: { signedIn: boolean; authPen
                 <Button label={`Restore original category (${row.originalCategory})`} variant="secondary" className="self-start"
                   onPress={() => categorize(row.originalCategory)} />
               ) : null}
-              <Text className="text-base leading-6 text-ink-700 dark:text-ink-300">
-                {row.category === 'Paycheck' ? 'This paycheck counts toward June income.' : 'Each option shows its June spending if you choose it.'}
-              </Text>
-              {row.category !== 'Paycheck' ? (
-                <View className="flex-row flex-wrap gap-2">
-                  {spending.map(({ category, plannedCents, spentCents }) => {
-                    const current = row.category === category;
-                    const projected = current ? spentCents : spentCents - row.amountCents;
-                    return (
-                      <Pressable accessibilityRole="button" key={category} onPress={() => categorize(category)}
-                        accessibilityLabel={category} aria-describedby={`${categoryAmounts}-${category}`}
-                        accessibilityState={{ selected: current }} aria-pressed={current} disabled={current}
-                        className={`min-h-12 max-w-full flex-row items-center gap-2 rounded-xl px-4 py-2 ${focus} ${current ? 'bg-mint-100 dark:bg-mint-900' : 'bg-ink-100 hover:bg-ink-200 dark:bg-ink-800 dark:hover:bg-ink-700'}`}>
-                        {current ? <Ionicons name="checkmark" size={16} color={colors.accent} aria-hidden accessible={false} /> : null}
-                        <View className="min-w-0 shrink">
-                          <Text className="text-sm font-semibold text-ink-800 dark:text-ink-100">{category}</Text>
-                          <Text nativeID={`${categoryAmounts}-${category}`} className={projected > plannedCents
-                            ? 'text-xs text-orange-800 dark:text-orange-300' : 'text-xs text-ink-600 dark:text-ink-300'}>
-                            {sampleSpentAgainstLimit(projected, plannedCents)}{projected > plannedCents ? ' · over limit' : null}
+              {row.category === 'Paycheck' ? (
+                <Text className="text-base leading-6 text-ink-700 dark:text-ink-300">This paycheck counts toward June income.</Text>
+              ) : (
+                <View className="gap-2.5">
+                  <View className="gap-0.5">
+                    <Text accessibilityRole="header" aria-level={2} nativeID={`${categoryAmounts}-choices`}
+                      className="text-base font-semibold text-ink-900 dark:text-ink-50">Choose a category</Text>
+                    <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">See June spending after applying each category.</Text>
+                  </View>
+                  <View role="group" aria-labelledby={`${categoryAmounts}-choices`} {...categoryGrid} className="gap-2">
+                    {spending.map(({ category, plannedCents, spentCents }) => {
+                      const current = row.category === category;
+                      const projected = current ? spentCents : spentCents - row.amountCents;
+                      const over = projected > plannedCents;
+                      const amountId = `${categoryAmounts}-${category}`;
+                      const limitId = `${amountId}-over`;
+                      return (
+                        <Pressable accessibilityRole="button" key={category} onPress={() => categorize(category)}
+                          accessibilityLabel={category} aria-describedby={over ? `${amountId} ${limitId}` : amountId}
+                          accessibilityState={{ selected: current }} aria-pressed={current} disabled={current}
+                          {...sampleMotion.control}
+                          className={`min-h-12 min-w-0 gap-0.5 rounded-xl border px-3 py-2.5 ${focus} ${current ? 'border-mint-400 bg-mint-50 dark:border-mint-600 dark:bg-mint-950' : 'border-ink-200 bg-ink-50 hover:border-mint-400 hover:bg-mint-50 dark:border-ink-700 dark:bg-ink-800 dark:hover:border-mint-600 dark:hover:bg-ink-700'}`}>
+                          <View className="min-w-0 flex-row items-start gap-1.5">
+                            <Text className="min-w-0 flex-1 text-sm font-semibold leading-5 text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">{category}</Text>
+                            <Ionicons name={current ? 'checkmark-circle' : 'chevron-forward'} size={16}
+                              color={current ? colors.accent : colors.textMuted} aria-hidden accessible={false} />
+                          </View>
+                          <Text nativeID={amountId} className="text-sm leading-5 tabular-nums text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere]">
+                            {sampleSpentAgainstLimit(projected, plannedCents)}
                           </Text>
-                        </View>
-                      </Pressable>
-                    );
-                  })}
+                          {over ? <Text nativeID={limitId} className="text-xs font-semibold leading-4 text-orange-800 dark:text-orange-300">Over limit</Text> : null}
+                        </Pressable>
+                      );
+                    })}
+                  </View>
                 </View>
-              ) : null}
+              )}
               <Button variant="secondary" label="View all activity" onPress={(event) => go('activity', event.currentTarget)} />
             </Card>
           ) : null}

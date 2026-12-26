@@ -320,9 +320,14 @@ freezes and fraud alerts. A simulator review cannot authorize a verification
 text when the credit test provider changes. In-app bureau pulls remain
 restricted to fictional tests. [Credit center](CREDIT_CENTER.md)
 
-The release contains 259 migrations. The hosted database also records three
-earlier Family migrations. A local PostgreSQL 17.12 upgrade from that history
-went from 22 to 262 records. It preserved balances, transactions, property
+**Keep service permissions current.** [Concierge requests](ASSISTED_BILLS.md)
+require current provider approval and separate owner consent. Removing
+a goal waits for outstanding [Dwolla Sandbox return checks](AUTOMATED_SAVINGS.md).
+Both services remain restricted to workspaces with explicit access.
+
+The release contains 261 migrations plus three earlier records on a Family
+preview installation. A local encrypted restore and upgrade reached 264
+records from 22. The previous PostgreSQL 17.12 rehearsal reached 262 records. It preserved balances, transactions, property
 details, household membership and Family history. The earlier 258-migration
 rehearsal passed 25 schema checks, 29 ledger checks and 61 local API scenarios.
 In WebKit, retrying a lost upload reply reused its original request. A
