@@ -108,6 +108,122 @@ test('manifest catches changed sequence state, ACL and RLS policy without exposi
   }
 });
 
+test('manifest compares enum labels in logical order, alongside type ownership and grants', async () => {
+  const source = new PGlite();
+  const restored = new PGlite();
+  const setup = requiredSql + `
+    create role fixture_type_owner;
+    create role fixture_type_reader;
+    grant usage on schema public to fixture_type_owner, fixture_type_reader;
+  `;
+  const data = `
+    create table public.fixture_statuses (status public.fixture_status);
+    insert into public.fixture_statuses values ('ready');
+    alter type public.fixture_status owner to fixture_type_owner;
+    grant usage on type public.fixture_status to fixture_type_reader;
+  `;
+  try {
+    await source.exec(setup + `
+      create type public.fixture_status as enum ('ready', 'done');
+      alter type public.fixture_status add value 'pending' before 'ready';
+    `);
+    await source.exec(data);
+    await restored.exec(setup + `create type public.fixture_status as enum ('pending', 'ready', 'done');` + data);
+
+    const expected = await capture(source);
+    assertRecoveryManifestsMatch(expected, await capture(restored));
+    assert.doesNotMatch(JSON.stringify(expected), /fixture_status|pending|ready/);
+
+    await restored.exec('revoke usage on type public.fixture_status from fixture_type_reader');
+    const revoked = await capture(restored);
+    assert.throws(() => assertRecoveryManifestsMatch(expected, revoked), /does not match/);
+
+    await restored.exec(`
+      grant usage on type public.fixture_status to fixture_type_reader;
+      alter type public.fixture_status owner to fixture_type_reader;
+    `);
+    const newOwner = await capture(restored);
+    assert.throws(() => assertRecoveryManifestsMatch(expected, newOwner), /does not match/);
+
+    await restored.exec(`
+      alter type public.fixture_status rename to old_fixture_status;
+      create type public.fixture_status as enum ('ready', 'pending', 'done');
+      alter table public.fixture_statuses alter column status type public.fixture_status
+        using status::text::public.fixture_status;
+      drop type public.old_fixture_status;
+      alter type public.fixture_status owner to fixture_type_owner;
+      grant usage on type public.fixture_status to fixture_type_reader;
+    `);
+    const reordered = await capture(restored);
+    assert.throws(() => assertRecoveryManifestsMatch(expected, reordered), /does not match/);
+  } finally {
+    await Promise.all([source.close(), restored.close()]);
+  }
+});
+
+test('manifest distinguishes domain defaults, validation, nullability and type grants', async () => {
+  const db = new PGlite();
+  try {
+    await db.exec(requiredSql + `
+      create role fixture_domain_reader;
+      grant usage on schema public to fixture_domain_reader;
+      create domain public.fixture_domain as varchar(12) default 'sample' not null
+        constraint valid_length check (length(value) > 0);
+      create table public.fixture_domains (label public.fixture_domain);
+      insert into public.fixture_domains values ('unchanged');
+    `);
+    for (const mutation of [
+      "alter domain public.fixture_domain set default 'other'",
+      'alter domain public.fixture_domain drop not null',
+      'alter domain public.fixture_domain add constraint more_than_one check (length(value) > 1) not valid',
+      'alter domain public.fixture_domain validate constraint more_than_one',
+      'grant usage on domain public.fixture_domain to fixture_domain_reader',
+    ]) {
+      const before = await capture(db);
+      await db.exec(mutation);
+      const after = await capture(db);
+      assert.throws(() => assertRecoveryManifestsMatch(before, after), /does not match/);
+    }
+  } finally {
+    await db.close();
+  }
+});
+
+test('manifest compares the actual definitions of collations referenced by columns or domains', async () => {
+  const db = new PGlite();
+  try {
+    await db.exec(requiredSql + `
+      create schema external_fixture;
+      create collation external_fixture.field_rules from pg_catalog."C";
+      create collation external_fixture.domain_rules from pg_catalog."C";
+      create table public.fixture_collated (label text collate external_fixture.field_rules);
+      create domain public.fixture_collated_domain as text collate external_fixture.domain_rules;
+    `);
+    const before = await capture(db);
+    assert.ok(!before.schemas.includes('external_fixture'));
+
+    await db.exec(`
+      drop domain public.fixture_collated_domain;
+      drop collation external_fixture.domain_rules;
+      create collation external_fixture.domain_rules from pg_catalog."POSIX";
+      create domain public.fixture_collated_domain as text collate external_fixture.domain_rules;
+    `);
+    const domainCollation = await capture(db);
+    assert.throws(() => assertRecoveryManifestsMatch(before, domainCollation), /does not match/);
+
+    await db.exec(`
+      drop table public.fixture_collated;
+      drop collation external_fixture.field_rules;
+      create collation external_fixture.field_rules from pg_catalog."POSIX";
+      create table public.fixture_collated (label text collate external_fixture.field_rules);
+    `);
+    const columnCollation = await capture(db);
+    assert.throws(() => assertRecoveryManifestsMatch(domainCollation, columnCollation), /does not match/);
+  } finally {
+    await db.close();
+  }
+});
+
 test('manifest refuses partial coverage, unverified Storage bytes and unsupported persistent relations', async () => {
   const db = new PGlite();
   try {

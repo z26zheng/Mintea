@@ -38,16 +38,25 @@ const catalogSql = `
   ), relations as (
     select relation.*, schemas.name as schema_name, relation.relname::text as relation_name
     from pg_class as relation join schemas on schemas.oid = relation.relnamespace
+  ), named_types as (
+    select data_type.*, schemas.name as schema_name, typname::text as type_name
+    from pg_type as data_type join schemas on schemas.oid = data_type.typnamespace
+    where typtype in ('d', 'e')
+      or exists (select from relations where oid = typrelid and relkind = 'c')
   ), columns as (
-    select relation.schema_name, relation.relation_name, column_info.*, default_info.adbin,
-      column_collation.collname, collation_schema.nspname as collation_schema_name
+    select relation.schema_name, relation.relation_name, column_info.*, default_info.adbin
     from relations as relation
     join pg_attribute as column_info on column_info.attrelid = relation.oid
     left join pg_attrdef as default_info
       on default_info.adrelid = relation.oid and default_info.adnum = column_info.attnum
-    left join pg_collation as column_collation on column_collation.oid = column_info.attcollation
-    left join pg_namespace as collation_schema on collation_schema.oid = column_collation.collnamespace
     where relation.relkind in ('r', 'p', 'v', 'c') and column_info.attnum > 0 and not column_info.attisdropped
+  ), collations as (
+    select collation_info.*, collation_schema.nspname as schema_name
+    from pg_collation as collation_info
+    join pg_namespace as collation_schema on collation_schema.oid = collation_info.collnamespace
+    where exists (select from schemas where oid = collnamespace)
+      or exists (select from columns where attcollation = collation_info.oid)
+      or exists (select from named_types where typcollation = collation_info.oid)
   ), privileges as (
     select jsonb_build_array('schema', schemas.name) as object_key, access.*
     from schemas cross join lateral aclexplode(coalesce(nspacl, acldefault('n', nspowner))) as access
@@ -57,10 +66,9 @@ const catalogSql = `
       acldefault(case when relkind = 'S' then 's' else 'r' end::"char", relowner))) as access
     where relkind in ('r', 'p', 'v', 'S')
     union all
-    select jsonb_build_array('type', schema_name, relation_name), access.*
-    from relations join pg_type on pg_type.oid = relations.reltype
+    select jsonb_build_array('type', schema_name, type_name), access.*
+    from named_types
     cross join lateral aclexplode(coalesce(typacl, acldefault('T', typowner))) as access
-    where relkind = 'c'
     union all
     select jsonb_build_array('column', schema_name, relation_name, attname), access.*
     from columns cross join lateral aclexplode(attacl) as access
@@ -70,6 +78,8 @@ const catalogSql = `
   ), role_refs as (
     select nspowner as oid from schemas
     union select relowner from relations
+    union select typowner from named_types
+    union select collowner from collations
     union select grantor from privileges
     union select grantee from privileges
     union select unnest(polroles) from policies
@@ -104,10 +114,29 @@ const catalogSql = `
       pg_get_expr(relpartbound, oid, false))
     from relations
     union all
-    select jsonb_build_array('columns', schema_name, relation_name, jsonb_agg(jsonb_build_array(
+    select jsonb_build_array('columns', columns.schema_name, relation_name, jsonb_agg(jsonb_build_array(
       attname, format_type(atttypid, atttypmod), attnotnull, attidentity, attgenerated,
-      collation_schema_name, collname, pg_get_expr(adbin, attrelid, false)) order by attnum))
-    from columns group by schema_name, relation_name
+      collations.schema_name, collname, pg_get_expr(adbin, attrelid, false)) order by attnum))
+    from columns left join collations on collations.oid = attcollation
+    group by columns.schema_name, relation_name
+    union all
+    select jsonb_build_array('type', named_types.schema_name, type_name, typtype, pg_get_userbyid(typowner),
+      case when typtype = 'e' then (
+        select jsonb_agg(enumlabel order by enumsortorder) from pg_enum where enumtypid = named_types.oid
+      ) end,
+      case when typtype = 'd' then jsonb_build_array(format_type(typbasetype, typtypmod), typnotnull,
+        coalesce(pg_get_expr(typdefaultbin, 0, false), typdefault), collations.schema_name, collname) end)
+    from named_types left join collations on collations.oid = typcollation
+    union all
+    select jsonb_build_array('domain constraint', schema_name, type_name, conname, convalidated,
+      pg_get_constraintdef(pg_constraint.oid, false))
+    from named_types join pg_constraint on contypid = named_types.oid
+    where typtype = 'd'
+    union all
+    select jsonb_build_array('collation', schema_name, collname, pg_get_userbyid(collowner), collprovider,
+      collisdeterministic, collencoding, collcollate, collctype, colllocale, collicurules, collversion,
+      case when collprovider <> 'd' then pg_collation_actual_version(oid) end)
+    from collations
     union all
     select jsonb_build_array('grant', object_key, pg_get_userbyid(grantor),
       case when grantee <> 0 then pg_get_userbyid(grantee) end, privilege_type, is_grantable)
