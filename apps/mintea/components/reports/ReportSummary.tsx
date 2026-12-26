@@ -50,7 +50,7 @@ const comparisonStatusText: Partial<Record<ReportComparisonStatus, string>> = {
   failed: 'Could not load the previous period.',
 };
 
-export function ReportSummary({ current, activity, previous, currentRange, previousRange, currency, comparisonStatus, retryComparison, savingsInReview = false, incomeReview }: {
+export function ReportSummary({ current, activity, previous, currentRange, previousRange, currency, comparisonStatus, retryComparison, savingsInReview = false, incomeReview, spendingExplanation }: {
   current: PeriodSummary;
   activity: ReportActivity;
   previous: PeriodSummary | null;
@@ -61,6 +61,7 @@ export function ReportSummary({ current, activity, previous, currentRange, previ
   retryComparison: () => void;
   savingsInReview?: boolean;
   incomeReview?: ReactNode;
+  spendingExplanation?: ReactNode;
 }) {
   const [width, setWidth] = useState(0);
   const { fontScale } = useWindowDimensions();
@@ -215,6 +216,7 @@ export function ReportSummary({ current, activity, previous, currentRange, previ
           {comparisonStatus === 'failed' ? <Button label="Retry comparison" variant="ghost" onPress={retryComparison} /> : null}
         </View>
       ) : null}
+      {canCompare ? spendingExplanation : null}
     </Card>
   );
 }

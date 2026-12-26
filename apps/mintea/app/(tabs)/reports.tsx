@@ -550,6 +550,13 @@ function ReportWorkspace({ profile }: { profile: ProfileRow }) {
     && !dateOpener && !showSaved && unavailableAccountCount === 0 && current.isSuccess && current.data && !current.data.truncated
     ? { range: bounds.current, data: current.data, queryKey: currentKey } : null;
   const askKey = JSON.stringify([userId, householdId, visibilityKey, period, bounds.current, bounds.previous, currency, filters]);
+  const askProps = askCurrent ? {
+    accessSources: [{ queryKey: profileKey, data: profile }, { queryKey: scopeKey, data: scope.data }],
+    period: period.preset, today, householdId, currency, availableCurrencies: currencyChoices,
+    filters, visibleIds, accountLabels: accountCatalog?.labels, filterCount, current: askCurrent, previous: askPrevious,
+  } : null;
+  const spendingExplanation = askProps?.previous && comparison && (report?.activity.spending.length || comparison.countedTransactions)
+    ? <AskMintea key={askKey} {...askProps} entry="spending-change" /> : null;
   const canShareImage = personal && (analysis === 'flow' || analysis === 'trend') && canSaveView &&
     !dateOpener && !showSaved && !current.isPlaceholderData;
   const compactTools = isCompact && compact && !viewingFamily;
@@ -684,13 +691,7 @@ function ReportWorkspace({ profile }: { profile: ProfileRow }) {
                       options={currencyChoices.map((code) => ({ value: code, label: code }))}
                       onChange={(code) => { router.setParams({ currency: code }); setSelectedCurrency(code); setNotice(null); }} />
                   ) : null}
-                  {askCurrent ? (
-                    <AskMintea key={askKey}
-                      accessSources={[{ queryKey: profileKey, data: profile }, { queryKey: scopeKey, data: scope.data }]}
-                      period={period.preset} today={today} householdId={householdId} currency={currency} availableCurrencies={currencyChoices}
-                      filters={filters} visibleIds={visibleIds} accountLabels={accountCatalog?.labels} filterCount={filterCount}
-                      current={askCurrent} previous={askPrevious} />
-                  ) : null}
+                  {askProps ? <AskMintea key={askKey} {...askProps} /> : null}
                 </>
               ) : null}
             </View> : null}
@@ -787,6 +788,7 @@ function ReportWorkspace({ profile }: { profile: ProfileRow }) {
                   </View>
                 )}
               />
+              {spendingExplanation}
             </Card>
           ) : null}
 
@@ -812,6 +814,7 @@ function ReportWorkspace({ profile }: { profile: ProfileRow }) {
                     currency={currency}
                     comparisonStatus={comparisonStatus}
                     retryComparison={() => { void previous.refetch(); }}
+                    spendingExplanation={spendingExplanation}
                     savingsInReview={savingsRateNeedsReview(report.summary, report.inflows)}
                     incomeReview={<UncategorizedIncomeReview evidence={report.inflows} currency={currency}
                       range={bounds.current} period={report.summary} className="border-t border-ink-100 px-4 pt-3 dark:border-ink-800 sm:px-5" />}

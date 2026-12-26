@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { AccessibilityInfo, Keyboard, Platform, Pressable, Text, View, type ScrollView, type TextInput } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useRouter } from 'expo-router';
@@ -16,7 +16,7 @@ import { SpendingTransactions } from '../SpendingTransactions';
 import { Button, Field, IconButton } from '../ui';
 import { ReportDialog, reportRangeLabel } from './ReportControls';
 import {
-  answerMinteaQuestion, askEvidenceMatches, askSourceState, makeAskPeriod, MAX_MINTEA_QUESTION_LENGTH, suggestAskQuestions,
+  answerMinteaQuestion, askEvidenceMatches, askSourceState, makeAskPeriod, MAX_MINTEA_QUESTION_LENGTH, SPENDING_CHANGE_PROMPT, suggestAskQuestions,
   type AskAnswer, type AskEvidence, type PurchasePatternResult, type SpendingDriverGroup,
 } from './askMinteaEngine';
 
@@ -52,6 +52,17 @@ function askPeriod({ range, data }: AskMinteaProps['current'], scope: Pick<AskMi
     merchant: breakdownByMerchant(matches, types).rows.map((row) => row.id === 'uncategorized'
       ? { ...row, label: 'No merchant listed' } : row),
   });
+}
+
+function askContext(props: AskMinteaProps) {
+  return {
+    preset: props.period, today: props.today, currency: props.currency, availableCurrencies: props.availableCurrencies,
+    current: askPeriod(props.current, props), previous: props.previous ? askPeriod(props.previous, props) : null,
+  };
+}
+
+function askEvidence(props: AskMinteaProps): AskEvidence {
+  return { current: props.current.data, previous: props.previous?.data ?? null, today: props.today, accountLabels: props.accountLabels };
 }
 
 const percentage = new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 2 });
@@ -191,7 +202,7 @@ function PurchasePatterns({ result, currency, openEvidence }: {
 }
 
 function Answer({ result, currency, scope, openEvidence, onChoose }: {
-  result: AskAnswer; currency: string; scope: DateRange; openEvidence?: (id: string) => void; onChoose: (question: string) => void;
+  result: AskAnswer; currency: string; scope: DateRange; openEvidence?: (id: string) => void; onChoose?: (question: string) => void;
 }) {
   const { colors } = useTheme();
   const [expanded, setExpanded] = useState<number | null>(() => {
@@ -278,7 +289,7 @@ function Answer({ result, currency, scope, openEvidence, onChoose }: {
           </View>
         ) : null}
         <Text className={muted}>{result.note}</Text>
-        {result.status === 'unsupported' && result.choices?.length ? (
+        {onChoose && result.status === 'unsupported' && result.choices?.length ? (
           <View className="flex-row flex-wrap gap-2">
             {result.choices.map(({ label, question }) => (
               <Button key={question} label={label} variant="secondary" className="max-w-full" onPress={() => onChoose(question)} />
@@ -349,11 +360,9 @@ function AskPanel({ props, checking, canSubmit, question, setQuestion, close, vi
   const input = useRef<TextInput>(null);
   const answerView = useRef<View>(null);
   const native = Platform.OS !== 'web';
-  const evidence = { current: props.current.data, previous: props.previous?.data ?? null, today: props.today, accountLabels: props.accountLabels };
-  const context = useMemo(() => visible && !checking ? {
-    preset: props.period, today: props.today, currency: props.currency, availableCurrencies: props.availableCurrencies,
-    current: askPeriod(props.current, props), previous: props.previous ? askPeriod(props.previous, props) : null,
-  } : null, [visible, checking, props.period, props.today, props.currency, props.availableCurrencies, props.filters,
+  const evidence = askEvidence(props);
+  const context = useMemo(() => visible && !checking ? askContext(props)
+    : null, [visible, checking, props.period, props.today, props.currency, props.availableCurrencies, props.filters,
     props.householdId, props.visibleIds, props.accountLabels, props.current.range, props.current.data, props.previous?.range, props.previous?.data]);
   const answer = visible && response && askEvidenceMatches(checking ? 'checking' : 'current', response.evidence, evidence) ? response.answer : null;
   const lastQuestion = answer ? response?.question : undefined;
@@ -521,8 +530,45 @@ function AskEntry({ checking, canSubmit, ...props }: AskMinteaProps & { checking
   );
 }
 
-export function AskMintea({ accessSources, ...props }: AskMinteaProps & {
+function SpendingChangeExplanation({ checking, canSubmit, ...props }: AskMinteaProps & { checking: boolean; canSubmit: () => boolean }) {
+  const { colors } = useTheme();
+  const router = useRouter();
+  const detailsId = useId();
+  const [response, setResponse] = useState<{ answer: AskAnswer; evidence: AskEvidence } | null>(null);
+  const evidence = askEvidence(props);
+  const answer = response && askEvidenceMatches(checking ? 'checking' : 'current', response.evidence, evidence) ? response.answer : null;
+  const expanded = answer !== null;
+
+  function toggle() {
+    if (expanded) setResponse(null);
+    else if (canSubmit()) setResponse({ answer: answerMinteaQuestion(SPENDING_CHANGE_PROMPT, askContext(props)), evidence });
+  }
+
+  function openEvidence(id: string) {
+    if (canSubmit()) router.push({ pathname: '/transaction/[id]', params: { id } });
+  }
+
+  return (
+    <View className="border-t border-ink-100 px-4 py-1 dark:border-ink-800 sm:px-5">
+      <Pressable accessibilityRole="button" accessibilityLabel="Explain spending change"
+        accessibilityState={{ expanded, disabled: checking }} aria-expanded={expanded} aria-controls={expanded ? detailsId : undefined}
+        disabled={checking} onPress={toggle}
+        className={`min-h-12 flex-row items-center justify-between gap-2 rounded-lg px-1 py-2 hover:bg-ink-50 dark:hover:bg-ink-800 ${focus}`}>
+        <Text className="min-w-0 flex-1 text-sm font-semibold text-mint-800 dark:text-mint-300">Explain spending change</Text>
+        <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={14} color={colors.textMuted} accessible={false} aria-hidden />
+      </Pressable>
+      {answer ? (
+        <View nativeID={detailsId} className="pb-3 pt-1">
+          <Answer result={answer} currency={props.currency} scope={props.current.range} openEvidence={openEvidence} />
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+export function AskMintea({ accessSources, entry, ...props }: AskMinteaProps & {
   accessSources: readonly { queryKey: QueryKey; data: unknown }[];
+  entry?: 'spending-change';
 }) {
   const client = useQueryClient();
   const subscribe = useCallback((update: () => void) => client.getQueryCache().subscribe(update), [client]);
@@ -535,5 +581,10 @@ export function AskMintea({ accessSources, ...props }: AskMinteaProps & {
     return sources.every(({ data, queryKey }) => client.getQueryData(queryKey) === data) ? 'current' : 'checking';
   };
   const state = useSyncExternalStore(subscribe, readState, () => 'unavailable' as const);
-  return state === 'unavailable' ? null : <AskEntry {...props} checking={state === 'checking'} canSubmit={() => readState() === 'current'} />;
+  if (state === 'unavailable') return null;
+  const canSubmit = () => readState() === 'current';
+  if (entry === 'spending-change') {
+    return props.previous ? <SpendingChangeExplanation {...props} checking={state === 'checking'} canSubmit={canSubmit} /> : null;
+  }
+  return <AskEntry {...props} checking={state === 'checking'} canSubmit={canSubmit} />;
 }

@@ -572,6 +572,78 @@ test('Ask discovers purchase comparisons and opens scoped evidence for both peri
   assert.doesNotMatch(streak.text, /First of|hidden|other-account/);
 });
 
+test('Reports explains the spending change inline and verifies both periods before opening evidence', async () => {
+  const core = await import('../packages/core/src/domain/reports.ts');
+  const askUrl = new URL('../apps/mintea/components/reports/askMinteaEngine.ts', import.meta.url).href;
+  const hook = registerHooks({ resolve(specifier, context, nextResolve) {
+    return nextResolve(context.parentURL === askUrl && specifier === './askMinteaDates' ? './askMinteaDates.ts' : specifier, context);
+  } });
+  let engine;
+  try { engine = await import(askUrl); } finally { hook.deregister(); }
+
+  const groceries = { id: 'food', name: 'Groceries' };
+  const entry = (id, date, amount, extra = {}) => ({ id, date, amount_cents: amount,
+    category_id: groceries.id, category: groceries, account_id: 'visible', household_id: 'home', currency: 'USD', tags: [], ...extra });
+  const period = (month, transactions) => ({ range: { start: `2026-${month}-01`, end: `2026-${month}-20` },
+    queryKey: [month], data: { categories: [], groups: [], transactions } });
+  const current = period('12', [entry('purchase', '2026-12-19', -6800), entry('refund', '2026-12-20', 600),
+    entry('other-currency', '2026-12-20', -7000, { currency: 'CAD' }),
+    entry('private-account', '2026-12-20', -9000, { account_id: 'private' }),
+    entry('other-household', '2026-12-20', -7000, { household_id: 'another-home' }),
+    entry('pending', '2026-12-20', -7000, { is_pending: true })]);
+  const previous = period('11', [entry('earlier-purchase', '2026-11-15', -4000)]);
+  const snapshots = new Map([['12', current.data], ['11', previous.data]]);
+  const props = { entry: 'spending-change', accessSources: [], period: 'thisMonth', today: current.range.end,
+    currency: 'USD', availableCurrencies: ['USD', 'CAD'], householdId: 'home', filters: core.EMPTY_REPORT_FILTERS,
+    visibleIds: new Set(['visible']), filterCount: 0, current, previous };
+
+  for (const platform of ['web', 'ios', 'android']) {
+    const routes = [];
+    const { render } = reportComponent('../apps/mintea/components/reports/AskMintea.tsx', 'AskMintea', {
+      '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' },
+      '@mintea/core': { ...core, formatMoney, formatSignedChange },
+      '@tanstack/react-query': { useQueryClient: () => ({
+        getQueryState: () => ({ status: 'success', fetchStatus: 'idle', isInvalidated: false }),
+        getQueryData: ([key]) => snapshots.get(key),
+      }) },
+      'expo-router': { useRouter: () => ({ push: (route) => routes.push(route.params.id) }) },
+      '../../lib/breakpoints': { useBreakpoint: () => ({ width: 360 }) },
+      '../../lib/theme': { useTheme: () => ({ colors: {} }) },
+      './askMinteaEngine': engine,
+    }, { platform, fontScale: 1.7, expand: ['SpendingChangeExplanation', 'Answer', 'SpendingDriverSection', 'ComparisonEvidence'] });
+    snapshots.set('11', previous.data);
+    const explanation = () => render(props).find('Pressable', 'Explain spending change');
+    assert.equal(explanation()?.['aria-expanded'], false, platform);
+    explanation().onPress();
+    const opened = render(props);
+    assert.equal(explanation()['aria-expanded'], true);
+    assert.match(opened.text, /Net spending change by category.*2026-12-01 to 2026-12-20.*2026-11-01 to 2026-11-20.*\+\$22\.00/);
+    const driver = opened.find('Pressable', 'Groceries');
+    assert.match(driver.accessibilityLabel, /\+\$22\.00 net change/);
+    driver.onPress();
+    const evidence = render(props).find('SpendingTransactions');
+    const earlier = render(props).find('SpendingTransactions', undefined, ({ transactions }) => transactions.some(({ id }) => id === 'earlier-purchase'));
+    assert.deepEqual(new Set(evidence.transactions.map(({ id }) => id)), new Set(['purchase', 'refund']));
+    assert.equal(earlier.currency, 'USD');
+    earlier.openTransaction('earlier-purchase');
+    assert.deepEqual(routes, ['earlier-purchase']);
+
+    snapshots.set('11', { ...previous.data });
+    earlier.openTransaction('earlier-purchase');
+    assert.deepEqual(routes, ['earlier-purchase']);
+    assert.doesNotMatch(render(props).text, /Net spending change by category|Groceries/);
+    assert.equal(render({ ...props, previous: null }).find('Pressable', 'Explain spending change'), undefined);
+
+    const quietPeriod = period('12', []);
+    snapshots.set('12', quietPeriod.data);
+    snapshots.set('11', previous.data);
+    const quiet = () => render({ ...props, current: quietPeriod });
+    quiet().find('Pressable', 'Explain spending change').onPress();
+    assert.match(quiet().text, /Net spending change by category.*-\$40\.00.*Decreases.*Groceries/);
+    snapshots.set('12', current.data);
+  }
+});
+
 test('calendar cross-month navigation moves focus while retaining evidence until the focused date is activated', async () => {
   const coreUrl = new URL('../packages/core/src/domain/dates.ts', import.meta.url).href;
   const hook = registerHooks({
@@ -724,12 +796,14 @@ test('summary pairs each exact current and prior amount at phone width and prese
   const props = {
     current, previous, currency: 'USD', comparisonStatus: 'ready',
     currentRange: { start: '2026-12-01', end: '2026-12-20' }, previousRange: { start: '2026-11-01', end: '2026-11-20' },
+    spendingExplanation: { type: 'Text', props: { children: 'Explain spending change' } },
     activity: {
       income: [{ id: 'paycheck', date: '2026-12-03' }],
       spending: [{ id: 'refund', date: '2026-12-08' }, { id: 'split-purchase', date: '2026-12-02' }],
     },
   };
   assert.match(render(props).text, /\+\$20\.00 credit/);
+  assert.match(render(props).text, /Compare periods.*Explain spending change/);
   assert.match(render(props).find('Pressable', 'Net cash flow').accessibilityLabel, /Savings rate 120%/);
   const pendingIncome = render({ ...props, savingsInReview: true });
   assert.doesNotMatch(pendingIncome.find('Pressable', 'Net cash flow').accessibilityLabel, /Savings rate/);
@@ -755,7 +829,7 @@ test('summary pairs each exact current and prior amount at phone width and prese
   assert.deepEqual(spending.find('SpendingTransactions').transactions.map(({ id }) => id), ['refund', 'split-purchase']);
   render(props).find('Pressable', 'Net cash flow').onPress();
   assert.deepEqual(render(props).find('SpendingTransactions').transactions.map(({ id }) => id), ['refund', 'paycheck', 'split-purchase']);
-  assert.doesNotMatch(render({ ...props, comparisonStatus: 'partial' }).text, /Previous period 2026-11-01/);
+  assert.doesNotMatch(render({ ...props, comparisonStatus: 'partial' }).text, /Previous period 2026-11-01|Explain spending change/);
 });
 
 test('income disclosure explains the exact denominator and opens only the scoped entries', () => {
