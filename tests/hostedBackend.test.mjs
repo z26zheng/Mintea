@@ -90,6 +90,16 @@ test('manual database checks cannot run deployment jobs or displace a pending ma
   }
 });
 
+test('only an owner dispatch on protected main can supply the recovery revision and permit web publication', () => {
+  const workflow = readFileSync('.github/workflows/ci.yml', 'utf8');
+  const deployment = workflow.split('\n  deploy-functions:\n')[1];
+  assert.match(deployment, /deployed: \$\{\{ steps\.rollout\.outputs\.deployed \}\}/);
+  assert.match(deployment, /id: rollout\s+env:\s+MINTEA_RECOVERY_REVISION: >-\s+\$\{\{ github\.event_name == 'workflow_dispatch' && github\.ref_protected &&\s+github\.actor == github\.repository_owner && github\.triggering_actor == github\.repository_owner &&\s+inputs\.recovery_revision \|\| '' \}\}/);
+  assert.match(deployment, /sh scripts\/check-current-main.sh\s+node scripts\/deploy-backend.mjs/);
+  const web = workflow.split('\n  deploy:\n')[1].split('    runs-on:')[0];
+  assert.match(web, /&& needs\.deploy-functions\.outputs\.deployed == 'true'/);
+});
+
 const bridgeReady = {
   routine_signatures: true, archive_relations: true, trigger_layout: true, policy_layout: true,
   migration_permissions: true, archive_permissions: true,

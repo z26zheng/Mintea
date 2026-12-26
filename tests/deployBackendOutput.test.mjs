@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -10,6 +10,7 @@ import { initial, standard } from './support/hostedHistory.mjs';
 const fakeCli = `#!${process.execPath}
 const args = process.argv.slice(2);
 const scenario = process.env.DEPLOY_OUTPUT_SCENARIO;
+const populated = scenario === 'provider' || scenario === 'deferred';
 console.error('PRIVATE_CLI_STDERR');
 if (args[0] === 'link') {
   console.log('PRIVATE_CLI_STDOUT');
@@ -21,11 +22,11 @@ if (args[0] === 'link') {
   const sql = args.at(-1);
   if (sql.includes('as ledger')) {
     if (scenario === 'malformed') console.log('PRIVATE_MALFORMED_JSON');
-    else console.log(JSON.stringify([{ ...${JSON.stringify(standard)}, ledger: scenario === 'provider' }]));
+    else console.log(JSON.stringify([{ ...${JSON.stringify(standard)}, ledger: populated }]));
   } else if (sql.includes('json_agg')) {
     console.log(JSON.stringify([{ versions: ${JSON.stringify(initial)} }]));
   } else {
-    console.log(JSON.stringify([{ populated: scenario === 'provider', upgraded: false,
+    console.log(JSON.stringify([{ populated, upgraded: false,
       exchange_fenced: false, postgres_17_or_later: true, activity_search_collation: true,
       compatible: true, protected: false }]));
   }
@@ -49,6 +50,22 @@ test('the production deployment entry point prints only safe command and provide
     const preload = join(directory, 'fake-provider.mjs');
     writeFileSync(preload, "globalThis.fetch = async () => { throw new Error('PRIVATE_PROVIDER_RESPONSE'); };\n");
 
+    await t.test('a main push stops at preflight and reports no publication', () => {
+      const output = join(directory, 'rollout-output');
+      const result = spawnSync(process.execPath, ['scripts/deploy-backend.mjs'], {
+        cwd: new URL('../', import.meta.url), encoding: 'utf8', timeout: 15_000,
+        env: {
+          PATH: directory, TMPDIR: directory, GITHUB_SHA: 'a'.repeat(40), GITHUB_OUTPUT: output,
+          SUPABASE_ACCESS_TOKEN: 'PRIVATE_ACCESS_TOKEN', DEPLOY_OUTPUT_SCENARIO: 'deferred',
+        },
+      });
+      assert.ifError(result.error);
+      assert.equal(result.status, 0);
+      assert.match(result.stdout, /Initial upgrade deferred/);
+      assert.doesNotMatch(result.stdout + result.stderr, /PRIVATE_/);
+      assert.equal(readFileSync(output, 'utf8'), 'deployed=false\n');
+    });
+
     const cases = [
       ['auth', 'Supabase failed the project link. Check the deployment token and its project access.'],
       ['malformed', 'Supabase returned invalid JSON for a linked database query. Check the CLI and project status.'],
@@ -62,7 +79,7 @@ test('the production deployment entry point prints only safe command and provide
         ], {
           cwd: new URL('../', import.meta.url), encoding: 'utf8', timeout: 10_000,
           env: {
-            PATH: directory, TMPDIR: directory, GITHUB_SHA: 'a'.repeat(40),
+            PATH: directory, TMPDIR: directory, GITHUB_SHA: 'a'.repeat(40), MINTEA_RECOVERY_REVISION: 'a'.repeat(40),
             SUPABASE_ACCESS_TOKEN: 'PRIVATE_ACCESS_TOKEN', DEPLOY_OUTPUT_SCENARIO: scenario,
           },
         });

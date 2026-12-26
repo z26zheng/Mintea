@@ -3,7 +3,7 @@
 // old-schema workers after starting an upgrade, including on a failed retry.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, cpSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, cpSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -1138,13 +1138,23 @@ export function checkBackendTarget(run, log) {
 }
 
 export async function deployBackend({ run = cli, check = checkRegions, wait = delay, env = process.env } = {}) {
-  const expected = release + '@' + releaseRevision(env);
+  const revision = releaseRevision(env);
+  if (env.MINTEA_RECOVERY_REVISION && env.MINTEA_RECOVERY_REVISION !== revision) {
+    throw new DeploymentError('The recovery check must refer to this exact main revision.');
+  }
+  const expected = release + '@' + revision;
   const deploy = ['functions', 'deploy', '--project-ref', project.projectRef, '--use-api'];
   const state = checkBackendTarget(run);
+  // The first upgrade of a populated installation retires legacy APIs and
+  // archives Family history. A dry run cannot establish recoverability.
+  const initial = state.populated && !state.upgraded;
+  if (initial && env.MINTEA_RECOVERY_REVISION !== revision) {
+    console.log('::notice title=Initial upgrade deferred::Preflight passed. Verify a private restore and run CI on the current main revision. No maintenance or deployment started.');
+    return false;
+  }
   // Invalidate the public deployment before maintenance. Retrying an
   // interrupted drain pauses the same workers for a full lifetime again.
   if (state.upgraded) invalidateRevision(run);
-  const initial = state.populated && !state.upgraded;
   const exchange = state.upgraded && !state.exchange_fenced;
   if (initial || exchange) {
     const names = initial ? legacyFunctions : bankCutoverFunctions;
@@ -1243,6 +1253,7 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
   await waitForRelease(() => check(clientFunctions, expected), 9, wait);
   confirmRevision(run, env);
   console.log('Verified the deployed Mintea client endpoints.');
+  return true;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -1251,7 +1262,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     process.exitCode = 1;
   } else {
     try {
-      await deployBackend();
+      const deployed = await deployBackend();
+      if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `deployed=${deployed}\n`);
     } catch (error) {
       console.error(deploymentErrorMessage(error));
       console.error('See docs/RELEASE.md before retrying. A partial upgrade may still be in maintenance.');

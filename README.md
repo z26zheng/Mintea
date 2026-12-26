@@ -454,7 +454,9 @@ bundles. These checks work without bank credentials. Demo builds can omit
 both public client settings.
 
 On `main`, GitHub Actions deploys the backend using the repository's
-`SUPABASE_ACCESS_TOKEN`. Vercel can publish from its Git integration.
+`SUPABASE_ACCESS_TOKEN`. On the original populated database, merging performs
+a preflight only. The owner starts the [initial upgrade](docs/RELEASE.md#start-the-initial-upgrade)
+after a private restore check. Vercel can publish from its Git integration.
 Set both public client values in Vercel's production environment. Keep
 system variables enabled for the production check. A separate GitHub
 deployment job runs only when all three Vercel credentials are configured.

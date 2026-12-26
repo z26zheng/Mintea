@@ -11,6 +11,10 @@ on:
         description: Check the hosted database and recovery metadata without deploying
         type: boolean
         default: false
+      recovery_revision:
+        description: After a private restore test, enter the full current main SHA for the initial upgrade
+        type: string
+        required: false
 
 concurrency:
   group: ci-${{ inputs.backend_preflight && 'preflight-' || '' }}${{ github.ref }}
@@ -205,7 +209,7 @@ jobs:
     # The frontend calls database RPCs added by migrations, so publish it only
     # after the matching Supabase schema and Edge Functions are live.
     needs: [build, deploy-functions]
-    if: inputs.backend_preflight != true && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    if: inputs.backend_preflight != true && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.deploy-functions.outputs.deployed == 'true'
     runs-on: ubuntu-latest
 
     steps:
@@ -261,6 +265,8 @@ jobs:
     name: Deploy Supabase backend
     # Never push a schema whose history has diverged from what already ran.
     needs: [build, migrations]
+    outputs:
+      deployed: ${{ steps.rollout.outputs.deployed }}
     if: inputs.backend_preflight != true && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
@@ -275,7 +281,12 @@ jobs:
           version: ${{ env.SUPABASE_CLI_VERSION }}
 
       - name: Verify the target, drain legacy workers and deploy the backend
+        id: rollout
         env:
+          MINTEA_RECOVERY_REVISION: >-
+            ${{ github.event_name == 'workflow_dispatch' && github.ref_protected &&
+                github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
+                inputs.recovery_revision || '' }}
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
         run: |
           sh scripts/check-current-main.sh

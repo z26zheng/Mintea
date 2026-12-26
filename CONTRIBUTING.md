@@ -463,8 +463,11 @@ with green CI. Force-pushes and deletion of `main` are blocked too.
 5. Open the PR with a description of *why*, not just *what*. All CI checks must pass
    before merging.
 
-**Merging to `main` deploys.** Follow the [release procedure](docs/RELEASE.md).
-The initial upgrade pauses legacy workers, protects old writes and applies
+**Merging to `main` starts release checks.** Follow the [release procedure](docs/RELEASE.md).
+The first upgrade of the populated original database needs a separate owner
+run on the current revision after verifying a private restore. Later merges
+deploy automatically. The initial upgrade pauses
+legacy workers, protects old writes and applies
 the ordered migrations. The web production build checks the compiled client,
 schema and Edge endpoints before promotion. Use the deployment workflow for
 the shared installation. A standalone database push would skip the drain.

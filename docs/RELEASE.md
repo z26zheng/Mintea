@@ -2,8 +2,11 @@
 
 Production runs the public site and the Supabase project named in
 [production-supabase.json](../scripts/production-supabase.json). A pull request
-to main runs tests and builds. Merging starts the deployment. Vercel’s Git
-integration can start a production build before GitHub Actions finishes.
+to main runs tests and builds. On the original populated installation, a
+merge runs a read-only preflight and leaves production in place until the
+[initial upgrade](#before-the-first-upgrade) is authorized. Once the
+installation is upgraded, normal main deployments resume automatically.
+Vercel’s Git build can start before GitHub Actions finishes.
 The current candidate requires contract `20261226013500` and the exact build
 revision on the schema and Edge Functions. A clean database has 259 migration
 records. A project with the [Family preview](#family-preview-history) has 262.
@@ -49,13 +52,41 @@ restore test. [Preflight](../scripts/check-hosted-backend.mjs)
   integration, Vercel and the backend deployment run independently.
   A failed frontend configuration check in Vercel will stop promotion
   there, but the backend upgrade can continue in GitHub Actions. Confirm
-  both targets and the restore procedure before merging. After a timeout,
+  both targets and the restore procedure before the upgrade. After a timeout,
   compare the served version with the merged commit before retrying.
 - Allow for a maintenance window. Bank setup, disconnection and account
   deletion pause during the authorization cutover. The original schema
   upgrade also pauses bank sync, property lookups and alerts. Keep
   notification delivery in log-only mode and native push off. Tell active
   testers to finish edits before the window and reopen Mintea after it.
+
+### Start the initial upgrade
+
+The **Initial upgrade deferred** notice on main means the CLI verified the
+plan and stopped before maintenance. A successful job can have this outcome.
+Keep the scheduled backup, private export and restore evidence under operator
+control. Never put records, secrets or export links in a PR or workflow input.
+On a free project without a managed backup, verify an encrypted operator copy
+by restoring it into an isolated environment. Check the migration ledger,
+roles, grants and access boundaries, the rows needed for recovery and any
+external storage separately. Keep the restored instance offline from providers
+and outbound messaging. Remove temporary access and disposable restored data.
+
+After verifying recovery and the target, the repository owner can run **CI**
+on protected `main`. Leave **Check the hosted database** off and supply the
+current full main commit as `recovery_revision`. This records the operator’s
+decision for one revision. It does not inspect a backup. Both the original
+and rerunning actors must be the owner. A different revision fails before
+linking. The job checks the remote main tip and repeats preflight before it
+can pause the original workers. If interrupted, follow [Recovery](#recovery).
+
+[The Vercel Git check](../scripts/ignore-legacy-production.mjs) skips a
+production build on main when PostgREST returns the specific missing-function
+response for the release RPC. Previews still build. An ambiguous result runs
+the normal publication checks, which require the exact released revision.
+After the first upgrade, rebuild the deployed backend revision in Vercel
+when the Git build was skipped. Verify the served web revision and both
+origins. The GitHub web job also requires a successful backend publication.
 
 ## Family preview history
 
@@ -104,7 +135,10 @@ catalog before and after the upgrade.
    entry points and tests. PRs also check both native bundles and generated
    project settings.
 2. [Backend deployment](../scripts/deploy-backend.mjs) links the pinned
-   project, runs a dry run and reads the schema state. On an upgraded
+   project, runs a dry run and reads the schema state. For an original
+   populated installation it stops here unless the initial upgrade was
+   authorized for this revision. Errors include the stage and safe diagnostic
+   hints. Review database and provider details privately. On an upgraded
    database, it clears the recorded revision before starting maintenance
    or applying migrations.
    The check rejects a conflicting pre-request hook, including a database

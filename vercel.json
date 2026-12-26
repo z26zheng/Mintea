@@ -1,5 +1,6 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "ignoreCommand": "node scripts/ignore-legacy-production.mjs",
   "installCommand": "npm ci",
   "buildCommand": "sh scripts/build-vercel.sh",
   "outputDirectory": "apps/mintea/dist",

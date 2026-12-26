@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { canonicalVersions, historyCatalogSql } from '../scripts/release/migration-history.mjs';
 import { initial, standard } from './support/hostedHistory.mjs';
 import { FunctionRegion } from '@supabase/supabase-js';
+import { ignoreLegacyProduction } from '../scripts/ignore-legacy-production.mjs';
 import { ledgerReadySql } from '../scripts/local-ledger-fixture.mjs';
 import { bankCutoverFunctions, checkRegions, confirmRevision, deployBackend, edgeRegions, readUpgradeState, releasedSchemaSql } from '../scripts/deploy-backend.mjs';
 import { checkWorkers, clientFunctions, legacyFunctions, origin, ready, release, releaseRevision, waitForRelease } from '../scripts/verify-production-readiness.mjs';
@@ -102,6 +103,32 @@ const revision = '01234567'.repeat(5);
 const version = release + '@' + revision;
 const env = { GITHUB_SHA: revision, EXPO_PUBLIC_SUPABASE_URL: origin, EXPO_PUBLIC_SUPABASE_ANON_KEY: 'sb_publishable_fixture' };
 const clientHeaders = { 'X-Mintea-Release': version };
+
+test('Vercel defers only a main production Git build with a missing release RPC', async () => {
+  assert.equal(JSON.parse(readFileSync('vercel.json')).ignoreCommand, 'node scripts/ignore-legacy-production.mjs');
+  const production = { ...env, VERCEL_ENV: 'production', VERCEL_GIT_COMMIT_REF: 'main' };
+  let requests = 0;
+  const missing = async (url, options) => {
+    requests++;
+    assert.equal(url, origin + '/rest/v1/rpc/mintea_release_version');
+    assert.equal(options.headers.apikey, env.EXPO_PUBLIC_SUPABASE_ANON_KEY);
+    assert.equal(options.redirect, 'error');
+    assert.equal(options.cache, 'no-store');
+    return Response.json({ code: 'PGRST202' }, { status: 404 });
+  };
+  for (const overrides of [{ VERCEL_ENV: 'preview' }, { VERCEL_GIT_COMMIT_REF: 'feature' },
+    { EXPO_PUBLIC_SUPABASE_URL: 'https://unrelated.test' }, { EXPO_PUBLIC_SUPABASE_ANON_KEY: '' }]) {
+    assert.equal(await ignoreLegacyProduction({ ...production, ...overrides }, missing), false);
+  }
+  assert.equal(requests, 0);
+  assert.equal(await ignoreLegacyProduction(production, missing), true);
+  assert.equal(requests, 1);
+  for (const response of [Response.json(version), Response.json(null), new Response('not JSON', { status: 404 }),
+    Response.json({ code: 'PGRST202' }, { status: 500 }), Response.json({ code: 'other' }, { status: 404 })]) {
+    assert.equal(await ignoreLegacyProduction(production, async () => response), false);
+  }
+  assert.equal(await ignoreLegacyProduction(production, async () => { throw new Error('offline'); }), false);
+});
 const savingsRpcs = [
   'public.record_reviewed_savings_contribution(uuid,uuid,integer,bigint,text)',
   'public.list_unread_savings_contributions(uuid)',
@@ -255,7 +282,7 @@ test('maintenance handles CORS without acknowledging an unprocessed webhook', as
 });
 
 function harness({ populated = true, upgraded = false, fenced = upgraded, fail, compatible = true,
-  hook = true, postgres17 = true, activityCollation = true, agentEnvelope = false } = {}) {
+  hook = true, postgres17 = true, activityCollation = true, agentEnvelope = false, recoveryRevision = revision } = {}) {
   const order = [];
   const temps = [];
   const stdout = (rows) => JSON.stringify(agentEnvelope ? { rows } : rows);
@@ -395,13 +422,30 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, fail, 
     order.push(paused ? 'verify-pause' : 'verify-release');
     return !(fail === 'drain' && order.includes(420000)) && (paused || fail !== 'verify-release');
   };
-  return { order, run: () => deployBackend({ env, run, check, wait: async (ms) => { order.push(ms); } }),
+  const deployment = { ...env, MINTEA_RECOVERY_REVISION: recoveryRevision };
+  return { order, run: () => deployBackend({ env: deployment, run, check, wait: async (ms) => { order.push(ms); } }),
     clean: () => temps.every((dir) => !existsSync(dir)) };
 }
 
+test('a merge preflights an original installation without maintenance until recovery is checked for this revision', async () => {
+  const merged = harness({ recoveryRevision: '' });
+  assert.equal(await merged.run(), false);
+  assert.deepEqual(merged.order, ['link', 'dry-run']);
+  for (const recoveryRevision of ['true', revision.slice(0, 8), 'd'.repeat(40)]) {
+    const stale = harness({ recoveryRevision });
+    await assert.rejects(stale.run(), /exact main revision/);
+    assert.deepEqual(stale.order, []);
+  }
+  for (const options of [{ populated: false }, { upgraded: true }]) {
+    const ordinary = harness({ ...options, recoveryRevision: '' });
+    assert.equal(await ordinary.run(), true);
+    assert.equal(ordinary.order.at(-1), 'confirm-revision');
+  }
+});
+
 test('initial populated rollout verifies maintenance before and after the drain, then releases the schema and handlers', async () => {
   const rehearsal = harness();
-  await rehearsal.run();
+  assert.equal(await rehearsal.run(), true);
   assert.deepEqual(rehearsal.order, ['link', 'dry-run', 'pause', 'verify-pause', 420000,
     'verify-pause', 'hold', 'db push', 'verify-schema', 'functions deploy', 'verify-release', 'confirm-revision']);
   assert.equal(rehearsal.clean(), true);
