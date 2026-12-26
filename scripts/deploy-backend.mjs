@@ -282,6 +282,15 @@ const simplefinLedgerLock = readFileSync(new URL('../supabase/migrations/' + sim
   .split('$ledger_lock$')[1]?.replaceAll('\r\n', '\n');
 if (!simplefinLedgerLock) throw new Error('Could not identify the SimpleFIN ledger lock in the release migration.');
 const simplefinLedgerMatch = '  select result.pending_match_lines, result.pending_match_deadlines into pending, deadlines';
+const simplefinOverlapMigration = '20261227003000_review_simplefin_linked_account_holds.sql';
+const simplefinOverlapSource = readFileSync(new URL('../supabase/migrations/' + simplefinOverlapMigration, import.meta.url), 'utf8')
+  .replaceAll('\r\n', '\n');
+const [overlapDeclarations, overlapLock, oldMatch, overlapMatch, overlapPossible] =
+  ['overlap_declarations', 'overlap_lock', 'old_match', 'overlap_match', 'overlap_possible']
+    .map((name) => simplefinOverlapSource.split('$' + name + '$')[1]);
+if (![overlapDeclarations, overlapLock, oldMatch, overlapMatch, overlapPossible].every(Boolean)) {
+  throw new Error('Could not identify the SimpleFIN overlap review in the release migration.');
+}
 const simplefinReviewDigest = migrationDigest(simplefinPostingMigration, 'stage_simplefin_posting_reviews');
 const simplefinImportDigest = migrationDigest(simplefinPostingMigration, 'import_reviewed_simplefin_statement', 'public', (body) =>
   body.replace('changed_lines, pending_lines, pending_deadlines)',
@@ -292,7 +301,13 @@ const simplefinImportDigest = migrationDigest(simplefinPostingMigration, 'import
     .replace('  if p_approved_lines is null then', `  if review.expires_at <= clock_timestamp() then raise exception 'Refresh the SimpleFIN preview.' using errcode = '40001'; end if;
   perform public.simplefin_connection_action('verify', actor, active_home, caller_session, claims->>'aal', review.connection_id, null, review.calendar);
   if p_approved_lines is null then`)
-    .replace(simplefinLedgerMatch, simplefinLedgerLock + simplefinLedgerMatch));
+    .replace(simplefinLedgerMatch, simplefinLedgerLock + simplefinLedgerMatch)
+    .replace('  pending integer[];', overlapDeclarations)
+    .replace('  select * into destination from public.accounts account where account.id = p_account_id',
+      (lookup) => overlapLock + lookup)
+    .replace(oldMatch, overlapMatch)
+    .replace('  available := array(select unnest(requested_lines) as line except select unnest(exact || changed || possible || pending) order by line);',
+      (availability) => overlapPossible + availability));
 const simplefinReceiptDigest = migrationDigest(simplefinReceiptMigration, 'check_simplefin_import_receipt');
 const savingsReviewQueueDigest = migrationDigest('20261222121000_automated_savings_recovery.sql', 'automated_savings_review_queue');
 const savingsReviewPageDigest = migrationDigest('20261226011000_page_sandbox_savings_recovery_queue.sql', 'automated_savings_review_queue_page');
@@ -1053,6 +1068,7 @@ export const releasedSchemaSql = `
     and exists (select 1 from supabase_migrations.schema_migrations where version = '20261226130500')
     and exists (select 1 from supabase_migrations.schema_migrations where version = '20261226145500')
     and exists (select 1 from supabase_migrations.schema_migrations where version = '20261226160000')
+    and exists (select 1 from supabase_migrations.schema_migrations where version = '20261227003000')
     and 3 = (
       select count(*) from (values
         ('public.stage_simplefin_posting_reviews(uuid,uuid,uuid,text,uuid,text,jsonb)', 'jsonb'::regtype, false, 0, false,
@@ -1087,7 +1103,8 @@ export const releasedSchemaSql = `
       where guard.conrelid = to_regclass('mintea_bridge.posting_imports')
         and guard.conname = 'posting_imports_destination_scope' and guard.contype = 'c' and guard.convalidated
     ) and not exists (
-      select 1 from (values ('posting_reviews'), ('review_postings'), ('posting_receipts'), ('posting_imports')) as required(name)
+      select 1 from (values ('posting_reviews'), ('review_postings'), ('posting_receipts'), ('posting_imports'),
+        ('linked_overlap_previews')) as required(name)
       left join pg_catalog.pg_class relation on relation.oid = to_regclass('mintea_bridge.' || required.name)
       where relation.oid is null or relation.relkind <> 'r' or not relation.relrowsecurity
         or exists (select 1 from pg_catalog.pg_policy policy where policy.polrelid = relation.oid)

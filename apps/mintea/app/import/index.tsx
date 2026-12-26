@@ -2501,7 +2501,9 @@ function ImportPreview({
         <Text className={detailText}>These transactions were imported before. They can be in another account, edited or deleted. Mintea won’t import them again.</Text>
       ) : null}
       {pending.length > 0 ? (
-        <Text className={detailText}>These rows may match pending bank activity. Preview again after the bank posts the hold or after the retry date shown for a removed hold.</Text>
+        <Text className={detailText}>{simplefin
+          ? 'These rows may match a pending transaction in another account you own. Preview again after the bank posts the hold or after the retry date shown.'
+          : 'These rows may match pending bank activity. Preview again after the bank posts the hold or after the retry date shown for a removed hold.'}</Text>
       ) : null}
       {current === 'possible' && possible.length ? (
         <Text className={detailText}>{bankStatement
