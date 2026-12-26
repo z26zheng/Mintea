@@ -2114,6 +2114,10 @@ test('competing savings deposits on either side block stale hide and generic inf
     posting(label, cents, { plaid_transaction_id: id(next), ...bank })];
   const authorization = '2026-12-14';
   const oldAuthorization = '2026-12-12';
+  const genericDescriptions = [
+    'MOBILE CHECK DEPOSIT', 'REMOTE DEPOSIT CAPTURE #1234', 'BANK INTEREST', 'SAVINGS INTEREST CREDITED',
+    'ATM CASH DEPOSIT', 'RDC DEPOSIT', 'MOBILE_CHECK_DEPOSIT_8732', 'INTEREST PAID ON SAVINGS', 'DIRECT DEPOSIT POSTED 5512',
+  ];
   await insertCreditEvidence(db, target, [
     ...pair('Fictional Mill Payroll', 8000),
     ...pair('ACH Deposit 1234', 8001),
@@ -2132,6 +2136,13 @@ test('competing savings deposits on either side block stale hide and generic inf
     ...pair('Fictional Cove Payroll', 8014, {}, { authorized_date: oldAuthorization }),
     posting('Fictional Cove Payroll', 8014, { date: oldAuthorization }),
     ...pair('Fictional Coast Payroll', 8015, { date: authorization }, { authorized_date: authorization }),
+    ...pair('MOBILE CHECK DEPOSIT Fictional Harbour', 8016),
+    ...pair('ACH CREDIT REFUND · Fictional Depot', 8017),
+    ...pair('Fictional Bank Interest', 8018),
+    ...pair('MOBILE CHECK DEPOSIT Fictional Harbour REF 12', 8019, {}, {
+      original_description: 'MOBILE CHECK DEPOSIT Fictional Harbour REF 34',
+    }),
+    ...genericDescriptions.flatMap((label, index) => pair(label, 8020 + index)),
   ]);
   await insertCreditEvidence(db, id(3431), pair('Fictional Mill Payroll', 8000));
   await asOwner(db);
@@ -2141,8 +2152,9 @@ test('competing savings deposits on either side block stale hide and generic inf
   const seen = pairs => pairs.map(({ entries: [entry], evidence }) => [entry.amount_cents, evidence])
     .sort(([first], [second]) => first - second);
   const eligible = await read();
-  assert.deepEqual(seen(eligible), [[8000, 'same-date'], [8012, 'same-date'], [8013, 'same-date'],
-    [8014, 'same-date'], [8015, 'authorization-date']]);
+  const unambiguous = [[8014, 'same-date'], [8015, 'authorization-date'], [8016, 'same-date'],
+    [8017, 'same-date'], [8018, 'same-date']];
+  assert.deepEqual(seen(eligible), [[8000, 'same-date'], [8012, 'same-date'], [8013, 'same-date'], ...unambiguous]);
   await db.exec('reset role');
   await insertCreditEvidence(db, target, [
     posting('Fictional Mill Payroll', 8000, { date: '2026-12-21', plaid_transaction_id: 'separate-equal-deposit' }),
@@ -2152,7 +2164,7 @@ test('competing savings deposits on either side block stale hide and generic inf
     }),
   ]);
   await asOwner(db);
-  assert.deepEqual(seen(await read()), [[8014, 'same-date'], [8015, 'authorization-date']]);
+  assert.deepEqual(seen(await read()), unambiguous);
   for (const { entries } of eligible.filter(({ entries: [entry] }) => entry.amount_cents < 8014)) {
     const bank = entries.find(({ source }) => source === 'bank');
     const extra = entries.find(({ source }) => source === 'other');

@@ -48,10 +48,12 @@ language sql stable set search_path = '' as $$
         where category.household_id = p_household_id and category.id in (bank.category_id, extra.category_id)
           and groups.type = 'transfer'
       )
-      -- Keep the full original label as evidence, including any reference.
-      -- Require something more specific than generic credit or ACH words and digits.
-      and regexp_replace(bank.description_key,
-        '\m(ach|adjustment|bank|card|cash|ccd|check|credit|dd|dep|deposit|direct|eft|id|income|online|pay|paycheck|payroll|ppd|refund|reversal|return|web)\M',
+      -- Use the full original label for equality and ambiguity. When checking specificity,
+      -- ignore numeric references and words that only describe the credit or how it arrived.
+      and regexp_replace(regexp_replace(bank.description_key, '[^[:alpha:]]+', ' ', 'g'),
+        '\m(ach|accounts?|adjustments?|at|atm|bank(ing)?|branch|capture|card|cash|ccd|cd|check(s|ing)?|credit(ed|s)?'
+        || '|dd|dda|dep|deposit(ed|s)?|direct|dividends?|earned|eft|electronic|for|from|id|income|int|interest|mobile|monthly'
+        || '|on|online|paid|pay|paycheck|payroll|posted|ppd|rdc|received|ref|reference|refunds?|remote|reversal|return|savings|statement|to|via|web)\M',
         '', 'g') ~ '[[:alpha:]]'
       and bank.description_key !~ '\m(autopay|payments?|pmt|transfers?|wires?|xfer)\M'
   )
