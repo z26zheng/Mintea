@@ -4,6 +4,7 @@ import productionSupabase from '../scripts/production-supabase.json' with { type
 
 import {
   AUTH_INTENT_TTL_MS,
+  WEB_TASK_TTL_MS,
   accountReturnPath,
   authKeyboardSubmission,
   authReturnFailureMessage,
@@ -420,6 +421,86 @@ test('an explicit deletion review opens once after sign-in, including after sign
   assert.equal(task.take('original'), null);
   assert.equal(signedInDestination(null, task.take('reader')), '/security/delete-account');
   assert.equal(task.take('reader'), null);
+});
+
+function deletionSignIn() {
+  const deletion = '/security/delete-account';
+  const id = '12345678-1234-4234-8234-123456789abc';
+  const signIn = { pathname: '/sign-in', search: `?task=${id}`, hash: '' };
+  const key = 'mintea.web-sign-in-task';
+  const items = new Map();
+  let now = 1000;
+  const create = (location) => createAuthTask(() => now, webAuthTask(location.pathname, location.search), {
+    location,
+    storage: () => ({
+      getItem: (name) => items.get(name) ?? null,
+      setItem: (name, value) => items.set(name, value),
+      removeItem: (name) => items.delete(name),
+    }),
+    newId: () => id,
+  });
+  const initial = create({ pathname: deletion, search: '?resume=1&confirm=true' });
+  assert.equal(initial.prepareWebSignIn(), id);
+  return { deletion, id, signIn, key, items, initial, create, expire: () => { now += WEB_TASK_TTL_MS; } };
+}
+
+test('a refreshed deletion sign-in stores only the review route and restores it once after local sign-in', () => {
+  const { deletion, id, signIn, key, items, create } = deletionSignIn();
+  assert.deepEqual(JSON.parse(items.get(key)), { id, task: deletion, expiresAt: 1000 + WEB_TASK_TTL_MS });
+  const refreshed = create(signIn);
+  assert.equal(signInDestinationHint(refreshed.peek()), 'Sign in to open your account deletion review.');
+  const form = {};
+  const finish = refreshed.beginWebPasswordSignIn(signIn, form);
+  assert.equal(typeof finish, 'function');
+  assert.equal(items.has(key), false);
+  finish('retry', signIn);
+  const retry = refreshed.beginWebPasswordSignIn(signIn, form);
+  assert.equal(typeof retry, 'function');
+  refreshed.setUser('reader');
+  retry('accepted', signIn);
+  assert.equal(refreshed.take('different-reader'), null);
+  assert.equal(signedInDestination(null, refreshed.take('reader')), deletion);
+  assert.equal(refreshed.take('reader'), null);
+});
+
+test('an unmatched, expired, or replaced deletion entry cannot open a review', () => {
+  for (const query of ['&status=switch-account', '&status=signed-out', '&resume=family-switch', '&invite=other', '&task=duplicate']) {
+    const { signIn, create } = deletionSignIn();
+    assert.equal(create({ ...signIn, search: signIn.search + query }).peek(), null, query);
+  }
+  const { signIn, create, expire, key, items } = deletionSignIn();
+  assert.equal(create({ pathname: '/sign-in', search: '' }).peek(), null);
+  assert.equal(create({ ...signIn, hash: '#invitation' }).peek(), null);
+  const stored = JSON.parse(items.get(key));
+  for (const task of ['/accounts', '/security/delete-account?resume=1', 'https://outside.test']) {
+    items.set(key, JSON.stringify({ ...stored, task }));
+    assert.equal(create(signIn).peek(), null, task);
+  }
+  items.set(key, JSON.stringify(stored));
+  assert.equal(create({ pathname: '/accounts', search: '' }).prepareWebSignIn(), null);
+  expire();
+  assert.equal(create(signIn).peek(), null);
+});
+
+test('a deletion sign-in is retired on abandon, account switch, sign-out, or an unrelated sign-in', async () => {
+  for (const action of ['abandon', 'navigation', 'switch-account', 'signed-out', 'unrelated']) {
+    const { id, signIn, initial, create, items, key } = deletionSignIn();
+    const refreshed = create(signIn);
+    if (action === 'abandon') refreshed.abandon();
+    else if (action === 'navigation') refreshed.leaveWebSignIn(id, { pathname: '/help', search: '' });
+    else if (action === 'unrelated') {
+      initial.setUser('unrelated-reader');
+      assert.equal(initial.take('unrelated-reader'), null);
+    } else {
+      refreshed.setUser('previous-reader');
+      await refreshed.endSession(action, async () => {
+        assert.equal(refreshed.peek(), null);
+        refreshed.setUser(null);
+      });
+    }
+    assert.equal(items.has(key), false, action);
+    assert.equal(create(signIn).peek(), null, action);
+  }
 });
 
 test('the switch prompt is local to the intentional sign-out and cannot outlive a new sign-in', async () => {

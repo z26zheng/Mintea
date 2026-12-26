@@ -170,6 +170,8 @@ export function browserFamilyInviteUrl(token: string, webOrigin: string, setting
   return productionFamilyInviteUrl(invite, settings.authUrl, settings.siteUrl) ?? `${origin}/family/accept#token=${invite}`;
 }
 
+export const accountDeletionReviewPath = '/security/delete-account';
+
 const accountDestinations = {
   '/review': { href: '/review', label: 'Weekly review' },
   '/notifications': { href: '/(tabs)/notifications', label: 'Notifications' },
@@ -185,7 +187,7 @@ const accountDestinations = {
   '/credit': { href: '/credit', label: 'Credit center' },
   '/holdings': { href: '/holdings', label: 'Investments' },
   '/family': { href: '/family', label: 'Family' },
-  '/security/delete-account': { href: '/security/delete-account', label: 'your account deletion review' },
+  [accountDeletionReviewPath]: { href: accountDeletionReviewPath, label: 'your account deletion review' },
 } as const;
 
 export type AccountPath = keyof typeof accountDestinations;
@@ -199,6 +201,12 @@ const publicActions = {
 type PublicAction = keyof typeof publicActions;
 type WebTask = { kind: PublicAction } | { kind: 'budget-month'; month: string } | { kind: 'transaction-review' };
 type AuthTaskDestination = AccountPath | WebTask;
+
+function canPersistWebSignInTask(task: AuthTaskDestination) {
+  // Among account destinations, only the public deletion request needs to
+  // survive a reload of this tab's sign-in form. Store the review path alone.
+  return typeof task !== 'string' || task === accountDeletionReviewPath;
+}
 
 export function accountReturnPath(pathname: string): AccountPath | null {
   const path = pathname.replace(/\/$/, '');
@@ -324,7 +332,7 @@ export function createAuthTask(now = Date.now, initialWebTask: AuthTaskDestinati
         const record = JSON.parse(web.storage().getItem(WEB_SIGN_IN_KEY) ?? 'null');
         if (record?.id === id && Number.isFinite(record.expiresAt) && record.expiresAt > now() && record.expiresAt <= now() + WEB_TASK_TTL_MS) {
           const task = readTaskDestination(record.task, true);
-          if (task && typeof task !== 'string') {
+          if (task && canPersistWebSignInTask(task)) {
             pending = { task, expiresAt: record.expiresAt };
             entryId = id;
             needsClaim = true;
@@ -343,7 +351,7 @@ export function createAuthTask(now = Date.now, initialWebTask: AuthTaskDestinati
   function discardPublicTask(expected = pending) {
     if (pending !== expected) return;
     clearSignInEntry();
-    if (pending && typeof pending.task !== 'string') pending = null;
+    if (pending && (typeof pending.task !== 'string' || (web && pending.task === accountDeletionReviewPath))) pending = null;
     entryId = null;
     needsClaim = false;
     passwordRetryForm = null;
@@ -396,11 +404,12 @@ export function createAuthTask(now = Date.now, initialWebTask: AuthTaskDestinati
       else if (matchesLocation && pathname !== '/' && current) abandon();
     },
     prepareWebSignIn() {
-      if (!web || !pending || !peek() || typeof pending.task === 'string') return null;
+      if (!web || !pending || !peek() || !canPersistWebSignInTask(pending.task)) return null;
       if (entryId) return entryId;
       pending.expiresAt = Math.min(pending.expiresAt, now() + WEB_TASK_TTL_MS);
       try {
         entryId = web.newId();
+        needsClaim = true;
         web.storage().setItem(WEB_SIGN_IN_KEY, JSON.stringify({ id: entryId, ...pending }));
       } catch { /* Refresh is optional when the browser denies storage. */ }
       return entryId;
@@ -415,7 +424,7 @@ export function createAuthTask(now = Date.now, initialWebTask: AuthTaskDestinati
     beginWebPasswordSignIn(location: WebLocation, form: object) {
       if (passwordRetryForm && passwordRetryForm !== form) discardPublicTask();
       const id = signInEntry(location);
-      if (!id || id !== entryId || !pending || typeof pending.task === 'string') return null;
+      if (!id || id !== entryId || !pending || !canPersistWebSignInTask(pending.task)) return null;
       const attempt = pending;
       clearSignInEntry();
       // Only the local password response can claim this task. A login

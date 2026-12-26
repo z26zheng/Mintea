@@ -11,6 +11,7 @@ import { clearWebSignInRecovery } from '../../lib/webSignInRecovery';
 import {
   MIN_PASSWORD_LENGTH,
   FAMILY_SWITCH_RESUME, familyInviteDestination, familySwitchDestination,
+  accountDeletionReviewPath,
   familyInviteFromFragment,
   normalizeAuthMode,
   normalizeInviteToken,
@@ -287,7 +288,12 @@ export default function SignIn() {
 
   function openPasswordHelp(setup = false) {
     if (activeAction.current) return;
-    if (Platform.OS === 'web') cancelWebSignIn();
+    if (Platform.OS === 'web') {
+      const resumeDeletion = !externalInvite && !reviewFamily && !statusKey && authTask.peek() === accountDeletionReviewPath;
+      cancelWebSignIn();
+      // Recovery carries the canonical route under its own email attempt.
+      if (resumeDeletion) authTask.rememberGuarded(accountDeletionReviewPath);
+    }
     dismissNativeAuthKeyboard();
     clearPassword();
     resumeInvite(externalInvite);

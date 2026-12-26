@@ -1990,6 +1990,35 @@ test('a late recovery exit cannot redirect or hand its invitation to a replaceme
   assert.deepEqual(screen.calls, []);
 });
 
+test('password help hands deletion review to the recovery attempt without carrying it into a Family or switch flow', () => {
+  const deletion = '/security/delete-account';
+  for (const params of [{}, { status: 'switch-account' }, { resume: 'family-switch' }]) {
+    const items = new Map();
+    const task = authFlow.createAuthTask(() => 1000, deletion, {
+      location: { pathname: deletion, search: '' },
+      storage: () => ({
+        getItem: (key) => items.get(key) ?? null,
+        setItem: (key, value) => items.set(key, value),
+        removeItem: (key) => items.delete(key),
+      }),
+      newId: () => '12345678-1234-4234-8234-123456789abc',
+    });
+    const id = task.prepareWebSignIn();
+    assert.ok(id);
+    const form = view('app/(auth)/sign-in.tsx', { platform: 'web', params: { task: id, ...params }, auth: {
+      authTask: task, cancelWebSignIn: task.discardPublicTask, resumeInvite: empty, setPasswordResetDraft: empty,
+    } });
+    form.render();
+    form.actions.get('Forgot your password?').onPress();
+    assert.equal(form.calls[0][1].pathname, '/(auth)/forgot-password');
+    assert.equal(items.size, 0);
+    const info = { flow: 'recovery', attempt: 'recovery-attempt' };
+    const record = JSON.stringify({ ...info, path: task.peekForExternalFlow(), expiresAt: 2000 });
+    assert.equal(authFlow.readAuthTaskIntent(record, info, 1000, true), Object.keys(params).length ? null : deletion);
+    assert.equal(authFlow.readAuthTaskIntent(record, { ...info, attempt: 'unrelated' }, 1000, true), null);
+  }
+});
+
 test('returning from password help keeps account switching and the provider picker', async () => {
   for (const platform of ['web', 'android', 'ios']) for (const invitation of [null, 'a'.repeat(64)]) {
     const providerCalls = [];
