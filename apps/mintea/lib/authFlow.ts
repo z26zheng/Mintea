@@ -608,7 +608,8 @@ export function readNativeOAuthAttempt(raw: string | null): NativeOAuthAttempt |
   }
 }
 
-export function readRecoveryRecord(raw: string | null, userId: string, sessionId: string | null, now: number) {
+export function readRecoveryRecord(raw: string | null, userId: string, sessionId: string | null, now: number):
+  { invite: string | null; destination: AccountPath | null } | null {
   if (!raw || !sessionId) return null;
   try {
     const record: { userId?: unknown; sessionId?: unknown; expiresAt?: unknown; invite?: unknown; destination?: unknown } | null = JSON.parse(raw);
