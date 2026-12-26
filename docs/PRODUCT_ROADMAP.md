@@ -41,8 +41,9 @@ They stay removed even if account deletion fails. Changing this choice
 clears the typed confirmation. After a lost reply, use **Check deletion
 status**. If you chose to remove device copies first, the updated app
 remembers that it needs to check even after you restart the phone.
-You can save plans again once the check confirms deletion is no longer
-in progress. Other people who use the phone can still save their plans.
+If deletion has not started, the check stops the old request from
+starting later and lets you save plans again. If it has started, follow
+the recovery steps before saving. Other people who use the phone can still save their plans.
 Signing out alone does not prove deletion.
 
 **Did my scheduled deposit go through?** If the answer to Record or Skip
@@ -484,7 +485,7 @@ before importing again.
 The [Teller rehearsal](roadmap/P8-connectivity.md) now separates preview,
 confirmation and read-only recovery. It uses fictional responses.
 
-The release contains 277 migrations plus three earlier records on a Family
+The release contains 278 migrations plus three earlier records on a Family
 preview installation. In an earlier rehearsal, a local database restored an encrypted
 22-record Family fixture and upgraded it to 272 records. The local checks
 passed 35 ledger and six account-deletion scenarios. Both preview and

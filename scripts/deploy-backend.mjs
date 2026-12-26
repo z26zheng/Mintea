@@ -336,6 +336,7 @@ const savingsPlanLockDigest = migrationDigest(recurringSavingsMigration, 'lock_s
 const scopedSavingsGoalMigration = '20261225083000_scope_private_savings_goal_edits.sql';
 const legacySavingsGoalMigration = '20261221000400_private_savings_goals.sql';
 const financialMfaMigration = '20261221002900_financial_mfa_gate.sql';
+const deletionRecoveryMigration = '20261226231500_fence_interrupted_native_account_deletion.sql';
 
 // The release marker can exist even if an applied migration or RPC has drifted.
 export const releasedSchemaSql = `
@@ -354,6 +355,43 @@ export const releasedSchemaSql = `
       and not has_function_privilege('anon', 'public.finish_account_deletion(uuid)', 'EXECUTE')
       and not has_function_privilege('authenticated', 'public.finish_account_deletion(uuid)', 'EXECUTE')
       as deletion_guard,
+    exists (
+      select 1 from supabase_migrations.schema_migrations where version = '20261226231500'
+    ) and exists (
+      select 1 from pg_catalog.pg_class generations
+      where generations.oid = to_regclass('mintea_account_deletion.review_generations')
+        and generations.relkind = 'r' and generations.relrowsecurity
+        and not exists (select 1 from pg_catalog.pg_policy p where p.polrelid = generations.oid)
+        and not exists (
+          select 1 from (values ('anon'), ('authenticated'), ('service_role')) as client(role_name)
+          where has_schema_privilege(client.role_name, generations.relnamespace, 'USAGE,CREATE')
+            or has_table_privilege(client.role_name, generations.oid, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+            or has_any_column_privilege(client.role_name, generations.oid, 'SELECT,INSERT,UPDATE,REFERENCES')
+        )
+    ) and not exists (
+      select 1 from (values
+        ('public.review_account_deletion(uuid)', 's', '${migrationDigest(deletionRecoveryMigration, 'review_account_deletion')}'),
+        ('public.prepare_reviewed_account_deletion(uuid,text)', 'v', '${migrationDigest(deletionRecoveryMigration, 'prepare_reviewed_account_deletion')}'),
+        ('public.recover_native_account_deletion(uuid)', 'v', '${migrationDigest(deletionRecoveryMigration, 'recover_native_account_deletion')}')
+      ) as expected(signature, volatility, digest)
+      where not exists (
+        select 1 from pg_catalog.pg_proc rpc
+        where rpc.oid = to_regprocedure(expected.signature) and rpc.prokind = 'f'
+          and rpc.prorettype = 'jsonb'::regtype and not rpc.proretset and not rpc.proisstrict
+          and rpc.provolatile::text = expected.volatility and rpc.prosecdef and 'search_path=""' = any(rpc.proconfig)
+          and encode(sha256(convert_to(replace(rpc.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = expected.digest
+          and has_function_privilege('service_role', rpc.oid, 'EXECUTE')
+          and not has_function_privilege('anon', rpc.oid, 'EXECUTE')
+          and not has_function_privilege('authenticated', rpc.oid, 'EXECUTE')
+          and not exists (select 1 from pg_catalog.pg_proc other
+            where other.pronamespace = rpc.pronamespace and other.proname = rpc.proname and other.oid <> rpc.oid)
+      )
+    ) and not exists (
+      select 1 from (values ('public.preview_account_deletion(uuid)'), ('public.prepare_account_deletion(uuid)'),
+        ('public.prepare_household_deletion(uuid)')) as legacy(signature)
+      cross join (values ('anon'), ('authenticated'), ('service_role')) as client(role_name)
+      where has_function_privilege(client.role_name, to_regprocedure(legacy.signature), 'EXECUTE') is distinct from false
+    ) as deletion_recovery_guard,
     exists (
       select 1 from supabase_migrations.schema_migrations where version = '20261223014000'
     ) and exists (
@@ -1669,6 +1707,9 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
   if (schema.length !== 1 || schema[0]?.contract !== release || schema[0]?.released !== true
       || schema[0]?.bill_guard !== true || schema[0]?.deletion_guard !== true || schema[0]?.capture_guard !== true) {
     throw new DeploymentError('The expected Mintea schema was not released. Keep the current workers in place.');
+  }
+  if (schema[0].deletion_recovery_guard !== true) {
+    throw new DeploymentError('Could not verify interrupted account deletion recovery. Keep the current workers in place.');
   }
   if (schema[0].savings_guard !== true) {
     throw new DeploymentError('Could not verify the savings contribution migrations and RPCs. Keep the current workers in place.');

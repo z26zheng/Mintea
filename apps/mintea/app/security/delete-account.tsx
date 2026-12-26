@@ -3,14 +3,14 @@ import { Platform, ScrollView, Text, View } from 'react-native';
 import { useIsFocused, useLocalSearchParams, useRouter, type Href } from 'expo-router';
 import { onlineManager, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { isAuthSessionMissingError } from '@supabase/supabase-js';
-import { deleteAccount, previewAccountDeletion, queryKeys, type DeleteAccountPreview, type ProfileRow } from '@mintea/core';
+import { deleteAccount, previewAccountDeletion, queryKeys, recoverDevicePlanSaving, type DeleteAccountPreview, type ProfileRow } from '@mintea/core';
 
 import { RequireAuth } from '../../components/RequireAuth';
 import { Switch } from '../../components/Switch';
 import { settingsAccountDeletionKey } from '../../components/settings/settingsMutations';
 import { Button, Card, ErrorNotice, Field, ModalHeader, Screen } from '../../components/ui';
 import { useAuth } from '../../lib/auth';
-import { canConfirmDeletion, canResumeDevicePlanSaving, deletionBlocked, deletionScopeMatches } from '../../lib/deletionReview';
+import { canConfirmDeletion, deletionBlocked, deletionScopeMatches, isDeletionStatus } from '../../lib/deletionReview';
 import { withRequestDeadline } from '../../lib/requestDeadline';
 import { useRouteModal } from '../../lib/routeModal';
 import { useDismiss } from '../../lib/useDismiss';
@@ -345,7 +345,7 @@ function DeletionReview({ resumeOnly, currentAuth, trackDeviceDeletion, deviceDe
   const cleanupUnconfirmed = Platform.OS !== 'web' && !!user && hasUnconfirmedDeviceRemoval(user);
 
   function editConfirmation(text: string, cleanup: CleanupChoice, choiceChanged = false) {
-    if (!active.current || !sameSessionScope() || submitting.current || busy || !review.data ||
+    if (!active.current || !sameSessionScope() || submitting.current || checkingStatus.current || busy || !review.data ||
         !review.isSuccess || review.isFetching || inputVersion.current !== renderedInputVersion ||
         queries.getQueryData(reviewKey) !== review.data || (cleanup === 'unverified' && !needsCleanupDecision)) return;
     // Accept successive native keystrokes in one render. Changing the choice
@@ -370,29 +370,41 @@ function DeletionReview({ resumeOnly, currentAuth, trackDeviceDeletion, deviceDe
     setStatusPending(true);
     const generation = getUnconfirmedDeviceRemovalGeneration(user);
     const previous = review.data;
+    const before = queries.getQueryState<DeletionReviewResult>(reviewKey);
+    const stillCurrent = (state: typeof before) => sameSessionScope() && active.current && !submitting.current &&
+      queries.getQueryState(reviewKey) === state;
     setConfirmation(null);
     setStatusError(false);
     try {
-      await review.refetch();
-      const state = queries.getQueryState<DeletionReviewResult>(reviewKey);
-      const stillCurrent = () => sameSessionScope() && active.current && !submitting.current &&
-        queries.getQueryState(reviewKey) === state;
-      if (!stillCurrent() || state?.fetchStatus !== 'idle' || state.status !== 'success' || state.isInvalidated ||
-          !state.data || state.data === previous || state.data.pauseUnreadable ||
-          !canResumeDevicePlanSaving(state.data.preview)) return;
-      // Only a deliberate new server check can resume device saving. A refetch
-      // on error, tab change or sign-out is insufficient.
       if (generation) {
-        try {
-          await clearUnconfirmedDeviceRemoval(user, generation, stillCurrent);
-        } catch {
-          if (stillCurrent()) setStatusError(true);
+        const recoveryCurrent = () => stillCurrent(before) && getUnconfirmedDeviceRemovalGeneration(user) === generation;
+        const credential = await deletionCredential();
+        if (!recoveryCurrent()) return;
+        const recovery = await withRequestDeadline((signal) => recoverDevicePlanSaving(client, credential, signal), reviewTimeout);
+        await deletionCredential();
+        if (!recoveryCurrent()) return;
+        if (!recovery || !isDeletionStatus(recovery.preview) ||
+            recovery.canResumeDevicePlanSaving !== !recovery.preview.inProgress) {
+          setStatusError(true);
           return;
         }
-        if (!stillCurrent() || hasUnconfirmedDeviceRemoval(user)) return;
+        queries.setQueryData<DeletionReviewResult>(reviewKey, { preview: recovery.preview, pauseUnreadable: false });
+        if (!recovery.canResumeDevicePlanSaving) return;
+      } else {
+        await review.refetch();
+      }
+      const state = queries.getQueryState<DeletionReviewResult>(reviewKey);
+      if (!stillCurrent(state) || state?.fetchStatus !== 'idle' || state.status !== 'success' || state.isInvalidated ||
+          !state.data || state.data === previous || state.data.pauseUnreadable ||
+          !isDeletionStatus(state.data.preview) || state.data.preview.inProgress) return;
+      if (generation) {
+        await clearUnconfirmedDeviceRemoval(user, generation, () => stillCurrent(state));
+        if (!stillCurrent(state) || hasUnconfirmedDeviceRemoval(user)) return;
       }
       remove.reset();
       clearDeviceDeletion();
+    } catch {
+      if (sameSessionScope() && active.current) setStatusError(true);
     } finally {
       checkingStatus.current = false;
       if (sameSessionScope()) setStatusPending(false);
@@ -456,7 +468,7 @@ function DeletionReview({ resumeOnly, currentAuth, trackDeviceDeletion, deviceDe
                 <View className="gap-2">
                   <Text accessibilityLiveRegion="polite" className="text-sm leading-5 text-ink-700 dark:text-ink-200">
                     {preview?.inProgress ? 'Account deletion is in progress.' : unconfirmedDeletion}
-                    {cleanupUnconfirmed ? ' Saving plans on this device is paused until Mintea can verify the result.' : ''}
+                    {cleanupUnconfirmed ? ' Device plan saving is paused. If deletion hasn’t started, checking status stops earlier requests and lets you save again.' : ''}
                   </Text>
                   <Button label="Check deletion status" variant="secondary" disabled={busy || statusPending || review.isFetching}
                     onPress={() => { void checkDeletionStatus(); }} />

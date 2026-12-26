@@ -95,6 +95,10 @@ hosted release validation and hardware verification remain open.
   survive each one. Retry deliberately after the server confirms there
   is no active deletion. Check that the last Family owner can save plans
   again even when that role still prevents account deletion.
+  Hold a request before it reaches the server. After a successful recovery,
+  release the original request and verify it cannot start. Try the same
+  steps with an older server. The client must keep saving paused when the
+  server cannot confirm that the earlier request has expired.
 
 - Tap the Overview balance plot, then use **Explore chart** with a screen
   reader. Check a day with a recorded value and one that carries a balance

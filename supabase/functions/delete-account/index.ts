@@ -18,6 +18,7 @@ import { requireUser } from '../_shared/supabase.ts';
 type Body = {
   preview?: boolean;
   confirm?: boolean;
+  recoverDevicePlanSaving?: boolean;
   reviewRevision?: unknown;
 };
 
@@ -26,6 +27,18 @@ Deno.serve(
     const { userId, admin } = await requireUser(req);
     const body = await readJson<Body | null>(req);
     const args = { p_user_id: userId };
+
+    if (body?.recoverDevicePlanSaving === true) {
+      if (body.preview === true || body.confirm === true) {
+        throw new HttpError(400, 'Use a separate request to check whether device plan saving can resume.');
+      }
+      const { data, error } = await admin.rpc('recover_native_account_deletion', args);
+      if (error || !isDeletionRevision(data?.preview?.reviewRevision) ||
+          typeof data.preview.inProgress !== 'boolean' || data.canResumeDevicePlanSaving !== !data.preview.inProgress) {
+        throw new HttpError(503, 'Could not check whether device plan saving can resume. Try again.');
+      }
+      return json(data);
+    }
 
     if (body?.preview === true) {
       const { data, error } = await admin.rpc('review_account_deletion', args);

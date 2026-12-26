@@ -8,9 +8,9 @@ its current state. The owner authorizes the [upgrade or retry](#start-the-initia
 after checking recovery. Normal main deployments resume automatically while
 the backend records a published revision.
 Vercel’s Git build can start before GitHub Actions finishes.
-The current candidate requires contract `20261226225000` and the exact build
-revision on the schema and Edge Functions. A clean database has 277 migration
-records. A project with the [Family preview](#family-preview-history) has 280.
+The current candidate requires contract `20261226231500` and the exact build
+revision on the schema and Edge Functions. A clean database has 278 migration
+records. A project with the [Family preview](#family-preview-history) has 281.
 
 ## Backend deployment credentials
 
@@ -229,7 +229,7 @@ corrupt file and a revoked Storage grant.
 
 The final restore checks the owner's Auth identity link, owner and Family
 visibility, denial for an unrelated reader and the bytes behind the Storage
-metadata. The upgrade to 280 records must preserve the original migration
+metadata. The upgrade to 281 records must preserve the original migration
 versions, names and SQL. Each fixture migration uses one statement array
 entry containing the full SQL file. Use the CLI rehearsal to check its own
 statement splitting. The test discards both clusters, files, archives and
@@ -616,7 +616,15 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    masked deposit. Neither should produce a suggestion. While an eligible
    pair is open, add a matching pending bank credit. The stale confirmation
    must fail. Check the deployed function body and its permissions.
-   Require `20261226225000` and a cleared deployment revision before
+   Apply [interrupted native account deletion recovery](../supabase/migrations/20261226231500_fence_interrupted_native_account_deletion.sql)
+   before deploying `delete-account` or distributing a native build that uses
+   it. In the local account deletion check, delay a confirmation before it
+   records a request, then verify that device recovery makes that confirmation
+   stale. Verify that an existing request, including an Auth-only request,
+   keeps device saving paused. Updated native builds can recover a marker
+   saved by an earlier build. Earlier native builds still use a read-only
+   status check.
+   Require `20261226231500` and a cleared deployment revision before
    deploying workers. Check the authenticated transaction read, hide
    and Undo operations and the purchase-only APIs for installed clients.
    Confirm that private receipt metadata stays inaccessible. Check that an imported refund and a
@@ -830,7 +838,7 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    The readiness probe checks the anonymous version RPC before and after
    15 Edge preflights, including
    `simplefin-connect`. Each result must equal
-   `20261226225000@<full commit SHA>` for the exact build.
+   `20261226231500@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait

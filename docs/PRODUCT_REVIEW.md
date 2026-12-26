@@ -145,12 +145,16 @@ device storage.
 
 The later native client saves a per-reader flag in secure storage before
 sending the request. The flag contains no plan or financial information.
-Opening an older build’s unresolved attempt cannot restore a flag that
-was never written. Simulated cold starts covered an unreadable store,
+Versions without the flag cannot recover an earlier interrupted attempt
+after a restart. Simulated cold starts covered an unreadable store,
 a different reader and a stale status result. A regression also showed
 that a last Family owner could stay paused indefinitely. A fresh status
 check now lets that owner save plans again when no deletion is in progress.
-The ownership restriction still prevents account deletion.
+The ownership restriction still prevents account deletion. With the new
+backend, the check also expires an earlier confirmation that has yet
+to start. Once the server has started the request, device saving remains
+paused. Earlier clients only read the status and cannot stop a delayed
+request from starting later.
 
 In statement tests, a credit with a destination account could affect
 income when the file omitted the transfer code. Automatic duplicate

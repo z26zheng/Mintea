@@ -33,8 +33,8 @@ export function canConfirmDeletion(
     && isDeletionOutcome(preview.outcome) && hasReviewedDeletionDetails(preview);
 }
 
-export function canResumeDevicePlanSaving(preview: DeleteAccountPreview | undefined) {
-  if (preview?.inProgress !== false || !hasReviewedDeletionDetails(preview)) return false;
+export function isDeletionStatus(preview: DeleteAccountPreview | undefined): preview is DeleteAccountPreview {
+  if (typeof preview?.inProgress !== 'boolean' || !hasReviewedDeletionDetails(preview)) return false;
   if (preview.blockedReason === null) return isDeletionOutcome(preview.outcome);
   return typeof preview.blockedReason === 'string' && Object.hasOwn(deletionBlocked, preview.blockedReason)
     && (preview.outcome === null || isDeletionOutcome(preview.outcome));

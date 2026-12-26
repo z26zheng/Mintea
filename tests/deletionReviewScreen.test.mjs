@@ -47,6 +47,7 @@ function deletionScreen({ resume, initial = preview, platform = 'web', profile =
   const destinations = [];
   const routeOpeners = [];
   const replies = [];
+  const recoveryReplies = [];
   const profileReads = [];
   const cleanupMarkerReads = [];
   let focused = true;
@@ -65,6 +66,7 @@ function deletionScreen({ resume, initial = preview, platform = 'web', profile =
   let beforeDeleteCleanup = (verify) => verify();
   let refresh;
   let read;
+  let recovery;
   let mutation;
   const outer = [];
   let inner = [];
@@ -90,6 +92,12 @@ function deletionScreen({ resume, initial = preview, platform = 'web', profile =
       assert.equal(name, 'delete-account');
       assert.ok(signal instanceof AbortSignal);
       requests.push({ body, Authorization });
+      if (body.recoverDevicePlanSaving) {
+        recovery = Promise.resolve().then(() => recoveryReplies.length ? recoveryReplies.shift()() : {
+          preview: currentPreview, canResumeDevicePlanSaving: !currentPreview.inProgress,
+        });
+        return recovery;
+      }
       return body.preview ? (replies.length ? replies.shift()() : currentPreview) : deleteReply();
     },
   } });
@@ -213,7 +221,7 @@ function deletionScreen({ resume, initial = preview, platform = 'web', profile =
       (typeof match === 'function' ? match(item.props) : !match || item.props.label === match))?.props;
   }
   return {
-    cache, requests, finishes, replies, destinations, routeOpeners, profileReads, cleanupMarkers, cleanupMarkerReads, deviceRemovals,
+    cache, requests, finishes, replies, recoveryReplies, destinations, routeOpeners, profileReads, cleanupMarkers, cleanupMarkerReads, deviceRemovals,
     render, clearedGenerations, finishedDevicePauses, setPreview(next) { currentPreview = next; },
     setPrepareDispatch(next) { prepareDispatch = next; },
     setRestorePause(next) { restorePause = next; },
@@ -226,12 +234,17 @@ function deletionScreen({ resume, initial = preview, platform = 'web', profile =
     setRememberedCleanup(next) { rememberedCleanup = next; },
     setBeforeDeleteCleanup(next) { beforeDeleteCleanup = next; },
     read: () => read,
+    async checkedStatus() {
+      await new Promise(setImmediate);
+      await recovery?.catch(() => {});
+      await new Promise(setImmediate);
+    },
     refresh: () => refresh(),
     mutation: () => mutation,
     confirm: () => render()('Field', 'Type DELETE to confirm').onChangeText('DELETE'),
     expireDeletedSession() { stored = null; storedError = new AuthSessionMissingError(); },
     publishSignOut() { stored = null; session = null; sessionScope = {}; render(); },
-    replaceStorage() { stored = { ...session, access_token: 'replacement-login' }; },
+    replaceStorage(id = session.user.id) { stored = { user: { ...session.user, id }, access_token: 'replacement-login' }; },
     publishReplacement() { session = stored; sessionScope = {}; render(); },
     get writes() { return requests.filter(({ body }) => body.confirm); },
   };
@@ -901,8 +914,8 @@ test('the selected action shows progress and announces local removal when the la
     String(props.children).includes('Deletion request not sent')));
 });
 
-test('only an explicit fresh, verified nonpending status can unblock saving for the original attempt', async () => {
-  for (const step of ['pending', 'malformed', 'unknown-blocker', 'error', 'replacement', 'new-attempt', 'confirmed']) {
+test('only an explicitly fenced nonpending status can unblock saving for the original attempt', async () => {
+  for (const step of ['pending', 'malformed', 'unknown-blocker', 'error', 'old-worker', 'replacement', 'changed-storage', 'new-attempt', 'confirmed']) {
     const screen = await nativePlanReview();
     screen.setDeleteReply(() => { throw new Error('Connection lost'); });
     screen.render()('Button', beforeDelete).onPress();
@@ -910,20 +923,25 @@ test('only an explicit fresh, verified nonpending status can unblock saving for 
     await screen.read();
     assert.deepEqual(screen.clearedGenerations, []);
     const status = Promise.withResolvers();
-    screen.replies.push(() => status.promise);
+    screen.recoveryReplies.push(() => status.promise);
     screen.render()('Button', 'Check deletion status').onPress();
+    await new Promise(setImmediate);
+    assert.deepEqual(screen.requests.at(-1), {
+      body: { recoverDevicePlanSaving: true }, Authorization: 'Bearer first-login',
+    });
     if (step === 'replacement') {
-      screen.replaceStorage();
+      screen.replaceStorage('other-reader');
       screen.publishReplacement();
     }
+    if (step === 'changed-storage') screen.replaceStorage('other-reader');
     if (step === 'new-attempt') screen.replaceGeneration();
     if (step === 'error') status.reject(new Error('Read failed'));
-    else if (step === 'pending') status.resolve({ ...preview, inProgress: true });
-    else if (step === 'malformed') status.resolve({ ...preview, reviewRevision: '' });
-    else if (step === 'unknown-blocker') status.resolve({ ...preview, blockedReason: 'unknown' });
-    else status.resolve(preview);
-    await screen.read();
-    await new Promise(setImmediate);
+    else if (step === 'old-worker') status.resolve(preview);
+    else if (step === 'pending') status.resolve({ preview: { ...preview, inProgress: true }, canResumeDevicePlanSaving: false });
+    else if (step === 'malformed') status.resolve({ preview: { ...preview, reviewRevision: '' }, canResumeDevicePlanSaving: true });
+    else if (step === 'unknown-blocker') status.resolve({ preview: { ...preview, blockedReason: 'unknown' }, canResumeDevicePlanSaving: true });
+    else status.resolve({ preview, canResumeDevicePlanSaving: true });
+    await screen.checkedStatus();
     assert.deepEqual(screen.clearedGenerations, step === 'confirmed' ? ['reader'] : [], step);
     assert.equal(screen.writes.length, 1);
     if (step === 'confirmed') assert.equal(screen.render()('Button', 'Check deletion status'), undefined);
@@ -942,8 +960,7 @@ test('a cold native status check resumes device saving while account deletion is
     assert.deepEqual(screen.clearedGenerations, []);
 
     screen.render()('Button', 'Check deletion status').onPress();
-    await screen.read();
-    await new Promise(setImmediate);
+    await screen.checkedStatus();
 
     assert.deepEqual(screen.clearedGenerations, ['reader']);
     assert.equal(screen.render()('Button', 'Check deletion status'), undefined);
@@ -961,8 +978,7 @@ test('a cold native deletion review restores a pause and surfaces failed durable
   assert.ok(screen.render()('Button', 'Check deletion status'));
   screen.setClearPause(async () => { throw new Error('Device locked'); });
   screen.render()('Button', 'Check deletion status').onPress();
-  await screen.read();
-  await new Promise(setImmediate);
+  await screen.checkedStatus();
   assert.deepEqual(screen.clearedGenerations, []);
   assert.ok(screen.render()('Button', 'Check deletion status'));
   assert.equal(screen.render()('ErrorNotice').message, 'Device plan saving is still paused. Check deletion status again.');
@@ -972,8 +988,7 @@ test('a cold native deletion review restores a pause and surfaces failed durable
   assert.equal(retry.disabled, false);
   const previousReads = screen.requests.length;
   retry.onPress();
-  await screen.read();
-  await new Promise(setImmediate);
+  await screen.checkedStatus();
   assert.equal(screen.requests.length, previousReads + 1);
   assert.deepEqual(screen.clearedGenerations, ['reader']);
   assert.equal(screen.render()('Button', 'Check deletion status'), undefined);
