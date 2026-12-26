@@ -1,4 +1,6 @@
-/** One bounded cleanup pass. Only numeric, aggregate results leave this module. */
+/** Read cleanup counts or run one bounded pass. Only numeric aggregates are returned. */
+import { creditCleanupCounts, creditCleanupSecretHeader } from '../supabase/functions/credit-report/cleanup.ts';
+
 type Env = (name: string) => string | undefined;
 
 function credential(env: Env, name: string) {
@@ -14,7 +16,7 @@ function aggregate(value: unknown) {
   return value;
 }
 
-export async function cleanupCreditReports(env: Env, send: typeof fetch = fetch) {
+async function requestCleanup(env: Env, method: 'GET' | 'POST', send: typeof fetch) {
   const target = new URL(credential(env, 'SUPABASE_URL'));
   const local = target.protocol === 'http:' && ['localhost','127.0.0.1','[::1]'].includes(target.hostname);
   const hosted = target.protocol === 'https:' && !target.port && /^[a-z0-9-]+\.supabase\.co$/.test(target.hostname);
@@ -25,32 +27,45 @@ export async function cleanupCreditReports(env: Env, send: typeof fetch = fetch)
   const secret = credential(env, 'MINTEA_CREDIT_CLEANUP_SECRET');
   if (service === secret) throw new Error('Use separate service credentials.');
   const response = await send(target.origin + '/functions/v1/credit-report', {
-    method: 'POST', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(55000),
+    method, redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(method === 'GET' ? 15_000 : 55_000),
     headers: {
       apikey: service, Authorization: 'Bearer ' + service,
-      'x-mintea-credit-cleanup-secret': secret, 'Content-Type': 'application/json',
+      [creditCleanupSecretHeader]: secret,
+      ...(method === 'POST' ? { 'Content-Type': 'application/json' } : {}),
     },
-    body: '{}',
+    ...(method === 'POST' ? { body: '{}' } : {}),
   });
   if (!response.ok) throw new Error('The cleanup operation could not be confirmed.');
   const body = await response.json();
+  const counts = creditCleanupCounts(body?.recovery);
+  if (!counts) throw new Error('Cleanup result is incomplete.');
+  return { body, counts };
+}
+
+export async function cleanupCreditReports(env: Env, send: typeof fetch = fetch) {
+  const { body, counts } = await requestCleanup(env, 'POST', send);
   return {
     completed: aggregate(body?.completed),
     pendingInBatch: aggregate(body?.pendingInBatch),
-    open: aggregate(body?.recovery?.open),
-    awaitingProviderEvidence: aggregate(body?.recovery?.awaitingProviderEvidence),
-    retryScheduled: aggregate(body?.recovery?.retryScheduled),
+    ...counts,
     purged: aggregate(body?.retention?.purged),
     minimized: aggregate(body?.retention?.minimized),
   };
 }
 
+export async function runCreditCleanupCommand(args: readonly string[], env: Env, send: typeof fetch = fetch) {
+  const check = args.length === 1 && args[0] === '--check';
+  if (args.length && !check) throw new Error('Expected --check or no arguments.');
+  const summary = check ? (await requestCleanup(env, 'GET', send)).counts : await cleanupCreditReports(env, send);
+  const exitCode = summary.awaitingProviderEvidence ? 2 : check && summary.open ? 3 : 0;
+  return { summary, exitCode };
+}
+
 if (import.meta.main && typeof Deno !== 'undefined') {
   try {
-    if (Deno.args.length) throw new Error('Use environment settings only.');
-    const summary = await cleanupCreditReports((name) => Deno.env.get(name));
+    const { summary, exitCode } = await runCreditCleanupCommand(Deno.args, (name) => Deno.env.get(name));
     console.log(JSON.stringify(summary));
-    if (summary.awaitingProviderEvidence) Deno.exitCode = 2;
+    Deno.exitCode = exitCode;
   } catch {
     console.error('Could not verify report cleanup. Check the service configuration and retry.');
     Deno.exitCode = 1;
