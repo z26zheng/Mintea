@@ -406,21 +406,21 @@ and Family members with access to a shared destination can see its saved rows.
 
 Before importing, Mintea compares the selected rows with posted activity
 in your other active, visible bank and credit card accounts. A possible match
-has the same posting date, currency, signed amount and bank description
-after masking long numeric references on both entries. Separate transactions
-can have the same description after masking, so check the source and destination.
-Open an account under **Possible matches in your other accounts** to review
-the selected statement rows that match. Each row shows its line number,
-posting date, description with account references masked, and signed amount
-with currency. Use **Next** to review additional rows or accounts. Verify the
-destination, then separately confirm whether to import your selected rows.
-Changing your selection requires a fresh check. If the check fails or the
-matches change, review again. No import starts from the failed check.
+has the same currency, signed amount and bank description after masking long
+numeric references on both entries. Mintea matches occurrences on the same
+posting date first, then checks one calendar day on either side. Separate
+transactions can share these details. Open an account under **Possible matches
+in your other accounts** to see the line number, masked description, and signed
+amount. Nearby matches show both the SimpleFIN and other-account posting dates.
+Use **Next** to review additional rows or accounts. You can change the destination
+or confirm that you want to import the selected rows there. Changing your selection
+or a match requires another review before import. If the check fails, retry it
+before importing.
 
 This comparison uses the accounts you own and checks up to 10,000 entries
-in the selected date span. It runs again just before saving. Activity in
-another account can change during the save. The destination’s own duplicate
-checks still apply when Mintea writes the rows.
+from one day before to one day after the selected date span. It runs again
+just before saving. Activity in another account can change during the save.
+The destination’s own duplicate checks still apply when Mintea writes the rows.
 
 After submitting one account, selecting another source from the same
 preview for that destination requires an extra confirmation before review.
