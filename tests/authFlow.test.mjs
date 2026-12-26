@@ -320,6 +320,60 @@ test('public web entry tasks resume only a fixed action or an allowlisted Budget
   }
 });
 
+test('Subscriptions sign-in links keep only one unambiguous section on the exact Bills path', () => {
+  const continuation = { kind: 'bill-subscriptions' };
+  const destination = { pathname: '/(tabs)/bills', params: { section: 'subscriptions' } };
+  const query = '?section=subscriptions&accountId=private&returnTo=https://outside.test';
+  assert.deepEqual(webAuthTask('/bills/', query), continuation);
+  assert.deepEqual(signedInDestination(null, continuation, true), destination);
+  assert.equal(signInDestinationHint(continuation), 'Sign in to open Subscriptions.');
+  assert.deepEqual(signedInDestination(invite, continuation, true), familyInviteDestination('/family/accept', invite, true));
+
+  for (const query of [
+    '?section=Subscriptions', '?section=upcoming', '?section=subscriptions&section=subscriptions',
+    '?section=subscriptions&section=calendar', '?section=subscriptions&fromOverview=cancel',
+    '?section=subscriptions&fromOverview=calendar', '?section=subscriptions&fromStatement=private', '?fromOverview=cancel',
+  ]) {
+    assert.equal(webAuthTask('/bills', query), '/bills', query);
+    const task = createAuthTask();
+    task.receiveNative(`mintea://bills${query}`);
+    assert.equal(task.peek(), '/bills', query);
+  }
+  assert.equal(webAuthTask('/billing', query), '/bills');
+  assert.equal(webAuthTask('/accounts', query), '/accounts');
+  assert.equal(webAuthTask('/bills/untrusted', query), null);
+
+  const task = createAuthTask();
+  task.receiveNative(`mintea:///bills/${query}#section=calendar`, true);
+  task.rememberGuarded('/bills');
+  assert.deepEqual(task.peek(), continuation);
+  task.setUser('reader');
+  assert.deepEqual(signedInDestination(null, task.take('reader')), destination);
+  assert.equal(task.take('reader'), null);
+
+  const fragment = createAuthTask();
+  fragment.receiveNative('mintea://bills#section=subscriptions');
+  assert.equal(fragment.peek(), '/bills');
+});
+
+test('stored Subscriptions tasks require the matching auth attempt and stay out of password recovery', () => {
+  const continuation = { kind: 'bill-subscriptions' };
+  for (const flow of ['signup', 'oauth', 'recovery']) {
+    const info = { flow, attempt: 'fixture' };
+    const record = JSON.stringify({ ...info, expiresAt: 100, path: { ...continuation, params: { section: 'calendar', billId: 'private' } } });
+    for (const web of [true, false]) {
+      assert.deepEqual(readAuthTaskIntent(record, info, 99, web), flow === 'recovery' ? null : continuation);
+      assert.equal(readAuthTaskIntent(record, { ...info, attempt: 'wrong' }, 99, web), null);
+      assert.equal(readAuthTaskIntent(record, info, 100, web), null);
+    }
+  }
+  const task = createAuthTask();
+  task.setUser('reader');
+  task.receiveNative('mintea://bills?section=subscriptions', true);
+  task.arrived('/bills');
+  assert.equal(task.take('reader'), null);
+});
+
 test('public web tasks are discarded on sign-out, account replacement and authenticated bootstrap', async () => {
   const original = { pathname: '/budget', search: '?month=2027-04' };
   const task = createAuthTask(Date.now, webAuthTask(original.pathname, original.search));

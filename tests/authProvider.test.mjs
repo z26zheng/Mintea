@@ -1870,6 +1870,7 @@ test('cold signed-out web entries survive a sign-in reload and return to the saf
     ['/import?household=old&next=%2Faccount%2Fprivate', '/import'],
     ['/budget?month=2027-04-01&account=old', { pathname: '/(tabs)/budget', params: { month: '2027-04' } }],
     ['/transactions?review=1&account=old#private', { pathname: '/(tabs)/transactions', params: { review: '1' } }],
+    ['/bills?section=subscriptions&billId=old-account#private', { pathname: '/(tabs)/bills', params: { section: 'subscriptions' } }],
   ]) {
     const opened = authProvider(uri, null);
     opened.render();
@@ -1930,6 +1931,30 @@ test('an unrelated or cross-tab login cannot claim an open web task', async () =
   outsideLogin.signIn(knownSession('other'));
   assert.equal(outsideLogin.render().finishAuthTask('other').path, null);
   assert.equal(outsideLogin.tabItems.has('mintea.web-sign-in-task'), false);
+});
+
+test('signed-out iOS and Android Subscriptions links resume once after password sign-in', async () => {
+  const url = 'mintea:///bills?section=subscriptions&billId=old-account#private';
+  const destination = { pathname: '/(tabs)/bills', params: { section: 'subscriptions' } };
+  for (const platform of ['ios', 'android']) {
+    for (const launch of ['cold', 'warm']) {
+      const view = authProvider('/bills', null, null, { platform, initialUrl: launch === 'cold' ? url : null });
+      view.render();
+      await tick();
+      if (launch === 'warm') {
+        view.link(url);
+        await tick();
+      }
+      view.render().authTask.rememberGuarded('/bills');
+      assert.deepEqual(view.render().authTask.peek(), { kind: 'bill-subscriptions' }, `${platform} ${launch}`);
+      view.setPasswordSession(knownSession('reader'));
+      await view.render().signIn('reader@example.test', 'Fictional password');
+      await tick();
+      const signedIn = view.render();
+      assert.deepEqual(flow.signedInDestination(null, signedIn.finishAuthTask('reader').path), destination);
+      assert.equal(signedIn.finishAuthTask('reader').path, null);
+    }
+  }
 });
 
 test('navigation away, a rejected password and password recovery retire the open task', async () => {
