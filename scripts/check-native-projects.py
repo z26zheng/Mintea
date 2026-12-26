@@ -233,12 +233,30 @@ def check_android_display_name(source, application):
     app_label = application.get(label)
     require(app_label in allowed_labels, "Use Mintea as the Android application label.")
 
+    def qualified_name(name):
+        # Match the namespace used by the Android project and the AAB check.
+        if not name:
+            return None
+        if name.startswith("."):
+            return "com.mintea.app" + name
+        return name if "." in name else "com.mintea.app." + name
+
+    activities = application.findall("activity")
     launcher_labels = {app_label}
-    for component in application.findall("activity") + application.findall("activity-alias"):
+    for component in activities + application.findall("activity-alias"):
         for intent in component.findall("intent-filter"):
             if (intent.find(f"action[@{ANDROID}name='android.intent.action.MAIN']") is not None
                     and intent.find(f"category[@{ANDROID}name='android.intent.category.LAUNCHER']") is not None):
-                component_label = component.get(label, app_label)
+                # An alias can override its target's label. An unlabeled
+                # alias inherits the target even if only the alias launches.
+                if component.tag == "activity-alias" and label not in component.attrib:
+                    target = qualified_name(component.get(ANDROID + "targetActivity"))
+                    matches = [activity for activity in activities
+                               if qualified_name(activity.get(ANDROID + "name")) == target]
+                    require(target and len(matches) == 1, "Resolve one target activity for the Android launcher alias.")
+                    component_label = matches[0].get(label, app_label)
+                else:
+                    component_label = component.get(label, app_label)
                 launcher_labels.update((component_label, intent.get(label, component_label)))
     require(launcher_labels <= allowed_labels, "Use Mintea for the Android launcher label.")
     if resource not in launcher_labels:

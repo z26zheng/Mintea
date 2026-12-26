@@ -30,6 +30,40 @@ class TestNativeDisplayNames(unittest.TestCase):
             with self.subTest(key=key), self.assertRaisesRegex(SystemExit, "iOS app display name"):
                 check({**names, key: "mintea"})
 
+    def test_launcher_alias_resolves_its_target_before_inheriting_the_application_label(self):
+        check = script["check_android_display_name"]
+        ns = script["ANDROID"]
+        with TemporaryDirectory() as directory:
+            source = Path(directory)
+            for activity_name, target in ((".Main", "com.mintea.app.Main"), ("com.mintea.app.Main", "Main"),
+                                          ("Main", ".Main"), ("com.example.Main", "com.example.Main")):
+                with self.subTest(activity=activity_name, target=target):
+                    application = ElementTree.Element("application", {ns + "label": "Mintea"})
+                    activity = ElementTree.SubElement(application, "activity", {ns + "name": activity_name})
+                    alias = ElementTree.SubElement(application, "activity-alias", {
+                        ns + "name": ".Shortcut", ns + "targetActivity": target})
+                    launcher = ElementTree.SubElement(alias, "intent-filter")
+                    ElementTree.SubElement(launcher, "action", {ns + "name": "android.intent.action.MAIN"})
+                    ElementTree.SubElement(launcher, "category", {ns + "name": "android.intent.category.LAUNCHER"})
+                    check(source, application)
+                    activity.set(ns + "label", "Stale")
+                    with self.assertRaisesRegex(SystemExit, "launcher label"):
+                        check(source, application)
+                    alias.set(ns + "label", "Mintea")
+                    check(source, application)
+                    del alias.attrib[ns + "label"]
+                    activity.set(ns + "label", "@string/app_name")
+                    with self.assertRaisesRegex(SystemExit, "default Android app_name"):
+                        check(source, application)
+                    for unknown in ("", ".Absent"):
+                        alias.set(ns + "targetActivity", unknown)
+                        with self.assertRaisesRegex(SystemExit, "target activity"):
+                            check(source, application)
+                    alias.set(ns + "targetActivity", target)
+                    ElementTree.SubElement(application, "activity", {ns + "name": target})
+                    with self.assertRaisesRegex(SystemExit, "target activity"):
+                        check(source, application)
+
     def test_android_resolves_the_application_and_launcher_labels(self):
         check = script["check_android_display_name"]
         ns = script["ANDROID"]
