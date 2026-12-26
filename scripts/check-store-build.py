@@ -29,6 +29,9 @@ HERMES_MAGIC = bytes.fromhex("c61fbc03c103191f")
 MINIMUM_IOS_STORE_SDK = 26
 MINIMUM_XCODE_STORE_VERSION = 2600  # DTXcode encodes Xcode 26.0 as 2600.
 ASSOCIATED_DOMAINS_ENTITLEMENT = "com.apple.developer.associated-domains"
+FINANCEKIT_ENTITLEMENT = "com.apple.developer.financekit"
+WALLET_PICKER_ENTITLEMENT = f"{FINANCEKIT_ENTITLEMENT}.transaction-picker"
+WALLET_PICKER_MARKER = "MinteaWalletPickerEnabled"
 IOS_PRIVACY_MANIFEST = "PrivacyInfo.xcprivacy"
 POST_NOTIFICATIONS_PERMISSION = "android.permission.POST_NOTIFICATIONS"
 
@@ -298,7 +301,13 @@ def is_supported_ios_sdk(version):
     return release is not None and int(release[1]) >= MINIMUM_IOS_STORE_SDK
 
 
-def check_ios_info(info, identifier, build_number, widget):
+def expected_wallet_picker(env):
+    switch = env.get("MINTEA_WALLET_PICKER") or "0"
+    require(switch in {"0", "1"}, "Set MINTEA_WALLET_PICKER to 0 or 1.")
+    return switch == "1"
+
+
+def check_ios_info(info, identifier, build_number, widget, *, wallet_picker=False):
     require(info.get("CFBundleIdentifier") == identifier, "Unexpected iOS bundle identifier.")
     require(info.get("CFBundleShortVersionString") == APP["version"], "Unexpected iOS marketing version.")
     require(info.get("CFBundleVersion") == build_number, "Unexpected iOS build number.")
@@ -313,6 +322,11 @@ def check_ios_info(info, identifier, build_number, widget):
     require(info.get("MinimumOSVersion") == BUILD_PROPERTIES["ios"]["deploymentTarget"], "Unexpected minimum iOS version.")
     devices = [1, 2] if APP["ios"]["supportsTablet"] else [1]
     require(info.get("UIDeviceFamily") == devices, "Unexpected iOS device family.")
+    if wallet_picker and not widget:
+        require(info.get(WALLET_PICKER_MARKER) is True, "The iOS app must have a Boolean Wallet picker marker set to true.")
+    else:
+        require(WALLET_PICKER_MARKER not in info, "Unexpected Wallet picker marker on the iOS bundle.")
+    require("NSFinancialDataUsageDescription" not in info, "Unexpected direct FinanceKit usage description.")
     usage_keys = {key for key in info if key.startswith("NS") and key.endswith("UsageDescription")}
     if widget:
         require(info.get("NSExtension", {}).get("NSExtensionPointIdentifier") == "com.apple.widgetkit-extension",
@@ -411,7 +425,18 @@ def check_ios_privacy_manifests(app):
     require(has_required_reasons, "The Mintea iOS build must include required-reason API declarations.")
 
 
-def check_ios_entitlements(entitlements, team, identifier, push, *, plaid_domain=None):
+def check_financekit_entitlements(entitlements, wallet_picker, source):
+    financekit = {key for key in entitlements
+                  if key == FINANCEKIT_ENTITLEMENT or key.startswith(FINANCEKIT_ENTITLEMENT + ".")}
+    require(financekit <= {WALLET_PICKER_ENTITLEMENT}, f"Unexpected FinanceKit capability in {source}.")
+    if wallet_picker:
+        require(entitlements.get(WALLET_PICKER_ENTITLEMENT) is True,
+                f"Expected a Boolean Wallet picker entitlement set to true in {source}.")
+    else:
+        require(WALLET_PICKER_ENTITLEMENT not in entitlements, f"Unexpected Wallet picker entitlement in {source}.")
+
+
+def check_ios_entitlements(entitlements, team, identifier, push, *, plaid_domain=None, wallet_picker=False):
     app_id = f"{team}.{identifier}"
     require(entitlements.get("application-identifier") == app_id
             and entitlements.get("com.apple.developer.team-identifier") == team,
@@ -430,10 +455,14 @@ def check_ios_entitlements(entitlements, team, identifier, push, *, plaid_domain
         require(entitlements.get(ASSOCIATED_DOMAINS_ENTITLEMENT) == [plaid_domain],
                 "The signed iOS app must claim exactly the approved Plaid Associated Domain.")
         allowed.add(ASSOCIATED_DOMAINS_ENTITLEMENT)
+    wallet_picker = wallet_picker and identifier == APP["ios"]["bundleIdentifier"]
+    check_financekit_entitlements(entitlements, wallet_picker, "the signed iOS bundle")
+    if wallet_picker:
+        allowed.add(WALLET_PICKER_ENTITLEMENT)
     require(set(entitlements) <= allowed, "The iOS app has unreviewed entitlements.")
 
 
-def check_profile(profile, team, identifier, push, signing_certificate, *, plaid_domain=None):
+def check_profile(profile, team, identifier, push, signing_certificate, *, plaid_domain=None, wallet_picker=False):
     profile_entitlements = profile.get("Entitlements", {})
     expires = profile.get("ExpirationDate")
     require(profile.get("TeamIdentifier") == [team] and profile_entitlements.get("application-identifier") == f"{team}.{identifier}",
@@ -449,6 +478,8 @@ def check_profile(profile, team, identifier, push, signing_certificate, *, plaid
     if push:
         require(profile_entitlements.get("aps-environment") == "production",
                 "The Apple provisioning profile must allow production push.")
+    check_financekit_entitlements(profile_entitlements, wallet_picker and identifier == APP["ios"]["bundleIdentifier"],
+                                  "the Apple provisioning profile")
     if plaid_domain is None:
         require(ASSOCIATED_DOMAINS_ENTITLEMENT not in profile_entitlements,
                 "Unexpected Associated Domains authorization in the Apple provisioning profile.")
@@ -472,9 +503,10 @@ def check_ios_executable(executable):
                 f"The {executable.name} {arch} executable must use the iOS 26 device SDK or later.")
 
 
-def check_ios_product(product, identifier, build_number, team, widget=False, *, plaid_domain=None):
+def check_ios_product(product, identifier, build_number, team, widget=False, *, plaid_domain=None, wallet_picker=False):
     info = plistlib.loads((product / "Info.plist").read_bytes())
-    check_ios_info(info, identifier, build_number, widget)
+    wallet_picker = wallet_picker and not widget
+    check_ios_info(info, identifier, build_number, widget, wallet_picker=wallet_picker)
     run(["codesign", "--verify", "--deep", "--strict", "-R", "anchor apple generic", str(product)],
         "The iOS signature must verify with Apple signing authority.")
     if not widget:
@@ -492,10 +524,12 @@ def check_ios_product(product, identifier, build_number, team, widget=False, *, 
     require(re.search(rb"^Authority=(Apple Distribution|iPhone Distribution):", signature.stderr, re.M),
             "The iOS build must use an Apple distribution certificate.")
     push = not widget and os.environ.get("EXPO_PUBLIC_MINTEA_NATIVE_PUSH") == "true"
-    check_ios_entitlements(plistlib.loads(signature.stdout), team, identifier, push, plaid_domain=plaid_domain)
+    check_ios_entitlements(plistlib.loads(signature.stdout), team, identifier, push,
+                          plaid_domain=plaid_domain, wallet_picker=wallet_picker)
     profile = run(["security", "cms", "-D", "-i", str(product / "embedded.mobileprovision")],
                   "Could not decode the embedded Apple provisioning profile.")
-    check_profile(plistlib.loads(profile.stdout), team, identifier, push, certificate, plaid_domain=plaid_domain)
+    check_profile(plistlib.loads(profile.stdout), team, identifier, push, certificate,
+                  plaid_domain=plaid_domain, wallet_picker=wallet_picker)
 
 
 def check_ios_app(app, build_number, url, key):
@@ -505,7 +539,8 @@ def check_ios_app(app, build_number, url, key):
     plaid_link = expected_ios_plaid_link(team)
     identifier = APP["ios"]["bundleIdentifier"]
     plaid_domain = plaid_link["associatedDomain"] if plaid_link else None
-    check_ios_product(app, identifier, build_number, team, plaid_domain=plaid_domain)
+    check_ios_product(app, identifier, build_number, team, plaid_domain=plaid_domain,
+                      wallet_picker=expected_wallet_picker(os.environ))
     extensions = list((app / "PlugIns").glob("*.appex"))
     require(len(extensions) == 1, "Expected one iOS app extension.")
     check_ios_product(extensions[0], f"{identifier}.widgets", build_number, team, widget=True)

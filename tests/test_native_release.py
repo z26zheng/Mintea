@@ -1,8 +1,10 @@
 from io import StringIO
 from pathlib import Path
+import plistlib
 import runpy
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 from xml.etree import ElementTree
 
 
@@ -118,6 +120,82 @@ class TestNativeDisplayNames(unittest.TestCase):
             application.set(ns + "label", "Internal Name")
             with self.assertRaisesRegex(SystemExit, "application label"):
                 check(source, application)
+
+
+class TestNativeWalletPicker(unittest.TestCase):
+    marker = "MinteaWalletPickerEnabled"
+    entitlement = "com.apple.developer.financekit.transaction-picker"
+
+    def test_opt_in_and_generated_plist_marker_require_exact_values(self):
+        switch = script["expected_wallet_picker"]
+        self.assertFalse(switch({}))
+        self.assertFalse(switch({"MINTEA_WALLET_PICKER": "0"}))
+        self.assertTrue(switch({"MINTEA_WALLET_PICKER": "1"}))
+        with self.assertRaisesRegex(SystemExit, "0 or 1"):
+            switch({"MINTEA_WALLET_PICKER": "true"})
+
+        check = script["check_ios_wallet_picker_marker"]
+        check({}, False)
+        check({self.marker: True}, True)
+        with self.assertRaisesRegex(SystemExit, "Boolean true"):
+            check({}, True)
+        for value in (True, False, 1, "true"):
+            with self.subTest(value=value), self.assertRaisesRegex(SystemExit, "Remove the Wallet picker marker"):
+                check({self.marker: value}, False)
+        for value in (False, 1, "true"):
+            with self.subTest(value=value), self.assertRaisesRegex(SystemExit, "Boolean true"):
+                check({self.marker: value}, True)
+        with self.assertRaisesRegex(SystemExit, "direct FinanceKit usage description"):
+            check({self.marker: True, "NSFinancialDataUsageDescription": "Fixture"}, True)
+
+    def test_picker_entitlements_are_main_only_in_every_generated_configuration(self):
+        check = script["check_ios_wallet_picker_entitlements"]
+        with TemporaryDirectory() as directory:
+            ios = Path(directory)
+            files = [ios / name for name in ("MainDebug.entitlements", "MainRelease.entitlements", "Widget.entitlements")]
+            debug, release, widget = files
+            targets = [
+                {"name": "Mintea", "product": "com.apple.product-type.application", "entitlements": [debug.name, release.name]},
+                {"name": "MinteaWidgets", "product": "com.apple.product-type.app-extension", "entitlements": [widget.name]},
+            ]
+
+            def write(path, entitlement=None):
+                existing = {"aps-environment": "development", "com.apple.developer.associated-domains": ["applinks:fixture.test"]}
+                path.write_bytes(plistlib.dumps({**existing, **(entitlement or {})}))
+
+            with patch.dict(check.__globals__, {"ios_entitlement_configurations": lambda _: targets}):
+                for file in files:
+                    write(file)
+                check(ios, False)
+                write(debug, {self.entitlement: True})
+                with self.assertRaisesRegex(SystemExit, "Remove the Wallet picker entitlement"):
+                    check(ios, False)
+                with self.assertRaisesRegex(SystemExit, "every configuration"):
+                    check(ios, True)
+                for value in (True, False, 1, "true"):
+                    write(release, {self.entitlement: value})
+                    if value is True:
+                        check(ios, True)
+                    else:
+                        with self.subTest(value=value), self.assertRaisesRegex(SystemExit, "Boolean true"):
+                            check(ios, True)
+                write(release, {self.entitlement: True})
+                write(widget, {self.entitlement: True})
+                with self.assertRaisesRegex(SystemExit, "Remove the Wallet picker entitlement"):
+                    check(ios, True)
+                write(widget)
+                for key in ("com.apple.developer.financekit", "com.apple.developer.financekit.extra"):
+                    write(release, {self.entitlement: True, key: ["financial-data"]})
+                    with self.subTest(key=key), self.assertRaisesRegex(SystemExit, "unexpected FinanceKit capabilities"):
+                        check(ios, True)
+                # A valid entitlement file elsewhere cannot satisfy the signing configuration.
+                write(release, {self.entitlement: True})
+                targets[0]["entitlements"] = [debug.name, None]
+                with self.assertRaisesRegex(SystemExit, "every configuration"):
+                    check(ios, True)
+                targets[0]["entitlements"] = [debug.name, "../Outside.entitlements"]
+                with self.assertRaisesRegex(SystemExit, "inside the generated iOS project"):
+                    check(ios, True)
 
 
 class TestAndroidRelease(unittest.TestCase):
