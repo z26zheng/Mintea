@@ -782,8 +782,10 @@ when changing SDK dependencies.
    store builds. Verify the intended Expo project, environments, public
    backend settings, signing credentials and versioning. Verify the app name
    **Mintea** and the independently verified legal publisher with the
-   [store submission check](STORE_SUBMISSION.md). Run TestFlight and
-   Play internal testing before a public release.
+   [store submission check](STORE_SUBMISSION.md). This check requires
+   the approved website and backend revision and checks the active
+   scripts on the public pages and account returns. Run TestFlight
+   and Play internal testing before a public release.
 5. **Distribution.** Verify live support, privacy and account deletion URLs,
    publisher contact, permissions, screenshots and accessibility. Complete
    Apple privacy details and Google Play Data safety for each signed build.

@@ -37,8 +37,9 @@ set its project ID to the same UUID.
 
 Use the [store build verification settings](STORE_BUILDS.md#verify-before-upload)
 and supply the exact signed upload file and build number from the approved
-EAS build. Set `APPROVED_BACKEND_REVISION` to the full Git revision of the
-approved production backend deployment.
+EAS build. Set `APPROVED_BACKEND_REVISION` to the full Git revision shared by
+the approved production backend and website. The mobile package has its
+own signing, build number and file checks. Pass each option once.
 
 For each signed submission, set `MINTEA_VERIFIED_PUBLISHER_NAME` in
 the local verification environment. Copy the exact legal name from the
@@ -103,18 +104,30 @@ account action pages require `Cache-Control: no-store` and
 `Referrer-Policy: no-referrer`. An explicit policy blocking all app scripts
 or styles fails the check.
 
-The check requests each distinct linked Expo script and stylesheet once
-from the same origin. It rejects redirects, missing files, unexpected
+Before fetching assets, the submission check verifies that every active
+Expo script on each page declares the approved revision and a SHA-256
+integrity value. This includes the old host’s return routes and the iOS
+bank return when enabled. Conflicting values for one script stop the check.
+It requests each distinct linked Expo script and stylesheet once
+from the same origin and verifies the downloaded active scripts against
+the declared integrity values. It rejects redirects, missing files, unexpected
 content types and HTML fallbacks. It checks the beginning of stylesheets
 and inactive preloads. It reads the active entry scripts in full, up to
-24 MiB total after decompression, and looks for the configured Supabase
+24 MiB per host after decompression, and looks for the configured Supabase
 project and public key, site, publisher and support address. Use a browser
 to verify startup, lazy loading, sign-in and the actual provider returns.
 These static requests do not execute the scripts or verify the allowlist.
 
 Use the same public Supabase, site and publisher settings as the signed
-build. For a standalone check after the website deploy, run
-`node scripts/check-client-export.mjs store-site`. Open the pages in a browser
+build. After deploying the website, run
+
+```sh
+node scripts/check-client-export.mjs store-site --revision "$APPROVED_BACKEND_REVISION"
+```
+
+Omitting `--revision` runs standalone content and configuration diagnostics
+without checking the release stamp or script integrity. The combined
+submission check always requires a revision. Open the pages in a browser
 to verify the interactive flow. Confirm the publisher receives and can answer
 support mail.
 
@@ -122,8 +135,8 @@ For an IPA with the iOS Plaid return enabled, supply the build's
 `MINTEA_PLAID_IOS_TEAM_ID` and `EXPO_PUBLIC_MINTEA_SITE_URL`. The check
 uses a fictional OAuth state to verify that `/link/ios` opens the same
 web client with caching and referrer sharing disabled. To test this page
-alone with the other public routes, run
-`node scripts/check-client-export.mjs store-site --ios-bank-return`.
+with the other public routes, run
+`node scripts/check-client-export.mjs store-site --revision "$APPROVED_BACKEND_REVISION" --ios-bank-return`.
 A separate Apple association check verifies the team, app and exact
 `/link/ios` path. Confirm Apple CDN propagation and test the return on a
 signed installation separately. [iOS bank return](STORE_BUILDS.md#ios-bank-return)

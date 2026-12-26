@@ -188,9 +188,13 @@ build removes that permission when push is off. Verify actual delivery on
 a signed device separately. [Notification checks](roadmap/P11-notifications.md)
 
 For Android, set `MINTEA_ANDROID_UPLOAD_SHA256` to the upload certificate
-fingerprint from the app's Play App Integrity page. Use the **upload** certificate
-for the AAB you upload. Play signs the downloaded APKs with the app-signing
-certificate. For iOS, set `MINTEA_IOS_TEAM_ID` to the approved Apple Developer
+fingerprint on the app's Play App Integrity page. Before the first Play
+upload, use the **upload** certificate from the approved EAS project’s
+Android credentials or the independently verified upload keystore. Verify
+its SHA-256 fingerprint separately from the AAB under review. Never derive
+the expected identity from that AAB alone. Confirm the fingerprint against
+Play once registered. Play uses the app-signing certificate for downloaded
+APKs. For iOS, set `MINTEA_IOS_TEAM_ID` to the approved Apple Developer
 Team ID. [Play App Signing][play-signing] · [Apple distribution][apple-signing]
 
 Run from the repository root with the actual files and expected EAS counters:

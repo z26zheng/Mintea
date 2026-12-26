@@ -1222,8 +1222,12 @@ Supabase redirects, outbound mail and publisher content during rollout.
    with the exact build environment. The check compares the compiled app and
    all four public pages, including Home, with the configured website,
    publisher and email. It also rejects pages referencing stale entry files.
-   After publishing, run `node scripts/check-client-export.mjs store-site`
-   with the same public settings. This reads the entry scripts and checks
+   After publishing, run
+   `node scripts/check-client-export.mjs store-site --revision "$APPROVED_BACKEND_REVISION"`
+   with the same public settings and the full revision shared by the
+   website and backend. Append `--ios-bank-return` for an enabled iOS bank
+   callback. This verifies each active script’s revision and SHA-256
+   integrity and checks
    the deletion review and account returns, including the response privacy
    headers on the [return URLs](#auth-return-allowlist). It never exchanges
    a code or follows a redirect. [Store checks](STORE_SUBMISSION.md)
@@ -1326,7 +1330,9 @@ Check that the deployed `/auth/callback`, `/auth/email-change`,
 `/reset-password`, `/family/accept`, `/sign-in` and `/verify-mfa` responses
 serve `Cache-Control: no-store` and `Referrer-Policy: no-referrer`.
 The `store-site` check probes account callback, recovery and email-change
-URLs using fixed fictional parameters. It also checks each legacy Home
+URLs using fixed fictional parameters. With `--revision` it checks the
+active app scripts on every page, including legacy returns. The combined
+store submission command always supplies the approved revision. It also checks each legacy Home
 query marker (`code`, `error`, `error_code`, and `error_description`)
 independently. Ordinary Home requests keep their existing policy.
 For `https://mintea-ai.app`, the check probes account returns on both the
