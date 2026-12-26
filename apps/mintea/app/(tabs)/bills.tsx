@@ -1758,6 +1758,7 @@ export default function Bills() {
         onLayout={({ nativeEvent }) => setWebTextScale(nativeEvent.layout.width / 16)} /> : null}
       <ScrollView
         ref={scroll}
+        keyboardShouldPersistTaps={mode === 'subscriptions' ? 'handled' : undefined}
         onTouchStart={Platform.OS === 'web' ? undefined : () => {
           estimatePaymentReturn.current = null;
           calendarStatusFocus.current?.cancel();
