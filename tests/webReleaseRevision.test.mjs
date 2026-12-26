@@ -52,7 +52,7 @@ test('production stamps the executing entry and verifies both build environments
   assert.throws(() => stampWebRelease(stamped, directory, { GITHUB_SHA: revision }), /already sets script integrity/);
 });
 
-test('production metadata binds every public page to the same entry and demo pages omit the stamp', (t) => {
+test('public page exports bind the production entry and offer account deletion only with a configured client', (t) => {
   const cwd = mkdtempSync(join(tmpdir(), 'mintea-release-injection-'));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const dist = join(cwd, 'dist');
@@ -61,18 +61,33 @@ test('production metadata binds every public page to the same entry and demo pag
   writeFileSync(asset, entry);
   const injector = fileURLToPath(new URL('../scripts/inject-web-metadata.mjs', import.meta.url));
   const indexFile = join(dist, 'index.html');
-  for (const demo of [false, true]) {
+  const publicClient = {
+    EXPO_PUBLIC_SUPABASE_URL: 'https://fixture.example.test',
+    EXPO_PUBLIC_SUPABASE_ANON_KEY: 'sb_publishable_fixture',
+  };
+  for (const { demo, configured, production } of [
+    { demo: false, configured: true, production: true },
+    { demo: true, configured: true, production: true },
+    { demo: false, configured: false, production: false },
+  ]) {
     writeFileSync(indexFile, index);
     const env = { PATH: process.env.PATH, EXPO_NO_DOTENV: '1', EXPO_NO_CLIENT_ENV_VARS: demo ? '1' : '0',
-      VERCEL_ENV: 'production', VERCEL_GIT_COMMIT_SHA: revision };
+      ...(production ? { VERCEL_ENV: 'production', VERCEL_GIT_COMMIT_SHA: revision } : {}),
+      ...(configured ? publicClient : {}) };
     execFileSync(process.execPath, ['--experimental-strip-types', injector], { cwd, env, stdio: 'pipe' });
-    if (!demo) checkBuiltWebRevision(dist, env);
+    const hasReleaseStamp = production && !demo;
+    if (hasReleaseStamp) checkBuiltWebRevision(dist, env);
     for (const file of [indexFile, ...['home', 'help', 'privacy', 'delete-account'].map((page) =>
       join(dist, 'static/resources', page + '.html'))]) {
       const content = readFileSync(file, 'utf8');
-      assert.equal(content.includes(marker), !demo);
-      assert.equal(content.includes('integrity='), !demo);
+      assert.equal(content.includes(marker), hasReleaseStamp);
+      assert.equal(content.includes('integrity='), hasReleaseStamp);
     }
+    const deletionPage = readFileSync(join(dist, 'static/resources/delete-account.html'), 'utf8');
+    const reviewAvailable = configured && !demo;
+    assert.equal(deletionPage.includes('href="/security/delete-account"'), reviewAvailable);
+    assert.equal(deletionPage.includes('To open the review, use the Mintea app or website where you created your account.'),
+      !reviewAvailable);
   }
 });
 

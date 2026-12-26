@@ -17,6 +17,8 @@ import {
 // dotenv precedence and its offline preview switch.
 expoEnv.loadProjectEnv(process.cwd(), { mode: 'production' });
 const offlinePreview = /^(?:1|true)$/i.test(process.env.EXPO_NO_CLIENT_ENV_VARS ?? '');
+const accountReviewAvailable = !offlinePreview &&
+  Boolean(process.env.EXPO_PUBLIC_SUPABASE_URL && process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY);
 const contact = offlinePreview ? null : getPublicSupportContact();
 
 const indexPath = path.resolve(process.cwd(), 'dist/index.html');
@@ -218,14 +220,19 @@ function homeFallback() {
 }
 
 function resourceFallback(route, page) {
-  const topics = route === 'delete-account' ? deletionSections : guides[route];
+  const deletion = route === 'delete-account';
+  const topics = deletion ? deletionSections : guides[route];
+  const introduction = deletion && !accountReviewAvailable
+    ? 'To open the review, use the Mintea app or website where you created your account.' : page.description;
+  const reviewLink = deletion && accountReviewAvailable
+    ? '<p>Use the Mintea app or enable JavaScript to <a href="/security/delete-account">open the signed-in deletion review</a>.</p>' : '';
   const related = Object.entries(publicResources).filter(([slug]) => slug !== route)
     .map(([slug, resource]) => `<a href="/${slug}">${escapeHtml(resource.heading)}</a>`).join('');
   return `<noscript>${fallbackStyle}
     <main class="mintea-resource" data-mintea-resource="${route}">
       <nav aria-label="Mintea resources"><a href="/">Mintea</a>${related}</nav>
-      <h1>${escapeHtml(page.heading)}</h1><p>${escapeHtml(page.description)}</p>
-      ${route === 'delete-account' ? '<p>Use the Mintea app or enable JavaScript to <a href="/security/delete-account">open the signed-in deletion review</a>.</p>' : ''}
+      <h1>${escapeHtml(page.heading)}</h1><p>${escapeHtml(introduction)}</p>
+      ${reviewLink}
       ${contactSection(route)}
       ${topics.map(section).join('\n')}
       ${route === 'help' ? `<section><h2>Known issues</h2><p>${escapeHtml(publicIssueScope)}</p><a href="${publicIssueTracker}">View public issues</a></section>` : ''}
