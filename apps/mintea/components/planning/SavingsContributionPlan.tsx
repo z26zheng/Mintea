@@ -102,7 +102,7 @@ export function SavingsContributionPlan({ goal, revision, today, active, visible
   const [planDraft, setPlanDraft] = useState<PlanDraft>();
   const [checking, setChecking] = useState(false);
   const [needsCheck, setNeedsCheck] = useState(false);
-  const [notice, setNotice] = useState('');
+  const [notice, setNotice] = useState<{ message: string; throughRevision?: number }>();
   const [error, setError] = useState('');
 
   const workspace = useRef<{ id: string; householdId: string; sessionScope: object }>(null);
@@ -113,7 +113,7 @@ export function SavingsContributionPlan({ goal, revision, today, active, visible
     if (!previous || (previous.id === goal.id && previous.householdId === householdId && previous.sessionScope === sessionScope)) return;
     setReview(undefined);
     setPlanDraft(undefined);
-    setNotice('');
+    setNotice(undefined);
     setError('');
     setNeedsCheck(false);
   }, [goal.id, householdId, sessionScope]);
@@ -292,9 +292,12 @@ export function SavingsContributionPlan({ goal, revision, today, active, visible
       const latest = currentReader(selected.scope);
       if (!latest) return;
       if (latest.scope && sameCalendar(selected.scope, latest.scope) && latest.review === selected) {
-        setNotice(change.kind === 'due'
-          ? change.occurrence.record ? 'Contribution recorded.' : 'Due date skipped.'
-          : change.plan ? 'Contribution plan saved.' : 'Contribution plan stopped.');
+        setNotice({
+          message: change.kind === 'due'
+            ? change.occurrence.record ? 'Contribution recorded. Open Goal activity to review or undo it.' : 'Due date skipped.'
+            : change.plan ? 'Contribution plan saved.' : 'Contribution plan stopped.',
+          throughRevision: selected.scope.revision + 1,
+        });
       }
       setReview(undefined);
       setNeedsCheck(true);
@@ -302,10 +305,16 @@ export function SavingsContributionPlan({ goal, revision, today, active, visible
     } catch (cause) {
       if (!currentReader(selected.scope)) return;
       const code = cause && typeof cause === 'object' && 'code' in cause ? cause.code : null;
-      setError(code === '40001' || code === '22023' || code === '42501' || code === '55000'
-        ? (cause as Error).message : writeUnconfirmed);
       setReview(undefined);
       setNeedsCheck(true);
+      if (code === 'MT410' && change.kind === 'due' && change.occurrence.record) {
+        const { amountCents, dueOn } = change.occurrence;
+        setNotice({ message: `The ${formatMoney(amountCents)} contribution for ${formatFullDate(dueOn)} was already undone. The planned date stays resolved.` });
+        await refresh();
+      } else {
+        setError(code === '40001' || code === '22023' || code === '42501' || code === '55000'
+          ? (cause as Error).message : writeUnconfirmed);
+      }
     } finally {
       savingNow.current = false;
     }
@@ -313,7 +322,7 @@ export function SavingsContributionPlan({ goal, revision, today, active, visible
 
   function open(next: ReviewDetails) {
     if (blocked || savingNow.current || !reviewScope || !currentReader(reviewScope)) return;
-    setNotice('');
+    setNotice(undefined);
     setError('');
     setReview({ ...next, scope: reviewScope });
   }
@@ -378,7 +387,9 @@ export function SavingsContributionPlan({ goal, revision, today, active, visible
           </View>
         </View>
       ) : null}
-      {notice ? <Text accessibilityLiveRegion="polite" className={DETAIL}>{notice}</Text> : null}
+      {notice && (notice.throughRevision === undefined || revision <= notice.throughRevision) ? (
+        <Text accessibilityLiveRegion="polite" aria-live="polite" className={DETAIL}>{notice.message}</Text>
+      ) : null}
       {needsCheck && (!checking || error) ? (
         <View aria-busy={checking} className="gap-2">
           <ErrorNotice message={error || planReadFailed} />

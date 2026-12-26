@@ -49,9 +49,13 @@ the credit entry available for date review.
 
 ### Current release candidate
 
-The development build passed 31 PostgreSQL and PostgREST ledger checks and
-six account-deletion checks at contract `20261226064500`. A scheduled
-contribution review checked one recent amount match and rejected an older
+The development build passed 32 PostgreSQL and PostgREST ledger checks and
+six account-deletion checks at contract `20261226075000`. Two readers
+acting as the same owner undid the same scheduled deposit while another
+client retried the original recording. The goal balance fell once. The
+recorded count fell from two to one, and the due dates stayed intact.
+A Family member could neither read the private decision nor undo it.
+A scheduled contribution review checked one recent amount match and rejected an older
 goal revision after Undo. A separate database fixture verified that a
 matching deposit is still found after 501 older entries. A concierge
 request that waited for provider approval to expire left no case behind.
@@ -85,7 +89,7 @@ An encrypted restore rehearsal on PostgreSQL 17.12 rejected a modified
 archive and recovered the 22-version fictional Family database in a new
 database on the same isolated cluster. With the fixture’s roles already
 present, the restored database preserved shared and private access, then
-passed the upgrade to 265 migration records. The test discarded the archive
+passed the upgrade to 266 migration records. The test discarded the archive
 and encryption key. [Rehearsal instructions](RELEASE.md#family-preview-history)
 
 On December 26 the populated upgrade at `663448b1` applied 257 migrations

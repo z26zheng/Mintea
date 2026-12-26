@@ -46,6 +46,8 @@ const lateCardMigration = 'supabase/migrations/20261226000500_review_late_card_c
 const savingsQueueRelease = '20261226011000';
 const savingsQueueMigration = 'supabase/migrations/20261226011000_page_sandbox_savings_recovery_queue.sql';
 const savingsQueueRpc = 'public.automated_savings_review_queue_page(uuid,text)';
+const plannedUndoRelease = '20261226075000';
+const plannedUndoMigration = 'supabase/migrations/20261226075000_reverse_planned_savings_contribution.sql';
 const recentMatchRelease = '20261226064500';
 const recentMatchMigration = 'supabase/migrations/20261226064500_find_recent_savings_contribution.sql';
 const recentMatchRpc = 'public.find_recent_savings_contribution(uuid,uuid,uuid,integer,bigint,timestamptz)';
@@ -151,8 +153,12 @@ const reviewedRead = 'public.read_reviewed_transaction_edit_snapshot(uuid)';
 const reviewedEditWrite = 'public.save_reviewed_transaction_edit(uuid,timestamptz,text,uuid[],jsonb,timestamptz,boolean,boolean)';
 const editRpcs = [audienceStamp, reviewedRead, reviewedEditWrite];
 const activityRpc = 'public.list_savings_contribution_activity(uuid,uuid,integer,uuid)';
+const activeContributionsRpc = 'public.list_savings_contributions(uuid,uuid,integer,uuid)';
 const reverseRpc = 'public.reverse_reviewed_savings_contribution(uuid,uuid,integer,uuid,bigint)';
-const correctionRpcs = [activityRpc, reverseRpc];
+const planReaderRpc = 'public.read_savings_contribution_plan(uuid,uuid,integer)';
+const planRecordRpc = 'public.resolve_savings_contribution_plan_occurrence(uuid,uuid,integer,uuid,date,bigint,boolean)';
+const canReverseRpc = 'public.savings_contribution_can_reverse(public.savings_goals,public.savings_goal_contributions)';
+const correctionRpcs = [activityRpc, activeContributionsRpc, reverseRpc, planReaderRpc, planRecordRpc];
 const listBillPayments = 'public.list_reviewed_bill_payment_candidates(uuid,uuid,date,integer)';
 const readBillPayments = 'public.read_reviewed_bill_payment_matches(uuid)';
 const saveBillPayment = 'public.save_reviewed_bill_payment_match(uuid,uuid,date,timestamptz,timestamptz,uuid,timestamptz,text,boolean,uuid)';
@@ -166,7 +172,7 @@ const activityTimestamp = 'public.activity_recorded_at(public.transactions)';
 const activityPurchase = 'public.activity_purchase_id(public.transactions)';
 
 test('web promotion verifies the exact schema and all client endpoints without sending a user session', async () => {
-  assert.equal(release, recentMatchRelease);
+  assert.equal(release, plannedUndoRelease);
   const observed = [];
   const request = async (url, options) => {
     assert.equal(options.redirect, 'error');
@@ -211,7 +217,8 @@ test('web promotion verifies the exact schema and all client endpoints without s
     renewalRelease + '@' + revision, receiptUploadRelease + '@' + revision, deskRelease + '@' + revision, activationRelease + '@' + revision,
     literalSearchRelease + '@' + revision, confirmationRelease + '@' + revision, appleCardRelease + '@' + revision,
     finalChargeRelease + '@' + revision, lateCardRelease + '@' + revision, walletPaymentRelease + '@' + revision, savingsQueueRelease + '@' + revision,
-    environmentMergeRelease + '@' + revision, playbookRelease + '@' + revision,
+    environmentMergeRelease + '@' + revision, playbookRelease + '@' + revision, returnChecksRelease + '@' + revision,
+    recentMatchRelease + '@' + revision,
     release, release + '@' + 'a'.repeat(40)]) {
     // A migration marker with no verified worker revision must not promote.
     assert.equal(await ready(env, async () => Response.json(prior)), false);
@@ -355,11 +362,11 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
       assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${environmentMergeRelease}'`));
       assert.ok(args.at(-1).includes(environmentReader));
       assert.ok(args.at(-1).includes(mergeEnvironmentPreview));
-      for (const marker of [playbookRelease, returnChecksRelease, recentMatchRelease]) {
+      for (const marker of [playbookRelease, returnChecksRelease, recentMatchRelease, plannedUndoRelease]) {
         assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${marker}'`));
       }
       assert.ok(args.at(-1).includes('bill_concierge.revise_provider_scope()'));
-      return stdout([{ contract: fail === 'incomplete' ? '20261221047000' : fail === 'previous-contract' ? returnChecksRelease : release,
+      return stdout([{ contract: fail === 'incomplete' ? '20261221047000' : fail === 'previous-contract' ? recentMatchRelease : release,
         released: fail !== 'held', bill_guard: fail !== 'missing-bill-guard', deletion_guard: fail !== 'missing-deletion-guard',
         capture_guard: fail !== 'missing-capture-guard',
         csv_guard: fail === 'missing-csv-result' ? undefined : fail !== 'missing-csv-guard',
@@ -796,7 +803,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         // New RPCs keep the prior contract until their release step confirms
         // the complete set and required permissions.
-        const expected = step >= returnChecksRelease ? returnChecksRelease
+        const expected = step >= recentMatchRelease ? recentMatchRelease
+          : step >= returnChecksRelease ? returnChecksRelease
           : step >= playbookRelease ? playbookRelease
           : step >= environmentMergeRelease ? environmentMergeRelease
           : step >= savingsQueueRelease ? savingsQueueRelease
@@ -899,7 +907,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           assert.deepEqual(await rows(db, releasedSchemaSql), [{
             contract: `${step}@${revision}`, released: true, bill_guard: true, deletion_guard: true, capture_guard: true,
             savings_guard: true, savings_plan_guard: false, savings_goal_scope_guard: false,
-            csv_guard: false, transaction_edit_guard: true, private_goal_correction_guard: true,
+            csv_guard: false, transaction_edit_guard: true, private_goal_correction_guard: false,
             private_bill_payment_guard: false, chronological_activity_guard: false, activity_search_guard: false, private_bridge_guard: false, credit_review_guard: false, statement_import_guard: false, final_bill_charge_guard: false, plaid_exchange_guard: false,
             balance_history_export_guard: false, balance_coverage_guard: false, transaction_move_check_guard: false, service_consent_guard: false, receipt_upload_guard: false, savings_recovery_queue_guard: false, plaid_merge_environment_guard: false,
           }]);
@@ -931,6 +939,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           [environmentMergeRelease, playbookMigration, savingsQueueRelease],
           [playbookRelease, returnChecksMigration, environmentMergeRelease],
           [returnChecksRelease, recentMatchMigration, playbookRelease],
+          [recentMatchRelease, plannedUndoMigration, returnChecksRelease],
         ];
         const upgrade = upgrades.find(([current]) => current === step);
         if (upgrade) {
@@ -945,7 +954,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           assert.equal(previous.final_bill_charge_guard, step >= finalChargeRelease);
           assert.equal(previous.private_bill_payment_guard, step >= renewalRelease);
           assert.equal(previous.service_consent_guard, step >= playbookRelease);
-          assert.equal(previous.savings_goal_scope_guard, false);
+          assert.equal(previous.savings_goal_scope_guard, step >= recentMatchRelease);
+          assert.equal(previous.private_goal_correction_guard, false);
           assert.equal(previous.savings_recovery_queue_guard, step >= savingsQueueRelease);
           assert.equal(previous.plaid_merge_environment_guard, step >= environmentMergeRelease);
           assert.equal(previous.activity_search_guard, step >= literalSearchRelease);
@@ -1127,7 +1137,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           assert.deepEqual(await rows(db, releasedSchemaSql), [{
             contract: `${step}@${revision}`, released: true, bill_guard: true, deletion_guard: true, capture_guard: true,
             savings_guard: true, savings_plan_guard: false, savings_goal_scope_guard: false,
-            csv_guard: false, transaction_edit_guard: true, private_goal_correction_guard: true,
+            csv_guard: false, transaction_edit_guard: true, private_goal_correction_guard: false,
             private_bill_payment_guard: false, chronological_activity_guard: false, activity_search_guard: false, private_bridge_guard: false, credit_review_guard: false, statement_import_guard: false, final_bill_charge_guard: false, plaid_exchange_guard: false,
             balance_history_export_guard: false, balance_coverage_guard: false, transaction_move_check_guard: false, service_consent_guard: false, receipt_upload_guard: false, savings_recovery_queue_guard: false, plaid_merge_environment_guard: false,
           }]);
@@ -1466,8 +1476,24 @@ $$;
       revoke all on function ${activityRpc} from public;
       grant execute on function ${activityRpc} to authenticated;
     `;
+    const plannedBodies = readFileSync(plannedUndoMigration, 'utf8').split('do $release$')[0];
+    const activeContributions = readFileSync('supabase/migrations/20261224060000_reverse_private_goal_contribution.sql', 'utf8')
+      .match(/create or replace function public\.list_savings_contributions\([\s\S]*?\$\$;/)?.[0];
+    const activeFilter = 'and contribution.reversed_at is null';
+    assert.ok(activeContributions?.includes(activeFilter));
     for (const drift of [
       "delete from supabase_migrations.schema_migrations where version = '20261224060000'",
+      `delete from supabase_migrations.schema_migrations where version = '${plannedUndoRelease}'`,
+      `grant execute on function ${canReverseRpc} to authenticated`,
+      `grant execute on function ${canReverseRpc} to service_role`,
+      `alter function ${canReverseRpc} security definer`,
+      `alter function ${canReverseRpc} volatile`,
+      `alter function ${planRecordRpc} strict`,
+      `alter function ${planReaderRpc} volatile`,
+      plannedBodies.replace('and contribution.amount_cents <= goal.saved_cents', 'and true'),
+      plannedBodies.replace('and contribution.reversed_at is null)', ')'),
+      plannedBodies.replace("errcode = 'MT410'", "errcode = '40001'"),
+      activeContributions.replace(activeFilter, ''),
       ...correctionRpcs.flatMap((rpc) => [
         `drop function ${rpc}`,
         `revoke execute on function ${rpc} from authenticated`,

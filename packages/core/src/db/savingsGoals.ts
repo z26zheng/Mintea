@@ -398,11 +398,15 @@ export async function fetchReviewedSavingsContributionActivity(
 ) {
   const rows = await fetchSavingsContributionActivity(client, scope.householdId, goal.id, signal);
   const dueDates = new Map<string, string>();
+  let datesVerified = true;
   for (let start = 0; start < rows.length; start += 50) {
     const ids = rows.slice(start, start + 50).map(({ id }) => id);
     const result = await client.from('savings_contribution_plan_entries').select('contribution_id,due_on')
       .eq('goal_id', goal.id).in('contribution_id', ids).abortSignal(signal);
     if (isSavingsSyncUnavailable(result.error)) {
+      // Without the schedule, a planned deposit looks like a manual one.
+      // Keep history readable but do not offer an incomplete Undo review.
+      datesVerified = false;
       dueDates.clear();
       break;
     }
@@ -414,7 +418,7 @@ export async function fetchReviewedSavingsContributionActivity(
     }
   }
   await verifyContributionGoal(client, scope, goal, signal);
-  return rows.map((row) => ({ ...row, dueOn: dueDates.get(row.id) ?? null }));
+  return rows.map((row) => ({ ...row, canReverse: datesVerified && row.canReverse, dueOn: dueDates.get(row.id) ?? null }));
 }
 
 type SavingsPlanScope = { householdId: string; id: string; revision: number };

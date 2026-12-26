@@ -743,7 +743,7 @@ when changing SDK dependencies.
 | Saved bank authorization | In the original live login, open **Bank connections**, choose **Check bank connections**, then review and finish an eligible authorization. Drop the confirmation reply, check for one saved connection and use **Refresh banks** to import. Repeat after changing the household or login and after the review expires. Those reviews must fail. [Bank recovery](roadmap/P8-connectivity.md#finish-a-saved-authorization) |
 | Recovery | Retry interrupted import, export, connection removal and deletion on a disposable test identity. Check that incomplete requests have a clear safe next step. |
 | Bill payment review | At large text sizes, open two same-day charges. Verify that the notes, date and amount distinguish them, the action buttons stay reachable, and Back exits a status check. Switch users with a choice pending. Check a saved match and its removal after reopening. |
-| Savings corrections | Open **Goal activity** and review Undo on the latest private manual contribution. Check Back or Escape, a lost reply, an intervening goal edit and an account switch. The next user must see no old goal or review. Verify that only an explicit confirmation can change the recorded total. |
+| Savings corrections | Open **Goal activity** and review Undo on the latest private manual contribution. Repeat for a planned contribution and confirm the next due date stays the same. Check Back or Escape, a lost reply, an intervening goal edit and an account switch. The next user must see no old goal or review. Verify that only an explicit confirmation can change the recorded total. |
 | Activity and navigation | Open account Activity from Accounts and keep its search separate from the main Activity filters. Return from Settings to the prior tab. Record two same-day purchases, split the older one and check that it stays below the newer one. |
 | Credit center | Add a manual score and confirm a bureau review date. Check score age, edit and clear the date, compare the separate JSON export and switch accounts. Return from an official resource link to the same workspace. Review a future check-in and dismiss the share sheet. Open a saved file in a test calendar and verify a single all-day Personal check-in with no credit or account details. |
 | Bill request files | Review both request templates. Confirm each plain-text file opens in a receiving app, then test cancellation and account switching during preparation. Check that Mintea made no provider contact or schedule changes. |
@@ -757,8 +757,9 @@ when changing SDK dependencies.
    257 migrations through `20261226013500`. All 61 API scenarios
    and 29 ledger checks passed with synthetic data. A separate merge
    check confirmed that the older connection reader still worked and a
-   mixed Sandbox and Production pair could not be merged. Verify 261 migrations
-   or 264 records on the [Family preview upgrade](RELEASE.md#family-preview-history).
+   mixed Sandbox and Production pair could not be merged. Verify the
+   [current contract and migration counts](RELEASE.md) against the
+   installation, including the [Family preview history](RELEASE.md#family-preview-history).
    Recheck the release environment, including receipt
    retries after a lost reply or confirmed removal.
    Verify the authorization cutover, row access,

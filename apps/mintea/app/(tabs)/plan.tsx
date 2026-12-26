@@ -2,7 +2,7 @@ import { ProfileShortcut } from '../../components/AppNavigation';
 import { formKeyboardDismissMode } from '../../lib/formKeyboard';
 import { HouseholdCalendar, type Calendar } from '../../lib/householdCalendar';
 import { useReportingDate } from '../../lib/useReportingDate';
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
 import { AccessibilityInfo, AppState, Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import { onlineManager } from '@tanstack/react-query';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -10,6 +10,7 @@ import { useFocusEffect, useIsFocused, useLocalSearchParams, useRouter } from 'e
 import { applySavingsEstimateChange, isPlanningAmount, isPortfolioDebtForecast, isSavingsSyncUnavailable, readCashFlowScenarios, type CashDebtForecastPlan, type SavedCashFlowScenario, type SavingsEstimateChange, type SavingsGoal, type SyncedSavingsGoal } from '@mintea/core';
 
 import { RequireAuth } from '../../components/RequireAuth';
+import { BudgetDialog } from '../../components/budget/BudgetDialog';
 import { CashFlowWorkspace } from '../../components/planning/CashFlowWorkspace';
 import { DebtPayoff, type DebtMode } from '../../components/planning/DebtPayoff';
 import { FamilySavingsGoals } from '../../components/planning/FamilySavingsGoals';
@@ -99,6 +100,10 @@ function Plan({ calendar }: { calendar: Calendar }) {
   const [checkingGoals, setCheckingGoals] = useState(false);
   const [checkedScope, setCheckedScope] = useState<string | null>(null);
   const [fundingOpened, setFundingOpened] = useState<SyncedSavingsGoal | null>(null);
+  const [deviceSavingReview, setDeviceSavingReview] = useState<{
+    scope: string; goals: readonly SavingsGoal[]; scenarios: readonly SavedCashFlowScenario[];
+  } | null>(null);
+  const activeDeviceReview = useRef<typeof deviceSavingReview>(null);
   const goalCheck = useRef(0);
   const scroll = useRef<ScrollView>(null);
   const scrollContent = useRef<View>(null);
@@ -146,6 +151,29 @@ function Plan({ calendar }: { calendar: Calendar }) {
     syncedCount: workspace.sync.goals.length,
     hasLocalPlan: workspace.localGoals.length > 0,
   });
+  const showDeviceSaving = section === 'cashflow' || (section === 'goals' && goalLocation === 'local');
+  const canChangeDeviceSaving = showDeviceSaving && focused && calendarReady && workspace.canRemember;
+  const deviceSavingScope = `${reader}:${householdId}:${section}`;
+  const reviewingDeviceSaving = canChangeDeviceSaving && state?.remember && deviceSavingReview?.scope === deviceSavingScope
+    && deviceSavingReview.goals === workspace.localGoals && deviceSavingReview.scenarios === state.scenarios;
+  useLayoutEffect(() => {
+    activeDeviceReview.current = reviewingDeviceSaving ? deviceSavingReview : null;
+    if (deviceSavingReview && !reviewingDeviceSaving) setDeviceSavingReview(null);
+    return () => { activeDeviceReview.current = null; };
+  }, [deviceSavingReview, reviewingDeviceSaving]);
+
+  function closeDeviceReview(remove: boolean) {
+    if (!deviceSavingReview || activeDeviceReview.current !== deviceSavingReview || (remove && workspace.isSaving)) return;
+    activeDeviceReview.current = null;
+    setDeviceSavingReview(null);
+    if (remove) void workspace.update((previous) => {
+      if (previous.goals !== deviceSavingReview.goals || previous.scenarios !== deviceSavingReview.scenarios) {
+        throw new Error('Your plans changed. Review device saving again.');
+      }
+      return { ...previous, remember: false };
+    }).catch(() => {});
+  }
+
   const verifiedGoals = workspace.sync.available && !workspace.sync.loadError;
   const [syncedGoalsOpened, setSyncedGoalsOpened] = useState(verifiedGoals);
   if (verifiedGoals && !syncedGoalsOpened) setSyncedGoalsOpened(true);
@@ -423,7 +451,7 @@ function Plan({ calendar }: { calendar: Calendar }) {
             </View>
           ) : null}
 
-          {state && (section === 'cashflow' || section === 'goals' && goalLocation === 'local') ? (
+          {state && showDeviceSaving ? (
             <Card className="flex-row flex-wrap items-center gap-3 rounded-[22px] p-4 sm:p-5">
               <IconBadge name={state.remember ? 'lock-closed-outline' : 'time-outline'} size={40} tone="neutral" />
               <View className="min-w-[146px] flex-1 gap-0.5">
@@ -434,11 +462,30 @@ function Plan({ calendar }: { calendar: Calendar }) {
                 </Text>
               </View>
               {workspace.canRemember ? <Button label={state.remember ? 'Turn off device saving' : 'Save on this device'} variant="secondary"
-                loading={workspace.isSaving} onPress={() => { void workspace.update((previous) => ({ ...previous, remember: !previous.remember })).catch(() => {}); }} /> : null}
+                loading={workspace.isSaving} disabled={!canChangeDeviceSaving} onPress={() => {
+                  if (!canChangeDeviceSaving || workspace.isSaving) return;
+                  if (state.remember) {
+                    setDeviceSavingReview({ scope: deviceSavingScope, goals: workspace.localGoals, scenarios: state.scenarios });
+                  } else {
+                    void workspace.update((previous) => ({ ...previous, remember: true })).catch(() => {});
+                  }
+                }} /> : null}
             </Card>
           ) : null}
         </View>
       </ScrollView>
+      {reviewingDeviceSaving ? (
+        <BudgetDialog title="Turn off device saving?" close={() => closeDeviceReview(false)}>
+          <Text className="text-sm leading-5 text-ink-700 dark:text-ink-200">
+            This removes the saved copies of your local goals and kept cash flow scenarios from this device.
+            You can keep using them until this session ends. Turn saving back on before then to keep them for next time.
+          </Text>
+          <View className="flex-row flex-wrap justify-end gap-2">
+            <Button label="Keep saving" variant="secondary" onPress={() => closeDeviceReview(false)} />
+            <Button label="Remove device copies" variant="danger" disabled={workspace.isSaving} onPress={() => closeDeviceReview(true)} />
+          </View>
+        </BudgetDialog>
+      ) : null}
       {fundingReview ? (
         <SavingsFundingEditor key={fundingReview.record.id} goal={fundingReview.record} scope={workspace.sync.scope}
           visible={fundingReview.visible && section === 'goals' && goalLocation === 'synced'}

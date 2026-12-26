@@ -275,6 +275,14 @@ the reduced balance and the single revision change. Replaying the original
 addition or looking it up must return `MT410`. A new deposit of the same
 amount gets its own receipt. No bank transfer occurs.
 
+For a private plan, record two equal weekly contributions. Drop the second
+reply and replay it. Race that replay with two Undo calls and drop one
+successful Undo reply. The original decision stays in the journal. The
+plan has one active deposit and its next due date stays unchanged.
+A later replay of the second Record returns `MT410`. Check that the
+recent deposit lookup returns the first entry and another household
+member cannot read the plan decisions.
+
 For [private payment matches](docs/roadmap/P4-recurring-bills.md#confirm-a-posted-payment),
 race two choices for the same bill and day. Check the winning match from
 a second owner session and discard a successful reply. Confirm that reading

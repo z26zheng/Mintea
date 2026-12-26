@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { fetchReviewedSavingsContributionActivity, formatFullDate, formatMoney, profileQuery, reportingTimestampFormatter } from '@mintea/core';
 
 import { useAuth } from '../../lib/auth';
-import { useHouseholdCalendar } from '../../lib/householdCalendar';
+import { useHouseholdCalendar, useRequireHouseholdCalendar } from '../../lib/householdCalendar';
 import { withQueryDeadline } from '../../lib/requestDeadline';
 import { useTheme } from '../../lib/theme';
 import { BudgetDialog } from '../budget/BudgetDialog';
@@ -54,12 +54,13 @@ export function ContributionHistory({ id, name, revision, linked, active, visibl
 function Entries({ id, name, revision, correction, toggle }: {
   id: string; name: string; revision: number; correction?: Correction; toggle: RefObject<View | null>;
 }) {
-  const { client, session, mfaStatus } = useAuth();
+  const { client, session, mfaStatus, sessionScope, isCurrentSession } = useAuth();
   const [count, setCount] = useState(6);
   const [outcome, setOutcome] = useState<{
     id: string; revision: number; status: 'saving' | 'stale' | 'unknown' | 'checking' | 'saved';
   }>();
   const calendar = useHouseholdCalendar();
+  const requireCalendar = useRequireHouseholdCalendar();
   const calendarReady = calendar?.ready ?? true;
   const standaloneProfile = useQuery({ ...profileQuery(client), enabled: !calendar });
   const profile = calendar?.profile ?? standaloneProfile;
@@ -94,10 +95,11 @@ function Entries({ id, name, revision, correction, toggle }: {
     }
   }
   async function reverse(entry: Activity) {
-    if (!reviewed || reviewed.blocked) return;
+    if (!reviewed || reviewed.blocked || !isCurrentSession()) return;
     const request = { id: entry.id, revision };
     setOutcome({ ...request, status: 'saving' });
     try {
+      requireCalendar();
       await reviewed.reverse(entry.id, entry.amount_cents);
       setOutcome({ ...request, status: 'saved' });
     } catch (error) {
@@ -164,10 +166,11 @@ function Entries({ id, name, revision, correction, toggle }: {
               {formatMoney(entry.amount_cents)} excluded
             </Text> : <Money cents={entry.amount_cents} size="sm" colorize="income-only" />}
           {reviewed && !reviewed.blocked && !unresolved && entry.canReverse && !entry.reversedAt &&
-              !entry.dueOn && entry.amount_cents <= reviewed.savedCents ? (
-            <UndoContribution key={`${revision}:${entry.amount_cents}:${reviewed.savedCents}`} name={name}
-              savedCents={reviewed.savedCents} amount={entry.amount_cents} toggle={toggle}
-              recorded={dateTime(new Date(entry.created_at))} onConfirm={() => { void reverse(entry); }} />
+              entry.amount_cents <= reviewed.savedCents ? (
+            <UndoContribution key={`${revision}:${entry.amount_cents}:${reviewed.savedCents}:${entry.created_at}:${entry.dueOn}:${profile.data.timezone}`}
+              name={name} savedCents={reviewed.savedCents} amount={entry.amount_cents} toggle={toggle} sessionScope={sessionScope}
+              dueDate={entry.dueOn ? formatFullDate(entry.dueOn) : null} recorded={dateTime(new Date(entry.created_at))}
+              onConfirm={() => { void reverse(entry); }} />
           ) : null}
         </View>
       ))}
@@ -179,33 +182,39 @@ function Entries({ id, name, revision, correction, toggle }: {
 }
 
 // Only mounted for the exact entry, balance and account that passed the latest read.
-function UndoContribution({ name, savedCents, amount, recorded, toggle, onConfirm }: {
-  name: string; savedCents: number; amount: number; recorded: string | null;
-  toggle: RefObject<View | null>; onConfirm: () => void;
+function UndoContribution({ name, savedCents, amount, dueDate, recorded, toggle, sessionScope, onConfirm }: {
+  name: string; savedCents: number; amount: number; dueDate: string | null; recorded: string | null;
+  toggle: RefObject<View | null>; sessionScope: object; onConfirm: () => void;
 }) {
-  const [review, setReview] = useState<object | null>(null);
+  const [review, setReview] = useState<{ sessionScope: object } | null>(null);
+  const selected = review?.sessionScope === sessionScope ? review : null;
   const current = useRef<object | null>(null);
   const trigger = useRef<View>(null);
   useLayoutEffect(() => {
-    current.current = review;
+    current.current = selected;
     return () => { current.current = null; };
-  }, [review]);
+  }, [selected]);
   function close(confirm: boolean) {
-    if (!review || current.current !== review) return;
+    if (!selected || current.current !== selected) return;
     current.current = null;
     setReview(null);
     if (confirm) onConfirm();
   }
+  const contribution = dueDate ? 'planned contribution' : 'contribution';
+  const formattedAmount = formatMoney(amount);
   return (
     <>
-      <Button ref={trigger} label="Undo contribution" variant="ghost"
-        accessibilityLabel={`Undo ${formatMoney(amount)} contribution to ${name}`} onPress={() => setReview({})} />
-      {review ? <>
+      <Button ref={trigger} label={`Undo ${contribution}`} variant="ghost"
+        accessibilityLabel={`Undo ${formattedAmount} ${contribution} to ${name}${dueDate ? ` for ${dueDate}` : ''}`}
+        onPress={() => setReview({ sessionScope })} />
+      {selected ? <>
         <DialogFocusReturn fallback={trigger} section={toggle} />
-        <BudgetDialog title="Undo contribution?" subtitle={name} close={() => close(false)}>
+        <BudgetDialog title={`Undo ${contribution}?`} subtitle={name} close={() => close(false)}>
           <Text className="text-base leading-6 text-ink-800 dark:text-ink-100">
-            {`Undo the ${formatMoney(amount)} you recorded${recorded ? ' on ' + recorded : ''}?`}
+            {dueDate ? `Undo the ${formattedAmount} contribution planned for ${dueDate}?`
+              : `Undo the ${formattedAmount} you recorded${recorded ? ' on ' + recorded : ''}?`}
           </Text>
+          {dueDate && recorded ? <Text className="text-sm text-ink-600 dark:text-ink-300">Recorded {recorded}</Text> : null}
           <View className="gap-2 rounded-2xl bg-ink-50 p-4 dark:bg-ink-950">
             <Text className="text-sm text-ink-600 dark:text-ink-300">Saved now · {formatMoney(savedCents)}</Text>
             <Text className="text-lg font-semibold text-ink-900 dark:text-ink-50">After undo · {formatMoney(savedCents - amount)}</Text>
@@ -213,8 +222,11 @@ function UndoContribution({ name, savedCents, amount, recorded, toggle, onConfir
           <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
             No money moves. The entry stays in goal activity and stops counting toward your savings.
           </Text>
+          {dueDate ? <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
+            This date stays resolved and the plan continues on its existing schedule. To correct the amount, record a separate contribution.
+          </Text> : null}
           <View className="flex-row flex-wrap gap-2">
-            <Button label={`Undo ${formatMoney(amount)}`} variant="danger" onPress={() => close(true)} />
+            <Button label={`Undo ${formattedAmount}`} variant="danger" onPress={() => close(true)} />
             <Button label="Keep contribution" variant="secondary" onPress={() => close(false)} />
           </View>
         </BudgetDialog>

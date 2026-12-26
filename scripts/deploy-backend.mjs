@@ -269,6 +269,8 @@ const overlapReadDigest = migrationDigest(overlapApiMigration, 'read_csv_purchas
 const overlapHideDigest = migrationDigest(overlapApiMigration, 'hide_reviewed_csv_purchase_overlap');
 const csvDigest = migrationDigest('20261225080000_review_camt_bank_statement_imports.sql', 'import_reviewed_csv_transactions_v3');
 const balanceHistoryExportDigest = migrationDigest('20261225081500_verify_balance_history_export.sql', 'verify_balance_history_export');
+const manualCorrection = '20261224060000_reverse_private_goal_contribution.sql';
+const plannedCorrection = '20261226075000_reverse_planned_savings_contribution.sql';
 const savingsPlanDigest = migrationDigest('20261225082000_preserve_due_savings_contributions.sql', 'save_savings_contribution_plan');
 const savingsPlanLockDigest = migrationDigest('20261221015400_private_recurring_savings_contributions.sql', 'lock_savings_contribution_plan_goal');
 const scopedSavingsGoalMigration = '20261225083000_scope_private_savings_goal_edits.sql';
@@ -500,6 +502,8 @@ export const releasedSchemaSql = `
     ) as transaction_edit_guard,
     exists (
       select 1 from supabase_migrations.schema_migrations where version = '20261224060000'
+    ) and exists (
+      select 1 from supabase_migrations.schema_migrations where version = '20261226075000'
     ) and not exists (
       select 1
       from (values
@@ -507,21 +511,42 @@ export const releasedSchemaSql = `
           array['p_household_id', 'p_after_id', 'p_limit', 'p_goal_id', 'id', 'goal_id', 'amount_cents', 'created_at', 'reversed_at', 'can_reverse'],
           's', 'record'::regtype,
           array['i', 'i', 'i', 'i', 't', 't', 't', 't', 't', 't']::"char"[],
-          array['uuid', 'uuid', 'bigint', 'timestamptz', 'timestamptz', 'boolean']::regtype[]),
+          array['uuid', 'uuid', 'bigint', 'timestamptz', 'timestamptz', 'boolean']::regtype[],
+          '${migrationDigest(manualCorrection, 'list_savings_contribution_activity')}', true),
+        ('public.list_savings_contributions(uuid,uuid,integer,uuid)',
+          array['p_household_id', 'p_after_id', 'p_limit', 'p_goal_id', 'id', 'goal_id', 'amount_cents', 'created_at'],
+          's', 'record'::regtype, '{i,i,i,i,t,t,t,t}'::"char"[],
+          array['uuid', 'uuid', 'bigint', 'timestamptz']::regtype[],
+          '${migrationDigest(manualCorrection, 'list_savings_contributions')}', true),
         ('public.reverse_reviewed_savings_contribution(uuid,uuid,integer,uuid,bigint)',
           array['p_household_id', 'p_goal_id', 'p_revision', 'p_contribution_id', 'p_amount_cents'],
-          'v', 'boolean'::regtype, null, null)
-      ) as correction(signature, argument_names, volatility, result_type, argument_modes, output_types)
+          'v', 'boolean'::regtype, null, null, '${migrationDigest(manualCorrection, 'reverse_reviewed_savings_contribution')}', true),
+        ('public.read_savings_contribution_plan(uuid,uuid,integer)',
+          array['p_household_id', 'p_goal_id', 'p_revision', 'id', 'cadence', 'amount_cents', 'first_due_on', 'next_due_on',
+            'reporting_date', 'last_resolved_on', 'due_count', 'recorded_count', 'linked'],
+          's', 'record'::regtype, '{i,i,i,t,t,t,t,t,t,t,t,t,t}'::"char"[],
+          array['uuid', 'text', 'bigint', 'date', 'date', 'date', 'date', 'integer', 'integer', 'boolean']::regtype[],
+          '${migrationDigest(plannedCorrection, 'read_savings_contribution_plan')}', true),
+        ('public.resolve_savings_contribution_plan_occurrence(uuid,uuid,integer,uuid,date,bigint,boolean)',
+          array['p_household_id', 'p_goal_id', 'p_revision', 'p_plan_id', 'p_due_on', 'p_amount_cents', 'p_record'],
+          'v', 'boolean'::regtype, null, null, '${migrationDigest(plannedCorrection, 'resolve_savings_contribution_plan_occurrence')}', true),
+        ('public.savings_contribution_can_reverse(public.savings_goals,public.savings_goal_contributions)',
+          array['goal', 'contribution'], 's', 'boolean'::regtype, null, null,
+          '${migrationDigest(plannedCorrection, 'savings_contribution_can_reverse')}', false)
+      ) as correction(signature, argument_names, volatility, result_type, argument_modes, output_types, digest, reader)
       left join pg_catalog.pg_proc rpc on rpc.oid = to_regprocedure(correction.signature)
-      where rpc.oid is null or rpc.prokind <> 'f' or not rpc.prosecdef
+      left join pg_catalog.pg_language lang on lang.oid = rpc.prolang
+      where rpc.oid is null or rpc.prokind <> 'f' or rpc.proisstrict or rpc.prosecdef <> correction.reader
+        or lang.lanname is distinct from (case when correction.reader then 'plpgsql' else 'sql' end)::name
+        or encode(sha256(convert_to(replace(rpc.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') <> correction.digest
         or rpc.provolatile::text <> correction.volatility or rpc.prorettype <> correction.result_type
         or rpc.proretset <> (correction.output_types is not null)
         or rpc.proargnames is distinct from correction.argument_names
         or rpc.proargmodes is distinct from correction.argument_modes
         or rpc.proallargtypes[rpc.pronargs + 1:]::regtype[] is distinct from correction.output_types
         or rpc.pronargdefaults <> 0 or rpc.provariadic <> 0
-        or ('search_path=""' = any(rpc.proconfig)) is distinct from true
-        or not has_function_privilege('authenticated', rpc.oid, 'EXECUTE')
+        or rpc.proconfig is distinct from array['search_path=""']
+        or has_function_privilege('authenticated', rpc.oid, 'EXECUTE') <> correction.reader
         or has_function_privilege('anon', rpc.oid, 'EXECUTE')
         or has_function_privilege('service_role', rpc.oid, 'EXECUTE')
         or exists (

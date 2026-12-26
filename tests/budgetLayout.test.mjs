@@ -395,17 +395,25 @@ test('stopping a checked removal keeps the open goal draft and dismisses removal
   view.render(props);
   view.fields.get('Goal name').onChangeText('Keep this draft');
   view.buttons.get('Remove goal').onPress();
+  const review = view.render(props);
+  assert.match(review, /Remove Emergency savings\?.*permanently removes the goal, its contribution history, and its transfer receipts.*bank accounts, transactions, and balances stay the same/);
+  assert.equal(view.buttons.get('Permanently remove goal').disabled, false);
+  view.buttons.get('Keep goal').onPress();
+  view.render(props);
+  assert.equal(view.fields.get('Goal name').value, 'Keep this draft');
+  assert.equal(view.buttons.has('Permanently remove goal'), false);
+  view.buttons.get('Remove goal').onPress();
   const change = { kind: 'remove', id: privateGoal.id, revision: privateGoal.revision };
   goalEditor.pending = { change, phase: 'retry' };
   view.render(props);
   assert.equal(view.fields.get('Goal name').editable, false);
-  assert.equal(view.buttons.get('Remove').disabled, true);
+  assert.equal(view.buttons.get('Permanently remove goal').disabled, true);
   view.buttons.get('Stop retrying').onPress();
   await setImmediate();
   view.render(props);
   assert.equal(view.fields.get('Goal name').value, 'Keep this draft');
   assert.equal(view.fields.get('Goal name').editable, true);
-  assert.equal(view.buttons.has('Remove'), false);
+  assert.equal(view.buttons.has('Permanently remove goal'), false);
   assert.equal(view.buttons.has('Retry same removal'), false);
   view.unmount();
   client.clear();
@@ -1017,11 +1025,12 @@ test('a reversed private contribution clears the exact pending request from both
   }
 });
 
-function contributionActivity() {
+function contributionActivity(dueOn = null) {
   const state = {
-    entry: { id: 'manual', goal_id: 'goal', created_at: '2026-12-18T16:45:00Z', amount_cents: 200,
-      dueOn: null, reversedAt: null, canReverse: true },
+    entry: { id: dueOn ? 'planned' : 'manual', goal_id: 'goal', created_at: '2026-12-18T16:45:00Z', amount_cents: 200,
+      dueOn, reversedAt: null, canReverse: true },
     profile: { id: 'owner', household_id: 'household', timezone: 'UTC' }, mfaStatus: 'ready', user: 'owner',
+    sessionScope: {}, calendarReady: true,
   };
   const view = budgetView('ContributionHistory', {
     '@mintea/core': { formatFullDate, formatMoney, reportingTimestampFormatter, profileQuery: () => ({ queryKey: ['profile'] }) },
@@ -1029,7 +1038,15 @@ function contributionActivity() {
       useQuery: ({ queryKey, enabled }) => queryKey[0] === 'profile' ? { data: state.profile, isSuccess: true }
         : { data: enabled ? [state.entry] : undefined, isPending: !enabled, refetch: async () => ({ isSuccess: true }) },
     },
-    '../../lib/auth': { useAuth: () => ({ session: { user: { id: state.user } }, mfaStatus: state.mfaStatus }) },
+    '../../lib/auth': { useAuth: () => {
+      const { sessionScope, user, mfaStatus } = state;
+      return { session: { user: { id: user } }, mfaStatus, sessionScope,
+        isCurrentSession: () => state.sessionScope === sessionScope };
+    } },
+    '../../lib/householdCalendar': {
+      useHouseholdCalendar: () => ({ profile: { data: state.profile, isSuccess: true }, ready: state.calendarReady }),
+      useRequireHouseholdCalendar: () => () => { if (!state.calendarReady) throw new Error('Calendar unavailable'); },
+    },
     './SavingsTransferEvidence': { SavingsTransferEvidence: empty },
   }, 'ContributionHistory', planningComponents);
   const writes = [];
@@ -1040,8 +1057,10 @@ function contributionActivity() {
   };
   const render = () => view.render(props).replaceAll('<!-- -->', '');
   const press = (name) => view.buttons.get(name).onPress();
-  const open = () => { render(); press('Undo $2.00 contribution to Vacation'); return render(); };
-  return { view, state, writes, props, render, press, open };
+  const undoLabel = dueOn ? `Undo $2.00 planned contribution to Vacation for ${formatFullDate(dueOn)}`
+    : 'Undo $2.00 contribution to Vacation';
+  const open = () => { render(); press(undoLabel); return render(); };
+  return { view, state, writes, props, render, press, open, undoLabel };
 }
 
 test('reviewing a contribution previews the corrected balance and cancellation retires an old confirmation', async () => {
@@ -1069,20 +1088,41 @@ test('reviewing a contribution previews the corrected balance and cancellation r
   assert.equal(view.buttons.has('Undo $2.00 contribution to Vacation'), false);
 });
 
-test('a hidden, linked, unverified, legacy or scheduled goal never offers a correction', () => {
+test('a reviewed planned contribution confirms the date and balance, then remains in activity as undone', async () => {
+  const { open, view, render, press, writes, props, state, undoLabel } = contributionActivity('2026-12-18');
+  const review = open();
+  assert.equal(view.getDialog().title, 'Undo planned contribution?');
+  assert.match(review, /Undo the \$2\.00 contribution planned for December 18, 2026.*Recorded Dec 18, 2026.*Saved now · \$9\.75.*After undo · \$7\.75/);
+  assert.match(review, /No money moves.*This date stays resolved and the plan continues on its existing schedule.*record a separate contribution/);
+  press('Keep contribution');
+  assert.deepEqual(writes, []);
+  open();
+  const confirm = view.buttons.get('Undo $2.00').onPress;
+  confirm();
+  confirm();
+  await setImmediate();
+  assert.deepEqual(writes, [['planned', 200]]);
+  props.revision++;
+  props.correction.savedCents = 775;
+  state.entry = { ...state.entry, canReverse: false, reversedAt: '2026-12-18T17:00:00Z' };
+  assert.match(render(), /Undone Dec 18, 2026.*Recorded Dec 18, 2026.*Planned for December 18, 2026.*\$2\.00 excluded/);
+  assert.equal(view.buttons.has(undoLabel), false);
+});
+
+test('a hidden, linked, unverified or ineligible planned entry never offers a correction', () => {
   for (const prepare of [
     ({ props }) => { props.visible = false; }, ({ props }) => { props.active = false; },
     ({ props }) => { props.linked = true; }, ({ props }) => { props.correction.blocked = true; },
     ({ props }) => { props.correction.savedCents = 199; }, ({ state }) => { state.mfaStatus = 'required'; },
-    ({ state }) => { state.entry.canReverse = false; }, ({ state }) => { state.entry.dueOn = '2026-12-15'; },
+    ({ state }) => { state.entry.canReverse = false; }, ({ state }) => { state.calendarReady = false; },
     ({ state }) => { state.profile.household_id = 'new-household'; },
     ({ state }) => { state.profile.id = state.user = 'new-owner'; },
   ]) {
-    const fixture = contributionActivity();
+    const fixture = contributionActivity('2026-12-18');
     prepare(fixture);
-    assert.doesNotMatch(fixture.render(), /Undo contribution/);
+    assert.doesNotMatch(fixture.render(), /Undo planned contribution/);
   }
-  const { open, view, writes } = contributionActivity();
+  const { open, view, writes } = contributionActivity('2026-12-18');
   open();
   const late = view.buttons.get('Undo $2.00').onPress;
   view.unmount();
@@ -1090,9 +1130,22 @@ test('a hidden, linked, unverified, legacy or scheduled goal never offers a corr
   assert.deepEqual(writes, []);
 });
 
+test('a planned Undo confirmation is retired when the same owner signs in again', () => {
+  for (const renderBeforeConfirm of [false, true]) {
+    const { open, view, render, state, writes } = contributionActivity('2026-12-18');
+    open();
+    const late = view.buttons.get('Undo $2.00').onPress;
+    state.sessionScope = {};
+    if (renderBeforeConfirm) assert.doesNotMatch(render(), /After undo/);
+    late();
+    assert.deepEqual(writes, []);
+    assert.doesNotMatch(render(), /After undo/);
+  }
+});
+
 test('a lost or stale contribution Undo requires a fresh read before another review, never an automatic write', async () => {
   for (const code of ['40001', undefined]) {
-    const { open, props, press, render } = contributionActivity();
+    const { open, props, press, render } = contributionActivity('2026-12-18');
     let writes = 0;
     let reads = 0;
     props.correction.reverse = async () => { writes++; throw Object.assign(new Error('hidden detail'), { code }); };
@@ -1102,13 +1155,13 @@ test('a lost or stale contribution Undo requires a fresh read before another rev
     await setImmediate();
     const failure = render();
     assert.match(failure, code ? /This goal changed/ : /Couldn’t confirm/);
-    assert.doesNotMatch(failure, /Undo contribution|hidden detail/);
+    assert.doesNotMatch(failure, /Undo planned contribution|hidden detail/);
     press('Check goal activity');
     await setImmediate();
-    assert.doesNotMatch(render(), /Undo contribution/);
+    assert.doesNotMatch(render(), /Undo planned contribution/);
     press('Check goal activity');
     await setImmediate();
-    assert.match(render(), /Undo contribution/);
+    assert.match(render(), /Undo planned contribution/);
     assert.equal(writes, 1);
     assert.equal(reads, 2);
   }
@@ -1616,6 +1669,54 @@ test('resolving existing due contributions unlocks recurring schedule edits at t
   assert.ok(view.inputs.has('Amount per contribution'));
   assert.ok(view.inputs.has('First contribution date'));
   assert.ok(view.buttons.has('Weekly'));
+});
+
+test('the plan shows the revised recorded count and drops its recording notice after a planned Undo', async () => {
+  const view = recurringContributionPlanner();
+  const dueToday = { ...contributionSchedule, firstDueOn: '2026-12-14', nextDueOn: contributionToday, dueCount: 1 };
+  const nextWeek = { ...dueToday, nextDueOn: '2026-12-28', dueCount: 0, recordedCount: 2 };
+  view.setPlan(dueToday);
+  assert.match(view.render(), /1 recorded.*Oldest due December 21, 2026/);
+  view.press(reviewContribution);
+  view.render();
+  view.data.resolve = () => {
+    view.data.revision++;
+    view.data.serverStatus = { ...view.data.status, lastResolvedOn: contributionToday, plan: nextWeek };
+  };
+  view.press('Record this contribution');
+  await setImmediate();
+  const recorded = view.render();
+  assert.match(recorded, /2 recorded.*Next due December 28, 2026/);
+  assert.match(recorded, /Contribution recorded\. Open Goal activity to review or undo it/);
+
+  view.data.revision++;
+  view.setPlan({ ...nextWeek, recordedCount: 1 });
+  const undone = view.render();
+  assert.match(undone, /Separate manual entry.*1 recorded.*Next due December 28, 2026/);
+  assert.doesNotMatch(undone, /Contribution recorded|Review due contribution/);
+});
+
+test('a delayed attempt to record an undone date reads the current plan without a second write', async () => {
+  const view = recurringContributionPlanner();
+  const dueToday = { ...contributionSchedule, firstDueOn: '2026-12-14', nextDueOn: contributionToday, dueCount: 1 };
+  view.setPlan(dueToday);
+  view.render();
+  view.press(reviewContribution);
+  view.render();
+  view.data.resolve = () => { throw Object.assign(new Error('Hidden server detail'), { code: 'MT410' }); };
+  view.data.invalidate = () => {
+    view.data.revision += 2;
+    view.data.serverStatus = { ...view.data.status, lastResolvedOn: contributionToday,
+      plan: { ...dueToday, nextDueOn: '2026-12-28', dueCount: 0 } };
+  };
+  view.press('Record this contribution');
+  await setImmediate();
+  const markup = view.render();
+  assert.match(markup, /1 recorded.*Next due December 28, 2026/);
+  assert.match(markup, /The \$5\.00 contribution for December 21, 2026 was already undone\. The planned date stays resolved/);
+  assert.doesNotMatch(markup, /Hidden server detail|Couldn’t confirm|Record this contribution|Review due contribution/);
+  assert.equal(view.planReads(), 1);
+  assert.equal(view.writes.length, 1);
 });
 
 test('a recent matching contribution offers a separate deposit and a skip with distinct ledger outcomes', async (t) => {

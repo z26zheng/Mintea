@@ -8,9 +8,9 @@ its current state. The owner authorizes the [upgrade or retry](#start-the-initia
 after checking recovery. Normal main deployments resume automatically while
 the backend records a published revision.
 Vercel’s Git build can start before GitHub Actions finishes.
-The current candidate requires contract `20261226064500` and the exact build
-revision on the schema and Edge Functions. A clean database has 262 migration
-records. A project with the [Family preview](#family-preview-history) has 265.
+The current candidate requires contract `20261226075000` and the exact build
+revision on the schema and Edge Functions. A clean database has 263 migration
+records. A project with the [Family preview](#family-preview-history) has 266.
 
 ## Backend deployment credentials
 
@@ -164,7 +164,7 @@ For the encrypted restore rehearsal, also set
 and `pg_restore` beside `psql`. The rehearsal snapshots the 22-version
 fictional fixture, rejects a modified archive before restore, and verifies
 the restored rows, schema and Family access. It then upgrades the restored
-database to 265 records. The cluster supplies predefined roles. The test
+database to 266 records. The cluster supplies predefined roles. The test
 discards the encryption key, temporary database and archive. It cannot
 restore a hosted project or prove a production recovery point exists.
 
@@ -441,7 +441,17 @@ restore a hosted project or prove a production recovery point exists.
    first 500 older entries. Check a reversed deposit, a changed goal revision
    and a second Family member. Confirm that the private lookup returns at
    most one identifier and timestamp and has its active-entry index.
-   Require `20261226064500` and a cleared deployment revision before
+   After `20261226064500`, apply the
+   [planned contribution correction](../supabase/migrations/20261226075000_reverse_planned_savings_contribution.sql).
+   Record two equal deposits, undo the second from two sessions and
+   retry the original Record after Undo. Check for one balance change,
+   one fewer recorded deposit, unchanged decision rows and the same next
+   due date. The activity must retain both entries and the duplicate
+   check must find the first. Verify that deposits made before this
+   migration stay ineligible for planned Undo. Restore a reader that
+   includes reversed amounts and check that the release guard rejects
+   it before publishing an incorrect budget total.
+   Require `20261226075000` and a cleared deployment revision before
    deploying workers. Check the authenticated transaction read, hide
    and Undo operations and the purchase-only APIs for installed clients.
    Confirm that private receipt metadata stays inaccessible. Check that an imported refund and a
@@ -652,7 +662,7 @@ restore a hosted project or prove a production recovery point exists.
    The readiness probe checks the anonymous version RPC before and after
    15 Edge preflights, including
    `simplefin-connect`. Each result must equal
-   `20261226064500@<full commit SHA>` for the exact build.
+   `20261226075000@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait
@@ -679,12 +689,13 @@ verify a user session, email delivery or any bank connection.
 
 ## Rehearsal and verification
 
-The latest local rehearsal applied 262 migrations on a clean database.
+The latest local rehearsal applied 263 migrations on a clean database.
 The encrypted restore test recovered a fictional 22-record Family installation
-and upgraded it to 265 records. All 31 PostgreSQL and PostgREST ledger checks
-passed. The tests covered a provider approval expiring under lock and a
-scheduled deposit changing after one device reversed the contribution. The separate deletion suite verified six scenarios. These
-checks leave the hosted database unchanged.
+and upgraded it to 266 records. All 32 PostgreSQL and PostgREST ledger
+checks passed. The cases include provider approval expiring under lock,
+a stale duplicate check and concurrent attempts to undo one scheduled
+deposit after a lost reply. The deletion suite verified six scenarios.
+These checks leave the hosted database unchanged.
 
 On December 26 a disposable PostgreSQL 17.12 instance with the 22-record
 Family preview history passed the dry run and a full push using Supabase
