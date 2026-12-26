@@ -167,6 +167,31 @@ declare
   exact integer[];
   changed integer[];
   possible integer[];
+  nearby_lines integer[];
+  line_groups integer[];
+  first_edges integer[];
+  last_edges integer[];
+  edge_ledgers integer[];
+  edge_groups integer[];
+  ledger_edges integer[];
+  remaining_capacity integer[];
+  free_cursors integer[];
+  edge_matches integer[];
+  group_visit integer[];
+  ledger_visit integer[];
+  incoming_edge integer[];
+  displaced_edge integer[];
+  queue integer[];
+  queue_head integer;
+  queue_tail integer;
+  root_group integer;
+  current_group integer;
+  current_ledger integer;
+  owner_group integer;
+  owner_edge integer;
+  free_edge integer;
+  next_edge integer;
+  matched_nearby integer[] := '{}';
   pending integer[];
   deadlines jsonb;
   approved integer[];
@@ -313,15 +338,140 @@ begin
         where not exists (select 1 from same_original where same_original.id = posted.id)
           and not exists (select 1 from same_payee where same_payee.id = posted.id)) right_row
       using (date, amount_cents, occurrence)
-  ), same_day as (
-    select line from same_original union all select line from same_payee union all select line from same_amount
-  ), nearby as (
-    select incoming.line from incoming
+  ), same_day as materialized (
+    select line, id from same_original union all select line, id from same_payee union all select line, id from same_amount
+  ), unmatched as materialized (
+    select incoming.* from incoming
     where not exists (select 1 from same_day where same_day.line = incoming.line)
-      and exists (select 1 from posted where posted.amount_cents = incoming.amount_cents
-        and posted.date in (incoming.date - 1, incoming.date + 1)
-        and incoming.payee_key in (posted.payee_key, posted.original_payee))
-  ) select array(select line from same_day union all select line from nearby order by line) into possible;
+  ), input_groups as materialized (
+    select keys.*, row_number() over (order by date, amount_cents, payee_key)::integer as group_index
+    from (select distinct date, amount_cents, payee_key from unmatched) keys
+  ), ledger_groups as materialized (
+    -- Identical ledger occurrences share capacity, and a renamed posting's
+    -- two payee aliases draw from the same capacity.
+    select date, amount_cents, least(payee_key, original_payee) as first_payee,
+      greatest(payee_key, original_payee) as second_payee, count(*)::integer as capacity,
+      row_number() over (order by date, amount_cents, least(payee_key, original_payee),
+        greatest(payee_key, original_payee))::integer as ledger_index
+    from posted
+    where not exists (select 1 from same_day where same_day.id = posted.id)
+    group by date, amount_cents, least(payee_key, original_payee), greatest(payee_key, original_payee)
+  ), offered as materialized (
+    select ledger.ledger_index, ledger.amount_cents, alias.date, alias.payee_key
+    from ledger_groups ledger
+    cross join lateral (values
+      (ledger.date - 1, ledger.first_payee), (ledger.date + 1, ledger.first_payee),
+      (ledger.date - 1, nullif(ledger.second_payee, ledger.first_payee)),
+      (ledger.date + 1, nullif(ledger.second_payee, ledger.first_payee))
+    ) alias(date, payee_key)
+    where alias.payee_key is not null
+  ), edges as materialized (
+    select group_index, ledger_index,
+      row_number() over (order by group_index, ledger_index)::integer as edge_index
+    from input_groups join offered using (date, amount_cents, payee_key)
+  ), input_ranges as materialized (
+    select group_index, min(edge_index) as first_edge, max(edge_index) as last_edge
+    from edges group by group_index
+  ), ledger_links as (
+    select ledger_index, array_agg(edge_index order by edge_index) as links
+    from edges group by ledger_index
+  ), choices as (
+    select unmatched.line, unmatched.date, group_index
+    from unmatched join input_groups using (date, amount_cents, payee_key)
+    join input_ranges using (group_index)
+  )
+  select array(select line from same_day),
+    array_agg(line order by date, line), array_agg(group_index order by date, line),
+    array(select coalesce(first_edge, 0) from input_groups left join input_ranges using (group_index) order by group_index),
+    array(select coalesce(last_edge, 0) from input_groups left join input_ranges using (group_index) order by group_index),
+    array(select ledger_index from edges order by edge_index),
+    array(select group_index from edges order by edge_index),
+    (select array_agg(array[coalesce(links[1], 0), coalesce(links[2], 0), coalesce(links[3], 0), coalesce(links[4], 0)]
+      order by ledger_index) from ledger_groups left join ledger_links using (ledger_index)),
+    array(select capacity from ledger_groups order by ledger_index)
+  into possible, nearby_lines, line_groups, first_edges, last_edges, edge_ledgers, edge_groups, ledger_edges, remaining_capacity
+  from choices;
+
+  -- Review adjacent dates in chronological line order. Try the earliest
+  -- available ledger date first, then look for a reassignment that keeps all
+  -- earlier lines matched. Search across groups of identical occurrences.
+  if cardinality(nearby_lines) > 0 then
+    free_cursors := first_edges;
+    edge_matches := array_fill(0, array[cardinality(edge_ledgers)]);
+    group_visit := array_fill(0, array[cardinality(first_edges)]);
+    ledger_visit := array_fill(0, array[cardinality(remaining_capacity)]);
+    incoming_edge := array_fill(0, array[cardinality(first_edges)]);
+    displaced_edge := array_fill(0, array[cardinality(first_edges)]);
+    queue := array_fill(0, array[cardinality(first_edges)]);
+    matched_nearby := array_fill(0, array[cardinality(nearby_lines)]);
+    for line_index in 1..cardinality(nearby_lines) loop
+      root_group := line_groups[line_index];
+      continue when group_visit[root_group] = -1;
+      queue_head := 1;
+      queue_tail := 1;
+      queue[1] := root_group;
+      group_visit[root_group] := line_index;
+      free_edge := 0;
+      <<search>>
+      while queue_head <= queue_tail loop
+        current_group := queue[queue_head];
+        queue_head := queue_head + 1;
+
+        -- Spare capacity only decreases. Each group scans past full
+        -- ledger groups once while looking for a free slot.
+        next_edge := free_cursors[current_group];
+        while next_edge <= last_edges[current_group] and remaining_capacity[edge_ledgers[next_edge]] = 0 loop
+          next_edge := next_edge + 1;
+        end loop;
+        free_cursors[current_group] := next_edge;
+        if next_edge <= last_edges[current_group] then
+          free_edge := next_edge;
+          exit search;
+        end if;
+
+        for candidate_edge in first_edges[current_group]..last_edges[current_group] loop
+          current_ledger := edge_ledgers[candidate_edge];
+          continue when ledger_visit[current_ledger] = line_index;
+          ledger_visit[current_ledger] := line_index;
+          -- A ledger group has at most two adjacent dates for each of its
+          -- two payee aliases, regardless of its occurrence count.
+          for link in 1..4 loop
+            owner_edge := ledger_edges[current_ledger][link];
+            continue when owner_edge = 0 or edge_matches[owner_edge] = 0;
+            owner_group := edge_groups[owner_edge];
+            continue when group_visit[owner_group] in (-1, line_index);
+            group_visit[owner_group] := line_index;
+            incoming_edge[owner_group] := candidate_edge;
+            displaced_edge[owner_group] := owner_edge;
+            queue_tail := queue_tail + 1;
+            queue[queue_tail] := owner_group;
+          end loop;
+        end loop;
+      end loop search;
+
+      if free_edge = 0 then
+        -- All reachable ledger groups are full and their owners have no
+        -- path to a free slot. Skip these input groups on later searches.
+        for queue_index in 1..queue_tail loop
+          group_visit[queue[queue_index]] := -1;
+        end loop;
+        continue;
+      end if;
+      current_ledger := edge_ledgers[free_edge];
+      remaining_capacity[current_ledger] := remaining_capacity[current_ledger] - 1;
+      next_edge := free_edge;
+      loop
+        edge_matches[next_edge] := edge_matches[next_edge] + 1;
+        current_group := edge_groups[next_edge];
+        exit when current_group = root_group;
+        owner_edge := displaced_edge[current_group];
+        edge_matches[owner_edge] := edge_matches[owner_edge] - 1;
+        next_edge := incoming_edge[current_group];
+      end loop;
+      matched_nearby[line_index] := nearby_lines[line_index];
+    end loop;
+  end if;
+  possible := array(select line from unnest(possible || matched_nearby) entry(line) where line <> 0 order by line);
 
   available := array(select unnest(requested_lines) as line except select unnest(exact || changed || possible || pending) order by line);
   if p_approved_lines is null then

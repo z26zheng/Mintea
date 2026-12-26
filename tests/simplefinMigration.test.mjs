@@ -174,4 +174,42 @@ test('SimpleFIN posts each verified source identity once while preserving edits,
     await assert.rejects(request(updated, [updatedFirst, second, third]), changed);
     assert.deepEqual(await rows(db, `select amount_cents::integer as cents from transactions where account_id=$1 order by amount_cents`,
       [firstDestination]), [{ cents: -850 }, { cents: -800 }]);
+
+    const before = { ...first, posting_digest: digest(4), date: '2026-12-21' };
+    const same = { ...first, posting_digest: digest(5) };
+    const after = { ...first, posting_digest: digest(6), date: '2026-12-23' };
+    const target = { target: secondDestination };
+    const previewAtSecondDestination = async (postings) => request(await stage(postings), postings, target);
+    const addLedgerCoffee = (description, { date = '2026-12-22', id = randomUUID() } = {}) => db.query(`insert into transactions
+      (id,household_id,account_id,date,amount_cents,currency,description)
+      values ($1,$2,$3,$4,-850,'CAD',$5)`, [id, home, secondDestination, date, description]);
+    await addLedgerCoffee('Coffee', { id: '0017feed-0000-4000-8000-000000000001' });
+    const sameDay = await previewAtSecondDestination([after, same, before]);
+    assert.deepEqual(sameDay.possible_match_lines, [3], 'the same-day occurrence takes priority');
+    assert.deepEqual(sameDay.new_lines, [2, 4]);
+    const adjacent = await previewAtSecondDestination([after, before]);
+    assert.deepEqual(adjacent.possible_match_lines, [3], 'the earliest adjacent date takes priority');
+    assert.deepEqual(adjacent.new_lines, [2]);
+
+    await db.query(`update transactions set description='Cafe Patio', original_description='Coffee' where account_id=$1`,
+      [secondDestination]);
+    const renamedAfter = { ...after, description: 'Cafe Patio' };
+    const renamedBefore = { ...before, description: 'Cafe Patio' };
+    assert.deepEqual((await previewAtSecondDestination([renamedAfter, before])).possible_match_lines, [3],
+      'the original payee can claim a renamed ledger row');
+    assert.deepEqual((await previewAtSecondDestination([after, renamedBefore])).possible_match_lines, [3],
+      'the current payee can claim the same row only once');
+
+    await addLedgerCoffee('Coffee', { id: '0017feed-0000-4000-8000-000000000002' });
+    assert.deepEqual((await previewAtSecondDestination([renamedAfter, before])).possible_match_lines, [2, 3],
+      'Coffee can move to the plain ledger row so the later payee can match the renamed row');
+    const repeatBefore = { ...before, posting_digest: digest(7) };
+    const multiple = await previewAtSecondDestination([renamedAfter, before, repeatBefore]);
+    assert.deepEqual(multiple.possible_match_lines, [3, 4], 'two ledger occurrences can explain exactly two incoming rows');
+    assert.deepEqual(multiple.new_lines, [2]);
+
+    await db.query(`delete from transactions where account_id=$1 and description='Coffee'`, [secondDestination]);
+    await addLedgerCoffee('Coffee', { date: '2026-12-20' });
+    assert.deepEqual((await previewAtSecondDestination([after, before])).possible_match_lines, [2, 3],
+      'the earliest eligible ledger date leaves the later ledger row for the next incoming date');
   }));
