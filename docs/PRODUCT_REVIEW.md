@@ -34,6 +34,19 @@ help with a named subscription or credit score from a request history
 or a private journal entry. These checks use fixtures. Verify Plaid
 profile selection in Sandbox before relying on provider behavior.
 
+In Chrome, a fictional rent payment at 320, 390 and 667 pixels took
+July from $1,860.99 to $10.99 and the full window to $85.98. June stayed
+at $74.99. Undo returned all three amounts to their starting values.
+Switching to July and back kept all four charges in the 30-day total.
+The narrowest layout exposed a repeated heading and wrapped controls.
+
+The first-bank test times out a stalled lookup and retries. An old empty
+reply cannot override a new saved connection. The Welcome tests return
+keyboard focus to Profile or a visible sign-up link after resizing.
+A failed mobile provider switch can return to Home without abandoning
+a Family invitation. A simulated midnight between clock checks leaves
+the credit entry available for date review.
+
 ### Current release candidate
 
 The development build passed 31 PostgreSQL and PostgREST ledger checks and

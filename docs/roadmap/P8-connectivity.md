@@ -19,6 +19,9 @@ keeps the number with the connection to identify the profile.
 This option appears once Mintea verifies that you have no bank
 connections of your own and no pending connection to review. Changing
 the Plaid profile leaves your Mintea sign-in and household unchanged.
+If the initial lookup takes more than 15 seconds, choose **Retry bank
+connections**. You can still enter an account or import a statement while
+the bank list is unavailable.
 
 ## Returning from bank sign-in
 
@@ -473,8 +476,9 @@ transaction. Mintea recognizes simple titles, date ranges, standard account
 labels, masked account numbers and plain opening or closing balances.
 Mintea stops before column mapping when it detects a statement-wide
 pending or currency warning, even above unfamiliar column names.
-Export posted activity for one account at a time
-and include the currency and other identifying fields in the table. A file
+A purchase memo can contain header words and commas in a semicolon-delimited
+file. A missing amount stays in row review. Export posted activity for
+one account at a time and include the currency and other identifying fields in the table. A file
 with custom column names on the first line can still use manual mapping.
 If you go back while replacing a draft, choose whether to keep or discard
 the earlier edits.
