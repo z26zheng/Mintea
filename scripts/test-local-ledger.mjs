@@ -1374,7 +1374,58 @@ async function checkSimplefinPostingReceipts({ client, readers, service, househo
   assert.equal(attempted.changed, true);
   assert.deepEqual(await entries(member, firstDestination.id), []);
   assert.deepEqual(await entries(member, secondDestination.id), []);
-  console.log('Passed SimpleFIN source isolation, concurrent cross-destination saves, lost reply recovery, replay and protection after edits, deletion and provider changes.');
+
+  const overlapDestination = await account(owner, householdId, 'Private SimpleFIN overlap fixture', 'private');
+  const overlapDay = (offset) => new Date(Date.parse(date) + offset * 86_400_000).toISOString().slice(0, 10);
+  const earlierDay = overlapDay(-4);
+  const ledgerDay = overlapDay(-3);
+  const laterDay = overlapDay(-2);
+  const coffee = 'Fictional Coffee';
+  const renamedCoffee = 'Fictional Cafe Patio';
+  const plainId = '0017feed-0000-4000-8000-000000000002';
+  const ledgerCoffee = { household_id: householdId, account_id: overlapDestination.id, date: ledgerDay,
+    currency: 'USD', amount_cents: -850 };
+  resultData(await service.from('transactions').insert([
+    { ...ledgerCoffee, id: '0017feed-0000-4000-8000-000000000001', description: renamedCoffee, original_description: coffee },
+    { ...ledgerCoffee, id: plainId, description: coffee, original_description: null },
+  ]).abortSignal(signal));
+  const [overlapReview] = await stage(source('overlap',
+    { ...posting('later-renamed', renamedCoffee), date: laterDay },
+    { ...posting('earlier-coffee', coffee), date: earlierDay },
+    { ...posting('later-coffee', coffee), date: laterDay },
+    { ...posting('earlier-coffee-repeat', coffee), date: earlierDay },
+    { ...posting('same-day-coffee', coffee), date: ledgerDay },
+  ));
+  const overlap = statement(overlapDestination, overlapReview);
+  const assertOverlapLines = (result, possible, available) => {
+    assert.deepEqual(result.plan.possibleMatches.map(({ line }) => line), possible);
+    assert.deepEqual(result.plan.toImport.map(({ line }) => line), available);
+  };
+  // The earlier Coffee can use the plain row, leaving the renamed row for its later alias.
+  assertOverlapLines(await check({ ...overlap, rows: overlap.rows.slice(0, 3) }), [2, 3], [4]);
+  // Both earlier occurrences take precedence over a later line that appears first in the preview.
+  assertOverlapLines(await check({ ...overlap, rows: overlap.rows.slice(0, 4) }), [3, 5], [2, 4]);
+  assertOverlapLines(await check(overlap), [3, 6], [2, 4, 5]);
+
+  resultData(await service.from('transactions').update({ date: laterDay }).eq('id', plainId).abortSignal(signal));
+  const beforeOverlapApproval = await entries(owner, overlapDestination.id);
+  const staleOverlap = await prepareCsvImport(owner, overlap, { ...approval(2, 4, 5), reviewedPossible: [3, 6] }, signal);
+  assert.equal(staleOverlap.changed, true);
+  assert.equal(staleOverlap.imported, 0);
+  assert.equal(staleOverlap.statementSaved, false);
+  assertOverlapLines(staleOverlap, [4, 6], [2, 3, 5]);
+  assert.deepEqual(await entries(owner, overlapDestination.id), beforeOverlapApproval);
+
+  const savedOverlap = await prepareCsvImport(owner, overlap, { ...approval(2, 3, 5), reviewedPossible: [4, 6] }, signal);
+  assert.equal(savedOverlap.changed, false);
+  assert.equal(savedOverlap.statementSaved, true);
+  assert.equal(savedOverlap.imported, 3);
+  const originalIds = new Set(beforeOverlapApproval.map(({ id }) => id));
+  const added = (await entries(owner, overlapDestination.id)).filter(({ id }) => !originalIds.has(id));
+  assert.deepEqual(added.map(({ date, description, amount_cents }) => [date, description, amount_cents]).sort(),
+    [[earlierDay, coffee, -850], [earlierDay, coffee, -850], [laterDay, renamedCoffee, -850]]);
+
+  console.log('Passed SimpleFIN source isolation, concurrent cross-destination saves, lost reply recovery, replay, protection after ledger or provider changes, and one-to-one overlaps with stale approval rejection.');
 }
 
 async function checkTellerPilot({ client, readers, memberAgain, service, householdId, account, expense, signal, setGate, waitForLock }) {
