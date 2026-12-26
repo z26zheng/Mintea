@@ -1,9 +1,10 @@
-import { useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { useId, useState } from 'react';
+import { Platform, Pressable, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import type { PlaidDisconnectMode } from '@mintea/core';
 
+import { moveInlineRadio } from '../../lib/choiceKeyboard';
 import { useTheme } from '../../lib/theme';
 import { Button } from '../ui';
 
@@ -32,6 +33,8 @@ export function DisconnectBank({
   connectionLabel?: string;
   headingLevel?: 2 | 4;
 }) {
+  const descriptionId = useId();
+  const web = Platform.OS === 'web';
   const [mode, setMode] = useState<PlaidDisconnectMode>('keep');
   const router = useRouter();
   const { colors } = useTheme();
@@ -48,12 +51,15 @@ export function DisconnectBank({
           {' '}Your accounts at the bank stay open.
         </Text>
       </View>
-      <View accessibilityRole="radiogroup" accessibilityLabel="What to do with these accounts" className="gap-2">
+      <View accessibilityRole="radiogroup" accessibilityLabel="What to do with these accounts" className="gap-2"
+        {...(web ? { onKeyDown: moveInlineRadio } : {})}>
         {options.map((option) => {
           const selected = mode === option.mode;
+          const detailId = `${descriptionId}-${option.mode}`;
           return (
             <Pressable key={option.mode} accessibilityRole="radio" disabled={busy}
               accessibilityLabel={option.title} accessibilityHint={option.detail}
+              aria-describedby={web ? detailId : undefined} tabIndex={web ? (selected && !busy ? 0 : -1) : undefined}
               accessibilityState={{ checked: selected, disabled: busy }} aria-checked={selected}
               onPress={() => setMode(option.mode)}
               className={`flex-row items-start gap-3 rounded-2xl border p-3 focus-visible:ring-2 focus-visible:ring-mint-600 ${selected
@@ -63,7 +69,7 @@ export function DisconnectBank({
                 color={selected ? colors.accent : colors.textMuted} size={20} />
               <View className="min-w-0 flex-1 gap-1">
                 <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">{option.title}</Text>
-                <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">{option.detail}</Text>
+                <Text nativeID={web ? detailId : undefined} className="text-sm leading-5 text-ink-600 dark:text-ink-300">{option.detail}</Text>
               </View>
             </Pressable>
           );

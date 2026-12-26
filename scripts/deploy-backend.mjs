@@ -10,6 +10,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import project from './production-supabase.json' with { type: 'json' };
 import { balanceCoverageGuard } from './release/balance-coverage.mjs';
+import { categorySuggestionGuard } from './release/category-suggestion.mjs';
 import { checkMigrationHistory, pushMigrations } from './release/migration-history.mjs';
 import { plaidExchangeGuard } from './release/plaid-exchange.mjs';
 import { serviceConsentGuard } from './release/service-consent.mjs';
@@ -659,7 +660,7 @@ export const releasedSchemaSql = `
           select 1 from pg_catalog.pg_proc other
           where other.pronamespace = rpc.pronamespace and other.proname = rpc.proname and other.oid <> rpc.oid
         )
-    ) as transaction_edit_guard,
+    ) and (${categorySuggestionGuard(migrationDigest)}) as transaction_edit_guard,
     exists (
       select 1 from supabase_migrations.schema_migrations where version = '20261224060000'
     ) and exists (

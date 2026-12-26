@@ -155,6 +155,18 @@ export async function checkSubscriptionRates({ client, readers, service, househo
   assert.equal(month.currencies[0].amountCents, BigInt(confirmedCents));
   assert.deepEqual(month.currencies[0].subscriptions[0].payments, [{ id: debitId, date, amountCents: confirmedCents, firstChargeAtConfirmedRate: true }]);
 
+  // A different payee can have an identical display description, day and amount.
+  const otherPayee = data(await service.from('transactions').insert({
+    household_id: householdId, account_id: funding.id, date, description: name,
+    original_description: 'Unrelated fixture bookshop', amount_cents: -confirmedCents,
+    plaid_transaction_id: `fictional-unrelated-merchant-${randomUUID()}`,
+  }).select('id').single().abortSignal(signal));
+  const sameLabel = await readHistory();
+  const unrelated = sameLabel.payments.find((payment) => payment.id === otherPayee.id);
+  assert.equal(unrelated.description, name);
+  assert.equal(unrelated.normalizedName, 'unrelated fixture bookshop');
+  assert.deepEqual(await read(), verified);
+  assert.deepEqual((await readPostedHistory(sameLabel)).months, [month]);
   const lateDuplicate = await post();
   const ambiguous = await read();
   assert.equal(ambiguous.current, true);

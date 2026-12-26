@@ -8,9 +8,9 @@ its current state. The owner authorizes the [upgrade or retry](#start-the-initia
 after checking recovery. Normal main deployments resume automatically while
 the backend records a published revision.
 Vercel’s Git build can start before GitHub Actions finishes.
-The current candidate requires contract `20261226182000` and the exact build
-revision on the schema and Edge Functions. A clean database has 274 migration
-records. A project with the [Family preview](#family-preview-history) has 277.
+The current candidate requires contract `20261226193000` and the exact build
+revision on the schema and Edge Functions. A clean database has 275 migration
+records. A project with the [Family preview](#family-preview-history) has 278.
 
 ## Backend deployment credentials
 
@@ -209,7 +209,7 @@ corrupt file and a revoked Storage grant.
 
 The final restore checks the owner's Auth identity link, owner and Family
 visibility, denial for an unrelated reader and the bytes behind the Storage
-metadata. The upgrade to 277 records must preserve the original migration
+metadata. The upgrade to 278 records must preserve the original migration
 versions, names and SQL. Each fixture migration uses one statement array
 entry containing the full SQL file. Use the CLI rehearsal to check its own
 statement splitting. The test discards both clusters, files, archives and
@@ -575,7 +575,15 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    private tables, review functions and triggers with the release probe.
    Both private tables require the restrictive financial MFA policy for
    reads and writes. Neither grants direct access to API roles.
-   Require `20261226182000` and a cleared deployment revision before
+   Apply [reviewed category suggestions](../supabase/migrations/20261226193000_review_private_purchase_suggestions.sql).
+   While a private suggestion is open, replace one correction with another
+   for the same category. The old choice must fail even when the count is
+   unchanged. Hold a category rename open while a second session saves.
+   Verify that the save waits, declines the outdated suggestion and leaves
+   the purchase untouched. Confirm that a fresh review and Undo preserve
+   the original correction history. Check the read and write functions,
+   their permissions and the private evidence helper in the release probe.
+   Require `20261226193000` and a cleared deployment revision before
    deploying workers. Check the authenticated transaction read, hide
    and Undo operations and the purchase-only APIs for installed clients.
    Confirm that private receipt metadata stays inaccessible. Check that an imported refund and a
@@ -789,7 +797,7 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    The readiness probe checks the anonymous version RPC before and after
    15 Edge preflights, including
    `simplefin-connect`. Each result must equal
-   `20261226182000@<full commit SHA>` for the exact build.
+   `20261226193000@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait

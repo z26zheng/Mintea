@@ -3,6 +3,7 @@ import { Pressable, Text, View } from 'react-native';
 import { formatFullDate, formatMoney, formatShortDate, type BillEvent, type DateRange } from '@mintea/core';
 
 import { useTheme } from '../../lib/theme';
+import { useInlineFocus } from '../../lib/useInlineFocus';
 import { LeafContours } from '../overview/MonthlyCards';
 import { SpendingTransactions } from '../SpendingTransactions';
 import { Button, Card, DecorativeIcon, IconBadge, Money } from '../ui';
@@ -190,8 +191,13 @@ export function MajorMovements({ model, idFor, registerEvidence, openTransaction
   );
 }
 
+const BILLS_PER_PAGE = 5;
+const billOccurrenceKey = ({ bill, nominalDate }: BillEvent) => `${bill.id}:${nominalDate}`;
+
 export function UpcomingBills({ model, range, currency, openBills }: { model: Bills; range: DateRange; currency: string; openBills: (event?: BillEvent) => void }) {
-  const [limit, setLimit] = useState(5);
+  const [limit, setLimit] = useState(BILLS_PER_PAGE);
+  const focusAddedBill = useInlineFocus();
+  const nextBill = model.events[limit];
   const more = model.events.length - limit;
   return (
     <Card className="gap-3 rounded-[22px] p-4 sm:p-5">
@@ -220,11 +226,12 @@ export function UpcomingBills({ model, range, currency, openBills }: { model: Bi
           </View>
           <View>
             {model.events.slice(0, limit).map((event) => {
+              const key = billOccurrenceKey(event);
               const date = formatFullDate(event.date);
               const status = event.hasPossibleMatch ? 'Possible payment' : event.bill.plan ? 'Tracked'
                 : event.hasPossibleScheduleOverlap ? 'Estimated · Possible overlap' : 'Estimated';
               return (
-                <Pressable key={`${event.bill.id}:${event.nominalDate}`} accessibilityRole="button"
+                <Pressable key={key} ref={focusAddedBill.target(key)} accessibilityRole="button"
                   accessibilityLabel={`Review ${event.bill.name} on ${date}, ${status}, ${event.hasPossibleMatch ? 'scheduled ' : ''}${formatMoney(event.amountCents, { currency })}`}
                   onPress={() => openBills(event)}
                   className={`min-h-11 flex-row items-center gap-2 rounded-lg border-b border-ink-100 px-1 py-3 dark:border-ink-800 ${focus}`}>
@@ -241,7 +248,11 @@ export function UpcomingBills({ model, range, currency, openBills }: { model: Bi
       ) : <Text className={detail}>No expected bills in this currency for these dates.</Text>}
       <View className="flex-row flex-wrap items-center justify-between gap-2">
         <Button label="Open bill calendar" variant="secondary" onPress={() => openBills()} />
-        {more > 0 ? <Button label={`Show ${Math.min(more, 5)} more ${more === 1 ? 'bill' : 'bills'}`} variant="ghost" onPress={() => setLimit((previous) => previous + 5)} /> : null}
+        {nextBill ? <Button label={`Show ${Math.min(more, BILLS_PER_PAGE)} more ${more === 1 ? 'bill' : 'bills'}`} variant="ghost"
+          onPress={() => {
+            focusAddedBill.request(billOccurrenceKey(nextBill));
+            setLimit(limit + BILLS_PER_PAGE);
+          }} /> : null}
       </View>
     </Card>
   );

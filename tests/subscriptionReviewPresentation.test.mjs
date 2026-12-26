@@ -157,7 +157,7 @@ function mismatchedRate(billId) {
 function reviewedPrice() {
   const account = { id: 'bank', visibility: 'private', currency: 'USD', owner_user_id: 'reader', household_id: 'home' };
   const value = { ...bill({ amount: 1200, changed: 900 }), cadence: 'monthly', accountId: account.id };
-  value.plan = { ...value.plan, cadence: value.cadence, amount_cents: 1200, account_id: account.id, anchor_date: '2026-11-20' };
+  value.plan = { ...value.plan, name: value.name, cadence: value.cadence, amount_cents: 1200, account_id: account.id, anchor_date: '2026-11-20' };
   const debit = { ...value.possiblePriceChange, updatedAt: 'first-revision', currency: 'USD', accountId: account.id };
   const rate = { ...mismatchedRate(value.id), cadence: value.cadence, currency: 'USD', first_charge_on: debit.date,
     payment_id: debit.id, payment_date: debit.date, payment_cents: debit.amountCents, payment_revision: debit.updatedAt };
@@ -184,6 +184,18 @@ test('a reviewed first charge explains the difference once and leaves the schedu
   assert.equal(page.find('Button', 'Review new amount'), undefined);
   assert.ok(page.find('Button', 'Review confirmed rate'));
   assert.ok(page.find('Button', 'Edit schedule'));
+});
+
+test('the review queue distinguishes an unrelated merchant from an exact second charge', () => {
+  const { debit, evid, read } = reviewedPrice();
+  const first = { ...debit, payee: 'music', normalizedName: 'annual music', description: 'Card autopay' };
+  const other = { ...first, id: 'other-debit', payee: 'cinema', normalizedName: 'cinema' };
+  const matched = read({ ...evid, ledger: [first, other] });
+  assert.equal(matched.rows[0].reviewedRatePayment.id, first.id);
+  assert.equal(matched.review.length, 0);
+  const duplicate = read({ ...evid, ledger: [first, { ...other, normalizedName: first.normalizedName }] });
+  assert.equal(duplicate.rows[0].reviewedRatePayment, undefined);
+  assert.equal(duplicate.review.length, 1);
 });
 
 test('only the reviewed debit suppresses a suggestion and a mismatch stays in the shared review count', () => {
@@ -677,6 +689,101 @@ test('annual estimates preserve exact cents and exclude nonrecurring or inactive
     { cadence: 'once' }, { estimatedAmountCents: 0 }, { estimatedAmountCents: Number.MAX_SAFE_INTEGER + 1 },
     { plan: null }, { plan: { ...plan, state: 'ignored' } }, { plan: { ...plan, cancellation_effective_date: '2027-03-05' } },
   ]) assert.equal(estimatedAnnualSubscriptionCost({ ...recurring, ...fields }), null);
+});
+
+test('expanded subscription charge buttons identify their exact opener and restore the same authorized Review row', () => {
+  for (const compact of [true, false]) {
+    const value = bill();
+    const checking = { id: 'checking' };
+    value.plan.account_id = checking.id;
+    value.payments = [{ id: 'latest', date: '2026-12-19', amountCents: 12000 }];
+    value.possibleUnusualCharge = { id: 'unusual', date: '2026-12-18', amountCents: 20000, scheduledAmountCents: 12000 };
+    const ui = reviewer({ compact });
+    const openings = [];
+    const input = { value, savings: { accounts: [checking], onOpenSubscriptionCharge: (target) => { openings.push(target); return true; } } };
+    ui.render(input).find('Pressable').onPress();
+    const details = ui.render(input);
+    details.find('Button', 'Open charge').onPress();
+    details.find('Button', 'Open unusually high charge').onPress();
+    const latest = details.all('Button').find(({ label }) => label.startsWith('Latest matched charge'));
+    latest.onPress();
+    assert.deepEqual(openings.map(({ source, paymentId }) => [source, paymentId]), [
+      ['priceChange', 'payment'], ['unusualCharge', 'unusual'], ['latestPayment', 'latest'],
+    ]);
+    const target = { billId: value.id, accountId: checking.id, paymentId: 'payment', source: 'priceChange',
+      filter: 'review', search: '', sort: 'due' };
+    assert.deepEqual(openings[0], target);
+
+    const focus = { ...target, action: { current: null }, row: { current: null } };
+    const remounted = reviewer({ compact });
+    const returning = { ...input, savings: { ...input.savings, subscriptionChargeFocus: focus } };
+    assert.equal(remounted.render({ ...returning, complete: false }).find('Button', 'Open charge'), undefined);
+    const restored = remounted.render({ ...returning, value: { ...value, possiblePriceChange: { ...value.possiblePriceChange, amountCents: 14000 } } });
+    assert.equal(restored.find('SegmentedControl').value, 'review');
+    assert.equal(restored.find('Pressable')['aria-expanded'], true);
+    assert.equal(restored.find('Button', 'Open charge').ref, focus.action);
+    assert.equal(restored.find('Button', 'Open unusually high charge').ref, undefined);
+    const disclosure = {};
+    restored.find('Pressable').ref(disclosure);
+    assert.equal(focus.row.current, disclosure);
+
+    const changed = remounted.render({ ...returning, value: { ...value, possiblePriceChange: { ...value.possiblePriceChange, id: 'different' } } });
+    assert.equal(changed.find('Button', 'Open charge').ref, undefined);
+    changed.find('Pressable').ref(disclosure);
+    assert.equal(focus.row.current, disclosure);
+
+    focus.row.current = null;
+    const inaccessible = remounted.render({ ...returning, savings: { ...returning.savings, accounts: [] } });
+    assert.equal(inaccessible.find('Pressable')['aria-expanded'], false);
+    assert.equal(inaccessible.find('Button', 'Open charge'), undefined);
+    inaccessible.find('Pressable').ref(disclosure);
+    assert.equal(focus.row.current, null);
+  }
+});
+
+test('subscription charge return preserves active search and sort and distinguishes shared and same-day charges', () => {
+  const checking = { id: 'checking' };
+  const active = bill();
+  active.plan.account_id = checking.id;
+  const shared = { id: 'shared', date: '2026-12-19', amountCents: 12000 };
+  const activeAgenda = agenda(active, { complete: true, overlap: true, reviewed: new Set() });
+  activeAgenda.rows[0].sharedPayment = shared;
+  const extra = { ...active, id: 'video', name: 'Video', plan: { ...active.plan, id: 'video' } };
+  activeAgenda.rows.push(...agenda(extra, { complete: true, reviewed: new Set() }).rows);
+  const openings = [];
+  const settings = { accounts: [checking], onOpenSubscriptionCharge: (target) => { openings.push(target); return true; } };
+  const activeUi = reviewer();
+  const activeInput = { savedAgenda: activeAgenda, savings: settings };
+  activeUi.render(activeInput).find('SegmentedControl').onChange('active');
+  activeUi.render(activeInput).find('Field', 'Search subscriptions').onChangeText('music');
+  activeUi.render(activeInput).all('SegmentedControl')[1].onChange('amount');
+  activeUi.render(activeInput).find('Pressable').onPress();
+  activeUi.render(activeInput).find('Button', 'Open shared payment').onPress();
+  assert.deepEqual(openings[0], { billId: active.id, accountId: checking.id, paymentId: shared.id, source: 'sharedPayment',
+    filter: 'active', search: 'music', sort: 'amount' });
+  const activeFocus = { ...openings[0], action: { current: null }, row: { current: null } };
+  const activeRestored = reviewer().render({ ...activeInput, savings: { ...settings, subscriptionChargeFocus: activeFocus } });
+  assert.equal(activeRestored.find('Field', 'Search subscriptions').value, 'music');
+  assert.equal(activeRestored.all('SegmentedControl')[1].value, 'amount');
+  assert.equal(activeRestored.find('Button', 'Open shared payment').ref, activeFocus.action);
+  assert.doesNotMatch(activeRestored.text, /Video/);
+
+  const ended = bill({ ended: true });
+  ended.plan.account_id = checking.id;
+  const first = { id: 'first', date: TODAY, amountCents: 1200 };
+  const second = { ...first, id: 'second' };
+  ended.possibleChargesAfterCancellation = { count: 2, payments: [first, second] };
+  const endedInput = { value: ended, ended: true, savings: settings };
+  const endedUi = reviewer();
+  endedUi.render(endedInput).find('SegmentedControl').onChange('ended');
+  endedUi.render(endedInput).find('Pressable').onPress();
+  const actions = (view) => view.all('Button').filter(({ label }) => label.startsWith('Open $12.00 charge from'));
+  actions(endedUi.render(endedInput))[1].onPress();
+  assert.deepEqual(openings[1], { billId: ended.id, accountId: checking.id, paymentId: second.id, source: 'laterCharges',
+    filter: 'ended', search: '', sort: 'due' });
+  const endedFocus = { ...openings[1], action: { current: null }, row: { current: null } };
+  const endedRestored = reviewer().render({ ...endedInput, savings: { ...settings, subscriptionChargeFocus: endedFocus } });
+  assert.deepEqual(actions(endedRestored).map(({ ref }) => ref), [undefined, endedFocus.action]);
 });
 
 test('a changed schedule requires confirming the currently displayed charge and opens the exact renewal day', () => {

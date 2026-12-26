@@ -54,7 +54,7 @@ export function CreditOptions<T extends string>({ label, options, current, chang
             <Pressable key={id} onPress={() => change(id)} accessibilityRole="radio" aria-checked={checked}
               accessibilityLabel={description ? `${name}. ${description}` : name}
               accessibilityState={{ checked, disabled: !!disabled }} disabled={disabled}
-              tabIndex={Platform.OS === 'web' ? (checked || (!current && index === 0) ? 0 : -1) : undefined}
+              tabIndex={Platform.OS === 'web' ? (!disabled && (checked || (!current && index === 0)) ? 0 : -1) : undefined}
               className={`min-h-11 max-w-full justify-center rounded-xl border px-3 py-2 ${ring} ${checked
                 ? 'border-mint-600 bg-mint-50 dark:border-mint-400 dark:bg-mint-950'
                 : 'border-ink-200 hover:bg-ink-50 dark:border-ink-700 dark:hover:bg-ink-800'}`}>

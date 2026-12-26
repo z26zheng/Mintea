@@ -842,7 +842,7 @@ test('quote preview requires a separate written-terms attestation before publish
   assert.equal(published[0].verified_terms, true);
 });
 
-test('quote choice groups use arrow navigation and one tab stop on web', () => {
+test('quote choice groups use arrows and one enabled tab stop on web', () => {
   const options = [{ value: 'same', label: 'Same service' }, { value: 'bundle', label: 'Bundled service' }];
   for (const platform of ['web', 'ios', 'android']) {
     const { screen } = deskUi('DeskChoice', { platform });
@@ -854,6 +854,9 @@ test('quote choice groups use arrow navigation and one tab stop on web', () => {
       assert.deepEqual(choices.map(({ tabIndex }) => tabIndex), platform === 'web'
         ? (value ? [-1, 0] : [0, -1]) : [undefined, undefined]);
       assert.deepEqual(choices.map(({ accessibilityState }) => accessibilityState.checked), [false, Boolean(value)]);
+      const disabled = screen({ label: 'Change in service', value, options, onChange: empty, disabled: true });
+      assert.deepEqual(disabled.tags.filter(({ props }) => props.accessibilityRole === 'radio').map(({ props }) => props.tabIndex),
+        platform === 'web' ? [-1, -1] : [undefined, undefined]);
     }
   }
 });

@@ -65,6 +65,16 @@ the credit entry available for date review.
 
 ### Current release candidate
 
+At `d06af960`, the isolated PostgreSQL 17 and PostgREST stack applied
+275 migrations and passed 39 ledger cases. A fictional private purchase
+had three matching category corrections. A second reader and an
+unrelated reader could neither see nor accept the suggestion. A save
+waited for a concurrent category rename and then rejected the outdated
+choice. A fresh choice saved successfully. Undo restored the original
+category. Neither action changed the three corrections. The deployment
+tests also rejected altered permissions and a modified check in the
+editor. These tests used fictional bank entries.
+
 At `07d7bd8f`, typechecking and 477 focused checks passed across sign-in,
 deletion, planning and recovery. The browser harness covered canceling
 Google sign-in, restoring focus and ignoring a delayed attempt after

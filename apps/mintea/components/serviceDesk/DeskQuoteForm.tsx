@@ -41,7 +41,7 @@ export function DeskChoice<Value extends string>({ label, value, options, onChan
           const checked = value === option.value;
           return (
             <Pressable key={option.value} accessibilityRole="radio" aria-checked={checked} disabled={disabled}
-              tabIndex={Platform.OS === 'web' ? (checked || (!value && index === 0) ? 0 : -1) : undefined}
+              tabIndex={Platform.OS === 'web' ? (!disabled && (checked || (!value && index === 0)) ? 0 : -1) : undefined}
               accessibilityState={{ checked, disabled: Boolean(disabled) }} onPress={() => onChange(option.value)}
               className={`min-h-11 max-w-full justify-center rounded-xl border px-3 py-2 ${focus} ${checked
                 ? 'border-mint-500 bg-mint-50 dark:border-mint-600 dark:bg-mint-950' : 'border-ink-200 dark:border-ink-800'}`}>

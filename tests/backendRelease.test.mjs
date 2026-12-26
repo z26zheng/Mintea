@@ -72,6 +72,8 @@ const plannedOutcomeRelease = '20261226173000';
 const plannedOutcomeMigration = 'supabase/migrations/20261226173000_check_planned_contribution_outcome.sql';
 const rateRelease = '20261226182000';
 const rateMigration = 'supabase/migrations/20261226182000_review_self_service_subscription_rate.sql';
+const suggestionRelease = '20261226193000';
+const suggestionMigration = 'supabase/migrations/20261226193000_review_private_purchase_suggestions.sql';
 const simplefinReceiptMigration = 'supabase/migrations/20261226130500_check_simplefin_import_receipt.sql';
 const simplefinReviewRpc = 'public.stage_simplefin_posting_reviews(uuid,uuid,uuid,text,uuid,text,jsonb)';
 const simplefinImportRpc = 'public.import_reviewed_simplefin_statement(uuid,text,jsonb,uuid,uuid,jsonb,uuid,integer[],integer[],integer[],integer[],uuid)';
@@ -182,7 +184,9 @@ const importRpcs = [
 const audienceStamp = 'public.transaction_edit_audience_stamp(uuid)';
 const reviewedRead = 'public.read_reviewed_transaction_edit_snapshot(uuid)';
 const reviewedEditWrite = 'public.save_reviewed_transaction_edit(uuid,timestamptz,text,uuid[],jsonb,timestamptz,boolean,boolean)';
-const editRpcs = [audienceStamp, reviewedRead, reviewedEditWrite];
+const suggestionRead = 'public.read_reviewed_category_suggestion(uuid,timestamptz)';
+const suggestionInternal = 'public.private_purchase_category_suggestion(uuid,timestamptz)';
+const editRpcs = [audienceStamp, reviewedRead, reviewedEditWrite, suggestionRead];
 const activityRpc = 'public.list_savings_contribution_activity(uuid,uuid,integer,uuid)';
 const activityV2Rpc = 'public.list_savings_contribution_activity_v2(uuid,uuid,integer,uuid)';
 const activeContributionsRpc = 'public.list_savings_contributions(uuid,uuid,integer,uuid)';
@@ -208,7 +212,7 @@ const activityTimestamp = 'public.activity_recorded_at(public.transactions)';
 const activityPurchase = 'public.activity_purchase_id(public.transactions)';
 
 test('web promotion verifies the exact schema and all client endpoints without sending a user session', async () => {
-  assert.equal(release, rateRelease);
+  assert.equal(release, suggestionRelease);
   const observed = [];
   const request = async (url, options) => {
     assert.equal(options.redirect, 'error');
@@ -421,7 +425,7 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
       assert.ok(args.at(-1).includes(mergeEnvironmentPreview));
       for (const marker of [playbookRelease, returnChecksRelease, recentMatchRelease, plannedUndoRelease, chargeReadRelease,
         savingsAttentionRelease, publicationRelease, simplefinPostingRelease, simplefinReceiptRelease, simplefinRecheckRelease,
-        simplefinLedgerLockRelease, versionedUndoRelease, scheduleReviewRelease, plannedOutcomeRelease, rateRelease]) {
+        simplefinLedgerLockRelease, versionedUndoRelease, scheduleReviewRelease, plannedOutcomeRelease, rateRelease, suggestionRelease]) {
         assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${marker}'`));
       }
       assert.ok(args.at(-1).includes('bill_concierge.revise_provider_scope()'));
@@ -934,7 +938,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         // New RPCs keep the prior contract until their release step confirms
         // the complete set and required permissions.
-        const expected = step >= plannedOutcomeRelease ? plannedOutcomeRelease
+        const expected = step >= rateRelease ? rateRelease
+          : step >= plannedOutcomeRelease ? plannedOutcomeRelease
           : step >= scheduleReviewRelease ? scheduleReviewRelease
           : step >= versionedUndoRelease ? versionedUndoRelease
           : step >= simplefinLedgerLockRelease ? simplefinLedgerLockRelease
@@ -1030,7 +1035,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           assert.deepEqual(await rows(db, releasedSchemaSql), [{
             contract: `${step}@${revision}`, released: true, bill_guard: true, deletion_guard: true, capture_guard: true,
             savings_guard: true, savings_plan_guard: false, savings_goal_scope_guard: false,
-            csv_guard: false, transaction_edit_guard: true, private_goal_correction_guard: false,
+            csv_guard: false, transaction_edit_guard: false, private_goal_correction_guard: false,
             private_bill_payment_guard: false, chronological_activity_guard: false, activity_search_guard: false, private_bridge_guard: false, simplefin_posting_guard: false, credit_review_guard: false, statement_import_guard: false, final_bill_charge_guard: false, plaid_exchange_guard: false,
             balance_history_export_guard: false, balance_coverage_guard: false, transaction_move_check_guard: false, service_consent_guard: false, subscription_rate_review_guard: false, receipt_upload_guard: false, savings_recovery_queue_guard: false, savings_attention_guard: false, plaid_merge_environment_guard: false,
           }]);
@@ -1049,7 +1054,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           assert.deepEqual(await rows(db, releasedSchemaSql), [{
             contract: `${step}@${revision}`, released: true, bill_guard: true, deletion_guard: true, capture_guard: true,
             savings_guard: true, savings_plan_guard: false, savings_goal_scope_guard: false,
-            csv_guard: false, transaction_edit_guard: true, private_goal_correction_guard: false,
+            csv_guard: false, transaction_edit_guard: false, private_goal_correction_guard: false,
             private_bill_payment_guard: false, chronological_activity_guard: false, activity_search_guard: false, private_bridge_guard: false, simplefin_posting_guard: false, credit_review_guard: false, statement_import_guard: false, final_bill_charge_guard: false, plaid_exchange_guard: false,
             balance_history_export_guard: false, balance_coverage_guard: false, transaction_move_check_guard: false, service_consent_guard: false, subscription_rate_review_guard: false, receipt_upload_guard: false, savings_recovery_queue_guard: false, savings_attention_guard: false, plaid_merge_environment_guard: false,
           }]);
@@ -1093,6 +1098,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           [versionedUndoRelease, scheduleReviewMigration, simplefinLedgerLockRelease],
           [scheduleReviewRelease, plannedOutcomeMigration, versionedUndoRelease],
           [plannedOutcomeRelease, rateMigration, scheduleReviewRelease],
+          [rateRelease, suggestionMigration, plannedOutcomeRelease],
         ];
         const upgrade = upgrades.find(([current]) => current === step);
         if (upgrade) {
@@ -1110,7 +1116,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           assert.equal(previous.service_consent_guard, step >= scheduleReviewRelease);
           assert.equal(previous.savings_goal_scope_guard, step >= recentMatchRelease);
           assert.equal(previous.private_goal_correction_guard, step >= plannedOutcomeRelease);
-          assert.equal(previous.subscription_rate_review_guard, false);
+          assert.equal(previous.subscription_rate_review_guard, step >= rateRelease);
+          assert.equal(previous.transaction_edit_guard, step >= suggestionRelease);
           assert.equal(previous.simplefin_posting_guard, step >= simplefinLedgerLockRelease);
           assert.equal(previous.savings_recovery_queue_guard, step >= savingsQueueRelease);
           assert.equal(previous.plaid_merge_environment_guard, step >= environmentMergeRelease);
@@ -1293,7 +1300,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           assert.deepEqual(await rows(db, releasedSchemaSql), [{
             contract: `${step}@${revision}`, released: true, bill_guard: true, deletion_guard: true, capture_guard: true,
             savings_guard: true, savings_plan_guard: false, savings_goal_scope_guard: false,
-            csv_guard: false, transaction_edit_guard: true, private_goal_correction_guard: false,
+            csv_guard: false, transaction_edit_guard: false, private_goal_correction_guard: false,
             private_bill_payment_guard: false, chronological_activity_guard: false, activity_search_guard: false, private_bridge_guard: false, simplefin_posting_guard: false, credit_review_guard: false, statement_import_guard: false, final_bill_charge_guard: false, plaid_exchange_guard: false,
             balance_history_export_guard: false, balance_coverage_guard: false, transaction_move_check_guard: false, service_consent_guard: false, subscription_rate_review_guard: false, receipt_upload_guard: false, savings_recovery_queue_guard: false, savings_attention_guard: false, plaid_merge_environment_guard: false,
           }]);
@@ -1707,6 +1714,24 @@ $$;
     }
     for (const drift of [
       "delete from supabase_migrations.schema_migrations where version = '20261224050000'",
+      `delete from supabase_migrations.schema_migrations where version = '${suggestionRelease}'`,
+      'alter table public.transaction_category_corrections disable row level security',
+      'grant select (user_id) on public.transaction_category_corrections to authenticated',
+      'grant insert on public.transaction_category_corrections to anon',
+      `alter function ${suggestionRead} security invoker`,
+      `grant execute on function ${suggestionRead} to authenticated with grant option`,
+      `alter function ${suggestionInternal} security definer`,
+      `grant execute on function ${suggestionInternal} to authenticated`,
+      `grant execute on function ${suggestionInternal} to service_role`,
+      `create function public.private_purchase_category_suggestion(text) returns text language sql as $$ select 'other' $$`,
+      `do $drift$ begin
+        execute replace(pg_get_functiondef('${suggestionInternal}'::regprocedure),
+          'count(distinct entry.date) >= 3', 'count(distinct entry.date) >= 1');
+      end; $drift$`,
+      `do $drift$ begin
+        execute replace(pg_get_functiondef('${reviewedEditWrite}'::regprocedure),
+          'suggestion.review_stamp = reviewed_suggestion.review_stamp', 'true');
+      end; $drift$`,
       ...editRpcs.flatMap((rpc) => [
         `drop function ${rpc}`,
         `revoke execute on function ${rpc} from authenticated`,
@@ -1731,6 +1756,7 @@ $$;
       try {
         await db.exec(drift);
         assert.deepEqual(await rows(db, releasedSchemaSql), [{ ...expectedSchema, transaction_edit_guard: false }], drift);
+        assert.deepEqual(await rows(db, ledgerReadySql), [], drift);
       } finally {
         await db.exec('rollback');
       }

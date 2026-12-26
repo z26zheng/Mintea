@@ -21,7 +21,7 @@ import { decimalFormAmount, formKeyboardDismissMode } from '../apps/mintea/lib/f
 import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
 import * as billAlertHandoff from '../apps/mintea/lib/billAlertHandoff.ts';
 import { withQueryDeadline, withRequestDeadline } from '../apps/mintea/lib/requestDeadline.ts';
-import { enterPickerResults, movePickerFocus } from '../apps/mintea/lib/choiceKeyboard.ts';
+import { activateChoiceWithSpace, enterPickerResults, moveInlineRadio, movePickerFocus, movePickerRadioFocus } from '../apps/mintea/lib/choiceKeyboard.ts';
 import * as webRecovery from '../apps/mintea/lib/webSignInRecovery.ts';
 import * as exitHistory from '../apps/mintea/lib/transactionEditorExit.ts';
 import * as modalRouteFocus from '../apps/mintea/lib/modalRouteFocus.ts';
@@ -113,6 +113,8 @@ function budgetView(name, overrides = {}, exportName = name, directory = budgetC
       View: pass, Pressable: button, Platform: { OS: 'web' }, Keyboard: { dismiss() {} },
       useWindowDimensions: () => dimensions },
     'expo-router': { useIsFocused: () => true, usePathname: () => '/budget' },
+    '../lib/choiceKeyboard': { moveInlineRadio },
+    '../../lib/choiceKeyboard': { enterPickerResults, moveInlineRadio, movePickerFocus, movePickerRadioFocus },
     '../../lib/billAlertHandoff': billAlertHandoff,
     '../../lib/transactionEditorExit': { guardEditorHistory: () => () => {} },
     './auth': { useAuth: () => ({ queryViewer: null }) },
@@ -2491,6 +2493,39 @@ test('web and native bill amount entry preserves a comma draft and rejects extra
   assert.match(web.fields.get('Expected amount').error, /up to two decimals/);
   change(web, '12,34');
   assert.deepEqual(saves, [1234, 1234]);
+});
+
+test('bill editing exposes one enabled tab stop for frequency, repeat day and payment type', () => {
+  const radioGroups = [];
+  const view = budgetView('BillEditor', {
+    'react-native': {
+      Text: pass, Platform: { OS: 'web' },
+      Pressable: pass,
+      View: (props) => {
+        if (props.accessibilityRole === 'radiogroup') radioGroups.push(props);
+        return props.children;
+      },
+    },
+    '@mintea/core': { isCalendarBillCadence, isValidIsoDate, parseMoney },
+    '../lib/formKeyboard': frenchKeyboard,
+    './AccountPicker': { AccountPicker: empty },
+    './budget/BudgetDialog': { BudgetDialog: pass },
+    './BillDateInput': { BillDateInput: empty },
+    './RecurringBills': { BILL_CADENCE_LABELS: { monthly: 'Monthly', yearly: 'Yearly' } },
+    './ui': { Button: empty, Field: empty, ErrorNotice: empty },
+  }, 'BillEditor', '../apps/mintea/components/');
+  const initial = { name: 'Internet', currency: 'USD', amount_cents: 2000, cadence: 'monthly', anchor_date: '2026-12-24' };
+  for (const saving of [false, true]) {
+    radioGroups.length = 0;
+    view.render({ initial, accounts: [], visible: true, today: '2026-12-21', saving });
+    assert.deepEqual(radioGroups.map((group) => group.accessibilityLabel), ['Frequency', 'Repeat on', 'Payment type']);
+    for (const group of radioGroups) {
+      const choices = group.children.map(({ props }) => props);
+      assert.equal(group.onKeyDown, moveInlineRadio);
+      assert.deepEqual(choices.map(({ tabIndex }) => tabIndex), saving ? [-1, -1] : [0, -1]);
+      assert.deepEqual(choices.map((choice) => choice['aria-checked']), [true, false]);
+    }
+  }
 });
 
 test('a visible bill draft warns on reload only while its original reader can access it', () => {
@@ -5513,6 +5548,43 @@ test('Budget month arrows cross the year boundary and the picker can return to t
   render('2026-12-01');
   view.buttons.get('Go to current month').onPress();
   assert.deepEqual(picks, ['2026-11-01', '2027-01-01', currentMonth]);
+});
+
+test('the compact Budget month picker focuses the selected month and browses until activation', () => {
+  const view = budgetView('BudgetMonthNavigation', { '../../lib/breakpoints': { useBreakpoint: () => ({ width: 320 }) },
+    '@mintea/core': budget });
+  const picks = [];
+  const props = { month: '2026-12-01', currentMonth: '2026-11-01', disabled: false, onPick: (month) => picks.push(month) };
+  view.render(props);
+  assert.equal(view.buttons.has('Previous month'), false);
+  [...view.buttons].find(([label]) => label.startsWith('Choose a month'))[1].onPress();
+  view.render(props);
+  const dialog = view.getDialog();
+  const current = [...view.buttons.values()].find(({ accessibilityState }) => accessibilityState?.checked);
+  assert.equal(dialog.focusTarget, current.ref);
+  const layout = dialog.children[0].props;
+  const groupProps = layout.children[1].props;
+  assert.equal(layout.onKeyDownCapture, enterPickerResults);
+  assert.equal(groupProps.onKeyDown, movePickerRadioFocus);
+
+  const ownerDocument = {};
+  const group = { querySelectorAll: () => months };
+  const months = groupProps.children.map(({ props }) => ({
+    tagName: 'DIV', ownerDocument, closest: (selector) => selector === '[role="radiogroup"]' ? group : null,
+    getAttribute: (name) => name === 'role' ? 'radio' : null,
+    focus() { ownerDocument.activeElement = this; }, click: props.onPress,
+  }));
+  const key = (value, target = ownerDocument.activeElement) => ({ key: value, nativeEvent: {}, currentTarget: group, target,
+    preventDefault() { this.defaultPrevented = true; } });
+  months[11].focus();
+  groupProps.onKeyDown(key('ArrowRight'));
+  assert.equal(ownerDocument.activeElement, months[0]);
+  layout.onKeyDownCapture(key('ArrowUp', { tagName: 'INPUT', closest: () => null }));
+  assert.equal(ownerDocument.activeElement, months[11]);
+  groupProps.onKeyDown(key('Home'));
+  assert.deepEqual(picks, []);
+  activateChoiceWithSpace(key(' '));
+  assert.deepEqual(picks, ['2026-01-01']);
 });
 
 test('a covered private draft remains registered, hides its balance, and resumes with the same input', () => {

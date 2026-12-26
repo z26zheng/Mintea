@@ -10,7 +10,7 @@ import * as webRecovery from '../apps/mintea/lib/webSignInRecovery.ts';
 import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
 import { createTransactionMoveRecovery, verifiedTransactionMoveRecovery } from '../apps/mintea/lib/accountAccess.ts';
 import * as formKeyboard from '../apps/mintea/lib/formKeyboard.ts';
-import { createModalRouteFocus } from '../apps/mintea/lib/modalRouteFocus.ts';
+import { createModalRouteFocus, focusReturnedControl } from '../apps/mintea/lib/modalRouteFocus.ts';
 import { isValidIsoDate } from '../packages/core/src/domain/dates.ts';
 import * as accounts from '../packages/core/src/domain/manualAccounts.ts';
 import * as editor from '../packages/core/src/domain/transactionEditor.ts';
@@ -51,8 +51,31 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
   const keyboardDismissed = [];
   const focusedControls = [];
   const webControls = new Map();
-  const webDocument = { body: {}, getElementById: (key) => webControls.get(key) };
+  const webEvents = new Map();
+  const webDocument = { body: {}, documentElement: {}, visibilityState: 'visible', getElementById: (key) => webControls.get(key),
+    querySelectorAll: () => [], addEventListener(type, listener) {
+      if (!webEvents.has(type)) webEvents.set(type, new Set());
+      webEvents.get(type).add(listener);
+    }, removeEventListener(type, listener) { webEvents.get(type)?.delete(listener); } };
+  function webEvent(type, target) {
+    for (const listener of webEvents.get(type) ?? []) listener({ target });
+  }
+  function moveWebFocus(control) {
+    webDocument.activeElement = control;
+    webEvent('focusin', control);
+  }
+  class WebControl {
+    ownerDocument = webDocument;
+    isConnected = true;
+    closest(selector) { return this.disabled && selector.includes(':disabled') ? this : null; }
+    getClientRects() { return [{}]; }
+    focus() { focusedControls.push(this); moveWebFocus(this); }
+    scrollIntoView() { this.scrolled = true; }
+  }
+  webDocument.defaultView = { HTMLElement: WebControl, getComputedStyle: () => ({ visibility: 'visible' }) };
   webDocument.activeElement = webDocument.body;
+  const frames = new Map();
+  let frameId = 0;
   let elapsed = 0;
   const blurListeners = new Set();
   const mutations = [];
@@ -182,7 +205,10 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
     '@tanstack/react-query': {
       onlineManager: { isOnline: () => !bank.offline },
       useQuery: (options) => { const { queryKey } = options;
-        if (queryKey[1] === 'category-suggestion') return { data: saveCheck.suggestion, isSuccess: true };
+        if (queryKey[1] === 'category-suggestion') {
+          saveCheck.suggestionEnabled = options.enabled;
+          return { data: saveCheck.suggestion, isSuccess: true, ...saveCheck.suggestionRead };
+        }
         if (queryKey[1] === 'editor') {
           editorQuery = options.queryFn;
           return editorResult();
@@ -214,10 +240,13 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
       useQueryClient: () => ({
         getQueryState: (key) => {
           const editor = key[1] === 'editor';
-          const state = moveRead[editor ? 'editor' : key[0]];
-          const data = key[0] === 'accounts' ? accountRows : key[0] === 'transaction-move-preview' ? targets : latest;
+          const suggestion = key[1] === 'category-suggestion';
+          const category = key[0] === 'categories';
+          const state = suggestion ? saveCheck.suggestionRead : category ? categoryStatus : moveRead[editor ? 'editor' : key[0]];
+          const data = suggestion ? saveCheck.suggestion : category ? categoryGroups.flatMap(({ categories }) => categories)
+            : key[0] === 'accounts' ? accountRows : key[0] === 'transaction-move-preview' ? targets : latest;
           return { status: state?.isError || (editor && unavailable) ? 'error' : 'success',
-            fetchStatus: state?.isPaused ? 'paused' : state?.isFetching ? 'fetching' : 'idle', data };
+            fetchStatus: state?.isPaused ? 'paused' : state?.isFetching ? 'fetching' : 'idle', data, isInvalidated: state?.isInvalidated };
         },
         getQueryData: (key) => key[0] === 'accounts' ? accountRows : latest, cancelQueries: async ({ queryKey }) => {
           saveCheck.canceled = (saveCheck.canceled ?? 0) + 1;
@@ -240,13 +269,17 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
           reset() { mutations[index] = {}; },
           mutate(request) {
             saves.push(request);
+            if (saveCheck.deferFocus) mutations[index] = { isPending: true };
             saveRequest = async ({ error, committed = !error, savedFields } = {}) => {
               if (committed) latest = { ...latest, transaction: { ...latest.transaction, ...request.patch,
                 ...savedFields, updated_at: `edited-${saves.length}` } };
               if (error) {
                 mutations[index] = { error };
                 await options.onError?.(error, request);
-              } else await options.onSuccess(latest, request);
+              } else {
+                await options.onSuccess(latest, request);
+                if (saveCheck.deferFocus) mutations[index] = { isPending: false };
+              }
               options.onSettled();
             };
           },
@@ -384,7 +417,8 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
     '../../lib/webSignInRecovery': webRecovery,
     '../../lib/nativeTabIntent': nativeTabIntent,
     '../../lib/formKeyboard': formKeyboard,
-    '../../components/transactionPresentation': { transactionCategoryLabel: () => 'Uncategorized' },
+    '../../lib/modalRouteFocus': { focusReturnedControl },
+    '../../components/transactionPresentation': { transactionCategoryLabel: (id, name) => id ? name ?? 'Category unavailable' : 'Uncategorized' },
   };
   const components = new Proxy({}, { get: (_, name) => name });
   const readerFocus = new URL('../apps/mintea/lib/useEvidenceFocus.ts', import.meta.url);
@@ -402,7 +436,12 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
   const resolve = (id) => modules[id] ?? components;
   const startTimer = (callback) => { timers.add(callback); return callback; };
   const stopTimer = (callback) => timers.delete(callback);
-  const nextFrame = (callback) => { callback(); return 1; };
+  const nextFrame = (callback) => {
+    if (!saveCheck.deferFocus) { callback(); return 1; }
+    frames.set(++frameId, callback);
+    return frameId;
+  };
+  const cancelFrame = (id) => frames.delete(id);
   new Function('require', 'exports', 'setTimeout', 'requestAnimationFrame', 'cancelAnimationFrame', 'document', 'performance', focusSource)(
     resolve, evidence, startTimer, nextFrame, () => {}, webDocument, { now: () => elapsed },
   );
@@ -416,8 +455,8 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
     history: { state: null }, location: { pathname: '/transaction/transaction' }, addEventListener() {}, removeEventListener() {},
     navigation: Object.assign(new EventTarget(), { currentEntry: { index: 4 } }),
   } : undefined;
-  new Function('require', 'exports', 'setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame', 'window', outputText)(
-    resolve, exports, startTimer, stopTimer, nextFrame, () => {}, browser,
+  new Function('require', 'exports', 'setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame', 'window', 'document', outputText)(
+    resolve, exports, startTimer, stopTimer, nextFrame, cancelFrame, browser, webDocument,
   );
   return {
     dispatched,
@@ -439,6 +478,8 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
     dismissed,
     keyboardDismissed,
     focusedControls,
+    webDocument, webEvent, moveWebFocus, webControl: () => new WebControl(),
+    paint() { for (const [id, callback] of [...frames]) { frames.delete(id); callback(); } },
     webControls,
     advanceClock(milliseconds) { elapsed += milliseconds; },
     accountRows,
@@ -488,11 +529,11 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
       hook = 0;
       return exports.default();
     },
-    render() {
+    render({ id = initial.transaction.id } = {}) {
       hook = 0;
       mutationIndex = 0;
       commit = [];
-      const tree = exports.TransactionDetail({ id: initial.transaction.id, focus: params.focus, activityEdit });
+      const tree = exports.TransactionDetail({ id, focus: params.focus, activityEdit });
       for (const effect of commit) effect();
       const nodes = [];
       function walk(value) {
@@ -607,6 +648,97 @@ test('a delayed edit save uses the motion preference at completion', async () =>
   screen.render();
   await save;
   assert.deepEqual(scrolls, [{ y: 0, animated: false }]);
+});
+
+function amountSaveForFocus(platform = 'web') {
+  const screen = transactionScreen({ platform, width: 320, saveCheck: { deferFocus: true }, record: { amount_cents: -900 } });
+  screen.render();
+  screen.render()('Field', 'Amount (USD)').onChangeText('9.50');
+  const header = screen.render()('TransactionFormHeader');
+  const opener = screen.webControl();
+  header.saveRef.current = opener;
+  return { screen, header, opener };
+}
+
+test('settled Save and Undo focus their confirmation at small widths on web, iOS and Android', async () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const { screen, header, opener } = amountSaveForFocus(platform);
+    screen.moveWebFocus(opener);
+    header.onSave();
+    assert.deepEqual(screen.saves[0].patch, { amount_cents: -950 });
+    assert.equal(screen.render()('TransactionFormHeader').busy, true);
+    screen.paint();
+    assert.deepEqual(screen.focusedControls, []);
+    // The browser can drop focus as soon as Save becomes disabled.
+    if (platform === 'web') screen.moveWebFocus(screen.webDocument.body);
+    await screen.finishSave();
+    let view = screen.render();
+    const saved = screen.webControl();
+    view('Text', ({ children }) => children === 'Transaction saved.').ref.current = saved;
+    screen.paint();
+    assert.deepEqual(screen.focusedControls, [saved], platform);
+
+    const undo = view('Button', 'Undo last save');
+    const undoOpener = screen.webControl();
+    undo.ref.current = undoOpener;
+    screen.moveWebFocus(undoOpener);
+    undo.onPress();
+    assert.equal(screen.saves[1].patch.amount_cents, -900);
+    await screen.finishSave();
+    // Some browsers keep an inactive control focused until the editor replaces it.
+    undoOpener.disabled = true;
+    view = screen.render();
+    const restored = screen.webControl();
+    view('Text', ({ children }) => children === 'Previous transaction values restored.').ref.current = restored;
+    screen.paint();
+    assert.deepEqual(screen.focusedControls, [saved, restored], platform);
+    assert.equal(view('Button', 'Undo last save'), undefined);
+    assert.equal(view('Field', 'Amount (USD)').value, '9.00');
+    assert.deepEqual(screen.replaced, []);
+  }
+});
+
+test('shortcut Save preserves its field and a resumed interaction cancels pending focus', async () => {
+  for (const interruption of ['shortcut', 'focus changed', 'wheel', 'hidden', 'blur', 'session', 'reader revision', 'transaction', 'stale result', 'new draft']) {
+    const { screen, header, opener } = amountSaveForFocus();
+    const input = screen.webControl();
+    screen.moveWebFocus(interruption === 'shortcut' ? input : opener);
+    header.onSave();
+    if (interruption === 'focus changed') screen.moveWebFocus(input);
+    if (interruption === 'wheel') screen.webEvent('wheel', opener);
+    if (interruption === 'hidden') screen.webEvent('visibilitychange', screen.webDocument);
+    if (interruption === 'blur') { screen.setFocused(false); screen.setFocused(true); }
+    if (interruption === 'session') screen.setSessionCurrent(false);
+    if (interruption === 'reader revision') screen.setEditAccess({ revision: 4 });
+    if (interruption === 'transaction') screen.render({ id: 'different-transaction' });
+    await screen.finishSave();
+    if (interruption === 'stale result') screen.receiveRevision({ updated_at: 'different-write' });
+    if (interruption === 'new draft') screen.render()('Field', 'Description').onChangeText('Another edit');
+    const status = screen.render()('Text', ({ children }) => children === 'Transaction saved.');
+    if (status) status.ref.current = screen.webControl();
+    if (interruption !== 'shortcut') screen.moveWebFocus(screen.webDocument.body);
+    screen.paint();
+    assert.deepEqual(screen.focusedControls, [], interruption);
+    if (interruption === 'shortcut') assert.equal(screen.webDocument.activeElement, input);
+  }
+});
+
+test('a failed Save focuses the current recovery control when the editor still owns focus', async () => {
+  for (const failure of ['stale', 'ambiguous', 'resumed']) {
+    const { screen, header, opener } = amountSaveForFocus();
+    screen.moveWebFocus(opener);
+    header.onSave();
+    if (failure === 'resumed') screen.moveWebFocus(screen.webControl());
+    else screen.moveWebFocus(screen.webDocument.body);
+    await screen.finishSave({ error: Object.assign(new Error('Could not save'), failure === 'stale' ? { code: '40001' } : {}) });
+    const view = screen.render();
+    const control = screen.webControl();
+    if (failure === 'stale') view('Button', 'Review latest changes').ref.current = control;
+    else view('ModalHeader', ({ title }) => title === 'Check this transaction').titleRef.current = control;
+    screen.paint();
+    assert.deepEqual(screen.focusedControls, failure === 'resumed' ? [] : [control], failure);
+    assert.equal(view('Text', ({ children }) => children === 'Transaction saved.'), undefined);
+  }
 });
 
 test('a manual correction returns the confirmed edit and its inverse to Activity', async () => {
@@ -997,17 +1129,151 @@ test('stopping a read after an uncertain write preserves the check without enabl
   assert.equal(screen.saves.length, 1);
 });
 
+const reviewCategory = { id: 'food', name: 'Food', household_id: 'home', updated_at: '2026-12-21T00:00:00Z' };
+const plaidSuggestion = { category_id: reviewCategory.id, category_name: reviewCategory.name, category_updated_at: reviewCategory.updated_at,
+  correction_count: 3, source: 'plaid', review_stamp: 'b'.repeat(64) };
+const eligibleForSuggestion = { household_id: 'home', plaid_transaction_id: 'purchase', merchant_id: 'market',
+  original_description: 'Card charge', needs_review: true };
+
+function suggestionScreen(overrides = {}) {
+  return transactionScreen({ record: eligibleForSuggestion, categoryGroups: [{ categories: [reviewCategory] }],
+    bank: { account: { household_id: 'home' } }, saveCheck: { suggestion: plaidSuggestion }, ...overrides });
+}
+
+test('a reviewed suggestion remains an explicit category-only save and Undo discards the proof', async () => {
+  const screen = suggestionScreen();
+  screen.render();
+  screen.render()('Button', 'Use suggested category').onPress();
+  assert.equal(screen.saves.length, 0);
+  const draft = screen.render();
+  assert.equal(draft('EditorChoice', 'Category').value, 'Food');
+  draft('TransactionFormHeader').onSave();
+  assert.deepEqual(screen.saves[0].patch, { category_id: 'food', category_suggestion_count: 3,
+    category_suggestion_stamp: plaidSuggestion.review_stamp });
+  await screen.finishSave();
+  screen.render()('Button', 'Undo last save').onPress();
+  assert.deepEqual(screen.saves[1].patch, { category_id: null, category_overridden: undefined });
+  assert.equal(screen.saves[1].reverse, true);
+});
+
+test('choosing a suggestion moves focus to Category without interrupting another selection', () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const screen = suggestionScreen({ platform, saveCheck: { suggestion: plaidSuggestion, deferFocus: true } });
+    screen.render();
+    const before = screen.render();
+    const category = screen.webControl();
+    before('EditorChoice', 'Category').buttonRef.current = category;
+    screen.moveWebFocus(screen.webControl());
+    before('Button', 'Use suggested category').onPress();
+    assert.equal(screen.render()('EditorChoice', 'Category').value, 'Food');
+    screen.paint();
+    assert.deepEqual(screen.focusedControls, [category], platform);
+  }
+
+  const screen = suggestionScreen({ platform: 'web', saveCheck: { suggestion: plaidSuggestion, deferFocus: true } });
+  screen.render();
+  const before = screen.render();
+  before('EditorChoice', 'Category').buttonRef.current = screen.webControl();
+  screen.moveWebFocus(screen.webControl());
+  before('Button', 'Use suggested category').onPress();
+  screen.render();
+  const other = screen.webControl();
+  screen.moveWebFocus(other);
+  screen.paint();
+  assert.equal(screen.webDocument.activeElement, other);
+  assert.deepEqual(screen.focusedControls, []);
+});
+
+test('suggestions stay out of manual, stale, conflicting, and unverified views', () => {
+  for (const overrides of [
+    { record: { ...eligibleForSuggestion, plaid_transaction_id: null } },
+    { visibility: 'family' },
+    { saveCheck: { suggestion: null } },
+    { saveCheck: { suggestion: { ...plaidSuggestion, source: 'apple-card' } } },
+    { categoryGroups: [{ categories: [{ ...reviewCategory, updated_at: 'different revision' }] }] },
+    { categoryGroups: [{ categories: [{ ...reviewCategory, name: 'Renamed' }] }] },
+    { categoryStatus: { isFetching: true } },
+    { moveRead: { accounts: { isFetching: true } } },
+  ]) {
+    const saveCheck = overrides.saveCheck ?? { suggestion: plaidSuggestion };
+    const screen = suggestionScreen({ ...overrides, saveCheck });
+    screen.render();
+    assert.equal(screen.render()('Button', 'Use suggested category'), undefined);
+    if (overrides.record || overrides.visibility) assert.equal(saveCheck.suggestionEnabled, false);
+  }
+  const account = suggestionScreen();
+  account.render();
+  const stale = account.render()('Button', 'Use suggested category');
+  account.accountRows[0].updated_at = 'different account revision';
+  stale.onPress();
+  assert.equal(account.render()('EditorChoice', 'Category').value, 'Uncategorized');
+  const draft = suggestionScreen();
+  draft.render();
+  const before = draft.render();
+  before('Field', 'Memo').onChangeText('Keep my draft');
+  assert.equal(draft.render()('Button', 'Use suggested category'), undefined);
+  before('Button', 'Use suggested category').onPress();
+  assert.equal(draft.render()('EditorChoice', 'Category').value, 'Uncategorized');
+  const changedAccess = suggestionScreen();
+  changedAccess.render();
+  changedAccess.render()('Button', 'Use suggested category').onPress();
+  const oldSave = changedAccess.render()('TransactionFormHeader');
+  changedAccess.setEditAccess({ status: 'unavailable', revision: 4 });
+  oldSave.onSave();
+  assert.equal(changedAccess.saves.length, 0);
+});
+
+test('a pending evidence refresh cannot submit the old suggestion and a changed stamp preserves the memo', () => {
+  const saveCheck = { suggestion: plaidSuggestion, suggestionRead: {} };
+  const screen = suggestionScreen({ saveCheck });
+  screen.render();
+  screen.render()('Button', 'Use suggested category').onPress();
+  screen.render()('Field', 'Memo').onChangeText('Keep my draft');
+  const staleSave = screen.render()('TransactionFormHeader');
+  saveCheck.suggestionRead.isFetching = true;
+  staleSave.onSave();
+  assert.equal(screen.saves.length, 0);
+  let view = screen.render();
+  assert.equal(view('TransactionFormHeader').disabled, true);
+  assert.equal(view('EditorChoice', 'Category').value, 'Uncategorized');
+  saveCheck.suggestion = { ...plaidSuggestion, review_stamp: 'c'.repeat(64) };
+  saveCheck.suggestionRead.isFetching = false;
+  screen.render();
+  view = screen.render();
+  assert.equal(view('Field', 'Memo').value, 'Keep my draft');
+  assert.equal(view('EditorChoice', 'Category').value, 'Uncategorized');
+  view('TransactionFormHeader').onSave();
+  assert.deepEqual(screen.saves[0].patch, { notes: 'Keep my draft' });
+});
+
+test('a transaction refresh blocks an already rendered suggestion and its Save', () => {
+  for (const state of [{ isFetching: true }, { isInvalidated: true }]) {
+    const moveRead = { editor: {} };
+    const screen = suggestionScreen({ moveRead });
+    screen.render();
+    const apply = screen.render()('Button', 'Use suggested category');
+    moveRead.editor = state;
+    apply.onPress();
+    moveRead.editor = {};
+    const found = screen.render();
+    assert.equal(found('EditorChoice', 'Category').value, 'Uncategorized');
+
+    found('Button', 'Use suggested category').onPress();
+    const save = screen.render()('TransactionFormHeader');
+    moveRead.editor = state;
+    save.onSave();
+    assert.equal(screen.saves.length, 0);
+  }
+});
+
 test('a stale category suggestion retires even when the edited row did not change', async () => {
-  const screen = transactionScreen({
-    record: { plaid_transaction_id: 'purchase', merchant_id: 'market', original_description: 'Card charge', needs_review: true },
-    categoryGroups: [{ categories: [{ id: 'food', name: 'Food' }] }],
-    saveCheck: { suggestion: { category_id: 'food', correction_count: 3 } },
-  });
+  const screen = suggestionScreen();
   screen.render();
   screen.render()('Button', 'Use suggested category').onPress();
   screen.render()('Field', 'Memo').onChangeText('Travel receipt');
   screen.render()('TransactionFormHeader').onSave();
   assert.equal(screen.saves[0].patch.category_suggestion_count, 3);
+  assert.equal(screen.saves[0].patch.category_suggestion_stamp, plaidSuggestion.review_stamp);
   await screen.finishSave({ error: Object.assign(new Error('Category evidence changed'), { code: '40001' }) });
   const view = await reviewLatestDraft(screen);
   assert.equal(view('Field', 'Memo').value, 'Travel receipt');

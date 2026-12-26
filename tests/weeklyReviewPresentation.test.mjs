@@ -200,7 +200,7 @@ test('Weekly review puts the Reports action beside the current dates and keeps p
     'react-native': { Pressable: 'Pressable', Text: 'Text', View: 'View' },
     '@mintea/core': { formatFullDate: (value) => value, formatShortDate: (value) => value.slice(5),
       formatMoney: (cents, { currency }) => `${currency} ${(cents / 100).toFixed(2)}` },
-    '../../lib/theme': {}, '../overview/MonthlyCards': { LeafContours: 'LeafContours' },
+    '../../lib/theme': {}, '../../lib/useInlineFocus': {}, '../overview/MonthlyCards': { LeafContours: 'LeafContours' },
     '../SpendingTransactions': {}, '../ui': { DecorativeIcon: 'DecorativeIcon' },
   });
   const invoked = [];
@@ -240,7 +240,7 @@ test('weekly bills labels unsettled charges separately and opens the chosen occu
     'react-native': { Pressable: 'Pressable', Text: 'Text', View: 'View' },
     '@mintea/core': { formatFullDate: (value) => value, formatShortDate: (value) => value,
       formatMoney: (cents, { currency }) => `${currency} ${(cents / 100).toFixed(2)}` },
-    '../../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../../lib/theme': { useTheme: () => ({ colors: {} }) }, '../../lib/useInlineFocus': { useInlineFocus: () => ({ target() {} }) },
     '../overview/MonthlyCards': {},
     '../SpendingTransactions': {},
     '../ui': { Button: 'Button', Card: 'Card', IconBadge: 'IconBadge', Money: 'Money' },
@@ -254,6 +254,73 @@ test('weekly bills labels unsettled charges separately and opens the chosen occu
   assert.equal(charge.accessibilityLabel, 'Review Streaming on 2026-12-23, Possible payment, scheduled CAD 15.00');
   charge.onPress();
   assert.deepEqual(opened, [event]);
+});
+
+test('showing more weekly bills moves focus to the first added occurrence, including on the last page', () => {
+  for (const os of ['web', 'ios']) {
+    const events = Array.from({ length: 11 }, (_, index) => ({
+      bill: { id: `bill-${index + 1}`, name: `Bill ${index + 1}` },
+      date: '2026-12-23', nominalDate: '2026-12-23', amountCents: 1000,
+    }));
+    const slots = [];
+    let index = 0;
+    let effects = [];
+    const focused = [];
+    const opened = [];
+    const document = { body: {}, visibilityState: 'visible', activeElement: null };
+    const node = (type, props) => ({ type, props });
+    const react = {
+      useState(initial) {
+        const slot = index++;
+        slots[slot] ??= initial;
+        return [slots[slot], (next) => { slots[slot] = typeof next === 'function' ? next(slots[slot]) : next; }];
+      },
+      useRef: (current) => slots[index++] ??= { current },
+      useCallback: (callback) => callback,
+      useEffect: (effect) => effects.push(effect),
+    };
+    const native = {
+      Platform: { OS: os }, Pressable: 'Pressable', Text: 'Text', View: 'View',
+      AccessibilityInfo: { sendAccessibilityEvent: (control, event) => focused.push([control.label, event]) },
+    };
+    const inlineFocus = load('../../lib/useInlineFocus.ts', { react, 'react-native': native }, { document });
+    const { UpcomingBills } = load('WeeklyReviewCards.tsx', {
+      react, 'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' }, 'react-native': native,
+      '@mintea/core': { formatFullDate: (value) => value, formatShortDate: (value) => value, formatMoney: () => '$10.00' },
+      '../../lib/useInlineFocus': inlineFocus, '../../lib/theme': {}, '../overview/MonthlyCards': {}, '../SpendingTransactions': {},
+      '../ui': { Button: 'Button', Card: 'Card', IconBadge: 'IconBadge', Money: 'Money' },
+    });
+    function render() {
+      index = 0;
+      effects = [];
+      const nodes = elements(UpcomingBills({ model: { events, trackedCents: 0, possibleCents: 0, estimatedCents: 11000 },
+        range: dates.upcoming, currency: 'USD', openBills: (event) => opened.push(event) }));
+      const rows = nodes.filter(({ type }) => type === 'Pressable').map(({ props }) => {
+        const label = props.accessibilityLabel;
+        props.ref?.({ label, focus: () => focused.push([label, 'focus']) });
+        return props;
+      });
+      effects.forEach((effect) => effect());
+      return { rows, more: nodes.find(({ props }) => props.label?.startsWith('Show '))?.props };
+    }
+    let page = render();
+    assert.equal(page.rows.length, 5);
+    assert.deepEqual(focused, []);
+    document.activeElement = { label: page.more.label };
+    page.more.onPress();
+    page = render();
+    assert.equal(page.rows.length, 10);
+    assert.deepEqual(focused, [[page.rows[5].accessibilityLabel, 'focus']], os);
+    document.activeElement = { label: page.more.label };
+    page.more.onPress();
+    document.activeElement = document.body;
+    page = render();
+    assert.equal(page.rows.length, 11);
+    assert.equal(page.more, undefined);
+    assert.deepEqual(focused.at(-1), [page.rows[10].accessibilityLabel, 'focus'], os);
+    page.rows[10].onPress();
+    assert.deepEqual(opened, [events[10]]);
+  }
 });
 
 test('largest movements registers the exact split evidence row and a native fallback heading', () => {
@@ -275,7 +342,7 @@ test('largest movements registers the exact split evidence row and a native fall
   });
   const { MajorMovements } = load('WeeklyReviewCards.tsx', {
     ...modules,
-    '../../lib/theme': {},
+    '../../lib/theme': {}, '../../lib/useInlineFocus': {},
     '../overview/MonthlyCards': {},
     '../SpendingTransactions': { SpendingTransactions },
     '../ui': { Card: 'Card' },

@@ -3,6 +3,7 @@ import { resolveObjectURL } from 'node:buffer';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
+import { moveInlineRadio } from '../apps/mintea/lib/choiceKeyboard.ts';
 import * as creditAccess from '../apps/mintea/lib/creditAccess.ts';
 import * as journalDomain from '../packages/core/src/domain/creditJournal.ts';
 import { tryToIsoDateInTimeZone } from '../packages/core/src/domain/dates.ts';
@@ -243,6 +244,30 @@ test('report edits keep their reviewed revision and require a new confirmation a
   assert.deepEqual(screen.requests[1], ['set_credit_review_date', {
     p_viewer: 'reader', p_bureau: 'Equifax', p_reviewed_on: '2024-02-29', p_expected_revision: 2,
   }]);
+});
+
+test('credit option groups have one tab stop only while enabled on web', () => {
+  const node = (type, props) => ({ type, props });
+  const options = [{ id: 'weekly', name: 'Weekly' }, { id: 'monthly', name: 'Monthly' }];
+  for (const platform of ['web', 'ios']) {
+    const { CreditOptions } = load('../apps/mintea/components/credit/CreditParts.tsx', {
+      react: {}, 'react/jsx-runtime': { jsx: node, jsxs: node },
+      'react-native': { Platform: { OS: platform }, Pressable: 'Pressable', Text: 'Text', View: 'View' },
+      'react-native-svg': {}, 'expo-router': {}, '@mintea/core': {},
+      '../../lib/choiceKeyboard': { moveInlineRadio }, '../../lib/useMotionAllowed': {}, '../ui': {},
+    });
+    for (const current of [null, 'monthly']) {
+      for (const disabled of [false, true]) {
+        const picker = CreditOptions({ label: 'Credit reminder', options, current, disabled, change() {} });
+        const group = findProps(picker, ({ props }) => props.accessibilityRole === 'radiogroup');
+        const choices = group.children.map(({ props }) => props);
+        assert.equal(group.onKeyDown, platform === 'web' ? moveInlineRadio : undefined);
+        assert.deepEqual(choices.map(({ tabIndex }) => tabIndex), platform === 'ios' ? [undefined, undefined]
+          : disabled ? [-1, -1] : current ? [-1, 0] : [0, -1]);
+        assert.deepEqual(choices.map((choice) => choice['aria-checked']), [false, current === 'monthly']);
+      }
+    }
+  }
 });
 
 test('the official report link names its public destination and leaves journal data private', () => {

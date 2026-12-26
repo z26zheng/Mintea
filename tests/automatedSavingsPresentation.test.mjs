@@ -696,14 +696,21 @@ test('preview and activation release the dialog when their transports stall', as
 
 test('large text on a phone stacks dates and amounts, and Goals checking/frequency radios have one keyboard entry', () => {
   const screen = harness('AutomatedSavingsSchedule', 390, 1.8);
-  const render = screen('SavingsScheduleEditor', {
+  const props = {
     setup, draft: { sourceId: 'one', amount: '5.00', reserve: '25.00', cap: '10.00', cadence: 'weekly',
       startOn: '2027-01-02', endOn: '2027-02-02' },
     setDraft: empty, attempted: false, busy: false, disabled: false, submit: empty,
-  });
+  };
+  const render = screen('SavingsScheduleEditor', props);
   assert.equal(render('DateInput', 'First transfer').parent.props.className, 'min-w-0');
   assert.equal(render('DateInput', 'End date').parent.props.className, 'min-w-0');
   assert.equal(render('MoneyField', 'Amount per transfer').parent.props.className, 'gap-3');
   assert.equal(render('View', 'Checking account').props.onKeyDown.name, 'moveInlineRadio');
   assert.equal(render('View', 'Transfer frequency').props.onKeyDown.name, 'moveInlineRadio');
+  for (const group of ['Checking account', 'Transfer frequency']) {
+    const radios = (find) => find('View', group).props.children;
+    assert.equal(radios(render).filter(({ props }) => props.tabIndex === 0).length, 1);
+    const busy = screen('SavingsScheduleEditor', { ...props, busy: true });
+    assert.ok(radios(busy).every(({ props }) => props.tabIndex === -1 && props.disabled));
+  }
 });

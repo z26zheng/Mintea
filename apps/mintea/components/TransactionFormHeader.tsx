@@ -1,13 +1,13 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useRef, useState, type Ref } from 'react';
 import { useFocusEffect } from 'expo-router';
 import { Platform, Pressable, Text, useWindowDimensions, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useTheme } from '../lib/theme';
 import { Button } from './ui';
 
-export function TransactionFormHeader({ title, subtitle, label, disabled, busy, locked, onClose, onSave, shortcutEnabled = true }: {
+export function TransactionFormHeader({ title, subtitle, label, disabled, busy, locked, onClose, onSave, saveRef, shortcutEnabled = true }: {
   title: string; subtitle?: string; label: string; disabled?: boolean; busy?: boolean; locked?: boolean;
-  onClose: () => void; onSave: () => void; shortcutEnabled?: boolean;
+  onClose: () => void; onSave: () => void; saveRef?: Ref<View>; shortcutEnabled?: boolean;
 }) {
   const { colors } = useTheme();
   const { width, fontScale } = useWindowDimensions();
@@ -58,7 +58,7 @@ export function TransactionFormHeader({ title, subtitle, label, disabled, busy, 
         {subtitle ? <Text className="text-xs text-ink-600 dark:text-ink-400 sm:text-sm">{subtitle}</Text> : null}
       </View>
       <View className={stacked ? 'w-full items-end' : 'max-w-[45%] shrink-0'}>
-        <Button label={label} disabled={disabled || busy || locked} loading={busy} onPress={onSave}
+        <Button ref={saveRef} label={label} disabled={disabled || busy || locked} loading={busy} onPress={onSave}
           className={stacked ? '!px-[12px] !py-[6px] web:!min-h-[44px]' : undefined} />
       </View>
     </View>

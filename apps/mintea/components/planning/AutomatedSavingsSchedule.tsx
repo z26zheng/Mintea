@@ -128,7 +128,7 @@ export function SavingsScheduleEditor({ setup, draft, setDraft, attempted, busy,
             const selected = draft.sourceId === id;
             return (
               <Pressable key={id} accessibilityRole="radio" accessibilityState={{ checked: selected, disabled: !editable }} aria-checked={selected}
-                tabIndex={Platform.OS === 'web' ? (selected || (!source && index === 0) ? 0 : -1) : undefined}
+                tabIndex={Platform.OS === 'web' ? (editable && (selected || (!source && index === 0)) ? 0 : -1) : undefined}
                 disabled={!editable} onPress={() => update({ sourceId: id })}
                 className={`${fieldButton} ${optionSurface(selected)} flex-row items-center gap-2`}>
                 <DecorativeIcon name={selected ? 'radio-button-on' : 'radio-button-off'} size={18} color={selected ? colors.accent : colors.textMuted} />
@@ -164,7 +164,7 @@ export function SavingsScheduleEditor({ setup, draft, setDraft, attempted, busy,
           {...(Platform.OS === 'web' ? { onKeyDown: moveInlineRadio } : {})}>
           {(Object.entries(FREQUENCY) as [SavingsContributionCadence, string][]).map(([value, label]) => (
             <Pressable key={value} accessibilityRole="radio" accessibilityState={{ checked: draft.cadence === value, disabled: !editable }}
-              aria-checked={draft.cadence === value} tabIndex={Platform.OS === 'web' ? (draft.cadence === value ? 0 : -1) : undefined}
+              aria-checked={draft.cadence === value} tabIndex={Platform.OS === 'web' ? (editable && draft.cadence === value ? 0 : -1) : undefined}
               disabled={!editable} onPress={() => update({ cadence: value })}
               className={`${fieldButton} ${optionSurface(draft.cadence === value)} max-w-full justify-center`}>
               <Text className={TRANSFER_DETAIL}>{label}</Text>

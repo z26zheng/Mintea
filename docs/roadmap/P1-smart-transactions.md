@@ -327,14 +327,24 @@ should return $280 for the original’s tag and the plants category. Use
 Posted and Pending totals by currency and check that a paged day has
 finished loading before reading its total.
 
-On an eligible private account, three consistent manual corrections on
+### Review a suggested category
+
+On a private Plaid account you own, three consistent manual corrections on
 distinct dates can suggest a category for another posted purchase. The
 merchant, normalized bank text and currency must match. The lookback is
-120 days, including recent evidence within 45 days. A conflicting choice,
-existing matching category rule, hidden account or stale revision can
-withhold the suggestion. **Use suggestion** updates the editor draft.
-Save rechecks the evidence. Accepted suggestions never count as new
-corrections. Deploy `20261221012400` before using this editor.
+120 days and includes at least one recent correction within 45 days.
+A conflicting choice, matching category rule or hidden account can
+withhold the suggestion. File imports and manual entries remain eligible
+for ordinary category edits.
+
+**Use suggested category** changes the draft. **Save** checks the account,
+who can see it, the exact purchases behind the suggestion, and the
+category and group. If one correction changes while the count stays the
+same, choose a category again. The editor keeps unrelated changes.
+Accepting a suggestion or undoing it never counts as another correction.
+The [review check](../../supabase/migrations/20261226193000_review_private_purchase_suggestions.sql)
+preserves the earlier editor interface. Until deployment the new editor
+offers manual category selection without learned suggestions.
 
 ### Purchases above the earlier high
 
@@ -480,6 +490,8 @@ or flag them for review. In rule settings, **Flag matches for review** can
 also accompany a merchant, category, or tag action. The flag keeps a matching
 transaction in Needs review when it posts, unless someone already made an
 explicit review choice. Rules do not re-flag a posted transaction on a bank retry.
+Each rule switch is named for its bank description and account. The switch
+keeps that name when it is turned on or off and announces its current state.
 
 Review past matches to see how many transactions would change and the actions
 for the most recent examples. Select a shorter date range when more than 250
@@ -505,7 +517,9 @@ Users can:
 
 - **Shipped** — create, rename, recolour, and delete tags from Settings → Tags,
   with usage counts and a delete confirmation that names how many transactions
-  are affected and states that the transactions themselves are kept
+  are affected and states that the transactions themselves are kept. Colour
+  choices have names, the editor displays the selected colour's name, and
+  the web arrow keys select a different colour.
 - **Shipped** — create a tag inline while assigning one, so tagging does not
   require a detour into Settings first
 - **Shipped** — assign and unassign tags on a transaction

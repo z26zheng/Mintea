@@ -430,7 +430,7 @@ test('the action strip keeps each action once and sends the review count to the 
     const setup = renderToStaticMarkup(createElement(OverviewActions, { ...props, needsAccount: true, width }));
     assert.match(setup, /Add (?:manual )?account/);
     assert.doesNotMatch(setup, /Add transaction/);
-    actions.get('Add manual account')();
+    actions.get('Add account')();
     assert.equal(clicked.at(-1), 'add');
   }
 });
@@ -546,10 +546,10 @@ test('the compact toolbar shares a row with Overview controls and gives longer l
   assert.match(first, />Add your first transaction<\/button>/);
   const manual = render(328, { needsAccount: true });
   assert.doesNotMatch(manual, /justify-between/);
-  assert.match(manual, /aria-label="Add manual account">Add manual account<\/button>/);
+  assert.match(manual, /aria-label="Add account">Add account<\/button>/);
 });
 
-test('phone quick actions give the review queue priority and keep full accessible names at large text sizes', () => {
+test('phone quick actions keep their visible names and tap targets when the row wraps', () => {
   const rows = [];
   const buttons = new Map();
   const invoked = [];
@@ -559,7 +559,7 @@ test('phone quick actions give the review queue priority and keep full accessibl
       Text: (props) => { assert.equal(props.numberOfLines, undefined); return props.children; },
       Pressable: (props) => { buttons.set(props.accessibilityLabel, props); return props.children; },
     },
-    '@expo/vector-icons/Ionicons': { __esModule: true, default: ({ name }) => name === 'file-tray-outline' ? '[queue icon]' : null },
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../ui': { Button: empty },
   });
@@ -572,55 +572,35 @@ test('phone quick actions give the review queue priority and keep full accessibl
       issue: null, retry() {}, review: { count: 3, more: true }, ...options,
     }));
   };
-  for (const width of [288, 358, 528]) {
-    const html = render(width, 1);
-    assert.match(html, /Add transaction3\+ to reviewPrivacy Options/);
-    const row = rows.find(({ accessibilityLabel }) => accessibilityLabel === 'Quick actions');
-    assert.match(row.className, /flex-row flex-wrap.*gap-1.5/);
-    assert.equal(row.children.filter(Boolean).length, 3);
-    const controls = [...buttons.values()];
-    assert.deepEqual([...buttons.keys()], ['Add transaction', '3+ to review in Activity']);
-    assert.ok(buttons.get('Add transaction').className.includes(width >= 380 ? 'web:!min-w-[7rem]' : 'web:!min-w-[5.5rem]'));
-    const queue = buttons.get('3+ to review in Activity');
-    assert.ok(queue.className.includes('web:!min-w-[4.75rem]'));
-    assert.match(queue.className, /bg-ink-100\/75.*dark:bg-ink-900/);
-    assert.ok(buttons.get('Add transaction').children[1].props.className.includes('web:!leading-5'));
-    assert.ok(controls.every(({ className }) =>
-      /min-h-\[44px\] min-w-\[44px\].*android:min-h-\[48px\] android:min-w-\[48px\].*active:bg-/.test(className)));
-    assert.ok(controls.every(({ className }) => !/animate-|transition-|scale-|translate-/.test(className)));
+  for (const [width, scale] of [[288, 1], [358, 1], [528, 1], [288, 2], [358, 2]]) {
+    for (const review of [null, { count: 3, more: true }]) {
+      const html = render(width, scale, { review, weeklyInToolbar: false, billsShortcut: true, controls: 'Bills Privacy Options' });
+      assert.equal(html, `Add transaction${review ? '3+ to review' : ''}Bills Privacy Options`);
+      const row = rows.find(({ accessibilityLabel }) => accessibilityLabel === 'Quick actions');
+      assert.match(row.className, /flex-row flex-wrap.*gap-1.5/);
+      assert.equal(row.children.filter(Boolean).length, review ? 3 : 2);
+      assert.deepEqual([...buttons.keys()], review ? ['Add transaction', '3+ to review in Activity'] : ['Add transaction']);
+      const add = buttons.get('Add transaction');
+      assert.match(add.className, /max-w-full shrink-0.*grow/);
+      assert.match(add.children[1].props.className, /overflow-wrap:anywhere.*web:!leading-5/);
+      assert.ok([...buttons.values()].every(({ className, style }) => style === undefined &&
+        /min-h-\[44px\] min-w-\[44px\].*android:min-h-\[48px\] android:min-w-\[48px\] /.test(className)));
+      if (review) assert.equal(buttons.get('3+ to review in Activity').accessibilityHint, 'Opens transactions marked for review');
+    }
   }
-  const large = render(288, 2);
-  assert.match(large, /Add\[queue icon\]3\+Privacy Options/);
-  assert.equal(buttons.get('Add transaction').children[1].props.children, 'Add');
-  assert.equal(buttons.get('3+ transactions to review').accessibilityHint, 'Opens transactions marked for review');
-  for (const button of buttons.values()) button.onPress();
-  assert.deepEqual(invoked, ['add', 'queue']);
-
-  const noQueue = render(288, 1, { review: null });
-  assert.match(noQueue, /Add transactionWeekly reviewPrivacy Options/);
-  assert.ok(buttons.get('Weekly review').className.includes('web:!min-w-[4rem]'));
-  buttons.get('Weekly review').onPress();
-  assert.equal(invoked.at(-1), 'weekly');
-  assert.match(render(288, 2, { review: null, weeklyInToolbar: false, firstTransaction: true }), /AddPrivacy Options/);
-  assert.deepEqual([...buttons.keys()], ['Add your first transaction']);
-
-  assert.match(render(288, 1, { billsShortcut: true, controls: 'Bills Privacy Options' }), /Add3\+ to reviewBills Privacy Options/);
-  assert.match(render(358, 1, { billsShortcut: true, controls: 'Bills Privacy Options' }), /Add transaction3\+ to reviewBills Privacy Options/);
-  assert.match(buttons.get('Add transaction').className, /web:!min-w-\[7\.25rem\]/);
-  for (const width of [288, 352, 358, 414, 459]) {
-    render(width, 1, { billsShortcut: true, controls: 'Bills Privacy Options', review: { count: 1, more: false } });
-    assert.ok(buttons.get('1 to review in Activity').className.includes('web:!min-w-[5rem]'));
-    assert.ok([...buttons.values()].every(({ className }) => /\bpx-1 /.test(className) && className.includes('min-h-[44px]')));
-    assert.equal(buttons.get('Add transaction').children[0], null);
+  for (const [options, name] of [
+    [{ firstTransaction: true }, 'Add your first transaction'],
+    [{ needsAccount: true }, 'Add account'],
+    [{ needsAccount: true, reviewHiddenAccounts: true }, 'Review accounts'],
+  ]) {
+    assert.equal(render(288, 2, { ...options, review: null, weeklyInToolbar: false }), `${name}Privacy Options`);
+    assert.deepEqual([...buttons.keys()], [name]);
   }
-  render(460, 1, { billsShortcut: true, controls: 'Bills Privacy Options' });
-  assert.equal(buttons.get('Add transaction').children[0].props.name, 'add');
   const landscape = render(611, 1, { billsShortcut: true, controls: 'Bills Privacy Options', weeklyInToolbar: true });
-  assert.match(landscape, /Add transactionActivity · 3\+Weekly reviewBills Privacy Options/);
-  assert.equal(buttons.get('Activity, 3+ transactions to review').accessibilityHint, 'Opens transactions marked for review');
-  assert.ok([...buttons.values()].every(({ className }) => className.includes('min-h-[44px]') && className.includes('min-w-[44px]')));
-  assert.match(render(358, 1, { billsShortcut: true, controls: 'Bills Privacy Options', review: null }), /AddWeekly reviewBills Privacy Options/);
-  assert.match(render(288, 2, { billsShortcut: true, controls: 'Bills Privacy Options' }), /Add\[queue icon\]3\+Bills Privacy Options/);
+  assert.equal(landscape, 'Add transaction3+ to reviewWeekly reviewBills Privacy Options');
+  assert.equal(buttons.get('Add transaction').children[0].props.name, 'add');
+  for (const button of buttons.values()) button.onPress();
+  assert.deepEqual(invoked, ['add', 'queue', 'weekly']);
 });
 
 test('Overview and Accounts include file import on first use and remember each opener', () => {
@@ -2304,7 +2284,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     const emptyRead = successful({ pages: [{ transactions: [], nextPage: null }] });
     reads.accounts = successful([linked]);
     reads.activity = emptyRead;
-    assert.match(render(), /AddWeekly reviewBills.*Recent activity.*No bank activity yet.*Let any bank sync finish before importing the same dates.*Import statement/);
+    assert.match(render(), /Add transactionWeekly reviewBills.*Recent activity.*No bank activity yet.*Let any bank sync finish before importing the same dates.*Import statement/);
     assert.equal(actions.has('Add transaction'), true);
     assert.equal(buttons.get('Import statement').variant, 'ghost');
     assert.ok(buttons.get('Import statement').describedBy);
@@ -2511,8 +2491,8 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     measureContent({ nativeEvent: { layout: { width: 611 } } });
     reads.review = successful({ pages: [{ transactions: [{ ...purchase, needs_review: true }], nextPage: null }] });
     const landscape = render();
-    assert.match(landscape, /Profile<\/a>.*Add transactionActivity · 1Weekly reviewBills.*Hide overview details.*Tools.*Balance chart/);
-    actions.get('Activity, 1 transaction to review')();
+    assert.match(landscape, /Profile<\/a>.*Add transaction1 to reviewWeekly reviewBills.*Hide overview details.*Tools.*Balance chart/);
+    actions.get('1 to review in Activity')();
     assert.deepEqual(routes.pop(), { pathname: '/(tabs)/transactions', params: { review: '1', fromOverview: '1' } });
     assert.equal(landscape.match(/Weekly review/g)?.length, 1);
     assert.equal(buttons.get('Tools').accessibilityHint, undefined);
@@ -2616,7 +2596,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   width = 320;
   reads.review = successful({ pages: [{ transactions: [{ ...purchase, needs_review: true }], nextPage: null }] });
   const small = render();
-  assert.match(small, /Search icon<\/button>.*Profile<\/a>.*Add1 to reviewBills.*Hide overview details.*Tools/s);
+  assert.match(small, /Search icon<\/button>.*Profile<\/a>.*Add transaction1 to reviewBills.*Hide overview details.*Tools/s);
   assert.match(small, /Recent activity.*Weekly review/);
   assert.doesNotMatch(small, /Edit overview|Refresh overview/);
   assert.equal(buttons.get('Tools')['aria-describedby'], undefined);
@@ -2661,8 +2641,8 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   assert.doesNotMatch(render(), /Weekly review|Edit overview|Refresh overview/);
   assert.equal(focused.at(-1), 'Tools');
   fontScale = 2;
-  assert.match(render(), /Search icon<\/button>.*Profile<\/a>.*Add1Bills.*Hide overview details.*Tools/s);
-  assert.equal(buttons.get('1 transaction to review').accessibilityHint, 'Opens transactions marked for review');
+  assert.match(render(), /Search icon<\/button>.*Profile<\/a>.*Add transaction1 to reviewBills.*Hide overview details.*Tools/s);
+  assert.equal(buttons.get('1 to review in Activity').accessibilityHint, 'Opens transactions marked for review');
   fontScale = 1;
   actions.get('Hide overview details')();
   overviewCards = overviewLayout.DEFAULT_OVERVIEW;
