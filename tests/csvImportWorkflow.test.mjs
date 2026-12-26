@@ -913,6 +913,52 @@ test('first SimpleFIN destination still requires source and transaction review',
   assert.equal(view.requests[0].approval, undefined);
 });
 
+test('a second SimpleFIN source can add a missing destination after reviewing the first source', async () => {
+  const accounts = [account];
+  const view = workflow(accounts);
+  const first = bridgeAccount('Coffee');
+  const second = { ...bridgeAccount('Books'), currency: 'CAD' };
+  const snapshot = { accounts: [first, second], warnings: [], skippedPendingCount: 0 };
+  const destination = { ...account, id: 'cad-card', name: 'Canadian card', currency: 'CAD', type: 'credit' };
+  const opener = {};
+  const setup = { account: second, snapshot, getOpener: () => opener };
+  assert.equal(view.show().bridge.onChoose(first, snapshot), true);
+  const firstReview = selectBridgeDestination(view, account);
+  assert.equal(firstReview.bridgeActions.onAddDestination({ ...setup, snapshot: { accounts: [second] } }), false);
+  assert.equal(firstReview.bridgeActions.onAddDestination(setup), true);
+  assert.equal(view.show().confirmation.title, 'Discard changes?');
+  view.show().button('Keep editing').onPress();
+  assert.equal(view.show().accountPicker.selectedId, account.id);
+
+  assert.equal(view.show().bridgeActions.onAddDestination(setup), true);
+  view.show().button('Discard changes').onPress();
+  view.show();
+  const editor = view.show().inlineAccount;
+  assert.equal(editor.suggestion.currency, 'CAD');
+  editor.onClose();
+  assert.equal(view.show().bridgeActions.account, first);
+  assert.deepEqual(view.restoredFocus.at(-1), { target: opener, event: 'focus' });
+
+  assert.equal(view.show().bridgeActions.onAddDestination(setup), true);
+  view.show().button('Discard changes').onPress();
+  view.show();
+  view.verifyAfterAccountSave(async () => {
+    accounts.push(destination);
+    view.rotateAccess(destination.id);
+  });
+  await view.show().inlineAccount.onSaved(destination.id);
+  const resumed = view.show();
+  assert.equal(resumed.bridgeActions.snapshot, snapshot);
+  assert.equal(resumed.bridgeActions.account, second);
+  assert.equal(resumed.accountPicker.selectedId, destination.id);
+  assert.deepEqual(view.requests, []);
+  resumed.singleAccount.onPress();
+  view.show().button('Preview import').onPress();
+  assert.equal(view.requests[0].input.bankStatement.simplefinReviewId, second.reviewId);
+  assert.equal(view.requests[0].input.accountId, destination.id);
+  assert.deepEqual(view.requests[0].input.rows.map(({ description }) => description), ['Books']);
+});
+
 test('a rotated Import waits for the original first-account receipt before restoring the preview', async () => {
   for (const outcome of ['matching', 'different', 'missing', 'hidden', 'membership', 'replacement', 'second change']) {
     const accounts = [];
@@ -1391,7 +1437,8 @@ test('a second SimpleFIN source needs separate confirmation for a destination us
   const unused = { ...bridgeAccount('Foreign purchase'), currency: 'EUR' };
   const snapshot = { accounts: [first, unused, second], skippedPendingCount: 0, warnings: [] };
   const alternate = { ...account, id: 'different-checking' };
-  const view = workflow([account, alternate]);
+  const accounts = [account, alternate];
+  const view = workflow(accounts);
   view.backend.accounts = async (_client, id) => [id === alternate.id ? alternate : account];
   view.backend.import = async (_client, input, approval) => simplefinApprovalResult(input, approval);
   view.show().bridge.onChoose(first, snapshot);
@@ -1412,7 +1459,18 @@ test('a second SimpleFIN source needs separate confirmation for a destination us
   view.show().button('Import 1 transaction').onPress();
   await view.runRequest();
 
+  assert.equal(view.show().bridgeActions.onAddDestination({ account: unused, snapshot }), true);
+  const foreign = { ...account, id: 'euro-account', currency: 'EUR' };
+  view.verifyAfterAccountSave(async () => {
+    accounts.push(foreign);
+    view.rotateAccess(foreign.id);
+  });
+  await view.show().inlineAccount.onSaved(foreign.id);
+  assert.equal(view.show().bridgeActions.account, unused);
+
   view.show().bridgeActions.onChange(second);
+  view.show().button('Discard changes').onPress();
+  view.show();
   const blocked = selectBridgeDestination(view, account);
   assert.match(blocked.section('SimpleFIN preview').detail, /Account 3$/);
   assert.equal(blocked.sameDestination['aria-checked'], false);

@@ -329,7 +329,7 @@ test('Bank Settings keeps saved SimpleFIN management on native and identifies pa
     bank.reads.set('plaid-items', { isSuccess: true, isFetchedAfterMount: true, data: [], refetch() {} });
     const props = { topic: 'connect', phoneDrafts: {} };
     const label = platform === 'web' ? simplefinAccessLabel : 'Manage SimpleFIN connection';
-    const guidance = platform === 'web' ? /existing paid SimpleFIN Bridge subscription.*depends on your Mintea account/ : /check or forget a saved/i;
+    const guidance = platform === 'web' ? /existing paid SimpleFIN Bridge subscription.*depends on your Mintea account/ : /availability for browser setup.*manage a saved connection/i;
     assert.equal(bank.find(props, 'Button', 'Import statements').disabled, false);
     const button = bank.find(props, 'Button', label);
     assert.match(button.accessibilityHint, guidance);

@@ -52,7 +52,7 @@ export function SimplefinBankOption({ onPress, allowManagement = false, disabled
   const allowsActivity = allowsSimplefinActivity(Platform.OS, Constants.expoConfig?.extra?.nativeSimplefin);
   if (!allowsActivity && !allowManagement) return null;
   const guidance = allowsActivity ? 'Requires an existing paid SimpleFIN Bridge subscription. Availability depends on your Mintea account.'
-    : 'Check or forget a saved SimpleFIN connection.';
+    : 'Check SimpleFIN availability for browser setup or manage a saved connection.';
   return (
     <View className="gap-1">
       <Text className={detail}>{guidance}</Text>
@@ -84,7 +84,7 @@ export function PlaidStatementHelp({ hasStatementImport = false, afterFailure = 
           <Text className={detail}>{statementAccountGuidance}</Text>
           {hasStatementImport ? null : <Button label="Import a statement" variant="secondary"
             onPress={(event) => open('/import', event.currentTarget, () => trigger.current)} />}
-          <SimplefinBankOption
+          <SimplefinBankOption allowManagement
             onPress={(event) => open(simplefinImportHref, event.currentTarget, () => trigger.current)} />
           <BankCoverageRequest />
         </View>
@@ -143,7 +143,7 @@ export function PlaidLinkFailure({ message, alternatives, reviewConnections, dif
           {!preferImport ? importAction : null}
           {preferImport ? (
             <>
-              <SimplefinBankOption onPress={(event) => open(simplefinImportHref, event.currentTarget, () => heading.current)} />
+              <SimplefinBankOption allowManagement onPress={(event) => open(simplefinImportHref, event.currentTarget, () => heading.current)} />
               <BankCoverageRequest />
             </>
           ) : null}

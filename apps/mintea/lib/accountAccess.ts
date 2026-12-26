@@ -463,6 +463,7 @@ type StatementSetupScope = Omit<AccountAccessReceipt, 'accountId'> & { originati
 export type StatementDestinationSuggestion = StatementSetupScope & { accountId: string; destinationIdentity: string };
 type SimplefinAccountContinuation = StatementSetupScope & {
   account: SimplefinPreviewAccount; snapshot: SimplefinSnapshot; accountId: string; release: () => void;
+  submittedSourcePositions?: ReadonlyMap<string, ReadonlySet<number>>;
 };
 export type StatementAccountSuggestion = StatementSetupScope & { type?: 'depository' | 'credit'; currency: string };
 

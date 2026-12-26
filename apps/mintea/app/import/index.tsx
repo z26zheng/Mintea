@@ -301,7 +301,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   }, [source, openSimplefinOnArrival]);
   const [bridge, setBridge] = useState<BridgePreview | null>(() => resumedBridge ? {
     account: resumedBridge.account, snapshot: resumedBridge.snapshot,
-    createdDestinationId: resumedBridge.accountId, submittedSourcePositions: new Map(),
+    createdDestinationId: resumedBridge.accountId, submittedSourcePositions: resumedBridge.submittedSourcePositions ?? new Map(),
   } : null);
   const liveBridge = useRef<SimplefinSnapshot | null>(bridge?.snapshot ?? null);
   const [bridgeEditor, setBridgeEditor] = useState<BridgeAccountEditor | null>(null);
@@ -1025,7 +1025,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     });
     return () => cancelAnimationFrame(frame);
   }, [confirmingDiscard, isCurrentSession, navigation]);
-  const accountEditorBlocked = Boolean(bridgeEditor) || exitBusy || bridgeBusy || !!bridge || profileUnavailable || Boolean(exit.confirmation) || appleLocked;
+  const accountEditorBlocked = Boolean(bridgeEditor) || exitBusy || bridgeBusy || profileUnavailable || Boolean(exit.confirmation) || appleLocked;
 
   function stageSourceChange(change: SourceChange | null) {
     pendingSourceChange.current = change;
@@ -1056,23 +1056,35 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   }, [exit.confirmation, exit.confirmReset, focused, sourceChange]);
 
   function addManualAccount(opener: unknown = manualAccountTrigger.current, preview?: SimplefinDestinationPreview) {
-    if (activeRequest.current || accountEditorBlocked || appleSelectionLocked() || bridge || !navigation.isFocused() || !isCurrentSession()) return false;
+    if (activeRequest.current || accountEditorBlocked || appleSelectionLocked() || !navigation.isFocused() || !isCurrentSession()) return false;
     const access = monitor.getSnapshot();
     if (!scope || access.status !== 'ready' || access.revision !== revision) return false;
     if (activeBridgeEditor.current) return false;
     if (preview) {
-      const { account, snapshot } = preview;
-      const latest = latestBridgeDestinations.current;
-      if (source || latest.state !== 'ready' ||
-          !snapshot.accounts.includes(account) || !isManualAccountCurrency(account.currency) ||
-          !account.reviewId || !account.transactions.length || account.transactions.length > CSV_IMPORT_ROW_LIMIT) return false;
-      const editor = { ...preview, suggestion: {
-        currency: account.currency, originatingRoute: routeKey, viewer: readerId, householdId, revision, sessionScope,
-      } };
-      activeBridgeEditor.current = editor;
-      setBridgeEditor(editor);
+      const { account, snapshot, getOpener } = preview;
+      if (!snapshot.accounts.includes(account) || !isManualAccountCurrency(account.currency) || !account.reviewId ||
+          !account.transactions.length || account.transactions.length > CSV_IMPORT_ROW_LIMIT) return false;
+      function canOpenEditor() {
+        const latest = latestBridgeDestinations.current;
+        return !activeRequest.current && !activeBridgeEditor.current && !pendingSourceChange.current && bridgeAccessIsCurrent() &&
+          currentReview.current === reviewAttempt && latest.state === 'ready' && (bridge
+            ? liveBridge.current === snapshot && !latest.currencies.includes(account.currency)
+            : !source && !liveBridge.current);
+      }
+      if (!canOpenEditor()) return false;
+      function openEditor() {
+        if (!canOpenEditor()) return;
+        const editor = { account, snapshot, getOpener, suggestion: {
+          currency: account.currency, originatingRoute: routeKey, viewer: readerId, householdId, revision, sessionScope,
+        } };
+        activeBridgeEditor.current = editor;
+        setBridgeEditor(editor);
+      }
+      if (bridge) exit.confirmReset(openEditor);
+      else openEditor();
       return true;
     }
+    if (bridge) return false;
     receipt.rememberStatement(readerId, householdId, revision, scope, source ? {
       source, columns, showColumns, sourceValue, confirmedSingleAccount, formats, mappings, sessionScope,
     } : null);
@@ -1285,7 +1297,8 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     readReceipt?: (signal: AbortSignal) => Promise<string | undefined>) {
     if (!bridgeEditorIsCurrent(editor)) return;
     const controller = new AbortController();
-    const continuation = { ...editor.suggestion, accountId, account: editor.account, snapshot: editor.snapshot, release };
+    const continuation = { ...editor.suggestion, accountId, account: editor.account, snapshot: editor.snapshot,
+      submittedSourcePositions: bridge?.submittedSourcePositions, release };
     const clear = () => receipt.clearSimplefin(continuation);
     let reading = false;
     let stopVisibilityWatch: (() => void) | undefined;
@@ -1539,8 +1552,9 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   const reviewSourceName = bridgeLabel ?? sourceName;
   const bridgeActions = bridge ? (
     <SimplefinStatementActions key={source?.revision} snapshot={bridge.snapshot} account={bridge.account}
-      currencies={bridgeDestinationState.state === 'ready' ? bridgeDestinationState.currencies : []} disabled={busy || exitBusy || !!exit.confirmation}
+      destinations={bridgeDestinationState} disabled={busy || accountEditorBlocked}
       onChange={(next) => chooseBridgeAccount(next, bridge.snapshot)}
+      onAddDestination={(preview) => addManualAccount(undefined, preview)}
       onClear={() => {
         if (liveBridge.current !== bridge.snapshot) return;
         exit.confirmReset(() => { if (liveBridge.current === bridge.snapshot) clearBridge(false); });
