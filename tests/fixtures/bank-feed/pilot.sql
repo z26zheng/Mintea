@@ -404,6 +404,9 @@ begin
   if review.expires_at <= clock_timestamp() then
     raise exception 'The fixture feed preview expired.' using errcode = '40001';
   end if;
+  if review.source_snapshot is distinct from mintea_bank_pilot.source_snapshot(source) then
+    raise exception 'Review the current fixture feed preview.' using errcode = '40001';
+  end if;
   if review.new_ids is distinct from mintea_bank_pilot.new_postings(source, review.postings) then
     raise exception 'The fixture postings changed. Review them again.' using errcode = '40001';
   end if;
@@ -429,6 +432,9 @@ begin
   perform mintea_bank_pilot.require_reader(p_owner, p_household, p_session, p_aal, true);
   if source.consent_expires_at <= clock_timestamp() or review.expires_at <= clock_timestamp() then
     raise exception 'The fixture feed preview expired.' using errcode = '40001';
+  end if;
+  if review.source_snapshot is distinct from mintea_bank_pilot.source_snapshot(source) then
+    raise exception 'Review the current fixture feed preview.' using errcode = '40001';
   end if;
   insert into mintea_bank_pilot.batches (connection_id, id, next_checkpoint, session_id, inserted)
     values (source.id, review.id, review.next_checkpoint, p_session, inserted);

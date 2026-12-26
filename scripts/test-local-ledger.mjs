@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { previewBankFeedFixture } from '../tests/fixtures/bank-feed/runner.ts';
 
 const core = new URL('../packages/core/src/', import.meta.url);
+const bankFeedFixtures = new URL('../tests/fixtures/bank-feed/', import.meta.url);
 const stale = { code: '40001' };
 const sharingChanged = { code: 'MT409' };
 
@@ -97,6 +99,8 @@ const fixtureSql = `
 
   ${assistedBillConfirmationFixtureSql()}
   ${savingsActivationFixtureSql()}
+  ${readFileSync(new URL('pilot.sql', bankFeedFixtures), 'utf8')}
+  ${readFileSync(new URL('postgrest.sql', bankFeedFixtures), 'utf8')}
 `;
 
 function resultData(result) {
@@ -1373,6 +1377,104 @@ async function checkSimplefinPostingReceipts({ client, readers, service, househo
   console.log('Passed SimpleFIN source isolation, concurrent cross-destination saves, lost reply recovery, replay and protection after edits, deletion and provider changes.');
 }
 
+async function checkTellerPilot({ client, readers, memberAgain, service, householdId, account, expense, signal, setGate, waitForLock }) {
+  const depositor = client(readers.member);
+  const destination = await account(depositor, householdId, 'Fictional Teller pilot destination', 'private');
+  const otherAccount = await account(depositor, householdId, 'Fictional Teller overlap account', 'private');
+  const connection = resultData(await service.rpc('qa_seed_teller_pilot', { p_account: destination.id }).abortSignal(signal));
+  assert.ok(connection);
+
+  const scope = { p_owner: readers.member.id, p_household: householdId, p_session: readers.member.session,
+    p_aal: 'aal1', p_connection: connection };
+  const rpc = (name, params, requestSignal = signal) => service.rpc(name, params).abortSignal(requestSignal);
+  const open = (requestSignal) => rpc('read_bank_feed_pilot', scope, requestSignal).then(resultData);
+  const check = (reviewId, reader = readers.member) => rpc('check_bank_feed_pilot_receipt', {
+    ...scope, p_owner: reader.id, p_session: reader.session, p_review: reviewId,
+  }).then(resultData);
+  const date = '2025-01-18';
+  const posting = (id, amountCents) => ({
+    id, date, amountCents, description: 'Fictional Teller purchase', currency: 'USD', posted: true,
+  });
+  const stage = (checkpoints, postings) => previewBankFeedFixture({
+    open,
+    async page({ checkpoint, pageCursor }) {
+      assert.equal(checkpoint, checkpoints.from);
+      assert.equal(pageCursor, null);
+      return { externalAccountId: 'fictional-teller-checking', currency: 'USD', pageCursor, complete: true,
+        checkpoint: checkpoints.to, startDate: date, throughDate: date, postings };
+    },
+    stage: ({ source, nextCheckpoint, startDate, throughDate, complete, postings: rows }, requestSignal) =>
+      rpc('stage_bank_feed_pilot', { ...scope, p_source: source, p_next_checkpoint: nextCheckpoint,
+        p_start_date: startDate, p_through_date: throughDate, p_complete: complete, p_postings: rows }, requestSignal).then(resultData),
+  }, { signal });
+  const confirm = async (reviewId, withheldReply) => {
+    const request = rpc('confirm_bank_feed_pilot', { ...scope, p_review: reviewId });
+    // Adapt only this PostgREST builder. The fixture's service JWT and Unix
+    // socket transport stay in place for both approvals.
+    if (withheldReply) request.fetch = withheldReply.adapt(request.fetch);
+    return request;
+  };
+  const entries = (who) => who.from('transactions').select('id,date,amount_cents,description')
+    .eq('account_id', destination.id).is('deleted_at', null).order('id').abortSignal(signal).then(resultData);
+
+  const first = await stage({ from: null, to: 'first-teller-checkpoint' }, [posting('one', -1650), posting('two', -1650)]);
+  assert.equal(first.kind, 'preview');
+  assert.deepEqual(first.rows.map(({ status }) => status), ['new', 'new']);
+  assert.equal(await check(first.reviewId), null);
+  const lost = loseReply('confirm_bank_feed_pilot');
+  await setGate(true);
+  const original = confirm(first.reviewId, lost);
+  let competing;
+  try {
+    await waitForLock('held', 'The first Teller approval did not hold its uncommitted receipt');
+    competing = confirm(first.reviewId);
+    await waitForLock('blocked', 'The competing Teller approval did not wait for the first write');
+  } finally {
+    if (!signal.aborted) await setGate(false);
+  }
+  assert.match((await original).error?.message ?? '', /Simulated lost reply/);
+  assert.equal(lost.committed, true);
+  assert.deepEqual(resultData(await competing), { inserted: 2, replayed: true });
+  assert.deepEqual(await check(first.reviewId), { inserted: 2 });
+  assert.equal((await open()).checkpoint, 'first-teller-checkpoint');
+  const saved = await entries(depositor);
+  assert.deepEqual(saved.map(({ amount_cents, description }) => [amount_cents, description]), [
+    [-1650, 'Fictional Teller purchase'], [-1650, 'Fictional Teller purchase'],
+  ]);
+
+  const existing = await expense(depositor, otherAccount, 'Fictional Teller overlap race ledger row', undefined, date);
+  const overlap = await stage({ from: 'first-teller-checkpoint', to: 'overlap-teller-checkpoint' }, [posting('overlap', -7813)]);
+  assert.equal(overlap.kind, 'preview');
+  assert.deepEqual(overlap.rows.map(({ status }) => status), ['new']);
+  await setGate(true);
+  const editing = service.from('transactions').update({ amount_cents: -7813 }).eq('id', existing.transaction_id)
+    .select('amount_cents').single().abortSignal(signal).then((result) => result);
+  let waiting;
+  try {
+    await waitForLock('held', 'The Teller overlap edit did not hold the ledger write');
+    waiting = confirm(overlap.reviewId);
+    await waitForLock('blocked', 'The Teller approval did not wait for the overlap edit');
+  } finally {
+    if (!signal.aborted) await setGate(false);
+  }
+  assert.deepEqual(resultData(await editing), { amount_cents: -7813 });
+  const rejected = await waiting;
+  assert.equal(rejected.error?.code, '40001');
+  assert.match(rejected.error.message, /may already be in the ledger/);
+  assert.deepEqual(await entries(depositor), saved);
+  assert.equal(await check(overlap.reviewId), null);
+  assert.equal((await open()).checkpoint, 'first-teller-checkpoint');
+
+  assert.equal(resultData(await rpc('revoke_bank_feed_pilot', scope)), true);
+  assert.equal((await confirm(first.reviewId)).error?.code, '40001');
+  assert.deepEqual(await check(first.reviewId, memberAgain), { inserted: 2 });
+  assert.equal(await check(overlap.reviewId, memberAgain), null);
+  assert.equal(await check(first.reviewId, readers.owner), null);
+  assert.deepEqual(await entries(depositor), saved);
+  assert.deepEqual(await entries(client(readers.owner)), []);
+  console.log('Passed competing Teller approvals, withheld reply, overlap during a ledger write, and receipt recovery after revocation.');
+}
+
 async function checkLedger({ client, readers, memberAgain, service }, signal) {
   const source = (path) => import(new URL(`db/${path}.ts`, core));
   const { unwrap } = await source('client');
@@ -1901,6 +2003,8 @@ async function checkLedger({ client, readers, memberAgain, service }, signal) {
   await checkSimplefinDestinationMatches({ client, readers, service, householdId, outsiderHome, signal });
   await checkAppleCardImport({ client, readers, service, householdId, signal, writeWhileChangingSharing });
   await checkAssistedBillConfirmationDays({ client, readers, service, householdId, signal,
+    setGate: setVisibilityGate, waitForLock: waitForVisibilityLock });
+  await checkTellerPilot({ client, readers, memberAgain, service, householdId, account, expense, signal,
     setGate: setVisibilityGate, waitForLock: waitForVisibilityLock });
 }
 
