@@ -8,6 +8,7 @@ import { withQueryDeadline, withRequestDeadline } from '../apps/mintea/lib/reque
 import { ReceiptCameraPermissionError } from '../apps/mintea/lib/receiptCameraAccess.ts';
 import { EdgeFunctionResponseError, invokeFunction } from '../packages/core/src/db/client.ts';
 import * as receiptCalculations from '../packages/core/src/domain/splits.ts';
+import { formatExactMoney } from '../packages/core/src/domain/money.ts';
 import * as modalRouteFocus from '../apps/mintea/lib/modalRouteFocus.ts';
 import { keyboardFocus } from './support/keyboardFocus.mjs';
 
@@ -2118,7 +2119,7 @@ test('receipt gallery and staged file expose their primary actions apart from th
   assert.equal(view.render()('ReceiptDialogContent').primaryAction, undefined);
 });
 
-test('both ends of the receipt draft can open allocation and the review exposes Save split separately', () => {
+function receiptCalculator({ platform = 'web', ...initialProps } = {}) {
   const state = [];
   let index = 0;
   const saved = [];
@@ -2136,25 +2137,31 @@ test('both ends of the receipt draft can open allocation and the review exposes 
       },
     },
     'react/jsx-runtime': jsxRuntime,
-    'react-native': { Keyboard: { dismiss() {} }, Pressable: 'Pressable', Text: 'Text', View: 'View' },
+    'react-native': { Platform: { OS: platform }, Keyboard: { dismiss() {} }, Pressable: 'Pressable', Text: 'Text', View: 'View' },
     '@mintea/core': receiptCalculations,
+    '../lib/theme': { useTheme: () => ({ colors: {} }) },
     './CategoryPicker': { CategoryPicker: 'CategoryPicker' },
     './LedgerActionDialog': { LedgerActionDialog: 'LedgerActionDialog' },
     './ReceiptDialogContent': { ReceiptDialogContent: 'ReceiptDialogContent', ReceiptEntryControl: 'ReceiptEntryControl' },
     './ReceiptPasteReview': { ReceiptPasteReview: 'ReceiptPasteReview' },
-    './transactionPresentation': { formatTransactionAmount: String },
-    './ui': { Button: 'Button', Card: 'Card', ErrorNotice: 'ErrorNotice', Field: 'Field', IconBadge: 'IconBadge' },
+    './transactionPresentation': { formatTransactionAmount: (cents, currency, signed = true) => formatExactMoney(cents, currency, signed) },
+    './ui': { Button: 'Button', Card: 'Card', DecorativeIcon: 'DecorativeIcon', ErrorNotice: 'ErrorNotice', Field: 'Field', IconBadge: 'IconBadge' },
   });
-  function render(stale = false) {
+  function render(overrides = {}) {
     index = 0;
     return renderedElements(ReceiptItemCalculator({
       postedCents: -1200, currency: 'USD', revision: 'latest',
       categoryById: new Map([['food', { name: 'Food' }]]), categoryAllowed: () => true, initialCategoryId: 'food',
       initialItems: Array.from({ length: 12 }, (_, i) => ({ name: `Item ${i + 1}`, price: '1.00' })),
-      shared: false, saving: false, stale, error: null,
-      onSave: (parts) => saved.push(parts),
+      shared: false, saving: false, stale: false, error: null,
+      onSave: (parts) => saved.push(parts), ...initialProps, ...overrides,
     }));
   }
+  return { render, saved };
+}
+
+test('both ends of the exact receipt draft can open allocation and the review exposes Save split separately', () => {
+  const { render, saved } = receiptCalculator();
   const elements = render();
   const actions = elements.filter(({ props }) => props.label === 'Review allocation');
   const fields = elements.filter(({ type }) => type === 'Field');
@@ -2166,10 +2173,11 @@ test('both ends of the receipt draft can open allocation and the review exposes 
     const review = render();
     const entry = review.find(({ type }) => type === 'ReceiptEntryControl').props.children;
     assert.equal(entry.props.children.props.children, 'Show item adjustments');
+    assert.equal(review.some(({ props }) => props.accessibilityRole === 'checkbox'), false);
     const save = review.find(({ type }) => type === 'ReceiptDialogContent').props.primaryAction.props;
     assert.equal(save.label, 'Save split');
     assert.equal(save.disabled, false);
-    assert.equal(render(true).find(({ props }) => props.label === 'Save split').props.disabled, true);
+    assert.equal(render({ stale: true }).find(({ props }) => props.label === 'Save split').props.disabled, true);
     save.onPress();
     review.find(({ props }) => props.label === 'Back to items').props.onPress();
   }
@@ -2181,4 +2189,55 @@ test('both ends of the receipt draft can open allocation and the review exposes 
   assert.equal(same.filter(({ props }) => props.label === 'Review allocation' && props.disabled).length, 2);
   assert.ok(same.some(({ props }) => typeof props.children === 'string' && props.children.includes('set it under Details')));
   assert.deepEqual(saved, [parts, parts]);
+});
+
+test('mixed receipt categories stay tied to their prices and a changed difference requires a fresh acknowledgement', () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const household = { id: 'household', name: 'Household' };
+    const { render, saved } = receiptCalculator({
+      platform, postedCents: -3600, initialCategoryId: 'groceries',
+      categoryById: new Map([['groceries', { name: 'Groceries' }], ['household', household]]),
+      initialItems: [{ name: 'Apples', price: '9.00' }, { name: 'Detergent', price: '12.00' }],
+    });
+    const button = (elements, label) => elements.find(({ type, props }) => type === 'Button' && props.label === label).props;
+    const checkbox = (elements) => elements.find(({ props }) => props.accessibilityLabel === 'Apply proportional adjustment').props;
+    const picker = () => render().find(({ type }) => type === 'CategoryPicker').props;
+    const draft = render();
+    for (const amount of ['$21.00', '$36.00', '+$15.00']) {
+      assert.ok(draft.some(({ type, props }) => type === 'Text' && props.children === amount), amount);
+    }
+    const difference = draft.find(({ props }) => props['aria-live'] === 'polite').props;
+    assert.equal(difference.accessibilityLiveRegion, 'polite');
+    assert.ok(difference.children.includes('Difference to allocate '));
+    const detergent = draft.find(({ props }) => props.accessibilityLabel === 'Category for item 2, Detergent, $12.00, Uncategorized');
+    assert.equal(picker().targetSummary, undefined);
+    detergent.props.onPress();
+    assert.deepEqual(picker().targetSummary, { name: 'Detergent', amount: '$12.00' });
+    picker().onSelect(household);
+    picker().onClose();
+    assert.equal(picker().targetSummary, undefined);
+
+    button(render(), 'Review allocation').onPress();
+    let review = render();
+    assert.equal(checkbox(review)['aria-checked'], false);
+    assert.equal(button(review, 'Save split').disabled, true);
+    button(review, 'Save split').onPress();
+    assert.deepEqual(saved, []);
+    checkbox(review).onPress();
+    review = render();
+    assert.equal(checkbox(review)['aria-checked'], true);
+    assert.equal(button(review, 'Save split').disabled, false);
+    button(review, 'Save split').onPress();
+    assert.deepEqual(saved, [[{ categoryId: 'groceries', amountCents: -1543 }, { categoryId: 'household', amountCents: -2057 }]]);
+
+    button(review, 'Back to items').onPress();
+    render().find(({ props }) => props.accessibilityLabel === 'Price for item 2, Detergent in USD').props.onChangeText('30.00');
+    assert.ok(render().some(({ props }) => props.children === '-$3.00'));
+    button(render(), 'Review allocation').onPress();
+    review = render();
+    assert.equal(checkbox(review)['aria-checked'], false);
+    assert.equal(button(review, 'Save split').disabled, true);
+    checkbox(review).onPress();
+    assert.equal(button(render({ postedCents: -3700 }), 'Save split').disabled, true);
+  }
 });
