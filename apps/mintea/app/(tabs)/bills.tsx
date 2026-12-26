@@ -363,7 +363,7 @@ export default function Bills() {
     }
   }, [activeDialog?.id, dialog, reviewScope, sessionScope]);
   const rates = recurring.subscriptionRates;
-  const rateReviews = focused && recurring.verifiedScope && isCurrentSession() && rates.isSuccess ? rates.data : [];
+  const rateReviews = recurring.currentSubscriptionRates ?? [];
   const ratesByBill = new Map(rateReviews.map((rate) => [rate.bill_id, rate]));
   useLayoutEffect(() => {
     if (!focused || dialog?.kind !== 'cancel-subscription') return;
@@ -406,8 +406,9 @@ export default function Bills() {
   const reviewedAnnual = annualReviews?.scope === reviewScope ? annualReviews.keys : undefined;
   const reviewedPrices = priceReviews?.scope === reviewScope ? priceReviews.keys : undefined;
   const subscriptionAgenda = useMemo(() => data && (mode === 'upcoming' || mode === 'subscriptions')
-    ? subscriptionReviewAgenda(data.bills, data.events, data.today, completeHistory, reviewedAnnual, reviewedPrices) : null,
-  [data, mode, completeHistory, reviewedAnnual, reviewedPrices]);
+    ? subscriptionReviewAgenda(data.bills, data.events, data.today, completeHistory, reviewedAnnual, reviewedPrices,
+      recurring.subscriptionRateEvidence) : null,
+  [data, mode, completeHistory, reviewedAnnual, reviewedPrices, recurring.subscriptionRateEvidence]);
   const verified = focused && completeHistory && recurring.subscriptionSavingsReady ? recurring.verifiedScope : undefined;
   const ambiguousRenewals = useMemo(() => verified && data?.reviewedPaymentMatches
     ? data.events.filter(({ bill, hasAmbiguousDetectedPayments, reviewedPaymentMatch, status }) =>

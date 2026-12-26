@@ -38,6 +38,8 @@ const reasonLabels: Record<SubscriptionReviewReason, string> = {
   'possible-overlap': 'Check overlapping schedules',
   'unusual-charge': 'Check an unusually high charge',
   'price-change': 'Review a changed amount',
+  'check-rate': 'Check the first charge at your confirmed rate',
+  'rate-mismatch': 'Posted charge differs from the confirmed rate',
   'possible-payment': 'Check a possible payment',
   flagged: 'Renewal flagged for review',
   'annual-renewal': 'Annual renewal ahead',
@@ -304,25 +306,11 @@ export function SubscriptionReview({
   const ending = active.filter(({ bill }) => bill.plan?.cancellation_effective_date).length;
   const savedFilter = active.length ? 'active' : 'ended';
   const { duplicates } = queue;
-  const rateFollowUps = new Map<string, string>();
-  for (const { bill } of active) {
-    const rate = rateReviews?.get(bill.id);
-    if (!rate?.current || rate.bill_id !== bill.id || rate.plan_revision !== bill.plan?.updated_at) continue;
-    if (!rate.payment_id && rate.first_charge_on <= today) {
-      rateFollowUps.set(bill.id, 'Check the first charge at your confirmed rate');
-    } else if (rate.payment_id && !rate.evidence_needs_review && rate.payment_date && rate.payment_date <= today &&
-        rate.payment_cents !== null && rate.payment_cents !== rate.confirmed_cents) {
-      rateFollowUps.set(bill.id, 'Posted charge differs from the confirmed rate');
-    }
-  }
-  const reviewedRows = new Set(agenda.review.map(({ bill }) => bill.id));
-  const rateReviewRows = active.filter(({ bill }) => rateFollowUps.has(bill.id) && !reviewedRows.has(bill.id));
-  const duplicateIds = new Set(duplicates.flatMap(({ schedules }) => schedules.map(({ bill }) => bill.id)));
-  const reviewCount = queue.count + rateReviewRows.filter(({ bill }) => !duplicateIds.has(bill.id)).length;
+  const reviewCount = queue.count;
   const showReview = reviewCount || queue.hidden || canRestoreAnnual || agenda.rows.some(({ priceReviewed }) => priceReviewed);
   const selectedFilter = filter ?? (!entry && showReview ? 'review' : savedFilter);
   const visibleFilter = completeHistory || selectedFilter !== 'review' ? selectedFilter : savedFilter;
-  const rows = visibleFilter === 'review' ? [...agenda.review, ...rateReviewRows] : visibleFilter === 'ended' ? ended : active;
+  const rows = visibleFilter === 'review' ? agenda.review : visibleFilter === 'ended' ? ended : active;
   const searchTerm = visibleFilter === 'review' ? '' : normalizeSearch(search).trim();
   const matches = searchTerm ? rows.filter(({ bill }) =>
     normalizeSearch(bill.name).includes(searchTerm) || normalizeSearch(bill.accountName ?? '').includes(searchTerm)) : rows;
@@ -590,9 +578,8 @@ export function SubscriptionReview({
             }} /> : null}
           </View>
         ) : null}
-        {visible.map(({ bill, next, reasons, sharedPayment, overlap, unambiguousUpcoming, priceChange, priceReviewed }, index) => {
+        {visible.map(({ bill, next, reasons, sharedPayment, overlap, unambiguousUpcoming, priceChange, priceReviewed, reviewedRatePayment }, index) => {
           const savedRate = rateReviews?.get(bill.id);
-          const rateFollowUp = rateFollowUps.get(bill.id);
           const plan = bill.plan!;
           const effectiveDate = plan.cancellation_effective_date;
           const scheduledDate = next?.date ?? bill.scheduledStartBeyondWindow;
@@ -670,7 +657,9 @@ export function SubscriptionReview({
                       {reason === 'price-change' ? priceLabel : reasonLabels[reason]}
                     </Text>
                   ))}
-                  {rateFollowUp ? <Text className="mt-1 text-xs font-semibold text-[#4E5DB0] dark:text-[#B3BEFF]">{rateFollowUp}</Text> : null}
+                  {reviewedRatePayment ? <Text className="mt-1 text-xs font-semibold text-mint-800 dark:text-mint-300">
+                    First charge reviewed at {formatExactMoney(reviewedRatePayment.amountCents, bill.currency)}
+                  </Text> : null}
                   {compact ? amountDetails : null}
                 </View>
                 {compact ? null : amountDetails}
@@ -684,6 +673,9 @@ export function SubscriptionReview({
                     {next.nominalDate !== next.date ? ` · moved from ${formatShortDate(next.nominalDate)}` : ''}
                   </Text> : null}
                   {effectiveDate ? <Text className={subdued}>Cancellation recorded for {formatFullDate(effectiveDate)}.</Text> : null}
+                  {reviewedRatePayment ? <Text className={subdued}>
+                    {formatFullDate(reviewedRatePayment.date)} · First charge at confirmed rate. Your schedule stays at {formatExactMoney(bill.estimatedAmountCents, bill.currency)} until you edit it.
+                  </Text> : null}
                   {savedRate && onReviewRate ? <Button label="Review confirmed rate" variant="secondary" className="self-start"
                     disabled={busy} onPress={() => onReviewRate(bill.id)} /> : null}
                   {laterCharges ? (
@@ -729,7 +721,7 @@ export function SubscriptionReview({
                   ) : null}
                   {!effectiveDate || next ? (
                     <>
-                      {latestPayment && latestPayment.id !== proposed?.id && latestPayment.id !== sharedPayment?.id ? (
+                      {latestPayment && latestPayment.id !== proposed?.id && latestPayment.id !== sharedPayment?.id && latestPayment.id !== reviewedRatePayment?.id ? (
                         <Button label={`Latest matched charge · ${formatMoney(latestPayment.amountCents, { currency: bill.currency })} · ${formatShortDate(latestPayment.date)}`}
                           variant="ghost" className="self-start" onPress={() => actions.onOpenPayment(latestPayment.id)} />
                       ) : null}

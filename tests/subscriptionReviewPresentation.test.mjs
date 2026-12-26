@@ -17,7 +17,16 @@ const bill = ({ revision = 'first', amount = 12000, changed = 13999, ended = fal
   plan: { id: 'annual', state: 'tracked', classification: 'subscription', updated_at: revision, review_renewal: false,
     cancellation_effective_date: ended ? TODAY : null, user_id: 'reader', household_id: 'home', currency: 'USD', cadence: 'annual' },
 });
-function agenda(value, { complete, ended, overlap, annual, reviewed }) {
+function agenda(value, { complete, ended, overlap, annual, reviewed, rateReviews }) {
+  if (rateReviews) {
+    const account = { id: value.accountId ?? 'bank', visibility: 'private', currency: 'USD', owner_user_id: 'reader', household_id: 'home' };
+    const tracked = { ...value, accountId: account.id, plan: { anchor_date: '2025-01-22', ...value.plan,
+      account_id: account.id, amount_cents: value.estimatedAmountCents } };
+    const event = { bill: tracked, date: DUE, nominalDate: DUE, status: 'expected', amountCents: value.estimatedAmountCents };
+    return subscriptionReviewAgenda([tracked], annual ? [event] : [], TODAY, complete, undefined, reviewed, {
+      scope: { userId: 'reader', householdId: 'home' }, accounts: [account], rates: [...rateReviews.values()], ledger: [],
+    });
+  }
   const next = ended ? undefined : { date: DUE, nominalDate: '2027-01-21', status: 'expected', bill: value, amountCents: value.estimatedAmountCents };
   const priceChange = complete ? subscriptionPriceChange(value) : undefined;
   const priceReviewed = Boolean(priceChange && reviewed.has(priceChange.key));
@@ -92,7 +101,7 @@ function reviewer({ initialExpanded, entry, compact = false } = {}) {
       }
       const current = savedAgenda ? { ...savedAgenda } : firstVisit ? {
         rows: [], review: [], upcoming: [], through: '2027-12-21', totals: [],
-      } : agenda(value, { complete, ended, overlap, annual, reviewed });
+      } : agenda(value, { complete, ended, overlap, annual, reviewed, rateReviews: savings.rateReviews });
       current.possibleDuplicates = duplicates;
       for (const item of extra) current.rows.push(...agenda(item, { complete, reviewed,
         ended: Boolean(item.plan.cancellation_effective_date && item.plan.cancellation_effective_date <= TODAY) }).rows);
@@ -144,12 +153,66 @@ function mismatchedRate(billId) {
     evidence_needs_review: false };
 }
 
+function reviewedPrice() {
+  const account = { id: 'bank', visibility: 'private', currency: 'USD', owner_user_id: 'reader', household_id: 'home' };
+  const value = { ...bill({ amount: 1200, changed: 900 }), cadence: 'monthly', accountId: account.id };
+  value.plan = { ...value.plan, cadence: value.cadence, amount_cents: 1200, account_id: account.id, anchor_date: '2026-11-20' };
+  const debit = { ...value.possiblePriceChange, updatedAt: 'first-revision', currency: 'USD', accountId: account.id };
+  const rate = { ...mismatchedRate(value.id), cadence: value.cadence, currency: 'USD', first_charge_on: debit.date,
+    payment_id: debit.id, payment_date: debit.date, payment_cents: debit.amountCents, payment_revision: debit.updatedAt };
+  const due = { date: TODAY, nominalDate: TODAY, status: 'expected', amountCents: 1200, bill: value,
+    hasPossibleMatch: true, possiblePayments: [value.possiblePriceChange] };
+  const evid = { scope: { userId: 'reader', householdId: 'home' }, accounts: [account], ledger: [debit], rates: [rate] };
+  const read = (evidence = evid, event = due) =>
+    subscriptionReviewAgenda([value], [event], TODAY, true, undefined, undefined, evidence);
+  return { value, rate, debit, due, evid, read };
+}
+
+test('a reviewed first charge explains the difference once and leaves the schedule and dates intact', () => {
+  const { value, rate, due, read } = reviewedPrice();
+  const savedAgenda = read();
+  assert.equal(savedAgenda.review.length, 0);
+  assert.deepEqual(savedAgenda.upcoming, [due]);
+  assert.equal(savedAgenda.totals[0].amountCents, 1200);
+  const ui = reviewer({ initialExpanded: value.id });
+  const page = ui.render({ savedAgenda, savings: { rateReviews: new Map([[value.id, rate]]), onReviewRate: () => {} } });
+  assert.equal(page.find('SegmentedControl').options[0].label, 'Review · 0');
+  assert.match(page.text, /First charge reviewed at \$9\.00/);
+  assert.match(page.text, /schedule stays at \$12\.00/);
+  assert.doesNotMatch(page.text, /Possible charge of|Review a changed amount|If the amount repeats|less per charge/);
+  assert.equal(page.find('Button', 'Review new amount'), undefined);
+  assert.ok(page.find('Button', 'Review confirmed rate'));
+  assert.ok(page.find('Button', 'Edit schedule'));
+});
+
+test('only the reviewed debit suppresses a suggestion and a mismatch stays in the shared review count', () => {
+  const { rate, debit, due, evid, read } = reviewedPrice();
+  for (const patch of [
+    { rates: [] }, { rates: [{ ...rate, payment_id: 'other' }] }, { rates: [{ ...rate, plan_revision: 'old' }] },
+    { rates: [{ ...rate, payment_revision: 'old' }] }, { rates: [{ ...rate, evidence_needs_review: true }] },
+    { rates: [{ ...rate, first_charge_on: '2026-12-01' }] }, { rates: [{ ...rate, current: false }] },
+    { paymentRevisions: new Map([[debit.id, 'edited']]) }, { ledger: [{ ...debit, providerTransfer: true }] },
+    { ledger: [debit, { ...debit, id: 'duplicate' }] }, { ledger: [] }, { accounts: [] },
+    { scope: { ...evid.scope, userId: 'other' } }, { scope: { ...evid.scope, householdId: 'other' } },
+  ]) {
+    const changed = read({ ...evid, ...patch });
+    assert.deepEqual(changed.review[0].reasons, ['price-change']);
+    assert.equal(changed.rows[0].reviewedRatePayment, undefined);
+  }
+  const unrelated = read(evid, { ...due, possiblePayments: [{ ...debit, id: 'other' }] });
+  assert.deepEqual(unrelated.review[0].reasons, ['possible-payment']);
+  const mismatch = read({ ...evid, rates: [{ ...rate, confirmed_cents: 880 }] });
+  assert.deepEqual(mismatch.review[0].reasons, ['rate-mismatch']);
+  assert.equal(mismatch.rows[0].reviewedRatePayment, undefined);
+  assert.equal(subscriptionReviewQueue(mismatch, evid.scope).count, 1);
+});
+
 test('a first charge equal to the old price stays in Review until the confirmed amount is reviewed or the rate is removed', () => {
   const ui = reviewer();
   const value = { ...bill({ amount: 1200, changed: 1200 }), name: 'Monthly music', cadence: 'monthly' };
   value.plan = { ...value.plan, cadence: 'monthly' };
   const rateReviews = new Map([[value.id, mismatchedRate(value.id)]]);
-  const input = { value, annual: false, savings: { rateReviews, onReviewRate: ({ id }) => ui.log.push(['rate', id]) } };
+  const input = { value, annual: false, savings: { rateReviews, onReviewRate: (id) => ui.log.push(['rate', id]) } };
   const mismatch = /Posted charge differs from the confirmed rate/;
   const page = ui.render(input);
   assert.equal(page.find('SegmentedControl').value, 'review');

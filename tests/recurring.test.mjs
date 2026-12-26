@@ -370,11 +370,22 @@ test('tracking a subscription checks current scope and payments before every sav
       rateQuery = { ...settled, ...state };
       assert.deepEqual(read().months.map(({ month }) => month), ['2026-11']);
       assert.equal(read().months[0].currencies[0].amountCents, 1299n);
+      if (!state.data) {
+        const subscription = hooks.useRecurringBills(false, undefined, false, true, true);
+        assert.equal(subscription.currentSubscriptionRates, undefined);
+        assert.equal(subscription.subscriptionRateEvidence, undefined);
+      }
     }
     rateQuery = settled;
     assert.equal(read().months[0].currencies[0].amountCents, 949n);
+    const upcoming = hooks.useRecurringBills(true, undefined, false, true, false);
+    assert.deepEqual(upcoming.subscriptionRateEvidence.rates, [rate]);
+    assert.deepEqual(upcoming.subscriptionRateEvidence.ledger, [payment]);
+    assert.equal(upcoming.subscriptionHistory, undefined);
+    assert.equal(hooks.useRecurringBills(false, undefined, false, false, true).subscriptionRateEvidence, undefined);
     currentRateSession = false;
     assert.equal(read(), undefined);
+    assert.equal(hooks.useRecurringBills(true, undefined, false, true, false).subscriptionRateEvidence, undefined);
     currentRateSession = true;
     displayedHistory = initial;
     reviewedPaymentMatches = undefined;
