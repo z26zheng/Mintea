@@ -1156,6 +1156,34 @@ test('a reviewed suggestion remains an explicit category-only save and Undo disc
   assert.equal(screen.saves[1].reverse, true);
 });
 
+test('choosing a suggestion moves focus to Category without interrupting another selection', () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const screen = suggestionScreen({ platform, saveCheck: { suggestion: plaidSuggestion, deferFocus: true } });
+    screen.render();
+    const before = screen.render();
+    const category = screen.webControl();
+    before('EditorChoice', 'Category').buttonRef.current = category;
+    screen.moveWebFocus(screen.webControl());
+    before('Button', 'Use suggested category').onPress();
+    assert.equal(screen.render()('EditorChoice', 'Category').value, 'Food');
+    screen.paint();
+    assert.deepEqual(screen.focusedControls, [category], platform);
+  }
+
+  const screen = suggestionScreen({ platform: 'web', saveCheck: { suggestion: plaidSuggestion, deferFocus: true } });
+  screen.render();
+  const before = screen.render();
+  before('EditorChoice', 'Category').buttonRef.current = screen.webControl();
+  screen.moveWebFocus(screen.webControl());
+  before('Button', 'Use suggested category').onPress();
+  screen.render();
+  const other = screen.webControl();
+  screen.moveWebFocus(other);
+  screen.paint();
+  assert.equal(screen.webDocument.activeElement, other);
+  assert.deepEqual(screen.focusedControls, []);
+});
+
 test('suggestions stay out of manual, stale, conflicting, and unverified views', () => {
   for (const overrides of [
     { record: { ...eligibleForSuggestion, plaid_transaction_id: null } },
@@ -1216,6 +1244,26 @@ test('a pending evidence refresh cannot submit the old suggestion and a changed 
   assert.equal(view('EditorChoice', 'Category').value, 'Uncategorized');
   view('TransactionFormHeader').onSave();
   assert.deepEqual(screen.saves[0].patch, { notes: 'Keep my draft' });
+});
+
+test('a transaction refresh blocks an already rendered suggestion and its Save', () => {
+  for (const state of [{ isFetching: true }, { isInvalidated: true }]) {
+    const moveRead = { editor: {} };
+    const screen = suggestionScreen({ moveRead });
+    screen.render();
+    const apply = screen.render()('Button', 'Use suggested category');
+    moveRead.editor = state;
+    apply.onPress();
+    moveRead.editor = {};
+    const found = screen.render();
+    assert.equal(found('EditorChoice', 'Category').value, 'Uncategorized');
+
+    found('Button', 'Use suggested category').onPress();
+    const save = screen.render()('TransactionFormHeader');
+    moveRead.editor = state;
+    save.onSave();
+    assert.equal(screen.saves.length, 0);
+  }
 });
 
 test('a stale category suggestion retires even when the edited row did not change', async () => {

@@ -1142,12 +1142,13 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
   }, [form, focused, online, suggestionNeedsReview, checkingSuggestion, pending]);
 
   function suggestionIsCurrent(choice: CategorySuggestionChoice, reviewedForm: EditorForm) {
-    if (!isCurrentSession() || !editorAccessIsCurrent(choice) || !onlineManager.isOnline() || latestForm.current !== reviewedForm ||
-        !sameCategorySuggestion(choice.evidence, suggestion) || !sameTransactionEditorSnapshot(reviewedForm.baseline, queryClient.getQueryData(editorKey))) return false;
     function settledData<T>(key: readonly unknown[]) {
       const query = queryClient.getQueryState<T>(key);
       return query?.status === 'success' && query.fetchStatus === 'idle' && !query.isInvalidated ? query.data : undefined;
     }
+    if (!isCurrentSession() || !editorAccessIsCurrent(choice) || !onlineManager.isOnline() || latestForm.current !== reviewedForm ||
+        !sameCategorySuggestion(choice.evidence, suggestion) ||
+        !sameTransactionEditorSnapshot(reviewedForm.baseline, settledData<Baseline>(editorKey))) return false;
     const account = settledData<AccountRow[]>(accountQuery.queryKey)?.find(({ id }) => id === reviewedForm.baseline.transaction.account_id);
     return account?.updated_at === choice.accountRevision && account.owner_user_id === session?.user.id && account.visibility === 'private' &&
       !account.is_hidden && !account.deleted_at && !account.merged_into_account_id && account.household_id === reviewedForm.baseline.transaction.household_id &&
@@ -2567,8 +2568,15 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
                       onPress={() => {
                         const choice = { ...suggestionAccess, evidence: suggestion, accountRevision: suggestionAccountRevision };
                         if (!suggestionIsCurrent(choice, form)) return;
+                        const origin = native ? null : document.activeElement as HTMLElement | null;
                         change({ categoryId: suggestion.category_id, categorySuggestion: choice });
-                        if (Platform.OS === 'web') requestAnimationFrame(() => categoryTrigger.current?.focus());
+                        requestAnimationFrame(() => {
+                          const target = categoryTrigger.current;
+                          if (!target || !isCurrentSession() || !editorAccessIsCurrent(choice) ||
+                              latestForm.current?.draft.categorySuggestion !== choice) return;
+                          if (native) AccessibilityInfo.sendAccessibilityEvent(target, 'focus');
+                          else focusReturnedControl({ opener: target, fallback: () => null, replaceFocus: origin }, document);
+                        });
                       }} />
                   </View>
                 </View>
