@@ -164,7 +164,10 @@ returns to the original day when the calendar allows it. For example, January
 
 Use **Review due contribution** after setting the money aside. Confirm the
 reviewed amount to add it to the contribution history and saved total. If the
-money is already included or you missed the contribution, skip that due date.
+same amount was recorded on this goal in the last 24 hours, check the earlier
+entry before choosing **Record a separate deposit**. Skip the due date if it
+was the same deposit or you missed the contribution. An undone contribution
+does not count as a match. If the history check fails, retry it before recording.
 History shows the original planned date alongside the time the addition was
 recorded. Skipped dates stay in the plan’s decisions.
 Each confirmation resolves one date. Use **Review oldest due date** to

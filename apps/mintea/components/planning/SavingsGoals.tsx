@@ -576,8 +576,9 @@ function GoalCard({
           <Text className={GOAL_DETAIL}>Recording contributions is unavailable right now.</Text>
         ) : null}
         {receiptProblem ? <ErrorNotice message={receiptProblem} onRetry={() => { void checkContribution(); }} /> : null}
-        {goal.revision != null ? <SavingsContributionPlan goal={goal} revision={goal.revision} today={today}
-          active={active} visible={visible} disabled={disabled} renderActions={renderActions} /> : renderActions(false)}
+        {goal.revision != null && contributionReview ? <SavingsContributionPlan goal={goal} revision={goal.revision} today={today}
+          active={active} visible={visible} disabled={disabled} readRecent={contributionReview.onRecent}
+          renderActions={renderActions} /> : renderActions(false)}
         {contributionNotice && (!receipt || receipt.id !== contributionNotice.id) ? <Text accessibilityLiveRegion="polite" aria-live="polite" className="text-sm text-mint-800 dark:text-mint-200">
           {contributionNotice.reversed ? `This ${formatMoney(contributionNotice.cents)} contribution was already undone. No new entry was added.`
             : `${formatMoney(contributionNotice.cents)} contribution recorded.`}

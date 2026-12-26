@@ -1,11 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import { Pressable, Text, View } from 'react-native';
-import { onlineManager, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { onlineManager, skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   formatBudgetAmount, formatFullDate, formatMoney, isCashFlowDate, isPlanningAmount, isSavingsSyncUnavailable,
-  profileQuery, readSavingsContributionPlan, resolveSavingsContributionOccurrence, saveSavingsContributionPlan,
+  profileQuery, readSavingsContributionPlan, reportingTimestampFormatter, resolveSavingsContributionOccurrence, saveSavingsContributionPlan,
   syncedSavingsGoalsKey, tryToIsoDateInTimeZone, type EditableSavingsGoal, type SavingsContributionCadence,
-  type SavingsContributionOccurrence, type SavingsContributionPlanInput, type SyncedSavingsGoal,
+  type SavingsContributionOccurrence, type SavingsContributionPlanInput, type SavingsContributionRow, type SyncedSavingsGoal,
 } from '@mintea/core';
 
 import { useAuth } from '../../lib/auth';
@@ -33,10 +33,11 @@ type PlanDraft = { cadence: SavingsContributionCadence; amount: string; firstDat
 type ReviewScope = {
   id: string; revision: number; householdId: string; userId: string; sessionScope: object; today: string; timeZone: string;
 };
-type ReviewDetails = { kind: 'plan'; status: PlanStatus } | { kind: 'due'; occurrence: ReviewedDate; savedCents: number };
+type ReviewDetails = { kind: 'plan'; status: PlanStatus }
+  | { kind: 'due'; occurrence: ReviewedDate; savedCents: number; attempt: number };
 type Review = ReviewDetails & { scope: ReviewScope };
 type Change = { kind: 'plan'; plan: SavingsContributionPlanInput | null }
-  | { kind: 'due'; occurrence: SavingsContributionOccurrence };
+  | { kind: 'due'; occurrence: SavingsContributionOccurrence; matchingContributionId?: string | null };
 
 const planReadFailed = 'Couldn’t check the current contribution plan. Try again.';
 const writeUnconfirmed = 'Couldn’t confirm this change. Check the current plan before trying again.';
@@ -61,8 +62,9 @@ function changedReview(review: Review, current: ReviewScope | null, status: Plan
   return plan?.id !== previous?.id || plan?.nextDueOn !== previous?.nextDueOn || plan?.dueCount !== previous?.dueCount;
 }
 
-export function SavingsContributionPlan({ goal, revision, today, active, visible = true, disabled, renderActions }: {
+export function SavingsContributionPlan({ goal, revision, today, active, visible = true, disabled, readRecent, renderActions }: {
   goal: EditableSavingsGoal; revision: number; today: string; active: boolean; visible?: boolean; disabled: boolean;
+  readRecent: (id: string, revision: number, signal: AbortSignal) => Promise<SavingsContributionRow[]>;
   renderActions: (separateFromPlan: boolean, setupPlan?: ReactNode) => ReactNode;
 }) {
   const { client, session, sessionScope, isCurrentSession, mfaStatus } = useAuth();
@@ -91,6 +93,7 @@ export function SavingsContributionPlan({ goal, revision, today, active, visible
   const manageTrigger = useRef<View>(null);
   const reviewTrigger = useRef<View>(null);
   const checkTrigger = useRef<View>(null);
+  const dueAttempt = useRef(0);
   const savingNow = useRef(false);
   const checkingNow = useRef(false);
   const returnFromCheck = useRef(false);
@@ -126,7 +129,23 @@ export function SavingsContributionPlan({ goal, revision, today, active, visible
   const changed = !!review && changedReview(review, reviewScope, status);
   const goalsKey = syncedSavingsGoalsKey(userId, householdId);
   const canUsePlan = active && visible && calendarReady && !disabled;
-  const current = { scope: reviewScope, status, review, linked, stopping: !!planDraft?.stopping, planReady, canUsePlan, isCurrentSession };
+  const dueReview = review?.kind === 'due' ? review : undefined;
+  const canCheckHistory = !!dueReview && !changed && !linked && planReady && canUsePlan && online;
+  const history = useQuery({
+    queryKey: ['due-contribution-history', userId, householdId, goal.id, revision, dueReview?.attempt],
+    queryFn: dueReview ? async ({ signal }) => {
+      const rows = await readRecent(dueReview.scope.id, dueReview.scope.revision, signal);
+      return rows.find(({ amount_cents }) => amount_cents === dueReview.occurrence.amountCents) ?? null;
+    } : skipToken,
+    enabled: canCheckHistory,
+    retry: false,
+    gcTime: 0,
+  });
+  const historyMatch = canCheckHistory && history.isSuccess && !history.isFetching && !history.isPaused && !history.isPlaceholderData
+    ? history.data : undefined;
+  const recordedAt = historyMatch && dueReview
+    ? reportingTimestampFormatter(dueReview.scope.timeZone)(new Date(historyMatch.created_at)) : null;
+  const current = { scope: reviewScope, status, review, linked, stopping: !!planDraft?.stopping, planReady, canUsePlan, historyMatch, isCurrentSession };
   const live = useRef<typeof current | null>(current);
   useLayoutEffect(() => {
     live.current = current;
@@ -143,7 +162,10 @@ export function SavingsContributionPlan({ goal, revision, today, active, visible
     if (!latest?.canUsePlan || !latest.planReady || latest.review !== expected || !isOnline() ||
         changedReview(expected, latest.scope, latest.status) ||
         tryToIsoDateInTimeZone(new Date(), expected.scope.timeZone) !== expected.scope.today) return false;
-    if (change.kind === 'due') return expected.kind === 'due' && !latest.linked;
+    if (change.kind === 'due') {
+      return expected.kind === 'due' && !latest.linked && (!change.occurrence.record ||
+        (latest.historyMatch !== undefined && (latest.historyMatch?.id ?? null) === change.matchingContributionId));
+    }
     if (expected.kind !== 'plan') return false;
     return change.plan ? !latest.linked && !latest.stopping && !latest.status?.plan?.dueCount
       : latest.stopping && !!latest.status?.plan;
@@ -265,7 +287,8 @@ export function SavingsContributionPlan({ goal, revision, today, active, visible
 
   function openDue() {
     if (!due || !dueDate || !plan) return;
-    open({ kind: 'due', savedCents: goal.savedCents, occurrence: { planId: plan.id, dueOn: dueDate, amountCents: plan.amountCents } });
+    open({ kind: 'due', savedCents: goal.savedCents, attempt: ++dueAttempt.current,
+      occurrence: { planId: plan.id, dueOn: dueDate, amountCents: plan.amountCents } });
   }
 
   function close() {
@@ -351,11 +374,23 @@ export function SavingsContributionPlan({ goal, revision, today, active, visible
                 {isPlanningAmount(review.savedCents + review.occurrence.amountCents) ? (
                   <Text className={DETAIL}>Tracked savings after recording {formatMoney(review.savedCents + review.occurrence.amountCents)}</Text>
                 ) : <ErrorNotice message="This contribution would exceed the supported savings total." />}
+                {historyMatch ? <Text accessibilityLiveRegion="polite" aria-live="polite" className={DETAIL}>
+                  {`You already recorded ${formatMoney(historyMatch.amount_cents)} ${recordedAt ? 'on ' + recordedAt : 'in the last 24 hours'}. Skip this due date if it was the same deposit.`}
+                </Text> : null}
+                {canCheckHistory && historyMatch === undefined ? history.isError && !history.isFetching ? (
+                  <ErrorNotice message="Couldn’t check recent contributions."
+                    onRetry={() => { if (live.current?.review === review) void history.refetch(); }} />
+                ) : <Text accessibilityLiveRegion="polite" className={DETAIL}>Checking recent contributions…</Text> : null}
                 <View className="flex-row flex-wrap gap-2">
-                  <Button label="Record this contribution" loading={mutation.isPending && mutation.variables?.change.kind === 'due' && mutation.variables.change.occurrence.record}
-                    disabled={blocked || changed || linked || !isPlanningAmount(review.savedCents + review.occurrence.amountCents)}
-                    onPress={() => { void confirm({ kind: 'due', occurrence: { ...review.occurrence, record: true } }); }} />
-                  <Button label="Skip this due date" variant="secondary" disabled={blocked || changed || linked}
+                  <Button label={historyMatch ? `Record a separate ${formatMoney(historyMatch.amount_cents)} deposit` : 'Record this contribution'}
+                    variant={historyMatch ? 'secondary' : 'primary'}
+                    loading={mutation.isPending && mutation.variables?.change.kind === 'due' && mutation.variables.change.occurrence.record}
+                    disabled={blocked || changed || linked || historyMatch === undefined || !isPlanningAmount(review.savedCents + review.occurrence.amountCents)}
+                    onPress={() => {
+                      if (historyMatch !== undefined) void confirm({ kind: 'due', occurrence: { ...review.occurrence, record: true },
+                        matchingContributionId: historyMatch?.id ?? null });
+                    }} />
+                  <Button label="Skip this due date" variant={historyMatch ? 'primary' : 'secondary'} disabled={blocked || changed || linked}
                     onPress={() => { void confirm({ kind: 'due', occurrence: { ...review.occurrence, record: false } }); }} />
                 </View>
               </View>
