@@ -174,7 +174,8 @@ const HEADER_HINTS: Record<ColumnRole, string[]> = {
   debit: ['debit', 'withdrawal', 'withdrawals', 'money out', 'paid out'],
   credit: ['credit', 'deposit', 'deposits', 'money in', 'paid in'],
   direction: ['direction', 'transaction direction', 'debit/credit', 'credit/debit', 'transaction type'],
-  currency: ['currency', 'currency code', 'transaction currency', 'transaction currency code', 'amount currency', 'amount currency code'],
+  currency: ['currency', 'currency code', 'transaction currency', 'transaction currency code', 'amount currency', 'amount currency code',
+    'account currency', 'account currency code', 'statement currency', 'statement currency code'],
   pending: ['pending', 'is pending'],
   status: ['transaction status', 'posting status', 'status'],
   hidden: ['hidden', 'is hidden'],
@@ -379,9 +380,10 @@ function hasTransactionColumns(columns: ColumnMapping) {
 function hasStatementDeclaration(cells: string[], tableHeader: boolean) {
   const fields = cells.map((cell) => cell.trim().replace(/\s+/g, ' '));
   for (const field of fields) {
-    if (/^(?:transaction )?status\s*[:=]\s*(?:pending|unposted|uncleared|processing|authori[sz]ed)\b/i.test(field) ||
-        /^(?:(?:account|statement|base|reporting|transaction) )?currency\s*[:=]\s*\S/i.test(field)) return true;
-    const title = field.replace(/^(?:statement|transactions?|export|report) (?:for )?/i, '').replace(/[-_]/g, ' ');
+    const value = field.replace(/^(?:account(?: (?:name|number|type))?|(?:bank |account )?statement|transactions?|export|report)\s*[:=]\s*/i, '');
+    if (/^(?:transaction )?status\s*[:=]\s*(?:pending|unposted|uncleared|processing|authori[sz]ed)\b/i.test(value) ||
+        /^(?:(?:account|statement|base|reporting|transaction|amount) )?currency(?: code)?\s*[:=]\s*\S/i.test(value)) return true;
+    const title = value.replace(/^(?:statement|transactions?|export|report) (?:for )?/i, '').replace(/[-_]/g, ' ');
     if (/^(?:only )?(?:pending|unposted|uncleared)(?: only)?(?: transactions?)?(?: only)?$/i.test(title) &&
         (field !== title || /\b(?:only|transactions?)\b/i.test(title))) return true;
   }
@@ -391,7 +393,8 @@ function hasStatementDeclaration(cells: string[], tableHeader: boolean) {
   if (tableHeader || isStatementMetadata(fields)) return false;
   // A label followed by a value above the actual table can use a currency
   // name in any language. Do not rely on a list of English names or symbols.
-  return /^(?:(?:(?:account|statement|base|reporting|transaction) )?currency|account|(?:bank |account )?statement|transactions?|(?:transaction )?status)$/i.test(first)
+  if (/^account(?: (?:name|number|type))?\s*[:=]/i.test(first)) return true;
+  return /^(?:(?:(?:account|statement|base|reporting|transaction|amount) )?currency(?: code)?|account|(?:bank |account )?statement|transactions?|(?:transaction )?status)\s*[:=]?$/i.test(first)
     && fields.slice(1).some(Boolean);
 }
 
@@ -402,7 +405,7 @@ function looksLikeTransaction(cells: string[] | undefined) {
 
 type CsvHeaderReview = ReturnType<typeof parseTransactionCsvFile> & { headerLine: number };
 
-function inspectTransactionCsvHeader(text: string, rowStarts?: ReadonlySet<number>): CsvHeaderReview | { blockedLine: number } | null {
+function inspectTransactionCsvHeader(text: string, parsed?: ReturnType<typeof parseTransactionCsvFile>): CsvHeaderReview | { blockedLine: number } | null {
   const source = stripBom(text);
   const physicalLines = source.matchAll(/([^\r\n]*)(?:\r\n?|\n|$)/g);
   let metadataRows = 0;
@@ -416,7 +419,11 @@ function inspectTransactionCsvHeader(text: string, rowStarts?: ReadonlySet<numbe
     if (headerLine > 16 || (match.index ?? 0) + match[0]!.length > 16_384) safePreamble = false;
     if (!line.trim()) continue;
     // A physical line inside a quoted field is not a second header.
-    if (rowStarts && !rowStarts.has(headerLine)) continue;
+    if (parsed && parsed.lines[metadataRows] !== headerLine) continue;
+    // A comma-separated phrase in an unquoted semicolon-delimited memo
+    // can resemble a header. Check the selected delimiter before trying others.
+    const row = parsed?.grid[metadataRows];
+    if (metadataRows > 0 && row && looksLikeTransaction(row) && !isStatementMetadata(row)) break;
     const interpretations = csvDelimiters.flatMap((delimiter) => {
       // Once the preamble is unsafe, only a line with at least three fields
       // can establish that the file contains a recognizable later header.
@@ -488,7 +495,7 @@ export function parseTransactionCsvForReview(text: string): ReturnType<typeof pa
   const firstHeader = csv?.grid[0];
   if (csv && firstHeader && !hasStatementDeclaration(firstHeader, true) &&
       !importColumnProblem(detectColumns(firstHeader), firstHeader)) return csv;
-  const result = inspectTransactionCsvHeader(text, csv && new Set(csv.lines));
+  const result = inspectTransactionCsvHeader(text, csv);
   if (result && 'blockedLine' in result) {
     throw new Error(`Mintea couldn’t safely use the statement header on line ${result.blockedLine}. Export one table with column names first. Keep currency and pending status in the table.`);
   }
@@ -497,7 +504,11 @@ export function parseTransactionCsvForReview(text: string): ReturnType<typeof pa
     for (const [index, row] of csv.grid.entries()) {
       // Nothing after the first dated transaction is part of the preamble.
       if (index > 0 && looksLikeTransaction(row) && !isStatementMetadata(row)) break;
-      const customHeader = index === 0 && looksLikeTransaction(csv.grid[1]);
+      // A dated row with a missing amount belongs in the row-level review.
+      // Do not search past a second set of headings to justify a preamble.
+      const next = csv.grid[1];
+      const customHeader = index === 0 && !!next && next.length >= 3 && !isStatementMetadata(next) &&
+        next.some(cell => csvDatePattern.test(cell.trim()));
       if (hasStatementDeclaration(row, customHeader)) {
         throw new Error(`Check the statement details on line ${csv.lines[index]}. Export one table with column names first. Keep currency and pending status in the table.`);
       }
