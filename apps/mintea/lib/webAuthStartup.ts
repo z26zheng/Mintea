@@ -26,10 +26,33 @@ function replaceAddress(history: History, path: string) {
   }
 }
 
+function isFreshWelcome(browser: Pick<Window, 'location' | 'localStorage' | 'sessionStorage'>, allowSection = false) {
+  const { pathname, search, hash } = browser.location;
+  if (pathname !== '/' || search) return false;
+  // The original address must be bare. Once Welcome is visible, its own
+  // anchors can update the fragment while authentication is still opening.
+  if (hash && !(allowSection && /^#(?:top|main-content|features|how|questions|about)$/.test(hash))) return false;
+  // Only a clean visitor can see the public page before the SDK finishes.
+  // Any other key may belong to sign-in, recovery or another browser tab.
+  try {
+    const { localStorage, sessionStorage } = browser;
+    const localKeys = localStorage.length;
+    return sessionStorage.length === 0 && (localKeys === 0 || (localKeys === 1 && localStorage.key(0) === 'mintea.theme-preference'));
+  } catch {
+    return false;
+  }
+}
+
+const startedAtFreshWelcome = typeof window !== 'undefined' && Boolean(window.location) && isFreshWelcome(window);
+
 // Expo snapshots the initial URL for navigation before AuthProvider mounts.
 // Clear the address before that snapshot and keep only the exchange inputs.
 let initialWebReturn = typeof window !== 'undefined' && window.location && window.history
   ? captureWebAuthReturn(window) : null;
+
+export function canShowWelcomeWhileOpening() {
+  return startedAtFreshWelcome && !initialWebReturn && isFreshWelcome(window, true);
+}
 
 export function takeInitialWebAuthReturn() {
   const callback = initialWebReturn;

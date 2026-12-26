@@ -11,5 +11,7 @@ function Anchor({ onPress: _onPress, ...props }: AnchorProps & { onPress?: unkno
 export function LandingLink({ href, ...props }: Omit<AnchorProps, 'href'> & { href: Href }) {
   const path = typeof href === 'string' ? href.split('?')[0] : href.pathname;
   return <Link href={href} push asChild><Anchor {...props}
-    data-landing-preview={path === '/preview' ? '' : undefined} data-landing-auth={path === '/sign-in' ? '' : undefined} /></Link>;
+    data-landing-preview={path === '/preview' ? '' : undefined}
+    data-landing-help={path === '/help' ? '' : undefined}
+    data-landing-auth={path === '/sign-in' ? '' : undefined} /></Link>;
 }

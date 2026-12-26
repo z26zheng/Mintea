@@ -1,9 +1,11 @@
 import { useCallback } from 'react';
 import { Redirect, useFocusEffect } from 'expo-router';
-import { Platform } from 'react-native';
+import { Platform, Text, View } from 'react-native';
 
 import { isSupabaseConfigured } from '../lib/supabase';
 import { useAuth } from '../lib/auth';
+import { canShowWelcomeWhileOpening } from '../lib/webAuthStartup';
+import { MinteaMark } from '../components/BrandMark';
 import { PendingVerification } from '../components/auth/VerificationExit';
 import { Loading } from '../components/ui';
 import { FinishSignIn } from '../components/auth/FinishSignIn';
@@ -24,13 +26,27 @@ export default function Index() {
 }
 
 function AuthGate() {
-  const { session, isLoading, isRecoveringPassword, linkError, mfaStatus, authTask, authReturn, verificationExit } = useAuth();
+  const { session, isLoading, isRecoveringPassword, linkError, mfaStatus, authTask, authReturn, verificationExit,
+    isSigningOut, signInRestore, resumedInvite, familySwitch } = useAuth();
 
   useFocusEffect(useCallback(() => {
     if (Platform.OS === 'web' && !isLoading && !session) authTask.abandon();
   }, [authTask, isLoading, session]));
 
-  if (isLoading) return <Loading />;
+  if (isLoading) {
+    if (Platform.OS !== 'web') return <Loading />;
+    if (!session && !isRecoveringPassword && !authReturn && !linkError && !verificationExit && !isSigningOut &&
+        !signInRestore && !resumedInvite && !familySwitch && !authTask.peek() && !authTask.signInStatus() &&
+        canShowWelcomeWhileOpening()) {
+      return <LandingPage authPending />;
+    }
+    return (
+      <View className="flex-1 items-center justify-center gap-4 bg-ink-50 p-6 dark:bg-ink-950">
+        <View aria-hidden><MinteaMark size={52} /></View>
+        <Text role="status" className="text-center text-base font-medium text-ink-700 dark:text-ink-200">Opening Mintea…</Text>
+      </View>
+    );
+  }
 
   // A recovery link produces a valid session, so this check has to come before
   // the session check or the user sails past the password form.

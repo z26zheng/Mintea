@@ -272,7 +272,7 @@ const help: readonly GuideTopic[] = [
     aliases: 'login forgot password reset locked out confirmation email recovery link verify 2fa mfa two factor code',
     paragraphs: [
       'If you use a Mintea password, choose Forgot your password? on the sign-in screen. To change your Mintea password while signed in, open Settings → Access → Password and sign-in and choose Email me a reset link. Stay signed in and open the newest link in the browser or on the device that requested it.',
-      'If you used Google or Apple, choose Continue with Google or Sign in with Apple when available, then select the same account you used before.',
+      'If you used Google or Apple, choose Continue with Google or Sign in with Apple when available, then select the same account you used before. If sign-in fails while opening the iOS or Android app, choose Home when it appears to return to Welcome.',
       'If Continue with Google is unavailable, choose Previously used Google? on the web or Used Google on the web? in the iOS or Android app. Enter the verified email address you used with Google and choose Send reset link. Open the newest link in the browser or on the device that requested it to set a Mintea password for your existing account.',
       'If your confirmation email never arrived, choose Resend confirmation on the sign-in screen. Open the newest link in the browser or on the device that requested it. Check spam if the email is missing.',
       'If Mintea can’t send account email, try the sign-in method you used before. If you still need help, use the Account support address when shown. Never share passwords, verification codes or sign-in links.',

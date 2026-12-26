@@ -2960,6 +2960,57 @@ test('web startup cleans auth returns before navigation and hands off each callb
   }
 });
 
+test('early web Welcome requires a bare original root and readable empty sign-in storage', () => {
+  const origin = 'https://example.test';
+  function start(path = '/', localKeys = [], tabKeys = []) {
+    const location = new URL(origin + path);
+    const browser = {
+      location,
+      localStorage: { get length() { return localKeys.length; }, key: (index) => localKeys[index] },
+      sessionStorage: { get length() { return tabKeys.length; } },
+      history: { replaceState(_state, _title, href) { location.href = origin + href; } },
+    };
+    return { ...loadWebAuthStartup(browser), browser };
+  }
+  assert.equal(start().canShowWelcomeWhileOpening(), true);
+  assert.equal(start('/', ['mintea.theme-preference']).canShowWelcomeWhileOpening(), true);
+  for (const [path, local, tab] of [
+    ['/?flow=recovery&code=fixture'],
+    ['/#access_token=fixture'],
+    ['/#features'],
+    ['/family/accept#token=fixture'],
+    ['/sign-in?status=switch-account'],
+    ['/?resume=family'],
+    ['/', ['sb-project-auth-token']],
+    ['/', ['mintea.auth-recovery']],
+    ['/', ['sb-project-auth-token-leaving-fixture']],
+    ['/', ['sb-project-auth-token-web-exchange']],
+    ['/', [], ['sb-project-auth-token-interrupted-exit']],
+    ['/', [], ['sb-project-auth-token-web-oauth']],
+  ]) {
+    const startup = start(path, local, tab);
+    startup.takeInitialWebAuthReturn();
+    startup.browser.location.href = origin + '/';
+    assert.equal(startup.canShowWelcomeWhileOpening(), false, path + String(local ?? tab ?? ''));
+  }
+  const local = [];
+  const startup = start('/', local);
+  for (const section of ['#top', '#main-content', '#features', '#how', '#questions', '#about']) {
+    startup.browser.location.hash = section;
+    assert.equal(startup.canShowWelcomeWhileOpening(), true, section);
+  }
+  for (const path of ['/#unknown', '/#access_token=fixture', '/?resume=family#questions', '/preview#questions']) {
+    startup.browser.location.href = origin + path;
+    assert.equal(startup.canShowWelcomeWhileOpening(), false, path);
+  }
+  startup.browser.location.href = origin + '/#questions';
+  local.push('sb-project-auth-token');
+  assert.equal(startup.canShowWelcomeWhileOpening(), false);
+  local.length = 0;
+  Object.defineProperty(startup.browser, 'sessionStorage', { get() { throw new Error('Unavailable'); } });
+  assert.equal(startup.canShowWelcomeWhileOpening(), false);
+});
+
 test('a denied history update keeps startup available without an exchangeable code', () => {
   const startup = loadWebAuthStartup({
     location: new URL('https://example.test/reset-password?code=fixture-code'),

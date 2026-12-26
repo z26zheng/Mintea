@@ -16,6 +16,7 @@ import * as sample from '../apps/mintea/lib/sample.ts';
 import * as billCalendarView from '../apps/mintea/components/billCalendarView.ts';
 import * as budget from '../packages/core/src/domain/budget.ts';
 import * as dates from '../packages/core/src/domain/dates.ts';
+import { buildFinancialChartSeries } from '../packages/core/src/domain/financialCharts.ts';
 import * as money from '../packages/core/src/domain/money.ts';
 import * as planning from '../packages/core/src/domain/planning.ts';
 import { addBillDays, addBillMonths } from '../packages/core/src/domain/recurring.ts';
@@ -306,6 +307,8 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
       module[`../${name}`] = module[`../../${name}`];
     }
     module['../lib/supabase'] = { isSupabaseConfigured: configured };
+    module['../lib/webAuthStartup'] = { canShowWelcomeWhileOpening: () => false };
+    module['../components/BrandMark'] = { MinteaMark: empty };
     module['../components/SetupScreen'] = { SetupScreen: empty };
     module['../components/landing/LandingPage'] = { LandingPage: () => 'Welcome to Mintea' };
   }
@@ -503,10 +506,15 @@ test('tapping the sample net worth chart opens the same dates and preserves a ch
   }
 });
 
-test('the shared landing plot uses actual balances at both ends of each sample range', () => {
+test('the shared landing plot keeps every daily balance and both extrema from the detailed demo', () => {
   const history = sample.sampleHistory();
-  for (const start of ['2025-06-20', '2025-12-20', '2026-05-20']) {
+  for (const preset of ['1M', '6M', '1Y', 'ALL']) {
+    const { start } = dates.resolveRange(preset, { todayIso: sample.sampleDate, earliest: sample.sampleStart });
+    const detail = buildFinancialChartSeries(history.filter(({ date }) => date >= start), 'netWorth', 'daily');
     const result = graph.sampleGraph(history, start);
+    assert.deepEqual(result.points.map(({ date, cents }) => ({ date, valueCents: cents })), detail);
+    assert.equal(result.points.find(({ y }) => y === 116).cents, Math.min(...detail.map(({ valueCents }) => valueCents)));
+    assert.equal(result.points.find(({ y }) => y === 14).cents, Math.max(...detail.map(({ valueCents }) => valueCents)));
     assert.equal(result.firstDate, start);
     assert.equal(result.lastDate, sample.sampleDate);
     assert.equal(result.last, sample.sampleSummary.netCents);
@@ -514,6 +522,18 @@ test('the shared landing plot uses actual balances at both ends of each sample r
     assert.ok(result.path.startsWith('M0,'));
     assert.ok(result.path.endsWith(`360,${+result.y.toFixed(3)}`));
   }
+});
+
+test('the shared landing plot leaves a calendar gap for a missing balance', () => {
+  const points = graph.sampleGraph([
+    { date: '2026-06-01', netCents: 20000 },
+    { date: '2026-06-02', netCents: 15000 },
+    { date: '2026-06-03', netCents: null },
+    { date: '2026-06-04', netCents: 30000 },
+  ], '2026-06-01').points;
+  assert.deepEqual(points.map(({ date, x }) => [date, x]), [
+    ['2026-06-01', 0], ['2026-06-02', 120], ['2026-06-04', 360],
+  ]);
 });
 
 test('categorizing a native sample purchase updates the local budget and can be reset', () => {
@@ -1405,6 +1425,41 @@ test('native Home dismisses a failed account switch and its previous destination
     const familySignIn = view('app/(auth)/sign-in.tsx', { ...options, params: invitation.params });
     assert.match(familySignIn.render(), /Use the email address your family invitation was sent to/);
     assert.equal(familySignIn.actions.has('Home'), false);
+  }
+});
+
+test('native Home exits a failed cold provider sign-in without discarding an invitation', () => {
+  for (const [platform, provider] of [['ios', 'Apple'], ['android', 'Google']]) {
+    const authTask = authFlow.createAuthTask();
+    authTask.receiveNative('mintea://bills', true);
+    const message = `Could not finish ${provider} sign-in. Try again.`;
+    const auth = {
+      authTask, linkError: message, authReturn: { flow: 'oauth', outcome: 'failed', invite: null },
+      clearLinkError: () => { auth.linkError = null; },
+    };
+    const options = { platform, auth, width: 320, height: 568, fontScale: 2 };
+    const home = view('app/index.tsx', options);
+    home.render();
+    assert.deepEqual(home.calls, [['redirect', { pathname: '/(auth)/sign-in' }]]);
+
+    const signIn = view('app/(auth)/sign-in.tsx', options);
+    assert.ok(signIn.render().includes(message));
+    assert.deepEqual(signIn.links.find(({ href }) => href === '/'), { href: '/', dismissTo: true, asChild: true });
+    signIn.actions.get('Home').onPress();
+    assert.equal(authTask.peek(), null);
+    assert.equal(auth.linkError, null);
+    assert.match(home.render(), /Welcome to Mintea/);
+    assert.equal(home.calls.length, 1);
+
+    auth.linkError = message;
+    auth.authReturn.invite = 'a'.repeat(64);
+    const invited = view('app/(auth)/sign-in.tsx', { ...options, params: { resume: 'family' } });
+    invited.render();
+    assert.equal(invited.actions.has('Home'), false);
+    auth.authReturn = { flow: 'recovery', outcome: 'failed', invite: null };
+    const recovery = view('app/(auth)/sign-in.tsx', options);
+    recovery.render();
+    assert.equal(recovery.actions.has('Home'), false);
   }
 });
 
