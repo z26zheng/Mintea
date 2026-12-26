@@ -442,6 +442,8 @@ test('Plan requires confirmation before turning off device storage for local goa
   const review = view.render(verified);
   assert.equal(view.limitControls.get('dialog').title, 'Turn off device saving?');
   assert.match(review, /removes the saved copies of your local goals and kept cash flow scenarios.*until this session ends/);
+  assert.match(view.limitControls.get('Remove device copies').accessibilityHint,
+    /Local goals and kept cash flow scenarios will stop being saved on this device/);
   assert.deepEqual(writes, []);
 
   const canceled = view.limitControls.get('Remove device copies').onPress;

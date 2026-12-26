@@ -248,6 +248,11 @@ function UndoContribution({ name, savedCents, amount, dueDate, recorded, toggle,
   }
   const contribution = dueDate ? 'planned contribution' : 'contribution';
   const formattedAmount = formatMoney(amount);
+  const reviewId = useId();
+  const datesId = `${reviewId}-date`;
+  const recordedId = `${reviewId}-recorded`;
+  const balanceId = `${reviewId}-balance`;
+  const description = dueDate && recorded ? `${datesId} ${recordedId} ${balanceId}` : `${datesId} ${balanceId}`;
   return (
     <>
       <Button ref={trigger} label={`Undo ${contribution}`} variant="ghost"
@@ -256,14 +261,14 @@ function UndoContribution({ name, savedCents, amount, dueDate, recorded, toggle,
       {selected ? <>
         <DialogFocusReturn fallback={trigger} section={toggle} />
         <BudgetDialog title={`Undo ${contribution}?`} subtitle={name} close={() => close(false)}>
-          <Text className="text-base leading-6 text-ink-800 dark:text-ink-100">
+          <Text nativeID={datesId} className="text-base leading-6 text-ink-800 dark:text-ink-100">
             {dueDate ? `Undo the ${formattedAmount} contribution planned for ${dueDate}?`
               : `Undo the ${formattedAmount} you recorded${recorded ? ' on ' + recorded : ''}?`}
           </Text>
-          {dueDate && recorded ? <Text className="text-sm text-ink-600 dark:text-ink-300">Recorded {recorded}</Text> : null}
+          {dueDate && recorded ? <Text nativeID={recordedId} className="text-sm text-ink-600 dark:text-ink-300">Recorded {recorded}</Text> : null}
           <View className="gap-2 rounded-2xl bg-ink-50 p-4 dark:bg-ink-950">
             <Text className="text-sm text-ink-600 dark:text-ink-300">Saved now · {formatMoney(savedCents)}</Text>
-            <Text className="text-lg font-semibold text-ink-900 dark:text-ink-50">After undo · {formatMoney(savedCents - amount)}</Text>
+            <Text nativeID={balanceId} className="text-lg font-semibold text-ink-900 dark:text-ink-50">After undo · {formatMoney(savedCents - amount)}</Text>
           </View>
           <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
             No money moves. The entry stays in goal activity and stops counting toward your savings.
@@ -272,7 +277,7 @@ function UndoContribution({ name, savedCents, amount, dueDate, recorded, toggle,
             This date stays resolved and the plan continues on its existing schedule. To correct the amount, record a separate contribution.
           </Text> : null}
           <View className="flex-row flex-wrap gap-2">
-            <Button label={`Undo ${formattedAmount}`} variant="danger" onPress={() => close(true)} />
+            <Button label={`Undo ${formattedAmount}`} variant="danger" describedBy={description} onPress={() => close(true)} />
             <Button label="Keep contribution" variant="secondary" onPress={() => close(false)} />
           </View>
         </BudgetDialog>
