@@ -211,8 +211,11 @@ export async function checkHostedBackend({ token, request = fetch, run = runCli,
       throw new Error('Supabase failed the ' + step + '.' + hint);
     }
   };
-  const state = checkBackendTarget(checkedRun, log);
-  checkRecoveryInventory(checkedRun, log, state.populated);
+  // checkBackendTarget passes a boolean capture-output flag as its second
+  // argument. The hosted CLI always captures output and expects milliseconds.
+  const standardRun = args => checkedRun(args, 90_000);
+  const state = checkBackendTarget(standardRun, log);
+  checkRecoveryInventory(standardRun, log, state.populated);
   reportWriterInventory(args => checkedRun(args, 10_000), log);
   log('Hosted PostgreSQL compatibility check passed.');
   log('Verified the project, migration plan, PostgreSQL collation and gateway configuration.');

@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
@@ -72,7 +74,7 @@ test('the owner can inspect a migration plan without holding writes, changing re
   assert.match(storageInventorySql, /exists \(select from storage\.objects\) as object_rows_present/);
   assert.doesNotMatch(storageInventorySql, /count\(|select [*]|select (?:id|name)/i);
   assert.deepEqual(calls.slice(7).map(args => args.at(-1)), [writerCatalogSql, writerLockInventorySql, cronInventorySql]);
-  assert.deepEqual(timeouts.slice(7), [10_000, 10_000, 10_000]);
+  assert.deepEqual(timeouts, [...Array(7).fill(90_000), 10_000, 10_000, 10_000]);
   assert.doesNotMatch(calls.slice(7).map(args => args.at(-1)).join(' '), /\b(pg_stat_activity|command|usename|query|rolname)\b/i);
   assert.match(output.join(' '), /2026-11-01.*initial worker drain/);
   assert.match(output.join(' '), /Storage catalogs contain entries.*backing objects separately/);
@@ -82,6 +84,36 @@ test('the owner can inspect a migration plan without holding writes, changing re
   assert.ok(output.includes('Active entries in the local pg_cron catalog yes'));
   assert.ok(output.includes('Unfiltered reads of both Auth identity tables yes'));
   assert.doesNotMatch(output.join(' '), /private|test-only|2026-11-11/);
+});
+
+test('hosted preflight executes the real child process adapter with numeric timeouts', {
+  skip: process.platform === 'win32',
+}, t => {
+  const directory = mkdtempSync(join(tmpdir(), 'mintea-preflight-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  // Only this fictional executable is on the child's PATH. No hosted CLI,
+  // credentials or outbound requests are used in this regression.
+  const replies = [null, standard, { versions: initial }, null, state, recoveryCatalog,
+    emptyStorage, writerCatalog, writerLocks, visibleCron];
+  const fake = [
+    '#!/bin/sh', 'set -eu', 'step=0', 'if [ -f "$PATH/step" ]; then read -r step < "$PATH/step"; fi',
+    'echo "$((step+1))" > "$PATH/step"', 'case "$step" in',
+    ...replies.map((row, i) => i === 0 ? '0) test "$1" = link ;;' : i === 3
+      ? '3) test "$*" = "db push --linked --dry-run --yes" ;;'
+      : `${i}) test "$1 $2" = "db query"; echo '${JSON.stringify([row])}' ;;`),
+    '*) exit 1 ;;', 'esac', '',
+  ].join('\n');
+  writeFileSync(join(directory, 'supabase'), fake, { mode: 0o700, flag: 'wx' });
+  const script = `
+    import { checkHostedBackend } from ${JSON.stringify(new URL('../scripts/check-hosted-backend.mjs', import.meta.url).href)};
+    await checkHostedBackend({ token: 'test-only', request: async () => Response.json({ backups: [] }) });
+  `;
+  const output = execFileSync(process.execPath, ['--input-type=module', '--eval', script], {
+    env: { PATH: directory }, encoding: 'utf8', timeout: 15_000,
+  });
+  assert.equal(readFileSync(join(directory, 'step'), 'utf8').trim(), String(replies.length));
+  assert.match(output, /Hosted PostgreSQL compatibility check passed/);
+  assert.match(output, /Active entries in the local pg_cron catalog yes/);
 });
 
 test('recovery inventory checks schema usage, sequence reads and effective table RLS', async () => {
