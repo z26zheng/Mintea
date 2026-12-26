@@ -193,10 +193,14 @@ The [ledger review](../supabase/migrations/20261226160000_serialize_simplefin_le
 waits for edits to existing transactions before comparing an approved import.
 It checks the session and preview expiration again after the wait.
 
-The release gate requires schema contract `20261226182000` with the matching
-Edge revision. Expect 274 migrations on a clean database or 277 records after
-[upgrading the Family preview](RELEASE.md#family-preview-history). The service-only
-[balance receipt](../supabase/migrations/20261225084000_record_plaid_balance_refresh_coverage.sql)
+The release gate requires schema contract `20261226193000` with the matching
+Edge revision. Expect 275 migrations on a clean database or 278 records after
+[upgrading the Family preview](RELEASE.md#family-preview-history).
+The [category suggestion check](../supabase/migrations/20261226193000_review_private_purchase_suggestions.sql)
+rechecks the private account and the exact purchases behind the suggested
+category before saving the edit.
+
+The service-only [balance receipt](../supabase/migrations/20261225084000_record_plaid_balance_refresh_coverage.sql)
 counts the eligible accounts and saved balances in the same transaction.
 A retry gets the original counts. A legacy receipt with no expected count
 keeps that value unknown. Cached webhook writes keep their existing response.

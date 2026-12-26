@@ -1,6 +1,6 @@
 # Capability Sequence
 
-Updated December 26, 2026 for backend contract `20261226182000`. **Shipped** refers to the
+Updated December 26, 2026 for backend contract `20261226193000`. **Shipped** refers to the
 earlier inventory on main at `f19c439`. **Implemented** describes work in this development
 branch. Hosted, provider and store checks are separate.
 
@@ -14,7 +14,7 @@ also includes services that require outside partners.
 | Outcome | Prerequisites |
 |---|---|
 | Daily access | Keep sign-out and switching visible on Profile and on the native lock screen. Recover a password, return from a link and switch households without carrying over a previous reader’s work. [Session checks](roadmap/P0-data-trust.md#sign-in-and-recovery) |
-| Trustworthy numbers | Visible posted activity with transfers excluded, refunds reconciled and full date ranges. Verify contract `20261226182000` and the matching Edge revision before publishing a client. Expect 274 migrations or 277 records with the [Family preview history](RELEASE.md#family-preview-history). |
+| Trustworthy numbers | Visible posted activity with transfers excluded, refunds reconciled and full date ranges. Verify contract `20261226193000` and the matching Edge revision before publishing a client. Expect 275 migrations or 278 records with the [Family preview history](RELEASE.md#family-preview-history). |
 | Recover from an interruption | Distinguish Retry from a read-only confirmation. Require the original session, current account access and a live receipt. [Recording checks](roadmap/P1-smart-transactions.md#check-an-interrupted-save) |
 | Recover a bank connection | Check status and saved connections in the original login. Confirm one eligible authorization, then refresh to import its accounts and activity. Verify the authorization cutover and cold web return before publication. [Bank recovery](roadmap/P8-connectivity.md#finish-a-saved-authorization) |
 | Correct a saved transaction | Keep one confirmation per entry, offer Undo only for reversible edits and verify who can see both sides of a transfer before saving. [Editor checks](roadmap/P1-smart-transactions.md) |
@@ -143,9 +143,10 @@ These improvements simplify the tasks people repeat most often.
 | 57 | Learned auto-categorization | Partial — private corrections can suggest a category. Accepting it edits a draft and requires review | 42 |
 | 58 | Receipt capture and attachments | Implemented — multiple private JPEG, PNG or PDF attachments with descriptions and native photos. Split allocations open the original's gallery | Device verification under 29 |
 
-Explicit rules take precedence. Suggestions require consistent manual
-corrections on at least three dates in the same private account. They do
-not apply changes automatically or use accepted suggestions as new evidence.
+Explicit rules take precedence. A suggestion requires consistent manual
+corrections on at least three dates in the same private Plaid account.
+**Save** checks the exact purchases, category and account again. An
+accepted suggestion or its Undo never counts toward the next suggestion.
 
 ## Phase 8 — Extended coverage · 59–67
 
