@@ -1225,6 +1225,105 @@ test('a custom table keeps its delimiter when a dated purchase memo resembles an
   }
 });
 
+test('a dated statement declaration cannot change the interpretation of a custom table', () => {
+  for (const delimiter of [',', ';', '\t']) {
+    for (const notice of [
+      ['Status', 'Pending', '2026-12-21', '1234'], ['Account currency', '2026-12-21', 'EUR'],
+      ['Currency: EUR', '2026-12-21', '1234'], ['Status: Pending', '2026-12-21'],
+      [' ', 'Transaction status', 'Unposted', '2026-12-21'], ['Pending transactions only', '2026-12-21', '1234'],
+    ]) {
+      for (const header of [['Datum', 'Text', 'Betrag'], ['Date', 'Description', 'Amount']]) {
+        const file = [
+          header, ['2026-12-18', '"Train\nfare"', '-4.50'], [], notice, ['2026-12-22', 'Rail', '-10.00'],
+        ].map(row => row.join(delimiter)).join('\r\n');
+        assert.throws(() => parseTransactionCsvForReview(file), /details on line 5.*Keep currency and pending status/, notice.join('|'));
+      }
+    }
+  }
+});
+
+test('leading memos in a known description column stay distinct from dated section labels', () => {
+  for (const title of ['', 'Account statement\n']) {
+    const table = title + 'Description,Date,Amount\nTea,2026-12-18,-8.00\n';
+    const csv = parseTransactionCsvForReview(table + 'Status: Pending,2026-12-19,-4.50\nCurrency: EUR,2026-12-20,-1.50');
+    const result = buildImportRows(csv.grid, detectColumns(csv.grid[0]),
+      { lines: csv.lines, currency: 'USD', amountSign: 'positive-inflow' });
+    assert.deepEqual(result.rows.map(row => row.amountCents), [-800, -450, -150]);
+    const notice = table + 'Account currency,2026-12-21,EUR\nRail,2026-12-22,-10.00';
+    assert.throws(() => parseTransactionCsvForReview(notice), /Keep currency and pending status/);
+    assert.equal(recoverTransactionCsvHeader(notice), null);
+    const status = title + 'Description,Reference,Date,Amount\nTea,abc,2026-12-18,-8.00\nStatus,Pending,2026-12-21,1234\nRail,def,2026-12-22,-10.00';
+    assert.throws(() => parseTransactionCsvForReview(status), /Keep currency and pending status/);
+    assert.equal(recoverTransactionCsvHeader(status), null);
+  }
+});
+
+test('date-first section notices are blocked with ordinary, custom, and recovered headings', () => {
+  for (const delimiter of [',', ';', '\t']) {
+    for (const notice of [
+      ['2026-12-21', 'Posting status', 'Pending'], ['2026-12-21', 'Statement currency', 'EUR'],
+      ['2026-12-21', 'Pending transactions only', '1234'], ['2026-12-21', 'Posting status: Pending', '1234'],
+      ['2026-12-21', 'Statement currency: EUR', '1234'],
+    ]) {
+      const statement = (headings) => [headings, ['2026-12-19', 'Tea', '-4.50'], notice, ['2026-12-22', 'Rail', '-10.00']]
+        .map(row => row.join(delimiter)).join('\n');
+      for (const headings of [['Datum', 'Text', 'Betrag'], ['Date', 'Description', 'Amount']]) {
+        assert.throws(() => parseTransactionCsvForReview(statement(headings)), /details on line 3.*Keep currency and pending status/);
+      }
+      const recovered = 'Account statement\n' + statement(['Date', 'Description', 'Amount']);
+      assert.throws(() => parseTransactionCsvForReview(recovered), /statement header on line 2.*Keep currency and pending status/);
+      assert.equal(recoverTransactionCsvHeader(recovered), null);
+    }
+  }
+});
+
+test('a dated purchase can use a statement word as its description with ordinary, custom, and recovered headings', () => {
+  for (const delimiter of [',', ';', '\t']) {
+    for (const [headings, prefix, date, description] of [
+      [['Date', 'Description', 'Amount'], '', 0, 1],
+      [['Description', 'Date', 'Amount'], '', 1, 0],
+      [['Text', 'Datum', 'Betrag'], '', 1, 0],
+      [['Description', 'Date', 'Amount'], 'Account statement\n', 1, 0],
+    ]) {
+      const purchases = ['Status', 'Currency', ...(headings.includes('Description') ? ['Status: Pending', 'Currency: EUR'] : [])];
+      const rows = purchases.map(memo => date === 0 ? ['2026-12-21', memo, '-7.60'] : [memo, '2026-12-21', '-7.60']);
+      const file = parseTransactionCsvForReview(prefix + [headings, ...rows].map(row => row.join(delimiter)).join('\n'));
+      const result = buildImportRows(file.grid, { date, description, amount: 2 },
+        { lines: file.lines, currency: 'USD', amountSign: 'positive-inflow' });
+      assert.deepEqual(result.rows.map(row => row.description), purchases);
+      assert.deepEqual(result.problems, []);
+    }
+  }
+  const file = parseTransactionCsvForReview('Description,Status,Date,Amount\nStatus,Pending,2026-12-21,-7.60\nTea,Posted,2026-12-22,-4.00');
+  const result = buildImportRows(file.grid, detectColumns(file.grid[0]), { lines: file.lines, currency: 'USD', amountSign: 'positive-inflow' });
+  assert.deepEqual(result.rows.map(row => row.description), ['Tea']);
+  assert.match(result.problems[0].reason, /Pending transaction skipped/);
+
+  const referenced = parseTransactionCsvForReview('Description,Reference,Date,Amount\nCurrency,Invoice 123,2026-12-21,-7.60');
+  assert.deepEqual(buildImportRows(referenced.grid, detectColumns(referenced.grid[0]),
+    { lines: referenced.lines, currency: 'USD', amountSign: 'positive-inflow' }).rows.map(row => row.description), ['Currency']);
+});
+
+test('an omitted amount does not turn a dated memo into a header in a different delimiter', () => {
+  for (const delimiter of [';', '\t']) {
+    for (const header of [['Date', 'Description', 'Amount'], ['Datum', 'Text', 'Betrag']]) {
+      const text = [
+        header, ['2026-12-19', 'Tea', '-4.50'],
+        ['2026-12-20', 'Date night,Description from receipt,Outstanding amount'],
+        ['2026-12-21', 'Status: Pending,Description,Amount'],
+        ['2026-12-22', 'Rail', '-10.00'],
+      ].map(row => row.join(delimiter)).join('\n');
+      const file = parseTransactionCsvForReview(text);
+      const result = buildImportRows(file.grid, { date: 0, description: 1, amount: 2 },
+        { lines: file.lines, currency: 'USD', amountSign: 'positive-inflow' });
+      assert.deepEqual(result.rows.map(row => [row.line, row.amountCents]), [[2, -450], [5, -1000]]);
+      assert.deepEqual(result.problems.map(problem => problem.line), [3, 4]);
+      assert.ok(result.problems.every(problem => /different number of columns/.test(problem.reason)));
+      assert.throws(() => parseTransactionCsvForReview(text + '\nDate,Description,Amount (EUR)'), /statement header on line 6/);
+    }
+  }
+});
+
 test('a dated first purchase with a missing amount keeps the custom currency column and later rows', () => {
   for (const name of ['Currency', 'Currency code', 'Account currency code']) {
     const file = parseTransactionCsvForReview([

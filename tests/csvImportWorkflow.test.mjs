@@ -2852,6 +2852,21 @@ test('a later table after a dated row blocks the preview before any mapping or w
   }
 });
 
+test('a dated section notice after a custom purchase stops before column mapping or preview', async () => {
+  for (const notice of ['Status,Pending,2026-12-21,1234', 'Account currency,2026-12-21,EUR',
+    '2026-12-21,Posting status,Pending', '2026-12-21,Statement currency,EUR', '2026-12-21,Pending transactions only,1234']) {
+    const view = workflow([account], [
+      'Datum,Text,Betrag', '2026-12-19,Tea,-4.50', notice, '2026-12-22,Rail,-10.00',
+    ].join('\n'));
+    await view.show().button('Choose statement file').onPress();
+    const file = view.show();
+    assert.match(file.error?.message ?? '', /details on line 3.*Keep currency and pending status/);
+    assert.equal(file.columnMapping, undefined);
+    assert.equal(file.button('Preview import'), undefined);
+    assert.deepEqual(view.requests, []);
+  }
+});
+
 test('status and currency notices with unfamiliar headings stop before column mapping', async () => {
   for (const notice of ['Statement,Pending only,December', 'Account: Pending only,December,Checking', 'Account currency code,EUR,Checking']) {
     const view = workflow([account], notice + '\nDatum,Text,Betrag\n2026-12-19,Train ticket,-12.80');

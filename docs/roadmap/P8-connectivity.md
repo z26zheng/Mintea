@@ -475,7 +475,9 @@ characters. It requires a consistent number of fields and a date on each
 transaction. Mintea recognizes simple titles, date ranges, standard account
 labels, masked account numbers and plain opening or closing balances.
 Mintea stops before column mapping when it detects a statement-wide
-pending or currency warning, even above unfamiliar column names.
+pending or currency warning, even above unfamiliar column names or
+between purchases. A date or reference number in the notice does not
+turn it into a purchase.
 A second recognized table after a purchase also stops the import. Export
 each table separately so purchases keep their own currency and status.
 A purchase memo can contain header words and commas in a semicolon-delimited
