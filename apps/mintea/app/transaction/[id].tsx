@@ -35,6 +35,7 @@ import { categoryImpact, categoryImpactContext } from '../../lib/categoryImpact'
 import { useAccountDisambiguation } from '../../lib/useAccountDisambiguation';
 import { useDismiss } from '../../lib/useDismiss';
 import { useEvidenceFocus } from '../../lib/useEvidenceFocus';
+import { focusReturnedControl } from '../../lib/modalRouteFocus';
 import { useMotionAllowed } from '../../lib/useMotionAllowed';
 import { useReplaceRouteModal, useRouteModal } from '../../lib/routeModal';
 import { isNativeTabRemoval, nativeTabHandoff, type NativeTabRemoval } from '../../lib/nativeTabIntent';
@@ -123,6 +124,12 @@ type CategorySuggestionChoice = EditorAccess & { evidence: ReviewedCategorySugge
 type SavedAccountRoute = EditorAccess & { baseline: Baseline };
 type ResetReview = EditorAccess & { form: EditorForm };
 type SaveRequest = EditorAccess & { baseline: Baseline; patch: TransactionEditPatch; allowUnlink?: boolean; reverse?: boolean };
+type SaveFeedbackFocus = {
+  request: SaveRequest;
+  origin: View | null;
+  outcome?: { kind: 'saved'; snapshot: Baseline } | { kind: 'failed' | 'unconfirmed' };
+  cancel: () => void;
+};
 type DraftReview = EditorAccess & {
   form: EditorForm;
   check: SaveRequest | null;
@@ -393,6 +400,9 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
   const receiptsTrigger = useRef<View>(null);
   const originalReceiptsTrigger = useRef<View>(null);
   const bankReturnTarget = useRef<Text>(null);
+  const saveTrigger = useRef<View>(null);
+  const undoTrigger = useRef<View>(null);
+  const saveFeedbackFocus = useRef<SaveFeedbackFocus | null>(null);
   const bankAmountTrigger = useRef<View>(null);
   const bankDateTrigger = useRef<View>(null);
   const descriptionTrigger = useRef<View>(null);
@@ -741,6 +751,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
         input.allowUnlink, input.reverse, signal), 'Could not confirm this save.'),
     onSuccess: async (result, request) => {
       if (!(await publishSnapshot(result, request)) || !editorAccessIsCurrent(request)) {
+        if (saveFeedbackFocus.current?.request === request) saveFeedbackFocus.current.cancel();
         await queryClient.invalidateQueries();
         return;
       }
@@ -766,26 +777,64 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
       setUndo(undoRequest);
       const activityUndo = undoRequest ? { updatedAt: result.transaction.updated_at, context: result.context, patch: undoRequest.patch } : undefined;
       reportActivityEdit(result.transaction, request.reverse ? 'undone' : 'updated', undefined, activityUndo);
-      scroll.current?.scrollTo({ y: 0, animated: latestMotionAllowed.current });
+      const feedback = saveFeedbackFocus.current;
+      if (feedback?.request === request) {
+        feedback.outcome = { kind: 'saved', snapshot: result };
+        if (native) scroll.current?.scrollTo({ y: 0, animated: latestMotionAllowed.current });
+      }
       // A slow background refresh must not keep the editor or Close disabled
       // after a confirmed write. The reviewed snapshot is already in cache.
       void queryClient.invalidateQueries();
     },
     onError: (error, request) => {
       const code = (error as { code?: string } | null)?.code ?? '';
-      if (!editorScopeIsCurrent(request)) return;
+      const feedback = saveFeedbackFocus.current;
+      if (!editorScopeIsCurrent(request)) {
+        if (feedback?.request === request) feedback.cancel();
+        return;
+      }
       const failedSuggestion = request.patch.category_suggestion_stamp !== undefined && ['40001', '22023', 'PGRST202', '42883'].includes(code);
       if (code === '40001' || failedSuggestion) rejectedSave.current = {
         reader: request.reader, accessRevision: request.accessRevision,
         suggestion: failedSuggestion,
       };
-      if (DEFINITIVE_SAVE_FAILURES.has(code)) return;
+      if (DEFINITIVE_SAVE_FAILURES.has(code)) {
+        if (feedback?.request === request) feedback.outcome = { kind: 'failed' };
+        return;
+      }
+      if (feedback?.request === request) feedback.outcome = { kind: 'unconfirmed' };
       uncheckedSave.current = request;
       setUnconfirmedSave(request);
       void queryClient.invalidateQueries();
     },
     onSettled: () => { pendingOperation.current = false; },
   });
+
+  function saveWithFeedback(request: SaveRequest, origin: View | null) {
+    saveFeedbackFocus.current?.cancel();
+    const doc = native ? null : document;
+    const interrupts = ['keydown', 'pointerdown', 'wheel', 'visibilitychange'] as const;
+    const intent: SaveFeedbackFocus = { request, origin, cancel };
+    function cancel() {
+      if (saveFeedbackFocus.current === intent) saveFeedbackFocus.current = null;
+      for (const event of interrupts) doc?.removeEventListener(event, cancel, true);
+      doc?.removeEventListener('focusin', focusMoved, true);
+    }
+    function focusMoved(event: FocusEvent) {
+      if (event.target !== (origin as unknown as HTMLElement | null) && event.target !== doc?.body &&
+          event.target !== doc?.documentElement && event.target !== doc) cancel();
+    }
+    for (const event of interrupts) doc?.addEventListener(event, cancel, true);
+    doc?.addEventListener('focusin', focusMoved, true);
+    saveFeedbackFocus.current = intent;
+    pendingOperation.current = true;
+    if (!request.reverse) {
+      setDialog(null);
+      setStatus(null);
+      if (native) Keyboard.dismiss();
+    }
+    save.mutate(request);
+  }
 
   const restore = useMutation({
     networkMode: 'always',
@@ -1267,14 +1316,14 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
   }, [removalOutcome]);
   const removalStatus = removalOutcome?.status;
   useEffect(() => {
-    if (!focused || (!removalStatus && !bankIssue && !descriptionIssue && !unconfirmedSave)) return;
+    if (!focused || (!removalStatus && !bankIssue && !descriptionIssue)) return;
     const frame = requestAnimationFrame(() => {
       if (!outcomeHeading.current) return;
       if (Platform.OS === 'web') outcomeHeading.current.focus();
       else AccessibilityInfo.sendAccessibilityEvent(outcomeHeading.current, 'focus');
     });
     return () => cancelAnimationFrame(frame);
-  }, [bankIssue, descriptionIssue, focused, removalStatus, unconfirmedSave]);
+  }, [bankIssue, descriptionIssue, focused, removalStatus]);
   const resetOpen = dialog === 'reset';
   const resetRequest = resetOpen ? resetReview.current : null;
   const draftReviewOpen = dialog === 'reload';
@@ -1285,6 +1334,37 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
     transaction.isPlaceholderData || !sameTransactionEditorSnapshot(reviewedLatest, transaction.data)));
   const confirmationOpen = dialog === 'discard' || draftReviewOpen || resetOpen;
   const activeDialog = confirmationOpen || (!loadError && (dialog !== 'receipt' || canManageReceipts)) ? dialog : null;
+  useLayoutEffect(() => {
+    const unsubscribe = navigation.addListener('blur', () => saveFeedbackFocus.current?.cancel());
+    return () => { unsubscribe(); saveFeedbackFocus.current?.cancel(); };
+  }, [access?.revision, id, navigation, sessionScope]);
+  useLayoutEffect(() => {
+    const intent = saveFeedbackFocus.current;
+    if (!intent) return;
+    const { request, origin, outcome } = intent;
+    const current = () => saveFeedbackFocus.current === intent && isCurrentSession() && editorAccessIsCurrent(request) &&
+      request.baseline.transaction.id === id;
+    if (!focused || !current() || dialog || picker || splitOpen || leaving) { intent.cancel(); return; }
+    if (!outcome || pending || pendingOperation.current) return;
+    const frame = requestAnimationFrame(() => {
+      if (!current()) { intent.cancel(); return; }
+      let target: Text | View | null = null;
+      if (outcome.kind === 'saved') {
+        if (status && !loadError && !transaction.isPaused && !transaction.isPlaceholderData && !staleSnapshot && !review?.dirty &&
+            sameTransactionEditorSnapshot(outcome.snapshot, queryClient.getQueryData(editorKey))) target = bankReturnTarget.current;
+      } else if (outcome.kind === 'unconfirmed') {
+        if (unconfirmedSave === request) target = outcomeHeading.current;
+      } else {
+        target = reviewTrigger.current ?? origin;
+      }
+      intent.cancel();
+      if (!target) return;
+      if (native) AccessibilityInfo.sendAccessibilityEvent(target, 'focus');
+      else focusReturnedControl({ opener: target, fallback: () => null, replaceFocus: origin as unknown as HTMLElement | null }, document);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [dialog, focused, id, isCurrentSession, leaving, loadError, native, pending, picker, review?.dirty, save.error,
+    splitOpen, staleSnapshot, status, transaction.isPaused, transaction.isPlaceholderData, unconfirmedSave]);
   const blocksExit = busy || leaving || Boolean(!loadError && picker) || Boolean(activeDialog && activeDialog !== 'discard');
   const exit = transactionEditorExit({ unsaved: review?.unsaved ?? false, blocked: blocksExit });
   const guarded = (removalOutcome !== null && pending) || (!removeSucceeded && exit !== 'leave');
@@ -2010,11 +2090,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
       setDialog('unlink');
       return;
     }
-    pendingOperation.current = true;
-    setDialog(null);
-    setStatus(null);
-    if (native) Keyboard.dismiss();
-    save.mutate({ baseline: form.baseline, patch, allowUnlink, reader: sessionScope, accessRevision: access?.revision ?? 0 });
+    saveWithFeedback({ baseline: form.baseline, patch, allowUnlink, reader: sessionScope, accessRevision: access?.revision ?? 0 }, saveTrigger.current);
   }
 
   const account = accounts.data?.find((entry) => entry.id === record.account_id);
@@ -2257,8 +2333,9 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
       <TransactionFormHeader title="Edit transaction" subtitle={record.is_pending ? 'Pending activity' : 'Posted activity'}
         label={save.isPending ? 'Saving…' : reloading ? 'Reloading…' : 'Save'} disabled={!dirty || staleSnapshot || stale || refundNeedsReview || suggestionNeedsReview || waitingOnAccountMove}
         busy={pending} locked={splitOpen} onClose={() => { if (!busy && !pendingOperation.current && !reloadingRef.current) dismiss(); }}
-        onSave={() => submit()} shortcutEnabled={!picker && !activeDialog && !splitOpen} />
+        onSave={() => submit()} saveRef={saveTrigger} shortcutEnabled={!picker && !activeDialog && !splitOpen} />
       <ScrollView ref={scroll} innerViewRef={scrollContent as RefObject<View>} keyboardShouldPersistTaps="handled"
+        onTouchStart={native ? () => saveFeedbackFocus.current?.cancel() : undefined}
         automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
         keyboardDismissMode={formKeyboardDismissMode(Platform.OS)}
         contentContainerStyle={Platform.OS === 'ios' ? { paddingBottom: Math.max(64, insets.bottom + 24) } : undefined}
@@ -2357,8 +2434,8 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
         {action.error && dialog !== 'remove' && dialog !== 'unlink-match' ? (
           <ErrorNotice message={action.error.message} onRetry={staleAction && !busy ? requestReload : undefined} />
         ) : null}
-        {undo && !dirty && !staleSnapshot && !stale ? <View className="self-start"><Button label="Undo last save" variant="secondary" disabled={busy}
-          onPress={() => { if (canCommit(undo.baseline)) { pendingOperation.current = true; save.mutate(undo); } }} /></View> : null}
+        {undo && !dirty && !staleSnapshot && !stale ? <View className="self-start"><Button ref={undoTrigger} label="Undo last save" variant="secondary" disabled={busy}
+          onPress={() => { if (canCommit(undo.baseline)) saveWithFeedback(undo, undoTrigger.current); }} /></View> : null}
         {section === 'details' && (canChooseRefund || draft.refund) ? (
           <Card className="items-start gap-2 p-4">
             <Text accessibilityLiveRegion="polite" className="text-sm leading-5 text-ink-700 dark:text-ink-200">
