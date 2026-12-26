@@ -1413,6 +1413,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   let measureTextScale;
   let cardGroups;
   let overviewHeader;
+  let chartReveal;
   const descriptions = new Map();
   let reportingDate = '2026-12-21';
   let dashboardFocused = true;
@@ -1486,7 +1487,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   const native = {
     Platform: { OS: 'web' }, AppState: { currentState: 'active' }, Keyboard: { dismiss: empty },
     View: ({ className, onLayout, onKeyUp, children, ref, dataSet }) => {
-      if (ref) ref.current = {};
+      if (ref) ref.current = { measureInWindow: (complete) => complete(0, 0, width, 1200) };
       if (onKeyUp && className === 'gap-2 pb-3 sm:pb-5') dismissOptions = onKeyUp;
       if (className === 'absolute h-px w-4 opacity-0') measureTextScale = onLayout;
       if (className?.includes('justify-between gap-[4px]')) controlRows.push(children);
@@ -1511,7 +1512,8 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
       return children;
     },
     ScrollView: ({ children, ref }) => {
-      if (ref) ref.current = { scrollTo: (options) => scrolled.push(options) };
+      const viewport = { measureInWindow: (complete) => complete(0, 0, width, height - 56) };
+      if (ref) ref.current = { getNativeScrollRef: () => viewport, scrollTo: (options) => scrolled.push(options) };
       return children;
     }, RefreshControl: empty,
     AccessibilityInfo: { sendAccessibilityEvent: (target, event) => focused.push([target.name, event]) },
@@ -1649,10 +1651,11 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     '../../components/overview/OverviewActions': actualActions, '../../components/overview/overviewReadScope': overviewReadScope,
     '../../components/overview/BalanceChanges': {}, '../../components/overview/OverviewDetails': { TopSpending: empty, AccountBalances: empty },
     '../../components/overview/TrendPanel': { DEFAULT_TREND_DISPLAY: { metric: 'netWorth' }, TrendPanel: ({
-      noBalanceHistory: emptyHistory, todayBalance, updateBalance, earlierBalances, onCurrency, openAccounts, openCombined, allowPreview,
+      noBalanceHistory: emptyHistory, todayBalance, updateBalance, earlierBalances, onCurrency, openAccounts, openCombined, allowPreview, revealChart,
     }) => {
       noBalanceHistory = emptyHistory;
       chartAllowsPreview = allowPreview;
+      chartReveal = revealChart;
       actions.set('View accounts in selected currency', openAccounts);
       actions.set('All currencies in Accounts', openCombined);
       actions.set('Select trend currency', onCurrency);
@@ -1863,6 +1866,32 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   const opened = render();
   assert.match(opened, /Search<\/button>.*Add your first transaction/);
   assert.match(opened, /Add your first transaction.*Balance chart.*Recent activity.*No activity yet.*Opening balances are tracked separately.*Import statement/);
+  await context.test('Overview supplies a chart reveal at 320 × 568 and keeps it scoped to the current route', () => {
+    const previousSize = { width, height };
+    const control = { measureLayout: (_parent, done) => done(0, 210, 144, 44) };
+    const plot = { measureLayout: (_parent, done) => done(0, 460, 288, 108) };
+    const startingScrolls = scrolled.length;
+    try {
+      width = 320;
+      height = 568;
+      render();
+      chartReveal(control, plot, () => true);
+      assert.deepEqual(scrolled.slice(startingScrolls), [{ y: 64, animated: false }]);
+      chartReveal(control, plot, () => false);
+      dashboardFocused = false;
+      chartReveal(control, plot, () => true);
+      assert.equal(scrolled.length, startingScrolls + 1);
+      dashboardFocused = true;
+      width = 1280;
+      height = 720;
+      render();
+      assert.equal(chartReveal, undefined);
+    } finally {
+      ({ width, height } = previousSize);
+      dashboardFocused = true;
+      render();
+    }
+  });
   assert.equal(buttons.get('Import statement').variant, 'ghost');
   assert.equal(buttons.get('Import statement').describedBy, undefined);
   assert.equal(actions.has('Weekly review'), false);
@@ -3899,9 +3928,16 @@ test('chart choices reveal the updated plot on short screens while the opener st
   document.activeElement = {};
   frames.splice(0).forEach((frame) => frame());
   assert.equal(reveals.length, 1);
+  document.activeElement = opener;
+  document.hidden = true;
+  options.onDisplay({ metric: 'netWorth', chart: 'bar' }, opener);
+  render();
+  frames.splice(0).forEach((frame) => frame());
+  assert.equal(reveals.length, 1);
+  document.hidden = false;
   Object.assign(viewport, { width: 1200, height: 900 });
   render();
-  options.onDisplay({ metric: 'netWorth', chart: 'bar' }, opener);
+  options.onDisplay({ metric: 'netWorth', chart: 'line' }, opener);
   render();
   assert.equal(frames.length, 0);
 });

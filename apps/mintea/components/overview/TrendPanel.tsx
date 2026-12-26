@@ -205,7 +205,7 @@ export function TrendPanel({
     const frame = requestAnimationFrame(() => {
       const control = requested.opener ?? toggle.current;
       const plot = target.current;
-      const current = () => live && target.current === plot && (requested.opener
+      const current = () => live && target.current === plot && (Platform.OS !== 'web' || !document.hidden) && (requested.opener
         ? Platform.OS !== 'web' || document.activeElement === (control as unknown as HTMLElement)
         : toggle.current === control);
       if (control && plot && current()) revealChart(control, plot, current);
