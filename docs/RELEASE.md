@@ -44,6 +44,12 @@ job itself succeeded. A skipped job is inconclusive. Missing backup metadata
 requires a separate recovery check. The newest completed backup is not a
 restore test. [Preflight](../scripts/check-hosted-backend.mjs)
 
+The same preflight checks the linked SQL role's table privileges and effective
+RLS, the presence of expected roles, and whether the Storage catalogs contain
+entries. It reports those results as status messages. Incomplete or unreadable
+inventory stops the preflight. Verify the actual export role, restored grants
+and RLS, and the Storage object files separately.
+
 - Use an isolated populated database to rehearse from the 19 original
   migrations. Follow the [upgrade checks](PRODUCT_ROADMAP.md#upgrade-checks).
   Confirm the hosted project's recovery point and how to restore it. Keep
@@ -90,11 +96,28 @@ The deployment table can exist before worker verification. With a missing or
 `NULL` revision, a populated database still requires owner approval.
 Keep the scheduled backup, private export and restore evidence under
 operator control. Never put records, secrets or export links in a PR or workflow input.
-On a free project without a managed backup, verify an encrypted operator copy
-by restoring it into an isolated environment. Check the migration ledger,
-roles, grants and access boundaries, the rows needed for recovery and any
-external storage separately. Keep the restored instance offline from providers
-and outbound messaging. Remove temporary access and disposable restored data.
+On a free project without a managed backup, use this recovery checklist before
+authorizing the upgrade.
+
+- Capture an encrypted operator copy through existing authorized access with
+  full read coverage. Include the full migration ledger, the application
+  tables and Auth records needed to retain account identities. Record the
+  compatible managed schemas, extensions, object ownership, role memberships
+  and grants. Verify bucket settings and back up any needed Storage object
+  files separately from their SQL metadata.
+- Restore the copy into an isolated environment with equivalent role and
+  extension support. Verify the exact migration history, accounts and Auth
+  identity links, owner and Family visibility, denial for unrelated readers,
+  and recovery of any required object files. Keep the restore offline from
+  providers and outbound messaging. Remove temporary access and disposable
+  restored data after recording the results privately.
+- Record the verified recovery point in UTC and the acceptable data-loss
+  window (RPO). Account for writes between that point and cutover with an
+  independently verified final capture or delta, or quiesce the relevant
+  writers from the verified capture through cutover. Include durable Auth
+  changes, Storage operations, scheduled jobs, and operator writes. The legacy
+  write guard only covers application tables and API roles. Confirm that the
+  remaining window meets the agreed RPO before dispatching CI.
 
 After verifying recovery and the target, the repository owner can run **CI**
 on protected `main`. Leave **Check the hosted database** off and supply the

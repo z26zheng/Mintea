@@ -5,10 +5,82 @@ import { pathToFileURL } from 'node:url';
 import { checkBackendTarget } from './deploy-backend.mjs';
 import project from './production-supabase.json' with { type: 'json' };
 
+export const recoveryCatalogSql = `
+  with source_tables as (
+    select relation.oid,
+      pg_catalog.has_schema_privilege(namespace.oid, 'USAGE')
+        and pg_catalog.has_table_privilege(relation.oid, 'SELECT')
+        and not pg_catalog.row_security_active(relation.oid::regclass) as readable
+    from pg_catalog.pg_class relation
+    join pg_catalog.pg_namespace namespace on namespace.oid = relation.relnamespace
+    where relation.relkind in ('r', 'p')
+      and (namespace.nspname in ('public', 'auth', 'storage', 'supabase_migrations')
+        or pg_catalog.starts_with(namespace.nspname::text, 'mintea_'))
+  )
+  select pg_catalog.to_regclass('auth.users') is not null as auth_present,
+    pg_catalog.to_regclass('storage.buckets') is not null as buckets_present,
+    pg_catalog.to_regclass('storage.objects') is not null as objects_present,
+    coalesce((select readable from source_tables where oid = pg_catalog.to_regclass('storage.buckets')), false)
+      and coalesce((select readable from source_tables where oid = pg_catalog.to_regclass('storage.objects')), false)
+      as storage_readable,
+    not exists (select from source_tables where not readable) as source_tables_readable,
+    not exists (
+      select from (values ('anon'), ('authenticated'), ('authenticator'), ('service_role'),
+        ('supabase_auth_admin'), ('supabase_storage_admin')) as expected(name)
+      where pg_catalog.to_regrole(expected.name) is null
+    ) as standard_roles_present
+`;
+
+export const storageInventorySql = `
+  select not pg_catalog.row_security_active('storage.buckets'::regclass)
+      and not pg_catalog.row_security_active('storage.objects'::regclass) as storage_unfiltered,
+    exists (select from storage.buckets) or exists (select from storage.objects) as storage_entries_present
+`;
+
 function runCli(args) {
   return execFileSync('supabase', args, {
     encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 90_000,
   });
+}
+
+function readInventoryFlags(run, sql, fields) {
+  try {
+    const result = JSON.parse(run(['db', 'query', '--linked', '--output', 'json', '--agent', 'no', sql]));
+    const rows = Array.isArray(result) ? result : result?.rows;
+    if (Array.isArray(rows) && rows.length === 1 && fields.every(key => typeof rows[0]?.[key] === 'boolean')) {
+      return rows[0];
+    }
+  } catch {
+    // Report the missing verification without SQL, values or server output.
+  }
+  throw new Error('Could not verify the hosted recovery inventory.');
+}
+
+function checkRecoveryInventory(run, log, populated) {
+  const inventory = readInventoryFlags(run, recoveryCatalogSql, [
+    'auth_present', 'buckets_present', 'objects_present', 'storage_readable', 'source_tables_readable', 'standard_roles_present',
+  ]);
+  if (populated && !inventory.auth_present) throw new Error('Could not verify the hosted Auth recovery inventory.');
+
+  if (inventory.buckets_present || inventory.objects_present) {
+    if (!inventory.buckets_present || !inventory.objects_present || !inventory.storage_readable) {
+      throw new Error('The linked Storage inventory is incomplete or unreadable.');
+    }
+    const storage = readInventoryFlags(run, storageInventorySql, ['storage_unfiltered', 'storage_entries_present']);
+    if (!storage.storage_unfiltered) throw new Error('The linked Storage inventory is incomplete or unreadable.');
+    log(storage.storage_entries_present
+      ? 'Storage catalogs contain entries. Verify bucket settings and the backing objects separately.'
+      : 'Storage catalogs appear empty. Confirm external Storage coverage separately.');
+  } else {
+    log('Storage catalogs are absent. Confirm external Storage coverage separately.');
+  }
+
+  log(inventory.source_tables_readable
+    ? 'The linked role has unfiltered SELECT access to the checked source tables.'
+    : 'The linked role lacks unfiltered SELECT access to some checked source tables. Verify export permissions separately.');
+  log(inventory.standard_roles_present
+    ? 'The expected API and service roles are present. Verify their grants and RLS on the restored database.'
+    : 'Some expected API or service roles are absent. Verify roles, grants, and RLS on the restored database.');
 }
 
 export async function checkHostedBackend({ token, request = fetch, run = runCli, log = console.log }) {
@@ -44,6 +116,7 @@ export async function checkHostedBackend({ token, request = fetch, run = runCli,
     }
   };
   const state = checkBackendTarget(checkedRun, log);
+  checkRecoveryInventory(checkedRun, log, state.populated);
   log('Hosted PostgreSQL compatibility check passed.');
   log('Verified the project, migration plan, PostgreSQL collation and gateway configuration.');
   log(state.upgraded ? (state.exchange_fenced ? 'The bank authorization upgrade is present.' : 'Bank authorization cutover is pending.')
@@ -55,7 +128,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     await checkHostedBackend({ token: process.env.SUPABASE_ACCESS_TOKEN });
   } catch (error) {
     // Never forward a transport error or malformed response body to public CI.
-    const safe = /^(?:The Supabase access token is missing\.|Supabase rejected the deployment token\.|Supabase failed the (?:project link|migration dry run|catalog check)\.|Mintea requires PostgreSQL 17|Verify the effective PostgREST|Unexpected migration (?:catalog|history)|Could not verify the linked database state)/;
+    const safe = /^(?:The Supabase access token is missing\.|Supabase rejected the deployment token\.|Supabase failed the (?:project link|migration dry run|catalog check)\.|Mintea requires PostgreSQL 17|Verify the effective PostgREST|Unexpected migration (?:catalog|history)|Could not verify the linked database state|Could not verify the hosted (?:Auth )?recovery inventory\.|The linked Storage inventory is incomplete or unreadable\.)/;
     console.error(safe.test(error.message) ? error.message : 'The hosted database check could not be completed.');
     process.exitCode = 1;
   }
