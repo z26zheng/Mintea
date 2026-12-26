@@ -3762,6 +3762,132 @@ test('Overview keeps one balance update above the chart with several currencies 
   assert.equal(enlargedWide.match(/Update balance/g)?.length, 1);
 });
 
+test('chart choices stay keyboard reachable, close after selection and return focus to the chart trigger', () => {
+  const actions = new Map();
+  const groups = new Map();
+  const effects = [];
+  const focused = [];
+  const changes = [];
+  const nodes = new Map();
+  const movePickerFocus = () => {};
+  let panel = null;
+  let display = { metric: 'netWorth', chart: 'line' };
+  const { TrendControls } = loadOverview('TrendControls.tsx', {
+    react: { ...createRequire(import.meta.url)('react'), useEffect: (effect) => effects.push(effect),
+      useState: () => [panel, (next) => { panel = typeof next === 'function' ? next(panel) : next; }] },
+    'react-native': { Platform: { OS: 'web' }, Text: pass, View: (props) => {
+      if (props.accessibilityLabel) groups.set(props.accessibilityLabel, props);
+      return props.children;
+    }, Pressable: (props) => {
+      const label = props.accessibilityLabel;
+      if (!nodes.has(label)) nodes.set(label, { focus: () => focused.push(label) });
+      if (props.ref) props.ref.current = nodes.get(label);
+      actions.set(label, props);
+      return props.children;
+    } },
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
+    '@mintea/core': financialCharts,
+    '../../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../../lib/choiceKeyboard': { movePickerFocus },
+  });
+  const render = () => {
+    actions.clear();
+    groups.clear();
+    renderToStaticMarkup(createElement(TrendControls, {
+      display, onDisplay: (next, opener) => { display = next; changes.push({ next, opener }); },
+      currency: 'USD', currencies: ['USD', 'CAD'], onWidth: empty, onCurrency: empty,
+    }));
+    effects.splice(0).forEach((effect) => effect());
+  };
+
+  render();
+  const trigger = 'Chart options, Net worth';
+  actions.get(trigger).onPress();
+  render();
+  assert.equal(focused.at(-1), 'Line chart');
+  assert.equal(groups.get('Chart style').onKeyDown, movePickerFocus);
+  assert.equal(actions.get('Bar chart').accessibilityRole, 'button');
+  assert.equal(actions.get('Line chart')['aria-pressed'], true);
+  actions.get('Bar chart').onPress();
+  assert.deepEqual(changes, [{ next: { metric: 'netWorth', chart: 'bar' }, opener: nodes.get(trigger) }]);
+  assert.equal(focused.at(-1), trigger);
+  render();
+  assert.equal(actions.has('Bar chart'), false);
+
+  actions.get(trigger).onPress();
+  render();
+  assert.equal(focused.at(-1), 'Bar chart');
+  actions.get('Bar chart').onPress();
+  assert.equal(changes.length, 1);
+  render();
+  actions.get(trigger).onPress();
+  render();
+  actions.get('Cash. Balances in cash accounts').onPress();
+  assert.deepEqual(display, { metric: 'cash', chart: 'bar' });
+  assert.equal(focused.at(-1), trigger);
+  render();
+  assert.equal(actions.get('Chart options, Cash')['aria-expanded'], false);
+  assert.ok(actions.has('Overview currency, USD'));
+});
+
+test('chart choices reveal the updated plot on short screens while the opener still has focus', () => {
+  const opener = {};
+  const plot = {};
+  const document = { activeElement: opener };
+  const viewport = { width: 320, height: 568, fontScale: 1 };
+  const states = [];
+  const effects = [];
+  const frames = [];
+  const reveals = [];
+  let slot = 0;
+  let options;
+  let display = { metric: 'netWorth', chart: 'line' };
+  const { TrendPanel } = loadOverview('TrendPanel.tsx', {
+    react: { ...createRequire(import.meta.url)('react'), useState(initial) {
+      const index = slot++;
+      if (!(index in states)) states[index] = initial;
+      return [states[index], (value) => { states[index] = value; }];
+    }, useRef(initial) { return states[slot++] ??= { current: initial }; },
+    useLayoutEffect: (effect) => effects.push(effect) },
+    'react-native': { Platform: { OS: 'web' }, Text: pass, View: pass, Pressable: pass, useWindowDimensions: () => viewport },
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
+    '@mintea/core': { ...financialCharts, formatFullDate, formatShortDate, formatMoney, RANGE_PRESETS: ['1M', '6M'] },
+    '../../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../../lib/useMotionAllowed': { useMotionAllowed: () => false },
+    '../../lib/choiceKeyboard': { moveInlineRadio: empty },
+    '../ui': { Card: pass, ErrorNotice: empty, Money: empty },
+    '../FinancialChart': { FinancialChart: (props) => { props.overviewPlotRef.current = plot; return null; }, balancePointStatus: empty },
+    './TrendControls': { TrendControls: (props) => { options = props; return null; } },
+  }, { document, requestAnimationFrame: (callback) => frames.push(callback), cancelAnimationFrame: empty });
+  const render = () => {
+    slot = 0;
+    renderToStaticMarkup(createElement(TrendPanel, {
+      data: [{ date: '2026-12-20', netCents: 1000 }, { date: '2026-12-21', netCents: 2000 }],
+      summary: { netCents: 2000, assetsCents: 2000, liabilitiesCents: 0 },
+      currency: 'USD', currencies: ['USD'], onCurrency: empty, preset: '1M', onPreset: empty, openAccounts: empty,
+      display, onDisplay: (next) => { display = next; },
+      revealChart: (control, target, current) => reveals.push([control, target, current()]),
+    }));
+    effects.splice(0).forEach((effect) => effect());
+  };
+
+  render();
+  options.onDisplay({ metric: 'netWorth', chart: 'bar' }, opener);
+  render();
+  frames.splice(0).forEach((frame) => frame());
+  assert.deepEqual(reveals, [[opener, plot, true]]);
+  options.onDisplay({ metric: 'netWorth', chart: 'line' }, opener);
+  render();
+  document.activeElement = {};
+  frames.splice(0).forEach((frame) => frame());
+  assert.equal(reveals.length, 1);
+  Object.assign(viewport, { width: 1200, height: 900 });
+  render();
+  options.onDisplay({ metric: 'netWorth', chart: 'bar' }, opener);
+  render();
+  assert.equal(frames.length, 0);
+});
+
 test('a phone trend preview keeps verified dates and amounts and expands in the current reader and currency only', () => {
   let slot;
   let evidence;

@@ -74,6 +74,7 @@ export function FinancialChart({
   webTextScale = 1,
   overviewPreview = false,
   overviewDisclosure,
+  overviewPlotRef,
   onExplorePreview,
   takeTransition,
   comparison,
@@ -95,6 +96,7 @@ export function FinancialChart({
   webTextScale?: number;
   overviewPreview?: boolean;
   overviewDisclosure?: { id: string; view: string; trigger: ReactNode; ranges: ReactNode; dateAxis?: RefObject<View | null> };
+  overviewPlotRef?: RefObject<View | null>;
   onExplorePreview?: () => void;
   takeTransition?: () => boolean;
   comparison?: ReactNode;
@@ -139,7 +141,8 @@ export function FinancialChart({
 
   const valuesView = overviewDisclosure?.view;
   const [values, setValues] = useState<{ view?: string; date: string | undefined; offset: number | undefined } | null>(null);
-  const plotControl = useRef<View>(null);
+  const localPlotControl = useRef<View>(null);
+  const plotControl = overviewPlotRef ?? localPlotControl;
   const valueHeading = useRef<Text>(null);
   const pinned = selection?.scope === scope && selection.pinned && selectedIndex !== null;
   if (selection && selectedIndex === null) setSelection(null);
