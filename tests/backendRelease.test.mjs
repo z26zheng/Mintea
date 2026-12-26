@@ -74,6 +74,9 @@ const rateRelease = '20261226182000';
 const rateMigration = 'supabase/migrations/20261226182000_review_self_service_subscription_rate.sql';
 const suggestionRelease = '20261226193000';
 const suggestionMigration = 'supabase/migrations/20261226193000_review_private_purchase_suggestions.sql';
+const depositoryOverlapRelease = '20261226212000';
+const depositoryOverlapMigration = 'supabase/migrations/20261226212000_review_late_depository_credits.sql';
+const depositoryOverlapRpc = 'mintea_statement_import.depository_credit_overlap_candidates(uuid,uuid,text,date,date)';
 const simplefinReceiptMigration = 'supabase/migrations/20261226130500_check_simplefin_import_receipt.sql';
 const simplefinReviewRpc = 'public.stage_simplefin_posting_reviews(uuid,uuid,uuid,text,uuid,text,jsonb)';
 const simplefinImportRpc = 'public.import_reviewed_simplefin_statement(uuid,text,jsonb,uuid,uuid,jsonb,uuid,integer[],integer[],integer[],integer[],uuid)';
@@ -212,7 +215,7 @@ const activityTimestamp = 'public.activity_recorded_at(public.transactions)';
 const activityPurchase = 'public.activity_purchase_id(public.transactions)';
 
 test('web promotion verifies the exact schema and all client endpoints without sending a user session', async () => {
-  assert.equal(release, suggestionRelease);
+  assert.equal(release, depositoryOverlapRelease);
   const observed = [];
   const request = async (url, options) => {
     assert.equal(options.redirect, 'error');
@@ -257,6 +260,7 @@ test('web promotion verifies the exact schema and all client endpoints without s
     renewalRelease + '@' + revision, receiptUploadRelease + '@' + revision, deskRelease + '@' + revision, activationRelease + '@' + revision,
     literalSearchRelease + '@' + revision, confirmationRelease + '@' + revision, appleCardRelease + '@' + revision,
     finalChargeRelease + '@' + revision, lateCardRelease + '@' + revision, walletPaymentRelease + '@' + revision, savingsQueueRelease + '@' + revision,
+    suggestionRelease + '@' + revision,
     environmentMergeRelease + '@' + revision, playbookRelease + '@' + revision, returnChecksRelease + '@' + revision,
     recentMatchRelease + '@' + revision, plannedUndoRelease + '@' + revision,
     chargeReadRelease + '@' + revision, savingsAttentionRelease + '@' + revision, publicationRelease + '@' + revision,
@@ -416,6 +420,8 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
       assert.ok(args.at(-1).includes(simplefinReceiptRpc));
       assert.ok(args.at(-1).includes(finalChargeReceipt));
       assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${lateCardRelease}'`));
+      assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${depositoryOverlapRelease}'`));
+      assert.ok(args.at(-1).includes(depositoryOverlapRpc));
       assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${walletPaymentRelease}'`));
       assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${savingsQueueRelease}'`));
       assert.ok(args.at(-1).includes(savingsQueueRpc));
@@ -938,7 +944,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         // New RPCs keep the prior contract until their release step confirms
         // the complete set and required permissions.
-        const expected = step >= rateRelease ? rateRelease
+        const expected = step >= suggestionRelease ? suggestionRelease
+          : step >= rateRelease ? rateRelease
           : step >= plannedOutcomeRelease ? plannedOutcomeRelease
           : step >= scheduleReviewRelease ? scheduleReviewRelease
           : step >= versionedUndoRelease ? versionedUndoRelease
@@ -1099,6 +1106,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           [scheduleReviewRelease, plannedOutcomeMigration, versionedUndoRelease],
           [plannedOutcomeRelease, rateMigration, scheduleReviewRelease],
           [rateRelease, suggestionMigration, plannedOutcomeRelease],
+          [suggestionRelease, depositoryOverlapMigration, rateRelease],
         ];
         const upgrade = upgrades.find(([current]) => current === step);
         if (upgrade) {
@@ -1109,7 +1117,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           assert.equal(previous.contract, step + '@' + revision);
           assert.equal(previous.balance_coverage_guard, true);
           assert.equal(previous.transaction_move_check_guard, step >= versionedMovePatch);
-          assert.equal(previous.statement_import_guard, step >= walletPaymentRelease);
+          assert.equal(previous.statement_import_guard, false);
           assert.equal(previous.final_bill_charge_guard, step >= chargeReadRelease);
           assert.equal(previous.savings_attention_guard, step >= savingsAttentionRelease);
           assert.equal(previous.private_bill_payment_guard, step >= renewalRelease);
@@ -2317,6 +2325,7 @@ $$;
       `delete from supabase_migrations.schema_migrations where version = '${assignmentRelease}'`,
       `delete from supabase_migrations.schema_migrations where version = '${appleCardRelease}'`,
       `delete from supabase_migrations.schema_migrations where version = '${lateCardRelease}'`,
+      `delete from supabase_migrations.schema_migrations where version = '${depositoryOverlapRelease}'`,
       `delete from supabase_migrations.schema_migrations where version = '${walletPaymentRelease}'`,
       'alter table public.categories disable trigger seed_card_credits',
       'grant execute on function mintea_statement_import.seed_card_credits() to authenticated',
@@ -2328,6 +2337,11 @@ $$;
       'grant delete on mintea_statement_import.overlap_undo_audiences to service_role',
       'create policy accidental_reader on mintea_statement_import.overlap_undo_audiences for select using (true)',
       'grant execute on function mintea_statement_import.transaction_overlap_candidates(uuid,uuid,text,date,date) to authenticated',
+      `grant execute on function ${depositoryOverlapRpc} to authenticated`,
+      `alter function ${depositoryOverlapRpc} security definer`,
+      `alter function ${depositoryOverlapRpc} reset search_path`,
+      readFileSync(lateCardMigration, 'utf8').match(/create function mintea_statement_import\.transaction_overlap_candidates\([\s\S]*?\$\$;/)[0]
+        .replace('create function', 'create or replace function'),
       'grant execute on function mintea_statement_import.undo_ledger_bulk_change_existing(uuid) to authenticated',
       'alter function public.undo_ledger_bulk_change(uuid) security invoker',
       'grant execute on function public.read_csv_transaction_overlaps(uuid,date,date) to anon',

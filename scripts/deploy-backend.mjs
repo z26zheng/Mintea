@@ -306,9 +306,11 @@ const accountMergePreviewDigest = migrationDigest(environmentMergeMigration, 'ac
 const walletPaymentDigest = migrationDigest('20261226002000_classify_wallet_card_payments.sql', 'import_reviewed_apple_card');
 const walletSeedDigest = migrationDigest('20261226002000_classify_wallet_card_payments.sql', 'seed_card_credits', 'mintea_statement_import');
 const creditOverlapMigration = '20261226000500_review_late_card_credits.sql';
+const depositoryOverlapMigration = '20261226212000_review_late_depository_credits.sql';
 const overlapApiMigration = '20261221026010_review_posted_purchase_overlaps.sql';
 const creditOverlapDigest = migrationDigest(creditOverlapMigration, 'card_credit_overlap_candidates', 'mintea_statement_import');
-const transactionOverlapDigest = migrationDigest(creditOverlapMigration, 'transaction_overlap_candidates', 'mintea_statement_import');
+const depositoryOverlapDigest = migrationDigest(depositoryOverlapMigration, 'depository_credit_overlap_candidates', 'mintea_statement_import');
+const transactionOverlapDigest = migrationDigest(depositoryOverlapMigration, 'transaction_overlap_candidates', 'mintea_statement_import');
 const transactionReadDigest = migrationDigest(creditOverlapMigration, 'read_csv_transaction_overlaps');
 const transactionHideDigest = migrationDigest(creditOverlapMigration, 'hide_reviewed_csv_transaction_overlap');
 const overlapUndoDigest = migrationDigest(creditOverlapMigration, 'undo_ledger_bulk_change');
@@ -1110,6 +1112,8 @@ export const releasedSchemaSql = `
     ) and exists (
       select 1 from supabase_migrations.schema_migrations where version = '20261226002000'
     ) and exists (
+      select 1 from supabase_migrations.schema_migrations where version = '20261226212000'
+    ) and exists (
       select 1 from pg_catalog.pg_trigger
       where tgrelid = 'public.categories'::regclass and tgname = 'seed_card_credits'
         and tgfoid = to_regprocedure('mintea_statement_import.seed_card_credits()')
@@ -1132,6 +1136,8 @@ export const releasedSchemaSql = `
           'trigger', false, 'plpgsql', 'v', false, false, '${walletSeedDigest}'),
         ('mintea_statement_import.card_credit_overlap_candidates(uuid,uuid,text,date,date)',
           'record', true, 'sql', 's', false, false, '${creditOverlapDigest}'),
+        ('mintea_statement_import.depository_credit_overlap_candidates(uuid,uuid,text,date,date)',
+          'record', true, 'sql', 's', false, false, '${depositoryOverlapDigest}'),
         ('mintea_statement_import.transaction_overlap_candidates(uuid,uuid,text,date,date)',
           'record', true, 'sql', 's', false, false, '${transactionOverlapDigest}'),
         ('public.csv_purchase_overlap_candidates(uuid,uuid,text,date,date)',

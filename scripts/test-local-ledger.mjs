@@ -1202,6 +1202,61 @@ async function checkLateCardCredits({ client, readers, service, signal, scope, a
   console.log('Passed late credits, Wallet payments, installed-client reads, competing confirmations, Undo replay and visibility changes under lock.');
 }
 
+async function checkLateDepositoryCredit({ client, readers, service, householdId, signal }) {
+  const { fetchCsvPurchaseOverlaps, hideCsvPurchaseOverlap, prepareCsvImport } = await import(new URL('db/import.ts', core));
+  const owner = client(readers.owner);
+  const secondSession = client(readers.owner);
+  const item = resultData(await service.from('plaid_items').insert({
+    household_id: householdId, owner_user_id: readers.owner.id, plaid_environment: 'sandbox',
+    plaid_item_id: 'fictional-deposit-overlap-item', institution_name: 'Fictional statement bank',
+  }).select('id').single().abortSignal(signal));
+  const destination = resultData(await service.from('accounts').insert({
+    household_id: householdId, owner_user_id: readers.owner.id, name: 'Fictional USD checking',
+    currency: 'USD', type: 'depository', subtype: 'checking', is_asset: true, is_manual: false, visibility: 'private',
+    current_balance_cents: 185000, plaid_item_id: item.id, plaid_account_id: 'fictional-deposit-overlap-account',
+  }).select().single().abortSignal(signal));
+  const date = '2026-03-20';
+  const range = { start: date, end: date };
+  const description = 'Fictional Mill Payroll';
+  const amountCents = 125000;
+  const input = { accountId: destination.id, currency: 'USD', rows: [{ line: 2, date, description, amountCents }],
+    bankStatement: { format: 'ofx', readerId: readers.owner.id, requestId: randomUUID(), destination } };
+  const preview = await prepareCsvImport(owner, input, undefined, signal);
+  assert.deepEqual(preview.plan.toImport.map(({ line }) => line), [2]);
+  assert.equal((await prepareCsvImport(owner, input, {
+    approved: [2], reviewedPossible: [], reviewedPending: [], overrides: [],
+  }, signal)).imported, 1);
+  const lookup = reader => fetchCsvPurchaseOverlaps(reader, destination.id, range, signal);
+  assert.deepEqual((await lookup(owner)).pairs, []);
+  const posting = { household_id: householdId, account_id: destination.id, currency: 'USD',
+    date, amount_cents: amountCents, description, original_description: description };
+  resultData(await service.from('transactions').insert({ ...posting, plaid_transaction_id: 'fictional-late-paycheck' }).abortSignal(signal));
+  const [{ entries, accountVisibility, evidence }] = (await lookup(owner)).pairs;
+  assert.equal(evidence, 'same-date');
+  const bank = entries.find(entry => entry.source === 'bank');
+  const extra = entries.find(entry => entry.source === 'other');
+  assert.ok(bank && extra);
+  for (const reader of [readers.member, readers.outsider]) await assert.rejects(lookup(client(reader)), { code: '42501' });
+  const hide = () => hideCsvPurchaseOverlap(secondSession, destination.id, range, bank, extra, accountVisibility);
+  const receipt = await hide();
+  assert.deepEqual((await lookup(owner)).pairs, []);
+  resultData(await owner.rpc('undo_ledger_bulk_change', { p_undo_id: receipt }).abortSignal(signal));
+  const [restored] = (await lookup(owner)).pairs;
+  const restoredBank = restored.entries.find(entry => entry.source === 'bank');
+  const restoredExtra = restored.entries.find(entry => entry.source === 'other');
+  resultData(await service.from('transactions').insert({ ...posting, date: '2026-03-21',
+    plaid_transaction_id: 'fictional-separate-equal-paycheck' }).abortSignal(signal));
+  assert.deepEqual((await lookup(owner)).pairs, []);
+  await assert.rejects(hideCsvPurchaseOverlap(secondSession, destination.id, range, restoredBank, restoredExtra, accountVisibility),
+    { code: '40001' });
+  const kept = resultData(await owner.from('transactions').select('amount_cents, is_hidden').eq('account_id', destination.id).abortSignal(signal));
+  assert.equal(kept.length, 3);
+  assert.ok(kept.every(row => row.amount_cents === amountCents && !row.is_hidden));
+  const balance = resultData(await owner.from('accounts').select('current_balance_cents').eq('id', destination.id).single().abortSignal(signal));
+  assert.equal(balance.current_balance_cents, 185000);
+  console.log('Passed checking deposit overlap review, Hide, Undo and rejection of an equal competing deposit.');
+}
+
 async function checkSimplefinDestinationMatches({ client, readers, service, householdId, outsiderHome, signal }) {
   const { fetchSimplefinDestinationMatches } = await import(new URL('db/import.ts', core));
   const signedIn = (reader) => {
@@ -2231,6 +2286,7 @@ async function checkLedger({ client, readers, memberAgain, service }, signal) {
   await checkActivityPaging({ client, owner, member, outsider, service, account, category, householdId, otherHousehold, signal });
   await checkSimplefinDestinationMatches({ client, readers, service, householdId, outsiderHome, signal });
   await checkAppleCardImport({ client, readers, service, householdId, signal, writeWhileChangingSharing });
+  await checkLateDepositoryCredit({ client, readers, service, householdId, signal });
   await checkAssistedBillConfirmationDays({ client, readers, service, householdId, signal,
     setGate: setVisibilityGate, waitForLock: waitForVisibilityLock });
   await checkTellerPilot({ client, readers, memberAgain, service, householdId, account, expense, signal,

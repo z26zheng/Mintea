@@ -95,7 +95,7 @@ const { outputText } = ts.transpileModule(source, {
 const linkedCard = { id: id(10), owner_user_id: id(11), household_id: id(12), name: 'Travel card',
   currency: 'USD', type: 'credit', is_manual: false, plaid_item_id: id(13), plaid_account_id: 'plaid-card' };
 
-function overlapReview(visibility = 'private') {
+function overlapReview(visibility = 'private', pairs = [payment, refund, debit]) {
   const { client, calls, failNext } = clientReply([]);
   const ownedCard = { ...linkedCard, visibility };
   const node = (type, props) => ({ type, props });
@@ -109,7 +109,7 @@ function overlapReview(visibility = 'private') {
   let accountProps = [ownedCard];
   let accountOverride;
   let result = { status: 'success', fetchStatus: 'idle', isSuccess: true, dataUpdatedAt: 1,
-    data: { pairs: [payment, refund, debit].map(pair => ({ ...pair, accountVisibility: visibility })), limited: false } };
+    data: { pairs: pairs.map(pair => ({ ...pair, accountVisibility: visibility })), limited: false } };
   const accountsResult = () => ({ status: 'success', fetchStatus: 'idle', isSuccess: true, data: accountProps, ...accountOverride });
   const navigation = { isFocused: () => focused };
   const invalidations = [];
@@ -254,6 +254,38 @@ test('noncard accounts retain debit comparison and a stale credit confirmation c
     change(review);
     stale.onPress();
     assert.deepEqual(review.calls, []);
+  }
+});
+
+test('linked checking and savings review a positive deposit with explicit hide and Undo', async () => {
+  const deposit = { evidence: 'same-date', entries: [entry(6, { description: 'Fixture payroll' }),
+    entry(7, { source: 'bank', description: 'Fixture payroll', category: 'Paycheck' })] };
+  const linkedDeposit = { ...linkedCard, visibility: 'private', type: 'depository', is_asset: true };
+  for (const subtype of ['checking', 'savings']) {
+    const review = overlapReview('private', [deposit, payment]);
+    const accounts = { accounts: [{ ...linkedDeposit, subtype }] };
+    const confirm = review.selectPayment(accounts);
+    const compared = review.render(accounts);
+    assert.match(compared.copy, /Possible duplicate deposit or refund.*Check your statement/);
+    assert.match(compared.copy, /Reports will use the bank entry’s category/);
+    assert.doesNotMatch(compared.copy, /Possible duplicate card payment/);
+    assert.equal(compared.find('Pressable', 'Select entry 2 to hide').length, 0);
+    confirm.onPress();
+    await review.operation();
+    assert.equal(review.calls[0][1].p_keep_id, deposit.entries[1].id);
+    assert.equal(review.calls[0][1].p_extra_id, deposit.entries[0].id);
+    review.render(accounts).find('Button', 'Undo hide')[0].onPress();
+    await review.operation();
+    assert.equal(review.calls[1][0], 'undo_ledger_bulk_change');
+  }
+  for (const account of [{ ...linkedDeposit, subtype: 'money market' }, { ...linkedDeposit, subtype: 'checking', is_manual: true }]) {
+    const review = overlapReview('private', [deposit, debit]);
+    const props = { accounts: [account] };
+    review.render(props).find('Button', 'Review overlaps')[0].onPress();
+    review.render(props).find('Button', 'Check for overlaps')[0].onPress();
+    const shown = review.render(props);
+    assert.doesNotMatch(shown.copy, /Possible duplicate deposit or refund/);
+    assert.equal(shown.find('Button', 'Compare entries').length, 1);
   }
 });
 
