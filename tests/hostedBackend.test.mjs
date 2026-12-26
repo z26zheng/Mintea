@@ -230,13 +230,13 @@ function inspect(row, versions) {
 }
 
 test('migration plans require a contiguous ledger and the matching phase of the Family upgrade', () => {
-  assert.deepEqual(inspect({ ...standard, ledger: false }, []), { legacy: false, count: 0, complete: false });
-  assert.deepEqual(inspect(standard, initial), { legacy: false, count: initial.length, complete: false });
-  assert.deepEqual(inspect(standard, canonicalVersions), { legacy: false, count: canonicalVersions.length, complete: true });
-  assert.deepEqual(inspect(preview, mixed), { legacy: true, count: 22, complete: false });
-  assert.deepEqual(inspect(preview, completed.slice(0, 23)), { legacy: true, count: 23, complete: false });
-  assert.deepEqual(inspect(reconciled, completed.slice(0, 24)), { legacy: true, count: 24, complete: false });
-  assert.deepEqual(inspect(reconciled, completed), { legacy: true, count: completed.length, complete: true });
+  assert.deepEqual(inspect({ ...standard, ledger: false }, []), { legacy: false, count: 0, latest: null, complete: false });
+  assert.deepEqual(inspect(standard, initial), { legacy: false, count: initial.length, latest: initial.at(-1), complete: false });
+  assert.deepEqual(inspect(standard, canonicalVersions), { legacy: false, count: canonicalVersions.length, latest: canonicalVersions.at(-1), complete: true });
+  assert.deepEqual(inspect(preview, mixed), { legacy: true, count: 22, latest: mixed.at(-1), complete: false });
+  assert.deepEqual(inspect(preview, completed.slice(0, 23)), { legacy: true, count: 23, latest: completed[22], complete: false });
+  assert.deepEqual(inspect(reconciled, completed.slice(0, 24)), { legacy: true, count: 24, latest: completed[23], complete: false });
+  assert.deepEqual(inspect(reconciled, completed), { legacy: true, count: completed.length, latest: completed.at(-1), complete: true });
   for (const [row, versions] of [
     [standard, ['private']], [standard, initial.slice(1)], [preview, mixed.slice(0, -1)],
     [preview, mixed.filter(v => v !== '20260809000400')], [preview, [...mixed, '20260809000601']],

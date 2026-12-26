@@ -433,7 +433,16 @@ export const releasedSchemaSql = `
         ('public.savings_contribution_plan_entries', 'plan_id', 'uuid'::regtype, true, false),
         ('public.savings_goals', 'id', 'uuid'::regtype, true, true),
         ('public.savings_goals', 'owner_user_id', 'uuid'::regtype, true, true),
-        ('public.savings_goals', 'household_id', 'uuid'::regtype, true, true)
+        ('public.savings_goals', 'household_id', 'uuid'::regtype, true, true),
+        ('public.savings_goals', 'revision', 'integer'::regtype, true, true),
+        ('public.savings_goals', 'create_request_id', 'text'::regtype, true, true),
+        ('public.savings_goals', 'name', 'text'::regtype, true, true),
+        ('public.savings_goals', 'target_cents', 'bigint'::regtype, true, true),
+        ('public.savings_goals', 'saved_cents', 'bigint'::regtype, true, true),
+        ('public.savings_goals', 'monthly_cents', 'bigint'::regtype, true, true),
+        ('public.savings_goals', 'target_date', 'date'::regtype, false, true),
+        ('public.savings_goals', 'created_at', 'timestamptz'::regtype, true, true),
+        ('public.savings_goals', 'updated_at', 'timestamptz'::regtype, true, true)
       ) as expected(table_name, column_name, result_type, not_null, reader)
       where not exists (
         select 1 from pg_catalog.pg_attribute attribute
@@ -1316,7 +1325,15 @@ export function checkBackendTarget(run, log) {
   pushMigrations(run, plan, true);
   const state = readUpgradeState(run);
   if (state.populated !== (plan.count > 0)) throw new DeploymentError('Unexpected migration history for the linked account schema.');
-  return { ...state, plan };
+  // The deployment marker predates the migration which removes the legacy
+  // write hold. A restored marker alone cannot establish a safe cutover.
+  if (state.upgraded !== (plan.latest >= '20261221046000')) {
+    throw new DeploymentError('Unexpected migration history for the deployment marker.');
+  }
+  const needsHold = state.populated && plan.latest < '20261221047000';
+  const published = state.upgraded && hasPublishedRevision(run);
+  if (needsHold && published) throw new DeploymentError('Unexpected migration history for the published account schema.');
+  return { ...state, plan, needsHold, published };
 }
 
 export async function deployBackend({ run = cli, check = checkRegions, wait = delay, checkMain = checkCurrentMain, env = process.env } = {}) {
@@ -1331,10 +1348,9 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
   const state = checkBackendTarget(run);
   // A migration creates the deployment table before worker verification.
   // Only a recorded publication permits an unattended rollout on populated data.
-  const initial = state.populated && !state.upgraded;
-  if (state.populated && recoveryRevision !== revision &&
-      (!state.upgraded || !hasPublishedRevision(run))) {
-    const title = initial ? 'Initial upgrade deferred' : 'Unpublished deployment deferred';
+  const drainLegacy = state.populated && !state.published;
+  if (drainLegacy && recoveryRevision !== revision) {
+    const title = state.needsHold ? 'Initial upgrade deferred' : 'Unpublished deployment deferred';
     console.log(`::notice title=${title}::Preflight passed. Verify recovery and start a new owner dispatch for the current main revision. This run completed read-only checks.`);
     return false;
   }
@@ -1345,10 +1361,10 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
     invalidateRevision(run);
   }
   const exchange = state.upgraded && !state.exchange_fenced;
-  if (initial || exchange) {
+  if (drainLegacy || exchange) {
     await checkMain();
-    const names = initial ? legacyFunctions : bankCutoverFunctions;
-    console.log(initial ? 'Pausing legacy Edge handlers for the one-time account migration.'
+    const names = drainLegacy ? legacyFunctions : bankCutoverFunctions;
+    console.log(drainLegacy ? 'Pausing all legacy Edge handlers before an unpublished account rollout.'
       : 'Pausing bank connection and removal handlers before replacing the authorization protocol.');
     deployWorkers(run, deploy, null, names);
     const paused = () => check(names, maintenanceRelease);
@@ -1363,7 +1379,7 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
     throw new DeploymentError('The migration history changed after the dry run. Recheck the deployment.');
   }
   await checkMain();
-  if (initial) {
+  if (state.needsHold) {
     run(['db', 'query', '--linked', '--file', 'scripts/release/hold-writes.sql']);
     await checkMain();
   }

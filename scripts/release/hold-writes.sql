@@ -5,10 +5,17 @@ do $cutover$
 declare
   target record;
 begin
-  if to_regclass('mintea_deploy.backend') is not null then
-    raise exception 'This database already completed the Mintea upgrade';
-  end if;
   perform set_config('lock_timeout', '10s', true);
+  -- The deployment marker appears five migrations before guard removal.
+  -- Only a stopped, unpublished upgrade may restore the hold in that gap.
+  if to_regclass('mintea_deploy.backend') is not null then
+    if not exists (select from mintea_deploy.backend
+          where singleton and contract = '20261221046000' and revision is null for update)
+        or not exists (select from supabase_migrations.schema_migrations where version = '20261221046000')
+        or exists (select from supabase_migrations.schema_migrations where version >= '20261221047000') then
+      raise exception 'Cannot hold writes after the Mintea compatibility upgrade';
+    end if;
+  end if;
   execute $definition$
     create or replace function public.mintea_hold_upgrade_writes()
     returns trigger language plpgsql set search_path = '' as $guard$

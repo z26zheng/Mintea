@@ -125,8 +125,10 @@ export async function checkHostedBackend({ token, request = fetch, run = runCli,
   checkRecoveryInventory(checkedRun, log, state.populated);
   log('Hosted PostgreSQL compatibility check passed.');
   log('Verified the project, migration plan, PostgreSQL collation and gateway configuration.');
-  log(state.upgraded ? (state.exchange_fenced ? 'The bank authorization upgrade is present.' : 'Bank authorization cutover is pending.')
-    : state.populated ? 'The initial worker drain and legacy write guard are required.' : 'The initial account schema is absent.');
+  if (!state.populated) log('The initial account schema is absent.');
+  else if (state.needsHold) log('The initial worker drain and legacy write guard are required.');
+  else if (!state.published) log('An unpublished deployment requires a full legacy worker drain before retrying.');
+  else log(state.exchange_fenced ? 'The bank authorization upgrade is present.' : 'Bank authorization cutover is pending.');
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
