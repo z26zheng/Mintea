@@ -267,6 +267,14 @@ after changes to sign-in, navigation or saved drafts.
 
 ## What works in the development branch
 
+The current candidate passed the populated upgrade through all 258
+migrations, 25 schema checks, 29 ledger checks and 61 local API scenarios.
+In WebKit, retrying a lost upload reply reused its original request. A
+confirmed removal required a fresh request. Both paths saved exactly one
+receipt per purchase. Credit bureau scores, additional automatic bank feeds,
+live transfers and staffed bill services still need provider approval or an
+operating team. [Release verification](RELEASE.md#rehearsal-and-verification)
+
 At `663448b1`, the populated database reached `20261226013500` after
 257 migrations. All 61 local API scenarios and 29 ledger checks passed.
 The same account at an institution can appear in both a test connection

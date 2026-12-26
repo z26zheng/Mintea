@@ -6,9 +6,14 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      backend_preflight:
+        description: Check the hosted database and recovery metadata without deploying
+        type: boolean
+        default: false
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ inputs.backend_preflight && 'preflight-' || '' }}${{ github.ref }}
   # Cancel superseded runs on branches, but never on main. A run there may be
   # mid-deploy, and cancelling between `supabase db push` and `functions deploy`
   # leaves the hosted schema ahead of the functions that read it — which is the
@@ -24,7 +29,31 @@ env:
   VERCEL_CLI_VERSION: 69.5.1
 
 jobs:
+  backend-preflight:
+    name: Check hosted database without deploying
+    if: >-
+      github.event_name == 'workflow_dispatch' && inputs.backend_preflight &&
+      github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
+      github.ref_type == 'branch' && (github.ref_protected || github.ref == 'refs/heads/codex/mintea-free-release')
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - uses: supabase/setup-cli@1dedf2c611547ede7232d26866dd3c56ab903bbb # v1
+        with:
+          version: ${{ env.SUPABASE_CLI_VERSION }}
+      - name: Check migration plan, database compatibility and recovery metadata
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: node scripts/check-hosted-backend.mjs
+
   migrations:
+    if: inputs.backend_preflight != true
     name: Migrations are append-only
     runs-on: ubuntu-latest
 
@@ -47,6 +76,7 @@ jobs:
           node scripts/check-migrations.mjs origin/main
 
   build:
+    if: inputs.backend_preflight != true
     name: Typecheck and build web
     runs-on: ubuntu-latest
 
@@ -114,6 +144,7 @@ jobs:
           retention-days: 7
 
   mobile:
+    if: inputs.backend_preflight != true
     # This check name is required by the main branch ruleset.
     name: Expo Doctor and native bundles
     runs-on: ubuntu-latest
@@ -174,7 +205,7 @@ jobs:
     # The frontend calls database RPCs added by migrations, so publish it only
     # after the matching Supabase schema and Edge Functions are live.
     needs: [build, deploy-functions]
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    if: inputs.backend_preflight != true && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
 
     steps:
@@ -230,7 +261,7 @@ jobs:
     name: Deploy Supabase backend
     # Never push a schema whose history has diverged from what already ran.
     needs: [build, migrations]
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    if: inputs.backend_preflight != true && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

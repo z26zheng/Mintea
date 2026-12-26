@@ -1077,13 +1077,18 @@ export const releasedSchemaSql = `
   from (values ('public.capture_manual_transaction(uuid,text,text,uuid,text,date,bigint,text,text,uuid,uuid[],uuid,text,text)')) as capture(rpc)
 `;
 
+// Also used by the manual preflight. Keep all writes and worker changes in
+// deployBackend, after the linked project has passed these checks.
+export function checkBackendTarget(run) {
+  run(['link', '--project-ref', project.projectRef, '--yes']);
+  run(['db', 'push', '--linked', '--dry-run', '--yes']);
+  return readUpgradeState(run);
+}
+
 export async function deployBackend({ run = cli, check = checkRegions, wait = delay, env = process.env } = {}) {
   const expected = release + '@' + releaseRevision(env);
   const deploy = ['functions', 'deploy', '--project-ref', project.projectRef, '--use-api'];
-  run(['link', '--project-ref', project.projectRef, '--yes']);
-  // Catch credentials, template errors and migration drift before any downtime.
-  run(['db', 'push', '--linked', '--dry-run', '--yes']);
-  const state = readUpgradeState(run);
+  const state = checkBackendTarget(run);
   // Invalidate the public deployment before maintenance. Retrying an
   // interrupted drain pauses the same workers for a full lifetime again.
   if (state.upgraded) invalidateRevision(run);

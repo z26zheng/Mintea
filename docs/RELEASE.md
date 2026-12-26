@@ -9,6 +9,16 @@ migrations and the exact build revision on the schema and Edge Functions.
 
 ## Before the first upgrade
 
+The repository owner can select **Check the hosted database and recovery
+metadata without deploying** in the manual CI workflow. Select the reviewed
+release branch or protected main and verify the selected commit. The runner
+uses the existing deployment token for a backup metadata lookup, project
+link, migration dry run and catalog read. It never holds writes, applies
+migrations, changes the revision or deploys workers. Check the preflight
+job itself succeeded. A skipped job is inconclusive. Missing backup metadata
+requires a separate recovery check. The newest completed backup is not a
+restore test. [Preflight](../scripts/check-hosted-backend.mjs)
+
 - Use an isolated populated database to rehearse from the 19 original
   migrations. Follow the [upgrade checks](PRODUCT_ROADMAP.md#upgrade-checks).
   Confirm the hosted project's recovery point and how to restore it. Keep
@@ -521,6 +531,17 @@ migrations and the exact build revision on the schema and Edge Functions.
    A failed probe leaves the last production web version in place. [Readiness probe](../scripts/verify-production-readiness.mjs)
 
 ## Rehearsal and verification
+
+The 258-migration rehearsal on PostgreSQL 17.12 and PostgREST 16.8
+preserved row fingerprints and cent totals through both upgrade steps.
+The first step took 19 migrations to 209 with six accounts, 300 transactions
+and 2,706 observations. After adding a synthetic fixture, the second step
+retained seven accounts, 303 transactions and 2,708 observations. All 25
+schema checks and 29 ledger checks passed. Of 61 gateway scenarios, 60 passed
+immediately. The receipt scenario passed after the fixture checked the new
+409 code and confirmed that a deleted upload could not be recreated. Storage,
+identity and provider responses were simulated. Verify the hosted recovery
+point and production settings separately.
 
 The [December 25 upgrade](PRODUCT_REVIEW.md#current-release-candidate)
 at `b0ab4a33` moved a populated PostgreSQL 17 database from 19 to 252
