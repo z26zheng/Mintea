@@ -255,6 +255,28 @@ Migration `20261221046300` adds private price history to the plan and its
 personal archive. It starts recording from installation. Earlier price
 changes cannot be reconstructed from the current amount alone.
 
+### Track a confirmed rate
+
+After your provider confirms new terms, open **Subscriptions → Review**
+and choose **Track a confirmed rate** on a subscription linked to your
+private account. Enter the amount in the same currency and the date of
+the first charge. Keep your existing schedule until you decide to edit it.
+Saving a review does not contact the provider, cancel the subscription,
+change a payment or update the calendar.
+
+When the first charge posts, choose **Review confirmed rate → Check
+posted charges**. Compare the details with the bill, select the debit
+and confirm it. Pending charges, transfers, hidden payments, split
+purchases and indistinguishable debits are ineligible. If the result of
+a save is unclear, choose **Check saved rate** before trying again.
+
+For a regular $12 monthly subscription reduced to $9, the review shows
+$3 less for that charge only after you confirm the matching $9 debit.
+A partial month, promotion, fee, amount mismatch or changed payment
+does not establish savings. Marking an ordinary bill occurrence paid
+preserves the review. If the terms change, remove the old review and
+check the new terms. Removing a review leaves all transactions in place.
+
 ### Review an unusually high charge
 
 With complete payment history, **Bills → Subscriptions → Review** can

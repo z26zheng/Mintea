@@ -1,6 +1,6 @@
 # Capability Sequence
 
-Updated December 26, 2026 for backend contract `20261226173000`. **Shipped** refers to the
+Updated December 26, 2026 for backend contract `20261226182000`. **Shipped** refers to the
 earlier inventory on main at `f19c439`. **Implemented** describes work in this development
 branch. Hosted, provider and store checks are separate.
 
@@ -14,12 +14,13 @@ also includes services that require outside partners.
 | Outcome | Prerequisites |
 |---|---|
 | Daily access | Keep sign-out and switching visible on Profile and on the native lock screen. Recover a password, return from a link and switch households without carrying over a previous reader’s work. [Session checks](roadmap/P0-data-trust.md#sign-in-and-recovery) |
-| Trustworthy numbers | Visible posted activity with transfers excluded, refunds reconciled and full date ranges. Verify contract `20261226173000` and the matching Edge revision before publishing a client. Expect 273 migrations or 276 records with the [Family preview history](RELEASE.md#family-preview-history). |
+| Trustworthy numbers | Visible posted activity with transfers excluded, refunds reconciled and full date ranges. Verify contract `20261226182000` and the matching Edge revision before publishing a client. Expect 274 migrations or 277 records with the [Family preview history](RELEASE.md#family-preview-history). |
 | Recover from an interruption | Distinguish Retry from a read-only confirmation. Require the original session, current account access and a live receipt. [Recording checks](roadmap/P1-smart-transactions.md#check-an-interrupted-save) |
 | Recover a bank connection | Check status and saved connections in the original login. Confirm one eligible authorization, then refresh to import its accounts and activity. Verify the authorization cutover and cold web return before publication. [Bank recovery](roadmap/P8-connectivity.md#finish-a-saved-authorization) |
 | Correct a saved transaction | Keep one confirmation per entry, offer Undo only for reversible edits and verify who can see both sides of a transfer before saving. [Editor checks](roadmap/P1-smart-transactions.md) |
 | A useful first visit | Product preview, account setup, working auth return and correct empty/error states |
 | Bills and planning | Eligible history for estimates, explicit assumptions for projections, separate posted subscription spending and reviewed controls for matching or removing a payment |
+| [Confirmed subscription rates](roadmap/P4-recurring-bills.md#track-a-confirmed-rate) | A provider-confirmed price, a private linked account, an explicitly selected debit and comparable terms for a per-charge difference. Staffed negotiation has separate prerequisites. |
 | Statement import | Check the source, account type, currency and destination scope before approval. Keep missing-reply checks tied to the original request. [File and SimpleFIN flows](roadmap/P8-connectivity.md#review-a-bank-statement) |
 | Safe alerts | Per-recipient visibility, current conditions, idempotency, preferences and suppression before scheduled delivery |
 | Web receipts | Open a private PDF in the signed-in gallery. Verify the versioned reader, text fallback, page controls and account changes before release. [Private receipts](roadmap/P1-smart-transactions.md#private-receipts) |

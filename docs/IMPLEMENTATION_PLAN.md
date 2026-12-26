@@ -193,8 +193,8 @@ The [ledger review](../supabase/migrations/20261226160000_serialize_simplefin_le
 waits for edits to existing transactions before comparing an approved import.
 It checks the session and preview expiration again after the wait.
 
-The release gate requires schema contract `20261226173000` with the matching
-Edge revision. Expect 273 migrations on a clean database or 276 records after
+The release gate requires schema contract `20261226182000` with the matching
+Edge revision. Expect 274 migrations on a clean database or 277 records after
 [upgrading the Family preview](RELEASE.md#family-preview-history). The service-only
 [balance receipt](../supabase/migrations/20261225084000_record_plaid_balance_refresh_coverage.sql)
 counts the eligible accounts and saved balances in the same transaction.
