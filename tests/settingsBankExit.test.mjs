@@ -12,6 +12,7 @@ import { bankReviewStatus } from '../apps/mintea/components/settings/bankReviewS
 import { sameSettingsConnection } from '../apps/mintea/components/settings/settingsDrafts.ts';
 import * as mutations from '../apps/mintea/components/settings/settingsMutations.ts';
 import * as deadlines from '../apps/mintea/lib/requestDeadline.ts';
+import { moveInlineRadio } from '../apps/mintea/lib/choiceKeyboard.ts';
 import { assessConnection } from '../packages/core/src/domain/connectionHealth.ts';
 
 function bankAction(file, component, platform = 'web', support = {}) {
@@ -58,6 +59,7 @@ function bankAction(file, component, platform = 'web', support = {}) {
         prior?.dispose?.();
         slots[index] = { deps, dispose: effect() };
       },
+      useId: () => 'disconnect-description',
       useRef: (current) => slots[cursor++] ??= { current },
       useState(initial) {
         const index = cursor++;
@@ -113,6 +115,7 @@ function bankAction(file, component, platform = 'web', support = {}) {
       usePlaidExchangeReview: () => ({ review: exchangeReview, checkStatus: statusReply, store: exchangeStore }) },
     './SavedBankAuthorization': { SavedBankAuthorization: 'SavedBankAuthorization', bankConnectionSnapshot: JSON.stringify },
     '../../lib/routeModal': { useRouteModal: () => (...args) => routes.push(args) },
+    '../../lib/choiceKeyboard': { moveInlineRadio },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../ui': { Button: 'Button', Card: 'Card', Divider: 'Divider', ErrorNotice: 'ErrorNotice', Skeleton: 'Skeleton' },
     '../AccountRefresh': { useAccountRefresh: () => ({}), RefreshFeedback: 'RefreshFeedback' },
@@ -238,9 +241,19 @@ test('Keep accounts explains the balance editing limit before disconnection', (t
   const props = { onConfirm: (mode) => choices.push(mode) };
   const keep = review.find(props, 'Pressable', 'Keep accounts');
   assert.match(keep.accessibilityHint, /Manual balance edits require a supported currency\. Other balances keep their last saved value\./);
-  assert.ok(review.find(props, 'Text', keep.accessibilityHint), 'the same disclosure is visible on the option');
+  assert.equal(review.find(props, 'View', 'What to do with these accounts').onKeyDown, moveInlineRadio);
+  const archive = review.find(props, 'Pressable', 'Remove accounts from reports');
+  for (const option of [keep, archive]) {
+    const disclosure = review.find(props, 'Text', option.accessibilityHint);
+    assert.equal(disclosure.nativeID, option['aria-describedby']);
+    assert.ok(disclosure.nativeID);
+  }
+  assert.match(archive.accessibilityHint, /Archive accounts and their activity for everyone/);
+  assert.deepEqual([keep.tabIndex, archive.tabIndex], [0, -1]);
   review.find(props, 'Button', 'Disconnect and keep').onPress();
-  review.find(props, 'Pressable', 'Remove accounts from reports').onPress();
+  archive.onPress();
+  assert.equal(review.find(props, 'Pressable', 'Remove accounts from reports').tabIndex, 0);
+  assert.equal(review.find({ ...props, busy: true }, 'Pressable', 'Remove accounts from reports').tabIndex, -1);
   review.find(props, 'Button', 'Disconnect and archive').onPress();
   assert.deepEqual(choices, ['keep', 'remove']);
 });

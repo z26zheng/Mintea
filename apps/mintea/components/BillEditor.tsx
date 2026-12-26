@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactNode, type RefObject } from 'react';
-import { Pressable, Text, TextInput, View } from 'react-native';
+import { Platform, Pressable, Text, TextInput, View } from 'react-native';
 import {
   SUBSCRIPTION_REVIEW_DAYS,
   formatCompactDate,
@@ -15,6 +15,7 @@ import {
   type BillPlanInput,
   type BillPlanRow,
 } from '@mintea/core';
+import { moveInlineRadio } from '../lib/choiceKeyboard';
 import { decimalFormAmount } from '../lib/formKeyboard';
 import { useWebDraftReloadGuard } from '../lib/useWebDraftReloadGuard';
 import { AccountPicker } from './AccountPicker';
@@ -299,13 +300,15 @@ export function BillEditor({
 
       {!finalChargeOnOrAfter ? <View className="gap-2">
         <Text className="text-sm font-medium text-ink-800 dark:text-ink-200">Frequency</Text>
-        <View accessibilityRole="radiogroup" accessibilityLabel="Frequency" className="flex-row flex-wrap gap-2">
+        <View accessibilityRole="radiogroup" accessibilityLabel="Frequency" className="flex-row flex-wrap gap-2"
+            {...(Platform.OS === 'web' ? { onKeyDown: moveInlineRadio } : {})}>
           {(Object.entries(BILL_CADENCE_LABELS) as [BillCadence, string][]).map(([value, label]) => (
             <Pressable
               accessibilityRole="radio"
               accessibilityState={{ checked: draft.cadence === value, disabled: saving }}
               disabled={saving}
               aria-checked={draft.cadence === value}
+              tabIndex={Platform.OS === 'web' ? (draft.cadence === value && !saving ? 0 : -1) : undefined}
               key={value}
               onPress={() => {
                 if (value === 'once') setFlagRenewals(false);
@@ -327,11 +330,13 @@ export function BillEditor({
       {isCalendarBillCadence(draft.cadence) ? (
         <View className="gap-2">
           <Text className="text-sm font-medium text-ink-800 dark:text-ink-200">Repeat on</Text>
-          <View accessibilityRole="radiogroup" accessibilityLabel="Repeat on" className="flex-row flex-wrap gap-2">
+          <View accessibilityRole="radiogroup" accessibilityLabel="Repeat on" className="flex-row flex-wrap gap-2"
+            {...(Platform.OS === 'web' ? { onKeyDown: moveInlineRadio } : {})}>
             {monthChoices.map(({ value, label }) => {
               const checked = (draft.month_anchor_day ?? null) === value;
               return (
                 <Pressable key={label} accessibilityRole="radio" aria-checked={checked} accessibilityState={{ checked, disabled: saving }}
+                  tabIndex={Platform.OS === 'web' ? (checked && !saving ? 0 : -1) : undefined}
                   disabled={saving} onPress={() => setDraft((state) => ({ ...state, month_anchor_day: value }))}
                   className={`${BUTTON_SURFACE} ${FOCUS} ${checked ? 'border-mint-600 bg-mint-50 dark:border-mint-500 dark:bg-mint-950'
                     : 'hover:bg-ink-100 dark:hover:bg-ink-800'}`}>
@@ -349,13 +354,15 @@ export function BillEditor({
       {draft.cadence !== 'once' ? (
         <View className="gap-2">
           <Text className="text-sm font-medium text-ink-800 dark:text-ink-200">Payment type</Text>
-          <View accessibilityRole="radiogroup" accessibilityLabel="Payment type" className="flex-row flex-wrap gap-2">
+          <View accessibilityRole="radiogroup" accessibilityLabel="Payment type" className="flex-row flex-wrap gap-2"
+            {...(Platform.OS === 'web' ? { onKeyDown: moveInlineRadio } : {})}>
             {(['bill', 'subscription'] as const).map((classification) => {
               const selected = (draft.classification ?? 'bill') === classification;
               return (
                 <Pressable key={classification} accessibilityRole="radio" accessibilityState={{ checked: selected, disabled: saving }}
                   disabled={saving}
                   aria-checked={selected}
+                  tabIndex={Platform.OS === 'web' ? (selected && !saving ? 0 : -1) : undefined}
                   className={`${BUTTON_SURFACE} ${FOCUS} ${selected ? 'border-mint-600 bg-mint-50 dark:border-mint-500 dark:bg-mint-950' : 'hover:bg-ink-100 dark:hover:bg-ink-800'}`}
                   onPress={() => {
                     if (classification === 'bill') setFlagRenewals(false);

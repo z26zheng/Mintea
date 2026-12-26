@@ -11,6 +11,7 @@ import {
 
 import { accountChoiceLabel, type AccountQualifiers } from '../../lib/accountDisambiguation';
 import { useClient, useAuth } from '../../lib/auth';
+import { moveInlineRadio } from '../../lib/choiceKeyboard';
 import { decimalFormAmount } from '../../lib/formKeyboard';
 import { useDismiss } from '../../lib/useDismiss';
 import { useConfirmedAccountQualifiers } from '../../lib/useAccountDisambiguation';
@@ -47,6 +48,7 @@ function StatementForm({ card, funding, accountQualifiers, today, existing, canc
   const [minimum, setMinimum] = useState(plan ? manualAccountAmountInput(plan.statement_minimum_cents, true) : '');
   const [planned, setPlanned] = useState(plan?.statement_planned_cents != null ? manualAccountAmountInput(plan.statement_planned_cents, true) : '');
   const [fundingId, setFundingId] = useState(plan?.account_id ?? '');
+  const fundingTabStop = funding.find((account) => account.id === fundingId) ?? funding[0];
   const [problem, setProblem] = useState<StatementIssue | null>(null);
   const statementInput = useRef<TextInput>(null);
   const dueInput = useRef<TextInput>(null);
@@ -197,12 +199,14 @@ function StatementForm({ card, funding, accountQualifiers, today, existing, canc
           <Field ref={plannedInput} label={`Planned payment (${currency})`} description="Optional. Leave blank to plan the full statement balance."
             keyboardType="decimal-pad" onChangeText={formField('planned', setPlanned)} value={planned} maxLength={24}
             error={problem?.field === 'planned' ? problem.message : undefined} returnKeyType="done" submitBehavior="submit" onSubmitEditing={prepare} />
-          <View accessibilityRole="radiogroup" accessibilityLabel="Payment account" className="gap-2">
+          <View accessibilityRole="radiogroup" accessibilityLabel="Payment account" className="gap-2"
+            {...(Platform.OS === 'web' ? { onKeyDown: moveInlineRadio } : {})}>
             <Text className={label}>Payment account</Text>
             {funding.map((account, index) => {
               const checked = account.id === fundingId;
               const accountLabel = accountChoiceLabel(account, accountQualifiers);
               return <Pressable key={account.id} ref={index === 0 ? firstAccount : undefined} accessibilityRole="radio" accessibilityLabel={accountLabel} accessibilityState={{ checked }} aria-checked={checked}
+                tabIndex={Platform.OS === 'web' ? (account === fundingTabStop ? 0 : -1) : undefined}
                 onPress={() => formField('fundingId', setFundingId)(account.id)}
                 className={`min-h-12 flex-row items-center gap-3 rounded-xl border px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 ${checked
                   ? 'border-mint-500 bg-mint-50 dark:bg-mint-950/60'
