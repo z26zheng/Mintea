@@ -481,6 +481,32 @@ test('after a lost connect response a verified tester can check status without r
   assert.deepEqual(screen.requests.map(({ action }) => action), ['status', 'connect', 'status', 'status']);
 });
 
+test('changing from the simulator to Sandbox requires fresh consent before the verification text', async () => {
+  const sandbox = { phase: 'off', mode: 'spinwheel-sandbox' };
+  const verifying = { ...sandbox, phase: 'verification', id: 'fictional-session',
+    expiresAt: '2099-01-01T00:15:00Z', challengeUntil: '2099-01-01T00:05:00Z' };
+  const screen = await testReportWorkspace([reportStatus(reportMode), lostReply, reportStatus(sandbox),
+    { data: { done: true } }, reportStatus(verifying)]);
+  await screen.press('Button', 'Review test access');
+  screen.query('CreditOptions', 'Test bureau').change('Equifax');
+  await screen.press('Pressable', 'checkbox');
+  await screen.press('Button', 'Start simulation');
+  assert.deepEqual(screen.requests[1], {
+    viewer: 'test-reader', action: 'connect', bureau: 'Equifax', disclosure: '2026-12-22', reviewedMode: 'simulator',
+  });
+  assert.ok(screen.query('Text', 'Test access changed. Review the current test before continuing.'));
+  assert.equal(screen.query('Button', 'Send verification text'), undefined);
+
+  await screen.press('Button', 'Review test access');
+  assert.equal(screen.query('CreditOptions', 'Test bureau').current, null);
+  screen.query('CreditOptions', 'Test bureau').change('Equifax');
+  assert.equal(screen.query('Button', 'Send verification text').disabled, true);
+  await screen.press('Pressable', 'checkbox');
+  await screen.press('Button', 'Send verification text');
+  assert.equal(screen.requests[3].reviewedMode, 'spinwheel-sandbox');
+  assert.ok(screen.query('Field', 'Six-digit test code'));
+});
+
 test('a failed cleanup check keeps withdrawal available and a lost reply can still confirm removal', async () => {
   const close = { phase: 'close', mode: 'spinwheel-sandbox', id: 'fictional-session' };
   let finish;

@@ -11,7 +11,7 @@ import { HttpError } from '../_shared/http.ts';
 
 export type CreditAction =
   | { action: 'status' }
-  | { action: 'connect'; bureau: Bureau; disclosure: string }
+  | { action: 'connect'; bureau: Bureau; disclosure: string; reviewedMode: Mode }
   | { action: 'pull'; bureau: Bureau; disclosure: string; id: string }
   | { action: 'verify'; id: string; code: string }
   | { action: 'read' | 'pdf' | 'revoke'; id: string };
@@ -40,7 +40,7 @@ export function parseAction(body: unknown, owner: string): CreditAction {
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw bad();
   const data = body as Record<string, unknown>;
   if (data.viewer !== owner) throw new HttpError(403, 'Your account changed. Reopen Credit.');
-  const { action, id, bureau, disclosure, code } = data;
+  const { action, id, bureau, disclosure, code, reviewedMode } = data;
   const valid = (...keys: string[]) =>
     Object.keys(data).every((k) => k === 'viewer' || k === 'action' || keys.includes(k));
   if (action === 'status' && valid()) return { action };
@@ -48,7 +48,8 @@ export function parseAction(body: unknown, owner: string): CreditAction {
     (action === 'connect' || action === 'pull') && (bureau === 'TransUnion' || bureau === 'Equifax') &&
     disclosure === '2026-12-22'
   ) {
-    if (action === 'connect' && valid('bureau', 'disclosure')) return { action, bureau, disclosure };
+    if (action === 'connect' && (reviewedMode === 'simulator' || reviewedMode === 'spinwheel-sandbox') &&
+        valid('bureau', 'disclosure', 'reviewedMode')) return { action, bureau, disclosure, reviewedMode };
     if (action === 'pull' && identifier(id) && valid('bureau', 'disclosure', 'id')) {
       return { action, bureau, disclosure, id };
     }
@@ -69,6 +70,11 @@ export async function executeCreditRequest(
 ) {
   const status = await access.status();
   const { action } = request;
+  // Simulator consent does not authorize an external Sandbox request. The
+  // database also rechecks the mode when claiming the operation.
+  if (action === 'connect' && (status.phase !== 'off' || status.id || status.mode !== request.reviewedMode)) {
+    throw new HttpError(409, 'Test access changed. Review the current test before continuing.');
+  }
   const provider = status.mode ? load(status.mode, action) : null;
   if (action === 'status') {
     if (!provider) return { status: status.id ? { ...status, phase: 'close' } : { phase: 'off', mode: null } };

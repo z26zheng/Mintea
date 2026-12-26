@@ -20,6 +20,7 @@ type Report = {
   inquiries: number | null; bankruptcies: number | null; secured: number | null; unsecured: number | null; factors: string[];
 };
 type Action = 'status' | 'connect' | 'verify' | 'pull' | 'read' | 'pdf' | 'revoke';
+type ReviewedTest = { mode: NonNullable<CreditStatus['mode']>; bureau: CreditSource };
 const sources = [{ id: 'TransUnion', name: 'TransUnion' }, { id: 'Equifax', name: 'Equifax' }] as const;
 const disclosure = '2026-12-22';
 const serverPhases: readonly CreditStatus['phase'][] = ['off', 'busy', 'verification', 'verified', 'requested', 'available', 'close'];
@@ -56,7 +57,7 @@ export function CreditReportSession({ viewer, reveal }: { viewer: string; reveal
   const navigation = useNavigation();
   const [status, setStatus] = useState<CreditStatus | null>(null);
   const [busy, setBusy] = useState<Action | null>(null);
-  const [consent, setConsent] = useState(false);
+  const [reviewedTest, setReviewedTest] = useState<ReviewedTest | null>(null);
   const [source, setSource] = useState<CreditSource | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [code, setCode] = useState('');
@@ -70,6 +71,8 @@ export function CreditReportSession({ viewer, reveal }: { viewer: string; reveal
   const codeInput = useRef<TextInput>(null);
   const [focus, setFocus] = useState(0);
   const moveFocus = () => setFocus(count => count + 1);
+  const testMode = status?.phase === 'off' ? status.mode : null;
+  const consent = reviewedTest && reviewedTest.mode === testMode && reviewedTest.bureau === source ? reviewedTest : null;
 
   // No private response or verification code survives a route or visibility change.
   useLayoutEffect(() => () => operations.cancel(), [operations]);
@@ -112,7 +115,7 @@ export function CreditReportSession({ viewer, reveal }: { viewer: string; reveal
   const lostAccess = useCallback(() => {
     setReport(null);
     setCode('');
-    setConsent(false);
+    setReviewedTest(null);
     setNotice('');
     // Keep the verified test context for a status retry, even if a lost
     // connection response has not given us an ID yet.
@@ -252,7 +255,8 @@ export function CreditReportSession({ viewer, reveal }: { viewer: string; reveal
 
   const perform = async (action: Action) => {
     if (!isCurrentSession()) return;
-    if (action === 'connect' && (!source || !consent)) return;
+    const connectionReview = action === 'connect' ? consent : null;
+    if (action === 'connect' && !connectionReview) return;
     if (action === 'pdf' && (!status || !report)) return;
     const request = operations.start(action === 'revoke' ? 'withdraw' : 'action');
     if (!request) return;
@@ -277,14 +281,14 @@ export function CreditReportSession({ viewer, reveal }: { viewer: string; reveal
     setNotice('');
     setReport(null);
     setCode('');
-    setConsent(false);
+    setReviewedTest(null);
     try {
       let fetched: Report | null = null;
       let progress: ReportProgress | undefined;
       if (action === 'pdf') {
         if (!status || !await downloadPdf(status, signal) || !current()) return;
       } else if (action !== 'status') {
-        const body = action === 'connect' ? { bureau: source, disclosure }
+        const body = connectionReview ? { bureau: connectionReview.bureau, disclosure, reviewedMode: connectionReview.mode }
           : action === 'verify' ? { id: status?.id, code }
           : action === 'pull' ? { id: status?.id, bureau: status?.bureau, disclosure }
           : { id: status?.id };
@@ -314,6 +318,12 @@ export function CreditReportSession({ viewer, reveal }: { viewer: string; reveal
       setStatus(next);
       setNow(Date.now());
       if (confirmRemoval(next)) return;
+      if (connectionReview && next.mode !== connectionReview.mode) {
+        setExpanded(false);
+        setSource(null);
+        setError('Test access changed. Review the current test before continuing.');
+        return;
+      }
       setError(action === 'verify' ? 'Verification failed. Check the code and its expiry.'
         : action === 'revoke' && next.phase === 'close' ? 'Access stopped. Provider cleanup is still pending.'
         : action === 'revoke' ? 'Cleanup is unconfirmed. Refresh the session and retry if needed.'
@@ -349,7 +359,7 @@ export function CreditReportSession({ viewer, reveal }: { viewer: string; reveal
         expanded ? (
           <>
             <CreditOptions label="Test bureau" current={source} options={sources} disabled={!!busy}
-              change={value => { setSource(value); setConsent(false); }} />
+              change={value => { setSource(value); setReviewedTest(null); }} />
             <Text className={detail}>Authorize one fictional report from the selected bureau for up to 15 minutes. The report may include a VantageScore 4.0. You request it yourself. Once the temporary connection is removed, the consent receipt is eligible for removal after 30 days.</Text>
             {!sample ? (
               <View className="gap-1.5">
@@ -360,15 +370,16 @@ export function CreditReportSession({ viewer, reveal }: { viewer: string; reveal
                 <OfficialLink label="Consumer rights and support" url="https://spinwheel.io/consumer-support" />
               </View>
             ) : null}
-            <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: consent, disabled: !!busy || !source }}
-              aria-checked={consent} disabled={!!busy || !source} onPress={() => setConsent(!consent)}
+            <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: !!consent, disabled: !!busy || !source }}
+              aria-checked={!!consent} disabled={!!busy || !source}
+              onPress={() => setReviewedTest(!consent && testMode && source ? { mode: testMode, bureau: source } : null)}
               className={`min-h-12 flex-row items-center gap-2.5 rounded-xl py-2 ${ring}`}>
               <DecorativeIcon name={consent ? 'checkbox' : 'square-outline'} color={consent ? '#0D9B68' : '#738279'} size={24}/>
               <Text className={emphasis + ' min-w-0 flex-1'}>{sample ? 'I want to try a fictional report.' : 'I agree and authorize this one test request.'}</Text>
             </Pressable>
             <Button label={sample ? 'Start simulation' : 'Send verification text'} loading={busy === 'connect'} disabled={!!busy || !consent || !source}
               onPress={() => void perform('connect')} />
-            <Button label="Cancel" variant="ghost" disabled={!!busy} onPress={() => { setExpanded(false); setConsent(false); setSource(null); moveFocus(); }} />
+            <Button label="Cancel" variant="ghost" disabled={!!busy} onPress={() => { setExpanded(false); setReviewedTest(null); setSource(null); moveFocus(); }} />
           </>
         ) : <Button label="Review test access" variant="secondary" disabled={!!busy} onPress={() => { setExpanded(true); setNotice(''); moveFocus(); }} />
       ) : null}

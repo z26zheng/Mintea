@@ -236,8 +236,12 @@ Deno.test('Only failures before the connect request was sent are definitive', as
   equal(lost.calls.length, 1);
 });
 Deno.test('Browser cannot specify credentials, owner, issuer endpoint, private identity fields or a different model', () => {
-  const validRequest = { action: 'connect', viewer: owner, bureau: 'TransUnion', disclosure: '2026-12-22' };
-  equal(parseAction(validRequest, owner), { action: 'connect', bureau: 'TransUnion', disclosure: '2026-12-22' });
+  const validRequest = {
+    action: 'connect', viewer: owner, bureau: 'TransUnion', disclosure: '2026-12-22', reviewedMode: 'spinwheel-sandbox',
+  };
+  equal(parseAction(validRequest, owner), {
+    action: 'connect', bureau: 'TransUnion', disclosure: '2026-12-22', reviewedMode: 'spinwheel-sandbox',
+  });
   for (
     const fields of [
       { viewer: id },
@@ -250,12 +254,37 @@ Deno.test('Browser cannot specify credentials, owner, issuer endpoint, private i
       { model: 'FICO' },
       { key: 'fixture' },
       { mode: 'production' },
+      { reviewedMode: 'production' },
       { dateOfBirth: '1990-01-01' },
     ]
   ) {
     throws(() => parseAction({ ...validRequest, ...fields }, owner));
   }
+  throws(() => parseAction({ action: 'connect', viewer: owner, bureau: 'TransUnion', disclosure: '2026-12-22' }, owner));
   throws(() => parseAction({ viewer: owner, action: 'verify', id, code: '12345' }, owner));
+});
+Deno.test('A change in test mode rejects the reviewed consent before claiming or loading a provider', async () => {
+  for (const mode of ['spinwheel-sandbox', 'simulator'] as const) {
+    const reviewedMode = mode === 'simulator' ? 'spinwheel-sandbox' : 'simulator';
+    const calls: string[] = [];
+    const access: Access = {
+      status: () => Promise.resolve({ phase: 'off', mode }),
+      claim: (claimedMode) => {
+        calls.push(`claim ${claimedMode}`);
+        return Promise.resolve({ ...newTask, mode });
+      },
+      finish: () => Promise.resolve(true),
+    };
+    const load = () => {
+      calls.push('load');
+      return () => { calls.push('connect'); return Promise.resolve({}); };
+    };
+    const request = { action: 'connect', bureau: task.bureau, disclosure: '2026-12-22', reviewedMode } as const;
+    await rejects(executeCreditRequest(access, request, load), /test access changed/i);
+    equal(calls, []);
+    equal(await executeCreditRequest(access, { ...request, reviewedMode: mode }, load), { done: true });
+    equal(calls, ['load', `claim ${mode}`, 'connect']);
+  }
 });
 Deno.test('Storage commit is required and a stale claim cannot return data, IDs, provider errors or PDFs', async () => {
   const access: Access = {
