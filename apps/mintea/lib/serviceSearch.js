@@ -7,6 +7,7 @@ const score = { topic: 'credit-score', command: 'credit-score-guide' };
 const report = { topic: 'free-credit-reports', command: 'public-credit-report' };
 const journal = { topic: 'credit-score', command: 'credit' };
 const protection = { topic: 'credit-protection', command: 'credit' };
+const bureauDispute = { topic: 'credit-protection', command: 'credit-protection-guide' };
 const charge = { topic: 'wrong-charge', command: 'dispute-charge' };
 const billHistory = { topic: 'bill-request-status', command: 'bill-requests' };
 const cancelSubscription = { topic: 'subscriptions', command: 'bill-cancellation' };
@@ -19,6 +20,8 @@ function serviceSearch(text) {
   if (/^dispute (?:(?:debit |credit )?card )?(?:charge|payment|transaction)$/.test(phrase) ||
       /^(?:debit |credit )?card (?:(?:charge|payment|transaction) )?dispute$/.test(phrase) ||
       /^dispute (?:charge|payment|transaction) (?:debit |credit )?card$/.test(phrase)) return charge;
+  if (/^dispute (?:(?:errors?|(?:credit )?reports?(?: errors?)?) )?(?:with )?(?:equifax|experian|transunion)(?: (?:credit )?reports?(?: errors?)?)?$/.test(phrase) ||
+      /^(?:equifax|experian|transunion)(?: (?:credit )?reports?)? disputes?$/.test(phrase)) return bureauDispute;
   if (/^dispute (?:errors? )?credit reports?(?: errors?)?$/.test(phrase) ||
       /^(?:credit )?fraud alerts?$/.test(phrase) ||
       /^(?:freeze|unfreeze) credit(?: report)?$/.test(phrase) ||
@@ -38,11 +41,13 @@ function serviceSearch(text) {
     return negotiateBill;
   }
 
-  // An unqualified score or model name stays in the private journal. Require
-  // an explicit lookup or pricing question before directing someone to Help.
+  // An unqualified score or model name stays in the private journal. A
+  // lookup, freshness, or pricing request asks where to obtain a score.
   const lookup = phrase.replace(/^(?:where )?(?:check|find|get|see|show|view|where is|what is|what s|whats) /, '');
+  if (/^(?:latest )?saved (?:credit )?scores?$/.test(lookup)) return journal;
   const subject = lookup.replace(/ without (?:credit card|paying(?: fees?)?)$/, '').replace(/^free | for free$/g, '');
-  if (subject !== phrase && /^(?:credit scores?|(?:fico|current credit) score|vantage ?score)$/.test(subject)) return score;
+  const wantsCurrentScore = /^(?:current|latest) credit scores?$/.test(subject);
+  if (wantsCurrentScore || (subject !== phrase && /^(?:credit scores?|fico score|vantage ?score)$/.test(subject))) return score;
   const reportSubject = lookup.replace(/^(?:where )?(?:review|request|download) /, '')
     .replace(/^(?:free )?copy /, '').replace(/^free | for free$/g, '');
   if (reportSubject !== phrase && /^credit reports?$/.test(reportSubject)) return report;

@@ -1789,10 +1789,10 @@ test('the manual estimate opens without reading account data when the first jour
   }
 });
 
-test('the phone route offers a report review jump and groups scores ahead of the reports section', async () => {
+test('the phone route offers a jump to free reports and disputes ahead of the saved scores', async () => {
   const screen = await creditRoute();
   const tree = screen.render();
-  const jump = findProps(tree, element => element.type === 'Button' && element.props.label === 'Report review dates');
+  const jump = findProps(tree, element => element.type === 'Button' && element.props.label === 'Free reports and disputes');
   const content = findProps(tree, element => element.type === 'View' && element.props.collapsable === false);
   const [scoreColumn, reportColumn] = content.children;
   const [scoreSection, calculator] = scoreColumn.props.children;

@@ -365,7 +365,7 @@ function CreditWorkspace({ viewer, navigation, helpTarget, draft }: {
         {/* Keep the return target mounted even while the private journal reloads. */}
         <View className="flex-row flex-wrap items-center justify-between gap-x-2">
           <CreditScoreHelp target={helpTarget} />
-          {!twoColumns ? <Button label="Report review dates" className="!px-2" variant="ghost" onPress={jumpToReports} /> : null}
+          {!twoColumns ? <Button label="Free reports and disputes" className="!px-2" variant="ghost" onPress={jumpToReports} /> : null}
         </View>
         {journal && readState === 'stale' ? <ErrorNotice message="Showing your last checked history. Refresh before making changes or exporting."
           onRetry={!busy && !reading ? refresh : undefined} /> : null}

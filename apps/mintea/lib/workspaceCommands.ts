@@ -63,6 +63,8 @@ export const workspaceCommands: readonly WorkspaceCommand[] = [
   { id: 'public-credit-report', label: 'Get a free credit report', detail: 'Help → Official U.S. credit report site', icon: 'document-text-outline',
     href: { pathname: '/help', params: { topic: 'free-credit-reports' } }, keywords: 'annualcreditreport official request obtain copy download',
     exactAliases: ['annual credit report', 'annualcreditreport', 'annualcreditreport com'] },
+  { id: 'credit-protection-guide', label: 'Official credit report dispute links', detail: 'Help → Dispute an error with a credit bureau',
+    icon: 'shield-checkmark-outline', href: { pathname: '/help', params: { topic: 'credit-protection' } }, keywords: '', exactMatchOnly: true },
   { id: 'dispute-charge', label: 'How to dispute a charge', detail: 'Help → Check a charge with your bank or card issuer',
     icon: 'help-circle-outline', href: { pathname: '/help', params: { topic: 'wrong-charge' } }, keywords: '', exactMatchOnly: true },
   { id: 'all-currencies', label: 'All currencies', detail: 'Accounts → Combined net worth', icon: 'globe-outline', href: { pathname: '/(tabs)/accounts', params: { currency: 'combined' } }, keywords: 'converted combined exchange rates currency conversion foreign fx ecb balance net worth' },

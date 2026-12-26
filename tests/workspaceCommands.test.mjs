@@ -89,13 +89,14 @@ test('credit journal and exact test-report searches open the private Credit cent
 test('questions about getting a score lead to Help and journal tasks open Credit center', () => {
   for (const native of [false, true]) {
     for (const query of ['get my credit score', 'Where can I find my credit score?', 'free credit score',
-      'get a free credit score', 'check my credit score', 'How do I check my current credit score?']) {
+      'get a free credit score', 'check my credit score', 'How do I check my current credit score?',
+      'current credit score', 'my latest credit score']) {
       assert.deepEqual(searchWorkspaceCommands(query, native)[0]?.href, { pathname: '/help', params: { topic: 'credit-score' } }, query);
     }
     for (const query of ['credit score reporting', 'export credit history', 'export my credit scores',
       'download my credit history', 'export review dates', 'VantageScore', 'FICO score', 'add a score',
       'track my credit score', 'check my saved credit score', 'view saved credit history', 'record a credit score', 'credit report reminder',
-      'plan a report check-in', 'credit report calendar']) {
+      'plan a report check-in', 'credit report calendar', 'latest saved score', 'Where can I find my latest saved credit score?']) {
       assert.equal(searchWorkspaceCommands(query, native)[0]?.href, '/credit', query);
     }
   }
