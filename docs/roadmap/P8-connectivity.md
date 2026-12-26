@@ -8,6 +8,13 @@ A pending charge that posts retains applicable user edits. Local fixtures
 exercise interrupted pages, retries and concurrent refreshes. Validate provider
 behavior and Link return paths against Sandbox separately.
 
+When reviewing a CSV, keep the posting status and currency in the
+statement. A pending row with a transaction date but no posted date is
+skipped at its original line number. A separate **Pending** section or a
+statement-wide currency notice needs a corrected export before review.
+A purchase with a memo such as “Pending” still goes through normal row
+review. [Review a bank statement](#review-a-bank-statement)
+
 ## Choose a Plaid profile
 
 After switching Mintea accounts on a shared device, Plaid may remember
@@ -483,7 +490,8 @@ the source, posting and reported details, plus Mintea IDs for the destination
 and the saved transaction while it exists. The [save record](../../supabase/migrations/20261226130500_check_simplefin_import_receipt.sql)
 also records the destination’s visibility. A receipt check requires the same
 session and membership, a currently accessible destination and unchanged
-visibility.
+visibility. The [replay and preview checks](../../supabase/migrations/20261226145500_reverify_simplefin_after_lock.sql)
+verify the original session again after waiting for the destination lock.
 
 Choose **Forget SimpleFIN connection**, then **Forget connection**, to remove
 Mintea’s saved credential and server preview references. This is available to
@@ -1002,9 +1010,13 @@ Checking it requires neither provider access nor a second confirmation.
 An existing posting ID with different retained details or a possible match
 in the reader’s eligible accounts pauses the review or confirmation. A same-day
 match uses the signed amount and currency. An adjacent-day match also
-requires the same normalized, masked description. A matching pending debit
-holds the batch through settlement so it cannot produce a second posted
-purchase. A similar memo can describe a distinct payment. The fixture
+requires the same normalized, masked description. Pending transactions
+can change when they settle. A $10 restaurant hold and $12 charge on the
+same purchase or authorization date with the same masked payee pause the
+batch. For a matching amount and payee, check seven days on either side
+of both dates. A hold removed by the bank still counts for 168 hours after
+removal. A user deletion does not count. A possible duplicate leaves the
+checkpoint unchanged. A similar memo can describe a distinct payment. The fixture
 leaves that decision unresolved until the operator can reconcile the
 source history. The review marks postings already recorded by the same feed.
 Those postings are excluded from the overlap check, so separately identified

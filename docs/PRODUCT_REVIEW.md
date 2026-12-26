@@ -49,6 +49,24 @@ the credit entry available for date review.
 
 ### Current release candidate
 
+In Chrome at 390 pixels, a search for 125 fictional $5 purchases showed a
+net of −$250 for 50, −$500 for 100 and −$625 for all 125. **Load more**
+moved keyboard focus to purchases 51 and 101 as they appeared. Tab
+continued to 102. After sign-out, the form showed no ledger rows, earlier
+name or email address.
+
+The mobile Budget summary explained the $276.55 shortfall under a $40
+flexible plan, including $216.55 in uncategorized spending. The same
+household still had $1,633.45 under a $1,950 cap. In Credit center,
+**Older scores** reached a 718 entry dated December 11. The comparison
+with 705 on December 24 showed **Down 13 points** at both 320 and 390
+pixels. **Done** returned focus to **Compare scores**. These were
+manually entered values in a test household.
+
+In the desktop savings example, changing the contribution to $800
+gave an August 31 completion date. Back returned to **Compare savings
+dates** with the chosen amount and date. Tab moved to **See your accounts**.
+
 In a local browser with two fictional households, switching accounts
 cleared all three open views at 320, 390 and 667 pixels. The next login
 showed only the second household’s balance and activity. At 200% zoom the
@@ -75,7 +93,7 @@ after returning, a zero limit, a limit equal to spending and the
 category count on both phones. The signed-in Overview tests cover a
 refund, an excluded category and an incomplete report.
 
-The candidate at `20261226130500` passed 34 local PostgreSQL and PostgREST
+The earlier candidate at `20261226130500` passed 34 local PostgreSQL and PostgREST
 ledger checks and six account-deletion checks. The clean database applied
 268 migrations. A separate cluster restored the encrypted 22-record Family
 fixture and upgraded it to 271 records. When two clients saved the same

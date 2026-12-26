@@ -186,9 +186,12 @@ also closes the original statement import path for SimpleFIN.
 The [receipt lookup](../supabase/migrations/20261226130500_check_simplefin_import_receipt.sql)
 lets the original session confirm the saved count after a preview clears.
 It requires current membership and the original destination visibility.
+The [session recheck](../supabase/migrations/20261226145500_reverify_simplefin_after_lock.sql)
+keeps a preview or replay private if the session expires while another
+account change holds the lock.
 
-The release gate requires schema contract `20261226130500` with the matching
-Edge revision. Expect 268 migrations on a clean database or 271 records after
+The release gate requires schema contract `20261226145500` with the matching
+Edge revision. Expect 269 migrations on a clean database or 272 records after
 [upgrading the Family preview](RELEASE.md#family-preview-history). The service-only
 [balance receipt](../supabase/migrations/20261225084000_record_plaid_balance_refresh_coverage.sql)
 counts the eligible accounts and saved balances in the same transaction.

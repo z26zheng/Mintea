@@ -57,6 +57,11 @@ the household and its reporting time zone when you return.
   flexible limits apply, Budget uses the smaller allowance after remaining
   fixed and irregular commitments. When only fixed limits apply, the
   headline shows what remains in those categories.
+- **Which limit applies?** A $40 flexible plan with $100 in groceries
+  and $216.55 of net uncategorized spending is $276.55 short. With a
+  $1,950 monthly cap, the same purchases leave $1,633.45 under the cap.
+  The phone summary names the controlling limit and shows both amounts.
+  The Groceries row shows its own $60 overage.
 - **Refunds and reserves.** In **Calculation**, a credit above this month’s
   spending in a funded fixed or irregular category gets a separate line.
   For a $500 cap and a $100 unpaid fixed bill, a $20 refund brings cap

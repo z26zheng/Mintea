@@ -44,9 +44,12 @@ with their purchase when it is split between page requests. The next page
 uses the last date, full recorded timestamp, purchase ID and row ID.
 Preserve the fractional seconds from the server.
 
-On web, activate **Load more** with the keyboard to move focus to a newly
-loaded transaction or the end of the list. If the request fails, the same
-control offers a retry. Moving to a different control while waiting keeps
+On web, activate **Load more** with the keyboard to move focus to the
+first newly loaded transaction. The list may need to scroll before that
+row appears. For 125 matching entries, two requests should focus entries
+51 and 101. Tab should then reach entry 102. If the last request finds
+no more transactions, focus moves to the end of the list. If the request
+fails, the same control offers a retry. Moving elsewhere while waiting keeps
 focus there. The search field and Clear button have separate focus outlines.
 [Release checks](../RELEASE.md#rehearsal-and-verification)
 

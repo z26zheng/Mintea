@@ -46,11 +46,15 @@ currency. To follow up on a cancellation or negotiation, search for
 **What changed in my spending?** In a personal report with two complete
 periods, choose **Explain spending change**. Check which categories
 contributed to the difference and open the posted entries from either
-period. [Comparing periods](roadmap/P2-reports.md#coverage-and-comparisons)
+period. On the web, Back returns to the transaction that opened the
+details when it’s still available, or to the report control that led there.
+[Comparing periods](roadmap/P2-reports.md#coverage-and-comparisons)
 
 **Can I be over budget with money left this month?** A category can be
 over its limit while the monthly cap still has room. Overview now counts
-the categories over their limits. Open Budget to check each one. In the
+the categories over their limits. Open Budget to check each one. When a
+smaller flexible plan sets the limit, the phone summary explains which
+uncategorized purchases count and how much remains under the cap. In the
 sample household, the overage stays beside the category after you finish
 editing. [Monthly budgeting](roadmap/P3-budgeting.md)
 
@@ -401,7 +405,7 @@ before importing again.
 The [Teller rehearsal](roadmap/P8-connectivity.md) now separates preview,
 confirmation and read-only recovery. It uses fictional responses.
 
-The release contains 268 migrations plus three earlier records on a Family
+The release contains 269 migrations plus three earlier records on a Family
 preview installation. A separate local database restored an encrypted
 22-record Family fixture and upgraded it to 271 records. The local checks
 passed 34 ledger and six account-deletion scenarios. The previous PostgreSQL
