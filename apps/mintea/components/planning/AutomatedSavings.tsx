@@ -24,6 +24,7 @@ const subscribeOnline = (callback: () => void) => onlineManager.subscribe(callba
 const isOnline = () => onlineManager.isOnline();
 const REVIEW_DURATION_MS = 10 * 60 * 1000;
 const REQUEST_TIMEOUT_MS = 15_000;
+const TRANSFER_STATUS_REFRESH_MS = 30_000;
 
 const RULE_STATUS = { active: 'Active', paused: 'Paused', revoked: 'Revoked', completed: 'Completed' };
 const MOVE_LABEL = {
@@ -31,8 +32,6 @@ const MOVE_LABEL = {
   settled: 'Settled', failed: 'Failed', returned: 'Returned', skipped: 'Skipped',
 };
 const REVIEW_NEEDED = 'Provider review needed';
-const REVIEW_GUIDANCE = 'The transfer records disagree. Contact support with the date and amount. No more scheduled transfers will leave this checking account until the issue is resolved.';
-const CONFIRMATION_GUIDANCE = 'Future transfers from this checking account are skipped while the provider confirms the result.';
 const SKIP_REASON = {
   'missed-date': 'The scheduled date passed.',
   inactive: 'The schedule was paused or revoked.',
@@ -108,6 +107,7 @@ export function AutomatedSavings({ goal, revision, active, visible, disabled, on
   const scopeKey = ['automated-savings', userId, householdId, goal.id] as const;
   const queryKey = [...scopeKey, revision] as const;
   const ready = active && visible && !!householdId && online;
+  const canReadTransfers = ready && isCurrentSession();
 
   const [dialog, setDialog] = useState<'setup' | 'review' | 'manage' | 'history'>();
   const [openedRevision, setOpenedRevision] = useState<number>();
@@ -177,10 +177,20 @@ export function AutomatedSavings({ goal, revision, active, visible, disabled, on
     queryKey,
     queryFn: ({ signal }) => withQueryDeadline(signal, (timeout) => readAutomatedSavings(client, scope, undefined, timeout),
       'Couldn’t check test savings transfers.'),
-    enabled: ready,
+    enabled: canReadTransfers,
     refetchOnWindowFocus: 'always',
     refetchOnReconnect: 'always',
-    refetchInterval: ready && dialog ? 30_000 : false,
+    refetchInterval: ({ state }) => {
+      if (!canReadTransfers) return false;
+      if (dialog) return TRANSFER_STATUS_REFRESH_MS;
+      // A failed refresh can retain the last result. Keep polling eligible
+      // transfers so a transient error does not require another user action.
+      if (state.status === 'pending') return false;
+      const rule = state.data?.rule;
+      return state.data?.unresolvedTransfer || (rule?.status === 'active' && rule.ready !== false)
+        ? TRANSFER_STATUS_REFRESH_MS : false;
+    },
+    refetchIntervalInBackground: false,
     retry: false,
   });
   const history = useInfiniteQuery({
@@ -190,18 +200,16 @@ export function AutomatedSavings({ goal, revision, active, visible, disabled, on
     initialPageParam: undefined as HistoryCursor | undefined,
     getNextPageParam: (page) => page.history.length > AUTOMATED_SAVINGS_HISTORY_PAGE
       ? page.history[AUTOMATED_SAVINGS_HISTORY_PAGE - 1] : undefined,
-    enabled: ready && dialog === 'history',
+    enabled: canReadTransfers && dialog === 'history',
     refetchOnWindowFocus: 'always',
-    refetchInterval: ready && dialog === 'history' ? 30_000 : false,
+    refetchInterval: canReadTransfers && dialog === 'history' ? TRANSFER_STATUS_REFRESH_MS : false,
+    refetchIntervalInBackground: false,
     retry: false,
   });
 
   const data = householdId ? snapshot.data : undefined;
-  const canShowTransferStatus = ready && isCurrentSession();
-  const unresolvedTransfer = canShowTransferStatus && snapshot.isSuccess && !snapshot.isPaused && !snapshot.isPlaceholderData
+  const unresolvedTransfer = canReadTransfers && snapshot.isSuccess && !snapshot.isPaused && !snapshot.isPlaceholderData
     ? data?.unresolvedTransfer : undefined;
-  const historyTransfer = canShowTransferStatus && history.isSuccess && !history.isPaused && !history.isPlaceholderData
-    ? history.data.pages[0]?.unresolvedTransfer : undefined;
   const rule = data?.rule;
   const setup = data?.setup;
   const ruleReady = snapshot.isSuccess && !snapshot.isPaused && !snapshot.isPlaceholderData && !snapshot.isFetching;
@@ -521,7 +529,7 @@ export function AutomatedSavings({ goal, revision, active, visible, disabled, on
             ) : null}
             {dialog === 'history' && online ? (
               <>
-                {historyTransfer ? <UnresolvedTransferNotice transfer={historyTransfer} /> : null}
+                {unresolvedTransfer ? <UnresolvedTransferNotice transfer={unresolvedTransfer} /> : null}
                 {history.isError ? <ErrorNotice message="Couldn’t load transfer activity." onRetry={() => { void history.refetch(); }} /> : null}
                 {history.isPending ? <Text accessibilityLiveRegion="polite" className={TRANSFER_DETAIL}>Loading transfer activity…</Text> : null}
                 {history.isSuccess ? (
@@ -539,6 +547,13 @@ export function AutomatedSavings({ goal, revision, active, visible, disabled, on
   );
 }
 
+function transferGuidance(requiresReview: boolean, sourceName?: string | null) {
+  const source = sourceName ? `“${sourceName}”` : 'the original checking account';
+  return requiresReview
+    ? `The transfer records disagree. Contact support with the date and amount. Mintea skips scheduled transfers from ${source} until the issue is resolved.`
+    : `Mintea skips scheduled transfers from ${source} while the provider confirms the result.`;
+}
+
 function UnresolvedTransferNotice({ transfer }: { transfer: UnresolvedAutomatedSavingsTransfer }) {
   return (
     <View className="gap-1 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2.5 dark:border-amber-800 dark:bg-amber-950">
@@ -546,7 +561,8 @@ function UnresolvedTransferNotice({ transfer }: { transfer: UnresolvedAutomatedS
         {transfer.requiresReview ? REVIEW_NEEDED : MOVE_LABEL[transfer.status]}
       </Text>
       <Text className={TRANSFER_DETAIL}>{formatFullDate(transfer.date)} · {formatMoney(transfer.amountCents)}</Text>
-      <Text className={TRANSFER_DETAIL}>{transfer.requiresReview ? REVIEW_GUIDANCE : CONFIRMATION_GUIDANCE}</Text>
+      <Text className={TRANSFER_DETAIL}>{transferGuidance(transfer.requiresReview, transfer.sourceName)}</Text>
+      {transfer.sourceName ? null : <Text className={TRANSFER_DETAIL}>Details for the original checking account are unavailable.</Text>}
     </View>
   );
 }
@@ -586,7 +602,7 @@ function TransferHistory({ pages, events, timezone }: {
             <Text className={TRANSFER_DETAIL}>{entry.requiresReview ? REVIEW_NEEDED : MOVE_LABEL[entry.status]} · {SAVINGS_TRANSFER_PROGRAM[entry.provider]}</Text>
             {entry.reason ? <Text className={TRANSFER_DETAIL}>{SKIP_REASON[entry.reason]}</Text> : null}
             {entry.status === 'unknown' ? <Text className="text-sm leading-5 text-amber-800 dark:text-amber-200">
-              {entry.requiresReview ? REVIEW_GUIDANCE : CONFIRMATION_GUIDANCE}
+              {transferGuidance(entry.requiresReview)}
             </Text> : null}
           </View>
         ))}

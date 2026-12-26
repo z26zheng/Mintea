@@ -863,6 +863,7 @@ export type AutomatedSavingsOccurrence = {
 };
 export type UnresolvedAutomatedSavingsTransfer = Pick<AutomatedSavingsOccurrence, 'date' | 'amountCents' | 'requiresReview'> & {
   status: 'submitting' | 'pending' | 'unknown';
+  sourceName: string | null;
 };
 export type AutomatedSavingsSnapshot = {
   setup: AutomatedSavingsSetup | null;

@@ -22,10 +22,14 @@ begin
 
   if p_before_on is null then
     select jsonb_build_object('date', work.due_on, 'amountCents', work.amount_cents,
-      'status', work.status, 'requiresReview', work.review_required)
+      'status', work.status, 'requiresReview', work.review_required, 'sourceName', nullif(btrim(source.name), ''))
     into unresolved_transfer
     from public.automated_savings_rules rule
     join public.automated_savings_occurrences work on work.rule_id = rule.id
+    -- The occurrence retains its original source even when the goal has a replacement rule.
+    left join public.accounts source on source.id = work.source_id
+      and source.owner_user_id = rule.owner_user_id and source.household_id = rule.household_id
+      and not source.is_hidden and source.id in (select public.current_visible_account_ids())
     where rule.goal_id = p_goal_id and rule.household_id = p_household_id and rule.owner_user_id = auth.uid()
       and work.status in ('submitting', 'pending', 'unknown')
     order by work.review_required desc, work.due_on, work.id

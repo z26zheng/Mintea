@@ -499,15 +499,19 @@ test('the owner sees a revoked schedule’s unresolved transfer outside its firs
   await withDatabase(async (db, household) => {
     const goal = await privateGoal(db, null, 'unresolved-outside-page');
     const otherGoal = await privateGoal(db, null, 'unresolved-other-goal');
-    const { rows: [rule] } = await db.query(`
+    const source = await seedAccount(db, household, 'Original checking', 'checking', alice, 100_000, undefined, 'dwolla-sandbox');
+    const replacement = await seedAccount(db, household, 'Replacement checking', 'checking', alice, 100_000, undefined, 'dwolla-sandbox');
+    const { rows: rules } = await db.query(`
       insert into automated_savings_rules (
         id, goal_id, household_id, owner_user_id, timezone, provider, customer_reference, source_id, destination_id,
         source_reference, destination_reference, source_verification_id, destination_verification_id, amount_cents,
         reserve_cents, cap_cents, cadence, start_on, end_on, terms_version, accepted_at, status, changed_at
-      ) values (gen_random_uuid(), $1, $2, $3, 'UTC', 'dwolla-sandbox', 'synthetic-customer', gen_random_uuid(),
-        gen_random_uuid(), 'synthetic-source', 'synthetic-destination', gen_random_uuid(), gen_random_uuid(),
-        100, 2500, 10000, 'weekly', '2026-01-01', '2026-12-31', 1, now(), 'revoked', now())
-      returning id, source_id`, [goal.id, household, alice]);
+      ) select gen_random_uuid(), $1::uuid, $2::uuid, $3::uuid, 'UTC', 'dwolla-sandbox', 'synthetic-customer', checking.id,
+        gen_random_uuid(), checking.id::text, 'synthetic-destination', gen_random_uuid(), gen_random_uuid(),
+        100, 2500, 10000, 'weekly', date '2026-01-01', date '2026-12-31', 1, now(), checking.status, now()
+      from (values ($4::uuid, 'revoked'), ($5::uuid, 'active')) checking(id, status)
+      returning id, source_id, status`, [goal.id, household, alice, source, replacement]);
+    const rule = rules.find(({ status }) => status === 'revoked');
     const { rows: [pending, conflict] } = await db.query(`
       insert into automated_savings_occurrences (
         rule_id, due_on, amount_cents, provider, source_id, status, authorized_at, provider_transfer_id, review_required
@@ -523,11 +527,12 @@ test('the owner sees a revoked schedule’s unresolved transfer outside its firs
     const read = (workspace, goalId, ...cursor) => rpc(db, 'read_automated_savings', workspace, goalId, ...cursor);
     await asRole(db, 'authenticated', alice, async () => {
       const first = await read(household, goal.id);
-      assert.equal(first.rule.status, 'revoked');
+      assert.equal(first.rule.status, 'active');
+      assert.equal(first.rule.sourceName, 'Replacement checking');
       assert.equal(first.history.length, 21);
       assert.ok(first.history.every((entry) => entry.status === 'skipped'));
       assert.deepEqual(first.unresolvedTransfer, {
-        date: '2026-01-02', amountCents: 830, status: 'unknown', requiresReview: true,
+        date: '2026-01-02', amountCents: 830, status: 'unknown', requiresReview: true, sourceName: 'Original checking',
       });
       const cursor = first.history[19];
       const older = await read(household, goal.id, cursor.date, cursor.id);
@@ -541,9 +546,22 @@ test('the owner sees a revoked schedule’s unresolved transfer outside its firs
     await asRole(db, 'service_role', null, () => assert.rejects(read(household, goal.id), { code: '42501' }));
 
     await db.query(`update automated_savings_occurrences set status = 'returned', review_required = false where id = $1`, [conflict.id]);
-    assert.deepEqual((await asRole(db, 'authenticated', alice, () => read(household, goal.id))).unresolvedTransfer, {
-      date: '2026-01-01', amountCents: 700, status: 'pending', requiresReview: false,
-    });
+    const readAttention = async () => (await asRole(db, 'authenticated', alice, () => read(household, goal.id))).unresolvedTransfer;
+    const pendingSummary = { date: '2026-01-01', amountCents: 700, status: 'pending', requiresReview: false };
+    assert.deepEqual(await readAttention(), { ...pendingSummary, sourceName: 'Original checking' });
+    await db.query('update accounts set is_hidden = true where id = $1', [source]);
+    assert.deepEqual(await readAttention(), { ...pendingSummary, sourceName: null });
+    await db.query('update accounts set is_hidden = false, deleted_at = now() where id = $1', [source]);
+    assert.deepEqual(await readAttention(), { ...pendingSummary, sourceName: null });
+
+    const { rows: [otherFamily] } = await db.query("insert into households (name) values ('Unrelated fixture') returning id");
+    const outside = await seedAccount(db, otherFamily.id, 'Outside Family checking', 'checking', alice, 100_000, undefined, 'dwolla-sandbox');
+    const otherOwner = await seedAccount(db, household, 'Other owner checking', 'checking', bob, 100_000, undefined, 'dwolla-sandbox');
+    await asRole(db, 'authenticated', bob, () => db.query("update accounts set visibility = 'private' where id = $1", [otherOwner]));
+    for (const inaccessible of [outside, otherOwner]) {
+      await db.query('update automated_savings_occurrences set source_id = $2 where id = $1', [pending.id, inaccessible]);
+      assert.deepEqual(await readAttention(), { ...pendingSummary, sourceName: null });
+    }
     await db.query(`insert into auth.mfa_factors values ($1, 'verified')`, [alice]);
     await asRole(db, 'authenticated', alice, () => assert.rejects(read(household, goal.id), { code: '42501' }));
     const session = '00000000-aaaa-4000-8000-000000000003';
