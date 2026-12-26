@@ -228,7 +228,7 @@ function screen(name, limitStore, platform = 'web') {
     } },
     '../../components/budget/BudgetCapEditor': { BudgetCapEditor: (props) => { limitControls.set('cap editor', props); return 'Set an overall spending cap'; } },
     '../../components/Switch': { Switch: empty },
-    '../../components/DialogFocusReturn': { DialogFocusReturn: empty },
+    '../../components/DialogFocusReturn': { DialogFocusReturn: (props) => { limitControls.set('dialog focus return', props); return null; } },
     '../../components/budget/budgetStarter': { showBudgetStarter },
     '../../components/budget/useBudgetReminderHandoff': { useBudgetReminderHandoff: (props) => reminders.push(props) },
     '../../components/budget/useBudgetDialogHandoff': { useBudgetDialogHandoff: () => ({ handoff: (_, open) => open() }) },
@@ -986,6 +986,47 @@ test('the Home cap shortcut waits for the active limit draft to dismiss', () => 
   render();
   assert.match(render(), /Set an overall spending cap/);
   assert.equal(control('cap editor').month, '2026-12-01');
+});
+
+test('the first category limit keeps a focus destination from picker through save', async () => {
+  const category = { id: 'groceries', name: 'Groceries', household_id: reader.household_id };
+  const reads = {
+    categories: { data: [{ id: 'food', name: 'Food', household_id: reader.household_id, type: 'expense', categories: [category] }] },
+    budget: { data: new Map() },
+  };
+  const view = screen('budget', {
+    async save({ month, categoryId, householdId, plannedCents, bucketType }) {
+      reads.plans = { data: [{ id: 'limit', month, category_id: categoryId, household_id: householdId,
+        planned_cents: plannedCents, bucket_type: bucketType }] };
+    },
+    async invalidateQueries() {},
+  });
+  const control = (label) => view.limitControls.get(label);
+  const render = () => view.render({ isSuccess: true, data: reader });
+  view.setWidth(390);
+  view.setBudgetResults(reads);
+  render();
+  const starter = control('budget summary');
+  assert.equal(starter.starter, true);
+  assert.equal(starter.canAdd, true);
+  starter.onAdd();
+  render();
+  const pickerFocus = control('dialog focus return');
+  assert.equal(pickerFocus.fallback, starter.categoryLimitTrigger);
+  assert.ok(pickerFocus.section);
+
+  control('category picker').select(category);
+  render();
+  assert.deepEqual(control('dialog focus return'), pickerFocus);
+  control('Monthly limit (USD)').onChangeText('75.00');
+  render();
+  control('Save limit').onPress();
+  await setImmediate();
+  assert.match(render(), /Limit saved/);
+  assert.equal(control('dialog focus return'), undefined);
+  const summary = control('budget summary');
+  assert.equal(summary.starter, false);
+  assert.equal(summary.categoryLimitTrigger, pickerFocus.fallback);
 });
 
 test('Budget defers history navigation until the old month’s limit editor closes', () => {

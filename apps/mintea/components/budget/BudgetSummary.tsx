@@ -43,12 +43,13 @@ function ReserveLines({ bucket, total, credit = 0 }: {
 
 export function BudgetSummary({
   summary, room, cap, limits, unplannedCents, overCount, incomplete, partialActivity, cachedActivity = false, loadingRoom, capLoading, capError,
-  future, postedThrough, transactions, onCap, capTrigger, canAdd, onAdd, allowance, starter = false,
+  future, postedThrough, transactions, onCap, capTrigger, canAdd, onAdd, categoryLimitTrigger, allowance, starter = false,
 }: {
   summary: Headline; room: Room; cap: BudgetProgress; limits: BudgetProgress; unplannedCents: number; overCount: number;
   incomplete: boolean; partialActivity: boolean; cachedActivity?: boolean; loadingRoom: boolean; capLoading: boolean; capError: boolean;
   future: boolean; postedThrough?: string; transactions: TransactionView[];
   onCap: () => void; capTrigger: Ref<View>; canAdd: boolean; onAdd: () => void;
+  categoryLimitTrigger: Ref<View>;
   allowance: ReturnType<typeof budgetDailyAllowance>; starter?: boolean;
 }) {
   const { colors } = useTheme();
@@ -125,7 +126,7 @@ export function BudgetSummary({
               </Text>
               <View className={`items-start ${compactStarterActions ? 'gap-x-1.5 gap-y-2' : 'gap-2'} ${pairStarterActions ? 'flex-row flex-wrap' : ''}`}>
                 <Button ref={capTrigger} label="Set monthly cap" className={`border border-mint-200/40 ${starterActionPadding}`} onPress={onCap} />
-                {canAdd ? <Pressable accessibilityRole="button" accessibilityLabel="Add a category limit" onPress={onAdd}
+                {canAdd ? <Pressable ref={categoryLimitTrigger} accessibilityRole="button" accessibilityLabel="Add a category limit" onPress={onAdd}
                   className={`min-h-12 min-w-11 max-w-full justify-center rounded-2xl border border-mint-100/30 ${starterActionPadding} py-2.5 hover:bg-white/10 active:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-200`}>
                   <Text className="shrink text-center text-sm font-semibold text-mint-100 web:[overflow-wrap:anywhere]">
                     {splitStarter ? 'Add a category limit' : 'Category limit'}
@@ -217,7 +218,7 @@ export function BudgetSummary({
               accessibilityState={{ disabled: capLoading }} disabled={capLoading} onPress={onCap} className={`${control} disabled:opacity-50`}>
               <Text className="text-sm font-semibold text-mint-800 dark:text-mint-300">{capError ? 'Retry cap' : hasCap ? 'Edit cap' : 'Set cap'}</Text>
             </Pressable>
-            {canAdd ? <Pressable accessibilityRole="button" accessibilityLabel="Add a category limit" onPress={onAdd} className={control}>
+            {canAdd ? <Pressable ref={categoryLimitTrigger} accessibilityRole="button" accessibilityLabel="Add a category limit" onPress={onAdd} className={control}>
               <Text className="text-sm font-semibold text-mint-800 dark:text-mint-300">Add limit</Text>
             </Pressable> : null}
             {calculationControl}

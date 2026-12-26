@@ -3388,15 +3388,17 @@ test('the Budget starter puts setup before posted spending only for the current,
   const complete = { isSuccess: true, isPaused: false, isFetching: false };
   const situation = { verified: true, currentMonth: true, partialActivity: false, hasLimits: false };
   const actions = [];
+  const categoryLimitTrigger = { current: null };
   const props = { summary: null, room: { remainingCents: null }, cap: budgetProgress(null, -650),
     limits: budgetProgress(null, -650), unplannedCents: -650, overCount: 0, transactions: [], canAdd: true,
-    onCap: () => actions.push('cap'), onAdd: () => actions.push('category') };
+    onCap: () => actions.push('cap'), onAdd: () => actions.push('category'), categoryLimitTrigger };
 
   const starter = view.render({ ...props, starter: showBudgetStarter([complete, complete], situation) });
   assert.match(starter, /Start with one limit.*Set monthly cap.*Category limit.*Net credit.*USD.*\$6\.50/);
   assert.doesNotMatch(starter, /Flexible spending room|None set|Not set/);
   assert.equal(view.buttons.get('Set monthly cap').variant ?? 'primary', 'primary');
   assert.match(view.buttons.get('Add a category limit').className, /min-h-12.*border-mint-100\/30/);
+  assert.equal(view.buttons.get('Add a category limit').ref, categoryLimitTrigger);
   assert.deepEqual(actions, []);
   view.buttons.get('Set monthly cap').onPress();
   view.buttons.get('Add a category limit').onPress();
@@ -3407,6 +3409,7 @@ test('the Budget starter puts setup before posted spending only for the current,
   for (const changed of [{ verified: false }, { currentMonth: false }, { partialActivity: true }, { hasLimits: true }]) {
     const starter = showBudgetStarter([complete], { ...situation, ...changed });
     assert.match(view.render({ ...props, starter }), /Flexible spending room.*Net credit.*Set cap.*Add limit/);
+    assert.equal(view.buttons.get('Add a category limit').ref, categoryLimitTrigger);
   }
 });
 
