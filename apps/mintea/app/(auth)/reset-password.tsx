@@ -112,7 +112,8 @@ function PasswordResetForm() {
     return (
       <AuthFrame
         title="Get a new reset link"
-        description={linkError ? undefined : 'Open the link in your reset email to choose a new password.'}
+        description={linkError ? `Request a new link and open it ${Platform.OS === 'web' ? 'in this browser' : 'on this device'}.`
+          : 'Open the link in your reset email to choose a new password.'}
         glyph="key-outline"
       >
         {linkError ? <AuthNotice error>{linkError}</AuthNotice> : null}

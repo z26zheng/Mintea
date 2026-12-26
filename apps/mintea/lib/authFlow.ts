@@ -75,7 +75,7 @@ export type AuthFlow = 'signup' | 'oauth' | 'recovery';
 
 export function authReturnFailureMessage(flow: AuthFlow | null): string {
   return flow === 'oauth' ? 'You can return to sign in and try Google again.'
-    : 'This link has expired, was already used, or was opened on a different device.';
+    : 'Mintea couldn’t finish opening this link. It may have expired, been used already, or been opened on another device.';
 }
 
 /** The reset screen can reuse a valid sign-in email without putting it in a URL. */

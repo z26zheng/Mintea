@@ -876,6 +876,8 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       // A second tab may have already taken this verifier. Do not change
       // its in-flight reservation or send a request with an empty proof.
       if (!verifier) return null;
+      // Consume the verifier before sending the code. An interrupted response
+      // can follow a successful exchange, so never restore it for another try.
       if (!await sessionStorage.updateIfCurrent(authSessionKey, matches, [[NATIVE_VERIFIER_KEY, null], ...reservation],
         [[NATIVE_VERIFIER_KEY, verifier], ...expectations])) return null;
       return { verifier };
@@ -1006,29 +1008,29 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     const info = readAuthReturn(url);
     if (info.flow === 'oauth') return;
     const linkSession = nativeLinkSession.current;
+    const { scope } = boundary.snapshot();
     // Only a code bound to a verifier on this device may start a new session.
     // Accepting tokens supplied by another app could switch the active reader.
     return nativeReturns.run(null, (signal) => {
       const active = () => !signal.aborted && expectedCallback === callbackEpoch.current;
-      const queued = () => active() && linkSession === nativeLinkSession.current;
+      const queued = () => active() && linkSession === nativeLinkSession.current && scope === boundary.snapshot().scope;
       return queueLink(
         () => Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, link.kind === 'code' ? link.code : url),
         async () => {
           if (await sessionStorage.getItem(NATIVE_OAUTH_KEY) || !queued()) return false;
           const taskEpoch = authTask.getEpoch();
-          const expected = link.kind === 'code' && !info.hasError && !info.hasTokens ? await sessionForReturn(client, info) : false;
+          const expected = link.kind === 'code' && !info.hasError && !info.hasTokens
+            ? await sessionForReturn(client, info).catch(() => false) : false;
           if (!queued()) return false;
           if (link.kind !== 'code' || expected === false) {
             await finishLink(info, null, taskEpoch, expectedCallback);
             return false;
           }
-          const { scope } = boundary.snapshot();
-          const result = await exchangeStoredCode(link.code, expected.session,
-            () => active() && scope === boundary.snapshot().scope,
-            { requireRecovery: info.flow === 'recovery', emailRecord: expected.emailRecord, signal });
-          if (!active()) return false;
+          const result = await exchangeStoredCode(link.code, expected.session, queued,
+            { requireRecovery: info.flow === 'recovery', emailRecord: expected.emailRecord, signal }).catch(() => null);
           const linked = result?.data.session ?? null;
           const current = boundary.snapshot();
+          if (!active() || (linked ? current.session?.access_token !== linked.access_token : !queued())) return false;
           const recovering = current.recovering && current.session?.access_token === linked?.access_token;
           const flow = recovering ? 'recovery' : info.flow;
           const next = flow === 'recovery' && !recovering ? null : linked;
@@ -2096,7 +2098,14 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
         if (!isCurrent()) throw new AuthActionError('Your sign-in changed. Try again.');
         await clearNativeOAuth();
         const credentials = { email: normalizeEmail(email), password };
-        const publish = (next: Session) => receiveSession.current?.('SIGNED_IN', next);
+        const publish = (next: Session) => {
+          if (Platform.OS !== 'web') {
+            setAuthReturn(null);
+            setLinkError(null);
+            setPasswordResetDraft('');
+          }
+          receiveSession.current?.('SIGNED_IN', next);
+        };
         const { data, error } = attempt ? await requestWebPasswordSignIn(credentials, attempt.isCurrent, publish, signal)
           : await requestNativePasswordSignIn(credentials, isCurrent, publish, signal);
         if (error) {

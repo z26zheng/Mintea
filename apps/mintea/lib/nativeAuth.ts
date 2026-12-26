@@ -222,8 +222,8 @@ export function createNativeReturnScopes() {
 
 /**
  * Startup Linking.getInitialURL and the running-app event can deliver the same
- * one-time code. Serialize exchanges, retaining only short-lived fingerprints
- * of completed links. An interrupted exchange may be retried.
+ * one-time code. Remember short-lived fingerprints of completed links. The
+ * caller owns the one-time verifier and consumes it before sending the exchange.
  */
 export function createNativeLinkQueue(now = Date.now) {
   const seen = new Map<string, number>();
