@@ -82,6 +82,9 @@ test('manual database checks cannot run deployment jobs or displace a pending ma
   const check = workflow.split('  backend-preflight:\n')[1].split('  migrations:\n')[0];
   assert.match(check, /github\.event_name == 'workflow_dispatch' && inputs.backend_preflight/);
   assert.match(check, /github\.actor == github\.repository_owner && github\.triggering_actor == github\.repository_owner/);
+  const condition = check.split('    if: >-')[1].split('    runs-on:')[0];
+  assert.match(condition, /github\.ref_type == 'branch' && github\.ref_protected && github\.ref == 'refs\/heads\/main'\s*$/);
+  assert.doesNotMatch(condition, /\|\|/);
   assert.match(check, /run: node scripts\/check-hosted-backend\.mjs/);
   assert.doesNotMatch(check, /run: .*deploy-backend/);
   for (const job of ['deploy', 'deploy-functions']) {

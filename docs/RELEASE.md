@@ -15,8 +15,8 @@ records. A project with the [Family preview](#family-preview-history) has 262.
 ## Before the first upgrade
 
 The repository owner can select **Check the hosted database and recovery
-metadata without deploying** in the manual CI workflow. Select the reviewed
-release branch or protected main and verify the selected commit. The runner
+metadata without deploying** in the manual CI workflow. Select protected
+`main` and verify the selected commit. Other refs skip the hosted check. The runner
 uses the existing deployment token for a backup metadata lookup, project
 link, migration dry run and catalog read. It never holds writes, applies
 migrations, changes the revision or deploys workers. Check the preflight
