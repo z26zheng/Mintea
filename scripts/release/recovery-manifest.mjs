@@ -258,12 +258,14 @@ async function singleRow(query, sql, keys) {
   return rows[0];
 }
 
-async function snapshotState(query) {
+export class RecoveryCoverageError extends Error {}
+
+export async function readRecoverySnapshotState(query) {
   const row = await singleRow(query, snapshotSql, ['compatible', 'backend', 'started', 'snapshot']);
   if (typeof row.compatible !== 'boolean' || !['backend', 'started', 'snapshot'].every(key => typeof row[key] === 'string' && row[key])) {
     throw unexpectedOutput();
   }
-  if (!row.compatible) throw new Error('Recovery verification requires a normalized PostgreSQL 17 read-only repeatable-read transaction.');
+  if (!row.compatible) throw new RecoveryCoverageError('Recovery verification requires a normalized PostgreSQL 17 read-only repeatable-read transaction.');
   return [row.backend, row.started, row.snapshot];
 }
 
@@ -273,23 +275,23 @@ async function readCatalog(query) {
   if (!validNames(row.schemas) || !row.schemas.every(coveredSchema) || !validNames(row.roles)
     || !Array.isArray(row.relations) || typeof row.metadata_digest !== 'string' || !digestPattern.test(row.metadata_digest)
     || !flags.every(flag => typeof row[flag] === 'boolean')) throw unexpectedOutput();
-  if (row.missing_usage) throw new Error('The recovery reader lacks USAGE on a covered schema.');
-  if (row.missing_select) throw new Error('The recovery reader lacks SELECT on a covered table or sequence.');
-  if (row.active_rls) throw new Error('Row-level security can filter a covered recovery table.');
-  if (row.unsupported_dependencies) throw new Error('A covered relation has an unsupported cross-schema or pending dependency.');
+  if (row.missing_usage) throw new RecoveryCoverageError('The recovery reader lacks USAGE on a covered schema.');
+  if (row.missing_select) throw new RecoveryCoverageError('The recovery reader lacks SELECT on a covered table or sequence.');
+  if (row.active_rls) throw new RecoveryCoverageError('Row-level security can filter a covered recovery table.');
+  if (row.unsupported_dependencies) throw new RecoveryCoverageError('A covered relation has an unsupported cross-schema or pending dependency.');
 
   const relations = new Map();
   for (const relation of row.relations) {
     if (!exactKeys(relation, ['schema', 'name', 'kind']) || !row.schemas.includes(relation.schema)
       || !validIdentifier(relation.name) || typeof relation.kind !== 'string') throw unexpectedOutput();
-    if (!relationKinds.has(relation.kind)) throw new Error('The recovery inventory contains an unsupported relation type.');
+    if (!relationKinds.has(relation.kind)) throw new RecoveryCoverageError('The recovery inventory contains an unsupported relation type.');
     const qualifiedName = quotedIdentifier(relation.schema) + '.' + quotedIdentifier(relation.name);
     if (relations.has(qualifiedName)) throw unexpectedOutput();
     relations.set(qualifiedName, relation.kind);
   }
   if (!includesRequiredSchemas(row.schemas) || !requiredTables.every(([schema, table]) => tableKinds.has(relations.get(
     quotedIdentifier(schema) + '.' + quotedIdentifier(table))))) {
-    throw new Error('Required application, Auth, Storage or migration catalog coverage is missing.');
+    throw new RecoveryCoverageError('Required application, Auth, Storage or migration catalog coverage is missing.');
   }
   return { schemas: row.schemas.toSorted(), roles: row.roles.toSorted(), relations, metadataDigest: row.metadata_digest };
 }
@@ -303,15 +305,20 @@ async function sequenceState(query, relation) {
 }
 
 // Storage acknowledgement belongs to the caller's separate verification of the backing bytes.
-export async function captureRecoveryManifest(query, { storageObjectsVerified = false } = {}) {
-  const started = await snapshotState(query);
-  const { schemas, roles, relations, metadataDigest } = await readCatalog(query);
+export async function readRecoveryCoverage(query, { storageObjectsVerified = false } = {}) {
+  const catalog = await readCatalog(query);
   const storage = await singleRow(query,
     'select exists (select from storage.objects) as objects_present', ['objects_present']);
   if (typeof storage.objects_present !== 'boolean') throw unexpectedOutput();
   if (storage.objects_present && storageObjectsVerified !== true) {
-    throw new Error('Nonempty Storage requires separate verification of backing object bytes.');
+    throw new RecoveryCoverageError('Nonempty Storage requires separate verification of backing object bytes.');
   }
+  return { ...catalog, storageObjectsPresent: storage.objects_present };
+}
+
+export async function captureRecoveryManifest(query, options) {
+  const started = await readRecoverySnapshotState(query);
+  const { schemas, roles, relations, metadataDigest, storageObjectsPresent } = await readRecoveryCoverage(query, options);
 
   const digests = createHash('sha256');
   const sequenceStates = new Map();
@@ -332,12 +339,12 @@ export async function captureRecoveryManifest(query, { storageObjectsVerified = 
     if (last[0] !== first[0] || last[1] !== first[1]) throw new Error('A sequence changed during recovery verification.');
     digests.update(JSON.stringify(['sequence', relation, ...first]));
   }
-  const finished = await snapshotState(query);
+  const finished = await readRecoverySnapshotState(query);
   if (finished.some((value, index) => value !== started[index])) {
     throw new Error('The recovery snapshot transaction changed during verification.');
   }
   digests.update(JSON.stringify(['catalog', metadataDigest]));
-  return { version: manifestVersion, schemas, roles, digest: digests.digest('hex'), storageObjectsPresent: storage.objects_present };
+  return { version: manifestVersion, schemas, roles, digest: digests.digest('hex'), storageObjectsPresent };
 }
 
 export function assertRecoveryManifestsMatch(source, restored) {

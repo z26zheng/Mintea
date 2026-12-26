@@ -127,11 +127,13 @@ Deno.test('An available older file preserves its provider timestamp and separate
   const pdf = '%PDF-1.7\nfixture\n%%EOF\n';
   const { send, calls } = mock(reply(olderProfile), reply(availableOnCreation), reply(olderProfile), new Response(pdf, {
     headers: { 'content-type': 'application/pdf' },
-  }));
+  }), reply(olderProfile));
   equal(await send(task, 'read'), { report: { ...valid, reportedOn: '2026-12-10', asOf: '2026-12-01' } });
   equal(await send(task, 'read'), { report: { ...valid, reportedOn: '2026-12-03', fileDateKind: 'created', asOf: '2026-12-01' } });
   equal(new TextDecoder().decode((await send(task, 'pdf')).pdf), pdf);
-  equal(calls.map(({ method, url }) => [method, url]), [['GET', cache], ['GET', cache], ['GET', cache], ['GET', user + '/creditReport']]);
+  equal(calls.map(({ method, url }) => [method, url]), [
+    ['GET', cache], ['GET', cache], ['GET', cache], ['GET', user + '/creditReport'], ['GET', cache],
+  ]);
 });
 Deno.test('Wrong identity, ambiguous reports, expired access and malformed provider responses fail closed', async () => {
   for (
@@ -247,9 +249,9 @@ Deno.test('PDF is gated on rechecking the matching profile, MIME, size and file 
   const bytes = new TextEncoder().encode('%PDF-1.7\nfixture\n%%EOF\n');
   const file = (body: Uint8Array | string, type = 'application/pdf', size = bytes.length) =>
     new Response(body as BodyInit, { headers: { 'content-type': type, 'content-length': String(size) } });
-  const { send, calls } = mock(reply(profile), file(bytes));
+  const { send, calls } = mock(reply(profile), file(bytes), reply(profile));
   equal(await send(task, 'pdf'), { pdf: bytes });
-  equal(calls.map((c) => c.url), [cache, user + '/creditReport']);
+  equal(calls.map((c) => c.url), [cache, user + '/creditReport', cache]);
   for (
     const invalid of [
       file('fake'),
@@ -264,6 +266,37 @@ Deno.test('PDF is gated on rechecking the matching profile, MIME, size and file 
   await rejects(mismatch.send(task, 'pdf'));
   equal(mismatch.calls.length, 1);
 });
+Deno.test('PDF accepts reordered object fields but requires the original sequence of report entries', async () => {
+  const file = () => new Response('%PDF-1.7\nfixture\n%%EOF\n', { headers: { 'content-type': 'application/pdf' } });
+  const reverse = (record: Record<string, unknown>) => Object.fromEntries(Object.entries(record).reverse());
+  const reordered = reverse({ ...report, summary: reverse(report.summary), creditScoreDetails: [reverse(detail)] });
+  const same = mock(reply(profile), file(), reply({ ...profile, creditReports: [reordered] }));
+  ok((await same.send(task, 'pdf')).pdf);
+  const changed = { ...detail, factors: [...detail.factors].reverse() };
+  const different = mock(reply(profile), file(), reply({ ...profile, creditReports: [{ ...report, creditScoreDetails: [changed] }] }));
+  await rejects(different.send(task, 'pdf'));
+});
+
+Deno.test('PDF is withheld if the test user or bureau file changes during download', async () => {
+  for (const latest of [
+    reply({ ...profile, userId: owner }),
+    reply({ ...profile, extUserId: crypto.randomUUID() }),
+    reply({ ...profile, creditReports: [] }),
+    reply({ ...profile, creditReports: [report, report] }),
+    reply({ ...profile, creditReports: [{ ...report, sourceBureau: 'Equifax' }] }),
+    reply({ ...profile, creditReports: [{ ...report, updatedOn: time + 1 }] }),
+    reply({ ...profile, creditReports: [{ ...report, inquiries: [{ name: 'revised' }] }] }),
+    reply({ ...profile, creditReports: [{ ...report, reportStatus: { status: 'FROZEN_REPORT' } }] }),
+    partial(profile), new Response(null, { status: 503 }),
+  ]) {
+    const { send, calls } = mock(reply(profile), new Response('%PDF-1.7\nfixture\n%%EOF\n', {
+      headers: { 'content-type': 'application/pdf' },
+    }), latest);
+    await rejects(send(task, 'pdf'));
+    equal(calls.map((call) => [call.method, call.url]), [['GET', cache], ['GET', user + '/creditReport'], ['GET', cache]]);
+  }
+});
+
 Deno.test('An unscoped PDF request requires one full report from the selected bureau', async () => {
   const equifax = { ...report, sourceBureau: 'Equifax' };
   const mixed = { ...profile, creditReports: [report, equifax] };
@@ -394,6 +427,25 @@ Deno.test('Storage commit is required and a stale claim cannot return data, IDs,
     status: { phase: 'close', id, bureau: task.bureau, mode: task.mode },
   });
 });
+Deno.test('A leased withdrawal reports pending cleanup without invoking the provider', async () => {
+  const access: Access = {
+    status: () => Promise.resolve({ phase: 'busy', id, bureau: task.bureau, mode: task.mode }),
+    claim: (_mode, action) => {
+      equal(action, 'revoke');
+      return Promise.resolve({ waiting: true });
+    },
+    finish: () => Promise.reject(new Error('The cleanup lease was not acquired')),
+  };
+  const provider: Provider = () => Promise.reject(new Error('The provider should not be called'));
+  let calls = 0;
+  const pending = await executeCreditRequest(access, { id, action: 'revoke' }, () => (...args) => {
+    calls++;
+    return provider(...args);
+  });
+  equal(pending, { closing: true });
+  equal(calls, 0);
+});
+
 Deno.test('Local-only illustration stays separate from partner responses and rejects any other verifier', async () => {
   const sample = { ...task, mode: 'simulator' } as const;
   await rejects(simulatedReport(task, 'connect'));

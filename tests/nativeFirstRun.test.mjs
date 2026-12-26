@@ -813,7 +813,7 @@ test('short switch screens compact the same visible sign-in form and keep recove
 });
 
 test('ordinary phone sign-in keeps email first and surfaces configured Google before account help', () => {
-  for (const [width, height, fontScale] of [[320, 568, 1], [390, 844, 1], [320, 568, 2]]) {
+  for (const [width, height, fontScale] of [[320, 568, 1], [390, 844, 1], [320, 568, 2], [390, 844, 2]]) {
     const screen = view('app/(auth)/sign-in.tsx', { platform: 'web', width, height, fontScale });
     screen.render();
     assert.ok(screen.classes.includes('mt-[12px] gap-[10px]'));
@@ -825,7 +825,7 @@ test('ordinary phone sign-in keeps email first and surfaces configured Google be
     ]);
     for (const label of ['Forgot your password?', 'Resend confirmation']) {
       const target = screen.tapTargets.find(({ children }) => children?.props?.children === label);
-      assert.match(target.className, /min-h-11.*web:basis-\[128px\] web:grow web:shrink/);
+      assert.match(target.className, /min-h-11.*web:basis-\[8rem\] web:grow web:shrink/);
     }
     assertAuthResources(screen);
     screen.fields.get('Email address').onChangeText('reader@example.test');
@@ -1618,10 +1618,10 @@ test('native Home is disabled while submitting signup and returns on email confi
 });
 
 test('stopping signup or leaving the form retires the request and clears the password', async () => {
-  for (const departure of ['stop', 'blur']) {
+  for (const [platform, departure] of [['ios', 'stop'], ['ios', 'blur'], ['web', 'stop'], ['web', 'blur']]) {
     const response = Promise.withResolvers();
     let signal;
-    const screen = view('app/(auth)/sign-in.tsx', { params: { mode: 'sign-up' }, auth: {
+    const screen = view('app/(auth)/sign-in.tsx', { platform, params: { mode: 'sign-up' }, auth: {
       signUp: (_email, _password, _invite, _familyReview, current) => { signal = current; return response.promise; },
     } });
     screen.render();
@@ -1631,6 +1631,7 @@ test('stopping signup or leaving the form retires the request and clears the pas
     screen.render();
     const submission = screen.actions.get('Create account').onPress();
     screen.render();
+    screen.focus.length = 0;
     if (departure === 'stop') screen.actions.get('Stop waiting').onPress();
     else screen.blurCurrentRoute();
     assert.equal(signal.aborted, true, departure);
@@ -1638,6 +1639,7 @@ test('stopping signup or leaving the form retires the request and clears the pas
     assert.equal(screen.fields.get('Email address').value, 'new@example.test');
     assert.equal(screen.fields.get('Create password').value, '');
     assert.equal(screen.fields.get('Create password').editable, true);
+    assert.deepEqual(screen.focus, platform === 'web' && departure === 'stop' ? ['Create password'] : []);
     response.resolve({ status: 'confirmation-required' });
     await submission;
     assert.doesNotMatch(screen.render(), /Check your inbox/);

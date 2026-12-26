@@ -232,26 +232,13 @@ function CreditWorkspace({ viewer, navigation, helpTarget, draft }: {
     }
   }
 
-  async function run(change: JournalChange | null) {
+  async function run(change: JournalChange | null, usesToday?: true) {
     const calendar = reportingCalendar.current;
     if (!journal || !calendar || !isCurrent() || !isCurrentSession() || !ready.current || pendingWrite.current || pendingRead.current) {
       throw new Error('Check your latest credit history before continuing.');
     }
     const selectedDate = change?.action === 'save' ? change.input.asOf : change?.action === 'review' ? change.date : null;
-    if (selectedDate === journal.today) {
-      // Today can still show the previous date between midnight and the next check.
-      const day = tryToIsoDateInTimeZone(new Date(), calendar.zone);
-      if (day && needsReportingDayCheck(lastDayCheck.current, calendar.zone, day, journal.today)) {
-        if (change?.action === 'save') {
-          const { bureau, model, score } = change.input;
-          const original = change.original && { id: change.original.id, revision: change.original.revision };
-          rememberDraft({ kind: 'score', original, fields: { bureau, model, score: String(score), date: selectedDate } });
-        } else if (change?.action === 'review') {
-          rememberDraft({ kind: 'review', bureau: change.bureau, date: selectedDate, revision: change.expectedRevision });
-        }
-        throw new Error('The reporting day may have changed. Check the latest history and review the date before saving.');
-      }
-    }
+    let keepDateDraft = false;
     draft.clear();
     setRestored(null);
     if (!onlineManager.isOnline()) {
@@ -268,8 +255,22 @@ function CreditWorkspace({ viewer, navigation, helpTarget, draft }: {
     let stopWatchingBrowser: (() => void) | undefined;
     try {
       if (change) {
+        let checkedJournal = journal;
+        if (usesToday && selectedDate) {
+          // The device clock only schedules refreshes. Today's date comes from
+          // the server, including during the background retry interval.
+          const latest = await reload(true);
+          if (!latest || !stillWorking() || reportingCalendar.current !== calendar) {
+            throw new Error('Couldn’t check today’s date. Review the selected date and try again.');
+          }
+          if (latest.today !== selectedDate) {
+            keepDateDraft = true;
+            throw new Error('Today’s date changed. Select Today again or choose the date you want to save.');
+          }
+          checkedJournal = latest;
+        }
         try {
-          await withRequestDeadline((signal) => changeCreditJournal(client, journal, change, signal),
+          await withRequestDeadline((signal) => changeCreditJournal(client, checkedJournal, change, signal),
             'Couldn’t confirm the change. Check your latest history before trying again.', 15_000, controller);
         } catch (problem) {
           if (stillWorking()) markReadFailure(!(problem instanceof CreditJournalError && problem.kind === 'unavailable'));
@@ -323,7 +324,16 @@ function CreditWorkspace({ viewer, navigation, helpTarget, draft }: {
       if (handedOffExport.current === controller) handedOffExport.current = null;
       if (pendingWrite.current === controller) {
         pendingWrite.current = null;
-        if (isCurrent()) setBusy(false);
+        if (isCurrent()) {
+          setBusy(false);
+          if (keepDateDraft && change?.action === 'save') {
+            const { bureau, model, score, asOf } = change.input;
+            const original = change.original && { id: change.original.id, revision: change.original.revision };
+            rememberDraft({ kind: 'score', original, fields: { bureau, model, score: String(score), date: asOf, usesToday: true } });
+          } else if (keepDateDraft && change?.action === 'review' && change.date) {
+            rememberDraft({ kind: 'review', bureau: change.bureau, date: change.date, revision: change.expectedRevision, usesToday: true });
+          }
+        }
       }
     }
   }

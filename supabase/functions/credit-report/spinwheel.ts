@@ -1,6 +1,8 @@
 // Deliberately sandbox-only. No production host or user-provided destination.
 // References: docs.spinwheel.io/reference/{connect-with-sms,verify-code,
 // fetch-debt-profile,get-user-profile,get-credit-report-pdf,delete}.
+import { isDeepStrictEqual } from 'node:util';
+
 export type Bureau = 'Equifax' | 'TransUnion';
 export type Mode = 'simulator' | 'spinwheel-sandbox';
 export type Operation = 'connect' | 'verify' | 'pull' | 'read' | 'pdf' | 'revoke';
@@ -190,6 +192,9 @@ export function spinwheelSandbox({ apiKey, phone, request = fetch, now = Date.no
   return async (task, action, code) => {
     requireData(task.mode === 'spinwheel-sandbox' && identifier(task.id) && !!apiKey && !/\s/.test(apiKey));
     let connectDispatched = false;
+    // The client reserves 30 seconds for the entire download, including
+    // Edge authorization and release. Bound all three provider calls together.
+    const download = action === 'pdf' ? AbortSignal.timeout(24_000) : null;
     async function send(path: string, method = 'GET', body?: Fields, pdf = false) {
       requireData(
         now() < Date.parse(task.leasedUntil) && (action === 'revoke' || now() < Date.parse(task.expiresAt)),
@@ -199,7 +204,7 @@ export function spinwheelSandbox({ apiKey, phone, request = fetch, now = Date.no
         method,
         redirect: 'error',
         cache: 'no-store',
-        signal: AbortSignal.timeout(12000),
+        signal: download ? AbortSignal.any([download, AbortSignal.timeout(12_000)]) : AbortSignal.timeout(12_000),
         headers: {
           Authorization: 'Bearer ' + apiKey,
           Accept: pdf ? 'application/pdf' : 'application/json',
@@ -298,11 +303,16 @@ export function spinwheelSandbox({ apiKey, phone, request = fetch, now = Date.no
       return {};
     }
     if (action === 'pdf') {
-      // The PDF endpoint does not accept a report or bureau selector. The
-      // profile must identify exactly one file before asking for its PDF.
-      const profile = await json(byExternalId);
-      requireData(profile && Array.isArray(profile.data.creditReports) && profile.data.creditReports.length === 1 &&
-        observeReport(profile.data, task, now(), profile.partialProfile).report);
+      // This sandbox endpoint takes a user ID, not a file selector. Reject
+      // changes during download even when the score summary is unchanged.
+      // Neither observation proves the identity of the bytes for live use.
+      async function currentFile() {
+        const profile = await json(byExternalId);
+        requireData(profile && !profile.partialProfile && Array.isArray(profile.data.creditReports) &&
+          profile.data.creditReports.length === 1 && observeReport(profile.data, task, now(), false).report);
+        return profile.data.creditReports[0];
+      }
+      const before = await currentFile();
       const response = await send(user + '/creditReport', 'GET', undefined, true);
       requireData(
         response.status === 200 &&
@@ -313,6 +323,9 @@ export function spinwheelSandbox({ apiKey, phone, request = fetch, now = Date.no
         new TextDecoder().decode(pdf.slice(0, 5)) === '%PDF-' &&
           new TextDecoder().decode(pdf.slice(-1024)).trimEnd().endsWith('%%EOF'),
       );
+      // JSON object key order can change between otherwise identical reads.
+      requireData(isDeepStrictEqual(await currentFile(), before) && !download?.aborted &&
+        now() < Date.parse(task.leasedUntil) && now() < Date.parse(task.expiresAt));
       return { pdf };
     }
     if (action === 'pull') {

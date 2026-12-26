@@ -27,6 +27,7 @@ const REQUEST_TIMEOUT_MS = 15_000;
 const TRANSFER_STATUS_REFRESH_MS = 30_000;
 
 const RULE_STATUS = { active: 'Active', paused: 'Paused', revoked: 'Revoked', completed: 'Completed' };
+const VERIFICATION_NEEDED = 'Transfers need current verification for the original accounts and an available worker.';
 const MOVE_LABEL = {
   scheduled: 'Scheduled', submitting: 'Confirming submission', pending: 'Processing', unknown: 'Confirming outcome',
   settled: 'Settled', failed: 'Failed', returned: 'Returned', skipped: 'Skipped',
@@ -183,11 +184,11 @@ export function AutomatedSavings({ goal, revision, active, visible, disabled, on
     refetchInterval: ({ state }) => {
       if (!canReadTransfers) return false;
       if (dialog) return TRANSFER_STATUS_REFRESH_MS;
-      // A failed refresh can retain the last result. Keep polling eligible
-      // transfers so a transient error does not require another user action.
+      // An active rule can recover after its worker becomes available again.
+      // A failed read can retain the last result for deciding when to retry.
       if (state.status === 'pending') return false;
       const rule = state.data?.rule;
-      return state.data?.unresolvedTransfer || (rule?.status === 'active' && rule.ready !== false)
+      return state.data?.unresolvedTransfer || rule?.status === 'active'
         ? TRANSFER_STATUS_REFRESH_MS : false;
     },
     refetchIntervalInBackground: false,
@@ -208,28 +209,29 @@ export function AutomatedSavings({ goal, revision, active, visible, disabled, on
   });
 
   const data = householdId ? snapshot.data : undefined;
-  const unresolvedTransfer = canReadTransfers && snapshot.isSuccess && !snapshot.isPaused && !snapshot.isPlaceholderData
-    ? data?.unresolvedTransfer : undefined;
+  const verifiedSnapshot = canReadTransfers && snapshot.isSuccess && !snapshot.isPaused && !snapshot.isPlaceholderData;
+  const unresolvedTransfer = verifiedSnapshot ? data?.unresolvedTransfer : undefined;
+  // A cached rule keeps Manage and Transfer activity reachable for rechecking.
   const rule = data?.rule;
   const setup = data?.setup;
-  const ruleReady = snapshot.isSuccess && !snapshot.isPaused && !snapshot.isPlaceholderData && !snapshot.isFetching;
+  const ruleReady = verifiedSnapshot && !snapshot.isFetching;
   const activationKnown = !!pendingActivation && ruleReady && rule?.id === pendingActivation.reviewId;
   const needsCheck = !!pendingChange || (!!pendingActivation && !activationKnown);
   const canManage = !needsCheck && (rule?.status === 'active' || rule?.status === 'paused');
-  const canStart = !!setup && !needsCheck && !canManage;
+  const canStart = verifiedSnapshot && !!setup && !needsCheck && !canManage;
   const eligibleSavings = data?.eligibleSavingsNames ?? [];
-  const canLink = !needsCheck && eligibleSavings.length > 0 && !setup && !!onLink;
-  const replacementUnavailable = Boolean(rule && !needsCheck && !canManage && !setup && snapshot.isSuccess);
+  const canLink = verifiedSnapshot && !needsCheck && eligibleSavings.length > 0 && !setup && !!onLink;
+  const replacementUnavailable = Boolean(rule && !needsCheck && !canManage && !setup && verifiedSnapshot);
   const changed = openedRevision !== revision;
   const actionBlocked = !ready || disabled;
   const hasHistory = !!rule || !!data?.history.length || !!unresolvedTransfer;
-  const program = rule?.provider ?? setup?.provider;
+  const program = verifiedSnapshot ? rule?.provider ?? setup?.provider : undefined;
   const offer = openReview?.terms;
-  const confirmedRule = offer && rule?.id === offer.id ? rule : undefined;
+  const confirmedRule = verifiedSnapshot && offer && rule?.id === offer.id ? rule : undefined;
   const reviewExpired = !!offer && (expiredReviewId === offer.id || (!!setup && offer.startOn <= setup.today));
 
   function open(next: 'setup' | 'manage' | 'history') {
-    if (!ready || busy || (needsCheck && next !== 'history')) return;
+    if (!ready || busy || (needsCheck && next !== 'history') || (next === 'setup' && !canStart)) return;
     if (activationKnown) setPendingActivation(undefined);
     if (next === 'setup' && setup) setDraft(newSavingsSchedule(setup, rule));
     setOpenedRevision(revision);
@@ -272,7 +274,7 @@ export function AutomatedSavings({ goal, revision, active, visible, disabled, on
   }
 
   function preview() {
-    if (!setup || !draft || needsCheck) return;
+    if (!ruleReady || !setup || !draft || needsCheck) return;
     setAttempted(true);
     const { input, source } = getSavingsSchedule(draft, setup);
     if (!input || !source) return;
@@ -297,7 +299,7 @@ export function AutomatedSavings({ goal, revision, active, visible, disabled, on
   }
 
   function activate() {
-    if (dialog !== 'review' || !openReview || !consent || confirmedRule ||
+    if (dialog !== 'review' || !openReview || !consent || confirmedRule || !ruleReady ||
         (pendingActivation && pendingActivation.reviewId !== openReview.terms.id && !activationKnown)) return;
     const { terms } = openReview;
     if (reviewExpired || timeRemaining(openReview) <= 0) {
@@ -406,6 +408,8 @@ export function AutomatedSavings({ goal, revision, active, visible, disabled, on
         onPress={checkCurrentSchedule} />
     </View>
   ) : null;
+  const statusError = snapshot.isError && !needsCheck ? <ErrorNotice message="Couldn’t check test savings transfers."
+    onRetry={online ? () => { void snapshot.refetch(); } : undefined} /> : null;
   const title = dialog === 'setup' ? 'Schedule test transfers' : dialog === 'review' ? reviewTitle
     : dialog === 'history' ? 'Test transfer activity' : needsCheck ? 'Check transfer status' : change ? ACTION[change.action].title : 'Manage test transfers';
 
@@ -418,12 +422,12 @@ export function AutomatedSavings({ goal, revision, active, visible, disabled, on
           {program ? <Text className="text-xs font-semibold text-mint-800 dark:text-mint-200">
             {SAVINGS_TRANSFER_PROGRAM[program]}{rule && !needsCheck ? ` · ${RULE_STATUS[rule.status]}` : ''}
           </Text> : null}
-          {needsCheck ? null : rule ? (
+          {needsCheck || !verifiedSnapshot ? null : rule ? (
             <>
               <Text className={TRANSFER_DETAIL}>{formatMoney(rule.amountCents)} · {FREQUENCY[rule.cadence]}</Text>
               {rule.status === 'active' && rule.nextOn && rule.ready !== false ? <Text className={TRANSFER_DETAIL}>Next scheduled attempt {formatFullDate(rule.nextOn)}</Text> : null}
               {canManage && rule.ready === false ? (
-                <Text className={TRANSFER_DETAIL}>Transfers need current verification for the original accounts and an available worker.</Text>
+                <Text className={TRANSFER_DETAIL}>{VERIFICATION_NEEDED}</Text>
               ) : null}
               {replacementUnavailable && online ? (
                 <Text accessibilityLiveRegion="polite" className={TRANSFER_DETAIL}>
@@ -433,17 +437,16 @@ export function AutomatedSavings({ goal, revision, active, visible, disabled, on
                 </Text>
               ) : null}
             </>
-          ) : !snapshot.isError ? (
+          ) : (
             <Text className={TRANSFER_DETAIL}>
               {setup ? `Schedule recurring test transfers into ${setup.destination}.`
                 : canLink ? `Choose an enrolled savings account for this goal. ${eligibleSavings.join(', ')}`
                 : snapshot.isFetching ? 'Checking transfer enrollment…' : 'Test transfers require an enrolled workspace with verified checking and savings accounts.'}
             </Text>
-          ) : null}
+          )}
         </View>
       </View>
-      {snapshot.isError && !needsCheck ? <ErrorNotice message="Couldn’t check test savings transfers."
-        onRetry={online ? () => { void snapshot.refetch(); } : undefined} /> : null}
+      {!dialog || dialog === 'history' ? statusError : null}
       {!online ? <Text className={TRANSFER_DETAIL}>Connect to manage test savings transfers.</Text> : null}
       {unresolvedTransfer && !dialog ? <UnresolvedTransferNotice transfer={unresolvedTransfer} /> : null}
       {canManage || canStart || hasHistory || canLink ? <View className="flex-row flex-wrap gap-1">
@@ -456,7 +459,7 @@ export function AutomatedSavings({ goal, revision, active, visible, disabled, on
         {replacementUnavailable && !canLink ? <SavingsGoalAction goalName={goal.name} disabled={actionBlocked || busy || snapshot.isFetching}
           label="Check transfer eligibility" onPress={() => { void snapshot.refetch(); }} /> : null}
       </View> : null}
-      {notice ? <Text accessibilityLiveRegion="polite" className="text-sm text-mint-800 dark:text-mint-200">{notice}</Text> : null}
+      {verifiedSnapshot && notice ? <Text accessibilityLiveRegion="polite" className="text-sm text-mint-800 dark:text-mint-200">{notice}</Text> : null}
       {!dialog ? recovery : null}
 
       {active && dialog ? (
@@ -475,15 +478,16 @@ export function AutomatedSavings({ goal, revision, active, visible, disabled, on
             }}>
             {changed && dialog !== 'history' ? <ErrorNotice message="This goal changed. Close this dialog and review the latest goal." /> : null}
             {!online ? <ErrorNotice message="Connect to check the current schedule." /> : null}
+            {dialog !== 'history' ? statusError : null}
             {error && !confirmedRule && (!needsCheck || dialog === 'review') ? <ErrorNotice message={error} /> : null}
             {dialog === 'setup' && setup && draft ? (
               <>
                 {rule ? <Text className={TRANSFER_DETAIL}>Review these settings and choose a maximum total for the new schedule.</Text> : null}
                 <SavingsScheduleEditor setup={setup} draft={draft} setDraft={setDraft} attempted={attempted}
-                  busy={busy} disabled={actionBlocked || changed} submit={preview} />
+                  busy={busy} disabled={actionBlocked || changed || !ruleReady} submit={preview} />
               </>
             ) : null}
-            {dialog === 'setup' && !setup ? <ErrorNotice message="Transfer enrollment changed. Close this dialog and check the eligible accounts." /> : null}
+            {dialog === 'setup' && verifiedSnapshot && !setup ? <ErrorNotice message="Transfer enrollment changed. Close this dialog and check the eligible accounts." /> : null}
             {dialog === 'review' && confirmedRule ? (
               <>
                 <Text accessibilityLiveRegion="polite" className={TRANSFER_DETAIL}>Your authorization was recorded.</Text>
@@ -495,13 +499,14 @@ export function AutomatedSavings({ goal, revision, active, visible, disabled, on
               </>
             ) : dialog === 'review' && offer ? (
               <SavingsScheduleReview review={offer} consent={consent} setConsent={setConsent} busy={busy}
-                disabled={actionBlocked || changed} expired={reviewExpired} confirm={activate}
+                disabled={actionBlocked || changed || !ruleReady} expired={reviewExpired} confirm={activate}
                 back={() => { setOpenReview(undefined); setConsent(false); setError(''); setDialog(needsCheck ? undefined : 'setup'); }} />
             ) : null}
             {dialog === 'manage' && needsCheck ? recovery : null}
             {dialog === 'manage' && rule && !needsCheck ? (
               <>
-                <RuleDetails rule={rule} />
+                {verifiedSnapshot ? <RuleDetails rule={rule} /> : null}
+                {verifiedSnapshot && canManage && rule.ready === false ? <Text className={TRANSFER_DETAIL}>{VERIFICATION_NEEDED}</Text> : null}
                 {change ? (
                   <View className="gap-3 rounded-xl bg-ink-50 p-3 dark:bg-ink-950">
                     <Text className={TRANSFER_DETAIL}>{ACTION[change.action].details}</Text>

@@ -25,11 +25,12 @@ found three prices. The ARM64 APK also passed 16 KiB ELF alignment
 checks on all 27 bundled libraries and Android's 16 KiB ZIP alignment
 check. Store upload files require separate signing and verification.
 
-At `074ba64f`, an iPhone 17e simulator running an iOS 27 Release build
-read the fictional receipt twice with the local API unavailable. After
-an interrupted upload, the saved photo reopened with three prices.
-The reader approved, withdrew and reapproved a $0.83 adjustment. The
-database kept one attachment and two allocations totaling $11.32.
+At `074ba64f`, Release builds on the iPhone 17e simulator (iOS 27) and
+Pixel 8 ARM64 emulator (Android 16, API 36) read the same three prices
+with the local API unavailable. Each handled a lost upload response
+without attaching a second copy. The reader approved, withdrew and
+reapproved a $0.83 adjustment. Each database kept one attachment and
+two allocations totaling $11.32.
 [Receipt evidence](PRODUCT_REVIEW.md#current-release-candidate)
 
 The iPhone 17e simulator at `077856b5` read three prices on a new

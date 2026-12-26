@@ -830,6 +830,32 @@ test('the password visibility button keeps its input outline while the form is d
   }
 });
 
+test('the calendar cell announced as today and the shortcut both request a verified date', () => {
+  const today = '2026-12-25';
+  const { DateInput } = load('components/DateInput.tsx', {
+    react: { useId: () => 'calendar', useRef: (current) => ({ current }), useState: () => [today, () => {}], useEffect() {} },
+    'react-native': { Platform: { OS: 'web' }, Text: 'text', Pressable: 'button', View: 'view' },
+    '@expo/vector-icons/Ionicons': { default: 'icon' },
+    '@mintea/core': { formatFullDate: (date) => date, formatMonthLabel: (date) => date },
+    '../lib/theme': { useTheme: () => ({ colors: {} }) }, './billCalendarView': {},
+    './dateChooser': load('components/dateChooser.ts', { '@mintea/core': { isValidIsoDate: () => true } }),
+    './ui': { Field: 'field' },
+  });
+  const changes = [];
+  const props = { label: 'Score date', value: '', today, max: today, onChange: date => changes.push(['date', date]) };
+  const input = DateInput({ ...props, onChooseToday: date => changes.push(['today', date]) });
+  const current = find(input, control => control['aria-current'] === 'date');
+  assert.equal(current.accessibilityLabel, today + ', today');
+  current.onPress();
+  find(input, control => control.accessibilityLabel === 'Use today for score date').onPress();
+  find(input, control => control.accessibilityLabel === '2026-12-24').onPress();
+  find(input, control => control.label === 'Score date').onChangeText(today);
+  find(DateInput(props), control => control['aria-current'] === 'date').onPress();
+  assert.deepEqual(changes, [
+    ['today', today], ['today', today], ['date', '2026-12-24'], ['date', today], ['date', today],
+  ]);
+});
+
 test('compact date fields reserve width for the full entered date and keep the calendar target', () => {
   const Platform = { OS: 'web' };
   const { Field } = load('components/ui.tsx', {

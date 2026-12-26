@@ -3,8 +3,8 @@ import { AccessibilityInfo, Keyboard, Platform, Pressable, ScrollView, Text, Vie
 import { useIsFocused, useLocalSearchParams } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
 import {
-  accountsQuery, addBillDays, canReconcileManualAccount, filterStatementRows, formatFullDate, formatShortDate,
-  formatStatementCents, isStatementDate, parseManualAccountAmount, readStatementLedger,
+  accountsQuery, addBillDays, canExcludeStatementDuplicate, canReconcileManualAccount, filterStatementRows, formatFullDate, formatShortDate,
+  formatStatementCents, isStatementDate, isStatementDuplicateExcluded, parseManualAccountAmount, readStatementLedger,
   profileQuery, statementComparison, statementMovementCents, type AccountRow, type DateRange, type StatementBalances,
   type StatementLedgerRow, type StatementRowFilter,
 } from '@mintea/core';
@@ -34,6 +34,7 @@ const FILTERS: { value: StatementRowFilter; label: string }[] = [
 type Draft = { start: string; end: string; opening: string; ending: string };
 type ReviewRequest = { range: DateRange; balances: StatementBalances };
 type ReviewResult = { request: ReviewRequest; rows: StatementLedgerRow[] } | { request: ReviewRequest; error: string };
+const NO_DUPLICATE_EXCLUSIONS = { revisions: new Map<string, string>(), invalidated: false };
 
 function StatementReview({ account, accounts, viewerId }: {
   account: AccountRow; accounts: AccountLabelQuery<readonly AccountRow[]>; viewerId: string;
@@ -55,6 +56,8 @@ function StatementReview({ account, accounts, viewerId }: {
   const [attempted, setAttempted] = useState(false);
   const [request, setRequest] = useState<ReviewRequest | null>(null);
   const [result, setResult] = useState<ReviewResult | null>(null);
+  const [duplicateReview, setDuplicateReview] = useState<StatementLedgerRow | null>(null);
+  const [exclusions, setExclusions] = useState(NO_DUPLICATE_EXCLUSIONS);
   const [refreshing, setRefreshing] = useState(false);
   const [filter, setFilter] = useState<StatementRowFilter>('all');
   const [search, setSearch] = useState('');
@@ -75,6 +78,12 @@ function StatementReview({ account, accounts, viewerId }: {
     void readStatementLedger(client, account, viewerId, request.range, controller.signal)
       .then((rows) => {
         if (controller.signal.aborted) return;
+        setExclusions((previous) => {
+          if (!previous.revisions.size) return previous;
+          const revisions = new Map(rows.filter((row) => isStatementDuplicateExcluded(row, previous.revisions))
+            .map(({ id, updated_at }) => [id, updated_at]));
+          return revisions.size === previous.revisions.size ? previous : { revisions, invalidated: true };
+        });
         setResult({ request, rows });
         setRefreshing(false);
       })
@@ -88,8 +97,9 @@ function StatementReview({ account, accounts, viewerId }: {
 
   const current = result && result.request === request ? result : null;
   const rows = current && 'rows' in current ? current.rows : null;
-  const comparison = useMemo(() => rows && request ? statementComparison(rows, request.balances, currency, isAsset) : null,
-    [rows, request, currency, isAsset]);
+  const comparison = useMemo(() => rows && request ? statementComparison(rows, request.balances, currency, isAsset, exclusions.revisions) : null,
+    [rows, request, currency, isAsset, exclusions.revisions]);
+  const excludedCount = rows?.filter((row) => isStatementDuplicateExcluded(row, exclusions.revisions)).length ?? 0;
   const visible = useMemo(() => rows ? filterStatementRows(rows, filter, search, currency) : [],
     [rows, filter, search, currency]);
   const resultCount = rows && visible.length < rows.length
@@ -140,6 +150,8 @@ function StatementReview({ account, accounts, viewerId }: {
     nextFocus.current = 'edit';
     setRequest(null);
     setResult(null);
+    setDuplicateReview(null);
+    setExclusions(NO_DUPLICATE_EXCLUSIONS);
     setRefreshing(false);
     setAttempted(false);
   }
@@ -154,7 +166,24 @@ function StatementReview({ account, accounts, viewerId }: {
     Keyboard.dismiss();
     nextFocus.current = 'result';
     setResult(null);
+    setDuplicateReview(null);
     setRequest({ range: { start: draft.start, end: draft.end }, balances: { openingCents, endingCents } });
+  }
+
+  function confirmDuplicate(row: StatementLedgerRow) {
+    if (!focused || !today || checking || duplicateReview !== row || !rows?.includes(row) || !canExcludeStatementDuplicate(row)) return;
+    setExclusions((previous) => ({ ...previous, revisions: new Map(previous.revisions).set(row.id, row.updated_at) }));
+    setDuplicateReview(null);
+  }
+
+  function undoDuplicate(row: StatementLedgerRow) {
+    if (!focused || !today || checking || !rows?.includes(row)) return;
+    setExclusions((previous) => {
+      if (!isStatementDuplicateExcluded(row, previous.revisions)) return previous;
+      const revisions = new Map(previous.revisions);
+      revisions.delete(row.id);
+      return { ...previous, revisions };
+    });
   }
 
   const exit = useDraftExit({
@@ -258,14 +287,21 @@ function StatementReview({ account, accounts, viewerId }: {
                   <ErrorNotice message={`Posted entries in ${comparison.otherCurrencies.join(', ')} prevent a ${currency} comparison. Review Other currency below.`} />
                 )}
                 <View className="flex-row flex-wrap items-center justify-between gap-x-2">
-                  <Text className={detail}>{comparison.postedCount.toLocaleString()} posted · {comparison.pendingCount.toLocaleString()} pending</Text>
+                  <Text accessibilityLiveRegion="polite" className={detail}>
+                    {comparison.postedCount.toLocaleString()} posted · {comparison.pendingCount.toLocaleString()} pending
+                    {excludedCount ? ` · ${excludedCount.toLocaleString()} ${excludedCount === 1 ? 'duplicate' : 'duplicates'} excluded` : ''}
+                  </Text>
                   <Pressable accessibilityRole="button" aria-expanded={expanded} accessibilityState={{ expanded }}
                     onPress={() => setExpanded(!expanded)} className={`min-h-11 justify-center rounded-lg px-1 ${focus}`}>
                     <Text className="text-sm font-semibold text-mint-800 dark:text-mint-200">{expanded ? 'Hide details' : 'What counts?'}</Text>
                   </Pressable>
                 </View>
+                {exclusions.invalidated ? <Text accessibilityLiveRegion="polite" className={detail}>
+                  A previously excluded entry changed or was removed. Review the current activity before excluding it again.
+                </Text> : null}
                 {expanded ? <Text className={detail}>
                   Both dates count. Posted transfers and hidden entries count on this account. A split counts once at its full amount.
+                  Use the Hidden filter to review possible duplicates. Each confirmed exclusion applies to this comparison.
                   Pending and removed entries are excluded. The difference is your statement closing amount minus the expected closing amount.
                 </Text> : null}
               </>
@@ -305,26 +341,45 @@ function StatementReview({ account, accounts, viewerId }: {
               <Button label="Clear filters" variant="ghost" className="self-start"
                 onPress={() => { resetFilters(); searchInput.current?.focus(); }} />
             ) : null}
-            {visible.slice(0, shown).map((row) => (
-              <Pressable key={row.id} accessibilityRole="button" accessibilityHint="Opens transaction details"
-                onPress={(event) => {
-                  setRefreshing(true);
-                  openModal({ pathname: '/transaction/[id]', params: { id: row.id } }, event.currentTarget, () => searchInput.current);
-                }}
-                className={`min-h-12 flex-row flex-wrap items-start justify-between gap-x-3 gap-y-1 rounded-lg border border-ink-200 px-3 py-2.5 hover:bg-ink-50 dark:border-ink-700 dark:hover:bg-ink-800 ${focus}`}>
-                <View className="min-w-0 max-w-full grow basis-[150px] gap-0.5">
-                  <Text className="font-semibold text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">{row.description}</Text>
-                  <Text className={detail}>
-                    {[formatFullDate(row.date), row.is_pending ? 'Pending' : 'Posted', row.is_hidden ? 'Hidden' : null,
-                      row.has_splits ? 'Split total' : null, row.transfer_pair_id ? 'Linked transfer' : null,
-                      row.currency !== currency ? 'Other currency' : null].filter(Boolean).join(' · ')}
-                  </Text>
+            {visible.slice(0, shown).map((row) => {
+              const excluded = isStatementDuplicateExcluded(row, exclusions.revisions);
+              return (
+                <View key={row.id} className="gap-1 rounded-lg border border-ink-200 dark:border-ink-700">
+                  <Pressable accessibilityRole="button" accessibilityHint="Opens transaction details"
+                    onPress={(event) => {
+                      setDuplicateReview(null);
+                      setRefreshing(true);
+                      openModal({ pathname: '/transaction/[id]', params: { id: row.id } }, event.currentTarget, () => searchInput.current);
+                    }}
+                    className={`min-h-12 flex-row flex-wrap items-start justify-between gap-x-3 gap-y-1 rounded-lg px-3 py-2.5 hover:bg-ink-50 dark:hover:bg-ink-800 ${focus}`}>
+                    <View className="min-w-0 max-w-full grow basis-[150px] gap-0.5">
+                      <Text className="font-semibold text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">{row.description}</Text>
+                      <Text className={detail}>
+                        {[formatFullDate(row.date), row.is_pending ? 'Pending' : 'Posted', row.is_hidden ? 'Hidden' : null,
+                          excluded ? 'Duplicate excluded from comparison' : null, row.has_splits ? 'Split total' : null,
+                          row.transfer_pair_id ? 'Linked transfer' : null,
+                          row.currency !== currency ? 'Other currency' : null].filter(Boolean).join(' · ')}
+                      </Text>
+                    </View>
+                    <Text className="min-w-0 max-w-full font-semibold tabular-nums text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">
+                      {formatStatementCents(statementMovementCents(row.amount_cents, isAsset), row.currency, true)}
+                    </Text>
+                  </Pressable>
+                  {canExcludeStatementDuplicate(row) ? <View className="items-start gap-1 px-3 pb-2">
+                    {excluded ? <Button label="Undo duplicate exclusion" variant="ghost" disabled={checking || !today}
+                      accessibilityHint={`Includes the ${row.description} entry in this comparison again.`} onPress={() => undoDuplicate(row)} />
+                      : duplicateReview === row ? <>
+                        <Text className={detail}>Exclude this entry only if you’ve checked your statement and confirmed it duplicates another entry. This choice applies to this comparison.</Text>
+                        <View className="flex-row flex-wrap gap-2">
+                          <Button label="Exclude this duplicate" variant="secondary" disabled={checking || !today} onPress={() => confirmDuplicate(row)} />
+                          <Button label="Keep counting it" variant="ghost" onPress={() => setDuplicateReview(null)} />
+                        </View>
+                      </> : <Button label="Review as duplicate" variant="ghost" disabled={checking || !today}
+                        accessibilityHint={`Review the ${row.description} entry for exclusion from this comparison.`} onPress={() => setDuplicateReview(row)} />}
+                  </View> : null}
                 </View>
-                <Text className="min-w-0 max-w-full font-semibold tabular-nums text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">
-                  {formatStatementCents(statementMovementCents(row.amount_cents, isAsset), row.currency, true)}
-                </Text>
-              </Pressable>
-            ))}
+              );
+            })}
             {shown < visible.length ? (
               <Button label="Show more transactions" variant="secondary" className="self-start" onPress={() => setShown((prior) => prior + PAGE_SIZE)} />
             ) : null}

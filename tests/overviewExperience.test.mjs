@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import test from 'node:test';
 import { QueryClient, QueryObserver } from '@tanstack/react-query';
-import { act, createElement, useId } from 'react';
+import { Activity, act, createElement, useId } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
 import { mountDomFixture } from './support/mountDomFixture.mjs';
@@ -736,6 +736,8 @@ test('first-account setup keeps manual and budget actions available while bank a
   let bankQuery;
   const requests = [];
   const client = {};
+  const sessionScope = {};
+  const draftScope = {};
   let exchangeReview = null;
   const profileDraft = [];
   let draftSlot = 0;
@@ -758,10 +760,12 @@ test('first-account setup keeps manual and budget actions available while bank a
     react: { ...createRequire(import.meta.url)('react'), useState(initial) {
       const index = draftSlot++;
       if (!(index in profileDraft)) profileDraft[index] = initial;
-      return [profileDraft[index], (value) => { profileDraft[index] = value; }];
+      return [profileDraft[index], (value) => {
+        profileDraft[index] = typeof value === 'function' ? value(profileDraft[index]) : value;
+      }];
     } },
     '@mintea/core': { normalizePlaidPhoneNumber },
-    'expo-router': { useRouter: () => router },
+    'expo-router': { useRouter: () => router, useNavigation: () => router },
     'react-native': { Platform: { OS: 'web' }, Text: pass, View: pass, Pressable: ({ children, onPress, ref }) => {
       actions.set(children.props.children, onPress);
       if (ref) ref.current = { focus() {} };
@@ -773,6 +777,7 @@ test('first-account setup keeps manual and budget actions available while bank a
     './ui': { ...ui, Field: (props) => { phoneField = props; return props.label; } },
   });
   const { FirstBankAction } = loadOverview('FirstBankAction.tsx', {
+    react: { useMemo: () => draftScope },
     '@tanstack/react-query': { useQuery(options) {
       bankQuery = options;
       return { isFetchedAfterMount: true, refetch: () => { retries++; }, ...bankRead };
@@ -784,7 +789,8 @@ test('first-account setup keeps manual and budget actions available while bank a
       return request.promise;
     } },
     'expo-router': { useRouter: () => router }, 'react-native': { Text: pass, View: pass },
-    '../../lib/auth': { useAuth: () => ({ client, session: { user: { id: 'self' } } }) },
+    '../../lib/auth': { useAuth: () => ({ client, session: { user: { id: 'self' } }, queryViewer: 'self', sessionScope }) },
+    '../../lib/accountAccessBoundary': { useAccountAccess: () => ({ status: 'ready', monitor: { lastVerifiedHousehold: () => 'home' } }) },
     '../../lib/bankConnectionNavigation': { bankConnectionsHref, bankConnectionIntent: { clear: empty } },
     '../../lib/requestDeadline': deadlines,
     '../../lib/usePlaidConnect': { plaidExchangeReviewBusy: (review) => ['exchanging', 'recovering'].includes(review?.phase),
@@ -936,40 +942,55 @@ test('first-account setup keeps manual and budget actions available while bank a
   assert.match(renderLive(), /Review the interrupted link/);
 });
 
-test('first-account bank checks keep the focused manual and import buttons mounted', async (t) => {
+test('first-account bank checks keep setup controls and an open Plaid profile draft focused', async (t) => {
   const { root, document, visibleNodes } = mountDomFixture(t);
   const actions = ['Add manual account', 'Import statements'];
+  const presses = new Map();
+  const starts = [];
+  const navigation = { addListener(_event, callback) { this.blur = callback; return () => { delete this.blur; }; } };
   const Text = ({ children }) => createElement('span', null, children);
-  const Button = ({ label, ref, onPress }) => createElement('button', { ref, onClick: onPress }, label);
-  const views = { View: 'div', Text, Platform: { OS: 'web' }, Pressable: ({ children }) => createElement('button', null, children) };
-  const ui = { Button };
+  const Button = ({ label, ref, onPress, disabled, children }) => {
+    presses.set(label ?? children.props.children, onPress);
+    return createElement('button', { ref, onClick: onPress, disabled }, label ?? children);
+  };
+  const views = { View: 'div', Text, Platform: { OS: 'web' }, Pressable: Button };
+  let field;
+  const ui = { Button, Field: (props) => {
+    field = props;
+    return createElement('input', { 'aria-label': props.label, autoFocus: props.autoFocus });
+  } };
   let bankRead;
-  const usePlaidExchangeReview = () => ({ review: null });
+  let review = null;
+  let householdId = 'home';
+  let access = { status: 'ready', revision: 0, monitor: { lastVerifiedHousehold: () => householdId } };
+  let auth = { session: { user: { id: 'reader' } }, queryViewer: 'reader', sessionScope: {} };
+  const usePlaidExchangeReview = () => ({ review });
   const { LinkAccountButton } = loadOverview('../PlaidLink.web.tsx', {
     'react-native': views, './ui': ui,
-    '../lib/useWebPlaidFlow': { useWebPlaidFlow: () => ({ phase: 'idle' }) },
+    '../lib/useWebPlaidFlow': { useWebPlaidFlow: () => ({ phase: 'idle', start: (options) => starts.push(options) }) },
     './PlaidLinkFailure': { PlaidLinkFailure: empty, PlaidConnectionSaving: empty, PlaidStatementHelp: empty },
   });
   const { PlaidConnectOptions } = loadOverview('../PlaidConnectOptions.tsx', {
     'react-native': views, './ui': ui, './PlaidLink': { LinkAccountButton },
-    'expo-router': { useRouter: empty }, '@mintea/core': { normalizePlaidPhoneNumber },
+    'expo-router': { useRouter: empty, useNavigation: () => navigation }, '@mintea/core': { normalizePlaidPhoneNumber },
     '../lib/usePlaidConnect': { usePlaidExchangeReview }, '../lib/bankConnectionNavigation': {},
   });
   const { FirstBankAction } = loadOverview('FirstBankAction.tsx', {
     'react-native': views, '../ui': ui, '../PlaidConnectOptions': { PlaidConnectOptions },
     '@tanstack/react-query': { useQuery: () => bankRead },
     '@mintea/core': { queryKeys: { plaidItems: ['plaid-items'] } },
-    'expo-router': { useRouter: empty }, '../../lib/auth': { useAuth: () => ({ session: { user: { id: 'reader' } } }) },
+    'expo-router': { useRouter: empty }, '../../lib/auth': { useAuth: () => auth },
+    '../../lib/accountAccessBoundary': { useAccountAccess: () => access },
     '../../lib/bankConnectionNavigation': {}, '../../lib/requestDeadline': deadlines,
     '../../lib/usePlaidConnect': { usePlaidExchangeReview, plaidExchangeReviewBusy: () => false },
   });
   const button = (label) => visibleNodes().find(node => node.tagName === 'BUTTON' && node.textContent === label);
-  const render = async (read) => {
+  const render = async (read, mode = 'visible') => {
     bankRead = read;
-    await act(() => root.render(createElement(FirstBankAction, {
-      householdId: 'home',
+    await act(() => root.render(createElement(Activity, { mode }, createElement(FirstBankAction, {
+      householdId,
       setupActions: createElement('div', null, actions.map(label => createElement(Button, { label, key: label }))),
-    })));
+    }))));
   };
   const ready = { data: [], isSuccess: true, isFetchedAfterMount: true };
   await render({ ...ready, isFetching: true });
@@ -990,6 +1011,52 @@ test('first-account bank checks keep the focused manual and import buttons mount
     await render(status);
     assert.equal(document.activeElement, importer);
     assert.equal(button(actions[1]), importer);
+  }
+
+  const profile = 'Use a different Plaid profile';
+  const continueLabel = 'Continue with this number';
+  const phoneField = () => visibleNodes().find((node) => node.tagName === 'INPUT');
+  const press = (label) => act(() => presses.get(label)());
+  async function enterNumber() {
+    await press(profile);
+    assert.equal(field.value, '');
+    await act(() => field.onChangeText('(202) 555-0100'));
+  }
+
+  await enterNumber();
+  const phone = phoneField();
+  phone.focus();
+  await render({ ...ready, isFetching: true });
+  assert.equal(field.value, '(202) 555-0100');
+  assert.equal(phoneField(), phone);
+  assert.equal(document.activeElement, phone);
+  assert.equal(button(continueLabel).getAttribute('disabled'), '');
+  await press(continueLabel);
+  assert.deepEqual(starts, []);
+  await render(ready);
+  assert.equal(button(continueLabel).getAttribute('disabled'), null);
+  await press(continueLabel);
+  assert.deepEqual(starts.map(({ phoneNumber }) => phoneNumber), ['+12025550100']);
+  await press('Cancel');
+  assert.equal(document.activeElement, button(profile));
+
+  for (const retire of [
+    () => act(() => navigation.blur()),
+    () => render(ready, 'hidden'),
+    async () => { access = { ...access, status: 'checking' }; await render(ready); access = { ...access, status: 'ready' }; },
+    async () => { auth = { ...auth, sessionScope: {} }; await render(ready); },
+    async () => { auth = { ...auth, isSigningOut: true }; await render(ready); auth = { ...auth, isSigningOut: false }; },
+    async () => { auth = { ...auth, session: { user: { id: 'second' } }, queryViewer: 'second' }; await render(ready); },
+    async () => { householdId = 'second-home'; await render(ready); },
+    async () => { review = { phase: 'exchanging' }; await render(ready); review = null; },
+    () => render({ ...ready, data: [{ household_id: householdId, owner_user_id: auth.queryViewer }] }),
+    () => render({ data: [], isError: true }),
+  ]) {
+    await enterNumber();
+    await retire();
+    await render(ready);
+    assert.equal(phoneField(), undefined);
+    assert.equal(button(continueLabel), undefined);
   }
 });
 

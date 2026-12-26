@@ -2,10 +2,13 @@
 import { isDeepStrictEqual } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import project from './production-supabase.json' with { type: 'json' };
-import { assertRecoveryManifestsMatch, captureRecoveryManifest } from './release/recovery-manifest.mjs';
+import {
+  assertRecoveryManifestsMatch, captureRecoveryManifest, readRecoveryCoverage, readRecoverySnapshotState, RecoveryCoverageError,
+} from './release/recovery-manifest.mjs';
 import { assertCapturePaths, openRecoveryCopy, saveRecoveryCopy, saveRecoveryPrerequisites } from './release/recovery-archive.mjs';
 import {
-  assertIsolated, dumpSnapshot, isolatedDatabase, readSnapshot, restoreIsolated, sourceDatabase,
+  assertIsolated, checkRecoveryClients, dumpSnapshot, isolatedDatabase, readSnapshot, RecoveryPostgresError,
+  restoreIsolated, sourceDatabase,
 } from './release/recovery-postgres.mjs';
 
 const archiveMetadataVersion = 3;
@@ -103,17 +106,26 @@ export async function readRecoveryRuntime(query) {
   return runtime;
 }
 
-async function snapshotDetails(query) {
+async function readSnapshotRuntime(query) {
   const runtime = await readRecoveryRuntime(query);
   if (runtime.gateway_hook !== (runtime.mfa_function_present ? 'mintea_mfa' : 'absent')) {
     throw gatewayMismatch();
   }
-  const manifest = await captureRecoveryManifest(query);
+  return runtime;
+}
+
+async function verifyGatewayHistory(query, runtime) {
   if (!runtime.mfa_function_present) {
     const [state] = await query(`select exists (select from supabase_migrations.schema_migrations
       where version = '20261221002900') as mfa_migration_applied`);
     if (state?.mfa_migration_applied !== false) throw gatewayMismatch();
   }
+}
+
+async function snapshotDetails(query) {
+  const runtime = await readSnapshotRuntime(query);
+  const manifest = await captureRecoveryManifest(query);
+  await verifyGatewayHistory(query, runtime);
   return { manifest, runtime };
 }
 
@@ -198,14 +210,51 @@ export function compareRecoveryState(expected, actual) {
   assertRecoveryManifestsMatch(expected.manifest, actual.manifest);
 }
 
+async function exportPrimarySnapshot(query) {
+  const [snapshot] = await query(`select pg_export_snapshot() as id, not pg_is_in_recovery() as primary_server,
+    to_char(transaction_timestamp() at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as captured`);
+  if (snapshot?.primary_server !== true) throw new RecoveryDiagnostic('Expected the approved primary database.');
+  if (typeof snapshot.id !== 'string' || !snapshot.id) throw new RecoveryDiagnostic('Could not verify the exported recovery snapshot.');
+  return snapshot;
+}
+
+export async function checkRecoverySource(source) {
+  checkRecoveryClients(source);
+  let stage = 'export';
+  try {
+    await readSnapshot(source, async query => {
+      const { id } = await exportPrimarySnapshot(query);
+      const [backend, , snapshot] = await readRecoverySnapshotState(query);
+      stage = 'import';
+      await readSnapshot(source, async imported => {
+        const [otherBackend, , otherSnapshot] = await readRecoverySnapshotState(imported);
+        if (otherBackend === backend || otherSnapshot !== snapshot) {
+          throw new RecoveryDiagnostic('A separate read-only session could not verify the exported recovery snapshot.');
+        }
+        stage = 'coverage';
+        const runtime = await readSnapshotRuntime(imported);
+        await readRecoveryCoverage(imported);
+        await verifyGatewayHistory(imported, runtime);
+      }, { importSnapshot: id });
+    });
+  } catch (error) {
+    if (error instanceof RecoveryDiagnostic || error instanceof RecoveryCoverageError || error instanceof RecoveryPostgresError) {
+      throw error;
+    }
+    throw new RecoveryDiagnostic({
+      export: 'Could not open the approved PostgreSQL connection and export a read-only snapshot. Check network, TLS and role authentication.',
+      import: 'Could not import the snapshot in a second read-only connection. Verify session pooling and connection capacity.',
+      coverage: 'Could not verify the source catalog and Storage coverage using the approved recovery reader.',
+    }[stage]);
+  }
+}
+
 export async function captureDatabase(source, paths) {
   assertCapturePaths(paths);
   let dump;
   try {
     const metadata = await readSnapshot(source, async query => {
-      const [snapshot] = await query(`select pg_export_snapshot() as id, not pg_is_in_recovery() as primary_server,
-        to_char(transaction_timestamp() at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as captured`);
-      if (snapshot?.primary_server !== true) throw new Error('Expected the approved primary database.');
+      const snapshot = await exportPrimarySnapshot(query);
       const details = await snapshotDetails(query);
       dump = await dumpSnapshot(source, snapshot.id, details.manifest.schemas);
       // Sequences do not participate in snapshot isolation. Read them again after the copy.
@@ -239,6 +288,10 @@ export async function verifyDatabase(target, expected, local) {
 
 export async function runRecovery(operation, env, signal) {
   signal?.throwIfAborted();
+  if (operation === 'check-source') {
+    await checkRecoverySource(sourceDatabase(env, signal));
+    return 'Source checks passed. PostgreSQL 17 clients are available, a second read-only session imported the snapshot, covered tables and sequences allow unfiltered reads, and the Storage object catalog is empty. No archive was created.';
+  }
   const paths = { keyPath: env.MINTEA_RECOVERY_KEY_FILE, file: env.MINTEA_RECOVERY_ARCHIVE };
   if (operation === 'capture') {
     const captured = await captureDatabase(sourceDatabase(env, signal), paths);
@@ -265,6 +318,7 @@ export async function runRecovery(operation, env, signal) {
     const target = local ? isolatedDatabase(env, signal) : sourceDatabase(env, signal);
     const checkRuntime = async query => assertRuntimeReady(metadata.runtime, await readRecoveryRuntime(query));
     if (operation === 'check-local') {
+      checkRecoveryClients(target);
       await readSnapshot(target, async query => {
         await assertIsolated(query, target, true);
         await checkRuntime(query);
@@ -288,7 +342,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     console.log(await runRecovery(process.argv[2], process.env, controller.signal));
   } catch (error) {
     // Filesystem errors, SQL diagnostics and pg_dump output may all contain private information.
-    console.error(error instanceof RecoveryDiagnostic ? error.message
+    const safe = error instanceof RecoveryDiagnostic || error instanceof RecoveryCoverageError || error instanceof RecoveryPostgresError;
+    console.error(safe ? error.message
       : 'Recovery check incomplete. Review private configuration, permissions, tool versions and snapshot coverage locally.');
     process.exitCode = 1;
   }

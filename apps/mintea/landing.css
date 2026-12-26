@@ -414,9 +414,12 @@
   .mt-options[data-story=bills]::before { transform: translateX(calc(100% + 2px)); }
   .mt-options[data-story=goal]::before { transform: translateX(calc(200% + 4px)); }
 }
-.mt-story-details, .mt-example { display: grid; grid-template-columns: minmax(0, 1fr); }
-.mt-story-details > div, .mt-example-page { grid-area: 1 / 1; min-width: 0; }
-.mt-story-details > [aria-hidden=true], .mt-example-page[aria-hidden=true] { visibility: hidden; pointer-events: none; }
+.mt-story-details, .mt-story-description, .mt-example { display: grid; grid-template-columns: minmax(0, 1fr); }
+.mt-story-details > div, .mt-story-description > p, .mt-example-page { grid-area: 1 / 1; min-width: 0; }
+.mt-story-details > [aria-hidden=true], .mt-story-description > [aria-hidden=true], .mt-example-page[aria-hidden=true] {
+  visibility: hidden;
+  pointer-events: none;
+}
 .mt-example-page { display: flex; flex-direction: column; }
 .mt-example-page .mt-bars, .mt-example-page .mt-bill-list {
   display: flex;

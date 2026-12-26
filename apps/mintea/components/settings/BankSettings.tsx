@@ -22,6 +22,7 @@ import { Button, Card, Divider, ErrorNotice, Field, Skeleton } from '../ui';
 import { PlaidConnectOptions, PlaidConnectionFeedback } from '../PlaidConnectOptions';
 import { LinkAccountButton } from '../PlaidLink';
 import { BankCoverageRequest, SimplefinBankOption, statementAccountGuidance } from '../PlaidLinkFailure';
+import { SimplefinConnection } from '../SimplefinConnection';
 import { ConnectionDetail } from '../ConnectionHealth';
 import { RefreshFeedback, useAccountRefresh } from '../AccountRefresh';
 import { SettingsDisclosure, SettingsHeading, type SettingsPanelProps } from './SettingsLinks';
@@ -478,6 +479,9 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
   const canSync = verifiedStatus && !!visibleItems?.some((item) => item.owner_user_id === userId && !pendingModes.has(item.id));
   const listUnavailable = items.isError || items.isPaused;
   const verifiedHousehold = householdId && !profile.isPaused && !profile.isPlaceholderData;
+  // Status and removal of an existing Bridge grant are independent of a
+  // Plaid review. Keep setup, preview and the import handoff separate.
+  const canManageBridge = !!verifiedHousehold && focused && !busy && !exchangeBusy;
   const independentImport = !exchangeReview && (topic !== 'connections' || (listUnavailable && verifiedHousehold && !checkingExchange));
   const canImport = !busy && !exchangeBusy &&
     (independentImport || (settled && items.isFetchedAfterMount));
@@ -589,8 +593,14 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
         <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">{statementAccountGuidance}</Text>
         <Button ref={importButton} label="Import statements" variant="secondary" disabled={!canImport}
           onPress={() => importStatement(importButton.current)} />
-        <SimplefinBankOption ref={simplefinButton} allowManagement disabled={!canImport || !!exchangeReview || !!checkingExchange}
-          onPress={() => importStatement(simplefinButton.current, simplefinImportHref)} />
+        {exchangeReview ? (
+          <SimplefinConnection key={JSON.stringify([userId, householdId])} managementOnly disabled={!canManageBridge}
+            isAccessCurrent={() => canManageBridge && navigation.isFocused() && isCurrentSession()}
+            destinations={{ state: 'ready', currencies: [] }} onChoose={() => false} />
+        ) : (
+          <SimplefinBankOption ref={simplefinButton} allowManagement disabled={!canImport || !!checkingExchange}
+            onPress={() => importStatement(simplefinButton.current, simplefinImportHref)} />
+        )}
         <BankCoverageRequest />
       </Card>
     </View>

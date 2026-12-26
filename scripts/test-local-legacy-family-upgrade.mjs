@@ -257,7 +257,7 @@ function storageDigests(files) {
 }
 
 async function rehearseOperatorCopy({ psql, source, target, temporary, env, signal }) {
-  const { captureDatabase, runRecovery, verifyDatabase } = await import('./recovery-archive.mjs');
+  const { captureDatabase, checkRecoverySource, runRecovery, verifyDatabase } = await import('./recovery-archive.mjs');
   const { isolatedDatabase } = await import('./release/recovery-postgres.mjs');
   const { openRecoveryCopy } = await import('./release/recovery-archive.mjs');
   const keyDirectory = join(temporary, 'keys');
@@ -278,6 +278,7 @@ async function rehearseOperatorCopy({ psql, source, target, temporary, env, sign
     select n, gen_random_bytes(1024) as padding from generate_series(1, 1280) as n;`);
   const reader = isolatedDatabase({ ...rehearsal, MINTEA_RECOVERY_LOCAL_SOCKET: source.directory }, signal);
   reader.env.PGDATABASE = 'postgres';
+  await checkRecoverySource(reader);
   await captureDatabase(reader, paths);
   const { metadata, dump } = openRecoveryCopy(paths);
   assert.ok(dump.length > 1024 * 1024);

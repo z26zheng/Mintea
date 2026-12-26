@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { useRouter } from 'expo-router';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useNavigation, useRouter } from 'expo-router';
 import { Platform, Pressable, Text, View } from 'react-native';
 import { normalizePlaidPhoneNumber } from '@mintea/core';
 
@@ -31,28 +31,38 @@ export function PlaidConnectOptions({
   /** The Accounts card already shows manual entry and CSV next to this control. */
   hasManualActions?: boolean;
   statementHelp?: boolean;
-  firstSetup?: { actions: ReactNode; fitContent: boolean; bankStatus?: ReactNode };
+  firstSetup?: { actions: ReactNode; fitContent: boolean; bankStatus?: ReactNode; alternateProfileScope: object | undefined };
 }) {
   const alternatives = firstSetup ? firstBankAlternatives : hasManualActions ? undefined : bankAlternatives;
-  const [showDifferentAccount, setShowDifferentAccount] = useState(false);
-  const [phoneNumber, setPhoneNumber] = useState('');
+  const navigation = useNavigation();
+  const [profileDraft, setProfileDraft] = useState<{ scope: object | undefined; phoneNumber: string } | null>(null);
   const { review } = usePlaidExchangeReview();
-  const needsReview = !!review && (!!firstSetup || review.phase !== 'exchanging');
-  const canChooseProfile = !needsReview && firstSetup?.bankStatus === undefined;
+  const scope = firstSetup?.alternateProfileScope;
+  const canKeepDraft = !review && (!firstSetup || scope !== undefined);
+  const canChooseProfile = canKeepDraft && firstSetup?.bankStatus === undefined;
+  const draft = canKeepDraft && profileDraft?.scope === scope ? profileDraft : null;
+  const hasDraft = draft !== null;
+  const phoneNumber = draft?.phoneNumber ?? '';
   const differentAccountButton = useRef<View>(null);
+  const profileArea = useRef<View>(null);
   const returnFocus = useRef(false);
   useEffect(() => {
-    if (!showDifferentAccount && returnFocus.current) {
+    if (!hasDraft && returnFocus.current) {
       returnFocus.current = false;
-      differentAccountButton.current?.focus();
+      (differentAccountButton.current ?? profileArea.current)?.focus();
     }
-  }, [showDifferentAccount]);
-  useEffect(() => {
-    if (canChooseProfile) return;
+  }, [hasDraft]);
+  useLayoutEffect(() => {
+    if (!profileDraft || hasDraft) return;
     returnFocus.current = false;
-    setShowDifferentAccount(false);
-    setPhoneNumber('');
-  }, [canChooseProfile]);
+    setProfileDraft(null);
+  }, [hasDraft, profileDraft]);
+  useLayoutEffect(() => {
+    const clearDraft = () => { returnFocus.current = false; setProfileDraft(null); };
+    const unsubscribe = navigation.addListener('blur', clearDraft);
+    // Hidden account access and lock scenes disconnect layout effects.
+    return () => { unsubscribe(); clearDraft(); };
+  }, [navigation]);
 
   const normalizedPhoneNumber = normalizePlaidPhoneNumber(phoneNumber);
   const phoneError =
@@ -60,19 +70,17 @@ export function PlaidConnectOptions({
       ? 'Enter a valid phone number. Include + and the country code outside the US or Canada.'
       : undefined;
 
-  const closeDifferentAccount = () => {
-    setShowDifferentAccount(false);
-    setPhoneNumber('');
-  };
+  const closeDifferentAccount = () => setProfileDraft(null);
 
   return (
-    <View className={firstSetup ? 'min-w-0 gap-1' : 'min-w-0 gap-3'}>
+    <View ref={profileArea} tabIndex={Platform.OS === 'web' ? -1 : undefined}
+      className={firstSetup ? 'min-w-0 gap-1' : 'min-w-0 gap-3'}>
       <LinkAccountButton label={primaryLabel} variant={primaryVariant} alternatives={alternatives}
         beforeLink={firstSetup?.actions} bankStatus={firstSetup?.bankStatus} fitContent={firstSetup?.fitContent}
         description={firstSetup ? 'Optional. Read-only sync of balances and transactions.' : undefined}
-        statementHelp={statementHelp && !showDifferentAccount} hasStatementImport={hasManualActions} />
+        statementHelp={statementHelp && !hasDraft} hasStatementImport={hasManualActions} />
 
-      {!canChooseProfile ? null : showDifferentAccount ? (
+      {draft ? (
         <View className="rounded-2xl border border-ink-200 dark:border-ink-800 bg-ink-50 dark:bg-ink-950 p-4 gap-3">
           <View>
             <Text className="text-base font-semibold text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">
@@ -89,7 +97,8 @@ export function PlaidConnectOptions({
             label="Plaid phone number"
             value={phoneNumber}
             autoFocus={Platform.OS === 'web'}
-            onChangeText={setPhoneNumber}
+            onChangeText={(value) => setProfileDraft((current) => current && current.scope === draft.scope
+              ? { ...current, phoneNumber: value } : current)}
             autoComplete="tel"
             keyboardType="phone-pad"
             textContentType="telephoneNumber"
@@ -100,7 +109,7 @@ export function PlaidConnectOptions({
           <LinkAccountButton
             label="Continue with this number"
             phoneNumber={normalizedPhoneNumber ?? undefined}
-            disabled={!normalizedPhoneNumber}
+            disabled={!canChooseProfile || !normalizedPhoneNumber}
             onLinked={closeDifferentAccount}
             alternatives={alternatives}
             statementHelp={statementHelp} hasStatementImport={hasManualActions || Boolean(firstSetup?.actions)}
@@ -116,10 +125,10 @@ export function PlaidConnectOptions({
             </Text>
           </Pressable>
         </View>
-      ) : (
+      ) : canChooseProfile ? (
         <Pressable
           ref={differentAccountButton}
-          onPress={() => setShowDifferentAccount(true)}
+          onPress={() => setProfileDraft({ scope, phoneNumber: '' })}
           accessibilityRole="button"
           aria-expanded={false}
           accessibilityState={{ expanded: false }}
@@ -129,7 +138,7 @@ export function PlaidConnectOptions({
             {firstSetup ? 'Use a different Plaid profile' : 'Connect to a different Plaid account'}
           </Text>
         </Pressable>
-      )}
+      ) : null}
     </View>
   );
 }

@@ -219,7 +219,7 @@ function harness(invoke, acceptsChoice = () => true) {
       visit(node.props.children);
     }
     visit(ui.statement ? jsx(exports.SimplefinStatementActions, ui.statement) :
-      jsx(exports.SimplefinConnection, { disabled: false, onChoose: (selected, snapshot) => {
+      jsx(exports.SimplefinConnection, { disabled: false, managementOnly: ui.managementOnly, onChoose: (selected, snapshot) => {
         if (!acceptsChoice()) return false;
         ui.chosen.push(selected);
         ui.chosenSnapshot = snapshot;
@@ -368,6 +368,37 @@ test('management-only builds direct unconfirmed setup to provider revocation', a
     assert.equal(app.ui.field, undefined);
     assert.equal(app.ui.checkbox, undefined);
     assert.deepEqual(app.ui.links, []);
+  }
+});
+
+test('managing Bridge access during a Plaid review can check and forget, never claim or preview', async () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const calls = [];
+    const app = harness(async (_name, { body }) => {
+      calls.push(body.action);
+      if (body.action === 'forget') return ok({ ...status, connectionId: null });
+      return ok(status);
+    });
+    Object.assign(app.ui, { platform, managementOnly: true, nativeSimplefin: true });
+    app.render();
+    assert.deepEqual(calls, []);
+    app.press('Manage SimpleFIN connection');
+    app.render();
+    await app.settle();
+    assert.deepEqual(calls, ['status']);
+    assert.match(app.ui.text.join(' '), /saved SimpleFIN connection in this household/);
+    assert.doesNotMatch(app.ui.text.join(' '), /same Mintea account in a browser/);
+    assert.equal(app.ui.buttons.has('Preview transactions'), false);
+    app.press('Forget SimpleFIN connection');
+    app.render();
+    assert.deepEqual(calls, ['status']);
+    app.press('Forget connection');
+    await app.settle();
+    assert.deepEqual(calls, ['status', 'forget']);
+    assert.equal(app.ui.field, undefined);
+    assert.equal(app.ui.buttons.has('Connect SimpleFIN'), false);
+    assert.equal(app.ui.buttons.has('Preview transactions'), false);
+    assert.match(app.ui.text.join(' '), /Mintea forgot the connection/);
   }
 });
 

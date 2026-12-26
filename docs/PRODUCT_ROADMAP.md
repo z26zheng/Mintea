@@ -26,6 +26,13 @@ that web address. If you also signed in at another address, sign out there
 separately. If the browser stalls at **Opening Google…**, choose
 **Cancel sign-in** to return to the sign-in form.
 
+**Does recording an expense change the balance I typed?** A manual
+balance is the amount you last checked with your bank. Adding a purchase
+updates Activity, cash flow and eligible budget totals. If your balance
+already includes that purchase, leave it as it is. To record a new
+balance, choose **Review balance** after saving or open the account in
+**Accounts**. [First account check](PRODUCT_REVIEW.md#current-release-candidate)
+
 **What happens to plans on my phone when I delete my account?** The
 default is to clear saved copies on this phone after Mintea confirms
 account deletion. If the reply is lost, those copies can remain. Turn on
@@ -130,6 +137,14 @@ choose **Add manual account**. Check the suggested type and currency,
 name the account and enter its opening balance. Back in Import, select
 the new account and confirm the destination. Changing files requires
 a new confirmation. [Statement guide](roadmap/P8-connectivity.md#review-a-bank-statement)
+
+**Why does a hidden entry count on my statement?** A hidden fee still
+affects your bank balance. When comparing a manual account, open
+**Hidden** and check the posted entry against the statement. If you
+find a duplicate, choose **Review as duplicate** and then **Exclude this
+duplicate**. **Undo duplicate exclusion** counts it again. This only
+changes the current comparison. Refreshing drops an exclusion if the
+entry changed or disappeared. The ledger and saved balance stay intact.
 
 **Have I recorded this deposit already?** Review the due contribution.
 Mintea checks the last 24 hours for an active deposit of the same amount,

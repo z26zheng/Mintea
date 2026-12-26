@@ -556,6 +556,21 @@ test('after a lost connect response a verified tester can check status without r
   assert.deepEqual(screen.requests.map(({ action }) => action), ['status', 'connect', 'status', 'status']);
 });
 
+test('losing test access during connection keeps a neutral status retry visible without revealing test actions', async () => {
+  const off = reportStatus({ phase: 'off', mode: null });
+  const screen = await testReportWorkspace([reportStatus(reportMode), lostReply, off, off]);
+  await screen.press('Button', 'Review test access');
+  screen.query('CreditOptions', 'Test bureau').change('Equifax');
+  await screen.press('Pressable', 'checkbox');
+  await screen.press('Button', 'Start simulation');
+  assert.equal(screen.query('Text', 'Optional test reports are unavailable right now.').accessibilityRole, 'alert');
+  assert.equal(screen.query('Button', 'Review test access'), undefined);
+  assert.equal(screen.query('Button', 'Start simulation'), undefined);
+  await screen.press('Button', 'Retry test report access');
+  assert.equal(screen.render(), null);
+  assert.deepEqual(screen.requests.map(({ action }) => action), ['status', 'connect', 'status', 'status']);
+});
+
 test('changing from the simulator to Sandbox requires fresh consent before the verification text', async () => {
   const sandbox = { phase: 'off', mode: 'spinwheel-sandbox' };
   const verifying = { ...sandbox, phase: 'verification', id: 'fictional-session',
@@ -603,6 +618,30 @@ test('a failed cleanup check keeps withdrawal available and a lost reply can sti
   assert.deepEqual(screen.requests.map(({ action, id }) => [action, id ?? null]), [
     ['status', null], ['revoke', close.id], ['status', null], ['revoke', close.id], ['status', null],
   ]);
+});
+
+test('pending cleanup remains visible and blocks report actions until status confirms removal', async () => {
+  const verified = { phase: 'verified', mode: 'simulator', id: 'fictional-session',
+    bureau: 'Equifax', expiresAt: '2099-01-01T00:15:00Z' };
+  const screen = await testReportWorkspace([
+    reportStatus(verified), { data: { closing: true } }, reportStatus(verified),
+    reportStatus({ phase: 'off', mode: null }),
+  ]);
+  await screen.press('Button', 'Revoke and close test access');
+  const pending = () => findProps(screen.render(), el => el.type === 'Text' && el.props.role === 'status' &&
+    String(el.props.children).includes('Provider cleanup is still pending'));
+  const removed = () => screen.query('Text', 'Report access revoked and the temporary connection removed.');
+  assert.ok(pending());
+  assert.ok(screen.query('Button', 'Finish cleanup'));
+  assert.equal(removed(), undefined);
+  assert.equal(screen.query('Button', 'Request one Equifax test report'), undefined);
+  await screen.press('Button', 'Refresh session status');
+  assert.ok(pending());
+  assert.equal(screen.query('Button', 'Request one Equifax test report'), undefined);
+  await screen.press('Button', 'Refresh session status');
+  assert.ok(removed());
+  assert.equal(pending(), undefined);
+  assert.deepEqual(screen.requests.map(({ action }) => action), ['status', 'revoke', 'status', 'status']);
 });
 
 test('a verified test file is hidden after a failed status refresh while withdrawal remains available', async () => {
@@ -665,7 +704,7 @@ test('an available provider file separates its timestamp from an older score and
   assert.ok(screen.query('Text', 'Provider file updated 2026-12-24'));
   assert.ok(screen.query('Text', 'VantageScore 4.0 · Score as of 2026-11-29'));
   assert.ok(screen.query('Text', 'Spinwheel made this file available under your existing test request. The file may contain older credit information.'));
-  assert.ok(screen.query('Text', 'The PDF contains the full file available under this request. It may reflect a later provider update. Any saved copy remains after this session closes.'));
+  assert.ok(screen.query('Text', 'Spinwheel supplies the latest PDF for this test user. Check the bureau and date in the file. Any saved copy remains after this session closes.'));
   assert.equal(screen.query('Button', 'Request one Equifax test report'), undefined);
 
   await screen.press('Button', 'Save available test PDF');
@@ -1229,7 +1268,7 @@ test('a score selected with Today just before the first midnight check stays in 
   route.reader.journal = { ...initial, today: '2026-12-25' };
   const date = score.query('DateInput', 'Score date');
   assert.equal(date.today, '2026-12-24');
-  date.onChange(date.today);
+  date.onChooseToday(date.today);
   assert.equal(route.reads.length, 1);
   await score.press('Button', 'Save score');
 
@@ -1245,7 +1284,7 @@ test('a score selected with Today just before the first midnight check stays in 
   await new Promise(setImmediate);
   assert.equal(route.scores().journal.today, '2026-12-25');
   assert.deepEqual(route.scores().restored, { kind: 'score', original: null,
-    fields: { bureau: 'Experian', model: 'FICO_SCORE_8', date: '2026-12-24', score: '735' } });
+    fields: { bureau: 'Experian', model: 'FICO_SCORE_8', date: '2026-12-24', score: '735', usesToday: true } });
   assert.deepEqual(route.writes, []);
 });
 
@@ -1256,9 +1295,42 @@ test('a historical score saves the selected date when the reporting day rolls ov
   const commit = route.scores().commit;
   t.mock.timers.tick(11_000);
   route.reader.journal = { ...initial, today: '2026-12-25' };
-  await commit({ action: 'save', input: { score: 735, asOf: '2026-12-22', bureau: 'Experian', model: 'FICO_SCORE_8' }, original: null });
+  await commit({ action: 'save', input: { score: 735, asOf: '2026-12-24', bureau: 'Experian', model: 'FICO_SCORE_8' }, original: null });
   assert.deepEqual(route.writes, [['save_credit_entry', { p_viewer: 'reader', p_bureau: 'Experian', p_model: 'FICO_SCORE_8',
-    p_score: 735, p_as_of: '2026-12-22', p_id: null, p_revision: null }]]);
+    p_score: 735, p_as_of: '2026-12-24', p_id: null, p_revision: null }]]);
+});
+
+test('Today rechecks the server during the polling backoff while the same explicit date can still be saved', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: Date.parse('2026-12-24T23:59:50Z') });
+  const route = await creditRoute({ timezone: 'UTC' });
+  t.after(route.close);
+  route.render();
+  t.mock.timers.tick(30_000);
+  await new Promise(setImmediate);
+  assert.equal(route.reads.length, 2);
+  assert.equal(route.scores().journal.today, '2026-12-24');
+  assert.equal(route.scores().refreshNeeded, null);
+
+  const form = workspace();
+  Object.assign(form.props, route.scores());
+  await form.press('Pressable', 'Add a score');
+  form.query('CreditOptions', 'Credit bureau').change('Experian');
+  form.query('CreditOptions', 'Scoring model').change('FICO_SCORE_8');
+  form.query('Field', 'Credit score').onChangeText('736');
+  const date = form.query('DateInput', 'Score date');
+  date.onChooseToday(date.today);
+  route.reader.journal = { ...initial, today: '2026-12-25' };
+
+  await form.press('Button', 'Save score');
+  assert.equal(route.reads.length, 3);
+  assert.deepEqual(route.writes, []);
+  assert.equal(form.query('DateInput', 'Score date').value, '2026-12-24');
+  await form.press('Button', 'Check latest');
+  Object.assign(form.props, route.scores());
+  form.query('DateInput', 'Score date').onChange('2026-12-24');
+  await form.press('Button', 'Save score');
+  assert.deepEqual(route.writes, [['save_credit_entry', { p_viewer: 'reader', p_bureau: 'Experian', p_model: 'FICO_SCORE_8',
+    p_score: 736, p_as_of: '2026-12-24', p_id: null, p_revision: null }]]);
 });
 
 test('a report review using the previous Today requires confirmation after checking the new day', async (t) => {

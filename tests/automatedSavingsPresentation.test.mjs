@@ -120,7 +120,8 @@ function harness(file, width, fontScale, options = {}) {
     visit(exports[component](props));
     commit?.();
     return (type, label) => elements.find((element) => element.type === type &&
-      (label === undefined || element.props.label === label || element.props.accessibilityLabel === label || element.props.children === label));
+      (label instanceof RegExp ? label.test([element.props.children].flat().join('')) :
+        label === undefined || element.props.label === label || element.props.accessibilityLabel === label || element.props.children === label));
   };
   render.exports = exports;
   return render;
@@ -376,10 +377,12 @@ test('a visible owner goal checks for transfer changes while its dialogs are clo
   assert.equal(interval(), false);
   assert.equal(snapshot.refetchIntervalInBackground, false);
   data.rule = { ...rule, ready: false };
-  render();
-  assert.equal(interval(), false);
-  data.rule = rule;
-  render();
+  const nextAttempt = /Next scheduled attempt 2027-01-07/;
+  assert.equal(render()('Text', nextAttempt), undefined);
+  assert.equal(interval(), 30_000);
+  assert.equal(interval('error'), 30_000);
+  data.rule = { ...rule, ready: true };
+  assert.ok(render()('Text', nextAttempt));
   assert.equal(interval('pending'), false);
   assert.equal(interval(), 30_000);
   assert.equal(interval('error'), 30_000);
@@ -418,6 +421,46 @@ test('a visible owner goal checks for transfer changes while its dialogs are clo
   data.unresolvedTransfer = null;
   assert.equal(render()('Text', 'Provider review needed'), undefined);
   assert.equal(interval(), false);
+});
+
+test('a failed schedule refresh hides cached status and keeps history and a verified stop available', async () => {
+  const data = { rule, history: [] };
+  let status = 'success';
+  const requests = [];
+  const screen = harness('AutomatedSavings', 390, 1, {
+    data, snapshotStatus: () => status,
+    refetch: async () => { status = 'success'; data.rule = { ...rule, ready: false }; },
+    change: async (_client, _scope, reviewed, action) => {
+      requests.push([reviewed.id, reviewed.revision, action]);
+      return { ...reviewed, status: 'paused', revision: reviewed.revision + 1 };
+    },
+  });
+  const render = () => screen('AutomatedSavings', { goal: fixture, revision: 2, active: true, visible: true, disabled: false });
+  const nextAttempt = /Next scheduled attempt 2027-01-07/;
+  const activeSchedule = /Local simulation · Active|Active · Local simulation/;
+  assert.ok(render()('Text', nextAttempt));
+  status = 'error';
+  const stale = render();
+  assert.equal(stale('Text', nextAttempt), undefined);
+  assert.equal(stale('Text', activeSchedule), undefined);
+  assert.ok(stale('SavingsGoalAction', 'Transfer activity'));
+  stale('SavingsGoalAction', 'Manage transfers').props.onPress();
+  const manage = render();
+  assert.equal(manage('Text', activeSchedule), undefined);
+  assert.equal(manage('Button', 'Pause…').props.disabled, true);
+  assert.equal(manage('Button', 'Revoke…').props.disabled, true);
+  manage('ErrorNotice').props.onRetry();
+  await nextTurn();
+  const recovered = render();
+  assert.ok(recovered('Text', activeSchedule));
+  assert.equal(recovered('Text', nextAttempt), undefined);
+  assert.equal(recovered('Button', 'Pause…').props.disabled, false);
+  assert.equal(recovered('Button', 'Revoke…').props.disabled, false);
+  recovered('Button', 'Pause…').props.onPress();
+  render()('Button', 'Pause transfers').props.onPress();
+  await nextTurn();
+  assert.deepEqual(requests, [[rule.id, rule.revision, 'pause']]);
+  assert.ok(render()('Text', 'Future transfers paused.'));
 });
 
 test('replacement starts with editable prior settings and requires a new cap and checking choice', () => {

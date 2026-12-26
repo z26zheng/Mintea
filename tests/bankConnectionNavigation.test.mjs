@@ -112,8 +112,8 @@ function bankPanel() {
     '../PlaidConnectOptions': { PlaidConnectOptions: 'PlaidConnectOptions', PlaidConnectionFeedback: 'ConnectionFeedback' },
     '../PlaidLink': {}, '../PlaidLinkFailure': { BankCoverageRequest: 'BankCoverageRequest', SimplefinBankOption: 'SimplefinBankOption',
       statementAccountGuidance: 'Choose the matching account.' },
-    '../ConnectionHealth': {},
-    '../../lib/usePlaidConnect': { plaidExchangeReviewBusy: () => false,
+    '../ConnectionHealth': {}, '../SimplefinConnection': { SimplefinConnection: 'SimplefinConnection' },
+    '../../lib/usePlaidConnect': { plaidExchangeReviewBusy: (review) => ['exchanging', 'recovering'].includes(review?.phase),
       usePlaidExchangeReview: () => ({ review: data.exchangeReview, store: exchange }) },
     './SavedBankAuthorization': { SavedBankAuthorization: 'SavedBankAuthorization', bankConnectionSnapshot: JSON.stringify },
   };
@@ -137,6 +137,7 @@ function bankPanel() {
         if (child.type === 'View' && child.props.ref === targetRef) headingTarget = true;
         if (child.type === 'Button') buttons.set(child.props.label, child.props);
         if (child.type === 'SimplefinBankOption') buttons.set(simplefinAccessLabel, child.props);
+        if (child.type === 'SimplefinConnection') buttons.set('Manage SimpleFIN connection', child.props);
         visit(child.props.children);
       }
       visit(tree);
@@ -164,10 +165,36 @@ test('Bank settings opens the SimpleFIN status shortcut without overlooking an u
   shortcut.onPress();
   assert.deepEqual(panel.modals, []);
   panel.data.exchangeReview = pending;
-  const blocked = panel.render().buttons.get(simplefinAccessLabel);
-  assert.equal(blocked.disabled, true);
-  blocked.onPress();
+  const review = panel.render().buttons;
+  assert.equal(review.has(simplefinAccessLabel), false);
+  assert.equal(review.get('Manage SimpleFIN connection').managementOnly, true);
+  assert.equal(review.get('Manage SimpleFIN connection').disabled, false);
   assert.deepEqual(panel.modals, []);
+});
+
+test('an unresolved Plaid decision or unavailable item list still allows scoped Bridge management', () => {
+  for (const phase of ['pending', 'unconfirmed', 'saved', 'exchanging', 'recovering']) {
+    const panel = bankPanel();
+    panel.data.exchangeReview = panel.data.latestExchangeReview = { phase, differentBank: 'pending' };
+    panel.data.items = { isError: true, isSuccess: false };
+    const buttons = panel.render().buttons;
+    assert.equal(buttons.has(simplefinAccessLabel), false);
+    const management = buttons.get('Manage SimpleFIN connection');
+    const working = ['exchanging', 'recovering'].includes(phase);
+    assert.equal(management.disabled, working);
+    assert.equal(management.isAccessCurrent(), !working);
+    assert.equal(management.onChoose(), false);
+    assert.equal(management.onAddDestination, undefined);
+    panel.data.focused = false;
+    assert.equal(management.isAccessCurrent(), false);
+    panel.data.focused = true;
+    panel.data.profile.isPlaceholderData = true;
+    assert.equal(panel.render().buttons.get('Manage SimpleFIN connection').disabled, true);
+    panel.data.profile.isPlaceholderData = false;
+    panel.data.userId = 'another-reader';
+    assert.equal(panel.render().buttons.get('Manage SimpleFIN connection').disabled, true);
+    assert.deepEqual(panel.modals, []);
+  }
 });
 
 test('a verified bank handoff opens and targets the selected row after a pending read', () => {

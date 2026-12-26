@@ -402,6 +402,11 @@ On native builds with setup disabled, the bank settings offer **Manage
 SimpleFIN connection** for existing access. Free file imports work on both
 builds. Close Import to return to the bank setup screen.
 
+If Plaid needs a connection review, **Manage SimpleFIN connection** still
+lets the verified owner check a saved Bridge connection or forget it.
+This panel leaves the Plaid review open. It cannot start a new Bridge
+setup, request a preview or open Import while that review is unresolved.
+
 With approved test access, open **Import → Open SimpleFIN**. Wait for Mintea
 to check your household’s account list. If you have no accounts yet, you can
 connect, preview the source and add your first manual bank or credit card

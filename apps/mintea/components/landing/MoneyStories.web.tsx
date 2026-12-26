@@ -157,6 +157,8 @@ export function MoneyStories({ returnHref }: { returnHref?: string | undefined }
   }, [returnHref]);
   const [story, choose] = useState(restored?.story ?? stories[0]!);
   const [edits, change] = useState(() => restored?.edits ?? createSampleEdits());
+  const assigned = edits.assignments[samplePurchase.id] === 'Groceries';
+  const paidCount = edits.paid.length;
   return (
     <section className="mt-stories" id="features" tabIndex={-1} aria-labelledby="features-title">
       <div className="mt-shell mt-story-grid">
@@ -169,12 +171,23 @@ export function MoneyStories({ returnHref }: { returnHref?: string | undefined }
             ))}
           </div>
           <div className="mt-story-details" id="feature-detail" aria-live="polite" aria-atomic="true">
-            {stories.map(item => (
-              <div key={item.key} inert={item !== story} aria-hidden={item !== story}>
-                <h2 id={item === story ? 'features-title' : undefined}>{item.question}<br /><em>{item.emphasis}</em></h2>
-                <p>{item.body}</p>
-              </div>
-            ))}
+            {stories.map(item => {
+              const outcome = item.key === 'budget' ? `${samplePurchase.name} is in Groceries. Undo to restore the June budget.`
+                : item.key === 'bills' ? `${paidCount} of ${sampleBills.length} marked paid. Uncheck a bill to add it back to the total.`
+                  : null;
+              const showOutcome = item.key === 'budget' ? assigned : item.key === 'bills' && paidCount > 0;
+              return (
+                <div key={item.key} inert={item !== story} aria-hidden={item !== story}>
+                  <h2 id={item === story ? 'features-title' : undefined}>{item.question}<br /><em>{item.emphasis}</em></h2>
+                  {outcome ? (
+                    <div className="mt-story-description">
+                      <p aria-hidden={showOutcome}>{item.body}</p>
+                      <p aria-hidden={!showOutcome}>{outcome}</p>
+                    </div>
+                  ) : <p>{item.body}</p>}
+                </div>
+              );
+            })}
           </div>
         </div>
         <div className="mt-example-stage" id="feature-example">

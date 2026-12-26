@@ -89,6 +89,45 @@ recorded $3.77 for Groceries and $7.55 for Uncategorized against the
 original $11.32 purchase. Authentication and object storage were local
 substitutes. The test left the simulator's radios unchanged.
 
+On the same revision, the Android 16 Pixel 8 ARM64 emulator read the
+same three prices with the local API unavailable. The first save lost its
+reply. Two upload attempts with the same request left one receipt and
+one matching stored image. The approval, withdrawal and reapproval
+steps enabled, disabled and enabled **Save split** respectively.
+PostgreSQL held the same $3.77 and $7.55 allocations.
+
+At `8a6f080e`, Chrome showed $868.32 left in planned categories.
+Assigning the $86.42 purchase to Groceries reduced that to $781.90.
+Undo restored $868.32. Changing
+monthly savings from $400 to $800 moved the goal estimate from October
+31 to August 31. Paying one bill reduced the amount due from $1,935.98
+to $1,920.99 and Undo restored it. At phone width the header obscured
+the June 8 chart reading after selection. Check the date and $72,694.10
+balance together after opening the second page of chart values.
+
+At `ee6a7bd1` in Chrome, the same 320-pixel chart showed June 8 and
+$72,694.10 together below the header. **View values** stayed on readings
+13–24 of 32. From the landing page, changing the sample budget and
+marking a bill paid carried the revised amounts into the corresponding
+budget and bill calendar.
+
+At 320, 390 and 667 pixels, **Switch account** cleared the previous
+household from all three open views. A new reader saw account setup.
+They recorded a private $1,450.25 checking balance and a $7.85 expense.
+Recent activity and net cash flow showed the expense once. The manually
+recorded balance remained $1,450.25, as explained on both sides of the
+save. The deletion review counted one account and zero bank connections.
+Its final action was disabled. The sole owner of a Family with other
+members instead saw **Manage family**. Neither preview submitted deletion.
+Signing out from Profile returned all three views to sign-in with no
+visible account names, reader identifiers or amounts.
+
+These browser checks used fictional accounts, local PostgreSQL and
+PostgREST, and simulated authentication. At double text size, the
+390-pixel sign-in controls split a word and stranded a question mark.
+Retest both recovery actions and their focus order after changing the
+layout.
+
 On December 26 Chrome opened the older home page instead of the
 requested content on **both** production addresses. Direct navigation
 to `/help`, `/privacy`, `/delete-account` and `/security/delete-account`
@@ -104,6 +143,13 @@ database moved from 22 to 274 migration records, including the three
 historical versions. A clean database has 271 migrations. The rehearsal
 also rejected an occupied restore target, a changed migration history
 and unsupported Storage content. Production recovery remains unverified.
+
+At `1fa67875`, PostgreSQL 17 and PostgREST passed all 38 local ledger
+scenarios. A separate rehearsal blocked IP connections and IP listeners
+for the process and its children. The four recovery checks passed with
+a fictional encrypted Family copy, including the upgrade from 22 to
+277 migration records. The [hosted preflight](https://github.com/z26zheng/Mintea/actions/runs/51993600169)
+still found 22 records and no visible completed backup.
 
 The [read-only production check](https://github.com/z26zheng/Mintea/actions/runs/51969637344)
 at `cd0f7060` found 22 migrations and no visible completed backup.
