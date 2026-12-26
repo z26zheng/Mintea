@@ -3625,8 +3625,17 @@ test('web sample calendar filters the agenda and synchronizes bill markers and t
     const june = screen.render();
     assert.match(june, /aria-live="polite">Still expected in the next 30 days<div>\$1,935\.98<\/div>/);
     assert.match(june, /0 of 4 bills marked paid\$0\.00/);
-    assert.match(june, /<h2>Jun 2026<\/h2>/);
-    assert.doesNotMatch(june, /Apartment rent|Paid or posted|Skipped/);
+    assert.match(june, /<h2>Next 30 days<\/h2>/);
+    assert.match(june, /Jun 20 – Jul 19/);
+    assert.match(june, /<h3>Jun 2026<\/h3>.*\$74\.99 left.*Radio Wave.*Beacon Internet/);
+    assert.match(june, /<h3>Jul 2026<\/h3>.*\$1,860\.99 left.*Apartment rent.*Clover Cinema/);
+    assert.doesNotMatch(june, /Paid or posted|Skipped/);
+    assert.equal(screen.actions.get('Paid, Apartment rent').accessibilityState.checked, false);
+    if (width === 320) {
+      assert.equal(screen.actions.has('Next month'), false);
+      screen.press('View calendar');
+    }
+    assert.match(screen.render(), /<h2>Jun 2026<\/h2>/);
     assert.equal(screen.actions.get('June 20, 2026, Demo date').tabIndex, 0);
     assert.equal(screen.actions.get('Previous month').disabled, true);
     screen.press('June 21, 2026');
@@ -3660,6 +3669,15 @@ test('web sample calendar filters the agenda and synchronizes bill markers and t
     screen.actions.get('Paid, Radio Wave').onPress();
     assert.match(screen.render(), /\$1,935\.98/);
     assert.ok(screen.actions.has('June 22, 2026, 1 scheduled'));
+    screen.press('Show 30 days');
+    assert.match(screen.render(), /\$74\.99 left.*\$1,860\.99 left/);
+    if (width === 1440) assert.equal(screen.active(), screen.control('Next 30 days'));
+    screen.press('Paid, Apartment rent');
+    assert.match(screen.render(), /\$85\.98.*\$74\.99 left.*\$10\.99 left/);
+    screen.press('Paid, Clover Cinema');
+    assert.match(screen.render(), /<h3>Jul 2026<\/h3>.*All paid/);
+    screen.press('Paid, Apartment rent');
+    assert.match(screen.render(), /<h3>Jul 2026<\/h3>.*\$1,850\.00 left/);
   }
 });
 
@@ -3767,8 +3785,7 @@ test('web overview describes the scheduled sample bills and acknowledges when al
     screen.press(`Paid, ${name}`);
     screen.render();
   }
-  screen.press('Next month');
-  screen.render();
+  assert.match(screen.render(), /Jun 2026.*All paid.*Jul 2026.*\$1,860\.99 left/);
   for (const name of ['Apartment rent', 'Clover Cinema']) {
     screen.press(`Paid, ${name}`);
     screen.render();

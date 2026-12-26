@@ -414,6 +414,8 @@ test('native sample, welcome and sign-in controls have device-sized tap targets 
     for (const label of ['Exit sample', 'Start free', 'Sign in', 'Categorize a purchase']) assertTarget(preview, label);
     assertTarget(preview, 'Mark a bill paid').onPress();
     preview.render();
+    preview.actions.get('View calendar').onPress();
+    preview.render();
     for (const label of ['Back to Sample household', 'Sign in', 'Start free', 'Previous month', 'Next month']) assertTarget(preview, label);
 
     const signIn = view('app/(auth)/sign-in.tsx', options);
@@ -2110,7 +2112,10 @@ test('native sample budget, bill, and savings controls recompute their fictional
   const bills = view('components/sample/NativeSampleHousehold.tsx', { params: { section: 'bills' } });
   const initialBills = bills.render();
   assert.match(initialBills, /\$1,935\.98/);
-  assert.match(initialBills, /Jun 2026/);
+  assert.match(initialBills, /Jun 2026.*\$74\.99 left.*Jul 2026.*\$1,860\.99 left.*Apartment rent/);
+  assert.ok(bills.actions.has('Mark Apartment rent paid'));
+  bills.actions.get('View calendar').onPress();
+  assert.doesNotMatch(bills.render(), /Apartment rent/);
   assert.ok(bills.actions.has('June 22, 2026, 1 scheduled'));
   bills.actions.get('Mark Radio Wave paid').onPress();
   assert.match(bills.render(), /\$1,920\.99/);
@@ -2124,6 +2129,15 @@ test('native sample budget, bill, and savings controls recompute their fictional
   assert.match(bills.render(), /\$1,935\.98/);
   assert.deepEqual(bills.accessibilityEvents.at(-1),
     ['announcement', 'Radio Wave restored to upcoming bills. $1,935.98 still expected.', { queue: true }]);
+
+  bills.actions.get('Show 30 days').onPress();
+  bills.render();
+  bills.actions.get('Mark Apartment rent paid').onPress();
+  assert.match(bills.render(), /\$85\.98.*\$74\.99 left.*\$10\.99 left/);
+  bills.actions.get('Mark Clover Cinema paid').onPress();
+  assert.match(bills.render(), /Jul 2026.*All paid/);
+  bills.actions.get('Undo Apartment rent payment').onPress();
+  assert.match(bills.render(), /Jul 2026.*\$1,850\.00 left/);
 
   const savings = view('components/sample/NativeSampleHousehold.tsx', { params: { section: 'goal' } });
   assert.match(savings.render(), /4 months at this pace/);
