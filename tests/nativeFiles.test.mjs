@@ -706,50 +706,78 @@ test('canceling during native JPEG encoding removes the late picker and JPEG cop
   assert.ok(!device.storage.has(original) && !device.storage.has(rendered));
 });
 
-test('a slow optional thumbnail leaves a valid receipt ready and cleans up when it finishes', async (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout'] });
-  const preview = Promise.withResolvers();
-  const original = root + 'ImagePicker/f30def12-a7a6-4b91-a954-efdd12345678.jpg';
-  const rendered = root + 'ImageManipulator/f30def12-a7a6-4b91-a954-efdd12345679.jpg';
-  const thumb = root + 'ImageManipulator/f30def12-a7a6-4b91-a954-efdd12345670.jpg';
-  const jpeg = Uint8Array.of(0xff, 0xd8, 0xff, 0xe0);
-  const releases = [];
-  t.after(async () => {
-    preview.resolve({ uri: thumb });
-    await nextTurn();
-    delete device.photoCalls;
-    delete device.photoPicker;
-    delete device.manipulate;
-    for (const uri of [original, rendered, thumb]) device.storage.delete(uri);
-  });
-  device.storage.set(original, 'temporary photo');
-  device.photoCalls = [];
-  device.photoPicker = { canceled: false, assets: [{ uri: original, width: 400, height: 300 }] };
-  const image = { width: 400, height: 300, release: () => releases.push('image'),
-    async saveAsync() { device.storage.set(rendered, jpeg); return { uri: rendered }; } };
-  device.manipulate = (source) => source === original ? {
-    async renderAsync() { return image; },
-    release: () => releases.push('context'),
-  } : {
-    resize() {},
-    async renderAsync() {
-      return { release: () => releases.push('thumbnail'), saveAsync: () => preview.promise };
-    },
-    release: () => releases.push('thumbnail context'),
-  };
-  const picking = pickReceiptFile('photos');
-  await nextTurn();
-  t.mock.timers.tick(2_000);
-  const picked = await picking;
-  assert.deepEqual(new Uint8Array(picked.file), jpeg);
-  assert.equal(picked.thumbnail, undefined);
-  assert.deepEqual(releases, ['context']);
-  assert.ok(!device.storage.has(original) && !device.storage.has(rendered));
-  device.storage.set(thumb, 'late thumbnail');
-  preview.resolve({ uri: thumb, base64: 'late-preview' });
-  await nextTurn();
-  assert.deepEqual(releases, ['context', 'thumbnail', 'thumbnail context', 'image']);
-  assert.equal(device.storage.has(thumb), false);
+test('a receipt validated after 29 seconds has a separate, cancellable thumbnail deadline', async (test) => {
+  for (const cancelDuringPreview of [false, true]) {
+    await test.test(cancelDuringPreview ? 'Cancel stops waiting for the thumbnail' : 'The thumbnail times out without losing the receipt', async (t) => {
+      t.mock.timers.enable({ apis: ['setTimeout'] });
+      const read = Promise.withResolvers();
+      const preview = Promise.withResolvers();
+      const original = root + 'ImagePicker/f30def12-a7a6-4b91-a954-efdd12345678.jpg';
+      const rendered = root + 'ImageManipulator/f30def12-a7a6-4b91-a954-efdd12345679.jpg';
+      const thumb = root + 'ImageManipulator/f30def12-a7a6-4b91-a954-efdd12345670.jpg';
+      const jpeg = Uint8Array.of(0xff, 0xd8, 0xff, 0xe0);
+      const releases = [];
+      t.mock.method(File.prototype, 'bytes', function () {
+        assert.equal(this.uri, rendered);
+        return read.promise;
+      });
+      t.after(async () => {
+        read.resolve(jpeg);
+        preview.resolve({ uri: thumb });
+        await nextTurn();
+        delete device.photoCalls;
+        delete device.photoPicker;
+        delete device.manipulate;
+        for (const uri of [original, rendered, thumb]) device.storage.delete(uri);
+      });
+      device.storage.set(original, 'temporary photo');
+      device.photoCalls = [];
+      device.photoPicker = { canceled: false, assets: [{ uri: original, width: 400, height: 300 }] };
+      const image = { width: 400, height: 300, release: () => releases.push('image'),
+        async saveAsync() { device.storage.set(rendered, jpeg); return { uri: rendered }; } };
+      device.manipulate = (source) => source === original ? {
+        async renderAsync() { return image; },
+        release: () => releases.push('context'),
+      } : {
+        resize() {},
+        async renderAsync() {
+          return { release: () => releases.push('thumbnail'), saveAsync: () => preview.promise };
+        },
+        release: () => releases.push('thumbnail context'),
+      };
+      const cancel = new AbortController();
+      const picking = pickReceiptFile('photos', undefined, cancel.signal);
+      let settled = false;
+      const markSettled = () => { settled = true; };
+      void picking.then(markSettled, markSettled);
+
+      await nextTurn();
+      t.mock.timers.tick(29_000);
+      assert.equal(settled, false);
+      read.resolve(jpeg);
+      await nextTurn();
+      t.mock.timers.tick(1_999);
+      await nextTurn();
+      assert.equal(settled, false);
+
+      if (cancelDuringPreview) {
+        cancel.abort();
+        assert.equal(await picking, null);
+      } else {
+        t.mock.timers.tick(1);
+        const picked = await picking;
+        assert.deepEqual(new Uint8Array(picked.file), jpeg);
+        assert.equal(picked.thumbnail, undefined);
+        assert.deepEqual(releases, ['context']);
+        assert.ok(!device.storage.has(original) && !device.storage.has(rendered));
+      }
+      device.storage.set(thumb, 'late thumbnail');
+      preview.resolve({ uri: thumb, base64: 'late-preview' });
+      await nextTurn();
+      assert.deepEqual(releases.sort(), ['context', 'image', 'thumbnail', 'thumbnail context']);
+      assert.ok(![original, rendered, thumb].some((uri) => device.storage.has(uri)));
+    });
+  }
 });
 
 test('a canceled document read allows a new file while the old copy awaits cleanup', async (t) => {
