@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { previewBankFeedFixture } from '../tests/fixtures/bank-feed/runner.ts';
+import { categorySuggestionFixtureSql, checkReviewedCategorySuggestions } from './local-ledger-category-suggestions.mjs';
 import { checkSubscriptionRates, subscriptionRateFixtureSql } from './local-ledger-subscription-rates.mjs';
 
 const core = new URL('../packages/core/src/', import.meta.url);
@@ -122,6 +123,7 @@ const fixtureSql = `
 
   ${assistedBillConfirmationFixtureSql()}
   ${savingsActivationFixtureSql()}
+  ${categorySuggestionFixtureSql}
   ${subscriptionRateFixtureSql}
   ${readFileSync(new URL('pilot.sql', bankFeedFixtures), 'utf8')}
   ${readFileSync(new URL('postgrest.sql', bankFeedFixtures), 'utf8')}
@@ -2214,6 +2216,8 @@ async function checkLedger({ client, readers, memberAgain, service }, signal) {
   await assert.rejects(saveEditor(member, reversed, { notes: 'Fixture stale member update' }), stale);
   assert.deepEqual((await readEditor(owner, editedId)).transaction, reversed.transaction);
   console.log('Passed reviewed editor audience changes on join, ordinary Save and Undo, lost replies, stale retries and Family access loss.');
+  await checkReviewedCategorySuggestions({ client, readers, service, householdId, category, readEditor, saveEditor,
+    setGate: setVisibilityGate, waitForLock: waitForVisibilityLock, signal });
   await checkContributionReceipts({ client, readers, householdId, signal });
   await checkPlannedContributionUndo({ client, readers, householdId, signal });
   const shareAccount = async (accountId) => {
