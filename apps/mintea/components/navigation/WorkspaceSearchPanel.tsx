@@ -6,6 +6,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@expo/vector-icons/Ionicons';
 
 import { SceneModal } from '../SceneModal';
+import { searchControlFocus } from '../../lib/searchFieldStyles';
 import { useTheme } from '../../lib/theme';
 import { useWebVisualViewport } from '../../lib/useWebVisualViewport';
 import { findTransactionCommand, moveWorkspaceResult, searchWorkspaceCommands, submittedSearchResult, type WorkspaceCommand } from '../../lib/workspaceCommands';
@@ -24,7 +25,7 @@ function searchOptions(text: string, native: boolean) {
 }
 
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300';
-const iconButton = `h-[44px] w-[44px] android:min-h-[48px] android:min-w-[48px] shrink-0 items-center justify-center rounded-lg hover:bg-ink-100 active:bg-ink-200 dark:hover:bg-ink-800 dark:active:bg-ink-700 web:motion-safe:transition-colors web:motion-safe:duration-100 ${focus}`;
+const iconButton = 'h-[44px] w-[44px] android:min-h-[48px] android:min-w-[48px] shrink-0 items-center justify-center rounded-lg hover:bg-ink-100 active:bg-ink-200 dark:hover:bg-ink-800 dark:active:bg-ink-700 web:motion-safe:transition-colors web:motion-safe:duration-100';
 
 export function WorkspaceSearchPanel({ visible, close, dismissed, select }: {
   visible: boolean;
@@ -119,7 +120,7 @@ export function WorkspaceSearchPanel({ visible, close, dismissed, select }: {
                 <Text nativeID={`${id}-title`} accessibilityRole="header" aria-level={2}
                   className="min-w-0 text-lg font-semibold tracking-tight text-ink-950 dark:text-ink-50">Search Mintea</Text>
               </View>
-              <View className="min-h-[48px] flex-row items-center gap-2 rounded-xl border border-ink-200 bg-ink-50 px-2.5 dark:border-ink-700 dark:bg-ink-950">
+              <View className="min-h-[48px] flex-row items-center gap-2 rounded-xl border border-field-outline bg-ink-50 px-2.5 dark:bg-ink-950">
                 <Ionicons aria-hidden name="search-outline" size={19} color={colors.accent} accessible={false} />
                 <TextInput ref={field} inputMode="search" accessibilityLabel="Find pages, tasks and transactions" placeholder={compact ? 'Search' : 'Pages, tasks or transactions'}
                   placeholderTextColor={colors.textMuted} value={query} onChangeText={updateQuery} maxLength={100}
@@ -141,15 +142,15 @@ export function WorkspaceSearchPanel({ visible, close, dismissed, select }: {
                     setActive(next);
                     revealResult(command.id);
                   }}
-                  className="min-h-12 ios:min-h-[44px] android:min-h-[48px] min-w-0 flex-1 rounded-lg px-1 py-2 text-base text-ink-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 dark:text-ink-50 dark:focus-visible:ring-mint-300"
+                  className={`min-h-12 ios:min-h-[44px] android:min-h-[48px] min-w-0 flex-1 rounded-lg px-1 py-2 text-base text-ink-950 dark:text-ink-50 ${searchControlFocus}`}
                 />
                 {query.length > 0 ? <Pressable accessibilityRole="button" accessibilityLabel="Clear search"
-                  onPress={() => { updateQuery(''); field.current?.focus(); }} className={iconButton}>
+                  onPress={() => { updateQuery(''); field.current?.focus(); }} className={`${iconButton} ${searchControlFocus}`}>
                   <Ionicons aria-hidden name="close-circle-outline" size={19} color={colors.textMuted} accessible={false} />
                 </Pressable> : null}
               </View>
               <View pointerEvents="box-none" className={`absolute top-2 ${compact ? 'right-2' : 'right-4'}`}>
-                <Pressable accessibilityRole="button" accessibilityLabel="Close search" onPress={close} className={iconButton}>
+                <Pressable accessibilityRole="button" accessibilityLabel="Close search" onPress={close} className={`${iconButton} ${focus}`}>
                   <Ionicons aria-hidden name="close" color={colors.textMuted} size={22} accessible={false} />
                 </Pressable>
               </View>

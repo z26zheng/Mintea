@@ -10,6 +10,7 @@ import * as categoryImpact from '../apps/mintea/lib/categoryImpact.ts';
 import * as presentation from '../apps/mintea/components/transactionPresentation.ts';
 import * as bulkPicker from '../apps/mintea/lib/bulkPicker.ts';
 import * as segmentStyles from '../apps/mintea/lib/segmentStyles.ts';
+import * as searchStyles from '../apps/mintea/lib/searchFieldStyles.ts';
 import * as modalRouteFocus from '../apps/mintea/lib/modalRouteFocus.ts';
 import * as recordingOutcome from '../apps/mintea/lib/recordedActivityOutcome.ts';
 import * as deadlines from '../apps/mintea/lib/requestDeadline.ts';
@@ -225,6 +226,7 @@ function activityScreen({ locale, params = {}, fontScale = 1, online = true, wid
     '../../lib/categoryImpact': categoryImpact,
     '../../lib/useIosDismissalRecovery': dismissal.hook,
     '../../lib/segmentStyles': segmentStyles,
+    '../../lib/searchFieldStyles': searchStyles,
     'expo-router': { useIsFocused: () => focused, useLocalSearchParams: () => params, useNavigation: () => navigation,
       useRouter: () => ({ navigate: (route) => opened.push(route) }),
       useRoute: () => ({ key: routeKey }) },
@@ -3329,6 +3331,14 @@ test('a narrow filtered Activity shares one row between search and its controls 
   const toolbar = () => screen.find(({ props }) => props.testID === 'transaction-search-toolbar');
   assert.match(toolbar().props.className, /\bflex-row\b/);
   const [searchRow, actionsRow] = toolbar().props.children;
+  assert.match(searchRow.props.className, /\bborder-field-outline\b/);
+  for (const label of ['Search transactions', 'Clear transaction search']) {
+    const classes = screen.action(label).props.className.split(' ');
+    for (const token of ['web:focus-visible:ring-inset', 'web:focus-visible:ring-mint-600', 'dark:web:focus-visible:ring-mint-300',
+      'ios:border-2', 'ios:focus:border-mint-600', 'android:border-2', 'dark:android:focus:border-mint-300']) {
+      assert.ok(classes.includes(token), `${label} uses ${token}`);
+    }
+  }
   assert.ok([...elements(searchRow)].some(({ props }) => props.value === 'Cove Coffee'));
   assert.deepEqual(actionsRow.props.children.filter(Boolean).map(({ props }) => props.accessibilityLabel),
     ['Transaction filters, 1 active', 'Saved searches']);

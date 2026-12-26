@@ -91,6 +91,7 @@ import { useTheme } from '../../lib/theme';
 import { useMotionAllowed } from '../../lib/useMotionAllowed';
 import { useWebVisualViewport } from '../../lib/useWebVisualViewport';
 import { segmentLabel, segmentSurface } from '../../lib/segmentStyles';
+import { searchControlFocus } from '../../lib/searchFieldStyles';
 import { closedBulkPicker, transitionBulkPicker, type BulkPicker } from '../../lib/bulkPicker';
 import { compactPageRow, compactPageTitle, ErrorNotice, Loading, ModalHeader, Skeleton } from '../../components/ui';
 import { useWorkspaceActivitySearch } from '../../components/navigation/WorkspaceSearch';
@@ -2064,7 +2065,7 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
             className={`min-w-0 gap-2 ${stackSearchControls ? '' : phoneToolbar ? 'flex-row items-stretch' : 'flex-row items-center'} ${shortLandscape
               ? 'max-w-full basis-[260px] grow shrink web:basis-[min(100%,16.25rem)]' : layout.inlineScopes ? 'flex-1' : ''}`}>
             <View testID="transaction-search-field" onLayout={({ nativeEvent: { layout } }) => { searchBox.current.inputEnd = layout.y + layout.height; }}
-              className={`min-h-11 min-w-0 flex-row items-center gap-1.5 rounded-xl border border-ink-200 bg-white px-2.5 focus-within:border-mint-500 dark:border-ink-800 dark:bg-ink-900 ${stackSearchControls ? '' : 'flex-1'} ${compactEntryActions ? 'web:!min-h-[44px] web:!px-[8px] web:!gap-[6px]' : ''}`}>
+              className={`min-h-11 min-w-0 flex-row items-center gap-1.5 rounded-xl border border-field-outline bg-white px-2.5 dark:bg-ink-900 ${stackSearchControls ? '' : 'flex-1'} ${compactEntryActions ? 'web:!min-h-[44px] web:!px-[8px] web:!gap-[6px]' : ''}`}>
               <Ionicons aria-hidden name="search-outline" size={18} color={colors.textMuted} accessible={false} />
               <TextInput
                 ref={searchField}
@@ -2084,7 +2085,7 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
                 placeholderTextColor={colors.textMuted}
                 maxLength={160}
                 autoCapitalize="none"
-                className={`min-h-11 min-w-0 flex-1 py-1 text-base text-ink-900 focus-visible:outline-none dark:text-ink-50 ios:min-h-[44px] android:min-h-[48px] ${compactEntryActions ? 'web:!min-h-[44px] web:!py-[4px]' : ''}`}
+                className={`min-h-11 min-w-0 flex-1 rounded-lg px-1 py-1 text-base text-ink-900 dark:text-ink-50 ios:min-h-[44px] android:min-h-[48px] ${searchControlFocus} ${compactEntryActions ? 'web:!min-h-[44px] web:!py-[4px]' : ''}`}
               />
               {searchInput ? (
                 <Pressable
@@ -2092,7 +2093,7 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
                   accessibilityRole="button"
                   accessibilityLabel="Clear transaction search"
                   {...keepSearchFocus}
-                  className={`h-11 w-11 shrink-0 items-center justify-center rounded-lg ${phoneMinimumTarget} ${compactEntryActions ? 'web:!h-[44px] web:!w-[44px]' : ''} ${FOCUS}`}
+                  className={`h-11 w-11 shrink-0 items-center justify-center rounded-lg ${phoneMinimumTarget} ${compactEntryActions ? 'web:!h-[44px] web:!w-[44px]' : ''} ${searchControlFocus}`}
                 >
                   <Ionicons name="close-circle" size={17} color={colors.textMuted} accessible={false} aria-hidden />
                 </Pressable>
