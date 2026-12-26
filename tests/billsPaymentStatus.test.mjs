@@ -2801,6 +2801,33 @@ test('a definitive duplicate returns to the cancellation and lets the reader ope
   assert.equal(writes, 1);
 });
 
+test('an unconfirmed final charge save still checks the original request before recovery', async () => {
+  const storage = billDevice();
+  const { ui, saved, cancellation } = recordedCancellationWorkspace({ storage });
+  const attempts = [];
+  ui.result.change = async ({ creationId }) => {
+    attempts.push(creationId);
+    throw new Error('Connection closed before the result arrived');
+  };
+  ui.result.checkManualBill = async (requestId) => {
+    assert.equal(requestId, attempts[0]);
+    return { ...saved, id: requestId };
+  };
+  await cancellation().onReviewFinalCharge();
+  const draft = ui.render().find('BillEditor');
+  draft.onSave({ ...draft.initial, anchor_date: '2027-01-25', amount_cents: 700 });
+  await new Promise(setImmediate);
+  assert.equal(storage.values.size, 1);
+  const recovering = ui.render().find('BillEditor');
+  assert.equal(recovering.creationCheck.status, 'unconfirmed');
+  recovering.onCheckCreation();
+  await new Promise(setImmediate);
+  const checked = ui.render().find('BillEditor').creationCheck;
+  assert.equal(checked.status, 'found');
+  assert.equal(checked.plan.id, attempts[0]);
+  assert.equal(attempts.length, 1);
+});
+
 test('a reloaded pending final charge can check its saved schedule without reusing its ID for a manual bill', async () => {
   const storage = billDevice();
   const store = billCreationStore.createBillCreationStore(storage);
