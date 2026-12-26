@@ -27,7 +27,8 @@ language sql stable set search_path = '' as $$
       and entry.date between date '1900-01-01' and date '9999-12-31'
       and (entry.authorized_date is null or entry.authorized_date between date '1900-01-01' and date '9999-12-31')
   ), pairs as (
-    select bank.id as bank_id, extra.id as extra_id, bank.date as bank_date, extra.date as extra_date,
+    select bank.id as bank_id, extra.id as extra_id, bank.date as bank_date, bank.authorized_date as bank_authorized_date,
+           extra.date as extra_date,
            bank.amount_cents, bank.description_key,
            case when bank.date = extra.date then 'same-date' else 'authorization-date' end as evidence
     from entries bank
@@ -59,11 +60,13 @@ language sql stable set search_path = '' as $$
   where not exists (
     -- A competing occurrence can fall outside the selected dates. Count a
     -- nearby posting or authorization even if that entry is already linked.
+    -- A same-day pair can also compete with a file entry on the bank's authorization date.
     select 1 from entries other
     where other.id not in (pair.bank_id, pair.extra_id) and other.amount_cents = pair.amount_cents
       and other.description_key = pair.description_key
       and (other.date between least(pair.bank_date, pair.extra_date) - 1 and greatest(pair.bank_date, pair.extra_date) + 1
-        or (other.from_bank and other.authorized_date between pair.extra_date - 1 and pair.extra_date + 1))
+        or (other.from_bank and other.authorized_date between pair.extra_date - 1 and pair.extra_date + 1)
+        or (not other.from_bank and other.date = pair.bank_authorized_date and abs(pair.bank_date - other.date) <= 7))
   );
 $$;
 revoke all on function mintea_statement_import.depository_credit_overlap_candidates(uuid, uuid, text, date, date)

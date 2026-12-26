@@ -1216,6 +1216,7 @@ async function checkLateDepositoryCredit({ client, readers, service, householdId
     current_balance_cents: 185000, plaid_item_id: item.id, plaid_account_id: 'fictional-deposit-overlap-account',
   }).select().single().abortSignal(signal));
   const date = '2026-03-20';
+  const authorization = '2026-03-14';
   const range = { start: date, end: date };
   const description = 'Fictional Mill Payroll';
   const amountCents = 125000;
@@ -1230,7 +1231,8 @@ async function checkLateDepositoryCredit({ client, readers, service, householdId
   assert.deepEqual((await lookup(owner)).pairs, []);
   const posting = { household_id: householdId, account_id: destination.id, currency: 'USD',
     date, amount_cents: amountCents, description, original_description: description };
-  resultData(await service.from('transactions').insert({ ...posting, plaid_transaction_id: 'fictional-late-paycheck' }).abortSignal(signal));
+  resultData(await service.from('transactions').insert({ ...posting, authorized_date: authorization,
+    plaid_transaction_id: 'fictional-late-paycheck' }).abortSignal(signal));
   const [{ entries, accountVisibility, evidence }] = (await lookup(owner)).pairs;
   assert.equal(evidence, 'same-date');
   const bank = entries.find(entry => entry.source === 'bank');
@@ -1244,8 +1246,7 @@ async function checkLateDepositoryCredit({ client, readers, service, householdId
   const [restored] = (await lookup(owner)).pairs;
   const restoredBank = restored.entries.find(entry => entry.source === 'bank');
   const restoredExtra = restored.entries.find(entry => entry.source === 'other');
-  resultData(await service.from('transactions').insert({ ...posting, date: '2026-03-21',
-    plaid_transaction_id: 'fictional-separate-equal-paycheck' }).abortSignal(signal));
+  resultData(await service.from('transactions').insert({ ...posting, date: authorization }).abortSignal(signal));
   assert.deepEqual((await lookup(owner)).pairs, []);
   await assert.rejects(hideCsvPurchaseOverlap(secondSession, destination.id, range, restoredBank, restoredExtra, accountVisibility),
     { code: '40001' });
@@ -1254,7 +1255,7 @@ async function checkLateDepositoryCredit({ client, readers, service, householdId
   assert.ok(kept.every(row => row.amount_cents === amountCents && !row.is_hidden));
   const balance = resultData(await owner.from('accounts').select('current_balance_cents').eq('id', destination.id).single().abortSignal(signal));
   assert.equal(balance.current_balance_cents, 185000);
-  console.log('Passed checking deposit overlap review, Hide, Undo and rejection of an equal competing deposit.');
+  console.log('Passed checking deposit overlap review, Hide, Undo and rejection of a competing authorization-date deposit.');
 }
 
 async function checkSimplefinDestinationMatches({ client, readers, service, householdId, outsiderHome, signal }) {

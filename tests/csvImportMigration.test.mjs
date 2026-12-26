@@ -2101,7 +2101,7 @@ test('a statement deposit and refund can be reviewed after Plaid sync without ch
   assert.deepEqual(await balance(), recordedBalance);
 }));
 
-test('a competing equal savings deposit outside the dates blocks stale hide and generic inflows stay separate', () => withDb(async db => {
+test('competing savings deposits on either side block stale hide and generic inflows stay separate', () => withDb(async db => {
   const target = id(3430);
   const destination = { ...lateCreditAccount, type: 'depository', subtype: 'savings', visibility: 'private',
     name: 'Fictional savings', plaid_account_id: 'fixture-late-savings' };
@@ -2112,6 +2112,8 @@ test('a competing equal savings deposit outside the dates blocks stale hide and 
     original_description: description, amount_cents, ...fields });
   const pair = (label, cents, extra = {}, bank = {}) => [posting(label, cents, extra),
     posting(label, cents, { plaid_transaction_id: id(next), ...bank })];
+  const authorization = '2026-12-14';
+  const oldAuthorization = '2026-12-12';
   await insertCreditEvidence(db, target, [
     ...pair('Fictional Mill Payroll', 8000),
     ...pair('ACH Deposit 1234', 8001),
@@ -2125,23 +2127,37 @@ test('a competing equal savings deposit outside the dates blocks stale hide and 
     ...pair('Fictional Mill Refund', 8009, { currency: 'CAD' }),
     ...pair('Fictional Mill Refund', 8010, { plaid_transaction_id: 'second-independent-bank-credit' }),
     ...pair('ACH DD 1234', 8011),
+    ...pair('Fictional Lake Payroll', 8012, {}, { authorized_date: authorization }),
+    ...pair('Fictional Bay Payroll', 8013),
+    ...pair('Fictional Cove Payroll', 8014, {}, { authorized_date: oldAuthorization }),
+    posting('Fictional Cove Payroll', 8014, { date: oldAuthorization }),
+    ...pair('Fictional Coast Payroll', 8015, { date: authorization }, { authorized_date: authorization }),
   ]);
   await insertCreditEvidence(db, id(3431), pair('Fictional Mill Payroll', 8000));
   await asOwner(db);
   const range = [date, date];
   assert.deepEqual(await readTransactionOverlaps(db, id(3431), range), []);
   const read = () => readTransactionOverlaps(db, target, range);
+  const seen = pairs => pairs.map(({ entries: [entry], evidence }) => [entry.amount_cents, evidence])
+    .sort(([first], [second]) => first - second);
   const eligible = await read();
-  assert.equal(eligible.length, 1);
-  const [extra, bank] = eligible[0].entries;
-  assert.equal(extra.amount_cents, 8000);
+  assert.deepEqual(seen(eligible), [[8000, 'same-date'], [8012, 'same-date'], [8013, 'same-date'],
+    [8014, 'same-date'], [8015, 'authorization-date']]);
   await db.exec('reset role');
-  await insertCreditEvidence(db, target, [posting('Fictional Mill Payroll', 8000, {
-    date: '2026-12-21', plaid_transaction_id: 'separate-equal-deposit',
-  })]);
+  await insertCreditEvidence(db, target, [
+    posting('Fictional Mill Payroll', 8000, { date: '2026-12-21', plaid_transaction_id: 'separate-equal-deposit' }),
+    posting('Fictional Lake Payroll', 8012, { date: authorization }),
+    posting('Fictional Bay Payroll', 8013, {
+      date: '2026-12-26', authorized_date: date, plaid_transaction_id: 'separate-authorization-deposit',
+    }),
+  ]);
   await asOwner(db);
-  assert.deepEqual(await read(), []);
-  await assert.rejects(hideTransactionOverlap(db, bank, extra, target, 'private', range), { code: '40001' });
+  assert.deepEqual(seen(await read()), [[8014, 'same-date'], [8015, 'authorization-date']]);
+  for (const { entries } of eligible.filter(({ entries: [entry] }) => entry.amount_cents < 8014)) {
+    const bank = entries.find(({ source }) => source === 'bank');
+    const extra = entries.find(({ source }) => source === 'other');
+    await assert.rejects(hideTransactionOverlap(db, bank, extra, target, 'private', range), { code: '40001' });
+  }
   assert.equal((await db.query('select count(*)::int as count from transactions where account_id = $1 and is_hidden', [target])).rows[0].count, 0);
   await assert.rejects(db.query('select * from mintea_statement_import.depository_credit_overlap_candidates($1,$2,$3,$4,$5)',
     [target, household, 'USD', ...range]), { code: '42501' });
