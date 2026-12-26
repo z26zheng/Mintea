@@ -878,11 +878,12 @@ Verify a phone and desktop layout before promotion.
 Use a disposable populated database and a simulated Plaid provider. Run
 these checks on the exact candidate.
 
-- Start with an upgraded database and interrupt the cutover before the
-  fence migration. Verify that the retry clears the revision, pauses the
-  same four workers and waits the full 420 seconds after regional
-  maintenance is confirmed. Verify that a retry after the fence proceeds
-  to schema and worker verification without another drain.
+- Start with a published database before the authorization fence. Check
+  the four-worker drain and interrupt it after the revision is cleared.
+  On a new approved retry, verify that all eleven original handlers enter
+  maintenance in every region before the 420-second wait starts. Repeat
+  with the fence already applied and the revision still missing. After
+  publication, a fenced installation can proceed without another drain.
 - Upgrade with an open legacy receipt and two closed attempts. Use one
   without a known provider Item and one that conflicted with an existing
   Item. Both old close times must be retained for review. Check that the
