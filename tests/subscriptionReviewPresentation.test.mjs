@@ -157,7 +157,7 @@ function mismatchedRate(billId) {
 function reviewedPrice() {
   const account = { id: 'bank', visibility: 'private', currency: 'USD', owner_user_id: 'reader', household_id: 'home' };
   const value = { ...bill({ amount: 1200, changed: 900 }), cadence: 'monthly', accountId: account.id };
-  value.plan = { ...value.plan, cadence: value.cadence, amount_cents: 1200, account_id: account.id, anchor_date: '2026-11-20' };
+  value.plan = { ...value.plan, name: value.name, cadence: value.cadence, amount_cents: 1200, account_id: account.id, anchor_date: '2026-11-20' };
   const debit = { ...value.possiblePriceChange, updatedAt: 'first-revision', currency: 'USD', accountId: account.id };
   const rate = { ...mismatchedRate(value.id), cadence: value.cadence, currency: 'USD', first_charge_on: debit.date,
     payment_id: debit.id, payment_date: debit.date, payment_cents: debit.amountCents, payment_revision: debit.updatedAt };
@@ -184,6 +184,18 @@ test('a reviewed first charge explains the difference once and leaves the schedu
   assert.equal(page.find('Button', 'Review new amount'), undefined);
   assert.ok(page.find('Button', 'Review confirmed rate'));
   assert.ok(page.find('Button', 'Edit schedule'));
+});
+
+test('the review queue distinguishes an unrelated merchant from an exact second charge', () => {
+  const { debit, evid, read } = reviewedPrice();
+  const first = { ...debit, payee: 'music', normalizedName: 'annual music', description: 'Card autopay' };
+  const other = { ...first, id: 'other-debit', payee: 'cinema', normalizedName: 'cinema' };
+  const matched = read({ ...evid, ledger: [first, other] });
+  assert.equal(matched.rows[0].reviewedRatePayment.id, first.id);
+  assert.equal(matched.review.length, 0);
+  const duplicate = read({ ...evid, ledger: [first, { ...other, normalizedName: first.normalizedName }] });
+  assert.equal(duplicate.rows[0].reviewedRatePayment, undefined);
+  assert.equal(duplicate.review.length, 1);
 });
 
 test('only the reviewed debit suppresses a suggestion and a mismatch stays in the shared review count', () => {
