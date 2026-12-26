@@ -5025,6 +5025,34 @@ test('cancel and sign-out retire the attempt and reject old native returns durin
   assert.equal(view.render().session, null);
 });
 
+test('Google sign-in can reopen Subscriptions after Mintea restarts without carrying any account details', async () => {
+  for (const configuration of [ios, android]) {
+    const launch = authProvider('/bills', null, null, { ...configuration,
+      initialUrl: 'mintea:///bills?section=subscriptions&billId=private#old-household' });
+    launch.render();
+    await tick();
+    const pending = launch.render().signInWithProvider('google', null, false);
+    await tick();
+    const record = JSON.parse(launch.items.get(`${launch.key}-native-oauth`));
+    const stored = [...launch.items];
+    const initialUrl = `${launch.authorizations[0].options.redirectTo}&code=return`;
+    launch.browserOpen.resolve({ type: 'cancel' });
+    await pending;
+    assert.deepEqual(record.destination, { kind: 'bill-subscriptions' });
+    assert.doesNotMatch(JSON.stringify(record), /billId|old-household|private/);
+    const resumed = authProvider('/', null, knownSession('reader'), { ...configuration, initialUrl, stored });
+    resumed.render();
+    await tick();
+    const signedIn = resumed.render();
+    assert.equal(signedIn.session?.user.id, 'reader', configuration.platform);
+    assert.equal(signedIn.authReturn?.outcome, 'success', configuration.platform);
+    assert.deepEqual(signedIn.authTask.peek(), { kind: 'bill-subscriptions' }, configuration.platform);
+    assert.deepEqual(flow.signedInDestination(null, signedIn.finishAuthTask('reader').path),
+      { pathname: '/(tabs)/bills', params: { section: 'subscriptions' } });
+    assert.equal(signedIn.finishAuthTask('reader').path, null);
+  }
+});
+
 test('a cold native provider return restores only a fresh matching continuation', async () => {
   const attempt = randomUUID();
   const initialUrl = `${native.NATIVE_OAUTH_CALLBACK}?flow=oauth&attempt=${attempt}&code=cold`;

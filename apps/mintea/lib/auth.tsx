@@ -1499,7 +1499,9 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       }
       if (sessionEvent === undefined) boundary.record('INITIAL_SESSION', data.session);
       const bootSession = sessionEvent === undefined ? data.session : sessionEvent;
-      if (bootSession) authTask.discardPublicTask();
+      // A cold native return has already restored its approved destination.
+      // A pre-existing login still discards unclaimed sign-in tasks.
+      if (bootSession && !nativeReturn) authTask.discardPublicTask();
       authTask.setUser(bootSession?.user.id ?? null);
       if (callback && !signedOut) {
         const { code } = callback;
@@ -2205,7 +2207,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       const expiresAt = Date.now() + NATIVE_OAUTH_TTL_MS;
       const attempt = JSON.stringify({
         id, provider, switching, expiresAt, invite: token,
-        destination: !token && typeof pending === 'string' ? pending : null,
+        destination: !token && (typeof pending === 'string' || pending?.kind === 'bill-subscriptions') ? pending : null,
       } satisfies NativeOAuthAttempt);
       let ownedStorage: AuthStorageEntry[] | undefined;
       let cleanup: Promise<void> | undefined;

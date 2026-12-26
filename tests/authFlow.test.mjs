@@ -65,6 +65,15 @@ test('native OAuth attempts from before the switch flag use normal sign-in', () 
   assert.equal(readNativeOAuthAttempt(JSON.stringify({ ...saved, switching: true })).switching, true);
 });
 
+test('native sign-in keeps only the allowed Subscriptions task and never a raw URL or web form', () => {
+  const parse = (destination) => readNativeOAuthAttempt(JSON.stringify({
+    id: 'fixture', provider: 'google', expiresAt: 10, destination,
+  })).destination;
+  assert.deepEqual(parse({ kind: 'bill-subscriptions', accountId: 'private' }), { kind: 'bill-subscriptions' });
+  for (const value of ['/bills?section=subscriptions', { kind: 'add-transaction' }, { kind: 'transaction-review' },
+    { path: '/bills' }, { kind: 'budget-month', month: '2026-11' }, 'https://example.test']) assert.equal(parse(value), null);
+});
+
 test('only the explicit signup route mode opens account creation', () => {
   assert.equal(normalizeAuthMode('sign-up'), 'sign-up');
   assert.equal(normalizeAuthMode(['sign-in', 'sign-up']), 'sign-in');

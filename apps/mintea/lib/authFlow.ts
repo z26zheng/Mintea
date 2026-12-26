@@ -612,7 +612,7 @@ export type NativeOAuthAttempt = {
   switching: boolean;
   expiresAt: number;
   invite: string | null;
-  destination: AccountPath | null;
+  destination: AccountPath | SubscriptionsTask | null;
 };
 
 export function readNativeOAuthAttempt(raw: string | null): NativeOAuthAttempt | null {
@@ -627,7 +627,8 @@ export function readNativeOAuthAttempt(raw: string | null): NativeOAuthAttempt |
       switching: record.switching === true,
       expiresAt: record.expiresAt,
       invite: typeof record.invite === 'string' ? normalizeInviteToken(record.invite) : null,
-      destination: typeof record.destination === 'string' ? accountReturnPath(record.destination) : null,
+      destination: typeof record.destination === 'string' ? accountReturnPath(record.destination)
+        : record.destination?.kind === 'bill-subscriptions' ? { kind: 'bill-subscriptions' } : null,
     };
   } catch {
     return null;
