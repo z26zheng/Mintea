@@ -333,6 +333,7 @@ export function parseTransactionCsvFile(text: string) {
 }
 
 const statementTitle = /^(?:account statement|(?:bank )?statement|(?:account )?transaction (?:history|report)|transactions)$/i;
+const statementPeriodTitle = /^(?:(?:bank )?statement|transactions) for (.+)$/i;
 const statementMonth = /^(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)$/i;
 
 function isStatementPeriod(value: string) {
@@ -351,7 +352,7 @@ function isStatementMetadata(cells: string[]) {
   if (values.length > 1) return false;
   if (!values.length) {
     if (statementTitle.test(first)) return true;
-    const period = /^(?:(?:bank )?statement|transactions) for (.+)$/i.exec(first);
+    const period = statementPeriodTitle.exec(first);
     if (period) return isStatementPeriod(period[1]!);
   }
   const colon = first.indexOf(':');
@@ -464,6 +465,8 @@ function isStatementSection(row: string[], columns?: ColumnMapping, headings?: r
   const fields = row.map((cell) => cell.trim().replace(/\s+/g, ' '));
   const first = fields.findIndex(Boolean);
   if (barePendingSectionTitle.test(fields[first] ?? '') && fields.slice(first + 1).every((field) => !field)) return true;
+  if ([columns?.status, columns?.pending].some((index) =>
+    index !== undefined && statementStatusKind(fields[index] ?? '') === 'section')) return true;
   const memoColumns = [columns?.description, columns?.originalDescription];
   const mappedColumns = Object.values(columns ?? {});
   const amountColumns = [columns?.amount, columns?.debit, columns?.credit];
@@ -505,6 +508,7 @@ function isStatementSection(row: string[], columns?: ColumnMapping, headings?: r
     // Only cross known reference columns. Ordinary prose ends the pair.
     const scopedStatus = status && !/^status\b/i.test(label);
     const accountCurrency = currency && statementCurrencyLabel.test(label);
+    if (!columns && accountCurrency && isStatementCurrencyValue(fields[labelIndex - 1] ?? '')) return true;
     const pairValue = (field: string) => field && !csvDatePattern.test(field) && !hasCsvAmount(field) &&
       (!accountCurrency || /[\p{L}\p{Sc}]/u.test(field));
     const nextValue = fields.findIndex((field, index) => index > labelIndex && pairValue(field) &&
@@ -594,6 +598,8 @@ function inspectTransactionCsvHeader(
   let rowIndex = mapped ? 1 : 0;
   let headerLine = 0;
   let safePreamble = !mapped;
+  let provisionalEmptyRows = 0;
+  let emptyRowDelimiters = csvDelimiters;
   let selected: { delimiter: string; columns: ColumnMapping } | undefined;
 
   for (const match of physicalLines) {
@@ -644,17 +650,27 @@ function inspectTransactionCsvHeader(
       selected = { delimiter: header.delimiter, columns: header.columns };
       break;
     }
+    const emptyIn = interpretations.filter(({ cells }) => cells.length === 0).map(({ delimiter }) => delimiter);
+    if (safePreamble && emptyIn.length) {
+      // The initial parse can count a delimiter-only record as text. Each
+      // such record must be empty in the recovered table's delimiter.
+      emptyRowDelimiters = emptyRowDelimiters.filter((delimiter) => emptyIn.includes(delimiter));
+      provisionalEmptyRows++;
+      rowIndex++;
+      continue;
+    }
     // A longer interpretation may contain transaction fields in a different delimiter.
     // Check it before accepting a shorter interpretation of the same physical line.
     const widest = Math.max(...interpretations.map(({ cells }) => cells.length));
-    // "Opening balance;1.234,56" has two equal-width interpretations.
-    // Ignore only a split at the decimal comma of an otherwise plain
-    // balance. Revalidate every metadata row with the table delimiter below.
+    // A decimal balance or statement date can contain a comma without
+    // forming a comma-delimited metadata row. Revalidate it after recovery.
     const decimalBalance = widest === 2 && interpretations.some(({ delimiter, cells }) =>
       delimiter !== ',' && cells.length === 2 && /^(?:opening|closing) balance$/i.test(cells[0]!.trim()) &&
       /^[+-]?\d[\d. ]*,\d{1,3}$/.test(cells[1]!.trim()) && isStatementMetadata(cells));
+    const dateTitle = interpretations.some(({ delimiter, cells }) => delimiter !== ',' && cells.length === 1 &&
+      statementPeriodTitle.test(cells[0]!.trim()) && isStatementMetadata(cells));
     if (!interpretations.length || interpretations.some(({ delimiter, cells }) =>
-      cells.length === widest && !(decimalBalance && delimiter === ',') && !isStatementMetadata(cells))) safePreamble = false;
+      cells.length === widest && !((decimalBalance || dateTitle) && delimiter === ',') && !isStatementMetadata(cells))) safePreamble = false;
     rowIndex++;
   }
   if (!selected) return null;
@@ -664,7 +680,7 @@ function inspectTransactionCsvHeader(
   try {
     const { grid, lines } = parseCsvFile(text, delimiter);
     const index = lines.indexOf(headerLine);
-    if (index !== rowIndex || index + 1 >= grid.length) return blocked;
+    if (!emptyRowDelimiters.includes(delimiter) || index !== rowIndex - provisionalEmptyRows || index + 1 >= grid.length) return blocked;
     if (grid.slice(0, index).some((row) => !isStatementMetadata(row))) return blocked;
     const width = grid[index]!.length;
     // Recovery requires one continuous transaction table. Another header or a
@@ -711,11 +727,13 @@ export function parseTransactionCsvForReview(text: string): ReturnType<typeof pa
       const customHeader = index === 0 && !hasCsvDate(row) && !!next && hasCsvDate(next) && !isStatementMetadata(next);
       const section = index === 0 ? isStatementMetadata(row) || hasStatementDeclaration(row, customHeader)
         : isStatementSection(row, firstRowIsHeader ? columns : undefined, firstHeader);
-      // A purchase memo may resemble another delimiter's notice even when
-      // the purchase date is missing. Only reinterpret standalone lines.
-      const tablePurchase = index > 0 && firstRowIsHeader && row.length === firstHeader.length && hasPurchaseFields(row, columns);
+      // A mapped purchase memo can resemble another delimiter's notice even
+      // with an empty date. A nonempty invalid date can itself be a notice.
+      const purchaseWithoutDate = index > 0 && firstRowIsHeader && columns.date !== undefined && !row[columns.date]?.trim() &&
+        row.length === firstHeader.length && hasPurchaseFields(row, columns);
+      const dated = firstRowIsHeader ? hasStatementRowDate(row, columns, firstHeader) : hasCsvDate(row);
       const line = csv.lines[index]!;
-      const alternate = !section && !tablePurchase && !hasCsvDate(row) && row.some((field) =>
+      const alternate = !section && !purchaseWithoutDate && !dated && row.some((field) =>
         csvDelimiters.some((delimiter) => delimiter !== csv.delimiter && field.includes(delimiter))) &&
         hasAlternateStatementSection((physicalLines ??= stripBom(text).split(/\r\n?|\n/))[line - 1] ?? '', csv.delimiter);
       if (section || alternate) {
