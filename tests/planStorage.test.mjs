@@ -16,11 +16,12 @@ const workspaceModules = {
     export const useMutation = ({ mutationFn }) => ({ mutateAsync: mutationFn });
     export const useQuery = (options) => {
       device.captureQuery?.(options);
-      return { data: options.queryKey[0] === 'profile' ? device.profile : undefined,
+      return { data: options.queryKey[0] === 'profile' ? device.profile
+          : options.queryKey[0] === 'budget-device-goals' ? device.client?.getQueryData(options.queryKey) : undefined,
         isSuccess: options.queryKey[0] === 'unread-savings-contributions' && device.verifiedReceipts };
     };
     export const useQueryClient = () => device.client;`,
-  react: 'export const useCallback = null, useSyncExternalStore = (_subscribe, read) => read();',
+  react: 'export const useCallback = (callback) => callback, useSyncExternalStore = (_subscribe, read) => read();',
   'expo-secure-store': `export const WHEN_UNLOCKED_THIS_DEVICE_ONLY = 1;
     export const getItemAsync = (key) => device.storage.read(key);
     export const setItemAsync = (key, value) => device.storage.write(key, value);
@@ -57,7 +58,8 @@ const hook = registerHooks({ resolve(specifier, context, nextResolve) {
   return nextResolve(context.parentURL === moduleUrl && specifier === '@mintea/core' ? helpers : specifier, context);
 } });
 const { readDevicePlanningValue, removeDevicePlanningValue, writeDevicePlanningValue } = await import(moduleUrl);
-const { beginDevicePlanRemoval, preparePlanningForFamilyJoin, rememberDevicePlanCleanup, removeDevicePlans, usePlanningWorkspace } = await import(workspaceUrl);
+const { beginDevicePlanRemoval, clearUnconfirmedDeviceRemoval, getUnconfirmedDeviceRemovalGeneration, hasUnconfirmedDeviceRemoval,
+  preparePlanningForFamilyJoin, rememberDevicePlanCleanup, removeDevicePlans, useBudgetDeviceGoals, usePlanningWorkspace } = await import(workspaceUrl);
 hook.deregister();
 delete globalThis.minteaPlanDevice;
 
@@ -757,4 +759,204 @@ test('a timed-out native removal settles before a later save can reuse the same 
   await saving;
   assert.equal(JSON.parse(store.data.get(personal)).remember, true);
   client.clear();
+});
+
+function removalFixture(t, user, store = memory()) {
+  const household = 'eb33e23b-7ce4-4890-91fb-9510988f9551';
+  const personal = 'mintea.plans.v2.' + user;
+  const workspaceKey = ['personal-plans', user];
+  const budgetKey = ['budget-device-goals', user, household];
+  const client = new QueryClient();
+  Object.assign(native, { client, platform: 'ios', profile: { id: user, household_id: household }, sessionScope: {}, storage: store });
+  t.after(() => client.clear());
+  return { household, personal, workspaceKey, budgetKey, client, store,
+    begin: (verify = async () => {}) => beginDevicePlanRemoval(client, user, household, verify),
+    save: () => usePlanningWorkspace().update((previous) => ({ ...previous, remember: true })) };
+}
+
+test('an unconfirmed deletion allows retries and blocks saves until the current status is verified', async (t) => {
+  const user = 'unconfirmed-removal';
+  const { begin, save, store, personal } = removalFixture(t, user);
+  const old = usePlanningWorkspace();
+  const attempt = begin();
+  await attempt.cleared;
+  attempt.release('unconfirmed');
+  assert.equal(hasUnconfirmedDeviceRemoval(user), true);
+  const firstGeneration = getUnconfirmedDeviceRemovalGeneration(user);
+  assert.equal(typeof firstGeneration, 'symbol');
+  assert.match(usePlanningWorkspace().savingBlocked, /Check your account deletion status/);
+  await assert.rejects(save(), /Device plan saving changed/);
+
+  const failed = begin(async () => { throw new Error('Review changed'); });
+  clearUnconfirmedDeviceRemoval(user, firstGeneration);
+  await assert.rejects(failed.cleared, /Review changed/);
+  failed.release(false);
+  attempt.release(false);
+  clearUnconfirmedDeviceRemoval(user, firstGeneration);
+  clearUnconfirmedDeviceRemoval(user, undefined);
+  assert.equal(hasUnconfirmedDeviceRemoval(user), true);
+  assert.equal(store.data.has(personal), false);
+  await assert.rejects(save(), /Device plan saving changed/);
+
+  clearUnconfirmedDeviceRemoval(user, getUnconfirmedDeviceRemovalGeneration(user));
+  assert.equal(hasUnconfirmedDeviceRemoval(user), false);
+  assert.equal(usePlanningWorkspace().savingBlocked, undefined);
+  await assert.rejects(old.update((previous) => ({ ...previous, remember: true })), /Device plan saving changed/);
+  await save();
+  assert.equal(JSON.parse(store.data.get(personal)).remember, true);
+});
+
+test('confirmed deletion without a removal handle also clears the owner’s web session plans', async (t) => {
+  const user = 'confirmed-web-cleanup';
+  const { client, budgetKey, household, workspaceKey } = removalFixture(t, user);
+  native.platform = 'web';
+  const otherWorkspace = ['personal-plans', 'other-web-user'];
+  const workspace = { goals: [goalDraft], scenarios: [], remember: false };
+  client.setQueryData(workspaceKey, workspace);
+  client.setQueryData(budgetKey, workspace.goals);
+  client.setQueryData(otherWorkspace, workspace);
+
+  await removeDevicePlans(user, household, client);
+  assert.equal(client.getQueryData(workspaceKey), undefined);
+  assert.equal(client.getQueryData(budgetKey), undefined);
+  assert.deepEqual(client.getQueryData(otherWorkspace), workspace);
+  await assert.rejects(usePlanningWorkspace().update((previous) => previous), /account was deleted/);
+});
+
+test('overlapping attempts keep each other’s fences and confirmed deletion clears only the owner', async (t) => {
+  const user = 'overlapping-removal';
+  const { begin, save, client, household, workspaceKey, budgetKey } = removalFixture(t, user);
+  const anotherWorkspace = ['personal-plans', 'another-reader'];
+  const anotherBudget = ['budget-device-goals', 'another-reader', household];
+  const ownerSession = { goals: [goalDraft], scenarios: [], remember: true };
+  client.setQueryData(workspaceKey, ownerSession);
+  client.setQueryData(anotherWorkspace, ownerSession);
+  client.setQueryData(anotherBudget, ownerSession.goals);
+  const first = begin();
+  const second = begin();
+  await Promise.all([first.cleared, second.cleared]);
+  first.release('unconfirmed');
+  first.release(false);
+  clearUnconfirmedDeviceRemoval(user);
+  assert.equal(getUnconfirmedDeviceRemovalGeneration(user), undefined);
+  await assert.rejects(save(), /Device plan saving changed/);
+  second.release(false);
+  assert.equal(hasUnconfirmedDeviceRemoval(user), true);
+  const retry = begin();
+  await retry.cleared;
+  client.setQueryData(budgetKey, ownerSession.goals);
+  native.sessionScope = {};
+  native.profile = { id: 'another-reader', household_id: household };
+  retry.release(true);
+  assert.equal(client.getQueryData(workspaceKey), undefined);
+  assert.equal(client.getQueryData(budgetKey), undefined);
+  assert.deepEqual(client.getQueryData(anotherWorkspace), ownerSession);
+  assert.deepEqual(client.getQueryData(anotherBudget), ownerSession.goals);
+});
+
+test('a failed erase keeps the cached remember setting until a successful retry', async (t) => {
+  const { begin, client, personal, workspaceKey, store } = removalFixture(t, 'partial-device-erase');
+  client.setQueryData(workspaceKey, { goals: [goalDraft], scenarios: [], remember: true });
+  native.storage = { ...store, async remove(key) {
+    if (key === personal) throw new Error('Device locked');
+    await store.remove(key);
+  } };
+  const failed = begin();
+  await assert.rejects(failed.cleared, /Device locked/);
+  assert.equal(client.getQueryData(workspaceKey).remember, true);
+  failed.release(false);
+  native.storage = store;
+  const retry = begin();
+  await retry.cleared;
+  assert.deepEqual(client.getQueryData(workspaceKey), { goals: [goalDraft], scenarios: [], remember: false });
+  retry.release(false);
+});
+
+test('a late cleanup marker settles before consented removal can report success', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const user = 'late-marker-before-consented-removal';
+  const { begin, household, personal, store } = removalFixture(t, user);
+  const marker = 'mintea.plans.cleanup.' + user;
+  const legacyKey = 'mintea.plans.v1.' + user + '.' + household;
+  store.data.set(personal, 'current');
+  store.data.set(legacyKey, 'legacy');
+  const started = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  native.storage = { ...store, async write(key, value) {
+    started.resolve();
+    await finish.promise;
+    await store.write(key, value);
+  } };
+  const saving = assert.rejects(rememberDevicePlanCleanup(user, household), /Could not save the cleanup details/);
+  await started.promise;
+  const removal = begin();
+  t.mock.timers.tick(2_000);
+  await saving;
+  await new Promise(setImmediate);
+  assert.equal(store.data.has(personal), true);
+  finish.resolve();
+  await removal.cleared;
+  removal.release('unconfirmed');
+  assert.equal(store.data.has(marker), false);
+  assert.equal(store.data.size, 0);
+});
+
+test('Budget discards cached and in-flight device goals without clearing another reader', async (t) => {
+  const user = 'budget-device-removal';
+  const { begin, budgetKey, client, household, personal, store } = removalFixture(t, user);
+  const other = ['budget-device-goals', 'other-budget-owner', household];
+  const otherHousehold = ['budget-device-goals', user, 'other-household'];
+  client.setQueryData(other, [goalDraft]);
+  client.setQueryData(otherHousehold, [goalDraft]);
+  client.setQueryData(budgetKey, [goalDraft]);
+  await store.write(personal, JSON.stringify({ goals: [goalDraft], scenarios: [], remember: true }));
+  const reading = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  native.storage = { ...store, async read(key) {
+    const value = await store.read(key);
+    if (key === personal) {
+      reading.resolve();
+      await finish.promise;
+    }
+    return value;
+  } };
+  let options;
+  native.captureQuery = (value) => { options = value; };
+  t.after(() => { delete native.captureQuery; });
+  useBudgetDeviceGoals(user, household);
+  const observer = new QueryObserver(client, options);
+  const stop = observer.subscribe(() => {});
+  t.after(stop);
+  await reading.promise;
+  const removal = begin();
+  assert.deepEqual(useBudgetDeviceGoals(user, household).goals, []);
+  finish.resolve();
+  await removal.cleared;
+  removal.release('unconfirmed');
+  assert.equal(client.getQueryData(budgetKey), undefined);
+  assert.equal(client.getQueryData(otherHousehold), undefined);
+  assert.deepEqual(client.getQueryData(other), [goalDraft]);
+});
+
+test('a replaced login cannot commit a queued or interrupted device save', async (t) => {
+  const { client, personal, store, workspaceKey, save } = removalFixture(t, 'replaced-login-plan');
+  const reading = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  native.storage = { ...store, async read(key) {
+    if (key === personal) {
+      reading.resolve();
+      await finish.promise;
+    }
+    return store.read(key);
+  } };
+  const interrupted = assert.rejects(save(), /Your sign-in changed/);
+  await reading.promise;
+  const queued = assert.rejects(save(), /Your sign-in changed/);
+  native.sessionScope = {};
+  finish.resolve();
+  await Promise.all([interrupted, queued]);
+  assert.equal(client.getQueryData(workspaceKey), undefined);
+  assert.equal(store.data.size, 0);
+  await save();
+  assert.equal(client.getQueryData(workspaceKey).remember, true);
 });
