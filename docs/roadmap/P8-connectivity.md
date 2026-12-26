@@ -914,22 +914,34 @@ transactions already recorded.
 
 The runner collects at most 20 pages, 500 posted entries and 1 MiB of
 fixture responses within 15 seconds by default. Page cursors last only for
-that fetch. The final page supplies the requested end date and checkpoint.
-The fixture checks the end date against the household’s reporting day even
-when a window contains no postings. An empty refresh at the current
-checkpoint requires no write. The database saves the checkpoint, posting
-identities and ledger rows together. A repeated batch or posting cannot add
-the same entry twice. After a lost reply, a fresh read can find the committed
-checkpoint. An existing posting ID with different retained details or a
-possible match in the reader’s eligible accounts pauses the batch. A same-day
+that fetch. The final page supplies the observed date range and checkpoint.
+The fixture checks the range against the household’s reporting day even
+when a window contains no postings. An empty read at the current checkpoint
+requires no write.
+
+The service stages a private review with the exact destination, masked rows
+and dates. A review authorizes confirmation for up to ten minutes and ends
+earlier if consent expires. A newly staged review replaces the previous one
+for that connection. Confirmation accepts only the review ID and rechecks
+the session, membership, consent, source, checkpoint and destination before
+writing. The review writes no ledger rows. The database saves the confirmed
+checkpoint, posting identities, result and ledger rows together.
+
+After a lost confirmation reply, the same owner can check the result by its
+review ID from a current authorized session, even after locally stopping
+the feed or after consent expires. The receipt returns a saved row count.
+Checking it requires neither provider access nor a second confirmation.
+
+An existing posting ID with different retained details or a possible match
+in the reader’s eligible accounts pauses the review or confirmation. A same-day
 match uses the signed amount and currency. An adjacent-day match also
 requires the same normalized, masked description. A matching pending debit
 holds the batch through settlement so it cannot produce a second posted
 purchase. A similar memo can describe a distinct payment. The fixture
 leaves that decision unresolved until the operator can reconcile the
-source history. Postings already recorded by the same
-feed are excluded from that overlap check, so separately identified equal
-transactions can both be recorded. Missing pages leave the checkpoint
+source history. The review marks postings already recorded by the same feed.
+Those postings are excluded from the overlap check, so separately identified
+equal transactions can both be recorded. Missing pages leave the checkpoint
 unchanged. Existing ledger edits, removals and the manual balance stay in effect.
 
 The [server-side Teller reader](../../scripts/bank-feed/teller.ts) verifies
@@ -947,10 +959,10 @@ and masks long numeric references in their descriptions. The caller verifies
 the sign convention against a known debit and credit.
 
 The [Teller rehearsal](../../tests/tellerBankFeedMigration.test.mjs) feeds
-mocked responses through the disposable fixture to exercise overlap,
-late postings, pending-to-posted changes, failed continuation and
-revocation before commit. The reader uses an injected server transport and
-returns its observations in memory.
+mocked responses through the disposable fixture to exercise preview and
+confirmation, late postings, pending-to-posted changes, failed continuations,
+provider corrections and revocation before confirmation. The reader uses an
+injected server transport and returns its observations in memory.
 Verify the enrollment environment independently of the API host. Use
 [Teller Sandbox](https://teller.io/docs/guides/sandbox/) for fictional tests.
 Teller’s [environment guide](https://teller.io/docs/guides/environments/)
