@@ -693,10 +693,18 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
     </View>
   );
   const directBillReview = billOnlyReview && !weeklyInTools;
+  const dateWithControls = phoneToolbar && verified && privacy.ready && !privacy.error && !hasAccounts &&
+    !shortLandscape && !directBillReview && phoneReadableWidth >= 230;
+  const overviewDate = !shortLandscape ? (
+    <Text className={`text-sm leading-5 text-ink-600 dark:text-ink-400 ${dateWithControls ? 'min-w-0 shrink' : shortcuts ? '' : 'mt-1'}`}>
+      {condensed ? formatShortDate(today) : headerWidth < 380 ? formatCompactDate(today) : formatFullDate(today)}
+    </Text>
+  ) : null;
   const controls = (
-    <View className={`max-w-full flex-row flex-wrap items-center ${shortcuts && directBillReview ? 'justify-between gap-[4px]'
-      : phoneToolbar ? 'ml-auto shrink-0 justify-end'
+    <View className={`max-w-full flex-row flex-wrap items-center ${dateWithControls ? 'justify-between gap-2'
+      : shortcuts && directBillReview ? 'justify-between gap-[4px]' : phoneToolbar ? 'ml-auto shrink-0 justify-end'
       : shortcuts ? 'justify-end gap-[4px]' : 'gap-1 sm:gap-2'}`}>
+      {dateWithControls ? overviewDate : null}
       {directBillReview ? (
         <Button label={weeklyReviewLabel} variant="secondary" className="min-h-11 px-3 py-2"
           onPress={(event) => open('/review', event.currentTarget, () => overviewHeading.current)} />
@@ -883,7 +891,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
                 <Text ref={overviewHeading} tabIndex={Platform.OS === 'web' ? -1 : undefined}
                   accessibilityRole="header" aria-level={1} className={condensed ? 'min-w-0 max-w-full text-xl font-semibold tracking-tight text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]'
                     : shortcuts ? compactPageTitle : 'font-semibold tracking-[-1.25px] web:[overflow-wrap:anywhere] text-ink-900 dark:text-ink-50 text-3xl sm:text-[36px] sm:leading-[44px]'}>Overview</Text>
-                {!shortLandscape ? <Text className={`text-sm leading-5 text-ink-600 dark:text-ink-400 ${shortcuts ? '' : 'mt-1'}`}>{condensed ? formatShortDate(today) : headerWidth < 380 ? formatCompactDate(today) : formatFullDate(today)}</Text> : null}
+                {dateWithControls ? null : overviewDate}
               </View>
               {shortcuts}
             </View>

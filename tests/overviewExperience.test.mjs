@@ -1472,6 +1472,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   const actions = new Map();
   const buttons = new Map();
   const controlRows = [];
+  let accountFreeHeaderControls;
   const routes = [];
   const calls = new Map();
   const slots = [];
@@ -1574,7 +1575,10 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
       if (ref) ref.current = { measureInWindow: (complete) => complete(0, 0, width, 1200) };
       if (onKeyUp && className === 'gap-2 pb-3 sm:pb-5') dismissOptions = onKeyUp;
       if (className === 'absolute h-px w-4 opacity-0') measureTextScale = onLayout;
-      if (className?.includes('justify-between gap-[4px]')) controlRows.push(children);
+      if (className?.includes('justify-between gap-[4px]')) controlRows.push(children.filter(Boolean));
+      if (Array.isArray(children) && children.some((child) => child?.props?.accessibilityLabel === 'Overview controls')) {
+        accountFreeHeaderControls = children;
+      }
       if (className?.includes('gap-y-3 pt-4')) {
         overviewHeader = children;
         return createElement('header', { 'data-overview-toolbar': true }, children);
@@ -1772,6 +1776,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     buttons.clear();
     descriptions.clear();
     controlRows.length = 0;
+    accountFreeHeaderControls = undefined;
     calls.clear();
     const html = renderToStaticMarkup(createElement(Dashboard));
     for (const effect of effects.splice(0)) effect();
@@ -1799,6 +1804,55 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   assert.equal(calls.get('activity'), false);
   assert.equal(calls.get('review'), false);
   assert.equal(calls.get('recent-manual-account-removals'), true);
+  await context.test('verified empty phones place the date with the existing controls when it fits', () => {
+    for (const phoneWidth of [320, 390]) {
+      width = phoneWidth;
+      measureContent({ nativeEvent: { layout: { width: width - 32 } } });
+      const normal = render();
+      const [date, weekly, settings] = accountFreeHeaderControls;
+      assert.equal(date.props.children, formatCompactDate(reportingDate));
+      assert.ok(!weekly);
+      assert.equal(settings.props.accessibilityLabel, 'Overview controls');
+      assert.equal(normal.split(formatCompactDate(reportingDate)).length, 2);
+      assert.match(normal, /Overview.*Profile.*Hide overview details.*Tools.*Account setup/);
+      assert.equal(normal.match(/>Tools/g)?.length, 1);
+      assert.equal(buttons.get('Tools').accessibilityState.expanded, false);
+      fontScale = 2;
+      const enlarged = render();
+      assert.equal(accountFreeHeaderControls[0], null);
+      assert.equal(enlarged.split(formatShortDate(reportingDate)).length, 2);
+      assert.match(enlarged, /Profile.*Hide overview details.*Tools.*Account setup/);
+      fontScale = 1;
+    }
+
+    actions.get('Tools')();
+    assert.match(render(), /ToolsEdit overviewRefresh overview/);
+    dismissOptions({ key: 'Escape', preventDefault() {}, stopPropagation() {} });
+    assert.doesNotMatch(render(), /Edit overview|Refresh overview/);
+    assert.equal(focused.at(-1), 'Tools');
+
+    actions.get('Hide overview details')();
+    assert.match(render(), /Show overview details.*Tools.*Details hidden/);
+    assert.doesNotMatch(render(), /Account setup/);
+    actions.get('Show overview details')();
+
+    privacyReady = false;
+    assert.match(render(), /Loading overview preferences/);
+    assert.equal(accountFreeHeaderControls[0], null);
+    privacyReady = true;
+
+    width = 667;
+    height = 230;
+    measureContent({ nativeEvent: { layout: { width: 635 } } });
+    const shallow = render();
+    assert.equal(accountFreeHeaderControls[0], null);
+    assert.doesNotMatch(shallow, /Dec 21/);
+    assert.match(shallow, /Overview.*Profile icon.*Hide overview details.*Tools.*Add manual account/);
+    width = 390;
+    height = 844;
+    measureContent({ nativeEvent: { layout: { width: 358 } } });
+    render();
+  });
   const unlinkedPlan = { state: 'tracked', user_id: 'reader', household_id: 'home', currency: 'USD' };
   recurringBills.data.tracked = [{ plan: { ...unlinkedPlan, account_id: 'removed-account' } }];
   assert.doesNotMatch(render(), /Weekly review/);
