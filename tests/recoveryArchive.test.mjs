@@ -278,7 +278,9 @@ function fakeSource(root, scenario) {
   };
   const executable = { mode: 0o700, flag: 'wx' };
   writeFileSync(join(root, 'pg_dump'), '#!' + process.execPath + '\n' +
-    'require("node:fs").writeFileSync(' + JSON.stringify(dumpInvocation) + ', "invoked");\n', executable);
+    'if (process.argv[2] === "--version") console.log("pg_dump (PostgreSQL) 17.8");\n' +
+    'else require("node:fs").writeFileSync(' + JSON.stringify(dumpInvocation) + ', "invoked");\n', executable);
+  writeFileSync(join(root, 'pg_restore'), '#!/bin/sh\nif [ "$1" = --version ]; then echo "pg_restore (PostgreSQL) 17.8"; else exit 1; fi\n', executable);
   writeFileSync(join(root, 'psql'), '#!' + process.execPath + '\n' + String.raw`
 const { appendFileSync, readFileSync, writeFileSync } = require('node:fs');
 const { createInterface } = require('node:readline');
@@ -324,11 +326,13 @@ createInterface({ input: process.stdin }).on('line', line => {
       compatible: true, backend: String(process.pid), started: 'private-start',
       snapshot: imported && fixture.scenario === 'mismatch' ? 'private-other-snapshot' : 'private-snapshot-state',
     }));
-  } else if (imported && sql.includes('as global_default_acl')) {
+  } else if (sql.includes('as primary_server')) {
+    console.log(JSON.stringify({ primary_server: true }));
+  } else if (sql.includes('as global_default_acl')) {
     console.log(JSON.stringify(fixture.runtime));
-  } else if (imported && sql.includes('as missing_usage')) {
+  } else if (sql.includes('as missing_usage')) {
     console.log(JSON.stringify(fixture.catalog));
-  } else if (imported && sql.includes('as objects_present')) {
+  } else if (sql.includes('as objects_present')) {
     console.log(JSON.stringify({ objects_present: fixture.scenario === 'storage' }));
   } else if (sql === 'ROLLBACK;') {
     record(imported ? 'rollback-import' : 'rollback-export');
@@ -359,12 +363,90 @@ test('source check imports from a live read-only session and creates no archive'
     const result = spawnSync(process.execPath, [cli, 'check-source'], { env, encoding: 'utf8', timeout: 15_000 });
     assert.equal(result.status, diagnostic ? 1 : 0);
     assert.equal(result.stdout, diagnostic ? '' :
-      'Source checks passed. A second read-only session imported the snapshot, covered tables and sequences allow unfiltered reads, and the Storage object catalog is empty. No archive was created.\n');
+      'Source checks passed. PostgreSQL 17 clients are available, a second read-only session imported the snapshot, covered tables and sequences allow unfiltered reads, and the Storage object catalog is empty. No archive was created.\n');
     assert.equal(result.stderr, diagnostic ? diagnostic + '\n' : '');
     assert.equal(readFileSync(protocol, 'utf8'), diagnostic ?
       'export\nimport\n' : 'export\nimport\nrollback-import\nrollback-export\n');
     for (const file of [paths.keyPath, paths.file, dumpInvocation]) assert.equal(existsSync(file), false);
   });
+});
+
+test('source check verifies all three PostgreSQL 17 clients before opening a snapshot', unix, async t => {
+  for (const program of ['psql', 'pg_dump', 'pg_restore']) await t.test(program, subtest => {
+    const { env, root, paths } = fixture(subtest);
+    const { protocol, dumpInvocation } = fakeSource(root, 'ready');
+    const binary = join(root, program);
+    unlinkSync(binary);
+    const check = () => spawnSync(process.execPath, [cli, 'check-source'], { env, encoding: 'utf8', timeout: 15_000 });
+    const expected = `The PostgreSQL 17 ${program} client is missing or incompatible. Check MINTEA_RECOVERY_PG_BIN.\n`;
+    const missing = check();
+    assert.equal(missing.status, 1);
+    assert.equal(missing.stdout, '');
+    assert.equal(missing.stderr, expected);
+    writeFileSync(binary, `#!/bin/sh\necho '${program} (PostgreSQL) 18.0 private-version-output'\n`, { mode: 0o700, flag: 'wx' });
+    const incompatible = check();
+    assert.equal(incompatible.status, 1);
+    assert.equal(incompatible.stdout, '');
+    assert.equal(incompatible.stderr, expected);
+    for (const file of [protocol, dumpInvocation, paths.file]) assert.equal(existsSync(file), false);
+  });
+});
+
+test('source configuration failures name the setting without emitting private input', unix, t => {
+  const { env, root } = fixture(t);
+  const { protocol } = fakeSource(root, 'ready');
+  for (const [setting, value] of [
+    ['MINTEA_RECOVERY_PG_BIN', 'private-relative-path'],
+    ['MINTEA_RECOVERY_READ_HOSTED', 'private-opt-in'],
+    ['MINTEA_RECOVERY_ROLE', 'private-invalid-role'],
+    ['MINTEA_RECOVERY_SESSION_POOLER', 'private-invalid-host'],
+    ['MINTEA_RECOVERY_PGPASSFILE', join(root, 'private-nonexistent-file')],
+    ['MINTEA_RECOVERY_SSLROOTCERT', join(root, 'private-nonexistent-ca')],
+  ]) {
+    const result = spawnSync(process.execPath, [cli, 'check-source'], {
+      env: { ...env, [setting]: value }, encoding: 'utf8', timeout: 15_000,
+    });
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, '');
+    assert.match(result.stderr, new RegExp(setting));
+    assert.equal(result.stderr.includes(value), false);
+    assert.equal(result.stderr.includes(root), false);
+  }
+  assert.equal(existsSync(protocol), false);
+});
+
+test('the local rehearsal check verifies pg_restore before opening its snapshot', unix, async t => {
+  const { env, root, paths } = fixture(t);
+  const { protocol } = fakeSource(root, 'ready');
+  saveRecoveryCopy(paths, inventoryArchive(), dump);
+  unlinkSync(join(root, 'pg_restore'));
+  const listener = createServer();
+  listener.listen(join(root, '.s.PGSQL.5432'));
+  await once(listener, 'listening');
+  t.after(() => listener.close());
+  const result = spawnSync(process.execPath, [cli, 'check-local'], {
+    env: { ...env, MINTEA_RECOVERY_LOCAL_SOCKET: root }, encoding: 'utf8', timeout: 15_000,
+  });
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout, '');
+  assert.match(result.stderr, /PostgreSQL 17 pg_restore client is missing or incompatible/);
+  assert.equal(existsSync(protocol), false);
+});
+
+test('capture and source comparison report newly nonempty Storage before dumping', unix, t => {
+  const { env, root, paths } = fixture(t);
+  const { dumpInvocation } = fakeSource(root, 'storage');
+  const check = operation => spawnSync(process.execPath, [cli, operation], { env, encoding: 'utf8', timeout: 15_000 });
+  const capture = check('capture');
+  assert.equal(existsSync(paths.file), false);
+  saveRecoveryCopy(paths, inventoryArchive(), dump);
+  const comparison = check('compare-source');
+  for (const result of [capture, comparison]) {
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, '');
+    assert.equal(result.stderr, 'Nonempty Storage requires separate verification of backing object bytes.\n');
+  }
+  assert.equal(existsSync(dumpInvocation), false);
 });
 
 test('prerequisite export writes only the allowlisted catalog fields and needs no database connection', unix, t => {

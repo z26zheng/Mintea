@@ -14,9 +14,15 @@ const run = promisify(execFile);
 const timeout = 5 * 60_000;
 const readOptions = '-c default_transaction_read_only=on -c statement_timeout=90000 -c lock_timeout=5000';
 
+// Only fixed operator instructions belong in these errors. Keep subprocess
+// output, file paths and connection settings out of their messages.
+export class RecoveryPostgresError extends Error {}
+
 function driver(env, signal) {
   const bin = env.MINTEA_RECOVERY_PG_BIN;
-  if (!bin || !isAbsolute(bin)) throw new Error('Select a PostgreSQL 17 client directory.');
+  if (!bin || !isAbsolute(bin)) {
+    throw new RecoveryPostgresError('Set MINTEA_RECOVERY_PG_BIN to an absolute PostgreSQL 17 client directory.');
+  }
   // Ignore ambient libpq environment variables, including passwords and
   // targets. Preserve the local dynamic library path.
   const common = { HOME: '/var/empty', LC_ALL: 'C', PGPORT: '5432', PGCONNECT_TIMEOUT: '10',
@@ -30,18 +36,35 @@ function driver(env, signal) {
 export function sourceDatabase(env, signal) {
   const client = driver(env, signal);
   const role = env.MINTEA_RECOVERY_ROLE;
-  if (env.MINTEA_RECOVERY_READ_HOSTED !== '1' || !/^[a-z_][a-z0-9_]{0,62}$/.test(role ?? '')) {
-    throw new Error('Explicit hosted read access and an approved export role are required.');
+  if (env.MINTEA_RECOVERY_READ_HOSTED !== '1') {
+    throw new RecoveryPostgresError('Set MINTEA_RECOVERY_READ_HOSTED=1 after confirming authorized hosted access.');
+  }
+  if (!/^[a-z_][a-z0-9_]{0,62}$/.test(role ?? '')) {
+    throw new RecoveryPostgresError('Set MINTEA_RECOVERY_ROLE to the approved PostgreSQL export role.');
   }
   const direct = 'db.' + project.projectRef + '.supabase.co';
   const host = env.MINTEA_RECOVERY_SESSION_POOLER ?? direct;
   if (host !== direct && !/^aws-\d+-[a-z]+-[a-z]+-\d+\.pooler\.supabase\.com$/.test(host)) {
-    throw new Error('Unsupported session pooler.');
+    throw new RecoveryPostgresError('Use the direct host or set MINTEA_RECOVERY_SESSION_POOLER to the approved Supabase session pooler hostname for port 5432.');
   }
   const passfile = env.MINTEA_RECOVERY_PGPASSFILE;
-  assertPrivateFile(passfile, 16_384);
+  try {
+    assertPrivateFile(passfile, 16_384);
+  } catch {
+    throw new RecoveryPostgresError('Set MINTEA_RECOVERY_PGPASSFILE to an owner-only password file in a canonical private directory outside the repository.');
+  }
   const root = env.MINTEA_RECOVERY_SSLROOTCERT ?? 'system';
-  if (root !== 'system' && (!isAbsolute(root) || !lstatSync(root).isFile())) throw new Error('Invalid certificate path.');
+  if (root !== 'system') {
+    let certificate;
+    try {
+      if (isAbsolute(root)) certificate = lstatSync(root, { throwIfNoEntry: false });
+    } catch {
+      // An unreadable path gets the same fixed certificate diagnostic.
+    }
+    if (!certificate?.isFile()) {
+      throw new RecoveryPostgresError('Use system trust roots or set MINTEA_RECOVERY_SSLROOTCERT to the absolute path of the approved CA file.');
+    }
+  }
   Object.assign(client.env, {
     PGHOST: host, PGDATABASE: 'postgres', PGSSLMODE: 'verify-full', PGSSLROOTCERT: root, PGPASSFILE: passfile,
     PGUSER: host === direct ? role : role + '.' + project.projectRef, PGOPTIONS: readOptions,
@@ -52,15 +75,25 @@ export function sourceDatabase(env, signal) {
 export function isolatedDatabase(env, signal) {
   const client = driver(env, signal);
   const role = env.MINTEA_RECOVERY_LOCAL_ROLE ?? 'postgres';
-  if (!/^[a-z_][a-z0-9_]{0,62}$/.test(role)) throw new Error('Invalid rehearsal role.');
+  if (!/^[a-z_][a-z0-9_]{0,62}$/.test(role)) throw new RecoveryPostgresError('Select the PostgreSQL role for the offline rehearsal.');
   const directory = env.MINTEA_RECOVERY_LOCAL_SOCKET;
-  if (!directory || !/^\/[a-zA-Z0-9_./-]+$/.test(directory) || realpathSync(directory) !== directory) {
-    throw new Error('Select a canonical, private Unix socket directory.');
+  const socketInstruction = 'Set MINTEA_RECOVERY_LOCAL_SOCKET to the canonical directory of the offline PostgreSQL socket on port 5432.';
+  if (!directory || !/^\/[a-zA-Z0-9_./-]+$/.test(directory)) throw new RecoveryPostgresError(socketInstruction);
+  let canonical;
+  let status;
+  let socket;
+  try {
+    canonical = realpathSync(directory);
+    status = lstatSync(directory);
+    socket = lstatSync(join(directory, '.s.PGSQL.5432'));
+  } catch {
+    throw new RecoveryPostgresError(socketInstruction);
   }
-  const status = lstatSync(directory);
-  const socket = lstatSync(join(directory, '.s.PGSQL.5432'));
+  if (canonical !== directory) throw new RecoveryPostgresError(socketInstruction);
   if (!status.isDirectory() || status.uid !== process.getuid() || (status.mode & 0o077)
-    || !socket.isSocket() || socket.uid !== status.uid) throw new Error('The rehearsal socket is not private.');
+    || !socket.isSocket() || socket.uid !== status.uid) {
+    throw new RecoveryPostgresError('Use an owner-only rehearsal socket directory and an offline PostgreSQL socket owned by the operator.');
+  }
   Object.assign(client.env, {
     PGHOST: directory, PGDATABASE: 'mintea_rehearsal', PGUSER: role, PGSSLMODE: 'disable',
     PGPASSFILE: join(directory, '.unused-' + randomBytes(16).toString('hex')), PGOPTIONS: readOptions,
@@ -73,12 +106,17 @@ const marker = () => 'end_' + randomBytes(16).toString('hex');
 const validSnapshotId = snapshot => typeof snapshot === 'string' && /^[0-9A-F]{8}-[0-9A-F]{8}-[0-9]+$/.test(snapshot);
 
 function binary(client, program) {
+  client.signal?.throwIfAborted();
   const path = join(client.bin, program);
   const check = spawnSync(path, ['--version'], { env: client.env, timeout: 5000, encoding: 'utf8', maxBuffer: 4096 });
   if (check.status !== 0 || !check.stdout.startsWith(program + ' (PostgreSQL) 17.')) {
-    throw new Error('A PostgreSQL 17 recovery client is missing or incompatible.');
+    throw new RecoveryPostgresError(`The PostgreSQL 17 ${program} client is missing or incompatible. Check MINTEA_RECOVERY_PG_BIN.`);
   }
   return path;
+}
+
+export function checkRecoveryClients(client) {
+  for (const program of ['psql', 'pg_dump', 'pg_restore']) binary(client, program);
 }
 
 function deadline(signal) {
@@ -132,15 +170,16 @@ export async function readSnapshot(client, work, { importSnapshot } = {}) {
 export async function dumpSnapshot(client, snapshot, schemas) {
   if (!validSnapshotId(snapshot) || !schemas.length ||
     schemas.some(name => !/^[a-z_][a-z0-9_]{0,62}$/.test(name))) throw new Error('Invalid snapshot or schema filter.');
+  const program = binary(client, 'pg_dump');
   try {
-    const { stdout } = await run(binary(client, 'pg_dump'), [
+    const { stdout } = await run(program, [
       ...connection, '--format=custom', '--strict-names', '--quote-all-identifiers', '--snapshot=' + snapshot,
       ...schemas.map(name => '--schema=' + name),
     ], { env: client.env, maxBuffer: maxDump, encoding: 'buffer', signal: deadline(client.signal) });
     return stdout;
   } catch (error) {
     if (Buffer.isBuffer(error.stdout)) error.stdout.fill(0);
-    throw new Error('The database copy was interrupted or unsupported.');
+    throw new RecoveryPostgresError('pg_dump could not complete the database copy. Check export permissions, connection stability and the archive size limit.');
   }
 }
 
@@ -171,7 +210,7 @@ export async function assertIsolated(query, client, empty) {
   const [state] = await query(targetCheck);
   if (state?.isolated !== true || ![client.env.PGHOST, '"' + client.env.PGHOST + '"'].includes(state.directory)
     || (empty && state.unoccupied !== true)) {
-    throw new Error('The target must be a dedicated offline rehearsal database.');
+    throw new RecoveryPostgresError('The target must be a dedicated offline rehearsal database.');
   }
 }
 
@@ -216,14 +255,19 @@ async function invokeRestore(client, dump, args, list = false) {
     if (!list || !['EPIPE', 'ERR_STREAM_DESTROYED'].includes(error.code)) failed = true;
   });
   child.stdin.end(dump);
-  if ((await exited)[0] !== 0 || failed) throw new Error('The isolated restore failed.');
+  if ((await exited)[0] !== 0 || failed) {
+    throw new RecoveryPostgresError(list ? 'pg_restore could not read the private archive inventory.'
+      : 'The isolated pg_restore failed. Check the offline database prerequisites and restore role permissions.');
+  }
   return inventory;
 }
 
 export async function restoreIsolated(env, dump, verifyPrerequisites, signal) {
   const client = isolatedDatabase(env, signal);
-  if (env.MINTEA_RECOVERY_RESTORE_LOCAL !== '1') throw new Error('Local restore is disabled.');
-  if (env.MINTEA_RECOVERY_NO_EGRESS !== '1') throw new Error('Confirm the rehearsal server cannot reach external services.');
+  if (env.MINTEA_RECOVERY_RESTORE_LOCAL !== '1') throw new RecoveryPostgresError('Local restore is disabled.');
+  if (env.MINTEA_RECOVERY_NO_EGRESS !== '1') {
+    throw new RecoveryPostgresError('Confirm the rehearsal server cannot reach external services.');
+  }
   const entries = restoreEntries(await invokeRestore(client, dump, ['--list'], true));
   const temp = mkdtempSync(join(tmpdir(), 'mintea-restore-'));
   try {

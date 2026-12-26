@@ -7,7 +7,8 @@ import {
 } from './release/recovery-manifest.mjs';
 import { assertCapturePaths, openRecoveryCopy, saveRecoveryCopy, saveRecoveryPrerequisites } from './release/recovery-archive.mjs';
 import {
-  assertIsolated, dumpSnapshot, isolatedDatabase, readSnapshot, restoreIsolated, sourceDatabase,
+  assertIsolated, checkRecoveryClients, dumpSnapshot, isolatedDatabase, readSnapshot, RecoveryPostgresError,
+  restoreIsolated, sourceDatabase,
 } from './release/recovery-postgres.mjs';
 
 const archiveMetadataVersion = 3;
@@ -218,6 +219,7 @@ async function exportPrimarySnapshot(query) {
 }
 
 export async function checkRecoverySource(source) {
+  checkRecoveryClients(source);
   let stage = 'export';
   try {
     await readSnapshot(source, async query => {
@@ -236,10 +238,11 @@ export async function checkRecoverySource(source) {
       }, { importSnapshot: id });
     });
   } catch (error) {
-    if (error instanceof RecoveryDiagnostic) throw error;
-    if (error instanceof RecoveryCoverageError) throw new RecoveryDiagnostic(error.message);
+    if (error instanceof RecoveryDiagnostic || error instanceof RecoveryCoverageError || error instanceof RecoveryPostgresError) {
+      throw error;
+    }
     throw new RecoveryDiagnostic({
-      export: 'Could not open the approved PostgreSQL connection and export a read-only snapshot.',
+      export: 'Could not open the approved PostgreSQL connection and export a read-only snapshot. Check network, TLS and role authentication.',
       import: 'Could not import the snapshot in a second read-only connection. Verify session pooling and connection capacity.',
       coverage: 'Could not verify the source catalog and Storage coverage using the approved recovery reader.',
     }[stage]);
@@ -287,7 +290,7 @@ export async function runRecovery(operation, env, signal) {
   signal?.throwIfAborted();
   if (operation === 'check-source') {
     await checkRecoverySource(sourceDatabase(env, signal));
-    return 'Source checks passed. A second read-only session imported the snapshot, covered tables and sequences allow unfiltered reads, and the Storage object catalog is empty. No archive was created.';
+    return 'Source checks passed. PostgreSQL 17 clients are available, a second read-only session imported the snapshot, covered tables and sequences allow unfiltered reads, and the Storage object catalog is empty. No archive was created.';
   }
   const paths = { keyPath: env.MINTEA_RECOVERY_KEY_FILE, file: env.MINTEA_RECOVERY_ARCHIVE };
   if (operation === 'capture') {
@@ -315,6 +318,7 @@ export async function runRecovery(operation, env, signal) {
     const target = local ? isolatedDatabase(env, signal) : sourceDatabase(env, signal);
     const checkRuntime = async query => assertRuntimeReady(metadata.runtime, await readRecoveryRuntime(query));
     if (operation === 'check-local') {
+      checkRecoveryClients(target);
       await readSnapshot(target, async query => {
         await assertIsolated(query, target, true);
         await checkRuntime(query);
@@ -338,7 +342,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     console.log(await runRecovery(process.argv[2], process.env, controller.signal));
   } catch (error) {
     // Filesystem errors, SQL diagnostics and pg_dump output may all contain private information.
-    console.error(error instanceof RecoveryDiagnostic ? error.message
+    const safe = error instanceof RecoveryDiagnostic || error instanceof RecoveryCoverageError || error instanceof RecoveryPostgresError;
+    console.error(safe ? error.message
       : 'Recovery check incomplete. Review private configuration, permissions, tool versions and snapshot coverage locally.');
     process.exitCode = 1;
   }

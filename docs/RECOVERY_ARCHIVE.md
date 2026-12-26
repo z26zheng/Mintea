@@ -58,11 +58,12 @@ Neither check connects to Supabase or verifies a provider restore.
    Use a verified alternative recovery procedure in those cases.
 
 Before capture, run the read-only source check with the same PostgreSQL
-client, role, password file, and TLS settings. It verifies that a second
-connection can import the original session's snapshot and checks the source
-runtime and unfiltered table and sequence access, including Auth. It checks
-whether the Storage object catalog is empty. It requires no archive or key
-path and writes no dump, inventory, or local files.
+client directory, role, password file, and TLS settings. It checks the
+versions of `psql`, `pg_dump` and `pg_restore` before connecting. Then it
+verifies that a second connection can import the original session's snapshot
+and checks the source runtime and unfiltered table and sequence access,
+including Auth. It checks whether the Storage object catalog is empty. It
+requires no archive or key path and writes no dump, inventory, or local files.
 
 ```sh
 MINTEA_RECOVERY_READ_HOSTED=1 node scripts/recovery-archive.mjs check-source
@@ -70,8 +71,9 @@ MINTEA_RECOVERY_READ_HOSTED=1 node scripts/recovery-archive.mjs check-source
 
 Passing this check verifies the connection and catalog prerequisites. Capture,
 backing object bytes, restore, and the final write window require separate
-verification. Resolve failures with the approved operator before attempting
-capture.
+verification. The backend deployment preflight accepts PostgreSQL 17 or later.
+The archive procedure requires PostgreSQL 17 on the source and rehearsal
+servers. Resolve failures with the approved operator before attempting capture.
 
 For an authorized capture, run the command once. A failed or interrupted
 attempt may leave an incomplete file. Keep it private, select a new
@@ -150,7 +152,8 @@ storage, CI and PRs. Remove it with the other disposable rehearsal files.
   check the local prerequisites privately before continuing. The isolation
   check verifies the database, socket and inbound
   settings. The operator must independently block **outbound** traffic
-  before setting `MINTEA_RECOVERY_NO_EGRESS=1`.
+   before setting `MINTEA_RECOVERY_NO_EGRESS=1`. `check-local` verifies all
+   three PostgreSQL 17 client versions again on the rehearsal machine.
 
 ```sh
 node scripts/recovery-archive.mjs check-local
@@ -176,6 +179,10 @@ On an isolated PostgREST instance, verify that a reader with an enrolled
 authenticator is denied at AAL1 and allowed at AAL2 for an authorized read.
 Check any Storage bytes and dependencies outside the selected schemas
 with their own recovery procedures.
+
+The CLI reports known configuration, client version and coverage failures
+using fixed messages. Keep private paths, credentials and raw PostgreSQL
+client diagnostics on the operator machine when investigating a failure.
 
 ## Check changes since capture
 
