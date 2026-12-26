@@ -124,7 +124,9 @@ opens the one on the saved entry. Return to the purchase to keep reviewing.
 
 **Is this balance from today?** On Overview, tap the plot or choose
 **Explore chart**. Select a day to see whether Mintea recorded a balance
-or carried one forward. Open **View values** for the dates and amounts.
+or carried one forward. If the range starts before your first balance,
+the expanded chart explains why the comparison covers fewer days.
+Open **View values** for the dates and amounts.
 Choose **View report** on the cash flow card to check the posted entries.
 A [partial bank update](roadmap/P8-connectivity.md#when-some-balances-stay-the-same)
 keeps the previous amounts on missing accounts. Open the individual

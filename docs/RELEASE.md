@@ -57,6 +57,11 @@ from stored objects without printing names or counts. An incomplete or
 unreadable Storage inventory stops the preflight. Verify the actual export
 role, restored grants and RLS, and any Storage object files separately. Recheck
 Storage coverage at the final recovery point.
+The [writer inventory](RECOVERY_INVENTORY.md) reports whether the probe
+can read both Auth identity tables without filtering and whether it saw
+write locks, maintenance or active local schedules. These are observations
+at the time of each probe. Verify the continuous pause or final delta
+independently.
 
 - Use an isolated populated database to rehearse from the 19 original
   migrations. Follow the [upgrade checks](PRODUCT_ROADMAP.md#upgrade-checks).
