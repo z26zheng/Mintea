@@ -2299,7 +2299,8 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
           </View>
         ) : null}
 
-        {cramped && !showFilters && (editingSearch || searchInput) ? (
+        {/* Keep the button in the web tab order after the search field loses focus. */}
+        {cramped && !showFilters && (Platform.OS === 'web' || editingSearch || searchInput) ? (
           <View className="mx-4 mb-2 self-start">
             <BulkButton label="Show results" disabled={false} onPress={showResults} {...keepSearchFocus} />
           </View>

@@ -3520,6 +3520,9 @@ test('compact Activity reserves space for the measured date and first result as 
     assert.ok(screen.action('Show results'));
     assert.equal(screen.action('Search transactions').props.ref, search.ref);
     assert.equal(screen.list().props.stickySectionHeadersEnabled, true);
+    search.onBlur();
+    screen.render();
+    assert.equal(Boolean(screen.action('Show results')), platform === 'web');
   }
 
   const desktop = activityScreen({ platform: 'web', width: 1280, wide: true });
@@ -3528,6 +3531,42 @@ test('compact Activity reserves space for the measured date and first result as 
   desktop.render();
   assert.equal(desktop.find(({ props }) => props.testID === 'activity-controls').props.style.maxHeight, '78%');
   assert.equal(desktop.action('Show results'), undefined);
+});
+
+test('keyboard users can leave empty search and activate Show results in a short Activity viewport', () => {
+  const document = { body: {} };
+  const screen = activityScreen({ width: 320, height: 340, wide: false, effects: true, document });
+  screen.render();
+  screen.measure(320, 126);
+  screen.render();
+
+  const search = screen.action('Search transactions').props;
+  search.onFocus();
+  screen.render();
+  assert.ok(screen.action('Show results'));
+  search.onBlur();
+  screen.render();
+  assert.equal(search.value, '');
+
+  const action = screen.action('Show results');
+  const button = action.type(action.props);
+  assert.equal(button.props.accessibilityRole, 'button');
+  assert.equal(button.props.disabled, false);
+  assert.notEqual(button.props.tabIndex, -1);
+
+  const ledger = screen.find(({ props }) => props.testID === 'transaction-ledger').props;
+  const results = { focus() { document.activeElement = this; } };
+  ledger.ref.current = results;
+  assert.equal(ledger.tabIndex, -1);
+  assert.equal(ledger.role, 'region');
+  document.activeElement = button;
+  // React Native Web delivers keyboard activation through Pressable.onPress.
+  button.props.onPress({ currentTarget: button, nativeEvent: { key: 'Enter' } });
+  screen.render();
+  screen.paint();
+  assert.equal(document.activeElement, results);
+  assert.equal(screen.action('Search transactions').props.value, '');
+  assert.equal(screen.filters().search, undefined);
 });
 
 test('mobile web lays out Activity above the panned keyboard and restores its height after dismissal', () => {

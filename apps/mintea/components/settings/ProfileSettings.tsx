@@ -235,7 +235,10 @@ function Appearance({ topic, onTopic, busy, targetRef }: SettingsPanelProps & { 
           return (
             <Pressable key={key} accessibilityRole="button" accessibilityLabel={label + ' theme'} aria-pressed={active}
               accessibilityState={{ selected: active, busy: setMode.isPending }} aria-busy={setMode.isPending} disabled={!isReady || busy}
-              onPress={() => { if (!setMode.isPending && !active) setMode.mutate(key); }}
+              onPress={() => {
+                // Another tab may have saved a different choice before its storage event arrives here.
+                if (!setMode.isPending && (Platform.OS === 'web' || !active)) setMode.mutate(key);
+              }}
               className={`min-h-12 min-w-0 flex-1 items-center justify-center gap-1 rounded-lg px-1 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300 web:motion-safe:transition-colors web:motion-safe:duration-150 sm:flex-row sm:gap-2 ${active ? 'bg-white dark:bg-ink-700' : 'hover:bg-white/50 active:bg-white/75 dark:hover:bg-ink-700/50 dark:active:bg-ink-700'}`}>
               <Ionicons name={icon} color={active ? colors.accent : colors.textMuted} size={17} accessible={false} />
               <Text className="text-center text-sm font-medium text-ink-800 dark:text-ink-100">{label}</Text>
