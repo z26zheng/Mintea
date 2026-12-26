@@ -1,0 +1,170 @@
+// Mastercard Open Finance US (Finicity) uses a common API origin. Require
+// a verified testing customer before requesting any account or transaction.
+import { maskFeedDescription, withFeedReader, type FeedTransport, type ReadJson } from './read.ts';
+
+const origin = 'https://api.finicity.com';
+const secondsPerDay = 86_400;
+const maxRows = 500;
+const maxPages = 20;
+const messages = {
+  invalid_request: 'Check the testing customer, reviewed account and UTC dates.',
+  wrong_environment: 'Could not verify a Mastercard testing customer.',
+  account_changed: 'Could not verify the same refreshed FinBank checking account.',
+  access_denied: 'The Open Finance project did not grant read access.',
+  rate_limited: 'The Open Finance project asked to slow down.',
+  unavailable: 'Could not finish the FinBank read.',
+  invalid_response: 'The FinBank response could not be verified.',
+  too_large: 'The FinBank response exceeded the read limit.',
+  incomplete: 'The observed transaction pages did not agree.',
+  timeout: 'The FinBank read timed out.',
+  cancelled: 'The FinBank read was cancelled.',
+};
+
+type ErrorCode = keyof typeof messages;
+export class FinicityReadError extends Error {
+  readonly code: ErrorCode;
+  constructor(code: ErrorCode) {
+    super(messages[code]);
+    this.name = 'FinicityReadError';
+    this.code = code;
+  }
+}
+function fail(code: ErrorCode): never { throw new FinicityReadError(code); }
+
+type Review = {
+  customerId: string; testUsername: string; accountId: string; institutionId: string; institutionLoginId: string;
+  firstDate: string; throughDate: string; pageSize?: number;
+};
+type Options = Review & { transport: FeedTransport; signal?: AbortSignal; timeoutMs?: number };
+type Posting = { id: string; date: string; amountCents: number; currency: 'USD'; description: string; posted: true };
+
+function asRecord(value: unknown) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) fail('invalid_response');
+  return value as Record<string, unknown>;
+}
+
+function id(value: unknown): value is string {
+  return typeof value === 'string' && /^[1-9]\d{0,15}$/.test(value) && Number.isSafeInteger(Number(value));
+}
+
+function integer(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+}
+
+function dayStart(day: string) {
+  if (typeof day !== 'string' || !/^\d{4}-\d\d-\d\d$/.test(day) || day < '2000-01-01') fail('invalid_request');
+  const ms = Date.parse(day + 'T00:00:00Z');
+  if (!Number.isFinite(ms) || new Date(ms).toISOString().slice(0, 10) !== day) fail('invalid_request');
+  return ms / 1000;
+}
+
+// Node 22 supplies the wire token as source. Recover cents from its digits
+// before a number such as 1.00000000000000001 can round to a different amount.
+function parse(text: string): unknown {
+  return JSON.parse(text, (key, value: unknown, context?: { source?: string }) => {
+    if (key !== 'amount' || typeof value !== 'number') return value;
+    const match = /^(-?)(0|[1-9]\d{0,10})(?:\.(\d{1,2})0*)?$/.exec(context?.source ?? '');
+    if (!match) fail('invalid_response');
+    const cents = Number(match[2]) * 100 + Number((match[3] ?? '').padEnd(2, '0'));
+    if (cents > 1_000_000_000_000) fail('invalid_response');
+    return match[1] ? -cents : cents;
+  });
+}
+
+function authorizationTime(value: unknown): number {
+  if (typeof value !== 'string' || !/^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(value)) {
+    fail('account_changed');
+  }
+  const ms = Date.parse(value);
+  const day = value.slice(0, 10);
+  if (!Number.isFinite(ms) || new Date(day).toISOString().slice(0, 10) !== day) fail('account_changed');
+  return ms;
+}
+
+async function accountVersion(read: ReadJson, reviewed: Review) {
+  const { customerId, accountId, institutionId, institutionLoginId } = reviewed;
+  const account = asRecord(await read(new URL(`/aggregation/v2/customers/${customerId}/accounts/${accountId}`, origin)));
+  if (account.id !== accountId || account.customerId !== customerId || account.institutionId !== institutionId ||
+      account.institutionLoginId !== Number(institutionLoginId) || account.type !== 'checking' || account.currency !== 'USD' ||
+      account.status !== 'active' || account.aggregationStatusCode !== 0 || !integer(account.aggregationSuccessDate) ||
+      account.aggregationSuccessDate > Date.now() / 1000) fail('account_changed');
+  const { authorizationStartDate, authorizationEndDate, authorizationExpires } = account;
+  if (authorizationExpires !== undefined && typeof authorizationExpires !== 'boolean') fail('account_changed');
+  const start = authorizationStartDate === undefined ? null : authorizationTime(authorizationStartDate);
+  const end = authorizationExpires === false || (authorizationExpires === undefined && authorizationEndDate === undefined)
+    ? null : authorizationTime(authorizationEndDate);
+  if ((start !== null && start > Date.now()) || (end !== null && end <= Date.now())) fail('account_changed');
+  return { refreshed: account.aggregationSuccessDate, start, end };
+}
+
+/** Observe an explicit transaction-date window. Posted dates can differ.
+ * Never infer deletions, complete coverage or a ledger cursor from offset paging. */
+export async function readFinicitySandboxTransactions(options: Options) {
+  const request = { ...options };
+  const { customerId, testUsername, accountId, institutionId, institutionLoginId, firstDate, throughDate, pageSize = 100,
+    transport, signal, timeoutMs } = request;
+  const from = dayStart(firstDate);
+  const to = dayStart(throughDate) + secondsPerDay - 1;
+  if (typeof testUsername !== 'string' || !/^[A-Za-z0-9_-]{6,255}$/.test(testUsername) ||
+      ![customerId, accountId, institutionId, institutionLoginId].every(id) || to < from ||
+      to >= Date.now() / 1000 || to - from >= 31 * secondsPerDay || !integer(pageSize) || pageSize > 100) fail('invalid_request');
+
+  return withFeedReader({ transport, signal, timeoutMs, parse, fail, knownError: error => error instanceof FinicityReadError }, async read => {
+    const customersUrl = new URL('/aggregation/v1/customers', origin);
+    customersUrl.search = new URLSearchParams({ type: 'testing', username: testUsername, limit: '1' }).toString();
+    const result = asRecord(await read(customersUrl));
+    if (result.displaying !== 1 || result.moreAvailable !== false || (result.found !== undefined && result.found !== 1) ||
+        !Array.isArray(result.customers) || result.customers.length !== 1) fail('wrong_environment');
+    const customer = asRecord(result.customers[0]);
+    if (customer.id !== customerId || customer.username !== testUsername || customer.type !== 'testing') fail('wrong_environment');
+    const version = await accountVersion(read, request);
+    if (version.refreshed < to) fail('account_changed');
+    const postings: Posting[] = [];
+    const seen = new Set<number>();
+    let shadows = 0;
+    let outsideWindow = 0;
+    let previous = to;
+    let expected: number | undefined;
+    for (let page = 0; page < maxPages; page++) {
+      const url = new URL(`/aggregation/v4/customers/${customerId}/accounts/${accountId}/transactions`, origin);
+      url.search = new URLSearchParams({ fromDate: String(from), toDate: String(to), start: String(seen.size + 1),
+        limit: String(pageSize), sort: 'desc', includePending: 'false' }).toString();
+      const result = asRecord(await read(url));
+      const { found, displaying, moreAvailable, transactions } = result;
+      if (result.fromDate !== String(from) || result.toDate !== String(to) || result.sort !== 'desc' ||
+          !(found === 0 || integer(found)) || !Array.isArray(transactions) || transactions.length !== displaying ||
+          displaying > pageSize || (expected !== undefined && found !== expected) || seen.size + displaying > found ||
+          (displaying === 0 && found !== 0) || moreAvailable !== String(seen.size + displaying < found)) fail('incomplete');
+      if (found > maxRows) fail('too_large');
+      expected = found;
+      for (const raw of transactions) {
+        const entry = asRecord(raw);
+        if (entry.customerId !== Number(customerId) || entry.accountId !== Number(accountId) ||
+            !integer(entry.id) || seen.has(entry.id) ||
+            (entry.currency !== undefined && entry.currency !== 'USD')) fail('invalid_response');
+        seen.add(entry.id);
+        const sortTime = entry.transactionDate === undefined ? entry.postedDate : entry.transactionDate;
+        if (!integer(sortTime) || sortTime < from || sortTime > previous) fail('incomplete');
+        previous = sortTime;
+        if (entry.status === 'shadow') { shadows++; continue; }
+        if (entry.status !== 'active' || !integer(entry.postedDate) || entry.postedDate > Date.now() / 1000 ||
+            typeof entry.description !== 'string' || entry.description.length > 512 || /[\p{Cc}\p{Cs}]/u.test(entry.description) ||
+            typeof entry.amount !== 'number' || !Number.isSafeInteger(entry.amount) || !entry.amount) fail('invalid_response');
+        const description = maskFeedDescription(entry.description);
+        if (!description) fail('invalid_response');
+        // Filtering by the posting day a second time would lose a purchase
+        // made in February but settled in March from both monthly reads.
+        if (entry.postedDate < from || entry.postedDate > to) outsideWindow++;
+        postings.push({ id: String(entry.id), date: new Date(entry.postedDate * 1000).toISOString().slice(0, 10),
+          amountCents: entry.amount, currency: 'USD', description, posted: true });
+      }
+      if (seen.size === found) {
+        const after = await accountVersion(read, request);
+        if (after.refreshed !== version.refreshed || after.start !== version.start || after.end !== version.end) fail('account_changed');
+        return { coverage: 'observed' as const, externalAccountId: accountId, currency: 'USD' as const,
+          transactionStart: firstDate, transactionThrough: throughDate, postings, shadows, outsideWindow };
+      }
+    }
+    return fail('incomplete');
+  });
+}
