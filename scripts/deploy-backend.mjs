@@ -257,6 +257,11 @@ const guardedStatementDigest = migrationDigest(statementMigration, 'import_revie
   body.replace("p_format not in ('simplefin', 'ofx', 'qfx', 'camt', 'apple-card')", "p_format not in ('ofx', 'qfx', 'camt', 'apple-card')"));
 const simplefinPostingMigration = '20261226113000_review_simplefin_posting_receipts.sql';
 const simplefinReceiptMigration = '20261226130500_check_simplefin_import_receipt.sql';
+const simplefinLedgerLockMigration = '20261226160000_serialize_simplefin_ledger_review.sql';
+const simplefinLedgerLock = readFileSync(new URL('../supabase/migrations/' + simplefinLedgerLockMigration, import.meta.url), 'utf8')
+  .split('$ledger_lock$')[1]?.replaceAll('\r\n', '\n');
+if (!simplefinLedgerLock) throw new Error('Could not identify the SimpleFIN ledger lock in the release migration.');
+const simplefinLedgerMatch = '  select result.pending_match_lines, result.pending_match_deadlines into pending, deadlines';
 const simplefinReviewDigest = migrationDigest(simplefinPostingMigration, 'stage_simplefin_posting_reviews');
 const simplefinImportDigest = migrationDigest(simplefinPostingMigration, 'import_reviewed_simplefin_statement', 'public', (body) =>
   body.replace('changed_lines, pending_lines, pending_deadlines)',
@@ -266,7 +271,8 @@ const simplefinImportDigest = migrationDigest(simplefinPostingMigration, 'import
     perform public.simplefin_connection_action('verify', actor, active_home, caller_session, claims->>'aal', prior.connection_id, null, prior.calendar);`)
     .replace('  if p_approved_lines is null then', `  if review.expires_at <= clock_timestamp() then raise exception 'Refresh the SimpleFIN preview.' using errcode = '40001'; end if;
   perform public.simplefin_connection_action('verify', actor, active_home, caller_session, claims->>'aal', review.connection_id, null, review.calendar);
-  if p_approved_lines is null then`));
+  if p_approved_lines is null then`)
+    .replace(simplefinLedgerMatch, simplefinLedgerLock + simplefinLedgerMatch));
 const simplefinReceiptDigest = migrationDigest(simplefinReceiptMigration, 'check_simplefin_import_receipt');
 const savingsReviewQueueDigest = migrationDigest('20261222121000_automated_savings_recovery.sql', 'automated_savings_review_queue');
 const savingsReviewPageDigest = migrationDigest('20261226011000_page_sandbox_savings_recovery_queue.sql', 'automated_savings_review_queue_page');
@@ -636,6 +642,11 @@ export const releasedSchemaSql = `
       select 1 from supabase_migrations.schema_migrations where version = '20261224060000'
     ) and exists (
       select 1 from supabase_migrations.schema_migrations where version = '20261226075000'
+    ) and exists (
+      select 1 from pg_catalog.pg_attribute attribute
+      where attribute.attrelid = to_regclass('public.savings_goal_contributions')
+        and attribute.attname = 'reviewed_revision' and attribute.attnum > 0 and not attribute.attisdropped
+        and attribute.atttypid = 'integer'::regtype and not attribute.attnotnull
     ) and not exists (
       select 1
       from (values
@@ -946,6 +957,7 @@ export const releasedSchemaSql = `
     exists (select 1 from supabase_migrations.schema_migrations where version = '20261226113000')
     and exists (select 1 from supabase_migrations.schema_migrations where version = '20261226130500')
     and exists (select 1 from supabase_migrations.schema_migrations where version = '20261226145500')
+    and exists (select 1 from supabase_migrations.schema_migrations where version = '20261226160000')
     and 3 = (
       select count(*) from (values
         ('public.stage_simplefin_posting_reviews(uuid,uuid,uuid,text,uuid,text,jsonb)', 'jsonb'::regtype, false, 0, false,

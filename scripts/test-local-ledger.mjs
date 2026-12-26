@@ -62,6 +62,10 @@ const fixtureSql = `
 
   create trigger qa_pause_simplefin_save after insert on mintea_bridge.posting_imports
     for each row execute function public.qa_pause_capture_visibility_change();
+  create trigger qa_pause_simplefin_ledger_edit after update of amount_cents, date on public.transactions
+    for each row when (old.description = 'Fictional SimpleFIN concurrent ledger row'
+      and (old.amount_cents, old.date) is distinct from (new.amount_cents, new.date))
+    execute function public.qa_pause_capture_visibility_change();
 
   create function public.qa_expire_simplefin_refresh(p_connection_id uuid) returns void
   language sql security definer set search_path = '' as $$
@@ -74,8 +78,11 @@ const fixtureSql = `
   create function public.qa_capture_visibility_lock_state() returns jsonb language sql as $$
     select coalesce((select jsonb_build_object('held', true, 'blocked', exists (
       select 1 from pg_stat_activity as activity where holder.pid = any(pg_blocking_pids(activity.pid))
+    ), 'rowBlocked', exists (
+      select 1 from pg_locks waiting where waiting.locktype in ('transactionid', 'tuple') and not waiting.granted
+        and holder.pid = any(pg_blocking_pids(waiting.pid))
     )) from pg_locks as holder where locktype = 'advisory' and classid = 0 and objid = 98211 and granted),
-      jsonb_build_object('held', false, 'blocked', false))
+      jsonb_build_object('held', false, 'blocked', false, 'rowBlocked', false))
   $$;
   revoke all on function public.qa_pause_capture_visibility_change(), public.qa_capture_visibility_lock_state()
     from public, anon, authenticated;
@@ -1383,6 +1390,60 @@ async function checkSimplefinPostingReceipts({ client, readers, service, househo
   assert.deepEqual(await entries(owner, secondDestination.id), []);
   assert.equal(await checkReceipt(owner, selected), 1);
   console.log('Passed SimpleFIN session expiration while the replay and preview wait for their destination lock.');
+
+  async function confirmDuringLedgerEdit(key, before, patch, expireSession = false) {
+    const destination = await account(owner, householdId, 'Private SimpleFIN ' + key + ' edit fixture', 'private');
+    const description = 'Fictional SimpleFIN concurrent ledger row';
+    const amount = -7311;
+    const existing = resultData(await service.from('transactions').insert({
+      household_id: householdId, account_id: destination.id, currency: 'USD', description,
+      date, amount_cents: amount, ...before,
+    }).select('id').single().abortSignal(signal));
+    const [review] = await stage(source(key, posting('ledger-edit', description, amount)));
+    const input = statement(destination, review);
+    assert.deepEqual((await check(input)).plan.toImport.map(({ line }) => line), [2]);
+
+    await setGate(true);
+    // The direct edit holds the ledger row without updating the account key.
+    const editing = service.from('transactions').update(patch).eq('id', existing.id)
+      .select('id').single().abortSignal(signal).then((result) => result);
+    let released = false;
+    try {
+      await waitForLock('held', 'The SimpleFIN ledger edit did not hold the transaction row');
+      const confirming = prepareCsvImport(owner, input, approval(2), signal).then((value) => ({ value }), (error) => ({ error }));
+      // A wait on the receipt test's advisory gate would be too late. The
+      // approval must wait on the edit's transaction before matching.
+      await waitForLock('rowBlocked', 'The SimpleFIN approval did not wait for the ledger edit before matching');
+      if (expireSession) await expire(true);
+      await setGate(false);
+      released = true;
+      assert.deepEqual(resultData(await editing), existing);
+      const outcome = await confirming;
+      if (expireSession) {
+        assert.match(outcome.error?.message ?? '', /Could not verify this SimpleFIN review/);
+        assert.equal(outcome.value, undefined);
+      } else {
+        assert.ifError(outcome.error);
+        assert.equal(outcome.value.changed, true);
+        assert.equal(outcome.value.imported, 0);
+        assert.equal(outcome.value.statementSaved, false);
+        assert.deepEqual(outcome.value.plan.possibleMatches.map(({ line }) => line), [2]);
+        assert.equal(await checkReceipt(owner, input), null);
+      }
+    } finally {
+      if (!signal.aborted) {
+        if (!released) await setGate(false);
+        if (expireSession) await expire(false);
+      }
+    }
+    const after = await entries(owner, destination.id);
+    assert.deepEqual(after.map(({ id, date, amount_cents }) => ({ id, date, amount_cents })), [{ id: existing.id, date, amount_cents: amount }]);
+    assert.equal(await checkReceipt(owner, input), null);
+  }
+  await confirmDuringLedgerEdit('amount', { amount_cents: -7301 }, { amount_cents: -7311 });
+  await confirmDuringLedgerEdit('date', { date: new Date(Date.parse(date) - 10 * 86_400_000).toISOString().slice(0, 10) }, { date });
+  await confirmDuringLedgerEdit('expired-session', { amount_cents: -7301 }, { amount_cents: -7311 }, true);
+  console.log('Passed SimpleFIN approval and session rechecks after concurrent amount and date edits.');
 
   const [combinedReview] = await stage(source('checking', purchase, distinct));
   const combined = statement(firstDestination, combinedReview);
