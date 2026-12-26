@@ -146,7 +146,7 @@ export function DateInput({
                   <Pressable key={weekday} nativeID={`${id}-${date}`} accessibilityRole="button"
                     accessibilityLabel={`${formatFullDate(date)}${current ? ', today' : ''}`}
                     accessibilityState={{ selected, disabled }} aria-pressed={selected} disabled={disabled}
-                    onPress={() => choose(date)}
+                    onPress={() => choose(date, current ? onChooseToday : onChange)}
                     className={`min-h-10 flex-1 items-center justify-center rounded-lg ${focus} ${selected
                       ? 'bg-mint-700 dark:bg-mint-300'
                       : disabled ? 'opacity-40' : current ? 'bg-mint-50 dark:bg-mint-950' : 'hover:bg-ink-100 dark:hover:bg-ink-800'}`}
