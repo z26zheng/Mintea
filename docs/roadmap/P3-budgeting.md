@@ -22,6 +22,10 @@ the household and its reporting time zone when you return.
   Reloading or returning through Back restores the selection. Changes of
   month wait for an open editor. A conflicting limit or monthly cap retains
   the entered amount while Mintea refreshes the original month's plan.
+- **Choose a month.** The picker opens on the selected month. On the web,
+  Up or Down from Year enters the month choices. Arrow keys move focus
+  through the months, and Return or Space selects one. **Go to current month**
+  uses the household's reporting calendar.
 - **Start with one limit** appears for the current month after Mintea confirms
   there is no cap, category limit, or active target.
   Set a monthly cap or start with an eligible expense category and a fixed

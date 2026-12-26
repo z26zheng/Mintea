@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -14,11 +14,13 @@ import {
   validateTagName,
   DEFAULT_TAG_COLOR,
   TAG_COLORS,
+  type TagColor,
   type TagWithUsage,
 } from '@mintea/core';
 
 import { useClient } from '../../lib/auth';
 import { useBreakpoint } from '../../lib/breakpoints';
+import { moveInlineRadio } from '../../lib/choiceKeyboard';
 import { useDismiss } from '../../lib/useDismiss';
 import { useTheme } from '../../lib/theme';
 import {
@@ -36,6 +38,17 @@ import {
 } from '../../components/ui';
 import { RequireAuth } from '../../components/RequireAuth';
 
+const colorNames: Record<TagColor, string> = {
+  '#74808E': 'Slate',
+  '#1FA678': 'Mint',
+  '#2563EB': 'Blue',
+  '#7C3AED': 'Violet',
+  '#DB2777': 'Pink',
+  '#DC2626': 'Red',
+  '#EA580C': 'Orange',
+  '#CA8A04': 'Amber',
+};
+
 /** Swatch row shared by the create and rename forms. */
 function ColorPicker({
   value,
@@ -46,41 +59,39 @@ function ColorPicker({
   onChange: (next: string) => void;
   disabled?: boolean;
 }) {
+  const selected = tagColor({ color: value });
   return (
-    <View
-      className="flex-row flex-wrap gap-2"
-      accessibilityRole="radiogroup"
-      accessibilityLabel="Tag colour"
-    >
-      {TAG_COLORS.map((color) => {
-        const active = color === value;
-
-        return (
-          <Pressable
-            key={color}
-            onPress={() => onChange(color)}
-            disabled={disabled}
-            accessibilityRole="radio"
-            accessibilityState={{ checked: active, disabled }}
-            aria-checked={active}
-            accessibilityLabel={`Colour ${color}`}
-            className={`h-11 w-11 items-center justify-center rounded-full border-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 ${
-              active
-                ? 'border-ink-900 dark:border-ink-50'
-                : 'border-transparent hover:border-ink-300 dark:hover:border-ink-600'
-            }`}
-          >
-            <View
-              style={{ backgroundColor: color }}
-              className="h-7 w-7 items-center justify-center rounded-full"
+    <View className="gap-2">
+      <Text className="text-xs font-semibold text-ink-600 dark:text-ink-300">Colour · {colorNames[selected]}</Text>
+      <View className="flex-row flex-wrap gap-2" accessibilityRole="radiogroup" accessibilityLabel="Tag colour"
+        {...(Platform.OS === 'web' ? { onKeyDown: moveInlineRadio } : {})}>
+        {TAG_COLORS.map((color) => {
+          const active = color === selected;
+          return (
+            <Pressable
+              key={color}
+              onPress={() => onChange(color)}
+              disabled={disabled}
+              accessibilityRole="radio"
+              accessibilityState={{ checked: active, disabled }}
+              aria-checked={active}
+              accessibilityLabel={colorNames[color]}
+              {...(Platform.OS === 'web' ? { tabIndex: active && !disabled ? 0 : -1 } : {})}
+              className={`h-11 w-11 items-center justify-center rounded-full border-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 ${
+                active
+                  ? 'border-ink-900 dark:border-ink-50'
+                  : 'border-transparent hover:border-ink-300 dark:hover:border-ink-600'
+              }`}
             >
-              {active ? (
-                <Ionicons name="checkmark" size={16} color="#FFFFFF" />
-              ) : null}
-            </View>
-          </Pressable>
-        );
-      })}
+              <View style={{ backgroundColor: color }} className="h-7 w-7 items-center justify-center rounded-full">
+                {active ? (
+                  <Ionicons aria-hidden accessible={false} name="checkmark" size={16} color={color === '#CA8A04' ? '#111827' : '#FFFFFF'} />
+                ) : null}
+              </View>
+            </Pressable>
+          );
+        })}
+      </View>
     </View>
   );
 }
@@ -242,10 +253,7 @@ function Tags() {
                 </Text>
               ) : null}
 
-              <Text className="mb-2 mt-4 text-xs font-semibold uppercase tracking-wider text-ink-500 dark:text-ink-400">
-                Colour
-              </Text>
-              <ColorPicker value={newColor} onChange={setNewColor} disabled={busy} />
+              <View className="mt-4"><ColorPicker value={newColor} onChange={setNewColor} disabled={busy} /></View>
 
               <Button
                 label={create.isPending ? 'Adding…' : 'Add tag'}

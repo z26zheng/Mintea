@@ -490,6 +490,8 @@ or flag them for review. In rule settings, **Flag matches for review** can
 also accompany a merchant, category, or tag action. The flag keeps a matching
 transaction in Needs review when it posts, unless someone already made an
 explicit review choice. Rules do not re-flag a posted transaction on a bank retry.
+Each rule switch is named for its bank description and account. The switch
+keeps that name when it is turned on or off and announces its current state.
 
 Review past matches to see how many transactions would change and the actions
 for the most recent examples. Select a shorter date range when more than 250
@@ -515,7 +517,9 @@ Users can:
 
 - **Shipped** — create, rename, recolour, and delete tags from Settings → Tags,
   with usage counts and a delete confirmation that names how many transactions
-  are affected and states that the transactions themselves are kept
+  are affected and states that the transactions themselves are kept. Colour
+  choices have names, the editor displays the selected colour's name, and
+  the web arrow keys select a different colour.
 - **Shipped** — create a tag inline while assigning one, so tagging does not
   require a detour into Settings first
 - **Shipped** — assign and unassign tags on a transaction

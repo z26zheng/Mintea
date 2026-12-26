@@ -415,6 +415,8 @@ export function TransactionRuleCard({
   onEditTag?: () => void;
 }) {
   const { colors } = useTheme();
+  const needsAction = !rule.enabled && !rule.merchant_id && !rule.category_id && !rule.tag_id && !rule.flag_for_review;
+  const switchDisabled = busy || needsAction;
 
   return (
     <Card testID={`transaction-rule-${rule.id}`} className="mb-3 overflow-hidden">
@@ -445,11 +447,13 @@ export function TransactionRuleCard({
           <Switch
             value={rule.enabled}
             onValueChange={onToggle}
-            disabled={busy || Boolean(!rule.enabled && !rule.merchant_id && !rule.category_id && !rule.tag_id && !rule.flag_for_review)}
+            disabled={switchDisabled}
             trackColor={{ true: colors.accent }}
-            accessibilityLabel={`${rule.enabled ? 'Pause' : 'Enable'} rule for ${rule.match_description}`}
+            accessibilityLabel={`Rule for ${rule.match_description} on ${accountName}`}
+            {...(Platform.OS !== 'web' ? { accessibilityState: { checked: rule.enabled, disabled: switchDisabled } } : {})}
           />
         </View>
+        {needsAction ? <Text className="mt-2 text-sm text-ink-600 dark:text-ink-300">Add an action before enabling this rule.</Text> : null}
 
         <View className="mt-4 flex-row flex-wrap gap-2">
           {rule.flag_for_review ? (

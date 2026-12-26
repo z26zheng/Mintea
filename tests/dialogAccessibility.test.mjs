@@ -3,16 +3,17 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import test from 'node:test';
 import ts from 'typescript';
-import { enterPickerResults, movePickerRadioFocus } from '../apps/mintea/lib/choiceKeyboard.ts';
+import { enterPickerResults, moveInlineRadio, movePickerRadioFocus } from '../apps/mintea/lib/choiceKeyboard.ts';
 import { authKeyboardSubmission } from '../apps/mintea/lib/authFlow.ts';
 import { formKeyboardDismissMode } from '../apps/mintea/lib/formKeyboard.ts';
+import * as tags from '../packages/core/src/domain/tags.ts';
 
 const app = new URL('../apps/mintea/', import.meta.url);
 const require = createRequire(import.meta.url);
 const read = (file) => readFileSync(new URL(file, app), 'utf8');
 
-function load(file, mocks, globals = {}) {
-  const { outputText } = ts.transpileModule(read(file), { fileName: file,
+function load(file, mocks, globals = {}, extraSource = '') {
+  const { outputText } = ts.transpileModule(read(file) + extraSource, { fileName: file,
     compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS } });
   const exports = {};
   new Function('require', 'exports', ...Object.keys(globals), outputText)(
@@ -712,6 +713,69 @@ test('merchant actions and transaction rule glyphs use the shared decorative ico
   assert.equal(icon.props.accessible, false);
   assert.equal(icon.props.accessibilityElementsHidden, true);
   assert.equal(icon.props.importantForAccessibility, 'no-hide-descendants');
+});
+
+test('tag colours are named swatches with one web Tab stop and an announced selection', () => {
+  const platform = { OS: 'web' };
+  const { ColorPicker } = load('app/tags/index.tsx', {
+    'react-native': { Platform: platform, Pressable: 'pressable', View: 'view', Text: 'text' },
+    '@expo/vector-icons/Ionicons': { default: 'icon' }, '@tanstack/react-query': {}, '@mintea/core': tags,
+    '../../lib/auth': {}, '../../lib/breakpoints': {}, '../../lib/useDismiss': {}, '../../lib/theme': {},
+    '../../lib/choiceKeyboard': { moveInlineRadio }, '../../components/ui': {}, '../../components/RequireAuth': {},
+  }, {}, '\nexport { ColorPicker };');
+  const picked = [];
+  const render = (value, disabled) => ColorPicker({ value, onChange: (color) => picked.push(color), disabled });
+  const initial = render('legacy-unknown');
+  const group = find(initial, ({ accessibilityRole }) => accessibilityRole === 'radiogroup');
+  assert.equal(group.onKeyDown, moveInlineRadio);
+  const choices = group.children.map(({ props }) => props);
+  assert.deepEqual(choices.map(({ accessibilityLabel }) => accessibilityLabel), ['Slate', 'Mint', 'Blue', 'Violet', 'Pink', 'Red', 'Orange', 'Amber']);
+  assert.deepEqual(choices.filter(({ tabIndex }) => tabIndex === 0).map(({ accessibilityLabel }) => accessibilityLabel), ['Slate']);
+  choices[7].onPress();
+  assert.deepEqual(picked, ['#CA8A04']);
+
+  const disabled = render(picked[0], true);
+  const amber = find(disabled, ({ accessibilityLabel }) => accessibilityLabel === 'Amber');
+  assert.deepEqual(amber.accessibilityState, { checked: true, disabled: true });
+  assert.equal(amber.tabIndex, -1);
+  assert.equal(find(disabled, ({ name }) => name === 'checkmark')['aria-hidden'], true);
+  assert.deepEqual(disabled.props.children[0].props.children, ['Colour · ', 'Amber']);
+
+  platform.OS = 'android';
+  const mobile = render(picked[0]);
+  assert.equal(find(mobile, ({ accessibilityRole }) => accessibilityRole === 'radiogroup').onKeyDown, undefined);
+  assert.equal(find(mobile, ({ accessibilityLabel }) => accessibilityLabel === 'Amber').accessibilityState.checked, true);
+});
+
+test('transaction rule switches keep their name across states and identify the funding account', () => {
+  const platform = { OS: 'web' };
+  const { TransactionRuleCard } = load('components/SmartTransactions.tsx', {
+    'react-native': { Platform: platform, Pressable: 'pressable', View: 'view', Text: 'text' },
+    './Switch': { Switch: 'switch' }, '../lib/choiceKeyboard': {}, '../lib/theme': { useTheme: () => ({ colors: {} }) },
+    './PickerModal': {}, './ui': { Badge: 'badge', Button: 'button', Card: 'card', DecorativeIcon: 'icon', Divider: 'line', IconBadge: 'icon' },
+  });
+  const toggles = [];
+  const render = (enabled, account = 'Checking', changes = {}) => TransactionRuleCard({
+    rule: { id: 'rule', match_description: 'CORNER SHOP', flag_for_review: true, enabled, ...changes }, accountName: account,
+    conditionLabel: 'Any matching amount', busy: false, onToggle: (value) => toggles.push(value),
+  });
+  const getSwitch = (tree) => find(tree, ({ onValueChange }) => onValueChange);
+  const active = getSwitch(render(true));
+  const paused = getSwitch(render(false));
+  assert.equal(active.accessibilityLabel, 'Rule for CORNER SHOP on Checking');
+  assert.equal(paused.accessibilityLabel, active.accessibilityLabel);
+  assert.equal(active.value, true);
+  assert.equal(paused.value, false);
+  assert.equal(paused.accessibilityState, undefined); // React Native Web names and checks its internal switch.
+  assert.notEqual(getSwitch(render(false, 'Business card')).accessibilityLabel, active.accessibilityLabel);
+  paused.onValueChange(true);
+  assert.deepEqual(toggles, [true]);
+
+  platform.OS = 'ios';
+  const unavailable = render(false, 'Checking', { flag_for_review: false });
+  assert.deepEqual(getSwitch(unavailable).accessibilityState, { checked: false, disabled: true });
+  assert.ok(find(unavailable, ({ children }) => children === 'Add an action before enabling this rule.'));
+  assert.deepEqual(getSwitch(render(true)).accessibilityState, { checked: true, disabled: false });
 });
 
 test('compact tab headers wrap before hiding a profile action and preserve heading focus', () => {
