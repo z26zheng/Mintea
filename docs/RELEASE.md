@@ -60,12 +60,12 @@ and RLS, and the Storage object files separately.
   Confirm the hosted project's recovery point and how to restore it. Keep
   existing bank connections and credentials out of test fixtures.
 - Check how far the hosted project has progressed and how it got there.
-  If a manual database push created the deployment table or applied the
-  authorization fence, confirm that the applicable worker drain actually
-  ran. A migration marker alone cannot prove it. A legacy Plaid sync can
-  use the retired household-wide merchant key against account-scoped
-  records. An unfenced worker may already have obtained a credential for
-  provider removal.
+  If a manual database push or a restore skipped a drain, inspect activity
+  during that interval. A legacy Plaid sync may have used the retired
+  household-wide merchant key against account-scoped records. An unfenced
+  worker may already have obtained a credential for provider removal.
+  The deployer repeats the full drain on an unpublished database. This
+  protects the next migration and cannot reverse earlier activity.
 - Check that the deployment token can link the intended project, read the
   migration history, use the linked SQL API and deploy functions. The
   pinned CLI reads email notification templates relative to `supabase/`.
@@ -219,9 +219,10 @@ restore a hosted project or prove a production recovery point exists.
 
    | Starting state | Before applying migrations |
    |---|---|
-   | Populated original installation without `mintea_deploy.backend` | Pause the original eleven Edge endpoints, including the Plaid webhook, then apply the legacy write guard after the drain. |
-   | Upgraded installation before the authorization fence | Pause `plaid-link-token`, `plaid-exchange`, `plaid-remove` and `delete-account`. Skip applying the legacy write guard. |
-   | Fresh empty installation or retry with the authorization fence already in place | Proceed to the remaining migration and verification steps without a drain. |
+   | Populated installation before migration `20261221047000`, including an interrupted upgrade with a deployment table | Pause all eleven original Edge endpoints, including Plaid sync and the webhook. Apply or restore the legacy write guard after the drain. |
+   | Populated installation with no published revision at or after `20261221047000` | Repeat the eleven-worker drain even when the bank authorization fence is present. The compatibility upgrade has already removed the guard. |
+   | Published installation before the authorization fence | Pause `plaid-link-token`, `plaid-exchange`, `plaid-remove` and `delete-account`. Skip applying the legacy write guard. |
+   | Fresh empty installation or published installation with the authorization fence in place | Proceed to the remaining migration and verification steps without a drain. |
 
    For either drain, wait until every paused endpoint reports maintenance
    in every region listed by the installed Supabase SDK. Wait 420 seconds,
@@ -707,10 +708,12 @@ restore a hosted project or prove a production recovery point exists.
 
 ### Verify the published web revision
 
-Before upload, CI records the verified prebuilt entry paths and integrity
-values for Home and the sign-in route. After the promotion attempt, a separate
-step checks those pages on both production hosts against that manifest. It
-allows up to three probes with five seconds between attempts and has a
+Before upload, CI records the verified entry paths and integrity values for
+Home, sign-in, Help, Privacy and Delete account. It also records a digest of
+each public page’s metadata, links and content available without JavaScript,
+including any configured publisher contact. After the promotion attempt, a
+separate step compares both production hosts with that manifest. It allows
+up to three probes with five seconds between attempts and has a
 two-minute limit. The check runs even if the Vercel command fails after the
 attempt starts. It keeps checking the attempted revision if main advances.
 A newer commit on main alone gives no evidence of what either host serves.
@@ -722,12 +725,12 @@ Set `APPROVED_REVISION` to the full Git SHA shared by the backend and both web h
 node scripts/check-client-export.mjs production-web-revision "$APPROVED_REVISION"
 ```
 
-The check anonymously reads `/` and `/sign-in` on `mintea-ai.app` and
-`mintea-seven.vercel.app`. Each page must serve the selected revision
-directly. The verifier downloads each executing Expo entry from that host
+The check anonymously reads `/`, `/sign-in`, `/help`, `/privacy` and
+`/delete-account` on `mintea-ai.app` and `mintea-seven.vercel.app`.
+Each page must serve the selected revision directly. The verifier downloads each executing Expo entry from that host
 and checks the bytes against its integrity attribute. The standalone command
 uses the integrity values declared by the served pages. The CI check also
-compares those values and paths against the verified prebuilt output. If
+compares those values, paths and public page content with the verified build. If
 either host fails the check, inspect both aliases and the live backend
 revision before retrying. User sessions, email delivery and bank connections
 require separate verification.
@@ -1520,13 +1523,12 @@ consent. Follow the [delivery checklist](roadmap/P11-notifications.md).
   database has no published revision, the repository owner starts
   [CI on the reviewed main commit](#start-the-initial-upgrade) with its exact
   `recovery_revision`. This also applies after a later rollout clears its revision
-  and stops before publishing the next one. A populated installation without
-  `mintea_deploy.backend` repeats the eleven-worker drain and reapplies the
-  guard. An upgraded installation without the authorization fence clears
-  the revision and repeats the four-worker drain. A fresh installation or
-  an already-fenced retry proceeds without a drain. Migrations resume
-  from the recorded history. Record only completed migrations. Leave any
-  interim write guard in place until the compatibility migration removes it.
+  and stops before publishing the next one. In both cases the run repeats the
+  eleven-worker drain. It reinstalls the write guard only when the verified
+  history ends before `20261221047000`. The earlier deployment marker
+  `20261221046000` alone does not prove that the compatibility upgrade finished.
+  Record only completed migrations. Leave any interim write guard in place
+  until the compatibility migration removes it.
 - **After the authorization fence**, keep the fenced schema and deploy
   matching workers. Leave the revision empty until their regional checks pass.
   Reconcile potentially dispatched removals when the original drain is

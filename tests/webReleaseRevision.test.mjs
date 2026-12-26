@@ -19,9 +19,30 @@ const index = `<!doctype html><html><head>${bootstrap}</head><body><div id="root
 const marker = `data-mintea-revision="${revision}" integrity="${integrity}"`;
 const stamped = index.replace(`<script src="${entryPath}"`, `<script ${marker} src="${entryPath}"`);
 const origins = ['https://mintea-ai.app', 'https://mintea-seven.vercel.app'];
-const verifiedManifest = { revision, pages: { '/': [[entryPath, integrity]], '/sign-in': [[entryPath, integrity]] } };
+const publicRoutes = {
+  '/': ['home', 'Mintea — Free budgeting and personal finance'],
+  '/help': ['help', 'Help · Mintea'],
+  '/privacy': ['privacy', 'Privacy policy · Mintea'],
+  '/delete-account': ['delete-account', 'Delete your Mintea account · Mintea'],
+};
+const pages = [...Object.keys(publicRoutes), '/sign-in'];
 
-function writeExport(t) {
+function pageDocument(path, template = stamped, contact = false) {
+  const resource = publicRoutes[path];
+  if (!resource) return template;
+  const [route, title] = resource;
+  const metadata = `<title>${title}</title><link rel="canonical" href="${origins[0] + path}">
+    <meta name="application-name" content="Mintea"><meta name="apple-mobile-web-app-title" content="Mintea">
+    <meta property="og:site_name" content="Mintea"><meta property="og:title" content="${title}">
+    <meta name="twitter:title" content="${title}">`;
+  const marker = route === 'home' ? '' : ` data-mintea-resource="${route}"`;
+  const assistance = contact ? '<a href="mailto:support@example.test">Support</a>' : '';
+  const deletion = route === 'delete-account' ? '<a href="/security/delete-account">Review account deletion</a>' : '';
+  const fallback = `<noscript><main class="mintea-resource"${marker}><h1>${title}</h1>${assistance}${deletion}</main></noscript>`;
+  return template.replace('</head>', `${metadata}</head>`).replace('<div id="root">', `${fallback}<div id="root">`);
+}
+
+function writeExport(t, { contact = false } = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'mintea-web-revision-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const file = join(directory, entryPath.slice(1));
@@ -29,8 +50,9 @@ function writeExport(t) {
   writeFileSync(file, entry);
   const resources = join(directory, 'static', 'resources');
   mkdirSync(resources, { recursive: true });
-  for (const file of ['index.html', ...['home', 'help', 'privacy', 'delete-account'].map((route) => `static/resources/${route}.html`)]) {
-    writeFileSync(join(directory, file), stamped);
+  writeFileSync(join(directory, 'index.html'), stamped);
+  for (const [path, [route]] of Object.entries(publicRoutes)) {
+    writeFileSync(join(resources, `${route}.html`), pageDocument(path, stamped, contact));
   }
   return directory;
 }
@@ -96,11 +118,14 @@ test('public page exports bind the production entry and offer account deletion o
 test('prebuilt verification catches a stale resource page or replaced entry after stamping', (t) => {
   const directory = writeExport(t);
   const env = { GITHUB_SHA: revision };
-  assert.deepEqual(checkBuiltWebRevision(directory, env), verifiedManifest);
+  const verifiedManifest = checkBuiltWebRevision(directory, env);
+  assert.equal(verifiedManifest.revision, revision);
+  assert.deepEqual(verifiedManifest.pages, Object.fromEntries(pages.map((page) => [page, [[entryPath, integrity]]])));
+  assert.deepEqual(Object.keys(verifiedManifest.publicPages), Object.keys(publicRoutes));
   const home = join(directory, 'static/resources/home.html');
-  writeFileSync(home, stamped.replace(revision, previous));
+  writeFileSync(home, pageDocument('/', stamped.replace(revision, previous)));
   assert.throws(() => checkBuiltWebRevision(directory, env), /static\/resources\/home\.html.*approved revision/);
-  writeFileSync(home, stamped);
+  writeFileSync(home, pageDocument('/'));
   writeFileSync(join(directory, entryPath.slice(1)), 'console.log("old");');
   assert.throws(() => checkBuiltWebRevision(directory, env), /does not match the built web entry/);
 });
@@ -111,11 +136,13 @@ test('the build checker can emit a manifest and keeps its original standalone ou
   const args = [fileURLToPath(checker), 'built-web-revision', directory];
   const options = { encoding: 'utf8', env: { PATH: process.env.PATH, GITHUB_SHA: revision } };
   assert.match(execFileSync(process.execPath, args, options), /Verified the built web pages/);
-  assert.deepEqual(JSON.parse(execFileSync(process.execPath, [...args, '--manifest'], options)), verifiedManifest);
+  assert.deepEqual(JSON.parse(execFileSync(process.execPath, [...args, '--manifest'], options)),
+    checkBuiltWebRevision(directory, options.env));
 });
 
-test('the public probe verifies the actual entry bytes on both home pages and SPA routes', async () => {
-  const pageUrls = origins.flatMap((origin) => [origin + '/', origin + '/sign-in']);
+test('the public probe checks the public and SPA pages and downloads each entry once per host', async (t) => {
+  const verifiedManifest = checkBuiltWebRevision(writeExport(t), { GITHUB_SHA: revision });
+  const pageUrls = origins.flatMap((origin) => pages.map((path) => origin + path));
   const assetUrls = origins.map((origin) => origin + entryPath);
   const calls = [];
   await checkPublishedWebRevision(revision, async (url, options) => {
@@ -126,33 +153,35 @@ test('the public probe verifies the actual entry bytes on both home pages and SP
     assert.equal(options.headers.Authorization, undefined);
     if (pageUrls.includes(url)) {
       assert.equal(options.redirect, 'error');
-      return html(stamped);
+      return html(pageDocument(new URL(url).pathname));
     }
     assert.ok(assetUrls.includes(url));
     assert.equal(options.redirect, 'manual');
     return javascript(entry);
   }, { manifest: verifiedManifest });
-  assert.deepEqual(new Set(calls), new Set([...pageUrls, ...assetUrls]));
+  assert.deepEqual(calls.toSorted(), [...pageUrls, ...assetUrls].toSorted());
 });
 
-test('an internally consistent deployment for the same revision can still differ from the verified prebuilt entries', async () => {
+test('an internally consistent deployment for the same revision can still differ from the verified prebuilt entries', async (t) => {
+  const verifiedManifest = checkBuiltWebRevision(writeExport(t), { GITHUB_SHA: revision });
   const changedEntry = Buffer.from('console.log("Other configuration");');
   const changedIntegrity = `sha256-${createHash('sha256').update(changedEntry).digest('base64')}`;
   const request = async (url) => {
     const legacyHost = url.startsWith(origins[1] + '/');
     if (url.endsWith(entryPath)) return javascript(legacyHost ? changedEntry : entry);
-    return html(legacyHost ? stamped.replace(integrity, changedIntegrity) : stamped);
+    return html(pageDocument(new URL(url).pathname, legacyHost ? stamped.replace(integrity, changedIntegrity) : stamped));
   };
   await checkPublishedWebRevision(revision, request);
   await assert.rejects(checkPublishedWebRevision(revision, request, { manifest: verifiedManifest }),
     /mintea-seven\.vercel\.app.*does not match the verified prebuilt entry manifest/);
 });
 
-test('the manifest binds each route to its expected entry path and revision', async () => {
+test('the manifest binds each route to its expected entry path and revision', async (t) => {
+  const verifiedManifest = checkBuiltWebRevision(writeExport(t), { GITHUB_SHA: revision });
   const differentPath = '/_expo/static/js/web/alternate-entry.js';
   const request = async (url) => {
     if (url.endsWith(entryPath) || url.endsWith(differentPath)) return javascript(entry);
-    return html(url === origins[0] + '/sign-in' ? stamped.replace(entryPath, differentPath) : stamped);
+    return html(pageDocument(new URL(url).pathname, url === origins[0] + '/sign-in' ? stamped.replace(entryPath, differentPath) : stamped));
   };
   await checkPublishedWebRevision(revision, request);
   await assert.rejects(checkPublishedWebRevision(revision, request, { manifest: verifiedManifest }),
@@ -161,15 +190,36 @@ test('the manifest binds each route to its expected entry path and revision', as
     /manifest must match the approved revision/);
 });
 
+test('a stale public route fails even when its app entry declares the approved revision', async (t) => {
+  const verifiedManifest = checkBuiltWebRevision(writeExport(t, { contact: true }), { GITHUB_SHA: revision });
+  for (const [origin, path, change] of [
+    [origins[0], '/help', (page) => page.replace('mailto:support@example.test', 'mailto:old-support@example.test')],
+    [origins[1], '/privacy', (page) => page.replace('https://mintea-ai.app/privacy', 'https://mintea-ai.app/old-privacy')],
+    [origins[0], '/delete-account', (page) => page.replace('/security/delete-account', '/help')],
+  ]) {
+    await assert.rejects(checkPublishedWebRevision(revision, async (url) => {
+      if (url.endsWith(entryPath)) return javascript(entry);
+      const page = pageDocument(new URL(url).pathname, stamped, true);
+      return html(url === origin + path ? change(page) : page);
+    }, { manifest: verifiedManifest }), {
+      message: `The published ${new URL(origin).host + path} page does not match the verified public page content.`,
+    });
+  }
+  await assert.rejects(checkPublishedWebRevision(revision, async (url) => {
+    if (url.endsWith(entryPath)) return javascript(entry);
+    return html(url === origins[0] + '/help' ? stamped : pageDocument(new URL(url).pathname, stamped, true));
+  }, { manifest: verifiedManifest }), /mintea-ai\.app\/help page must have one tab title/);
+});
+
 test('a stale legacy SPA page or a stale served bundle fails independently', async () => {
   await assert.rejects(checkPublishedWebRevision(revision, async (url) => {
     if (url.endsWith(entryPath)) return javascript(entry);
     if (url === origins[1] + '/sign-in') return html(stamped.replace(revision, previous));
-    return html(stamped);
+    return html(pageDocument(new URL(url).pathname));
   }), /mintea-seven\.vercel\.app\/sign-in.*approved revision/);
 
   await assert.rejects(checkPublishedWebRevision(revision, async (url) => {
-    return url.endsWith(entryPath) ? javascript('console.log("old");') : html(stamped);
+    return url.endsWith(entryPath) ? javascript('console.log("old");') : html(pageDocument(new URL(url).pathname));
   }), /does not match the entry integrity in the served page/);
 });
 
@@ -179,7 +229,7 @@ test('the public probe rejects redirects, foreign entries and nonexecuting revis
   await assert.rejects(checkPublishedWebRevision(revision, async () => redirect()), /HTTP 200 HTML directly/);
   await assert.rejects(checkPublishedWebRevision(revision, async (url) => {
     if (url.endsWith(entryPath)) return redirect();
-    return html(stamped);
+    return html(pageDocument(new URL(url).pathname));
   }), /redirected away/);
   await assert.rejects(checkPublishedWebRevision(revision, async (url) => {
     assert.ok(origins.some((origin) => url.startsWith(origin + '/')));
@@ -191,6 +241,7 @@ test('the public probe rejects redirects, foreign entries and nonexecuting revis
 });
 
 test('production alias verification retries a propagation delay and stops once both hosts verify', async () => {
+  const verifiedManifest = { revision };
   let probes = 0;
   const waits = [];
   await verifyPublishedWeb(revision, {
@@ -210,7 +261,7 @@ test('production alias verification fails after a bounded number of attempts and
   const waits = [];
   let probes = 0;
   await assert.rejects(verifyPublishedWeb(revision, {
-    manifest: verifiedManifest,
+    manifest: { revision },
     check: async () => { throw new Error(`The legacy alias revision mismatched on attempt ${++probes}.`); },
     wait: async (ms) => { waits.push(ms); }, log: () => {},
   }), /failed after 3 attempts.*mismatched on attempt 3/);
@@ -221,7 +272,7 @@ test('production alias verification fails after a bounded number of attempts and
 test('production alias verification requires a valid approved revision and its build manifest', async () => {
   await assert.rejects(verifyPublishedWeb('main', { check: assert.fail }), /approved full Git SHA/);
   await assert.rejects(verifyPublishedWeb(revision, { check: assert.fail }), /manifest must match the approved revision/);
-  await assert.rejects(verifyPublishedWeb(previous, { manifest: verifiedManifest, check: assert.fail }),
+  await assert.rejects(verifyPublishedWeb(previous, { manifest: { revision }, check: assert.fail }),
     /manifest must match the approved revision/);
 });
 

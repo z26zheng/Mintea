@@ -45,7 +45,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   try {
     const [, , revision, manifestFile] = process.argv;
     await verifyPublishedWeb(revision, { manifest: readManifest(manifestFile) });
-    console.log(`Verified both Mintea production hosts serve the prebuilt web entries for ${revision}.`);
+    console.log(`Verified the prebuilt web entries and public page content for ${revision} on both Mintea production hosts.`);
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;

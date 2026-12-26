@@ -258,6 +258,9 @@ both named email addresses through forwarding. Verify outbound support
 replies from the business domain separately.
 Verify each candidate URL signed out after the [custom domain rollout](RELEASE.md#custom-public-domain)
 before using it in either console.
+The GitHub Actions promotion check verifies the published Home, Help, Privacy
+and Delete account pages on both hosts against the metadata, no-JavaScript
+content and entry assets of the verified prebuilt deployment.
 
 | Field | Candidate URL | Acceptance check |
 | --- | --- | --- |

@@ -72,10 +72,10 @@ const releaseAttribute = 'data-mintea-revision';
 const fullRevision = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 const entryIntegrity = /^sha256-[a-zA-Z0-9+/]{43}=$/;
 const storeSiteUsage = 'store-site [--revision <full-git-sha>] [--ios-bank-return]';
-const publishedRevisionPages = {
-  '/': 'static/resources/home.html',
-  '/sign-in': 'index.html',
-};
+const publishedRevisionPages = [
+  ...publicPageRoutes.map((route) => ({ path: publicPagePath(route), route, file: `static/resources/${route}.html` })),
+  { path: '/sign-in', file: 'index.html' },
+];
 const publishedAssetTypes = {
   script: { label: 'JavaScript', file: /^\/_expo\/static\/js\/web\/[\w.+-]+\.js$/, accept: 'text/javascript, application/javascript',
     mime: /^(?:(?:text|application)\/(?:x-)?(?:java|ecma)script|text\/(?:javascript1\.[0-5]|jscript|livescript))$/ },
@@ -632,11 +632,30 @@ function webEntryManifest(entries) {
   return entries.map(({ url, integrity }) => [new URL(url).pathname, integrity]);
 }
 
+function publicPageFingerprint(html, route, page) {
+  const document = parsePage(html, false);
+  checkPublicPageMetadata(document, page, publicPageTitles[route]);
+  const metadata = [];
+  const fallbacks = [];
+  for (const { node, tag, attributes } of htmlElements(document, true)) {
+    if (node.parentNode.tagName === 'head' && (tag === 'title' || tag === 'meta' ||
+        (tag === 'link' && linkRelations(attributes).includes('canonical')))) metadata.push(node);
+    if (tag === 'noscript' && [...htmlElements(node, true)].some((element) =>
+      element.tag === 'main' && element.attributes.get('class') === 'mintea-resource' &&
+      element.attributes.get('data-mintea-resource') === (route === 'home' ? undefined : route))) fallbacks.push(node);
+  }
+  if (fallbacks.length !== 1) throw new Error(`The ${page} page must have one public no-JavaScript fallback.`);
+  // The build determines the text, links and optional publisher contact. Hash
+  // the parsed markup so verification never needs to publish those settings.
+  const { serializeOuter } = require('parse5');
+  return createHash('sha256').update(JSON.stringify([...metadata, ...fallbacks].map((node) => serializeOuter(node)))).digest('hex');
+}
+
 export function checkBuiltWebRevision(directory, env) {
   const revision = webBuildRevision(env);
-  const files = ['index.html', ...publicPageRoutes.map((route) => `static/resources/${route}.html`)];
-  const manifests = new Map();
-  for (const file of files) {
+  const pages = {};
+  const publicPages = {};
+  for (const { path, route, file } of publishedRevisionPages) {
     const html = readFileSync(join(directory, file), 'utf8');
     const entries = checkedWebRevisionEntries(html, new URL(canonicalMinteaOrigin), file, revision);
     for (const entry of entries) {
@@ -644,10 +663,10 @@ export function checkBuiltWebRevision(directory, env) {
         throw new Error(`${entry.label} does not match the built web entry. Rebuild before deploying.`);
       }
     }
-    manifests.set(file, webEntryManifest(entries));
+    pages[path] = webEntryManifest(entries);
+    if (route) publicPages[path] = publicPageFingerprint(html, route, file);
   }
-  const pages = Object.fromEntries(Object.entries(publishedRevisionPages).map(([path, file]) => [path, manifests.get(file)]));
-  return { revision, pages };
+  return { revision, pages, publicPages };
 }
 
 export async function checkPublishedWebRevision(revision, request = fetch, { manifest } = {}) {
@@ -656,15 +675,24 @@ export async function checkPublishedWebRevision(revision, request = fetch, { man
     throw new Error('The verified web entry manifest must match the approved revision.');
   }
   const signal = AbortSignal.timeout(20_000);
-  const pages = [canonicalMinteaOrigin, legacyMinteaOrigin].flatMap((origin) =>
-    Object.keys(publishedRevisionPages).map((path) => new URL(path, origin)));
-  await Promise.all(pages.map(async (pageUrl) => {
-    const page = pageUrl.host + pageUrl.pathname;
-    const { html } = await readPublishedPage(pageUrl, page, request, signal);
-    const entries = checkedWebRevisionEntries(html, pageUrl, page, revision);
-    if (manifest && JSON.stringify(webEntryManifest(entries)) !== JSON.stringify(manifest.pages?.[pageUrl.pathname])) {
-      throw new Error(`The published ${page} page does not match the verified prebuilt entry manifest.`);
-    }
+  await Promise.all([canonicalMinteaOrigin, legacyMinteaOrigin].map(async (origin) => {
+    const byPage = await Promise.all(publishedRevisionPages.map(async ({ path, route }) => {
+      const pageUrl = new URL(path, origin);
+      const page = pageUrl.host + path;
+      const { html } = await readPublishedPage(pageUrl, page, request, signal);
+      const entries = checkedWebRevisionEntries(html, pageUrl, page, revision);
+      if (manifest && JSON.stringify(webEntryManifest(entries)) !== JSON.stringify(manifest.pages?.[path])) {
+        throw new Error(`The published ${page} page does not match the verified prebuilt entry manifest.`);
+      }
+      if (route) {
+        const fingerprint = publicPageFingerprint(html, route, page);
+        if (manifest && fingerprint !== manifest.publicPages?.[path]) {
+          throw new Error(`The published ${page} page does not match the verified public page content.`);
+        }
+      }
+      return entries;
+    }));
+    const entries = distinctPublishedAssets(byPage.flat(), new URL(origin).host + ' web client');
     const budget = { remaining: maximumEntryBytes };
     await Promise.all(entries.map((entry) => checkPublishedAsset(entry, request, signal, budget)));
   }));
