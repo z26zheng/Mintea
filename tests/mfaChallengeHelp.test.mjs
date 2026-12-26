@@ -136,7 +136,13 @@ test('public authenticator Help is available during checking, load failures, and
     view.auth.mfaStatus = 'checking';
     help(view.render());
     view.auth.mfaStatus = 'unavailable';
-    help(view.render());
+    const paused = view.render();
+    const message = paused.find(({ type }) => type === 'AuthFrame').props;
+    assert.equal(message.title, 'Sign-in paused');
+    assert.match(message.description, /Try again or sign out to use another account/);
+    assert.ok(paused.some(({ props }) => props.label === 'Try again'));
+    assert.ok(paused.some(({ props }) => props.label === 'Cancel and sign out'));
+    help(paused);
     view.auth.mfaStatus = 'required';
     view.fixture.loadError = true;
     help(view.render());
