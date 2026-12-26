@@ -89,6 +89,15 @@ names. Web Back and the iOS swipe both offer to keep or discard a previous
 draft. An eligible SimpleFIN subscriber can add a first destination after
 previewing the currency. Tests use fictional accounts and provider replies.
 
+On Android 16, a Release build at `89ac1b18` read a fictional $11.32
+purchase from the file picker. The [three item prices](ANDROID_RECEIPTS.md#verification)
+totaled $10.49. The local server refused requests throughout the scan
+and received no upload until **Save receipt**. It committed the first
+save and withheld the reply. The retry returned the same request and
+attachment. A later iPhone simulator run at `077856b5` reached the
+purchase and opened Photos, which remained on its loading screen.
+Repeat that run before relying on the latest iOS scan.
+
 A native photo test finished validating the main image at 29 seconds.
 A stalled preview crossed the original 30-second deadline. The image
 remained usable when the separate thumbnail deadline expired. Cancel
@@ -104,7 +113,14 @@ three category columns at those widths. Groceries showed a checkmark and
 announced its selected state. Subscriptions kept its over-limit warning.
 Restoring the category returned the budget to $868.32 at each width.
 
-An encrypted restore rehearsal on PostgreSQL 17.12 rejected a modified
+A separate two-cluster PostgreSQL rehearsal at `f953bafa` captured the
+original migration names and SQL, changed a transaction and added a
+private file. The first capture no longer matched. The final one passed
+after restore, including the files checked separately from their database
+metadata. Missing or damaged files, a revoked grant and a modified archive
+each failed their checks. This exercised fictional data only.
+
+An earlier encrypted restore rehearsal on PostgreSQL 17.12 rejected a modified
 archive and recovered the 22-version fictional Family database in a new
 database on the same isolated cluster. With the fixture’s roles already
 present, the restored database preserved shared and private access, then

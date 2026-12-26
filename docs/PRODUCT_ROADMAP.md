@@ -457,6 +457,12 @@ storage metadata adapter and kept three prices in an unsaved split draft,
 with one active receipt after a simulated HTTP 503.
 [Mobile verification](IOS_ANDROID_PLAN.md#current-state)
 
+At `89ac1b18`, the Android 16 emulator read three prices while the
+test backend was unavailable. The first upload happened only after
+**Save receipt**. Retrying a lost reply left one attachment. Repeat
+the [photo-picker check](PRODUCT_REVIEW.md#current-release-candidate)
+on iOS and verify the gallery can reopen and read a saved picture.
+
 An earlier iPhone 17e simulator run checked local sign-in, reports and Apple
 Vision with synthetic receipts. An earlier Android run read a saved
 receipt, applied $0.83 in adjustments and saved two parts totaling $11.32.

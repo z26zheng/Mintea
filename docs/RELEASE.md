@@ -191,14 +191,20 @@ catalog before and after the upgrade.
 
 For the encrypted restore rehearsal, also set
 `MINTEA_LOCAL_LEGACY_FAMILY_SNAPSHOT_QA=1` and install matching `pg_dump`
-and `pg_restore` beside `psql`. The rehearsal snapshots the 22-version
-fictional fixture and rejects a modified archive before restore. A separate
-temporary cluster on its own private Unix socket receives explicitly
-created fixture roles and memberships before restoring the original archive.
-The rehearsal verifies restored rows, the owner's Auth identity link, owner
-and Family access, and denial for an unrelated reader. It then upgrades the
-restored database to 269 records and discards both clusters, the archive and
-the encryption key. Verify the hosted recovery point separately.
+and `pg_restore` beside `psql`. The test captures the 22-version fictional
+database and a private file, then changes a transaction and adds a second
+file. A separate cluster with its own private Unix socket and fixture roles
+restores both captures. The first copy must fail verification against the
+final state. The checks also reject a modified archive, a missing or
+corrupt file and a revoked Storage grant.
+
+The final restore checks the owner's Auth identity link, owner and Family
+visibility, denial for an unrelated reader and the bytes behind the Storage
+metadata. The upgrade to 269 records must preserve the original migration
+versions, names and SQL. Each fixture migration uses one statement array
+entry containing the full SQL file. Use the CLI rehearsal to check its own
+statement splitting. The test discards both clusters, files, archives and
+key. Verify hosted Auth, Storage and coverage of writes separately.
 
 ## What runs on main
 
