@@ -583,6 +583,19 @@ export function createAccountFormReceipt() {
       return posting?.viewer === viewer && posting.householdId === householdId &&
         posting.sessionScope === sessionScope && posting.route === route ? posting.requestId : null;
     },
+    retireSimplefinPostingOutsideScope(viewer: string | undefined, householdId: string | undefined, sessionScope: object,
+      route: string, verifiedScope: string | undefined) {
+      if (!posting) return;
+      let verifiedHousehold: unknown;
+      if (verifiedScope) {
+        try { [verifiedHousehold] = JSON.parse(verifiedScope) as [unknown]; } catch { /* No verified household. */ }
+      }
+      if (posting.sessionScope !== sessionScope || posting.route !== route ||
+          (viewer !== undefined && posting.viewer !== viewer) || (householdId !== undefined && posting.householdId !== householdId) ||
+          (typeof verifiedHousehold === 'string' && posting.householdId !== verifiedHousehold)) {
+        posting = null;
+      }
+    },
     clearSimplefinPosting(requestId: string) {
       if (posting?.requestId === requestId) posting = null;
     },

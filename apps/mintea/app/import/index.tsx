@@ -232,8 +232,14 @@ function Import() {
   const profileUnavailable = profile.isError || profile.isPaused;
   const dismiss = useDismiss('/(tabs)/settings');
   const [scene, setScene] = useState(() => ({ scope: sessionScope, revision: 0, cleared: false }));
-  const { receipt, revision } = useStatementSetup();
+  const { receipt, revision, scope } = useStatementSetup();
   const route = useRoute();
+  const committedHousehold = profile.isPlaceholderData ? undefined : householdId;
+  useLayoutEffect(() => {
+    // This receipt outlives the workflow and can survive an access-revision remount.
+    // An unknown household during verification does not end same-reader recovery.
+    receipt.retireSimplefinPostingOutsideScope(readerId, committedHousehold, sessionScope, route.key, scope);
+  }, [receipt, readerId, committedHousehold, sessionScope, route.key, scope]);
   const checkingDestination = useSyncExternalStore(receipt.subscribe,
     () => receipt.checkingSimplefin(readerId, householdId, sessionScope, route.key, revision), () => false);
   if (scene.scope !== sessionScope) {
@@ -249,7 +255,7 @@ function Import() {
       </View>
     </Screen>
   );
-  return <ImportWorkflow key={JSON.stringify([readerId, householdId, scene.revision])} client={client} readerId={readerId}
+  return <ImportWorkflow key={JSON.stringify([readerId, householdId, route.key, scene.revision])} client={client} readerId={readerId}
     householdId={householdId} sessionScope={sessionScope}
     openSimplefinOnArrival={openSimplefinOnArrival}
     cleared={scene.cleared} retirePreview={(interrupted) => setScene((current) => current === scene
@@ -321,6 +327,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   const [choosingFile, setChoosingFile] = useState(false);
   const [headerReview, setHeaderReview] = useState<HeaderReview | null>(null);
   const pendingHeader = useRef<HeaderReview | null>(null);
+  const headerDiscardReturn = useRef<HeaderReview | null>(null);
   const [formats, setFormats] = useState<ReadonlyMap<string | undefined, CsvStatementFormat>>(() => new Map(resumed?.formats));
   const [columns, setColumns] = useState<ColumnMapping>(() =>
     resumedBridge ? detectColumns(simplefinColumns) : resumed?.columns ?? {});
@@ -400,7 +407,9 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   const fileRevision = useRef(source?.revision ?? 0);
   const manualAccountTrigger = useRef<View>(null);
   const destinationTrigger = useRef<View>(null);
+  const filePicker = useRef<View>(null);
   const focus = useInlineFocus<'response' | 'destination' | 'file' | 'picker' | 'header'>();
+  const pickerFocus = focus.target('picker', Platform.OS === 'web' ? filePicker : undefined);
   useEffect(() => {
     if (!focused) return;
     statementDestination.accountCreation.clear(routeKey);
@@ -894,7 +903,8 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
       if (importController.current !== controller) return;
       if (bridge && !bridgeIsCurrent(bridge.snapshot)) { clearBridge(true); return; }
       if (isAppleCardImport(input) && (!isCurrentSession() || currentReview.current !== attempt)) return;
-      if (input.bankStatement?.format === 'simplefin' && (approval || result.statementSaved)) {
+      if (input.bankStatement?.format === 'simplefin' && (approval || result.statementSaved) &&
+          pendingPosting() === input.bankStatement.requestId) {
         receipt.clearSimplefinPosting(input.bankStatement.requestId);
       }
       const checked = unconfirmed.current?.key === scope.key ? unconfirmed.current.lines : null;
@@ -999,6 +1009,19 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
           : bankStatement ? 'Your statement and review choices for this import will be cleared.'
             : 'Your CSV mapping and review choices for this import will be lost.',
   });
+  const confirmingDiscard = Boolean(exit.confirmation);
+  useEffect(() => {
+    const returning = headerDiscardReturn.current;
+    if (!returning || confirmingDiscard) return;
+    const frame = requestAnimationFrame(() => {
+      if (headerDiscardReturn.current !== returning) return;
+      headerDiscardReturn.current = null;
+      if (currentReview.current === returning.attempt && isCurrentSession() && navigation.isFocused()) {
+        focusReturnedControl({ opener: filePicker.current, fallback: () => null });
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [confirmingDiscard, isCurrentSession, navigation]);
   const accountEditorBlocked = Boolean(bridgeEditor) || exitBusy || bridgeBusy || !!bridge || profileUnavailable || Boolean(exit.confirmation) || appleLocked;
 
   function stageSourceChange(change: SourceChange | null) {
@@ -1322,6 +1345,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
 
   function applyFile(file: StatementFile, name: string, attempt: string, opener: Element | null) {
     exit.confirmReset(() => {
+      headerDiscardReturn.current = null;
       if (currentReview.current !== attempt || !isCurrentSession()) return;
       const matched = detectColumns(file.grid[0]!);
       receipt.clearStatement();
@@ -1359,6 +1383,8 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
       focus.request('picker');
       return;
     }
+    // The header button unmounts before the discard dialog can capture it.
+    if (Platform.OS === 'web') headerDiscardReturn.current = candidate;
     applyFile(candidate.file, candidate.name, candidate.attempt, focus.captureOrigin());
   }
 
@@ -1637,7 +1663,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                 {multiSource ? (
                   <Button label="Choose another account from this file" variant="secondary" onPress={anotherSource} disabled={busy} />
                 ) : null}
-                {bridgeActions ?? <Button ref={focus.target('picker')} label="Import another file" variant="secondary" onPress={chooseFile} loading={choosingFile} disabled={busy || exitBusy} />}
+                {bridgeActions ?? <Button ref={pickerFocus} label="Import another file" variant="secondary" onPress={chooseFile} loading={choosingFile} disabled={busy || exitBusy} />}
               </View>
             </Card>
           ) : (
@@ -1653,7 +1679,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                             : 'Choose a CSV (including Apple Card), OFX, QFX, QuickBooks Web Connect (.qbo) or CAMT.053 statement.')} />
                     </View>
                   </View>
-                  {bridgeActions ?? <Button ref={focus.target('picker')} label={source ? 'Choose another file' : 'Choose statement file'} variant={source ? 'secondary' : 'primary'} onPress={chooseFile} loading={choosingFile} disabled={run.isPending || bridgeBusy} />}
+                  {bridgeActions ?? <Button ref={pickerFocus} label={source ? 'Choose another file' : 'Choose statement file'} variant={source ? 'secondary' : 'primary'} onPress={chooseFile} loading={choosingFile} disabled={run.isPending || bridgeBusy} />}
                   {!source ? <SimplefinConnection disabled={!!bridgeEditor || exitBusy || profileUnavailable || !!exit.confirmation}
                     headingRef={simplefinHeading} openOnArrival={openSimplefinOnArrival}
                     destinations={bridgeDestinationState}
