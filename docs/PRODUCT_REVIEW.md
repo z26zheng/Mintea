@@ -205,6 +205,22 @@ release revision. No deployment took place.
 
 #### December 26 browser and sign-in checks
 
+- Native auth tests reproduced a device locking after the SDK read a login.
+  The household now stays covered until secure storage can verify that
+  login. If the warning store is unavailable and the credential is absent,
+  the next login can start normally. A delayed empty read cannot remove
+  the next reader’s sign-out warning. The tests also covered an interrupted
+  account switch, a failed forget and a password reset.
+- A signed-out visitor could follow the public deletion link, reload
+  sign-in, then land on Overview. The browser now keeps the review route
+  in that tab for a matching sign-in. Tests rejected stale attempts and
+  unrelated logins. The user still confirms deletion separately.
+- Simulated Plaid outages on reconnect offered free statement import as
+  a secondary action. An unsupported bank offered import first. Tests
+  checked a stale destination, changed account access and navigation
+  away from the originating account. Provider coverage still needs a
+  check with the approved test tenant.
+
 - WebKit at `fe9c4e46` checked 21 sizes twice, at standard and double
   text size. All 42 layouts kept the tested text, controls and chart
   within their containers. The short landscape tests also checked the

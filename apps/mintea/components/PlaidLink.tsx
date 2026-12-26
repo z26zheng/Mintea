@@ -28,6 +28,7 @@ export function LinkAccountButton({
   variant = 'primary',
   disabled = false,
   onLinked,
+  onImportStatement,
   alternatives,
   beforeLink,
   description,
@@ -42,6 +43,7 @@ export function LinkAccountButton({
   variant?: 'primary' | 'secondary';
   disabled?: boolean;
   onLinked?: () => void;
+  onImportStatement?: (opener: unknown) => void;
   alternatives?: BankLinkAlternatives;
   beforeLink?: ReactNode;
   description?: string;
@@ -55,7 +57,7 @@ export function LinkAccountButton({
   const monitor = access?.monitor;
   const accessRevision = access?.revision;
   useEffect(() => plaid.resume(), [access, lock]);
-  const { error, localError, reviewConnections, exchangePending, recommendStatementImport, differentBank, canLinkNewBank, notice, isBusy, begin, complete, reset, failToOpen, readActiveToken } = usePlaidConnect();
+  const { error, localError, reviewConnections, exchangePending, statementRecovery, differentBank, canLinkNewBank, notice, isBusy, begin, complete, reset, failToOpen, readActiveToken } = usePlaidConnect();
   const phase = useSyncExternalStore(plaid.subscribe, plaid.getSnapshot, plaid.getSnapshot);
   const [showRecovery, setShowRecovery] = useState(false);
 
@@ -99,9 +101,9 @@ export function LinkAccountButton({
         if (result && !signedOut) onLinked?.();
       },
       reset,
-      fail: (message, recommendImport) => {
+      fail: (message, recovery) => {
         if (!isCurrentSession() || presentation() === 'cancel') reset();
-        else failToOpen(message, recommendImport);
+        else failToOpen(message, recovery);
       },
       settled: () => { subscription.unsubscribe(); setShowRecovery(false); },
     });
@@ -112,17 +114,20 @@ export function LinkAccountButton({
   const message = phase === 'restart' ? PLAID_RESTART_REQUIRED : failure;
   const needsConnectionReview = !itemId && Boolean(message && reviewConnections);
   const savingConnection = !itemId && exchangePending;
-  const preferImport = Boolean(failure && recommendStatementImport && !savingConnection && !needsConnectionReview);
+  const reconnectImport = itemId && failure && statementRecovery && !disabled && !exchangePending && !reviewConnections
+    ? onImportStatement : undefined;
+  const preferImport = Boolean(failure && statementRecovery === 'import-first' && !savingConnection &&
+    !needsConnectionReview && (!itemId || reconnectImport));
   const showSetupActions = Boolean(beforeLink) && !savingConnection && !needsConnectionReview && !preferImport;
-  const failurePanel = message && (!itemId || preferImport) ? <PlaidLinkFailure message={message} alternatives={savingConnection ? undefined : alternatives}
+  const failurePanel = message && (!itemId || reconnectImport) ? <PlaidLinkFailure message={message} alternatives={savingConnection ? undefined : alternatives}
     reviewConnections={reviewConnections} differentBank={differentBank} showAlternativeActions={!showSetupActions}
-    preferImport={preferImport} /> : null;
+    preferImport={preferImport} onImportStatement={reconnectImport} /> : null;
   const link = (
     <View className={beforeLink ? 'gap-1.5 border-t border-ink-100 pt-3 dark:border-ink-800' : undefined}>
       {preferImport ? failurePanel : null}
       {!needsConnectionReview || differentBank ? <Button
         label={!itemId && differentBank ? 'Connect a different bank' : label}
-        variant={preferImport ? 'secondary' : variant}
+        variant={preferImport ? 'secondary' : reconnectImport ? 'primary' : variant}
         loading={isBusy}
         disabled={disabled || phase === 'restart' || savingConnection}
         className={fitContent ? 'self-start' : undefined}
@@ -131,7 +136,7 @@ export function LinkAccountButton({
       {showRecovery && (phase === 'preparing' || phase === 'open') ? (
         <Button label="Cancel bank connection attempt" variant="ghost" onPress={() => { setShowRecovery(false); plaid.cancel(); }} />
       ) : null}
-      {message && itemId && !preferImport ? <Text accessibilityLiveRegion="polite" className="mt-2 text-sm text-negative">{message}</Text> : null}
+      {message && itemId && !failurePanel ? <Text accessibilityLiveRegion="polite" className="mt-2 text-sm text-negative">{message}</Text> : null}
       {!preferImport ? failurePanel : null}
       {savingConnection ? <PlaidConnectionSaving /> : null}
       {!message && !savingConnection && description ? <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">{description}</Text> : null}

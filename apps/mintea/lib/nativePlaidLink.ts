@@ -1,5 +1,5 @@
 import type PlaidSdk from 'react-native-plaid-link-sdk';
-import { plaidLinkExitMessage, recommendPlaidStatementImport } from '@mintea/core/domain/connectionHealth';
+import { plaidLinkExitMessage, plaidStatementRecovery, type PlaidStatementRecovery } from '@mintea/core/domain/connectionHealth';
 
 type Foreground = {
   currentState: string | null;
@@ -12,7 +12,7 @@ export type PlaidLinkAttempt = {
   requestToken(): Promise<string | null>;
   complete(publicToken: string | null): Promise<void>;
   reset(): void;
-  fail(message?: string, recommendStatementImport?: boolean): void;
+  fail(message?: string, statementRecovery?: PlaidStatementRecovery): void;
   settled?(): void;
 };
 
@@ -105,7 +105,7 @@ export function createNativePlaidLauncher(sdk: Sdk, app: Foreground, setupMs = P
     }
 
     function reportExit(code: unknown) {
-      attempt.fail(plaidLinkExitMessage(code), recommendPlaidStatementImport(code));
+      attempt.fail(plaidLinkExitMessage(code), plaidStatementRecovery(code));
     }
 
     // Native handlers broadcast to every subscriber. A completed or

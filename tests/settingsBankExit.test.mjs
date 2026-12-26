@@ -436,6 +436,7 @@ test('the owner of an unsupported bank can open import without sending a destina
 
   const signIn = { item: { ...item, status: 'login_required', error_code: 'ITEM_LOGIN_REQUIRED' }, verifiedStatus: true };
   assert.ok(bank.find(signIn, 'LinkAccountButton', 'Reconnect'));
+  assert.equal(bank.find(signIn, 'LinkAccountButton', 'Reconnect').onImportStatement, undefined);
   assert.equal(bank.find(signIn, 'Button', 'Import statements'), undefined);
   const unsupportedInstitution = { ...props, item: { ...unsupported, error_code: 'INSTITUTION_NO_LONGER_SUPPORTED' } };
   assert.equal(bank.find(unsupportedInstitution, 'Button', 'Import statements').disabled, false);
@@ -454,6 +455,26 @@ test('the owner of an unsupported bank can open import without sending a destina
   assert.equal(bank.find(setup, 'LinkAccountButton', 'Reconnect'), undefined);
   assert.equal(bank.find({ ...setup, item: { ...setup.item, owner_user_id: 'another-member', error_code: null } },
     'ConnectionDetail').health.label, 'Needs attention');
+  bank.queryClient.clear();
+});
+
+test('a verified reconnect in Bank Settings passes the opener to the unselected import action', () => {
+  const bank = bankAction('BankSettings', 'Bank');
+  const signIn = { item: { ...item, status: 'login_required', error_code: 'ITEM_LOGIN_REQUIRED' }, verifiedStatus: true,
+    onImport: (opener) => bank.routes.push(['/import', opener]) };
+  const reconnect = (props) => bank.find(props, 'LinkAccountButton', 'Reconnect');
+  const opener = {};
+  const choose = reconnect(signIn).onImportStatement;
+  choose(opener);
+  assert.deepEqual(bank.routes, [['/import', opener]]);
+  for (const blocked of [{ verifiedStatus: false }, { refreshing: true }, { busy: true }, { onImport: undefined }]) {
+    assert.equal(reconnect({ ...signIn, ...blocked })?.onImportStatement, undefined);
+  }
+  assert.equal(reconnect({ ...signIn, item: { ...signIn.item, owner_user_id: 'another-member' } }), undefined);
+  bank.changeSession();
+  reconnect(signIn);
+  choose(opener);
+  assert.equal(bank.routes.length, 1);
   bank.queryClient.clear();
 });
 

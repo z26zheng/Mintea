@@ -21,6 +21,7 @@ import {
   type LinkTokenOptions,
   type PlaidBalanceRefreshState,
   type PlaidLinkPlatform,
+  type PlaidStatementRecovery,
   type PlaidExchangeStatus,
   type PlaidSyncNotice,
 } from '@mintea/core';
@@ -329,7 +330,7 @@ export function usePlaidConnect() {
   const setupRevision = useRef(0);
   const setupReview = useRef<PlaidExchangeReview | null>(null);
   const [status, setStatus] = useState<ConnectStatus>('idle');
-  const [failure, setFailure] = useState<{ message: string; recommendStatementImport?: boolean } | null>(null);
+  const [failure, setFailure] = useState<{ message: string; statementRecovery?: PlaidStatementRecovery } | null>(null);
   const [notice, setNotice] = useState<PlaidSyncNotice | null>(null);
   const readActiveToken = useActivePlaidToken(scope);
 
@@ -341,11 +342,11 @@ export function usePlaidConnect() {
     setNotice(null);
   }, []);
 
-  const failToOpen = useCallback((message = openConnectionCopy, recommendStatementImport = false) => {
+  const failToOpen = useCallback((message = openConnectionCopy, statementRecovery?: PlaidStatementRecovery) => {
     setupRevision.current++;
     setupReview.current = null;
     setStatus('error');
-    setFailure({ message, recommendStatementImport });
+    setFailure({ message, statementRecovery });
   }, []);
 
   const begin = useCallback(async (options: BeginOptions = {}, authorize?: Authorize) => {
@@ -551,8 +552,9 @@ export function usePlaidConnect() {
     : review?.phase === 'unconfirmed' ? 'Could not confirm whether this bank connection was saved.'
     : review?.phase === 'saved' ? 'The bank connection was saved. Review Bank connections and retry sync there.'
       : failure?.message ?? null;
+  const statementRecovery = review ? undefined : failure?.statementRecovery;
   return { error, localError: failure?.message ?? null, reviewConnections, exchangePending: plaidExchangeReviewBusy(review),
-    recommendStatementImport: !review && Boolean(failure?.recommendStatementImport),
+    statementRecovery, recommendStatementImport: statementRecovery === 'import-first',
     differentBank: Boolean(review?.differentBank), canLinkNewBank: () => {
       const pending = exchange?.read();
       return !pending || Boolean(pending.differentBank);

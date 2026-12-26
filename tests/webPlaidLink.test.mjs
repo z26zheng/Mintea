@@ -125,19 +125,21 @@ test('opening web Link stops the deadline and explicit cancel disposes the same 
 
 test('web provider exits distinguish sign-in, unsupported banks, outages and cancellation', async () => {
   const { launcher, calls, handlers, attempt } = fixture();
-  for (const [code, copy, recommendsImport = false] of [
+  for (const [code, copy, recovery] of [
     ['INVALID_CREDENTIALS', /sign in directly with your bank/],
-    ['ITEM_NOT_SUPPORTED', /Plaid can’t sync this bank.*import a statement/, true],
-    ['PRODUCTS_NOT_SUPPORTED', /couldn’t find an eligible account.*import a statement/, true],
-    ['NO_ACCOUNTS', /couldn’t find an eligible account.*import a statement/, true],
-    ['INSTITUTION_DOWN', /unavailable through Plaid right now/],
+    ['ITEM_NOT_SUPPORTED', /Plaid can’t sync this bank.*import a statement/, 'import-first'],
+    ['PRODUCTS_NOT_SUPPORTED', /couldn’t find an eligible account.*import a statement/, 'import-first'],
+    ['NO_ACCOUNTS', /couldn’t find an eligible account.*import a statement/, 'import-first'],
+    ['INSTITUTION_DOWN', /unavailable through Plaid right now/, 'retry-first'],
+    ['INSTITUTION_NOT_RESPONDING', /unavailable through Plaid right now/, 'retry-first'],
+    ['INSTITUTION_NOT_AVAILABLE', /unavailable through Plaid right now/, 'retry-first'],
     ['UNEXPECTED_PRIVATE_CODE', /couldn’t finish connecting this bank/],
     [null, null],
   ]) {
     const active = attempt(code ?? 'canceled');
     let message;
-    let recommendImport;
-    active.fail = (failure, recommend) => { message = failure; recommendImport = recommend; };
+    let statementRecovery;
+    active.fail = (failure, next) => { message = failure; statementRecovery = next; };
     assert.ok(launcher.start(active));
     await flush();
     handlers.at(-1).onLoad();
@@ -147,7 +149,7 @@ test('web provider exits distinguish sign-in, unsupported banks, outages and can
     await flush();
     if (copy) {
       assert.match(message, copy);
-      assert.equal(recommendImport, recommendsImport);
+      assert.equal(statementRecovery, recovery);
       assert.doesNotMatch(message, /private|[A-Z]+_/i);
     } else {
       assert.equal(message, undefined);
@@ -325,7 +327,7 @@ test('iOS Link stays closed when its callback echo is absent, unverified, or com
         assert.equal(updates.includes('awaiting-user'), false);
         // A mismatched return says nothing about whether the bank is supported.
         assert.deepEqual(updates.at(-1), {
-          message: 'Plaid Link could not open. Try again.', recommendStatementImport: false,
+          message: 'Plaid Link could not open. Try again.', statementRecovery: undefined,
         });
       }
     }

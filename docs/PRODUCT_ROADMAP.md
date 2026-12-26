@@ -267,6 +267,23 @@ after changes to sign-in, navigation or saved drafts.
 
 ## What works in the development branch
 
+If **Reconnect** reports a bank outage, retry or choose **Import statements**.
+Starting from an eligible bank or credit card account suggests that account.
+Starting from Bank connections leaves the choice open. The new
+[institution comparison](INSTITUTION_COVERAGE.md) checks which account
+types a second provider could reach using approved catalog samples. Plaid
+remains the only automatic feed.
+
+[Sign-in tests](PRODUCT_REVIEW.md#december-26-browser-and-sign-in-checks)
+cover a locked device, a replaced login and a browser reload during a
+deletion request. A restored deletion request opens the review page.
+The user still has to confirm deletion.
+
+The [assisted bills report](ASSISTED_BILLS.md#operator-readiness-review)
+checks active staff, provider procedures and expiring consent against
+authorized operator records. Keep intake closed until the service has
+verified coverage and a working handoff.
+
 The release contains 259 migrations. The hosted database also records three
 earlier Family migrations. A local PostgreSQL 17.12 upgrade from that history
 went from 22 to 262 records. It preserved balances, transactions, property
@@ -412,7 +429,7 @@ distribution requirements.
 
 | Existing records | What to confirm before release |
 |---|---|
-| Family preview | Verify the [three historical versions](RELEASE.md#family-preview-history) and their stored functions before maintenance. Check the private archive and test owner-only writes. A second Family member must retain read access to a shared balance. |
+| Family preview | Verify the [three historical versions](RELEASE.md#family-preview-history), function signatures, permissions, triggers, policies and archive keys before maintenance. Check the private archive and test owner-only writes. A second Family member must retain read access to a shared balance. |
 | Partly upgraded database | Repeat the legacy write-guard checks at `20261221046000`, `20261221046400` and `20261221047000`. Keep publication blocked through partial upgrades, including `20261221057000`. Verify the [current contract](RELEASE.md), [receipt upload retries](ANDROID_RECEIPTS.md), [service consent checks](ASSISTED_BILLS.md#concierge-procedure), [Activity paging](roadmap/P1-smart-transactions.md#find-a-purchase), [private bill payment evidence](roadmap/P4-recurring-bills.md#confirm-a-posted-payment), [reviewed transaction edits](roadmap/P1-smart-transactions.md), [contribution receipts and corrections](roadmap/P5-goals.md), reviewed descriptions and bulk category recovery, [currency search permissions](RELEASE.md#rehearsal-and-verification), transfer and deletion permissions, carry, private balance observations and restoration, manual confirmations, the bill evidence guard and the matching worker revision before publishing. |
 | Incomplete bank balances | Run a paid refresh with a valid zero, a missing amount, a currency mismatch and an omitted account. Check one new observation and the original count on replay. Refresh during the cooldown, then after it. [Balance checks](RELEASE.md#partial-balance-refreshes) |
 | Interrupted bank authorization | Rehearse the four-worker drain on an upgraded installation, including a retry before the fence is applied. Confirm that legacy receipts are held and that a stale scope, expired review or retired Item blocks attachment. Drop a successful finish reply and check the saved connection before refreshing. [Release checks](RELEASE.md#saved-bank-authorization-checks) |

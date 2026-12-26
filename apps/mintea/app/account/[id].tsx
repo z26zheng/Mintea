@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, Keyboard, Platform, Pressable, ScrollView, Text, type TextInput, View } from 'react-native';
 import { Switch } from '../../components/Switch';
-import { useIsFocused, useLocalSearchParams, useRoute, useRouter } from 'expo-router';
+import { useIsFocused, useLocalSearchParams, useNavigation, useRoute, useRouter } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -93,6 +93,7 @@ const switchLabels = {
 function AccountDetail({ id, reviewBalance }: { id: string; reviewBalance: boolean }) {
   const client = useClient();
   const router = useRouter();
+  const navigation = useNavigation();
   const openModal = useRouteModal();
   const rememberRemovedAccountFocus = useRememberRemovedAccountFocus();
   const { session, sessionScope, isCurrentSession } = useAuth();
@@ -118,7 +119,8 @@ function AccountDetail({ id, reviewBalance }: { id: string; reviewBalance: boole
   const [propertyState, setPropertyState] = useState({ editing: false, dirty: false, busy: false });
   const [refreshing, setRefreshing] = useState(false);
 
-  const accounts = useQuery({ ...accountsWithInstitutionsQuery(client), refetchOnMount: 'always' });
+  const accountQuery = accountsWithInstitutionsQuery(client);
+  const accounts = useQuery({ ...accountQuery, refetchOnMount: 'always' });
   const profile = useQuery({ ...profileQuery(client), refetchOnMount: 'always' });
   const accountQualifiers = useConfirmedAccountQualifiers(accounts, profile, session?.user.id);
   const account = accounts.data?.find((candidate) => candidate.id === id);
@@ -467,18 +469,30 @@ function AccountDetail({ id, reviewBalance }: { id: string; reviewBalance: boole
   const shortcutsLocked = settingsBusy || editing;
   const canRecordActivity = session && manualActivityAccounts([account], account.household_id, session.user.id).eligible.length > 0;
   const canImportStatement = ownsAccount && canRecordActivity;
-  const canImportManualStatement = canImportStatement && account.is_manual &&
-    (account.type === 'depository' || account.type === 'credit');
-  const openStatementImport = (opener: unknown) => {
-    if (!focused || shortcutsLocked || saving.current || toggling.current || removing.current || !session || !isCurrentSession()) return;
-    const verified = access?.monitor.getSnapshot();
-    if (access?.managed && verified?.status === 'ready' && verified.revision === access.revision &&
-        profile.isSuccess && !profile.isPaused && !profile.isPlaceholderData && profile.data.id === session.user.id &&
-        profile.data.household_id === account.household_id) {
+  const supportedStatementAccount = account.type === 'depository' || account.type === 'credit';
+  const canImportManualStatement = canImportStatement && account.is_manual && supportedStatementAccount;
+  const canSuggestStatementDestination = access?.managed && profile.isSuccess && !profile.isPaused && !profile.isPlaceholderData &&
+    profile.data.id === session?.user.id && profile.data.household_id === account.household_id;
+  const canImportAfterReconnect = canImportStatement && supportedStatementAccount && !account.is_manual &&
+    account.plaid_item_id && canSuggestStatementDestination && access.status === 'ready' &&
+    accounts.isSuccess && accounts.isFetchedAfterMount && !accounts.isFetching && !accounts.isPaused && !accounts.isPlaceholderData;
+  const openStatementImport = (opener: unknown, requireDestination = false) => {
+    if (!focused || !navigation.isFocused() || shortcutsLocked || saving.current || toggling.current || removing.current ||
+        !session || !isCurrentSession()) return;
+    const verified = canSuggestStatementDestination ? access?.monitor.getSnapshot() : undefined;
+    const current = verified?.status === 'ready' && verified.revision === access?.revision ? verified : undefined;
+    const destinationIdentity = csvImportDestinationIdentity(account);
+    if (requireDestination) {
+      const latest = queryClient.getQueryData(accountQuery.queryKey)?.find((entry) => entry.id === account.id);
+      if (!canImportAfterReconnect || !current || !latest || latest.is_hidden || latest.is_manual ||
+          latest.plaid_item_id !== account.plaid_item_id ||
+          csvImportDestinationIdentity(latest) !== destinationIdentity) return;
+    }
+    if (access && current) {
       access.statementDestination.remember({
         accountId: account.id, householdId: account.household_id, viewer: session.user.id,
-        sessionScope, revision: verified.revision, originatingRoute: routeKey,
-        destinationIdentity: csvImportDestinationIdentity(account),
+        sessionScope, revision: current.revision, originatingRoute: routeKey,
+        destinationIdentity,
       });
     }
     if (canImportManualStatement && Platform.OS !== 'web') remember('import');
@@ -609,6 +623,8 @@ function AccountDetail({ id, reviewBalance }: { id: string; reviewBalance: boole
                 label="Reconnect"
                 itemId={account.plaid_item_id}
                 variant="secondary"
+                onImportStatement={canImportAfterReconnect && !shortcutsLocked
+                  ? (opener) => openStatementImport(opener, true) : undefined}
                 onLinked={() => queryClient.invalidateQueries()}
               />
             ) : null}

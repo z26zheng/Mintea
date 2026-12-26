@@ -58,18 +58,23 @@ export function PlaidStatementHelp() {
   );
 }
 
-export function PlaidLinkFailure({ message, alternatives, reviewConnections, differentBank, showAlternativeActions = true, preferImport }: {
+export function PlaidLinkFailure({ message, alternatives, reviewConnections, differentBank, showAlternativeActions = true, preferImport,
+  onImportStatement }: {
   message: string; alternatives?: BankLinkAlternatives; reviewConnections?: boolean; differentBank?: boolean;
   showAlternativeActions?: boolean; preferImport?: boolean;
+  onImportStatement?: (opener: unknown) => void;
 }) {
   const open = useRouteModal();
   const router = useRouter();
   const heading = useRef<Text>(null);
-  const importAction = preferImport || alternatives?.importCsv ? (
+  const importAction = preferImport || alternatives?.importCsv || onImportStatement ? (
     <View className="gap-2">
       <Text className={detail}>File imports are free. {statementAccountGuidance}</Text>
-      <Button label="Import statements" variant={preferImport ? 'primary' : 'ghost'}
-        onPress={(event) => open('/import', event.currentTarget, () => heading.current)} />
+      <Button label="Import statements" variant={preferImport ? 'primary' : onImportStatement ? 'secondary' : 'ghost'}
+        onPress={(event) => {
+          if (onImportStatement) onImportStatement(event.currentTarget);
+          else open('/import', event.currentTarget, () => heading.current);
+        }} />
     </View>
   ) : null;
   return (

@@ -71,6 +71,16 @@ export function recommendPlaidStatementImport(code: unknown) {
   return isUnsupportedPlaidLinkExit(code) || code === 'PRODUCTS_NOT_SUPPORTED' || code === 'NO_ACCOUNTS';
 }
 
+export type PlaidStatementRecovery = 'import-first' | 'retry-first';
+
+const isPlaidInstitutionUnavailable = (code: unknown) =>
+  code === 'INSTITUTION_DOWN' || code === 'INSTITUTION_NOT_RESPONDING' || code === 'INSTITUTION_NOT_AVAILABLE';
+
+export function plaidStatementRecovery(code: unknown): PlaidStatementRecovery | undefined {
+  if (recommendPlaidStatementImport(code)) return 'import-first';
+  if (isPlaidInstitutionUnavailable(code)) return 'retry-first';
+}
+
 export function isUnsupportedBankConnection(item: Pick<PlaidItemRow, 'status' | 'error_code'>): boolean {
   return item.status !== 'good' && (isUnsupportedPlaidLinkExit(item.error_code) || item.error_code === 'SETUP_ACCOUNTS_UNSUPPORTED');
 }
@@ -95,14 +105,11 @@ export const BALANCE_REFRESH_UNAVAILABLE_DETAIL =
 /** Only fixed messages leave the SDK callback. */
 export function plaidLinkExitMessage(code: unknown): string {
   if (isUnsupportedPlaidLinkExit(code)) return 'Plaid can’t sync this bank. You can import a statement from your bank.';
+  if (isPlaidInstitutionUnavailable(code)) return 'Your bank is unavailable through Plaid right now. Try again later or import a statement.';
   switch (code) {
     case 'PRODUCTS_NOT_SUPPORTED':
     case 'NO_ACCOUNTS':
       return 'Plaid couldn’t find an eligible account for this connection. You can import a statement from your bank.';
-    case 'INSTITUTION_DOWN':
-    case 'INSTITUTION_NOT_RESPONDING':
-    case 'INSTITUTION_NOT_AVAILABLE':
-      return 'Your bank is unavailable through Plaid right now. Try again later or import a statement.';
     case 'ITEM_LOCKED':
       return 'Your bank locked this sign-in. Unlock it directly with your bank before trying again.';
     case 'INVALID_CREDENTIALS':

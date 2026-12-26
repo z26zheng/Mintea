@@ -941,7 +941,7 @@ test('Plaid offers a free statement route and gates setup while an exchange save
     }
     assert.doesNotMatch(render({ itemId: 'existing-bank' }), /Add manual account|Import statements|Review bank connections/);
 
-    hook.failToOpen('Plaid couldn’t find an eligible account for this connection. You can import a statement from your bank.', true);
+    hook.failToOpen('Plaid couldn’t find an eligible account for this connection. You can import a statement from your bank.', 'import-first');
     const unsupported = render({ beforeLink, statementHelp: true });
     assert.match(unsupported, /Plaid couldn’t find an eligible account.*File imports are free.*existing account that matches the statement.*Import statements.*Add manual account.*Connect an account/);
     assert.equal(unsupported.match(/Import statements/g)?.length, 1);
@@ -953,10 +953,16 @@ test('Plaid offers a free statement route and gates setup while an exchange save
     actions.get('Add manual account').onPress({ currentTarget: importOpener });
     assert.deepEqual(modals.pop().slice(0, 2), [manualHref, importOpener]);
     assert.match(render({ alternatives: undefined }), /Import statements.*Record activity.*Connect an account/);
-    const unsupportedReconnect = render({ itemId: 'existing-bank', alternatives: undefined });
+    const reconnectImports = [];
+    const reconnect = { itemId: 'existing-bank', alternatives: undefined, label: 'Reconnect',
+      variant: 'secondary', onImportStatement: (opener) => reconnectImports.push(opener) };
+    const unsupportedReconnect = render(reconnect);
     assert.match(unsupportedReconnect, /Plaid couldn’t find an eligible account.*File imports are free.*Import statements.*Record activity/);
     assert.equal(actions.get('Import statements').variant, 'primary');
     assert.equal(actions.has('Add manual account'), false);
+    actions.get('Import statements').onPress({ currentTarget: importOpener });
+    assert.deepEqual(reconnectImports, [importOpener]);
+    assert.deepEqual(modals, []);
     actions.get('Record activity').onPress({ currentTarget: importOpener });
     assert.deepEqual(modals.pop().slice(0, 2), ['/transaction/new', importOpener]);
     if (canStartSimplefin) {
@@ -968,6 +974,21 @@ test('Plaid offers a free statement route and gates setup while an exchange save
     } else {
       assert.equal(actions.has(simplefinAccessLabel), false);
     }
+
+    hook.failToOpen('Your bank is unavailable through Plaid right now. Try again later or import a statement.', 'retry-first');
+    assert.match(render(reconnect), /Reconnect.*Your bank is unavailable.*File imports are free.*Import statements/);
+    assert.equal(actions.get('Reconnect').variant, 'primary');
+    assert.equal(actions.get('Import statements').variant, 'secondary');
+    actions.get('Import statements').onPress({ currentTarget: importOpener });
+    assert.deepEqual(reconnectImports, [importOpener, importOpener]);
+    assert.deepEqual(modals, []);
+    render({ ...reconnect, onImportStatement: undefined });
+    assert.equal(actions.has('Import statements'), false);
+    render({ ...reconnect, disabled: true });
+    assert.equal(actions.has('Import statements'), false);
+    hook.failToOpen('Your bank sign-in couldn’t be verified.');
+    render(reconnect);
+    assert.equal(actions.has('Import statements'), false);
 
     waitingExchange = Promise.withResolvers();
     const savingExchange = hook.complete('test-public-token');

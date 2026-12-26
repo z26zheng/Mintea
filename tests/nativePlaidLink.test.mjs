@@ -167,13 +167,22 @@ test('native provider exits expose fixed recovery copy for verified callbacks', 
     assert.match(failures.at(-1), /couldn’t find an eligible account.*import a statement/);
   }
 
+  for (const code of ['INSTITUTION_DOWN', 'INSTITUTION_NOT_RESPONDING', 'INSTITUTION_NOT_AVAILABLE']) {
+    run(code);
+    await flush();
+    emit('Exit', { error: { errorCode: code }, metadata: { linkSessionId: code } });
+    await flush();
+    assert.match(failures.at(-1), /unavailable through Plaid.*import a statement/);
+    assert.equal(recommendations.at(-1), 'retry-first');
+  }
+
   run('canceled');
   await flush();
   emit('Exit', { metadata: { linkSessionId: 'canceled', status: 'requires_credentials' } });
   await flush();
   assert.deepEqual(calls.slice(-2), [['reset', 'canceled'], ['settled', 'canceled']]);
-  assert.equal(failures.length, 4);
-  assert.deepEqual(recommendations, [false, true, true, true]);
+  assert.equal(failures.length, 7);
+  assert.deepEqual(recommendations.slice(0, 4), [undefined, 'import-first', 'import-first', 'import-first']);
   assert.doesNotMatch(failures.join(' '), /private|INVALID_MFA|INSTITUTION_NO_LONGER_SUPPORTED/);
 });
 

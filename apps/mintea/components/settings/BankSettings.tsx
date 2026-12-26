@@ -321,7 +321,10 @@ function Bank({ item, label, timeZone, onDisconnected, expanded, onToggle, busy,
             ) : null}
             <View className="flex-row flex-wrap items-center justify-end gap-2">
               {health.action === 'reconnect' ? (
-                <LinkAccountButton label="Reconnect" itemId={item.id} onLinked={() => queries.invalidateQueries()} />
+                <LinkAccountButton label="Reconnect" itemId={item.id} onLinked={() => queries.invalidateQueries()}
+                  onImportStatement={owner && !busy && !refreshing && verifiedStatus && onImport ? (opener) => {
+                    if (reviewedScope.current?.session === sessionScope && reviewedScope.current.itemId === item.id) onImport(opener);
+                  } : undefined} />
               ) : null}
               {health.action === 'import-statement' ? (
                 <Button label="Import statements" variant="secondary" disabled={busy || refreshing || !verifiedStatus || !onImport}
@@ -484,6 +487,9 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
     if (href === simplefinImportHref && (exchangeReview || checkingExchangeRef.current)) return;
     openModal(href, opener, () => connectionsHeading.current);
   }
+  function importFromBank(opener: unknown) {
+    if (!exchangeReview && !checkingExchangeRef.current) importStatement(opener);
+  }
   const refresh = useAccountRefresh(canSync, householdId);
   return (
     <View className="gap-3">
@@ -534,7 +540,7 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
                   refreshing={items.isFetching || progress.isFetching}
                   verifiedStatus={verifiedStatus}
                   refreshStatus={refreshStatus}
-                  onImport={canImport && !listUnavailable ? importStatement : undefined}
+                  onImport={canImport && !listUnavailable && !exchangeReview && !checkingExchange ? importFromBank : undefined}
                   targetRef={topic === 'connections' && bankTarget === item.id ? targetRef : undefined}
                   phoneDraft={phoneDrafts[item.id]} onPhoneDraft={(draft, expected) => onPhoneDraft(item.id, draft, expected)}
                   onToggle={() => {

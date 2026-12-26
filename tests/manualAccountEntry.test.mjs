@@ -1626,7 +1626,8 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', sibl
     },
     '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' },
     '@tanstack/react-query': {
-      useQueryClient: () => ({ invalidateQueries: async () => { removalEvents.push('invalidate'); await refreshBarrier; } }),
+      useQueryClient: () => ({ getQueryData: readAccounts,
+        invalidateQueries: async () => { removalEvents.push('invalidate'); await refreshBarrier; } }),
       useQuery: ({ queryKey }) => queryKey[0] === 'profile' ? profile
         : queryKey[0] === 'today-balance' ? balanceRead
         : { ...roster, data: readAccounts(), refetch: async () => ({ data: readAccounts() }) },
@@ -1919,6 +1920,49 @@ test('account details send an unsupported connection to import and keep sign-in 
   assert.equal(familyView('Import statements'), undefined);
   assert.equal(familyView('Reconnect'), undefined);
   assert.equal(familyView('Review bank connection'), undefined);
+});
+
+test('reconnect offers statement import only for the verified account and rechecks it on press', () => {
+  for (const [platform, type] of [['web', 'depository'], ['ios', 'credit'], ['android', 'depository']]) {
+    const statementDestination = createStatementDestinationSetup();
+    let revision = 4;
+    const importAccess = { managed: true, status: 'ready', revision: 4, statementDestination,
+      monitor: { getSnapshot: () => ({ status: 'ready', revision }) } };
+    const account = { type, is_asset: type === 'depository', is_manual: false, plaid_item_id: 'saved-bank',
+      institution: { status: 'login_required' } };
+    const editor = manualCardEditor('viewer', account, platform, [], undefined, { importAccess });
+    const reconnect = editor.render()('Reconnect');
+    assert.equal(reconnect.itemId, 'saved-bank');
+    reconnect.onImportStatement({});
+    assert.deepEqual(editor.opened, ['/import']);
+    const suggestion = statementDestination.take('account-detail', 'viewer', 'home', 4, editor.viewer.sessionScope);
+    assert.equal(suggestion?.accountId, 'card');
+    assert.equal(JSON.parse(suggestion.destinationIdentity)[5], type);
+
+    editor.setFocused(false);
+    reconnect.onImportStatement({});
+    editor.setFocused(true);
+    revision++;
+    reconnect.onImportStatement({});
+    revision--;
+    editor.refreshAccount({ plaid_item_id: 'replacement-bank' });
+    reconnect.onImportStatement({});
+    editor.refreshAccount({ plaid_item_id: 'saved-bank', is_hidden: true });
+    reconnect.onImportStatement({});
+    editor.refreshAccount({ is_hidden: false, is_manual: true });
+    reconnect.onImportStatement({});
+    assert.deepEqual(editor.opened, ['/import']);
+    assert.equal(statementDestination.take('account-detail', 'viewer', 'home', 4, editor.viewer.sessionScope), undefined);
+
+    for (const unsupported of [{ type: 'investment' }, { currency: 'JPY' }, { is_manual: true }, { is_hidden: true }]) {
+      assert.equal(manualCardEditor('viewer', { ...account, ...unsupported }, platform, [], undefined, { importAccess })
+        .render()('Reconnect')?.onImportStatement, undefined);
+    }
+    assert.equal(manualCardEditor('another-member', account, platform, [], undefined, { importAccess }).render()('Reconnect'), undefined);
+    assert.equal(manualCardEditor('viewer', account, platform).render()('Reconnect')?.onImportStatement, undefined);
+    assert.equal(manualCardEditor('viewer', account, platform, [], undefined, { importAccess, accountRead: { isFetching: true } })
+      .render()('Reconnect')?.onImportStatement, undefined);
+  }
 });
 
 test('account details can close while loading or offline, with or without navigation history', () => {

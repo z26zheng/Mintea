@@ -47,6 +47,12 @@ Check credentials directly with your bank, then retry inside Plaid. An exit
 without an explicit error returns to the previous screen. Use **Can’t find
 your bank?** when you could not find a match in Link.
 
+During **Reconnect**, an outage keeps **Reconnect** first and offers free
+statement import as another way to keep Activity current. An unsupported
+connection offers statement import first. From a verified bank or card
+account, Mintea suggests that account for the statement. From **Bank
+connections**, choose the matching account yourself.
+
 If a saved connection has no bank name, expand its row in **Bank
 connections**. The owner can see the linked accounts Mintea can verify,
 including their type and last four digits when available. Open an
