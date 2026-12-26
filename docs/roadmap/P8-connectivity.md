@@ -408,10 +408,11 @@ and Family members with access to a shared destination can see its saved rows.
 Each saved posting gets a private import receipt for the importing reader in
 that household. If SimpleFIN returns the same posting, Mintea skips it even
 after you edit, move, split or delete the saved transaction, or choose another
-destination. If the same posting comes back with a different reported date,
-amount, currency or displayed description, Mintea flags the change and skips
-the posting. Compare the change with Activity and make any confirmed correction
-manually.
+destination. If the bank changes the posting time, amount, currency or
+displayed description, Mintea flags the change and skips the posting.
+Compare it with Activity and make any confirmed correction manually.
+Changing your reporting time zone can shift the date in a new preview.
+That alone leaves the saved posting and its original date intact.
 
 Earlier imports without a receipt still depend on transaction comparison.
 If SimpleFIN changes a posting’s identifier, a saved entry may show up as a
@@ -476,7 +477,8 @@ refresh or until the connection is removed.
 
 Mintea’s server derives comparison references from SimpleFIN’s connection,
 account and transaction identifiers. The app preview and the import receipt
-omit the raw provider identifiers. The receipt keeps derived references for
+omit the raw provider identifiers and posting timestamp. The receipt
+keeps derived references for
 the source, posting and reported details, plus Mintea IDs for the destination
 and the saved transaction while it exists. The [save record](../../supabase/migrations/20261226130500_check_simplefin_import_receipt.sql)
 also records the destination’s visibility. A receipt check requires the same

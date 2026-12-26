@@ -109,7 +109,8 @@ test('SimpleFIN posts each verified source identity once while preserving edits,
     const first = { posting_digest: digest(1), date: '2026-12-22', amount_cents: -850, description: 'Coffee' };
     const second = { ...first, posting_digest: digest(2) };
     const third = { ...first, posting_digest: digest(3) };
-    const display = (postings) => postings.map(({ posting_digest: _, ...row }, index) => ({ ...row, line: index + 2 }));
+    const display = (postings) => postings.map(({ date, amount_cents, description }, index) =>
+      ({ date, amount_cents, description, line: index + 2 }));
 
     async function asRole(role, work, { actor = owner, device = session, assurance = 'aal1' } = {}) {
       await db.query(`select set_config('request.jwt.claim.sub',$1,false), set_config('request.jwt.claims',$2,false)`,
@@ -117,9 +118,12 @@ test('SimpleFIN posts each verified source identity once while preserving edits,
       await db.exec('set role ' + role);
       try { return await work(); } finally { await db.exec('reset role'); }
     }
-    const stage = (postings, role = 'service_role') => asRole(role, async () => {
+    const stage = (rowsToStage, role = 'service_role', zone = 'Etc/GMT+12') => asRole(role, async () => {
+      // Fixture dates use UTC minus twelve hours. 01:00 UTC the following
+      // day is still the original local date when the owner first imports it.
+      const postings = rowsToStage.map(row => ({ posted: Date.parse(row.date) / 1000 + 25 * 3600, ...row }));
       const [{ status }] = await rows(db, 'select public.stage_simplefin_posting_reviews($1,$2,$3,$4,$5,$6,$7) as status',
-        [owner, home, session, 'aal1', connection, 'Etc/GMT+12', JSON.stringify([{ currency: 'CAD', source_digest: digest(20), postings }])]);
+        [owner, home, session, 'aal1', connection, zone, JSON.stringify([{ currency: 'CAD', source_digest: digest(20), postings }])]);
       return status.reviewIds[0];
     });
     const request = (review, postings, options = {}) => asRole(options.role ?? 'authenticated', async () => {
@@ -134,10 +138,13 @@ test('SimpleFIN posts each verified source identity once while preserving edits,
     )[0].count, options);
 
     await assert.rejects(stage([first], 'authenticated'), denied);
+    for (const posted of [undefined, 0, '1797987600', Date.parse('2026-12-26') / 1000]) {
+      await assert.rejects(stage([{ ...first, posted }]), (error) => error.code === '22023');
+    }
     const firstReview = await stage([first]);
     assert.deepEqual((await rows(db, `select column_name from information_schema.columns
       where table_schema = 'mintea_bridge' and table_name = 'review_postings' order by ordinal_position`))
-      .map(({ column_name }) => column_name), ['review_id', 'line', 'posting_digest', 'fact_digest']);
+      .map(({ column_name }) => column_name), ['review_id', 'line', 'posting_digest', 'fact_digest', 'display_digest']);
     await assert.rejects(request(firstReview, [first], { device: secondSession }), changed);
     await assert.rejects(request(firstReview, [first], { actor: member }), changed);
     await assert.rejects(request(firstReview, [first], { role: 'service_role' }), denied);
@@ -148,6 +155,18 @@ test('SimpleFIN posts each verified source identity once while preserving edits,
     assert.equal((await request(firstReview, [first], approval)).inserted_count, 1);
     await installReceiptCheck();
     assert.equal(await checkReceipt(approval.id), null, 'an older receipt has no verified visibility stamp');
+    const utcDisplay = { ...first, posted: Date.parse('2026-12-23T01:00:00Z') / 1000, date: '2026-12-23' };
+    await db.query("update households set timezone = 'UTC' where id=$1", [home]);
+    const utcReview = await stage([utcDisplay], 'service_role', 'UTC');
+    const timezoneOnly = await request(utcReview, [utcDisplay]);
+    assert.deepEqual(timezoneOnly.exact_match_lines, [2], 'a new reporting day is not a provider correction');
+    assert.deepEqual(timezoneOnly.changed_posting_lines, []);
+    await assert.rejects(request(utcReview, [first]), changed, 'a receipt does not authorize a different display date');
+    const bankChange = { ...utcDisplay, posted: utcDisplay.posted + 3600 };
+    const bankReview = await stage([bankChange], 'service_role', 'UTC');
+    assert.deepEqual((await request(bankReview, [bankChange])).changed_posting_lines, [2],
+      'a revised provider time is flagged even within the same local day');
+    await db.query("update households set timezone = 'Etc/GMT+12' where id=$1", [home]);
     const rekeyed = await stage([second]);
     assert.deepEqual((await request(rekeyed, [second])).possible_match_lines, [2], 'an absent old identity still supplies fuzzy evidence');
     const nextReview = await stage([first, second]);

@@ -1259,6 +1259,7 @@ async function checkSimplefinPostingReceipts({ client, readers, service, househo
       const accountDigest = digest('fictional-bridge-connection', key);
       return { currency: 'USD', source_digest: accountDigest,
         postings: postings.map((row) => ({ posting_digest: digest(accountDigest, row.key), date: row.date,
+          posted: Date.parse(row.date + 'T12:00:00Z') / 1000,
           amount_cents: row.amountCents, description: row.description })) };
     });
     const { reviewIds } = resultData(await service.rpc('stage_simplefin_posting_reviews', {

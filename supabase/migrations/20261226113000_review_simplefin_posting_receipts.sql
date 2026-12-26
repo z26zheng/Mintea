@@ -32,6 +32,7 @@ create table mintea_bridge.review_postings (
   line integer not null check (line between 2 and 20001),
   posting_digest bytea not null check (octet_length(posting_digest) = 32),
   fact_digest bytea not null check (octet_length(fact_digest) = 32),
+  display_digest bytea not null check (octet_length(display_digest) = 32),
   primary key (review_id, line),
   unique (review_id, posting_digest)
 );
@@ -118,15 +119,21 @@ begin
       connection_id, calendar, source_digest, currency, expires_at)
     values (p_owner, p_household, member_token, p_session, p_connection, p_calendar,
       decode(account->>'source_digest', 'hex'), account->>'currency', expiry) returning id into issued_review;
-    insert into mintea_bridge.review_postings (review_id, line, posting_digest, fact_digest)
+    -- Compare the provider's original posting instant on later reads.
+    -- Independently bind the displayed date to this review and calendar.
+    insert into mintea_bridge.review_postings (review_id, line, posting_digest, fact_digest, display_digest)
     select issued_review, item.ordinality + 1, decode(item.value->>'posting_digest', 'hex'),
+      sha256(convert_to(jsonb_build_array(account->>'currency', posting.posted, posting.amount_cents, posting.description)::text, 'UTF8')),
       sha256(convert_to(jsonb_build_array(account->>'currency', posting.date, posting.amount_cents, posting.description)::text, 'UTF8'))
     from jsonb_array_elements(account->'postings') with ordinality item
     cross join lateral (
-      select (item.value->>'date')::date as date, (item.value->>'amount_cents')::bigint as amount_cents,
+      select (item.value->>'posted')::bigint as posted, (item.value->>'date')::date as date,
+        (item.value->>'amount_cents')::bigint as amount_cents,
         item.value->>'description' as description
     ) posting
-    where isfinite(posting.date) and posting.amount_cents between -9007199254740991 and 9007199254740991
+    where jsonb_typeof(item.value->'posted') = 'number' and posting.posted between 1 and 253402300799
+      and (to_timestamp(posting.posted) at time zone p_calendar)::date = posting.date
+      and isfinite(posting.date) and posting.amount_cents between -9007199254740991 and 9007199254740991
       and posting.description = btrim(posting.description) and length(posting.description) between 1 and 512
       and coalesce(item.value->>'posting_digest', '') ~ '^[a-f0-9]{64}$';
     if (select count(*) from mintea_bridge.review_postings row where row.review_id = issued_review)
@@ -274,7 +281,7 @@ begin
   select array_agg(distinct row.line order by row.line) into requested_lines
     from jsonb_to_recordset(p_rows) row(line integer, date date, amount_cents numeric, description text, original_description text, hidden boolean)
     join mintea_bridge.review_postings source on source.review_id = review.id and source.line = row.line
-      and source.fact_digest = sha256(convert_to(jsonb_build_array(p_currency, row.date, trunc(row.amount_cents), row.description)::text, 'UTF8'))
+      and source.display_digest = sha256(convert_to(jsonb_build_array(p_currency, row.date, trunc(row.amount_cents), row.description)::text, 'UTF8'))
     where row.amount_cents <> 0 and row.amount_cents = trunc(row.amount_cents)
       and (row.original_description is null or row.original_description = row.description) and not coalesce(row.hidden, false);
   if coalesce(cardinality(requested_lines), 0) <> jsonb_array_length(p_rows) then

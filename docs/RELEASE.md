@@ -1306,10 +1306,15 @@ signed-in requests to check access and recovery.
   that the earlier preview no longer authorizes new rows.
 - Save the same posting concurrently to two destinations. Verify a single
   entry, then edit, split or delete it and refresh. Verify the same source
-  posting stays excluded. Change the reported date, amount, currency or
-  displayed description with the same provider IDs. Confirm that the
+  posting stays excluded. Change the provider posting time, amount, currency
+  or displayed description with the same provider IDs. Confirm that the
   change is flagged and cannot be forced through as a new posting.
-  Verify matching still works for earlier imports without posting receipts.
+  In a fresh preview, change only the reporting time zone so an unchanged
+  posting moves across midnight. Verify it remains an exact match and
+  that the reviewed date cannot be replaced with the previous local date.
+  For an earlier import without a receipt, check an adjacent-day payee
+  against an unrelated charge for the same amount on the original date.
+  The matching payee should be the possible duplicate.
 - Open **Forget SimpleFIN connection** and try **Keep connection** before
   confirming **Forget connection**. Verify that confirmation removes saved
   access and preview references from Mintea and preserves imported rows
