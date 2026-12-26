@@ -721,7 +721,7 @@ test('failures and unclear remote state stop before the next deployment step', a
   for (const fail of ['missing-savings-attention-guard', 'missing-savings-attention-result']) {
     const interrupted = harness({ upgraded: true, fail });
     await assert.rejects(interrupted.run(), /Could not verify the owner-only savings transfer status read/);
-    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'invalidate-revision', 'db push', 'verify-schema']);
+    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'check-publication', 'invalidate-revision', 'db push', 'verify-schema']);
   }
   for (const fail of ['missing-savings-queue-guard', 'missing-savings-queue-result']) {
     const interrupted = harness({ upgraded: true, fail });

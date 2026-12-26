@@ -197,7 +197,7 @@ temporary cluster on its own private Unix socket receives explicitly
 created fixture roles and memberships before restoring the original archive.
 The rehearsal verifies restored rows, the owner's Auth identity link, owner
 and Family access, and denial for an unrelated reader. It then upgrades the
-restored database to 267 records and discards both clusters, the archive and
+restored database to 269 records and discards both clusters, the archive and
 the encryption key. Verify the hosted recovery point separately.
 
 ## What runs on main
