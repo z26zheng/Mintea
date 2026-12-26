@@ -256,7 +256,8 @@ export default function SignIn() {
   const failedNativeOAuth = Platform.OS !== 'web' && authReturn?.flow === 'oauth' && authReturn.outcome === 'failed' &&
     !authReturn.invite && !resumedInvite && !familySwitch && params.resume !== 'family';
   const canLeaveFailedOAuth = failedNativeOAuth && (authReturn.retryAccountSwitch
-    ? statusKey === 'switch-account' : !statusKey && !params.resume && !params.invite && !params['#']);
+    ? statusKey === 'switch-account'
+    : (!statusKey || statusKey === 'signed-out') && !params.resume && !params.invite && !params['#']);
   const nativeHome = !invite && !reviewFamily && (!linkError || shortcut || canLeaveFailedOAuth) ? {
     disabled: Boolean(busy),
     onPress: () => {

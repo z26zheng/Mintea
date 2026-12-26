@@ -1463,6 +1463,30 @@ test('native Home exits a failed cold provider sign-in without discarding an inv
   }
 });
 
+test('native Home stays available after a provider returns to a signed-out sign-in form', () => {
+  for (const [platform, provider] of [['ios', 'Apple'], ['android', 'Google']]) {
+    const authTask = authFlow.createAuthTask();
+    const auth = {
+      authTask, linkError: null, authReturn: null,
+      clearLinkError: () => { auth.linkError = null; },
+    };
+    const signIn = view('app/(auth)/sign-in.tsx', { platform, auth, params: { status: 'signed-out' } });
+    signIn.render();
+    assert.equal(signIn.actions.has('Home'), true);
+
+    const failure = `Could not finish ${provider} sign-in. Try again.`;
+    auth.linkError = failure;
+    auth.authReturn = { flow: 'oauth', outcome: 'failed', invite: null };
+    assert.ok(signIn.render().includes(failure));
+    assert.deepEqual(signIn.links.find(({ href }) => href === '/'), { href: '/', dismissTo: true, asChild: true });
+    signIn.actions.get('Home').onPress();
+    assert.equal(auth.linkError, null);
+    const welcome = view('app/index.tsx', { platform, auth });
+    assert.match(welcome.render(), /Welcome to Mintea/);
+    assert.deepEqual(welcome.calls, []);
+  }
+});
+
 test('the web sign-in form keeps its retry marker for password corrections and retires it on an email edit', async () => {
   const attempts = [];
   const screen = view('app/(auth)/sign-in.tsx', { platform: 'web',

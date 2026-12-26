@@ -2452,7 +2452,7 @@ test('narrow Welcome balances text scaling with reachable account and demo contr
   assert.match(smallPhone, /\.mt-hero h1 \{ font-size: clamp\(2\.5rem, 14\.4vw, 3\.375rem\);/);
   const welcome = renderToStaticMarkup(createElement(loadLanding()));
   assert.match(welcome, /<header[^>]*>.*?href="\/sign-in"[^>]*>Sign in.*?href="\/sign-in\?mode=sign-up"[^>]*class="mt-pill"[^>]*>Start free/);
-  assert.match(welcome, /<h1 id="headline">.*?<\/h1>.*?href="\/preview"[^>]*>Try the demo/);
+  assert.match(welcome, /<h1 id="headline"[^>]*>.*?<\/h1>.*?href="\/preview"[^>]*>Try the demo/);
   assert.match(welcome, /<main[^>]*>.*?href="\/sign-in\?mode=sign-up"[^>]*>Create account/);
 });
 
@@ -2958,6 +2958,79 @@ test('Welcome returns focus to a visible link for the same route and account act
   const interrupt = new Anchor(dashboard, { action: 'finish-sign-out' });
   returnToWelcome(interrupt, () => [openApp]);
   assert.equal(document.activeElement, document.body);
+});
+
+test('Welcome moves focus to the heading when a live sign-in change removes the focused link', async () => {
+  const listeners = new Map();
+  const document = {
+    visibilityState: 'visible', body: {}, querySelectorAll: () => [],
+    hasFocus: () => document.visibilityState === 'visible',
+    addEventListener: (type, listener) => listeners.set(type, listener),
+    removeEventListener: (type, listener) => { if (listeners.get(type) === listener) listeners.delete(type); },
+  };
+  class Element {
+    constructor(kind) { Object.assign(this, { kind, isConnected: true, ownerDocument: document }); }
+    closest(selector) { return this.kind && selector.includes(`a[data-landing-${this.kind}]`) ? this : null; }
+    getClientRects() { return [{}]; }
+    focus() { document.activeElement = this; }
+    scrollIntoView() {}
+  }
+  document.defaultView = { HTMLElement: Element, getComputedStyle: () => ({ visibility: 'visible' }) };
+  const effects = [];
+  const refs = [];
+  let refIndex = 0;
+  const LandingPage = loadLanding({ react: {
+    ...require('react'), useCallback: (fn) => fn, useEffect: (effect) => effects.push(effect),
+    useRef: (current) => refs[refIndex++] ??= { current },
+  } }, { window: { location: { hash: '' } } });
+  const headline = new Element();
+  let cleanups = [];
+  function render(isAuthenticated) {
+    for (const cleanup of cleanups) cleanup();
+    refIndex = 0;
+    const page = LandingPage({ isAuthenticated });
+    const heading = findElement(page, 'h1');
+    assert.equal(heading.props.tabIndex, -1);
+    heading.props.ref.current = headline;
+    cleanups = effects.splice(0).map((effect) => effect()).filter(Boolean);
+    return page;
+  }
+  function focus(page, anchor) {
+    anchor.focus();
+    page.props.onFocusCapture({ target: anchor });
+  }
+
+  let page = render(false);
+  const signIn = new Element('auth');
+  focus(page, signIn);
+  page.props.onBlurCapture({ target: signIn, relatedTarget: null });
+  signIn.isConnected = false;
+  document.activeElement = document.body;
+  page = render(true);
+  assert.equal(document.activeElement, headline);
+
+  const profile = new Element('account');
+  focus(page, profile);
+  document.visibilityState = 'hidden';
+  page.props.onBlurCapture({ target: profile, relatedTarget: null });
+  await Promise.resolve();
+  profile.isConnected = false;
+  document.activeElement = document.body;
+  page = render(false);
+  assert.equal(document.activeElement, document.body);
+  document.visibilityState = 'visible';
+  listeners.get('visibilitychange')();
+  assert.equal(document.activeElement, headline);
+  assert.equal(listeners.size, 0);
+
+  const createAccount = new Element('auth');
+  const help = new Element('help');
+  focus(page, createAccount);
+  page.props.onBlurCapture({ target: createAccount, relatedTarget: help });
+  focus(page, help);
+  createAccount.isConnected = false;
+  render(true);
+  assert.equal(document.activeElement, help);
 });
 
 test('native cold provider failures restore the switch form alongside any family invitation', () => {

@@ -327,6 +327,8 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
   configured?: boolean; isAuthenticated?: boolean; interruptedSignOut?: boolean; authPending?: boolean;
 }) {
   const page = useRef<HTMLDivElement>(null);
+  const headline = useRef<HTMLHeadingElement>(null);
+  const focusedRouteLink = useRef<HTMLAnchorElement | null>(null);
   const originEntry = useRef<string | null>(null);
   const routeOpener = useRef<{ node: HTMLAnchorElement; link: ReturnLink } | null>(null);
   useFocusEffect(useCallback(() => {
@@ -366,8 +368,41 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
   const accountAction = resumeExit ? 'finish-sign-out' : signedIn ? 'open-app' : undefined;
   const primary = !showAccountActions ? '/preview' : signedIn ? '/dashboard' : '/sign-in?mode=sign-up';
   const label = !showAccountActions ? 'Open demo' : resumeExit ? 'Finish signing out' : signedIn ? 'Open app' : 'Start free';
+
+  useEffect(() => {
+    const removed = focusedRouteLink.current;
+    if (!removed || removed.isConnected) return;
+    const doc = removed.ownerDocument;
+    function restore() {
+      if (doc.visibilityState !== 'visible') return;
+      doc.removeEventListener('visibilitychange', restore);
+      if (focusedRouteLink.current !== removed) return;
+      focusedRouteLink.current = null;
+      focusReturnedControl({ opener: null, fallback: () => headline.current }, doc);
+    }
+    if (doc.visibilityState === 'visible') restore();
+    else doc.addEventListener('visibilitychange', restore);
+    return () => doc.removeEventListener('visibilitychange', restore);
+  }, [resumeExit, showAccountActions, signedIn]);
+
   return (
-    <div className="mintea-landing" ref={page} data-mintea-site={publicSiteMode} onClickCapture={() => {
+    <div className="mintea-landing" ref={page} data-mintea-site={publicSiteMode} onFocusCapture={(event) => {
+      focusedRouteLink.current = event.target.closest<HTMLAnchorElement>(returnLinks);
+    }} onBlurCapture={(event) => {
+      const anchor = event.target.closest<HTMLAnchorElement>(returnLinks);
+      if (!anchor || focusedRouteLink.current !== anchor) return;
+      const doc = anchor.ownerDocument;
+      if (event.relatedTarget && event.relatedTarget !== doc.body && event.relatedTarget !== doc.documentElement) {
+        focusedRouteLink.current = null;
+        return;
+      }
+      queueMicrotask(() => {
+        // A browser can blur an anchor before React finishes removing it.
+        if (anchor.isConnected && doc.hasFocus() && doc.activeElement !== anchor && focusedRouteLink.current === anchor) {
+          focusedRouteLink.current = null;
+        }
+      });
+    }} onClickCapture={() => {
       // Expo may push the next history entry before the click bubbles.
       const id: unknown = window.history.state?.id;
       originEntry.current = typeof id === 'string' && id ? id : null;
@@ -426,7 +461,7 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
         ) : null}
         <section className={resumeExit ? 'mt-shell mt-hero mt-hero-recovery' : 'mt-shell mt-hero'} aria-labelledby="headline">
           <div className="mt-intro">
-            <h1 id="headline">{resumeExit ? 'Finish signing out' : <>Your money,<br />{' '}<em>in focus.</em></>}</h1>
+            <h1 id="headline" ref={headline} tabIndex={-1}>{resumeExit ? 'Finish signing out' : <>Your money,<br />{' '}<em>in focus.</em></>}</h1>
             {resumeExit ? null : <p>{configured
               ? 'See what you own, owe and have left to spend. Track it all for free.'
               : 'Explore spending, bills and savings with a fictional household.'}</p>}
