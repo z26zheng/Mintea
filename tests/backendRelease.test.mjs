@@ -48,6 +48,8 @@ const savingsQueueMigration = 'supabase/migrations/20261226011000_page_sandbox_s
 const savingsQueueRpc = 'public.automated_savings_review_queue_page(uuid,text)';
 const plannedUndoRelease = '20261226075000';
 const plannedUndoMigration = 'supabase/migrations/20261226075000_reverse_planned_savings_contribution.sql';
+const planEntries = 'public.savings_contribution_plan_entries';
+const planEntriesOwnerPolicy = 'savings_contribution_plan_entries_read_owner';
 const recentMatchRelease = '20261226064500';
 const recentMatchMigration = 'supabase/migrations/20261226064500_find_recent_savings_contribution.sql';
 const recentMatchRpc = 'public.find_recent_savings_contribution(uuid,uuid,uuid,integer,bigint,timestamptz)';
@@ -604,7 +606,7 @@ test('failures and unclear remote state stop before the next deployment step', a
   }
   for (const fail of ['missing-savings-plan-guard', 'missing-savings-plan-result']) {
     const interrupted = harness({ upgraded: true, fail });
-    await assert.rejects(interrupted.run(), /Could not verify the savings contribution plan migration and RPC protections/);
+    await assert.rejects(interrupted.run(), /Could not verify the savings contribution plan migration, RPC protections, and journal access/);
     assert.deepEqual(interrupted.order, ['link', 'dry-run', 'invalidate-revision', 'db push', 'verify-schema']);
   }
   for (const fail of ['missing-goal-scope-guard', 'missing-goal-scope-result']) {
@@ -1329,8 +1331,27 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           begin return null; end;
         $$`,
       'grant update (amount_cents) on public.savings_contribution_plans to authenticated',
-      'grant delete on public.savings_contribution_plan_entries to authenticated',
+      `grant delete on ${planEntries} to authenticated`,
       'alter table public.savings_contribution_plans disable row level security',
+      `alter table ${planEntries} disable row level security`,
+      `drop policy ${planEntriesOwnerPolicy} on ${planEntries}`,
+      `alter policy ${planEntriesOwnerPolicy} on ${planEntries} using (false)`,
+      `alter policy ${planEntriesOwnerPolicy} on ${planEntries} to public`,
+      `alter policy financial_mfa_gate on ${planEntries} using (true)`,
+      `create policy qa_allow_plan_entries on ${planEntries} for select to authenticated using (true)`,
+      `create policy qa_filter_plan_entries on ${planEntries} as restrictive for all to authenticated using (false)`,
+      'alter policy savings_goals_read_owner on public.savings_goals using (false)',
+      'create policy qa_filter_goal on public.savings_goals as restrictive for select to authenticated using (false)',
+      `revoke select (contribution_id) on ${planEntries} from authenticated`,
+      `revoke select (goal_id) on ${planEntries} from authenticated`,
+      `grant select (plan_id) on ${planEntries} to authenticated`,
+      `grant select (due_on) on ${planEntries} to anon`,
+      `alter table ${planEntries} rename column due_on to original_due_on`,
+      `revoke execute on function public.current_savings_household_id() from authenticated`,
+      `create or replace function public.current_savings_household_id()
+        returns uuid language sql stable set search_path = '' as $$ select null::uuid $$`,
+      `create or replace function public.financial_mfa_authorized()
+        returns boolean language sql stable security definer set search_path = '' as $$ select true $$`,
     ]) {
       await db.exec('begin');
       try {
@@ -1402,12 +1423,26 @@ $$;
         returns void language plpgsql security definer set search_path = '' as $$ begin null; end; $$`,
       'revoke execute on function public.save_savings_goal(uuid,integer,text,text,bigint,bigint,bigint,date) from authenticated',
       'grant update (name) on public.savings_goals to authenticated',
-      'alter table public.savings_goals disable row level security',
     ]) {
       await db.exec('begin');
       try {
         await db.exec(drift);
         assert.deepEqual(await rows(db, releasedSchemaSql), [{ ...expectedSchema, savings_goal_scope_guard: false }], drift);
+      } finally {
+        await db.exec('rollback');
+      }
+    }
+    for (const [drift, guard] of [
+      ['alter table public.savings_goals disable row level security', 'savings_goal_scope_guard'],
+      ['alter role authenticated bypassrls', 'balance_history_export_guard'],
+    ]) {
+      await db.exec('begin');
+      try {
+        await db.exec(drift);
+        assert.deepEqual(await rows(db, releasedSchemaSql), [{
+          ...expectedSchema, [guard]: false, savings_plan_guard: false,
+        }], drift);
+        assert.deepEqual(await rows(db, ledgerReadySql), [], drift);
       } finally {
         await db.exec('rollback');
       }
@@ -1968,7 +2003,6 @@ $$;
       'drop policy financial_mfa_gate on public.profiles',
       'alter policy financial_mfa_gate on public.account_balances using ((select public.financial_mfa_authorized()) or true)',
       'create policy balance_export_drift on public.accounts for select to authenticated using (true)',
-      'alter role authenticated bypassrls',
       'revoke select on public.account_balances from authenticated',
       'alter table public.account_balances alter column balance_cents drop not null',
       'alter table public.account_balances disable trigger account_balances_stamp_currency',

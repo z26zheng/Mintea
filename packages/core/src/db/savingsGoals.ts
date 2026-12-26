@@ -389,6 +389,39 @@ async function fetchSavingsContributionActivity(
   return rows.sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at) || b.id.localeCompare(a.id));
 }
 
+function checkActivitySignal(signal: RequestSignal) {
+  if (signal.aborted) throw Object.assign(new Error('Contribution read canceled.'), { name: 'AbortError' });
+}
+
+// Dates are optional context. Never mix verified dates from one batch with
+// unverified entries from another, which could make a planned deposit look manual.
+async function contributionDates(
+  client: MinteaClient, rows: ContributionActivity[], goalId: string, signal: RequestSignal,
+): Promise<Map<string, string> | null> {
+  const dates = new Map<string, string>();
+  for (let start = 0; start < rows.length; start += 50) {
+    checkActivitySignal(signal);
+    const ids = rows.slice(start, start + 50).map(({ id }) => id);
+    try {
+      const { data, error } = await client.from('savings_contribution_plan_entries').select('contribution_id,due_on')
+        .eq('goal_id', goalId).in('contribution_id', ids).abortSignal(signal);
+      if (error) throw error;
+      if (!Array.isArray(data)) return null;
+      for (const entry of data) {
+        const id = entry?.contribution_id;
+        const date = entry?.due_on;
+        if (!id || !ids.includes(id) || dates.has(id) || typeof date !== 'string' || !isCashFlowDate(date)) return null;
+        dates.set(id, date);
+      }
+    } catch (error) {
+      if (error && typeof error === 'object' && 'name' in error && error.name === 'AbortError') throw error;
+      checkActivitySignal(signal);
+      return null;
+    }
+  }
+  return dates;
+}
+
 /** Attach the reviewed schedule date to recurring additions without redating the journal. */
 export async function fetchReviewedSavingsContributionActivity(
   client: MinteaClient,
@@ -397,28 +430,14 @@ export async function fetchReviewedSavingsContributionActivity(
   signal: RequestSignal,
 ) {
   const rows = await fetchSavingsContributionActivity(client, scope.householdId, goal.id, signal);
-  const dueDates = new Map<string, string>();
-  let datesVerified = true;
-  for (let start = 0; start < rows.length; start += 50) {
-    const ids = rows.slice(start, start + 50).map(({ id }) => id);
-    const result = await client.from('savings_contribution_plan_entries').select('contribution_id,due_on')
-      .eq('goal_id', goal.id).in('contribution_id', ids).abortSignal(signal);
-    if (isSavingsSyncUnavailable(result.error)) {
-      // Without the schedule, a planned deposit looks like a manual one.
-      // Keep history readable but do not offer an incomplete Undo review.
-      datesVerified = false;
-      dueDates.clear();
-      break;
-    }
-    for (const { contribution_id: id, due_on: date } of unwrap(result)) {
-      if (!id || !ids.includes(id) || dueDates.has(id) || !isCashFlowDate(date)) {
-        throw new Error('Could not verify this goal’s contribution dates.');
-      }
-      dueDates.set(id, date);
-    }
-  }
+  const dates = await contributionDates(client, rows, goal.id, signal);
+  checkActivitySignal(signal);
   await verifyContributionGoal(client, scope, goal, signal);
-  return rows.map((row) => ({ ...row, canReverse: datesVerified && row.canReverse, dueOn: dueDates.get(row.id) ?? null }));
+  checkActivitySignal(signal);
+  return rows.map((row) => ({
+    ...row, canReverse: dates !== null && row.canReverse, dueOn: dates?.get(row.id) ?? null,
+    ...(dates === null ? { datesUnavailable: true } : {}),
+  }));
 }
 
 type SavingsPlanScope = { householdId: string; id: string; revision: number };

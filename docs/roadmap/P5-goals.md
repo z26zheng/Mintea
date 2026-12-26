@@ -98,7 +98,10 @@ review after either expires. [Automated savings](../AUTOMATED_SAVINGS.md)
   when present and the resulting balance. **Keep contribution** cancels.
   An intervening goal change, a linked balance or a missing review
   revision makes the entry ineligible. A planned deposit recorded before
-  this update has no review revision.
+  this update has no review revision. If Mintea can’t verify planned dates,
+  the owner can still read the recorded dates, amounts and reversals after
+  Mintea rechecks ownership and the goal revision. Undo pauses for every
+  entry. Choose **Retry planned dates** to check the schedule again.
 - Undo subtracts the amount once. The entry stays in history as **Undone**
   and drops out of progress, the budget, the plan’s recorded count and
   duplicate warnings. The planned date stays resolved. The next date

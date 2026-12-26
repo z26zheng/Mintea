@@ -44,7 +44,9 @@ function loadView(fileName, directory, resolve, requestFrame, cancelFrame, brows
     fileName, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
   });
   const exports = {};
-  new Function('require', 'exports', 'requestAnimationFrame', 'cancelAnimationFrame', 'window', outputText)(resolve, exports, requestFrame, cancelFrame, browser);
+  new Function('require', 'exports', 'requestAnimationFrame', 'cancelAnimationFrame', 'window', 'document', outputText)(
+    resolve, exports, requestFrame, cancelFrame, browser, browser?.document ?? globalThis.document,
+  );
   return exports;
 }
 
@@ -1036,7 +1038,7 @@ function contributionActivity(dueOn = null) {
     '@mintea/core': { formatFullDate, formatMoney, reportingTimestampFormatter, profileQuery: () => ({ queryKey: ['profile'] }) },
     '@tanstack/react-query': {
       useQuery: ({ queryKey, enabled }) => queryKey[0] === 'profile' ? { data: state.profile, isSuccess: true }
-        : { data: enabled ? [state.entry] : undefined, isPending: !enabled, refetch: async () => ({ isSuccess: true }) },
+        : { data: enabled ? [state.entry] : undefined, isPending: !enabled, refetch: state.refetch ?? (async () => ({ isSuccess: true })) },
     },
     '../../lib/auth': { useAuth: () => {
       const { sessionScope, user, mfaStatus } = state;
@@ -1062,6 +1064,28 @@ function contributionActivity(dueOn = null) {
   const open = () => { render(); press(undoLabel); return render(); };
   return { view, state, writes, props, render, press, open, undoLabel };
 }
+
+test('read-only activity explains unavailable dates and rechecks them without writing', async () => {
+  const { state, render, press, writes } = contributionActivity('2026-12-18');
+  const entry = state.entry;
+  state.entry = { ...entry, dueOn: null, canReverse: false, datesUnavailable: true };
+  let reads = 0;
+  state.refetch = async () => {
+    reads++;
+    state.entry = entry;
+    return { isSuccess: true };
+  };
+  const unavailable = render();
+  assert.match(unavailable, /Couldn’t verify planned dates.*Recorded Dec 18, 2026/);
+  assert.doesNotMatch(unavailable, /Undo (planned )?contribution|Planned for/);
+  press('Retry planned dates');
+  await setImmediate();
+  const restored = render();
+  assert.match(restored, /Planned for December 18, 2026.*Undo planned contribution/);
+  assert.doesNotMatch(restored, /Retry planned dates/);
+  assert.equal(reads, 1);
+  assert.deepEqual(writes, []);
+});
 
 test('reviewing a contribution previews the corrected balance and cancellation retires an old confirmation', async () => {
   const { open, view, render, press, writes, props, state } = contributionActivity();
@@ -1479,7 +1503,7 @@ const contributionSchedule = {
 
 class SavingsContributionReviewChanged extends Error {}
 
-function recurringContributionPlanner() {
+function recurringContributionPlanner(browser) {
   const initial = { plan: null, reportingDate: contributionToday, lastResolvedOn: null, linked: false };
   const data = { status: initial, serverStatus: initial, user: 'owner', household: 'household', sessionScope: {}, timeZone: 'UTC',
     today: contributionToday, wallDate: contributionToday, revision: privateGoal.revision, active: true, visible: true,
@@ -1557,7 +1581,7 @@ function recurringContributionPlanner() {
     '../../lib/requestDeadline': { withQueryDeadline, withRequestDeadline },
     '../DateInput': { DateInput: input },
     './fields': { MoneyField: input, readPlanMoney: parseBudgetAmount },
-  }, 'SavingsContributionPlan', planningComponents);
+  }, 'SavingsContributionPlan', planningComponents, browser);
   function setPlan(plan, linked = false) {
     data.status = { ...data.status, plan, linked };
     data.serverStatus = data.status;
@@ -1717,6 +1741,36 @@ test('a delayed attempt to record an undone date reads the current plan without 
   assert.doesNotMatch(markup, /Hidden server detail|Couldn’t confirm|Record this contribution|Review due contribution/);
   assert.equal(view.planReads(), 1);
   assert.equal(view.writes.length, 1);
+});
+
+test('resolving the last due date returns focus to Manage plan when the reader has not moved', async () => {
+  for (const action of ['Record this contribution', 'Skip this due date']) {
+    for (const moveFocus of [false, true]) {
+      const body = {};
+      const elsewhere = {};
+      const document = { body, activeElement: body, visibilityState: 'visible' };
+      const view = recurringContributionPlanner({ document });
+      openDueContribution(view);
+      const manage = { focus() { document.activeElement = manage; } };
+      view.buttons.get(manageContribution).ref.current = manage;
+      const reply = Promise.withResolvers();
+      view.data.read = () => reply.promise;
+
+      view.press(action);
+      await setImmediate();
+      assert.match(view.render(), /Checking current contribution plan/);
+      assert.equal(view.buttons.get(manageContribution).disabled, true);
+      if (moveFocus) document.activeElement = elsewhere;
+
+      reply.resolve({ ...view.data.status, plan: { ...overdueContribution, nextDueOn: null, dueCount: 0 } });
+      await setImmediate();
+      assert.match(view.render(), /This plan reached the last supported date/);
+      assert.equal(view.buttons.has(reviewContribution), false);
+      assert.equal(view.buttons.get(manageContribution).disabled, false);
+      assert.equal(document.activeElement, moveFocus ? elsewhere : manage);
+      assert.equal(view.planReads(), 1);
+    }
+  }
 });
 
 test('a recent matching contribution offers a separate deposit and a skip with distinct ledger outcomes', async (t) => {

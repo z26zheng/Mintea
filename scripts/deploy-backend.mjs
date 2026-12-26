@@ -275,6 +275,7 @@ const savingsPlanDigest = migrationDigest('20261225082000_preserve_due_savings_c
 const savingsPlanLockDigest = migrationDigest('20261221015400_private_recurring_savings_contributions.sql', 'lock_savings_contribution_plan_goal');
 const scopedSavingsGoalMigration = '20261225083000_scope_private_savings_goal_edits.sql';
 const legacySavingsGoalMigration = '20261221000400_private_savings_goals.sql';
+const financialMfaMigration = '20261221002900_financial_mfa_gate.sql';
 
 // The release marker can exist even if an applied migration or RPC has drifted.
 export const releasedSchemaSql = `
@@ -365,6 +366,100 @@ export const releasedSchemaSql = `
             where has_table_privilege(reader.name, relation.oid, 'INSERT, UPDATE, DELETE, TRUNCATE')
               or has_any_column_privilege(reader.name, relation.oid, 'INSERT, UPDATE')
           )
+      )
+    ) and not exists (
+      select 1 from pg_catalog.pg_roles role where role.rolname = 'authenticated' and (role.rolsuper or role.rolbypassrls)
+    ) and not exists (
+      -- The entry policy reads the parent goal under the same reader's RLS.
+      select 1 from (values
+        ('public.savings_contribution_plan_entries', 'savings_contribution_plan_entries_read_owner',
+          '(EXISTS(SELECT1FROMsavings_goalsgoalWHERE((goal.id=savings_contribution_plan_entries.goal_id)'
+            || 'AND(goal.owner_user_id=(SELECTauth.uid()))AND(goal.household_id=(SELECTcurrent_savings_household_id())))))'),
+        ('public.savings_goals', 'savings_goals_read_owner',
+          '((owner_user_id=(SELECTauth.uid()))AND(household_id=(SELECTcurrent_savings_household_id())))')
+      ) as expected(table_name, policy_name, predicate)
+      where not exists (
+        select 1 from pg_catalog.pg_class relation
+        where relation.oid = to_regclass(expected.table_name) and relation.relkind = 'r' and relation.relrowsecurity
+          and not pg_has_role('authenticated', relation.relowner, 'USAGE')
+          and not has_any_column_privilege('anon', relation.oid, 'SELECT')
+          and exists (
+            select 1 from pg_catalog.pg_policy policy
+            where policy.polrelid = relation.oid and policy.polname = expected.policy_name
+              and policy.polcmd = 'r' and policy.polpermissive and policy.polroles = array['authenticated'::regrole::oid]
+              and regexp_replace(replace(regexp_replace(pg_get_expr(policy.polqual, policy.polrelid),
+                ' AS (uid|current_savings_household_id)', '', 'g'), 'public.', ''), '[[:space:]]', '', 'g') = expected.predicate
+              and exists (
+                select 1 from pg_catalog.pg_depend dependency
+                where dependency.classid = 'pg_catalog.pg_policy'::regclass and dependency.objid = policy.oid
+                  and dependency.refclassid = 'pg_catalog.pg_proc'::regclass
+                  and dependency.refobjid = to_regprocedure('public.current_savings_household_id()')
+              )
+              and (expected.table_name = 'public.savings_goals' or exists (
+                select 1 from pg_catalog.pg_depend dependency
+                where dependency.classid = 'pg_catalog.pg_policy'::regclass and dependency.objid = policy.oid
+                  and dependency.refclassid = 'pg_catalog.pg_class'::regclass
+                  and dependency.refobjid = to_regclass('public.savings_goals')
+              ))
+          )
+          and exists (
+            select 1 from pg_catalog.pg_policy gate
+            where gate.polrelid = relation.oid and gate.polname = 'financial_mfa_gate'
+              and gate.polcmd = '*' and not gate.polpermissive and gate.polroles = array['authenticated'::regrole::oid]
+              and regexp_replace(replace(pg_get_expr(gate.polqual, gate.polrelid),
+                ' AS financial_mfa_authorized', ''), '[[:space:]]', '', 'g')
+                in ('(SELECTfinancial_mfa_authorized())', '(SELECTpublic.financial_mfa_authorized())')
+              and regexp_replace(replace(pg_get_expr(gate.polwithcheck, gate.polrelid),
+                ' AS financial_mfa_authorized', ''), '[[:space:]]', '', 'g')
+                in ('(SELECTfinancial_mfa_authorized())', '(SELECTpublic.financial_mfa_authorized())')
+              and exists (
+                select 1 from pg_catalog.pg_depend dependency
+                where dependency.classid = 'pg_catalog.pg_policy'::regclass and dependency.objid = gate.oid
+                  and dependency.refclassid = 'pg_catalog.pg_proc'::regclass
+                  and dependency.refobjid = to_regprocedure('public.financial_mfa_authorized()')
+              )
+          )
+          and not exists (
+            select 1 from pg_catalog.pg_policy other
+            where other.polrelid = relation.oid and other.polcmd in ('r', '*')
+              and other.polname not in (expected.policy_name, 'financial_mfa_gate')
+          )
+      )
+    ) and not exists (
+      select 1 from (values
+        ('public.savings_contribution_plan_entries', 'goal_id', 'uuid'::regtype, true, true),
+        ('public.savings_contribution_plan_entries', 'contribution_id', 'uuid'::regtype, false, true),
+        ('public.savings_contribution_plan_entries', 'due_on', 'date'::regtype, true, true),
+        ('public.savings_contribution_plan_entries', 'plan_id', 'uuid'::regtype, true, false),
+        ('public.savings_goals', 'id', 'uuid'::regtype, true, true),
+        ('public.savings_goals', 'owner_user_id', 'uuid'::regtype, true, true),
+        ('public.savings_goals', 'household_id', 'uuid'::regtype, true, true)
+      ) as expected(table_name, column_name, result_type, not_null, reader)
+      where not exists (
+        select 1 from pg_catalog.pg_attribute attribute
+        where attribute.attrelid = to_regclass(expected.table_name) and attribute.attname = expected.column_name
+          and not attribute.attisdropped and attribute.atttypid = expected.result_type and attribute.attnotnull = expected.not_null
+          and has_column_privilege('authenticated', attribute.attrelid, attribute.attnum, 'SELECT') = expected.reader
+      )
+    ) and not exists (
+      select 1 from (values
+        ('public.current_savings_household_id()', 'uuid'::regtype, false, true,
+          '${migrationDigest(legacySavingsGoalMigration, 'current_savings_household_id')}'),
+        ('public.financial_mfa_authorized()', 'boolean'::regtype, true, true,
+          '${migrationDigest(financialMfaMigration, 'financial_mfa_authorized')}'),
+        ('public.financial_mfa_authorized_for_session(uuid,uuid,text)', 'boolean'::regtype, true, false,
+          '${migrationDigest(financialMfaMigration, 'financial_mfa_authorized_for_session')}')
+      ) as expected(signature, result_type, definer, reader, digest)
+      where not exists (
+        select 1 from pg_catalog.pg_proc rpc
+        join pg_catalog.pg_language lang on lang.oid = rpc.prolang
+        where rpc.oid = to_regprocedure(expected.signature) and lang.lanname = 'sql'
+          and rpc.prokind = 'f' and rpc.provolatile = 's' and rpc.prorettype = expected.result_type
+          and rpc.prosecdef = expected.definer and not rpc.proisstrict and not rpc.proretset
+          and rpc.pronargdefaults = 0 and rpc.provariadic = 0 and rpc.proconfig = array['search_path=""']
+          and has_function_privilege('authenticated', rpc.oid, 'EXECUTE') = expected.reader
+          and not has_function_privilege('anon', rpc.oid, 'EXECUTE')
+          and encode(sha256(convert_to(replace(rpc.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = expected.digest
       )
     ) as savings_plan_guard,
     exists (
@@ -1287,7 +1382,7 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
     throw new DeploymentError('Could not verify the savings contribution migrations and RPCs. Keep the current workers in place.');
   }
   if (schema[0].savings_plan_guard !== true) {
-    throw new DeploymentError('Could not verify the savings contribution plan migration and RPC protections. Keep the current workers in place.');
+    throw new DeploymentError('Could not verify the savings contribution plan migration, RPC protections, and journal access. Keep the current workers in place.');
   }
   if (schema[0].savings_goal_scope_guard !== true) {
     throw new DeploymentError('Could not verify the scoped savings goal migration and RPC protections. Keep the current workers in place.');

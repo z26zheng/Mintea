@@ -27,8 +27,11 @@ import { useTheme } from '../../lib/theme';
 import { MAX_LOCAL_GOALS, usePlanningWorkspace } from '../../lib/usePlanningWorkspace';
 
 type Section = 'goals' | 'debt' | 'cashflow';
+type DeviceSavingReview = { scope: string; goals: readonly SavingsGoal[]; scenarios: readonly SavedCashFlowScenario[] };
 const listenOnline = (listener: () => void) => onlineManager.subscribe(listener);
 const isOnline = () => onlineManager.isOnline();
+const deviceReviewVisible = () => Platform.OS === 'web'
+  ? typeof document !== 'undefined' && document.visibilityState === 'visible' : AppState.currentState === 'active';
 
 const GOAL_LOCATIONS = [
   { value: 'synced' as const, label: 'Synced' },
@@ -100,10 +103,8 @@ function Plan({ calendar }: { calendar: Calendar }) {
   const [checkingGoals, setCheckingGoals] = useState(false);
   const [checkedScope, setCheckedScope] = useState<string | null>(null);
   const [fundingOpened, setFundingOpened] = useState<SyncedSavingsGoal | null>(null);
-  const [deviceSavingReview, setDeviceSavingReview] = useState<{
-    scope: string; goals: readonly SavingsGoal[]; scenarios: readonly SavedCashFlowScenario[];
-  } | null>(null);
-  const activeDeviceReview = useRef<typeof deviceSavingReview>(null);
+  const [deviceSavingReview, setDeviceSavingReview] = useState<DeviceSavingReview | null>(null);
+  const activeDeviceReview = useRef<DeviceSavingReview>(null);
   const goalCheck = useRef(0);
   const scroll = useRef<ScrollView>(null);
   const scrollContent = useRef<View>(null);
@@ -155,19 +156,39 @@ function Plan({ calendar }: { calendar: Calendar }) {
   const canChangeDeviceSaving = showDeviceSaving && focused && calendarReady && workspace.canRemember;
   const deviceSavingScope = `${reader}:${householdId}:${section}`;
   const reviewingDeviceSaving = canChangeDeviceSaving && state?.remember && deviceSavingReview?.scope === deviceSavingScope
-    && deviceSavingReview.goals === workspace.localGoals && deviceSavingReview.scenarios === state.scenarios;
+    && deviceSavingReview.goals === workspace.localGoals && deviceSavingReview.scenarios === state.scenarios ? deviceSavingReview : null;
   useLayoutEffect(() => {
-    activeDeviceReview.current = reviewingDeviceSaving ? deviceSavingReview : null;
-    if (deviceSavingReview && !reviewingDeviceSaving) setDeviceSavingReview(null);
-    return () => { activeDeviceReview.current = null; };
+    if (!deviceSavingReview) return;
+    function retire() {
+      if (activeDeviceReview.current === deviceSavingReview) activeDeviceReview.current = null;
+    }
+    function discard() {
+      retire();
+      setDeviceSavingReview((current) => current === deviceSavingReview ? null : current);
+    }
+    // React may reconnect effects with their previous state after hiding this view.
+    // Only opening the dialog can authorize the removal again.
+    if (!reviewingDeviceSaving || activeDeviceReview.current !== deviceSavingReview || !deviceReviewVisible()) {
+      discard();
+      return;
+    }
+    if (Platform.OS === 'web') {
+      const visibility = () => { if (!deviceReviewVisible()) discard(); };
+      document.addEventListener('visibilitychange', visibility);
+      return () => { document.removeEventListener('visibilitychange', visibility); retire(); };
+    }
+    const subscription = AppState.addEventListener('change', (next) => { if (next !== 'active') discard(); });
+    return () => { subscription.remove(); retire(); };
   }, [deviceSavingReview, reviewingDeviceSaving]);
 
-  function closeDeviceReview(remove: boolean) {
-    if (!deviceSavingReview || activeDeviceReview.current !== deviceSavingReview || (remove && workspace.isSaving)) return;
+  function closeDeviceReview(expected: DeviceSavingReview, remove: boolean) {
+    if (activeDeviceReview.current !== expected) return;
+    if (remove && workspace.isSaving) return;
+    const canRemove = remove && deviceReviewVisible();
     activeDeviceReview.current = null;
-    setDeviceSavingReview(null);
-    if (remove) void workspace.update((previous) => {
-      if (previous.goals !== deviceSavingReview.goals || previous.scenarios !== deviceSavingReview.scenarios) {
+    setDeviceSavingReview((current) => current === expected ? null : current);
+    if (canRemove) void workspace.update((previous) => {
+      if (previous.goals !== expected.goals || previous.scenarios !== expected.scenarios) {
         throw new Error('Your plans changed. Review device saving again.');
       }
       return { ...previous, remember: false };
@@ -465,7 +486,10 @@ function Plan({ calendar }: { calendar: Calendar }) {
                 loading={workspace.isSaving} disabled={!canChangeDeviceSaving} onPress={() => {
                   if (!canChangeDeviceSaving || workspace.isSaving) return;
                   if (state.remember) {
-                    setDeviceSavingReview({ scope: deviceSavingScope, goals: workspace.localGoals, scenarios: state.scenarios });
+                    if (!deviceReviewVisible()) return;
+                    const review = { scope: deviceSavingScope, goals: workspace.localGoals, scenarios: state.scenarios };
+                    activeDeviceReview.current = review;
+                    setDeviceSavingReview(review);
                   } else {
                     void workspace.update((previous) => ({ ...previous, remember: true })).catch(() => {});
                   }
@@ -475,14 +499,14 @@ function Plan({ calendar }: { calendar: Calendar }) {
         </View>
       </ScrollView>
       {reviewingDeviceSaving ? (
-        <BudgetDialog title="Turn off device saving?" close={() => closeDeviceReview(false)}>
+        <BudgetDialog title="Turn off device saving?" close={() => closeDeviceReview(reviewingDeviceSaving, false)}>
           <Text className="text-sm leading-5 text-ink-700 dark:text-ink-200">
             This removes the saved copies of your local goals and kept cash flow scenarios from this device.
             You can keep using them until this session ends. Turn saving back on before then to keep them for next time.
           </Text>
           <View className="flex-row flex-wrap justify-end gap-2">
-            <Button label="Keep saving" variant="secondary" onPress={() => closeDeviceReview(false)} />
-            <Button label="Remove device copies" variant="danger" disabled={workspace.isSaving} onPress={() => closeDeviceReview(true)} />
+            <Button label="Keep saving" variant="secondary" onPress={() => closeDeviceReview(reviewingDeviceSaving, false)} />
+            <Button label="Remove device copies" variant="danger" disabled={workspace.isSaving} onPress={() => closeDeviceReview(reviewingDeviceSaving, true)} />
           </View>
         </BudgetDialog>
       ) : null}
