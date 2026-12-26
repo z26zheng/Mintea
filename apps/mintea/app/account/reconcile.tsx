@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, Keyboard, Platform, Pressable, ScrollView, Text, View, type TextInput } from 'react-native';
 import { useIsFocused, useLocalSearchParams } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
@@ -20,6 +20,7 @@ import { useReportingDate } from '../../lib/useReportingDate';
 import { useRouteModal } from '../../lib/routeModal';
 import { useDraftExit } from '../../components/useDraftExit';
 import { useDismiss } from '../../lib/useDismiss';
+import { useInlineFocus } from '../../lib/useInlineFocus';
 
 const detail = 'text-sm leading-5 text-ink-600 dark:text-ink-300';
 const heading = 'text-lg font-semibold text-ink-900 dark:text-ink-50';
@@ -51,6 +52,7 @@ function StatementReview({ account, accounts, viewerId }: {
   const reviewHeading = useRef<Text>(null);
   const searchInput = useRef<TextInput>(null);
   const nextFocus = useRef<'edit' | 'result' | null>(null);
+  const { request: requestDuplicateFocus, target: duplicateFocusTarget, cancel: cancelDuplicateFocus } = useInlineFocus();
   const [expanded, setExpanded] = useState(false);
   const [draft, setDraft] = useState<Draft>({ start: '', end: '', opening: '', ending: '' });
   const [attempted, setAttempted] = useState(false);
@@ -112,6 +114,9 @@ function StatementReview({ account, accounts, viewerId }: {
   const openingCents = parseManualAccountAmount(normalizeOpeningBalance(draft.opening));
   const endingCents = parseManualAccountAmount(normalizeOpeningBalance(draft.ending));
 
+  // An inline focus request belongs to the currently displayed comparison and activity rows.
+  useLayoutEffect(() => cancelDuplicateFocus, [account, cancelDuplicateFocus, checking, filter, focused, request, rows, search, today]);
+
   useEffect(() => {
     if (!focused || !today || !nextFocus.current || (request && !current)) return;
     const frame = requestAnimationFrame(() => {
@@ -172,12 +177,26 @@ function StatementReview({ account, accounts, viewerId }: {
 
   function confirmDuplicate(row: StatementLedgerRow) {
     if (!focused || !today || checking || duplicateReview !== row || !rows?.includes(row) || !canExcludeStatementDuplicate(row)) return;
+    requestDuplicateFocus(`undo:${row.id}`);
     setExclusions((previous) => ({ ...previous, revisions: new Map(previous.revisions).set(row.id, row.updated_at) }));
     setDuplicateReview(null);
   }
 
-  function undoDuplicate(row: StatementLedgerRow) {
+  function reviewDuplicate(row: StatementLedgerRow) {
     if (!focused || !today || checking || !rows?.includes(row)) return;
+    requestDuplicateFocus(`keep:${row.id}`);
+    setDuplicateReview(row);
+  }
+
+  function keepDuplicate(row: StatementLedgerRow) {
+    if (!focused || !today || duplicateReview !== row || !rows?.includes(row)) return;
+    requestDuplicateFocus(checking ? 'activity-heading' : `review:${row.id}`);
+    setDuplicateReview(null);
+  }
+
+  function undoDuplicate(row: StatementLedgerRow) {
+    if (!focused || !today || checking || !rows?.includes(row) || !isStatementDuplicateExcluded(row, exclusions.revisions)) return;
+    requestDuplicateFocus(`review:${row.id}`);
     setExclusions((previous) => {
       if (!isStatementDuplicateExcluded(row, previous.revisions)) return previous;
       const revisions = new Map(previous.revisions);
@@ -318,7 +337,9 @@ function StatementReview({ account, accounts, viewerId }: {
 
         {rows ? (
           <Card className="gap-3 p-4 sm:p-5">
-            <Text accessibilityRole="header" aria-level={2} className={heading}>Statement activity</Text>
+            <Text ref={duplicateFocusTarget('activity-heading')} tabIndex={-1} accessibilityRole="header" aria-level={2} className={heading}>
+              Statement activity
+            </Text>
             {!isAsset ? <Text className={detail}>Purchases increase the amount owed. Refunds and payments reduce it.</Text> : null}
             <Field ref={searchInput} label="Find a transaction" value={search} onChangeText={(value) => { setSearch(value); setShown(PAGE_SIZE); }}
               placeholder="Search descriptions" />
@@ -366,16 +387,16 @@ function StatementReview({ account, accounts, viewerId }: {
                     </Text>
                   </Pressable>
                   {canExcludeStatementDuplicate(row) ? <View className="items-start gap-1 px-3 pb-2">
-                    {excluded ? <Button label="Undo duplicate exclusion" variant="ghost" disabled={checking || !today}
+                    {excluded ? <Button ref={duplicateFocusTarget(`undo:${row.id}`)} label="Undo duplicate exclusion" variant="ghost" disabled={checking || !today}
                       accessibilityHint={`Includes the ${row.description} entry in this comparison again.`} onPress={() => undoDuplicate(row)} />
                       : duplicateReview === row ? <>
                         <Text className={detail}>Exclude this entry only if you’ve checked your statement and confirmed it duplicates another entry. This choice applies to this comparison.</Text>
                         <View className="flex-row flex-wrap gap-2">
+                          <Button ref={duplicateFocusTarget(`keep:${row.id}`)} label="Keep counting it" variant="ghost" onPress={() => keepDuplicate(row)} />
                           <Button label="Exclude this duplicate" variant="secondary" disabled={checking || !today} onPress={() => confirmDuplicate(row)} />
-                          <Button label="Keep counting it" variant="ghost" onPress={() => setDuplicateReview(null)} />
                         </View>
-                      </> : <Button label="Review as duplicate" variant="ghost" disabled={checking || !today}
-                        accessibilityHint={`Review the ${row.description} entry for exclusion from this comparison.`} onPress={() => setDuplicateReview(row)} />}
+                      </> : <Button ref={duplicateFocusTarget(`review:${row.id}`)} label="Review as duplicate" variant="ghost" disabled={checking || !today}
+                        accessibilityHint={`Review the ${row.description} entry for exclusion from this comparison.`} onPress={() => reviewDuplicate(row)} />}
                   </View> : null}
                 </View>
               );

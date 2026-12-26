@@ -139,7 +139,7 @@ test('optional timestamps preserve the household date or show that it is unavail
   assert.match(reportingTimestampFormatter('America/Los_Angeles')(instant), /Dec 31, 2025/);
 });
 
-function calendarScreen(file, { withHoldings = false, withDuplicate = false, readLedger } = {}) {
+function calendarScreen(file, { withHoldings = false, withDuplicate = false, readLedger, platform = 'web' } = {}) {
   const virtual = (type, props) => ({ type, props });
   const host = new Proxy({}, { get: (_, name) => name });
   const instant = new Date('2027-01-01T03:00:00Z');
@@ -154,30 +154,47 @@ function calendarScreen(file, { withHoldings = false, withDuplicate = false, rea
   const calls = [];
   const layouts = [];
   const effects = [];
+  const focusChanges = [];
+  const body = {};
+  const document = { body, activeElement: body, visibilityState: 'visible' };
+  const controls = new Map();
+  const focusedProps = new WeakMap();
   let focus;
   const slots = [];
   let slot = 0;
   let motionAllowed = false;
   const empty = () => {};
+  function queueEffect(effect, deps, queue) {
+    const key = slot++;
+    const prior = slots[key];
+    if (prior && deps?.every((dependency, index) => dependency === prior.deps[index])) return;
+    queue.push(() => {
+      prior?.cleanup?.();
+      slots[key] = { deps, cleanup: effect() };
+    });
+  }
   const modules = {
     react: { useState(initial) {
       const key = slot++;
       if (!(key in slots)) slots[key] = typeof initial === 'function' ? initial() : initial;
       return [slots[key], (next) => { slots[key] = typeof next === 'function' ? next(slots[key]) : next; }];
-    }, useMemo: (read) => read(), useRef: (current) => slots[slot++] ??= { current }, useCallback: (fn) => fn,
-    useEffect(effect, deps) {
-      if (!readLedger) return;
+    }, useMemo: (read) => read(), useRef: (current) => slots[slot++] ??= { current },
+    useCallback(fn, deps) {
+      if (!readLedger) return fn;
       const key = slot++;
       const prior = slots[key];
-      if (prior && deps.every((dependency, index) => dependency === prior.deps[index])) return;
-      effects.push(() => {
-        prior?.cleanup?.();
-        slots[key] = { deps, cleanup: effect() };
-      });
-    }, useLayoutEffect: (effect) => layouts.push(effect) },
+      if (prior && deps.every((dependency, index) => dependency === prior.deps[index])) return prior.fn;
+      slots[key] = { deps, fn };
+      return fn;
+    },
+    useEffect(effect, deps) { if (readLedger) queueEffect(effect, deps, effects); },
+    useLayoutEffect(effect, deps) {
+      if (readLedger) queueEffect(effect, deps, layouts);
+      else layouts.push(effect);
+    } },
     'react/jsx-runtime': { jsx: virtual, jsxs: virtual, Fragment: 'Fragment' },
-    'react-native': { ...Object.fromEntries(['Pressable', 'Text', 'ScrollView', 'View'].map((name) => [name, name])), Platform: { OS: 'web' },
-      Keyboard: { dismiss: empty } },
+    'react-native': { ...Object.fromEntries(['Pressable', 'Text', 'ScrollView', 'View'].map((name) => [name, name])), Platform: { OS: platform },
+      AccessibilityInfo: { sendAccessibilityEvent: (control) => focusChanges.push(control.label) }, Keyboard: { dismiss: empty } },
     'react-native-safe-area-context': host,
     'expo-router': { useIsFocused: () => true, useFocusEffect: (callback) => { focus = callback; }, useRouter: () => ({}),
       useLocalSearchParams: () => ({ id: 'test', add: '1', from: '2026-12-01', to: '2026-12-30' }) },
@@ -230,6 +247,7 @@ function calendarScreen(file, { withHoldings = false, withDuplicate = false, rea
       './auth': { useAuth: () => ({ queryViewer: 'viewer' }) },
     }),
   };
+  if (readLedger) modules['../../lib/useInlineFocus'] = load('lib/useInlineFocus.ts', modules, { document });
   const { default: Screen } = load(file, new Proxy(modules, { get: (object, key) => object[key] ?? host }),
     { requestAnimationFrame: () => 1, cancelAnimationFrame: empty });
   function render() {
@@ -244,6 +262,23 @@ function calendarScreen(file, { withHoldings = false, withDuplicate = false, rea
       visit(node.props.children);
     }
     visit(Screen());
+    if (readLedger) {
+      const mounted = new Set();
+      for (const { type, props } of nodes) {
+        if (type !== 'Button' && typeof props.ref !== 'function') continue;
+        const label = props.label ?? props.children;
+        const key = JSON.stringify([label, props.accessibilityHint]);
+        if (!controls.has(key)) controls.set(key, { label, focus() {
+          document.activeElement = this;
+          focusChanges.push(this.label);
+        } });
+        const control = controls.get(key);
+        mounted.add(control);
+        focusedProps.set(props, control);
+        if (typeof props.ref === 'function') props.ref(control);
+      }
+      if (!mounted.has(document.activeElement)) document.activeElement = body;
+    }
     layouts.splice(0).forEach((effect) => effect());
     effects.splice(0).forEach((effect) => effect());
     return (label) => nodes.find(({ type, props }) =>
@@ -251,6 +286,8 @@ function calendarScreen(file, { withHoldings = false, withDuplicate = false, rea
         (props.label ?? props.children?.props?.children ?? props.children ?? type) === label)?.props;
   }
   return { accountList, profile, reads, calls, render, focus: () => focus(), setMotionAllowed(value) { motionAllowed = value; },
+    focusChanges, pressFocused(props) { document.activeElement = focusedProps.get(props); props.onPress(); },
+    moveFocus(props) { document.activeElement = focusedProps.get(props); },
     changeSessionScope() { sessionScope = { ...session }; } };
 }
 
@@ -287,6 +324,63 @@ test('statement comparison requires confirmation for one hidden duplicate and Un
   assert.ok(view('USD +51.00'));
   assert.equal(view('Undo duplicate exclusion'), undefined);
   assert.ok(view('A previously excluded entry changed or was removed. Review the current activity before excluding it again.'));
+});
+
+test('statement duplicate review moves focus to the safe action, back to review, then to Undo', async () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const row = { id: 'extra', updated_at: 'version', description: 'Book shop', date: '2026-12-15', currency: 'USD',
+      amount_cents: '-5100', is_pending: false, is_hidden: true, transfer_pair_id: null };
+    const screen = calendarScreen('app/account/reconcile.tsx', { readLedger: async () => [row], platform });
+    screen.profile.isFetchedAfterMount = true;
+    screen.render()('Month to date').onPress();
+    screen.render()('Opening balance (USD)').onChangeText('100');
+    screen.render()('Closing balance (USD)').onChangeText('100');
+    screen.render()('Compare statement').onPress();
+    screen.render();
+    await new Promise(setImmediate);
+
+    screen.pressFocused(screen.render()('Review as duplicate'));
+    const review = screen.render();
+    assert.deepEqual(screen.focusChanges, ['Keep counting it'], platform);
+    screen.pressFocused(review('Keep counting it'));
+    const canceled = screen.render();
+    assert.equal(screen.focusChanges.at(-1), 'Review as duplicate', platform);
+    assert.equal(canceled('Undo duplicate exclusion'), undefined);
+
+    screen.pressFocused(canceled('Review as duplicate'));
+    screen.pressFocused(screen.render()('Exclude this duplicate'));
+    const excluded = screen.render();
+    assert.equal(screen.focusChanges.at(-1), 'Undo duplicate exclusion', platform);
+    assert.ok(excluded('The closing balances match.'));
+    screen.pressFocused(excluded('Undo duplicate exclusion'));
+    const restored = screen.render();
+    assert.equal(screen.focusChanges.at(-1), 'Review as duplicate', platform);
+
+    const transitions = [...screen.focusChanges];
+    screen.pressFocused(restored('Review as duplicate'));
+    restored((type, props) => type === 'Pressable' && props.accessibilityLabel === 'Refresh comparison').onPress();
+    assert.equal(screen.render()('Exclude this duplicate'), undefined);
+    await new Promise(setImmediate);
+    const refreshed = screen.render();
+    assert.deepEqual(screen.focusChanges, transitions, platform);
+
+    screen.pressFocused(refreshed('Review as duplicate'));
+    screen.accountList.data = [{ ...screen.accountList.data[0], name: 'Renamed cash' }];
+    screen.render();
+    await new Promise(setImmediate);
+    assert.deepEqual(screen.focusChanges, transitions, platform);
+
+    if (platform === 'web') {
+      const current = screen.render();
+      current('Keep counting it').onPress();
+      const idle = screen.render();
+      const before = [...screen.focusChanges];
+      screen.pressFocused(idle('Review as duplicate'));
+      screen.moveFocus(idle('Edit statement'));
+      screen.render();
+      assert.deepEqual(screen.focusChanges, before, 'Leave newer keyboard focus in place.');
+    }
+  }
 });
 
 test('balance history and reconciliation identify the selected duplicate after checking the household roster', () => {
