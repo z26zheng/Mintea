@@ -240,7 +240,7 @@ test('web promotion verifies the exact schema and all client endpoints without s
     environmentMergeRelease + '@' + revision, playbookRelease + '@' + revision, returnChecksRelease + '@' + revision,
     recentMatchRelease + '@' + revision, plannedUndoRelease + '@' + revision,
     chargeReadRelease + '@' + revision, savingsAttentionRelease + '@' + revision, publicationRelease + '@' + revision,
-    release, release + '@' + 'a'.repeat(40)]) {
+    simplefinPostingRelease + '@' + revision, release, release + '@' + 'a'.repeat(40)]) {
     // A migration marker with no verified worker revision must not promote.
     assert.equal(await ready(env, async () => Response.json(prior)), false);
   }
@@ -394,7 +394,7 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
         assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${marker}'`));
       }
       assert.ok(args.at(-1).includes('bill_concierge.revise_provider_scope()'));
-      return stdout([{ contract: fail === 'incomplete' ? '20261221047000' : fail === 'previous-contract' ? publicationRelease : release,
+      return stdout([{ contract: fail === 'incomplete' ? '20261221047000' : fail === 'previous-contract' ? simplefinPostingRelease : release,
         released: fail !== 'held', bill_guard: fail !== 'missing-bill-guard', deletion_guard: fail !== 'missing-deletion-guard',
         capture_guard: fail !== 'missing-capture-guard',
         csv_guard: fail === 'missing-csv-result' ? undefined : fail !== 'missing-csv-guard',
@@ -886,7 +886,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         // New RPCs keep the prior contract until their release step confirms
         // the complete set and required permissions.
-        const expected = step >= publicationRelease ? publicationRelease
+        const expected = step >= simplefinPostingRelease ? simplefinPostingRelease
+          : step >= publicationRelease ? publicationRelease
           : step >= savingsAttentionRelease ? savingsAttentionRelease
           : step >= chargeReadRelease ? chargeReadRelease
           : step >= plannedUndoRelease ? plannedUndoRelease
