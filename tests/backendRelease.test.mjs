@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { canonicalVersions, historyCatalogSql } from '../scripts/release/migration-history.mjs';
 import { initial, standard } from './support/hostedHistory.mjs';
 import { FunctionRegion } from '@supabase/supabase-js';
@@ -332,8 +332,21 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
   mainMovesAfter, through, runAttempt = '1' } = {}) {
   const order = [];
   const temps = [];
+  const queryFiles = [];
   const stdout = (rows) => JSON.stringify(agentEnvelope ? { rows } : rows);
   const run = (args, capture) => {
+    assert.ok(args.every(arg => Buffer.byteLength(arg) < 128 * 1024), 'CLI argument exceeds the Linux runner limit');
+    if (capture && args.at(-2) === '--file') {
+      const file = args.at(-1);
+      queryFiles.push(file);
+      assert.equal(statSync(dirname(file)).mode & 0o077, 0);
+      assert.equal(statSync(file).mode & 0o077, 0);
+      const sql = readFileSync(file, 'utf8');
+      assert.equal(sql, releasedSchemaSql);
+      if (fail === 'read-query-file') throw new Error('synthetic file query failure');
+      if (fail === 'invalid-query-response') return 'unparseable';
+      args = [...args.slice(0, -2), sql];
+    }
     if (capture) assert.deepEqual(args.slice(0, -1), ['db', 'query', '--linked', '--output', 'json', '--agent', 'no']);
     if (capture && args.at(-1) === historyCatalogSql) return stdout([{ ...standard, ledger: populated || upgraded }]);
     if (capture && args.at(-1).includes('json_agg(version')) {
@@ -492,8 +505,19 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
   };
   const deployment = { ...env, MINTEA_RECOVERY_REVISION: recoveryRevision, GITHUB_RUN_ATTEMPT: runAttempt };
   return { order, run: () => deployBackend({ env: deployment, run, check, checkMain, wait: async (ms) => { order.push(ms); } }),
-    clean: () => temps.every((dir) => !existsSync(dir)) };
+    queryFiles, clean: () => temps.every((dir) => !existsSync(dir)) && queryFiles.every(file => !existsSync(dirname(file))) };
 }
+
+test('the full release query fits the Linux CLI and its private files are removed on every outcome', async () => {
+  for (const fail of [undefined, 'read-query-file', 'invalid-query-response']) {
+    const probe = harness({ upgraded: true, fail });
+    if (fail) await assert.rejects(probe.run(), fail === 'read-query-file' ? /synthetic file query failure/ : SyntaxError);
+    else assert.equal(await probe.run(), true);
+    assert.equal(probe.queryFiles.length, 1);
+    assert.equal(probe.clean(), true);
+    if (fail) assert.equal(probe.order.includes('confirm-revision'), false);
+  }
+});
 
 test('a merge preflights an original installation without maintenance until recovery is checked for this revision', async () => {
   const merged = harness({ recoveryRevision: '' });

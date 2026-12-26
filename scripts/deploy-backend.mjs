@@ -31,7 +31,8 @@ function cliStep(args) {
   if (args[0] === 'link') return 'project link';
   if (args[0] === 'functions') return 'Edge deployment';
   if (args[1] === 'push') return args.includes('--dry-run') ? 'migration dry run' : 'migration push';
-  return args.includes('--file') ? 'legacy write hold' : 'linked database query';
+  return args.includes('--file') && args.at(-1) === 'scripts/release/hold-writes.sql'
+    ? 'legacy write hold' : 'linked database query';
 }
 
 function cliHint(error) {
@@ -93,7 +94,23 @@ function deploymentErrorMessage(error) {
 }
 
 function linkedQueryRows(run, sql) {
-  const result = JSON.parse(run(['db', 'query', '--linked', '--output', 'json', '--agent', 'no', sql], true));
+  const args = ['db', 'query', '--linked', '--output', 'json', '--agent', 'no'];
+  // Linux limits each argument to 32 pages, even when the complete command
+  // fits ARG_MAX. Keep the final schema check together in one transaction.
+  let output;
+  if (Buffer.byteLength(sql, 'utf8') >= 64 * 1024) {
+    const directory = mkdtempSync(join(tmpdir(), 'mintea-release-query-'));
+    try {
+      const path = join(directory, 'query.sql');
+      writeFileSync(path, sql, { flag: 'wx', mode: 0o600 });
+      output = run([...args, '--file', path], true);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  } else {
+    output = run([...args, sql], true);
+  }
+  const result = JSON.parse(output);
   // Supabase CLI emits a bare array in standard mode and a rows envelope in agent mode.
   const rows = Array.isArray(result) ? result : result?.rows;
   return Array.isArray(rows) ? rows : [];
