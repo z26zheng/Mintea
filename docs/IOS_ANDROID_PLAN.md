@@ -4,6 +4,11 @@ Updated December 26, 2026 · [Product roadmap](PRODUCT_ROADMAP.md) · [Verificat
 
 ## Current state
 
+The optional [Wallet selection review](roadmap/P8-connectivity.md#review-a-wallet-selection-on-iphone)
+is limited to eligible iPhones running iOS 18 or later. The picker is
+off by default. Signed device validation remains open. The simulator,
+Android and web continue to offer the monthly statement file.
+
 Both clients come from [one Expo Router project](../apps/mintea/app.json).
 Expo SDK 57, React Native 0.86 and React 19 share the ledger, planning,
 reports and account access checks with web. Mintea is free. A visitor

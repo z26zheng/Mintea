@@ -83,6 +83,12 @@ shared. Payments count as transfers and refunds reduce spending. Link
 the payment to its withdrawal in Activity when both appear. Import
 a new file for each month. [Apple Card guide](roadmap/P8-connectivity.md#apple-card-monthly-csv)
 
+**Can I check a few Wallet transactions first?** An optional iPhone test
+build can [review a selection](roadmap/P8-connectivity.md#review-a-wallet-selection-on-iphone)
+on the device. It keeps credits and debits separate. The picker stays off
+in ordinary builds pending signed device checks. Automatic Wallet sync
+and a second live bank feed remain open.
+
 **Do I have to connect a bank?** You can use **Skip for now** at the
 top of the setup card on a phone. **Show account setup** stays above
 Budget so you can come back. Manual balances and file imports remain available. With a linked
@@ -103,6 +109,9 @@ a new confirmation. [Statement guide](roadmap/P8-connectivity.md#review-a-bank-s
 **Have I recorded this deposit already?** Review the due contribution.
 Mintea checks the last 24 hours for an active deposit of the same amount,
 even when the history is long. If it’s the same deposit, skip that due date.
+To undo a planned entry, check its original due date in contribution
+history. An older app can still read the entry but cannot undo it as an
+ordinary manual deposit.
 [Contribution plans](roadmap/P5-goals.md)
 
 **Can I check my statement while entering a credit score?** On the web,
