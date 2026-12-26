@@ -1928,8 +1928,16 @@ export type Database = {
         Args: { p_household_id: string; p_after_id: string | null; p_limit: number; p_goal_id: string | null };
         Returns: SavingsContributionActivityRow[];
       };
+      list_savings_contribution_activity_v2: {
+        Args: { p_household_id: string; p_after_id: string | null; p_limit: number; p_goal_id: string | null };
+        Returns: (SavingsContributionActivityRow & { due_on: string | null })[];
+      };
       reverse_reviewed_savings_contribution: {
         Args: { p_household_id: string; p_goal_id: string; p_revision: number; p_contribution_id: string; p_amount_cents: number };
+        Returns: boolean;
+      };
+      reverse_reviewed_savings_contribution_v2: {
+        Args: { p_household_id: string; p_goal_id: string; p_revision: number; p_contribution_id: string; p_amount_cents: number; p_due_on: string | null };
         Returns: boolean;
       };
       list_unread_savings_contributions: {

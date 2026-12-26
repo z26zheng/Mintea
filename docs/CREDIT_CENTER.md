@@ -21,6 +21,12 @@ Search for “freeze my credit” or “dispute a credit report” for the burea
 options in Credit center. “Dispute a card charge” opens the separate issuer
 guidance. Mintea does not submit disputes or place freezes.
 
+“Current credit score” opens Help with ways to obtain a score.
+“Latest saved score” opens your private history. Check the date, bureau
+and model on the entry. On a phone, **Free reports and disputes** jumps
+to the bureau section. Search for “dispute an error with Experian” to
+open the official bureau links in Help.
+
 Check your bank, credit card issuer or lender for a dated score. The
 [Consumer Financial Protection Bureau](https://www.consumerfinance.gov/ask-cfpb/where-can-i-get-my-credit-scores-en-316/)
 describes where to look. Opening Help sends no score or account details.

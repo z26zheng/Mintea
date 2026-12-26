@@ -272,6 +272,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
     '../../components/SimplefinConnection': { SimplefinConnection: 'Bridge', SimplefinStatementActions: 'BridgeActions', simplefinAccountLabel },
     '../../components/CsvSourceAccountPicker': { CsvSourceAccountPicker: 'CsvSourceAccountPicker' },
     '../../components/RequireAuth': { RequireAuth: 'RequireAuth' },
+    '../../components/WalletActivityReview': { WalletActivityReview: 'WalletActivityReview' },
     '../../components/useDraftExit': draftExit,
     '../../components/ui': Object.fromEntries(['Button', 'Card', 'ErrorNotice', 'IconBadge', 'ModalHeader', 'Screen', 'SegmentedControl']
       .map((name) => [name, name])),
@@ -457,6 +458,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
         confirmation: nodes.find(({ type }) => type === 'LedgerActionDialog')?.props,
         accountPicker: nodes.find(({ type }) => type === 'AccountPicker')?.props,
         bridge: nodes.find(({ type }) => type === 'Bridge')?.props,
+        wallet: nodes.find(({ type }) => type === 'WalletActivityReview')?.props,
         inlineAccount: nodes.find(({ type }) => type === 'ManualAccountForm')?.props.simplefin,
         bridgeActions: nodes.find(({ type }) => type === 'BridgeActions')?.props,
         sourcePicker: nodes.find(({ type }) => type === 'CsvSourceAccountPicker')?.props,
@@ -494,6 +496,29 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
     },
   };
 }
+
+test('only a verified iOS import start offers a separate Wallet review without posting a statement', async () => {
+  for (const os of ['web', 'android']) assert.equal(workflow(undefined, undefined, undefined, os).show().wallet, undefined);
+  const view = workflow(undefined, undefined, undefined, 'ios');
+  const first = view.show().wallet;
+  assert.equal(first.timeZone, 'America/Los_Angeles');
+  assert.equal(first.disabled, false);
+  assert.equal(first.isAccessCurrent(), true);
+  view.setAccessStatus('checking');
+  assert.equal(first.isAccessCurrent(), false);
+  assert.equal(view.show().wallet, undefined);
+  view.setAccessStatus('ready');
+  view.profile.isPlaceholderData = true;
+  assert.equal(view.show().wallet, undefined);
+  view.profile.isPlaceholderData = false;
+  view.profile.isPaused = true;
+  assert.equal(view.show().wallet, undefined);
+  view.profile.isPaused = false;
+  assert.equal(view.show().wallet.scope, first.scope);
+  await view.show().button('Choose statement file').onPress();
+  assert.equal(view.show().wallet, undefined);
+  assert.deepEqual(view.requests, []);
+});
 
 test('the bank setup shortcut can open SimpleFIN and an ordinary file choice retires the shortcut', async () => {
   assert.equal(workflow().show().bridge.openOnArrival.current, false);

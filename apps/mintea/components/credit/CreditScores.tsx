@@ -99,6 +99,14 @@ function otherScoreForDate(journal: CreditJournal, input: ScoreInput, original: 
     entry.model === input.model && entry.asOf === input.asOf);
 }
 
+function currentRecovery(journal: CreditJournal, saved: ScoreRecovery | null): ScoreRecovery | null {
+  if (saved?.kind !== 'duplicate') return saved;
+  const entry = otherScoreForDate(journal, saved.input, null);
+  if (!entry) return { kind: 'ready', focusDraft: true };
+  if (entry.id === saved.entry.id && entry.revision === saved.entry.revision && entry.score === saved.entry.score) return saved;
+  return { ...saved, entry, refreshed: true };
+}
+
 function ScoreRecoveryNotice({ recovery, removing, textRef, busy, actionsPaused, check, review, editSaved, backToDraft }: {
   recovery: ScoreRecovery; removing: boolean; textRef: RefObject<Text | null>; busy: boolean; actionsPaused: boolean;
   check: () => void; review: (entry: ScoreEntry) => void; editSaved: () => void; backToDraft: () => void;
@@ -364,7 +372,15 @@ export function CreditScores({ journal, busy, commit, download, checkLatest, nav
   const [dialog, setDialog] = useState<Dialog | null>(restored && original !== undefined
     ? { action: 'edit', original, fields: restored.fields } : null);
   const [error, setError] = useState('');
-  const [recovery, setRecovery] = useState<ScoreRecovery | null>(null);
+  const [savedRecovery, setRecovery] = useState<ScoreRecovery | null>(null);
+  const recovery = currentRecovery(journal, savedRecovery);
+  const shownRecovery = useRef<ScoreRecovery | null>(null);
+  useLayoutEffect(() => {
+    // Never let a press queued against the previous comparison select a
+    // replacement score or discard a draft that no longer matches.
+    shownRecovery.current = recovery;
+    if (savedRecovery !== recovery) setRecovery(recovery);
+  }, [recovery, savedRecovery]);
   const heading = useRef<Text>(null);
   const compareTrigger = useRef<View>(null);
   const recoveryText = useRef<Text>(null);
@@ -386,7 +402,7 @@ export function CreditScores({ journal, busy, commit, download, checkLatest, nav
     if (comparing && !comparisonCurrent) setDialog(null);
   }, [comparing, comparisonCurrent]);
   const open = (value: Dialog | null) => { rememberDraft?.(null); setDialog(value); setError(''); setRecovery(null); };
-  const close = () => { if (!busy) open(null); };
+  const close = () => { if (!busy && shownRecovery.current === recovery) open(null); };
   function openComparison() {
     if (!history?.prior || !canCompare) return;
     const current = comparisonAccess?.monitor.getSnapshot();
@@ -400,7 +416,7 @@ export function CreditScores({ journal, busy, commit, download, checkLatest, nav
     if (change?.action === 'save') {
       const entry = otherScoreForDate(journal, change.input, change.original);
       if (entry) {
-        setRecovery({ kind: 'duplicate', entry, input: change.input });
+        setRecovery(change.original ? { kind: 'occupied' } : { kind: 'duplicate', entry, input: change.input });
         return;
       }
     }
@@ -432,8 +448,8 @@ export function CreditScores({ journal, busy, commit, download, checkLatest, nav
       const latest = await checkLatest();
       if (!latest) return;
       const result = recheckScoreChange(latest, change);
-      if (result.kind === 'occupied' && change.action === 'save') {
-        const entry = otherScoreForDate(latest, change.input, change.original);
+      if ((result.kind === 'occupied' || result.kind === 'matches') && change.action === 'save' && !change.original) {
+        const entry = otherScoreForDate(latest, change.input, null);
         if (entry) {
           setRecovery({ kind: 'duplicate', entry, input: change.input });
           return;
@@ -454,18 +470,9 @@ export function CreditScores({ journal, busy, commit, download, checkLatest, nav
   }
 
   function editSavedScore() {
-    if (dialog?.action !== 'edit' || recovery?.kind !== 'duplicate' || actionsPaused || working.current || duplicateMatches) return;
-    const latest = otherScoreForDate(journal, recovery.input, dialog.original);
-    if (!latest) {
-      setRecovery({ kind: 'ready' });
-      return;
-    }
-    if (latest.id !== recovery.entry.id || latest.revision !== recovery.entry.revision) {
-      // Keep the draft and show the new details for a separate review.
-      setRecovery({ ...recovery, entry: latest, refreshed: true });
-      return;
-    }
-    setDialog({ ...dialog, original: latest });
+    if (dialog?.action !== 'edit' || dialog.original || recovery?.kind !== 'duplicate' || shownRecovery.current !== recovery ||
+      actionsPaused || working.current || duplicateMatches) return;
+    setDialog({ ...dialog, original: recovery.entry });
     setRecovery({ kind: 'ready' });
   }
 

@@ -19,6 +19,8 @@ IPHONE = APP["ios"]["bundleIdentifier"]
 TEAM = "ABCD123456"
 BUILD = "8"
 ASSOCIATED_DOMAINS = "com.apple.developer.associated-domains"
+WALLET_PICKER = "com.apple.developer.financekit.transaction-picker"
+WALLET_PICKER_MARKER = "MinteaWalletPickerEnabled"
 PLAID_DOMAIN = "applinks:app.example.com"
 PLAID_REDIRECT = "https://app.example.com/link/ios"
 PUSH_PROJECT = "01234567-89ab-4def-8123-0123456789ab"
@@ -383,6 +385,69 @@ class TestStoreBuild(unittest.TestCase):
             with self.subTest(changes=changes), self.assertRaisesRegex(SystemExit, message):
                 check({**entitlements, **changes}, TEAM, IPHONE, False)
 
+    def test_ios_wallet_picker_requires_boolean_app_marker_entitlement_and_profile(self):
+        check_info = script["check_ios_info"]
+        check_entitlements = script["check_ios_entitlements"]
+        check_profile = script["check_profile"]
+        identity = {"application-identifier": f"{TEAM}.{IPHONE}", "com.apple.developer.team-identifier": TEAM}
+        certificate = b"test-distribution-certificate"
+
+        def profile_with(value):
+            profile = ios_profile()
+            profile["Entitlements"][WALLET_PICKER] = value
+            return profile
+
+        check_info({**ios_info(), WALLET_PICKER_MARKER: True}, IPHONE, BUILD, False, wallet_picker=True)
+        check_entitlements({**identity, WALLET_PICKER: True, ASSOCIATED_DOMAINS: [PLAID_DOMAIN],
+                            "aps-environment": "production"}, TEAM, IPHONE, True,
+                           wallet_picker=True, plaid_domain=PLAID_DOMAIN)
+        check_profile(profile_with(True), TEAM, IPHONE, False, certificate, wallet_picker=True)
+        with self.assertRaisesRegex(SystemExit, "Boolean Wallet picker marker"):
+            check_info(ios_info(), IPHONE, BUILD, False, wallet_picker=True)
+        with self.assertRaisesRegex(SystemExit, "Boolean Wallet picker entitlement"):
+            check_entitlements(identity, TEAM, IPHONE, False, wallet_picker=True)
+        with self.assertRaisesRegex(SystemExit, "Boolean Wallet picker entitlement"):
+            check_profile(ios_profile(), TEAM, IPHONE, False, certificate, wallet_picker=True)
+        for value in (False, 1, "true", [True]):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(SystemExit, "Boolean Wallet picker marker"):
+                    check_info({**ios_info(), WALLET_PICKER_MARKER: value}, IPHONE, BUILD, False, wallet_picker=True)
+                with self.assertRaisesRegex(SystemExit, "Boolean Wallet picker entitlement"):
+                    check_entitlements({**identity, WALLET_PICKER: value}, TEAM, IPHONE, False, wallet_picker=True)
+                with self.assertRaisesRegex(SystemExit, "Boolean Wallet picker entitlement"):
+                    check_profile(profile_with(value), TEAM, IPHONE, False, certificate, wallet_picker=True)
+
+    def test_ios_wallet_picker_rejects_widget_default_and_direct_financekit(self):
+        check_info = script["check_ios_info"]
+        check_entitlements = script["check_ios_entitlements"]
+        check_profile = script["check_profile"]
+        certificate = b"test-distribution-certificate"
+        for widget in (False, True):
+            identifier = f"{IPHONE}.widgets" if widget else IPHONE
+            entitlements = {"application-identifier": f"{TEAM}.{identifier}", "com.apple.developer.team-identifier": TEAM}
+            profile = ios_profile(identifier)
+            with self.subTest(widget=widget):
+                check_info(ios_info(identifier, widget=widget), identifier, BUILD, widget)
+                check_entitlements(entitlements, TEAM, identifier, False)
+                check_profile(profile, TEAM, identifier, False, certificate)
+                with self.assertRaisesRegex(SystemExit, "Unexpected Wallet picker marker"):
+                    check_info({**ios_info(identifier, widget=widget), WALLET_PICKER_MARKER: False},
+                               identifier, BUILD, widget, wallet_picker=widget)
+                with self.assertRaisesRegex(SystemExit, "Unexpected Wallet picker entitlement"):
+                    check_entitlements({**entitlements, WALLET_PICKER: True}, TEAM, identifier, False, wallet_picker=widget)
+                profile["Entitlements"][WALLET_PICKER] = True
+                with self.assertRaisesRegex(SystemExit, "Unexpected Wallet picker entitlement"):
+                    check_profile(profile, TEAM, identifier, False, certificate, wallet_picker=widget)
+                with self.assertRaisesRegex(SystemExit, "direct FinanceKit usage description"):
+                    check_info({**ios_info(identifier, widget=widget), "NSFinancialDataUsageDescription": "Fixture"},
+                               identifier, BUILD, widget)
+                for key in ("com.apple.developer.financekit", "com.apple.developer.financekit.background-delivery"):
+                    with self.assertRaisesRegex(SystemExit, "Unexpected FinanceKit capability"):
+                        check_entitlements({**entitlements, key: ["financial-data"]}, TEAM, identifier, False)
+                    profile["Entitlements"][key] = ["financial-data"]
+                    with self.assertRaisesRegex(SystemExit, "Unexpected FinanceKit capability"):
+                        check_profile(profile, TEAM, identifier, False, certificate)
+
     def test_ios_product_reads_xml_entitlements_for_app_and_widget(self):
         check = script["check_ios_product"]
         for name, identifier, widget in (("Mintea.app", IPHONE, False),
@@ -611,9 +676,18 @@ class TestStoreBuild(unittest.TestCase):
             }):
                 check(app, BUILD, "fixture-url", "fixture-key")
                 self.assertEqual(calls, [
-                    ((app, IPHONE, BUILD, TEAM), {"plaid_domain": PLAID_DOMAIN}),
+                    ((app, IPHONE, BUILD, TEAM), {"plaid_domain": PLAID_DOMAIN, "wallet_picker": False}),
                     ((widget, f"{IPHONE}.widgets", BUILD, TEAM), {"widget": True}),
                 ])
+                calls.clear()
+                with patch.dict(os.environ, {"MINTEA_WALLET_PICKER": "1"}):
+                    check(app, BUILD, "fixture-url", "fixture-key")
+                self.assertEqual(calls, [
+                    ((app, IPHONE, BUILD, TEAM), {"plaid_domain": PLAID_DOMAIN, "wallet_picker": True}),
+                    ((widget, f"{IPHONE}.widgets", BUILD, TEAM), {"widget": True}),
+                ])
+                with patch.dict(os.environ, {"MINTEA_WALLET_PICKER": "true"}), self.assertRaisesRegex(SystemExit, "0 or 1"):
+                    check(app, BUILD, "fixture-url", "fixture-key")
                 for callback in ({}, {"scheme": "other"}, {"scheme": None}):
                     config.write_text(json.dumps({**plaid_config, **callback}))
                     with self.subTest(callback=callback), self.assertRaisesRegex(SystemExit, "embedded Expo callback scheme"):

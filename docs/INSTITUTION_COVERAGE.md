@@ -80,6 +80,9 @@ Use the [MX Integration catalog](MX_INTEGRATION.md) to check an exact
 institution and its reported products. The separate
 [member check](MX_INTEGRATION.md#check-an-authorized-fictional-member)
 counts observed account types for a connected fictional test member.
+The [checking account test](MX_INTEGRATION.md#check-transactions-on-one-approved-fictional-checking-account)
+reports posting and pending counts for one fictional USD account, with
+separate counts for unsupported rows and postings outside the selected dates.
 The [Finicity Sandbox reader](roadmap/P8-connectivity.md#mastercard-open-finance-us)
 checks posted activity for a previously authorized fictional FinBank account.
 These checks leave production account types unverified for this comparison.

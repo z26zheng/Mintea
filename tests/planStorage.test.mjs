@@ -436,7 +436,7 @@ test('a contribution correction needs the same owner, current balance, verified 
     writes.push({ goal, entry });
     return true;
   };
-  const request = { kind: 'reverse-contribution', id: 'goal', revision: 3, contributionId: 'addition', cents: 225 };
+  const request = { kind: 'reverse-contribution', id: 'goal', revision: 3, contributionId: 'addition', cents: 225, dueOn: '2026-12-18' };
   const mutate = () => usePlanningWorkspace({ reviewContributions: true }).sync.mutate(request);
   const set = (overrides = {}) => native.client.setQueryData(['synced'], [
     { id: 'goal', revision: 3, savedCents: 525, ...overrides },
@@ -458,7 +458,8 @@ test('a contribution correction needs the same owner, current balance, verified 
   assert.equal(writes.length, 0);
   native.calendar.profile.data = native.profile;
   await mutate();
-  assert.deepEqual(writes, [{ goal: { householdId: 'home', id: 'goal', revision: 3 }, entry: { id: 'addition', amount_cents: 225 } }]);
+  assert.deepEqual(writes, [{ goal: { householdId: 'home', id: 'goal', revision: 3 },
+    entry: { id: 'addition', amount_cents: 225, dueOn: '2026-12-18' } }]);
 });
 
 test('deleting an account clears plans even when a legacy copy was being loaded', async () => {

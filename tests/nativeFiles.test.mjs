@@ -671,11 +671,17 @@ test('photo preparation times out after selection and releases the late image wi
   assert.deepEqual(releases, []);
 
   device.photoPicker = { canceled: true };
-  assert.equal(await pickReceiptFile('photos'), null);
+  await assert.rejects(pickReceiptFile('photos'), /still finishing/);
+  await assert.rejects(pickReceiptFile('camera'), /still finishing/);
+  const document = root + 'DocumentPicker/f30def12-a7a6-4b91-a954-efdd12345678.pdf';
+  choose(document, new TextEncoder().encode('%PDF-1.7\n'), 'application/pdf', 'receipt.pdf');
+  assert.equal((await pickReceiptFile()).contentType, 'application/pdf');
+  assert.equal(device.storage.has(document), false);
   render.resolve(image);
   await nextTurn();
   assert.equal(device.storage.has(original), false);
   assert.deepEqual(releases, ['image', 'context']);
+  assert.equal(await pickReceiptFile('photos'), null);
 });
 
 test('canceling during native JPEG encoding removes the late picker and JPEG copies', async (t) => {
@@ -710,6 +716,8 @@ test('canceling during native JPEG encoding removes the late picker and JPEG cop
   await encoding.promise;
   cancel.abort();
   assert.equal(await picking, null);
+  await assert.rejects(pickReceiptFile('photos'), /still finishing/);
+  await assert.rejects(pickReceiptFile('camera'), /still finishing/);
   device.storage.set(rendered, 'late JPEG');
   encode.resolve({ uri: rendered });
   await nextTurn();
@@ -774,6 +782,8 @@ test('a receipt validated after 29 seconds has a separate, cancellable thumbnail
       if (cancelDuringPreview) {
         cancel.abort();
         assert.equal(await picking, null);
+        t.mock.timers.tick(1);
+        await nextTurn();
       } else {
         t.mock.timers.tick(1);
         const picked = await picking;
@@ -782,11 +792,22 @@ test('a receipt validated after 29 seconds has a separate, cancellable thumbnail
         assert.deepEqual(releases, ['context']);
         assert.ok(!device.storage.has(original) && !device.storage.has(rendered));
       }
+      // Repeated selections can be used without allocating another native
+      // preview until the late thumbnail releases its reference.
+      device.storage.set(original, jpeg);
+      const next = await pickReceiptFile('photos');
+      assert.equal(next.thumbnail, undefined);
+      assert.deepEqual(new Uint8Array(next.file), jpeg);
+      assert.deepEqual(releases, ['context', 'image', 'context']);
+      assert.ok(!device.storage.has(original) && !device.storage.has(rendered));
+      releases.splice(1);
       device.storage.set(thumb, 'late thumbnail');
       preview.resolve({ uri: thumb, base64: 'late-preview' });
       await nextTurn();
       assert.deepEqual(releases.sort(), ['context', 'image', 'thumbnail', 'thumbnail context']);
       assert.ok(![original, rendered, thumb].some((uri) => device.storage.has(uri)));
+      device.storage.set(original, jpeg);
+      assert.equal((await pickReceiptFile('photos')).thumbnail, 'data:image/jpeg;base64,late-preview');
     });
   }
 });

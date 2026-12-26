@@ -1187,7 +1187,7 @@ test('reviewing a contribution previews the corrected balance and cancellation r
   confirm();
   confirm();
   await setImmediate();
-  assert.deepEqual(writes, [['manual', 200]]);
+  assert.deepEqual(writes, [['manual', 200, null]]);
   assert.match(render(), /Contribution undone/);
   props.revision++;
   state.entry = { ...state.entry, canReverse: false, reversedAt: '2026-12-19T14:00:00Z' };
@@ -1216,7 +1216,7 @@ test('a reviewed planned contribution confirms the date and balance, then remain
   confirm();
   confirm();
   await setImmediate();
-  assert.deepEqual(writes, [['planned', 200]]);
+  assert.deepEqual(writes, [['planned', 200, '2026-12-18']]);
   props.revision++;
   props.correction.savedCents = 775;
   state.entry = { ...state.entry, canReverse: false, reversedAt: '2026-12-18T17:00:00Z' };
@@ -1279,7 +1279,7 @@ test('hiding goal activity retires the Undo confirmation even when the same sess
   assert.deepEqual(writes, []);
   view.buttons.get('Undo $2.00').onPress();
   await setImmediate();
-  assert.deepEqual(writes, [['planned', 200]]);
+  assert.deepEqual(writes, [['planned', 200, '2026-12-18']]);
 });
 
 test('a lost or stale contribution Undo requires a fresh read before another review, never an automatic write', async () => {
@@ -1332,7 +1332,7 @@ test('checking a lost Undo reply shows the reversed entry on the newer goal revi
   assert.equal(view.buttons.has('Undo $2.00'), false);
   assert.equal(view.buttons.has('Keep contribution'), false);
   assert.equal(reads, 1);
-  assert.deepEqual(writes, [['planned', 200]]);
+  assert.deepEqual(writes, [['planned', 200, '2026-12-18']]);
 });
 
 test('when another device has changed the goal a rejected Undo explains the new balance after refresh', async () => {

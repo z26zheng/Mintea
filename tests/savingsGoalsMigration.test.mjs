@@ -117,6 +117,17 @@ async function reverseContribution(db, goal, entry, amount = entry.amount_cents)
   return result.reversed;
 }
 
+async function versionedActivity(db, goal) {
+  return (await db.query(`select id, goal_id, amount_cents, created_at, reversed_at, can_reverse, due_on::text
+    from list_savings_contribution_activity_v2($1, null, 500, $2)`, [goal.household_id, goal.id])).rows;
+}
+
+async function reversePlannedContribution(db, goal, entry, dueOn = entry.due_on, amount = entry.amount_cents) {
+  const { rows: [result] } = await db.query('select reverse_reviewed_savings_contribution_v2($1,$2,$3,$4,$5,$6) as reversed',
+    [goal.household_id, goal.id, goal.revision, entry.id, amount, dueOn]);
+  return result.reversed;
+}
+
 test('a reviewed reversal preserves the journal, clears its unread receipt, and cannot re-credit the deposit', async () => {
   const ref = 'reviewed-reversible-001';
   await withDatabase(async (db, households, previous) => {
@@ -197,7 +208,11 @@ test('goal changes, linked accounts, legacy writes, and scheduled entries preven
       assert.equal(await resolveContributionPlan(db, next, plan, true), true);
       const scheduledGoal = { ...next, revision: next.revision + 1 };
       const scheduled = (await contributionActivity(db, scheduledGoal)).find(({ amount_cents }) => amount_cents === 900);
-      assert.equal(scheduled.can_reverse, true);
+      assert.equal(scheduled.can_reverse, false);
+      await assert.rejects(reverseContribution(db, scheduledGoal, scheduled), { code: '40001' });
+      const planned = (await versionedActivity(db, scheduledGoal)).find(({ id }) => id === scheduled.id);
+      assert.equal(planned.due_on, plan.next_due_on);
+      assert.equal(planned.can_reverse, true);
       await assert.rejects(reverseContribution(db, next, pending), { code: '40001' });
       assert.deepEqual(await unreadContributions(db, next.household_id), [pending]);
       await acknowledge(db, next, pending.id);
@@ -943,7 +958,7 @@ function resolveContributionPlan(db, goal, plan, record, dueOn = plan.next_due_o
     [goal.household_id, goal.id, goal.revision, plan.id, dueOn, plan.amount_cents, record]).then(({ rows: [result] }) => result.recorded);
 }
 
-test('Undo removes a reviewed plan contribution from savings and preserves its original decision', async () => {
+test('planned Undo requires the versioned read and exact due date while preserving the original decision', async () => {
   await withDatabase(async (db, households, old) => {
     const [recorded, entry] = await asUser(db, alice, async () => {
       const latest = () => db.query('select * from savings_goals where id = $1', [old.id]).then(({ rows: [goal] }) => goal);
@@ -968,30 +983,42 @@ test('Undo removes a reviewed plan contribution from savings and preserves its o
       const [janDecision, febDecision] = originalDecisions;
       assert.equal(janDecision.contribution_id, legacy.id);
       assert.equal(febDecision.due_on, feb.next_due_on);
-      const entry = (await contributionActivity(db, recorded)).find(({ id }) => id === febDecision.contribution_id);
+      const v1 = (await contributionActivity(db, recorded)).find(({ id }) => id === febDecision.contribution_id);
+      assert.equal(v1.can_reverse, false);
+      assert.equal(Object.hasOwn(v1, 'due_on'), false);
+      const entries = await versionedActivity(db, recorded);
+      const entry = entries.find(({ id }) => id === febDecision.contribution_id);
       assert.equal(entry.reversed_at, null);
       assert.equal(entry.can_reverse, true);
+      assert.equal(entry.due_on, feb.next_due_on);
+      assert.equal(entries.find(({ id }) => id === legacy.id).can_reverse, false);
       assert.deepEqual(await unreadContributions(db, old.household_id), []);
       const march = await readContributionPlan(db, recorded);
       assert.equal(march.next_due_on, '2024-03-31');
       assert.equal(march.last_resolved_on, feb.next_due_on);
       assert.equal(march.recorded_count, 2);
 
-      await assert.rejects(reverseContribution(db, old, entry), { code: '40001' });
-      await assert.rejects(reverseContribution(db, recorded, entry, entry.amount_cents + 1), { code: '40001' });
-      assert.equal(await reverseContribution(db, recorded, entry), true);
+      await assert.rejects(reverseContribution(db, recorded, entry), { code: '40001' });
+      await assert.rejects(reversePlannedContribution(db, old, entry), { code: '40001' });
+      await assert.rejects(reversePlannedContribution(db, recorded, entry, null), { code: '40001' });
+      await assert.rejects(reversePlannedContribution(db, recorded, entry, '2024-01-31'), { code: '40001' });
+      await assert.rejects(reversePlannedContribution(db, recorded, entry, entry.due_on, entry.amount_cents + 1), { code: '40001' });
+      assert.deepEqual(await latest(), recorded);
+      assert.equal(await reversePlannedContribution(db, recorded, entry), true);
       const undone = await latest();
       assert.equal(undone.revision, recorded.revision + 1);
       assert.equal(undone.saved_cents, old.saved_cents);
-      const activity = (await contributionActivity(db, undone)).find(({ id }) => id === entry.id);
+      const activity = (await versionedActivity(db, undone)).find(({ id }) => id === entry.id);
       assert.ok(activity.reversed_at instanceof Date);
       assert.deepEqual(activity, { ...entry, reversed_at: activity.reversed_at, can_reverse: false });
-      assert.equal(await reverseContribution(db, recorded, entry), true);
-      await assert.rejects(reverseContribution(db, undone, entry), { code: '40001' });
+      await assert.rejects(reverseContribution(db, recorded, entry), { code: '40001' });
+      await assert.rejects(reversePlannedContribution(db, recorded, entry, '2024-01-31'), { code: '40001' });
+      assert.equal(await reversePlannedContribution(db, recorded, entry), true);
+      await assert.rejects(reversePlannedContribution(db, undone, entry), { code: '40001' });
       assert.deepEqual(await latest(), undone);
       assert.deepEqual(await decisions(), originalDecisions);
       assert.deepEqual(await readContributionPlan(db, undone), { ...march, recorded_count: 1 });
-      assert.deepEqual((await contributionActivity(db, undone)).find(({ id }) => id === entry.id), activity);
+      assert.deepEqual((await versionedActivity(db, undone)).find(({ id }) => id === entry.id), activity);
       const active = await db.query('select id from list_savings_contributions($1, null, 100, $2)', [old.household_id, old.id]);
       assert.deepEqual(active.rows, [{ id: legacy.id }]);
       await assert.rejects(resolveContributionPlan(db, old, feb, true), { code: 'MT410' });
@@ -1010,15 +1037,15 @@ test('Undo removes a reviewed plan contribution from savings and preserves its o
       assert.equal(april.recorded_count, 1);
       assert.equal(await resolveContributionPlan(db, skipped, april, true), true);
       const next = await latest();
-      assert.equal(await reverseContribution(db, recorded, entry), true);
+      assert.equal(await reversePlannedContribution(db, recorded, entry), true);
       await assert.rejects(resolveContributionPlan(db, old, feb, true), { code: 'MT410' });
       assert.deepEqual(await latest(), next);
       assert.equal(next.saved_cents, undone.saved_cents + april.amount_cents);
-      const nextEntry = (await contributionActivity(db, next)).find(({ can_reverse }) => can_reverse);
+      const nextEntry = (await versionedActivity(db, next)).find(({ can_reverse }) => can_reverse);
       assert.ok(nextEntry);
       await saveContributionPlan(db, next, null, null, null);
       const stopped = await latest();
-      await assert.rejects(reverseContribution(db, next, nextEntry), { code: '40001' });
+      await assert.rejects(reversePlannedContribution(db, next, nextEntry), { code: '40001' });
       await assert.rejects(saveContributionPlan(db, stopped, 'monthly', feb.amount_cents, feb.next_due_on), { code: '22023' });
       await assert.rejects(resolveContributionPlan(db, old, feb, true), { code: 'MT410' });
       assert.equal(await resolveContributionPlan(db, undone, march, false), false);
@@ -1028,14 +1055,16 @@ test('Undo removes a reviewed plan contribution from savings and preserves its o
     await asUser(db, bob, async () => {
       assert.equal(recorded.household_id, households[alice]);
       assert.deepEqual(await contributionActivity(db, recorded), []);
-      await assert.rejects(reverseContribution(db, recorded, entry), { code: '40001' });
+      assert.deepEqual(await versionedActivity(db, recorded), []);
+      await assert.rejects(reversePlannedContribution(db, recorded, entry), { code: '40001' });
     });
     await asUser(db, carol, async () => {
-      await assert.rejects(reverseContribution(db, recorded, entry), { code: '42501' });
+      await assert.rejects(reversePlannedContribution(db, recorded, entry), { code: '42501' });
     });
     await db.query("insert into auth.mfa_factors values ($1, 'verified')", [alice]);
     await asUser(db, alice, async () => {
-      await assert.rejects(reverseContribution(db, recorded, entry), { code: '42501' });
+      await assert.rejects(versionedActivity(db, recorded), { code: '42501' });
+      await assert.rejects(reversePlannedContribution(db, recorded, entry), { code: '42501' });
     });
   }, (db) => asUser(db, alice, async () => {
     const initial = await saveGoal(db);

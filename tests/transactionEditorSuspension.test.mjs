@@ -1336,7 +1336,7 @@ test('receipt category checks recover without closing the editor', () => {
   assert.equal(ready.scanTarget.postedCents, -1200);
 });
 
-test('scanned items reveal the measured split panel on iOS and Android with the latest motion preference', () => {
+test('scanned items reveal and focus the receipt heading on iOS and Android with the latest motion preference', () => {
   for (const platform of ['ios', 'android']) {
     const screen = transactionScreen({ platform, focus: 'receipt', receiptScan: true,
       insets: { left: 0, right: 0, top: 24, bottom: 48 } });
@@ -1348,21 +1348,54 @@ test('scanned items reveal the measured split panel on iOS and Android with the 
     const content = {};
     get('ScrollView').ref.current = { scrollTo: (options) => scrolls.push(options) };
     get('ScrollView').innerViewRef.current = content;
-    get('TransactionReceipt').scanTarget.onApply([]);
+    const items = [{ name: 'Apples', price: '9.00' }, { name: 'Detergent', price: '12.00' }];
+    get('TransactionReceipt').scanTarget.onApply(items);
     get = screen.render();
+    assert.equal(get('TransactionReceipt'), undefined);
+    const editor = get('TransactionSplitEditor');
+    assert.deepEqual(editor.receiptSeed.items, items);
     const split = get('View', (props) => props.children?.type === 'TransactionSplitEditor');
     let measured;
     split.ref.current = { measureLayout: (relativeTo, callback) => {
       assert.equal(relativeTo, content);
       measured = callback;
     } };
+    editor.headingRef.current = { name: 'Split transaction' };
     split.onLayout();
+    assert.equal(measured, undefined);
+    const heading = { name: 'Receipt items' };
+    editor.receiptHeadingRef.current = heading;
+    editor.onHeadingLayout();
     assert.deepEqual(scrolls, []);
     screen.setMotionAllowed(false);
     screen.render();
     measured(0, 412);
     assert.deepEqual(scrolls, [{ y: 412, animated: false }]);
+    assert.deepEqual(screen.focusedControls, [heading]);
   }
+});
+
+test('opening the manual receipt calculator on web focuses its heading after layout', () => {
+  const screen = transactionScreen({ platform: 'web' });
+  screen.render();
+  screen.render()('SegmentedControl', ({ value }) => value === 'details').onChange('actions');
+  const get = screen.render();
+  const editor = get('TransactionSplitEditor');
+  const wrapper = get('View', (props) => props.children?.type === 'TransactionSplitEditor');
+  const events = [];
+  const content = {};
+  get('ScrollView').ref.current = { getInnerViewNode: () => content, scrollTo: (options) => events.push(options) };
+  wrapper.ref.current = { measureLayout: (relativeTo, callback) => {
+    assert.equal(relativeTo, content);
+    callback(0, 420);
+  } };
+  editor.headingRef.current = { focus: () => assert.fail('The split heading is not the receipt calculator.') };
+  editor.onOpenReceipt();
+  wrapper.onLayout();
+  assert.deepEqual(events, []);
+  editor.receiptHeadingRef.current = { focus: (options) => events.push(options) };
+  editor.onHeadingLayout();
+  assert.deepEqual(events, [{ y: 420, animated: false }, { preventScroll: true }]);
 });
 
 test('an interrupted iOS dismissal keeps transaction edits and requires a fresh discard confirmation', () => {

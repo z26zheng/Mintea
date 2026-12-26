@@ -24,6 +24,33 @@ function notifications(result) {
   return result.plugins.find((plugin) => Array.isArray(plugin) && plugin[0] === 'expo-notifications');
 }
 
+test('Wallet review requires an explicit iOS picker opt-in and never requests direct financial data access', () => {
+  const picker = 'com.apple.developer.financekit.transaction-picker';
+  const input = { ...expo, ios: { ...expo.ios, entitlements: { 'aps-environment': 'production' },
+    infoPlist: { NSFaceIDUsageDescription: 'Unlock Mintea' } } };
+  for (const setting of [undefined, '', '0']) assert.deepEqual(config({ MINTEA_WALLET_PICKER: setting }, input), input);
+  for (const setting of ['true', 'yes', ' 1', 1, true]) {
+    assert.throws(() => config({ MINTEA_WALLET_PICKER: setting }, input), /MINTEA_WALLET_PICKER/);
+  }
+  const on = { MINTEA_WALLET_PICKER: '1', MINTEA_STORE_BUILD: '1', EAS_BUILD_PLATFORM: 'ios' };
+  const enabled = config(on, input);
+  assert.deepEqual(enabled.ios.entitlements, { 'aps-environment': 'production', [picker]: true });
+  assert.equal(enabled.ios.infoPlist.MinteaWalletPickerEnabled, true);
+  assert.equal(enabled.ios.infoPlist.NSFaceIDUsageDescription, 'Unlock Mintea');
+  assert.equal(enabled.ios.infoPlist.NSAppTransportSecurity.NSAllowsArbitraryLoads, false);
+  assert.deepEqual(config(on, enabled).ios, enabled.ios);
+  assert.throws(() => config({}, enabled), /MINTEA_WALLET_PICKER/);
+  for (const overrides of [
+    { infoPlist: { MinteaWalletPickerEnabled: 1 } }, { infoPlist: { NSFinancialDataUsageDescription: 'Direct access' } },
+    { entitlements: { [picker]: 'true' } }, { entitlements: { 'com.apple.developer.financekit': true } },
+  ]) {
+    for (const env of [on, {}]) {
+      assert.throws(() => config(env, { ...input, ios: { ...input.ios, ...overrides } }), /MINTEA_WALLET_PICKER/);
+    }
+  }
+  assert.equal(input.ios.entitlements[picker], undefined);
+});
+
 test('native SimpleFIN requires a reviewed literal opt-in and preserves unrelated build settings', () => {
   const input = { ...expo, extra: { eas: { projectId } } };
   for (const EAS_BUILD_PLATFORM of ['ios', 'android', undefined]) {

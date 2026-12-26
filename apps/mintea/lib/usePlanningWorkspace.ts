@@ -38,7 +38,7 @@ type PlanningWorkspace = {
 
 type ContributionChange =
   | { kind: 'contribution'; id: string; revision: number; cents: number; requestId: string }
-  | { kind: 'reverse-contribution'; id: string; revision: number; cents: number; contributionId: string }
+  | { kind: 'reverse-contribution'; id: string; revision: number; cents: number; contributionId: string; dueOn: string | null }
   | { kind: 'acknowledge-contribution'; id: string; contributionId: string };
 
 const EMPTY_WORKSPACE: PlanningWorkspace = { goals: [], scenarios: [], remember: false };
@@ -301,7 +301,7 @@ export function usePlanningWorkspace({ reviewContributions = false } = {}) {
         }
         await withRequestDeadline((signal) => reverseReviewedSavingsContribution(client,
           { householdId: householdId!, id: change.id, revision: change.revision },
-          { id: change.contributionId, amount_cents: change.cents }, signal),
+          { id: change.contributionId, amount_cents: change.cents, ...(change.dueOn !== null ? { dueOn: change.dueOn } : {}) }, signal),
         'Check goal activity to see whether the contribution was undone.');
         return null;
       }

@@ -16,6 +16,13 @@ Session**. In the development build, the compact shortcut reads **Profile
 then choose **Switch account** or **Sign out**. Wait for sign-in to appear
 before handing over the device.
 
+**How do I split the tax on a receipt?** In a posted purchase, choose
+**Calculate from receipt**. Enter each item’s price after discounts.
+Check the subtotal against the posted amount, then review each category.
+If the difference is tax or a shared charge, select **Apply proportional
+adjustment** before saving. If the difference comes from a missing item,
+go back and add it. [Receipt example](roadmap/P1-smart-transactions.md#categorize-a-receipt)
+
 **What if the text is too small?** Increase the browser text size. On a
 narrow phone in the development build, transaction types stack, the full
 date stays beside the calendar control and **Record** and **Save** remain
@@ -76,6 +83,12 @@ shared. Payments count as transfers and refunds reduce spending. Link
 the payment to its withdrawal in Activity when both appear. Import
 a new file for each month. [Apple Card guide](roadmap/P8-connectivity.md#apple-card-monthly-csv)
 
+**Can I check a few Wallet transactions first?** An optional iPhone test
+build can [review a selection](roadmap/P8-connectivity.md#review-a-wallet-selection-on-iphone)
+on the device. It keeps credits and debits separate. The picker stays off
+in ordinary builds pending signed device checks. Automatic Wallet sync
+and a second live bank feed remain open.
+
 **Do I have to connect a bank?** You can use **Skip for now** at the
 top of the setup card on a phone. **Show account setup** stays above
 Budget so you can come back. Manual balances and file imports remain available. With a linked
@@ -96,6 +109,9 @@ a new confirmation. [Statement guide](roadmap/P8-connectivity.md#review-a-bank-s
 **Have I recorded this deposit already?** Review the due contribution.
 Mintea checks the last 24 hours for an active deposit of the same amount,
 even when the history is long. If it’s the same deposit, skip that due date.
+To undo a planned entry, check its original due date in contribution
+history. An older app can still read the entry but cannot undo it as an
+ordinary manual deposit.
 [Contribution plans](roadmap/P5-goals.md)
 
 **Can I check my statement while entering a credit score?** On the web,
@@ -413,8 +429,8 @@ before importing again.
 The [Teller rehearsal](roadmap/P8-connectivity.md) now separates preview,
 confirmation and read-only recovery. It uses fictional responses.
 
-The release contains 270 migrations plus three earlier records on a Family
-preview installation. At the previous contract, a local database restored an encrypted
+The release contains 271 migrations plus three earlier records on a Family
+preview installation. In an earlier rehearsal, a local database restored an encrypted
 22-record Family fixture and upgraded it to 272 records. The local checks
 passed 35 ledger and six account-deletion scenarios. Both preview and
 replay withheld SimpleFIN details after the test session expired under lock. The previous PostgreSQL

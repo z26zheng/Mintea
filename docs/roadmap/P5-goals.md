@@ -192,6 +192,11 @@ due review.
 History shows the original planned date alongside the time the addition was
 recorded. The plan keeps skipped dates and the original decision for an
 undone entry. Retrying that decision cannot restore its balance.
+The [updated contribution review](../../supabase/migrations/20261226170000_version_planned_contribution_undo.sql)
+checks the date and Undo eligibility together. A scheduled contribution
+requires its exact due date at confirmation. An older client can still
+show the entry. If Mintea cannot load the updated review, history stays
+read-only while you retry.
 Each confirmation resolves one date. Use **Review oldest due date** to
 record or skip each open date before changing the amount, frequency or first
 date. The database rechecks the reporting date when the edit arrives. After

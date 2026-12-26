@@ -5,7 +5,33 @@ const { readAndroidFirebaseConfig } = require('../../scripts/android-firebase.cj
 const easId = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const gitRevision = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
+const pickerEntitlement = 'com.apple.developer.financekit.transaction-picker';
+
+function configureWalletPicker(config, setting = '') {
+  if (!['', '0', '1'].includes(setting)) throw new Error('Set MINTEA_WALLET_PICKER to 0 or 1.');
+  const enabled = setting === '1';
+  const { entitlements = {}, infoPlist = {} } = config.ios ?? {};
+  // A second Expo config evaluation may contain our own earlier result.
+  // Never upgrade the user-directed picker into direct financial data access.
+  if (Object.keys(entitlements).some(key => /financekit/i.test(key) &&
+      (key !== pickerEntitlement || !enabled || entitlements[key] !== true)) ||
+      Object.hasOwn(infoPlist, 'NSFinancialDataUsageDescription') ||
+      (Object.hasOwn(infoPlist, 'MinteaWalletPickerEnabled') && (!enabled || infoPlist.MinteaWalletPickerEnabled !== true))) {
+    throw new Error('Only the user-selected transaction picker is supported. Verify MINTEA_WALLET_PICKER and the iOS capabilities.');
+  }
+  if (!enabled) return config;
+  return {
+    ...config,
+    ios: {
+      ...config.ios,
+      entitlements: { ...entitlements, [pickerEntitlement]: true },
+      infoPlist: { ...infoPlist, MinteaWalletPickerEnabled: true },
+    },
+  };
+}
+
 module.exports = ({ config }) => {
+  config = configureWalletPicker(config, process.env.MINTEA_WALLET_PICKER);
   const store = isStoreBuild(process.env);
   if (store) checkIosStoreSignIn(process.env, config.extra?.nativeSignIn);
   const simplefin = process.env.MINTEA_NATIVE_SIMPLEFIN ?? 'false';

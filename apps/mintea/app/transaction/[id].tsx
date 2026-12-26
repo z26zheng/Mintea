@@ -363,6 +363,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
   const scrollContent = useRef<View>(null);
   const splitEditor = useRef<View>(null);
   const splitHeading = useRef<Text>(null);
+  const receiptItemsHeading = useRef<Text>(null);
   const accountTrigger = useRef<View>(null);
   const accountContext = useRef<Text>(null);
   const accountRoute = useRef<SavedAccountRoute | null>(null);
@@ -2171,21 +2172,20 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
 
   function revealSplitEditor() {
     const reveal = splitReveal.current;
-    const heading = reveal === 'split' ? splitHeading.current : null;
-    if (!reveal || (reveal === 'receipt' && !receiptScanScope) || (reveal === 'split' && !heading)) return;
+    const headingRef = reveal === 'receipt' ? receiptItemsHeading : splitHeading;
+    const heading = headingRef.current;
+    if (!reveal || !heading) return;
     // React Native Web exposes the content through this getter.
     const content = Platform.OS === 'web' ? scroll.current?.getInnerViewNode() as View | undefined : scrollContent.current;
     const target = splitEditor.current;
     if (!content || !target) return;
     splitReveal.current = null;
     target.measureLayout(content, (_x, y) => {
-      if (splitEditor.current === target && navigation.isFocused()) {
+      if (splitEditor.current === target && headingRef.current === heading && navigation.isFocused()) {
         scroll.current?.scrollTo({ y, animated: latestMotionAllowed.current });
-        if (heading && splitHeading.current === heading) {
-          // WebKit's automatic focus scroll can cancel the editor reveal.
-          if (Platform.OS === 'web') (heading as unknown as HTMLElement).focus({ preventScroll: true });
-          else AccessibilityInfo.sendAccessibilityEvent(heading, 'focus');
-        }
+        // WebKit's automatic focus scroll can cancel the editor reveal.
+        if (Platform.OS === 'web') (heading as unknown as HTMLElement).focus({ preventScroll: true });
+        else AccessibilityInfo.sendAccessibilityEvent(heading, 'focus');
       }
     });
   }
@@ -2535,7 +2535,8 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
 
               {record.parent_id === null ? <View ref={splitEditor} collapsable={false} onLayout={revealSplitEditor}>
                 <TransactionSplitEditor parent={candidate ?? record} categoryById={categoryById}
-                  headingRef={splitHeading} onHeadingLayout={revealSplitEditor}
+                  headingRef={splitHeading} receiptHeadingRef={receiptItemsHeading} onHeadingLayout={revealSplitEditor}
+                  onOpenReceipt={() => { splitReveal.current = 'receipt'; }}
                   receiptVisibility={account?.visibility} disabled={pending || dirty || staleSnapshot || waitingOnAccountMove}
                   receiptScanScope={receiptScanScope} receiptSeed={receiptSeed} onReceiptSeedConsumed={clearReceiptSeed}
                   onChanged={() => void reload()} onActiveChange={setSplitOpen} />

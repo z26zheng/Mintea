@@ -1,16 +1,23 @@
 """Check Expo projects after prebuild, or a decoded release APK manifest."""
 
 import argparse
+import json
+import os
 import plistlib
 import re
+import subprocess
 from pathlib import Path
 from xml.etree import ElementTree
+from xml.parsers.expat import ExpatError
 
 
 APP = Path(__file__).resolve().parents[1] / "apps" / "mintea"
 ANDROID = "{http://schemas.android.com/apk/res/android}"
 TOOLS = "{http://schemas.android.com/tools}"
 APP_NAME = "Mintea"
+FINANCEKIT_ENTITLEMENT = "com.apple.developer.financekit"
+WALLET_PICKER_ENTITLEMENT = f"{FINANCEKIT_ENTITLEMENT}.transaction-picker"
+WALLET_PICKER_MARKER = "MinteaWalletPickerEnabled"
 # The Android photo picker grants access to just the chosen receipt. Expo's
 # screenshot listener can add gallery permissions even when no listener is used.
 # Connection changes use ConnectivityManager. The optional network library
@@ -50,13 +57,112 @@ def check_ios_application_scene(info, delegate):
     )
 
 
-def check_ios():
+def expected_wallet_picker(env):
+    switch = env.get("MINTEA_WALLET_PICKER") or "0"
+    require(switch in {"0", "1"}, "Set MINTEA_WALLET_PICKER to 0 or 1.")
+    return switch == "1"
+
+
+def check_ios_wallet_picker_marker(info, enabled):
+    if enabled:
+        require(info.get(WALLET_PICKER_MARKER) is True, "Set the main iOS app's Wallet picker marker to Boolean true.")
+    else:
+        require(WALLET_PICKER_MARKER not in info, "Remove the Wallet picker marker from this iOS target.")
+    require("NSFinancialDataUsageDescription" not in info, "Remove the direct FinanceKit usage description.")
+
+
+# Use the OpenStep project parser installed by Expo. plutil's OpenStep conversion
+# is unavailable on the Linux prebuild check, and a text search cannot bind a file to a target.
+IOS_ENTITLEMENT_CONFIGURATIONS = r"""
+const [file, workspace] = process.argv.slice(1);
+const xcode = require(require.resolve('xcode', { paths: [workspace] }));
+const project = xcode.project(file).parseSync();
+const objects = project.hash.project.objects;
+const unquote = value => typeof value === 'string' ? value.replace(/^"(.*)"$/, '$1') : value;
+const configs = id => objects.XCConfigurationList[id].buildConfigurations.map(
+  reference => objects.XCBuildConfiguration[typeof reference === 'string' ? reference : reference.value],
+);
+const settings = ({ buildSettings }) => {
+  const entries = Object.entries(buildSettings).map(([key, value]) => [unquote(key), value]);
+  if (entries.some(([key]) => key.startsWith('CODE_SIGN_ENTITLEMENTS['))) {
+    throw new Error('Conditional signing paths are unexpected in the generated project');
+  }
+  return unquote(entries.find(([key]) => key === 'CODE_SIGN_ENTITLEMENTS')?.[1]) ?? null;
+};
+const inherited = new Map(configs(project.getFirstProject().firstProject.buildConfigurationList).map(
+  config => [unquote(config.name), settings(config)],
+));
+const effective = config => {
+  const path = settings(config);
+  const selected = path === null || path === '$(inherited)' ? inherited.get(unquote(config.name)) : path;
+  return selected === '' ? null : selected ?? null;
+};
+const targets = Object.values(objects.PBXNativeTarget).filter(target => target?.isa === 'PBXNativeTarget');
+process.stdout.write(JSON.stringify(targets.map(target => ({
+  name: unquote(target.name),
+  product: unquote(target.productType),
+  entitlements: configs(target.buildConfigurationList).map(effective),
+}))));
+"""
+
+
+def ios_entitlement_configurations(ios):
+    try:
+        result = subprocess.run(
+            ["node", "-e", IOS_ENTITLEMENT_CONFIGURATIONS, str(ios / "Mintea.xcodeproj/project.pbxproj"), str(ios.parent)],
+            check=True, capture_output=True, text=True, timeout=15,
+        )
+        return json.loads(result.stdout)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        raise SystemExit("Native project check failed. Could not inspect generated iOS entitlement settings.") from None
+
+
+def check_ios_wallet_picker_entitlements(ios, enabled):
+    targets = ios_entitlement_configurations(ios)
+    require(isinstance(targets, list) and all(isinstance(target, dict) for target in targets),
+            "Could not identify generated iOS targets for Wallet picker verification.")
+    main_targets = [target for target in targets if target.get("name") == "Mintea"
+                    and target.get("product") == "com.apple.product-type.application"]
+    require(len(main_targets) == 1, "Expected one main Mintea iOS target for Wallet picker verification.")
+    for target in targets:
+        expected = enabled and target is main_targets[0]
+        configurations = target.get("entitlements")
+        require(isinstance(configurations, list) and configurations,
+                "Expected iOS signing configurations for Wallet picker verification.")
+        for path in configurations:
+            entitlements = {}
+            if path is not None:
+                require(isinstance(path, str) and "$" not in path and "\0" not in path and "\\" not in path,
+                        "Use a concrete generated iOS entitlements file path.")
+                relative = Path(path)
+                file = (ios / relative).resolve()
+                require(not relative.is_absolute() and file.is_relative_to(ios.resolve())
+                        and file.suffix == ".entitlements" and file.is_file(),
+                        "Use an existing entitlements file inside the generated iOS project.")
+                try:
+                    with file.open("rb") as source:
+                        entitlements = plistlib.load(source)
+                except (OSError, ValueError, ExpatError, plistlib.InvalidFileException):
+                    raise SystemExit("Native project check failed. Could not read generated iOS entitlements.") from None
+                require(isinstance(entitlements, dict), "Expected a generated iOS entitlements dictionary.")
+            financekit = {key for key in entitlements
+                          if key == FINANCEKIT_ENTITLEMENT or key.startswith(FINANCEKIT_ENTITLEMENT + ".")}
+            require(financekit <= {WALLET_PICKER_ENTITLEMENT}, "Remove unexpected FinanceKit capabilities from the iOS target.")
+            if expected:
+                require(entitlements.get(WALLET_PICKER_ENTITLEMENT) is True,
+                        "Set the main iOS app's Wallet picker entitlement to Boolean true in every configuration.")
+            else:
+                require(WALLET_PICKER_ENTITLEMENT not in entitlements, "Remove the Wallet picker entitlement from this iOS target.")
+
+
+def check_ios(*, wallet_picker=False):
     project = APP / "ios" / "Mintea"
     with (project / "Info.plist").open("rb") as source:
         info = plistlib.load(source)
     delegate = (project / "AppDelegate.swift").read_text()
     check_ios_display_name(info)
     check_ios_application_scene(info, delegate)
+    check_ios_wallet_picker_marker(info, wallet_picker)
     require(
         any("mintea" in item.get("CFBundleURLSchemes", []) for item in info.get("CFBundleURLTypes", [])),
         "The mintea URL scheme is missing on iOS.",
@@ -87,6 +193,7 @@ def check_ios_widget():
     widget = APP / "ios/MinteaWidgets"
     with (widget / "Info.plist").open("rb") as source:
         info = plistlib.load(source)
+    check_ios_wallet_picker_marker(info, False)
     source = (widget / "MinteaWidget.swift").read_text()
     project = (APP / "ios/Mintea.xcodeproj/project.pbxproj").read_text()
     require(
@@ -383,7 +490,9 @@ if __name__ == "__main__":
         check_android_release(args.release_manifest)
         print("Checked backup, debugging, network and media permissions in the Android release manifest.")
     else:
-        check_ios()
+        wallet_picker = expected_wallet_picker(os.environ)
+        check_ios(wallet_picker=wallet_picker)
         check_ios_widget()
+        check_ios_wallet_picker_entitlements(APP / "ios", wallet_picker)
         check_android()
         print("Checked generated Mintea display names, scene startup, deep links, Home Screen shortcuts, widgets, launcher icons, privacy settings and permissions.")

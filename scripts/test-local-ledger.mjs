@@ -344,6 +344,13 @@ async function checkPlannedContributionUndo({ client, readers, householdId, sign
   const member = client(readers.member);
   const undo = (reader = freshOwner(), review = reviewed, target = entry) =>
     reverseReviewedSavingsContribution(reader, scope(review), target, signal);
+  const legacyActivity = () => freshOwner().rpc('list_savings_contribution_activity', {
+    p_household_id: householdId, p_goal_id: goal.id, p_after_id: null, p_limit: 500,
+  }).abortSignal(signal).then(resultData);
+  const legacyEntry = { id: entry.id, amount_cents: entry.amount_cents };
+  assert.equal((await legacyActivity()).find(({ id }) => id === entry.id).can_reverse, false);
+  await assert.rejects(undo(freshOwner(), reviewed, legacyEntry), stale);
+  await assert.rejects(undo(freshOwner(), reviewed, { ...entry, dueOn: firstDueOn }), stale);
   assert.deepEqual(await decisions(member), []);
   assert.deepEqual(await history(member), []);
   await assert.rejects(activity(reviewed, readers.member), SavingsContributionReviewChanged);
@@ -355,7 +362,7 @@ async function checkPlannedContributionUndo({ client, readers, householdId, sign
 
   // Record replay may confirm the original decision before Undo commits or
   // report its reversal afterward, including when the Undo response was lost.
-  const lostUndo = loseReply('reverse_reviewed_savings_contribution');
+  const lostUndo = loseReply('reverse_reviewed_savings_contribution_v2');
   await Promise.all([
     resolve(beforeSecond, second).then((recorded) => assert.equal(recorded, true),
       (error) => assert.equal(error.code, 'MT410')),
@@ -363,6 +370,7 @@ async function checkPlannedContributionUndo({ client, readers, householdId, sign
     undo().then((ok) => assert.equal(ok, true)),
   ]);
   assert.equal(lostUndo.committed, true);
+  await assert.rejects(undo(freshOwner(), reviewed, legacyEntry), stale);
   await assert.rejects(resolve(beforeSecond, second), { code: 'MT410' });
   await assert.rejects(resolve(beforeSecond, { ...second, record: false }), stale);
 

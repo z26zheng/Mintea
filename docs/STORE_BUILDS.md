@@ -45,6 +45,28 @@ store Android project rejects a fallback debug keystore. A generated store
 iOS project requires a device Release build with a distribution identity.
 The artifact check confirms the signing and embedded configuration.
 
+## Optional Wallet transaction picker
+
+Leave `MINTEA_WALLET_PICKER` unset for ordinary releases. For an approved
+iPhone test build, set it to `1` consistently for Expo configuration,
+prebuild, CocoaPods installation, the build and both verification commands.
+Use a fresh native project and install Pods again after changing the switch.
+Run `python3 scripts/check-native-projects.py` after prebuild and the
+[signed build check](#verify-before-uploading) on the resulting IPA.
+The app's Info.plist must contain a Boolean `MinteaWalletPickerEnabled`
+and its signed entitlements and provisioning profile must both carry the
+Boolean `com.apple.developer.financekit.transaction-picker`. Each value must
+be true. Omit them from default builds and all widgets. Direct FinanceKit
+access and the financial data usage description remain outside this build.
+
+Before distribution, check a signed iPhone on iOS 18 or later with approved
+test data. Verify cancellation, mixed accounts, pending purchases, credits,
+non-USD amounts, more than 100 entries, lock and background clearing.
+Confirm the screen never uploads or saves a selection. Test the unavailable
+path on older iOS, iPad and simulator. Review Apple's current eligibility
+and privacy guidance. Local compilation alone cannot confirm that Wallet
+can offer transactions to the signed app.
+
 ## iOS bank return
 
 Leave `MINTEA_PLAID_IOS_TEAM_ID` blank until the publisher has a verified

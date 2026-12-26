@@ -8,9 +8,9 @@ its current state. The owner authorizes the [upgrade or retry](#start-the-initia
 after checking recovery. Normal main deployments resume automatically while
 the backend records a published revision.
 Vercel’s Git build can start before GitHub Actions finishes.
-The current candidate requires contract `20261226160000` and the exact build
-revision on the schema and Edge Functions. A clean database has 270 migration
-records. A project with the [Family preview](#family-preview-history) has 273.
+The current candidate requires contract `20261226170000` and the exact build
+revision on the schema and Edge Functions. A clean database has 271 migration
+records. A project with the [Family preview](#family-preview-history) has 274.
 
 ## Backend deployment credentials
 
@@ -110,7 +110,9 @@ The deployment table can exist before worker verification. With a missing or
 Keep the scheduled backup, private export and restore evidence under
 operator control. Never put records, secrets or export links in a PR or workflow input.
 On a free project without a managed backup, use this recovery checklist before
-authorizing the upgrade.
+authorizing the upgrade. For PostgreSQL 17 with an empty Storage object
+catalog, the [private archive procedure](RECOVERY_ARCHIVE.md) includes
+an offline rehearsal and comparison against the source.
 
 - Capture an encrypted operator copy through existing authorized access with
   full read coverage. Include the full migration ledger, the application
@@ -207,7 +209,7 @@ corrupt file and a revoked Storage grant.
 
 The final restore checks the owner's Auth identity link, owner and Family
 visibility, denial for an unrelated reader and the bytes behind the Storage
-metadata. The upgrade to 273 records must preserve the original migration
+metadata. The upgrade to 274 records must preserve the original migration
 versions, names and SQL. Each fixture migration uses one statement array
 entry containing the full SQL file. Use the CLI rehearsal to check its own
 statement splitting. The test discards both clusters, files, archives and
@@ -495,12 +497,8 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    most one identifier and timestamp and has its active-entry index.
    After `20261226064500`, apply the
    [planned contribution correction](../supabase/migrations/20261226075000_reverse_planned_savings_contribution.sql).
-   Record two equal deposits, undo the second from two sessions and
-   retry the original Record after Undo. Check for one balance change,
-   one fewer recorded deposit, unchanged decision rows and the same next
-   due date. The activity must retain both entries and the duplicate
-   check must find the first. Verify that deposits made before this
-   migration stay ineligible for planned Undo. Run the reader drift check
+   Deposits made before this migration remain ineligible for planned Undo.
+   Verify the Undo flow after the versioned migration below. Run the reader drift check
    **only in a disposable local database**. Inside a transaction, substitute
    a reader that includes reversed amounts, verify the guard rejects it,
    then roll back. Keep the verified reader on the release target.
@@ -548,7 +546,17 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    Hold an edit to an existing transaction in a second session. Confirm a
    reviewed import waits and detects the newly matching amount or date.
    An expired session must receive no match details or import receipt.
-   Require `20261226160000` and a cleared deployment revision before
+   After `20261226160000`, apply the
+   [versioned planned Undo](../supabase/migrations/20261226170000_version_planned_contribution_undo.sql).
+   Verify that legacy activity still displays the deposit with Undo unavailable.
+   Check that the legacy write rejects a planned deposit before and after the
+   versioned Undo, and that the versioned write accepts only the reviewed due
+   date. Record two equal deposits and undo the second from two sessions.
+   Verify one balance change, one fewer active deposit, both entries in
+   activity and the same next due date. The duplicate check must find the
+   first deposit, and a retry of the second Record must report the reversal.
+   Verify that manual Undo still works.
+   Require `20261226170000` and a cleared deployment revision before
    deploying workers. Check the authenticated transaction read, hide
    and Undo operations and the purchase-only APIs for installed clients.
    Confirm that private receipt metadata stays inaccessible. Check that an imported refund and a
@@ -762,7 +770,7 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    The readiness probe checks the anonymous version RPC before and after
    15 Edge preflights, including
    `simplefin-connect`. Each result must equal
-   `20261226160000@<full commit SHA>` for the exact build.
+   `20261226170000@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait

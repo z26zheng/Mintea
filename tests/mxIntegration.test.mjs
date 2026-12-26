@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
-  isMxIntegrationFixtureUrl, isMxIntegrationInstitutionUrl, readMxIntegrationCoverage, readMxIntegrationFixture,
+  isMxIntegrationFixtureUrl, isMxIntegrationInstitutionUrl, isMxIntegrationTransactionsUrl, readMxIntegrationCoverage,
+  readMxIntegrationFixture, readMxIntegrationTransactions,
 } from '../scripts/bank-feed/mx-integration.ts';
 import { summarizeMxIntegration } from '../scripts/check-mx-integration.mjs';
 
@@ -307,4 +308,140 @@ test('fixture reads share one deadline and byte bound across the member and acco
   await assert.rejects(readMxIntegrationFixture({ ...fixtureInput, transport: async url => url.pathname === memberPath
     ? response({ member: { ...member, metadata: large } }, url)
     : response(accountPage([{ ...account(1), metadata: large }]), url) }), { code: 'too_large' });
+});
+
+const checking = { ...account(1), details: { is_manual: false, imported_at: '2026-06-09T09:00:00Z' },
+  feed: { currency_code: 'USD', account_type: 'CHECKING', account_number: 'fictional account number' } };
+const activity = { ...fixtureInput, accountGuid: checking.guid, firstDate: '2026-06-01', throughDate: '2026-06-07' };
+const accountPath = `${accountsPath}/${checking.guid}`;
+const transactionsPath = `${accountPath}/transactions`;
+const activityEnv = { ...env, ...fixtureSettings, MINTEA_MX_INTEGRATION_TRANSACTIONS_CHECK: '1',
+  MINTEA_MX_FIXTURE_ACCOUNT_GUID: activity.accountGuid, MINTEA_MX_TRANSACTIONS_FIRST_DATE: activity.firstDate,
+  MINTEA_MX_TRANSACTIONS_THROUGH_DATE: activity.throughDate };
+const transactionDetails = { is_manual: false, has_been_split: false, posted_at: '2026-06-03T05:00:00Z', memo: 'fictional private memo' };
+
+function transaction(index, overrides = {}) {
+  const guid = `TRN-30000000-0000-0000-0000-${String(index).padStart(12, '0')}`;
+  return { guid, self: `${user.self}/transactions/${guid}`, user, member: { guid: memberGuid, self: memberPath }, account: checking,
+    date: '2026-06-02', status: 'POSTED', type: 'DEBIT', currency_code: 'USD', amount: 42.01, details: transactionDetails,
+    description: 'fictional private statement description', ...overrides };
+}
+
+function transactionPage(transactions, pagination) {
+  return { transactions, pagination: page(transactions, pagination).pagination };
+}
+
+test('the opted-in transaction mode verifies one fictional checking scope and returns counts only', async () => {
+  const rows = [
+    transaction(1, { type: 'CREDIT', amount: 2.05 }),
+    transaction(2, { amount: -1.23, user: undefined, member: undefined, account: undefined }),
+    transaction(3, { amount: 0, type: null }),
+    transaction(4, { status: 'PENDING', amount: 2.05, type: 'CREDIT', details: { ...transactionDetails, posted_at: null } }),
+    transaction(5, { status: null }),
+    transaction(6, { currency_code: 'CAD' }),
+    transaction(7, { details: { ...transactionDetails, posted_at: null } }),
+    transaction(8, { details: { ...transactionDetails, has_been_split: true } }),
+    transaction(9, { details: { ...transactionDetails, is_manual: true } }),
+    transaction(10, { details: { ...transactionDetails, posted_at: '2026-06-08T00:30:00Z' } }),
+    transaction(11, { date: '2026-06-08' }),
+    transaction(12, { date: null }),
+    transaction(13, { type: null }),
+  ];
+  const visited = [];
+  const result = await summarizeMxIntegration({ ...activityEnv, MINTEA_MX_INSTITUTION_NAME: undefined }, async (href, init) => {
+    const url = new URL(href);
+    visited.push(url.pathname + url.search);
+    assert.equal(url.origin, origin);
+    assert.equal(init.method, 'GET');
+    assert.equal(init.redirect, 'error');
+    assert.equal(init.cache, 'no-store');
+    assert.equal(init.headers['Accept-Version'], 'v20260929');
+    assert.equal(init.headers.Authorization, `Basic ${Buffer.from('fictional-client:fictional-key').toString('base64')}`);
+    if (url.pathname === memberPath) return response({ member }, url);
+    if (url.pathname === accountPath) return response({ account: checking }, url);
+    assert.equal(url.pathname, transactionsPath);
+    return response(transactionPage(rows), url);
+  });
+  const readAccount = `${accountPath}?includes%5B%5D=feed`;
+  assert.deepEqual(visited, [memberPath, readAccount,
+    `${transactionsPath}?page=1&records_per_page=25&from_date=2026-06-01&to_date=2026-06-08`, memberPath, readAccount]);
+  assert.deepEqual(result, { result: 'observed', environment: 'integration', scope: 'fictional_checking_history', observedRows: 13,
+    posted: 4, credits: 1, debits: 2, zeroAmounts: 1, pending: 1, unsupported: 7, endBoundaryRows: 1, postedOutsideWindow: 1 });
+  assert.doesNotMatch(JSON.stringify(result), /private|fixture-client|\b(?:USR|MBR|ACT|TRN|INS)-|2026-06/);
+});
+
+test('transaction precision is classified from the original JSON token without rounding or inferring direction from sign', async () => {
+  const tokens = ['0.0000', '-0.00', '0.0100', '1.0000000000000001', '1e-1000', '1e2', '1.001', '"12.99"'];
+  const rows = tokens.map((_, index) => transaction(index, { amount: `TOKEN${index}` }));
+  const body = JSON.stringify(transactionPage(rows)).replace(/"TOKEN(\d+)"/g, (_, index) => tokens[Number(index)]);
+  const result = await readMxIntegrationTransactions({ ...activity, transport: async url => {
+    if (url.pathname === memberPath) return response({ member }, url);
+    if (url.pathname === accountPath) return response({ account: checking }, url);
+    return new Response(body, { headers: { 'content-type': 'application/json' } });
+  } });
+  assert.deepEqual(result, { result: 'observed', environment: 'integration', scope: 'fictional_checking_history', observedRows: 8,
+    posted: 3, credits: 0, debits: 1, zeroAmounts: 2, pending: 0, unsupported: 5, endBoundaryRows: 0, postedOutsideWindow: 0 });
+});
+
+test('transaction opt-in and allowed URLs pin the account, date window, and read endpoints', async () => {
+  for (const patch of [{ MINTEA_MX_INTEGRATION_CHECK: '0' }, { MINTEA_MX_INTEGRATION_FIXTURE_CHECK: '1' },
+    { MINTEA_MX_FIXTURE_ACCOUNT_GUID: memberGuid }, { MINTEA_MX_TRANSACTIONS_FIRST_DATE: '2026-02-30' },
+    { MINTEA_MX_TRANSACTIONS_FIRST_DATE: '2026-05-01' }, { MINTEA_MX_TRANSACTIONS_FIRST_DATE: '2026-06-09' },
+    { MINTEA_MX_TRANSACTIONS_THROUGH_DATE: '2099-01-01' }]) {
+    let requests = 0;
+    await assert.rejects(summarizeMxIntegration({ ...activityEnv, ...patch }, async () => { requests++; return response({}); }));
+    assert.equal(requests, 0);
+  }
+  const query = '?page=4&records_per_page=25&from_date=2026-06-01&to_date=2026-06-08';
+  for (const path of [memberPath, `${accountPath}?includes%5B%5D=feed`, transactionsPath + query]) {
+    assert.equal(isMxIntegrationTransactionsUrl(new URL(origin + path), activity), true);
+  }
+  for (const url of [`https://api.mx.com${transactionsPath}${query}`, `${origin}${transactionsPath}${query}&includes=feed`,
+    `${origin}${transactionsPath}${query.replace('page=4', 'page=5')}`, `${origin}${transactionsPath}${query.replace('06-08', '06-09')}`,
+    `${origin}${accountPath}`, `${origin}${transactionsPath}${query.replace('25', '27')}`, `${origin}${accountsPath}`,
+    `${origin}${accountsPath}/${account(2).guid}/transactions${query}`]) {
+    assert.equal(isMxIntegrationTransactionsUrl(new URL(url), activity), false, url);
+  }
+});
+
+test('the transaction read stops before listing an unverified account and rejects broken pages or changed scope', async () => {
+  for (const patch of [{ feed: { currency_code: 'CAD' } }, { feed: { currency_code: null }, currency_code: 'USD' },
+    { type: 'SAVINGS' }, { details: { ...checking.details, is_manual: true } }, { member: { ...checking.member, guid: 'MBR-other' } }]) {
+    const visited = [];
+    await assert.rejects(readMxIntegrationTransactions({ ...activity, transport: async url => {
+      visited.push(url.pathname);
+      return url.pathname === memberPath ? response({ member }, url) : response({ account: { ...checking, ...patch } }, url);
+    } }));
+    assert.deepEqual(visited, [memberPath, accountPath]);
+  }
+
+  const firstPage = Array.from({ length: 25 }, (_, index) => transaction(index));
+  const followupPage = { current_page: 2, total_entries: 26, total_pages: 2 };
+  const readPages = (pages, accountReplies = [checking, checking], memberReplies = [member, member]) => readMxIntegrationTransactions({ ...activity, transport: async url => {
+    if (url.pathname === memberPath) return response({ member: memberReplies.shift() }, url);
+    if (url.pathname === accountPath) return response({ account: accountReplies.shift() }, url);
+    return response(pages.shift(), url);
+  } });
+  const page1 = transactionPage(firstPage, { total_entries: 26, total_pages: 2 });
+  for (const page2 of [transactionPage([], followupPage), transactionPage([transaction(25)], { ...followupPage, total_entries: 27 }),
+    transactionPage([{ ...firstPage[0], amount: 7.25 }], followupPage),
+    transactionPage([transaction(25, { date: '2026-05-31' })], followupPage),
+    transactionPage([transaction(25, { date: '1999-12-31' })], followupPage)]) {
+    await assert.rejects(readPages([page1, page2]), { code: 'invalid_response' });
+  }
+  const pendingFirst = transactionPage([transaction(0, { status: 'PENDING' }), ...firstPage.slice(1)], { total_entries: 26, total_pages: 2 });
+  await assert.rejects(readPages([pendingFirst, transactionPage([firstPage[0]], followupPage)]), { code: 'invalid_response' });
+  for (const patch of [{ account: account(2) }, { user: { ...user, guid: 'USR-other' } },
+    { member: { ...checking.member, self: `${memberPath}/status` } }, { institution: { ...institution, code: 'mxcu_oauth' } }]) {
+    await assert.rejects(readPages([transactionPage([transaction(1, patch)])]), { code: 'fixture_mismatch' });
+  }
+  await assert.rejects(readPages([transactionPage([transaction(1, { account: { ...checking, type: 'SAVINGS' } })])]),
+    { code: 'account_changed' });
+  await assert.rejects(readPages([transactionPage([])], [checking, { ...checking,
+    details: { ...checking.details, imported_at: '2026-06-09T09:01:00Z' } }]), { code: 'account_changed' });
+  await assert.rejects(readPages([transactionPage([])], [checking, checking], [member, { ...member,
+    institution: { ...institution, guid: 'INS-other', self: '/institutions/INS-other' } }]), { code: 'fixture_mismatch' });
+  const complete = await readPages([page1, transactionPage([transaction(25)], followupPage)]);
+  assert.equal(complete.posted, 26);
+  assert.equal(complete.debits, 26);
 });

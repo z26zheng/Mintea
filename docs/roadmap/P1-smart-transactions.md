@@ -628,9 +628,14 @@ without changing those rows a second time.
 ### Categorize a receipt
 
 For a posted purchase without a split, open **Actions → Calculate from
-receipt**. Enter a price and category for each item. Review the difference
-from the posted amount before saving. The calculator distributes a shared
-charge or discount by price and rounds the results to exact cents. The
+receipt**. Enter a price and category for each item. The subtotal includes
+valid prices. Check **Difference to allocate** against the original receipt.
+If there is a difference, correct missing items first. To share an actual
+charge or discount by price, choose **Review allocation**, check the category
+totals and select **Apply proportional adjustment**. This confirmation is
+required each time the review opens with a difference. When the prices match
+the purchase total, go straight to **Save split**. The calculator rounds
+the allocations to exact cents. The
 ledger saves split totals by category. Individual item prices stay in the
 draft. This path requires no receipt upload, scan or outside service.
 

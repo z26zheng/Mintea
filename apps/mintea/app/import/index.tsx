@@ -23,6 +23,7 @@ import { CsvImportChecklist } from '../../components/CsvImportChecklist';
 import { CsvPurchaseOverlaps } from '../../components/CsvPurchaseOverlaps';
 import { CsvSourceAccountPicker } from '../../components/CsvSourceAccountPicker';
 import { RequireAuth } from '../../components/RequireAuth';
+import { WalletActivityReview } from '../../components/WalletActivityReview';
 import {
   SimplefinConnection, SimplefinStatementActions, simplefinAccountLabel, type SimplefinDestinationPreview, type SimplefinDestinations,
 } from '../../components/SimplefinConnection';
@@ -257,15 +258,17 @@ function Import() {
   );
   return <ImportWorkflow key={JSON.stringify([readerId, householdId, route.key, scene.revision])} client={client} readerId={readerId}
     householdId={householdId} sessionScope={sessionScope}
+    walletZone={profile.isSuccess && !profileUnavailable && !profile.isPlaceholderData ? profile.data?.timezone : undefined}
     openSimplefinOnArrival={openSimplefinOnArrival}
     cleared={scene.cleared} retirePreview={(interrupted) => setScene((current) => current === scene
       ? { scope: sessionScope, revision: scene.revision + 1, cleared: interrupted } : current)}
     profileUnavailable={profileUnavailable} retryProfile={() => profile.refetch()} today={today} />;
 }
 
-function ImportWorkflow({ client, readerId, householdId, sessionScope, today, profileUnavailable, retryProfile, cleared, retirePreview, openSimplefinOnArrival }: {
+function ImportWorkflow({ client, readerId, householdId, sessionScope, today, profileUnavailable, walletZone, retryProfile, cleared, retirePreview, openSimplefinOnArrival }: {
   client: MinteaClient; readerId: string; householdId: string; sessionScope: object;
   today: string; profileUnavailable: boolean; retryProfile: () => void;
+  walletZone: string | undefined;
   openSimplefinOnArrival: RefObject<boolean>;
   cleared: boolean; retirePreview: (interrupted: boolean) => void;
 }) {
@@ -1755,6 +1758,12 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                 </Card>
               </View>
 
+              {Platform.OS === 'ios' && walletZone && !source && !headerReview && !postingId && !bridgeEditor &&
+              focused && bridgeAccessIsCurrent() ? (
+                <WalletActivityReview scope={JSON.stringify([readerId, householdId, routeKey, revision])}
+                  timeZone={walletZone} isAccessCurrent={bridgeAccessIsCurrent}
+                  disabled={busy || exitBusy || !!exit.confirmation} />
+              ) : null}
               {source && !multiSource ? (
                 <Card className="gap-3 p-5">
                   <SectionHeading title={appleCard ? 'Apple Card statement' : 'Source account'} detail={appleCard

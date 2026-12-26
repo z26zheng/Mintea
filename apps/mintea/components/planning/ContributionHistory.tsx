@@ -17,7 +17,7 @@ type Correction = {
   scope: string;
   savedCents: number;
   blocked: boolean;
-  reverse: (contributionId: string, cents: number) => Promise<void>;
+  reverse: (contributionId: string, cents: number, dueOn: string | null) => Promise<void>;
   refresh: () => Promise<number>;
 };
 type Activity = Awaited<ReturnType<typeof fetchReviewedSavingsContributionActivity>>[number];
@@ -127,7 +127,7 @@ function Entries({ id, name, revision, correction, toggle }: {
     setOutcome({ ...request, status: 'saving' });
     try {
       requireCalendar();
-      await reviewed.reverse(entry.id, entry.amount_cents);
+      await reviewed.reverse(entry.id, entry.amount_cents, entry.dueOn);
       setOutcome({ ...request, status: 'saved' });
     } catch (error) {
       const stale = error instanceof Error && 'code' in error && error.code === '40001';
@@ -147,17 +147,20 @@ function Entries({ id, name, revision, correction, toggle }: {
   // Keep the result visible even when that refresh loaded a newer revision.
   const stillRecorded = outcome && revision !== outcome.revision && reviewedEntry && !reviewedEntry.reversedAt &&
     (outcome.status === 'stale' || outcome.status === 'unknown');
+  const datesUnavailable = history.data[0]?.datesUnavailable;
+  const undoUnavailable = reviewed && history.data[0]?.undoUnavailable;
   return (
     <View className="gap-2 pt-1">
       <Text className="text-xs leading-5 text-ink-500 dark:text-ink-400">
         {history.data.length ? 'Starting amounts, edits and linked balances are separate.' : 'No contributions recorded yet.'}
       </Text>
-      {history.data[0]?.datesUnavailable ? (
+      {datesUnavailable || undoUnavailable ? (
         <View className="items-start gap-1">
           <Text accessibilityLiveRegion="polite" aria-live="polite" className="text-sm text-ink-700 dark:text-ink-200">
-            {reviewed ? 'Couldn’t verify planned dates. Undo is paused.' : 'Couldn’t verify planned dates.'}
+            {datesUnavailable ? (reviewed ? 'Couldn’t verify planned dates. Undo is paused.' : 'Couldn’t verify planned dates.')
+              : 'Undo is currently unavailable. Try reviewing the activity again.'}
           </Text>
-          {!unresolved ? <Button ref={retryButton} label="Retry planned dates" variant="ghost"
+          {!unresolved ? <Button ref={retryButton} label={datesUnavailable ? 'Retry planned dates' : 'Retry contribution review'} variant="ghost"
             onPress={() => { void retry(() => history.refetch()); }} /> : null}
         </View>
       ) : null}

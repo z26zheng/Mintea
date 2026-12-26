@@ -326,6 +326,7 @@ function screen(name, limitStore, platform = 'web') {
       };
     },
     setWidth(value) { width = value; },
+    invalidateSession() { viewer = null; },
     render(nextProfile = { isPending: true }, nextViewer = reader.id) {
       slot = 0;
       limitControls.clear();
@@ -476,6 +477,40 @@ test('Plan requires confirmation before turning off device storage for local goa
   assert.deepEqual(writes, [{ ...saved, remember: false }]);
   assert.match(view.render(verified), /Local plans stay in this session/);
   assert.equal(view.limitControls.has('Save on this device'), true);
+});
+
+test('device saving requires the originating sign-in both on press and when the queued operation starts', async () => {
+  for (const remember of [true, false]) {
+    for (const queued of [true, false]) {
+      const view = screen('plan', {}, 'ios');
+      const saved = { remember, goals: [{ id: 'local' }], scenarios: [{ id: 'scenario' }] };
+      const release = Promise.withResolvers();
+      const updates = [];
+      const workspace = {
+        data: saved, localGoals: saved.goals, canRemember: true, sync: { goals: [] },
+        update(change) {
+          const task = release.promise.then(() => { workspace.data = change(workspace.data); });
+          updates.push(task);
+          return task;
+        },
+      };
+      const verified = { isSuccess: true, data: reader };
+      view.setPlanningWorkspace(workspace);
+      view.render(verified);
+      if (remember) {
+        view.limitControls.get('Turn off device saving').onPress();
+        view.render(verified);
+      }
+      const press = view.limitControls.get(remember ? 'Remove device copies' : 'Save on this device').onPress;
+      if (!queued) view.invalidateSession();
+      press();
+      assert.equal(updates.length, queued ? 1 : 0);
+      if (queued) view.invalidateSession();
+      release.resolve();
+      if (queued) await assert.rejects(updates[0], /sign-in changed/);
+      assert.equal(workspace.data, saved);
+    }
+  }
 });
 
 test('a deferred device-copy removal preserves saving if local goals or kept scenarios changed after confirmation', async () => {

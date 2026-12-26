@@ -273,6 +273,27 @@ an equally good alternative. This keeps both charges available for review.
 Mintea keeps the stronger same-day match when the two differ in quality.
 [Statement import contract](../../supabase/migrations/20261224120000_bind_reviewed_bank_statement_imports.sql) · [Matching rules](../../supabase/migrations/20261225161000_reassign_manual_statement_matches.sql)
 
+### Review a Wallet selection on iPhone
+
+An optional iPhone build offers **Review Wallet activity** at the start
+of **Import transactions**. Choose up to 100 entries from one Wallet
+account. Mintea shows posted USD debits and credits separately. It uses
+the household time zone and shows the transaction date if it differs
+from the posting date. Pending and unsupported entries have separate counts.
+
+This is a temporary review. Mintea receives only the entries you choose.
+**Clear review**, leaving the screen, locking the app or putting it in the
+background clears the list. Mintea never sends this selection to a server,
+adds it to Activity or uses a generic Wallet credit to infer a refund.
+For a permanent Apple Card import, use the monthly file below.
+
+The [picker](https://developer.apple.com/documentation/financekitui/transactionpicker)
+is off by default. It requires an [opted-in iPhone build](../STORE_BUILDS.md#optional-wallet-transaction-picker)
+and validation with an eligible signed device. The separate
+[FinanceKit data access program](https://developer.apple.com/financekit/)
+requires Apple's approval before direct account access. Neither a local
+review nor a CSV import keeps a balance in sync.
+
 ### Apple Card monthly CSV
 
 The development build accepts a monthly export from Wallet. On iPhone,
@@ -891,7 +912,11 @@ OAuth support and operational status. An unnamed entry cannot confirm a
 match. A separate [fictional member check](../MX_INTEGRATION.md#check-an-authorized-fictional-member)
 counts the account types returned by one connected MX test institution.
 It requires a second opt-in and reports no names, balances or identifiers.
-Both checks have used simulated responses only. Verify individual account
+For a reviewed checking account, the [transaction check](../MX_INTEGRATION.md#check-transactions-on-one-approved-fictional-checking-account)
+verifies USD and the member and account details before and after the read.
+It counts posted, pending and unsupported activity over up to 31 transaction
+dates. A posting outside those dates is counted separately. The checks
+have used simulated responses only. Verify individual account
 types and coverage separately before recommending a route. The Integration
 catalog can omit institutions that appear in production.
 
