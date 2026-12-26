@@ -119,8 +119,11 @@ add it. [Guide calendar follow-up](../ASSISTED_BILLS.md#choose-a-calendar-follow
   of the window, even if that date can already be opened in the calendar.
 - **Find subscriptions.** Estimates open automatically while you have
   no subscriptions. After the first save, expand the estimate count to
-  see the remaining candidates in date order. Open recent charges before
-  choosing **Track as subscription**. Mintea rechecks the dates, account,
+  see the remaining candidates. A recently due estimate stays in this list for
+  up to 14 days as **Renewal unconfirmed** when Mintea has no confirmed matching payment.
+  Check the last posted charge and verify the renewal with your biller. The
+  subscription outlook uses saved schedules. Open recent charges before
+  choosing **Track as subscription**, which rechecks the dates, account,
   household, and supporting evidence before saving.
 - **Review the next 12 months.** The total uses scheduled dates, including
   moves and dates before a planned cancellation. It omits paid, skipped,
@@ -257,6 +260,11 @@ provider directory and a private request template. You can also open it
 in Help while signed out. Use the biller or app store on your receipt and
 ask for written confirmation of when access ends and any final charge.
 
+From a repeating payment estimate in **Subscriptions**, choose **Find
+cancellation steps** to see the last posted charge, choose the biller, and
+open its public guide or copy the request template. Tracking is optional
+when using these steps. The biller handles the cancellation.
+
 Expand an eligible tracked subscription in Upcoming, Calendar or Manage and
 open **Cancellation options**. Subscription Review offers the same flow.
 You can use the official guide or copy the private **Cancellation request
@@ -276,10 +284,14 @@ provider’s confirmation. If the schedule has no date, choose **Review
 cancellation again** and confirm the provider’s date before saving. If the
 check fails, retry the status check.
 
-If the provider confirmed one more payment, check that there is no
-existing bill for it. Choose **Review final charge** after recording
-the cancellation. Enter the confirmed amount and due date, then choose
-**Save bill**. For example, if access ends on January 15 but one last
+If the provider confirmed one more payment, choose **Review final charge**
+after recording the cancellation. Mintea looks for the bill saved from
+this cancellation, including a bill you renamed. If found, **Edit saved
+final charge** opens that bill. If the check fails, retry or choose **Done**.
+
+A new draft opens only when the check finds no linked charge. Check for a
+bill you may have entered separately. Enter the confirmed amount and due
+date and choose **Save bill**. For example, if access ends on January 15 but one last
 payment is due January 20, the forecast can include that one payment
 without bringing back future renewals. The form starts with the
 subscription name and currency and leaves the amount and date blank.
@@ -287,15 +299,26 @@ The due date must be on or after cancellation. Mintea verifies the current
 subscription revision, cancellation date, and account access when saving
 the one-time bill. If the schedule or access changed, reopen the current
 cancellation to review the charge. Each subscription and cancellation date
-can have one saved final charge at a time. If it already exists, find it in
-Manage.
+can have one saved final charge at a time. If another session saved it
+while you were entering the charge, choose **Find saved final charge**.
+The [lookup](../../supabase/migrations/20261226083000_read_final_bill_charge.sql)
+checks the current reader, membership, cancellation and account access.
+It never infers a match from the amount or the provider’s name.
 
 **Back to cancellation** returns to the confirmation. **Done** closes
 it without adding a charge. You can add a one-time bill later. If Mintea
 has a previous unconfirmed save, open **Add bill** and check that attempt
-first. The check looks up the saved bill by its request ID before any retry.
-A saved final charge is a separate bill. Review it in Manage if
-the provider later changes the cancellation.
+first. **Check latest** uses the original request ID, even after a
+restart. If the account became private or the check fails, the save
+stays unconfirmed. Check access, refresh Bills and try the check again.
+If someone deleted the saved bill, review the cancellation again before
+adding a replacement. Mintea never reuses the deleted bill’s request.
+A saved final charge stays a one-time bill. Edit it from **Manage** or
+the original cancellation. You can change its name, amount, payment
+account or date. The due date and calendar moves must stay on or after
+the original cancellation date. If the provider changes the cancellation,
+check the separate bill in **Manage**. Mintea keeps the original cutoff
+and asks you to correct an invalid older schedule when you edit it.
 
 With complete payment history, Review can show eligible posted debits
 dated on or after the effective cancellation date and near a canceled
@@ -509,6 +532,9 @@ An interrupted submission can be checked and retried under the same
 request ID. Changing an unavailable provider requires a fresh review and
 permission. Staff record provider contact on the current assignment before
 sharing a quote. An expired assignment or offer blocks publication.
+If a reply is lost and the assignment is gone, the desk can check an exact
+publication without resending the result. The check returns a confirmation
+only to the on-duty author while the owner’s permission is still valid.
 [Assisted bills](../ASSISTED_BILLS.md)
 
 ## Planned

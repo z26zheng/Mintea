@@ -23,7 +23,7 @@ import { useIsFocused, useLocalSearchParams, useNavigation, useRoute } from 'exp
 import { randomUUID } from 'expo-crypto';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { onlineManager, skipToken, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { hashKey, onlineManager, skipToken, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   accountGroupKey,
   accountsQuery,
@@ -48,6 +48,7 @@ import {
   merchantsQuery,
   parseManualAccountAmount,
   profileQuery,
+  queryKeys,
   readActivitySearchSettings,
   resolveRange,
   reviewBulkMerchantSelection,
@@ -141,6 +142,7 @@ type LinkedFilters = {
 };
 type AccountActivity = { id: string; close: () => void; back: () => void };
 type Selection = { scope: ActivityScope; key: string; pages: TransactionPage[]; ids: Set<string> };
+type ResultFocusRequest = { key: string; scope: ActivityScope };
 type CategoryCheck = { kind: 'check'; action: 'categorize'; requestId: string; skipped: number; scope: ActivityScope };
 type Notice = { message: string; error?: boolean; refresh?: boolean; categoryCheck?: CategoryCheck; scope?: ActivityScope };
 type BulkRequest = CategoryCheck | { kind: 'apply'; operation: LedgerBulkOperation } | { kind: 'undo'; action: LedgerBulkOperation['action']; undoId: string };
@@ -333,7 +335,8 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
   const workspaceView = useRef<NativeView>(null);
   const ledgerView = useRef<NativeView>(null);
   const [resultHeading, setResultHeading] = useState<Text | null>(null);
-  const [nativeResultFocus, setNativeResultFocus] = useState<{ search: string } | null>(null);
+  const [nativeResultFocus, setNativeResultFocus] = useState<ResultFocusRequest | null>(null);
+  const latestNativeResultFocus = useRef<ResultFocusRequest | null>(null);
   const [contentSize, setContentSize] = useState({ width: 0, height: 0 });
   const [resultSize, setResultSize] = useState<{ key: string; date?: number; row?: number }>();
   const webViewport = useWebVisualViewport(Platform.OS === 'web' && isCompact && focused);
@@ -502,7 +505,18 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
     setShowFilters(false);
     searchField.current?.blur();
     if (Platform.OS === 'web') ledgerView.current?.focus();
-    else setNativeResultFocus({ search: input.trim() });
+    else if (activityScope) {
+      const submittedSearch = input.trim();
+      // The text can still be debouncing. A changed search leaves the saved search.
+      const submittedFilters = {
+        ...filters,
+        search: submittedSearch || undefined,
+        savedActivitySearch: submittedSearch === search ? filters.savedActivitySearch : undefined,
+      };
+      const request = { key: hashKey([linkedKey, queryKeys.transactions(submittedFilters)]), scope: activityScope };
+      latestNativeResultFocus.current = request;
+      setNativeResultFocus(request);
+    }
   }
 
   function clearSearch() {
@@ -844,6 +858,7 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
   };
 
   const query = transactionsQuery(client, filters);
+  const resultFocusKey = nativeResultFocus ? hashKey([linkedKey, query.queryKey]) : undefined;
   const activityQueryEnabled = accountActivityReady && !invalidLink && !linkPending && !waitsForCalendar;
   const page = useInfiniteQuery({
     ...query,
@@ -1752,25 +1767,41 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
   }, [accountActivityReady, controlsHeight, editingSearch, focused, showFilters]);
 
   useLayoutEffect(() => {
-    if (!nativeResultFocus) return;
-    if (!accountActivityReady || !focused || showFilters || nativeResultFocus.search !== searchInput.trim()) {
+    const request = nativeResultFocus;
+    if (!request || latestNativeResultFocus.current !== request) return;
+    const finish = () => {
+      if (latestNativeResultFocus.current !== request) return;
+      latestNativeResultFocus.current = null;
       setNativeResultFocus(null);
+    };
+    const accessIsCurrent = () => {
+      const scope = currentActivityScope.current;
+      return sceneConnected.current && scope !== null && sameActivityScope(request.scope, scope) &&
+        isCurrentSession() && activityAccessIsCurrent();
+    };
+    if (!activityQueryEnabled || !focused || showFilters || request.key !== resultFocusKey ||
+        searchInput.trim() !== search || !accessIsCurrent()) {
+      finish();
       return;
     }
     // The current section can unmount while a submitted search loads. Use
     // the heading from the committed rows or the settled empty result.
     if (updatingLedger || page.isPlaceholderData) return;
     if (!queryResult || (!firstSection && (offline || page.isError))) {
-      setNativeResultFocus(null);
+      finish();
       return;
     }
     if (!resultHeading) return;
     const frame = requestAnimationFrame(() => {
-      if (activityAccessIsCurrent()) AccessibilityInfo.sendAccessibilityEvent(resultHeading, 'focus');
-      setNativeResultFocus(current => current === nativeResultFocus ? null : current);
+      if (latestNativeResultFocus.current === request && latestSearchInput.current.trim() === search && accessIsCurrent()) {
+        AccessibilityInfo.sendAccessibilityEvent(resultHeading, 'focus');
+      }
+      finish();
     });
     return () => cancelAnimationFrame(frame);
-  }, [accountActivityReady, firstSection, focused, nativeResultFocus, offline, page.isError, page.isPlaceholderData, queryResult, resultHeading, searchInput, showFilters, updatingLedger]);
+  }, [access?.revision, access?.status, activityQueryEnabled, firstSection, focused, isCurrentSession, nativeResultFocus,
+    offline, page.isError, page.isPlaceholderData, queryResult, resultFocusKey, resultHeading, search, searchInput,
+    sessionScope, showFilters, updatingLedger, workspace]);
 
   const accountHeader = accountActivity ? <ModalHeader title="Account activity" titleRef={heading}
     subtitle={accountActivityLabel} backLabel={accountActivityReady ? 'Back to account' : undefined}

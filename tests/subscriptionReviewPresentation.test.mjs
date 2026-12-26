@@ -405,11 +405,17 @@ test('the shortcut heading targets both the empty setup and the active list and 
 });
 
 test('the cancellation entry shows the empty state before estimated payments', () => {
-  const estimates = { bills: [{ id: 'source', name: 'Gym' }], actions: {}, onTrackSubscription() {} };
+  const estimate = { id: 'source', name: 'Gym', nextDate: '2026-12-20' };
+  const estimates = { bills: [estimate], actions: {}, onTrackSubscription() {}, onCancelEstimate() {} };
   const cancellation = reviewer({ browseActive: true });
   const empty = cancellation.render({ firstVisit: true, savings: { savingsFocused: true, savingsReady: true, estimates } });
   assert.match(empty.text, /No subscriptions tracked.*Manage existing bills.*1 repeating payment/);
+  assert.match(empty.text, /Open a repeating payment below to review cancellation steps/);
   assert.doesNotMatch(empty.text, /Open a subscription for cancellation options/);
+  assert.equal(empty.find('Pressable').accessibilityLabel, 'Review 1 repeating payment. 1 renewal has no confirmed payment.');
+  assert.deepEqual(empty.find('BillScheduleRows').bills, [estimate]);
+  assert.equal(empty.find('BillScheduleRows').today, TODAY);
+  assert.equal(empty.find('BillScheduleRows').onCancelEstimate, estimates.onCancelEstimate);
   const ended = cancellation.render({ ended: true, value: bill({ ended: true }) });
   assert.match(ended.text, /No active subscriptions.*Next 12 months/);
   assert.equal(ended.find('SegmentedControl').value, 'active');

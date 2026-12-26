@@ -1871,7 +1871,11 @@ test('a duplicate date can open the exact saved score from outside the visible h
   assert.deepEqual(screen.writes, []);
 
   await screen.press('Button', 'Back to draft');
-  assert.equal(screen.query('Field', 'Credit score').value, '740');
+  const draftScore = screen.query('Field', 'Credit score');
+  assert.equal(draftScore.value, '740');
+  assert.equal(screen.query('BudgetDialog', undefined).focusTarget, draftScore.ref);
+  assert.ok(screen.query('Text', 'Review your draft before saving.'));
+  assert.deepEqual(screen.writes, []);
   await screen.press('Button', 'Save score');
   await screen.press('Button', 'Edit saved score');
   assert.equal(screen.query('Field', 'Credit score').value, '740');

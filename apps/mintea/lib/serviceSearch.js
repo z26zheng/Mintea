@@ -16,7 +16,9 @@ const negotiateBill = { topic: 'negotiate-bills', command: 'bill-negotiation' };
 function serviceSearch(text) {
   const phrase = text.split(' ').filter((word) => !filler.has(word)).join(' ');
   if (/^(?:(?:add|edit|log|record) )?(?:(?:credit )?report )?review dates?$/.test(phrase)) return journal;
-  if (/^dispute (?:(?:debit |credit )?card )?(?:charge|payment|transaction)$/.test(phrase)) return charge;
+  if (/^dispute (?:(?:debit |credit )?card )?(?:charge|payment|transaction)$/.test(phrase) ||
+      /^(?:debit |credit )?card (?:(?:charge|payment|transaction) )?dispute$/.test(phrase) ||
+      /^dispute (?:charge|payment|transaction) (?:debit |credit )?card$/.test(phrase)) return charge;
   if (/^dispute (?:errors? )?credit reports?(?: errors?)?$/.test(phrase) ||
       /^(?:credit )?fraud alerts?$/.test(phrase) ||
       /^(?:freeze|unfreeze) credit(?: report)?$/.test(phrase) ||

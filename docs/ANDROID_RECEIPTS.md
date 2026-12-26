@@ -166,6 +166,16 @@ The draft held $3.49, $4.75 and $2.25 in the three price fields. This check
 used local storage metadata and a test HTTP endpoint. It did not upload to
 a hosted bucket or commit a split.
 
+At `89ac1b18`, an Android 16 emulator opened a fictional PNG through
+the system file picker in a locally signed Release build. During price
+recognition the test server refused requests. It saw zero upload attempts.
+The reader selected apples ($3.49), oat milk ($4.75) and bread ($2.25).
+Tax and the $11.32 total stayed outside the items. The server committed
+the first explicit save and replaced its response with an HTTP 503. A
+second **Save receipt** reused the same request. One available receipt
+and one matching object remained. This test ran the receipt handler with
+local Auth and Storage substitutes. It did not change the device radios.
+
 The earlier `196755fb` run passed ten tests. The `f013fd17` run passed
 seven tests, four for OCR and three for PDF.
 A PDF preview does not scan for item prices.

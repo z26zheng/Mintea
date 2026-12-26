@@ -8,9 +8,9 @@ its current state. The owner authorizes the [upgrade or retry](#start-the-initia
 after checking recovery. Normal main deployments resume automatically while
 the backend records a published revision.
 Vercel’s Git build can start before GitHub Actions finishes.
-The current candidate requires contract `20261226075000` and the exact build
-revision on the schema and Edge Functions. A clean database has 263 migration
-records. A project with the [Family preview](#family-preview-history) has 266.
+The current candidate requires contract `20261226102500` and the exact build
+revision on the schema and Edge Functions. A clean database has 266 migration
+records. A project with the [Family preview](#family-preview-history) has 269.
 
 ## Backend deployment credentials
 
@@ -191,14 +191,20 @@ catalog before and after the upgrade.
 
 For the encrypted restore rehearsal, also set
 `MINTEA_LOCAL_LEGACY_FAMILY_SNAPSHOT_QA=1` and install matching `pg_dump`
-and `pg_restore` beside `psql`. The rehearsal snapshots the 22-version
-fictional fixture and rejects a modified archive before restore. A separate
-temporary cluster on its own private Unix socket receives explicitly
-created fixture roles and memberships before restoring the original archive.
-The rehearsal verifies restored rows, the owner's Auth identity link, owner
-and Family access, and denial for an unrelated reader. It then upgrades the
-restored database to 266 records and discards both clusters, the archive and
-the encryption key. Verify the hosted recovery point separately.
+and `pg_restore` beside `psql`. The test captures the 22-version fictional
+database and a private file, then changes a transaction and adds a second
+file. A separate cluster with its own private Unix socket and fixture roles
+restores both captures. The first copy must fail verification against the
+final state. The checks also reject a modified archive, a missing or
+corrupt file and a revoked Storage grant.
+
+The final restore checks the owner's Auth identity link, owner and Family
+visibility, denial for an unrelated reader and the bytes behind the Storage
+metadata. The upgrade to 269 records must preserve the original migration
+versions, names and SQL. Each fixture migration uses one statement array
+entry containing the full SQL file. Use the CLI rehearsal to check its own
+statement splitting. The test discards both clusters, files, archives and
+key. Verify hosted Auth, Storage and coverage of writes separately.
 
 ## What runs on main
 
@@ -487,10 +493,34 @@ the encryption key. Verify the hosted recovery point separately.
    one fewer recorded deposit, unchanged decision rows and the same next
    due date. The activity must retain both entries and the duplicate
    check must find the first. Verify that deposits made before this
-   migration stay ineligible for planned Undo. Restore a reader that
-   includes reversed amounts and check that the release guard rejects
-   it before publishing an incorrect budget total.
-   Require `20261226075000` and a cleared deployment revision before
+   migration stay ineligible for planned Undo. Run the reader drift check
+   **only in a disposable local database**. Inside a transaction, substitute
+   a reader that includes reversed amounts, verify the guard rejects it,
+   then roll back. Keep the verified reader on the release target.
+   After `20261226075000`, apply the
+   [final charge lookup](../supabase/migrations/20261226083000_read_final_bill_charge.sql).
+   Verify a missing result, a committed bill after a lost reply, a duplicate
+   attempt and removal. Change the subscription revision, reader and account
+   visibility separately. Each stale review must fail without exposing the
+   saved bill. Try to change the bill to a recurring charge or move it
+   before the cancellation date. Both edits must fail. Rename the bill
+   and move it to the cancellation date, then retry the original request.
+   The deployment check verifies the reader, writer, membership helper,
+   private receipts, single-charge index, date column and three triggers.
+   After `20261226083000`, apply the
+   [unresolved savings transfer read](../supabase/migrations/20261226101000_automated_savings_attention.sql).
+   Verify an unresolved transfer on a revoked schedule still appears on the
+   goal and in Transfer activity after more than 20 later skips. Confirm the
+   read requires the owner, current workspace and financial MFA, and the
+   summary exposes the date, amount, status, review flag and the original
+   account name only when that account remains visible to its owner.
+   After `20261226101000`, apply the
+   [staff publication check](../supabase/migrations/20261226102500_check_assisted_bill_publication.sql).
+   Drop the response to a staff offer and verify the submitting worker can
+   confirm the exact result after the assignment disappears. Another worker,
+   a changed offer, a closed request or expired permission must yield no
+   confirmation. An ended shift must deny the check.
+   Require `20261226102500` and a cleared deployment revision before
    deploying workers. Check the authenticated transaction read, hide
    and Undo operations and the purchase-only APIs for installed clients.
    Confirm that private receipt metadata stays inaccessible. Check that an imported refund and a
@@ -701,7 +731,7 @@ the encryption key. Verify the hosted recovery point separately.
    The readiness probe checks the anonymous version RPC before and after
    15 Edge preflights, including
    `simplefin-connect`. Each result must equal
-   `20261226075000@<full commit SHA>` for the exact build.
+   `20261226102500@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait
@@ -733,9 +763,11 @@ The check reads the pages anonymously on `mintea-ai.app` and
 `mintea-seven.vercel.app`. Each page must serve the selected revision directly.
 Sign-in, recovery, Family and bank return paths require `Cache-Control: no-store`
 and `Referrer-Policy: no-referrer`. The probe requests Home with each of
-`code`, `error`, `error_code` and `error_description` separately. It uses
-fictional query values, verifies each response against the Home entry
-and checks the same privacy headers. The standalone command checks the
+`code`, `error`, `error_code`, `error_description`, `access_token`, `refresh_token`,
+`provider_token` and `provider_refresh_token` separately. It uses fictional query values
+and checks the same privacy headers. Without a build manifest, each return
+must match the public metadata and fallback content at the bare Home URL
+on that host. The standalone command checks the
 scripts against their declared integrity values and confirms the stylesheets load.
 CI also compares the script and stylesheet paths, full file digests and
 public page content with the verified build. If
@@ -745,13 +777,21 @@ require separate verification.
 
 ## Rehearsal and verification
 
-The latest local rehearsal applied 263 migrations on a clean database.
+The latest local rehearsal applied 266 migrations on a clean database.
 The encrypted restore test recovered a fictional 22-record Family installation
-and upgraded it to 266 records. All 32 PostgreSQL and PostgREST ledger
+in a separate cluster and upgraded it to 269 records. All 32 PostgreSQL and PostgREST ledger
 checks passed. The cases include provider approval expiring under lock,
-a stale duplicate check and concurrent attempts to undo one scheduled
+a final charge checked and renamed in another session, rejected recurring
+or pre-cancellation edits, a stale duplicate check and concurrent attempts to undo one scheduled
 deposit after a lost reply. The deletion suite verified six scenarios.
 These checks leave the hosted database unchanged.
+
+The December 26 [hosted preflight](https://github.com/z26zheng/Mintea/actions/runs/51937499950)
+found 22 migration records through `20260809000600`, including the three
+historical Family versions. No completed managed backup was reported.
+A separate [main run](https://github.com/z26zheng/Mintea/actions/runs/51940143148)
+also completed read-only checks. Verify a hosted recovery point, a restore
+and coverage of writes made after that snapshot before starting the upgrade.
 
 On December 26 a disposable PostgreSQL 17.12 instance with the 22-record
 Family preview history passed the dry run and a full push using Supabase
@@ -1395,8 +1435,7 @@ The `store-site` check probes account callback, recovery and email-change
 URLs using fixed fictional parameters. With `--revision` it checks the
 active app scripts on every page, including legacy returns. The combined
 store submission command always supplies the approved revision. It also checks each legacy Home
-query marker (`code`, `error`, `error_code`, and `error_description`)
-independently. Ordinary Home requests keep their existing policy.
+query marker independently, including access, refresh and provider tokens. Ordinary Home requests keep their existing policy.
 For `https://mintea-ai.app`, the check probes account returns on both the
 configured site and `https://mintea-seven.vercel.app`. Both hosts must serve
 the return pages directly with the privacy headers and usable app assets

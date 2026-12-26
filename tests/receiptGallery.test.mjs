@@ -8,17 +8,21 @@ import { withQueryDeadline, withRequestDeadline } from '../apps/mintea/lib/reque
 import { ReceiptCameraPermissionError } from '../apps/mintea/lib/receiptCameraAccess.ts';
 import { EdgeFunctionResponseError, invokeFunction } from '../packages/core/src/db/client.ts';
 import * as receiptCalculations from '../packages/core/src/domain/splits.ts';
+import * as modalRouteFocus from '../apps/mintea/lib/modalRouteFocus.ts';
+import { keyboardFocus } from './support/keyboardFocus.mjs';
 
-function loadComponent(name, modules, exportName = name) {
+function loadComponent(name, modules, exportName = name, {
+  document, requestFrame = (callback) => { callback(); return 1; }, cancelFrame = () => {},
+} = {}) {
   const file = new URL(`../apps/mintea/components/${name}.tsx`, import.meta.url);
   const { outputText } = ts.transpileModule(readFileSync(file, 'utf8'), {
     fileName: file.pathname, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
   });
   const exports = {};
-  new Function('require', 'exports', 'requestAnimationFrame', 'cancelAnimationFrame', outputText)((specifier) => {
+  new Function('require', 'exports', 'requestAnimationFrame', 'cancelAnimationFrame', 'document', outputText)((specifier) => {
     assert.ok(Object.hasOwn(modules, specifier), specifier);
     return modules[specifier];
-  }, exports, (callback) => { callback(); return 1; }, () => {});
+  }, exports, requestFrame, cancelFrame, document);
   return exports[exportName];
 }
 
@@ -49,9 +53,11 @@ function entryControl(elements) {
   })?.props.children.props.label;
 }
 
-function gallery({ initiallyAdding = false, read, chooseFile, prepare = async () => ({}), download, remove, list,
+function gallery({ initiallyAdding = false, read, chooseFile, prepare = async () => ({}), download, remove, list, document,
   ownsReceipt = true, platform = 'ios', items = [], openSettings = async () => {}, protection, uploadFile } = {}) {
   const state = [];
+  const frames = new Map();
+  let frameId = 0;
   const mutations = [];
   const calls = [];
   const pending = new Map();
@@ -201,6 +207,7 @@ function gallery({ initiallyAdding = false, read, chooseFile, prepare = async ()
     '../lib/requestDeadline': { withQueryDeadline, withRequestDeadline },
     '../lib/deviceLock': { ProtectOlderAndroid: 'ProtectOlderAndroid' },
     '../lib/accountAccessBoundary': { useAccountAccess: () => ({ ...access, monitor }) },
+    '../lib/modalRouteFocus': modalRouteFocus,
     '../lib/receiptFile': { canCaptureReceipt: true, pickReceiptFile: chooseFile ?? (async () => chosen), prepareReceiptView: prepare,
       saveReceiptFile: async (name, _file, type, isCurrent) => { if (isCurrent()) calls.push(['save', name, type]); } },
     '../lib/receiptScan': {
@@ -215,7 +222,11 @@ function gallery({ initiallyAdding = false, read, chooseFile, prepare = async ()
     './ReceiptPasteReview': { ReceiptPasteReview: 'ReceiptPasteReview' },
     './ui': { Button: 'Button', ErrorNotice: 'ErrorNotice', Field: 'Field' },
   };
-  const renderReceipt = loadComponent('TransactionReceipt', modules);
+  const renderReceipt = loadComponent('TransactionReceipt', modules, 'TransactionReceipt', document ? {
+    document,
+    requestFrame(callback) { frames.set(++frameId, callback); return frameId; },
+    cancelFrame(id) { frames.delete(id); },
+  } : undefined);
   const TransactionReceipt = (props) => renderReceipt({ ...props, transactionId });
 
   return {
@@ -223,6 +234,9 @@ function gallery({ initiallyAdding = false, read, chooseFile, prepare = async ()
     get closed() { return closed; },
     replaceSession() { sessionScope = {}; },
     replaceTransaction() { transactionId = 'other-transaction'; },
+    paint() {
+      for (const [id, callback] of [...frames]) { frames.delete(id); callback(); }
+    },
     changeAccess(patch) { Object.assign(access, patch); accessListeners.forEach((listener) => listener()); },
     connect() { online = true; Object.assign(query, { isPending: false, isPaused: false, isSuccess: true, data: items }); },
     disconnect() { online = false; },
@@ -1608,6 +1622,44 @@ test('while preparing a receipt the only body action cancels without uploading o
     assert.equal(restored('Button', label).disabled, false);
     assert.equal(restored('Button', 'Save receipt'), undefined);
     assert.equal(view.calls.some(([action]) => action === 'upload'), false);
+  }
+});
+
+test('web receipt preparation and cancellation recover focus only when it was lost', async () => {
+  for (const outcome of ['cancel', 'selected', 'moved']) {
+    const { document, Control } = keyboardFocus();
+    const choice = Promise.withResolvers();
+    const view = gallery({ platform: 'web', initiallyAdding: true, document, chooseFile: () => choice.promise });
+    view.connect();
+    const controls = view.render();
+    const picker = controls('Button', 'Choose a file');
+    const heading = new Control();
+    controls('LedgerActionDialog').titleRef.current = heading;
+    picker.ref.current = new Control();
+    picker.ref.current.focus();
+    picker.onPress();
+
+    const preparing = view.render();
+    picker.ref.current = null;
+    const cancel = preparing('Button', 'Cancel selection');
+    const cancelControl = new Control();
+    cancel.ref.current = cancelControl;
+    const elsewhere = new Control();
+    document.activeElement = outcome === 'moved' ? elsewhere : document.body;
+    view.paint();
+    assert.equal(document.activeElement, outcome === 'moved' ? elsewhere : cancelControl);
+
+    if (outcome !== 'selected') cancel.onPress();
+    choice.resolve(view.chosen);
+    await flush();
+    const resumed = view.render();
+    cancel.ref.current = null;
+    const newPicker = new Control();
+    const resumedPicker = resumed('Button', 'Choose a file');
+    if (resumedPicker) resumedPicker.ref.current = newPicker;
+    if (outcome !== 'moved') document.activeElement = document.body;
+    view.paint();
+    assert.equal(document.activeElement, outcome === 'cancel' ? newPicker : outcome === 'selected' ? heading : elsewhere);
   }
 });
 

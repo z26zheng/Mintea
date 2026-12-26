@@ -17,17 +17,18 @@ import type { CreditManualDraft, ScoreFields } from './creditDraft';
 type Dialog = { action: 'edit'; original: ScoreEntry | null; fields?: ScoreFields } | { action: 'remove'; original: ScoreEntry } | { action: 'export' };
 type ScoreRecovery = ScoreRecheck
   | { kind: 'check'; change: ScoreChange; error: string }
-  | { kind: 'duplicate'; entry: ScoreEntry; input: ScoreInput; refreshed?: boolean };
+  | { kind: 'duplicate'; entry: ScoreEntry; input: ScoreInput; refreshed?: boolean }
+  | { kind: 'ready'; focusDraft: true };
 type History = ReturnType<typeof creditHistories>[number];
 const bureauChoices = creditBureaus.map(id => ({ id, name: id }));
 const modelChoices = (Object.keys(creditModels) as CreditModel[]).map(id => ({ id, name: creditModels[id] }));
 
-function ScoreForm({ journal, original, initial, change, save, busy, close, recovery, recoveryText, recoveryKind, blocked, finished, today }: {
+function ScoreForm({ journal, original, initial, change, save, busy, close, recovery, recoveryText, recoveryKind, focusDraft, blocked, finished, today }: {
   journal: CreditJournal; original: ScoreEntry | null;
   initial?: ScoreFields; change: (fields: ScoreFields) => void;
   save: (value: ScoreInput) => void; busy: boolean; close: () => void;
   recovery: ReactNode; recoveryText: RefObject<Text | null>; recoveryKind: ScoreRecovery['kind'] | undefined;
-  blocked: boolean; finished: boolean; today?: string;
+  focusDraft: boolean; blocked: boolean; finished: boolean; today?: string;
 }) {
   const [fields, setFields] = useState<ScoreFields>(initial ?? {
     bureau: original?.bureau ?? null, model: original?.model ?? null, date: original?.asOf ?? '', score: original ? String(original.score) : '',
@@ -66,7 +67,7 @@ function ScoreForm({ journal, original, initial, change, save, busy, close, reco
   };
   return (
     <BudgetDialog title={comparing ? 'Review saved score' : original ? 'Edit score' : 'Add a score'} close={close} busy={busy}
-      focusKey={recoveryKind} focusTarget={recoveryKind ? recoveryText : value}>
+      focusKey={recoveryKind} focusTarget={!recoveryKind || focusDraft ? value : recoveryText}>
       {!comparing ? <>
         <Text className={detail}>Copy a score you already have from a lender or bureau. Use the model and date shown with it. Only you can see this history.</Text>
         <Field label="Credit score" ref={value} value={score} onChangeText={(score) => edit({ score })} editable={!readOnly} inputMode="numeric"
@@ -325,7 +326,7 @@ export function CreditScores({ journal, busy, commit, download, checkLatest, nav
   const recoveryNotice = <>
     {recovery ? <ScoreRecoveryNotice recovery={recovery} removing={dialog?.action === 'remove'}
       textRef={recoveryText} busy={busy} actionsPaused={actionsPaused} check={() => void check()} review={review}
-      editSaved={editSavedScore} backToDraft={() => setRecovery({ kind: 'ready' })} /> : null}
+      editSaved={editSavedScore} backToDraft={() => setRecovery({ kind: 'ready', focusDraft: true })} /> : null}
     {refreshNeeded && recovery?.kind !== 'check' && !finished ? <CreditRefreshNotice {...refreshNeeded} /> : null}
   </>;
   return (
@@ -385,7 +386,8 @@ export function CreditScores({ journal, busy, commit, download, checkLatest, nav
           change={(fields) => rememberDraft?.({ kind: 'score', fields, original: dialog.original && {
             id: dialog.original.id, revision: dialog.original.revision,
           } })}
-          recovery={recoveryNotice} recoveryText={recoveryText} recoveryKind={recovery?.kind} blocked={blocked || !!refreshNeeded} finished={finished}
+          recovery={recoveryNotice} recoveryText={recoveryText} recoveryKind={recovery?.kind}
+          focusDraft={recovery?.kind === 'ready' && 'focusDraft' in recovery} blocked={blocked || !!refreshNeeded} finished={finished}
           save={input => void apply({ action: 'save', input, original: dialog.original })} />
       ) : dialog ? (
         <BudgetDialog title={dialog.action === 'remove' ? finished ? 'Score removal status' : 'Remove this score?' : 'Export a private copy?'} close={close} busy={busy}

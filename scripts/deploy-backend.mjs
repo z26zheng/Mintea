@@ -247,9 +247,18 @@ const subscriptionPriceDigest = migrationDigest(renewalMigration, 'record_manual
 const receiptUploadDigest = migrationDigest('20261225165000_signal_retired_receipt_upload.sql', 'reserve_transaction_receipt_upload_v2');
 const receiptRetirementDigest = migrationDigest('20261221012610_bind_receipt_upload_requests.sql', 'retire_receipt_upload_request');
 const finalChargeDigest = migrationDigest('20261225235000_review_final_bill_charge.sql', 'save_reviewed_final_bill_charge');
+const finalChargeReadMigration = '20261226083000_read_final_bill_charge.sql';
+const finalChargeReadDigest = migrationDigest(finalChargeReadMigration, 'read_reviewed_final_bill_charge');
+const finalChargeRequestDigest = migrationDigest(finalChargeReadMigration, 'check_reviewed_final_bill_charge_request');
+const billMemberDigest = migrationDigest('20261221032000_review_family_bill_sharing.sql', 'family_bill_member');
 const statementDigest = migrationDigest('20261225231000_review_apple_card_statements.sql', 'import_reviewed_bank_statement');
 const savingsReviewQueueDigest = migrationDigest('20261222121000_automated_savings_recovery.sql', 'automated_savings_review_queue');
 const savingsReviewPageDigest = migrationDigest('20261226011000_page_sandbox_savings_recovery_queue.sql', 'automated_savings_review_queue_page');
+const savingsReadDigests = [
+  '20261226101000_automated_savings_attention.sql',
+  '20261222110200_verified_savings_sandbox_enrollment.sql',
+  '20261222110000_automated_savings_rules.sql',
+].map((migration) => migrationDigest(migration, 'read_automated_savings'));
 const environmentMergeMigration = '20261226013500_guard_cross_environment_account_merges.sql';
 const connectionEnvironmentDigest = migrationDigest(environmentMergeMigration, 'get_visible_bank_connections_with_environment');
 const accountMergePreviewDigest = migrationDigest(environmentMergeMigration, 'account_merge_preview');
@@ -271,8 +280,11 @@ const csvDigest = migrationDigest('20261225080000_review_camt_bank_statement_imp
 const balanceHistoryExportDigest = migrationDigest('20261225081500_verify_balance_history_export.sql', 'verify_balance_history_export');
 const manualCorrection = '20261224060000_reverse_private_goal_contribution.sql';
 const plannedCorrection = '20261226075000_reverse_planned_savings_contribution.sql';
+const recurringSavingsMigration = '20261221015400_private_recurring_savings_contributions.sql';
+const savingsMonthDate = 'public.savings_contribution_month_date(date,date)';
+const savingsCanReverse = 'public.savings_contribution_can_reverse(public.savings_goals,public.savings_goal_contributions)';
 const savingsPlanDigest = migrationDigest('20261225082000_preserve_due_savings_contributions.sql', 'save_savings_contribution_plan');
-const savingsPlanLockDigest = migrationDigest('20261221015400_private_recurring_savings_contributions.sql', 'lock_savings_contribution_plan_goal');
+const savingsPlanLockDigest = migrationDigest(recurringSavingsMigration, 'lock_savings_contribution_plan_goal');
 const scopedSavingsGoalMigration = '20261225083000_scope_private_savings_goal_edits.sql';
 const legacySavingsGoalMigration = '20261221000400_private_savings_goals.sql';
 const financialMfaMigration = '20261221002900_financial_mfa_gate.sql';
@@ -616,31 +628,34 @@ export const releasedSchemaSql = `
           's', 'record'::regtype,
           array['i', 'i', 'i', 'i', 't', 't', 't', 't', 't', 't']::"char"[],
           array['uuid', 'uuid', 'bigint', 'timestamptz', 'timestamptz', 'boolean']::regtype[],
-          '${migrationDigest(manualCorrection, 'list_savings_contribution_activity')}', true),
+          '${migrationDigest(manualCorrection, 'list_savings_contribution_activity')}', true, false),
         ('public.list_savings_contributions(uuid,uuid,integer,uuid)',
           array['p_household_id', 'p_after_id', 'p_limit', 'p_goal_id', 'id', 'goal_id', 'amount_cents', 'created_at'],
           's', 'record'::regtype, '{i,i,i,i,t,t,t,t}'::"char"[],
           array['uuid', 'uuid', 'bigint', 'timestamptz']::regtype[],
-          '${migrationDigest(manualCorrection, 'list_savings_contributions')}', true),
+          '${migrationDigest(manualCorrection, 'list_savings_contributions')}', true, false),
         ('public.reverse_reviewed_savings_contribution(uuid,uuid,integer,uuid,bigint)',
           array['p_household_id', 'p_goal_id', 'p_revision', 'p_contribution_id', 'p_amount_cents'],
-          'v', 'boolean'::regtype, null, null, '${migrationDigest(manualCorrection, 'reverse_reviewed_savings_contribution')}', true),
+          'v', 'boolean'::regtype, null, null, '${migrationDigest(manualCorrection, 'reverse_reviewed_savings_contribution')}', true, false),
         ('public.read_savings_contribution_plan(uuid,uuid,integer)',
           array['p_household_id', 'p_goal_id', 'p_revision', 'id', 'cadence', 'amount_cents', 'first_due_on', 'next_due_on',
             'reporting_date', 'last_resolved_on', 'due_count', 'recorded_count', 'linked'],
           's', 'record'::regtype, '{i,i,i,t,t,t,t,t,t,t,t,t,t}'::"char"[],
           array['uuid', 'text', 'bigint', 'date', 'date', 'date', 'date', 'integer', 'integer', 'boolean']::regtype[],
-          '${migrationDigest(plannedCorrection, 'read_savings_contribution_plan')}', true),
+          '${migrationDigest(plannedCorrection, 'read_savings_contribution_plan')}', true, false),
         ('public.resolve_savings_contribution_plan_occurrence(uuid,uuid,integer,uuid,date,bigint,boolean)',
           array['p_household_id', 'p_goal_id', 'p_revision', 'p_plan_id', 'p_due_on', 'p_amount_cents', 'p_record'],
-          'v', 'boolean'::regtype, null, null, '${migrationDigest(plannedCorrection, 'resolve_savings_contribution_plan_occurrence')}', true),
-        ('public.savings_contribution_can_reverse(public.savings_goals,public.savings_goal_contributions)',
+          'v', 'boolean'::regtype, null, null, '${migrationDigest(plannedCorrection, 'resolve_savings_contribution_plan_occurrence')}', true, false),
+        ('${savingsCanReverse}',
           array['goal', 'contribution'], 's', 'boolean'::regtype, null, null,
-          '${migrationDigest(plannedCorrection, 'savings_contribution_can_reverse')}', false)
-      ) as correction(signature, argument_names, volatility, result_type, argument_modes, output_types, digest, reader)
+          '${migrationDigest(plannedCorrection, 'savings_contribution_can_reverse')}', false, false),
+        ('${savingsMonthDate}',
+          array['p_month', 'p_anchor'], 'i', 'date'::regtype, null, null,
+          '${migrationDigest(recurringSavingsMigration, 'savings_contribution_month_date')}', false, true)
+      ) as correction(signature, argument_names, volatility, result_type, argument_modes, output_types, digest, reader, strict)
       left join pg_catalog.pg_proc rpc on rpc.oid = to_regprocedure(correction.signature)
       left join pg_catalog.pg_language lang on lang.oid = rpc.prolang
-      where rpc.oid is null or rpc.prokind <> 'f' or rpc.proisstrict or rpc.prosecdef <> correction.reader
+      where rpc.oid is null or rpc.prokind <> 'f' or rpc.proisstrict <> correction.strict or rpc.prosecdef <> correction.reader
         or lang.lanname is distinct from (case when correction.reader then 'plpgsql' else 'sql' end)::name
         or encode(sha256(convert_to(replace(rpc.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') <> correction.digest
         or rpc.provolatile::text <> correction.volatility or rpc.prorettype <> correction.result_type
@@ -652,7 +667,19 @@ export const releasedSchemaSql = `
         or rpc.proconfig is distinct from array['search_path=""']
         or has_function_privilege('authenticated', rpc.oid, 'EXECUTE') <> correction.reader
         or has_function_privilege('anon', rpc.oid, 'EXECUTE')
-        or has_function_privilege('service_role', rpc.oid, 'EXECUTE')
+        -- The original date helper retains compatible hosted defaults for the worker role.
+        or (correction.signature <> '${savingsMonthDate}' and has_function_privilege('service_role', rpc.oid, 'EXECUTE'))
+        or exists (
+          select 1 from (values
+            ('list_savings_contribution_activity', '${savingsCanReverse}'),
+            ('reverse_reviewed_savings_contribution', '${savingsCanReverse}'),
+            ('read_savings_contribution_plan', '${savingsMonthDate}'),
+            ('resolve_savings_contribution_plan_occurrence', '${savingsMonthDate}')
+          ) as dependency(caller, signature)
+          where rpc.proname = dependency.caller
+            and (has_function_privilege(rpc.proowner, to_regprocedure(dependency.signature), 'EXECUTE') is not true
+              or has_schema_privilege(rpc.proowner, rpc.pronamespace, 'USAGE') is not true)
+        )
         or exists (
           select 1 from pg_catalog.pg_proc other
           where other.pronamespace = rpc.pronamespace and other.proname = rpc.proname and other.oid <> rpc.oid
@@ -1065,14 +1092,23 @@ export const releasedSchemaSql = `
     exists (
       select 1 from supabase_migrations.schema_migrations where version = '20261225235000'
     ) and exists (
-      select 1 from pg_catalog.pg_proc rpc
+      select 1 from supabase_migrations.schema_migrations where version = '20261226083000'
+    ) and 3 = (
+      select count(*) from (values
+        ('public.save_reviewed_final_bill_charge(uuid,uuid,uuid,timestamptz,date,text,bigint,text,date,uuid)',
+          array['p_household_id','p_request_id','p_subscription_id','p_plan_revision','p_cancellation_date',
+            'p_name','p_amount_cents','p_currency','p_due_date','p_account_id'], 'v', 'uuid'::regtype, '${finalChargeDigest}'),
+        ('public.read_reviewed_final_bill_charge(uuid,uuid,timestamptz,date)',
+          array['p_household_id','p_subscription_id','p_plan_revision','p_cancellation_date'], 's', 'uuid'::regtype, '${finalChargeReadDigest}'),
+        ('public.check_reviewed_final_bill_charge_request(uuid,uuid)',
+          array['p_household_id','p_request_id'], 'v', 'text'::regtype, '${finalChargeRequestDigest}')
+      ) as required(signature, argument_names, volatility, result_type, digest)
+      join pg_catalog.pg_proc rpc on rpc.oid = to_regprocedure(required.signature)
       join pg_catalog.pg_language lang on lang.oid = rpc.prolang
-      where rpc.oid = to_regprocedure('public.save_reviewed_final_bill_charge(uuid,uuid,uuid,timestamptz,date,text,bigint,text,date,uuid)')
-        and lang.lanname = 'plpgsql' and rpc.prokind = 'f' and rpc.provolatile = 'v'
+      where lang.lanname = 'plpgsql' and rpc.prokind = 'f' and rpc.provolatile::text = required.volatility
         and rpc.prosecdef and not rpc.proretset and not rpc.proisstrict
-        and rpc.prorettype = 'uuid'::regtype
-        and rpc.proargnames = array['p_household_id','p_request_id','p_subscription_id','p_plan_revision','p_cancellation_date',
-          'p_name','p_amount_cents','p_currency','p_due_date','p_account_id']
+        and rpc.prorettype = required.result_type
+        and rpc.proargnames = required.argument_names
         and rpc.proargmodes is null and rpc.pronargdefaults = 0 and rpc.provariadic = 0
         and rpc.proconfig = array['search_path=""']
         and has_function_privilege('authenticated', rpc.oid, 'EXECUTE')
@@ -1080,7 +1116,36 @@ export const releasedSchemaSql = `
         and not has_function_privilege('service_role', rpc.oid, 'EXECUTE')
         and not exists (select 1 from pg_catalog.pg_proc other where other.pronamespace = rpc.pronamespace
           and other.proname = rpc.proname and other.oid <> rpc.oid)
-        and encode(sha256(convert_to(replace(rpc.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = '${finalChargeDigest}'
+        and encode(sha256(convert_to(replace(rpc.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = required.digest
+    ) and exists (
+      select 1 from pg_catalog.pg_proc guard
+      join pg_catalog.pg_language lang on lang.oid = guard.prolang
+      where guard.oid = to_regprocedure('public.lock_ledger_bulk_scope()')
+        and lang.lanname = 'plpgsql' and guard.prokind = 'f' and guard.provolatile = 'v'
+        and not guard.prosecdef and guard.proretset and not guard.proisstrict
+        and guard.prorettype = 'record'::regtype and guard.proconfig = array['search_path=""']
+        and guard.proargnames = array['household_id','membership_token']
+        and guard.proargmodes = '{t,t}'::"char"[]
+        and guard.proallargtypes::regtype[] = array['uuid','uuid']::regtype[]
+        and not has_function_privilege('authenticated', guard.oid, 'EXECUTE')
+        and not has_function_privilege('anon', guard.oid, 'EXECUTE')
+        and encode(sha256(convert_to(replace(guard.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') =
+          '${migrationDigest('20261221014800_restore_ledger_undo_side_effects.sql', 'lock_ledger_bulk_scope')}'
+    ) and exists (
+      select 1 from pg_catalog.pg_proc member
+      join pg_catalog.pg_language lang on lang.oid = member.prolang
+      where member.oid = to_regprocedure('public.family_bill_member(uuid)')
+        and lang.lanname = 'sql' and member.prokind = 'f' and member.provolatile = 's'
+        and not member.prosecdef and member.proretset and not member.proisstrict
+        and member.prorettype = 'record'::regtype and member.proconfig = array['search_path=""']
+        and member.proargnames = array['p_household_id','user_id','membership_token','role','timezone']
+        and member.proargmodes = '{i,t,t,t,t}'::"char"[]
+        and member.proallargtypes::regtype[] = array['uuid','uuid','uuid','text','text']::regtype[]
+        and member.pronargdefaults = 0 and member.provariadic = 0
+        and not has_function_privilege('authenticated', member.oid, 'EXECUTE')
+        and not has_function_privilege('anon', member.oid, 'EXECUTE')
+        and not has_function_privilege('service_role', member.oid, 'EXECUTE')
+        and encode(sha256(convert_to(replace(member.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = '${billMemberDigest}'
     ) and exists (
       select 1 from pg_catalog.pg_class receipt
       where receipt.oid = to_regclass('public.reviewed_final_bill_charge_requests')
@@ -1112,6 +1177,47 @@ export const releasedSchemaSql = `
             and pg_get_indexdef(idx.indexrelid, 2, true) = 'cancellation_date'
             and regexp_replace(pg_get_expr(idx.indpred, idx.indrelid), '[[:space:]()]', '', 'g') = 'bill_idISNOTNULL'
         )
+    ) and exists (
+      select 1 from pg_catalog.pg_attribute column_def
+      where column_def.attrelid = to_regclass('public.recurring_bill_plans')
+        and column_def.attname = 'final_charge_on_or_after' and not column_def.attisdropped
+        and column_def.atttypid = 'date'::regtype and not column_def.attnotnull and not column_def.atthasdef
+    ) and 3 = (
+      -- The lookup can be correct while ordinary edits or calendar moves bypass the cutoff.
+      select count(*) from (values
+        ('public.recurring_bill_plans', 'recurring_bill_final_charge_guard',
+          'public.guard_reviewed_final_bill_charge()', 23, true,
+          array['final_charge_on_or_after','cadence','classification','anchor_date','card_account_id'],
+          null, '${migrationDigest(finalChargeReadMigration, 'guard_reviewed_final_bill_charge')}'),
+        ('public.reviewed_final_bill_charge_requests', 'reviewed_final_bill_charge_cutoff',
+          'public.record_final_bill_charge_cutoff()', 5, false, array[]::text[],
+          'BILL_ID', '${migrationDigest(finalChargeReadMigration, 'record_final_bill_charge_cutoff')}'),
+        ('public.recurring_bill_occurrences', 'recurring_bill_final_charge_move_guard',
+          'public.guard_reviewed_final_bill_move()', 23, false, array['bill_id','moved_date'],
+          'MOVED_DATE', '${migrationDigest(finalChargeReadMigration, 'guard_reviewed_final_bill_move')}')
+      ) as expected(relation, name, handler, kind, definer, watched, required_column, digest)
+      join pg_catalog.pg_trigger tr on tr.tgrelid = to_regclass(expected.relation) and tr.tgname = expected.name
+        and tr.tgfoid = to_regprocedure(expected.handler)
+      join pg_catalog.pg_proc fn on fn.oid = tr.tgfoid
+      join pg_catalog.pg_language lang on lang.oid = fn.prolang
+      where tr.tgenabled in ('O', 'A') and tr.tgtype = expected.kind and not tr.tgisinternal and tr.tgnargs = 0
+        and array(
+          select att.attname::text from unnest(tr.tgattr) with ordinality cols(num, ordinal)
+          join pg_catalog.pg_attribute att on att.attrelid = tr.tgrelid and att.attnum = cols.num and not att.attisdropped
+          order by cols.ordinal
+        ) = expected.watched
+        and case when expected.required_column is null then tr.tgqual is null
+          else tr.tgqual is not null and position(
+            'WHENNEW.' || expected.required_column || 'ISNOTNULLEXECUTEFUNCTION' in
+            regexp_replace(upper(pg_get_triggerdef(tr.oid)), '[[:space:]()]', '', 'g')
+          ) > 0 end
+        and lang.lanname = 'plpgsql' and fn.prokind = 'f' and fn.provolatile = 'v'
+        and fn.prosecdef = expected.definer and fn.prorettype = 'trigger'::regtype
+        and not fn.proretset and not fn.proisstrict and fn.proconfig = array['search_path=""']
+        and not has_function_privilege('authenticated', fn.oid, 'EXECUTE')
+        and not has_function_privilege('anon', fn.oid, 'EXECUTE')
+        and not has_function_privilege('service_role', fn.oid, 'EXECUTE')
+        and encode(sha256(convert_to(replace(fn.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = expected.digest
     ) as final_bill_charge_guard,
     (${plaidExchangeGuard}) as plaid_exchange_guard,
     exists (
@@ -1231,6 +1337,39 @@ export const releasedSchemaSql = `
             and other.proname = rpc.proname and other.oid <> rpc.oid)
       )
     ) as savings_recovery_queue_guard,
+    exists (select 1 from supabase_migrations.schema_migrations where version = '20261226101000')
+    and not exists (
+      select 1 from (values
+        ('public.read_automated_savings(uuid,uuid,date,uuid)', true, '${savingsReadDigests[0]}'),
+        ('public.read_automated_savings_v2(uuid,uuid,date,uuid)', false, '${savingsReadDigests[1]}'),
+        ('public.read_automated_savings_v1(uuid,uuid,date,uuid)', false, '${savingsReadDigests[2]}')
+      ) as expected(signature, owner_read, digest)
+      where not exists (
+        select 1 from pg_catalog.pg_proc rpc
+        join pg_catalog.pg_language lang on lang.oid = rpc.prolang
+        where rpc.oid = to_regprocedure(expected.signature)
+          and lang.lanname = 'plpgsql' and rpc.prokind = 'f' and rpc.provolatile = 's'
+          and rpc.prosecdef and not rpc.proretset and not rpc.proisstrict
+          and rpc.prorettype = 'jsonb'::regtype and rpc.proconfig = array['search_path=""']
+          and rpc.proargnames = array['p_household_id','p_goal_id','p_before_on','p_before_id']
+          and rpc.proargmodes is null and rpc.pronargdefaults = 2 and rpc.provariadic = 0
+          and has_function_privilege('authenticated', rpc.oid, 'EXECUTE') = expected.owner_read
+          and not has_function_privilege('anon', rpc.oid, 'EXECUTE')
+          and not has_function_privilege('service_role', rpc.oid, 'EXECUTE')
+          and not exists (
+            select 1 from pg_catalog.aclexplode(coalesce(rpc.proacl, pg_catalog.acldefault('f', rpc.proowner))) acl
+            where acl.privilege_type = 'EXECUTE' and acl.grantee <> rpc.proowner
+              and (not expected.owner_read or acl.grantee <> 'authenticated'::regrole::oid or acl.is_grantable)
+          )
+          and not exists (select 1 from pg_catalog.pg_proc other where other.pronamespace = rpc.pronamespace
+            and other.proname = rpc.proname and other.oid <> rpc.oid)
+          and encode(sha256(convert_to(replace(rpc.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = expected.digest
+      )
+    ) and exists (
+      select 1 from pg_catalog.pg_index idx
+      where idx.indexrelid = to_regclass('public.automated_savings_occurrences_unresolved_idx')
+        and idx.indrelid = to_regclass('public.automated_savings_occurrences') and idx.indisvalid and idx.indisready
+    ) as savings_attention_guard,
     exists (select 1 from supabase_migrations.schema_migrations where version = '20261226013500')
     and not exists (
       select 1 from (values
@@ -1448,6 +1587,9 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
   }
   if (schema[0].savings_recovery_queue_guard !== true) {
     throw new DeploymentError('Could not verify the service-only Sandbox savings recovery queue. Keep the current workers in place.');
+  }
+  if (schema[0].savings_attention_guard !== true) {
+    throw new DeploymentError('Could not verify the owner-only savings transfer status read. Keep the current workers in place.');
   }
   if (schema[0].plaid_merge_environment_guard !== true) {
     throw new DeploymentError('Could not verify the Plaid duplicate account environment guard. Keep the current workers in place.');

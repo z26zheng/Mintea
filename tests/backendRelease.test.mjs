@@ -46,6 +46,16 @@ const lateCardMigration = 'supabase/migrations/20261226000500_review_late_card_c
 const savingsQueueRelease = '20261226011000';
 const savingsQueueMigration = 'supabase/migrations/20261226011000_page_sandbox_savings_recovery_queue.sql';
 const savingsQueueRpc = 'public.automated_savings_review_queue_page(uuid,text)';
+const chargeReadRelease = '20261226083000';
+const publicationRelease = '20261226102500';
+const publicationMigration = 'supabase/migrations/20261226102500_check_assisted_bill_publication.sql';
+const publicationRead = 'public.assisted_bill_staff_published(uuid,integer,uuid,text,jsonb)';
+const savingsAttentionRelease = '20261226101000';
+const savingsAttentionMigration = 'supabase/migrations/20261226101000_automated_savings_attention.sql';
+const savingsReadRpc = 'public.read_automated_savings(uuid,uuid,date,uuid)';
+const chargeReadMigration = 'supabase/migrations/20261226083000_read_final_bill_charge.sql';
+const chargeReadRpc = 'public.read_reviewed_final_bill_charge(uuid,uuid,timestamptz,date)';
+const chargeRequestRpc = 'public.check_reviewed_final_bill_charge_request(uuid,uuid)';
 const plannedUndoRelease = '20261226075000';
 const plannedUndoMigration = 'supabase/migrations/20261226075000_reverse_planned_savings_contribution.sql';
 const planEntries = 'public.savings_contribution_plan_entries';
@@ -160,6 +170,7 @@ const reverseRpc = 'public.reverse_reviewed_savings_contribution(uuid,uuid,integ
 const planReaderRpc = 'public.read_savings_contribution_plan(uuid,uuid,integer)';
 const planRecordRpc = 'public.resolve_savings_contribution_plan_occurrence(uuid,uuid,integer,uuid,date,bigint,boolean)';
 const canReverseRpc = 'public.savings_contribution_can_reverse(public.savings_goals,public.savings_goal_contributions)';
+const savingsMonthDate = 'public.savings_contribution_month_date(date,date)';
 const correctionRpcs = [activityRpc, activeContributionsRpc, reverseRpc, planReaderRpc, planRecordRpc];
 const listBillPayments = 'public.list_reviewed_bill_payment_candidates(uuid,uuid,date,integer)';
 const readBillPayments = 'public.read_reviewed_bill_payment_matches(uuid)';
@@ -174,7 +185,7 @@ const activityTimestamp = 'public.activity_recorded_at(public.transactions)';
 const activityPurchase = 'public.activity_purchase_id(public.transactions)';
 
 test('web promotion verifies the exact schema and all client endpoints without sending a user session', async () => {
-  assert.equal(release, plannedUndoRelease);
+  assert.equal(release, publicationRelease);
   const observed = [];
   const request = async (url, options) => {
     assert.equal(options.redirect, 'error');
@@ -220,7 +231,7 @@ test('web promotion verifies the exact schema and all client endpoints without s
     literalSearchRelease + '@' + revision, confirmationRelease + '@' + revision, appleCardRelease + '@' + revision,
     finalChargeRelease + '@' + revision, lateCardRelease + '@' + revision, walletPaymentRelease + '@' + revision, savingsQueueRelease + '@' + revision,
     environmentMergeRelease + '@' + revision, playbookRelease + '@' + revision, returnChecksRelease + '@' + revision,
-    recentMatchRelease + '@' + revision,
+    recentMatchRelease + '@' + revision, plannedUndoRelease + '@' + revision,
     release, release + '@' + 'a'.repeat(40)]) {
     // A migration marker with no verified worker revision must not promote.
     assert.equal(await ready(env, async () => Response.json(prior)), false);
@@ -356,6 +367,10 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
       assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${appleCardRelease}'`));
       assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${finalChargeRelease}'`));
       assert.ok(args.at(-1).includes(finalChargeRpc));
+      assert.ok(args.at(-1).includes(chargeReadRpc));
+      assert.ok(args.at(-1).includes(chargeRequestRpc));
+      assert.ok(args.at(-1).includes(savingsReadRpc));
+      assert.ok(args.at(-1).includes(publicationRead));
       assert.ok(args.at(-1).includes(finalChargeReceipt));
       assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${lateCardRelease}'`));
       assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${walletPaymentRelease}'`));
@@ -365,11 +380,11 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
       assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${environmentMergeRelease}'`));
       assert.ok(args.at(-1).includes(environmentReader));
       assert.ok(args.at(-1).includes(mergeEnvironmentPreview));
-      for (const marker of [playbookRelease, returnChecksRelease, recentMatchRelease, plannedUndoRelease]) {
+      for (const marker of [playbookRelease, returnChecksRelease, recentMatchRelease, plannedUndoRelease, chargeReadRelease, savingsAttentionRelease, publicationRelease]) {
         assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${marker}'`));
       }
       assert.ok(args.at(-1).includes('bill_concierge.revise_provider_scope()'));
-      return stdout([{ contract: fail === 'incomplete' ? '20261221047000' : fail === 'previous-contract' ? recentMatchRelease : release,
+      return stdout([{ contract: fail === 'incomplete' ? '20261221047000' : fail === 'previous-contract' ? savingsAttentionRelease : release,
         released: fail !== 'held', bill_guard: fail !== 'missing-bill-guard', deletion_guard: fail !== 'missing-deletion-guard',
         capture_guard: fail !== 'missing-capture-guard',
         csv_guard: fail === 'missing-csv-result' ? undefined : fail !== 'missing-csv-guard',
@@ -384,6 +399,7 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
         private_bridge_guard: fail === 'missing-bridge-result' ? undefined : fail !== 'missing-bridge-guard',
         credit_review_guard: fail === 'missing-review-result' ? undefined : fail !== 'missing-review-guard',
         plaid_exchange_guard: fail === 'missing-exchange-result' ? undefined : fail !== 'missing-exchange-guard',
+        savings_attention_guard: fail === 'missing-savings-attention-result' ? undefined : fail !== 'missing-savings-attention-guard',
         savings_recovery_queue_guard: fail === 'missing-savings-queue-result' ? undefined : fail !== 'missing-savings-queue-guard',
         plaid_merge_environment_guard: fail === 'missing-merge-environment-result' ? undefined : fail !== 'missing-merge-environment-guard',
         service_consent_guard: fail === 'missing-service-result' ? undefined : fail !== 'missing-service-guard',
@@ -703,6 +719,11 @@ test('failures and unclear remote state stop before the next deployment step', a
     await assert.rejects(interrupted.run(), /Could not verify the final bill charge RPC and private receipts/);
     assert.deepEqual(interrupted.order, ['link', 'dry-run', 'check-publication', 'invalidate-revision', 'db push', 'verify-schema']);
   }
+  for (const fail of ['missing-savings-attention-guard', 'missing-savings-attention-result']) {
+    const interrupted = harness({ upgraded: true, fail });
+    await assert.rejects(interrupted.run(), /Could not verify the owner-only savings transfer status read/);
+    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'check-publication', 'invalidate-revision', 'db push', 'verify-schema']);
+  }
   for (const fail of ['missing-savings-queue-guard', 'missing-savings-queue-result']) {
     const interrupted = harness({ upgraded: true, fail });
     await assert.rejects(interrupted.run(), /Could not verify the service-only Sandbox savings recovery queue/);
@@ -849,7 +870,10 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         // New RPCs keep the prior contract until their release step confirms
         // the complete set and required permissions.
-        const expected = step >= recentMatchRelease ? recentMatchRelease
+        const expected = step >= savingsAttentionRelease ? savingsAttentionRelease
+          : step >= chargeReadRelease ? chargeReadRelease
+          : step >= plannedUndoRelease ? plannedUndoRelease
+          : step >= recentMatchRelease ? recentMatchRelease
           : step >= returnChecksRelease ? returnChecksRelease
           : step >= playbookRelease ? playbookRelease
           : step >= environmentMergeRelease ? environmentMergeRelease
@@ -916,7 +940,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
             savings_guard: true, savings_plan_guard: false, savings_goal_scope_guard: false,
             csv_guard: false, transaction_edit_guard: false, private_goal_correction_guard: false,
             private_bill_payment_guard: false, chronological_activity_guard: false, activity_search_guard: false, private_bridge_guard: false, credit_review_guard: false, statement_import_guard: false, final_bill_charge_guard: false, plaid_exchange_guard: false,
-            balance_history_export_guard: false, balance_coverage_guard: false, transaction_move_check_guard: false, service_consent_guard: false, receipt_upload_guard: false, savings_recovery_queue_guard: false, plaid_merge_environment_guard: false,
+            balance_history_export_guard: false, balance_coverage_guard: false, transaction_move_check_guard: false, service_consent_guard: false, receipt_upload_guard: false, savings_recovery_queue_guard: false, savings_attention_guard: false, plaid_merge_environment_guard: false,
           }]);
           const marker = readFileSync('supabase/migrations/20261224050000_bind_reviewed_transaction_edit_audience.sql', 'utf8');
           await db.exec('begin');
@@ -936,7 +960,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
             savings_guard: true, savings_plan_guard: false, savings_goal_scope_guard: false,
             csv_guard: false, transaction_edit_guard: true, private_goal_correction_guard: false,
             private_bill_payment_guard: false, chronological_activity_guard: false, activity_search_guard: false, private_bridge_guard: false, credit_review_guard: false, statement_import_guard: false, final_bill_charge_guard: false, plaid_exchange_guard: false,
-            balance_history_export_guard: false, balance_coverage_guard: false, transaction_move_check_guard: false, service_consent_guard: false, receipt_upload_guard: false, savings_recovery_queue_guard: false, plaid_merge_environment_guard: false,
+            balance_history_export_guard: false, balance_coverage_guard: false, transaction_move_check_guard: false, service_consent_guard: false, receipt_upload_guard: false, savings_recovery_queue_guard: false, savings_attention_guard: false, plaid_merge_environment_guard: false,
           }]);
           await db.exec('begin');
           try {
@@ -955,7 +979,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
             savings_guard: true, savings_plan_guard: false, savings_goal_scope_guard: false,
             csv_guard: false, transaction_edit_guard: true, private_goal_correction_guard: false,
             private_bill_payment_guard: false, chronological_activity_guard: false, activity_search_guard: false, private_bridge_guard: false, credit_review_guard: false, statement_import_guard: false, final_bill_charge_guard: false, plaid_exchange_guard: false,
-            balance_history_export_guard: false, balance_coverage_guard: false, transaction_move_check_guard: false, service_consent_guard: false, receipt_upload_guard: false, savings_recovery_queue_guard: false, plaid_merge_environment_guard: false,
+            balance_history_export_guard: false, balance_coverage_guard: false, transaction_move_check_guard: false, service_consent_guard: false, receipt_upload_guard: false, savings_recovery_queue_guard: false, savings_attention_guard: false, plaid_merge_environment_guard: false,
           }]);
           await db.exec('begin');
           try {
@@ -986,6 +1010,10 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           [playbookRelease, returnChecksMigration, environmentMergeRelease],
           [returnChecksRelease, recentMatchMigration, playbookRelease],
           [recentMatchRelease, plannedUndoMigration, returnChecksRelease],
+          [plannedUndoRelease, chargeReadMigration, recentMatchRelease],
+
+          [chargeReadRelease, savingsAttentionMigration, plannedUndoRelease],
+          [savingsAttentionRelease, publicationMigration, chargeReadRelease],
         ];
         const upgrade = upgrades.find(([current]) => current === step);
         if (upgrade) {
@@ -997,11 +1025,12 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           assert.equal(previous.balance_coverage_guard, true);
           assert.equal(previous.transaction_move_check_guard, step >= versionedMovePatch);
           assert.equal(previous.statement_import_guard, step >= walletPaymentRelease);
-          assert.equal(previous.final_bill_charge_guard, step >= finalChargeRelease);
+          assert.equal(previous.final_bill_charge_guard, step >= chargeReadRelease);
+          assert.equal(previous.savings_attention_guard, step >= savingsAttentionRelease);
           assert.equal(previous.private_bill_payment_guard, step >= renewalRelease);
-          assert.equal(previous.service_consent_guard, step >= playbookRelease);
+          assert.equal(previous.service_consent_guard, false);
           assert.equal(previous.savings_goal_scope_guard, step >= recentMatchRelease);
-          assert.equal(previous.private_goal_correction_guard, false);
+          assert.equal(previous.private_goal_correction_guard, step >= plannedUndoRelease);
           assert.equal(previous.savings_recovery_queue_guard, step >= savingsQueueRelease);
           assert.equal(previous.plaid_merge_environment_guard, step >= environmentMergeRelease);
           assert.equal(previous.activity_search_guard, step >= literalSearchRelease);
@@ -1185,7 +1214,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
             savings_guard: true, savings_plan_guard: false, savings_goal_scope_guard: false,
             csv_guard: false, transaction_edit_guard: true, private_goal_correction_guard: false,
             private_bill_payment_guard: false, chronological_activity_guard: false, activity_search_guard: false, private_bridge_guard: false, credit_review_guard: false, statement_import_guard: false, final_bill_charge_guard: false, plaid_exchange_guard: false,
-            balance_history_export_guard: false, balance_coverage_guard: false, transaction_move_check_guard: false, service_consent_guard: false, receipt_upload_guard: false, savings_recovery_queue_guard: false, plaid_merge_environment_guard: false,
+            balance_history_export_guard: false, balance_coverage_guard: false, transaction_move_check_guard: false, service_consent_guard: false, receipt_upload_guard: false, savings_recovery_queue_guard: false, savings_attention_guard: false, plaid_merge_environment_guard: false,
           }]);
           await db.exec('begin');
           try {
@@ -1277,7 +1306,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
       savings_guard: true, savings_plan_guard: true, savings_goal_scope_guard: true,
       csv_guard: true, transaction_edit_guard: true, private_goal_correction_guard: true,
       private_bill_payment_guard: true, chronological_activity_guard: true, activity_search_guard: true, private_bridge_guard: true, credit_review_guard: true, statement_import_guard: true, final_bill_charge_guard: true, plaid_exchange_guard: true,
-      balance_history_export_guard: true, balance_coverage_guard: true, transaction_move_check_guard: true, service_consent_guard: true, receipt_upload_guard: true, savings_recovery_queue_guard: true, plaid_merge_environment_guard: true,
+      balance_history_export_guard: true, balance_coverage_guard: true, transaction_move_check_guard: true, service_consent_guard: true, receipt_upload_guard: true, savings_recovery_queue_guard: true, savings_attention_guard: true, plaid_merge_environment_guard: true,
     };
     assert.deepEqual(await rows(db, releasedSchemaSql), [expectedSchema]);
     assert.deepEqual(await rows(db, ledgerReadySql), [{ ready: 1 }]);
@@ -1573,13 +1602,39 @@ $$;
       .match(/create or replace function public\.list_savings_contributions\([\s\S]*?\$\$;/)?.[0];
     const activeFilter = 'and contribution.reversed_at is null';
     assert.ok(activeContributions?.includes(activeFilter));
+    await db.exec('begin');
+    try {
+      await db.exec(`grant execute on function ${savingsMonthDate} to service_role`);
+      assert.deepEqual(await rows(db, releasedSchemaSql), [expectedSchema]);
+    } finally {
+      await db.exec('rollback');
+    }
     for (const drift of [
       "delete from supabase_migrations.schema_migrations where version = '20261224060000'",
       `delete from supabase_migrations.schema_migrations where version = '${plannedUndoRelease}'`,
+      `drop function ${canReverseRpc}`,
       `grant execute on function ${canReverseRpc} to authenticated`,
       `grant execute on function ${canReverseRpc} to service_role`,
       `alter function ${canReverseRpc} security definer`,
       `alter function ${canReverseRpc} volatile`,
+      `drop function ${savingsMonthDate}`,
+      `alter function ${savingsMonthDate} called on null input`,
+      `alter function ${savingsMonthDate} stable`,
+      `alter function ${savingsMonthDate} security definer`,
+      `alter function ${savingsMonthDate} reset search_path`,
+      ...['public', 'anon', 'authenticated'].map((role) => `grant execute on function ${savingsMonthDate} to ${role}`),
+      'create function public.savings_contribution_month_date(date) returns date language sql as $$ select $1 $$',
+      `create or replace function public.savings_contribution_month_date(p_month date, p_anchor date)
+        returns date language sql immutable strict set search_path = '' as $$ select p_month $$`,
+      ...[planReaderRpc, planRecordRpc, activityRpc, reverseRpc].map((rpc) => `
+        create role mintea_savings_rpc_owner nologin;
+        grant usage on schema public to mintea_savings_rpc_owner;
+        alter function ${rpc} owner to mintea_savings_rpc_owner`,
+      ),
+      `create role mintea_savings_rpc_owner nologin;
+        revoke usage on schema public from public;
+        grant execute on function ${savingsMonthDate} to mintea_savings_rpc_owner;
+        alter function ${planReaderRpc} owner to mintea_savings_rpc_owner`,
       `alter function ${planRecordRpc} strict`,
       `alter function ${planReaderRpc} volatile`,
       plannedBodies.replace('and contribution.amount_cents <= goal.saved_cents', 'and true'),
@@ -1900,14 +1955,81 @@ $$;
         await db.exec('rollback');
       }
     }
+    const savingsReadDefinition = readFileSync(savingsAttentionMigration, 'utf8')
+      .match(/create or replace function public\.read_automated_savings[\s\S]+?\$\$;/)[0];
+    const goalScope = 'rule.goal_id = p_goal_id';
+    assert.ok(savingsReadDefinition.includes(goalScope));
+    for (const drift of [
+      `delete from supabase_migrations.schema_migrations where version = '${savingsAttentionRelease}'`,
+      `revoke execute on function ${savingsReadRpc} from authenticated`,
+      `grant execute on function ${savingsReadRpc} to anon`,
+      `grant execute on function ${savingsReadRpc} to service_role`,
+      'grant execute on function public.read_automated_savings_v1(uuid,uuid,date,uuid) to authenticated',
+      'grant execute on function public.read_automated_savings_v2(uuid,uuid,date,uuid) to authenticated',
+      'drop index public.automated_savings_occurrences_unresolved_idx',
+      savingsReadDefinition.replace(goalScope, 'true'),
+    ]) {
+      await db.exec('begin');
+      try {
+        await db.exec(drift);
+        assert.deepEqual(await rows(db, releasedSchemaSql), [{ ...expectedSchema, savings_attention_guard: false }], drift);
+        assert.deepEqual(await rows(db, ledgerReadySql), [], drift);
+      } finally {
+        await db.exec('rollback');
+      }
+    }
     const finalChargeBody = readFileSync(finalChargeMigration, 'utf8')
       .match(/create function public\.save_reviewed_final_bill_charge[\s\S]+?\$\$;/)[0]
       .replace('create function', 'create or replace function');
+    const chargeReader = readFileSync(chargeReadMigration, 'utf8')
+      .match(/create function public\.(?:read_reviewed_final_bill_charge|check_reviewed_final_bill_charge_request)\([\s\S]+?\$\$;/g)
+      .join('\n').replaceAll('create function', 'create or replace function');
+    const receiptCheck = 'request.reader_id = viewer.user_id and request.request_id = p_request_id';
+    assert.ok(chargeReader.includes(receiptCheck));
+    const membershipCheck = 'saved_charge.membership_token is distinct from viewer.membership_token';
+    assert.ok(chargeReader.includes(membershipCheck));
     const staleCheck = 'subscription.updated_at is distinct from p_plan_revision';
     const exactRetryCheck = 'previous.payload_digest is distinct from payload';
     for (const guard of [staleCheck, exactRetryCheck]) assert.ok(finalChargeBody.includes(guard), guard);
     for (const drift of [
       `delete from supabase_migrations.schema_migrations where version = '${finalChargeRelease}'`,
+      `delete from supabase_migrations.schema_migrations where version = '${chargeReadRelease}'`,
+      'alter table public.recurring_bill_plans disable trigger recurring_bill_final_charge_guard',
+      'alter table public.recurring_bill_plans alter column final_charge_on_or_after set default current_date',
+      'alter table public.recurring_bill_occurrences disable trigger recurring_bill_final_charge_move_guard',
+      `alter table ${finalChargeReceipt} disable trigger reviewed_final_bill_charge_cutoff`,
+      'alter function public.guard_reviewed_final_bill_charge() security invoker',
+      'grant execute on function public.guard_reviewed_final_bill_move() to authenticated',
+      'alter function public.record_final_bill_charge_cutoff() security definer',
+      `create or replace trigger recurring_bill_final_charge_guard before insert or update of cadence
+        on public.recurring_bill_plans for each row execute function public.guard_reviewed_final_bill_charge()`,
+      `create or replace trigger reviewed_final_bill_charge_cutoff after insert on ${finalChargeReceipt}
+        for each row when (new.bill_id is null) execute function public.record_final_bill_charge_cutoff()`,
+      `create or replace function public.guard_reviewed_final_bill_move() returns trigger language plpgsql
+        security invoker set search_path = '' as $$begin return new; end;$$`,
+      `drop function ${chargeRequestRpc}`,
+      `revoke execute on function ${chargeRequestRpc} from authenticated`,
+      `grant execute on function ${chargeRequestRpc} to anon`,
+      `grant execute on function ${chargeRequestRpc} to service_role`,
+      `alter function ${chargeRequestRpc} security invoker`,
+      `alter function ${chargeRequestRpc} reset search_path`,
+      `alter function ${chargeRequestRpc} strict`,
+      `alter function ${chargeRequestRpc} stable`,
+      'alter function public.lock_ledger_bulk_scope() stable',
+      'grant execute on function public.lock_ledger_bulk_scope() to authenticated',
+      'alter function public.lock_ledger_bulk_scope() security definer',
+      chargeReader.replace(receiptCheck, 'request.request_id = p_request_id'),
+      `drop function ${chargeReadRpc}`,
+      `revoke execute on function ${chargeReadRpc} from authenticated`,
+      `grant execute on function ${chargeReadRpc} to anon`,
+      `grant execute on function ${chargeReadRpc} to service_role`,
+      `alter function ${chargeReadRpc} volatile`,
+      `alter function ${chargeReadRpc} security invoker`,
+      `alter function ${chargeReadRpc} reset search_path`,
+      `alter function ${chargeReadRpc} strict`,
+      'grant execute on function public.family_bill_member(uuid) to authenticated',
+      'alter function public.family_bill_member(uuid) security definer',
+      chargeReader.replace(membershipCheck, 'false'),
       `drop function ${finalChargeRpc}`,
       `revoke execute on function ${finalChargeRpc} from authenticated`,
       `grant execute on function ${finalChargeRpc} to public`,
@@ -2261,6 +2383,14 @@ $$;
       "delete from supabase_migrations.schema_migrations where version = '20261225171000'",
       `delete from supabase_migrations.schema_migrations where version = '${confirmationRelease}'`,
       `delete from supabase_migrations.schema_migrations where version = '${playbookRelease}'`,
+      `delete from supabase_migrations.schema_migrations where version = '${publicationRelease}'`,
+      `revoke execute on function ${publicationRead} from authenticated`,
+      `grant execute on function ${publicationRead} to service_role`,
+      `grant execute on function ${publicationRead} to anon`,
+      `alter function ${publicationRead} volatile`,
+      `alter function ${publicationRead} security invoker`,
+      readFileSync(publicationMigration, 'utf8').split('revoke all')[0]
+        .replace('create function', 'create or replace function').replace('e.actor_id = actor', 'true'),
       'alter table bill_concierge.providers disable trigger bill_concierge_revise_provider_scope',
       'grant update(playbook_review_through) on bill_concierge.providers to authenticated',
       'grant execute on function bill_concierge.approve_provider_playbook(text,jsonb,date,date) to service_role',

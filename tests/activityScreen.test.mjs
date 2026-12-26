@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { createRequire, registerHooks } from 'node:module';
 import test from 'node:test';
 import ts from 'typescript';
-import { QueryClient } from '@tanstack/react-query';
+import { hashKey, QueryClient } from '@tanstack/react-query';
 import { dismissalHarness } from './support/iosDismissal.mjs';
 import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
 import * as categoryImpact from '../apps/mintea/lib/categoryImpact.ts';
@@ -179,6 +179,7 @@ function activityScreen({ locale, params = {}, fontScale = 1, online = true, wid
     'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' },
     '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' },
     '@tanstack/react-query': {
+      hashKey,
       onlineManager: { isOnline: () => online },
       useQuery: (options) => {
         const { queryKey } = options;
@@ -3590,7 +3591,10 @@ test('native Activity waits for the submitted results heading and focuses an emp
   screen.page.data.pages[0].transactions = [{ ...transaction, is_hidden: false, account_id: accountId }];
   screen.render();
   screen.measure(320, 126);
+  const savedSearches = screen.find(({ type }) => type === 'ActivitySavedSearches').props;
+  savedSearches.onOpen({ id: 'saved', revision: day, name: 'Coffee' }, { ...savedSearches.draft, query: 'coffee' });
   screen.render();
+  assert.equal(screen.filters().savedActivitySearch.id, 'saved');
   const previousList = screen.list().props;
   const oldSection = [...elements(previousList.renderSectionHeader({ section: previousList.sections[0] }))]
     .find(({ props }) => props['aria-level'] === 2);
@@ -3603,6 +3607,8 @@ test('native Activity waits for the submitted results heading and focuses an emp
   oldSection.props.ref(null);
   Object.assign(screen.page, { data: undefined, isPending: true, isFetching: true });
   screen.render();
+  assert.equal(screen.filters().search, 'missing merchant');
+  assert.equal(screen.filters().savedActivitySearch, undefined);
   screen.paint();
   assert.deepEqual(screen.nativeFocus, []);
 
@@ -3621,6 +3627,66 @@ test('native Activity waits for the submitted results heading and focuses an emp
   screen.render();
   screen.paint();
   assert.deepEqual(screen.nativeFocus, [{ control: resultControl, event: 'focus' }]);
+});
+
+test('native Activity cancels pending results focus when the scope or filters change', () => {
+  for (const change of ['scope', 'filter']) {
+    const screen = activityScreen({ platform: 'ios', width: 320, wide: false, effects: true });
+    screen.render();
+    screen.measure(320, 126);
+    screen.render();
+    if (change === 'filter') {
+      screen.action('Transaction filters').props.onPress();
+      screen.render();
+      screen.action('Attributed to me').props.onPress();
+      screen.render();
+      assert.equal(screen.filters().familyMemberId, 'reader');
+    }
+    screen.action('Search transactions').props.onChangeText('coffee');
+    screen.render();
+    screen.action('Show results').props.onPress();
+    Object.assign(screen.page, { data: undefined, isPending: true, isFetching: true });
+    screen.render();
+
+    const replacement = change === 'scope' ? 'Needs review' : 'Remove attribution filter: Attributed to me';
+    screen.action(replacement).props.onPress();
+    screen.render();
+    assert.deepEqual(screen.filters(), {
+      includeRowReferences: true,
+      search: 'coffee',
+      ...(change === 'scope' ? { needsReview: true } : {}),
+    });
+
+    Object.assign(screen.page, { data: { pages: [{ transactions: [], merchants: [], tagIdsByTransaction: {} }] },
+      isPending: false, isFetching: false });
+    screen.render();
+    const resultHeading = [...elements(screen.list().props.ListEmptyComponent)]
+      .find(({ props }) => props.children === 'No matching transactions');
+    resultHeading.props.ref({});
+    screen.render();
+    screen.paint();
+    assert.deepEqual(screen.nativeFocus, [], change);
+  }
+});
+
+test('native Activity cancels scheduled results focus when the session is revoked before paint', () => {
+  const screen = activityScreen({ platform: 'ios', width: 320, wide: false, effects: true });
+  screen.page.data.pages[0].transactions = [];
+  screen.render();
+  screen.measure(320, 126);
+  screen.render();
+  screen.action('Search transactions').props.onSubmitEditing({ nativeEvent: { text: 'coffee' } });
+  screen.render();
+  const resultHeading = [...elements(screen.list().props.ListEmptyComponent)]
+    .find(({ props }) => props.children === 'No matching transactions');
+  resultHeading.props.ref({});
+  screen.render();
+  screen.action('Show results').props.onPress();
+  screen.render();
+
+  screen.revokeSession();
+  screen.paint();
+  assert.deepEqual(screen.nativeFocus, []);
 });
 
 test('short landscape keeps the Activity search and scopes on a second row with room to reflow', () => {

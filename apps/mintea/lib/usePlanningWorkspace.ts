@@ -68,6 +68,8 @@ const pendingCleanupKey = (userId: string) => `mintea.plans.cleanup.${userId}`;
 const householdIdPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const deviceOperations = new Map<string, Promise<void>>();
 const deletedPlanOwners = new Set<string>();
+const CLEANUP_STORAGE_TIMEOUT_MS = 2_000;
+const CLEANUP_STORAGE_ERROR = 'Saved plan cleanup could not be confirmed.';
 
 // Serialize reads, migrations, saves and account deletion across query caches.
 function inDevicePlanOrder<T>(userId: string, operation: () => Promise<T>): Promise<T> {
@@ -83,7 +85,11 @@ function inDevicePlanOrder<T>(userId: string, operation: () => Promise<T>): Prom
 export async function rememberDevicePlanCleanup(userId: string, householdId: string) {
   if (Platform.OS === 'web' || !householdIdPattern.test(householdId)) return;
   await inDevicePlanOrder(userId, async () => {
-    if (!deletedPlanOwners.has(userId)) await deviceStorage.write(pendingCleanupKey(userId), householdId);
+    if (deletedPlanOwners.has(userId)) return;
+    await withRequestDeadline((signal) => deviceStorage.write(pendingCleanupKey(userId), householdId).finally(() => {
+      // The native write may finish after the deadline and recreate the marker.
+      if (signal.aborted && deletedPlanOwners.has(userId)) return removeDevicePlans(userId, householdId);
+    }), 'Could not save the cleanup details for this device.', CLEANUP_STORAGE_TIMEOUT_MS);
   });
 }
 
@@ -93,22 +99,21 @@ export async function removeDevicePlans(userId: string, householdId?: string) {
   deletedPlanOwners.add(userId);
   await inDevicePlanOrder(userId, async () => {
     const cleanup = pendingCleanupKey(userId);
-    // A damaged marker must not prevent removal of the keys we already know.
-    // Retain it if a read or removal failed so the device can retry cleanup.
-    const [remembered] = await Promise.allSettled([deviceStorage.read(cleanup)]);
-    const households = new Set<string>();
-    if (householdId) households.add(householdId);
-    if (remembered.status === 'fulfilled' && remembered.value && householdIdPattern.test(remembered.value)) {
-      households.add(remembered.value);
-    }
+    const remove = (key: string) => withRequestDeadline(() => deviceStorage.remove(key),
+      CLEANUP_STORAGE_ERROR, CLEANUP_STORAGE_TIMEOUT_MS);
+    const remembered = withRequestDeadline(() => deviceStorage.read(cleanup), CLEANUP_STORAGE_ERROR, CLEANUP_STORAGE_TIMEOUT_MS);
+    // Start known removals even while the marker is unreadable. Leave the
+    // marker available for a retry if any read or removal fails.
     const removals = await Promise.allSettled([
-      removeDevicePlanningValue(deviceStorage, personalStorageKey(userId)),
-      ...[...households].map((id) => deviceStorage.remove(oldStorageKey(userId, id))),
+      remembered.then((id) => {
+        if (id && id !== householdId && householdIdPattern.test(id)) return remove(oldStorageKey(userId, id));
+      }),
+      removeDevicePlanningValue({ ...deviceStorage, remove }, personalStorageKey(userId)),
+      ...(householdId ? [remove(oldStorageKey(userId, householdId))] : []),
     ]);
-    if (remembered.status === 'rejected') throw remembered.reason;
     const failure = removals.find((item) => item.status === 'rejected');
     if (failure) throw failure.reason;
-    await deviceStorage.remove(cleanup);
+    await remove(cleanup);
   });
 }
 

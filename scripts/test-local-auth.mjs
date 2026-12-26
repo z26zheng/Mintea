@@ -7,8 +7,10 @@
  * Set MINTEA_LOCAL_AUTH_MFA=1 with signup confirmation required and TOTP enrollment and verification enabled.
  * Set MINTEA_LOCAL_AUTH_EMAIL_CHANGE=1 to check secure email changes. That mode
  * also needs double confirmation and recipient addresses in SMTP capture.
+ * Set MINTEA_LOCAL_AUTH_NATIVE=1 to rehearse native email returns with
+ * confirmation required and the native signup and recovery redirects allowed.
  */
-import { createHmac, randomBytes, randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { AuthClient, AuthRetryableFetchError, createClient } from '@supabase/supabase-js';
@@ -20,7 +22,9 @@ import { createWebAuthStorage } from '../apps/mintea/lib/webAuthStorage.ts';
 import * as assurance from '../apps/mintea/lib/assuranceState.ts';
 import * as nativeAuth from '../apps/mintea/lib/nativeAuth.ts';
 import * as signInEmail from '../apps/mintea/lib/signInEmailChange.ts';
+import { parseAuthLink } from '../packages/core/src/domain/authLink.ts';
 import { authenticatorErrorMessage, isAuthenticatorCode, readMfaStatus } from '../packages/core/src/domain/mfa.ts';
+import * as secureChunks from '../packages/core/src/domain/secureChunks.ts';
 
 class CheckFailure extends Error {}
 function check(condition, description) {
@@ -36,7 +40,10 @@ function loopback(value) {
 }
 
 function compileLib(file) {
-  const source = new URL(`../apps/mintea/lib/${file}`, import.meta.url);
+  return compileSource(new URL(`../apps/mintea/lib/${file}`, import.meta.url));
+}
+
+function compileSource(source) {
   return ts.transpileModule(readFileSync(source, 'utf8'), {
     fileName: source.pathname,
     compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
@@ -52,9 +59,26 @@ function loadModule(code, dependencies, browser, env, webFetch = fetch) {
   return exports;
 }
 
+function nativeHarnessModules() {
+  const app = JSON.parse(readFileSync(new URL('../apps/mintea/app.json', import.meta.url), 'utf8'));
+  const scheme = app.expo.scheme;
+  const constants = { __esModule: true, default: { expoConfig: { scheme } } };
+  // Load Expo's actual URL builder with the standalone application's scheme.
+  // The OS launch cache and live URL events are the only Linking substitutes.
+  const source = new URL('src/createURL.ts', import.meta.resolve('expo-linking/package.json'));
+  const { createURL } = loadModule(compileSource(source), {
+    'expo-constants': constants,
+    './Schemes': { hasCustomScheme: () => true, resolveScheme: () => scheme },
+    './validateURL': {},
+  });
+  const storage = loadModule(compileLib('nativeSessionStorage.ts'), { '@mintea/core': secureChunks });
+  return { scheme, constants, createURL, ...storage };
+}
+
 // Keep the provider logic real while rendering hooks locally without a DOM,
 // browser automation, Expo runtime, or additional React test dependencies.
-function mountProvider({ client, storage, sdkSessionStorage, storageKey, href, makeSdk, env, authFetch, webFetch = authFetch }) {
+function mountProvider({ client, storage, sdkSessionStorage, storageKey, href, makeSdk, env, authFetch,
+  webFetch = authFetch, platform = 'web', native, nativeExitWarning, initialUrl = null }) {
   check(typeof authFetch === 'function', 'All authentication requests must use the local-only transport.');
   // Standalone auth clients do not inherit createClient's global fetch.
   // Preserve a more restrictive adapter when it wraps the local fetch itself.
@@ -102,13 +126,26 @@ function mountProvider({ client, storage, sdkSessionStorage, storageKey, href, m
       effects.push(() => { prior?.cleanup?.(); slots[slot] = { deps, cleanup: effect() }; });
     },
   };
-  const core = { authenticatorErrorMessage, isAuthenticatorCode, getDeviceTimeZone: () => 'UTC', readMfaStatus, createMinteaClient: () => client };
-  const reactNative = { Platform: { OS: 'web' } };
-  const sessionStorage = { sessionStorage: storage, sdkSessionStorage, authSessionKey: storageKey };
+  const core = { authenticatorErrorMessage, isAuthenticatorCode, getDeviceTimeZone: () => 'UTC', readMfaStatus, parseAuthLink, createMinteaClient: () => client };
+  const reactNative = { Platform: { OS: platform }, AppState: { currentState: 'background', addEventListener: () => ({ remove() {} }) } };
+  const sessionStorage = { sessionStorage: storage, sdkSessionStorage, authSessionKey: storageKey, nativeExitWarning };
+  const expoCrypto = { randomUUID, getRandomValues: (data) => globalThis.crypto.getRandomValues(data),
+    CryptoDigestAlgorithm: { SHA256: 'SHA-256' }, digest: (algorithm, bytes) => globalThis.crypto.subtle.digest(algorithm, bytes),
+    digestStringAsync: async (_algorithm, value) => createHash('sha256').update(value).digest('hex') };
+  let receiver;
+  const linking = native ? {
+    createURL: native.createURL,
+    getLinkingURL: () => initialUrl,
+    getInitialURL: async () => initialUrl,
+    addEventListener(_type, listener) {
+      receiver = listener;
+      return { remove() { if (receiver === listener) receiver = undefined; } };
+    },
+  } : {};
   const supabase = loadModule(compileLib('supabase.ts'), {
     'react-native-url-polyfill/auto': {},
     'react-native': reactNative,
-    'expo-crypto': { randomUUID },
+    'expo-crypto': expoCrypto,
     '@supabase/supabase-js': { AuthClient: LocalAuthClient, createClient: makeSdk },
     '@mintea/core': core,
     './sessionStorage': sessionStorage,
@@ -121,15 +158,15 @@ function mountProvider({ client, storage, sdkSessionStorage, storageKey, href, m
     'react/jsx-runtime': { jsx: (_type, props) => props.value },
     'react-native': reactNative,
     '@tanstack/react-query': { onlineManager: { isOnline: () => !offline, subscribe: () => () => {} } },
-    'expo-constants': { default: { expoConfig: {} } },
-    'expo-linking': {},
-    'expo-crypto': { randomUUID },
+    'expo-constants': native?.constants ?? { default: { expoConfig: {} } },
+    'expo-linking': linking,
+    'expo-crypto': expoCrypto,
     'expo-web-browser': {},
     '@mintea/core': core,
     './sessionStorage': sessionStorage,
     // Our hook harness updates its state slots synchronously. Load the same
     // web exit adapter with an immediate commit in place of a browser render.
-    './commitSessionExit': loadModule(compileLib('commitSessionExit.web.ts'), {
+    './commitSessionExit': loadModule(compileLib(native ? 'commitSessionExit.ts' : 'commitSessionExit.web.ts'), {
       'react-dom': { flushSync: (commit) => commit() },
     }, browser, env),
     './supabase': supabase,
@@ -150,11 +187,15 @@ function mountProvider({ client, storage, sdkSessionStorage, storageKey, href, m
     }, browser, env),
     './assuranceState': assurance,
     './nativeAuth': nativeAuth,
-    './homeShortcuts': {},
+    './homeShortcuts': { homeShortcutInbox: { receive() {}, duringSignOut: (endSession) => endSession() } },
     './pushEnrollment': { revokeNativePushForSignOut: async () => {} },
-  }, browser, env, webFetch);
+  }, native ? undefined : browser, env, webFetch);
   return {
     location,
+    receiveUrl(url) {
+      check(receiver, 'The local native provider should subscribe to return URLs.');
+      receiver({ url });
+    },
     setOffline() { offline = true; },
     render() {
       effects = [];
@@ -171,11 +212,16 @@ function mountProvider({ client, storage, sdkSessionStorage, storageKey, href, m
   };
 }
 
-// Exercise the same transpilation and module bindings in the regular Node
-// suite without rendering the provider or starting an authentication service.
-function checkHarnessBindings() {
+// Check the module bindings and exercise native URL dispatch offline in the
+// regular Node suite. No authentication service or runtime secrets are needed.
+async function checkHarnessBindings() {
   const origin = 'http://127.0.0.1';
-  const offline = () => { throw new CheckFailure('The local harness binding check must stay offline.'); };
+  const env = { EXPO_PUBLIC_SUPABASE_URL: origin, EXPO_PUBLIC_SUPABASE_ANON_KEY: 'fixture-key' };
+  let requests = 0;
+  const offline = () => {
+    requests++;
+    throw new CheckFailure('The local harness binding check must stay offline.');
+  };
   const view = mountProvider({
     client: {},
     storage: {},
@@ -183,10 +229,34 @@ function checkHarnessBindings() {
     storageKey: 'sb-127-auth-token',
     href: origin + '/sign-in',
     makeSdk: offline,
-    env: { EXPO_PUBLIC_SUPABASE_URL: origin, EXPO_PUBLIC_SUPABASE_ANON_KEY: 'fixture-key' },
+    env,
     authFetch: offline,
   });
   view.dispose();
+  const native = nativeHarnessModules();
+  check(native.createURL('/reset-password') === `${native.scheme}:///reset-password`, 'Expo should build a standalone app return URL.');
+  const makeSdk = (url, key, options = {}) => createClient(url, key, {
+    ...options, global: { ...options.global, fetch: offline },
+  });
+  const client = makeSdk(origin, env.EXPO_PUBLIC_SUPABASE_ANON_KEY,
+    { auth: { autoRefreshToken: false, detectSessionInUrl: false, persistSession: false } });
+  const nativeView = mountProvider({ client, storage: { getItem: async () => null }, sdkSessionStorage: { fetch: offline },
+    storageKey: 'sb-127-auth-token', href: origin + '/', makeSdk, env,
+    authFetch: offline, platform: 'ios', native });
+  try {
+    await untilState(nativeView, (state) => !state.isLoading, 'The offline native provider should finish starting.');
+    nativeView.receiveUrl(native.createURL('/auth/callback', {
+      queryParams: { flow: 'signup', attempt: `mail.${randomUUID()}`, code: 'offline-fixture' },
+    }));
+    // A misbound Expo Constants mock leaves the provider's scheme unset and
+    // silently drops the event. A recognized but unbound link must be rejected.
+    const rejected = await untilState(nativeView, (state) => !state.isLoading && state.authReturn?.outcome === 'failed',
+      'The native provider must recognize its configured scheme and reject a return without a pending attempt.');
+    check(!rejected.session && requests === 0, 'The unbound native return must not make an Auth request.');
+  } finally {
+    nativeView.dispose();
+    await client.auth.dispose();
+  }
 }
 
 async function untilState(view, predicate, description) {
@@ -200,6 +270,9 @@ async function untilState(view, predicate, description) {
 
 async function run() {
   check(process.env.MINTEA_LOCAL_AUTH_QA === '1', 'Set MINTEA_LOCAL_AUTH_QA=1 to run against your isolated GoTrue fixture.');
+  const nativeMode = process.env.MINTEA_LOCAL_AUTH_NATIVE === '1';
+  const alternateModes = ['MINTEA_LOCAL_AUTH_MFA', 'MINTEA_LOCAL_AUTH_EMAIL_CHANGE', 'MINTEA_LOCAL_AUTH_CONFIRM_RESEND'];
+  check(!nativeMode || !alternateModes.some((mode) => process.env[mode] === '1'), 'Run the native email rehearsal separately from the other auth modes.');
   const local = loopback(process.env.MINTEA_LOCAL_AUTH_URL);
   check(local.href === local.origin + '/', 'MINTEA_LOCAL_AUTH_URL must be an origin without a path.');
   const mail = loopback(process.env.MINTEA_LOCAL_AUTH_MAIL_URL);
@@ -226,6 +299,12 @@ async function run() {
       return Response.json([{ id: (await user.json()).id }]);
     }
     check(url.origin === base || url.href === mail.href, 'Fixture request left the configured loopback endpoints.');
+    if (nativeMode && url.origin === base && ['/auth/v1/signup', '/auth/v1/resend', '/auth/v1/recover'].includes(url.pathname)) {
+      const body = JSON.parse(init?.body ?? 'null');
+      check(body?.code_challenge_method === 's256' && /^[\w-]{43}$/.test(body.code_challenge) &&
+        /^mintea:\/\/\/(?:auth\/callback|reset-password)\?flow=(?:signup|recovery)&attempt=mail\.[\da-f-]+$/i.test(url.searchParams.get('redirect_to') ?? ''),
+      'The native provider must submit a standalone Mintea URL and an S256 PKCE challenge.');
+    }
     if (url.origin === base && url.pathname === '/auth/v1/recover') resetRequests++;
     if (url.origin === base && url.pathname === '/auth/v1/token' && url.searchParams.get('grant_type') === 'pkce') codeExchanges++;
     const deadline = AbortSignal.timeout(8000);
@@ -238,6 +317,12 @@ async function run() {
   const makeSdk = (url, key, options = {}) => createClient(url, key, {
     ...options, global: { ...options.global, fetch: options.global?.fetch ?? localFetch },
   });
+
+  function deviceClient(storage) {
+    return makeSdk(base, anonKey, { global: { fetch: storage.fetch }, auth: {
+      storage, storageKey, flowType: 'pkce', detectSessionInUrl: false, autoRefreshToken: false,
+    } });
+  }
 
   function createDevice(shared = new Map(), onSessionWrite) {
     const browserStorage = createWebAuthStorage(() => ({
@@ -255,9 +340,7 @@ async function run() {
       sdkSessionStorage: storage,
       shared,
       authFetch: localFetch,
-      client: makeSdk(base, anonKey, { global: { fetch: storage.fetch }, auth: {
-        storage, storageKey, flowType: 'pkce', detectSessionInUrl: false, autoRefreshToken: false,
-      } }),
+      client: deviceClient(storage),
     };
   }
 
@@ -298,12 +381,157 @@ async function run() {
     throw new CheckFailure('The isolated SMTP capture did not return a verification email.');
   }
 
-  async function verifyEmail(verification) {
+  async function verificationLocation(verification) {
     const result = await localFetch(verification);
     check(result.status >= 300 && result.status < 400, 'GoTrue should verify the emailed link.');
-    const redirect = loopback(result.headers.get('Location'));
+    return result.headers.get('Location');
+  }
+
+  async function verifyEmail(verification) {
+    const redirect = loopback(await verificationLocation(verification));
     check(redirect.origin === base, 'GoTrue should return to the isolated origin.');
     return redirect;
+  }
+
+  async function verifyNativeReturns(platform, native) {
+    const mounts = new Set();
+    const verifierKey = `${storageKey}-code-verifier`;
+    const attemptKey = 'mintea.auth-signed-in-reset';
+    const deletion = authFlow.accountDeletionReviewPath;
+    const signedOut = (state) => !state.isLoading && !state.session;
+    const rejected = (state) => !state.isLoading && state.authReturn?.outcome === 'failed';
+    const signedIn = (state) => !state.isLoading && state.queryViewer && state.authReturn?.outcome === 'success';
+
+    function memory(values) {
+      return {
+        getItem: async (key) => values.get(key) ?? null,
+        setItem: async (key, value) => { values.set(key, value); },
+        removeItem: async (key) => { values.delete(key); },
+      };
+    }
+
+    function createNativeDevice() {
+      const encryptedEntries = new Map();
+      const legacyEntries = new Map();
+      return {
+        legacyEntries,
+        open(initialUrl = null) {
+          const legacy = memory(legacyEntries);
+          const storage = native.createNativeSessionStorage({ ...memory(encryptedEntries),
+            activateSignIn: (key, value) => { encryptedEntries.set(key, value); },
+          }, legacy);
+          const sdkSessionStorage = authSession.guardSessionWrites(storage, storageKey,
+            () => new AuthRetryableFetchError('Your session changed. Try again.', 409), localFetch);
+          const client = deviceClient(sdkSessionStorage);
+          const view = mountProvider({ client, storage, sdkSessionStorage, storageKey, href: base, makeSdk, env,
+            authFetch: localFetch, platform, native, nativeExitWarning: native.createNativeExitWarning(legacy, storageKey), initialUrl });
+          mounts.add(view);
+          return { ...view, storage, client };
+        },
+      };
+    }
+
+    async function callback(flow, verification = null) {
+      // Follow only the loopback verification URL. Deliver the returned custom
+      // URL to the harness without asking the network or the OS to open it.
+      const url = await verificationLocation(verification ?? await captureEmail());
+      const info = authFlow.readAuthReturn(url ?? '');
+      check(parseAuthLink(url, { scheme: native.scheme }).kind === 'code' && info.flow === flow &&
+        info.attempt?.startsWith('mail.') && !info.hasError && !info.hasTokens,
+      'The local mail link must return a scoped native authorization code. Check the GoTrue redirect allowlist.');
+      return { url, attempt: info.attempt };
+    }
+
+    async function pendingAttempt(device, view) {
+      const verifier = await view.storage.getItem(verifierKey);
+      const metadata = await view.storage.getItem(attemptKey);
+      check(verifier && metadata && !device.legacyEntries.has(verifierKey) && !device.legacyEntries.has(attemptKey),
+        'The native session adapter must retain the pending attempt and verifier in secure storage only.');
+      return { verifier, metadata };
+    }
+
+    try {
+      const reader = fixtureUser();
+      const invite = randomBytes(32).toString('hex');
+      const device = createNativeDevice();
+      let request = device.open();
+      const start = await untilState(request, signedOut, 'The fresh native installation should reach sign-in.');
+      check((await start.signUp(reader.email, reader.password, invite)).status === 'confirmation-required',
+        'The native rehearsal needs signup confirmation with email autoconfirm disabled.');
+      await pendingAttempt(device, request);
+      const signup = await callback('signup');
+      request.receiveUrl(signup.url);
+      const joined = await untilState(request, signedIn, 'The running native provider should redeem the signup link.');
+      check(joined.session.user.email === reader.email && joined.authReturn.invite === invite && !signup.url.includes(invite),
+        'Signup must retain the invitation for the verified reader without placing it in the URL.');
+      const readerId = joined.queryViewer;
+      await joined.signOut();
+      const recover = await untilState(request, signedOut, 'Sign-out should retire the native credential before recovery.');
+
+      await sleep(1100); // The disposable SMTP fixture permits one request per second.
+      await recover.requestPasswordReset(reader.email);
+      const previous = await callback('recovery');
+      await sleep(1100);
+      await recover.requestPasswordReset(reader.email);
+      const current = await callback('recovery');
+      check(current.attempt !== previous.attempt, 'Each native recovery email must have a separate attempt.');
+      const pending = await pendingAttempt(device, request);
+      const beforeRejected = codeExchanges;
+      request.receiveUrl(previous.url);
+      await untilState(request, rejected, 'The running native provider should reject the superseded reset.');
+      const retained = await pendingAttempt(device, request);
+      check(codeExchanges === beforeRejected && retained.verifier === pending.verifier && retained.metadata === pending.metadata,
+        'A stale link must leave the newer native attempt intact without reaching the SDK exchange.');
+      request.dispose();
+      request = device.open(current.url);
+      const resetting = await untilState(request, (state) => !state.isLoading && state.isRecoveringPassword && state.mfaStatus === 'ready',
+        'A cold native launch should enter password recovery from the latest link.');
+      check(!resetting.queryViewer && resetting.session?.user.id === readerId && codeExchanges === beforeRejected + 1 &&
+        !await request.storage.getItem(verifierKey) && !await request.storage.getItem(attemptKey),
+      'Recovery must guard the correct account and consume its attempt and verifier once.');
+      const newPassword = password();
+      await resetting.updatePassword(newPassword);
+      const reset = await untilState(request, (state) => state.queryViewer === readerId && !state.isRecoveringPassword,
+        'Saving the password should release the protected session for the original reader.');
+      await reset.signOut();
+      await untilState(request, signedOut, 'The recovered reader should be able to sign out.');
+      request.dispose();
+      request = device.open(current.url);
+      await untilState(request, rejected, 'A used link must not reopen the signed-out native session.');
+      check(!request.render().session && codeExchanges === beforeRejected + 1, 'Replaying a used link must not contact the SDK exchange.');
+      await request.render().signIn(reader.email, newPassword);
+      await untilState(request, (state) => state.queryViewer === readerId, 'The new password should sign in to the same native account.');
+
+      const resendUser = fixtureUser();
+      const source = createNativeDevice().open();
+      const unconfirmed = await untilState(source, signedOut, 'The original signup device should start signed out.');
+      check((await unconfirmed.signUp(resendUser.email, resendUser.password)).status === 'confirmation-required',
+        'Leave a separate fixture account unconfirmed for resend.');
+      const oldMail = await captureEmail();
+      const replacementDevice = createNativeDevice();
+      let replacement = replacementDevice.open(native.createURL(deletion));
+      const resend = await untilState(replacement, signedOut, 'A signed-out deletion request should open the sign-in gate.');
+      check(resend.authTask.peek() === deletion, 'The protected destination should be held as a native account task.');
+      await sleep(1100);
+      await resend.resendConfirmation(resendUser.email);
+      await pendingAttempt(replacementDevice, replacement);
+      const newMail = await captureEmail();
+      check(newMail.href !== oldMail.href, 'Resending should issue a fresh confirmation email.');
+      const confirmation = await callback('signup', newMail);
+      const beforeResend = codeExchanges;
+      source.receiveUrl(confirmation.url);
+      await untilState(source, rejected, 'The old device should reject the other device’s confirmation attempt.');
+      check(!source.render().session && codeExchanges === beforeResend, 'A mismatched device must not spend the new confirmation code.');
+      replacement.dispose();
+      replacement = replacementDevice.open(confirmation.url);
+      const returned = await untilState(replacement, signedIn, 'A cold native launch should redeem the replacement confirmation.');
+      check(returned.session.user.email === resendUser.email && codeExchanges === beforeResend + 1 &&
+        returned.finishAuthTask(readerId) === null && returned.finishAuthTask(returned.queryViewer)?.path === deletion &&
+        returned.finishAuthTask(returned.queryViewer)?.path === null,
+      'Only the confirmed reader may consume the deletion review destination, and only once.');
+    } finally {
+      mounts.forEach((view) => view.dispose());
+    }
   }
 
   async function verifyRecoverySwitch(device, original, originalId, replacement, replacementId) {
@@ -495,6 +723,14 @@ async function run() {
       otherView?.dispose();
       callbackView?.dispose();
     }
+  }
+
+  if (nativeMode) {
+    const native = nativeHarnessModules();
+    await verifyNativeReturns('ios', native);
+    await verifyNativeReturns('android', native);
+    process.stdout.write('Passed local GoTrue native iOS and Android signup, resend, recovery, stale and used link rejection, and review continuation.\n');
+    return;
   }
 
   if (process.env.MINTEA_LOCAL_AUTH_MFA === '1') {
@@ -758,7 +994,7 @@ async function run() {
 const { warn, error: logError } = console;
 console.warn = console.error = () => {};
 try {
-  if (process.argv.includes('--check-harness-bindings')) checkHarnessBindings();
+  if (process.argv.includes('--check-harness-bindings')) await checkHarnessBindings();
   else await run();
 } catch (error) {
   // Authentication SDK errors and URLs can contain credentials. Only render

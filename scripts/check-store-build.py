@@ -75,6 +75,9 @@ def check_client_strings(strings, url, key):
 
 
 def check_native_sign_in(config, platform, env):
+    # AuthProvider reads the embedded scheme even when email is the only sign-in method.
+    require(isinstance(config, dict) and config.get("scheme") == APP["scheme"],
+            "The embedded Expo callback scheme must match the Mintea app scheme.")
     key, switch = {
         "android": ("androidGoogle", "EXPO_PUBLIC_MINTEA_ANDROID_GOOGLE_SIGN_IN"),
         "ios": ("iosGoogleAndApple", "EXPO_PUBLIC_MINTEA_IOS_GOOGLE_APPLE_SIGN_IN"),

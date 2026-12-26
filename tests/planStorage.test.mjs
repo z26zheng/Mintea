@@ -504,6 +504,72 @@ test('a remembered deletion scope clears only that reader’s legacy plans durin
   assert.deepEqual([...store.data], [[unrelatedKey, 'another reader’s legacy plan']]);
 });
 
+test('a stalled cleanup marker write releases deletion and cannot leave a late marker', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const store = memory();
+  const reader = 'stalling-cleanup-writer';
+  const household = 'eb33e23b-7ce4-4890-91fb-9510988f9551';
+  const marker = 'mintea.plans.cleanup.' + reader;
+  const current = 'mintea.plans.v2.' + reader;
+  const legacy = 'mintea.plans.v1.' + reader + '.' + household;
+  const nextReader = 'mintea.plans.v2.new-cleanup-reader';
+  const writeStarted = Promise.withResolvers();
+  const releaseWrite = Promise.withResolvers();
+  store.data.set(current, 'current plan');
+  store.data.set(legacy, 'legacy plan');
+  store.data.set(nextReader, 'another reader’s new plan');
+  native.platform = 'ios';
+  native.storage = { ...store, async write(key, value) {
+    if (key === marker) {
+      writeStarted.resolve();
+      await releaseWrite.promise;
+    }
+    await store.write(key, value);
+  } };
+
+  const saving = rememberDevicePlanCleanup(reader, household).catch((error) => error);
+  await writeStarted.promise;
+  const cleanup = removeDevicePlans(reader, household);
+  t.mock.timers.tick(3_000);
+  const timedOut = await Promise.race([saving, new Promise((resolve) => setImmediate(resolve, 'still pending'))]);
+  assert.match(timedOut?.message ?? timedOut, /Could not save the cleanup details/);
+  await cleanup;
+  assert.deepEqual([...store.data.keys()], [nextReader]);
+
+  releaseWrite.resolve();
+  await new Promise(setImmediate);
+  assert.deepEqual([...store.data.keys()], [nextReader]);
+});
+
+test('a late marker remains available until deletion is confirmed', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const store = memory();
+  const reader = 'late-marker-before-deletion';
+  const household = 'eb33e23b-7ce4-4890-91fb-9510988f9551';
+  const marker = 'mintea.plans.cleanup.' + reader;
+  const legacy = 'mintea.plans.v1.' + reader + '.' + household;
+  const writeStarted = Promise.withResolvers();
+  const releaseWrite = Promise.withResolvers();
+  store.data.set(legacy, 'legacy plan');
+  native.platform = 'ios';
+  native.storage = { ...store, async write(key, value) {
+    writeStarted.resolve();
+    await releaseWrite.promise;
+    await store.write(key, value);
+  } };
+
+  const timedOut = assert.rejects(rememberDevicePlanCleanup(reader, household), /Could not save the cleanup details/);
+  await writeStarted.promise;
+  t.mock.timers.tick(3_000);
+  await timedOut;
+
+  releaseWrite.resolve();
+  await new Promise(setImmediate);
+  assert.deepEqual([...store.data], [[legacy, 'legacy plan'], [marker, household]]);
+  await removeDevicePlans(reader);
+  assert.equal(store.data.size, 0);
+});
+
 test('an unreadable cleanup marker still allows known plans to be removed and remaining cleanup to be retried', async () => {
   const store = memory();
   const prior = 'f7778205-f00e-4750-9abe-851b70ffa7f0';
@@ -524,6 +590,45 @@ test('an unreadable cleanup marker still allows known plans to be removed and re
   assert.deepEqual([...store.data], [[marker, prior], [oldPlan, 'older']]);
   native.storage = store;
   await removeDevicePlans(reader);
+  assert.equal(store.data.size, 0);
+});
+
+test('a stalled cleanup marker read cannot block known keys or a cleanup retry', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const store = memory();
+  const prior = 'f7778205-f00e-4750-9abe-851b70ffa7f0';
+  const reader = 'stalling-cleanup-reader';
+  const marker = 'mintea.plans.cleanup.' + reader;
+  const oldPlan = 'mintea.plans.v1.' + reader + '.' + prior;
+  native.platform = 'android';
+  native.storage = store;
+  await rememberDevicePlanCleanup(reader, prior);
+  store.data.set(oldPlan, 'older');
+  store.data.set('mintea.plans.v1.' + reader + '.current', 'legacy');
+  store.data.set('mintea.plans.v2.' + reader, 'current');
+  const readStarted = Promise.withResolvers();
+  const releaseRead = Promise.withResolvers();
+  native.storage = { ...store, async read(key) {
+    if (key === marker) {
+      readStarted.resolve();
+      await releaseRead.promise;
+      return prior;
+    }
+    return store.read(key);
+  } };
+
+  const removing = removeDevicePlans(reader, 'current').catch((error) => error);
+  await readStarted.promise;
+  await new Promise(setImmediate);
+  assert.deepEqual([...store.data], [[marker, prior], [oldPlan, 'older']]);
+  t.mock.timers.tick(10_000);
+  const timedOut = await Promise.race([removing, new Promise((resolve) => setImmediate(resolve, 'still pending'))]);
+  assert.match(timedOut?.message ?? timedOut, /Saved plan cleanup could not be confirmed/);
+
+  native.storage = store;
+  await removeDevicePlans(reader);
+  releaseRead.resolve();
+  await new Promise(setImmediate);
   assert.equal(store.data.size, 0);
 });
 

@@ -199,6 +199,33 @@ Add `MINTEA_LOCAL_AUTH_EMAIL_CHANGE=1` to the command above. The test
 checks both link orders, continued access after a refresh and the original
 account ID. Never print captured links or use a hosted mail service.
 
+For the native email-return rehearsal, require signup confirmation with
+email autoconfirm off, start with an empty SMTP capture queue, and set the
+fixture's minimum SMTP interval to one second or less. Add the native signup
+and recovery rules from the [Auth return allowlist](docs/RELEASE.md#auth-return-allowlist)
+to the disposable GoTrue instance. Run from the repository root with the
+existing Node workspace dependencies installed:
+
+```sh
+MINTEA_LOCAL_AUTH_QA=1 \
+  MINTEA_LOCAL_AUTH_NATIVE=1 \
+  MINTEA_LOCAL_AUTH_URL="$LOCAL_AUTH_ORIGIN" \
+  MINTEA_LOCAL_AUTH_MAIL_URL="$LOCAL_MAIL_CAPTURE_ENDPOINT" \
+  MINTEA_LOCAL_AUTH_ANON_KEY_FILE="$LOCAL_ANON_KEY_FILE" \
+  node --experimental-strip-types scripts/test-local-auth.mjs
+```
+
+The Node harness uses the real Supabase SDK, Expo's standalone URL builder
+and the native provider and session storage adapters. It supplies in-memory
+keystore and legacy storage and delivers the captured return URL through
+simulated iOS and Android launch and live-link events. It verifies signup,
+confirmation resend, password recovery, rejecting stale and reused links,
+and preserving a deletion review for the verified reader. The review check
+does not delete accounts. The harness verifies the application logic in Node.
+Use a simulator or emulator separately to exercise OS link dispatch and secure
+storage, and repeat on signed physical devices with the intended hosted Auth
+configuration before release.
+
 To verify a signup confirmation from a different device, switch off email
 autoconfirm **only in the disposable fixture**. Use the loopback signup and
 confirmation resend return rule, empty the local mail queue and set the
@@ -261,6 +288,12 @@ previews the private purchase, drops a successful reply and checks the
 receipt before retrying. The same request must save only one purchase.
 Changing its format must fail. Verify that neither a Family member nor
 an unrelated account can read the private transaction.
+
+For a subscription cancellation, check the final charge before and after a
+save with a lost reply. A second attempt must find the exact one-time bill.
+Recheck after a duplicate, a changed cancellation, hiding each linked
+account and deleting the bill. A different reader must never receive its ID.
+The receipt table stays private.
 
 The same run drops replies after recording and acknowledging private savings
 contributions. It reopens the receipt with another client for the owner, checks

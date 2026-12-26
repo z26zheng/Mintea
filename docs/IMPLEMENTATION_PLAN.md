@@ -172,8 +172,13 @@ and UTC review window again after waiting for a lock. A changed scope or
 lapsed approval ends existing staff access. Removing a goal must preserve
 [return monitoring](AUTOMATED_SAVINGS.md) while a Dwolla Sandbox check is pending.
 
-The release gate requires schema contract `20261226075000` with the matching
-Edge revision. Expect 263 migrations on a clean database or 266 records after
+A [final charge check](roadmap/P4-recurring-bills.md#record-a-cancellation)
+reopens the saved one-time bill after a cancellation. A lost reply still
+requires checking the original request. A confirmed duplicate can go
+directly to the existing charge.
+
+The release gate requires schema contract `20261226102500` with the matching
+Edge revision. Expect 266 migrations on a clean database or 269 records after
 [upgrading the Family preview](RELEASE.md#family-preview-history). The service-only
 [balance receipt](../supabase/migrations/20261225084000_record_plaid_balance_refresh_coverage.sql)
 counts the eligible accounts and saved balances in the same transaction.

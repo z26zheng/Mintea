@@ -4,6 +4,7 @@ import test from 'node:test';
 import ts from 'typescript';
 
 import { formatCompactDate, formatFullDate, isValidIsoDate } from '../packages/core/src/domain/dates.ts';
+import { formatMoney } from '../packages/core/src/domain/money.ts';
 
 const { outputText } = ts.transpileModule(
   readFileSync(new URL('../apps/mintea/components/BillCancellationDialog.tsx', import.meta.url), 'utf8'),
@@ -30,7 +31,7 @@ function cancellation(width = 360, fontScale = 1, platform = 'web') {
     'react-native': { Platform: { OS: platform }, Text: 'Text', View: 'View', Pressable: 'Pressable',
       useWindowDimensions: () => ({ width, fontScale }) },
     '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Icon' },
-    '@mintea/core': { formatCompactDate, formatFullDate, isValidIsoDate },
+    '@mintea/core': { formatCompactDate, formatFullDate, formatMoney, isValidIsoDate },
     '../lib/choiceKeyboard': { moveInlineRadio() {} },
     '../lib/theme': { useTheme: () => ({ colors: {} }) },
     './BillDateInput': { BillDateInput: 'BillDateInput' },
@@ -124,6 +125,32 @@ test('cancellation guidance and the self-service template work without a concier
   }
 });
 
+test('an untracked payment opens guidance with posted evidence and no recording action', () => {
+  for (const [platform, fontScale] of [['web', 1], ['ios', 1.7], ['android', 1]]) {
+    const ui = cancellation(320, fontScale, platform);
+    let closed = 0;
+    const render = () => ui.dialog({
+      bill: { ...ui.bill, accountName: 'Personal checking', plan: null,
+        payments: [{ id: 'synthetic-charge', date: '2026-11-24', amountCents: 1299 }] },
+      onRecord: undefined, onClose: () => closed++, request: 'Cancellation request template',
+    });
+    const options = render();
+    assert.equal(options('BillDialog').title, 'Find cancellation steps');
+    assert.match(options.text, /Streaming.*Last posted charge.*12\.99.*November 24, 2026.*Personal checking.*Check your receipt/);
+    assert.match(options.text, /Cancellation request template/);
+    assert.doesNotMatch(options.text, /Next scheduled charge|Record that date here/);
+    assert.equal(options('Button', 'I have confirmation'), undefined);
+    assert.equal(options('Button', 'Optional concierge help'), undefined);
+    assert.equal(options('BillDateInput'), undefined);
+    assert.equal(options('PublicBillGuideLink'), undefined);
+    options.all('radio')[2].onPress();
+    assert.equal(render()('PublicBillGuideLink').providerId, 'google-play');
+    render()('Button', 'Done').onPress();
+    assert.equal(closed, 1);
+    assert.deepEqual(ui.record, []);
+  }
+});
+
 test('a cancellation record binds to the entered date and the current schedule without losing the date on reload', () => {
   const ui = cancellation();
   ui.dialog()('Button', 'I have confirmation').onPress();
@@ -166,6 +193,37 @@ test('recorded cancellation explains the final charge and leaves the bill review
   assert.equal(reviews, 1);
   assert.equal(closed, 1);
   assert.deepEqual(ui.record, []);
+});
+
+test('a narrow recorded cancellation can retry or dismiss a final charge lookup', () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const ui = cancellation(320, 2, platform);
+    let reviews = 0;
+    let closed = 0;
+    const props = { recordedDate: '2027-01-15', onReviewFinalCharge: () => reviews++, onClose: () => closed++ };
+    const checking = ui.dialog({ ...props, finalChargeStatus: 'checking' });
+    assert.equal(checking('Button', 'Checking final charge…').loading, true);
+    assert.match(checking('Button', 'Checking final charge…').className, /w-full/);
+    assert.match(checking.text, /Looking for a saved final charge/);
+    assert.equal(checking('BillDialog').busy, false);
+    assert.equal(checking('Button', 'Done').disabled, false);
+    checking('Button', 'Done').onPress();
+
+    const failed = ui.dialog({ ...props, finalChargeStatus: 'failed' });
+    assert.match(failed('ErrorNotice').message, /Could not check for a saved final charge/);
+    failed('Button', 'Retry final charge check').onPress();
+    const duplicate = ui.dialog({ ...props, finalChargeDuplicate: true });
+    assert.match(duplicate.text, /Check whether a final charge was recorded/);
+    duplicate('Button', 'Find saved final charge').onPress();
+    let refreshed = 0;
+    const unavailable = ui.dialog({ ...props, finalChargeStatus: 'unavailable', onRefreshBills: () => refreshed++ });
+    assert.match(unavailable('ErrorNotice').message, /Refresh Bills and reopen the current cancellation/);
+    assert.equal(unavailable('Button', 'Review final charge'), undefined);
+    unavailable('Button', 'Refresh Bills').onPress();
+    assert.equal(refreshed, 1);
+    assert.equal(reviews, 2);
+    assert.equal(closed, 1);
+  }
 });
 
 test('an uncertain cancellation shows a read-only check and explains a different saved date', () => {

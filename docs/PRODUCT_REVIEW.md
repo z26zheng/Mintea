@@ -49,8 +49,27 @@ the credit entry available for date review.
 
 ### Current release candidate
 
+In a local browser with two fictional households, switching accounts
+cleared all three open views at 320, 390 and 667 pixels. The next login
+showed only the second household’s balance and activity. At 200% zoom the
+Profile shortcut and both session actions remained accessible. A daily
+chart with 92 readings let the keyboard reach the previous day, the first
+day and the latest day. The Overview shortcut for a December 29 bill
+moved focus to that date in the agenda. A failed sign-in link offered
+sign-in and an expired recovery link reached the reset form.
+
 The development build passed 32 PostgreSQL and PostgREST ledger checks and
-six account-deletion checks at contract `20261226075000`. Two readers
+six account-deletion checks at contract `20261226102500`. A separate local
+cluster restored a fictional encrypted 22-record Family database and upgraded
+it to 269 records. The final charge
+check returned the saved bill after a lost reply and a duplicate attempt.
+It rejected a stale review, another reader and a hidden account on either
+bill. Deleting the charge allowed a new review and preserved the old request
+as used. A second session could rename the bill and choose the cancellation
+date. The database rejected changing it to monthly, scheduling it earlier
+or erasing its original cutoff. [Subscription cancellation](roadmap/P4-recurring-bills.md#record-a-cancellation)
+
+Two readers
 acting as the same owner undid the same scheduled deposit while another
 client retried the original recording. The goal balance fell once. The
 recorded count fell from two to one, and the due dates stayed intact.
@@ -70,6 +89,15 @@ names. Web Back and the iOS swipe both offer to keep or discard a previous
 draft. An eligible SimpleFIN subscriber can add a first destination after
 previewing the currency. Tests use fictional accounts and provider replies.
 
+On Android 16, a Release build at `89ac1b18` read a fictional $11.32
+purchase from the file picker. The [three item prices](ANDROID_RECEIPTS.md#verification)
+totaled $10.49. The local server refused requests throughout the scan
+and received no upload until **Save receipt**. It committed the first
+save and withheld the reply. The retry returned the same request and
+attachment. A later iPhone simulator run at `077856b5` reached the
+purchase and opened Photos, which remained on its loading screen.
+Repeat that run before relying on the latest iOS scan.
+
 A native photo test finished validating the main image at 29 seconds.
 A stalled preview crossed the original 30-second deadline. The image
 remained usable when the separate thumbnail deadline expired. Cancel
@@ -85,11 +113,18 @@ three category columns at those widths. Groceries showed a checkmark and
 announced its selected state. Subscriptions kept its over-limit warning.
 Restoring the category returned the budget to $868.32 at each width.
 
-An encrypted restore rehearsal on PostgreSQL 17.12 rejected a modified
+A separate two-cluster PostgreSQL rehearsal at `f953bafa` captured the
+original migration names and SQL, changed a transaction and added a
+private file. The first capture no longer matched. The final one passed
+after restore, including the files checked separately from their database
+metadata. Missing or damaged files, a revoked grant and a modified archive
+each failed their checks. This exercised fictional data only.
+
+An earlier encrypted restore rehearsal on PostgreSQL 17.12 rejected a modified
 archive and recovered the 22-version fictional Family database in a new
 database on the same isolated cluster. With the fixture’s roles already
 present, the restored database preserved shared and private access, then
-passed the upgrade to 266 migration records. The test discarded the archive
+passed the upgrade to 267 migration records. The test discarded the archive
 and encryption key. [Rehearsal instructions](RELEASE.md#family-preview-history)
 
 On December 26 the populated upgrade at `663448b1` applied 257 migrations

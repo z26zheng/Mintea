@@ -31,8 +31,12 @@ function readLine(region: unknown): Line {
   const { text, x, y, width, height } = region as Record<string, unknown>;
   if (typeof text !== 'string' || text.length > MAX_RECEIPT_PASTE_CHARS || !position(x) || !position(y) ||
     !length(width) || !length(height)) throw new Error(scanFailed);
-  // The price parser recognizes these two nonbreaking spaces as thousands separators.
-  return { text: text.replace(/[^\S\u00a0\u202f]+/gu, ' ').trim(), x, y, width, height };
+  // Preserve grouping evidence (including malformed groups) inside numbers.
+  // Elsewhere OCR spacing must not turn “Grand total” into a purchasable item.
+  const normalized = text.replace(/\s+/gu, (space: string, start: number) =>
+    /[\u00a0\u202f]/.test(space) && /\p{Nd}/u.test(text[start - 1] ?? '') &&
+    /\p{Nd}/u.test(text[start + space.length] ?? '') ? space : ' ');
+  return { text: normalized.trim(), x, y, width, height };
 }
 
 function overlapsRow(line: Line, anchor: Line) {

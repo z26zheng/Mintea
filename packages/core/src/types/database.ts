@@ -861,10 +861,15 @@ export type AutomatedSavingsOccurrence = {
   reason: 'missed-date' | 'inactive' | 'prerequisites' | 'unverified-balance' | 'reserve' |
     'another-transfer' | 'cap' | 'provider' | null;
 };
+export type UnresolvedAutomatedSavingsTransfer = Pick<AutomatedSavingsOccurrence, 'date' | 'amountCents' | 'requiresReview'> & {
+  status: 'submitting' | 'pending' | 'unknown';
+  sourceName: string | null;
+};
 export type AutomatedSavingsSnapshot = {
   setup: AutomatedSavingsSetup | null;
   rule: AutomatedSavingsRule | null;
   eligibleSavingsNames: string[];
+  unresolvedTransfer?: UnresolvedAutomatedSavingsTransfer | null;
   history: AutomatedSavingsOccurrence[];
   events: {
     action: 'activated' | 'paused' | 'resumed' | 'revoked' | 'completed';
@@ -1008,6 +1013,7 @@ export type BillPlanRow = {
   reviewed_renewal_date: string | null;
   cancellation_effective_date: string | null;
   cancellation_payee_key: string | null;
+  final_charge_on_or_after: string | null;
   subscription_price_history: { before: string; amount_cents: number }[];
   source_payment_id: string | null;
   evidence_ids: string[];
@@ -1353,7 +1359,7 @@ export type Database = {
         BillPlanRow,
         'id' | 'state' | 'account_id' | 'source_payment_id' | 'evidence_ids' | 'month_anchor_day'
         | 'classification' | 'review_renewal' | 'reviewed_renewal_date' | 'cancellation_effective_date' | 'cancellation_payee_key'
-        | 'subscription_price_history'
+        | 'subscription_price_history' | 'final_charge_on_or_after'
         | 'card_account_id' | 'statement_date' | 'statement_amount_cents' | 'statement_minimum_cents' | 'statement_planned_cents' | Timestamps
       >;
       recurring_bill_occurrences: TableDef<BillOccurrenceRow, 'moved_date' | 'updated_at' | 'status' | 'ignored_payment_ids'>;
@@ -1443,6 +1449,10 @@ export type Database = {
       assisted_bill_staff_queue: {
         Args: Record<string, never>;
         Returns: Json;
+      };
+      assisted_bill_staff_published: {
+        Args: { p_case_id: string; p_revision: number; p_request_id: string; p_action: string; p_result: Json };
+        Returns: boolean;
       };
       assisted_bill_staff_case: {
         Args: { p_case_id: string; p_revision: number; p_request_id: string; p_action: string; p_result?: Json };
@@ -1683,6 +1693,14 @@ export type Database = {
           p_cancellation_date: string; p_name: string; p_amount_cents: number; p_currency: string;
           p_due_date: string; p_account_id: string | null };
         Returns: string;
+      };
+      check_reviewed_final_bill_charge_request: {
+        Args: { p_household_id: string; p_request_id: string };
+        Returns: 'saved' | 'missing' | 'deleted';
+      };
+      read_reviewed_final_bill_charge: {
+        Args: { p_household_id: string; p_subscription_id: string; p_plan_revision: string; p_cancellation_date: string };
+        Returns: string | null;
       };
       list_reviewed_bill_payment_candidates: {
         Args: { p_household_id: string; p_bill_id: string; p_nominal_date: string; p_limit: number };

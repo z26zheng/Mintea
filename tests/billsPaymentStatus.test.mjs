@@ -9,6 +9,7 @@ import { upcomingBillReminderEvents } from '../packages/core/src/domain/notifica
 import * as recurringBills from '../packages/core/src/domain/recurring.ts';
 import * as billAlertHandoff from '../apps/mintea/lib/billAlertHandoff.ts';
 import * as billCreationStore from '../apps/mintea/lib/billCreationStore.ts';
+import { sameBillEstimate } from '../apps/mintea/lib/billEstimateReview.ts';
 import * as dialogStack from '../apps/mintea/lib/billDialogStack.ts';
 import * as calendar from '../apps/mintea/components/billCalendarView.ts';
 import * as segmentStyles from '../apps/mintea/lib/segmentStyles.ts';
@@ -27,7 +28,8 @@ const plan = { id: 'phone', name: 'Phone', state: 'tracked', classification: 'bi
   anchor_date: '2026-12-23', account_id: null, currency: 'USD', updated_at: 'revision', cadence: 'once', evidence_ids: [] };
 const bill = { id: plan.id, name: plan.name, plan, accountId: '', currency: 'USD' };
 
-function billMutation({ saveBillOccurrence, saveBillPlan, saveReviewedFinalBillCharge, updateSubscriptionReview,
+function billMutation({ saveBillOccurrence, saveBillPlan, readReviewedFinalBillCharge, checkReviewedFinalBillChargeRequest,
+  saveReviewedFinalBillCharge, updateSubscriptionReview,
   invalidateQueries, refetch, fetchAccounts, fetchBillPlan, fetchProfile }) {
   const profile = { id: 'reader', household_id: 'home', timezone: 'UTC' };
   const queryClient = new QueryClient({ defaultOptions: { mutations: { networkMode: 'always', gcTime: 0 } } });
@@ -63,6 +65,8 @@ function billMutation({ saveBillOccurrence, saveBillPlan, saveReviewedFinalBillC
       toIsoDateInTimeZone: () => today,
       saveBillOccurrence,
       saveBillPlan,
+      readReviewedFinalBillCharge,
+      checkReviewedFinalBillChargeRequest,
       saveReviewedFinalBillCharge,
       updateSubscriptionReview,
     },
@@ -107,6 +111,7 @@ function workspace({ historyStatus = 'checking', bills = [], events = [], initia
   let effects;
   let focused = initialFocus;
   let currentSession = true;
+  let sessionScope = {};
   let retries = 0;
   let followUpRefreshes = 0;
   const trackingRefreshes = [];
@@ -142,7 +147,14 @@ function workspace({ historyStatus = 'checking', bills = [], events = [], initia
   const searchParams = {};
   const destinations = [];
   const guideOpens = [];
-  const router = { setParams(values) { Object.assign(searchParams, values); }, navigate(href) { destinations.push(href); } };
+  const router = { setParams(values) { Object.assign(searchParams, values); }, navigate(href) { destinations.push(href); },
+    push(href) { destinations.push(href); } };
+  const blurListeners = new Set();
+  const navigation = { isFocused: () => focused, addListener(event, listener) {
+    assert.equal(event, 'blur');
+    blurListeners.add(listener);
+    return () => blurListeners.delete(listener);
+  } };
   const frames = new Map();
   let frameId = 0;
   let creationId = 0;
@@ -151,6 +163,7 @@ function workspace({ historyStatus = 'checking', bills = [], events = [], initia
     verifiedScope: { userId: 'reader', householdId: 'home' },
     resetSave() {}, refetch() { retries++; },
     refetchTracking(options) { trackingRefreshes.push(options); },
+    async checkFinalCharge() { return null; },
   };
   const react = {
     useState(initial) {
@@ -180,17 +193,18 @@ function workspace({ historyStatus = 'checking', bills = [], events = [], initia
       Platform: { OS: platform }, useWindowDimensions: () => ({ fontScale }) },
     '@expo/vector-icons/Ionicons': { default: 'Ionicons' },
     'expo-crypto': random ?? { randomUUID: () => `b1111111-0000-4000-8000-${String(++creationId).padStart(12, '0')}` },
-    'expo-router': { useIsFocused: () => focused, useLocalSearchParams: () => searchParams, useRouter: () => router },
+    'expo-router': { useIsFocused: () => focused, useNavigation: () => navigation,
+      useLocalSearchParams: () => searchParams, useRouter: () => router },
     'react-native-safe-area-context': elements('SafeAreaView'),
     '@mintea/core': { ...dates, ...recurringBills, isCardStatementPlan: () => false, upcomingBillReminderEvents,
       canCompareBill: (plan) => plan?.state === 'tracked' && plan.cadence !== 'once',
       billCalendarFile: () => 'BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n' },
-    '../../lib/auth': { useAuth: () => ({ isCurrentSession: () => currentSession }) },
+    '../../lib/auth': { useAuth: () => ({ isCurrentSession: () => currentSession, sessionScope }) },
     '../../lib/breakpoints': { useBreakpoint: () => ({ width }) },
     '../../lib/billAlertHandoff': billAlertHandoff,
     '../../lib/billCreationStore': billCreationStore,
     '../../lib/segmentStyles': segmentStyles,
-    '../../lib/billEstimateReview': {},
+    '../../lib/billEstimateReview': { sameBillEstimate },
     '../../lib/billDialogStack': dialogStack,
     '../../lib/modalRouteFocus': { focusReturnedControl, routePressOpener },
     '../../lib/recurringBills': { useRecurringBills: () => result },
@@ -243,9 +257,15 @@ function workspace({ historyStatus = 'checking', bills = [], events = [], initia
     guideOpens,
     searchParams,
     flushFrames() { for (const callback of frames.values()) callback(); frames.clear(); },
-    focus(value) { focused = value; },
+    focus(value) {
+      const departed = focused && !value;
+      focused = value;
+      if (departed) for (const listener of blurListeners) listener();
+    },
     unmount() { for (const slot of slots) slot?.cleanup?.(); },
     endSession() { currentSession = false; },
+    resumeSession() { currentSession = true; },
+    replaceSession() { sessionScope = {}; },
     get retries() { return retries; },
     get followUpRefreshes() { return followUpRefreshes; },
     render() {
@@ -428,7 +448,7 @@ test('a confirmed request keeps cancellation recovery and final charge available
       await new Promise(setImmediate);
     }
     assert.equal(editor().recordedDate, date);
-    editor().onReviewFinalCharge();
+    await editor().onReviewFinalCharge();
     assert.equal(ui.render().find('BillEditor').finalChargeOnOrAfter, date);
     assert.equal(writes, 1);
     assert.equal(reads, Number(lostReply));
@@ -705,6 +725,146 @@ test('each cancellation shortcut opens a fresh Active subscriptions list without
   assert.equal(secondVisit.find('SubscriptionReview').browseActive, true);
   assert.notEqual(secondVisit.key('SubscriptionReview'), firstVisit.key('SubscriptionReview'));
   assert.equal(ui.searchParams.fromOverview, undefined);
+});
+
+test('the cancellation shortcut finds a recently due estimate and keeps its guidance read-only', () => {
+  const accounts = [{ id: 'checking', name: 'Personal checking' }];
+  const reference = { accounts, merchants: [], categories: [], groups: [] };
+  const payments = ['2026-09-20', '2026-10-20', '2026-11-20'].map((date) => ({
+    id: date, date, account_id: 'checking', description: 'Fictional Streaming', amount_cents: -1299, currency: 'USD',
+  }));
+  const detected = recurringBills.detectRecurringBills(payments, reference, today);
+  const estimates = recurringBills.buildRecurringWorkspace({
+    accounts, today, detected, overdueEstimates: recurringBills.detectOverdueEstimates(payments, reference, today, detected),
+    plans: [], overrides: [], ledger: recurringBills.collectBillPayments(payments, reference, today),
+  });
+  assert.deepEqual(estimates.suggestions, []);
+  assert.deepEqual(estimates.overdueEstimates.map(({ nextDate }) => nextDate), ['2026-12-20']);
+  const [late] = estimates.overdueEstimates;
+  const ui = workspace({ historyStatus: 'ready' });
+  Object.assign(ui.data, estimates, { accounts });
+  ui.result.subscriptionSavingsReady = true;
+  ui.result.change = () => assert.fail('Guidance must not write a bill or cancellation');
+  ui.searchParams.fromOverview = 'cancel';
+  ui.render();
+  const browser = ui.render().find('SubscriptionReview');
+  assert.equal(browser.browseActive, true);
+  assert.deepEqual(browser.agenda.upcoming, []);
+  assert.deepEqual(browser.agenda.totals, []);
+  assert.deepEqual(browser.estimates.bills, [late]);
+
+  const action = ui.control();
+  const row = ui.control();
+  const focus = { action: { current: action }, row: { current: row } };
+  browser.estimates.onCancelEstimate(late, focus);
+  const opened = ui.render();
+  const guide = opened.find('BillCancellationDialog');
+  assert.equal(guide.bill, late);
+  assert.equal(guide.request.type, 'BillPrivateRequest');
+  assert.equal(guide.onRecord, undefined);
+  assert.equal(guide.onGetHelp, undefined);
+  assert.equal(opened.find('AssistedBillIntake'), undefined);
+  assert.equal(opened.find('BillEditor'), undefined);
+  assert.equal(opened.find('DialogFocusReturn').fallback.current, action);
+  guide.onClose();
+  ui.render();
+  ui.flushFrames();
+  assert.deepEqual(ui.focusEvents.at(-1), [action, 'focus']);
+  assert.equal(ui.render().find('BillCancellationDialog'), undefined);
+
+  browser.estimates.onCancelEstimate(late, focus);
+  ui.render();
+  ui.data.overdueEstimates = [{ ...late, estimatedAmountCents: 1499 }];
+  const changed = ui.render();
+  assert.equal(changed.find('BillCancellationDialog'), undefined);
+  assert.match(changed.find('ErrorNotice').message, /review the current estimates/);
+  changed.find('Button', 'Done').onPress();
+  ui.render();
+  browser.estimates.onCancelEstimate(late, focus);
+  assert.equal(ui.render().find('BillDialog'), undefined);
+
+  ui.data.overdueEstimates = [late];
+  ui.render().find('SubscriptionReview').estimates.onCancelEstimate(late, focus);
+  assert.equal(ui.render().find('BillCancellationDialog').bill, late);
+  ui.data.accounts = [];
+  assert.equal(ui.render().find('BillCancellationDialog'), undefined);
+  assert.match(ui.render().text, /The linked account is no longer available in Bills/);
+
+  ui.data.accounts = accounts;
+  const current = ui.render();
+  ui.endSession();
+  current.find('SubscriptionReview').estimates.onCancelEstimate(late, focus);
+  assert.equal(ui.render().find('BillCancellationDialog'), undefined);
+});
+
+function estimatePaymentVisit(platform) {
+  const ui = workspace({ platform, historyStatus: 'ready' });
+  const payment = { id: 'last-charge', date: '2026-11-20', amountCents: 1299 };
+  const estimate = { id: 'estimate', name: 'Fictional Streaming', nextDate: '2026-12-20', accountId: 'checking',
+    currency: 'USD', cadence: 'monthly', estimatedAmountCents: 1299, payments: [payment] };
+  ui.data.accounts = [{ id: 'checking', name: 'Checking' }];
+  ui.data.overdueEstimates = [estimate];
+  ui.result.subscriptionSavingsReady = true;
+  ui.searchParams.fromOverview = 'cancel';
+  ui.render();
+  ui.flushFrames();
+  const estimates = ui.render().find('SubscriptionReview').estimates;
+  estimates.expansion.set(estimate.id);
+  estimates.actions.onOpenEstimatePayment(estimate, payment.id);
+  assert.deepEqual(ui.destinations, [{ pathname: '/transaction/[id]', params: { id: payment.id } }]);
+  ui.focus(false);
+  assert.equal(ui.render().find('SubscriptionReview').estimates, undefined);
+  ui.result.historyStatus = 'checking';
+  ui.focus(true);
+  ui.render();
+  ui.flushFrames();
+  assert.deepEqual(ui.focusEvents, []);
+  return { ui, estimate, payment };
+}
+
+test('returning from an estimate payment preserves expansion and restores focus after fresh history loads', () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const { ui, estimate, payment } = estimatePaymentVisit(platform);
+    ui.result.historyStatus = 'ready';
+    const restored = ui.render().find('SubscriptionReview').estimates;
+    assert.equal(restored.expansion.id, estimate.id, platform);
+    assert.equal(restored.paymentFocus.paymentId, payment.id, platform);
+    const replacement = ui.control();
+    restored.paymentFocus.action.current = replacement;
+    ui.flushFrames();
+    assert.deepEqual(ui.focusEvents, [[replacement, 'focus']], platform);
+  }
+});
+
+test('returning from an estimate payment respects a newer action or a different sign-in', () => {
+  for (const [platform, interrupt] of [
+    ['web', (ui) => ui.browserEvent('keydown', ui.control())],
+    ['web', (ui) => ui.setActive(ui.control())],
+    ['ios', (ui) => ui.render().find('ScrollView').onTouchStart()],
+    ['android', (ui) => ui.replaceSession()],
+  ]) {
+    const { ui } = estimatePaymentVisit(platform);
+    interrupt(ui);
+    ui.result.historyStatus = 'ready';
+    const restored = ui.render().find('SubscriptionReview').estimates;
+    restored.listTrigger.current = ui.control();
+    assert.equal(restored.paymentFocus, undefined);
+    if (platform === 'android') assert.equal(restored.expansion.id, null);
+    ui.flushFrames();
+    assert.deepEqual(ui.focusEvents, [], platform);
+  }
+});
+
+test('a disappeared estimate falls back to the repeating payment list on return', () => {
+  const { ui, estimate } = estimatePaymentVisit('ios');
+  ui.data.overdueEstimates = [{ ...estimate, id: 'different-estimate' }];
+  ui.result.historyStatus = 'ready';
+  const restored = ui.render().find('SubscriptionReview').estimates;
+  const list = ui.control();
+  restored.listTrigger.current = list;
+  assert.equal(restored.expansion.id, null);
+  ui.flushFrames();
+  assert.deepEqual(ui.focusEvents, [[list, 'focus']]);
 });
 
 test('standalone bill guides open public Help with an empty or unavailable workspace and restore the opener', () => {
@@ -2374,7 +2534,7 @@ test('a lost cancellation reply recovers the schedule date through a read before
   assert.deepEqual(reads, [{ billId: subscription.id, accountId: null }]);
   assert.equal(writes.length, 1);
   assert.equal(cancellation().recordedDate, date);
-  cancellation().onReviewFinalCharge();
+  await cancellation().onReviewFinalCharge();
   assert.equal(ui.render().find('BillEditor').finalChargeOnOrAfter, date);
   assert.equal(writes.length, 1);
 });
@@ -2410,7 +2570,7 @@ test('an unavailable read leaves cancellation unconfirmed until a retry finds th
   await new Promise(setImmediate);
   assert.equal(cancellation().checkedAgainst, date);
   assert.equal(cancellation().recordedDate, changedDate);
-  cancellation().onReviewFinalCharge();
+  await cancellation().onReviewFinalCharge();
   assert.equal(ui.render().find('BillEditor').finalChargeOnOrAfter, changedDate);
   assert.equal(writes, 1);
 });
@@ -2557,7 +2717,7 @@ test('a recorded cancellation can hand off a confirmed final charge to an explic
   assert.equal(writes.length, 2);
   assert.equal(writes[1].patch.cancellation_effective_date, '2027-01-15');
   assert.equal(editor(), undefined);
-  cancellation().onReviewFinalCharge();
+  await cancellation().onReviewFinalCharge();
   const draft = editor();
   assert.equal(draft.finalChargeOnOrAfter, '2027-01-15');
   assert.equal(draft.backLabel, 'Back to cancellation');
@@ -2569,7 +2729,7 @@ test('a recorded cancellation can hand off a confirmed final charge to an explic
   assert.equal(cancellation().visible, true);
   assert.equal(writes.length, 2);
 
-  cancellation().onReviewFinalCharge();
+  await cancellation().onReviewFinalCharge();
   const finalInput = { ...editor().initial, anchor_date: '2027-01-20', amount_cents: 1250 };
   editor().onSave({ ...finalInput, anchor_date: '2027-01-14' });
   editor().onSave({ ...finalInput, cadence: 'monthly' });
@@ -2609,7 +2769,7 @@ test('ownership changes block a final charge draft and a signed-out cancellation
   await new Promise(setImmediate);
   const open = ui.render().find('BillCancellationDialog').onReviewFinalCharge;
   assert.equal(typeof open, 'function');
-  open();
+  await open();
   ui.data.tracked = [{ ...recorded, plan: { ...recorded.plan, updated_at: 'revised elsewhere' } }];
   const revisedEditor = ui.render().find('BillEditor');
   assert.equal(revisedEditor.saveBlocked, true);
@@ -2624,7 +2784,7 @@ test('ownership changes block a final charge draft and a signed-out cancellation
   assert.equal(ui.render().find('BillCancellationDialog').onReviewFinalCharge, undefined);
 
   ui.endSession();
-  open();
+  await open();
   assert.equal(ui.render().find('BillEditor'), undefined);
   assert.equal(writes.length, 1);
 });
@@ -2645,6 +2805,118 @@ test('the bill mutation sends a reviewed final charge through the checked writer
   assert.deepEqual(writes, [{ scope: { userId: 'reader', householdId: 'home' }, review, input, requestId: 'final-bill' }]);
 });
 
+test('request recovery requires the exact visible final charge in the same Bills workspace', async () => {
+  const saved = { ...plan, id: 'request', user_id: 'reader', household_id: 'home', account_id: 'family',
+    final_charge_on_or_after: '2026-12-23' };
+  const scope = { userId: 'reader', householdId: 'home' };
+  const account = { id: 'family', household_id: 'home' };
+  let accounts = [account];
+  let result = saved;
+  let status = 'saved';
+  let signal;
+  let reads = 0;
+  let changeAfterLookup = false;
+  let profiles = 0;
+  let stalled;
+  const { bills } = billMutation({
+    fetchProfile: async () => ({ id: changeAfterLookup && ++profiles === 2 ? 'another-reader' : 'reader', household_id: 'home', timezone: 'UTC' }),
+    checkReviewedFinalBillChargeRequest: async (_client, actualScope, id, requestSignal) => {
+      assert.deepEqual(actualScope, scope);
+      assert.equal(id, saved.id);
+      signal = requestSignal;
+      return stalled?.promise ?? status;
+    },
+    fetchBillPlan: async (_client, actualScope, id, requestSignal) => {
+      reads++;
+      assert.equal(requestSignal, signal);
+      assert.deepEqual(actualScope, scope);
+      assert.equal(id, saved.id);
+      return result;
+    },
+    fetchAccounts: async (_client, requestSignal) => {
+      assert.equal(requestSignal, signal);
+      return accounts;
+    },
+  });
+  const check = () => bills.checkManualBill(saved.id, 'final-charge');
+  assert.equal(await check(), saved);
+  for (const unavailable of [null, { ...saved, user_id: 'other' }, { ...saved, household_id: 'other' },
+    { ...saved, id: 'another-plan' }, { ...saved, state: 'hidden' }, { ...saved, card_account_id: 'card' },
+    { ...saved, final_charge_on_or_after: null }, { ...saved, final_charge_on_or_after: '2027-02-30' }]) {
+    result = unavailable;
+    await assert.rejects(check(), /Could not verify your Bills workspace/);
+  }
+  result = saved;
+  for (const rows of [[], [{ ...account, household_id: 'other' }], [{ ...account, is_hidden: true }],
+    [{ ...account, deleted_at: 'yesterday' }], [{ ...account, merged_into_account_id: 'other' }]]) {
+    accounts = rows;
+    await assert.rejects(check(), /Could not verify your Bills workspace/);
+  }
+  const before = reads;
+  status = 'missing';
+  assert.equal(await check(), null);
+  status = 'deleted';
+  assert.equal(await check(), 'deleted');
+  changeAfterLookup = true;
+  await assert.rejects(check(), /Could not verify your Bills workspace/);
+  changeAfterLookup = false;
+  stalled = Promise.withResolvers();
+  await assert.rejects(check(), /Could not check the latest bill schedule/);
+  assert.equal(signal.aborted, true);
+  stalled.resolve('saved');
+  await new Promise(setImmediate);
+  assert.equal(reads, before, 'Abandoned or absent requests cannot open a schedule');
+});
+
+test('the final charge lookup verifies the exact bill and current reader and aborts on dismissal', async () => {
+  const reviewed = { billId: 'original', cancellationDate: '2027-01-15', revision: 'reviewed cancellation' };
+  const scope = { userId: 'reader', householdId: 'home' };
+  const saved = { ...plan, id: 'saved-final', user_id: 'reader', household_id: 'home',
+    final_charge_on_or_after: reviewed.cancellationDate };
+  let foundId = saved.id;
+  let foundPlan = saved;
+  let changedReader = false;
+  let profiles = 0;
+  let stalled;
+  let readSignal;
+  const { bills } = billMutation({
+    fetchProfile: async () => ({ id: changedReader && ++profiles === 2 ? 'another-reader' : 'reader', household_id: 'home', timezone: 'UTC' }),
+    readReviewedFinalBillCharge: async (_client, actualScope, review, signal) => {
+      assert.deepEqual(actualScope, scope);
+      assert.equal(review, reviewed);
+      readSignal = signal;
+      return stalled?.promise ?? foundId;
+    },
+    fetchBillPlan: async (_client, actualScope, id, signal) => {
+      assert.deepEqual(actualScope, scope);
+      assert.equal(id, saved.id);
+      assert.equal(signal, readSignal);
+      return foundPlan;
+    },
+  });
+  const check = () => bills.checkFinalCharge(reviewed, new AbortController().signal);
+  assert.equal(await check(), saved);
+  for (const unavailable of [{ ...saved, user_id: 'another-reader' }, { ...saved, state: 'hidden' },
+    { ...saved, final_charge_on_or_after: '2027-01-16' }, null]) {
+    foundPlan = unavailable;
+    await assert.rejects(check(), /Could not check the final charge/);
+  }
+  foundId = null;
+  assert.equal(await check(), null);
+  changedReader = true;
+  await assert.rejects(check(), /Could not check the final charge/);
+  changedReader = false;
+
+  stalled = Promise.withResolvers();
+  const controller = new AbortController();
+  const pending = bills.checkFinalCharge(reviewed, controller.signal);
+  await new Promise(setImmediate);
+  controller.abort();
+  await assert.rejects(pending, /Could not check the final charge/);
+  assert.equal(readSignal.aborted, true);
+  stalled.resolve(null);
+});
+
 test('a recorded cancellation can reopen the current final charge review after returning to Bills', async () => {
   const recorded = { ...bill, cadence: 'monthly', payments: [], plan: {
     ...plan, classification: 'subscription', user_id: 'reader', household_id: 'home', cadence: 'monthly',
@@ -2657,13 +2929,258 @@ test('a recorded cancellation can reopen the current final charge review after r
   ui.render().find('SubscriptionReview').onRecordCancellation(recorded);
   const reopened = ui.render().find('BillCancellationDialog');
   assert.equal(reopened.recordedDate, '2027-01-15');
-  reopened.onReviewFinalCharge();
+  await reopened.onReviewFinalCharge();
   const editor = ui.render().find('BillEditor');
   editor.onSave({ ...editor.initial, anchor_date: '2027-01-25', amount_cents: 2900 });
   await new Promise(setImmediate);
   assert.equal(writes.length, 1);
   assert.equal(writes[0].change, 'save');
   assert.deepEqual(writes[0].finalCharge, { billId: recorded.id, cancellationDate: '2027-01-15', revision: 'current cancellation revision' });
+});
+
+function recordedCancellationWorkspace(options) {
+  const subscription = { ...bill, cadence: 'monthly', payments: [], plan: {
+    ...plan, classification: 'subscription', user_id: 'reader', household_id: 'home', cadence: 'monthly',
+    cancellation_effective_date: '2027-01-15', updated_at: 'recorded cancellation',
+  } };
+  const saved = { ...bill, id: 'existing-final-bill', payments: [], plan: {
+    ...plan, id: 'existing-final-bill', name: 'Final bill under a different name', user_id: 'reader', household_id: 'home',
+    amount_cents: 5400, anchor_date: '2027-01-25', source_payment_id: null, final_charge_on_or_after: '2027-01-15',
+  } };
+  const ui = workspace({ historyStatus: 'ready', bills: [subscription, saved], width: 320, fontScale: 2, ...options });
+  ui.render().find('Pressable', 'Subscriptions').onPress();
+  ui.render().find('SubscriptionReview').onRecordCancellation(subscription);
+  return { ui, subscription, saved: saved.plan, cancellation: () => ui.render().find('BillCancellationDialog') };
+}
+
+test('a cancellation checks once at a time and opens the exact saved charge after a failed lookup is retried', async () => {
+  const { ui, subscription, saved, cancellation } = recordedCancellationWorkspace();
+  const pending = Promise.withResolvers();
+  const reads = [];
+  ui.result.checkFinalCharge = (reviewed) => { reads.push(reviewed); return pending.promise; };
+  const opening = cancellation().onReviewFinalCharge();
+  assert.equal(cancellation().finalChargeStatus, 'checking');
+  await cancellation().onReviewFinalCharge();
+  assert.deepEqual(reads, [{ billId: subscription.id, cancellationDate: '2027-01-15', revision: subscription.plan.updated_at }]);
+  assert.equal(ui.render().find('BillEditor'), undefined);
+  pending.reject(new Error('Timed out while checking'));
+  await opening;
+  assert.equal(cancellation().finalChargeStatus, 'failed');
+  assert.equal(ui.render().find('BillEditor'), undefined);
+
+  ui.result.checkFinalCharge = async () => saved;
+  await cancellation().onReviewFinalCharge();
+  const opened = ui.render().find('BillEditor');
+  assert.equal(opened.title, 'Edit saved final charge');
+  assert.equal(opened.creating, false);
+  assert.equal(opened.finalChargeOnOrAfter, '2027-01-15');
+  assert.equal(opened.initial.name, saved.name);
+  assert.equal(opened.initial.amount_cents, saved.amount_cents);
+  assert.equal(opened.initial.anchor_date, saved.anchor_date);
+  assert.equal(opened.backLabel, 'Back to cancellation');
+});
+
+test('Manage and the cancellation editor retain the original cutoff while allowing a valid edit', async () => {
+  for (const entry of ['manage', 'cancellation']) {
+    const { ui, saved, cancellation } = recordedCancellationWorkspace();
+    const writes = [];
+    ui.result.change = async (input) => { writes.push(input); };
+    if (entry === 'cancellation') {
+      ui.result.checkFinalCharge = async () => saved;
+      await cancellation().onReviewFinalCharge();
+    } else {
+      cancellation().onClose();
+      ui.render().find('Pressable', 'Manage').onPress();
+      ui.render().find('BillScheduleRows').onEdit(ui.data.tracked.find(({ id }) => id === saved.id));
+    }
+    const editor = ui.render().find('BillEditor');
+    assert.equal(editor.title, 'Edit saved final charge', entry);
+    assert.equal(editor.finalChargeOnOrAfter, '2027-01-15', entry);
+    for (const invalid of [{ cadence: 'monthly' }, { classification: 'subscription' }, { anchor_date: '2027-01-14' }]) {
+      editor.onSave({ ...editor.initial, ...invalid });
+    }
+    assert.deepEqual(writes, [], entry);
+    editor.onSave({ ...editor.initial, name: 'Updated final charge', anchor_date: '2027-01-15' });
+    await new Promise(setImmediate);
+    assert.equal(writes.length, 1, entry);
+    assert.equal(writes[0].id, saved.id, entry);
+    assert.equal(writes[0].input.name, 'Updated final charge', entry);
+    assert.equal(writes[0].input.cadence, 'once', entry);
+  }
+});
+
+test('a late final charge lookup cannot open a bill after dismissal, a reader switch, or a cancellation edit', async () => {
+  for (const departure of ['dismiss', 'switch', 'edit']) {
+    const { ui, subscription, saved, cancellation } = recordedCancellationWorkspace();
+    const pending = Promise.withResolvers();
+    let signal;
+    ui.result.checkFinalCharge = (_review, requestSignal) => { signal = requestSignal; return pending.promise; };
+    const opening = cancellation().onReviewFinalCharge();
+    assert.equal(cancellation().finalChargeStatus, 'checking');
+    if (departure === 'dismiss') cancellation().onClose();
+    if (departure === 'switch') ui.result.reviewScope = 'another.home';
+    if (departure === 'edit') ui.data.tracked = [{ ...subscription, plan: { ...subscription.plan, updated_at: 'new revision' } }];
+    ui.render();
+    if (departure !== 'edit') assert.equal(signal.aborted, true);
+    pending.resolve(saved);
+    await opening;
+    assert.equal(ui.render().find('BillEditor'), undefined);
+    if (departure === 'edit') assert.equal(cancellation().finalChargeStatus, undefined);
+  }
+});
+
+test('a rejected cancellation review offers a fresh Bills read instead of retrying the obsolete review', async () => {
+  for (const code of ['40001', '42501']) {
+    const { ui, cancellation } = recordedCancellationWorkspace();
+    let checks = 0;
+    ui.result.checkFinalCharge = async () => {
+      checks++;
+      throw Object.assign(new Error('Could not check the final charge.'), { code });
+    };
+    await cancellation().onReviewFinalCharge();
+    assert.equal(cancellation().finalChargeStatus, 'unavailable');
+    assert.equal(cancellation().onReviewFinalCharge, undefined);
+    assert.equal(ui.render().find('BillEditor'), undefined);
+    assert.equal(ui.retries, 0);
+    cancellation().onRefreshBills();
+    assert.equal(cancellation(), undefined);
+    assert.equal(ui.retries, 1);
+    assert.equal(checks, 1);
+  }
+});
+
+test('a final charge found on another device waits for confirmation in tracking before opening its editor', async () => {
+  const { ui, subscription, saved, cancellation } = recordedCancellationWorkspace();
+  ui.data.bills = [subscription];
+  ui.data.tracked = [subscription];
+  ui.result.checkFinalCharge = async () => saved;
+  ui.result.refetchTracking = () => { ui.result.isRefreshing = true; };
+  await cancellation().onReviewFinalCharge();
+  assert.equal(ui.render().find('BillEditor'), undefined);
+  assert.match(ui.render().text, /Checking the saved final charge in Bills/);
+
+  ui.result.isRefreshing = false;
+  const waiting = ui.render();
+  assert.match(waiting.find('ErrorNotice').message, /Refresh to open the current schedule/);
+  waiting.find('ErrorNotice').onRetry();
+  assert.equal(ui.retries, 1);
+
+  ui.data.bills.push({ id: saved.id, plan: saved });
+  const editor = ui.render().find('BillEditor');
+  assert.equal(editor.title, 'Edit saved final charge');
+  assert.equal(editor.initial.name, saved.name);
+  assert.equal(editor.stale, false);
+});
+
+test('a definitive duplicate returns to the cancellation and lets the reader open the saved bill', async () => {
+  const storage = billDevice();
+  const { ui, saved, cancellation } = recordedCancellationWorkspace({ storage });
+  let writes = 0;
+  ui.result.change = () => {
+    writes++;
+    assert.equal(storage.values.size, 1);
+    throw Object.assign(new Error('Already saved on another device'), { code: 'final-charge-conflict' });
+  };
+  await cancellation().onReviewFinalCharge();
+  const draft = ui.render().find('BillEditor');
+  draft.onSave({ ...draft.initial, anchor_date: '2027-01-25', amount_cents: 700 });
+  await new Promise(setImmediate);
+  assert.equal(storage.values.size, 0);
+  assert.equal(cancellation().finalChargeDuplicate, true);
+  assert.equal(ui.render().find('BillEditor'), undefined);
+  ui.result.checkFinalCharge = async () => saved;
+  await cancellation().onReviewFinalCharge();
+  const existing = ui.render().find('BillEditor');
+  assert.equal(existing.initial.amount_cents, saved.amount_cents);
+  assert.equal(existing.creationCheck, undefined);
+  assert.equal(writes, 1);
+});
+
+test('a general duplicate bill error keeps the reviewed charge draft and retires only its failed write', async () => {
+  const storage = billDevice();
+  const { ui, cancellation } = recordedCancellationWorkspace({ storage });
+  const attempts = [];
+  ui.result.change = ({ creationId, input }) => {
+    attempts.push(creationId);
+    if (input.amount_cents === 700) throw Object.assign(new Error('Matching manual bill'), { code: '23505' });
+  };
+  await cancellation().onReviewFinalCharge();
+  const preview = ui.render();
+  const draft = preview.find('BillEditor');
+  const input = { ...draft.initial, anchor_date: '2027-01-25', amount_cents: 700 };
+  draft.onSave(input);
+  await new Promise(setImmediate);
+  const blocked = ui.render();
+  assert.equal(blocked.key('BillEditor'), preview.key('BillEditor'));
+  assert.match(blocked.find('BillEditor').error, /Check Manage or update this draft/);
+  assert.equal(blocked.find('BillEditor').creationCheck, undefined);
+  assert.equal(cancellation().finalChargeDuplicate, undefined);
+  assert.equal(storage.values.size, 0);
+
+  blocked.find('BillEditor').onSave({ ...input, amount_cents: 800 });
+  await new Promise(setImmediate);
+  assert.equal(attempts.length, 2);
+  assert.notEqual(attempts[1], attempts[0]);
+});
+
+test('the charge transport distinguishes the linked conflict and preserves a stale read code without exposing its details', async () => {
+  const source = new URL('../packages/core/src/db/recurring.ts', import.meta.url);
+  const { outputText } = ts.transpileModule(readFileSync(source, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } });
+  const api = {};
+  new Function('require', 'exports', outputText)(() => ({}), api);
+  const scope = { householdId: 'home', userId: 'reader' };
+  const review = { billId: 'phone', cancellationDate: '2027-01-15', revision: 'revision' };
+  const client = (code, message) => ({ rpc: () => Promise.resolve({ error: { code, message } }) });
+  const input = { ...plan, anchor_date: '2027-01-25' };
+
+  await assert.rejects(api.saveReviewedFinalBillCharge(client('23505', 'A final charge already exists for this cancellation. Find it in Manage.'),
+    scope, review, input, 'request'), { code: 'final-charge-conflict' });
+  await assert.rejects(api.saveReviewedFinalBillCharge(client('23505', 'duplicate key value violates unique constraint'),
+    scope, review, input, 'request'), { code: '23505' });
+  const check = (reply) => api.checkReviewedFinalBillChargeRequest({
+    rpc: (name, args) => {
+      assert.equal(name, 'check_reviewed_final_bill_charge_request');
+      assert.deepEqual(args, { p_household_id: 'home', p_request_id: 'request' });
+      return Promise.resolve(reply);
+    },
+  }, scope, 'request');
+  for (const status of ['saved', 'missing', 'deleted']) assert.equal(await check({ data: status }), status);
+  for (const reply of [{}, { data: null }, { data: 'unknown' }, { data: ['saved'] },
+    { data: 'missing', error: { code: '42501', message: 'Private response detail' } }]) {
+    await assert.rejects(check(reply), { message: 'Could not verify the final charge. Check your Bills workspace.' });
+  }
+  await assert.rejects(api.checkReviewedFinalBillChargeRequest({}, scope, 'request', AbortSignal.abort()),
+    /Could not verify the final charge/);
+  await assert.rejects(api.readReviewedFinalBillCharge(client('40001', 'Sensitive server detail'), scope, review),
+    { code: '40001', message: 'Could not check the final charge. Refresh Bills and try again.' });
+});
+
+test('an unconfirmed final charge save still checks the original request before recovery', async () => {
+  const storage = billDevice();
+  const { ui, saved, cancellation } = recordedCancellationWorkspace({ storage });
+  const attempts = [];
+  ui.result.change = async ({ creationId }) => {
+    attempts.push(creationId);
+    throw new Error('Connection closed before the result arrived');
+  };
+  ui.result.checkManualBill = async (requestId, kind) => {
+    assert.equal(kind, 'final-charge');
+    assert.equal(requestId, attempts[0]);
+    return { ...saved, id: requestId };
+  };
+  await cancellation().onReviewFinalCharge();
+  const draft = ui.render().find('BillEditor');
+  draft.onSave({ ...draft.initial, anchor_date: '2027-01-25', amount_cents: 700 });
+  await new Promise(setImmediate);
+  assert.equal(storage.values.size, 1);
+  const recovering = ui.render().find('BillEditor');
+  assert.equal(recovering.creationCheck.status, 'unconfirmed');
+  recovering.onCheckCreation();
+  await new Promise(setImmediate);
+  const checked = ui.render().find('BillEditor').creationCheck;
+  assert.equal(checked.status, 'found');
+  assert.equal(checked.plan.id, attempts[0]);
+  assert.equal(attempts.length, 1);
 });
 
 test('a reloaded pending final charge can check its saved schedule without reusing its ID for a manual bill', async () => {
@@ -2695,6 +3212,140 @@ test('a reloaded pending final charge can check its saved schedule without reusi
   assert.equal(writes.length, 1);
   assert.notEqual(writes[0].creationId, id);
   assert.equal(writes[0].finalCharge, undefined);
+});
+
+test('an inaccessible saved final charge keeps its request after a reload until the reader can verify it', async () => {
+  const storage = billDevice();
+  const id = 'b1111111-0000-4000-8000-000000000208';
+  const store = billCreationStore.createBillCreationStore(storage);
+  await store.reserve('reader.home', id, 'final-charge', new AbortController().signal);
+  const ui = workspace({ historyStatus: 'ready', storage });
+  const editor = () => ui.render().find('BillEditor');
+  let queries = 0;
+  const writes = [];
+  ui.result.change = async (input) => { writes.push(input); };
+  ui.result.checkManualBill = async (requestId, kind) => {
+    assert.equal(requestId, id);
+    assert.equal(kind, 'final-charge');
+    if (++queries === 1) throw new Error('Private response detail');
+    return { ...plan, id, account_id: 'family' };
+  };
+  ui.render().find('Pressable', 'Add bill').onPress();
+  await new Promise(setImmediate);
+  editor().onCheckCreation();
+  await new Promise(setImmediate);
+  assert.deepEqual(editor().creationCheck, { status: 'unconfirmed', error: 'final-charge' });
+  assert.doesNotMatch(editor().error ?? '', /Private response detail|No final charge/);
+  editor().onSave({ ...editor().initial, name: 'Another bill', amount_cents: 999 });
+  assert.deepEqual(writes, []);
+  assert.equal(storage.values.size, 1);
+  ui.data.accounts = [{ id: 'family' }];
+  editor().onCheckCreation();
+  await new Promise(setImmediate);
+  assert.equal(editor().creationCheck.status, 'found');
+  assert.equal(editor().creationCheck.plan.id, id);
+  ui.data.accounts = [];
+  assert.deepEqual(editor().creationCheck, { status: 'unconfirmed', error: 'final-charge' });
+  assert.equal(editor().onReviewCreated, undefined);
+  editor().onClose();
+  await new Promise(setImmediate);
+  assert.equal(storage.values.size, 1);
+  assert.deepEqual(writes, []);
+});
+
+test('a stale found charge must be checked again after refresh, access loss or a paused login', async () => {
+  const storage = billDevice();
+  const id = 'b1111111-0000-4000-8000-000000000209';
+  await billCreationStore.createBillCreationStore(storage).reserve('reader.home', id, 'final-charge', new AbortController().signal);
+  const ui = workspace({ historyStatus: 'ready', storage });
+  const editor = () => ui.render().find('BillEditor');
+  const saved = { ...plan, id, user_id: 'reader', household_id: 'home', account_id: 'visible', updated_at: 'original revision',
+    anchor_date: '2027-01-25', final_charge_on_or_after: '2027-01-15' };
+  ui.data.accounts = [{ id: 'visible' }];
+  ui.result.trackingUpdatedAt = 1;
+  const nextRead = Promise.withResolvers();
+  let reads = 0;
+  ui.result.checkManualBill = async (requestId, kind) => {
+    assert.equal(requestId, id);
+    assert.equal(kind, 'final-charge');
+    if (++reads === 1) return nextRead.promise;
+    if (reads === 4) throw new Error('The bill has moved to a private account');
+    if (reads > 5) return { ...saved, name: 'Current bill', updated_at: 'new revision' };
+    return saved;
+  };
+  ui.render().find('Pressable', 'Add bill').onPress();
+  await new Promise(setImmediate);
+  editor().onCheckCreation();
+  assert.equal(editor().creationCheck.status, 'checking');
+  ui.endSession();
+  nextRead.resolve(saved);
+  await new Promise(setImmediate);
+  ui.resumeSession();
+  assert.equal(editor().creationCheck.status, 'unconfirmed');
+  editor().onCheckCreation();
+  await new Promise(setImmediate);
+  const oldOpen = editor().onReviewCreated;
+  assert.equal(editor().creationCheck.status, 'found');
+
+  // The old account is still visible, but an updated list no longer includes the bill.
+  ui.result.trackingUpdatedAt = 2;
+  assert.deepEqual(editor().creationCheck, { status: 'unconfirmed', error: 'final-charge' });
+  oldOpen();
+  await new Promise(setImmediate);
+  assert.equal(reads, 2);
+  assert.equal(storage.values.size, 1);
+  editor().onCheckCreation();
+  await new Promise(setImmediate);
+  assert.equal(editor().creationCheck.status, 'found');
+  editor().onReviewCreated();
+  await new Promise(setImmediate);
+  assert.equal(editor().creationCheck.status, 'unconfirmed');
+  assert.equal(storage.values.size, 1);
+
+  editor().onCheckCreation();
+  await new Promise(setImmediate);
+  editor().onReviewCreated();
+  await new Promise(setImmediate);
+  assert.equal(editor().creationCheck.plan.name, 'Current bill');
+  assert.equal(editor().creating, true);
+  assert.equal(storage.values.size, 1);
+  editor().onReviewCreated();
+  await new Promise(setImmediate);
+  assert.equal(editor().creating, false);
+  assert.equal(editor().initial.name, 'Current bill');
+  assert.equal(editor().title, 'Edit saved final charge');
+  assert.equal(editor().finalChargeOnOrAfter, '2027-01-15');
+  assert.equal(storage.values.size, 0);
+});
+
+test('a deleted final charge retires the request before returning to the cancellation', async () => {
+  const storage = billDevice();
+  const { ui, cancellation } = recordedCancellationWorkspace({ storage });
+  const writes = [];
+  ui.result.change = async ({ creationId }) => { writes.push(creationId); throw new Error('Reply lost'); };
+  ui.result.checkManualBill = async (id, kind) => {
+    assert.equal(id, writes[0]);
+    assert.equal(kind, 'final-charge');
+    return 'deleted';
+  };
+  await cancellation().onReviewFinalCharge();
+  const editor = () => ui.render().find('BillEditor');
+  const input = { ...editor().initial, anchor_date: '2027-01-25', amount_cents: 700 };
+  editor().onSave(input);
+  await new Promise(setImmediate);
+  editor().onCheckCreation();
+  await new Promise(setImmediate);
+  assert.equal(editor().creationCheck.status, 'deleted');
+  editor().onSave(input);
+  assert.equal(writes.length, 1);
+  editor().onClose();
+  await new Promise(setImmediate);
+  assert.equal(storage.values.size, 0);
+  await cancellation().onReviewFinalCharge();
+  editor().onSave(input);
+  await new Promise(setImmediate);
+  assert.equal(writes.length, 2);
+  assert.notEqual(writes[0], writes[1]);
 });
 
 test('the final charge handoff preserves another bill draft with an unconfirmed save', async () => {

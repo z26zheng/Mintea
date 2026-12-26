@@ -568,15 +568,17 @@ export function Loading({ label }: { label?: string }) {
 export function ErrorNotice({
   message,
   onRetry,
+  retryRef,
 }: {
   message: string;
   onRetry?: () => void;
+  retryRef?: Ref<View>;
 }) {
   return (
     <View className="m-4 p-4 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900">
       <Text accessibilityRole="alert" accessibilityLiveRegion="polite" className="text-sm text-red-700 dark:text-red-300">{message}</Text>
       {onRetry ? (
-        <Pressable accessibilityRole="button" onPress={onRetry} className="mt-1 min-h-11 ios:min-h-[44px] android:min-h-[48px] justify-center self-start rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-700 dark:focus-visible:ring-red-300">
+        <Pressable ref={retryRef} accessibilityRole="button" onPress={onRetry} className="mt-1 min-h-11 ios:min-h-[44px] android:min-h-[48px] justify-center self-start rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-700 dark:focus-visible:ring-red-300">
           <Text className="text-sm font-semibold text-red-700 dark:text-red-300">
             Try again
           </Text>

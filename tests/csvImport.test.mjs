@@ -1184,6 +1184,34 @@ test('status or currency declarations cannot be mapped around unfamiliar column 
     /statement header on line 2/);
 });
 
+test('a semicolon statement can recover a plain balance with a decimal comma', () => {
+  const rows = 'Date;Description;Amount\n2026-12-19;Train ticket;-12,80';
+  for (const intro of ['Opening balance;1.234,56', 'Closing balance;1234,50', 'Opening balance;-12,30']) {
+    const file = parseTransactionCsvForReview(intro + '\n' + rows);
+    assert.equal(file.headerLine, 2);
+    assert.equal(file.delimiter, ';');
+    assert.equal(recoverTransactionCsvHeader(intro + '\n' + rows)?.headerLine, 2);
+    assert.deepEqual(file.lines, [2, 3]);
+  }
+  for (const intro of ['2026-12-17,Book,-12.34', 'Opening balance;1.234,56,USD', 'Opening balance;€1.234,56']) {
+    assert.throws(() => parseTransactionCsvForReview(intro + '\n' + rows), /statement header on line 2/);
+  }
+});
+
+test('balance units and pending metadata cannot disappear above manually mapped columns', () => {
+  const table = 'Datum,Text,Betrag\n2026-12-19,Train ticket,-12.80';
+  for (const intro of ['Opening Balance,€62.00,Checking', 'Closing balance,62.00 CHF,Checking',
+    'Opening balance: 62 euros,Checking', 'Closing balance,Checking,£55.00']) {
+    assert.throws(() => parseTransactionCsvForReview(intro + '\n' + table), /Keep currency and pending status/, intro);
+  }
+  const dated = 'Statement,Pending only,2026-12-21,1234\nDatum,Text,Betrag,Reference\n2026-12-19,Train ticket,-12.80,ABC';
+  for (const prior of ['', 'Statement period,2026-12-01 to 2026-12-31,,\n']) {
+    assert.throws(() => parseTransactionCsvForReview(prior + dated), /Keep currency and pending status/);
+  }
+  const purchase = parseTransactionCsvForReview('Date,Description,Amount\n2026-12-19,Opening Balance,-5.00');
+  assert.equal(purchase.grid.length, 2);
+});
+
 test('ordinary status, pending, account and currency headings remain mappable in any position', () => {
   const values = {
     Date: '2026-12-19', Description: 'Rail', Amount: '-12.80',
@@ -1361,6 +1389,59 @@ test('split statement declarations are caught after dates, amounts, or reference
       const source = [headings, notice, purchase].map(row => row.join(delimiter)).join('\r\n');
       assert.throws(() => parseTransactionCsvForReview(source), /details on line 2.*Keep currency and pending status/, source);
     }
+  }
+});
+
+test('a leading currency label with a written-out value cannot become a mapped purchase', () => {
+  for (const title of ['', 'Account statement\n']) {
+    const notice = title + 'Reference,Date,Description,Amount\nCurrency,2026-12-21,Swiss francs,1234';
+    assert.throws(() => parseTransactionCsvForReview(notice), /Keep currency and pending status/);
+    assert.equal(recoverTransactionCsvHeader(notice), null);
+
+    const file = parseTransactionCsvForReview(title +
+      'Description,Date,Reference,Amount\nCurrency,2026-12-21,Invoice 123,-7.60');
+    const result = buildImportRows(file.grid, detectColumns(file.grid[0]), { lines: file.lines, currency: 'USD' });
+    assert.deepEqual(result.rows.map(row => row.description), ['Currency']);
+    assert.deepEqual(result.problems, []);
+  }
+});
+
+test('notes and references remain separate from complete purchase fields', () => {
+  const inputs = [
+    ['Notes,Reference,Date,Description,Amount', 'Currency,CAD,2026-12-21,Bookshop,-7.99'],
+    ['Notes,Date,Description,Amount,Reference', 'Currency,2026-12-21,Bookshop,-7.99,CAD'],
+    ['Date,Description,Amount,Notes,Tags', '2026-12-21,Bookshop,-7.99,Status,Pending'],
+    ['Notes,Date,Description,Amount', 'Statement currency: Swiss francs,2026-12-19,Bookshop,-7.99'],
+  ];
+  for (const [heading, purchase] of inputs) {
+    for (const title of ['', 'Account statement\n']) {
+      const file = parseTransactionCsvForReview(title + heading + '\n' + purchase);
+      const result = buildImportRows(file.grid, detectColumns(file.grid[0]), { lines: file.lines, currency: 'USD' });
+      assert.deepEqual(result.rows.map(row => [row.description, row.amountCents]), [['Bookshop', -799]]);
+      assert.deepEqual(result.problems, []);
+    }
+  }
+});
+
+test('statement-prefixed declarations still block a dated mapped description', () => {
+  for (const declaration of ['Statement: Currency: EUR', 'Statement: Pending only']) {
+    for (const title of ['', 'Account statement\n']) {
+      const text = title + 'Date,Description,Amount\n2026-12-21,' + declaration + ',1234';
+      assert.throws(() => parseTransactionCsvForReview(text), /Keep currency and pending status/);
+      assert.equal(recoverTransactionCsvHeader(text), null);
+    }
+  }
+});
+
+test('a missing date on a mapped memo remains a row error', () => {
+  const table = 'Date,Description,Amount\n2026-12-19,Tea,-4.50\n';
+  const file = parseTransactionCsvForReview(table + ',Status: Pending,-2.00');
+  const result = buildImportRows(file.grid, detectColumns(file.grid[0]), { lines: file.lines, currency: 'USD' });
+  assert.deepEqual(result.rows.map(row => [row.line, row.description]), [[2, 'Tea']]);
+  assert.deepEqual(result.problems.map(problem => problem.line), [3]);
+  assert.match(result.problems[0].reason, /date/i);
+  for (const declaration of ['Currency: EUR', 'Status: Pending transactions only']) {
+    assert.throws(() => parseTransactionCsvForReview(table + ',' + declaration + ',1234'), /Keep currency and pending status/);
   }
 });
 
