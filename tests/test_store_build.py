@@ -22,6 +22,17 @@ ASSOCIATED_DOMAINS = "com.apple.developer.associated-domains"
 PLAID_DOMAIN = "applinks:app.example.com"
 PLAID_REDIRECT = "https://app.example.com/link/ios"
 PUSH_PROJECT = "01234567-89ab-4def-8123-0123456789ab"
+PRIVACY_MANIFEST = "PrivacyInfo.xcprivacy"
+PRIVACY_API_ENTRY = {
+    "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryFixture",
+    "NSPrivacyAccessedAPITypeReasons": ["ABCD.1"],
+}
+PRIVACY_DATA_ENTRY = {
+    "NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypeFixture",
+    "NSPrivacyCollectedDataTypeLinked": True,
+    "NSPrivacyCollectedDataTypeTracking": False,
+    "NSPrivacyCollectedDataTypePurposes": ["Fixture purpose"],
+}
 ANDROID_PUSH_SETTINGS = {
     "EXPO_PUBLIC_MINTEA_NATIVE_PUSH": "true",
     "EXPO_PUBLIC_MINTEA_PUSH_PROJECT_ID": PUSH_PROJECT,
@@ -417,6 +428,66 @@ class TestStoreBuild(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "localized iOS app name must match Mintea .*CFBundleName"):
                 check(app)
 
+    def test_ios_privacy_manifests_require_packaged_required_reason_declarations(self):
+        check = script["check_ios_privacy_manifests"]
+        with TemporaryDirectory() as directory:
+            app = Path(directory) / "Mintea.app"
+            framework = app / "Frameworks" / "Vendor.framework"
+            framework.mkdir(parents=True)
+            with self.assertRaisesRegex(SystemExit, "must contain a PrivacyInfo.xcprivacy manifest"):
+                check(app)
+
+            (app / PRIVACY_MANIFEST).write_bytes(plistlib.dumps({
+                "NSPrivacyTracking": False,
+                "NSPrivacyTrackingDomains": [],
+                "NSPrivacyCollectedDataTypes": [],
+                "NSPrivacyAccessedAPITypes": [],
+            }))
+            with self.assertRaisesRegex(SystemExit, "must include required-reason API declarations"):
+                check(app)
+
+            manifest = {
+                "NSPrivacyAccessedAPITypes": [PRIVACY_API_ENTRY],
+                "NSPrivacyCollectedDataTypes": [PRIVACY_DATA_ENTRY],
+            }
+            (framework / PRIVACY_MANIFEST).write_bytes(plistlib.dumps(manifest, fmt=plistlib.FMT_BINARY))
+            check(app)
+
+    def test_ios_privacy_manifests_reject_invalid_nested_declarations(self):
+        check = script["check_ios_privacy_manifests"]
+        with TemporaryDirectory() as directory:
+            app = Path(directory) / "Mintea.app"
+            widget = app / "PlugIns" / "MinteaWidget.appex"
+            widget.mkdir(parents=True)
+            (app / PRIVACY_MANIFEST).write_bytes(plistlib.dumps({"NSPrivacyAccessedAPITypes": [PRIVACY_API_ENTRY]}))
+            manifest = widget / PRIVACY_MANIFEST
+            for data, problem in (
+                (b"invalid", "Could not read"),
+                (plistlib.dumps([]), "must be a plist dictionary"),
+                (plistlib.dumps({"NSPrivacyTracking": 1}), "must be a Boolean"),
+                (plistlib.dumps({"NSPrivacyTrackingDomains": [""]}), "must be an array of strings"),
+                (plistlib.dumps({"NSPrivacyCollectedDataTypes": {}}), "must be an array"),
+                (plistlib.dumps({"NSPrivacyCollectedDataTypes": [{}]}), "Malformed collected data"),
+                (plistlib.dumps({"NSPrivacyCollectedDataTypes": [
+                    {**PRIVACY_DATA_ENTRY, "NSPrivacyCollectedDataTypePurposes": []},
+                ]}), "missing valid purposes"),
+                (plistlib.dumps({"NSPrivacyAccessedAPITypes": {}}), "must be an array"),
+                (plistlib.dumps({"NSPrivacyAccessedAPITypes": [{}]}), "Malformed required-reason API category"),
+            ):
+                manifest.write_bytes(data)
+                with self.subTest(problem=problem), self.assertRaisesRegex(SystemExit, problem) as error:
+                    check(app)
+                self.assertIn(str(manifest.relative_to(app)), str(error.exception))
+
+            for reasons in ([], "", ["invalid"], ["ABCD.1", 1]):
+                manifest.write_bytes(plistlib.dumps({"NSPrivacyAccessedAPITypes": [
+                    {**PRIVACY_API_ENTRY, "NSPrivacyAccessedAPITypeReasons": reasons},
+                ]}, fmt=plistlib.FMT_BINARY))
+                with self.subTest(reasons=reasons), self.assertRaisesRegex(
+                    SystemExit, "Missing or malformed required-reason API codes"
+                ):
+                    check(app)
+
     def test_ios_plaid_expected_link_uses_the_shared_config_and_approved_signing_team(self):
         check = script["expected_ios_plaid_link"]
         env = {"PATH": os.environ["PATH"], "EXPO_PUBLIC_MINTEA_SITE_URL": "https://app.example.com/"}
@@ -510,6 +581,7 @@ class TestStoreBuild(unittest.TestCase):
             constants.mkdir()
             config = constants / "app.config"
             (app / "main.jsbundle").write_bytes(b"fixture")
+            (app / PRIVACY_MANIFEST).write_bytes(plistlib.dumps({"NSPrivacyAccessedAPITypes": [PRIVACY_API_ENTRY]}))
             link = {"associatedDomain": PLAID_DOMAIN, "redirectUri": PLAID_REDIRECT}
             config.write_text(json.dumps({"ios": {"associatedDomains": [PLAID_DOMAIN]}, "extra": {"plaidIosLink": PLAID_REDIRECT}}))
             calls = []
@@ -525,6 +597,9 @@ class TestStoreBuild(unittest.TestCase):
                 ])
                 config.write_text("{}")
                 with self.assertRaisesRegex(SystemExit, "approved iOS Plaid callback"):
+                    check(app, BUILD, "fixture-url", "fixture-key")
+                (app / PRIVACY_MANIFEST).unlink()
+                with self.assertRaisesRegex(SystemExit, "must contain a PrivacyInfo.xcprivacy manifest"):
                     check(app, BUILD, "fixture-url", "fixture-key")
 
     def test_ios_info_requires_supported_xcode_and_device_sdk_for_app_and_widget(self):

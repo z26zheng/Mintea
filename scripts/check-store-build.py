@@ -29,6 +29,7 @@ HERMES_MAGIC = bytes.fromhex("c61fbc03c103191f")
 MINIMUM_IOS_STORE_SDK = 26
 MINIMUM_XCODE_STORE_VERSION = 2600  # DTXcode encodes Xcode 26.0 as 2600.
 ASSOCIATED_DOMAINS_ENTITLEMENT = "com.apple.developer.associated-domains"
+IOS_PRIVACY_MANIFEST = "PrivacyInfo.xcprivacy"
 POST_NOTIFICATIONS_PERMISSION = "android.permission.POST_NOTIFICATIONS"
 
 REQUIRED_PERMISSIONS = {
@@ -364,6 +365,52 @@ def check_ios_localized_names(app):
                     f"The localized iOS app name must match Mintea ({source}, {key}).")
 
 
+def check_ios_privacy_manifests(app):
+    def nonblank_string(value):
+        return isinstance(value, str) and bool(value) and value == value.strip()
+
+    manifests = sorted(app.rglob(IOS_PRIVACY_MANIFEST))
+    require(manifests, "The iOS app must contain a PrivacyInfo.xcprivacy manifest.")
+    has_required_reasons = False
+    for path in manifests:
+        source = path.relative_to(app)
+        try:
+            manifest = plistlib.loads(path.read_bytes())
+        except (OSError, ValueError, ExpatError):
+            raise SystemExit(f"Could not read the iOS privacy manifest {source}.") from None
+        require(isinstance(manifest, dict), f"The iOS privacy manifest {source} must be a plist dictionary.")
+
+        require(isinstance(manifest.get("NSPrivacyTracking", False), bool),
+                f"NSPrivacyTracking must be a Boolean in {source}.")
+        domains = manifest.get("NSPrivacyTrackingDomains", [])
+        require(isinstance(domains, list) and all(nonblank_string(domain) for domain in domains),
+                f"NSPrivacyTrackingDomains must be an array of strings in {source}.")
+
+        data_types = manifest.get("NSPrivacyCollectedDataTypes", [])
+        require(isinstance(data_types, list), f"NSPrivacyCollectedDataTypes must be an array in {source}.")
+        for entry in data_types:
+            require(isinstance(entry, dict) and nonblank_string(entry.get("NSPrivacyCollectedDataType"))
+                    and isinstance(entry.get("NSPrivacyCollectedDataTypeLinked"), bool)
+                    and isinstance(entry.get("NSPrivacyCollectedDataTypeTracking"), bool),
+                    f"Malformed collected data declaration in {source}.")
+            purposes = entry.get("NSPrivacyCollectedDataTypePurposes")
+            require(isinstance(purposes, list) and purposes and all(nonblank_string(purpose) for purpose in purposes),
+                    f"A collected data declaration is missing valid purposes in {source}.")
+
+        apis = manifest.get("NSPrivacyAccessedAPITypes", [])
+        require(isinstance(apis, list), f"NSPrivacyAccessedAPITypes must be an array in {source}.")
+        for entry in apis:
+            category = entry.get("NSPrivacyAccessedAPIType") if isinstance(entry, dict) else None
+            require(isinstance(category, str) and re.fullmatch(r"NSPrivacyAccessedAPICategory[A-Za-z0-9]+", category),
+                    f"Malformed required-reason API category in {source}.")
+            reasons = entry.get("NSPrivacyAccessedAPITypeReasons")
+            require(isinstance(reasons, list) and reasons and all(
+                isinstance(reason, str) and re.fullmatch(r"[A-Z0-9]{4}\.[0-9]+", reason) for reason in reasons
+            ), f"Missing or malformed required-reason API codes in {source}.")
+            has_required_reasons = True
+    require(has_required_reasons, "The Mintea iOS build must include required-reason API declarations.")
+
+
 def check_ios_entitlements(entitlements, team, identifier, push, *, plaid_domain=None):
     app_id = f"{team}.{identifier}"
     require(entitlements.get("application-identifier") == app_id
@@ -462,6 +509,7 @@ def check_ios_app(app, build_number, url, key):
     extensions = list((app / "PlugIns").glob("*.appex"))
     require(len(extensions) == 1, "Expected one iOS app extension.")
     check_ios_product(extensions[0], f"{identifier}.widgets", build_number, team, widget=True)
+    check_ios_privacy_manifests(app)
     config = json.loads((app / "EXConstants.bundle" / "app.config").read_bytes())
     check_ios_plaid_config(config, plaid_link)
     check_native_sign_in(config, "ios", os.environ)

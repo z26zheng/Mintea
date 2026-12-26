@@ -208,16 +208,30 @@ backup and transport settings, and the native 16 KiB packaging configuration.
 It also checks that the exported launcher can receive Mintea's browser
 callbacks through the packaged `mintea` scheme.
 The iOS check validates the signed app and widget, approved team, App Store
-provisioning profiles, entitlements, versions, and app privacy settings.
-The main app must use the default `EXExpoAppSceneDelegate` application scene. It
-checks the Xcode and SDK versions in both signed bundles and reads the SDK
-from every executable architecture. Both checks inspect the actual Hermes
-entry for the intended public backend
-configuration and support contact. A successful check prints the platform,
+provisioning profiles, entitlements, versions, and permission descriptions.
+The main app must use the default `EXExpoAppSceneDelegate` application scene.
+The iOS verifier checks the Xcode and SDK versions in both signed bundles and
+reads the SDK from every executable architecture. Both platform checks inspect
+the Hermes entry for the intended public backend configuration and support
+contact. A successful check prints the platform,
 version, and build number. The Android checker also reports the verified
 receipt engine ABIs. Supply the Android Google sign-in switch used to build
 the app. The verifier checks the package's embedded Expo sign-in settings.
 [Bundletool][bundletool] · [Android 16 KiB pages][page-size]
+
+The iOS package check reads each packaged `PrivacyInfo.xcprivacy` file,
+including those within widget, framework, and resource bundles. It checks
+the plist structure, the fields for tracking and collected data, and the
+format of required-reason API declarations. The Mintea package must include
+at least one declared API reason.
+
+Before submission, generate the Xcode privacy report from the corresponding
+release archive. Review which required-reason APIs the app, widget, and
+dependencies use, verify that the correct bundles declare them with
+applicable Apple-approved reasons, and confirm the collected-data and tracking
+declarations against the App Privacy answers. Check Apple's SDK list against
+the build's dependency inventory and verify vendor signatures where required.
+[Privacy worksheet](store/privacy-worksheet.md) · [Apple privacy manifests](https://developer.apple.com/documentation/bundleresources/privacy-manifest-files) · [Apple third-party SDK requirements](https://developer.apple.com/support/third-party-SDK-requirements/)
 
 Run `python3 -m unittest discover -s tests -p test_store_build.py` after
 changing the artifact checks.
