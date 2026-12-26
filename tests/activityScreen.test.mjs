@@ -4117,6 +4117,10 @@ test('a virtualized paging jump is cancelled when focus, access or the loaded pr
       document.activeElement = document.body;
     },
     (_screen, document) => { document.dispatchEvent(new Event('wheel')); },
+    ...['PageDown', 'ArrowDown'].map((key) => (_screen, document) => {
+      document.activeElement = document.body;
+      document.dispatchEvent(Object.assign(new Event('keydown'), { key }));
+    }),
     (_screen, document) => { document.dispatchEvent(new Event('visibilitychange')); },
     (screen) => { screen.revokeSession(); },
     (screen) => { screen.page.data = { pages: [{ ...screen.page.data.pages[0] }, screen.page.data.pages[1]] }; screen.render(); },

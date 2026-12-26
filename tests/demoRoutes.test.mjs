@@ -3086,7 +3086,7 @@ test('Back to Welcome restores the story link over browser fragment focus, while
   assert.equal(listeners.size, 0);
 });
 
-test('Welcome returns focus to a visible link for the same route and account action', () => {
+test('Welcome restores the matching route link or the heading after the reset notice clears', () => {
   const frames = [];
   const document = { visibilityState: 'visible', body: {}, querySelectorAll: () => [] };
   const window = { location: { hash: '' }, history: { state: { id: 'welcome' } } };
@@ -3107,14 +3107,18 @@ test('Welcome returns focus to a visible link for the same route and account act
     'expo-router': { useFocusEffect: (effect) => { onFocus = effect; } },
   }, { Element: Anchor, document, window, requestAnimationFrame: (run) => frames.push(run), cancelAnimationFrame: empty });
 
-  function returnToWelcome(opener, returnedLinks, { remount = true, signedIn = true, authPending = false } = {}) {
-    document.activeElement = document.body;
+  function returnToWelcome(opener, returnedLinks, {
+    remount = true, signedIn = true, authPending = false, failedHomeLink, heading = null, activeElement = document.body,
+  } = {}) {
     const currentTarget = { querySelectorAll: () => [opener] };
-    const page = LandingPage(authPending ? { authPending: true } : { isAuthenticated: signedIn });
+    const page = LandingPage({ authPending, isAuthenticated: signedIn, failedHomeLink });
+    if (failedHomeLink) assert.ok(findElement(page, landingLink.LandingLink, ({ href }) => href === opener.href));
     page.props.onClickCapture();
     page.props.onClick({ target: opener, defaultPrevented: true, currentTarget });
     const landing = remount ? LandingPage({ isAuthenticated: signedIn }) : page;
     landing.props.ref.current = { querySelectorAll: returnedLinks };
+    findElement(landing, 'h1').props.ref.current = heading;
+    document.activeElement = activeElement;
     onFocus();
     for (const run of frames.splice(0)) run();
   }
@@ -3153,6 +3157,15 @@ test('Welcome returns focus to a visible link for the same route and account act
   const interrupt = new Anchor(dashboard, { action: 'finish-sign-out' });
   returnToWelcome(interrupt, () => [openApp]);
   assert.equal(document.activeElement, document.body);
+
+  for (const moved of [false, true]) {
+    const heading = new Anchor();
+    const resetOptions = new Anchor('/reset-password', { kind: 'auth' });
+    returnToWelcome(resetOptions, () => [restoredProfile], {
+      failedHomeLink: 'recovery', heading, activeElement: moved ? restoredProfile : document.body,
+    });
+    assert.equal(document.activeElement, moved ? restoredProfile : heading);
+  }
 });
 
 test('Welcome moves focus to the heading when a live sign-in change removes the focused link', async () => {
