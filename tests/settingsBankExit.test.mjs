@@ -118,6 +118,7 @@ function bankAction(file, component, platform = 'web', support = {}) {
     '../AccountRefresh': { useAccountRefresh: () => ({}), RefreshFeedback: 'RefreshFeedback' },
     '../PlaidConnectOptions': { PlaidConnectOptions: 'PlaidConnectOptions', PlaidConnectionFeedback: 'PlaidConnectionFeedback' },
     '../PlaidLink': { LinkAccountButton: 'LinkAccountButton' },
+    '../SimplefinConnection': { SimplefinConnection: 'SimplefinConnection' },
     '../ConnectionHealth': { ConnectionDetail: 'ConnectionDetail' },
     './PlaidActivityReviews': { PlaidActivityReviews: 'PlaidActivityReviews' },
     './SettingsLinks': { SettingsDisclosure: 'SettingsDisclosure', SettingsHeading: 'SettingsHeading' },
@@ -337,9 +338,26 @@ test('Bank Settings keeps saved SimpleFIN management on native and identifies pa
     button.onPress();
     assert.deepEqual(bank.routes.map(([href]) => href), [simplefinImportHref]);
     bank.setExchangeReview({ phase: 'unconfirmed' });
-    assert.equal(bank.find(props, 'Button', label).disabled, true);
+    assert.equal(bank.find(props, 'Button', label), undefined);
+    const management = bank.find(props, 'SimplefinConnection');
+    assert.equal(management.managementOnly, true);
+    assert.equal(management.disabled, false);
+    assert.equal(management.isAccessCurrent(), true);
+    assert.equal(management.onChoose(), false);
+    assert.deepEqual(management.destinations, { state: 'ready', currencies: [] });
+    bank.setFocused(false);
+    assert.equal(management.isAccessCurrent(), false);
+    bank.setFocused(true);
     button.onPress();
     assert.deepEqual(bank.routes.map(([href]) => href), [simplefinImportHref]);
+    for (const phase of ['exchanging', 'recovering']) {
+      bank.setExchangeReview({ phase });
+      const blocked = bank.find(props, 'SimplefinConnection');
+      assert.equal(blocked.disabled, true);
+      assert.equal(blocked.isAccessCurrent(), false);
+    }
+    bank.changeSession();
+    assert.equal(management.isAccessCurrent(), false);
     bank.queryClient.clear();
   }
 });
