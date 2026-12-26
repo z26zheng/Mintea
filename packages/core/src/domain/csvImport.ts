@@ -380,16 +380,17 @@ const statusLabel = /^(?:(?:transaction|posting)[ _-]+)?status\s*[:=]?$/i;
 const inlineStatus = /^(?:(transaction|posting)[ _-]+)?status\s*[:=]\s*(.+)$/i;
 const currencyLabel = /^(?:(?:account|statement|base|reporting|transaction|amount) )?currency(?: code)?\s*[:=]?$/i;
 const statementCurrencyLabel = /^(?:account|statement|base|reporting) currency\b/i;
-const statusValue = /^(?:pending|unposted|uncleared|processing|authori[sz]ed|posted|cleared|settled|completed?|void(?:ed)?|cancelled|canceled|declined|failed)(?: only)?$/i;
+const statusValue = /^(?:pending|unposted|uncleared|processing|authori[sz]ed|posted|cleared|settled|completed?|void(?:ed)?|cancelled|canceled|declined|failed)$/i;
 const pendingSectionTitle = /^(?:only )?(?:pending|unposted|uncleared|processing|authori[sz]ed)(?: only)? transactions?(?: only)?$/i;
-const barePendingSectionTitle = /^(?:pending|unposted|uncleared)$/i;
+const barePendingSectionTitle = /^(?:pending|unposted|uncleared)(?:\s*[:.!?;]+)?$/i;
 const referenceHeader = /^(?:(?:transaction|bank|payment) )?ref(?:erence)?(?: (?:number|no\.?|#|id|code))?$/i;
 
 function statementStatusKind(value: string) {
-  const words = value.replace(/[-_]/g, ' ');
+  const words = value.replace(/[\s_:\u2013\u2014-]+/g, ' ').replace(/[.!?;]+ *$/, '').trim();
   if (pendingSectionTitle.test(words)) return 'section';
-  if (!statusValue.test(words)) return null;
-  return / only$/i.test(words) ? 'section' : 'row';
+  const status = words.replace(/^only | only$/gi, '');
+  if (!statusValue.test(status)) return null;
+  return status === words ? 'row' : 'section';
 }
 
 // Look for declarations even when the table uses unfamiliar column names.
@@ -513,8 +514,15 @@ function isStatementSection(row: string[], columns?: ColumnMapping, headings?: r
       .find((index) => index !== undefined && index < labelIndex && fields[index]);
     // A statement can also put the currency name before its label, with the
     // date and numeric reference between them.
-    const priorCurrency = accountCurrency && nextValue === -1 && priorMappedValue === undefined && !dateAndAmountColumns.includes(labelIndex)
-      ? fields.findLastIndex((field, index) => index < labelIndex && !dateAndAmountColumns.includes(index) && pairValue(field)) : -1;
+    let priorCurrency = -1;
+    if (accountCurrency && nextValue === -1 && priorMappedValue === undefined && !dateAndAmountColumns.includes(labelIndex)) {
+      for (let index = labelIndex - 1; index >= 0; index--) {
+        if (!dateAndAmountColumns.includes(index) && pairValue(fields[index] ?? '')) {
+          priorCurrency = index;
+          break;
+        }
+      }
+    }
     const valueIndex = nextValue === -1 ? priorMappedValue ?? priorCurrency : nextValue;
     const value = fields[valueIndex] ?? '';
     const independentPair = !mappedColumns.includes(valueIndex) && hasIndependentPurchase(labelIndex);
@@ -703,10 +711,11 @@ export function parseTransactionCsvForReview(text: string): ReturnType<typeof pa
       const customHeader = index === 0 && !hasCsvDate(row) && !!next && hasCsvDate(next) && !isStatementMetadata(next);
       const section = index === 0 ? isStatementMetadata(row) || hasStatementDeclaration(row, customHeader)
         : isStatementSection(row, firstRowIsHeader ? columns : undefined, firstHeader);
-      // A dated row in the table's delimiter may contain a quoted or unquoted
-      // memo that resembles another delimiter's notice. Read only standalone lines.
+      // A purchase memo may resemble another delimiter's notice even when
+      // the purchase date is missing. Only reinterpret standalone lines.
+      const tablePurchase = index > 0 && firstRowIsHeader && row.length === firstHeader.length && hasPurchaseFields(row, columns);
       const line = csv.lines[index]!;
-      const alternate = !section && !hasCsvDate(row) && row.some((field) =>
+      const alternate = !section && !tablePurchase && !hasCsvDate(row) && row.some((field) =>
         csvDelimiters.some((delimiter) => delimiter !== csv.delimiter && field.includes(delimiter))) &&
         hasAlternateStatementSection((physicalLines ??= stripBom(text).split(/\r\n?|\n/))[line - 1] ?? '', csv.delimiter);
       if (section || alternate) {

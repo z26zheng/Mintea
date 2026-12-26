@@ -1407,6 +1407,24 @@ test('date-first section notices are blocked with ordinary, custom, and recovere
   }
 });
 
+test('split posting-status declarations accept either position of only as a section marker', () => {
+  for (const delimiter of [',', ';', '\t']) {
+    for (const status of ['Only pending', 'Only-pending', 'Only_pending.', 'ONLY: pending', 'Pending only', 'Pending only:']) {
+      const text = [
+        ['Date', 'Description', 'Amount', 'Notes'],
+        ['2026-12-21', 'Posting status', '1234', status],
+      ].map((row) => row.join(delimiter)).join('\n');
+      assert.throws(() => parseTransactionCsvForReview(text), /details on line 2.*Keep currency and pending status/, status);
+      assert.equal(recoverTransactionCsvHeader('Account statement\n' + text), null);
+    }
+    const file = parseTransactionCsvForReview([
+      ['Date', 'Description', 'Amount', 'Posting status', 'Notes'],
+      ['2026-12-21', 'Posting status', '-8.00', 'Posted', 'Only pending errands'],
+    ].map((row) => row.join(delimiter)).join('\n'));
+    assert.equal(buildImportRows(file.grid, detectColumns(file.grid[0])).rows.length, 1);
+  }
+});
+
 test('a dated purchase can use a statement word as its description with ordinary, custom, and recovered headings', () => {
   for (const delimiter of [',', ';', '\t']) {
     for (const [headings, prefix, date, description] of [
@@ -1592,7 +1610,7 @@ test('a missing date on a mapped memo remains a row error', () => {
   }
 });
 
-test('standalone notices in another supported delimiter block a file without inspecting alternate delimiters in dated memos', () => {
+test('standalone notices in another supported delimiter block files while memos with missing dates stay in row review', () => {
   for (const tableDelimiter of [',', ';', '\t']) {
     for (const noticeDelimiter of [',', ';', '\t'].filter(delimiter => delimiter !== tableDelimiter)) {
       const heading = ['Date', 'Description', 'Amount'].join(tableDelimiter);
@@ -1607,6 +1625,18 @@ test('standalone notices in another supported delimiter block a file without ins
         assert.deepEqual(parsed.lines, [1, 2, 3]);
         const result = buildImportRows(parsed.grid, detectColumns(parsed.grid[0]), { lines: parsed.lines, currency: 'USD' });
         assert.deepEqual(result.rows.map(row => row.description), [notice, `Train\n${notice}`]);
+      }
+      const missingDate = ['', ['Train', 'Status', 'Pending', 'itinerary'].join(noticeDelimiter), '-8.00'].join(tableDelimiter);
+      const file = parseTransactionCsvForReview([heading, missingDate, purchase('Rail')].join('\n'));
+      assert.deepEqual(file.lines, [1, 2, 3]);
+      const result = buildImportRows(file.grid, detectColumns(file.grid[0]), { lines: file.lines, currency: 'USD' });
+      assert.deepEqual(result.rows.map(({ line, description, amountCents }) => [line, description, amountCents]), [[3, 'Rail', -800]]);
+      assert.deepEqual(result.problems.map(({ line }) => line), [2]);
+      assert.match(result.problems[0].reason, /date/i);
+
+      for (const notice of [['Posting status:', 'Only-pending.'], ['Status', 'Only_pending:'], ['Pending:', '', '']]) {
+        const text = [heading, missingDate, notice.join(noticeDelimiter), purchase('Rail')].join('\n');
+        assert.throws(() => parseTransactionCsvForReview(text), /details on line 3.*Keep currency and pending status/, text);
       }
     }
   }
