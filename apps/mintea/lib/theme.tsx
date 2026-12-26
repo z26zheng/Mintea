@@ -64,13 +64,16 @@ const THEME_STORAGE_KEY = "mintea.theme-preference";
 const web = Platform.OS === "web";
 const useAppearanceEffect = web ? useLayoutEffect : useEffect;
 
+function readWebPreference(storage?: Storage): ThemePreference {
+  const stored = storage?.getItem(THEME_STORAGE_KEY);
+  return isThemePreference(stored) ? stored : "system";
+}
+
 function initialPreference(): ThemePreference {
   if (web) {
-    // AsyncStorage uses this same localStorage key on web. Match the HTML
-    // startup surface before the first React frame, even on a direct link.
+    // Match the HTML startup surface before the first React frame.
     try {
-      const stored = globalThis.window?.localStorage.getItem(THEME_STORAGE_KEY);
-      if (isThemePreference(stored)) return stored;
+      return readWebPreference(globalThis.window?.localStorage);
     } catch { /* Use the system theme when storage is blocked. */ }
   }
   return "system";
@@ -114,6 +117,25 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useAppearanceEffect(() => {
+    if (!web || !globalThis.window) return;
+    const browser = globalThis.window;
+
+    function syncPreference(event?: StorageEvent) {
+      if (event && event.key !== THEME_STORAGE_KEY && event.key !== null) return;
+      try {
+        const storage = browser.localStorage;
+        if (event && event.storageArea !== storage) return;
+        // A queued event may describe an older write. Read the current value.
+        setPreferenceState(readWebPreference(storage));
+      } catch { /* Keep the current theme when storage is blocked. */ }
+    }
+
+    browser.addEventListener("storage", syncPreference);
+    syncPreference();
+    return () => browser.removeEventListener("storage", syncPreference);
+  }, []);
+
+  useAppearanceEffect(() => {
     const apply = () => {
       colorScheme.set(
         resolveThemePreference(preference, Appearance.getColorScheme()),
@@ -129,6 +151,13 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
   const setPreference = useCallback(
     async (next: ThemePreference) => {
+      if (web) {
+        // The browser only notifies other documents. Update this one after the write.
+        globalThis.window.localStorage.setItem(THEME_STORAGE_KEY, next);
+        setPreferenceState(next);
+        return;
+      }
+
       if (next === preference) return;
 
       changedBeforeLoad.current = true;
