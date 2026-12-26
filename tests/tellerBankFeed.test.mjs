@@ -18,7 +18,7 @@ const posting = (id, date, amount, extra = {}) => ({ id, date, amount, account_i
 function mock(pages, metadata = account) {
   const calls = [];
   const read = (extra = {}) => readTellerPostedTransactions({ accountId, institutionId, enrollmentId, positiveAmount: 'inflow',
-    firstDate: '2024-02-01', throughDate: '2024-02-29', pageSize: 3,
+    firstDate: '2024-02-01', throughDate: '2024-02-29', reportingDay: '2024-03-02', pageSize: 3,
     transport: async (url, init) => {
       assert.equal(url.origin, origin);
       assert.equal(init.method, 'GET');
@@ -43,7 +43,7 @@ test('Teller reads the reviewed USD checking account and advances only exclusive
     [posting('txn_credit', '2024-02-03', '+4.1', { description: 'Fixture credit 💵' })],
     [],
   ]);
-  assert.deepEqual(await fake.read(), { externalAccountId: accountId, currency: 'USD', startDate: '2024-02-01', throughDate: '2024-02-29', postings: [
+  assert.deepEqual(await fake.read(), { coverage: 'observed', externalAccountId: accountId, currency: 'USD', startDate: '2024-02-01', throughDate: '2024-02-29', postings: [
     { id: 'txn_debit', date: '2024-02-29', amountCents: -1203, currency: 'USD', description: 'Fixture posting', posted: true },
     { id: 'txn_credit', date: '2024-02-03', amountCents: 410, currency: 'USD', description: 'Fixture credit 💵', posted: true },
   ] });
@@ -72,8 +72,12 @@ test('Teller rejects unreviewed account data and capability links without contac
   await assert.rejects(mock([]).read({ accountId: '../elsewhere' }), code('invalid_request'));
   await assert.rejects(mock([]).read({ throughDate: '2025-02-29' }), code('invalid_request'));
   const tooWide = mock([]);
-  await assert.rejects(tooWide.read({ throughDate: '2024-03-03' }), code('invalid_request'));
+  await assert.rejects(tooWide.read({ throughDate: '2024-03-03', reportingDay: '2024-03-03' }), code('invalid_request'));
   assert.deepEqual(tooWide.calls, []);
+  const future = mock([[]]);
+  await assert.rejects(future.read({ firstDate: '2024-03-01', throughDate: '2024-03-03' }), code('invalid_request'));
+  await assert.rejects(future.read({ reportingDay: '2024-02-30' }), code('invalid_request'));
+  assert.deepEqual(future.calls, []);
   assert.equal((await mock([[]]).read({ throughDate: '2024-03-02' })).throughDate, '2024-03-02');
 });
 
@@ -103,11 +107,42 @@ test('Teller rejects incomplete windows, changed identities and invalid monetary
   assert.equal((await finishesAtCap.read({ pageSize: 1 })).postings.length, 19);
 });
 
+test('Teller returns observed coverage when a newer posting arrives before the active cursor', async () => {
+  const postings = [posting('txn_first', '2024-02-29', '-2.00'), posting('txn_second', '2024-02-27', '1.00')];
+  const found = await mock([]).read({
+    pageSize: 1,
+    async transport(url) {
+      if (url.pathname === base) return Response.json(account);
+      const cursor = url.searchParams.get('from_id');
+      if (!cursor) {
+        const first = postings.slice(0, 1);
+        postings.unshift(posting('txn_late_head', '2024-02-29', '-9.00'));
+        return Response.json(first);
+      }
+      const offset = postings.findIndex(({ id }) => id === cursor) + 1;
+      return Response.json(postings.slice(offset, offset + 1));
+    },
+  });
+  assert.equal(found.coverage, 'observed');
+  assert.deepEqual(found.postings.map(({ id }) => id), ['txn_first', 'txn_second']);
+  assert.equal(postings[0].id, 'txn_late_head');
+});
+
+test('Teller masks account references and drops format controls before returning observed postings', async () => {
+  const result = await mock([[posting('txn_transfer', '2024-02-29', '-2.00', {
+    description: 'Transfer from 1234\u200b 5678-9012',
+  })], []]).read();
+  assert.equal(result.postings[0].description, 'Transfer from ••••');
+});
+
 test('Teller discards redirects, provider diagnostics, stalled requests and oversized responses', async () => {
   await assert.rejects(mock([() => Response.redirect('https://attacker.example', 302)]).read(), code('invalid_response'));
   await assert.rejects(mock([() => new Response('private provider detail', { status: 403 })]).read(),
     (error) => code('access_denied')(error) && !error.message.includes('private'));
   await assert.rejects(mock([() => new Response('private provider detail', { status: 429 })]).read(), code('rate_limited'));
+  const transportError = Object.assign(new TellerReadError('unavailable'), { message: 'private transport detail' });
+  await assert.rejects(mock([() => { throw transportError; }]).read(),
+    (error) => code('unavailable')(error) && !error.message.includes('private'));
   await assert.rejects(mock([() => new Response('x'.repeat(1_048_577))]).read(), code('too_large'));
   await assert.rejects(mock([() => new Promise(() => {})]).read({ timeoutMs: 15 }), code('timeout'));
   const controller = new AbortController();

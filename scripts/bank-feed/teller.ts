@@ -18,6 +18,7 @@ type Options = {
   positiveAmount: 'inflow' | 'outflow';
   firstDate: string;
   throughDate: string;
+  reportingDay: string;
   pageSize?: number;
   timeoutMs?: number;
   signal?: AbortSignal;
@@ -32,7 +33,7 @@ const messages = {
   rate_limited: 'Teller asked to slow down the refresh.',
   unavailable: 'The Teller read could not be completed.',
   invalid_response: 'Teller returned an unverifiable response.',
-  incomplete: 'Could not verify a complete Teller posting window.',
+  incomplete: 'Could not finish reading the Teller posting window.',
   too_large: 'The Teller response exceeded the read limit.',
   timeout: 'The Teller read timed out.',
   cancelled: 'The Teller read was cancelled.',
@@ -66,8 +67,8 @@ function validDay(value: unknown): value is string {
   return Number.isFinite(day.getTime()) && day.toISOString().slice(0, 10) === value;
 }
 
-function validWindow(first: string, end: string) {
-  if (!validDay(first) || !validDay(end) || first > end) return false;
+function validWindow(first: string, end: string, reportingDay: string) {
+  if (!validDay(first) || !validDay(end) || !validDay(reportingDay) || first > end || end > reportingDay) return false;
   const elapsed = Date.parse(`${end}T00:00:00Z`) - Date.parse(`${first}T00:00:00Z`);
   return elapsed < maximumWindowDays * millisecondsPerDay;
 }
@@ -83,8 +84,14 @@ function cents(value: unknown, positiveAmount: Options['positiveAmount']) {
 async function readJson(transport: TellerTransport, url: URL, signal: AbortSignal, takeBytes: (count: number) => void): Promise<unknown> {
   signal.throwIfAborted();
   const requestedUrl = url.href;
-  const response = await transport(url, { method: 'GET', redirect: 'error', cache: 'no-store', credentials: 'omit',
-    referrerPolicy: 'no-referrer', headers: { Accept: 'application/json' }, signal });
+  let response: Response;
+  try {
+    response = await transport(url, { method: 'GET', redirect: 'error', cache: 'no-store', credentials: 'omit',
+      referrerPolicy: 'no-referrer', headers: { Accept: 'application/json' }, signal });
+  } catch {
+    signal.throwIfAborted();
+    return fail('unavailable');
+  }
   const unexpectedUrl = response.redirected || (response.url !== '' && response.url !== requestedUrl);
   if (signal.aborted || response.status !== 200 || unexpectedUrl) {
     void response.body?.cancel().catch(() => {});
@@ -102,7 +109,7 @@ async function readJson(transport: TellerTransport, url: URL, signal: AbortSigna
   signal.addEventListener('abort', stop, { once: true });
   try {
     for (;;) {
-      const chunk = await reader.read();
+      const chunk = await reader.read().catch(() => fail('invalid_response'));
       signal.throwIfAborted();
       if (chunk.done) break;
       takeBytes(chunk.value.byteLength);
@@ -150,7 +157,8 @@ async function collect(options: Options, limits: { start: string; end: string; c
     const result = await read(url);
     if (!Array.isArray(result) || result.length > limits.count) fail('incomplete');
     if (result.length === 0) {
-      return { externalAccountId: accountId, currency: 'USD' as const, startDate: limits.start, throughDate: limits.end, postings };
+      return { coverage: 'observed' as const, externalAccountId: accountId, currency: 'USD' as const,
+        startDate: limits.start, throughDate: limits.end, postings };
     }
     for (const raw of result) {
       const entry = object(raw);
@@ -163,7 +171,10 @@ async function collect(options: Options, limits: { start: string; end: string; c
       if (entry.status === 'posted') {
         if (!amountCents) fail('invalid_response');
         if (postings.length === maximumPostings) fail('too_large');
-        postings.push({ id: entry.id, date: entry.date, amountCents, currency: 'USD', description: entry.description, posted: true });
+        const description = entry.description.replace(/\p{Cf}/gu, '').trim()
+          .replace(/(?:\p{Nd}[ ./-]*){6,}\p{Nd}/gu, '••••');
+        if (!description) fail('invalid_response');
+        postings.push({ id: entry.id, date: entry.date, amountCents, currency: 'USD', description, posted: true });
       }
       seen.add(entry.id);
       fromId = entry.id;
@@ -173,14 +184,14 @@ async function collect(options: Options, limits: { start: string; end: string; c
   return fail('incomplete');
 }
 
-/** Re-read the bounded approved window. The caller owns its durable checkpoint. */
+/** Traverse the bounded window as observed. The caller supplies the trusted reporting day. */
 export async function readTellerPostedTransactions(options: Options) {
   const { accountId, institutionId, enrollmentId, positiveAmount, transport, signal, pageSize = 100, timeoutMs = 15_000 } = options;
   if (![accountId, institutionId, enrollmentId].every(validId) || (positiveAmount !== 'inflow' && positiveAmount !== 'outflow') ||
       typeof transport !== 'function' || !Number.isSafeInteger(pageSize) || pageSize < 1 || pageSize > 100 ||
       !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 60_000) fail('invalid_request');
-  const { firstDate, throughDate } = options;
-  if (!validWindow(firstDate, throughDate)) fail('invalid_request');
+  const { firstDate, throughDate, reportingDay } = options;
+  if (!validWindow(firstDate, throughDate, reportingDay)) fail('invalid_request');
   if (signal?.aborted) fail('cancelled');
   const deadline = new AbortController();
   const scope = signal ? AbortSignal.any([signal, deadline.signal]) : deadline.signal;

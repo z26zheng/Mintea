@@ -1,24 +1,25 @@
 type Checkpoint = string | null;
 type PageCursor = string | null;
-type Source = { externalAccountId: string; currency: string; checkpoint: Checkpoint };
+type Source = { externalAccountId: string; currency: string; checkpoint: Checkpoint; reportingDay: string };
 type Posting = { id: string; date: string; amountCents: number; currency: string; description: string; posted: true };
 type Page = {
   externalAccountId: string;
   currency: string;
   pageCursor: PageCursor;
   postings: readonly Posting[];
-} & ({ complete: false; nextPageCursor: string } | { complete: true; checkpoint: Checkpoint });
+} & ({ complete: false; nextPageCursor: string } | { complete: true; checkpoint: Checkpoint; throughDate: string });
 type Batch = {
   id: string;
   externalAccountId: string;
   expectedCheckpoint: Checkpoint;
   nextCheckpoint: string;
+  throughDate: string;
   complete: true;
   postings: readonly Posting[];
 };
 type FixtureFeed = {
   open(signal: AbortSignal): Promise<Source>;
-  page(request: { checkpoint: Checkpoint; pageCursor: PageCursor }, signal: AbortSignal): Promise<Page>;
+  page(request: { checkpoint: Checkpoint; pageCursor: PageCursor; reportingDay: string }, signal: AbortSignal): Promise<Page>;
   commit(batch: Batch, signal: AbortSignal): Promise<{ inserted: number; replayed: boolean }>;
 };
 
@@ -35,21 +36,24 @@ function validToken(value: unknown): value is string {
   return typeof value === 'string' && identifier.test(value);
 }
 
+function validDay(day: unknown): day is string {
+  if (typeof day !== 'string' || !dateFormat.test(day) || day < '1900-01-01') return false;
+  const parsed = new Date(`${day}T00:00:00Z`);
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === day;
+}
+
 function validPosting(posting: Posting, currency: string) {
-  if (!posting || typeof posting.id !== 'string' || !identifier.test(posting.id) || posting.posted !== true ||
-      !Number.isSafeInteger(posting.amountCents) || !posting.amountCents || Math.abs(posting.amountCents) > 1_000_000_000_000 ||
-      posting.currency !== currency || typeof posting.date !== 'string' || !dateFormat.test(posting.date) ||
-      posting.date < '1900-01-01' || typeof posting.description !== 'string' || !posting.description.trim() ||
-      posting.description.length > 512 || /\p{Cc}/u.test(posting.description)) return false;
-  const parsed = new Date(`${posting.date}T00:00:00Z`);
-  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === posting.date;
+  return posting && typeof posting.id === 'string' && identifier.test(posting.id) && posting.posted === true &&
+    Number.isSafeInteger(posting.amountCents) && posting.amountCents !== 0 && Math.abs(posting.amountCents) <= 1_000_000_000_000 &&
+    posting.currency === currency && validDay(posting.date) && typeof posting.description === 'string' &&
+    posting.description.trim().length > 0 && posting.description.length <= 512 && !/[\p{Cc}\p{Cs}]/u.test(posting.description);
 }
 
 async function collect(feed: FixtureFeed, batchId: string, signal: AbortSignal) {
   signal.throwIfAborted();
   const source = await feed.open(signal);
   if (!source || !validToken(source.externalAccountId) ||
-      typeof source.currency !== 'string' || !currencyCode.test(source.currency) ||
+      typeof source.currency !== 'string' || !currencyCode.test(source.currency) || !validDay(source.reportingDay) ||
       (source.checkpoint !== null && !validToken(source.checkpoint))) {
     throw new Error('Could not verify the fixture feed source.');
   }
@@ -61,7 +65,7 @@ async function collect(feed: FixtureFeed, batchId: string, signal: AbortSignal) 
   let responseBytes = 0;
   for (let count = 0; count < maximumPages; count++) {
     signal.throwIfAborted();
-    const page = await feed.page({ checkpoint: source.checkpoint, pageCursor }, signal);
+    const page = await feed.page({ checkpoint: source.checkpoint, pageCursor, reportingDay: source.reportingDay }, signal);
     signal.throwIfAborted();
     if (!page || page.externalAccountId !== source.externalAccountId || page.currency !== source.currency ||
         page.pageCursor !== pageCursor || typeof page.complete !== 'boolean' || !Array.isArray(page.postings) ||
@@ -79,7 +83,9 @@ async function collect(feed: FixtureFeed, batchId: string, signal: AbortSignal) 
         description: posting.description, posted: true });
     }
     if (page.complete) {
-      if ('nextPageCursor' in page || (page.checkpoint !== null && !validToken(page.checkpoint))) {
+      if ('nextPageCursor' in page || (page.checkpoint !== null && !validToken(page.checkpoint)) ||
+          !validDay(page.throughDate) || page.throughDate > source.reportingDay ||
+          postings.some(({ date }) => date > page.throughDate)) {
         throw new Error('Could not verify the completed fixture feed checkpoint.');
       }
       if (page.checkpoint === source.checkpoint && !postings.length) return { kind: 'unchanged' as const, checkpoint: page.checkpoint };
@@ -87,11 +93,11 @@ async function collect(feed: FixtureFeed, batchId: string, signal: AbortSignal) 
         throw new Error('The fixture feed checkpoint did not advance.');
       }
       const receipt = await feed.commit({ id: batchId, externalAccountId: source.externalAccountId,
-        expectedCheckpoint: source.checkpoint, nextCheckpoint: page.checkpoint, complete: true, postings }, signal);
+        expectedCheckpoint: source.checkpoint, nextCheckpoint: page.checkpoint, throughDate: page.throughDate, complete: true, postings }, signal);
       signal.throwIfAborted();
       return { kind: 'applied' as const, checkpoint: page.checkpoint, ...receipt };
     }
-    if ('checkpoint' in page || !validToken(page.nextPageCursor) || seenCursors.has(page.nextPageCursor)) {
+    if ('checkpoint' in page || 'throughDate' in page || !validToken(page.nextPageCursor) || seenCursors.has(page.nextPageCursor)) {
       throw new Error('Could not verify the fixture feed page cursor.');
     }
     pageCursor = page.nextPageCursor;

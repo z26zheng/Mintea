@@ -35,21 +35,21 @@ test('the private fixture feed fences access and atomically commits replayable p
 
   const scope = [owner, home, session, 'aal1', connection];
   const readSql = 'select public.read_bank_feed_pilot($1,$2,$3,$4,$5) as value';
-  const commitSql = 'select public.commit_bank_feed_pilot($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) as value';
+  const commitSql = 'select public.commit_bank_feed_pilot($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) as value';
   const revokeSql = 'select public.revoke_bank_feed_pilot($1,$2,$3,$4,$5) as value';
   async function service(sql, parameters) {
     await db.exec('set role service_role');
     try { return (await rows(db, sql, parameters))[0].value; } finally { await db.exec('reset role'); }
   }
-  const commit = (id, expected, next, postings, complete = true, current = scope, external = 'fictional-account') =>
-    service(commitSql, [...current, uuid(id), external, expected, next, complete, JSON.stringify(postings)]);
+  const commit = (id, expected, next, postings, complete = true, current = scope, external = 'fictional-account', throughDate = '2024-02-29') =>
+    service(commitSql, [...current, uuid(id), external, expected, next, complete, throughDate, JSON.stringify(postings)]);
   const saved = () => rows(db, 'select id, date::text, description, currency, amount_cents::integer from transactions where account_id = $1 order by id', [destination]);
   const checkpoint = () => service(readSql, scope);
 
   await asUser(db, owner, async () => {
     await assert.rejects(db.query(readSql, scope), { code: '42501' });
     await assert.rejects(db.query(revokeSql, scope), { code: '42501' });
-    await assert.rejects(db.query(commitSql, [...scope, uuid(10), 'fictional-account', null, 'first', true, '[]']), { code: '42501' });
+    await assert.rejects(db.query(commitSql, [...scope, uuid(10), 'fictional-account', null, 'first', true, '2024-02-29', '[]']), { code: '42501' });
     await assert.rejects(db.query('select * from mintea_bank_pilot.connections'), { code: '42501' });
   });
   await assert.rejects(service('select * from mintea_bank_pilot.postings', []), { code: '42501' });
@@ -60,7 +60,12 @@ test('the private fixture feed fences access and atomically commits replayable p
   await assert.rejects(checkpoint(), { code: '42501' });
   await db.query('delete from auth.mfa_factors where user_id = $1', [owner]);
 
-  assert.deepEqual(await checkpoint(), { externalAccountId: 'fictional-account', currency: 'CAD', checkpoint: null });
+  const { reportingDay, ...initialSource } = await checkpoint();
+  assert.match(reportingDay, /^\d{4}-\d{2}-\d{2}$/);
+  assert.deepEqual(initialSource, { externalAccountId: 'fictional-account', currency: 'CAD', checkpoint: null });
+  await assert.rejects(commit(10, null, 'future', [], true, scope, 'fictional-account', '2099-01-02'), /after the reporting day/);
+  await assert.rejects(commit(10, null, 'early', [posted('one')], true, scope, 'fictional-account', '2024-02-28'),
+    /posting date, currency or amount/);
   await assert.rejects(commit(10, null, 'first', [posted('one')], false), { code: '22023' });
   await assert.rejects(commit(10, null, 'first', [posted('one', { posted: false })]), { code: '22023' });
   await assert.rejects(commit(10, null, 'first', [posted('one'), posted('two', { currency: 'USD' })]), { code: '22023' });
@@ -71,6 +76,18 @@ test('the private fixture feed fences access and atomically commits replayable p
   await db.query(`insert into transactions (household_id, account_id, date, currency, amount_cents, description)
     values ($1,$2,'2024-02-29','CAD',-345,'Previously imported purchase')`, [home, cash]);
   await assert.rejects(commit(10, null, 'first', [posted('one'), posted('overlap', { amountCents: -345 })]), /may already be in the ledger/);
+  await db.query(`insert into transactions (household_id, account_id, date, currency, amount_cents, description, original_description)
+    values ($1,$2,'2024-02-28','CAD',-4317,'Owner display edit','Fictional withdrawal 876543210987')`, [home, cash]);
+  await assert.rejects(commit(10, null, 'first', [posted('one'), posted('nearby', {
+    amountCents: -4317, description: 'Fictional withdrawal 123456789012',
+  })]), /may already be in the ledger/);
+  const [{ id: pending }] = await rows(db, `insert into transactions
+    (household_id, account_id, date, currency, amount_cents, description, original_description, is_pending)
+    values ($1,$2,'2024-02-28','CAD',-6211,'Edited authorization','Fictional café',true) returning id`, [home, cash]);
+  const postedHold = posted('posted-hold', { amountCents: -6211, description: 'FICTIONAL café' });
+  await assert.rejects(commit(10, null, 'first', [posted('one'), postedHold]), /may already be in the ledger/);
+  await db.query('update transactions set is_pending = false where id = $1', [pending]);
+  await assert.rejects(commit(10, null, 'first', [posted('one'), postedHold]), /may already be in the ledger/);
   assert.deepEqual(await saved(), []);
   assert.equal((await checkpoint()).checkpoint, null);
 
@@ -79,11 +96,11 @@ test('the private fixture feed fences access and atomically commits replayable p
   const feed = {
     open: checkpoint,
     page: async ({ checkpoint, pageCursor }) => ({ externalAccountId: 'fictional-account', currency: 'CAD', pageCursor,
-      checkpoint: 'first', complete: true, postings: checkpoint === null ? initial : [] }),
+      checkpoint: 'first', throughDate: '2024-02-29', complete: true, postings: checkpoint === null ? initial : [] }),
     async commit(batch) {
       commits++;
       const receipt = await service(commitSql, [...scope, batch.id, batch.externalAccountId, batch.expectedCheckpoint,
-        batch.nextCheckpoint, batch.complete, JSON.stringify(batch.postings)]);
+        batch.nextCheckpoint, batch.complete, batch.throughDate, JSON.stringify(batch.postings)]);
       assert.deepEqual(receipt, { inserted: 2, replayed: false });
       throw new Error('Fixture acknowledgement lost after commit');
     },
@@ -103,7 +120,7 @@ test('the private fixture feed fences access and atomically commits replayable p
   const imported = await rows(db, 'select external_id, transaction_id from mintea_bank_pilot.postings order by external_id');
   await db.query("update transactions set description = 'Local edit' where id = $1", [imported[0].transaction_id]);
   await db.query('delete from transactions where id = $1', [imported[1].transaction_id]);
-  assert.deepEqual(await commit(11, 'first', 'second', [...initial, posted('new')]), { inserted: 1, replayed: false });
+  assert.deepEqual(await commit(11, 'first', 'second', [...initial, posted('new', { date: '2024-02-28' })]), { inserted: 1, replayed: false });
   assert.deepEqual((await saved()).map(({ description }) => description).sort(), ['Fixture purchase', 'Local edit']);
   assert.equal((await checkpoint()).checkpoint, 'second');
   await assert.rejects(commit(12, 'second', 'first', []), /checkpoint changed/);
@@ -121,8 +138,17 @@ test('the private fixture feed fences access and atomically commits replayable p
   await bind(otherConnection, otherAccount, 'second-account');
   const otherScope = [owner, home, session, 'aal1', otherConnection];
   await service(readSql, otherScope);
-  assert.deepEqual(await commit(13, null, 'first', [posted('one', { amountCents: -420 })], true, otherScope, 'second-account'),
+  await assert.rejects(commit(13, null, 'first', [posted('one', { description: '\u200b\u00a0\u202f' })],
+    true, otherScope, 'second-account'), { code: '22023' });
+  assert.deepEqual(await commit(13, null, 'first', [posted('one', {
+    amountCents: -420, description: 'Transfer from １２３４\u200b\u00a0٥٦٧٨\u202f९०१२',
+  })],
+    true, otherScope, 'second-account'),
     { inserted: 1, replayed: false });
+  assert.deepEqual(await rows(db, 'select description, original_description from transactions where account_id = $1', [otherAccount]),
+    [{ description: 'Transfer from ••••', original_description: 'Transfer from ••••' }]);
+  assert.deepEqual(await commit(13, null, 'first', [posted('one', { amountCents: -420, description: 'Transfer from ••••' })],
+    true, otherScope, 'second-account'), { inserted: 1, replayed: true });
   await asUser(db, owner, async () => {
     await db.query("update accounts set visibility = 'family' where id = $1", [otherAccount]);
     await db.query("update accounts set visibility = 'private' where id = $1", [otherAccount]);

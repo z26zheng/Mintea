@@ -47,7 +47,7 @@ test('mocked Teller posting windows recover late postings and preserve the ledge
     where posting.connection_id = $1 order by entry.date, posting.external_id`, [connection]);
 
   const firstDate = '2024-02-01';
-  const debit = transaction('txn_debit', '2024-02-18', '-12.03', 'Fictional debit');
+  const debit = transaction('txn_debit', '2024-02-18', '-12.03', 'Fictional debit 123456789012');
   const credit = transaction('txn_credit', '2024-02-05', '4.10', 'Fictional credit');
   const hold = transaction('txn_hold', '2024-02-09', '-7.45', 'Fictional purchase', 'pending');
   const settled = transaction('txn_settled', '2024-02-10', '-7.45', 'Fictional purchase');
@@ -57,9 +57,9 @@ test('mocked Teller posting windows recover late postings and preserve the ledge
     let pageIndex = 0;
     return refreshBankFeedFixture({
       open: checkpoint,
-      async page({ pageCursor }, signal) {
+      async page({ pageCursor, reportingDay }, signal) {
         const result = await readTellerPostedTransactions({
-          accountId, institutionId, enrollmentId, positiveAmount: 'inflow', firstDate, throughDate, pageSize: 2, signal,
+          accountId, institutionId, enrollmentId, positiveAmount: 'inflow', firstDate, throughDate, reportingDay, pageSize: 2, signal,
           async transport(url) {
             assert.equal(url.origin, 'https://api.teller.io');
             if (url.pathname === accountPath) return Response.json(account);
@@ -80,9 +80,9 @@ test('mocked Teller posting windows recover late postings and preserve the ledge
         assert.equal(pageIndex, pages.length);
         return { ...result, pageCursor, complete: true, checkpoint: `${throughDate}:${sequence}` };
       },
-      commit: (batch) => service('select public.commit_bank_feed_pilot($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) as value',
+      commit: (batch) => service('select public.commit_bank_feed_pilot($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) as value',
         [...scope, batch.id, batch.externalAccountId, batch.expectedCheckpoint, batch.nextCheckpoint,
-          batch.complete, JSON.stringify(batch.postings)]),
+          batch.complete, batch.throughDate, JSON.stringify(batch.postings)]),
     }, uuid(23 + sequence));
   }
 
@@ -91,6 +91,10 @@ test('mocked Teller posting windows recover late postings and preserve the ledge
   assert.deepEqual(await refresh(1, '2024-02-20', [[debit, hold], [credit], []]),
     { kind: 'applied', checkpoint: '2024-02-20:1', inserted: 2, replayed: false });
   assert.deepEqual(await saved(), [savedCredit, savedDebit]);
+  assert.deepEqual(await rows(db, `select entry.description, entry.original_description
+    from mintea_bank_pilot.postings posting join transactions entry on entry.id = posting.transaction_id
+    where posting.connection_id = $1 and posting.external_id = $2`, [connection, debit.id]),
+    [{ description: 'Fictional debit ••••', original_description: 'Fictional debit ••••' }]);
 
   // Both new postings predate the ten days ending with the previous through-date.
   const expected = [

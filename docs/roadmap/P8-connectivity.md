@@ -888,38 +888,63 @@ transactions already recorded.
 
 The runner collects at most 20 pages, 500 posted entries and 1 MiB of
 fixture responses within 15 seconds by default. Page cursors last only for
-that fetch. The final page supplies the checkpoint, and an empty refresh at
-the current checkpoint requires no write. The database saves an advancing
-checkpoint, posting identities and ledger rows together. A repeated batch
-or posting cannot add the same entry twice. After a lost reply, a fresh
-read can find the committed checkpoint. A reused identity with different
-bank details or a possible matching posting in any of the reader’s eligible
-accounts pauses the entire batch. Two separately identified postings with
-the same date and amount may both be recorded. Missing pages leave the
-checkpoint unchanged. Existing ledger edits and removals stay in effect,
-and the manual balance never changes as a result of this feed.
+that fetch. The final page supplies the requested end date and checkpoint.
+The fixture checks the end date against the household’s reporting day even
+when a window contains no postings. An empty refresh at the current
+checkpoint requires no write. The database saves the checkpoint, posting
+identities and ledger rows together. A repeated batch or posting cannot add
+the same entry twice. After a lost reply, a fresh read can find the committed
+checkpoint. An existing posting ID with different retained details or a
+possible match in the reader’s eligible accounts pauses the batch. A same-day
+match uses the signed amount and currency. An adjacent-day match also
+requires the same normalized, masked description. A matching pending debit
+holds the batch through settlement so it cannot produce a second posted
+purchase. A similar memo can describe a distinct payment. The fixture
+leaves that decision unresolved until the operator can reconcile the
+source history. Postings already recorded by the same
+feed are excluded from that overlap check, so separately identified equal
+transactions can both be recorded. Missing pages leave the checkpoint
+unchanged. Existing ledger edits, removals and the manual balance stay in effect.
 
 The [server-side Teller reader](../../scripts/bank-feed/teller.ts) verifies
 the reviewed enrollment, institution and open USD checking account before
 reading transactions. Each refresh re-reads the full explicitly approved
-window of up to 31 inclusive calendar dates, so a delayed or backdated
-posting inside that window can still be recorded. The reader follows
-Teller's exclusive `from_id` after every nonempty page, including a short
-one, and requires an empty page within the 20-page limit before returning
-the window. A failed or inconsistent page stops the read. Only `posted`
-entries with valid dates, well-formed descriptions and exact integer
-cents reach the caller. The caller verifies the amount direction against
-a known debit and credit.
+window of up to 31 inclusive calendar dates, bounded by a trusted reporting
+day supplied by the caller. A delayed or backdated posting inside that window
+can be found on a later read. The reader follows Teller’s exclusive `from_id`
+after each nonempty page and stops at an empty page within the 20-page limit.
+An empty page ends the cursor traversal. A posting can arrive ahead of a
+cursor that has already moved past it, so each result describes the postings
+observed during that read. Closing a reporting range requires separate
+reconciliation. The reader returns posted entries with exact integer cents
+and masks long numeric references in their descriptions. The caller verifies
+the sign convention against a known debit and credit.
 
 The [Teller rehearsal](../../tests/tellerBankFeedMigration.test.mjs) feeds
 mocked responses through the disposable fixture to exercise overlap,
 late postings, pending-to-posted changes, failed continuation and
-revocation before commit. The reader
-uses an injected server transport and returns a posting window in memory.
-Before using Sandbox, verify the enrollment's environment independently
-of the API host. Live use requires an approved tenant, production KYB
-and a server transport configured for Teller mutual TLS. The local test
-uses fictional data and mocked transport.
+revocation before commit. The reader uses an injected server transport and
+returns its observations in memory.
+Verify the enrollment environment independently of the API host. Use
+[Teller Sandbox](https://teller.io/docs/guides/sandbox/) for fictional tests.
+Teller’s [environment guide](https://teller.io/docs/guides/environments/)
+distinguishes development from Sandbox. Development connects to real banks
+and permits up to 100 total enrollments. Deleting one does not restore a
+slot. Production requires separate business verification and new enrollments.
+Live reads require mutual TLS and an approved provider tenant. The local
+test uses fictional data and mocked transport.
+
+The [fictional Teller evidence check](../../tests/fixtures/bank-feed/teller-evidence.ts)
+takes an injected mock transport and independently specified withdrawal and
+deposit IDs, dates and absolute cent amounts. It requests one row per page
+and checks the sign convention against both observed postings after the
+reader reaches the empty final page. It returns the convention or a fixed
+failure reason.
+Run the focused fixture check with Node 22.
+
+```sh
+node --experimental-strip-types --test tests/tellerFictionalEvidence.test.mjs
+```
 
 A live pilot needs an approved provider tenant, verified account-type
 coverage and consent, a reviewed account binding and history overlap check,

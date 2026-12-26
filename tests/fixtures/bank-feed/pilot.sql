@@ -148,11 +148,41 @@ begin
 end;
 $$;
 
+create function mintea_bank_pilot.reporting_day(p_household uuid) returns date
+language sql set search_path = '' as $$
+  select (clock_timestamp() at time zone household.timezone)::date
+  from public.households household where household.id = p_household
+$$;
+
+create function mintea_bank_pilot.mask_description(label text) returns text
+language sql immutable strict set search_path = '' as $$
+  -- Use Unicode decimal digits and separators in every database locale.
+  with characters as (
+    select '[' || U&'0-9\0660-\0669\06F0-\06F9\07C0-\07C9\0966-\096F\09E6-\09EF\0A66-\0A6F\0AE6-\0AEF'
+      || U&'\0B66-\0B6F\0BE6-\0BEF\0C66-\0C6F\0CE6-\0CEF\0D66-\0D6F\0DE6-\0DEF\0E50-\0E59\0ED0-\0ED9\0F20-\0F29'
+      || U&'\1040-\1049\1090-\1099\17E0-\17E9\1810-\1819\1946-\194F\19D0-\19D9\1A80-\1A89\1A90-\1A99\1B50-\1B59'
+      || U&'\1BB0-\1BB9\1C40-\1C49\1C50-\1C59\A620-\A629\A8D0-\A8D9\A900-\A909\A9D0-\A9D9\A9F0-\A9F9\AA50-\AA59\ABF0-\ABF9\FF10-\FF19'
+      || U&'\+0104A0-\+0104A9\+010D30-\+010D39\+010D40-\+010D49\+011066-\+01106F\+0110F0-\+0110F9\+011136-\+01113F\+0111D0-\+0111D9'
+      || U&'\+0112F0-\+0112F9\+011450-\+011459\+0114D0-\+0114D9\+011650-\+011659\+0116C0-\+0116C9\+0116D0-\+0116E3\+011730-\+011739'
+      || U&'\+0118E0-\+0118E9\+011950-\+011959\+011BF0-\+011BF9\+011C50-\+011C59\+011D50-\+011D59\+011DA0-\+011DA9\+011DE0-\+011DE9'
+      || U&'\+011F50-\+011F59\+016130-\+016139\+016A60-\+016A69\+016AC0-\+016AC9\+016B50-\+016B59\+016D70-\+016D79\+01CCF0-\+01CCF9'
+      || U&'\+01D7CE-\+01D7FF\+01E140-\+01E149\+01E2F0-\+01E2F9\+01E4F0-\+01E4F9\+01E5F1-\+01E5FA\+01E950-\+01E959\+01FBF0-\+01FBF9]' as digit,
+      U&'[ ./\00A0\1680\2000-\200A\2010-\2015\202F\205F\3000-]' as separator,
+      U&' \00A0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200A\202F\205F\3000' as spacing,
+      U&'[\00AD\0600-\0605\061C\06DD\070F\0890-\0891\08E2\180E\200B-\200F\202A-\202E\2060-\2064\2066-\206F\FEFF\FFF9-\FFFB'
+      || U&'\+0110BD\+0110CD\+013430-\+01343F\+01BCA0-\+01BCA3\+01D173-\+01D17A\+0E0001\+0E0020-\+0E007F]' as format_control
+  )
+  select regexp_replace(btrim(regexp_replace(label collate "C", format_control, '', 'g'), spacing),
+    format('(%s%s*){6,}%s', digit, separator, digit), '••••', 'g')
+  from characters
+$$;
+
 create function public.read_bank_feed_pilot(p_owner uuid, p_household uuid, p_session uuid, p_aal text, p_connection uuid)
 returns jsonb language plpgsql security definer set search_path = '' as $$
 declare source mintea_bank_pilot.connections := mintea_bank_pilot.lock_source(p_owner, p_household, p_session, p_aal, p_connection);
 begin
-  return jsonb_build_object('externalAccountId', source.external_account_id, 'currency', source.currency, 'checkpoint', source.checkpoint);
+  return jsonb_build_object('externalAccountId', source.external_account_id, 'currency', source.currency,
+    'checkpoint', source.checkpoint, 'reportingDay', mintea_bank_pilot.reporting_day(source.household_id));
 end;
 $$;
 
@@ -168,7 +198,7 @@ $$;
 
 create function public.commit_bank_feed_pilot(
   p_owner uuid, p_household uuid, p_session uuid, p_aal text, p_connection uuid, p_batch uuid,
-  p_external_account text, p_expected_checkpoint text, p_next_checkpoint text, p_complete boolean, p_postings jsonb
+  p_external_account text, p_expected_checkpoint text, p_next_checkpoint text, p_complete boolean, p_through_date date, p_postings jsonb
 )
 returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
@@ -181,6 +211,7 @@ declare
   inserted integer := 0;
 begin
   if p_batch is null or p_complete is not true or p_next_checkpoint is null
+    or p_through_date is null or p_through_date < date '1900-01-01'
     or p_next_checkpoint !~ '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$' or p_next_checkpoint is not distinct from p_expected_checkpoint
     or (p_expected_checkpoint is not null and p_expected_checkpoint !~ '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$')
     or jsonb_typeof(p_postings) is distinct from 'array' or octet_length(p_postings::text) > 1048576 then
@@ -204,7 +235,18 @@ begin
   if source.external_account_id is distinct from p_external_account then
     raise exception 'The fixture feed account changed.' using errcode = '40001';
   end if;
-  select sha256(convert_to(jsonb_build_array(p_expected_checkpoint, p_next_checkpoint, coalesce(jsonb_agg(item order by item->>'id'), '[]'::jsonb))::text, 'UTF8'))
+  if p_through_date > mintea_bank_pilot.reporting_day(source.household_id) then
+    raise exception 'The fixture posting window ends after the reporting day.' using errcode = '22023';
+  end if;
+
+  -- Reduce the input before generating receipts or putting descriptions in the ledger.
+  select coalesce(jsonb_agg(jsonb_set(item, '{description}', to_jsonb(mintea_bank_pilot.mask_description(item->>'description')))), '[]'::jsonb)
+    into p_postings from jsonb_array_elements(p_postings) item;
+  if exists (select 1 from jsonb_array_elements(p_postings) item where item->>'description' = '') then
+    raise exception 'The fixture batch contains invalid postings.' using errcode = '22023';
+  end if;
+  select sha256(convert_to(jsonb_build_array(p_expected_checkpoint, p_next_checkpoint, p_through_date,
+      coalesce(jsonb_agg(item order by item->>'id'), '[]'::jsonb))::text, 'UTF8'))
     into batch_proof from jsonb_array_elements(p_postings) item;
   select * into receipt from mintea_bank_pilot.batches where connection_id = source.id and id = p_batch;
   if found then
@@ -216,13 +258,14 @@ begin
   ) then raise exception 'The fixture feed checkpoint changed.' using errcode = '40001'; end if;
 
   -- Existing observations and older-client edits belong to the original rows.
-  -- A changed bank payload pauses the batch for later correction review.
+  -- A changed retained posting pauses the batch for later correction review.
   for posting in select item->>'id' as id, (item->>'date')::date as date,
       (item->>'amountCents')::bigint as cents, item->>'currency' as currency, item->>'description' as description,
+      public.normalize_transaction_match(item->>'description') as description_key,
       sha256(convert_to(item::text, 'UTF8')) as proof from jsonb_array_elements(p_postings) item
   loop
     if posting.currency is distinct from source.currency or abs(posting.cents) not between 1 and 1000000000000
-      or posting.date < date '1900-01-01' or posting.date > current_date then
+      or posting.date < date '1900-01-01' or posting.date > p_through_date then
       raise exception 'The fixture posting date, currency or amount is unsupported.' using errcode = '22023';
     end if;
     select * into existing from mintea_bank_pilot.postings where connection_id = source.id and external_id = posting.id;
@@ -235,8 +278,13 @@ begin
       where entry.household_id = p_household and account.household_id = p_household and account.owner_user_id = p_owner
         and account.type in ('depository', 'credit') and account.currency::text = source.currency
         and account.deleted_at is null and account.merged_into_account_id is null and account.merged_at is null
-        and entry.date = posting.date and entry.amount_cents = posting.cents and entry.currency::text = source.currency
+        and entry.date between posting.date - 1 and posting.date + 1
+        and entry.amount_cents = posting.cents and entry.currency::text = source.currency
         and entry.deleted_at is null and entry.parent_id is null
+        -- A matching pending row can settle after this feed's posted copy arrives.
+        and (entry.date = posting.date or (posting.description_key ~ '[[:alpha:]]'
+          and public.normalize_transaction_match(mintea_bank_pilot.mask_description(
+            coalesce(nullif(btrim(entry.original_description), ''), entry.description))) = posting.description_key))
         and not exists (select 1 from mintea_bank_pilot.postings saved where saved.connection_id = source.id and saved.transaction_id = entry.id)
     ) then raise exception 'A fixture posting may already be in the ledger.' using errcode = '40001'; end if;
     insert into public.transactions (household_id, account_id, date, amount_cents, currency, description, original_description, needs_review)
@@ -259,8 +307,8 @@ $$;
 revoke all on all functions in schema mintea_bank_pilot from public, anon, authenticated, service_role;
 revoke all on function public.read_bank_feed_pilot(uuid, uuid, uuid, text, uuid),
   public.revoke_bank_feed_pilot(uuid, uuid, uuid, text, uuid),
-  public.commit_bank_feed_pilot(uuid, uuid, uuid, text, uuid, uuid, text, text, text, boolean, jsonb)
+  public.commit_bank_feed_pilot(uuid, uuid, uuid, text, uuid, uuid, text, text, text, boolean, date, jsonb)
   from public, anon, authenticated, service_role;
 grant execute on function public.read_bank_feed_pilot(uuid, uuid, uuid, text, uuid),
   public.revoke_bank_feed_pilot(uuid, uuid, uuid, text, uuid),
-  public.commit_bank_feed_pilot(uuid, uuid, uuid, text, uuid, uuid, text, text, text, boolean, jsonb) to service_role;
+  public.commit_bank_feed_pilot(uuid, uuid, uuid, text, uuid, uuid, text, text, text, boolean, date, jsonb) to service_role;
