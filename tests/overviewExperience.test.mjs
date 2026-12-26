@@ -1018,8 +1018,12 @@ test('Plaid offers a free statement route and gates setup while an exchange save
     assert.equal(actions.has(simplefinAccessLabel), false);
     actions.get('Can’t find your bank?').onPress();
     const expanded = render({ beforeLink, statementHelp: true });
-    assert.match(expanded, /CSV, OFX, QFX, QBO or CAMT\.053.*for free.*existing account that matches the statement.*Import a statement/);
+    assert.match(expanded, /Use Import statements to review a CSV, OFX, QFX, QBO or CAMT\.053.*for free.*existing account that matches the statement/);
     assert.equal(actions.get('Can’t find your bank?').expanded, true);
+    assert.equal(actions.has('Import a statement'), false, 'first setup already offers statement import');
+    render({ statementHelp: true, hasStatementImport: true });
+    assert.equal(actions.has('Import a statement'), false, 'Accounts already offers statement import');
+    render({ statementHelp: true });
     const statementOpener = {};
     actions.get('Import a statement').onPress({ currentTarget: statementOpener });
     assert.deepEqual(modals.pop().slice(0, 2), ['/import', statementOpener]);
@@ -1031,6 +1035,7 @@ test('Plaid offers a free statement route and gates setup while an exchange save
       assert.doesNotMatch(expanded, /SimpleFIN/);
       assert.equal(actions.has(simplefinAccessLabel), false);
     }
+    actions.get('Can’t find your bank?').onPress();
     hook.failToOpen();
     const failed = render({ beforeLink, description });
     assert.match(failed, /Add manual account.*Import statements.*Connect an account.*Plaid Link could not open.*You can continue without a bank connection/);
@@ -1043,6 +1048,24 @@ test('Plaid offers a free statement route and gates setup while an exchange save
     for (const [label] of setupActions) actions.get(label).onPress();
     assert.deepEqual(setupRoutes, [manualHref, '/import']);
     assert.deepEqual(modals, []);
+
+    const recoveryLabel = 'Other ways to add activity';
+    const failedWithHelp = render({ beforeLink, statementHelp: true });
+    assert.match(failedWithHelp, /Plaid Link could not open.*Other ways to add activity/);
+    assert.equal(actions.has('Can’t find your bank?'), false);
+    assert.equal(actions.get(recoveryLabel).expanded, false);
+    assert.equal(actions.has(simplefinAccessLabel), false);
+    actions.get(recoveryLabel).onPress();
+    assert.match(render({ beforeLink, statementHelp: true }), /Other ways to add activity.*Use Import statements/);
+    assert.equal(actions.has('Import a statement'), false);
+    assert.equal(actions.has(simplefinAccessLabel), canStartSimplefin);
+    render({ statementHelp: true });
+    assert.equal(actions.has('Import statements'), true, 'the failure panel offers import without first setup');
+    assert.equal(actions.has('Import a statement'), false);
+    if (canStartSimplefin) {
+      actions.get(simplefinAccessLabel).onPress({ currentTarget: statementOpener });
+      assert.deepEqual(modals.pop().slice(0, 2), [simplefinImportHref, statementOpener]);
+    }
 
     assert.match(render({}), /Plaid Link could not open.*You can continue without a bank connection.*Add manual account.*Import statements/);
     for (const [label, href] of setupActions) {
@@ -1061,6 +1084,7 @@ test('Plaid offers a free statement route and gates setup while an exchange save
     assert.equal(unsupported.match(/Import statements/g)?.length, 1);
     assert.match(unsupported, /Import statements.*Prepare bank coverage email.*support@example\.test/);
     assert.equal(unsupported.match(/Prepare bank coverage email/g)?.length, 1);
+    assert.equal(actions.has(recoveryLabel), false, 'unsupported-bank recovery already shows alternatives');
     assert.equal(actions.get('Import statements').variant, 'primary');
     assert.equal(actions.get('Connect an account').variant, 'secondary');
     const importOpener = {};
@@ -1069,6 +1093,8 @@ test('Plaid offers a free statement route and gates setup while an exchange save
     actions.get('Add manual account').onPress({ currentTarget: importOpener });
     assert.deepEqual(modals.pop().slice(0, 2), [manualHref, importOpener]);
     assert.match(render({ alternatives: undefined }), /Import statements.*Record activity.*Connect an account/);
+    assert.match(render({ alternatives: undefined, hasStatementImport: true }), /File imports are free.*Record activity.*Connect an account/);
+    assert.equal(actions.has('Import statements'), false, 'the existing Accounts import action remains the only import button');
     const reconnectImports = [];
     const reconnect = { itemId: 'existing-bank', alternatives: undefined, label: 'Reconnect',
       variant: 'secondary', onImportStatement: (opener) => reconnectImports.push(opener) };
@@ -1118,7 +1144,7 @@ test('Plaid offers a free statement route and gates setup while an exchange save
       assert.equal(actions.get('Connect an account').describedBy, undefined);
       assert.equal(actions.get('Connect an account').accessibilityLabel, undefined);
       if (remount) assert.equal(actions.get('Connect an account').loading, false);
-      assert.doesNotMatch(saving, /Add manual account|Import statements|Import a statement|Can’t find your bank|Prepare bank coverage email/);
+      assert.doesNotMatch(saving, /Add manual account|Import statements|Import a statement|Can’t find your bank|Other ways to add activity|Prepare bank coverage email/);
       assert.equal(actions.has(simplefinAccessLabel), false);
     }
     if (platform !== 'web') {
@@ -1134,7 +1160,7 @@ test('Plaid offers a free statement route and gates setup while an exchange save
     const unconfirmed = render({ beforeLink, description, statementHelp: true });
     assert.match(unconfirmed, /Could not confirm whether this bank connection was saved.*Review bank connections.*Check for a saved connection/);
     assert.ok(!unconfirmed.includes(description));
-    assert.doesNotMatch(unconfirmed, /Add manual account|Import a statement|Import statements|Can’t find your bank|Connect an account/);
+    assert.doesNotMatch(unconfirmed, /Add manual account|Import a statement|Import statements|Can’t find your bank|Other ways to add activity|Connect an account/);
     assert.equal(actions.has(simplefinAccessLabel), false);
     const accounts = render({ alternatives: undefined });
     assert.match(accounts, /Review bank connections.*Check for a saved connection/);

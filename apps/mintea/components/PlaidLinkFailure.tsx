@@ -66,20 +66,24 @@ export function PlaidConnectionSaving() {
   return <Text accessibilityLiveRegion="polite" aria-live="polite" className={detail}>Saving your bank connection…</Text>;
 }
 
-export function PlaidStatementHelp() {
+export function PlaidStatementHelp({ hasStatementImport = false, afterFailure = false }: {
+  hasStatementImport?: boolean; afterFailure?: boolean;
+} = {}) {
   const [expanded, setExpanded] = useState(false);
   const trigger = useRef<View>(null);
   const open = useRouteModal();
   return (
     <View className="min-w-0 gap-2">
-      <Button ref={trigger} label="Can’t find your bank?" variant="ghost" className="self-start px-2"
+      <Button ref={trigger} label={afterFailure ? 'Other ways to add activity' : 'Can’t find your bank?'} variant="ghost" className="self-start px-2"
         expanded={expanded} onPress={() => setExpanded(!expanded)} />
       {expanded ? (
         <View className="gap-2 rounded-xl border border-ink-200 p-3 dark:border-ink-700">
-          <Text className={detail}>Download a CSV, OFX, QFX, QBO or CAMT.053 statement from your bank and import it for free.</Text>
+          <Text className={detail}>{hasStatementImport
+            ? 'Use Import statements to review a CSV, OFX, QFX, QBO or CAMT.053 file from your bank for free.'
+            : 'Download a CSV, OFX, QFX, QBO or CAMT.053 statement from your bank and import it for free.'}</Text>
           <Text className={detail}>{statementAccountGuidance}</Text>
-          <Button label="Import a statement" variant="secondary"
-            onPress={(event) => open('/import', event.currentTarget, () => trigger.current)} />
+          {hasStatementImport ? null : <Button label="Import a statement" variant="secondary"
+            onPress={(event) => open('/import', event.currentTarget, () => trigger.current)} />}
           <SimplefinBankOption
             onPress={(event) => open(simplefinImportHref, event.currentTarget, () => trigger.current)} />
           <BankCoverageRequest />
@@ -89,10 +93,10 @@ export function PlaidStatementHelp() {
   );
 }
 
-export function PlaidLinkFailure({ message, alternatives, reviewConnections, differentBank, showAlternativeActions = true, preferImport,
+export function PlaidLinkFailure({ message, alternatives, reviewConnections, differentBank, showAlternativeActions = true, preferImport, hasStatementImport,
   onImportStatement }: {
   message: string; alternatives?: BankLinkAlternatives; reviewConnections?: boolean; differentBank?: boolean;
-  showAlternativeActions?: boolean; preferImport?: boolean;
+  showAlternativeActions?: boolean; preferImport?: boolean; hasStatementImport?: boolean;
   onImportStatement?: (opener: unknown) => void;
 }) {
   const open = useRouteModal();
@@ -101,11 +105,11 @@ export function PlaidLinkFailure({ message, alternatives, reviewConnections, dif
   const importAction = preferImport || alternatives?.importCsv || onImportStatement ? (
     <View className="gap-2">
       <Text className={detail}>File imports are free. {statementAccountGuidance}</Text>
-      <Button label="Import statements" variant={preferImport ? 'primary' : onImportStatement ? 'secondary' : 'ghost'}
+      {hasStatementImport ? null : <Button label="Import statements" variant={preferImport ? 'primary' : onImportStatement ? 'secondary' : 'ghost'}
         onPress={(event) => {
           if (onImportStatement) onImportStatement(event.currentTarget);
           else open('/import', event.currentTarget, () => heading.current);
-        }} />
+        }} />}
     </View>
   ) : null;
   return (
