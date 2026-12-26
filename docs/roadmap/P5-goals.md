@@ -49,8 +49,13 @@ review after either expires. [Automated savings](../AUTOMATED_SAVINGS.md)
   cover interest or the debt outlasts the 50-year model, the comparison
   withholds savings. Actual lender minimums can change.
 - **Implemented** — separate local and synced goals. Local goals stay in memory for
-  the session, with secure device-only storage available on native. Savings opens synced
-  goals when available, except when a local plan exists and there are no synced
+  the session, with secure device-only storage available on native. Before
+  **Turn off device saving** removes the saved copy of local goals and
+  kept cash flow scenarios, review both collections or choose **Keep saving**.
+  Changes to the plans or a switch away dismiss the review. Removing a
+  synced goal separately explains the loss of its contribution history and
+  transfer receipts. Bank records stay intact. Savings opens synced goals
+  when available, except when a local plan exists and there are no synced
   goals. Goals sync privately in the current household. Local goals remain usable
   when goal sync is unavailable. Accepting a
   family invite carries private goals from the signup household to the new one.
@@ -87,16 +92,21 @@ review after either expires. [Automated savings](../AUTOMATED_SAVINGS.md)
   receipt. A failed history check keeps the amount editable and pauses the
   save. If the server rejected a stale retry, **Review latest balance**
   refreshes the goal while preserving the amount.
-- **Implemented** — open **Goal activity** and choose **Undo contribution**
-  on the latest eligible manual addition to a private synced goal. Review the
-  amount, date and resulting balance. **Keep contribution** cancels. Undo
-  corrects the recorded total without moving money. The history labels the
-  entry **Undone** and excludes it from progress, the budget and repeat
-  warnings. Older entries, scheduled contributions, linked balances and
-  additions without a reviewed receipt are ineligible.
-  If a reply goes missing, use **Check goal activity** before reviewing
-  another change. If a second device edited the goal, review the latest
-  balance. [Correction rules](../../supabase/migrations/20261224060000_reverse_private_goal_contribution.sql)
+- **Implemented** — open **Goal activity** on a private synced goal.
+  Choose **Undo contribution** or **Undo planned contribution** on the
+  latest eligible entry. Check the amount, recorded date, planned date
+  when present and the resulting balance. **Keep contribution** cancels.
+  An intervening goal change, a linked balance or a missing review
+  revision makes the entry ineligible. A planned deposit recorded before
+  this update has no review revision.
+- Undo subtracts the amount once. The entry stays in history as **Undone**
+  and drops out of progress, the budget, the plan’s recorded count and
+  duplicate warnings. The planned date stays resolved. The next date
+  stays on schedule. To correct the amount, add a separate contribution.
+  No money moves. If the reply goes missing, choose **Check goal activity**
+  before reviewing another change.
+  [Manual corrections](../../supabase/migrations/20261224060000_reverse_private_goal_contribution.sql)
+  and [planned corrections](../../supabase/migrations/20261226075000_reverse_planned_savings_contribution.sql)
 - Open **Goal activity** or **Recorded contributions** on a synced
   goal to see its dated additions. The list omits the starting balance and direct
   corrections to the saved amount, so its sum may differ from current progress.
@@ -177,7 +187,8 @@ most recent matching entry’s identifier and time. If the check is unavailable,
 before recording. If the goal changed, check the current plan and reopen the
 due review.
 History shows the original planned date alongside the time the addition was
-recorded. Skipped dates stay in the plan’s decisions.
+recorded. The plan keeps skipped dates and the original decision for an
+undone entry. Retrying that decision cannot restore its balance.
 Each confirmation resolves one date. Use **Review oldest due date** to
 record or skip each open date before changing the amount, frequency or first
 date. The database rechecks the reporting date when the edit arrives. After
