@@ -589,10 +589,21 @@ export function SubscriptionReview({
             ? priceChange?.possible ? 'Check a possible price increase' : 'Review a higher charge'
             : reasonLabels['price-change'];
           const annualCost = annualCosts?.get(bill.id);
-          const dateStyle = `max-w-full shrink text-xs text-ink-600 dark:text-ink-300 ${compact ? '' : 'text-right'}`;
+          const dateStyle = `max-w-full shrink text-xs leading-4 text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere] ${compact ? '' : 'text-right'}`;
+          const annualAmount = annualCost ? `${formatExactMoney(annualCost.amountCents, bill.currency)} ${bill.currency}` : null;
           const amountDetails = (
-            <View className={compact ? 'mt-1.5 min-w-0 flex-row flex-wrap items-baseline gap-x-2 gap-y-0.5' : 'min-w-0 max-w-[47%] items-end'}>
-              {!effectiveDate || next ? <Money cents={bill.estimatedAmountCents} currency={bill.currency} size="sm" /> : null}
+            <View className={compact ? 'mt-1.5 min-w-0 flex-row flex-wrap items-baseline gap-x-2 gap-y-0.5' : 'min-w-0 max-w-[47%] items-end gap-0.5'}>
+              {annualCost ? <>
+                <View className={`flex-row flex-wrap items-baseline gap-x-1.5 ${compact ? 'w-full' : 'max-w-full justify-end'}`}>
+                  <Text className={`max-w-full text-base font-semibold tabular-nums text-ink-950 dark:text-ink-50 web:[overflow-wrap:anywhere] ${compact ? '' : 'text-right'}`}>
+                    {annualAmount}
+                  </Text>
+                  <Text className={dateStyle}>estimated per year</Text>
+                </View>
+                <Text className={dateStyle}>
+                  {`${annualCost.charges} ${annualCost.charges === 1 ? 'charge' : 'charges'} of ${formatExactMoney(bill.estimatedAmountCents, bill.currency)}`}
+                </Text>
+              </> : !effectiveDate || next ? <Money cents={bill.estimatedAmountCents} currency={bill.currency} size="sm" /> : null}
               {outsideWindow ? <Text className={`mt-0.5 ${dateStyle}`}>
                 {next ? 'Due' : 'Schedule starts'} {rangeDate(outsideWindow)} · Outside the next 12 months
               </Text> : next ? <Text className={`mt-0.5 ${dateStyle}`}>{completeHistory ? 'Due' : 'Scheduled'} {formatShortDate(next.date)}</Text> : null}
@@ -621,13 +632,10 @@ export function SubscriptionReview({
                   ? 'bg-mint-50 dark:bg-mint-950/60' : 'hover:bg-ink-50 dark:hover:bg-ink-800'}`}>
                 <View className="min-w-0 flex-1">
                   <Text className="font-semibold text-ink-950 dark:text-ink-50 web:[overflow-wrap:anywhere]">{bill.name}</Text>
-                  <Text className="mt-0.5 text-xs text-ink-600 dark:text-ink-300">
+                  <Text className="mt-0.5 text-xs text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere]">
                     {BILL_CADENCE_LABELS[bill.cadence]}{bill.accountName ? ` · ${bill.accountName}` : ''}
                   </Text>
-                  {sortByAnnual ? <Text className={`mt-1 web:[overflow-wrap:anywhere] ${subdued}`}>
-                    {annualCost ? `${formatExactMoney(annualCost.amountCents, bill.currency)} ${bill.currency} estimated per year · ${annualCost.charges} ${annualCost.charges === 1 ? 'charge' : 'charges'}`
-                      : 'No annual estimate'}
-                  </Text> : null}
+                  {sortByAnnual && !annualCost ? <Text className={`mt-1 ${subdued}`}>No annual estimate</Text> : null}
                   {reasons.map((reason) => (
                     <Text key={reason} className="mt-1 text-xs font-semibold text-[#4E5DB0] dark:text-[#B3BEFF]">
                       {reason === 'price-change' ? priceLabel : reasonLabels[reason]}

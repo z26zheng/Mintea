@@ -435,7 +435,17 @@ test('annual cost compares billing cadences within each currency on the compact 
   assert.match(page.text, /assume a full year at the same price/);
   assert.deepEqual(page.all('Text').filter(({ accessibilityRole, 'aria-level': level }) => accessibilityRole === 'header' && level === 3)
     .map(({ children }) => children), ['CAD', 'USD']);
-  assert.match(page.text, /Canadian news.*CA\$59\.88 CAD estimated per year · 12 charges.*USD.*Monthly video.*\$155\.88 USD estimated per year · 12 charges.*Weekly fitness.*\$155\.48 USD estimated per year · 52 charges.*Annual music.*\$149\.99 USD estimated per year · 1 charge/);
+  assert.match(page.text, /Canadian news.*CA\$59\.88 CAD estimated per year 12 charges of CA\$4\.99.*USD.*Monthly video.*\$155\.88 USD estimated per year 12 charges of \$12\.99.*Weekly fitness.*\$155\.48 USD estimated per year 52 charges of \$2\.99.*Annual music.*\$149\.99 USD estimated per year 1 charge of \$149\.99/);
+  for (const compact of [true, false]) {
+    const list = reviewer({ compact, entry: 'subscriptions' });
+    list.render(input).all('SegmentedControl').find(({ options }) => options.some(({ value }) => value === 'annual')).onChange('annual');
+    const sorted = list.render(input);
+    assert.deepEqual(sorted.all('Text').filter(({ children, className }) =>
+      typeof children === 'string' && / (USD|CAD)$/.test(children) && /font-semibold/.test(className))
+      .map(({ children }) => children), ['CA$59.88 CAD', '$155.88 USD', '$155.48 USD', '$149.99 USD']);
+    assert.match(sorted.text, /Weekly fitness Weekly .*Checking.*52 charges of \$2\.99 Due Jan 22/);
+    assert.deepEqual(sorted.all('Money').map(({ cents }) => cents), [once.estimatedAmountCents, ending.estimatedAmountCents]);
+  }
   assert.match(page.text, /Annual music.*One-off setup.*No annual estimate.*Ending streaming.*No annual estimate/);
   assert.doesNotMatch(page.text, /Old subscription/);
 
