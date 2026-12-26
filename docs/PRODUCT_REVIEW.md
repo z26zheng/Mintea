@@ -49,6 +49,22 @@ the credit entry available for date review.
 
 ### Current release candidate
 
+On December 26 Chrome opened the older home page instead of the
+requested content on **both** production addresses. Direct navigation
+to `/help`, `/privacy`, `/delete-account` and `/security/delete-account`
+reproduced this while signed out. The local public pages opened the
+expected guides, including the link from Privacy to Delete account.
+The [hosted check](https://github.com/z26zheng/Mintea/actions/runs/51977580727)
+found the same 22 migration records, no Storage objects and no completed
+backup visible. These checks provided no evidence of a production upgrade.
+
+The local PostgreSQL and PostgREST rehearsal at `afc62d12` passed
+36 ledger and six account deletion cases. The encrypted fictional Family
+database moved from 22 to 274 migration records, including the three
+historical versions. A clean database has 271 migrations. The rehearsal
+also rejected an occupied restore target, a changed migration history
+and unsupported Storage content. Production recovery remains unverified.
+
 The [read-only production check](https://github.com/z26zheng/Mintea/actions/runs/51969637344)
 at `cd0f7060` found 22 migrations and no visible completed backup.
 The linked role could read the checked schemas, tables and sequences.

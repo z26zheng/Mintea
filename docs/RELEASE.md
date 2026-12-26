@@ -833,13 +833,18 @@ or pre-cancellation edits, a stale duplicate check and concurrent attempts to un
 deposit after a lost reply. The deletion suite verified six scenarios.
 These checks leave the hosted database unchanged.
 
-The December 26 [hosted preflight](https://github.com/z26zheng/Mintea/actions/runs/51937499950)
+The December 26 [hosted preflight](https://github.com/z26zheng/Mintea/actions/runs/51977580727)
 found 22 migration records through `20260809000600`, including the three
 historical Family versions. No completed managed backup was reported.
 A separate [main run](https://github.com/z26zheng/Mintea/actions/runs/51940143148)
 also completed read-only checks. [The next main check](https://github.com/z26zheng/Mintea/actions/runs/51962912982)
 confirmed that the upgrade remains deferred. Verify a hosted recovery point, a restore
 and coverage of writes made after that snapshot before starting the upgrade.
+The [main check at 746ff0d2](https://github.com/z26zheng/Mintea/actions/runs/51977552826)
+also deferred the rollout. Both production hosts served the previous
+home page to signed-out Chrome at the help, privacy and deletion paths.
+Require the [public route checks](STORE_SUBMISSION.md#public-urls)
+on both hosts after the deployment.
 
 On December 26 a disposable PostgreSQL 17.12 instance with the 22-record
 Family preview history passed the dry run and a full push using Supabase

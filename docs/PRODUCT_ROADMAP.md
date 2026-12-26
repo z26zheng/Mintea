@@ -10,11 +10,21 @@ The weekly check-in is the test. Can I tell what changed, whether I have room in
 
 ## Everyday tasks come first
 
+**Before sending anyone a store link**, verify the signed-out website in
+a browser. On December 26 both production addresses opened the earlier
+home page at Help, Privacy, Delete account and the signed-in deletion
+review. The development site has separate public guides. A successful
+HTTP response alone can still open the wrong page.
+[Public listing checks](STORE_SUBMISSION.md#public-urls)
+
 **Where do I sign out?** In the earlier public build, open **Settings →
 Session**. In the development build, the compact shortcut reads **Profile
 & sign out**. Open Profile from a main tab or the sidebar, check the email,
 then choose **Switch account** or **Sign out**. Wait for sign-in to appear
-before handing over the device.
+before handing over the device. A browser signs out all Mintea tabs at
+that web address. If you also signed in at another address, sign out there
+separately. On a phone, review device-only plans before deleting your
+account. The review offers a link to remove those plans on that phone.
 
 **How do I split the tax on a receipt?** In a posted purchase, choose
 **Calculate from receipt**. Enter each item’s price after discounts.
