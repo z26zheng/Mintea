@@ -87,7 +87,7 @@ export default function SignIn() {
   const [providerError, setProviderError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(status?.notice ?? null);
   const [busy, setBusy] = useState<Action | null>(null);
-  const [confirmation, setConfirmation] = useState<{ email: string; sent: boolean } | null>(null);
+  const [confirmation, setConfirmation] = useState<{ email: string; requested: boolean } | null>(null);
   const [requestingConfirmation, setRequestingConfirmation] = useState(false);
   const cooldown = useEmailCooldown();
   const clearCooldown = cooldown.clear;
@@ -303,10 +303,10 @@ export default function SignIn() {
     });
   }
 
-  function showConfirmation(sent: boolean) {
-    setConfirmation({ email: email.trim(), sent });
+  function showConfirmation(requested: boolean) {
+    setConfirmation({ email: email.trim(), requested });
     clearPassword();
-    if (sent) cooldown.start();
+    if (requested) cooldown.start();
   }
 
   async function submit() {
@@ -352,9 +352,9 @@ export default function SignIn() {
     try {
       await resendConfirmation(confirmation.email, externalInvite, action.cancellation?.signal);
       if (activeAction.current !== action) return;
-      setConfirmation({ ...confirmation, sent: true });
+      setConfirmation({ ...confirmation, requested: true });
       cooldown.start();
-      setNotice('If your address still needs confirmation, a new link is on its way.');
+      setNotice('Confirmation requested. Check for the newest email.');
     } catch (caught) {
       if (activeAction.current === action) {
         setError(caught instanceof Error ? caught.message : 'Could not send the email. Try again.');
@@ -402,23 +402,30 @@ export default function SignIn() {
 
   if (confirmation) {
     return (
-      <AuthFrame title={confirmation.sent ? 'Check your inbox' : 'Confirm your email'}
+      <AuthFrame title={confirmation.requested ? 'Check your inbox' : 'Confirm your email'}
         glyph="mail-outline" nativeHome={nativeHome} layoutHeight={layoutHeight}>
         <Text className="text-base leading-6 text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere]">
-          {confirmation.sent ? 'Open the confirmation link for ' : 'Confirm the address '}
+          {confirmation.requested ? 'If ' : 'Confirm the address '}
           <Text className="font-semibold text-ink-950 dark:text-ink-50">{confirmation.email}</Text>
-          {confirmation.sent ? ` ${Platform.OS === 'web' ? 'in this browser' : 'on this device'}.` : ' to sign in.'}
+          {confirmation.requested
+            ? ` still needs confirmation, look for a Mintea email and open the newest link ${Platform.OS === 'web' ? 'in this browser' : 'in Mintea on this device'}.`
+            : ' to sign in.'}
         </Text>
         <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
-          {confirmation.sent ? 'Check your spam folder if the email doesn’t appear.' : 'You can request a new confirmation link below.'}
+          {confirmation.requested ? 'Check spam if you don’t see an email. If you’ve already confirmed your address, go back to sign in.'
+            : 'Request a new confirmation link below.'}
         </Text>
+        {confirmation.requested ? <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
+          {Platform.OS === 'web' ? 'Using another browser or device? Request a fresh link and open it in the browser where you requested it.'
+            : 'Using another device? Request a fresh link in Mintea and open it on that device.'}
+        </Text> : null}
         {pastedWebInvite ? <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
           After signing in, open Family → Join a family and paste your invitation again.
         </Text> : null}
         {error ? <AuthNotice error>{error}</AuthNotice> : null}
         {notice ? <AuthNotice>{notice}</AuthNotice> : null}
         <AuthButton
-          label={cooldown.seconds > 0 ? `Resend in ${cooldown.seconds}s` : confirmation.sent ? 'Resend confirmation email' : 'Send confirmation email'}
+          label={cooldown.seconds > 0 ? `Resend in ${cooldown.seconds}s` : confirmation.requested ? 'Resend confirmation email' : 'Send confirmation email'}
           onPress={resend}
           loading={busy === 'resend'}
           disabled={cooldown.seconds > 0}
@@ -447,7 +454,7 @@ export default function SignIn() {
       {providerError ? <AuthNotice error>{providerError}</AuthNotice> : null}
       {providers.map((provider) => (
         <AuthButton key={provider}
-          label={provider === 'google' ? status?.googleLabel ?? 'Continue with Google' : 'Sign in with Apple'}
+          label={provider === 'google' ? busy === 'google' ? 'Opening Google…' : status?.googleLabel ?? 'Continue with Google' : 'Sign in with Apple'}
           icon={provider === 'google' ? 'logo-google' : 'logo-apple'} onPress={() => continueWithProvider(provider)}
           narrowWebForm={compactWebForm}
           secondary loading={busy === provider} disabled={Boolean(busy && busy !== provider)} />
