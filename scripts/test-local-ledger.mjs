@@ -45,6 +45,21 @@ const fixtureSql = `
     for each row when (old.account_id is distinct from new.account_id)
     execute function public.qa_pause_capture_visibility_change();
 
+  -- A simultaneous account rename may hold this lock even if the user
+  -- commits the original name. Keep the reviewed destination unchanged.
+  create trigger qa_pause_simplefin_destination after update of name on public.accounts
+    for each row when (old.name is not distinct from new.name)
+    execute function public.qa_pause_capture_visibility_change();
+
+  alter table auth.sessions add column if not exists not_after timestamptz;
+  create function public.qa_set_session_expiry(p_session uuid, p_expired boolean) returns boolean
+  language sql security definer set search_path = '' as $$
+    update auth.sessions set not_after = case when p_expired then clock_timestamp() end
+      where id = p_session returning true;
+  $$;
+  revoke all on function public.qa_set_session_expiry(uuid,boolean) from public, anon, authenticated, service_role;
+  grant execute on function public.qa_set_session_expiry(uuid,boolean) to service_role;
+
   create trigger qa_pause_simplefin_save after insert on mintea_bridge.posting_imports
     for each row execute function public.qa_pause_capture_visibility_change();
 
@@ -1330,6 +1345,44 @@ async function checkSimplefinPostingReceipts({ client, readers, service, househo
   const savedRows = await entries(owner, firstDestination.id);
   assert.equal(savedRows.length, 1);
   const [saved] = savedRows;
+
+  // Start with an authenticated reader, wait for the real destination lock,
+  // then expire the session before allowing either private response through.
+  const expire = async (expired) => assert.equal(resultData(await service.rpc('qa_set_session_expiry', {
+    p_session: readers.owner.session, p_expired: expired,
+  }).abortSignal(signal)), true);
+  async function expireWhileWaiting(destination, request) {
+    await setGate(true);
+    const holding = service.from('accounts').update({ name: destination.name }).eq('id', destination.id)
+      .select('id').single().abortSignal(signal).then((result) => result);
+    let waiting;
+    let released = false;
+    try {
+      await waitForLock('held', 'The account write did not hold the SimpleFIN destination');
+      waiting = request().then((value) => ({ value }), (error) => ({ error }));
+      await waitForLock('blocked', 'The SimpleFIN request did not wait for its destination');
+      await expire(true);
+      await setGate(false);
+      released = true;
+      assert.deepEqual(resultData(await holding), { id: destination.id });
+      const result = await waiting;
+      assert.match(result.error?.message ?? '', /Could not verify this SimpleFIN review/);
+      assert.equal(result.value, undefined);
+      assert.equal(await checkReceipt(owner, selected), null);
+    } finally {
+      if (!signal.aborted) {
+        if (!released) await setGate(false);
+        await expire(false);
+      }
+    }
+  }
+  await expireWhileWaiting(firstDestination, () => prepareCsvImport(owner, selected, approval(2), signal));
+  await expireWhileWaiting(secondDestination, () => check(competing));
+  assert.equal((await prepareCsvImport(owner, selected, approval(2), signal)).imported, 1);
+  assert.deepEqual(await entries(owner, firstDestination.id), savedRows);
+  assert.deepEqual(await entries(owner, secondDestination.id), []);
+  assert.equal(await checkReceipt(owner, selected), 1);
+  console.log('Passed SimpleFIN session expiration while the replay and preview wait for their destination lock.');
 
   const [combinedReview] = await stage(source('checking', purchase, distinct));
   const combined = statement(firstDestination, combinedReview);
