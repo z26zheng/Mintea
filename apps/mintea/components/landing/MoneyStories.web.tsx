@@ -19,17 +19,17 @@ export function Arrow() {
 const stories = [
   {
     key: 'budget', label: 'Budget', question: 'What’s left', emphasis: 'to spend?',
-    body: 'Add the Cove Market purchase to Groceries. Watch the category and your monthly budget update together.',
+    body: 'Put the Cove Market purchase in Groceries to update your June budget.',
     action: 'Explore the budget',
   },
   {
     key: 'bills', label: 'Bills', question: 'What’s due', emphasis: 'next?',
-    body: 'See subscriptions alongside the big bills. Check off a payment to see how much is still due in the next 30 days.',
+    body: 'Mark a bill paid to see how much is still due in the next 30 days.',
     action: 'Open the bill calendar',
   },
   {
     key: 'goal', label: 'Goals', question: 'How soon', emphasis: 'can I go?',
-    body: 'Try a different monthly contribution for a trip to Lisbon. See how much sooner you could have the money set aside.',
+    body: 'Change your monthly savings to see when you could take a trip to Lisbon.',
     action: 'Compare savings dates',
   },
 ] satisfies { key: SampleStory; label: string; question: string; emphasis: string; body: string; action: string }[];
@@ -142,6 +142,8 @@ function GoalExample({ edits, onChange }: ExampleProps) {
   );
 }
 
+const examples = { budget: BudgetExample, bills: BillsExample, goal: GoalExample };
+
 export function MoneyStories({ returnHref }: { returnHref?: string | undefined } = {}) {
   const restored = useMemo(() => {
     const [path, query] = returnHref?.split('?') ?? [];
@@ -155,27 +157,39 @@ export function MoneyStories({ returnHref }: { returnHref?: string | undefined }
   }, [returnHref]);
   const [story, choose] = useState(restored?.story ?? stories[0]!);
   const [edits, change] = useState(() => restored?.edits ?? createSampleEdits());
-  const Example = story.key === 'budget' ? BudgetExample : story.key === 'bills' ? BillsExample : GoalExample;
   return (
     <section className="mt-stories" id="features" tabIndex={-1} aria-labelledby="features-title">
       <div className="mt-shell mt-story-grid">
         <div className="mt-story-copy">
-          <div className="mt-options" role="group" aria-label="Explore features">
+          <div className="mt-options" data-story={story.key} role="group" aria-label="Explore features">
             {stories.map((item) => (
               <button type="button" aria-controls="feature-detail feature-example" key={item.key} onClick={() => choose(item)} aria-pressed={item.key === story.key}>
                 {item.label}
               </button>
             ))}
           </div>
-          <div id="feature-detail" aria-live="polite" aria-atomic="true">
-            <h2 id="features-title">{story.question}<br /><em>{story.emphasis}</em></h2>
-            <p>{story.body}</p>
+          <div className="mt-story-details" id="feature-detail" aria-live="polite" aria-atomic="true">
+            {stories.map(item => (
+              <div key={item.key} inert={item !== story} aria-hidden={item !== story}>
+                <h2 id={item === story ? 'features-title' : undefined}>{item.question}<br /><em>{item.emphasis}</em></h2>
+                <p>{item.body}</p>
+              </div>
+            ))}
           </div>
         </div>
         <div className="mt-example-stage" id="feature-example">
           <Engraving />
-          <div className="mt-example" key={story.key}>
-            <Example edits={edits} onChange={change} />
+          <div className="mt-example">
+            {/* Let the tallest example size the card at this text scale.
+                Only the selected example is interactive or announced. */}
+            {stories.map(item => {
+              const Example = examples[item.key];
+              return (
+                <div key={item.key} className="mt-example-page" inert={item !== story} aria-hidden={item !== story}>
+                  <Example edits={edits} onChange={change} />
+                </div>
+              );
+            })}
           </div>
         </div>
         <LandingLink href={sampleStoryLink(story.key, edits)} className="mt-story-link" data-landing-story="">{story.action}<Arrow /></LandingLink>

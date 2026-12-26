@@ -3542,8 +3542,22 @@ test('landing what-if results expose the same cents and goal dates that the samp
     slot = 0;
     const tree = MoneyStories();
     const stage = findElement(tree, 'div', ({ id }) => id === 'feature-example');
-    const example = Children.toArray(stage.props.children).at(-1).props.children;
-    return { tree, example: example.type(example.props), html: renderToStaticMarkup(tree) };
+    const pages = Children.toArray(Children.toArray(stage.props.children).at(-1).props.children);
+    const details = Children.toArray(findElement(tree, 'div', ({ id }) => id === 'feature-detail').props.children);
+    const labels = ['Budget', 'Bills', 'Goals'];
+    const active = labels.findIndex(label => findElement(tree, 'button', props => props.children === label).props['aria-pressed']);
+    assert.notEqual(active, -1);
+    for (const panels of [pages, details]) {
+      assert.equal(panels.length, labels.length);
+      for (const [i, { props }] of panels.entries()) {
+        assert.equal(props.inert, i !== active);
+        assert.equal(props['aria-hidden'], i !== active);
+      }
+    }
+    const example = pages[active].props.children;
+    const html = renderToStaticMarkup(tree);
+    assert.equal(html.match(/id="features-title"/g)?.length, 1);
+    return { tree, example: example.type(example.props), html: renderToStaticMarkup(example) + renderToStaticMarkup(findElement(tree, landingLink.LandingLink)) };
   };
   const press = (tree, label) => findElement(tree, 'button',
     (props) => props.children === label || props['aria-label']?.startsWith(label)).props.onClick();
