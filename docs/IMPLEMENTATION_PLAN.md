@@ -177,8 +177,8 @@ reopens the saved one-time bill after a cancellation. A lost reply still
 requires checking the original request. A confirmed duplicate can go
 directly to the existing charge.
 
-The release gate requires schema contract `20261226083000` with the matching
-Edge revision. Expect 264 migrations on a clean database or 267 records after
+The release gate requires schema contract `20261226101000` with the matching
+Edge revision. Expect 265 migrations on a clean database or 268 records after
 [upgrading the Family preview](RELEASE.md#family-preview-history). The service-only
 [balance receipt](../supabase/migrations/20261225084000_record_plaid_balance_refresh_coverage.sql)
 counts the eligible accounts and saved balances in the same transaction.

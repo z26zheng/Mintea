@@ -57,7 +57,7 @@ function harness(file, width, fontScale, options = {}) {
       useQueryClient: () => ({ invalidateQueries: options.invalidate ?? (async () => {}),
         cancelQueries: options.cancel ?? (async () => {}), getQueryData: () => data,
         setQueryData: (_key, update) => { data = update(data); } }),
-      useInfiniteQuery: () => ({}),
+      useInfiniteQuery: () => options.history?.() ?? ({}),
       useQuery: ({ queryKey }) => queryKey[0] === 'profile'
         ? { isSuccess: true, data: { id: auth().userId, household_id: auth().householdId } }
         : { isSuccess: true, data, refetch: options.refetch ?? (async () => ({ isSuccess: true, data })) },
@@ -65,6 +65,7 @@ function harness(file, width, fontScale, options = {}) {
     '@mintea/core': {
       profileQuery: () => ({ queryKey: ['profile'] }), isSavingsSyncUnavailable: () => false,
       formatMoney: String, formatFullDate: String, formatBudgetAmount: (cents) => (cents / 100).toFixed(2),
+      AUTOMATED_SAVINGS_HISTORY_PAGE: 20, reportingTimestampFormatter: () => String,
       isCashFlowDate: (date) => /^\d{4}-\d{2}-\d{2}$/.test(date),
       activateAutomatedSavings: options.activate, previewAutomatedSavings: options.preview,
       changeAutomatedSavings: options.change, readAutomatedSavings: options.read ?? (async () => data),
@@ -317,6 +318,34 @@ test('revoked history explains eligibility and only offers a new review when set
   assert.equal(render()('SavingsGoalAction', 'Check transfer eligibility'), undefined);
   render()('SavingsGoalAction', 'Set up new schedule').props.onPress();
   assert.equal(render()('BudgetDialog').props.title, 'Schedule test transfers');
+});
+
+test('an older unresolved transfer stays visible on the goal and above the first activity page', () => {
+  const history = Array.from({ length: 21 }, (_, index) => ({
+    id: `skip-${index}`, date: '2026-02-01', amountCents: 5000, status: 'skipped', provider: 'simulator', reason: 'another-transfer',
+  }));
+  const data = { rule: { ...rule, status: 'revoked' }, history,
+    unresolvedTransfer: { date: '2026-01-02', amountCents: 830, status: 'unknown', requiresReview: true } };
+  const screen = harness('AutomatedSavings', 390, 1, { data,
+    history: () => ({ isSuccess: true, data: { pages: [data] }, hasNextPage: true }),
+  });
+  const render = (active = true) => screen('AutomatedSavings', { goal: fixture, revision: 2, active, visible: true, disabled: false });
+  const notice = render()('Text', 'Provider review needed');
+  assert.deepEqual(notice.parent.props.children[1].props.children, ['2026-01-02', ' · ', '830']);
+  assert.match(notice.parent.props.children[2].props.children, /Contact support with the date and amount/);
+  assert.equal(render(false)('Text', 'Provider review needed'), undefined);
+  render()('SavingsGoalAction', 'Transfer activity').props.onPress();
+  const activity = render();
+  assert.equal(activity('BudgetDialog').props.title, 'Test transfer activity');
+  assert.deepEqual(activity('Text', 'Provider review needed').parent.props.children[1].props.children, ['2026-01-02', ' · ', '830']);
+  assert.ok(activity('Text', 'Scheduled transfers'));
+  assert.ok(activity('Button', 'Load older transfers'));
+
+  data.unresolvedTransfer = { date: '2026-01-02', amountCents: 830, status: 'pending', requiresReview: false };
+  assert.equal(render()('Text', 'Provider review needed'), undefined);
+  assert.match(render()('Text', 'Processing').parent.props.children[2].props.children, /are skipped while the provider confirms/);
+  data.unresolvedTransfer = null;
+  assert.equal(render()('Text', 'Processing'), undefined);
 });
 
 test('replacement starts with editable prior settings and requires a new cap and checking choice', () => {

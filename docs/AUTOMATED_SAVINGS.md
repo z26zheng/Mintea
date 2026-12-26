@@ -67,8 +67,12 @@ reserve. Other bank activity can change availability before settlement.
 The owner can see scheduled dates, outcomes and recent rule changes in
 **Transfer activity**, including for revoked schedules and while setup is
 unavailable. A schedule may end while an authorized transfer is still being
-confirmed. Goal progress comes from its linked account, and
-transfer history is separate from recorded contribution history.
+confirmed. The goal card and **Transfer activity** show the date, amount and
+status of an unresolved transfer for that goal, even if more recent scheduled
+dates have filled the first page. A transfer with conflicting records takes
+priority. If provider review is needed, contact support with the date and
+amount. Goal progress comes from its linked account, and transfer history is
+separate from recorded contribution history.
 
 Deleting a goal or the Mintea user is blocked while a transfer is submitting,
 processing or has an uncertain outcome. Pause, rule revocation and enrollment

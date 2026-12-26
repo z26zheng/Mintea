@@ -861,10 +861,14 @@ export type AutomatedSavingsOccurrence = {
   reason: 'missed-date' | 'inactive' | 'prerequisites' | 'unverified-balance' | 'reserve' |
     'another-transfer' | 'cap' | 'provider' | null;
 };
+export type UnresolvedAutomatedSavingsTransfer = Pick<AutomatedSavingsOccurrence, 'date' | 'amountCents' | 'requiresReview'> & {
+  status: 'submitting' | 'pending' | 'unknown';
+};
 export type AutomatedSavingsSnapshot = {
   setup: AutomatedSavingsSetup | null;
   rule: AutomatedSavingsRule | null;
   eligibleSavingsNames: string[];
+  unresolvedTransfer?: UnresolvedAutomatedSavingsTransfer | null;
   history: AutomatedSavingsOccurrence[];
   events: {
     action: 'activated' | 'paused' | 'resumed' | 'revoked' | 'completed';

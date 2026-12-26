@@ -8,9 +8,9 @@ its current state. The owner authorizes the [upgrade or retry](#start-the-initia
 after checking recovery. Normal main deployments resume automatically while
 the backend records a published revision.
 Vercel’s Git build can start before GitHub Actions finishes.
-The current candidate requires contract `20261226083000` and the exact build
-revision on the schema and Edge Functions. A clean database has 264 migration
-records. A project with the [Family preview](#family-preview-history) has 267.
+The current candidate requires contract `20261226101000` and the exact build
+revision on the schema and Edge Functions. A clean database has 265 migration
+records. A project with the [Family preview](#family-preview-history) has 268.
 
 ## Backend deployment credentials
 
@@ -497,7 +497,15 @@ the encryption key. Verify the hosted recovery point separately.
    visibility separately. Each stale review must fail without exposing the
    saved bill. The deployment check verifies the reader, writer, membership
    helper, private receipts and single-charge index.
-   Require `20261226083000` and a cleared deployment revision before
+   After `20261226083000`, apply the
+
+   [unresolved savings transfer read](../supabase/migrations/20261226101000_automated_savings_attention.sql).
+
+   Verify an unresolved transfer on a revoked schedule still appears on the
+   goal and in Transfer activity after more than 20 later skips. Confirm the
+   read requires the owner, current workspace and financial MFA, and the
+   summary exposes only the date, amount and status with the review flag.
+   Require `20261226101000` and a cleared deployment revision before
    deploying workers. Check the authenticated transaction read, hide
    and Undo operations and the purchase-only APIs for installed clients.
    Confirm that private receipt metadata stays inaccessible. Check that an imported refund and a
@@ -708,7 +716,7 @@ the encryption key. Verify the hosted recovery point separately.
    The readiness probe checks the anonymous version RPC before and after
    15 Edge preflights, including
    `simplefin-connect`. Each result must equal
-   `20261226083000@<full commit SHA>` for the exact build.
+   `20261226101000@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait

@@ -5,7 +5,7 @@ import {
   activateAutomatedSavings, AUTOMATED_SAVINGS_HISTORY_PAGE, changeAutomatedSavings, formatFullDate, formatMoney,
   isSavingsSyncUnavailable, previewAutomatedSavings, profileQuery, readAutomatedSavings, reportingTimestampFormatter,
   type AutomatedSavingsAction, type AutomatedSavingsOccurrence, type AutomatedSavingsReview, type AutomatedSavingsRule,
-  type AutomatedSavingsSnapshot, type EditableSavingsGoal,
+  type AutomatedSavingsSnapshot, type EditableSavingsGoal, type UnresolvedAutomatedSavingsTransfer,
 } from '@mintea/core';
 
 import { useAuth } from '../../lib/auth';
@@ -30,6 +30,9 @@ const MOVE_LABEL = {
   scheduled: 'Scheduled', submitting: 'Confirming submission', pending: 'Processing', unknown: 'Confirming outcome',
   settled: 'Settled', failed: 'Failed', returned: 'Returned', skipped: 'Skipped',
 };
+const REVIEW_NEEDED = 'Provider review needed';
+const REVIEW_GUIDANCE = 'The transfer records disagree. Contact support with the date and amount. No more scheduled transfers will leave this checking account until the issue is resolved.';
+const CONFIRMATION_GUIDANCE = 'Future transfers from this checking account are skipped while the provider confirms the result.';
 const SKIP_REASON = {
   'missed-date': 'The scheduled date passed.',
   inactive: 'The schedule was paused or revoked.',
@@ -194,6 +197,11 @@ export function AutomatedSavings({ goal, revision, active, visible, disabled, on
   });
 
   const data = householdId ? snapshot.data : undefined;
+  const canShowTransferStatus = ready && isCurrentSession();
+  const unresolvedTransfer = canShowTransferStatus && snapshot.isSuccess && !snapshot.isPaused && !snapshot.isPlaceholderData
+    ? data?.unresolvedTransfer : undefined;
+  const historyTransfer = canShowTransferStatus && history.isSuccess && !history.isPaused && !history.isPlaceholderData
+    ? history.data.pages[0]?.unresolvedTransfer : undefined;
   const rule = data?.rule;
   const setup = data?.setup;
   const ruleReady = snapshot.isSuccess && !snapshot.isPaused && !snapshot.isPlaceholderData && !snapshot.isFetching;
@@ -206,7 +214,7 @@ export function AutomatedSavings({ goal, revision, active, visible, disabled, on
   const replacementUnavailable = Boolean(rule && !needsCheck && !canManage && !setup && snapshot.isSuccess);
   const changed = openedRevision !== revision;
   const actionBlocked = !ready || disabled;
-  const hasHistory = !!rule || !!data?.history.length;
+  const hasHistory = !!rule || !!data?.history.length || !!unresolvedTransfer;
   const program = rule?.provider ?? setup?.provider;
   const offer = openReview?.terms;
   const confirmedRule = offer && rule?.id === offer.id ? rule : undefined;
@@ -429,6 +437,7 @@ export function AutomatedSavings({ goal, revision, active, visible, disabled, on
       {snapshot.isError && !needsCheck ? <ErrorNotice message="Couldn’t check test savings transfers."
         onRetry={online ? () => { void snapshot.refetch(); } : undefined} /> : null}
       {!online ? <Text className={TRANSFER_DETAIL}>Connect to manage test savings transfers.</Text> : null}
+      {unresolvedTransfer && !dialog ? <UnresolvedTransferNotice transfer={unresolvedTransfer} /> : null}
       {canManage || canStart || hasHistory || canLink ? <View className="flex-row flex-wrap gap-1">
         {canManage || canStart ? <SavingsGoalAction ref={mainTrigger} goalName={goal.name} prominent disabled={actionBlocked || busy}
           label={canManage ? 'Manage transfers' : rule ? 'Set up new schedule' : 'Set up transfers'} onPress={() => open(canManage ? 'manage' : 'setup')} /> : null}
@@ -512,6 +521,7 @@ export function AutomatedSavings({ goal, revision, active, visible, disabled, on
             ) : null}
             {dialog === 'history' && online ? (
               <>
+                {historyTransfer ? <UnresolvedTransferNotice transfer={historyTransfer} /> : null}
                 {history.isError ? <ErrorNotice message="Couldn’t load transfer activity." onRetry={() => { void history.refetch(); }} /> : null}
                 {history.isPending ? <Text accessibilityLiveRegion="polite" className={TRANSFER_DETAIL}>Loading transfer activity…</Text> : null}
                 {history.isSuccess ? (
@@ -525,6 +535,18 @@ export function AutomatedSavings({ goal, revision, active, visible, disabled, on
           </BudgetDialog>
         </>
       ) : null}
+    </View>
+  );
+}
+
+function UnresolvedTransferNotice({ transfer }: { transfer: UnresolvedAutomatedSavingsTransfer }) {
+  return (
+    <View className="gap-1 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2.5 dark:border-amber-800 dark:bg-amber-950">
+      <Text className="text-sm font-semibold text-amber-900 dark:text-amber-100">
+        {transfer.requiresReview ? REVIEW_NEEDED : MOVE_LABEL[transfer.status]}
+      </Text>
+      <Text className={TRANSFER_DETAIL}>{formatFullDate(transfer.date)} · {formatMoney(transfer.amountCents)}</Text>
+      <Text className={TRANSFER_DETAIL}>{transfer.requiresReview ? REVIEW_GUIDANCE : CONFIRMATION_GUIDANCE}</Text>
     </View>
   );
 }
@@ -561,12 +583,10 @@ function TransferHistory({ pages, events, timezone }: {
               <Text className={TRANSFER_HEADING}>{formatFullDate(entry.date)}</Text>
               <Text className="font-semibold tabular-nums text-ink-900 dark:text-ink-50">{formatMoney(entry.amountCents)}</Text>
             </View>
-            <Text className={TRANSFER_DETAIL}>{entry.requiresReview ? 'Provider review needed' : MOVE_LABEL[entry.status]} · {SAVINGS_TRANSFER_PROGRAM[entry.provider]}</Text>
+            <Text className={TRANSFER_DETAIL}>{entry.requiresReview ? REVIEW_NEEDED : MOVE_LABEL[entry.status]} · {SAVINGS_TRANSFER_PROGRAM[entry.provider]}</Text>
             {entry.reason ? <Text className={TRANSFER_DETAIL}>{SKIP_REASON[entry.reason]}</Text> : null}
             {entry.status === 'unknown' ? <Text className="text-sm leading-5 text-amber-800 dark:text-amber-200">
-              {entry.requiresReview
-                ? 'The transfer records disagree. Contact support with the date and amount. No more scheduled transfers will leave this checking account until the issue is resolved.'
-                : 'Future transfers from this checking account are skipped until the provider confirms the result.'}
+              {entry.requiresReview ? REVIEW_GUIDANCE : CONFIRMATION_GUIDANCE}
             </Text> : null}
           </View>
         ))}

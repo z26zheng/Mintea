@@ -254,6 +254,11 @@ const billMemberDigest = migrationDigest('20261221032000_review_family_bill_shar
 const statementDigest = migrationDigest('20261225231000_review_apple_card_statements.sql', 'import_reviewed_bank_statement');
 const savingsReviewQueueDigest = migrationDigest('20261222121000_automated_savings_recovery.sql', 'automated_savings_review_queue');
 const savingsReviewPageDigest = migrationDigest('20261226011000_page_sandbox_savings_recovery_queue.sql', 'automated_savings_review_queue_page');
+const savingsReadDigests = [
+  '20261226101000_automated_savings_attention.sql',
+  '20261222110200_verified_savings_sandbox_enrollment.sql',
+  '20261222110000_automated_savings_rules.sql',
+].map((migration) => migrationDigest(migration, 'read_automated_savings'));
 const environmentMergeMigration = '20261226013500_guard_cross_environment_account_merges.sql';
 const connectionEnvironmentDigest = migrationDigest(environmentMergeMigration, 'get_visible_bank_connections_with_environment');
 const accountMergePreviewDigest = migrationDigest(environmentMergeMigration, 'account_merge_preview');
@@ -1273,6 +1278,39 @@ export const releasedSchemaSql = `
             and other.proname = rpc.proname and other.oid <> rpc.oid)
       )
     ) as savings_recovery_queue_guard,
+    exists (select 1 from supabase_migrations.schema_migrations where version = '20261226101000')
+    and not exists (
+      select 1 from (values
+        ('public.read_automated_savings(uuid,uuid,date,uuid)', true, '${savingsReadDigests[0]}'),
+        ('public.read_automated_savings_v2(uuid,uuid,date,uuid)', false, '${savingsReadDigests[1]}'),
+        ('public.read_automated_savings_v1(uuid,uuid,date,uuid)', false, '${savingsReadDigests[2]}')
+      ) as expected(signature, owner_read, digest)
+      where not exists (
+        select 1 from pg_catalog.pg_proc rpc
+        join pg_catalog.pg_language lang on lang.oid = rpc.prolang
+        where rpc.oid = to_regprocedure(expected.signature)
+          and lang.lanname = 'plpgsql' and rpc.prokind = 'f' and rpc.provolatile = 's'
+          and rpc.prosecdef and not rpc.proretset and not rpc.proisstrict
+          and rpc.prorettype = 'jsonb'::regtype and rpc.proconfig = array['search_path=""']
+          and rpc.proargnames = array['p_household_id','p_goal_id','p_before_on','p_before_id']
+          and rpc.proargmodes is null and rpc.pronargdefaults = 2 and rpc.provariadic = 0
+          and has_function_privilege('authenticated', rpc.oid, 'EXECUTE') = expected.owner_read
+          and not has_function_privilege('anon', rpc.oid, 'EXECUTE')
+          and not has_function_privilege('service_role', rpc.oid, 'EXECUTE')
+          and not exists (
+            select 1 from pg_catalog.aclexplode(coalesce(rpc.proacl, pg_catalog.acldefault('f', rpc.proowner))) acl
+            where acl.privilege_type = 'EXECUTE' and acl.grantee <> rpc.proowner
+              and (not expected.owner_read or acl.grantee <> 'authenticated'::regrole::oid or acl.is_grantable)
+          )
+          and not exists (select 1 from pg_catalog.pg_proc other where other.pronamespace = rpc.pronamespace
+            and other.proname = rpc.proname and other.oid <> rpc.oid)
+          and encode(sha256(convert_to(replace(rpc.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = expected.digest
+      )
+    ) and exists (
+      select 1 from pg_catalog.pg_index idx
+      where idx.indexrelid = to_regclass('public.automated_savings_occurrences_unresolved_idx')
+        and idx.indrelid = to_regclass('public.automated_savings_occurrences') and idx.indisvalid and idx.indisready
+    ) as savings_attention_guard,
     exists (select 1 from supabase_migrations.schema_migrations where version = '20261226013500')
     and not exists (
       select 1 from (values
@@ -1490,6 +1528,9 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
   }
   if (schema[0].savings_recovery_queue_guard !== true) {
     throw new DeploymentError('Could not verify the service-only Sandbox savings recovery queue. Keep the current workers in place.');
+  }
+  if (schema[0].savings_attention_guard !== true) {
+    throw new DeploymentError('Could not verify the owner-only savings transfer status read. Keep the current workers in place.');
   }
   if (schema[0].plaid_merge_environment_guard !== true) {
     throw new DeploymentError('Could not verify the Plaid duplicate account environment guard. Keep the current workers in place.');
