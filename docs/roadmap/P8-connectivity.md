@@ -797,8 +797,11 @@ For linked checking and savings accounts, Mintea can flag a deposit
 or refund when the file entry and bank posting have the same amount,
 currency and specific original description. The dates must match, or the
 bank must report an authorization date equal to the other entry’s date
-within seven days of posting. A generic label such as **ACH DEPOSIT**,
-a transfer, a payment or a competing posting can rule out a match.
+within seven days of posting. A generic label such as **ACH DEPOSIT**
+or **MOBILE CHECK DEPOSIT**, a transfer, a payment or a competing
+posting can rule out a match. If separate statement entries match the
+bank’s posting date and authorization date, Mintea leaves both for
+manual review, even when only one date is in the selected range.
 The review leaves the ledger unchanged until the owner confirms a hide.
 
 Compare the source, dates and details before choosing an extra entry to hide.

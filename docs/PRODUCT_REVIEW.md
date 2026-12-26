@@ -34,6 +34,14 @@ default and doubled text size. More kept **Profile & sign out**,
 window cleared the previous reader at all three widths. The second
 reader could sign in and out independently.
 
+In **Add manual account** at 320 pixels and double-size text, the
+balance picker split “Overdrawn” across two lines. After the fix, the
+two choices stacked at 320 and 390 pixels. They fit side by side at
+667 pixels. Tab went from **Overdrawn balance** to the amount, then
+to **Only me**. Signing out in one view closed both open forms in the
+other views and returned all three to sign-in. These checks used a
+fictional account in Chrome. No account was added.
+
 In Weekly review, expanding the bill list focused the first newly
 visible bill. On the month picker, Left Arrow moved from December
 to November without changing the selected month. In Settings, the
@@ -48,6 +56,13 @@ transfers under **Skipped**. The focused checks cover files containing
 only transfers, a mix of credits and debits, and switching between
 manual, owned and shared linked destinations. The duplicate review
 leaves the bank posting visible.
+
+One bank deposit posted on December 20 with a December 14 authorization.
+With a matching statement entry on each date, the original review
+suggested hiding the December 20 entry. The database test now requires
+no suggestion for either entry and rejects an outdated hide request.
+Nine generic memos also stopped producing suggestions, including
+**MOBILE CHECK DEPOSIT**. Named deposits and refunds still qualified.
 
 Searching for the exact Help title **Where can I get a free U.S. credit
 report?** previously returned no result. That title and **Get a free US

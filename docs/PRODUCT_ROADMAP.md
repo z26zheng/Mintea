@@ -59,7 +59,9 @@ go back and add it. [Receipt example](roadmap/P1-smart-transactions.md#categoriz
 narrow phone in the development build, transaction types stack, the full
 date stays beside the calendar control and **Record** and **Save** remain
 reachable. In a narrow account editor, **Save** moves below the title so
-the form still fits. In **More**, Search, Settings and Help use the available width.
+the form still fits. When adding an account, the opening balance and
+privacy choices stack as needed. **Only me** stays selected by default.
+In **More**, Search, Settings and Help use the available width.
 On a wide display, Overview cards follow the height of the card above
 them in each column. The selected control keeps focus as the cards reflow.
 [Browser checks](PRODUCT_REVIEW.md#daily-use-on-small-screens-december-25)
