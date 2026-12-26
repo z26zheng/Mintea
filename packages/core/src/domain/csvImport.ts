@@ -428,6 +428,7 @@ function isStatementCurrencyValue(value: string) {
 function explicitSectionHeading(label: string) {
   // These explicit section headings can carry a numeric reference in an amount column.
   if (pendingSectionTitle.test(label.replace(/[-_]/g, ' '))) return true;
+  if (/^(?:(?:account|bank) )?statement\s*[:=]/i.test(label) && hasStatementDeclaration([label], false)) return true;
   // Explicit account-level units can be written out in any language. A
   // reference in the amount position does not make this a purchase.
   const statementCurrency = /^(?:account|statement|base|reporting) currency(?: code)?\s*[:=]\s*\S/i;
@@ -439,17 +440,35 @@ function explicitSectionHeading(label: string) {
 
 function isStatementSection(row: string[], columns?: ColumnMapping) {
   const dated = columns?.date === undefined ? hasCsvDate(row) : csvDatePattern.test(row[columns.date]?.trim() ?? '');
-  if (!dated && hasStatementDeclaration(row, false)) return true;
   const fields = row.map((cell) => cell.trim().replace(/\s+/g, ' '));
+  const memoColumns = [columns?.description, columns?.originalDescription];
+  const mappedColumns = Object.values(columns ?? {});
+  const hasMappedAmount = () => [columns?.amount, columns?.debit, columns?.credit].some((index) => {
+    const amount = fields[index ?? -1] ?? '';
+    return Boolean(parseCsvAmount(amount) || parseCsvAmount(amount, 'decimal-comma'));
+  });
+  if (!dated) {
+    // A missing date is a row error when a mapped memo and amount still
+    // describe a purchase. Keep checking explicitly scoped declarations.
+    const declaration = hasMappedAmount() ? fields.map((field, index) =>
+      memoColumns.includes(index) && /^status\s*[:=]/i.test(field) && !explicitSectionHeading(field)
+        ? '' : field) : fields;
+    if (hasStatementDeclaration(declaration, false)) return true;
+  }
   const first = fields.findIndex(Boolean);
   const leading = fields.findIndex((field) => field && !csvDatePattern.test(field));
+  const hasIndependentPurchase = (labelIndex: number) => dated && !mappedColumns.includes(labelIndex) &&
+    memoColumns.some((index) => index !== undefined && Boolean(fields[index])) && hasMappedAmount();
 
   return fields.some((label, labelIndex) => {
     if (!label) return false;
-    const mappedMemo = columns?.description === labelIndex || columns?.originalDescription === labelIndex;
+    const mappedMemo = memoColumns.includes(labelIndex);
     // An inline notice in an auxiliary note must not override a purchase's
     // own description. A split declaration can appear after a date or reference.
-    if ((!columns || mappedMemo || labelIndex === leading) && explicitSectionHeading(label)) return true;
+    if (explicitSectionHeading(label)) {
+      if (hasIndependentPurchase(labelIndex)) return false;
+      if (!columns || mappedMemo || labelIndex === leading) return true;
+    }
     const status = statusLabel.test(label);
     const currency = currencyLabel.test(label);
     if (!status && !currency) {
@@ -463,22 +482,24 @@ function isStatementSection(row: string[], columns?: ColumnMapping) {
       .find((index) => index !== undefined && index < labelIndex && fields[index]);
     const valueIndex = nextValue === -1 ? priorMappedValue ?? -1 : nextValue;
     const value = fields[valueIndex] ?? '';
+    const independentPair = !mappedColumns.includes(valueIndex) && hasIndependentPurchase(labelIndex);
     if (status) {
       const kind = statementStatusKind(value);
-      return kind === 'section' || (kind === 'row' && (!dated || (valueIndex !== columns?.status && valueIndex !== columns?.pending)));
+      return kind === 'section' || (kind === 'row' && !independentPair &&
+        (!dated || (valueIndex !== columns?.status && valueIndex !== columns?.pending)));
     }
     if (!/[\p{L}\p{Sc}]/u.test(value)) return false;
     const accountCurrency = statementCurrencyLabel.test(label);
     if (dated && columns && valueIndex === columns.currency) {
       // A bare "Currency" can be a merchant even on a row with a bad amount.
       // An account-level label with no transaction amount declares units for the table.
-      if (!accountCurrency) return false;
-      return ![columns.amount, columns.debit, columns.credit].some((index) => {
-        const amount = fields[index ?? -1] ?? '';
-        return Boolean(parseCsvAmount(amount) || parseCsvAmount(amount, 'decimal-comma'));
-      });
+      return accountCurrency && !hasMappedAmount();
     }
-    return accountCurrency || isStatementCurrencyValue(value);
+    // A leading currency label can put its written-out value in the
+    // description column, with a date and numeric reference beside it.
+    const currencyInMemo = !mappedMemo && labelIndex === leading && memoColumns.includes(valueIndex) &&
+      fields.every((field, index) => !field || index === labelIndex || mappedColumns.includes(index));
+    return accountCurrency || (!independentPair && (isStatementCurrencyValue(value) || currencyInMemo));
   });
 }
 
