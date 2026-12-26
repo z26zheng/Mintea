@@ -13,6 +13,35 @@ The baseline passed both workspace typechecks and 297 tests. A local staging ins
 Unless stated otherwise, these results came from synthetic fixtures in a local
 development environment. Hosted release checks remain separate.
 
+### First visit, statements and credit entries
+
+The updated Overview pairs account setup with Budget on a wide display.
+At 667 pixels in landscape, both setup choices fit above the bottom tabs.
+At 320 pixels and 200% text, **Import statements** previously broke inside
+words. Its label, the statement instructions and **Destination account** now
+wrap at spaces. Opening the manual form from Import and pressing Escape
+returned focus to **Add manual account**. A second Escape focused
+**Import statements**. Signing out cleared open forms across three views.
+
+Opening **Add manual account** before selecting a file exposed another
+layout issue. At 320 pixels and twice the default text size, “Investment”
+and “Credit card” split in the middle. The updated form kept all six
+account types readable. Right Arrow moved from Credit card to Loan.
+Tab reached the currency control. **Keep editing** restored that control
+and preserved the selection and **Only me** privacy setting.
+
+In a fictional credit history, entering 713 on December 24 and 729 on
+December 25 for the same bureau and model showed a 16-point increase.
+**Add another score** kept that source and started with no score or date.
+**Add from another source** cleared the source as well. Signing out closed
+an unfinished third entry in all three views. The test used manual entries
+and did not request a credit report.
+
+In Search, pressing Enter for “alternative to Plaid” focused the bank
+coverage guide. **Check SimpleFIN** opened the correct section in Import.
+The local server omitted the optional service, so the app offered Retry.
+No provider session started.
+
 ### Switching accounts and recovering a budget
 
 In a 320-pixel browser, saving the first monthly cap during an outage in

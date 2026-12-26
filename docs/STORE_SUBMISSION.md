@@ -346,9 +346,22 @@ Independently confirm the exact legal name, including its entity suffix, against
 the current formation record and each store’s verified organization record.
 An email giving a number for a similarly named company cannot establish
 the match. Stop enrollment for that record and verify the correct entity.
-Use the confirmed name for the Apple seller, Google Play public developer
-and public web publisher. Use **Mintea** for both app listings. The stores
-verify the entity and its representative’s authority.
+Use the verified legal name for the Apple seller, Google Play organization
+and public web publisher. The Google Play developer display name can differ
+if a brand name is taken. Use **Mintea** for both app listings. Keep the
+legal organization and developer display name in their respective fields.
+
+As of December 26, Apple acknowledged the organization application and
+is processing it. Google Play matched the same legal entity. Resume the
+existing draft instead of repeating a limited lookup. Confirm whether
+the payments profile is shared before making changes. Neither check
+establishes store membership or approval to distribute the app.
+
+Google publishes an organization’s developer email and telephone number.
+Use a separately approved public line and verify it in Play Console.
+Keep the representative’s private verification number out of those
+fields. Review which organization details will be public before paying.
+[Google Play developer contact requirements](https://support.google.com/googleplay/android-developer/answer/13628312)
 
 1. Ask the authorized representative to confirm the formation jurisdiction,
    legal name, and current headquarters or business address. Check the

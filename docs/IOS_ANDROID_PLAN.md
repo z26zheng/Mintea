@@ -45,12 +45,20 @@ Check the merged manifest and Play device catalog before publication.
 Keep the system picker and manual entry available on devices without
 a camera. [Store build checks](STORE_BUILDS.md#verify-before-upload)
 
-Signed Android and iOS builds send two-slash redirects for signup,
-confirmation resend and both password reset flows. Save the three
-[native Supabase rules](RELEASE.md#auth-return-allowlist) and verify the
-returns from a signed client before distribution. Keep provider sign-in
-and verified email changes off on native until their separate return paths
-are ready.
+The updated clients use two-slash redirects for signup, confirmation
+resend and both password reset flows. On December 26, the three
+[native Supabase rules](RELEASE.md#auth-return-allowlist) were verified
+after saving on the hosted project. The local Auth rehearsal used the
+real client code and simulated link delivery. Check dispatch on signed
+builds and verify the destination of each hosted email before distribution.
+Keep native provider sign-in and email changes off until their separate
+return paths are ready.
+
+The Mintea Expo project exists. Its production environment now has the
+project ID used to check the build target. No store package was uploaded
+during setup. Apple is reviewing the organization enrollment. Google
+matched the organization record. The Play developer account still needs
+a verified public contact number. See [publisher setup](STORE_SUBMISSION.md#publisher-setup-and-remaining-gates).
 
 The development candidate includes Apple Card and other CSV files, OFX,
 QFX, QBO and CAMT.053 statement pickers, private Credit center scores and review dates, and

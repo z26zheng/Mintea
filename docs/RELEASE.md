@@ -1568,6 +1568,12 @@ Install a build that sends these two-slash redirects before requesting a test
 email. The app can still receive earlier three-slash links with a valid
 pending attempt and PKCE verifier.
 
+On December 26, the hosted project kept the first three native rules above
+after reload, alongside the six existing web entries. The optional native
+provider and email-change rules were left out. The local GoTrue checks
+used synthetic mail and PKCE. Hosted mail delivery, operating system
+dispatch and the signed application still require separate verification.
+
 Keep the applicable web rules on the former published origin while it serves
 supported clients or unexpired links. Earlier clients also used these forms.
 Add an entry only if the installed build or an unexpired link needs it.

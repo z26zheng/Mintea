@@ -17,6 +17,14 @@ review. The development site has separate public guides. A successful
 HTTP response alone can still open the wrong page.
 [Public listing checks](STORE_SUBMISSION.md#public-urls)
 
+**Where do I start without linking a bank?** In the updated Overview,
+choose **Add manual account** to enter a balance or **Import statements**
+to bring in activity. You can add a destination even before choosing a
+file. On wide screens, you can start a budget alongside account setup.
+Search for “alternative to Plaid” to compare the free file options with
+SimpleFIN Bridge, a separate paid service for existing subscribers.
+[Bank coverage](INSTITUTION_COVERAGE.md)
+
 **Where do I sign out?** In the earlier public build, open **Settings →
 Session**. In the development build, the compact shortcut reads **Profile
 & sign out**. Open Profile from a main tab or the sidebar, check the email,
@@ -173,7 +181,9 @@ ordinary manual deposit.
 switch tabs briefly and come back within two minutes. Mintea checks
 your access and history before showing unfinished fields again. Each
 score with a prior entry shows the point change and the earlier score
-and date for that bureau and model. Choose **Compare scores** for the
+and date for that bureau and model. **Add another score** keeps that
+source and clears the score and date. **Add from another source** starts
+with all fields blank. Choose **Compare scores** for the
 latest pair or select any two dates in that history. Reloading
 or switching accounts clears unfinished fields. **Today** updates with the reporting
 time zone while the editor keeps your chosen date. [Credit center](CREDIT_CENTER.md)
@@ -485,7 +495,7 @@ before importing again.
 The [Teller rehearsal](roadmap/P8-connectivity.md) now separates preview,
 confirmation and read-only recovery. It uses fictional responses.
 
-The release contains 278 migrations plus three earlier records on a Family
+The release contains 280 migrations plus three earlier records on a Family
 preview installation. In an earlier rehearsal, a local database restored an encrypted
 22-record Family fixture and upgraded it to 272 records. The local checks
 passed 35 ledger and six account-deletion scenarios. Both preview and
