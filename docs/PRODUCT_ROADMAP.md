@@ -289,13 +289,26 @@ site and original database stay in place until the owner starts the
 [upgrade](RELEASE.md#start-the-initial-upgrade) after a verified restore.
 The free hosted project currently has no scheduled recovery copy. If an
 interrupted deployment leaves the backend without a published revision,
-the owner reviews recovery again before starting a retry.
+the owner reviews recovery again before starting a retry. Confirm that
+Vercel can publish the chosen Git revision before taking the database
+through the upgrade. [Release checks](PRODUCT_REVIEW.md#december-26-release-and-recovery-checks)
 
 **Public sign-up and recovery.** The hosted project still uses the restricted
 sender. Incoming support forwarding works separately. Verify the sending
 domain, [custom SMTP and account templates](../README.md#transactional-email),
 then test sign-up, reset, address changes and support replies outside the
 project team. The client now points to Help when the sender rejects delivery.
+
+**Bank exports with a statement heading.** When a bank puts its statement
+details before the column names, review the proposed header line before
+choosing the source and destination. Mintea keeps the original file line
+numbers. [Supported files](roadmap/P8-connectivity.md#multi-account-statement-import)
+
+**Avoid counting a deposit twice.** A scheduled contribution now checks
+the previous 24 hours for a matching amount. Review the time and choose
+**Skip this due date** if you already tracked the deposit. If the amount
+represents a second deposit, record it separately. This updates goal
+progress without moving money. [Contribution review](roadmap/P5-goals.md)
 
 **Consent and recovery.** Test savings setup requires distinct checking
 account names. After an unconfirmed SimpleFIN setup, check the provider and

@@ -215,6 +215,25 @@ and eleven routes without the required release revision.
 
 #### December 26 release and recovery checks
 
+- [Main CI at `0a375aa7`](https://github.com/z26zheng/Mintea/actions/runs/51899574924)
+  passed 4,501 Node tests, 51 Python tests, 111 Edge Function tests,
+  21 Expo checks, the web build and both native JavaScript exports.
+  A missing dependency in the CSV
+  test fixture had stopped the previous run before the hosted checks.
+- [The production job](https://github.com/z26zheng/Mintea/actions/runs/51899574924/job/160467023874)
+  completed read-only preflight. GitHub skipped web deployment. Vercel
+  reported a deployment limit. The home page, Help, privacy, account
+  deletion and three return paths served the same previous HTML as before
+  the merge. Verify Vercel can publish the target revision before upgrading.
+- On `16911846`, Android API 36 passed all 11 receipt instrumentation
+  checks. The iOS 27 simulator took 29 seconds to prepare the selected
+  image, including the tap, on a busy host. Xcode reported one receipt
+  test passed. The wrapper expected a different success message and
+  stopped before the final database count. Both app runs used the same
+  request for a retry after a simulated lost response, received the
+  existing attachment and showed all three prices in the draft. Android
+  and a separate loopback database replay verified one active attachment
+  on the original $11.32 purchase. These runs predate the picker updates.
 - A partially migrated backend can have a deployment table without a
   published revision. A simulated interrupted upgrade now stops on
   preflight until the owner approves the current revision. The deployment

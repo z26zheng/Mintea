@@ -92,7 +92,11 @@ production build on main when PostgREST returns the specific missing-function
 response for the release RPC. Previews still build. An ambiguous result runs
 the normal publication checks, which require the exact released revision.
 After the first upgrade, rebuild the deployed backend revision in Vercel
-when the Git build was skipped. Verify the served web revision and both
+when the Git build was skipped. If the project has reached a deployment
+limit, wait for capacity and check the production target before starting
+the database upgrade. GitHub can finish its checks with only the backend
+credentials. A successful run alone does not prove that Vercel published
+the new client. Verify the served web revision and both
 origins. The GitHub web job also requires a successful backend publication.
 
 ## Family preview history
