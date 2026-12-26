@@ -797,12 +797,16 @@ export default function Bills() {
   const ready = focused && !dialog && !recurring.isError && !recurring.isSaving;
   const requestsReady = focused && !dialog && recurring.hasScope && !recurring.isSaving && calendarPhase !== 'saving';
   const requestSchedules = verified && data && !recurring.isError && !recurring.isRefreshing && !recurring.isSaving && isCurrentSession()
-    ? data.tracked : undefined;
-  const cancellationSchedules = requestSchedules && verified ? {
+    ? data.tracked.filter(({ plan, accountId, accountName }) =>
+      plan && !isCardStatementPlan(plan) && plan.user_id === verified.userId && plan.household_id === verified.householdId &&
+      (!accountId || (accountName && visibleAccounts.has(accountId))))
+    : undefined;
+  const scheduleReviews = requestSchedules && verified ? {
     scope: reviewScope,
+    billRevisions: new Map(requestSchedules.flatMap(({ plan }) => plan ? [[plan.id, plan.updated_at] as const] : [])),
     renewableBillIds: new Set(requestSchedules.filter((bill) => canReviewAssistedCancellation(bill, verified)).map(({ id }) => id)),
   } : undefined;
-  const billFollowUp = useAssistedBillFollowUp(requestsReady, cancellationSchedules);
+  const billFollowUp = useAssistedBillFollowUp(requestsReady, scheduleReviews);
   const priorDialog = dialogLayers.at(-2)?.dialog;
   const offerDialog = dialog?.kind === 'accepted-offer' ? dialog : priorDialog?.kind === 'accepted-offer' ? priorDialog : undefined;
   const offerBill = offerDialog && scheduleForRequest(offerDialog.item);
@@ -1001,10 +1005,9 @@ export default function Bills() {
 
   function scheduleForRequest(item: AssistedBillCase) {
     const bill = requestSchedules?.find(({ plan }) => plan?.id === item.bill_id);
-    if (!verified || !bill?.plan || isCardStatementPlan(bill.plan) ||
-        bill.plan.user_id !== verified.userId || bill.plan.household_id !== verified.householdId ||
-        (bill.accountId && (!bill.accountName || !visibleAccounts.has(bill.accountId)))) return;
-    if (item.resolution?.action === 'confirmed_cancelled' && cancellationSchedules?.renewableBillIds.has(bill.id)) return bill;
+    if (!bill?.plan || !item.schedule_review_revision || bill.plan.updated_at !== item.schedule_review_revision) return;
+    if (item.kind === 'cancel' && item.status === 'closed' && item.resolution?.action === 'confirmed_cancelled' &&
+        scheduleReviews?.renewableBillIds.has(bill.id)) return bill;
     if (isAcceptedOffer(item) && !bill.plan.cancellation_effective_date) return bill;
   }
 
@@ -1131,7 +1134,8 @@ export default function Bills() {
         const recordedDate = plan.cancellation_effective_date;
         updateCancellationDialog(parentId, (current) => ({ ...current, recordedDate, checkedAgainst: date, recovery: undefined }));
       } else {
-        const verified: CancellationRecovery = plan ? { status: 'missing', revision: plan.updated_at, date } : { status: 'unavailable', date };
+        const verified: CancellationRecovery = plan && (!target.fromRequest || bill.plan.updated_at === plan.updated_at)
+          ? { status: 'missing', revision: plan.updated_at, date } : { status: 'unavailable', date };
         updateCancellationDialog(parentId, (current) => ({ ...current, recovery: verified }));
       }
     } catch {
@@ -1145,7 +1149,8 @@ export default function Bills() {
     if (!canShowDialog || activeDialog?.id !== parentId || dialog?.kind !== 'cancel-subscription' ||
         !isCurrentSession() || !cancellationSession.current || changing.current || recurring.isSaving ||
         dialog.recovery?.status !== 'missing' || !latestCancellation ||
-        latestCancellation.plan?.updated_at !== dialog.recovery.revision) return;
+        latestCancellation.plan?.updated_at !== dialog.recovery.revision ||
+        (dialog.fromRequest && latestCancellation.plan?.updated_at !== dialog.bill.plan?.updated_at)) return;
     const { date } = dialog.recovery;
     updateCancellationDialog(parentId, (current) => ({ ...current, bill: latestCancellation, recovery: undefined,
       confirmedDate: date, review: (current.review ?? 0) + 1 }));
@@ -1727,7 +1732,7 @@ export default function Bills() {
   const latestCancellation = dialog?.kind === 'cancel-subscription' ? currentCancellation(dialog.bill) : undefined;
   const unverifiedRequestSchedule = dialog?.kind === 'cancel-subscription' && dialog.fromRequest &&
     !dialog.recordedDate && !dialog.recovery && !recurring.isSaving &&
-    (!cancellationSchedules?.renewableBillIds.has(dialog.bill.id) ||
+    (!scheduleReviews?.renewableBillIds.has(dialog.bill.id) ||
       latestCancellation?.plan?.updated_at !== dialog.bill.plan?.updated_at || latestCancellation?.payeeKey !== dialog.bill.payeeKey);
   const staleCancellation = dialog?.kind === 'cancel-subscription' && !dialog.recordedDate && canShowDialog && !recurring.isSaving &&
     (!latestCancellation || latestCancellation.plan?.updated_at !== dialog.bill.plan?.updated_at || latestCancellation.payeeKey !== dialog.bill.payeeKey);
@@ -2276,10 +2281,9 @@ export default function Bills() {
                     setFeedback('Open a tracked bill to check available options.');
                     scroll.current?.scrollTo({ y: 0, animated: false });
                   } : undefined}
-                  titleFor={(id) => requestSchedules?.find(({ plan, accountId, accountName }) =>
-                    plan?.id === id && plan?.user_id === verified?.userId && plan?.household_id === verified?.householdId &&
-                    (!accountId || (accountName && visibleAccounts.has(accountId))))?.name}
-                  cancellationSchedules={cancellationSchedules} refreshSchedules={refreshBills}
+                  titleFor={(id, revision) => requestSchedules?.find(({ plan }) =>
+                    plan?.id === id && (revision === undefined || plan.updated_at === revision))?.name}
+                  scheduleReviews={scheduleReviews} refreshSchedules={refreshBills}
                   canReviewSchedule={(item) => Boolean(scheduleForRequest(item))}
                   reviewSchedule={(item) => {
                     const bill = scheduleForRequest(item);
@@ -2426,13 +2430,15 @@ export default function Bills() {
                     ? 'unconfirmed' : dialog.recovery?.status}
                   onCheckStatus={dialog.recovery ? () => void checkCancellation(dialog, id) : undefined}
                   onReviewAgain={dialog.recovery?.status === 'missing' && canShowDialog &&
-                    latestCancellation?.plan?.updated_at === dialog.recovery.revision ? () => reviewCancellationAgain(id) : undefined}
+                    latestCancellation?.plan?.updated_at === dialog.recovery.revision &&
+                    (!dialog.fromRequest || latestCancellation.plan.updated_at === dialog.bill.plan?.updated_at)
+                    ? () => reviewCancellationAgain(id) : undefined}
                   request={visible ? <BillPrivateRequest kind="cancel" fullWidth /> : undefined}
                   onGetHelp={() => openConcierge(dialog.bill, 'cancel')}
                   error={finalCharge && pendingManual ? 'Check the previous bill save from Add bill before starting a final charge.'
                       : recurring.saveError?.message}
                   onClose={closeDialog}
-                  onReload={latestCancellation ? () => openDialog({ ...dialog, bill: latestCancellation }, 'replace') : undefined}
+                  onReload={latestCancellation && !dialog.fromRequest ? () => openDialog({ ...dialog, bill: latestCancellation }, 'replace') : undefined}
                   onRecord={(date) => {
                     if (visible && !dialog.recordedDate) void recordCancellation(dialog.bill, date, id);
                   }}

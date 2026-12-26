@@ -7,6 +7,7 @@ const savings = '20261225171000_check_savings_activation_time.sql';
 const verification = '20261222110200_verified_savings_sandbox_enrollment.sql';
 const intake = '20261222122000_assisted_bill_lifecycle.sql';
 const confirmations = '20261225213500_assisted_bill_confirmation_days.sql';
+const scheduleReview = '20261226172100_bind_assisted_bill_schedule_review.sql';
 const reportingCalendar = '20260728000400_reporting_timezone.sql';
 const assistedBills = '20261222100000_assisted_bills.sql';
 const localResolution = 'public.assisted_bill_resolve_local(uuid,integer,uuid,text,date,text)';
@@ -16,6 +17,9 @@ const staffAction = 'public.assisted_bill_staff_case(uuid,integer,uuid,text,json
 const timeZone = 'public.is_valid_reporting_timezone(text)';
 const eventWriter = 'bill_concierge.record_event(bill_concierge.cases,uuid,uuid,text,jsonb)';
 const definitions = [
+  [scheduleReview, 'bill_concierge', 'owner_view', 'bill_concierge.cases', 'c', 'jsonb', 'internal'],
+  [assistedBills, 'bill_concierge', 'current_scope', 'uuid,uuid,uuid,timestamptz,uuid,text',
+    'owner_id,household,bill,plan_revision,member_token,requested', 'boolean', 'internal'],
   [publication, 'public', 'assisted_bill_staff_published', 'uuid,integer,uuid,text,jsonb',
     'p_case_id,p_revision,p_request_id,p_action,p_result', 'boolean', 'read'],
   [confirmations, 'public', 'assisted_bill_resolve_local', 'uuid,integer,uuid,text,date,text',
@@ -71,6 +75,7 @@ export function serviceConsentGuard(migrationDigest) {
   and exists (select 1 from supabase_migrations.schema_migrations where version = '20261225213500')
   and exists (select 1 from supabase_migrations.schema_migrations where version = '20261226061000')
   and exists (select 1 from supabase_migrations.schema_migrations where version = '20261226102500')
+  and exists (select 1 from supabase_migrations.schema_migrations where version = '20261226172100')
   and exists (
     select 1 from pg_catalog.pg_trigger t
     where t.tgrelid = to_regclass('bill_concierge.providers')
@@ -104,6 +109,9 @@ export function serviceConsentGuard(migrationDigest) {
   and not exists (
     select 1 from (values
       ('${legacyResolution}', '${localResolution}'),
+      ('public.assisted_bill_request(uuid)', 'bill_concierge.owner_view(bill_concierge.cases)'),
+      ('public.assisted_bill_history(uuid)', 'bill_concierge.owner_view(bill_concierge.cases)'),
+      ('bill_concierge.owner_view(bill_concierge.cases)', 'bill_concierge.current_scope(uuid,uuid,uuid,timestamptz,uuid,text)'),
       ('${localResolution}', '${timeZone}'),
       ('${localResolution}', 'bill_concierge.identity()'),
       ('${localResolution}', 'bill_concierge.replayed(bill_concierge.cases,uuid,uuid,text,jsonb)'),

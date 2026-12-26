@@ -10,6 +10,7 @@ async function call(db, actor, expression, args = []) {
 const providerId = 'counter-example';
 const deskGuardMigration = '20261225170000_guard_assisted_bill_desk_actions.sql';
 const confirmationDaysMigration = '20261225213500_assisted_bill_confirmation_days.sql';
+const scheduleReviewMigration = '20261226172100_bind_assisted_bill_schedule_review.sql';
 const feeQuote = (expiry) => ({ monthly_cents: 3500, intro_cents: 2800, intro_months: 3, setup_cents: 1500, exit_cents: 5500,
   commitment_months: 12, expires_on: expiry, renewal: 'month_to_month', service: 'same', verified_terms: true });
 const plan = (db, user = owner, account = null, classification = 'subscription') => rows(db, `
@@ -140,6 +141,46 @@ test('intake is disabled until staffed, consent binds to the plan and provider, 
   const [tracked] = await rows(db, 'select cancellation_effective_date from recurring_bill_plans where id=$1', [bill.id]);
   assert.equal(tracked.cancellation_effective_date, null);
 }));
+
+test('closed outcomes expose a schedule review only while the originally authorized revision still matches', () => scenario(async (db, migrate) => {
+  await registerProvider(db);
+  await db.exec('update bill_concierge.settings set enabled = true');
+  await startShift(db);
+  const subscription = await plan(db, owner, cash);
+  const negotiation = await plan(db);
+  const [provider] = await options(db, owner, subscription, 'cancel');
+  const cancelId = await submit(db, owner, subscription, 'cancel', provider);
+  await resolve(db, { id: cancelId, revision: 1 }, 'confirmed_cancelled', '2026-12-22');
+  const [{ accepted_on, published_at, expires_on }] = await rows(db, `select
+    (statement_timestamp() at time zone 'UTC')::date::text as accepted_on,
+    (date_trunc('day', statement_timestamp() at time zone 'UTC') - interval '1 hour')::text || '+00' as published_at,
+    ((statement_timestamp() at time zone 'UTC')::date + 1)::text as expires_on`);
+  const offer = await historicalOffer(db, negotiation, published_at, expires_on);
+  await resolveLocal(db, offer, 'confirmed_offer', accepted_on, 'UTC');
+
+  const detail = (id, actor = owner) => call(db, actor, 'assisted_bill_request($1)', [id]);
+  const revision = async (id) => (await rows(db, 'select to_jsonb(updated_at) as stamp from recurring_bill_plans where id = $1', [id]))[0].stamp;
+  const originalCancellation = await detail(cancelId);
+  assert.equal(Object.hasOwn(originalCancellation, 'schedule_review_revision'), false);
+  await migrate();
+  assert.equal((await detail(cancelId)).schedule_review_revision, await revision(subscription.id));
+  assert.equal((await detail(offer.id)).schedule_review_revision, await revision(negotiation.id));
+  assert.equal(await detail(offer.id, member), null);
+  const closed = await history(db, owner);
+  assert.equal(closed.filter(({ schedule_review_revision }) => schedule_review_revision).length, 2);
+
+  await db.query("update recurring_bill_plans set cancellation_effective_date = '2026-12-22' where id = $1", [subscription.id]);
+  assert.equal((await detail(cancelId)).schedule_review_revision, null);
+  await db.query('update recurring_bill_plans set cancellation_effective_date = null where id = $1', [subscription.id]);
+  assert.equal((await detail(cancelId)).schedule_review_revision, null);
+  assert.deepEqual((await detail(cancelId)).resolution, originalCancellation.resolution);
+
+  await db.query('update recurring_bill_plans set name = $1, account_id = $2 where id = $3', ['Another service', cash, negotiation.id]);
+  const changedOffer = await detail(offer.id);
+  assert.equal(changedOffer.bill_id, negotiation.id);
+  assert.equal(changedOffer.schedule_review_revision, null);
+  assert.equal(changedOffer.resolution.action, 'confirmed_offer');
+}, { deferFrom: scheduleReviewMigration }));
 
 test('only the publishing staff member can confirm an exact, still-authorized result after losing the assignment', () => scenario(async (db) => {
   await registerProvider(db);
