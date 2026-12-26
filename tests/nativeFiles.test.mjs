@@ -243,6 +243,17 @@ test('OCR joins aligned labels and prices while leaving ambiguous amounts to rec
   }
 });
 
+test('scanned totals with repeated nonbreaking spaces stay out of the item list', () => {
+  for (const gap of ['\u00a0\u00a0', '\u202f\u202f', '\u00a0 \u202f']) {
+    const text = receiptTextFromRegions([
+      region('Books 12.34'),
+      region('Grand' + gap + 'total 12.34', 0.1, 0.2),
+    ]);
+    assert.equal(text, 'Books 12.34\nGrand total 12.34');
+    assert.deepEqual(readReceiptPaste(text, 'USD').items.map(({ name }) => name), ['Books']);
+  }
+});
+
 test('native receipt regions retain exact amounts with nonbreaking thousands separators', () => {
   const text = receiptTextFromRegions([
     region(' Monitor\t1\u202f234,56 EUR '),
