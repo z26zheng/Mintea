@@ -96,8 +96,9 @@ even when the history is long. If it’s the same deposit, skip that due date.
 switch tabs briefly and come back within two minutes. Mintea checks
 your access and history before showing unfinished fields again. Each
 score with a prior entry shows the point change and the earlier score
-and date for that bureau and model. Reloading
-or switching accounts clears them. **Today** updates with the reporting
+and date for that bureau and model. Choose **Compare scores** to check
+the latest score against an earlier entry in that history. Reloading
+or switching accounts clears unfinished fields. **Today** updates with the reporting
 time zone while the editor keeps your chosen date. [Credit center](CREDIT_CENTER.md)
 
 **What if the app stops responding after I save a transfer receipt?**
@@ -316,7 +317,10 @@ Starting from an eligible bank or credit card account suggests that account.
 Starting from Bank connections leaves the choice open. The new
 [institution comparison](INSTITUTION_COVERAGE.md) checks which account
 types a second provider could reach using approved catalog samples. Plaid
-remains the only automatic feed.
+remains the only automatic feed. The [Mastercard Sandbox check](roadmap/P8-connectivity.md#mastercard-open-finance-us)
+can read an approved testing customer’s mock checking account. Confirm
+new coverage with real institution evidence before offering a provider
+choice. Keep Teller testing separate until developer access is verified.
 
 [Sign-in tests](PRODUCT_REVIEW.md#december-26-browser-and-sign-in-checks)
 cover a locked device, a replaced login and a browser reload during a

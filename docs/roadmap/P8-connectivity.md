@@ -839,11 +839,11 @@ you want to connect. Leave out account numbers, statements and credentials.
 You decide whether to send the message to Mintea support. If your email app
 doesn’t open, copy the address to start a draft yourself.
 
-MX is a candidate for additional automatic coverage. Direct Wallet sync,
-vehicle valuation and bill sync are also planned. Prioritize verified gaps
-in the accounts readers need.
+Test Mastercard Open Finance US (Finicity) and MX against verified gaps
+in the accounts readers need. Direct Wallet sync, vehicle valuation
+and bill sync are separate plans.
 
-## P8.1 — A second aggregation provider (MX)
+## P8.1 — A second aggregation provider
 
 Use the [institution reliability snapshot](../INSTITUTION_RELIABILITY.md)
 to identify where another provider could help. It reports bands for
@@ -865,12 +865,57 @@ The December 26 dashboard offered a login. MX also offers a
 [demo request](https://www.mx.com/request-demo/). We have no evidence
 of access to an approved Mintea tenant.
 
-[Teller](https://teller.io/) also lists a developer tier with up to 100
-live connections for independent developers and prototyping teams.
+### Mastercard Open Finance US
+
+Start with the [Quick Start Guide](https://developer.mastercard.com/open-finance-us/documentation/quick-start-guide/).
+It describes a Sandbox project, testing customer and FinBank profiles.
+Use only an approved Sandbox project and fictional identity. Link one
+USD checking account in FinBank, complete the initial refresh there and
+verify its identifiers privately. No approved Mintea tenant has been
+verified. An offline check cannot establish additional institution coverage.
+
+The [read-only check](../../scripts/check-finicity-sandbox.mjs) uses a
+short-lived application token. Inject these operator settings privately
+for one invocation. Keep them out of client builds, shell history and logs.
+
+| Settings | What they identify |
+|---|---|
+| `MINTEA_FINICITY_SANDBOX_QA=1` | Explicit opt-in to the FinBank read |
+| `MINTEA_FINICITY_SANDBOX_APP_KEY` and `MINTEA_FINICITY_SANDBOX_APP_TOKEN` | The same Sandbox application |
+| `MINTEA_FINICITY_TEST_USERNAME` | The exact fictional testing username, 6–255 letters, digits, hyphens or underscores |
+| `MINTEA_FINICITY_TEST_CUSTOMER` and `MINTEA_FINICITY_TEST_ACCOUNT` | The testing customer and reviewed account |
+| `MINTEA_FINICITY_TEST_INSTITUTION` and `MINTEA_FINICITY_TEST_LOGIN` | The institution and institution login IDs for that account |
+| `MINTEA_FINICITY_FIRST_DATE` and `MINTEA_FINICITY_THROUGH_DATE` | Up to 31 completed UTC days, inclusive, in YYYY-MM-DD format |
+
+Run `node --experimental-strip-types scripts/check-finicity-sandbox.mjs`
+on Node 22. The [reader](../../scripts/bank-feed/finicity-sandbox.ts)
+requests a testing-only lookup for that username and checks the ID and
+type before reading the account. The last successful aggregation must
+reach the end of the requested window. The reader rejects expired or
+changed authorization. The provider shares one API host across
+environments. Its [OpenAPI specification](https://github.com/Mastercard/open-banking-us-openapi/blob/d154f8fd597f80751badb1aaca716b0a9b4b7740/openbanking-us.yaml)
+limits testing customers to mock institutions.
+
+The command requests account transactions without pending entries. It
+prints only counts for observed credits and debits, [shadow transactions](https://developer.mastercard.com/open-finance-us/documentation/products/manage/transaction-data/understanding-transaction-data/#transaction-status)
+and how many of the posted rows settled outside the requested window.
+A shadow means the bank no longer reports a transaction. The check
+never removes entries from Mintea.
+The provider orders by transaction date where available. A posted date can
+differ. A February purchase that settled in March stays in the February
+transaction count and contributes to the outside-window count. Offsets
+can shift between pages, even when totals stay the same.
+Verify known purchases, credits and a page boundary before relying on this
+result. The check writes no data and starts no automatic feed.
+
+### Teller access
+
+[Teller](https://teller.io/) advertises a developer tier. On December 26
+we could not find an active signup path and the dashboard returned 404.
 Its [quickstart](https://teller.io/docs/guides/quickstart/) requires an
-application ID. Confirm current enrollment, permitted use, pricing and
-institution overlap before choosing a second provider. Keep test
-connections in the provider's sandbox. Neither candidate is connected.
+application ID. Keep the rehearsal in Sandbox and exclude Teller from
+launch plans until enrollment, permitted use, terms and coverage are
+confirmed directly.
 
 Teller’s [institution directory](https://teller.io/docs/api/institutions/)
 lists provider IDs and products. On December 26 the public endpoint timed

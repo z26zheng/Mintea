@@ -80,4 +80,4 @@ The CLI and fixtures exercise the offline foundation. The app still uses Plaid
 for automatic connectivity and SimpleFIN for reviewed imports. A live second feed
 needs approved provider access, coverage and consent checks on the approved tenant,
 and the storage and reviewed duplicate handling described in the
-[connectivity roadmap](roadmap/P8-connectivity.md#p81--a-second-aggregation-provider-mx).
+[connectivity roadmap](roadmap/P8-connectivity.md#p81--a-second-aggregation-provider).
