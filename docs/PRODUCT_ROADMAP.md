@@ -16,6 +16,13 @@ Session**. In the development build, the compact shortcut reads **Profile
 then choose **Switch account** or **Sign out**. Wait for sign-in to appear
 before handing over the device.
 
+**How do I split the tax on a receipt?** In a posted purchase, choose
+**Calculate from receipt**. Enter each item’s price after discounts.
+Check the subtotal against the posted amount, then review each category.
+If the difference is tax or a shared charge, select **Apply proportional
+adjustment** before saving. If the difference comes from a missing item,
+go back and add it. [Receipt example](roadmap/P1-smart-transactions.md#categorize-a-receipt)
+
 **What if the text is too small?** Increase the browser text size. On a
 narrow phone in the development build, transaction types stack, the full
 date stays beside the calendar control and **Record** and **Save** remain

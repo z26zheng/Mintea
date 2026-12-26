@@ -891,7 +891,11 @@ OAuth support and operational status. An unnamed entry cannot confirm a
 match. A separate [fictional member check](../MX_INTEGRATION.md#check-an-authorized-fictional-member)
 counts the account types returned by one connected MX test institution.
 It requires a second opt-in and reports no names, balances or identifiers.
-Both checks have used simulated responses only. Verify individual account
+For a reviewed checking account, the [transaction check](../MX_INTEGRATION.md#check-transactions-on-one-approved-fictional-checking-account)
+verifies USD and the member and account details before and after the read.
+It counts posted, pending and unsupported activity over up to 31 transaction
+dates. A posting outside those dates is counted separately. The checks
+have used simulated responses only. Verify individual account
 types and coverage separately before recommending a route. The Integration
 catalog can omit institutions that appear in production.
 
