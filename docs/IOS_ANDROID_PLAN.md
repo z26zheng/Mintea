@@ -16,7 +16,9 @@ from their launcher icons, switched between fictional households and
 restarted signed out. All eleven Android instrumentation checks passed.
 Both platforms read a fictional receipt and retried the original upload
 after a simulated lost reply. Apple Vision and the Android reader each
-found three prices. Store upload files require separate signing.
+found three prices. The ARM64 APK also passed 16 KiB ELF alignment
+checks on all 27 bundled libraries and Android's 16 KiB ZIP alignment
+check. Store upload files require separate signing and verification.
 
 On December 26, the three native signup and recovery rules were prepared
 for Supabase. Saving them and checking the returns from a signed client
@@ -755,8 +757,8 @@ when changing SDK dependencies.
    257 migrations through `20261226013500`. All 61 API scenarios
    and 29 ledger checks passed with synthetic data. A separate merge
    check confirmed that the older connection reader still worked and a
-   mixed Sandbox and Production pair could not be merged. Verify 259 migrations
-   or 262 records on the [Family preview upgrade](RELEASE.md#family-preview-history).
+   mixed Sandbox and Production pair could not be merged. Verify 261 migrations
+   or 264 records on the [Family preview upgrade](RELEASE.md#family-preview-history).
    Recheck the release environment, including receipt
    retries after a lost reply or confirmed removal.
    Verify the authorization cutover, row access,
