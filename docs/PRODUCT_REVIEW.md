@@ -197,13 +197,28 @@ The local runs used fictional records and simulated providers. Hosted
 rollout, live bank and service checks, physical devices and store signing
 remain open.
 
-**Hosted release remains blocked.** The latest recorded read-only
-production check at `58b5574c` returned HTTP 404 for the release RPC
-and four Edge routes. Eleven other routes responded without the required
-release revision. No deployment took place.
+**Hosted release is pending.** The read-only preflight at `92cde55d`
+verified the 22 migration records, historical Family definitions and
+permissions, dry run and gateway configuration. The public release RPC
+still returned HTTP 404 with PostgREST code `PGRST202`. The original
+project needs a private recovery check before its first upgrade.
+A previous check at `58b5574c` also found four missing Edge routes
+and eleven routes without the required release revision.
 [Hosted checks](RELEASE.md#rehearsal-and-verification)
 
 #### December 26 browser and sign-in checks
+
+- The Vercel preview at `92cde55d` opened the sample household. Categorizing
+  the $86.42 Cove Market purchase raised Groceries to $429.58 and left
+  spending at $2,763.10. Reset, exit, Help and account deletion instructions
+  were reachable. Settings regression tests verify an explicit Profile
+  visit focuses the account once. Returning from a subpage keeps the
+  existing panel position on web, iOS and Android.
+- A tester could review a local credit simulation and then have test
+  access changed before submission. The worker now rejects a different
+  mode before loading a provider. A fresh review is required to send a
+  verification text. Signed-out Help offers direct links to each bureau
+  for disputes, freezes and fraud alerts without requiring a Mintea login.
 
 - Native auth tests reproduced a device locking after the SDK read a login.
   The household now stays covered until secure storage can verify that

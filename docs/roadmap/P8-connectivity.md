@@ -754,6 +754,16 @@ candidate can connect the affected account types. Compare actual freshness,
 required permissions, duplicate handling and the price at expected volume
 before enabling automatic aggregation. Verify current developer access
 and commercial terms directly with [MX](https://docs.mx.com/).
+The December 26 dashboard offered a login. MX also offers a
+[demo request](https://www.mx.com/request-demo/). We have no evidence
+of access to an approved Mintea tenant.
+
+[Teller](https://teller.io/) also lists a developer tier with up to 100
+live connections for independent developers and prototyping teams.
+Its [quickstart](https://teller.io/docs/guides/quickstart/) requires an
+application ID. Confirm current enrollment, permitted use, pricing and
+institution overlap before choosing a second provider. Keep test
+connections in the provider's sandbox. Neither candidate is connected.
 
 ### Provider-neutral schema, done first
 

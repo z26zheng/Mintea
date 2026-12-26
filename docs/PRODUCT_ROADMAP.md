@@ -284,6 +284,16 @@ checks active staff, provider procedures and expiring consent against
 authorized operator records. Keep intake closed until the service has
 verified coverage and a working handoff.
 
+**First production upgrade.** A merge runs the database checks. The existing
+site and original database stay in place until the owner starts the
+[upgrade](RELEASE.md#start-the-initial-upgrade) after a verified restore.
+The free hosted project currently has no scheduled recovery copy.
+
+Signed-out Help now links directly to the three U.S. bureaus for disputes,
+freezes and fraud alerts. A simulator review cannot authorize a verification
+text when the credit test provider changes. In-app bureau pulls remain
+restricted to fictional tests. [Credit center](CREDIT_CENTER.md)
+
 The release contains 259 migrations. The hosted database also records three
 earlier Family migrations. A local PostgreSQL 17.12 upgrade from that history
 went from 22 to 262 records. It preserved balances, transactions, property

@@ -10,6 +10,10 @@ reports and account access checks with web. Mintea is free. A visitor
 can use a fictional household before signing in. The demo has a reset
 action and never requests a bank login.
 
+At `92cde55d`, local iOS simulator and Android ARM64 Release builds
+passed signature and loopback configuration checks. The Android receipt
+test package compiled. Store upload files require separate signing.
+
 The development candidate includes Apple Card and other CSV files, OFX,
 QFX, QBO and CAMT.053 statement pickers, private Credit center scores and review dates, and
 updated phone navigation. At `1448b110`, local Release builds on the iOS
