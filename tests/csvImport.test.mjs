@@ -1005,7 +1005,7 @@ test('delimiter detection starts with the first nonblank statement header and pr
 test('statement header recovery keeps decimal commas, multiline descriptions and original line numbers', () => {
   const file = [
     '\uFEFFStatement for December',
-    'Account;"Fictional account; 123456789"',
+    'Account;"Checking account; 123456789"',
     '',
     'Date;Description;Amount (EUR)',
     '2026-12-19;"Train\r\nticket";12,80',
@@ -1022,6 +1022,15 @@ test('statement header recovery keeps decimal commas, multiline descriptions and
     lines: recovered.lines, currency: 'EUR', amountSign: 'positive-outflow',
   }).rows;
   assert.deepEqual(rows.map(({ line, amountCents }) => [line, amountCents]), [[5, -1280], [7, -2450]]);
+});
+
+test('statement dates and account references can precede a single identifiable header', () => {
+  for (const heading of ['Statement for June 1, 2026', 'Statement period: 01/06/2026 – 30/06/2026',
+    'Transactions for May through June 2026', 'Account: Checking ending in 3321', 'Account number: •••• 3321']) {
+    const escaped = heading.includes(',') ? '"' + heading + '"' : heading;
+    const recovered = recoverTransactionCsvHeader(escaped + '\nDate,Description,Amount\n2026-06-20,Tea,-1.85');
+    assert.equal(recovered?.headerLine, 2, heading);
+  }
 });
 
 test('statement header recovery keeps tab-delimited accounts and protected columns in review', () => {
@@ -1046,6 +1055,12 @@ test('statement header recovery is bounded and never skips data, duplicate heade
   for (const [reason, file] of [
     ['ordinary first header', table],
     ['ordinary first header with blanks', `\n\n${table}`],
+    ['pending statement title', `Statement for pending transactions\n${table}`],
+    ['named currency in the title', `Statement for December in Swiss francs\n${table}`],
+    ['unit in account metadata', `Account,Swiss francs checking\n${table}`],
+    ['status in account metadata', `Account: Pending only\n${table}`],
+    ['free text in a balance', `Opening balance,24.00 euros\n${table}`],
+    ['unit in a statement period', `Statement period: October (pounds)\n${table}`],
     ['the currency is only in the preamble', `Account currency,EUR\n${table}`],
     ['a currency code in the title', `Statement for December (cad)\n${table}`],
     ['a currency symbol on a balance', `Opening Balance,£62.00\n${table}`],

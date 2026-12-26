@@ -2751,6 +2751,18 @@ test('canceling a replacement header keeps the prior review and a retired confir
   assert.deepEqual(view.requests, []);
 });
 
+test('a statement title that changes the meaning of its rows cannot be skipped', async () => {
+  for (const title of ['Statement for pending transactions', 'Statement for December in Swiss francs']) {
+    const view = workflow([account], title + '\nDate,Description,Amount\n2026-12-19,Tea,-4.50');
+    await view.show().button('Choose statement file').onPress();
+    const file = view.show();
+    assert.equal(file.section('Check the header row'), undefined);
+    assert.match(file.section('Statement format').detail, /Keep currency and pending status in the table/);
+    assert.notEqual(file.button('Preview import')?.disabled, false);
+    assert.deepEqual(view.requests, []);
+  }
+});
+
 test('a recovered multi-account statement still needs a source and a stale account cannot accept the header', async () => {
   const text = 'Statement\nDate,Description,Account,Amount\n2026-12-25,Parking,Card,-5.25\n2026-12-25,Parking,Checking,-5.25';
   const view = workflow([account], text);

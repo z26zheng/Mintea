@@ -1730,7 +1730,9 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                 <Card className="gap-4 p-5">
                   <View className="flex-row flex-wrap items-start justify-between gap-2">
                     <SectionHeading title="Statement format" detail={
-                      columnError ? 'Match the file’s columns to the fields Mintea needs.'
+                      columnError && header.length < 3
+                        ? 'The first row needs columns for date, description and amount. Export a single table with its column names first. Keep currency and pending status in the table.'
+                        : columnError ? 'Match the file’s columns to the fields Mintea needs.'
                         : source.delimiter !== ',' ? `Detected ${source.delimiter === ';' ? 'semicolon' : 'tab'} separation. Check the date and amount formats.`
                           : 'Check how the statement records dates and amounts.'
                     } />

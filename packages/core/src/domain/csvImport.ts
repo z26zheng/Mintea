@@ -330,20 +330,41 @@ export function parseTransactionCsvFile(text: string) {
   return parseCsvWithDelimiter(text, (fields) => importColumnProblem(detectColumns(fields), fields) === null);
 }
 
-const statementMetadataLabel = /^(?:account(?: (?:name|number|type))?|statement (?:date|period)|date range|period(?: (?:start|end))?|start date|end date|generated(?: on)?|(?:opening|closing) balance)$/i;
-const statementTitle = /^(?:account statement|(?:bank )?statement(?: for\b.*)?|(?:account )?transaction (?:history|report)|transactions(?: for\b.*)?)$/i;
+const statementTitle = /^(?:account statement|(?:bank )?statement|(?:account )?transaction (?:history|report)|transactions)$/i;
+const statementMonth = /^(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)$/i;
+
+function isStatementPeriod(value: string) {
+  // Accept common date and range formats without dropping arbitrary words
+  // that can change the status or unit of all transactions below the title.
+  if (!value || value.length > 90 || !/^[a-z0-9, ./\u2013\u2014-]+$/i.test(value)) return false;
+  const parts = value.split(/[^a-z0-9]+/i).filter(Boolean);
+  return parts.some((part) => /\d/.test(part) || statementMonth.test(part)) &&
+    parts.every((part) => /^\d{1,4}$/.test(part) || statementMonth.test(part) || /^(?:to|through)$/i.test(part));
+}
 
 function isStatementMetadata(cells: string[]) {
-  const [label, ...rest] = cells.map((cell) => cell.trim());
-  if (!label) return false;
-  // Omitting a currency from the preamble could silently change the unit
-  // of an entire statement. Let the original column review handle it.
-  if (cells.some((value) => /\p{Sc}|\bcurrency\b/iu.test(value) ||
-    value.toUpperCase().split(/[^A-Z]/).some((word) => currencyCodes.has(word)))) return false;
+  const [first, ...rest] = cells.map((cell) => cell.trim());
+  if (!first) return false;
   const values = rest.filter(Boolean);
-  if (values.length) return values.length === 1 && statementMetadataLabel.test(label);
-  const colon = label.indexOf(':');
-  return statementTitle.test(label) || (colon !== -1 && statementMetadataLabel.test(label.slice(0, colon).trim()));
+  if (values.length > 1) return false;
+  if (!values.length) {
+    if (statementTitle.test(first)) return true;
+    const period = /^(?:(?:bank )?statement|transactions) for (.+)$/i.exec(first);
+    if (period) return isStatementPeriod(period[1]!);
+  }
+  const colon = first.indexOf(':');
+  if (values.length === 0 && colon === -1) return false;
+  const label = values.length ? first : first.slice(0, colon).trim();
+  const value = values[0] ?? first.slice(colon + 1).trim();
+  if (!value || value.length > 90) return false;
+  if (/^(?:statement (?:date|period)|date range|period(?: (?:start|end))?|start date|end date|generated(?: on)?)$/i.test(label)) {
+    return isStatementPeriod(value);
+  }
+  if (/^(?:opening|closing) balance$/i.test(label)) return /^[+-]?\d[\d, .-]*$/.test(value);
+  if (!/^account(?: (?:name|number|type))?$/i.test(label)) return false;
+  const words = value.split(/[\s;#.:/-]+/).filter(Boolean);
+  return words.length > 0 && words.every((part) =>
+    /^(?:checking|chequing|savings|current|credit|debit|card|account|private|personal|business|ending|in|[x*•\d]+)$/i.test(part));
 }
 
 function hasTransactionColumns(columns: ColumnMapping) {

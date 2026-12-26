@@ -456,8 +456,10 @@ the original file line numbers, including gaps and multiline descriptions.
 
 This option looks for a single header in the first 16 lines and 16,384
 characters. It requires a consistent number of fields and a date on each
-transaction. It does not skip currency declarations, ambiguous headers
-or another transaction table. For those files, export one account at a
+transaction. Mintea recognizes simple titles, date ranges, standard account
+labels, masked account numbers and plain opening or closing balances.
+It keeps currency and pending status declarations out of automatic header
+recovery. For those files or files with multiple tables, export one account at a
 time with the currency and other identifying fields in the table.
 
 Amounts can use spaces to group thousands, including nonbreaking and
