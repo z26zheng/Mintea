@@ -105,6 +105,29 @@ to $1,920.99 and Undo restored it. At phone width the header obscured
 the June 8 chart reading after selection. Check the date and $72,694.10
 balance together after opening the second page of chart values.
 
+At `ee6a7bd1` in Chrome, the same 320-pixel chart showed June 8 and
+$72,694.10 together below the header. **View values** stayed on readings
+13–24 of 32. From the landing page, changing the sample budget and
+marking a bill paid carried the revised amounts into the corresponding
+budget and bill calendar.
+
+At 320, 390 and 667 pixels, **Switch account** cleared the previous
+household from all three open views. A new reader saw account setup.
+They recorded a private $1,450.25 checking balance and a $7.85 expense.
+Recent activity and net cash flow showed the expense once. The manually
+recorded balance remained $1,450.25, as explained on both sides of the
+save. The deletion review counted one account and zero bank connections.
+Its final action was disabled. The sole owner of a Family with other
+members instead saw **Manage family**. Neither preview submitted deletion.
+Signing out from Profile returned all three views to sign-in with no
+visible account names, reader identifiers or amounts.
+
+These browser checks used fictional accounts, local PostgreSQL and
+PostgREST, and simulated authentication. At double text size, the
+390-pixel sign-in controls split a word and stranded a question mark.
+Retest both recovery actions and their focus order after changing the
+layout.
+
 On December 26 Chrome opened the older home page instead of the
 requested content on **both** production addresses. Direct navigation
 to `/help`, `/privacy`, `/delete-account` and `/security/delete-account`

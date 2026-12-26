@@ -26,6 +26,13 @@ that web address. If you also signed in at another address, sign out there
 separately. If the browser stalls at **Opening Google…**, choose
 **Cancel sign-in** to return to the sign-in form.
 
+**Does recording an expense change the balance I typed?** A manual
+balance is the amount you last checked with your bank. Adding a purchase
+updates Activity, cash flow and eligible budget totals. If your balance
+already includes that purchase, leave it as it is. To record a new
+balance, choose **Review balance** after saving or open the account in
+**Accounts**. [First account check](PRODUCT_REVIEW.md#current-release-candidate)
+
 **What happens to plans on my phone when I delete my account?** The
 default is to clear saved copies on this phone after Mintea confirms
 account deletion. If the reply is lost, those copies can remain. Turn on
