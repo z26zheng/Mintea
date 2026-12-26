@@ -454,6 +454,10 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
         button,
         control: (value) => nodes.find(({ type, props }) => type === 'SegmentedControl' &&
           props.options.some((option) => option.value === value))?.props,
+        headingRow: nodes.find(({ type, props }) => type === 'View' && props.onLayout &&
+          elements(props.children).some(({ type, props }) => type.name === 'SectionHeading' && props.title === 'Statement file'))?.props,
+        icons: nodes.filter(({ type }) => type === 'IconBadge').map(({ props }) => props.name),
+        importCards: nodes.filter(({ type }) => type === 'Card').map(({ props }) => props.className),
         section: (title) => nodes.find(({ type, props }) => type.name === 'SectionHeading' && props.title === title)?.props,
         close: nodes.find(({ type }) => type === 'ModalHeader')?.props,
         confirmation: nodes.find(({ type }) => type === 'LedgerActionDialog')?.props,
@@ -2926,6 +2930,33 @@ test('a first single-account statement shows the next step without skipping cons
   assert.match(ready.text, /Select Preview import to check for existing matches/);
   assert.equal(ready.button('Preview import').disabled, false);
   assert.deepEqual(view.requests, []);
+});
+
+test('statement and destination headings give large text the card width without changing the import', () => {
+  for (const os of ['web', 'android', 'ios']) {
+    const dimensions = { width: 320, fontScale: os === 'web' ? 1 : 2 };
+    const view = workflow([], statement, dimensions, os);
+    const measure = (width) => view.show().headingRow.onLayout({ nativeEvent: { layout: { width } } });
+    if (os === 'web') view.show().textScaleProbe.onLayout({ nativeEvent: { layout: { width: 32 } } });
+    measure(270);
+    const narrow = view.show();
+    assert.deepEqual(narrow.icons, []);
+    assert.equal(narrow.importCards.length, 2);
+    for (const card of narrow.importCards) assert.match(card, /p-\[12px\]/);
+    assert.ok(narrow.section('Statement file'));
+    assert.ok(narrow.section('Destination account'));
+    assert.ok(narrow.button('Choose statement file'));
+    assert.ok(narrow.button('Add manual account'));
+    dimensions.width = 760;
+    measure(660);
+    assert.deepEqual(view.show().icons, ['document-text-outline', 'wallet-outline']);
+    measure(340);
+    assert.deepEqual(view.show().icons, []);
+    if (os === 'web') view.show().textScaleProbe.onLayout({ nativeEvent: { layout: { width: 16 } } });
+    else dimensions.fontScale = 1;
+    assert.deepEqual(view.show().icons, ['document-text-outline', 'wallet-outline']);
+    assert.deepEqual(view.requests, []);
+  }
 });
 
 test('statement format controls use the measured card width and browser text scale', async () => {

@@ -425,11 +425,18 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     if (Platform.OS !== 'web' || typeof document === 'undefined' || document.activeElement === document.body ||
         document.activeElement?.matches('main,[inert] *,[aria-hidden="true"] *')) focus.request('destination');
   }, [focused, receipt, monitor, resumeFocus, routeKey, statementDestination]);
-  const { fontScale } = useWindowDimensions();
+  const { width, fontScale } = useWindowDimensions();
+  const [headingWidth, setHeadingWidth] = useState(0);
   const [webTextScale, setWebTextScale] = useState(1);
   const [formatGroupWidth, setFormatGroupWidth] = useState(0);
   const [descriptionOptionsWidth, setDescriptionOptionsWidth] = useState(0);
   const textScale = Math.max(1, fontScale, webTextScale);
+  const compact = width / textScale < 360;
+  const sidePadding = compact ? 'px-[12px]' : 'px-4 md:px-7';
+  const panelPadding = compact ? 'p-[12px]' : 'p-5';
+  // Both cards share a column size. Measure the whole row, so adding the
+  // decorative badge cannot shrink the measurement and toggle it back off.
+  const showHeadingIcons = headingWidth / textScale >= 260;
 
   const destinations = useMemo(() => {
     const result = manualActivityAccounts(accounts.data ?? [], householdId, readerId);
@@ -1626,8 +1633,8 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     const cancel = () => finishHeaderReview(headerReview, false);
     return (
       <Screen scroll="form" maxWidth="5xl" header={<ModalHeader title="Import transactions" onClose={cancel} closeDisabled={!!exit.confirmation} />}>
-        <View className="px-4 pb-8 pt-5 md:px-7">
-          <Card className="gap-4 p-5">
+        <View className={`pb-8 pt-5 ${sidePadding}`}>
+          <Card className={`gap-4 ${panelPadding}`}>
             <IconBadge name="document-text-outline" size={38} />
             <SectionHeading title="Check the header row" headingRef={focus.target('header')}
               detail={`Mintea found column names on line ${line}. Check your file before skipping the earlier ${line === 2 ? 'line' : 'lines'}.`} />
@@ -1657,12 +1664,12 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
           onLayout={({ nativeEvent }) => setWebTextScale(nativeEvent.layout.width / 16)} />
       ) : null}
       {profileUnavailable ? (
-        <View className="px-4 pt-5 md:px-7">
+        <View className={`pt-5 ${sidePadding}`}>
           <ErrorNotice message="Could not verify your household for this import." onRetry={retryProfile} />
         </View>
       ) : null}
       {canPickCsvFiles ? (
-        <View className="gap-4 px-4 pb-8 pt-5 md:px-7">
+        <View className={`gap-4 pb-8 pt-5 ${sidePadding}`}>
           {error ? <View ref={focus.target('response')} tabIndex={-1} className="gap-2">
             <ErrorNotice message={maskCsvAccountText(error, sourceNumber)} />
             {run.isError && canPreview && !busy && !plan && !done && run.variables?.scope.key === reviewKey ? (
@@ -1695,7 +1702,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
               selected={resolvedSourceValue} onSelect={selectSource} busy={busy} />
           ) : null}
           {done ? (
-            <Card className="gap-4 p-5">
+            <Card className={`gap-4 ${panelPadding}`}>
               <IconBadge name="checkmark-outline" size={42} />
               <View accessibilityLiveRegion="polite">
                 <SectionHeading headingRef={error ? undefined : focus.target('response')} title={`Imported ${done.count.toLocaleString()} ${done.count === 1 ? 'transaction' : 'transactions'}`}
@@ -1750,9 +1757,10 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
           ) : (
             <>
               <View className="gap-4 lg:flex-row lg:items-start">
-                <Card className="min-w-0 gap-4 p-5 lg:flex-1">
-                  <View className="flex-row items-start gap-3">
-                    <IconBadge name={bridge ? 'link-outline' : 'document-text-outline'} size={38} />
+                <Card className={`min-w-0 gap-4 lg:flex-1 ${panelPadding}`}>
+                  <View className="flex-row items-start gap-3"
+                    onLayout={({ nativeEvent }) => setHeadingWidth(nativeEvent.layout.width)}>
+                    {showHeadingIcons ? <IconBadge name={bridge ? 'link-outline' : 'document-text-outline'} size={38} /> : null}
                     <View className="min-w-0 flex-1">
                       <SectionHeading title={bridge ? 'SimpleFIN preview' : 'Statement file'} headingRef={multiSource ? undefined : focus.target('file')}
                         detail={bridgeLabel ?? (appleCard ? 'Apple Card · USD credit card' : bankStatement ? `${bankStatement.format === 'camt' ? 'CAMT.053' : bankStatement.format.toUpperCase()} · ${bankStatement.currency} ${bankAccountLabel}`
@@ -1776,9 +1784,9 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                       bridgeAccessIsCurrent() && addManualAccount(opener, preview)}
                     onBusyChange={setBridgeBusy} onChoose={chooseBridgeAccount} /> : null}
                 </Card>
-                {!transfersOnly ? <Card className="min-w-0 gap-4 p-5 lg:flex-1">
+                {!transfersOnly ? <Card className={`min-w-0 gap-4 lg:flex-1 ${panelPadding}`}>
                   <View className="flex-row items-start gap-3">
-                    <IconBadge name="wallet-outline" size={38} />
+                    {showHeadingIcons ? <IconBadge name="wallet-outline" size={38} /> : null}
                     <View className="min-w-0 flex-1">
                       <SectionHeading title="Destination account" headingRef={focus.target('destination')}
                         detail={selected ? `${selectedLabel} · ${selected.currency}` : appleCard ? 'Choose a USD credit card you own.'
@@ -1856,7 +1864,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                   disabled={busy || exitBusy || !!exit.confirmation} />
               ) : null}
               {source && !multiSource && !transfersOnly ? (
-                <Card className="gap-3 p-5">
+                <Card className={`gap-3 ${panelPadding}`}>
                   <SectionHeading title={appleCard ? 'Apple Card statement' : 'Source account'} detail={appleCard
                     ? 'Check the totals for the whole file. Mintea posts on the clearing date, checks both dates for matches, and leaves out the Purchased By column.'
                     : bankStatement?.format === 'camt' ? `This statement lists one ${bankStatement.currency} bank account. Choose the account where these transactions originally posted.`
@@ -1931,7 +1939,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
               ) : null}
 
               {source && header && !bankStatement ? (
-                <Card className="gap-4 p-5">
+                <Card className={`gap-4 ${panelPadding}`}>
                   <View className="flex-row flex-wrap items-start justify-between gap-2">
                     <SectionHeading title="Statement format" detail={
                       columnError && header.length < 3
@@ -2002,7 +2010,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                 <ErrorNotice message={`The amount header is labelled ${parsed.declaredCurrency}. Choose a ${parsed.declaredCurrency} destination account.`} />
               ) : null}
               {parsed && !parsed.fileProblem ? (
-                <Card className="gap-4 p-5">
+                <Card className={`gap-4 ${panelPadding}`}>
                   <SectionHeading title="Review the import" headingRef={plan && !error && !busy ? focus.target('response') : undefined}
                     detail={plan && selected
                     ? `${reviewSourceName ? `${reviewSourceName} → ` : 'Destination: '}${selectedLabel} · ${selected.currency}.`
@@ -2186,7 +2194,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
       ) : (
         <View className="px-5 py-8"><SectionHeading title="Open Mintea on the web" detail="The web app reads CSV, OFX, QFX, QuickBooks Web Connect (.qbo) and CAMT.053 statements." /></View>
       )}
-      <View className="px-4 pb-8 md:px-7">
+      <View className={`pb-8 ${sidePadding}`}>
         {accounts.isError ? <ErrorNotice message="Could not verify accounts for overlap review." onRetry={() => accounts.refetch()} /> : null}
         {importable.length > 0 ? <CsvPurchaseOverlaps client={client} readerId={readerId} householdId={householdId} today={today}
           qualifiers={accountQualifiers}
