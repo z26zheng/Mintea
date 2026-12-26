@@ -402,6 +402,61 @@ test('Plan keeps the offline Local workspace separate from unverified Synced and
   assert.notEqual(view.limitControls.get('local goals')?.active, true);
 });
 
+test('Plan requires confirmation before turning off device storage for local goals and kept scenarios', () => {
+  const view = screen('plan', {}, 'ios');
+  view.setWidth(320);
+  view.setParams({ section: 'goals', goalLocation: 'local' });
+  const verified = { isSuccess: true, data: reader };
+  const localGoal = { id: 'local', name: 'Emergency fund' };
+  const saved = { remember: true, goals: [localGoal], scenarios: [{ id: 'scenario' }] };
+  const writes = [];
+  const workspace = {
+    data: saved, canRemember: true, localGoals: saved.goals, sync: { goals: [] },
+    async update(change) {
+      workspace.data = change(workspace.data);
+      writes.push(workspace.data);
+    },
+  };
+  view.setPlanningWorkspace(workspace);
+  view.render(verified);
+  view.limitControls.get('Turn off device saving').onPress();
+  const review = view.render(verified);
+  assert.equal(view.limitControls.get('dialog').title, 'Turn off device saving?');
+  assert.match(review, /removes the saved copies of your local goals and kept cash flow scenarios.*until this session ends/);
+  assert.deepEqual(writes, []);
+
+  const canceled = view.limitControls.get('Remove device copies').onPress;
+  view.limitControls.get('Keep saving').onPress();
+  canceled();
+  view.render(verified);
+  assert.equal(view.limitControls.has('Remove device copies'), false);
+  assert.deepEqual(writes, []);
+
+  view.limitControls.get('Turn off device saving').onPress();
+  view.render(verified);
+  const blurred = view.limitControls.get('Remove device copies').onPress;
+  view.setFocused(false);
+  view.render(verified);
+  view.setFocused(true);
+  view.render(verified);
+  assert.equal(view.limitControls.has('Remove device copies'), false);
+  assert.deepEqual(writes, []);
+
+  view.setParams({ section: 'cashflow' });
+  view.render(verified);
+  view.limitControls.get('Turn off device saving').onPress();
+  view.render(verified);
+  blurred();
+  canceled();
+  assert.deepEqual(writes, []);
+  const confirm = view.limitControls.get('Remove device copies').onPress;
+  confirm();
+  confirm();
+  assert.deepEqual(writes, [{ ...saved, remember: false }]);
+  assert.match(view.render(verified), /Local plans stay in this session/);
+  assert.equal(view.limitControls.has('Save on this device'), true);
+});
+
 test('an overdue-bill return focuses Cash flow once the reporting calendar is verified', () => {
   const plan = screen('plan');
   const current = { isSuccess: true, data: reader };
