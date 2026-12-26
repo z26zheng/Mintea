@@ -12,6 +12,6 @@ export function LandingLink({ href, ...props }: Omit<AnchorProps, 'href'> & { hr
   const path = typeof href === 'string' ? href.split('?')[0] : href.pathname;
   return <Link href={href} push asChild><Anchor {...props}
     data-landing-preview={path === '/preview' ? '' : undefined}
-    data-landing-help={path === '/help' ? '' : undefined}
+    data-landing-resource={path === '/help' || path === '/privacy' || path === '/delete-account' ? '' : undefined}
     data-landing-auth={path === '/sign-in' || path === '/forgot-password' || path === '/reset-password' ? '' : undefined} /></Link>;
 }

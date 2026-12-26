@@ -318,10 +318,16 @@ function ClosingScene({ primary, label, accountAction, configured, authPending }
   );
 }
 
-const returnLinks = 'a[data-landing-preview], a[data-landing-help], a[data-landing-auth], a[data-landing-account]';
+const returnLinks = 'a[data-landing-preview], a[data-landing-resource], a[data-landing-auth], a[data-landing-account]';
 type ReturnLink = { href: string; action: string | null; position: number; fromFeatures: boolean };
 // Browser Back can remount Welcome. Store the link details for that entry.
 let pendingReturn: { entry: string; link: ReturnLink } | undefined;
+
+function matchesReturnLink(node: HTMLAnchorElement | undefined, link: Omit<ReturnLink, 'position'>): node is HTMLAnchorElement {
+  return node !== undefined && node.getAttribute('href') === link.href &&
+    node.getAttribute('data-landing-account') === link.action &&
+    (!link.fromFeatures || node.getAttribute('data-landing-story') !== null);
+}
 
 function landingFragment() {
   const section = window.location.hash.slice(1);
@@ -356,20 +362,17 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
     const frame = requestAnimationFrame(() => {
       const link = target?.link ?? (previous && window.history.state?.id === previous.entry ? previous.link : null);
       if (!link) return;
-      const links = Array.from(page.current?.querySelectorAll<HTMLAnchorElement>(returnLinks) ?? []);
-      const matches = (node: HTMLAnchorElement | undefined): node is HTMLAnchorElement =>
-        node !== undefined && node.getAttribute('href') === link.href &&
-        node.getAttribute('data-landing-account') === link.action &&
-        (!link.fromFeatures || node.getAttribute('data-landing-story') !== null);
+      const links = Array.from(page.current?.querySelectorAll<HTMLAnchorElement>(returnLinks) ?? [])
+        .filter((node) => matchesReturnLink(node, link));
       const exact = target?.node ?? links[link.position];
       // A narrower layout can hide the header link. Find a visible link for
       // the same action, including when two account actions share a URL.
       // The reset notice can clear after the reader opens password settings.
-      const fallback = () => links.find((node) => matches(node) && node.getClientRects().length > 0) ??
+      const fallback = () => links.find((node) => node.getClientRects().length > 0) ??
         (link.href === '/reset-password' ? headline.current : null);
       const features = link.fromFeatures && window.location.hash === '#features'
         ? page.current?.querySelector<HTMLElement>('#features') : null;
-      const controls = { opener: matches(exact) ? exact : null, fallback, replaceFocus: features ?? null };
+      const controls = { opener: matchesReturnLink(exact, link) ? exact : null, fallback, replaceFocus: features ?? null };
       const restored = focusReturnedControl(controls, document);
       if (restored === 'wait' && (features || initialReturn.current?.link === link)) {
         focusReturnedControl({ ...controls, opener: null, fallback: () => features ?? landingFragment(), scrollBlock: 'start' }, document);
@@ -465,12 +468,17 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
         pendingReturn = undefined;
         if (!node) return;
         const href = node.getAttribute('href');
-        const position = Array.from(event.currentTarget.querySelectorAll<HTMLAnchorElement>(returnLinks)).indexOf(node);
-        if (!href || position < 0) return;
-        const link = {
-          href, action: node.getAttribute('data-landing-account'), position,
+        if (!href) return;
+        const destination = {
+          href, action: node.getAttribute('data-landing-account'),
           fromFeatures: !!origin?.atFeatures && node.getAttribute('data-landing-story') !== null,
         };
+        // The same resource can appear in About and the footer. Count only
+        // matching links so sign-in controls appearing above them don't shift the opener.
+        const position = Array.from(event.currentTarget.querySelectorAll<HTMLAnchorElement>(returnLinks))
+          .filter((candidate) => matchesReturnLink(candidate, destination)).indexOf(node);
+        if (position < 0) return;
+        const link = { ...destination, position };
         routeOpener.current = { node, link };
         if (origin?.entry) pendingReturn = { entry: origin.entry, link };
       }

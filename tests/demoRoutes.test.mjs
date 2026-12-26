@@ -2569,13 +2569,14 @@ test('the signed-out marketing page publishes About and its public routes only w
   assert.match(about, /free personal finance app.*Connecting a bank is optional/);
   assert.match(about, /href="mailto:help%2Bmintea@example\.test">help\+mintea@example\.test/);
   for (const route of ['/help', '/privacy', '/delete-account']) assert.ok(about.includes(`href="${route}"`));
-  assert.match(about, /href="\/privacy">Privacy policy/);
+  assert.match(about, /href="\/privacy"[^>]*data-landing-resource[^>]*>Privacy policy/);
   assert.doesNotMatch(about, /href="\/sign-in|href="\/dashboard/);
   const header = visible.match(/<header[\s\S]*?<\/header>/)?.[0];
   assert.match(header, /<nav aria-label="Main navigation">.*href="#features".*href="#how".*href="#questions".*<a class="mt-about-link" href="#about" aria-label="About Mintea">About<\/a><\/nav>/);
   assert.match(header, /<div class="mt-account">.*href="\/sign-in"[^>]*>Sign in.*href="\/sign-in\?mode=sign-up"[^>]*>Start free/);
   assert.match(visible, /<main[\s\S]*?href="\/preview"[^>]*>Try the demo/);
-  assert.match(visible, /<footer.*href="#about">About Mintea.*href="\/privacy">Privacy policy/);
+  assert.match(visible, /<footer.*href="#about">About Mintea.*href="\/privacy"[^>]*data-landing-resource[^>]*>Privacy policy/);
+  assert.match(visible, /<footer.*href="\/delete-account"[^>]*data-landing-resource[^>]*>Delete account/);
 
   for (const [publisher, email] of [
     [undefined, undefined], ['Fixture & Company LLC', ''], ['', 'help@example.test'],
@@ -2696,7 +2697,7 @@ test('Welcome keeps public links stable and reserves inert account space for eit
   const pending = render(pendingProps);
   const matches = (page, selector) => page.match(selector)?.[0];
   const publicDemo = /<a href="\/preview"[^>]*>Try the demo<\/a>/;
-  const footerHelp = /<a href="\/help"[^>]*data-landing-help[^>]*>Help<\/a>/;
+  const footerHelp = /<a href="\/help"[^>]*data-landing-resource[^>]*>Help<\/a>/;
   const header = /<header id="top"[\s\S]*?<\/header>/;
   const closing = /<section class="landing-final-cta[\s\S]*?<\/section>/;
   const footer = /<footer[\s\S]*?<\/footer>/;
@@ -2869,7 +2870,7 @@ test('returning from preview, Help or an account form restores the exact Welcome
   onFocus();
   flush();
   assert.deepEqual(restored, [tour]);
-  page.props.onClick({ target: new Element(help, 'help'), defaultPrevented: true, currentTarget });
+  page.props.onClick({ target: new Element(help, 'resource'), defaultPrevented: true, currentTarget });
   onFocus();
   flush();
   assert.deepEqual(restored, [tour, help]);
@@ -3109,8 +3110,9 @@ test('Welcome restores the matching route link or the heading after the reset no
 
   function returnToWelcome(opener, returnedLinks, {
     remount = true, signedIn = true, authPending = false, failedHomeLink, heading = null, activeElement = document.body,
+    originLinks = [opener],
   } = {}) {
-    const currentTarget = { querySelectorAll: () => [opener] };
+    const currentTarget = { querySelectorAll: () => originLinks };
     const page = LandingPage({ authPending, isAuthenticated: signedIn, failedHomeLink });
     if (failedHomeLink) assert.ok(findElement(page, landingLink.LandingLink, ({ href }) => href === opener.href));
     page.props.onClickCapture();
@@ -3131,12 +3133,28 @@ test('Welcome restores the matching route link or the heading after the reset no
   assert.equal(restoredProfile.revealed, true);
 
   for (const signedIn of [false, true]) {
-    const pendingHelp = new Anchor('/help', { kind: 'help' });
-    const restoredHelp = new Anchor('/help', { kind: 'help' });
+    const pendingHelp = new Anchor('/help', { kind: 'resource' });
+    const restoredHelp = new Anchor('/help', { kind: 'resource' });
     const account = signedIn ? restoredProfile : new Anchor('/sign-in', { kind: 'auth' });
     returnToWelcome(pendingHelp, () => [account, restoredHelp], { signedIn, authPending: true });
     assert.equal(document.activeElement, restoredHelp);
     assert.equal(restoredHelp.revealed, true);
+  }
+
+  for (const path of ['/privacy', '/delete-account']) {
+    const aboutLink = new Anchor(path, { kind: 'resource' });
+    const footerLink = new Anchor(path, { kind: 'resource' });
+    const returnedAbout = new Anchor(path, { kind: 'resource' });
+    const returnedFooter = new Anchor(path, { kind: 'resource' });
+    const signIn = new Anchor('/sign-in', { kind: 'auth' });
+    const returned = () => [signIn, returnedAbout, returnedFooter];
+    const options = { signedIn: false, authPending: true, originLinks: [aboutLink, footerLink] };
+    returnToWelcome(footerLink, returned, options);
+    assert.equal(document.activeElement, returnedFooter);
+    assert.equal(returnedFooter.revealed, true);
+    assert.equal(returnedAbout.revealed, undefined);
+    returnToWelcome(footerLink, returned, { ...options, activeElement: signIn });
+    assert.equal(document.activeElement, signIn);
   }
 
   for (const remount of [false, true]) {
