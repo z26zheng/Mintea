@@ -1400,6 +1400,10 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
     for (const drift of [
       `delete from supabase_migrations.schema_migrations where version = '${rateRelease}'`,
       'alter table public.subscription_rate_reviews disable row level security',
+      'drop policy financial_mfa_gate on public.subscription_rate_review_requests',
+      'alter policy financial_mfa_gate on public.subscription_rate_reviews to anon',
+      'alter policy financial_mfa_gate on public.subscription_rate_review_requests using (true)',
+      'alter policy financial_mfa_gate on public.subscription_rate_reviews with check (true)',
       'create policy expose_request on public.subscription_rate_review_requests using (true)',
       'grant select on public.subscription_rate_reviews to authenticated',
       'grant select (reader_id) on public.subscription_rate_review_requests to service_role',

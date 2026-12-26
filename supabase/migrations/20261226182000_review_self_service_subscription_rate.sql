@@ -6,6 +6,8 @@ create table public.subscription_rate_review_requests (
   primary key (reader_id, id)
 );
 alter table public.subscription_rate_review_requests enable row level security;
+create policy financial_mfa_gate on public.subscription_rate_review_requests as restrictive for all to authenticated
+  using ((select public.financial_mfa_authorized())) with check ((select public.financial_mfa_authorized()));
 revoke all on public.subscription_rate_review_requests from public, anon, authenticated, service_role;
 
 create table public.subscription_rate_reviews (
@@ -34,6 +36,8 @@ create table public.subscription_rate_reviews (
 create index subscription_rate_reviews_member_idx on public.subscription_rate_reviews(reader_id, household_id);
 create index subscription_rate_reviews_account_idx on public.subscription_rate_reviews(account_id);
 alter table public.subscription_rate_reviews enable row level security;
+create policy financial_mfa_gate on public.subscription_rate_reviews as restrictive for all to authenticated
+  using ((select public.financial_mfa_authorized())) with check ((select public.financial_mfa_authorized()));
 revoke all on public.subscription_rate_reviews from public, anon, authenticated, service_role;
 
 -- Due date marks and review flags can advance the plan timestamp without changing the rate terms.

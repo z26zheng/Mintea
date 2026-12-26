@@ -75,7 +75,27 @@ export function subscriptionRateReviewGuard(migrationDigest) {
     where not exists (
       select 1 from pg_catalog.pg_class rel
       where rel.oid = to_regclass(private.name) and rel.relkind = 'r' and rel.relrowsecurity and not rel.relforcerowsecurity
-        and not exists (select 1 from pg_catalog.pg_policy p where p.polrelid = rel.oid)
+        and exists (
+          select 1 from pg_catalog.pg_policy gate
+          where gate.polrelid = rel.oid and gate.polname = 'financial_mfa_gate'
+            and gate.polcmd = '*' and not gate.polpermissive and gate.polroles = array['authenticated'::regrole::oid]
+            and regexp_replace(replace(pg_get_expr(gate.polqual, gate.polrelid),
+              ' AS financial_mfa_authorized', ''), '[[:space:]]', '', 'g')
+              in ('(SELECTfinancial_mfa_authorized())', '(SELECTpublic.financial_mfa_authorized())')
+            and regexp_replace(replace(pg_get_expr(gate.polwithcheck, gate.polrelid),
+              ' AS financial_mfa_authorized', ''), '[[:space:]]', '', 'g')
+              in ('(SELECTfinancial_mfa_authorized())', '(SELECTpublic.financial_mfa_authorized())')
+            and exists (
+              select 1 from pg_catalog.pg_depend dependency
+              where dependency.classid = 'pg_catalog.pg_policy'::regclass and dependency.objid = gate.oid
+                and dependency.refclassid = 'pg_catalog.pg_proc'::regclass
+                and dependency.refobjid = to_regprocedure('public.financial_mfa_authorized()')
+            )
+        )
+        and not exists (
+          select 1 from pg_catalog.pg_policy p
+          where p.polrelid = rel.oid and p.polname <> 'financial_mfa_gate'
+        )
         and not exists (
           select 1 from pg_catalog.aclexplode(coalesce(rel.relacl, pg_catalog.acldefault('r', rel.relowner))) acl
           where acl.grantee <> rel.relowner

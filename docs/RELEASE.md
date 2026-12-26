@@ -573,6 +573,8 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    visibility or edit the charge in another session. The old confirmation
    must no longer support a savings comparison. Check the request IDs,
    private tables, review functions and triggers with the release probe.
+   Both private tables require the restrictive financial MFA policy for
+   reads and writes. Neither grants direct access to API roles.
    Require `20261226182000` and a cleared deployment revision before
    deploying workers. Check the authenticated transaction read, hide
    and Undo operations and the purchase-only APIs for installed clients.
