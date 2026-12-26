@@ -247,6 +247,8 @@ const subscriptionPriceDigest = migrationDigest(renewalMigration, 'record_manual
 const receiptUploadDigest = migrationDigest('20261225165000_signal_retired_receipt_upload.sql', 'reserve_transaction_receipt_upload_v2');
 const receiptRetirementDigest = migrationDigest('20261221012610_bind_receipt_upload_requests.sql', 'retire_receipt_upload_request');
 const finalChargeDigest = migrationDigest('20261225235000_review_final_bill_charge.sql', 'save_reviewed_final_bill_charge');
+const finalChargeReadDigest = migrationDigest('20261226083000_read_final_bill_charge.sql', 'read_reviewed_final_bill_charge');
+const billMemberDigest = migrationDigest('20261221032000_review_family_bill_sharing.sql', 'family_bill_member');
 const statementDigest = migrationDigest('20261225231000_review_apple_card_statements.sql', 'import_reviewed_bank_statement');
 const savingsReviewQueueDigest = migrationDigest('20261222121000_automated_savings_recovery.sql', 'automated_savings_review_queue');
 const savingsReviewPageDigest = migrationDigest('20261226011000_page_sandbox_savings_recovery_queue.sql', 'automated_savings_review_queue_page');
@@ -1065,14 +1067,21 @@ export const releasedSchemaSql = `
     exists (
       select 1 from supabase_migrations.schema_migrations where version = '20261225235000'
     ) and exists (
-      select 1 from pg_catalog.pg_proc rpc
+      select 1 from supabase_migrations.schema_migrations where version = '20261226083000'
+    ) and 2 = (
+      select count(*) from (values
+        ('public.save_reviewed_final_bill_charge(uuid,uuid,uuid,timestamptz,date,text,bigint,text,date,uuid)',
+          array['p_household_id','p_request_id','p_subscription_id','p_plan_revision','p_cancellation_date',
+            'p_name','p_amount_cents','p_currency','p_due_date','p_account_id'], 'v', '${finalChargeDigest}'),
+        ('public.read_reviewed_final_bill_charge(uuid,uuid,timestamptz,date)',
+          array['p_household_id','p_subscription_id','p_plan_revision','p_cancellation_date'], 's', '${finalChargeReadDigest}')
+      ) as required(signature, argument_names, volatility, digest)
+      join pg_catalog.pg_proc rpc on rpc.oid = to_regprocedure(required.signature)
       join pg_catalog.pg_language lang on lang.oid = rpc.prolang
-      where rpc.oid = to_regprocedure('public.save_reviewed_final_bill_charge(uuid,uuid,uuid,timestamptz,date,text,bigint,text,date,uuid)')
-        and lang.lanname = 'plpgsql' and rpc.prokind = 'f' and rpc.provolatile = 'v'
+      where lang.lanname = 'plpgsql' and rpc.prokind = 'f' and rpc.provolatile::text = required.volatility
         and rpc.prosecdef and not rpc.proretset and not rpc.proisstrict
         and rpc.prorettype = 'uuid'::regtype
-        and rpc.proargnames = array['p_household_id','p_request_id','p_subscription_id','p_plan_revision','p_cancellation_date',
-          'p_name','p_amount_cents','p_currency','p_due_date','p_account_id']
+        and rpc.proargnames = required.argument_names
         and rpc.proargmodes is null and rpc.pronargdefaults = 0 and rpc.provariadic = 0
         and rpc.proconfig = array['search_path=""']
         and has_function_privilege('authenticated', rpc.oid, 'EXECUTE')
@@ -1080,7 +1089,22 @@ export const releasedSchemaSql = `
         and not has_function_privilege('service_role', rpc.oid, 'EXECUTE')
         and not exists (select 1 from pg_catalog.pg_proc other where other.pronamespace = rpc.pronamespace
           and other.proname = rpc.proname and other.oid <> rpc.oid)
-        and encode(sha256(convert_to(replace(rpc.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = '${finalChargeDigest}'
+        and encode(sha256(convert_to(replace(rpc.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = required.digest
+    ) and exists (
+      select 1 from pg_catalog.pg_proc member
+      join pg_catalog.pg_language lang on lang.oid = member.prolang
+      where member.oid = to_regprocedure('public.family_bill_member(uuid)')
+        and lang.lanname = 'sql' and member.prokind = 'f' and member.provolatile = 's'
+        and not member.prosecdef and member.proretset and not member.proisstrict
+        and member.prorettype = 'record'::regtype and member.proconfig = array['search_path=""']
+        and member.proargnames = array['p_household_id','user_id','membership_token','role','timezone']
+        and member.proargmodes = '{i,t,t,t,t}'::"char"[]
+        and member.proallargtypes::regtype[] = array['uuid','uuid','uuid','text','text']::regtype[]
+        and member.pronargdefaults = 0 and member.provariadic = 0
+        and not has_function_privilege('authenticated', member.oid, 'EXECUTE')
+        and not has_function_privilege('anon', member.oid, 'EXECUTE')
+        and not has_function_privilege('service_role', member.oid, 'EXECUTE')
+        and encode(sha256(convert_to(replace(member.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = '${billMemberDigest}'
     ) and exists (
       select 1 from pg_catalog.pg_class receipt
       where receipt.oid = to_regclass('public.reviewed_final_bill_charge_requests')

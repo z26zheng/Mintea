@@ -46,6 +46,9 @@ const lateCardMigration = 'supabase/migrations/20261226000500_review_late_card_c
 const savingsQueueRelease = '20261226011000';
 const savingsQueueMigration = 'supabase/migrations/20261226011000_page_sandbox_savings_recovery_queue.sql';
 const savingsQueueRpc = 'public.automated_savings_review_queue_page(uuid,text)';
+const chargeReadRelease = '20261226083000';
+const chargeReadMigration = 'supabase/migrations/20261226083000_read_final_bill_charge.sql';
+const chargeReadRpc = 'public.read_reviewed_final_bill_charge(uuid,uuid,timestamptz,date)';
 const plannedUndoRelease = '20261226075000';
 const plannedUndoMigration = 'supabase/migrations/20261226075000_reverse_planned_savings_contribution.sql';
 const planEntries = 'public.savings_contribution_plan_entries';
@@ -174,7 +177,7 @@ const activityTimestamp = 'public.activity_recorded_at(public.transactions)';
 const activityPurchase = 'public.activity_purchase_id(public.transactions)';
 
 test('web promotion verifies the exact schema and all client endpoints without sending a user session', async () => {
-  assert.equal(release, plannedUndoRelease);
+  assert.equal(release, chargeReadRelease);
   const observed = [];
   const request = async (url, options) => {
     assert.equal(options.redirect, 'error');
@@ -220,7 +223,7 @@ test('web promotion verifies the exact schema and all client endpoints without s
     literalSearchRelease + '@' + revision, confirmationRelease + '@' + revision, appleCardRelease + '@' + revision,
     finalChargeRelease + '@' + revision, lateCardRelease + '@' + revision, walletPaymentRelease + '@' + revision, savingsQueueRelease + '@' + revision,
     environmentMergeRelease + '@' + revision, playbookRelease + '@' + revision, returnChecksRelease + '@' + revision,
-    recentMatchRelease + '@' + revision,
+    recentMatchRelease + '@' + revision, plannedUndoRelease + '@' + revision,
     release, release + '@' + 'a'.repeat(40)]) {
     // A migration marker with no verified worker revision must not promote.
     assert.equal(await ready(env, async () => Response.json(prior)), false);
@@ -356,6 +359,7 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
       assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${appleCardRelease}'`));
       assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${finalChargeRelease}'`));
       assert.ok(args.at(-1).includes(finalChargeRpc));
+      assert.ok(args.at(-1).includes(chargeReadRpc));
       assert.ok(args.at(-1).includes(finalChargeReceipt));
       assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${lateCardRelease}'`));
       assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${walletPaymentRelease}'`));
@@ -365,11 +369,11 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
       assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${environmentMergeRelease}'`));
       assert.ok(args.at(-1).includes(environmentReader));
       assert.ok(args.at(-1).includes(mergeEnvironmentPreview));
-      for (const marker of [playbookRelease, returnChecksRelease, recentMatchRelease, plannedUndoRelease]) {
+      for (const marker of [playbookRelease, returnChecksRelease, recentMatchRelease, plannedUndoRelease, chargeReadRelease]) {
         assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${marker}'`));
       }
       assert.ok(args.at(-1).includes('bill_concierge.revise_provider_scope()'));
-      return stdout([{ contract: fail === 'incomplete' ? '20261221047000' : fail === 'previous-contract' ? recentMatchRelease : release,
+      return stdout([{ contract: fail === 'incomplete' ? '20261221047000' : fail === 'previous-contract' ? plannedUndoRelease : release,
         released: fail !== 'held', bill_guard: fail !== 'missing-bill-guard', deletion_guard: fail !== 'missing-deletion-guard',
         capture_guard: fail !== 'missing-capture-guard',
         csv_guard: fail === 'missing-csv-result' ? undefined : fail !== 'missing-csv-guard',
@@ -849,7 +853,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         // New RPCs keep the prior contract until their release step confirms
         // the complete set and required permissions.
-        const expected = step >= recentMatchRelease ? recentMatchRelease
+        const expected = step >= plannedUndoRelease ? plannedUndoRelease
+          : step >= recentMatchRelease ? recentMatchRelease
           : step >= returnChecksRelease ? returnChecksRelease
           : step >= playbookRelease ? playbookRelease
           : step >= environmentMergeRelease ? environmentMergeRelease
@@ -986,6 +991,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           [playbookRelease, returnChecksMigration, environmentMergeRelease],
           [returnChecksRelease, recentMatchMigration, playbookRelease],
           [recentMatchRelease, plannedUndoMigration, returnChecksRelease],
+          [plannedUndoRelease, chargeReadMigration, recentMatchRelease],
         ];
         const upgrade = upgrades.find(([current]) => current === step);
         if (upgrade) {
@@ -997,11 +1003,11 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           assert.equal(previous.balance_coverage_guard, true);
           assert.equal(previous.transaction_move_check_guard, step >= versionedMovePatch);
           assert.equal(previous.statement_import_guard, step >= walletPaymentRelease);
-          assert.equal(previous.final_bill_charge_guard, step >= finalChargeRelease);
+          assert.equal(previous.final_bill_charge_guard, false);
           assert.equal(previous.private_bill_payment_guard, step >= renewalRelease);
           assert.equal(previous.service_consent_guard, step >= playbookRelease);
           assert.equal(previous.savings_goal_scope_guard, step >= recentMatchRelease);
-          assert.equal(previous.private_goal_correction_guard, false);
+          assert.equal(previous.private_goal_correction_guard, step >= plannedUndoRelease);
           assert.equal(previous.savings_recovery_queue_guard, step >= savingsQueueRelease);
           assert.equal(previous.plaid_merge_environment_guard, step >= environmentMergeRelease);
           assert.equal(previous.activity_search_guard, step >= literalSearchRelease);
@@ -1903,11 +1909,27 @@ $$;
     const finalChargeBody = readFileSync(finalChargeMigration, 'utf8')
       .match(/create function public\.save_reviewed_final_bill_charge[\s\S]+?\$\$;/)[0]
       .replace('create function', 'create or replace function');
+    const chargeReader = readFileSync(chargeReadMigration, 'utf8').split('do $release$')[0]
+      .replace('create function', 'create or replace function');
+    const membershipCheck = 'saved_charge.membership_token is distinct from viewer.membership_token';
+    assert.ok(chargeReader.includes(membershipCheck));
     const staleCheck = 'subscription.updated_at is distinct from p_plan_revision';
     const exactRetryCheck = 'previous.payload_digest is distinct from payload';
     for (const guard of [staleCheck, exactRetryCheck]) assert.ok(finalChargeBody.includes(guard), guard);
     for (const drift of [
       `delete from supabase_migrations.schema_migrations where version = '${finalChargeRelease}'`,
+      `delete from supabase_migrations.schema_migrations where version = '${chargeReadRelease}'`,
+      `drop function ${chargeReadRpc}`,
+      `revoke execute on function ${chargeReadRpc} from authenticated`,
+      `grant execute on function ${chargeReadRpc} to anon`,
+      `grant execute on function ${chargeReadRpc} to service_role`,
+      `alter function ${chargeReadRpc} volatile`,
+      `alter function ${chargeReadRpc} security invoker`,
+      `alter function ${chargeReadRpc} reset search_path`,
+      `alter function ${chargeReadRpc} strict`,
+      'grant execute on function public.family_bill_member(uuid) to authenticated',
+      'alter function public.family_bill_member(uuid) security definer',
+      chargeReader.replace(membershipCheck, 'false'),
       `drop function ${finalChargeRpc}`,
       `revoke execute on function ${finalChargeRpc} from authenticated`,
       `grant execute on function ${finalChargeRpc} to public`,
