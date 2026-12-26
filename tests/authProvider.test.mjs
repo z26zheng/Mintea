@@ -2707,6 +2707,198 @@ test('native startup offers bounded retry while exit-warning or credential stora
   }
 });
 
+function nativeStartupStorage() {
+  const key = 'sb-project-auth-token';
+  const warning = key + '.session-v2.exit';
+  const secure = new Map();
+  const legacy = new Map();
+  const blocked = new Set();
+  function storage(values) {
+    return {
+      async getItem(name) {
+        if (blocked.has(name)) throw new Error('Device storage locked');
+        return values.get(name) ?? null;
+      },
+      async setItem(name, value) { values.set(name, value); },
+      async removeItem(name) { values.delete(name); },
+    };
+  }
+  const nativeStorage = createNativeSessionStorage(storage(secure), storage(legacy));
+  const exitWarning = () => createNativeExitWarning(storage(legacy), key);
+  return { key, warning, nativeStorage, exitWarning, legacy, blocked };
+}
+
+test('a saved native SDK session stays covered when the device locks before startup finishes', async () => {
+  for (const platform of ['ios', 'android']) {
+    const { key, nativeStorage, exitWarning, warning, legacy, blocked } = nativeStartupStorage();
+    const first = knownSession('first', 1, randomUUID());
+    const marker = 'switch:' + boundaries.localSessionId(first);
+    legacy.set(warning, marker);
+    await nativeStorage.setItem(key, JSON.stringify(first));
+    const view = authProvider('/settings', null, null, {
+      platform, nativeStorage, nativeExitWarning: exitWarning(),
+      afterSessionRead() { blocked.add(key); },
+    });
+    view.render();
+    await tick();
+    const paused = view.render();
+    assert.equal(paused.session, null, platform);
+    assert.equal(paused.queryViewer, null, platform);
+    assert.equal(paused.signInRestore?.canForget, false, platform);
+    await assert.rejects(paused.signInRestore.forget(), /unavailable/i);
+    await assert.rejects(paused.signInRestore.retry(), /could not restore/i);
+    assert.equal(legacy.get(warning), marker, platform);
+    assert.equal(await nativeStorage.getItem(key), null);
+    blocked.delete(key);
+    await nativeStorage.removeItem(key);
+    await paused.signInRestore.retry();
+    await tick();
+    assert.equal(view.render().session, null);
+    assert.equal(view.render().signInRestore, null);
+    assert.equal(legacy.has(warning), false);
+  }
+});
+
+test('a native retry restores an interrupted switch without exposing the original household', async () => {
+  const { key, nativeStorage, exitWarning, warning, legacy, blocked } = nativeStartupStorage();
+  const reader = knownSession('first', 1, randomUUID());
+  await nativeStorage.setItem(key, JSON.stringify(reader));
+  legacy.set(warning, 'switch:' + boundaries.localSessionId(reader));
+  let lock = true;
+  const view = authProvider('/settings', null, null, {
+    platform: 'ios', nativeStorage, nativeExitWarning: exitWarning(),
+    afterSessionRead() { if (lock) blocked.add(key); },
+  });
+  view.render();
+  await tick();
+  const paused = view.render();
+  assert.equal(paused.signInRestore?.canForget, false);
+  lock = false;
+  blocked.clear();
+  await paused.signInRestore.retry();
+  const covered = view.render();
+  assert.equal(covered.signInRestore, null);
+  assert.equal(covered.session?.user.id, 'first');
+  assert.equal(covered.verificationExit, 'failed');
+  assert.equal(covered.retryingAccountSwitch, true);
+  assert.equal(covered.queryViewer, null);
+  await assert.rejects(covered.client.accessToken(), /session changed/i);
+  await covered.authTask.endSession('switch-account', covered.signOut);
+  await tick();
+  assert.equal(legacy.has(warning), false);
+  assert.equal(await nativeStorage.inspectStoredSession(key), null);
+  assert.equal(view.render().authTask.signInStatus(), 'switch-account');
+});
+
+test('a stale empty native inspection cannot clear a replacement login’s exit warning', async () => {
+  const { key, nativeStorage, exitWarning } = nativeStartupStorage();
+  const pause = Promise.withResolvers();
+  const replacement = knownSession('replacement', 1, randomUUID());
+  const nativeExitWarning = exitWarning();
+  const inspect = nativeStorage.inspectStoredSession;
+  let afterRead = false;
+  let paused = false;
+  nativeStorage.inspectStoredSession = async (name) => {
+    const result = await inspect(name);
+    if (name === key && afterRead && !paused) {
+      paused = true;
+      await pause.promise;
+    }
+    return result;
+  };
+  const view = authProvider('/settings', null, null, {
+    platform: 'android', nativeStorage, nativeExitWarning, afterSessionRead() { afterRead = true; },
+  });
+  view.render();
+  await tick();
+  assert.ok(paused);
+  await nativeStorage.setItem(key, JSON.stringify(replacement));
+  await nativeExitWarning.mark(boundaries.localSessionId(replacement));
+  view.notify('SIGNED_IN', replacement);
+  pause.resolve();
+  await tick();
+  const restored = view.render();
+  assert.equal(restored.session?.user.id, 'replacement');
+  assert.equal(restored.verificationExit, 'failed');
+  assert.equal(restored.queryViewer, null);
+  await assert.rejects(restored.client.accessToken(), /session changed/i);
+});
+
+test('an unreadable native warning applies to a saved credential and clears only on confirmed absence', async () => {
+  for (const scenario of ['empty', 'locked then empty', 'locked then restored', 'SDK failure']) {
+    const { key, nativeStorage, exitWarning, warning, blocked } = nativeStartupStorage();
+    const first = knownSession('first', 1, randomUUID());
+    const replacement = knownSession('replacement', 1, randomUUID());
+    if (scenario === 'locked then restored') await nativeStorage.setItem(key, JSON.stringify(first));
+    if (scenario.startsWith('locked')) blocked.add(key);
+    blocked.add(warning);
+    const nativeExitWarning = exitWarning();
+    const view = authProvider('/settings', null, null, {
+      platform: 'android', nativeStorage, nativeExitWarning,
+      initialize: scenario === 'SDK failure' ? async () => { throw new Error('SDK offline'); } : undefined,
+    });
+    view.render();
+    await tick();
+    blocked.delete(warning);
+    if (scenario.startsWith('locked')) {
+      assert.equal(view.render().signInRestore?.canForget, false, scenario);
+      assert.equal(nativeExitWarning.matches(boundaries.localSessionId(first)), true);
+      blocked.delete(key);
+      await view.render().signInRestore.retry();
+    }
+    const ready = view.render();
+    assert.equal(ready.signInRestore, null, scenario);
+    if (scenario === 'locked then restored') {
+      assert.equal(ready.session?.user.id, 'first');
+      assert.equal(ready.verificationExit, 'failed');
+      assert.equal(ready.queryViewer, null);
+      await assert.rejects(ready.client.accessToken(), /session changed/i);
+      continue;
+    }
+    assert.equal(ready.session, null, scenario);
+    assert.equal(nativeExitWarning.matches(boundaries.localSessionId(replacement)), false, scenario);
+    await nativeStorage.setItem(key, JSON.stringify(replacement));
+    view.notify('SIGNED_IN', replacement);
+    view.render();
+    await tick();
+    assert.equal(view.render().verificationExit, null, scenario);
+    assert.equal(view.render().queryViewer, 'replacement', scenario);
+    assert.equal(await view.render().client.accessToken(), replacement.access_token, scenario);
+  }
+});
+
+test('a delayed native startup check never publishes the previous reader over a replacement login', async () => {
+  for (const notify of [false, true]) {
+    const { key, nativeStorage, exitWarning } = nativeStartupStorage();
+    const first = knownSession('first', 1, randomUUID());
+    const next = { ...knownSession('replacement', 1, randomUUID()), mintea_password_recovery: true };
+    await nativeStorage.setItem(key, JSON.stringify(first));
+    const pause = Promise.withResolvers();
+    let initial = true;
+    const view = authProvider('/settings', null, null, {
+      platform: 'ios', nativeStorage, nativeExitWarning: exitWarning(),
+      afterSessionRead() { if (initial) { initial = false; return pause.promise; } },
+    });
+    view.render();
+    await tick();
+    await nativeStorage.setItem(key, JSON.stringify(next));
+    if (notify) view.notify('SIGNED_IN', next);
+    pause.resolve();
+    await tick();
+    const checked = view.render();
+    assert.equal(checked.queryViewer, null);
+    if (!notify) {
+      assert.equal(checked.session, null);
+      assert.equal(checked.signInRestore?.canForget, true);
+      await checked.signInRestore.retry();
+    }
+    assert.equal(view.render().session?.user.id, 'replacement');
+    assert.equal(view.render().isRecoveringPassword, true);
+    assert.equal(view.render().queryViewer, null);
+    await assert.rejects(view.render().client.accessToken(), /session changed/i);
+  }
+});
+
 test('a stalled iOS initial URL lets ordinary startup continue and a late link cannot replace it', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const initialLink = Promise.withResolvers();

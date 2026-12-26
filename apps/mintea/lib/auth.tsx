@@ -631,23 +631,57 @@ function pendingRecovery(credential: string | null, metadata: string | null, ses
     ? recoveryWithoutContinuation : null);
 }
 
+function recoveryFromStorage(session: Session, credential: string | null, metadata: string | null) {
+  const recovery = pendingRecovery(credential, metadata, session);
+  if (recovery && metadata && credential && !storedPasswordRecovery(credential)) {
+    // Adopt a valid legacy guard without changing its invitation or path.
+    void writeRecovery(() => sessionStorage.updateIfCurrent(authSessionKey,
+      (raw) => matchesStoredSession(raw, session),
+      (raw) => storedPasswordRecovery(raw) ? [] : [[authSessionKey, withPasswordRecovery(raw!, true)]],
+      [[RECOVERY_KEY, metadata]])).catch(() => {});
+  }
+  return recovery;
+}
+
 async function restoreRecovery(session: Session | null) {
   if (!session) return null;
   try {
     await recoveryStorage;
     const [credential, metadata] = await Promise.all([readFlowStorage(authSessionKey), readFlowStorage(RECOVERY_KEY)]);
-    const recovery = pendingRecovery(credential, metadata, session);
-    if (recovery && metadata && credential && !storedPasswordRecovery(credential)) {
-      // Adopt a valid legacy guard without changing its invitation or path.
-      void writeRecovery(() => sessionStorage.updateIfCurrent(authSessionKey,
-        (raw) => matchesStoredSession(raw, session),
-        (raw) => storedPasswordRecovery(raw) ? [] : [[authSessionKey, withPasswordRecovery(raw!, true)]],
-        [[RECOVERY_KEY, metadata]])).catch(() => {});
-    }
-    return recovery;
+    return recoveryFromStorage(session, credential, metadata);
   } catch {
     return sessionRequiresPasswordRecovery(session) ? recoveryWithoutContinuation : null;
   }
+}
+
+// A public SDK read can return null while the keystore is locked. Inspect
+// the durable credential last, after any recovery metadata read, and pair
+// only an exact token and reader with the SDK's result.
+async function inspectNativeLogin(next: Session | null) {
+  let metadata: string | null = null;
+  let missingMetadata = false;
+  if (next) {
+    await recoveryStorage;
+    try {
+      metadata = 'inspectStoredSession' in sessionStorage
+        ? await sessionStorage.inspectStoredSession(RECOVERY_KEY) : await sessionStorage.getItem(RECOVERY_KEY);
+    } catch {
+      missingMetadata = true;
+    }
+  }
+  // A failed removal can deliberately hide a still-durable credential from
+  // the SDK. Keep that record available to Forget, never to a late refresh.
+  const visible = next ? await readFlowStorage(authSessionKey) : null;
+  const stored = await readStoredSignIn();
+  if (!next || !stored || stored === 'unavailable' || storedAccessToken(visible) !== next.access_token ||
+      stored.session?.user.id !== next.user.id || stored.session.access_token !== next.access_token) {
+    return { issue: stored };
+  }
+  if (missingMetadata && !storedPasswordRecovery(stored.raw)) return { issue: 'unavailable' as const };
+  return {
+    session: withStoredEmail(next, stored.raw),
+    recovery: recoveryFromStorage(next, stored.raw, metadata),
+  };
 }
 
 function rememberRecovery(client: MinteaClient, session: Session, invite: string | null,
@@ -1059,6 +1093,9 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       // Suspending an unreadable tab removes its access immediately, but the
       // same saved login may become readable again. It has not been revoked.
       const suspended = event === 'SIGNED_OUT' && restoreIssue === 'unavailable';
+      // An SDK exit reaches here only after a durable read or a committed
+      // removal. An unreadable sign-in must keep its restart warning.
+      if (event === 'SIGNED_OUT' && !suspended) void nativeExitWarning?.clear();
       // The SDK can announce a local exit again after the confirmed switch
       // has handed an invitation to the signed-out screen. The first exit
       // still has to invalidate a pending startup read, even without a user.
@@ -1165,6 +1202,13 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     }
 
     async function receiveRestoredSession(event: AuthChangeEvent, next: Session, expected: RestoreIssue) {
+      if (Platform.OS !== 'web') {
+        const checked = await inspectNativeLogin(next);
+        if (!active || restoreIssue !== expected || forgetting || boundary.wasRetired(next)) return;
+        if (checked.session) finishRestore(event, checked.session, checked.recovery);
+        else updateRestoreStorage(expected, checked.issue);
+        return;
+      }
       const recovery = await restoreRecovery(next);
       const raw = await sessionStorage.getItem(authSessionKey);
       if (active && restoreIssue === expected && !forgetting && !boundary.wasRetired(next) &&
@@ -1437,7 +1481,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       // Finish a real exit that raced the read before installing its result.
       if (pendingExit) await pendingExit;
       if (!active || bootstrapRetired) return;
-      if (normalBootstrap && !data.session && !sessionEvent && !forgetting) {
+      if (normalBootstrap && (Platform.OS === 'web' || restoreIssue) && !data.session && !sessionEvent && !forgetting) {
         const saved = await readStoredSignIn();
         if (!active || bootstrapRetired) return;
         if (saved && !sessionEvent && !restoreIssue) showRestore(saved);
@@ -1513,10 +1557,40 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
           isOAuth ? oauth : undefined);
       }
 
-      const next = sessionEvent === undefined ? data.session : sessionEvent;
-      const readScope = boundary.snapshot().scope;
-      const recovery = await restoreRecovery(next);
-      if (!active || bootstrapRetired) return;
+      let { session: next, scope: readScope } = boundary.snapshot();
+      let recovery: Awaited<ReturnType<typeof restoreRecovery>> = null;
+      if (Platform.OS === 'web') {
+        recovery = await restoreRecovery(next);
+        if (!active || bootstrapRetired) return;
+      } else {
+        for (;;) {
+          const checked = await inspectNativeLogin(next);
+          if (!active || bootstrapRetired) return;
+          // A new SDK event during inspection needs its own checks. Never
+          // clear its warning or apply a previous login's recovery record.
+          const latest = boundary.snapshot();
+          if (latest.scope !== readScope || latest.session !== next) {
+            next = latest.session;
+            readScope = latest.scope;
+            continue;
+          }
+          if (checked.session) {
+            recovery = checked.recovery;
+            if (checked.session !== next) boundary.record('USER_UPDATED', checked.session);
+          } else if (checked.issue === null) {
+            // clear() synchronously retires the in-memory marker and queues
+            // removal before the next login can record a new warning.
+            if (next) onSession('SIGNED_OUT', null);
+            else void nativeExitWarning?.clear();
+          } else {
+            showRestore(checked.issue, !normalBootstrap);
+            // The SDK session was provisional. Retry may still restore it.
+            boundary.record('INITIAL_SESSION', null);
+            sessionEvent = null;
+          }
+          break;
+        }
+      }
       let current = boundary.snapshot().session;
       if (current && Platform.OS === 'web' && 'readSessionSnapshot' in sessionStorage) {
         // A different tab can switch users while we await recovery storage,
@@ -1529,7 +1603,7 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
           if (snapshot?.session) reconcileBrowserSession();
         }
       }
-      if (!normalBootstrap && !current && !signedOut) {
+      if (Platform.OS === 'web' && !normalBootstrap && !current && !signedOut) {
         // Give the incoming link its own outcome before offering local recovery.
         // Even an expired credential can still block the next sign-in on disk.
         const saved = await readStoredSignIn();
@@ -1554,10 +1628,14 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
     const startup = initialize().catch(async () => {
       if (!active || bootstrapRetired) return;
       clearTimeout(restoreTimer);
-      if (!sessionEvent && !restoreIssue) {
+      if (!restoreIssue && (!sessionEvent || Platform.OS !== 'web')) {
         const saved = await readStoredSignIn();
         if (!active || bootstrapRetired) return;
-        if (saved && !sessionEvent && !restoreIssue && !signedOut) showRestore(saved, !normalBootstrap);
+        if (!restoreIssue) {
+          if (Platform.OS !== 'web' && sessionEvent) showRestore(saved ?? 'unavailable', !normalBootstrap);
+          else if (saved && !sessionEvent && !signedOut) showRestore(saved, !normalBootstrap);
+          else if (saved === null && !sessionEvent) void nativeExitWarning?.clear();
+        }
       }
       initialized = true;
       if (!restoreIssue || restoreAfterAuthLink) setLinkError((current) =>

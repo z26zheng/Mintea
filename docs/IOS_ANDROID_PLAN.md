@@ -112,6 +112,12 @@ hosted release validation and hardware verification remain open.
   removal should open the fresh form for the other account. Simulate
   an unreadable sign-in record during a sign-out notification. Check
   that details remain hidden until storage can be verified.
+  Lock the phone after the SDK finds a login and before the final secure
+  read. Retry should check that login and its exit warning again. If another
+  account signs in while the check is pending, only that account’s own
+  recovery and exit state apply. When storage confirms no saved credential,
+  a failed warning read must not block a new sign-in. Provider tests simulate
+  these cases on both platforms. Repeat on a signed device build.
   If both app storage and the keystore reject writes, the warning can
   survive only in memory. Confirm sign-out before sharing the phone.
 - From **Money in**, add the first account and record an expense. Check
