@@ -191,11 +191,11 @@ export function SubscriptionSpendingReview({ history, busy, onOpenPayment, payme
 }
 
 export function SubscriptionReview({
-  agenda, today, busy, estimates, completeHistory, initialExpanded, initialCharge, browseActive, canRestoreAnnual, onRestoreAnnual, onReviewAnnual,
+  agenda, today, busy, estimates, completeHistory, initialExpanded, initialCharge, entry, canRestoreAnnual, onRestoreAnnual, onReviewAnnual,
   accounts, queue, onDismissDuplicate, onRestoreDuplicates, savingsScope, savingsReady = false, savingsFocused = false, headingRef, spendingHistory, paymentReview,
   ambiguousRenewalReview, initialAmbiguousRenewal, onRestorePrices, onKeepPrice, onShowRenewalDate, onExplore, cancellationGuide, ...actions
 }: { agenda: Agenda; today: string; busy: boolean; completeHistory: boolean; initialExpanded?: string;
-  browseActive?: boolean;
+  entry?: 'subscriptions' | 'cancel' | undefined;
   spendingHistory?: SubscriptionSpendingHistory | undefined;
   paymentReview?: BillActions['paymentReview'];
   ambiguousRenewalReview?: AmbiguousRenewalReview | undefined;
@@ -221,7 +221,7 @@ export function SubscriptionReview({
   const [expanded, setExpanded] = useState<{ id: string } | null>(initialExpanded ? { id: initialExpanded } : null);
   const [filter, setFilter] = useState<SubscriptionFilter | null>(() => initialExpanded
     ? agenda.rows.find(({ bill }) => bill.id === initialExpanded)?.ended ? 'ended' : 'active'
-    : browseActive ? 'active' : null);
+    : entry === 'cancel' ? 'active' : null);
   const [confirmAmount, setConfirmAmount] = useState<string | null>(null);
   const [confirmClear, setConfirmClear] = useState<string | null>(null);
   const [planning, setPlanning] = useState(false);
@@ -279,10 +279,12 @@ export function SubscriptionReview({
   const savedFilter = active.length ? 'active' : 'ended';
   const { duplicates } = queue;
   const showReview = queue.count || queue.hidden || canRestoreAnnual || agenda.rows.some(({ priceReviewed }) => priceReviewed);
-  const selectedFilter = filter ?? (showReview ? 'review' : savedFilter);
+  const selectedFilter = filter ?? (!entry && showReview ? 'review' : savedFilter);
   const visibleFilter = completeHistory || selectedFilter !== 'review' ? selectedFilter : savedFilter;
   const visible = visibleFilter === 'review' ? agenda.review : visibleFilter === 'ended' ? ended : active;
-  const choosingCancellation = browseActive && visibleFilter === 'active' && visible.some(({ bill }) => canRecordBillCancellation(bill));
+  const choosingCancellation = entry === 'cancel' && visibleFilter === 'active' && visible.some(({ bill }) => canRecordBillCancellation(bill));
+  const listHeading = entry && visibleFilter !== 'review' ? visibleFilter === 'active' ? 'Active subscriptions' : 'Ended subscriptions'
+    : completeHistory ? 'Review subscriptions' : 'Saved subscriptions';
   const filters: { value: SubscriptionFilter; label: string }[] = [
     { value: 'review', label: `Review · ${queue.count}` },
     { value: 'active', label: completeHistory ? `Active · ${active.length}` : 'Active' },
@@ -334,7 +336,7 @@ export function SubscriptionReview({
           {completeHistory && savingsReady ? 'No subscriptions tracked' : 'Subscriptions'}
         </Text>
         {completeHistory && savingsReady ? <Text className={subdued}>{count
-          ? 'Open a repeating payment below to review cancellation steps.'
+          ? entry === 'cancel' ? 'Open a repeating payment below to review cancellation steps.' : 'Review repeating payments to choose which to track.'
           : 'Add a subscription to review renewal dates and scheduled charges.'}</Text> : null}
         {cancellationGuide}
         <Button label="Manage existing bills" variant="secondary" onPress={onExplore} />
@@ -342,8 +344,8 @@ export function SubscriptionReview({
     );
     return (
       <>
-        {browseActive || !repeats ? empty : <>{cancellationGuide}{repeats}</>}
-        {browseActive ? repeats : null}
+        {entry || !repeats ? empty : <>{cancellationGuide}{repeats}</>}
+        {entry ? repeats : null}
         {savingsDialog}
       </>
     );
@@ -390,12 +392,12 @@ export function SubscriptionReview({
 
   return (
     <View className="gap-4">
-      {browseActive ? null : overview}
+      {entry ? null : overview}
       <Card className="overflow-hidden">
         <View className="gap-2 px-4 pb-3 pt-4 sm:px-5">
           <Text ref={attachHeading} tabIndex={-1} accessibilityRole="header" aria-level={2}
             className="web:scroll-mt-3 text-lg font-semibold text-ink-900 dark:text-ink-50">
-            {choosingCancellation ? 'Active subscriptions' : completeHistory ? 'Review subscriptions' : 'Saved subscriptions'}
+            {listHeading}
           </Text>
           <SegmentedControl options={completeHistory ? filters : filters.filter(({ value }) => value !== 'review')} value={visibleFilter} onChange={(next) => {
             setFilter(next);
@@ -682,7 +684,7 @@ export function SubscriptionReview({
           );
         })}
       </Card>
-      {browseActive ? overview : null}
+      {entry ? overview : null}
       {savingsDialog}
     </View>
   );

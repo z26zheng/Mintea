@@ -231,6 +231,23 @@ test('service task searches open the relevant review screen without running an a
   ]) assert.deepEqual(searchWorkspaceCommands(phrase)[0]?.href, { pathname, params }, phrase);
 });
 
+test('subscription list and renewal searches open Subscriptions without changing other bill tasks', () => {
+  const href = { pathname: '/(tabs)/bills', params: { fromOverview: 'subscriptions' } };
+  for (const native of [false, true]) {
+    for (const phrase of ['subscriptions', 'show my subscriptions', 'manage subscriptions', 'subscription list',
+      'renewals', 'recurring renewals', 'upcoming renewal', 'recurring charges', 'renewal dates', 'subscription renewals', 'recurring payments']) {
+      const [command] = searchWorkspaceCommands(phrase, native);
+      assert.equal(command?.label, 'Subscriptions', phrase);
+      assert.deepEqual(command.href, href, phrase);
+    }
+    for (const [phrase, id] of [['bills', 'bills'], ['bill calendar', 'bill-calendar'], ['track a subscription', 'add-subscription'],
+      ['cancel my streaming subscription', 'bill-cancellation'], ['subscription cancellation history', 'bill-requests'],
+      ['recurring contributions', 'recurring-savings'], ['check my current credit score', 'credit-score-guide']]) {
+      assert.equal(searchWorkspaceCommands(phrase, native)[0]?.id, id, phrase);
+    }
+  }
+});
+
 test('bill searches identify provider actions and preserve access to private request history', () => {
   for (const native of [false, true]) {
     for (const phrase of ['stop a subscription', 'end my subscription', 'stop a recurring subscription', 'unsubscribe',

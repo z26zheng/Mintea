@@ -198,7 +198,9 @@ test('Overview accepts one named action only when the current editor can yield',
   assert.equal(billOverviewIntent('add', false), null);
   assert.equal(billOverviewIntent('calendar', false), null);
   assert.equal(billOverviewIntent(['add', 'calendar'], true), null);
-  assert.equal(billOverviewIntent('subscriptions', true), null);
+  assert.equal(billOverviewIntent('subscriptions', true), 'subscriptions');
+  assert.equal(billOverviewIntent('subscriptions', false), null);
+  assert.equal(billOverviewIntent(['subscriptions', 'calendar'], true), null);
 });
 
 test('calendar focus always resolves to a date in the visible month after navigation', () => {

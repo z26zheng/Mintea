@@ -32,7 +32,7 @@ function agenda(value, { complete, ended, overlap, annual, reviewed }) {
   };
 }
 
-function reviewer({ initialExpanded, browseActive, compact = false } = {}) {
+function reviewer({ initialExpanded, entry, compact = false } = {}) {
   const source = new URL('../apps/mintea/components/SubscriptionReview.tsx', import.meta.url);
   const { outputText } = ts.transpileModule(readFileSync(source, 'utf8'), {
     fileName: source.pathname, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
@@ -102,7 +102,7 @@ function reviewer({ initialExpanded, browseActive, compact = false } = {}) {
         agenda: current, today: TODAY, busy: false,
         queue: subscriptionReviewQueue(current, complete && savings.savingsFocused && savings.savingsReady ? savings.savingsScope : undefined, dismissed),
         onDismissDuplicate: (key) => dismissed.add(key), onRestoreDuplicates: () => dismissed.clear(),
-        completeHistory: complete, initialExpanded, browseActive, canRestoreAnnual: false,
+        completeHistory: complete, initialExpanded, entry, canRestoreAnnual: false,
         onReviewAnnual: (item, event) => log.push(['annual', item.id, event.nominalDate]),
         onUseAmount: (item, amount) => log.push(['amount', item.plan.updated_at, amount]),
         onShowRenewalDate: (item, date) => log.push(['calendar', item.id, date]),
@@ -209,7 +209,7 @@ test('posted spending keeps ambiguous renewals in a compact inspection list sepa
 test('the public cancellation guide remains in the subscription list when nothing is tracked', () => {
   const cancellationGuide = { type: 'Button', props: { label: 'Open cancellation guide' } };
   for (const firstVisit of [true, false]) {
-    const view = reviewer({ browseActive: true }).render({ firstVisit, savings: { cancellationGuide, savingsReady: true } });
+    const view = reviewer({ entry: 'cancel' }).render({ firstVisit, savings: { cancellationGuide, savingsReady: true } });
     assert.ok(view.find('Button', 'Open cancellation guide'));
     if (firstVisit) assert.ok(view.find('Button', 'Manage existing bills'));
   }
@@ -372,7 +372,7 @@ test('cancellation browsing puts the Active schedules ahead of summaries even wh
   const standard = reviewer().render();
   assert.equal(standard.find('SegmentedControl').value, 'review');
   assert.match(standard.text, /Next 12 months.*Review subscriptions.*Annual music/);
-  const ui = reviewer({ browseActive: true, initialExpanded: undefined });
+  const ui = reviewer({ entry: 'cancel' });
   const active = ui.render();
   assert.equal(active.find('SegmentedControl').value, 'active');
   assert.match(active.text, /Active subscriptions.*Open a subscription for cancellation options.*Annual music.*Next 12 months/);
@@ -390,7 +390,7 @@ test('cancellation browsing puts the Active schedules ahead of summaries even wh
 test('the shortcut heading targets both the empty setup and the active list and clears when removed', () => {
   for (const firstVisit of [false, true]) {
     const headingRef = { current: null };
-    const ui = reviewer({ browseActive: true });
+    const ui = reviewer({ entry: 'cancel' });
     const page = ui.render({ firstVisit, savings: { headingRef, savingsFocused: true, savingsReady: true } });
     const title = page.find('Text');
     assert.equal(title.accessibilityRole, 'header');
@@ -404,10 +404,31 @@ test('the shortcut heading targets both the empty setup and the active list and 
   }
 });
 
+test('the subscription list shortcut starts with saved schedules and keeps cancellation guidance contextual', () => {
+  for (const [options, label, filter] of [
+    [{}, 'Active subscriptions', 'active'],
+    [{ ended: true, value: bill({ ended: true }) }, 'Ended subscriptions', 'ended'],
+    [{ firstVisit: true }, 'No subscriptions tracked', undefined],
+  ]) {
+    const headingRef = { current: null };
+    const ui = reviewer({ entry: 'subscriptions' });
+    const page = ui.render({ ...options, savings: { headingRef, savingsReady: true, savingsFocused: true } });
+    const title = page.find('Text');
+    assert.equal(title.children, label);
+    assert.equal(title.accessibilityRole, 'header');
+    assert.equal(title['aria-level'], 2);
+    assert.equal(title.tabIndex, -1);
+    assert.equal(page.find('SegmentedControl')?.value, filter);
+    title.ref('heading');
+    assert.equal(headingRef.current, 'heading');
+    assert.doesNotMatch(page.text, /Open a subscription for cancellation options/);
+  }
+});
+
 test('the cancellation entry shows the empty state before estimated payments', () => {
   const estimate = { id: 'source', name: 'Gym', nextDate: '2026-12-20' };
   const estimates = { bills: [estimate], actions: {}, onTrackSubscription() {}, onCancelEstimate() {} };
-  const cancellation = reviewer({ browseActive: true });
+  const cancellation = reviewer({ entry: 'cancel' });
   const empty = cancellation.render({ firstVisit: true, savings: { savingsFocused: true, savingsReady: true, estimates } });
   assert.match(empty.text, /No subscriptions tracked.*Manage existing bills.*1 repeating payment/);
   assert.match(empty.text, /Open a repeating payment below to review cancellation steps/);
