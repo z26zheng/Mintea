@@ -179,6 +179,20 @@ returns boolean language sql stable set search_path = '' as $$
   );
 $$;
 
+create function public.subscription_rate_payment_has_duplicate(
+  review public.subscription_rate_reviews, plan public.recurring_bill_plans, payment public.transactions, reporting_day date
+)
+returns boolean language sql stable set search_path = '' as $$
+  select exists (
+    select 1 from public.transactions other
+    where other.id <> payment.id and other.account_id = payment.account_id and other.household_id = payment.household_id
+      and other.date = payment.date and other.amount_cents = payment.amount_cents
+      and left(other.description, 240) is not distinct from left(payment.description, 240)
+      and public.subscription_rate_payment_is_eligible(review, plan, other, reporting_day)
+      and not public.subscription_rate_debit_has_current_claim(review, other, reporting_day)
+  );
+$$;
+
 create function public.read_subscription_rate_reviews(p_household_id uuid)
 returns table (
   id uuid, bill_id uuid, plan_revision timestamptz, baseline_cents bigint, confirmed_cents bigint, first_charge_on date,
@@ -196,10 +210,12 @@ language sql stable security definer set search_path = '' as $$
   join public.recurring_bill_plans plan on plan.id = review.bill_id and plan.user_id = viewer.user_id and plan.household_id = p_household_id
   left join public.accounts funding on funding.id = plan.account_id
   cross join lateral (select review.membership_token = viewer.membership_token and not review.plan_changed
-    and public.subscription_rate_plan_is_private(plan, funding) as current) verified
+    and public.subscription_rate_plan_is_private(plan, funding) as current,
+    (statement_timestamp() at time zone viewer.timezone)::date as reporting_day) verified
   left join public.transactions evidence on verified.current and evidence.id = review.payment_id
     and evidence.updated_at = review.payment_revision
-    and public.subscription_rate_payment_is_eligible(review, plan, evidence, (statement_timestamp() at time zone viewer.timezone)::date)
+    and public.subscription_rate_payment_is_eligible(review, plan, evidence, verified.reporting_day)
+    and not public.subscription_rate_payment_has_duplicate(review, plan, evidence, verified.reporting_day)
   order by review.id;
 $$;
 
@@ -267,6 +283,7 @@ declare
   plan public.recurring_bill_plans;
   funding public.accounts;
   payment public.transactions;
+  reporting_day date;
   stale constant text := 'The saved rate or payment changed. Check again before confirming.';
 begin
   select * into viewer from public.family_bill_member(p_household_id);
@@ -274,6 +291,7 @@ begin
   -- Serialize with ordinary explicit payment reviews by the same reader.
   perform pg_advisory_xact_lock(hashtextextended('reviewed bill payment:' || viewer.user_id::text, 0));
   select * into viewer from public.lock_subscription_rate_member(p_household_id);
+  reporting_day := (statement_timestamp() at time zone viewer.timezone)::date;
   select saved.* into review from public.subscription_rate_reviews saved
     where saved.id = p_review_id and saved.household_id = p_household_id and saved.reader_id = viewer.user_id
       and saved.membership_token = viewer.membership_token and saved.revision = p_revision and not saved.plan_changed;
@@ -289,19 +307,11 @@ begin
   end if;
   if not public.subscription_rate_plan_is_private(plan, funding) or payment.id is null
     or payment.updated_at is distinct from p_payment_revision
-    or not coalesce(public.subscription_rate_payment_is_eligible(review, plan, payment,
-      (statement_timestamp() at time zone viewer.timezone)::date), false)
-    or public.subscription_rate_debit_has_current_claim(review, payment, (statement_timestamp() at time zone viewer.timezone)::date) then
+    or not coalesce(public.subscription_rate_payment_is_eligible(review, plan, payment, reporting_day), false)
+    or public.subscription_rate_debit_has_current_claim(review, payment, reporting_day) then
     raise exception '%', stale using errcode = '40001';
   end if;
-  if exists (
-    select 1 from public.transactions other
-    where other.id <> payment.id and other.account_id = payment.account_id and other.household_id = payment.household_id
-      and other.date = payment.date and other.amount_cents = payment.amount_cents
-      and left(other.description, 240) is not distinct from left(payment.description, 240)
-      and public.subscription_rate_payment_is_eligible(review, plan, other, (statement_timestamp() at time zone viewer.timezone)::date)
-      and not public.subscription_rate_debit_has_current_claim(review, other, (statement_timestamp() at time zone viewer.timezone)::date)
-  ) then
+  if public.subscription_rate_payment_has_duplicate(review, plan, payment, reporting_day) then
     raise exception 'More than one eligible charge has the same date, amount and description.' using errcode = '40001';
   end if;
   -- Catalog or matching changes can stale a claim without touching its payment revision.
@@ -345,7 +355,8 @@ revoke all on function public.invalidate_subscription_rate_plan(), public.invali
   public.invalidate_subscription_rate_debit(), public.lock_subscription_rate_member(uuid),
   public.subscription_rate_plan_is_private(public.recurring_bill_plans, public.accounts),
   public.subscription_rate_debit_has_current_claim(public.subscription_rate_reviews, public.transactions, date),
-  public.subscription_rate_payment_is_eligible(public.subscription_rate_reviews, public.recurring_bill_plans, public.transactions, date)
+  public.subscription_rate_payment_is_eligible(public.subscription_rate_reviews, public.recurring_bill_plans, public.transactions, date),
+  public.subscription_rate_payment_has_duplicate(public.subscription_rate_reviews, public.recurring_bill_plans, public.transactions, date)
   from public, anon, authenticated, service_role;
 revoke all on function public.read_subscription_rate_reviews(uuid), public.list_subscription_rate_review_payments(uuid, uuid, integer),
   public.create_subscription_rate_review(uuid, uuid, timestamptz, text, uuid, bigint, date, boolean),

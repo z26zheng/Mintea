@@ -133,6 +133,18 @@ export async function checkSubscriptionRates({ client, readers, service, househo
   assert.deepEqual(await debit(), originalDebit);
   assert.deepEqual(await readPlan(), plan);
 
+  const lateDuplicate = await post();
+  const ambiguous = await read();
+  assert.equal(ambiguous.current, true);
+  assert.equal(ambiguous.evidence_needs_review, true);
+  assert.equal(ambiguous.payment_id, null);
+  assert.equal(ambiguous.payment_date, null);
+  assert.equal(ambiguous.payment_cents, null);
+  assert.deepEqual(await reviews(member), []);
+  assert.deepEqual(await list(ambiguous, member), []);
+  await hide(lateDuplicate);
+  assert.deepEqual(await read(), verified);
+
   await saveBillOccurrence(owner, { bill_id: plan.id, nominal_date: date, status: 'expected', moved_date: addBillDays(date, 2),
     ignored_payment_ids: [] }, null, plan.updated_at, signal);
   const moved = await read();

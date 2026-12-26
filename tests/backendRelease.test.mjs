@@ -1394,6 +1394,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
     assert.deepEqual(await rows(db, ledgerReadySql), [{ ready: 1 }]);
     const rateReviewRead = 'public.read_subscription_rate_reviews(uuid)';
     const rateConfirmation = 'public.confirm_subscription_rate_review_payment(uuid,uuid,integer,uuid,timestamptz)';
+    const rateDuplicateCheck = 'public.subscription_rate_payment_has_duplicate(public.subscription_rate_reviews,public.recurring_bill_plans,public.transactions,date)';
     for (const drift of [
       `delete from supabase_migrations.schema_migrations where version = '${rateRelease}'`,
       'alter table public.subscription_rate_reviews disable row level security',
@@ -1410,6 +1411,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
       `create or replace trigger invalidate_subscription_rate_payment after update on public.accounts for each row
         when (old.visibility is distinct from new.visibility) execute function public.invalidate_subscription_rate_payment()`,
       'grant execute on function public.subscription_rate_plan_is_private(public.recurring_bill_plans,public.accounts) to service_role',
+      `grant execute on function ${rateDuplicateCheck} to authenticated`,
       `grant execute on function ${rateReviewRead} to anon`,
       `grant execute on function ${rateConfirmation} to authenticated with grant option`,
       `revoke execute on function public.finish_subscription_rate_review_create(uuid,uuid) from authenticated`,
@@ -1419,6 +1421,10 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
       `do $drift$ begin
         execute replace(pg_get_functiondef('${rateConfirmation}'::regprocedure),
           'payment.updated_at is distinct from p_payment_revision', 'false');
+      end; $drift$`,
+      `do $drift$ begin
+        execute replace(pg_get_functiondef('${rateDuplicateCheck}'::regprocedure),
+          'other.amount_cents = payment.amount_cents', 'false');
       end; $drift$`,
       `do $drift$ declare definition text := pg_get_functiondef('${rateReviewRead}'::regprocedure);
       begin

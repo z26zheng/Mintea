@@ -20,6 +20,8 @@ const functions = [
     'review public.subscription_rate_reviews,plan public.recurring_bill_plans,payment public.transactions,reporting_day date', 'helper'],
   ['subscription_rate_debit_has_current_claim',
     'review public.subscription_rate_reviews,payment public.transactions,reporting_day date', 'helper'],
+  ['subscription_rate_payment_has_duplicate',
+    'review public.subscription_rate_reviews,plan public.recurring_bill_plans,payment public.transactions,reporting_day date', 'helper'],
   ['lock_subscription_rate_member', 'p_household_id uuid', 'lock', 'user_id uuid,membership_token uuid,timezone text'],
   ['invalidate_subscription_rate_plan', '', 'trigger'],
   ['invalidate_subscription_rate_payment', '', 'trigger'],

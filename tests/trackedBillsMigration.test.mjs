@@ -174,6 +174,23 @@ test('a self-service subscription rate is private, confirms a specific posted de
   assert.equal((await db.query('select amount_cents, updated_at::text from recurring_bill_plans where id = $1', [bill.id])).rows[0].updated_at,
     bill.updated_at);
   await db.exec('reset role');
+  await db.query(`insert into transactions (id,household_id,account_id,date,amount_cents,description)
+    values ($1,$2,$3,$4,-1000,'Private sample')`, [duplicate, household, privateAccount, today]);
+  await asUser(db, a);
+  const [ambiguous] = await read();
+  assert.equal(ambiguous.current, true);
+  assert.equal(ambiguous.evidence_needs_review, true);
+  assert.equal(ambiguous.payment_id, null);
+  assert.equal(ambiguous.payment_date, null);
+  assert.equal(ambiguous.payment_cents, null);
+  await asUser(db, b);
+  assert.deepEqual(await read(), []);
+  assert.deepEqual(await list(2), []);
+  await db.exec('reset role');
+  await db.query('update transactions set is_hidden = true where id = $1', [duplicate]);
+  await asUser(db, a);
+  assert.deepEqual((await read())[0], confirmed);
+  await db.exec('reset role');
   await db.query('update transactions set amount_cents = -1100 where id = $1', [first]);
   await db.query("insert into auth.mfa_factors (user_id,status) values ($1,'verified')", [a]);
   await asUser(db, a);
