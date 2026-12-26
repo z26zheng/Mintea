@@ -3,6 +3,7 @@ module.exports = {
   content: [
     './app/**/*.{js,jsx,ts,tsx}',
     './components/**/*.{js,jsx,ts,tsx}',
+    './lib/**/*.{js,jsx,ts,tsx}',
   ],
   presets: [require('nativewind/preset')],
   // 'class' rather than 'media': NativeWind's runtime refuses to set a colour
@@ -12,44 +13,20 @@ module.exports = {
   darkMode: 'class',
   theme: {
     extend: {
-      colors: {
-        // Brand — a deep mint/teal, used for primary actions and the active state.
-        mint: {
-          50: '#EDFBF5',
-          100: '#D3F5E6',
-          200: '#A8EACE',
-          300: '#72D9B0',
-          400: '#3FC291',
-          500: '#1FA678',
-          600: '#138661',
-          700: '#106B4F',
-          800: '#0E5540',
-          900: '#0C4635',
-          950: '#04281E',
-        },
-        // Neutrals — slightly warm greys so large tables don't read as pure grey.
-        ink: {
-          50: '#F7F9F7',
-          100: '#EFF3F0',
-          200: '#E2E8E4',
-          300: '#CDD7D1',
-          400: '#A4ADB8',
-          500: '#74808E',
-          600: '#54606E',
-          700: '#3C4753',
-          800: '#28313B',
-          900: '#1A212A',
-          950: '#0E1513',
-        },
-        // Semantic money colours. Income is green, spending is neutral-dark (not
-        // red) so a normal transaction list doesn't look like an error state.
-        positive: '#12A150',
-        negative: '#DC2626',
-      },
+      colors: require('./lib/palette.json'),
       fontVariant: {
         tabular: ['tabular-nums'],
       },
     },
   },
-  plugins: [],
+  plugins: [
+    require('tailwindcss/plugin')(({ addVariant }) => {
+      // NativeWind 4 drops the :focus-visible condition on native, leaving
+      // the ring's box shadow on every button. Keep web's input-modality
+      // detection and use the supported native focus event on phones.
+      if (process.env.NATIVEWIND_OS && process.env.NATIVEWIND_OS !== 'web') {
+        addVariant('focus-visible', '&:focus');
+      }
+    }),
+  ],
 };

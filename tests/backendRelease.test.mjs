@@ -1,0 +1,2249 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { runInNewContext } from 'node:vm';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { canonicalVersions, historyCatalogSql } from '../scripts/release/migration-history.mjs';
+import { initial, standard } from './support/hostedHistory.mjs';
+import { FunctionRegion } from '@supabase/supabase-js';
+import { ignoreLegacyProduction } from '../scripts/ignore-legacy-production.mjs';
+import { ledgerReadySql } from '../scripts/local-ledger-fixture.mjs';
+import { bankCutoverFunctions, checkRegions, confirmRevision, deployBackend, edgeRegions, readUpgradeState, releasedSchemaSql } from '../scripts/deploy-backend.mjs';
+import { checkWorkers, clientFunctions, legacyFunctions, origin, ready, release, releaseRevision, waitForRelease } from '../scripts/verify-production-readiness.mjs';
+import { scenario, asUser, owner, home, cash, rows } from './support/household.mjs';
+
+const previousBillRelease = '20261224070000';
+const firstActivityRelease = '20261224080000';
+const splitActivityRelease = '20261224090000';
+const bridgeRelease = '20261224100000';
+const creditRelease = '20261224110000';
+const statementRelease = '20261224120000';
+const searchRelease = '20261225060000';
+const camtRelease = '20261225080000';
+const exchangeRelease = '20261225081000';
+const balanceExportRelease = '20261225081500';
+const savingsPlanRelease = '20261225082000';
+const scopedGoalRelease = '20261225083000';
+const balanceCoverageRelease = '20261225084000';
+const coverageLossRelease = '20261225134000';
+const moveRelease = '20261225141500';
+const moveMigration = 'supabase/migrations/20261225141500_check_manual_transaction_move.sql';
+const occurrenceRelease = '20261225152000';
+const assignmentRelease = '20261225161000';
+const renewalRelease = '20261225164000';
+const receiptUploadRelease = '20261225165000';
+const deskRelease = '20261225170000';
+const activationRelease = '20261225171000';
+const literalSearchRelease = '20261225180000';
+const confirmationRelease = '20261225213500';
+const appleCardRelease = '20261225231000';
+const finalChargeRelease = '20261225235000';
+const finalChargeMigration = 'supabase/migrations/20261225235000_review_final_bill_charge.sql';
+const finalChargeRpc = 'public.save_reviewed_final_bill_charge(uuid,uuid,uuid,timestamptz,date,text,bigint,text,date,uuid)';
+const finalChargeReceipt = 'public.reviewed_final_bill_charge_requests';
+const lateCardRelease = '20261226000500';
+const lateCardMigration = 'supabase/migrations/20261226000500_review_late_card_credits.sql';
+const savingsQueueRelease = '20261226011000';
+const savingsQueueMigration = 'supabase/migrations/20261226011000_page_sandbox_savings_recovery_queue.sql';
+const savingsQueueRpc = 'public.automated_savings_review_queue_page(uuid,text)';
+const environmentMergeRelease = '20261226013500';
+const environmentMergeMigration = 'supabase/migrations/20261226013500_guard_cross_environment_account_merges.sql';
+const environmentReader = 'public.get_visible_bank_connections_with_environment()';
+const mergeEnvironmentPreview = 'public.account_merge_preview(uuid,uuid)';
+const legacySavingsQueueRpc = 'public.automated_savings_review_queue()';
+const walletPaymentRelease = '20261226002000';
+const walletPaymentMigration = 'supabase/migrations/20261226002000_classify_wallet_card_payments.sql';
+const appleCardMigration = 'supabase/migrations/20261225231000_review_apple_card_statements.sql';
+const confirmationMigration = 'supabase/migrations/20261225213500_assisted_bill_confirmation_days.sql';
+const literalSearchMigration = 'supabase/migrations/20261225180000_normalize_activity_search.sql';
+const deskMigration = 'supabase/migrations/20261225170000_guard_assisted_bill_desk_actions.sql';
+const activationMigration = 'supabase/migrations/20261225171000_check_savings_activation_time.sql';
+const renewalMigration = 'supabase/migrations/20261225164000_review_detected_subscription_payments.sql';
+const receiptUploadMigration = 'supabase/migrations/20261225165000_signal_retired_receipt_upload.sql';
+const receiptUploadRpc = 'public.reserve_transaction_receipt_upload_v2(uuid,uuid,uuid,text,integer,uuid,text)';
+const assignmentMigration = 'supabase/migrations/20261225161000_reassign_manual_statement_matches.sql';
+const occurrenceMigration = 'supabase/migrations/20261225152000_match_manual_statement_occurrences.sql';
+const boundedMovePatch = '20261225143000';
+const moveGenerationPatch = '20261225143500';
+const versionedMovePatch = '20261225144000';
+const previewMoveRpc = 'public.preview_manual_transaction_move(uuid,timestamptz)';
+const moveReviewArgs = 'uuid,timestamptz,uuid,timestamptz,uuid,timestamptz';
+const moveArgs = `${moveReviewArgs},uuid`;
+const prepareMoveRpc = `public.prepare_manual_transaction_move(${moveReviewArgs},integer)`;
+const checkMoveRpc = `public.check_manual_transaction_move(${moveArgs})`;
+const legacyMoveRpc = `public.move_manual_transaction(${moveArgs})`;
+const writeMoveRpc = `public.move_manual_transaction_v2(${moveArgs})`;
+const processMoveRpc = `public.process_manual_transaction_move(${moveArgs},text)`;
+const maintenanceVersion = 'updating-' + exchangeRelease;
+const balanceCoverageMigration = 'supabase/migrations/20261225084000_record_plaid_balance_refresh_coverage.sql';
+const balanceCoverageLossMigration = 'supabase/migrations/20261225134000_retain_plaid_balance_coverage_loss.sql';
+const beginBalanceObservationRpc = 'public.begin_plaid_balance_observation(uuid,uuid,boolean)';
+const balanceObservationRpc = 'public.apply_plaid_balance_observation(uuid,uuid,timestamptz,boolean,jsonb)';
+const realtimeBalanceObservationRpc = 'public.apply_plaid_realtime_balance_observation(uuid,uuid,timestamptz,jsonb)';
+const finishPlaidSetupRpc = 'public.finish_plaid_setup(uuid,uuid,uuid,jsonb,text,text,text,timestamptz)';
+const visibleBankConnectionsRpc = 'public.get_visible_bank_connections()';
+const camtMigration = 'supabase/migrations/20261225080000_review_camt_bank_statement_imports.sql';
+const balanceHistoryExportMigration = 'supabase/migrations/20261225081500_verify_balance_history_export.sql';
+const balanceHistoryExportRpc = 'public.verify_balance_history_export(uuid,uuid,uuid,timestamptz,boolean)';
+const savingsPlanMigration = 'supabase/migrations/20261225082000_preserve_due_savings_contributions.sql';
+const savingsPlanRpc = 'public.save_savings_contribution_plan(uuid,uuid,integer,text,bigint,date)';
+const savingsPlanLock = 'public.lock_savings_contribution_plan_goal(uuid,uuid)';
+const scopedSavingsGoalMigration = 'supabase/migrations/20261225083000_scope_private_savings_goal_edits.sql';
+const scopedSavingsGoalRpcs = [
+  'public.save_scoped_savings_goal(uuid,uuid,uuid,integer,text,text,bigint,bigint,bigint,date)',
+  'public.delete_scoped_savings_goal(uuid,uuid,uuid,integer)',
+  'public.lock_savings_goal_edit_scope(uuid,uuid)',
+];
+const activitySearch = 'public.ledger_matches_literal(public.transactions,text)';
+const statementRpc = 'public.import_reviewed_bank_statement(uuid,text,jsonb,text,uuid,uuid,jsonb,integer[],integer[],integer[],integer[],uuid)';
+const walletRpc = statementRpc.replace('bank_statement', 'apple_card');
+const reviewDateRpc = 'public.set_credit_review_date(uuid,text,date,integer)';
+const bridgeRpc = 'public.simplefin_connection_action(text,uuid,uuid,uuid,text,uuid,text,text)';
+const revision = '01234567'.repeat(5);
+const version = release + '@' + revision;
+const env = { GITHUB_SHA: revision, EXPO_PUBLIC_SUPABASE_URL: origin, EXPO_PUBLIC_SUPABASE_ANON_KEY: 'sb_publishable_fixture' };
+const clientHeaders = { 'X-Mintea-Release': version };
+
+test('Vercel defers only a main production Git build with a missing release RPC', async () => {
+  assert.equal(JSON.parse(readFileSync('vercel.json')).ignoreCommand, 'node scripts/ignore-legacy-production.mjs');
+  const production = { ...env, VERCEL_ENV: 'production', VERCEL_GIT_COMMIT_REF: 'main' };
+  let requests = 0;
+  const missing = async (url, options) => {
+    requests++;
+    assert.equal(url, origin + '/rest/v1/rpc/mintea_release_version');
+    assert.equal(options.headers.apikey, env.EXPO_PUBLIC_SUPABASE_ANON_KEY);
+    assert.equal(options.redirect, 'error');
+    assert.equal(options.cache, 'no-store');
+    return Response.json({ code: 'PGRST202' }, { status: 404 });
+  };
+  for (const overrides of [{ VERCEL_ENV: 'preview' }, { VERCEL_GIT_COMMIT_REF: 'feature' },
+    { EXPO_PUBLIC_SUPABASE_URL: 'https://unrelated.test' }, { EXPO_PUBLIC_SUPABASE_ANON_KEY: '' }]) {
+    assert.equal(await ignoreLegacyProduction({ ...production, ...overrides }, missing), false);
+  }
+  assert.equal(requests, 0);
+  assert.equal(await ignoreLegacyProduction(production, missing), true);
+  assert.equal(requests, 1);
+  for (const response of [Response.json(version), Response.json(null), new Response('not JSON', { status: 404 }),
+    Response.json({ code: 'PGRST202' }, { status: 500 }), Response.json({ code: 'other' }, { status: 404 })]) {
+    assert.equal(await ignoreLegacyProduction(production, async () => response), false);
+  }
+  assert.equal(await ignoreLegacyProduction(production, async () => { throw new Error('offline'); }), false);
+});
+const savingsRpcs = [
+  'public.record_reviewed_savings_contribution(uuid,uuid,integer,bigint,text)',
+  'public.list_unread_savings_contributions(uuid)',
+  'public.acknowledge_savings_contribution(uuid,uuid,uuid)',
+  'public.check_savings_contribution(uuid,uuid,text,bigint)',
+];
+const importRpcs = [
+  'public.import_reviewed_csv_transactions_v3(uuid,text,jsonb,integer[],integer[],integer[],integer[])',
+  'public.import_reviewed_csv_transactions_v4(uuid,text,jsonb,integer[],integer[],integer[],integer[],jsonb)',
+];
+const audienceStamp = 'public.transaction_edit_audience_stamp(uuid)';
+const reviewedRead = 'public.read_reviewed_transaction_edit_snapshot(uuid)';
+const reviewedEditWrite = 'public.save_reviewed_transaction_edit(uuid,timestamptz,text,uuid[],jsonb,timestamptz,boolean,boolean)';
+const editRpcs = [audienceStamp, reviewedRead, reviewedEditWrite];
+const activityRpc = 'public.list_savings_contribution_activity(uuid,uuid,integer,uuid)';
+const reverseRpc = 'public.reverse_reviewed_savings_contribution(uuid,uuid,integer,uuid,bigint)';
+const correctionRpcs = [activityRpc, reverseRpc];
+const listBillPayments = 'public.list_reviewed_bill_payment_candidates(uuid,uuid,date,integer)';
+const readBillPayments = 'public.read_reviewed_bill_payment_matches(uuid)';
+const saveBillPayment = 'public.save_reviewed_bill_payment_match(uuid,uuid,date,timestamptz,timestamptz,uuid,timestamptz,text,boolean,uuid)';
+const confirmBillReminders = 'public.confirm_bill_reminder_candidates(jsonb)';
+const billPaymentRpcs = [listBillPayments, readBillPayments, saveBillPayment, confirmBillReminders];
+const billPaymentRelations = ['public.reviewed_bill_payment_matches', 'public.reviewed_bill_payment_requests'];
+const ledgerActivityPage = 'public.read_ledger_transaction_page_v3(integer,text,integer,date,timestamptz,uuid,uuid,text,uuid[],uuid[],uuid[],uuid[],uuid,boolean,date,date,bigint,bigint,boolean,text,text)';
+const savedActivityPage = 'public.read_saved_activity_transaction_page_v2(uuid,uuid,uuid,integer,date,timestamptz,uuid,uuid)';
+const activityPageRpcs = [ledgerActivityPage, savedActivityPage];
+const activityTimestamp = 'public.activity_recorded_at(public.transactions)';
+const activityPurchase = 'public.activity_purchase_id(public.transactions)';
+
+test('web promotion verifies the exact schema and all client endpoints without sending a user session', async () => {
+  assert.equal(release, environmentMergeRelease);
+  const observed = [];
+  const request = async (url, options) => {
+    assert.equal(options.redirect, 'error');
+    assert.equal(options.cache, 'no-store');
+    assert.equal(new URL(url).origin, origin);
+    if (url.endsWith('/rest/v1/rpc/mintea_release_version')) {
+      assert.deepEqual(options.headers, { apikey: 'sb_publishable_fixture' });
+      return Response.json(version);
+    }
+    assert.equal(options.method, 'OPTIONS');
+    assert.equal(options.headers, undefined);
+    observed.push(url.split('/').at(-1));
+    return new Response(null, { headers: clientHeaders });
+  };
+  assert.equal(await ready(env, request), true);
+  assert.deepEqual(observed, clientFunctions);
+  let markerReads = 0;
+  assert.equal(await ready(env, (url, options) => url.endsWith('/mintea_release_version') && ++markerReads === 2
+    ? Response.json(release)
+    : request(url, options)), false);
+  assert.equal(markerReads, 2);
+  for (const stale of ['plaid-sync', 'plaid-webhook', 'delete-account', 'transaction-receipt', 'credit-report', 'savings-transfer-worker', 'simplefin-connect']) {
+    assert.equal(await ready(env, (url, options) => url.endsWith('/' + stale)
+      ? new Response(null, { headers: { 'X-Mintea-Release': maintenanceVersion } })
+      : request(url, options)), false);
+  }
+  for (const status of [404, 500, 503]) {
+    assert.equal(await ready(env, async () => new Response(null, { status })), false);
+  }
+  for (const prior of ['old', '20261222130000@' + revision, '20261222132000@' + revision, '20261222133000@' + revision,
+    '20261222140000@' + revision, '20261222142000@' + revision, '20261222144000@' + revision,
+    '20261222146000@' + revision, '20261222150000@' + revision, '20261222151000@' + revision,
+    '20261222152000@' + revision, '20261222153000@' + revision, '20261222154000@' + revision, '20261222155000@' + revision,
+    '20261222160000@' + revision, '20261222161000@' + revision, '20261223013000@' + revision, '20261223022000@' + revision,
+    '20261223033000@' + revision, '20261224020000@' + revision, '20261224030000@' + revision, '20261224040000@' + revision,
+    '20261224050000@' + revision, '20261224060000@' + revision, previousBillRelease + '@' + revision,
+    firstActivityRelease + '@' + revision, splitActivityRelease + '@' + revision, bridgeRelease + '@' + revision,
+    creditRelease + '@' + revision, statementRelease + '@' + revision, searchRelease + '@' + revision, camtRelease + '@' + revision,
+    exchangeRelease + '@' + revision, balanceExportRelease + '@' + revision, savingsPlanRelease + '@' + revision,
+    scopedGoalRelease + '@' + revision, balanceCoverageRelease + '@' + revision, coverageLossRelease + '@' + revision,
+    moveRelease + '@' + revision, occurrenceRelease + '@' + revision, assignmentRelease + '@' + revision,
+    renewalRelease + '@' + revision, receiptUploadRelease + '@' + revision, deskRelease + '@' + revision, activationRelease + '@' + revision,
+    literalSearchRelease + '@' + revision, confirmationRelease + '@' + revision, appleCardRelease + '@' + revision,
+    finalChargeRelease + '@' + revision, lateCardRelease + '@' + revision, walletPaymentRelease + '@' + revision, savingsQueueRelease + '@' + revision,
+    release, release + '@' + 'a'.repeat(40)]) {
+    // A migration marker with no verified worker revision must not promote.
+    assert.equal(await ready(env, async () => Response.json(prior)), false);
+  }
+  assert.equal(await ready(env, async (url, init) => url.endsWith('plaid-sync')
+    ? new Response(null, { headers: { 'X-Mintea-Release': release + '@' + 'a'.repeat(40) } })
+    : request(url, init)), false);
+  assert.equal(await ready(env, async (url, init) => url.endsWith('plaid-sync')
+    ? new Response(null, { headers: { 'X-Mintea-Release': '20261224040000@' + revision } })
+    : request(url, init)), false);
+  assert.equal(await ready(env, async (url, init) => url.endsWith('savings-transfer-worker')
+    ? new Response(null, { headers: { 'X-Mintea-Release': '20261224050000@' + revision } })
+    : request(url, init)), false);
+  assert.equal(await ready(env, async (url, init) => url.endsWith('notification-evaluate')
+    ? new Response(null, { headers: { 'X-Mintea-Release': '20261224060000@' + revision } })
+    : request(url, init)), false);
+  assert.equal(await ready(env, async (url, init) => url.endsWith('notification-evaluate')
+    ? new Response(null, { headers: { 'X-Mintea-Release': firstActivityRelease + '@' + revision } })
+    : request(url, init)), false);
+  assert.equal(await ready(env, async (url, init) => url.endsWith('plaid-sync')
+    ? new Response(null, { headers: { 'X-Mintea-Release': appleCardRelease + '@' + revision } })
+    : request(url, init)), false);
+  assert.equal(await ready(env, async () => new Response('interrupted')), false);
+  assert.equal(await ready(env, async () => { throw new TypeError('offline'); }), false);
+  assert.equal(await checkWorkers(['plaid-sync'], release, async () => { throw new DOMException('timeout', 'TimeoutError'); }), false);
+  await assert.rejects(ready(env, async () => new Response(null, { status: 401 })), /rejected/);
+  await assert.rejects(ready({ ...env, EXPO_PUBLIC_SUPABASE_URL: 'https://elsewhere.test' }, request), /HTTPS root/);
+  assert.equal(await checkWorkers(legacyFunctions, version, async () =>
+    new Response(null, { status: 503, headers: clientHeaders })), false);
+  let waited = 0;
+  await assert.rejects(waitForRelease(async () => false, 3, async (ms) => { waited += ms; }), /unavailable/);
+  assert.equal(waited, 30000);
+  let attempts = 0;
+  const timeout = 35 * 60 * 1000;
+  let elapsed = 0;
+  await assert.rejects(waitForRelease(async () => {
+    attempts++;
+    elapsed += 24000;
+    return false;
+  }, 141, async (ms) => { elapsed += ms; }, () => elapsed), /unavailable/);
+  assert.equal(attempts, Math.ceil(timeout / 39000));
+  assert.equal(elapsed, timeout);
+});
+
+test('the drain requires each SDK region to serve its new handlers locally', async () => {
+  assert.deepEqual(edgeRegions, Object.values(FunctionRegion).filter((region) => region !== 'any').sort());
+  const seen = new Set();
+  const check = (wrongRegion) => checkRegions(['plaid-sync', 'plaid-webhook'], version, async (url, init) => {
+    const region = init.headers['x-region'];
+    const endpoint = new URL(url);
+    assert.equal(endpoint.searchParams.get('forceFunctionRegion'), region);
+    seen.add(region);
+    const actual = region === wrongRegion && endpoint.pathname.endsWith('/plaid-webhook') ? 'us-east-1' : region;
+    return new Response(null, { headers: { ...clientHeaders, 'x-sb-edge-region': actual } });
+  });
+  assert.equal(await check(null), true);
+  assert.deepEqual([...seen], edgeRegions);
+  assert.equal(await check('eu-west-1'), false);
+});
+
+test('maintenance handles CORS without acknowledging an unprocessed webhook', async () => {
+  let handle;
+  runInNewContext(readFileSync('scripts/release/maintenance.ts', 'utf8'), {
+    Deno: { serve: (fn) => { handle = fn; } }, Response,
+  });
+  const options = await handle({ method: 'OPTIONS' });
+  assert.equal(options.status, 204);
+  assert.equal(options.headers.get('x-mintea-release'), maintenanceVersion);
+  for (const method of ['POST', 'GET', 'DELETE']) {
+    const result = await handle({ method });
+    assert.equal(result.status, 503);
+    assert.equal(result.headers.get('retry-after'), '60');
+    assert.equal(result.headers.get('cache-control'), 'no-store');
+    assert.match((await result.json()).error, /try again/i);
+  }
+});
+
+function harness({ populated = true, upgraded = false, fenced = upgraded, published = upgraded, fail, compatible = true,
+  hook = true, postgres17 = true, activityCollation = true, agentEnvelope = false, recoveryRevision = revision,
+  mainMovesAfter } = {}) {
+  const order = [];
+  const temps = [];
+  const stdout = (rows) => JSON.stringify(agentEnvelope ? { rows } : rows);
+  const run = (args, capture) => {
+    if (capture) assert.deepEqual(args.slice(0, -1), ['db', 'query', '--linked', '--output', 'json', '--agent', 'no']);
+    if (capture && args.at(-1) === historyCatalogSql) return stdout([{ ...standard, ledger: populated || upgraded }]);
+    if (capture && args.at(-1).includes('json_agg(version')) {
+      return stdout([{ versions: upgraded ? canonicalVersions : initial }]);
+    }
+    if (capture && args.at(-1).includes('revision is not null')) {
+      order.push('check-publication');
+      return stdout([{ published }]);
+    }
+    if (capture && args.at(-1).includes('set revision = null')) {
+      order.push('invalidate-revision');
+      return stdout([{ revision: fail === 'invalidate-revision' ? revision : null }]);
+    }
+    if (capture && args.at(-1).includes('update mintea_deploy.backend')) {
+      order.push('confirm-revision');
+      assert.match(args.at(-1), new RegExp(revision));
+      return stdout([{ revision }]);
+    }
+    if (capture && args.at(-1).includes('mintea_release_version() as contract')) {
+      order.push('verify-schema');
+      assert.equal(args.at(-1), releasedSchemaSql);
+      assert.match(args.at(-1), /recurring_bill_account_guard/);
+      assert.match(args.at(-1), /supabase_migrations\.schema_migrations where version = '20261222154500'/);
+      assert.match(args.at(-1), /finish_account_deletion\(uuid\)/);
+      assert.match(args.at(-1), /supabase_migrations\.schema_migrations where version = '20261223014000'/);
+      assert.match(args.at(-1), /supabase_migrations\.schema_migrations where version = '20261223015000'/);
+      assert.match(args.at(-1), /capture_manual_transaction\(uuid,text,text,uuid,text,date,bigint,text,text,uuid,uuid\[\],uuid,text,text\)/);
+      for (const signature of [...correctionRpcs, ...billPaymentRpcs, ...activityPageRpcs, bridgeRpc, reviewDateRpc, statementRpc, walletRpc, savingsPlanRpc, savingsPlanLock, balanceHistoryExportRpc]) assert.ok(args.at(-1).includes(signature));
+      for (const signature of scopedSavingsGoalRpcs) assert.ok(args.at(-1).includes(signature));
+      for (const signature of [beginBalanceObservationRpc, balanceObservationRpc, realtimeBalanceObservationRpc,
+        finishPlaidSetupRpc, visibleBankConnectionsRpc]) {
+        assert.ok(args.at(-1).includes(signature));
+      }
+      assert.ok(args.at(-1).includes("supabase_migrations.schema_migrations where version = '20261225134000'"));
+      assert.ok(args.at(-1).includes("supabase_migrations.schema_migrations where version = '20261225141500'"));
+      assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${boundedMovePatch}'`));
+      assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${moveGenerationPatch}'`));
+      assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${versionedMovePatch}'`));
+      for (const signature of [previewMoveRpc, prepareMoveRpc, checkMoveRpc, legacyMoveRpc, writeMoveRpc, processMoveRpc]) {
+        assert.ok(args.at(-1).includes(signature));
+      }
+      assert.match(args.at(-1), /manual_transaction_requests_move_authorization_pair/);
+      assert.ok(args.at(-1).includes("supabase_migrations.schema_migrations where version = '20261225152000'"));
+      assert.ok(args.at(-1).includes("supabase_migrations.schema_migrations where version = '20261225161000'"));
+      assert.ok(args.at(-1).includes("supabase_migrations.schema_migrations where version = '20261225164000'"));
+      assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${receiptUploadRelease}'`));
+      assert.ok(args.at(-1).includes(receiptUploadRpc));
+      assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${appleCardRelease}'`));
+      assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${finalChargeRelease}'`));
+      assert.ok(args.at(-1).includes(finalChargeRpc));
+      assert.ok(args.at(-1).includes(finalChargeReceipt));
+      assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${lateCardRelease}'`));
+      assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${walletPaymentRelease}'`));
+      assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${savingsQueueRelease}'`));
+      assert.ok(args.at(-1).includes(savingsQueueRpc));
+      assert.ok(args.at(-1).includes(legacySavingsQueueRpc));
+      assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${environmentMergeRelease}'`));
+      assert.ok(args.at(-1).includes(environmentReader));
+      assert.ok(args.at(-1).includes(mergeEnvironmentPreview));
+      return stdout([{ contract: fail === 'incomplete' ? '20261221047000' : fail === 'previous-contract' ? savingsQueueRelease : release,
+        released: fail !== 'held', bill_guard: fail !== 'missing-bill-guard', deletion_guard: fail !== 'missing-deletion-guard',
+        capture_guard: fail !== 'missing-capture-guard',
+        csv_guard: fail === 'missing-csv-result' ? undefined : fail !== 'missing-csv-guard',
+        savings_guard: fail === 'missing-savings-result' ? undefined : fail !== 'missing-savings-guard',
+        savings_plan_guard: fail === 'missing-savings-plan-result' ? undefined : fail !== 'missing-savings-plan-guard',
+        savings_goal_scope_guard: fail === 'missing-goal-scope-result' ? undefined : fail !== 'missing-goal-scope-guard',
+        transaction_edit_guard: fail === 'missing-edit-result' ? undefined : fail !== 'missing-edit-guard',
+        private_goal_correction_guard: fail === 'missing-correction-result' ? undefined : fail !== 'missing-correction-guard',
+        private_bill_payment_guard: fail === 'missing-payment-result' ? undefined : fail !== 'missing-payment-guard',
+        chronological_activity_guard: fail === 'missing-activity-result' ? undefined : fail !== 'missing-activity-guard',
+        activity_search_guard: fail === 'missing-search-result' ? undefined : fail !== 'missing-search-guard',
+        private_bridge_guard: fail === 'missing-bridge-result' ? undefined : fail !== 'missing-bridge-guard',
+        credit_review_guard: fail === 'missing-review-result' ? undefined : fail !== 'missing-review-guard',
+        plaid_exchange_guard: fail === 'missing-exchange-result' ? undefined : fail !== 'missing-exchange-guard',
+        savings_recovery_queue_guard: fail === 'missing-savings-queue-result' ? undefined : fail !== 'missing-savings-queue-guard',
+        plaid_merge_environment_guard: fail === 'missing-merge-environment-result' ? undefined : fail !== 'missing-merge-environment-guard',
+        service_consent_guard: fail === 'missing-service-result' ? undefined : fail !== 'missing-service-guard',
+        transaction_move_check_guard: fail === 'missing-move-check-result' ? undefined : fail !== 'missing-move-check-guard',
+        receipt_upload_guard: fail === 'missing-receipt-upload-result' ? undefined : fail !== 'missing-receipt-upload-guard',
+        balance_coverage_guard: fail === 'missing-balance-coverage-result' ? undefined : fail !== 'missing-balance-coverage-guard',
+        balance_history_export_guard: fail === 'missing-balance-history-result' ? undefined : fail !== 'missing-balance-history-guard',
+        statement_import_guard: fail === 'missing-statement-result' ? undefined : fail !== 'missing-statement-guard',
+        final_bill_charge_guard: fail === 'missing-final-charge-result' ? undefined : fail !== 'missing-final-charge-guard' }]);
+    }
+    if (capture) {
+      assert.match(args.at(-1), /mintea_plaid_escrow\.removed_items/);
+      assert.match(args.at(-1), /close_plaid_exchange\(uuid,text,uuid,boolean\)/);
+      assert.ok(args.at(-1).includes("current_setting('server_version_num')::integer >= 170000"));
+      assert.ok(args.at(-1).includes("to_regcollation('pg_catalog.pg_c_utf8')"));
+      return stdout([{ populated, upgraded, compatible, protected: upgraded && hook, exchange_fenced: fenced,
+        postgres_17_or_later: postgres17, activity_search_collation: activityCollation }]);
+    }
+    let command = args.slice(0, 2).join(' ');
+    if (args[0] === 'link') command = 'link';
+    if (args.includes('--dry-run')) command = 'dry-run';
+    if (args.includes('--workdir')) {
+      const temp = args[args.indexOf('--workdir') + 1];
+      temps.push(temp);
+      const base = join(temp, 'supabase');
+      assert.deepEqual(readFileSync(join(base, 'config.toml')), readFileSync('supabase/config.toml'));
+      assert.equal(existsSync(join(base, '.env.local')), false);
+      if (args.includes('plaid-exchange')) {
+        command = upgraded ? 'pause-banks' : 'pause';
+        const names = upgraded ? bankCutoverFunctions : legacyFunctions;
+        assert.deepEqual(readdirSync(join(base, 'functions')).sort(), [...names].sort());
+        assert.deepEqual(args.slice(-names.length), names);
+        for (const worker of names) {
+          const content = readFileSync(join(base, 'functions', worker, 'index.ts'), 'utf8');
+          assert.ok(content.includes(maintenanceVersion));
+          assert.match(content, /status: 503/);
+        }
+      } else {
+        const shared = join(base, 'functions', '_shared');
+        assert.ok(readFileSync(join(shared, 'release.ts'), 'utf8').includes(version));
+        assert.ok(readFileSync(join(shared, 'http.ts'), 'utf8').includes("'X-Mintea-Release': workerRelease"));
+        for (const name of [...clientFunctions, 'notification-email-feedback', 'native-push-dispatch']) {
+          const path = join('functions', name, 'index.ts');
+          assert.deepEqual(readFileSync(join(base, path)), readFileSync(join('supabase', path)));
+        }
+      }
+    }
+    if (args.includes('--file')) {
+      assert.equal(args.at(-1), 'scripts/release/hold-writes.sql');
+      command = 'hold';
+    }
+    order.push(command);
+    if (command === fail) throw new Error('synthetic failure');
+    if (command === 'db push') {
+      upgraded = true;
+      fenced = fail !== 'missing-fence';
+    }
+  };
+  const check = async (names, expected) => {
+    const paused = expected === maintenanceVersion;
+    if (!paused) assert.equal(expected, version);
+    assert.deepEqual(names, !paused ? clientFunctions : upgraded ? bankCutoverFunctions : legacyFunctions);
+    order.push(paused ? 'verify-pause' : 'verify-release');
+    return !(fail === 'drain' && order.includes(420000)) && (paused || fail !== 'verify-release');
+  };
+  const checkMain = () => {
+    if (order.includes(mainMovesAfter)) throw new Error('The deployment checkout is no longer the current main revision.');
+  };
+  const deployment = { ...env, MINTEA_RECOVERY_REVISION: recoveryRevision };
+  return { order, run: () => deployBackend({ env: deployment, run, check, checkMain, wait: async (ms) => { order.push(ms); } }),
+    clean: () => temps.every((dir) => !existsSync(dir)) };
+}
+
+test('a merge preflights an original installation without maintenance until recovery is checked for this revision', async () => {
+  const merged = harness({ recoveryRevision: '' });
+  assert.equal(await merged.run(), false);
+  assert.deepEqual(merged.order, ['link', 'dry-run']);
+  for (const recoveryRevision of ['true', revision.slice(0, 8), 'd'.repeat(40)]) {
+    const stale = harness({ recoveryRevision });
+    await assert.rejects(stale.run(), /exact main revision/);
+    assert.deepEqual(stale.order, []);
+  }
+  for (const options of [{ populated: false }, { upgraded: true }]) {
+    const ordinary = harness({ ...options, recoveryRevision: '' });
+    assert.equal(await ordinary.run(), true);
+    assert.equal(ordinary.order.at(-1), 'confirm-revision');
+  }
+});
+
+test('a populated unpublished deployment needs approval even after its deployment marker or bank fence exists', async () => {
+  for (const fenced of [false, true]) {
+    const options = { upgraded: true, fenced, published: false };
+    const merged = harness({ ...options, recoveryRevision: '' });
+    assert.equal(await merged.run(), false);
+    assert.deepEqual(merged.order, ['link', 'dry-run', 'check-publication']);
+
+    const approved = harness(options);
+    assert.equal(await approved.run(), true);
+    assert.equal(approved.order.includes('pause-banks'), !fenced);
+    assert.equal(approved.order.at(-1), 'confirm-revision');
+  }
+  const unclear = harness({ upgraded: true, published: null, recoveryRevision: '' });
+  await assert.rejects(unclear.run(), /Could not verify whether the populated backend has a published revision/);
+  assert.deepEqual(unclear.order, ['link', 'dry-run', 'check-publication']);
+});
+
+test('initial populated rollout verifies maintenance before and after the drain, then releases the schema and handlers', async () => {
+  const rehearsal = harness();
+  assert.equal(await rehearsal.run(), true);
+  assert.deepEqual(rehearsal.order, ['link', 'dry-run', 'pause', 'verify-pause', 420000,
+    'verify-pause', 'hold', 'db push', 'verify-schema', 'functions deploy', 'verify-release', 'confirm-revision']);
+  assert.equal(rehearsal.clean(), true);
+  const fresh = harness({ populated: false });
+  await fresh.run();
+  assert.deepEqual(fresh.order, ['link', 'dry-run', 'db push', 'verify-schema', 'functions deploy', 'verify-release', 'confirm-revision']);
+  for (const agentEnvelope of [false, true]) {
+    const routine = harness({ upgraded: true, agentEnvelope });
+    await routine.run();
+    assert.deepEqual(routine.order, ['link', 'dry-run', 'invalidate-revision', 'db push', 'verify-schema', 'functions deploy', 'verify-release', 'confirm-revision']);
+  }
+});
+
+test('a stale main checkout stops before maintenance, after the drain or before publication', async () => {
+  const preflight = ['link', 'dry-run'];
+  const drain = ['pause', 'verify-pause', 420000, 'verify-pause'];
+  const cases = [
+    ['dry-run', preflight],
+    [420000, [...preflight, ...drain]],
+    ['verify-schema', [...preflight, ...drain, 'hold', 'db push', 'verify-schema']],
+    ['verify-release', [...preflight, ...drain, 'hold', 'db push', 'verify-schema', 'functions deploy', 'verify-release']],
+  ];
+  for (const [mainMovesAfter, order] of cases) {
+    const attempt = harness({ mainMovesAfter });
+    await assert.rejects(attempt.run(), /no longer the current main revision/);
+    assert.deepEqual(attempt.order, order);
+    assert.equal(attempt.clean(), true);
+  }
+  const exchange = harness({ upgraded: true, fenced: false, mainMovesAfter: 420000 });
+  await assert.rejects(exchange.run(), /no longer the current main revision/);
+  assert.deepEqual(exchange.order, [...preflight, 'invalidate-revision', 'pause-banks', ...drain.slice(1)]);
+  assert.equal(exchange.clean(), true);
+});
+
+test('a populated upgrade from the old exchange protocol drains bank writers once and resumes safely', async () => {
+  assert.deepEqual(bankCutoverFunctions, ['plaid-link-token', 'plaid-exchange', 'plaid-remove', 'delete-account']);
+  const cutover = ['link', 'dry-run', 'invalidate-revision', 'pause-banks', 'verify-pause', 420000, 'verify-pause'];
+  const publish = ['db push', 'verify-schema', 'functions deploy', 'verify-release', 'confirm-revision'];
+  for (const agentEnvelope of [false, true]) {
+    const first = harness({ upgraded: true, fenced: false, agentEnvelope });
+    await first.run();
+    assert.deepEqual(first.order, [...cutover, ...publish]);
+    assert.equal(first.clean(), true);
+  }
+  for (const fail of ['invalidate-revision', 'pause-banks', 'drain', 'db push', 'missing-fence']) {
+    const attempt = harness({ upgraded: true, fenced: false, fail });
+    await assert.rejects(attempt.run());
+    assert.equal(attempt.order.includes('functions deploy'), false);
+    assert.equal(attempt.order.includes('verify-schema'), false);
+    if (fail === 'drain') assert.deepEqual(attempt.order, cutover);
+    assert.equal(attempt.clean(), true);
+  }
+  for (const fail of ['missing-exchange-result', 'missing-exchange-guard']) {
+    const interrupted = harness({ upgraded: true, fenced: false, fail });
+    await assert.rejects(interrupted.run(), /bank authorization migration/);
+    assert.deepEqual(interrupted.order, [...cutover, 'db push', 'verify-schema']);
+  }
+  const retry = harness({ upgraded: true, fenced: true });
+  await retry.run();
+  assert.deepEqual(retry.order, ['link', 'dry-run', 'invalidate-revision', ...publish]);
+});
+
+test('database version and collation are required before any deployment writes', async () => {
+  for (const config of [
+    { postgres17: false },
+    { populated: false, activityCollation: false },
+    { activityCollation: false },
+    { upgraded: true, fenced: false, activityCollation: false },
+    { upgraded: true, activityCollation: false },
+  ]) {
+    const attempt = harness(config);
+    await assert.rejects(attempt.run(), /requires PostgreSQL 17 or later with the pg_catalog\.pg_c_utf8 collation/);
+    assert.deepEqual(attempt.order, ['link', 'dry-run']);
+    assert.equal(attempt.clean(), true);
+  }
+});
+
+test('failures and unclear remote state stop before the next deployment step', async () => {
+  for (const fail of ['dry-run', 'pause', 'drain', 'hold', 'db push']) {
+    const rehearsal = harness({ fail });
+    await assert.rejects(rehearsal.run());
+    assert.equal(rehearsal.order.at(-1), fail === 'drain' ? 'verify-pause' : fail);
+    assert.equal(rehearsal.clean(), true);
+    assert.equal(rehearsal.order.includes('functions deploy'), false);
+  }
+  for (const fail of ['functions deploy', 'verify-release']) {
+    const rehearsal = harness({ upgraded: true, fail });
+    await assert.rejects(rehearsal.run());
+    assert.deepEqual(rehearsal.order.slice(0, 4), ['link', 'dry-run', 'invalidate-revision', 'db push']);
+    assert.equal(rehearsal.order.includes('confirm-revision'), false);
+    assert.equal(rehearsal.clean(), true);
+  }
+  for (const fail of ['incomplete', 'previous-contract', 'held', 'missing-bill-guard', 'missing-deletion-guard', 'missing-capture-guard']) {
+    const interrupted = harness({ upgraded: true, fail });
+    await assert.rejects(interrupted.run(), /expected Mintea schema/);
+    assert.equal(interrupted.order.at(-1), 'verify-schema');
+  }
+  for (const fail of ['missing-service-guard', 'missing-service-result']) {
+    const interrupted = harness({ upgraded: true, fail });
+    await assert.rejects(interrupted.run(), /Could not verify concierge and savings authorization checks/);
+    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'invalidate-revision', 'db push', 'verify-schema']);
+  }
+  for (const fail of ['missing-move-check-guard', 'missing-move-check-result']) {
+    const interrupted = harness({ upgraded: true, fail });
+    await assert.rejects(interrupted.run(), /Could not verify the transaction move recovery migrations and RPCs/);
+    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'invalidate-revision', 'db push', 'verify-schema']);
+  }
+  for (const fail of ['missing-savings-guard', 'missing-savings-result']) {
+    const interrupted = harness({ upgraded: true, fail });
+    await assert.rejects(interrupted.run(), /Could not verify the savings contribution migrations and RPCs/);
+    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'invalidate-revision', 'db push', 'verify-schema']);
+  }
+  for (const fail of ['missing-savings-plan-guard', 'missing-savings-plan-result']) {
+    const interrupted = harness({ upgraded: true, fail });
+    await assert.rejects(interrupted.run(), /Could not verify the savings contribution plan migration and RPC protections/);
+    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'invalidate-revision', 'db push', 'verify-schema']);
+  }
+  for (const fail of ['missing-goal-scope-guard', 'missing-goal-scope-result']) {
+    const interrupted = harness({ upgraded: true, fail });
+    await assert.rejects(interrupted.run(), /Could not verify the scoped savings goal migration and RPC protections/);
+    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'invalidate-revision', 'db push', 'verify-schema']);
+  }
+  for (const fail of ['missing-csv-guard', 'missing-csv-result']) {
+    const interrupted = harness({ upgraded: true, fail });
+    await assert.rejects(interrupted.run(), /Could not verify the CSV import migration and RPCs/);
+    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'invalidate-revision', 'db push', 'verify-schema']);
+  }
+  for (const fail of ['missing-edit-guard', 'missing-edit-result']) {
+    const interrupted = harness({ upgraded: true, fail });
+    await assert.rejects(interrupted.run(), /Could not verify the transaction editing migration and RPCs/);
+    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'invalidate-revision', 'db push', 'verify-schema']);
+  }
+  for (const fail of ['missing-correction-guard', 'missing-correction-result']) {
+    const interrupted = harness({ upgraded: true, fail });
+    await assert.rejects(interrupted.run(), /Could not verify the private savings correction migration and RPCs/);
+    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'invalidate-revision', 'db push', 'verify-schema']);
+  }
+  for (const fail of ['missing-payment-guard', 'missing-payment-result']) {
+    const interrupted = harness({ upgraded: true, fail });
+    await assert.rejects(interrupted.run(), /Could not verify the private bill payment migration, storage and RPCs/);
+    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'invalidate-revision', 'db push', 'verify-schema']);
+  }
+  for (const fail of ['missing-activity-guard', 'missing-activity-result']) {
+    const interrupted = harness({ upgraded: true, fail });
+    await assert.rejects(interrupted.run(), /Could not verify the chronological Activity migration and RPCs/);
+    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'invalidate-revision', 'db push', 'verify-schema']);
+  }
+  for (const fail of ['missing-search-guard', 'missing-search-result']) {
+    const interrupted = harness({ upgraded: true, fail });
+    await assert.rejects(interrupted.run(), /Could not verify the Activity search migration and matcher/);
+    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'invalidate-revision', 'db push', 'verify-schema']);
+  }
+  for (const fail of ['missing-bridge-guard', 'missing-bridge-result']) {
+    const interrupted = harness({ upgraded: true, fail });
+    await assert.rejects(interrupted.run(), /Could not verify the private SimpleFIN storage and RPC/);
+    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'invalidate-revision', 'db push', 'verify-schema']);
+  }
+  for (const fail of ['missing-statement-guard', 'missing-statement-result']) {
+    const interrupted = harness({ upgraded: true, fail });
+    await assert.rejects(interrupted.run(), /Could not verify the reviewed bank statement RPC and receipts/);
+    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'invalidate-revision', 'db push', 'verify-schema']);
+  }
+  for (const fail of ['missing-final-charge-guard', 'missing-final-charge-result']) {
+    const interrupted = harness({ upgraded: true, fail });
+    await assert.rejects(interrupted.run(), /Could not verify the final bill charge RPC and private receipts/);
+    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'invalidate-revision', 'db push', 'verify-schema']);
+  }
+  for (const fail of ['missing-savings-queue-guard', 'missing-savings-queue-result']) {
+    const interrupted = harness({ upgraded: true, fail });
+    await assert.rejects(interrupted.run(), /Could not verify the service-only Sandbox savings recovery queue/);
+    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'invalidate-revision', 'db push', 'verify-schema']);
+  }
+  for (const fail of ['missing-review-guard', 'missing-review-result']) {
+    const interrupted = harness({ upgraded: true, fail });
+    await assert.rejects(interrupted.run(), /Could not verify the private credit review dates and RPCs/);
+    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'invalidate-revision', 'db push', 'verify-schema']);
+  }
+  for (const fail of ['missing-balance-history-guard', 'missing-balance-history-result']) {
+    const interrupted = harness({ upgraded: true, fail });
+    await assert.rejects(interrupted.run(), /Could not verify the balance history export migration and its reader scope/);
+    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'invalidate-revision', 'db push', 'verify-schema']);
+  }
+  for (const fail of ['missing-balance-coverage-guard', 'missing-balance-coverage-result']) {
+    const interrupted = harness({ upgraded: true, fail });
+    await assert.rejects(interrupted.run(), /Could not verify the Plaid balance coverage migration and observation receipts/);
+    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'invalidate-revision', 'db push', 'verify-schema']);
+  }
+  for (const fail of ['missing-merge-environment-guard', 'missing-merge-environment-result']) {
+    const interrupted = harness({ upgraded: true, fail });
+    await assert.rejects(interrupted.run(), /Could not verify the Plaid duplicate account environment guard/);
+    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'invalidate-revision', 'db push', 'verify-schema']);
+  }
+  for (const fail of ['missing-receipt-upload-guard', 'missing-receipt-upload-result']) {
+    const interrupted = harness({ upgraded: true, fail });
+    await assert.rejects(interrupted.run(), /Could not verify the receipt upload reservation and retirement/);
+    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'invalidate-revision', 'db push', 'verify-schema']);
+  }
+  const unclearedRevision = harness({ upgraded: true, fail: 'invalidate-revision' });
+  await assert.rejects(unclearedRevision.run(), /prior backend revision/);
+  assert.deepEqual(unclearedRevision.order, ['link', 'dry-run', 'invalidate-revision']);
+  const existingHook = harness({ compatible: false });
+  await assert.rejects(existingHook.run(), /effective PostgREST/);
+  assert.deepEqual(existingHook.order, ['link', 'dry-run']);
+  for (const config of [{ upgraded: true, compatible: false }, { upgraded: true, hook: false }, { hook: false }]) {
+    const broken = harness(config);
+    await assert.rejects(broken.run(), /effective PostgREST/);
+    assert.ok(!broken.order.includes('functions deploy'));
+  }
+  for (const rows of [[], [null], [{}], [{ populated: true, upgraded: 'false', compatible: true }]]) {
+    assert.throws(() => readUpgradeState(() => JSON.stringify({ rows })), /database state/);
+  }
+});
+
+test('a populated upgrade pauses direct, service and security-definer writes until the last migration', () =>
+  scenario(async (db, applyRemaining) => {
+    const hold = readFileSync('scripts/release/hold-writes.sql', 'utf8');
+    await db.exec(`
+      grant select, update on public.accounts to authenticated, service_role;
+      create function public.test_legacy_worker() returns void language sql security definer
+        set search_path = '' as $$ update public.accounts set name = name where false $$;
+    `);
+    await db.exec(hold);
+    await db.exec(hold); // A retry after an interrupted upgrade.
+    const directWrite = () => db.exec('update public.accounts set name = name where false');
+    const reviewedWrite = () => db.exec('select public.test_legacy_worker()');
+    const held = (error) => error.code === 'PT503';
+    await asUser(db, owner, async () => {
+      await assert.rejects(directWrite(), held);
+      await assert.rejects(reviewedWrite(), held);
+      assert.equal((await rows(db, 'select count(*)::int as n from accounts'))[0].n, 4);
+    });
+    await db.exec('set role service_role');
+    try { await assert.rejects(directWrite(), held); }
+    finally { await db.exec('reset role'); }
+    await directWrite(); // Migration role remains usable.
+    const milestones = [];
+    let legacyReviewDate;
+    await db.exec('create schema supabase_migrations; create table supabase_migrations.schema_migrations (version text primary key)');
+    await applyRemaining(async (path) => {
+      const step = path.slice(0, 14);
+      await db.query('insert into supabase_migrations.schema_migrations (version) values ($1)', [step]);
+      if (step === '20261223013000') {
+        assert.deepEqual(await rows(db, 'select public.mintea_release_version() as version'), [{ version: step }]);
+        await db.query('update mintea_deploy.backend set revision = $1', [revision]);
+        assert.deepEqual(await rows(db, 'select public.mintea_release_version() as version'), [{ version: `${step}@${revision}` }]);
+        return;
+      }
+      if (step === '20261223014000' || step === '20261223015000') {
+        assert.deepEqual(await rows(db, 'select public.mintea_release_version() as version'), [{ version: '20261223013000' }]);
+        const previous = 'public.capture_manual_transaction(uuid,text,text,uuid,text,date,bigint,text,text,uuid,uuid[],uuid)';
+        const checked = previous.slice(0, -1) + ',text,text)';
+        assert.deepEqual(await rows(db, `select to_regprocedure($1) as legacy,
+          has_function_privilege('authenticated', $2, 'execute') as reader,
+          has_function_privilege('anon', $2, 'execute') as anon,
+          has_function_privilege('service_role', $2, 'execute') as worker`, [previous, checked]),
+        [{ legacy: null, reader: true, anon: false, worker: false }]);
+        return;
+      }
+      if (step === '20261222154000') {
+        // Verify that a new lock-only migration retires a previously confirmed build.
+        assert.deepEqual(await rows(db, 'select public.mintea_release_version() as version'), [{ version: step }]);
+        await db.query('update mintea_deploy.backend set revision = $1', [revision]);
+        return;
+      }
+      if (step === '20261222154500') {
+        assert.deepEqual(await rows(db, 'select public.mintea_release_version() as version'), [{ version: '20261222154000' }]);
+        const marker = readFileSync('supabase/migrations/20261222154500_lock_deletion_rows_before_cleanup.sql', 'utf8');
+        for (const change of [
+          'grant execute on function public.finish_account_deletion(uuid) to authenticated',
+          'grant execute on function public.finish_account_deletion(uuid) to anon',
+          'revoke execute on function public.finish_account_deletion(uuid) from service_role',
+        ]) {
+          await db.exec('begin');
+          try {
+            await db.exec(change);
+            await assert.rejects(db.exec(marker), /account deletion completion permissions/);
+          } finally {
+            await db.exec('rollback');
+          }
+        }
+        return;
+      }
+      if (step < '20261221045000' || step === release) return;
+      if ([boundedMovePatch, moveGenerationPatch, versionedMovePatch].includes(step)) {
+        const [schema] = await rows(db, releasedSchemaSql);
+        assert.equal(schema.contract, moveRelease);
+        assert.equal(schema.transaction_move_check_guard, step === versionedMovePatch);
+        return;
+      }
+      if (step === '20261222142500') {
+        // This lock-only patch preserves the API and invalidates prior builds.
+        assert.deepEqual(await rows(db, 'select public.mintea_release_version() as version'),
+          [{ version: '20261222142000' }]);
+        assert.deepEqual(await rows(db, `select tgname from pg_catalog.pg_trigger
+          where tgrelid = 'public.recurring_bill_plans'::regclass and tgenabled in ('O', 'A')
+            and tgfoid = to_regprocedure('public.lock_recurring_bill_evidence_account()')`),
+        [{ tgname: 'recurring_bill_account_guard' }]);
+        return;
+      }
+      assert.ok(step < release, 'update the release contract for new migrations');
+      if (step === '20261222145000') {
+        const confirm = 'public.confirm_manual_account_balance(uuid,timestamptz,bigint,text,date,bigint,text)';
+        assert.deepEqual(await rows(db, `select has_function_privilege('authenticated', $1, 'execute') as reader,
+          has_function_privilege('anon', $1, 'execute') as anon,
+          has_function_privilege('service_role', $1, 'execute') as worker`, [confirm]),
+        [{ reader: true, anon: false, worker: false }]);
+      }
+      if (step >= '20261221047000') {
+        // Legacy writes can resume at the compatibility cutover. Later
+        // contracts still require the exact deployment revision to publish.
+        assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
+        // New RPCs keep the prior contract until their release step confirms
+        // the complete set and required permissions.
+        const expected = step >= savingsQueueRelease ? savingsQueueRelease
+          : step >= walletPaymentRelease ? walletPaymentRelease
+          : step >= lateCardRelease ? lateCardRelease
+          : step >= finalChargeRelease ? finalChargeRelease
+          : step >= appleCardRelease ? appleCardRelease
+          : step >= confirmationRelease ? confirmationRelease
+          : step >= literalSearchRelease ? literalSearchRelease
+          : step >= activationRelease ? activationRelease
+          : step >= deskRelease ? deskRelease
+          : step >= receiptUploadRelease ? receiptUploadRelease
+          : step >= renewalRelease ? renewalRelease
+          : step >= assignmentRelease ? assignmentRelease
+          : step >= occurrenceRelease ? occurrenceRelease
+          : step >= moveRelease ? moveRelease
+          : step >= coverageLossRelease ? coverageLossRelease
+          : step >= balanceCoverageRelease ? balanceCoverageRelease
+          : step >= scopedGoalRelease ? scopedGoalRelease
+          : step >= savingsPlanRelease ? savingsPlanRelease
+          : step >= balanceExportRelease ? balanceExportRelease
+          : step >= exchangeRelease ? exchangeRelease
+          : step >= camtRelease ? camtRelease
+          : step >= searchRelease ? searchRelease
+          : step >= statementRelease ? statementRelease
+          : step >= creditRelease ? creditRelease
+          : step >= bridgeRelease ? bridgeRelease
+          : step >= splitActivityRelease ? splitActivityRelease
+          : step >= firstActivityRelease ? firstActivityRelease
+          : step >= previousBillRelease ? previousBillRelease
+          : step >= '20261224060000' ? '20261224060000'
+          : step >= '20261224050000' ? '20261224050000'
+          : step >= '20261224040000' ? '20261224040000'
+          : step >= '20261224030000' ? '20261224030000'
+          : step >= '20261224020000' ? '20261224020000'
+          : step >= '20261223033000' ? '20261223033000'
+          : step >= '20261223022000' ? '20261223022000'
+          : step >= '20261223013000' ? '20261223013000'
+          : step >= '20261222161000' ? '20261222161000'
+          : step >= '20261222160000' ? '20261222160000'
+          : step >= '20261222155000' ? '20261222155000'
+          : step >= '20261222154000' ? '20261222154000'
+          : step >= '20261222153000' ? '20261222153000'
+          : step >= '20261222152000' ? '20261222152000'
+          : step >= '20261222151000' ? '20261222151000'
+          : step >= '20261222150000' ? '20261222150000'
+          : step >= '20261222146000' ? '20261222146000'
+          : step >= '20261222144000' ? '20261222144000'
+          : step >= '20261222142000' ? '20261222142000'
+          : step >= '20261222140000' ? '20261222140000'
+          : step >= '20261222133000' ? '20261222133000'
+          : step >= '20261222132000' ? '20261222132000'
+          : step >= '20261222130000' ? '20261222130000'
+          : step > '20261221057000' ? '20261221057000' : step;
+        assert.deepEqual(await rows(db, 'select public.mintea_release_version() as version'), [{ version: expected }]);
+        if (step === '20261222161000' || step === '20261223033000' || step === '20261224020000' || step === '20261224040000') {
+          await db.query('update mintea_deploy.backend set revision = $1', [revision]);
+          assert.deepEqual(await rows(db, 'select public.mintea_release_version() as version'), [{ version: `${expected}@${revision}` }]);
+        }
+        if (step === '20261224040000') {
+          assert.deepEqual(await rows(db, releasedSchemaSql), [{
+            contract: `${step}@${revision}`, released: true, bill_guard: true, deletion_guard: true, capture_guard: true,
+            savings_guard: true, savings_plan_guard: false, savings_goal_scope_guard: false,
+            csv_guard: false, transaction_edit_guard: false, private_goal_correction_guard: false,
+            private_bill_payment_guard: false, chronological_activity_guard: false, activity_search_guard: false, private_bridge_guard: false, credit_review_guard: false, statement_import_guard: false, final_bill_charge_guard: false, plaid_exchange_guard: false,
+            balance_history_export_guard: false, balance_coverage_guard: false, transaction_move_check_guard: false, service_consent_guard: false, receipt_upload_guard: false, savings_recovery_queue_guard: false, plaid_merge_environment_guard: false,
+          }]);
+          const marker = readFileSync('supabase/migrations/20261224050000_bind_reviewed_transaction_edit_audience.sql', 'utf8');
+          await db.exec('begin');
+          try {
+            await db.exec("update mintea_deploy.backend set contract = '20261224030000'");
+            await assert.rejects(db.exec(marker), /Could not verify the previous Mintea backend contract/);
+          } finally {
+            await db.exec('rollback');
+          }
+          assert.deepEqual(await rows(db, 'select public.mintea_release_version() as version'), [{ version: `${step}@${revision}` }]);
+        }
+        if (step === '20261224050000') {
+          const marker = readFileSync('supabase/migrations/20261224060000_reverse_private_goal_contribution.sql', 'utf8');
+          await db.query('update mintea_deploy.backend set revision = $1', [revision]);
+          assert.deepEqual(await rows(db, releasedSchemaSql), [{
+            contract: `${step}@${revision}`, released: true, bill_guard: true, deletion_guard: true, capture_guard: true,
+            savings_guard: true, savings_plan_guard: false, savings_goal_scope_guard: false,
+            csv_guard: false, transaction_edit_guard: true, private_goal_correction_guard: false,
+            private_bill_payment_guard: false, chronological_activity_guard: false, activity_search_guard: false, private_bridge_guard: false, credit_review_guard: false, statement_import_guard: false, final_bill_charge_guard: false, plaid_exchange_guard: false,
+            balance_history_export_guard: false, balance_coverage_guard: false, transaction_move_check_guard: false, service_consent_guard: false, receipt_upload_guard: false, savings_recovery_queue_guard: false, plaid_merge_environment_guard: false,
+          }]);
+          await db.exec('begin');
+          try {
+            await db.exec("update mintea_deploy.backend set contract = '20261224040000'");
+            await assert.rejects(db.exec(marker), /previous Mintea backend contract/);
+          } finally {
+            await db.exec('rollback');
+          }
+          assert.deepEqual(await rows(db, 'select public.mintea_release_version() as version'), [{ version: `${step}@${revision}` }]);
+        }
+        if (step === '20261224060000') {
+          const marker = readFileSync('supabase/migrations/20261224070000_review_private_bill_payments.sql', 'utf8');
+          await db.query('update mintea_deploy.backend set revision = $1', [revision]);
+          assert.deepEqual(await rows(db, releasedSchemaSql), [{
+            contract: `${step}@${revision}`, released: true, bill_guard: true, deletion_guard: true, capture_guard: true,
+            savings_guard: true, savings_plan_guard: false, savings_goal_scope_guard: false,
+            csv_guard: false, transaction_edit_guard: true, private_goal_correction_guard: true,
+            private_bill_payment_guard: false, chronological_activity_guard: false, activity_search_guard: false, private_bridge_guard: false, credit_review_guard: false, statement_import_guard: false, final_bill_charge_guard: false, plaid_exchange_guard: false,
+            balance_history_export_guard: false, balance_coverage_guard: false, transaction_move_check_guard: false, service_consent_guard: false, receipt_upload_guard: false, savings_recovery_queue_guard: false, plaid_merge_environment_guard: false,
+          }]);
+          await db.exec('begin');
+          try {
+            await db.exec("update mintea_deploy.backend set contract = '20261224050000'");
+            await assert.rejects(db.exec(marker), /previous Mintea backend contract/);
+          } finally {
+            await db.exec('rollback');
+          }
+          assert.deepEqual(await rows(db, 'select public.mintea_release_version() as version'), [{ version: `${step}@${revision}` }]);
+        }
+        const upgrades = [
+          [coverageLossRelease, moveMigration, balanceCoverageRelease],
+          [moveRelease, occurrenceMigration, coverageLossRelease],
+          [occurrenceRelease, assignmentMigration, moveRelease],
+          [assignmentRelease, renewalMigration, occurrenceRelease],
+          [renewalRelease, receiptUploadMigration, assignmentRelease],
+          [receiptUploadRelease, deskMigration, renewalRelease],
+          [deskRelease, activationMigration, receiptUploadRelease],
+          [activationRelease, literalSearchMigration, deskRelease],
+          [literalSearchRelease, confirmationMigration, activationRelease],
+          [confirmationRelease, appleCardMigration, literalSearchRelease],
+          [appleCardRelease, finalChargeMigration, confirmationRelease],
+          [finalChargeRelease, lateCardMigration, appleCardRelease],
+          [lateCardRelease, walletPaymentMigration, finalChargeRelease],
+          [walletPaymentRelease, savingsQueueMigration, lateCardRelease],
+          [savingsQueueRelease, environmentMergeMigration, walletPaymentRelease],
+        ];
+        const upgrade = upgrades.find(([current]) => current === step);
+        if (upgrade) {
+          const [, next, earlier] = upgrade;
+          const marker = readFileSync(next, 'utf8');
+          await db.query('update mintea_deploy.backend set revision = $1', [revision]);
+          const [previous] = await rows(db, releasedSchemaSql);
+          assert.equal(previous.contract, step + '@' + revision);
+          assert.equal(previous.balance_coverage_guard, true);
+          assert.equal(previous.transaction_move_check_guard, step >= versionedMovePatch);
+          assert.equal(previous.statement_import_guard, step >= walletPaymentRelease);
+          assert.equal(previous.final_bill_charge_guard, step >= finalChargeRelease);
+          assert.equal(previous.private_bill_payment_guard, step >= renewalRelease);
+          assert.equal(previous.service_consent_guard, step >= confirmationRelease);
+          assert.equal(previous.savings_recovery_queue_guard, step >= savingsQueueRelease);
+          assert.equal(previous.plaid_merge_environment_guard, false);
+          assert.equal(previous.activity_search_guard, step >= literalSearchRelease);
+          assert.equal(previous.receipt_upload_guard, step >= receiptUploadRelease);
+          await db.exec('begin');
+          try {
+            await db.query('update mintea_deploy.backend set contract = $1',
+              [earlier]);
+            await assert.rejects(db.exec(marker), /previous Mintea backend contract/);
+          } finally {
+            await db.exec('rollback');
+          }
+          assert.deepEqual(await rows(db, 'select public.mintea_release_version() as version'), [{ version: step + '@' + revision }]);
+          if (step === appleCardRelease) {
+            assert.deepEqual(await rows(db, 'select to_regclass($1) as receipt, to_regprocedure($2) as save',
+              [finalChargeReceipt, finalChargeRpc]), [{ receipt: null, save: null }]);
+          }
+        }
+        if (step === balanceCoverageRelease) {
+          const marker = readFileSync(balanceCoverageLossMigration, 'utf8');
+          await db.query('update mintea_deploy.backend set revision = $1', [revision]);
+          const [previous] = await rows(db, releasedSchemaSql);
+          assert.equal(previous.contract, `${step}@${revision}`);
+          assert.equal(previous.balance_coverage_guard, false);
+          await db.exec('begin');
+          try {
+            await db.query('update mintea_deploy.backend set contract = $1', [scopedGoalRelease]);
+            await assert.rejects(db.exec(marker), /previous Mintea backend contract/);
+          } finally {
+            await db.exec('rollback');
+          }
+          assert.deepEqual(await rows(db, 'select public.mintea_release_version() as version'), [{ version: `${step}@${revision}` }]);
+        }
+        if (step === scopedGoalRelease) {
+          const marker = readFileSync(balanceCoverageMigration, 'utf8');
+          await db.query('update mintea_deploy.backend set revision = $1', [revision]);
+          const [previous] = await rows(db, releasedSchemaSql);
+          assert.equal(previous.savings_goal_scope_guard, true);
+          assert.equal(previous.balance_coverage_guard, false);
+          await db.exec('begin');
+          try {
+            await db.query('update mintea_deploy.backend set contract = $1', [savingsPlanRelease]);
+            await assert.rejects(db.exec(marker), /previous Mintea backend contract/);
+          } finally {
+            await db.exec('rollback');
+          }
+          assert.deepEqual(await rows(db, 'select public.mintea_release_version() as version'), [{ version: step + '@' + revision }]);
+        }
+        if (step === savingsPlanRelease) {
+          const marker = readFileSync(scopedSavingsGoalMigration, 'utf8');
+          await db.query('update mintea_deploy.backend set revision = $1', [revision]);
+          const [previous] = await rows(db, releasedSchemaSql);
+          assert.equal(previous.savings_plan_guard, true);
+          assert.equal(previous.savings_goal_scope_guard, false);
+          await db.exec('begin');
+          try {
+            await db.query('update mintea_deploy.backend set contract = $1', [balanceExportRelease]);
+            await assert.rejects(db.exec(marker), /previous Mintea backend contract/);
+          } finally {
+            await db.exec('rollback');
+          }
+          assert.deepEqual(await rows(db, 'select public.mintea_release_version() as version'), [{ version: step + '@' + revision }]);
+        }
+        if (step === exchangeRelease) {
+          const marker = readFileSync(balanceHistoryExportMigration, 'utf8');
+          await db.query('update mintea_deploy.backend set revision = $1', [revision]);
+          const [previous] = await rows(db, releasedSchemaSql);
+          assert.equal(previous.plaid_exchange_guard, true);
+          assert.equal(previous.balance_history_export_guard, false);
+          await db.exec('begin');
+          try {
+            await db.query('update mintea_deploy.backend set contract = $1', [camtRelease]);
+            await assert.rejects(db.exec(marker), /previous Mintea backend contract/);
+          } finally {
+            await db.exec('rollback');
+          }
+          assert.deepEqual(await rows(db, 'select public.mintea_release_version() as version'), [{ version: step + '@' + revision }]);
+        }
+        if (step === balanceExportRelease) {
+          const marker = readFileSync(savingsPlanMigration, 'utf8');
+          await db.query('update mintea_deploy.backend set revision = $1', [revision]);
+          const [previous] = await rows(db, releasedSchemaSql);
+          assert.equal(previous.balance_history_export_guard, true);
+          assert.equal(previous.savings_plan_guard, false);
+          await db.exec('begin');
+          try {
+            await db.query('update mintea_deploy.backend set contract = $1', [exchangeRelease]);
+            await assert.rejects(db.exec(marker), /previous Mintea backend contract/);
+          } finally {
+            await db.exec('rollback');
+          }
+          assert.deepEqual(await rows(db, 'select public.mintea_release_version() as version'), [{ version: step + '@' + revision }]);
+        }
+        if (step === camtRelease) {
+          const marker = readFileSync('supabase/migrations/20261225081000_fence_plaid_exchange_cleanup.sql', 'utf8');
+          await db.query('update mintea_deploy.backend set revision = $1', [revision]);
+          const [previous] = await rows(db, releasedSchemaSql);
+          assert.equal(previous.plaid_exchange_guard, false);
+          assert.equal(previous.statement_import_guard, false);
+          await db.exec('begin');
+          try {
+            await db.query('update mintea_deploy.backend set contract = $1', [searchRelease]);
+            await assert.rejects(db.exec(marker), /previous Mintea backend contract/);
+          } finally {
+            await db.exec('rollback');
+          }
+          assert.deepEqual(await rows(db, 'select public.mintea_release_version() as version'), [{ version: step + '@' + revision }]);
+        }
+        if (step === searchRelease) {
+          const marker = readFileSync(camtMigration, 'utf8');
+          await db.query('update mintea_deploy.backend set revision = $1', [revision]);
+          const [previous] = await rows(db, releasedSchemaSql);
+          assert.equal(previous.statement_import_guard, false);
+          assert.equal(previous.activity_search_guard, false);
+          await db.exec('begin');
+          try {
+            await db.query('update mintea_deploy.backend set contract = $1', [statementRelease]);
+            await assert.rejects(db.exec(marker), /previous Mintea backend contract/);
+          } finally {
+            await db.exec('rollback');
+          }
+          assert.deepEqual(await rows(db, 'select public.mintea_release_version() as version'), [{ version: `${step}@${revision}` }]);
+        }
+        if (step === statementRelease) {
+          const marker = readFileSync('supabase/migrations/20261225060000_find_activity_by_words.sql', 'utf8');
+          await db.query('update mintea_deploy.backend set revision = $1', [revision]);
+          const [previous] = await rows(db, releasedSchemaSql);
+          assert.equal(previous.statement_import_guard, false);
+          assert.equal(previous.activity_search_guard, false);
+          await db.exec('begin');
+          try {
+            await db.query('update mintea_deploy.backend set contract = $1', [creditRelease]);
+            await assert.rejects(db.exec(marker), /previous Mintea backend contract/);
+          } finally {
+            await db.exec('rollback');
+          }
+          assert.deepEqual(await rows(db, 'select public.mintea_release_version() as version'), [{ version: `${step}@${revision}` }]);
+        }
+        if (step === bridgeRelease) {
+          await db.query('update mintea_deploy.backend set revision = $1', [revision]);
+          const [before] = await rows(db, releasedSchemaSql);
+          assert.equal(before.private_bridge_guard, true);
+          assert.equal(before.credit_review_guard, false);
+          const marker = readFileSync('supabase/migrations/20261224110000_credit_review_dates.sql', 'utf8');
+          await db.exec('begin');
+          try {
+            await db.query('update mintea_deploy.backend set contract = $1', [splitActivityRelease]);
+            await assert.rejects(db.exec(marker), /previous Mintea backend contract/);
+          } finally {
+            await db.exec('rollback');
+          }
+          assert.deepEqual(await rows(db, 'select public.mintea_release_version() as version'), [{ version: `${step}@${revision}` }]);
+          await asUser(db, owner, async () => {
+            await db.query("select public.set_credit_review($1, 'Experian', null, true)", [owner]);
+            [{ date: legacyReviewDate }] = await rows(db, "select read_credit_journal($1)->'reviewed'->>'Experian' as date", [owner]);
+            assert.match(legacyReviewDate, /^\d{4}-\d{2}-\d{2}$/);
+          });
+        }
+        if (step === splitActivityRelease) {
+          await db.query('update mintea_deploy.backend set revision = $1', [revision]);
+          const [before] = await rows(db, releasedSchemaSql);
+          assert.equal(before.chronological_activity_guard, true);
+          assert.equal(before.private_bridge_guard, false);
+          const marker = readFileSync('supabase/migrations/20261224100000_private_simplefin_bridge.sql', 'utf8');
+          await db.exec('begin');
+          try {
+            await db.exec(`update mintea_deploy.backend set contract = '${firstActivityRelease}'`);
+            await assert.rejects(db.exec(marker), /previous Mintea backend contract/);
+          } finally {
+            await db.exec('rollback');
+          }
+          assert.deepEqual(await rows(db, 'select public.mintea_release_version() as version'), [{ version: `${step}@${revision}` }]);
+        }
+        if (step === previousBillRelease || step === firstActivityRelease) {
+          const marker = readFileSync(step === previousBillRelease
+            ? 'supabase/migrations/20261224080000_order_activity_by_recorded_time.sql'
+            : 'supabase/migrations/20261224090000_preserve_purchase_time_for_splits.sql', 'utf8');
+          await db.query('update mintea_deploy.backend set revision = $1', [revision]);
+          assert.deepEqual(await rows(db, releasedSchemaSql), [{
+            contract: `${step}@${revision}`, released: true, bill_guard: true, deletion_guard: true, capture_guard: true,
+            savings_guard: true, savings_plan_guard: false, savings_goal_scope_guard: false,
+            csv_guard: false, transaction_edit_guard: true, private_goal_correction_guard: true,
+            private_bill_payment_guard: false, chronological_activity_guard: false, activity_search_guard: false, private_bridge_guard: false, credit_review_guard: false, statement_import_guard: false, final_bill_charge_guard: false, plaid_exchange_guard: false,
+            balance_history_export_guard: false, balance_coverage_guard: false, transaction_move_check_guard: false, service_consent_guard: false, receipt_upload_guard: false, savings_recovery_queue_guard: false, plaid_merge_environment_guard: false,
+          }]);
+          await db.exec('begin');
+          try {
+            await db.exec(`update mintea_deploy.backend set contract = '${step === previousBillRelease ? '20261224060000' : previousBillRelease}'`);
+            await assert.rejects(db.exec(marker), /previous Mintea backend contract/);
+          } finally {
+            await db.exec('rollback');
+          }
+          assert.deepEqual(await rows(db, 'select public.mintea_release_version() as version'), [{ version: `${step}@${revision}` }]);
+        }
+        if (step === '20261222153000') {
+          const marker = readFileSync('supabase/migrations/20261222154000_avoid_deletion_lock_inversion.sql', 'utf8');
+          const checks = [
+            'grant execute on function public.prepare_account_deletion(uuid) to service_role',
+            'grant execute on function public.preview_account_deletion(uuid) to service_role',
+            'grant execute on function public.prepare_household_deletion(uuid) to service_role',
+            'revoke execute on function public.review_account_deletion(uuid) from service_role',
+            'grant execute on function public.prepare_reviewed_account_deletion(uuid,text) to authenticated',
+            'grant execute on function public.review_account_deletion(uuid) to anon',
+          ];
+          for (const change of checks) {
+            await db.exec('begin');
+            try {
+              await db.exec(change);
+              await assert.rejects(db.exec(marker), /reviewed account deletion permissions/);
+            } finally {
+              await db.exec('rollback');
+            }
+            assert.deepEqual(await rows(db, 'select public.mintea_release_version() as version'), [{ version: expected }]);
+          }
+        }
+        if (step === '20261222149000') {
+          const marker = readFileSync('supabase/migrations/20261222150000_plaid_restore_release.sql', 'utf8');
+          const restore = 'public.restore_plaid_amount(uuid,timestamptz,uuid)';
+          const helper = 'mintea_bank.restore_transaction_value(uuid,timestamptz,uuid,text)';
+          const writer = 'public.apply_plaid_transaction_delta_ledger(uuid,uuid,text,text,timestamptz,jsonb,jsonb,text[])';
+          const sync = 'public.apply_reviewed_plaid_transaction_sync(uuid,uuid,text,text,timestamptz,jsonb,jsonb,text[])';
+          const table = 'mintea_bank.transaction_observations';
+          const checks = [
+            [`drop function ${restore}`, /authenticated bank restore RPC/],
+            [`revoke execute on function ${restore} from authenticated`, /authenticated bank restore RPC/],
+            [`grant execute on function ${restore} to anon`, /authenticated bank restore RPC/],
+            [`grant execute on function ${restore} to service_role`, /authenticated bank restore RPC/],
+            [`grant execute on function ${helper} to authenticated`, /private bank restore helper/],
+            [`grant execute on function ${writer} to service_role`, /private bank restore helper/],
+            [`revoke execute on function ${sync} from service_role`, /bank sync RPC/],
+            ['grant usage on schema mintea_bank to anon', /private bank observation storage/],
+            [`grant select on ${table} to service_role`, /private bank observation storage/],
+            [`grant select (amount_cents) on ${table} to authenticated`, /private bank observation storage/],
+            [`alter table ${table} disable row level security`, /private bank observation storage/],
+            ["update mintea_deploy.backend set contract = '20261222144000'", /previous Mintea backend contract/],
+          ];
+          await db.query('update mintea_deploy.backend set revision = $1', [revision]);
+          for (const [change, error] of checks) {
+            await db.exec('begin');
+            try {
+              await db.exec(change);
+              await assert.rejects(db.exec(marker), error);
+            } finally {
+              await db.exec('rollback');
+            }
+            assert.deepEqual(await rows(db, 'select public.mintea_release_version() as version'), [{ version: `${expected}@${revision}` }]);
+          }
+        }
+        return;
+      }
+      milestones.push(step);
+      await asUser(db, owner, async () => {
+        await assert.rejects(directWrite(), held);
+        await assert.rejects(reviewedWrite(), held);
+      });
+    });
+    for (const step of ['20261221045000', '20261221046000', '20261221046200', '20261221046400']) {
+      assert.ok(milestones.includes(step));
+    }
+    assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
+    await asUser(db, owner, reviewedWrite);
+    await db.exec('set role anon');
+    try { assert.deepEqual(await rows(db, 'select public.mintea_release_version() as version'), [{ version: release }]); }
+    finally { await db.exec('reset role'); }
+    const expectedSchema = {
+      contract: release, released: true, bill_guard: true, deletion_guard: true, capture_guard: true,
+      savings_guard: true, savings_plan_guard: true, savings_goal_scope_guard: true,
+      csv_guard: true, transaction_edit_guard: true, private_goal_correction_guard: true,
+      private_bill_payment_guard: true, chronological_activity_guard: true, activity_search_guard: true, private_bridge_guard: true, credit_review_guard: true, statement_import_guard: true, final_bill_charge_guard: true, plaid_exchange_guard: true,
+      balance_history_export_guard: true, balance_coverage_guard: true, transaction_move_check_guard: true, service_consent_guard: true, receipt_upload_guard: true, savings_recovery_queue_guard: true, plaid_merge_environment_guard: true,
+    };
+    assert.deepEqual(await rows(db, releasedSchemaSql), [expectedSchema]);
+    assert.deepEqual(await rows(db, ledgerReadySql), [{ ready: 1 }]);
+    await asUser(db, owner, async () => {
+      const [{ journal }] = await rows(db, 'select public.read_credit_journal($1) as journal', [owner]);
+      assert.deepEqual(journal.reviewed, { Experian: legacyReviewDate });
+      assert.deepEqual(journal.reviewRevisions, { Experian: 1 });
+    });
+    for (const drift of [
+      `delete from supabase_migrations.schema_migrations where version = '${environmentMergeRelease}'`,
+      `drop function ${environmentReader}`,
+      `grant execute on function ${environmentReader} to anon`,
+      `grant execute on function ${environmentReader} to service_role`,
+      `revoke execute on function ${mergeEnvironmentPreview} from authenticated`,
+      `do $drift$ begin
+        execute replace(pg_get_functiondef('${mergeEnvironmentPreview}'::regprocedure),
+          'destination_item.plaid_environment = source_item.plaid_environment', 'true');
+      end; $drift$`,
+    ]) {
+      await db.exec('begin');
+      try {
+        await db.exec(drift);
+        assert.deepEqual(await rows(db, releasedSchemaSql), [{ ...expectedSchema, plaid_merge_environment_guard: false }], drift);
+        assert.deepEqual(await rows(db, ledgerReadySql), [], drift);
+      } finally {
+        await db.exec('rollback');
+      }
+    }
+    const queuePageBody = readFileSync(savingsQueueMigration, 'utf8').split('revoke all')[0]
+      .replace('create function', 'create or replace function');
+    const queueSnapshotCheck = "result ->> 'snapshot' is distinct from p_snapshot";
+    assert.ok(queuePageBody.includes(queueSnapshotCheck));
+    for (const drift of [
+      `delete from supabase_migrations.schema_migrations where version = '${savingsQueueRelease}'`,
+      `drop function ${savingsQueueRpc}`,
+      `drop function ${legacySavingsQueueRpc}`,
+      `grant execute on function ${savingsQueueRpc} to public`,
+      `grant execute on function ${savingsQueueRpc} to authenticated`,
+      `grant execute on function ${savingsQueueRpc} to anon`,
+      `grant execute on function ${legacySavingsQueueRpc} to anon`,
+      `grant execute on function ${savingsQueueRpc} to service_role with grant option`,
+      `revoke execute on function ${savingsQueueRpc} from service_role`,
+      `alter function ${savingsQueueRpc} volatile`,
+      `alter function ${savingsQueueRpc} security invoker`,
+      `alter function ${savingsQueueRpc} reset search_path`,
+      queuePageBody.replace(queueSnapshotCheck, 'false'),
+    ]) {
+      await db.exec('begin');
+      try {
+        await db.exec(drift);
+        assert.deepEqual(await rows(db, releasedSchemaSql), [{ ...expectedSchema, savings_recovery_queue_guard: false }], drift);
+        assert.deepEqual(await rows(db, ledgerReadySql), [], drift);
+      } finally {
+        await db.exec('rollback');
+      }
+    }
+    const checks = [
+      ...['20261224020000', '20261224030000'].map((step) =>
+        `delete from supabase_migrations.schema_migrations where version = '${step}'`),
+      ...savingsRpcs.flatMap((rpc) => [
+        `drop function ${rpc}`,
+        `revoke execute on function ${rpc} from authenticated`,
+        `grant execute on function ${rpc} to anon`,
+        `grant execute on function ${rpc} to service_role`,
+      ]),
+      'grant execute on function public.check_savings_contribution(uuid,uuid,text,bigint) to public',
+      `create function public.check_savings_contribution(uuid,uuid,text,integer) returns uuid
+        language sql as $$ select null::uuid $$`,
+      `drop function public.check_savings_contribution(uuid,uuid,text,bigint);
+        create function public.check_savings_contribution(p_household_id uuid, p_goal_id uuid, p_other_request_id text, p_amount_cents bigint)
+          returns uuid language sql as $$ select null::uuid $$;
+        revoke all on function public.check_savings_contribution(uuid,uuid,text,bigint) from public;
+        grant execute on function public.check_savings_contribution(uuid,uuid,text,bigint) to authenticated`,
+    ];
+    for (const drift of checks) {
+      await db.exec('begin');
+      try {
+        await db.exec(drift);
+        assert.deepEqual(await rows(db, releasedSchemaSql), [{ ...expectedSchema, savings_guard: false }], drift);
+      } finally {
+        await db.exec('rollback');
+      }
+    }
+    for (const drift of [
+      `delete from supabase_migrations.schema_migrations where version = '20261225082000'`,
+      `drop function ${savingsPlanRpc}`,
+      `revoke execute on function ${savingsPlanRpc} from authenticated`,
+      `grant execute on function ${savingsPlanRpc} to public`,
+      `grant execute on function ${savingsPlanRpc} to anon`,
+      `grant execute on function ${savingsPlanLock} to authenticated`,
+      `alter function ${savingsPlanRpc} reset search_path`,
+      `alter function ${savingsPlanRpc} security invoker`,
+      `alter function ${savingsPlanRpc} strict`,
+      `alter function ${savingsPlanLock} reset search_path`,
+      `create function public.save_savings_contribution_plan(uuid,uuid,integer,text,integer,date) returns void
+        language sql as $$ select null::void $$`,
+      readFileSync(savingsPlanMigration, 'utf8').split('do $release$')[0]
+        .replace('if current_plan.next_due_on <= reporting_today then', 'if false then'),
+      `create or replace function public.lock_savings_contribution_plan_goal(p_household_id uuid, p_goal_id uuid)
+        returns public.savings_goals language plpgsql security definer set search_path = '' as $$
+          begin return null; end;
+        $$`,
+      'grant update (amount_cents) on public.savings_contribution_plans to authenticated',
+      'grant delete on public.savings_contribution_plan_entries to authenticated',
+      'alter table public.savings_contribution_plans disable row level security',
+    ]) {
+      await db.exec('begin');
+      try {
+        await db.exec(drift);
+        assert.deepEqual(await rows(db, releasedSchemaSql), [{ ...expectedSchema, savings_plan_guard: false }], drift);
+      } finally {
+        await db.exec('rollback');
+      }
+    }
+    for (const drift of [
+      "delete from supabase_migrations.schema_migrations where version = '20261225083000'",
+      'drop function public.save_scoped_savings_goal(uuid,uuid,uuid,integer,text,text,bigint,bigint,bigint,date)',
+      'drop function public.delete_scoped_savings_goal(uuid,uuid,uuid,integer)',
+      'revoke execute on function public.save_scoped_savings_goal(uuid,uuid,uuid,integer,text,text,bigint,bigint,bigint,date) from authenticated',
+      'grant execute on function public.save_scoped_savings_goal(uuid,uuid,uuid,integer,text,text,bigint,bigint,bigint,date) to anon',
+      'grant execute on function public.delete_scoped_savings_goal(uuid,uuid,uuid,integer) to public',
+      'grant execute on function public.delete_scoped_savings_goal(uuid,uuid,uuid,integer) to service_role',
+      'grant execute on function public.lock_savings_goal_edit_scope(uuid,uuid) to authenticated',
+      'grant execute on function public.lock_savings_goal_edit_scope(uuid,uuid) to service_role',
+      'alter function public.save_scoped_savings_goal(uuid,uuid,uuid,integer,text,text,bigint,bigint,bigint,date) reset search_path',
+      'alter function public.save_scoped_savings_goal(uuid,uuid,uuid,integer,text,text,bigint,bigint,bigint,date) strict',
+      'alter function public.delete_scoped_savings_goal(uuid,uuid,uuid,integer) security invoker',
+      'alter function public.lock_savings_goal_edit_scope(uuid,uuid) security definer',
+      `create function public.delete_scoped_savings_goal(uuid,uuid,uuid,bigint)
+        returns void language sql as $$ select null::void $$`,
+      `create or replace function public.lock_savings_goal_edit_scope(p_reader_id uuid, p_household_id uuid)
+        returns void language plpgsql set search_path = '' as $$ begin null; end; $$`,
+      `create or replace function public.delete_scoped_savings_goal(
+          p_reader_id uuid, p_household_id uuid, p_goal_id uuid, p_revision integer
+        ) returns void language plpgsql security definer set search_path = '' as $$
+          begin
+            perform public.delete_savings_goal(p_goal_id, p_revision);
+          end;
+        $$`,
+      `drop function public.save_scoped_savings_goal(uuid,uuid,uuid,integer,text,text,bigint,bigint,bigint,date);
+        create function public.save_scoped_savings_goal(
+          p_reader_id uuid, p_household_id uuid, p_goal_id uuid, p_revision integer,
+          p_request_id text, p_name text, p_target_cents bigint, p_saved_cents bigint, p_monthly_cents bigint, p_target_date date
+        ) returns setof record language plpgsql security definer set search_path = '' as $$
+begin
+  perform public.lock_savings_goal_edit_scope(p_reader_id, p_household_id);
+  return query select * from public.save_savings_goal(
+    p_goal_id, p_revision, p_request_id, p_name, p_target_cents, p_saved_cents, p_monthly_cents, p_target_date
+  );
+end;
+$$;
+        revoke all on function public.save_scoped_savings_goal(uuid,uuid,uuid,integer,text,text,bigint,bigint,bigint,date) from public, anon, service_role;
+        grant execute on function public.save_scoped_savings_goal(uuid,uuid,uuid,integer,text,text,bigint,bigint,bigint,date) to authenticated`,
+      `create or replace function public.delete_savings_goal(p_goal_id uuid, p_revision integer)
+        returns void language plpgsql security definer set search_path = '' as $$ begin null; end; $$`,
+      'revoke execute on function public.save_savings_goal(uuid,integer,text,text,bigint,bigint,bigint,date) from authenticated',
+      'grant update (name) on public.savings_goals to authenticated',
+      'alter table public.savings_goals disable row level security',
+    ]) {
+      await db.exec('begin');
+      try {
+        await db.exec(drift);
+        assert.deepEqual(await rows(db, releasedSchemaSql), [{ ...expectedSchema, savings_goal_scope_guard: false }], drift);
+      } finally {
+        await db.exec('rollback');
+      }
+    }
+    for (const drift of [
+      "delete from supabase_migrations.schema_migrations where version = '20261224040000'",
+      `alter function ${importRpcs[0]} strict`,
+      `alter function ${importRpcs[0]} reset search_path`,
+      readFileSync(camtMigration, 'utf8').split('create or replace function public.import_reviewed_bank_statement')[0]
+        .replace('order by (alternative.date is not null)', 'order by (alternative.date is null)'),
+      ...importRpcs.flatMap((rpc) => [
+        `drop function ${rpc}`,
+        `revoke execute on function ${rpc} from authenticated`,
+        `grant execute on function ${rpc} to anon`,
+        `grant execute on function ${rpc} to service_role`,
+        `alter function ${rpc} security definer`,
+      ]),
+      'create function public.import_reviewed_csv_transactions_v3(uuid,text,jsonb) returns boolean language sql as $$ select true $$',
+    ]) {
+      await db.exec('begin');
+      try {
+        await db.exec(drift);
+        assert.deepEqual(await rows(db, releasedSchemaSql), [{ ...expectedSchema, csv_guard: false }], drift);
+      } finally {
+        await db.exec('rollback');
+      }
+    }
+    for (const drift of [
+      "delete from supabase_migrations.schema_migrations where version = '20261224050000'",
+      ...editRpcs.flatMap((rpc) => [
+        `drop function ${rpc}`,
+        `revoke execute on function ${rpc} from authenticated`,
+        `grant execute on function ${rpc} to anon`,
+        `grant execute on function ${rpc} to service_role`,
+        `grant execute on function ${rpc} to public`,
+        `alter function ${rpc} reset search_path`,
+        `alter function ${rpc} ${rpc === reviewedRead ? 'security definer' : 'security invoker'}`,
+        `create function ${rpc.split('(')[0]}(text) returns text language sql as $$ select ''::text $$`,
+      ]),
+      `drop function ${reviewedRead};
+        create function public.read_reviewed_transaction_edit_snapshot(wrong_argument uuid)
+          returns table (transaction jsonb, context jsonb) language sql set search_path = ''
+          as $$ select null::jsonb, null::jsonb $$;
+        revoke all on function ${reviewedRead} from public, anon, authenticated, service_role;
+        grant execute on function ${reviewedRead} to authenticated`,
+      `create or replace function public.read_reviewed_transaction_edit_snapshot(p_transaction_id uuid default null)
+        returns table (transaction jsonb, context jsonb) language sql set search_path = ''
+        as $$ select null::jsonb, null::jsonb $$`,
+    ]) {
+      await db.exec('begin');
+      try {
+        await db.exec(drift);
+        assert.deepEqual(await rows(db, releasedSchemaSql), [{ ...expectedSchema, transaction_edit_guard: false }], drift);
+      } finally {
+        await db.exec('rollback');
+      }
+    }
+    const alteredList = ({ argument = 'p_after_id', output = 'boolean', defaultLimit = '' } = {}) => `
+      drop function ${activityRpc};
+      create function public.list_savings_contribution_activity(
+        p_household_id uuid, ${argument} uuid, p_limit integer${defaultLimit}, p_goal_id uuid${defaultLimit ? ' default null' : ''}
+      ) returns table(id uuid,goal_id uuid,amount_cents bigint,created_at timestamptz,reversed_at timestamptz,can_reverse ${output})
+        language sql stable security definer set search_path = '' as $$
+          select null::uuid, null::uuid, null::bigint, null::timestamptz, null::timestamptz, null::${output}
+        $$;
+      revoke all on function ${activityRpc} from public;
+      grant execute on function ${activityRpc} to authenticated;
+    `;
+    for (const drift of [
+      "delete from supabase_migrations.schema_migrations where version = '20261224060000'",
+      ...correctionRpcs.flatMap((rpc) => [
+        `drop function ${rpc}`,
+        `revoke execute on function ${rpc} from authenticated`,
+        `grant execute on function ${rpc} to anon`,
+        `grant execute on function ${rpc} to service_role`,
+        `grant execute on function ${rpc} to public`,
+        `alter function ${rpc} security invoker`,
+        `alter function ${rpc} set search_path = public`,
+        `create function ${rpc.split('(')[0]}(text) returns text language sql as $$ select ''::text $$`,
+      ]),
+      `alter function ${activityRpc} volatile`,
+      `alter function ${reverseRpc} stable`,
+      alteredList({ argument: 'wrong_argument' }),
+      alteredList({ output: 'text' }),
+      alteredList({ defaultLimit: ' default 100' }),
+    ]) {
+      await db.exec('begin');
+      try {
+        await db.exec(drift);
+        assert.deepEqual(await rows(db, releasedSchemaSql), [{ ...expectedSchema, private_goal_correction_guard: false }], drift);
+      } finally {
+        await db.exec('rollback');
+      }
+    }
+    const alteredBillReader = ({ argument = 'p_household_id', output = 'bigint', defaultValue = '' } = {}) => `
+      drop function ${readBillPayments};
+      create function public.read_reviewed_bill_payment_matches(${argument} uuid${defaultValue})
+        returns table (bill_id uuid, nominal_date date, payment_id uuid, payment_date date, amount_cents ${output},
+          plan_revision timestamptz, occurrence_revision timestamptz, payment_revision timestamptz,
+          review_token text, payment_description text)
+        language sql stable security definer set search_path = '' as $$
+          select null::uuid, null::date, null::uuid, null::date, null::${output},
+            null::timestamptz, null::timestamptz, null::timestamptz, null::text, null::text where false
+        $$;
+      revoke all on function ${readBillPayments} from public, anon, authenticated, service_role;
+      grant execute on function ${readBillPayments} to authenticated;
+    `;
+    const renewalEvidence = 'public.reviewed_bill_payment_evidence(public.recurring_bill_plans,public.recurring_bill_occurrences,public.accounts,public.transactions,date,uuid,text,boolean)';
+    const renewalFunctions = readFileSync(renewalMigration, 'utf8').split('do $release$')[0];
+    for (const drift of [
+      `delete from supabase_migrations.schema_migrations where version = '${previousBillRelease}'`,
+      `delete from supabase_migrations.schema_migrations where version = '${renewalRelease}'`,
+      `grant execute on function ${renewalEvidence} to authenticated`,
+      `alter function ${renewalEvidence} security definer`,
+      `alter function ${renewalEvidence} strict`,
+      `alter function ${renewalEvidence} reset timezone`,
+      'alter function public.retire_reviewed_bill_payment_matches() strict',
+      renewalFunctions.replace('p_nominal_date < (price.value', 'p_nominal_date <= (price.value'),
+      renewalFunctions.replace('other.id <> plan.id and other.classification', 'false and other.classification'),
+      renewalFunctions.replace('plan.id, p_nominal_date, 2) candidate', 'plan.id, p_nominal_date, 1) candidate'),
+      ...[listBillPayments, saveBillPayment].flatMap((rpc) => [
+        `alter function ${rpc} owner to authenticated`,
+        `alter function ${rpc} strict`,
+      ]),
+      `alter function ${saveBillPayment} reset timezone`,
+      renewalFunctions.replace('payment.amount_cents = -expected.cents', 'true'),
+      renewalFunctions.replace('not payment.has_splits', 'true'),
+      renewalFunctions.replace('payment.id = any(saved.evidence_ids)', 'false'),
+      renewalFunctions.replace('source.payee_key = renewal.payee_key', 'true'),
+      renewalFunctions.replace('new.cancellation_effective_date <= greatest', 'new.cancellation_effective_date > greatest'),
+      renewalFunctions.replace('new.subscription_price_history := old.subscription_price_history;', "new.subscription_price_history := '[]';"),
+      'alter function public.record_manual_subscription_price() security definer',
+      'alter function public.record_manual_subscription_price() reset search_path',
+      'grant execute on function public.record_manual_subscription_price() to service_role',
+      'alter table public.recurring_bill_plans disable trigger record_manual_subscription_price',
+      `create or replace trigger record_manual_subscription_price before update on public.recurring_bill_plans
+        for each row execute function public.record_manual_subscription_price()`,
+      `create or replace trigger record_manual_subscription_price before insert or update of amount_cents on public.recurring_bill_plans
+        for each row execute function public.record_manual_subscription_price()`,
+      `create or replace trigger record_manual_subscription_price before insert or update on public.recurring_bill_plans
+        for each row when (false) execute function public.record_manual_subscription_price()`,
+      ...billPaymentRpcs.flatMap((rpc) => [
+        `revoke execute on function ${rpc} from authenticated`,
+        `grant execute on function ${rpc} to anon`,
+        `grant execute on function ${rpc} to service_role`,
+        `grant execute on function ${rpc} to public`,
+        `alter function ${rpc} ${rpc === confirmBillReminders ? 'security definer' : 'security invoker'}`,
+        `alter function ${rpc} set search_path = public`,
+        `create function ${rpc.split('(')[0]}(text) returns text language sql as $$ select ''::text $$`,
+      ]),
+      `alter function ${listBillPayments} volatile`,
+      `alter function ${saveBillPayment} stable`,
+      alteredBillReader({ argument: 'wrong_argument' }),
+      alteredBillReader({ output: 'integer' }),
+      alteredBillReader({ defaultValue: ' default null' }),
+      ...billPaymentRelations.flatMap((relation) => [
+        `alter table ${relation} disable row level security`,
+        `drop policy financial_mfa_gate on ${relation}`,
+        `alter policy financial_mfa_gate on ${relation} to anon`,
+        `alter policy financial_mfa_gate on ${relation} using (true)`,
+        `alter policy financial_mfa_gate on ${relation} with check (true)`,
+        `grant select on ${relation} to public`,
+        `grant insert on ${relation} to authenticated`,
+        `grant update on ${relation} to service_role`,
+      ]),
+      'grant select (bill_id) on public.reviewed_bill_payment_matches to authenticated',
+      'alter table public.accounts disable trigger retire_bill_matches_for_account',
+      'alter table public.accounts disable trigger retire_bill_matches_for_account_deletion',
+      'alter table public.recurring_bill_occurrences disable trigger retire_bill_matches_for_occurrence',
+      'alter table public.recurring_bill_plans disable trigger retire_bill_matches_for_plan',
+      'alter table public.recurring_bill_occurrences disable trigger guard_reviewed_bill_payment_occurrence',
+      'grant execute on function public.retire_reviewed_bill_payment_matches() to authenticated',
+    ]) {
+      await db.exec('begin');
+      try {
+        await db.exec(drift);
+        assert.deepEqual(await rows(db, releasedSchemaSql), [{ ...expectedSchema, private_bill_payment_guard: false }], drift);
+      } finally {
+        await db.exec('rollback');
+      }
+    }
+    const alteredSavedActivityReader = ({ cursorType = 'timestamptz', cursorName = 'p_before_created_at',
+      purchaseType = 'uuid', purchaseName = 'p_before_purchase_id', includePurchase = true,
+      returns = 'public.transactions', defaults = ' default null' } = {}) => {
+      const purchaseSignature = includePurchase ? `${purchaseType},` : '';
+      const purchaseArgument = includePurchase ? `${purchaseName} ${purchaseType}${defaults},` : '';
+      const signature = `public.read_saved_activity_transaction_page_v2(uuid,uuid,uuid,integer,date,${cursorType},${purchaseSignature}uuid)`;
+      return `
+        drop function ${savedActivityPage};
+        create function public.read_saved_activity_transaction_page_v2(
+          p_household_id uuid, p_id uuid, p_revision uuid, p_limit integer,
+          p_before_date date${defaults}, ${cursorName} ${cursorType}${defaults},
+          ${purchaseArgument} p_before_id uuid${defaults}
+        ) returns setof ${returns} language sql stable security invoker set search_path = '' as $$
+          select null::${returns} where false
+        $$;
+        revoke all on function ${signature} from public, anon, authenticated, service_role;
+        grant execute on function ${signature} to authenticated;
+      `;
+    };
+    for (const drift of [
+      `delete from supabase_migrations.schema_migrations where version = '${splitActivityRelease}'`,
+      `delete from supabase_migrations.schema_migrations where version = '${firstActivityRelease}'`,
+      ...[...activityPageRpcs, activityTimestamp, activityPurchase].flatMap((rpc) => [
+        `drop function ${rpc}`,
+        `revoke execute on function ${rpc} from authenticated`,
+        `grant execute on function ${rpc} to anon`,
+        `grant execute on function ${rpc} to service_role`,
+        `grant execute on function ${rpc} to public`,
+        `alter function ${rpc} security definer`,
+        `alter function ${rpc} volatile`,
+        `alter function ${rpc} set search_path = public`,
+        `create function ${rpc.split('(')[0]}(text) returns text language sql as $$ select ''::text $$`,
+      ]),
+      alteredSavedActivityReader({ cursorType: 'timestamp' }),
+      alteredSavedActivityReader({ cursorName: 'p_before_recorded_at' }),
+      alteredSavedActivityReader({ includePurchase: false }),
+      alteredSavedActivityReader({ purchaseType: 'text' }),
+      alteredSavedActivityReader({ purchaseName: 'p_before_parent_id' }),
+      `alter function ${activityPurchase} stable`,
+      `drop function ${activityPurchase};
+        create function ${activityPurchase} returns text language sql immutable security invoker set search_path = '' as $$ select null::text $$;
+        revoke all on function ${activityPurchase} from public, anon, authenticated, service_role;
+        grant execute on function ${activityPurchase} to authenticated;`,
+      alteredSavedActivityReader({ returns: 'text' }),
+      alteredSavedActivityReader({ defaults: '' }),
+      ...['text', 'setof timestamptz'].map((returns) => `
+        drop function ${activityTimestamp};
+        create function ${activityTimestamp} returns ${returns}
+          language sql stable security invoker set search_path = '' as $$ select null::${returns.replace('setof ', '')} $$;
+        revoke all on function ${activityTimestamp} from public, anon, authenticated, service_role;
+        grant execute on function ${activityTimestamp} to authenticated;
+      `),
+    ]) {
+      await db.exec('begin');
+      try {
+        await db.exec(drift);
+        assert.deepEqual(await rows(db, releasedSchemaSql), [{ ...expectedSchema, chronological_activity_guard: false }], drift);
+      } finally {
+        await db.exec('rollback');
+      }
+    }
+    assert.deepEqual(await rows(db, releasedSchemaSql), [expectedSchema]);
+    for (const drift of [
+      `delete from supabase_migrations.schema_migrations where version = '${bridgeRelease}'`,
+      'grant usage on schema mintea_bridge to anon',
+      'grant create on schema mintea_bridge to authenticated',
+      'grant select on mintea_bridge.connections to service_role',
+      'grant update (envelope) on mintea_bridge.connections to authenticated',
+      'alter table mintea_bridge.connections disable row level security',
+      'alter table mintea_bridge.connections drop constraint connections_household_id_owner_id_fkey',
+      'alter table public.profiles disable trigger clear_previous_bridge_household',
+      'alter table public.profiles disable trigger clear_deleted_bridge_profile',
+      'alter function mintea_bridge.drop_old_connection() security invoker',
+      `grant execute on function ${bridgeRpc} to public`,
+      `grant execute on function ${bridgeRpc} to anon`,
+      `grant execute on function ${bridgeRpc} to authenticated`,
+      `revoke execute on function ${bridgeRpc} from service_role`,
+      `alter function ${bridgeRpc} reset search_path`,
+      `alter function ${bridgeRpc} security invoker`,
+      `alter function ${bridgeRpc} stable`,
+      `drop function ${bridgeRpc}`,
+    ]) {
+      await db.exec('begin');
+      try {
+        await db.exec(drift);
+        assert.deepEqual(await rows(db, releasedSchemaSql), [{ ...expectedSchema, private_bridge_guard: false }], drift);
+      } finally {
+        await db.exec('rollback');
+      }
+    }
+    for (const drift of [
+      `delete from supabase_migrations.schema_migrations where version = '${creditRelease}'`,
+      'grant create on schema mintea_credit to authenticated',
+      'grant select on mintea_credit.reviews to service_role',
+      'grant update (reviewed_on) on mintea_credit.reviews to authenticated',
+      'alter table mintea_credit.entries disable row level security',
+      'alter table mintea_credit.reviews alter column reviewed_on set not null',
+      'alter table mintea_credit.reviews alter column revision drop not null',
+      'alter table mintea_credit.reviews alter column revision set default 2',
+      'alter table mintea_credit.reviews drop constraint reviews_revision_check',
+      'grant execute on function mintea_credit.write_review(uuid,text,date) to authenticated',
+      `grant execute on function ${reviewDateRpc} to public`,
+      `grant execute on function ${reviewDateRpc} to service_role`,
+      `revoke execute on function ${reviewDateRpc} from authenticated`,
+      `alter function ${reviewDateRpc} reset search_path`,
+      `alter function ${reviewDateRpc} security invoker`,
+      `drop function ${reviewDateRpc}`,
+      'create function public.set_credit_review_date(uuid,text,date) returns void language sql as $$ select null::void $$',
+    ]) {
+      await db.exec('begin');
+      try {
+        await db.exec(drift);
+        assert.deepEqual(await rows(db, releasedSchemaSql), [{ ...expectedSchema, credit_review_guard: false }], drift);
+      } finally {
+        await db.exec('rollback');
+      }
+    }
+    for (const drift of [
+      `delete from supabase_migrations.schema_migrations where version = '${searchRelease}'`,
+      `delete from supabase_migrations.schema_migrations where version = '${literalSearchRelease}'`,
+      readFileSync('supabase/migrations/20261225060000_find_activity_by_words.sql', 'utf8').split('do $release$')[0],
+      `drop function ${activitySearch}`,
+      `grant execute on function ${activitySearch} to anon`,
+      `grant execute on function ${activitySearch} to public`,
+      `revoke execute on function ${activitySearch} from authenticated`,
+      `alter function ${activitySearch} security definer`,
+      `alter function ${activitySearch} volatile`,
+      `alter function ${activitySearch} strict`,
+      `alter function ${activitySearch} reset search_path`,
+      'create function public.ledger_matches_literal(text) returns boolean language sql as $$ select true $$',
+      `create or replace function public.ledger_matches_literal(p_entry public.transactions, p_search text)
+        returns boolean language sql stable security invoker set search_path = '' as $$
+          select strpos(lower(p_entry.description), p_search) > 0;
+        $$`,
+    ]) {
+      await db.exec('begin');
+      try {
+        await db.exec(drift);
+        assert.deepEqual(await rows(db, releasedSchemaSql), [{ ...expectedSchema, activity_search_guard: false }], drift);
+      } finally {
+        await db.exec('rollback');
+      }
+    }
+    for (const drift of [
+      `delete from supabase_migrations.schema_migrations where version = '20261225081000'`,
+      `grant execute on function public.stage_plaid_exchange(uuid,text,uuid,text,text) to authenticated`,
+      `revoke execute on function public.begin_plaid_exchange(uuid,uuid,text,text,uuid,text) from service_role`,
+      `grant execute on function public.guard_account_deletion_during_plaid_exchange() to anon`,
+      `grant execute on function public.plaid_exchange_scope_is_current(uuid,uuid,text,uuid,text) to service_role`,
+      `grant execute on function mintea_plaid_escrow.review_exchange(uuid) to service_role`,
+      `grant execute on function mintea_plaid_escrow.claim_reviewed_cleanup(uuid,text,text,text) to authenticated`,
+      `grant execute on function mintea_plaid_escrow.finish_reviewed_cleanup(uuid,text,text,text) to anon`,
+      `grant usage on schema mintea_plaid_escrow to service_role`,
+      `grant select on mintea_plaid_escrow.removed_items to authenticated`,
+      `alter table mintea_plaid_escrow.removed_items disable row level security`,
+      `alter table public.plaid_exchange_requests disable row level security`,
+      `grant select (provider_access_token) on public.plaid_exchange_requests to service_role`,
+      `grant select (review_id) on public.plaid_exchange_requests to authenticated`,
+      `grant select (lease_expires_at) on public.plaid_exchange_requests to service_role`,
+      `grant execute on function public.read_plaid_exchange_status(uuid,uuid,text,uuid,text) to authenticated`,
+      `revoke execute on function public.read_plaid_exchange_status(uuid,uuid,text,uuid,text) from service_role`,
+      `alter function public.read_plaid_exchange_status(uuid,uuid,text,uuid,text) volatile`,
+      `grant execute on function public.review_saved_plaid_exchange(uuid,uuid,text,uuid,text) to authenticated`,
+      `grant execute on function public.finish_saved_plaid_exchange(uuid,uuid,text,uuid,text,text,text) to anon`,
+      `revoke execute on function public.finish_saved_plaid_exchange(uuid,uuid,text,uuid,text,text,text) from service_role`,
+      `grant execute on function mintea_plaid_escrow.lock_saved_exchange_candidate(uuid,uuid,text,uuid) to service_role`,
+      `alter function mintea_plaid_escrow.saved_exchange_selector(uuid,timestamptz) called on null input`,
+      `grant select (selector_digest) on mintea_plaid_escrow.saved_exchange_confirmations to authenticated`,
+      `alter table mintea_plaid_escrow.saved_exchange_confirmations disable row level security`,
+      `drop table mintea_plaid_escrow.saved_exchange_confirmations`,
+      `alter table public.plaid_exchange_requests alter column membership_token set default gen_random_uuid()`,
+      `alter table public.plaid_exchange_requests alter column staged_at set default now()`,
+      `alter table public.plaid_exchange_requests alter column legacy_closed_at set default now()`,
+      `alter table public.plaid_exchange_requests drop column legacy_closed_at`,
+      `alter table public.plaid_exchange_requests drop constraint plaid_exchange_receipt_origin`,
+      `grant update (closed_at) on public.plaid_exchange_requests to service_role`,
+      `alter table public.plaid_exchange_requests drop constraint plaid_exchange_cleanup_reservation`,
+      `alter table public.plaid_exchange_requests alter column review_id drop not null`,
+      `alter table public.plaid_items disable trigger plaid_item_wait_for_escrow_cleanup`,
+      `alter table public.plaid_items disable trigger plaid_item_keep_retirement_fence`,
+      `alter table public.account_deletion_requests disable trigger account_deletion_wait_for_plaid_exchange`,
+      `alter table auth.users disable trigger auth_user_wait_for_plaid_exchange`,
+      `alter table public.households disable trigger household_wait_for_plaid_exchange`,
+      `alter table public.plaid_exchange_requests disable trigger plaid_exchange_review_changed`,
+      `drop index public.plaid_exchange_staged_item`,
+      `drop index public.plaid_exchange_staged_item; create unique index plaid_exchange_staged_item on public.plaid_exchange_requests (environment, provider_item_id) where provider_access_token is null`,
+      `create function public.close_plaid_exchange(uuid,text,uuid,boolean) returns boolean language sql as $$ select true $$`,
+      `create function public.attach_plaid_exchange(uuid) returns boolean language sql as $$ select true $$`,
+      `alter function public.begin_plaid_exchange(uuid,uuid,text,text,uuid,text) security invoker`,
+      `alter function public.record_plaid_disconnect_provider(uuid,uuid,uuid,uuid) strict`,
+      `alter function public.record_account_deletion_disconnect(uuid,uuid) reset search_path`,
+      `revoke execute on function public.preview_family_exit(uuid) from authenticated`,
+      `grant execute on function public.preview_account_deletion(uuid) to authenticated`,
+      `create or replace function mintea_plaid_escrow.has_open_exchange(p_owner_id uuid, p_household_id uuid, p_whole_household boolean) returns boolean language sql set search_path = '' as $$ select false $$`,
+    ]) {
+      await db.exec('begin');
+      try {
+        await db.exec(drift);
+        assert.deepEqual(await rows(db, releasedSchemaSql), [{ ...expectedSchema, plaid_exchange_guard: false }], drift);
+      } finally {
+        await db.exec('rollback');
+      }
+    }
+    const finalChargeBody = readFileSync(finalChargeMigration, 'utf8')
+      .match(/create function public\.save_reviewed_final_bill_charge[\s\S]+?\$\$;/)[0]
+      .replace('create function', 'create or replace function');
+    const staleCheck = 'subscription.updated_at is distinct from p_plan_revision';
+    const exactRetryCheck = 'previous.payload_digest is distinct from payload';
+    for (const guard of [staleCheck, exactRetryCheck]) assert.ok(finalChargeBody.includes(guard), guard);
+    for (const drift of [
+      `delete from supabase_migrations.schema_migrations where version = '${finalChargeRelease}'`,
+      `drop function ${finalChargeRpc}`,
+      `revoke execute on function ${finalChargeRpc} from authenticated`,
+      `grant execute on function ${finalChargeRpc} to public`,
+      `grant execute on function ${finalChargeRpc} to anon`,
+      `grant execute on function ${finalChargeRpc} to service_role`,
+      `alter function ${finalChargeRpc} security invoker`,
+      `alter function ${finalChargeRpc} reset search_path`,
+      `alter function ${finalChargeRpc} strict`,
+      `alter table ${finalChargeReceipt} disable row level security`,
+      `drop policy financial_mfa_gate on ${finalChargeReceipt}`,
+      `alter policy financial_mfa_gate on ${finalChargeReceipt} to anon`,
+      `alter policy financial_mfa_gate on ${finalChargeReceipt} using ((select public.financial_mfa_authorized()) or true)`,
+      `alter policy financial_mfa_gate on ${finalChargeReceipt} with check (true)`,
+      `grant select (request_id) on ${finalChargeReceipt} to authenticated`,
+      `grant insert on ${finalChargeReceipt} to anon`,
+      `grant update on ${finalChargeReceipt} to service_role`,
+      `create policy qa_final_charge_receipt on ${finalChargeReceipt} for select to authenticated using (true)`,
+      'drop index public.reviewed_final_bill_charge_one_live_bill',
+      finalChargeBody.replace(staleCheck, 'false'),
+      finalChargeBody.replace(exactRetryCheck, 'false'),
+    ]) {
+      await db.exec('begin');
+      try {
+        await db.exec(drift);
+        assert.deepEqual(await rows(db, releasedSchemaSql), [{ ...expectedSchema, final_bill_charge_guard: false }], drift);
+        assert.deepEqual(await rows(db, ledgerReadySql), [], drift);
+      } finally {
+        await db.exec('rollback');
+      }
+    }
+    const matcher = readFileSync(appleCardMigration, 'utf8').split('do $release$')[0];
+    const matchingFormats = "manual_account and p_format in ('ofx', 'qfx', 'apple-card')";
+    const statementBodyChanges = [
+      ["'qfx', 'camt', 'apple-card'", "'qfx', 'apple-card'"],
+      ["'qfx', 'camt', 'apple-card'", "'qfx', 'camt'"],
+      ["destination.type <> 'depository'", 'false'],
+      ["p_format in ('camt', 'apple-card') and destination.plaid_item_id", "p_format = 'camt' and destination.plaid_item_id"],
+      ["p_format in ('camt', 'apple-card') or match_manual_occurrences", "p_format = 'camt' or match_manual_occurrences"],
+      ["destination.type is distinct from 'credit'", 'false'],
+      ['destination.owner_user_id is distinct from p_reader_id', 'false'],
+      ["destination.currency is distinct from 'USD'", 'false'],
+      ["p_currency is distinct from 'USD'", 'false'],
+      [matchingFormats, "manual_account and p_format in ('ofx', 'qfx')"],
+      [matchingFormats, `${matchingFormats} or p_format = 'apple-card'`],
+      ['coalesce(manual_match_strength[current_line], strength)', 'strength'],
+      ['not match_manual_occurrences or signal.strength not in (6, 9)', 'true'],
+      ['nullif(row.transaction_date::date, row.date)', 'null::date'],
+      ['incoming.purchase_date in (holds.date, holds.authorized_date)', 'false'],
+      ['(3, p.authorization_date, p.original_key)', '(3, null::date, p.original_key)'],
+      ['(4, p.authorization_date, p.payee_key)', '(4, null::date, p.payee_key)'],
+      ['when match_manual_occurrences then 1 else 2 end', 'when match_manual_occurrences then 2 else 2 end'],
+    ];
+    for (const drift of [
+      `delete from supabase_migrations.schema_migrations where version = '${statementRelease}'`,
+      `delete from supabase_migrations.schema_migrations where version = '${assignmentRelease}'`,
+      `delete from supabase_migrations.schema_migrations where version = '${appleCardRelease}'`,
+      `delete from supabase_migrations.schema_migrations where version = '${lateCardRelease}'`,
+      `delete from supabase_migrations.schema_migrations where version = '${walletPaymentRelease}'`,
+      'alter table public.categories disable trigger seed_card_credits',
+      'grant execute on function mintea_statement_import.seed_card_credits() to authenticated',
+      `alter function ${walletRpc} security definer`,
+      `grant execute on function ${walletRpc} to anon`,
+      `drop function ${walletRpc}`,
+      'alter table mintea_statement_import.overlap_undo_audiences disable row level security',
+      'grant select (audience_stamp) on mintea_statement_import.overlap_undo_audiences to authenticated',
+      'grant delete on mintea_statement_import.overlap_undo_audiences to service_role',
+      'create policy accidental_reader on mintea_statement_import.overlap_undo_audiences for select using (true)',
+      'grant execute on function mintea_statement_import.transaction_overlap_candidates(uuid,uuid,text,date,date) to authenticated',
+      'grant execute on function mintea_statement_import.undo_ledger_bulk_change_existing(uuid) to authenticated',
+      'alter function public.undo_ledger_bulk_change(uuid) security invoker',
+      'grant execute on function public.read_csv_transaction_overlaps(uuid,date,date) to anon',
+      'alter function public.read_csv_transaction_overlaps(uuid,date,date) reset search_path',
+      'revoke execute on function public.hide_reviewed_csv_transaction_overlap(uuid,date,date,uuid,timestamptz,uuid,timestamptz,text,text) from authenticated',
+      `grant execute on function mintea_statement_import.card_credit_overlap_candidates(uuid,uuid,text,date,date) to authenticated`,
+      `alter function mintea_statement_import.card_credit_overlap_candidates(uuid,uuid,text,date,date) strict`,
+      `alter function mintea_statement_import.card_credit_overlap_candidates(uuid,uuid,text,date,date) security definer`,
+      `create function mintea_statement_import.card_credit_overlap_candidates(uuid) returns boolean language sql as $$ select true $$`,
+      `alter function public.csv_purchase_overlap_candidates(uuid,uuid,text,date,date) reset search_path`,
+      `grant execute on function public.csv_purchase_overlap_candidates(uuid,uuid,text,date,date) to service_role`,
+      `alter function public.csv_purchase_overlap_evidence(date,date,boolean,date,date,boolean) volatile`,
+      `grant execute on function public.read_csv_purchase_overlaps(uuid,date,date) to anon`,
+      `alter function public.read_csv_purchase_overlaps(uuid,date,date) security invoker`,
+      `revoke execute on function public.hide_reviewed_csv_purchase_overlap(uuid,date,date,uuid,timestamptz,uuid,timestamptz) from authenticated`,
+      `alter function public.hide_reviewed_csv_purchase_overlap(uuid,date,date,uuid,timestamptz,uuid,timestamptz) stable`,
+      `create or replace function public.csv_purchase_overlap_evidence(p_first_date date, p_first_authorized date, p_first_bank boolean, p_second_date date, p_second_authorized date, p_second_bank boolean) returns text language sql immutable set search_path = '' as $$ select 'same-date'::text $$`,
+      `delete from supabase_migrations.schema_migrations where version = '20261225080000'`,
+      `alter function ${statementRpc} strict`,
+      `delete from supabase_migrations.schema_migrations where version = '${occurrenceRelease}'`,
+      readFileSync(assignmentMigration, 'utf8').split('do $release$')[0],
+      readFileSync(occurrenceMigration, 'utf8').split('do $release$')[0],
+      readFileSync(camtMigration, 'utf8').split('do $release$')[0],
+      'alter table mintea_statement_import.receipts disable row level security',
+      'grant update (inserted_lines) on mintea_statement_import.receipts to authenticated',
+      'drop policy statement_receipts_insert on mintea_statement_import.receipts',
+      'revoke execute on function mintea_statement_import.payee_key(text) from authenticated',
+      'grant execute on function mintea_statement_import.payee_key(text) to anon',
+      'alter function mintea_statement_import.payee_key(text) security definer',
+      'alter function mintea_statement_import.payee_key(text) reset search_path',
+      'alter function mintea_statement_import.payee_key(text) volatile',
+      'drop function mintea_statement_import.payee_key(text)',
+      `grant execute on function ${statementRpc} to anon`,
+      `alter function ${statementRpc} reset search_path`,
+      `alter function ${statementRpc} security definer`,
+      `drop function ${statementRpc}`,
+    ]) {
+      await db.exec('begin');
+      try {
+        await db.exec(drift);
+        assert.deepEqual(await rows(db, releasedSchemaSql), [{ ...expectedSchema, statement_import_guard: false }], drift);
+      } finally {
+        await db.exec('rollback');
+      }
+    }
+    for (const [original, replacement] of statementBodyChanges) {
+      assert.ok(matcher.includes(original), original);
+      await db.exec('begin');
+      try {
+        await db.exec(matcher.replace(original, replacement));
+        assert.deepEqual(await rows(db, releasedSchemaSql), [{ ...expectedSchema, statement_import_guard: false }], original);
+        assert.deepEqual(await rows(db, ledgerReadySql), [], original);
+      } finally {
+        await db.exec('rollback');
+      }
+    }
+    for (const drift of [
+      "delete from supabase_migrations.schema_migrations where version = '20261225081500'",
+      'drop function public.verify_balance_history_export(uuid,uuid,uuid,timestamptz,boolean)',
+      'revoke execute on function public.verify_balance_history_export(uuid,uuid,uuid,timestamptz,boolean) from authenticated',
+      'grant execute on function public.verify_balance_history_export(uuid,uuid,uuid,timestamptz,boolean) to public',
+      'grant execute on function public.verify_balance_history_export(uuid,uuid,uuid,timestamptz,boolean) to anon',
+      'grant execute on function public.verify_balance_history_export(uuid,uuid,uuid,timestamptz,boolean) to service_role',
+      'alter function public.verify_balance_history_export(uuid,uuid,uuid,timestamptz,boolean) security definer',
+      'alter function public.verify_balance_history_export(uuid,uuid,uuid,timestamptz,boolean) volatile',
+      'alter function public.verify_balance_history_export(uuid,uuid,uuid,timestamptz,boolean) strict',
+      'alter function public.verify_balance_history_export(uuid,uuid,uuid,timestamptz,boolean) reset search_path',
+      `create function public.verify_balance_history_export(uuid,uuid,uuid,timestamptz)
+        returns jsonb language sql as $$ select '[]'::jsonb $$`,
+      `create or replace function public.verify_balance_history_export(
+          p_reader_id uuid, p_household_id uuid, p_account_id uuid, p_expected_updated_at timestamptz, p_is_asset boolean
+        ) returns jsonb language sql stable security invoker set search_path = '' as $$ select '[]'::jsonb $$`,
+      'alter table public.profiles disable row level security',
+      'alter table public.accounts disable row level security',
+      'alter table public.account_balances disable row level security',
+      'alter policy accounts_read on public.accounts using (true)',
+      `alter policy accounts_read on public.accounts using (
+        household_id in (select public.current_household_ids())
+          and (visibility = 'Family' or owner_user_id = (select auth.uid()))
+      )`,
+      'alter policy account_balances_rw on public.account_balances using (true)',
+      'drop policy financial_mfa_gate on public.profiles',
+      'alter policy financial_mfa_gate on public.account_balances using ((select public.financial_mfa_authorized()) or true)',
+      'create policy balance_export_drift on public.accounts for select to authenticated using (true)',
+      'alter role authenticated bypassrls',
+      'revoke select on public.account_balances from authenticated',
+      'alter table public.account_balances alter column balance_cents drop not null',
+      'alter table public.account_balances disable trigger account_balances_stamp_currency',
+    ]) {
+      await db.exec('begin');
+      try {
+        await db.exec(drift);
+        assert.deepEqual(await rows(db, releasedSchemaSql), [{ ...expectedSchema, balance_history_export_guard: false }], drift);
+      } finally {
+        await db.exec('rollback');
+      }
+    }
+    for (const drift of [
+      `grant execute on function ${beginBalanceObservationRpc} to anon`,
+      `revoke execute on function ${beginBalanceObservationRpc} from service_role`,
+      `alter function ${beginBalanceObservationRpc} strict`,
+      `create function public.begin_plaid_balance_observation(uuid,uuid)
+        returns timestamptz language sql as $$ select now() $$`,
+      `do $drift$ begin
+        execute replace(pg_get_functiondef('${beginBalanceObservationRpc}'::regprocedure),
+          'balance_health_started_at = began,', 'balance_health_started_at = null,');
+      end; $drift$`,
+      `grant execute on function ${realtimeBalanceObservationRpc} to authenticated`,
+      `grant execute on function ${balanceObservationRpc} to public`,
+      `revoke execute on function ${realtimeBalanceObservationRpc} from service_role`,
+      `alter function ${realtimeBalanceObservationRpc} security invoker`,
+      `alter function ${balanceObservationRpc} set search_path to public`,
+      `alter function ${realtimeBalanceObservationRpc} strict`,
+      `create function public.apply_plaid_realtime_balance_observation(uuid,uuid,timestamptz,jsonb,boolean)
+        returns boolean language sql as $$ select false $$`,
+      `do $drift$ begin
+        execute replace(pg_get_functiondef('${realtimeBalanceObservationRpc}'::regprocedure),
+          'p_accounts jsonb)', 'p_accounts jsonb DEFAULT ''[]''::jsonb)');
+      end; $drift$`,
+      `do $drift$ begin
+        execute replace(pg_get_functiondef('${realtimeBalanceObservationRpc}'::regprocedure),
+          'return query select receipt.applied, receipt.accounts_updated, expected;',
+          'return query select receipt.applied, receipt.accounts_updated, 0;');
+      end; $drift$`,
+      `do $drift$ begin
+        execute replace(pg_get_functiondef('${balanceObservationRpc}'::regprocedure),
+          'last_balance_observation_expected_count = case when p_realtime then expected end,',
+          'last_balance_observation_expected_count = null,');
+      end; $drift$`,
+      `do $drift$ begin
+        execute replace(pg_get_functiondef('${balanceObservationRpc}'::regprocedure),
+          'then null else target.cached_balance_error_code end', 'then null else null end');
+      end; $drift$`,
+      `create function public.finish_plaid_setup(uuid,uuid,uuid,jsonb,text,text,text)
+        returns boolean language sql as $$ select true $$`,
+      `grant execute on function ${finishPlaidSetupRpc} to authenticated`,
+      `revoke execute on function ${finishPlaidSetupRpc} from service_role`,
+      `alter function ${finishPlaidSetupRpc} security invoker`,
+      `do $drift$ begin
+        execute replace(pg_get_functiondef('${finishPlaidSetupRpc}'::regprocedure),
+          'error_message = case when setup_coverage_restored then null else i.error_message end',
+          'error_message = null');
+      end; $drift$`,
+      `grant execute on function ${visibleBankConnectionsRpc} to public`,
+      `revoke execute on function ${visibleBankConnectionsRpc} from authenticated`,
+      `grant execute on function ${visibleBankConnectionsRpc} to authenticated with grant option`,
+      `alter function ${visibleBankConnectionsRpc} security invoker`,
+      `alter function ${visibleBankConnectionsRpc} volatile`,
+      `create function public.get_visible_bank_connections(uuid) returns boolean language sql as $$ select false $$`,
+      `do $drift$ begin
+        execute replace(pg_get_functiondef('${visibleBankConnectionsRpc}'::regprocedure),
+          'coalesce(item.realtime_balance_error_code, item.cached_balance_error_code)',
+          'coalesce(item.cached_balance_error_code, item.realtime_balance_error_code)');
+      end; $drift$`,
+      'alter table public.plaid_items alter column last_balance_observation_expected_count set default 0',
+      'alter table public.plaid_items alter column last_balance_observation_expected_count type bigint',
+      `do $drift$ declare check_name text; begin
+        select conname into strict check_name from pg_constraint
+          where conrelid = 'public.plaid_items'::regclass and contype = 'c'
+            and pg_get_constraintdef(oid) like '%last_balance_observation_expected_count%';
+        execute format('alter table public.plaid_items drop constraint %I', check_name);
+      end; $drift$`,
+      'alter table public.plaid_items disable row level security',
+      'alter table public.plaid_items alter column balance_health_started_at set default now()',
+      'alter table public.plaid_items alter column balance_health_started_at type text',
+      'alter table public.plaid_items alter column balance_observation_invalid_through set default now()',
+      'alter table public.plaid_items alter column balance_observation_invalid_through type text',
+      'grant insert (balance_observation_invalid_through) on public.plaid_items to anon',
+      'grant update (balance_observation_invalid_through) on public.plaid_items to authenticated',
+      'grant insert (balance_health_started_at) on public.plaid_items to anon',
+      'grant update (balance_health_started_at) on public.plaid_items to authenticated',
+      `delete from supabase_migrations.schema_migrations where version = '${balanceCoverageRelease}'`,
+      `delete from supabase_migrations.schema_migrations where version = '${coverageLossRelease}'`,
+      ...['cached_balance_error_code', 'realtime_balance_error_code'].flatMap((column) => [
+        `alter table public.plaid_items alter column ${column} set default 'ITEM_NOT_SUPPORTED'`,
+        `alter table public.plaid_items alter column ${column} type varchar`,
+        `grant insert (${column}) on public.plaid_items to anon`,
+        `grant update (${column}) on public.plaid_items to authenticated`,
+        `alter table public.plaid_items drop constraint plaid_items_${column}_check`,
+        `alter table public.plaid_items drop constraint plaid_items_${column}_check,
+          add check (${column} in ('ITEM_NOT_SUPPORTED', 'INSTITUTION_NO_LONGER_SUPPORTED', 'OTHER'))`,
+        `alter table public.plaid_items drop constraint plaid_items_${column}_check,
+          add check (${column} in ('ITEM_NOT_SUPPORTED ', 'INSTITUTION_NO_LONGER_SUPPORTED'))`,
+        `alter table public.plaid_items drop constraint plaid_items_${column}_check,
+          add check (${column} in ('ITEM_NOT_SUPPORTED', 'INSTITUTION_NO_LONGER_SUPPORTED')) not valid`,
+      ]),
+    ]) {
+      await db.exec('begin');
+      try {
+        await db.exec(drift);
+        assert.deepEqual(await rows(db, releasedSchemaSql), [{ ...expectedSchema, balance_coverage_guard: false }], drift);
+      } finally {
+        await db.exec('rollback');
+      }
+    }
+    const captureReceipts = 'public.manual_transaction_requests';
+    const moveAuthorizationPair = 'manual_transaction_requests_move_authorization_pair';
+    for (const drift of [
+      ...[moveRelease, boundedMovePatch, moveGenerationPatch, versionedMovePatch].map((step) =>
+        `delete from supabase_migrations.schema_migrations where version = '${step}'`),
+      'create table public.retired_manual_transaction_moves (request_id uuid)',
+      `create function public.settle_manual_transaction_move(${moveArgs},boolean) returns text language sql as $$ select 'retired'::text $$`,
+      `alter table ${captureReceipts} disable row level security`,
+      `alter table ${captureReceipts} force row level security`,
+      `drop policy financial_mfa_gate on ${captureReceipts}`,
+      `alter policy financial_mfa_gate on ${captureReceipts} to anon`,
+      `alter policy financial_mfa_gate on ${captureReceipts} using ((select public.financial_mfa_authorized()) or true)`,
+      `alter policy financial_mfa_gate on ${captureReceipts} with check (true)`,
+      `alter table ${captureReceipts} drop constraint manual_transaction_requests_pkey`,
+      `alter table ${captureReceipts} drop constraint ${moveAuthorizationPair}`,
+      `alter table ${captureReceipts} drop constraint ${moveAuthorizationPair},
+        add constraint ${moveAuthorizationPair} check (true)`,
+      `alter table ${captureReceipts} drop constraint ${moveAuthorizationPair},
+        add constraint ${moveAuthorizationPair} check ((pending_move_review is null) = (pending_move_expires_at is null)) not valid`,
+      `alter table ${captureReceipts} drop column pending_move_review`,
+      `alter table ${captureReceipts} alter column pending_move_expires_at type timestamp`,
+      `alter table ${captureReceipts} alter column pending_move_expires_at set default now()`,
+      ...['public', 'anon', 'authenticated'].flatMap((role) => [
+        `grant select on table ${captureReceipts} to ${role}`,
+        `grant update (pending_move_review) on table ${captureReceipts} to ${role}`,
+      ]),
+      ...['public', 'anon', 'authenticated', 'service_role'].map((role) => `grant execute on function ${processMoveRpc} to ${role}`),
+      `alter table ${captureReceipts} alter column move_review_generation set default 1`,
+      `alter table ${captureReceipts} alter column move_review_generation drop not null`,
+      `alter function ${previewMoveRpc} volatile`,
+      `alter function ${previewMoveRpc} security invoker`,
+      `create function public.prepare_manual_transaction_move(${moveReviewArgs}) returns uuid language sql as $$ select null::uuid $$`,
+      ...[previewMoveRpc, prepareMoveRpc, checkMoveRpc, legacyMoveRpc, writeMoveRpc].flatMap((rpc) => [
+        `alter function ${rpc} owner to authenticated`,
+        `revoke execute on function ${rpc} from authenticated`,
+        `grant execute on function ${rpc} to authenticated with grant option`,
+        `grant execute on function ${rpc} to service_role`,
+        `grant execute on function ${rpc} to anon`,
+        `grant execute on function ${rpc} to public`,
+      ]),
+      'create function public.prepare_manual_transaction_move(uuid) returns uuid language sql as $$ select null::uuid $$',
+      ...[prepareMoveRpc, checkMoveRpc, legacyMoveRpc, writeMoveRpc, processMoveRpc].flatMap((rpc) => [
+        `alter function ${rpc} security invoker`,
+        `alter function ${rpc} stable`,
+        `alter function ${rpc} strict`,
+        `alter function ${rpc} reset search_path`,
+        `do $drift$
+          declare definition text := pg_get_functiondef('${rpc}'::regprocedure);
+          begin
+            execute overlay(definition placing '$function$' || chr(10) || '-- Changed body'
+              from strpos(definition, '$function$') for length('$function$'));
+          end;
+        $drift$`,
+      ]),
+      `create role mintea_move_unprivileged nologin; alter function ${processMoveRpc} owner to mintea_move_unprivileged`,
+      `alter function ${processMoveRpc} set timezone = 'America/New_York'`,
+    ]) {
+      await db.exec('begin');
+      try {
+        await db.exec(drift);
+        assert.deepEqual(await rows(db, releasedSchemaSql), [{ ...expectedSchema, transaction_move_check_guard: false }], drift);
+        assert.deepEqual(await rows(db, ledgerReadySql), [], drift);
+      } finally {
+        await db.exec('rollback');
+      }
+    }
+    const staffShift = 'public.assisted_bill_staff_shift(boolean)';
+    const staffAction = 'public.assisted_bill_staff_case(uuid,integer,uuid,text,jsonb)';
+    const contact = 'bill_concierge.assignment_contact_recorded(bill_concierge.cases)';
+    const staffView = 'bill_concierge.staff_view(bill_concierge.cases)';
+    const activate = 'public.activate_automated_savings(uuid,uuid,uuid,integer,boolean)';
+    const resolveLocal = 'public.assisted_bill_resolve_local(uuid,integer,uuid,text,date,text)';
+    const resolveLegacy = 'public.assisted_bill_resolve(uuid,integer,uuid,text,date)';
+    // An owner may rely on an inherited grant when calling the new resolver.
+    await db.exec('begin');
+    try {
+      await db.exec(`
+        create role mintea_legacy_resolver nologin;
+        grant usage on schema public to mintea_legacy_resolver;
+        grant authenticated to mintea_legacy_resolver;
+        alter function ${resolveLegacy} owner to mintea_legacy_resolver;
+      `);
+      assert.deepEqual(await rows(db, releasedSchemaSql), [expectedSchema]);
+    } finally {
+      await db.exec('rollback');
+    }
+    for (const drift of [
+      "delete from supabase_migrations.schema_migrations where version = '20261225170000'",
+      "delete from supabase_migrations.schema_migrations where version = '20261225171000'",
+      `delete from supabase_migrations.schema_migrations where version = '${confirmationRelease}'`,
+      `grant execute on function ${resolveLocal} to anon`,
+      `alter function ${resolveLocal} security invoker`,
+      `revoke execute on function ${resolveLegacy} from authenticated`,
+      `create role mintea_legacy_resolver nologin;
+        grant usage on schema public to mintea_legacy_resolver;
+        alter function ${resolveLegacy} owner to mintea_legacy_resolver`,
+      `create role mintea_local_resolver nologin;
+        grant usage on schema public, bill_concierge to mintea_local_resolver;
+        alter function ${resolveLocal} owner to mintea_local_resolver`,
+      'alter function public.is_valid_reporting_timezone(text) set search_path = public',
+      `create or replace function public.is_valid_reporting_timezone(p_timezone text)
+        returns boolean language sql stable security definer set search_path = pg_catalog as $$ select true $$`,
+      readFileSync(confirmationMigration, 'utf8').split('do $release$')[0]
+        .replace('create function public.assisted_bill_resolve_local', 'create or replace function public.assisted_bill_resolve_local')
+        .replace('p_confirmation_date date default null', "p_confirmation_date date default '2000-01-01'::date"),
+      'alter table bill_concierge.events alter column occurred_at set default statement_timestamp()',
+      `create or replace function bill_concierge.record_event(
+        c bill_concierge.cases, actor uuid, request_id uuid, event_action text, event_details jsonb)
+        returns uuid language sql volatile set search_path = '' as $$
+          insert into bill_concierge.events (case_id, revision, actor_id, request_id, action, details, occurred_at)
+            values (c.id, c.revision, actor, request_id, event_action, event_details, statement_timestamp())
+            returning case_id;
+        $$`,
+      `alter function ${staffShift} security invoker`,
+      `alter function ${staffAction} set search_path = public`,
+      readFileSync(deskMigration, 'utf8').split('do $release$')[0]
+        .replace('create function bill_concierge.assignment_contact_recorded', 'create or replace function bill_concierge.assignment_contact_recorded')
+        .replace('p_result jsonb default null', "p_result jsonb default '{}'::jsonb"),
+      'revoke execute on function public.assisted_bill_request(uuid) from authenticated',
+      'alter function public.assisted_bill_request(uuid) volatile',
+      `create or replace function public.automated_savings_bindings_ready(
+        p_household_id uuid, p_user_id uuid, p_source_id uuid, p_destination_id uuid,
+        p_provider text, p_source_generation uuid, p_destination_generation uuid, p_now timestamptz)
+        returns boolean language sql stable set search_path = '' as $$ select false $$`,
+      'grant execute on function public.automated_savings_bindings_ready(uuid,uuid,uuid,uuid,text,uuid,uuid,timestamptz) to authenticated',
+      `alter function ${activate} stable`,
+      `revoke execute on function ${activate} from authenticated`,
+      `grant execute on function ${contact} to authenticated`,
+      `grant execute on function ${staffView} to service_role`,
+      `grant execute on function ${staffShift} to anon`,
+      `grant execute on function ${staffAction} to authenticated with grant option`,
+      `alter function ${contact} security definer`,
+      'create function public.activate_automated_savings() returns boolean language sql as $$ select false $$',
+      `create or replace function bill_concierge.assignment_contact_recorded(c bill_concierge.cases)
+        returns boolean language sql stable set search_path = '' as $$ select true $$`,
+      readFileSync(activationMigration, 'utf8').split('do $release$')[0].replace('clock_timestamp()', 'statement_timestamp()'),
+      readFileSync(deskMigration, 'utf8').split('do $release$')[0]
+        .replace('create function bill_concierge.assignment_contact_recorded', 'create or replace function bill_concierge.assignment_contact_recorded')
+        .replace('and not bill_concierge.assignment_contact_recorded(c)', 'and false'),
+    ]) {
+      await db.exec('begin');
+      try {
+        await db.exec(drift);
+        assert.deepEqual(await rows(db, releasedSchemaSql), [{ ...expectedSchema, service_consent_guard: false }], drift);
+        assert.deepEqual(await rows(db, ledgerReadySql), [], drift);
+      } finally {
+        await db.exec('rollback');
+      }
+    }
+    const receiptFunctions = readFileSync(receiptUploadMigration, 'utf8').split('do $release$')[0];
+    for (const drift of [
+      "delete from supabase_migrations.schema_migrations where version = '20261225165000'",
+      `drop function ${receiptUploadRpc}`,
+      `revoke execute on function ${receiptUploadRpc} from service_role`,
+      ...['public', 'anon', 'authenticated'].map((role) => `grant execute on function ${receiptUploadRpc} to ${role}`),
+      `grant execute on function ${receiptUploadRpc} to service_role with grant option`,
+      `alter function ${receiptUploadRpc} security invoker`,
+      `alter function ${receiptUploadRpc} set search_path = public`,
+      `alter function ${receiptUploadRpc} set timezone = 'UTC'`,
+      receiptFunctions.replace("'MTR01'", "'40001'"),
+      receiptFunctions.replace(' and claimed.receipt_id is null', ''),
+      `create function public.reserve_transaction_receipt_upload_v2(uuid)
+        returns uuid language sql as $$ select null::uuid $$`,
+      'alter table public.transaction_receipts disable trigger transaction_receipts_retire_upload_request',
+      `create or replace trigger transaction_receipts_retire_upload_request after delete on public.transaction_receipts
+        for each row when (false) execute function public.retire_receipt_upload_request()`,
+      `create or replace function public.retire_receipt_upload_request()
+        returns trigger language plpgsql security definer set search_path = '' as $$ begin return null; end; $$`,
+    ]) {
+      await db.exec('begin');
+      try {
+        await db.exec(drift);
+        assert.deepEqual(await rows(db, releasedSchemaSql), [{ ...expectedSchema, receipt_upload_guard: false }], drift);
+      } finally {
+        await db.exec('rollback');
+      }
+    }
+    await db.exec(`
+      create schema storage;
+      create table storage.buckets (id text primary key, public boolean not null);
+      create table storage.objects (bucket_id text not null, name text not null);
+      insert into storage.buckets values ('transaction-receipts', false);
+    `);
+    const [{ id: purchase }] = await rows(db, `
+      insert into public.transactions (household_id, account_id, date, amount_cents, description)
+      values ($1,$2,'2026-12-20',-100,'Synthetic receipt purchase') returning id
+    `, [home, cash]);
+    const request = '03db0000-0000-4000-8000-000000000042';
+    const reserveReceipt = (digest = 'a'.repeat(64)) => rows(db,
+      "select * from public.reserve_transaction_receipt_upload_v2($1,$2,$3,'image/png',25,$4,$5)",
+      [owner, home, purchase, request, digest]);
+    await asUser(db, owner, () => assert.rejects(reserveReceipt(), { code: '42501' }));
+    const asService = async (action) => {
+      await db.exec('set role service_role');
+      try { return await action(); } finally { await db.exec('reset role'); }
+    };
+    const [{ receipt_id: receipt, phase }] = await asService(reserveReceipt);
+    assert.equal(phase, 'reserved');
+    await assert.rejects(asService(() => reserveReceipt('b'.repeat(64))), { code: '40001' });
+    await db.query('update public.receipt_upload_requests set sha256 = null where request_id = $1', [request]);
+    await assert.rejects(asService(reserveReceipt), { code: '40001' });
+    await db.query('delete from public.transaction_receipts where id = $1', [receipt]);
+    await assert.rejects(asService(reserveReceipt), { code: 'MTR01' });
+    assert.deepEqual(await rows(db, 'select receipt_id, sha256 from public.receipt_upload_requests where request_id = $1', [request]),
+      [{ receipt_id: null, sha256: null }]);
+    assert.deepEqual(await rows(db, 'select id from public.transaction_receipts where upload_request_id = $1', [request]), []);
+    await assert.rejects(db.exec(hold), /already completed/);
+    await asUser(db, owner, () => assert.rejects(
+      db.exec("update mintea_deploy.backend set revision = repeat('a',40)"), (error) => error.code === '42501'));
+    await db.query('update mintea_deploy.backend set revision = $1', [revision]);
+    await db.exec('set role anon');
+    try {
+      assert.deepEqual(await rows(db, 'select public.mintea_release_version() as version'), [{ version }]);
+      await assert.rejects(db.exec('select * from mintea_deploy.backend'), (error) => error.code === '42501');
+    } finally { await db.exec('reset role'); }
+  }, { deferFrom: '20260809000700' }));
+
+test('promotion uses one full commit and accepts only the matching deployment result', async () => {
+  assert.equal(releaseRevision({ VERCEL_GIT_COMMIT_SHA: revision }), revision);
+  assert.equal(releaseRevision({ ...env, VERCEL_GIT_COMMIT_SHA: revision }), revision);
+  for (const invalid of [{}, { GITHUB_SHA: 'main' }, { GITHUB_SHA: '1'.repeat(39) },
+    { VERCEL_GIT_COMMIT_SHA: 'a'.repeat(40), ...env }, { GITHUB_SHA: revision + "'" }]) {
+    let started = false;
+    assert.throws(() => confirmRevision(() => { started = true; }, invalid), /full Git commit/);
+    await assert.rejects(deployBackend({ env: invalid, checkMain: assert.fail, run() { started = true; } }), /full Git commit/);
+    assert.equal(started, false);
+  }
+  for (const rows of [[], [{}], [{ revision: 'old' }], [{ revision }, { revision }]]) {
+    assert.throws(() => confirmRevision(() => JSON.stringify({ rows }), env), /could not be recorded/);
+  }
+  assert.equal(readFileSync('supabase/functions/_shared/release.ts', 'utf8').includes(revision), false);
+});

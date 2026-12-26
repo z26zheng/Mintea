@@ -1,834 +1,442 @@
-import { useMemo, useState } from "react";
-import { Pressable, ScrollView, Text, View } from "react-native";
-import { useRouter, type Href } from "expo-router";
-import { Ionicons } from "@expo/vector-icons";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Fragment, useCallback, useEffect, useId, useRef, useState } from 'react';
+import { AccessibilityInfo, Keyboard, Platform, Pressable, ScrollView, Text, TextInput, useWindowDimensions, View, type ViewProps } from 'react-native';
+import { useIsFocused, useLocalSearchParams, useNavigation, useRouter, type TabNavigationState } from 'expo-router';
+import { CommonActions, useNavigationState, type NavigationState, type ParamListBase } from 'expo-router/react-navigation';
+import Ionicons from '@expo/vector-icons/Ionicons';
+import { useIsMutating } from '@tanstack/react-query';
+
+import { moveWorkspaceResult, submittedSearchResult } from '../../lib/workspaceCommands';
+import { destinations } from '../../lib/appDestinations';
+import { BREAKPOINTS } from '../../lib/breakpoints';
+import { useRememberRouteModal } from '../../lib/routeModal';
+import { useTheme } from '../../lib/theme';
+import { useUnobscuredWindowHeight } from '../../lib/useUnobscuredWindowHeight';
+import { useAuth } from '../../lib/auth';
+import { guardWebBeforeUnload } from '../../lib/webSignInRecovery';
+import { Card, DecorativeIcon, Divider, Screen, Title } from '../../components/ui';
+import { ProfileSettings } from '../../components/settings/ProfileSettings';
+import { BankSettings } from '../../components/settings/BankSettings';
+import { OrganizeSettings, SettingsRow } from '../../components/settings/SettingsLinks';
+import { AccessSettings } from '../../components/settings/AccessSettings';
+import { settingsDraftCount, updateBankPhoneDraft, type SettingsDrafts } from '../../components/settings/settingsDrafts';
+import { settingsNavigationBlockingMutations } from '../../components/settings/settingsMutations';
+import { revealProfileIdentity } from '../../components/settings/webSettingsFocus';
+import { focusNativeSetting } from '../../components/settings/nativeSettingsFocus';
 import {
-  assessConnection,
-  deleteAccount,
-  formatPlaidPhoneNumber,
-  formatFullDate,
-  getDeviceTimeZone,
-  normalizePlaidPhoneNumber,
-  plaidItemsQuery,
-  profileQuery,
-  removePlaidItem,
-  setReportingTimezone,
-  updatePlaidItemPhone,
-} from "@mintea/core";
+  draftDestinations, resolveSettingsSection, resolveSettingsTask, searchSettings, settingsSections, settingsTopics,
+  type SettingsResult, type SettingsSection, type SettingsTopic,
+} from '../../components/settings/settingsCatalog';
 
-import { useAuth, useClient } from "../../lib/auth";
-import { useBreakpoint } from "../../lib/breakpoints";
-import { useTheme } from "../../lib/theme";
-import type { ThemePreference } from "../../lib/themePreference";
-import {
-  Button,
-  Card,
-  Divider,
-  ErrorNotice,
-  Field,
-  IconBadge,
-  PageHeader,
-  SettingRow,
-} from "../../components/ui";
-import {
-  ConnectionBadge,
-  ConnectionDetail,
-} from "../../components/ConnectionHealth";
-import { LinkAccountButton } from "../../components/PlaidLink";
-import { PlaidConnectOptions } from "../../components/PlaidConnectOptions";
+const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300';
+const colorMotion = 'web:motion-safe:transition-colors web:motion-safe:duration-150';
 
-type IconName = React.ComponentProps<typeof Ionicons>["name"];
-type SessionAction = "sign-out" | "switch-account";
-
-/** Typed exactly, so deleting an account is never a mis-tap. */
-const DELETE_CONFIRMATION = "DELETE";
-
-const THEME_OPTIONS: Array<{
-  value: ThemePreference;
-  label: string;
-  description: string;
-  icon: IconName;
-}> = [
-  {
-    value: "system",
-    label: "System",
-    description: "Match this device automatically.",
-    icon: "phone-portrait-outline",
-  },
-  {
-    value: "light",
-    label: "Light",
-    description: "Keep Mintea bright on this device.",
-    icon: "sunny-outline",
-  },
-  {
-    value: "dark",
-    label: "Dark",
-    description: "Use the low-light appearance everywhere.",
-    icon: "moon-outline",
-  },
-];
-
-function SectionIntro({
-  icon,
-  title,
-  description,
-}: {
-  icon: IconName;
-  title: string;
-  description: string;
-}) {
-  return (
-    <View className="mb-3 flex-row items-center gap-3">
-      <IconBadge name={icon} size={38} />
-      <View className="min-w-0 flex-1">
-        <Text className="text-xs font-semibold uppercase tracking-wider text-mint-700 dark:text-mint-300">
-          {title}
-        </Text>
-        <Text className="mt-0.5 text-sm text-ink-500 dark:text-ink-400">
-          {description}
-        </Text>
-      </View>
-    </View>
-  );
+function previousSettingsTab(state: NavigationState) {
+  if (state.type !== 'tab' || state.routes[state.index]?.name !== 'settings') return;
+  const { history } = state as TabNavigationState<ParamListBase>;
+  const previousKey = history.at(-2)?.key;
+  const previous = state.routes.find((route) => route.key === previousKey);
+  if (previous?.name === 'settings') return;
+  return destinations.find((destination) => destination.route === previous?.name);
 }
 
 export default function Settings() {
-  // Stable across renders so a connection's assessed age doesn't churn.
-  const now = useMemo(() => new Date(), []);
-  const client = useClient();
+  // Keep edits through a verified viewer's session refresh, but drop the
+  // entire workspace (including hidden panels and search) when they leave.
+  const { queryViewer } = useAuth();
+  return queryViewer ? <SettingsWorkspace key={queryViewer} /> : null;
+}
+
+function SettingsWorkspace() {
+  const { section, task } = useLocalSearchParams<{ section?: string; task?: string }>();
+  const focused = useIsFocused();
+  const isWeb = Platform.OS === 'web';
+  const resultsId = useId();
   const router = useRouter();
-  const queryClient = useQueryClient();
-  const { session, signOut } = useAuth();
-  const { isLarge } = useBreakpoint();
-  const {
-    colors,
-    preference: themePreference,
-    setPreference: setThemePreference,
-    isReady: themeReady,
-  } = useTheme();
+  const tabNavigation = useNavigation();
+  const previousTab = useNavigationState(previousSettingsTab);
+  const remember = useRememberRouteModal();
+  const { colors } = useTheme();
+  const { width, height, fontScale } = useWindowDimensions();
+  const layoutHeight = useUnobscuredWindowHeight(width, height) / fontScale;
+  const wide = width / fontScale >= 1060 && layoutHeight >= 510;
+  const compact = !wide && layoutHeight < 510 && width / fontScale >= 520;
+  const wrapSections = !wide && width / fontScale < 360;
+  const bottomTabs = width < BREAKPOINTS.md;
+  const backLabel = focused && bottomTabs && previousTab
+    ? `Back to ${previousTab.short ?? previousTab.label}` : null;
+  // Reserve space for a multi-line confirmation and both actions above
+  // the phone tabs, including when the return action is visible.
+  const headerThreshold = wide ? 510 : compact ? 400 : wrapSections ? 620 : 560;
+  const scrollHeader = layoutHeight < headerThreshold + (bottomTabs ? 48 / fontScale : 0);
+  const current = resolveSettingsSection(section);
+  const busy = useIsMutating({ mutationKey: ['settings'] }) > 0;
+  const exitBusy = useIsMutating(settingsNavigationBlockingMutations) > 0;
+  const [query, setQuery] = useState('');
+  const [active, setActive] = useState(0);
+  const { sessionScope, canChangeSignInEmail, retainingSession } = useAuth();
+  const [drafts, setDrafts] = useState<SettingsDrafts>({ bankPhones: {} });
+  // A replacement credential for the same user must also drop the proposed address.
+  if (drafts.email && (drafts.email.sessionScope !== sessionScope || (!canChangeSignInEmail && !retainingSession))) {
+    setDrafts({ ...drafts, email: undefined });
+  }
+  const count = settingsDraftCount(drafts);
+  const draftLinks = draftDestinations(drafts);
+  const dirty = count > 0;
+  const draftLabel = count === 1 ? '1 draft' : `${count} drafts`;
+  const target = useRef<View>(null);
+  const [mountedTarget, setMountedTarget] = useState<View | null>(null);
+  const captureTarget = useCallback((node: View | null) => {
+    target.current = node;
+    setMountedTarget(node);
+  }, []);
+  const [topic, setTopic] = useState<SettingsTopic | null>(null);
+  const input = useRef<TextInput>(null);
+  const heading = useRef<Text>(null);
+  const panel = useRef<ScrollView>(null);
+  const panelContent = useRef<View>(null);
+  const identityCard = useRef<View>(null);
+  const [requestedFocus, setRequestedFocus] = useState<SettingsSection | null>(null);
+  const searching = query.trim().length > 0;
+  const findSettings = (value: string) => searchSettings(value, !isWeb, drafts);
+  const results = searching ? findSettings(query) : [];
+  const selection = results[active];
+  const currentTopic = topic && settingsTopics[topic].section === current.key ? topic : null;
 
-  const profile = useQuery(profileQuery(client));
-  const items = useQuery(plaidItemsQuery(client));
-  const deviceTimeZone = getDeviceTimeZone();
+  function updateQuery(value: string) {
+    setQuery(value);
+    setActive(0);
+    if (value) setRequestedFocus(null);
+  }
 
-  const [error, setError] = useState<string | null>(null);
-  const [removingId, setRemovingId] = useState<string | null>(null);
-  const [confirmingDisconnectId, setConfirmingDisconnectId] = useState<
-    string | null
-  >(null);
-  const [sessionAction, setSessionAction] = useState<SessionAction | null>(null);
-  const [signingOut, setSigningOut] = useState(false);
-  const [isDeletingAccount, setIsDeletingAccount] = useState(false);
-  const [deleteConfirmation, setDeleteConfirmation] = useState("");
-  const [deleteError, setDeleteError] = useState<string | null>(null);
-  const [editingPhoneItemId, setEditingPhoneItemId] = useState<string | null>(
-    null,
-  );
-  const [plaidPhoneInput, setPlaidPhoneInput] = useState("");
-  const normalizedPlaidPhone = normalizePlaidPhoneNumber(plaidPhoneInput);
-  const plaidPhoneError =
-    plaidPhoneInput.trim() && !normalizedPlaidPhone
-      ? "Enter a valid phone number. Include + and the country code outside the US or Canada."
-      : undefined;
+  const canNavigate = useCallback((key: SettingsSection, next: SettingsTopic | null = null) =>
+    !exitBusy && (!busy || next === 'session' || next === 'identity' || (next === null && (key === 'profile' || key === 'access'))),
+  [busy, exitBusy]);
 
-  const timezoneMutation = useMutation({
-    mutationFn: () => setReportingTimezone(client, deviceTimeZone),
-    onMutate: () => setError(null),
-    onSuccess: async () => {
-      // The reporting date is part of every chart range, so refresh all cached
-      // data after changing the household calendar.
-      await queryClient.invalidateQueries();
-    },
-    onError: (caught) => {
-      setError(
-        caught instanceof Error
-          ? caught.message
-          : "Could not update reporting time zone",
-      );
-    },
-  });
+  const canChoose = (result: SettingsResult) =>
+    'topic' in result ? canNavigate(result.section, result.topic) : !busy;
 
-  const deleteAccountMutation = useMutation({
-    mutationFn: () => deleteAccount(client),
-    onMutate: () => setDeleteError(null),
-    onSuccess: async () => {
-      // The Auth user no longer exists, so this only clears local storage —
-      // `signOut` is scoped to this device and never calls the server.
-      await signOut().catch(() => {});
-      queryClient.clear();
-      router.replace({
-        pathname: "/(auth)/sign-in",
-        params: { status: "signed-out" },
-      });
-    },
-    onError: (caught) => {
-      setDeleteError(
-        caught instanceof Error
-          ? caught.message
-          : "Could not delete your account",
-      );
-    },
-  });
+  useEffect(() => {
+    if (!isWeb || !dirty) return;
+    return guardWebBeforeUnload(window);
+  }, [dirty, isWeb]);
 
-  const phoneMutation = useMutation({
-    mutationFn: ({
-      itemId,
-      phoneNumber,
-    }: {
-      itemId: string;
-      phoneNumber: string;
-    }) => updatePlaidItemPhone(client, itemId, phoneNumber),
-    onMutate: () => setError(null),
-    onSuccess: async () => {
-      setEditingPhoneItemId(null);
-      setPlaidPhoneInput("");
-      await queryClient.invalidateQueries();
-    },
-    onError: (caught) => {
-      setError(
-        caught instanceof Error
-          ? caught.message
-          : "Could not save the Plaid phone number",
-      );
-    },
-  });
+  // A command can arrive while the same tab already has an unrelated search.
+  // Consume the one-time task so it can be chosen again after closing the row.
+  useEffect(() => {
+    if (!focused || !task) return;
+    const next = resolveSettingsTask(current.key, task, !isWeb);
+    if (!canNavigate(current.key, next)) return;
+    updateQuery('');
+    setTopic(next);
+    setRequestedFocus(current.key);
+    router.setParams({ task: undefined });
+  }, [canNavigate, current.key, focused, isWeb, router, task]);
 
-  const disconnect = async (itemId: string) => {
-    setError(null);
-    setRemovingId(itemId);
-
-    try {
-      await removePlaidItem(client, itemId);
-      await queryClient.invalidateQueries();
-    } catch (caught) {
-      setError(
-        caught instanceof Error ? caught.message : "Could not disconnect",
-      );
-    } finally {
-      setRemovingId(null);
-      setConfirmingDisconnectId(null);
+  useEffect(() => {
+    if (!focused || requestedFocus !== current.key || searching) return;
+    const exactTarget = currentTopic ? target.current : null;
+    if (exactTarget || !currentTopic) setRequestedFocus(null);
+    const destination = exactTarget ?? heading.current;
+    if (!destination) return;
+    if (!isWeb) {
+      const announceFocus = () => AccessibilityInfo.sendAccessibilityEvent(destination, 'focus');
+      const viewport = panel.current;
+      const content = panelContent.current;
+      if (!viewport || !content) return announceFocus();
+      focusNativeSetting(destination, viewport, content, currentTopic === 'identity' ? identityCard.current : null,
+        () => viewport === panel.current && content === panelContent.current
+          && destination === (exactTarget ? target.current : heading.current),
+        announceFocus);
+      return;
     }
+    const node = destination as unknown as HTMLElement;
+    const control = node.querySelector<HTMLElement>('input, [aria-pressed="true"]')
+      ?? node.querySelector<HTMLElement>('[aria-expanded="true"]');
+    const visibleControl = control ?? node;
+    visibleControl.focus({ preventScroll: true });
+    if (currentTopic === 'identity') {
+      revealProfileIdentity(visibleControl, identityCard.current as unknown as HTMLElement | null,
+        panel.current?.getScrollableNode());
+      return;
+    }
+    const reveal = currentTopic === 'session' || currentTopic === 'other-sessions' ? node : visibleControl;
+    reveal.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [current.key, currentTopic, focused, isWeb, mountedTarget, requestedFocus, searching]);
+
+  function navigate(key: SettingsSection, next: SettingsTopic | null = null) {
+    if (!canNavigate(key, next)) return;
+    if (key !== section) router.setParams({ section: key });
+    if ((key === current.key || scrollHeader) && !searching) panel.current?.scrollTo({ y: 0, animated: false });
+    setRequestedFocus(null);
+    setTopic(next);
+    updateQuery('');
+    if (searching && !isWeb) Keyboard.dismiss();
+  }
+
+  function choose(result: SettingsResult) {
+    if (!canChoose(result)) return;
+    if ('path' in result) {
+      if (!isWeb) Keyboard.dismiss();
+      const path = typeof result.path === 'string' ? result.path : result.path.pathname;
+      if (path.startsWith('/(tabs)/')) router.navigate(result.path);
+      else {
+        remember(result.path, input.current, () => input.current);
+        router.push(result.path);
+      }
+    } else {
+      navigate(result.section, result.topic);
+      setRequestedFocus(result.section);
+    }
+  }
+
+  function resumeDraft() {
+    if (busy || !draftLinks.length) return;
+    if (draftLinks.length === 1) {
+      if (!isWeb) Keyboard.dismiss();
+      choose(draftLinks[0]!);
+      return;
+    }
+    updateQuery('drafts');
+    if (isWeb) input.current?.focus();
+    else Keyboard.dismiss();
+  }
+
+  const revealSession = useCallback((node: View) => {
+    // Keep the whole decision above the bottom navigation when possible,
+    // including any error above the actions.
+    if (isWeb) {
+      (node as unknown as HTMLElement).scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      return;
+    }
+    const viewport = panel.current;
+    const content = panelContent.current;
+    if (!viewport || !content) return;
+    viewport.getNativeScrollRef()?.measureInWindow((_x, top, _width, height) => {
+      node.measureInWindow((_left, y, _w, blockHeight) => {
+        if (height <= 0 || blockHeight <= 0 || (y >= top && y + blockHeight <= top + height)) return;
+        node.measureLayout(content, (_x, offset) => {
+          if (viewport !== panel.current || content !== panelContent.current) return;
+          const inset = Math.max(8, height - blockHeight - 8);
+          viewport.scrollTo({ y: Math.max(0, offset - (y < top ? 8 : inset)), animated: false });
+        });
+      });
+    });
+  }, [isWeb]);
+
+  const panelProps = {
+    targetRef: captureTarget,
+    revealSession,
+    topic: currentTopic,
+    onTopic: (next: SettingsTopic | null) => {
+      // The other-device result disappears when opening this sign-in's controls.
+      // Follow it to the new disclosure, including on short access panels.
+      setRequestedFocus(currentTopic === 'other-sessions' && next === 'session' ? current.key : null);
+      setTopic(next);
+    },
   };
+  const searchProps = isWeb ? {
+    role: 'combobox' as const,
+    'aria-expanded': searching,
+    'aria-autocomplete': 'list' as const,
+    ...(searching ? { 'aria-controls': resultsId } : {}),
+    ...(selection ? { 'aria-activedescendant': `${resultsId}-${selection.id}` } : {}),
+  } : {};
+  const listProps = isWeb ? { role: 'listbox' as unknown as ViewProps['role'], 'aria-label': 'Matching settings' } : {};
+  const search = (
+    <View className={`min-h-11 flex-row items-center gap-2 rounded-2xl border border-ink-200 bg-white pl-3 dark:border-ink-700 dark:bg-ink-900 web:focus-within:border-mint-500 dark:web:focus-within:border-mint-400 ${colorMotion}`}>
+      <Ionicons aria-hidden name="search-outline" size={17} color={colors.textMuted} accessible={false} />
+      <TextInput ref={input} nativeID="settings-search-input" inputMode="search" accessibilityLabel="Search settings" placeholder="Search settings"
+        placeholderTextColor={colors.textMuted} value={query} onChangeText={updateQuery} editable={!exitBusy}
+        autoCorrect={false} autoComplete="off" autoCapitalize="none" returnKeyType="search" maxLength={100}
+        submitBehavior="submit" blurOnSubmit={false} onSubmitEditing={({ nativeEvent }) => {
+          const result = submittedSearchResult(nativeEvent.text, query, active, results, findSettings);
+          if (result) choose(result);
+        }} {...searchProps}
+        onKeyPress={(event) => {
+          if (!isWeb) return;
+          const key = event.nativeEvent as unknown as KeyboardEvent;
+          if (key.isComposing || key.keyCode === 229) return;
+          if (key.key === 'Escape') {
+            event.preventDefault();
+            updateQuery('');
+            return;
+          }
+          if (key.key !== 'ArrowDown' && key.key !== 'ArrowUp') return;
+          const next = moveWorkspaceResult(active, key.key === 'ArrowDown' ? 1 : -1, results.length);
+          if (next < 0) return;
+          event.preventDefault();
+          setActive(next);
+          document.getElementById(`${resultsId}-${results[next]!.id}`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        }}
+        className={`min-h-11 ios:min-h-[44px] android:min-h-[48px] min-w-0 flex-1 rounded-lg pr-1 text-base text-ink-900 dark:text-ink-50 ${focus}`} />
+      {query.length ? (
+        <Pressable accessibilityRole="button" accessibilityLabel="Clear settings search" disabled={exitBusy}
+          onPress={() => { updateQuery(''); input.current?.focus(); }}
+          className={`h-11 w-11 ios:min-h-[44px] android:min-h-[48px] ios:min-w-[44px] android:min-w-[48px] items-center justify-center rounded-xl hover:bg-ink-50 active:bg-ink-100 dark:hover:bg-ink-800 dark:active:bg-ink-700 ${focus} ${colorMotion}`}>
+          <Ionicons name="close" size={18} color={colors.textMuted} accessible={false} />
+        </Pressable>
+      ) : null}
+    </View>
+  );
+
+  const navigation = (
+    <View className={`gap-1 rounded-2xl border border-ink-200/80 bg-white p-1.5 dark:border-ink-800 dark:bg-ink-900 ${wide ? '' : 'flex-row flex-wrap'}`}
+      role="group" accessibilityLabel="Settings sections">
+      {settingsSections.map(({ key, title, description, icon }) => {
+        const selected = !searching && key === current.key;
+        const disabled = !canNavigate(key);
+        return (
+          <Pressable key={key} accessibilityRole="button" accessibilityLabel={title} accessibilityHint={description}
+            accessibilityState={{ selected, disabled }} aria-pressed={selected} disabled={disabled}
+            testID={`settings-section-${key}`} onPress={() => navigate(key)}
+            className={`min-h-11 ios:min-h-[44px] android:min-h-[48px] items-center rounded-xl ${focus} ${colorMotion} ${wide
+              ? 'flex-row gap-2.5 px-2 py-2.5'
+              : `min-w-0 justify-center px-1 py-2 ${wrapSections ? 'grow basis-[46%]' : 'flex-1'}`} ${selected
+              ? 'bg-mint-50 active:bg-mint-100 dark:bg-mint-950 dark:active:bg-mint-900'
+              : 'hover:bg-ink-50 active:bg-ink-100 dark:hover:bg-ink-800 dark:active:bg-ink-700'}`}>
+            {wide ? (
+              <View className={`h-9 w-9 shrink-0 items-center justify-center rounded-xl ${selected
+                ? 'bg-mint-100 dark:bg-mint-900' : 'bg-ink-100 dark:bg-ink-800'}`}>
+                <Ionicons name={icon} color={selected ? colors.accent : colors.textMuted} size={18} accessible={false} aria-hidden />
+              </View>
+            ) : null}
+            <View className={wide ? 'min-w-0 flex-1 gap-0.5' : ''}>
+              <Text className={`font-semibold ${wide ? 'text-base' : 'text-center text-sm'} ${selected
+                ? 'text-mint-800 dark:text-mint-300' : 'text-ink-700 dark:text-ink-200'}`}>{title}</Text>
+              {wide ? <Text className="text-xs leading-4 text-ink-600 dark:text-ink-300">{description}</Text> : null}
+            </View>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+
+  const title = (
+    <View className={`min-h-11 flex-row flex-wrap items-center justify-between gap-2 ${compact ? '' : 'pb-3 pt-4 sm:pb-6 sm:pt-9'}`}>
+      <Title>Settings</Title>
+      {dirty ? (
+        <Pressable accessibilityRole="button" accessibilityLabel={`Review ${draftLabel}`}
+          accessibilityHint={draftLinks.length === 1 ? draftLinks[0]!.detail : 'Choose an unsaved setting to review.'}
+          disabled={busy} onPress={resumeDraft}
+          className={`min-h-11 ios:min-h-[44px] android:min-h-[48px] flex-row items-center gap-1.5 rounded-xl px-2 hover:bg-mint-50 active:bg-mint-100 dark:hover:bg-mint-950 dark:active:bg-mint-900 ${focus} ${colorMotion}`}>
+          <Ionicons name="create-outline" color={colors.accent} size={17} accessible={false} />
+          <Text className="text-sm font-semibold text-mint-800 dark:text-mint-300">{draftLabel}</Text>
+        </Pressable>
+      ) : null}
+    </View>
+  );
+
+  // Short Settings panels scroll the title out of view when revealing Profile.
+  // Keep the return action above that panel so it remains available there too.
+  const back = backLabel ? (
+    <View className="shrink-0 px-4 sm:px-7">
+      <Pressable accessibilityRole="button" accessibilityLabel={backLabel} disabled={exitBusy} accessibilityState={{ disabled: exitBusy }}
+        onPress={() => {
+          const state = tabNavigation.getState();
+          if (exitBusy || !state || !tabNavigation.isFocused() || previousSettingsTab(state) !== previousTab) return;
+          if (!isWeb) Keyboard.dismiss();
+          tabNavigation.dispatch({ ...CommonActions.goBack(), target: state.key });
+        }}
+        className={`min-h-11 ios:min-h-[44px] android:min-h-[48px] max-w-full self-start flex-row items-center gap-2 rounded-xl px-2 hover:bg-ink-100 active:bg-ink-200 dark:hover:bg-ink-800 dark:active:bg-ink-700 ${focus} ${colorMotion} ${exitBusy ? 'opacity-50' : ''}`}>
+        <DecorativeIcon name="arrow-back" size={18} color={colors.accent} />
+        <Text className="min-w-0 shrink py-1 text-sm font-semibold text-mint-800 dark:text-mint-300">
+          {backLabel}
+        </Text>
+      </Pressable>
+    </View>
+  ) : null;
+
+  const header = (
+    <View className={wide ? 'w-60 shrink-0 gap-3' : compact ? 'gap-1.5' : 'gap-2'}>
+      <View className={compact ? 'flex-row items-center gap-4' : ''}>
+        {wide ? null : title}
+        <View className={compact ? 'min-w-0 flex-1' : ''}>{search}</View>
+      </View>
+      {wide || !searching ? navigation : null}
+    </View>
+  );
+
+  const matches = searching ? (
+    <View className="gap-2">
+      <Text accessibilityRole="header" aria-level={2} accessibilityLiveRegion="polite" aria-live="polite"
+        className="text-sm font-medium text-ink-600 dark:text-ink-300">
+        {results.length ? `${results.length} ${results.length === 1 ? 'result' : 'results'}` : 'No settings found'}
+      </Text>
+      <View nativeID={resultsId} {...listProps}>
+        {results.length ? (
+          <Card className="overflow-hidden">
+            {results.map((result, index) => (
+              <Fragment key={result.id}>
+                {index ? <Divider /> : null}
+                <SettingsRow label={result.label} icon={result.icon} disabled={!canChoose(result)}
+                  nativeID={`${resultsId}-${result.id}`} highlighted={isWeb ? active === index : undefined}
+                  detail={`${settingsSections.find(({ key }) => key === result.section)!.title} · ${result.detail}`}
+                  onPress={() => choose(result)} />
+              </Fragment>
+            ))}
+          </Card>
+        ) : null}
+      </View>
+      {!results.length ? (
+        <Text className="text-sm leading-5 text-ink-600 dark:text-ink-400">
+          Try a setting such as “time zone”, “bank” or “export”.
+        </Text>
+      ) : wide && isWeb ? (
+        <Text className="text-xs leading-5 text-ink-600 dark:text-ink-300">↑ ↓ Move   Enter Open   Esc Clear</Text>
+      ) : null}
+    </View>
+  ) : null;
+
+  const details = (
+    <View key={current.key} className={searching ? 'hidden' : 'gap-3'}>
+      <Text ref={heading} tabIndex={-1} accessibilityRole="header" aria-level={2}
+        className={wide ? 'text-2xl font-semibold tracking-tight text-ink-900 dark:text-ink-50'
+          : isWeb ? 'sr-only' : 'text-sm font-semibold text-ink-700 dark:text-ink-300'}>{current.title}</Text>
+      {current.key === 'profile' ? <ProfileSettings {...panelProps} identityCardRef={identityCard}
+        hasDrafts={dirty} nameDraft={drafts.name} timeZoneDraft={drafts.timezone}
+        onNameDraft={(name, expected) => setDrafts((previous) => expected && previous.name !== expected
+          ? previous : { ...previous, name })}
+        onTimeZoneDraft={(timezone, expected) => setDrafts((previous) => expected && previous.timezone !== expected
+          ? previous : { ...previous, timezone })} />
+        : current.key === 'banks' ? <BankSettings {...panelProps} phoneDrafts={drafts.bankPhones}
+          onPhoneDraft={(id, draft, expected) => setDrafts((previous) => expected && previous.bankPhones[id] !== expected
+            ? previous : updateBankPhoneDraft(previous, id, draft))} />
+        : current.key === 'tools' ? <OrganizeSettings /> : <AccessSettings {...panelProps} hasDrafts={dirty} emailDraft={drafts.email}
+          onEmailDraft={(email, expected) => setDrafts((previous) => expected && previous.email !== expected
+            ? previous : { ...previous, email })} />}
+    </View>
+  );
+  const keyboard = { keyboardShouldPersistTaps: 'handled' as const, automaticallyAdjustKeyboardInsets: Platform.OS === 'ios' };
+
+  // At short heights (including larger text) a fixed header can consume
+  // nearly the entire viewport. Keep one scroll owner for search and forms.
+  if (scrollHeader) return (
+    <Screen maxWidth="6xl" header={back}>
+      <ScrollView ref={panel} className="min-h-0 flex-1" {...keyboard} contentContainerClassName="pb-20">
+        <View ref={panelContent} collapsable={false} className={`px-4 sm:px-7 ${compact ? 'gap-1.5 pt-1.5' : 'gap-3'}`}>
+          {header}
+          {matches}
+          {details}
+        </View>
+      </ScrollView>
+    </Screen>
+  );
 
   return (
-    <ScrollView
-      className="flex-1 bg-ink-50 dark:bg-ink-950"
-      contentContainerClassName="pb-20"
-      showsVerticalScrollIndicator={false}
-    >
-      <View className="w-full max-w-6xl self-center">
-        <PageHeader
-          eyebrow="Preferences"
-          title="Settings"
-          subtitle="Manage your profile, organization tools, and connected institutions."
-        />
-
-        {error ? <ErrorNotice message={error} /> : null}
-
-        <View
-          className={`gap-8 px-4 ${
-            isLarge ? "flex-row items-start gap-5" : ""
-          }`}
-        >
-          <View className={isLarge ? "min-w-0 flex-1 gap-8" : "gap-8"}>
-            <View>
-              <SectionIntro
-                icon="person-circle-outline"
-                title="Account"
-                description="Your household defaults and reporting context."
-              />
-              <Card className="overflow-hidden">
-                <SettingRow
-                  label={profile.data?.display_name ?? "Your profile"}
-                  description={session?.user.email ?? undefined}
-                  leading={<IconBadge name="person-outline" size={34} />}
-                />
-                <Divider />
-                <SettingRow
-                  label="Currency"
-                  description="Used for household totals and reports."
-                  leading={<IconBadge name="cash-outline" size={34} />}
-                  right={
-                    <Text className="text-sm font-semibold text-ink-500 dark:text-ink-400">
-                      {profile.data?.currency ?? "USD"}
-                    </Text>
-                  }
-                />
-                <Divider />
-                <SettingRow
-                  label="Reporting time zone"
-                  description={
-                    profile.data?.timezone === deviceTimeZone
-                      ? "Sets the calendar day for balances and charts."
-                      : `Tap to use this device: ${deviceTimeZone}`
-                  }
-                  leading={<IconBadge name="globe-outline" size={34} />}
-                  onPress={
-                    profile.data?.timezone !== deviceTimeZone &&
-                    !timezoneMutation.isPending
-                      ? () => timezoneMutation.mutate()
-                      : undefined
-                  }
-                  right={
-                    <Text
-                      numberOfLines={1}
-                      className="max-w-[35%] text-right text-xs font-medium text-ink-500 dark:text-ink-400"
-                    >
-                      {timezoneMutation.isPending
-                        ? "Updating…"
-                        : (profile.data?.timezone ?? "UTC")}
-                    </Text>
-                  }
-                />
-                <Divider />
-                <SettingRow
-                  label="Family sharing"
-                  description="Invite members and choose which accounts stay private."
-                  leading={<IconBadge name="people-outline" size={34} />}
-                  onPress={() => router.push("/family" as Href)}
-                  right={
-                    <Ionicons
-                      name="chevron-forward"
-                      size={17}
-                      color={colors.textMuted}
-                    />
-                  }
-                />
-              </Card>
-            </View>
-
-            <View>
-              <SectionIntro
-                icon="contrast-outline"
-                title="Appearance"
-                description="Choose how Mintea looks on this device."
-              />
-              <Card className="overflow-hidden">
-                <View accessibilityRole="radiogroup">
-                  {THEME_OPTIONS.map((option, index) => {
-                    const selected = themePreference === option.value;
-
-                    return (
-                      <View key={option.value}>
-                        {index > 0 ? <Divider /> : null}
-                        <Pressable
-                          onPress={() => {
-                            setError(null);
-                            void setThemePreference(option.value).catch(() =>
-                              setError(
-                                "Could not save the appearance preference",
-                              ),
-                            );
-                          }}
-                          disabled={!themeReady}
-                          accessibilityRole="radio"
-                          accessibilityState={{
-                            checked: selected,
-                            disabled: !themeReady,
-                          }}
-                          aria-checked={selected}
-                          className={`min-h-16 flex-row items-center gap-3 px-4 py-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-500 ${
-                            selected
-                              ? "bg-mint-50 dark:bg-mint-950/50"
-                              : "hover:bg-ink-50 active:bg-ink-100 dark:hover:bg-ink-800/70"
-                          } ${themeReady ? "" : "opacity-60"}`}
-                        >
-                          <IconBadge
-                            name={option.icon}
-                            size={36}
-                            tone={selected ? "accent" : "neutral"}
-                          />
-                          <View className="min-w-0 flex-1">
-                            <Text
-                              className={`text-base ${
-                                selected
-                                  ? "font-semibold text-mint-700 dark:text-mint-300"
-                                  : "text-ink-900 dark:text-ink-50"
-                              }`}
-                            >
-                              {option.label}
-                            </Text>
-                            <Text className="mt-0.5 text-xs text-ink-500 dark:text-ink-400">
-                              {option.description}
-                            </Text>
-                          </View>
-                          <View
-                            className={`h-6 w-6 shrink-0 items-center justify-center rounded-full border ${
-                              selected
-                                ? "border-mint-600 bg-mint-600"
-                                : "border-ink-300 dark:border-ink-600"
-                            }`}
-                          >
-                            {selected ? (
-                              <Ionicons
-                                name="checkmark"
-                                size={15}
-                                color="#FFFFFF"
-                              />
-                            ) : null}
-                          </View>
-                        </Pressable>
-                      </View>
-                    );
-                  })}
-                </View>
-              </Card>
-              <Text className="mt-2 px-1 text-xs leading-4 text-ink-400 dark:text-ink-500">
-                This preference stays on this device and does not change other
-                household members’ appearance.
-              </Text>
-            </View>
-
-            <View>
-              <SectionIntro
-                icon="color-wand-outline"
-                title="Organize"
-                description="Shape how transactions are categorized and automated."
-              />
-              <Card className="overflow-hidden">
-                {[
-                  {
-                    label: "Categories",
-                    description:
-                      "Rename, add, and reorganize how spending is grouped.",
-                    icon: "folder-open-outline" as IconName,
-                    onPress: () => router.push("/categories"),
-                  },
-                  {
-                    label: "Tags",
-                    description:
-                      "Add cross-category labels such as reimbursable.",
-                    icon: "pricetags-outline" as IconName,
-                    onPress: () => router.push("/tags"),
-                  },
-                  {
-                    label: "Transaction rules",
-                    description:
-                      "Review automatic merchant and category cleanup.",
-                    icon: "flash-outline" as IconName,
-                    onPress: () => router.push("/rules" as Href),
-                  },
-                  {
-                    label: "Export",
-                    description: "Download transactions or accounts as CSV.",
-                    icon: "download-outline" as IconName,
-                    onPress: () => router.push("/export" as Href),
-                  },
-                  {
-                    label: "Import",
-                    description:
-                      "Bring in a bank CSV without creating duplicates.",
-                    icon: "cloud-upload-outline" as IconName,
-                    onPress: () => router.push("/import" as Href),
-                  },
-                ].map((item, index) => (
-                  <View key={item.label}>
-                    {index > 0 ? <Divider /> : null}
-                    <SettingRow
-                      label={item.label}
-                      description={item.description}
-                      leading={<IconBadge name={item.icon} size={34} />}
-                      onPress={item.onPress}
-                      right={
-                        <Ionicons
-                          name="chevron-forward"
-                          size={17}
-                          color={colors.textMuted}
-                        />
-                      }
-                    />
-                  </View>
-                ))}
-              </Card>
-            </View>
-
-            <View>
-              <SectionIntro
-                icon="shield-checkmark-outline"
-                title="Session"
-                description="Control access on this device."
-              />
-              {sessionAction ? (
-                <Card className="border-amber-200 p-4 dark:border-amber-900">
-                  <Text className="text-base font-semibold text-ink-900 dark:text-ink-50">
-                    {sessionAction === "switch-account"
-                      ? "Switch Mintea accounts?"
-                      : "Sign out of Mintea?"}
-                  </Text>
-                  <Text className="mt-1 mb-4 text-sm text-ink-500 dark:text-ink-400">
-                    {sessionAction === "switch-account"
-                      ? "This device will sign out. Your linked accounts and data stay with this account, and you can choose another Google account or email next."
-                      : "This device will sign out. Your connected accounts and data stay safely linked to your Mintea account."}
-                  </Text>
-                  <View className="flex-row gap-3">
-                    <Button
-                      label="Cancel"
-                      variant="secondary"
-                      onPress={() => setSessionAction(null)}
-                      className="flex-1"
-                    />
-                    <Button
-                      label={
-                        signingOut
-                          ? "Signing out…"
-                          : sessionAction === "switch-account"
-                            ? "Switch account"
-                            : "Sign out"
-                      }
-                      variant={
-                        sessionAction === "switch-account" ? "primary" : "danger"
-                      }
-                      disabled={signingOut}
-                      onPress={async () => {
-                        setSigningOut(true);
-                        try {
-                          // Drop cached data before the session goes so a
-                          // different account never flashes the previous one.
-                          await signOut();
-                          queryClient.clear();
-                          router.replace({
-                            pathname: "/(auth)/sign-in",
-                            params: {
-                              status:
-                                sessionAction === "switch-account"
-                                  ? "switch-account"
-                                  : "signed-out",
-                            },
-                          });
-                        } catch (caught) {
-                          setError(
-                            caught instanceof Error
-                              ? caught.message
-                              : "Could not sign out",
-                          );
-                          setSigningOut(false);
-                        }
-                      }}
-                      className="flex-1"
-                    />
-                  </View>
-                </Card>
-              ) : (
-                <Card className="p-4">
-                  <Text className="text-sm text-ink-500 dark:text-ink-400">
-                    Signed in as
-                  </Text>
-                  <Text className="mt-0.5 text-base font-semibold text-ink-900 dark:text-ink-50">
-                    {session?.user.email ?? "Your Mintea account"}
-                  </Text>
-                  <View className="mt-4 flex-row gap-3">
-                    <Button
-                      label="Switch account"
-                      onPress={() => setSessionAction("switch-account")}
-                      className="flex-1"
-                    />
-                    <Button
-                      label="Sign out"
-                      variant="secondary"
-                      onPress={() => setSessionAction("sign-out")}
-                      className="flex-1"
-                    />
-                  </View>
-                </Card>
-              )}
-            </View>
-
-            <View>
-              <SectionIntro
-                icon="trash-outline"
-                title="Delete account"
-                description="Remove your Mintea account and everything in it."
-              />
-              <Card className="p-4">
-                {isDeletingAccount ? (
-                  <>
-                    <Text className="text-base font-semibold text-ink-900 dark:text-ink-50">
-                      This cannot be undone
-                    </Text>
-                    <Text className="mt-1 text-sm text-ink-500 dark:text-ink-400">
-                      Every bank connection is disconnected at Plaid, and your
-                      accounts, transactions, categories, rules and properties
-                      are deleted along with your sign-in. There is no export
-                      afterwards and no way to restore it.
-                    </Text>
-                    <Field
-                      label={`Type ${DELETE_CONFIRMATION} to confirm`}
-                      value={deleteConfirmation}
-                      onChangeText={setDeleteConfirmation}
-                      autoCapitalize="characters"
-                      autoCorrect={false}
-                      placeholder={DELETE_CONFIRMATION}
-                      className="mt-4"
-                    />
-                    {deleteError ? (
-                      <Text className="mt-2 text-sm text-negative">
-                        {deleteError}
-                      </Text>
-                    ) : null}
-                    <View className="mt-4 flex-row gap-3">
-                      <Button
-                        label="Cancel"
-                        variant="secondary"
-                        disabled={deleteAccountMutation.isPending}
-                        onPress={() => {
-                          setIsDeletingAccount(false);
-                          setDeleteConfirmation("");
-                          setDeleteError(null);
-                        }}
-                        className="flex-1"
-                      />
-                      <Button
-                        label={
-                          deleteAccountMutation.isPending
-                            ? "Deleting…"
-                            : "Delete account"
-                        }
-                        variant="danger"
-                        disabled={
-                          deleteConfirmation.trim().toUpperCase() !==
-                            DELETE_CONFIRMATION ||
-                          deleteAccountMutation.isPending
-                        }
-                        onPress={() => deleteAccountMutation.mutate()}
-                        className="flex-1"
-                      />
-                    </View>
-                  </>
-                ) : (
-                  <>
-                    <Text className="text-sm text-ink-500 dark:text-ink-400">
-                      Deleting your account disconnects every bank and
-                      permanently removes your financial history. If you share a
-                      household, the others keep their data and you simply
-                      leave.
-                    </Text>
-                    <Button
-                      label="Delete account"
-                      variant="secondary"
-                      onPress={() => setIsDeletingAccount(true)}
-                      className="mt-4"
-                    />
-                  </>
-                )}
-              </Card>
-            </View>
-          </View>
-
-          <View className={isLarge ? "min-w-0 flex-[1.15]" : ""}>
-            <SectionIntro
-              icon="link-outline"
-              title="Connections"
-              description="Health, refresh context, and Plaid profile details."
-            />
-
-            <View className="gap-3">
-              {items.isPending ? (
-                <Card className="p-5">
-                  <Text className="text-sm text-ink-500 dark:text-ink-400">
-                    Loading connections…
-                  </Text>
-                </Card>
-              ) : items.data?.length ? (
-                items.data.map((item) => {
-                  const health = assessConnection(item, now);
-                  const ownsConnection = item.owner_user_id === session?.user.id;
-
-                  return (
-                    <Card key={item.id} className="overflow-hidden p-4">
-                      <View className="flex-row items-start gap-3">
-                        <IconBadge name="business-outline" size={40} />
-                        <View className="min-w-0 flex-1">
-                          <View className="flex-row items-center gap-2">
-                            <Text
-                              numberOfLines={1}
-                              className="min-w-0 flex-1 text-base font-semibold text-ink-900 dark:text-ink-50"
-                            >
-                              {item.institution_name ?? "Institution"}
-                            </Text>
-                            <ConnectionBadge health={health} />
-                          </View>
-                          <ConnectionDetail health={health} />
-                        </View>
-                      </View>
-
-                      <View className="mt-3 gap-2 rounded-xl bg-ink-50 p-3 dark:bg-ink-800">
-                        <View className="flex-row items-start gap-2">
-                          <Ionicons
-                            name="time-outline"
-                            size={16}
-                            color={colors.textMuted}
-                          />
-                          <Text className="min-w-0 flex-1 text-xs leading-4 text-ink-500 dark:text-ink-400">
-                            {item.last_balance_refreshed_at
-                              ? `Real-time balances refreshed ${formatFullDate(
-                                  item.last_balance_refreshed_at.slice(0, 10),
-                                )}`
-                              : "Real-time balances have not been refreshed yet"}
-                          </Text>
-                        </View>
-                        <View className="flex-row items-start gap-2">
-                          <Ionicons
-                            name="call-outline"
-                            size={16}
-                            color={colors.textMuted}
-                          />
-                          <Text className="min-w-0 flex-1 text-xs leading-4 text-ink-500 dark:text-ink-400">
-                            Plaid profile:{" "}
-                            {item.plaid_phone_number
-                              ? formatPlaidPhoneNumber(item.plaid_phone_number)
-                              : "Phone not recorded"}
-                          </Text>
-                        </View>
-                      </View>
-
-                      {editingPhoneItemId === item.id ? (
-                        <View className="mt-4 gap-3">
-                          <Field
-                            label="Plaid phone number"
-                            value={plaidPhoneInput}
-                            onChangeText={setPlaidPhoneInput}
-                            autoComplete="tel"
-                            keyboardType="phone-pad"
-                            textContentType="telephoneNumber"
-                            placeholder="(415) 555-0010"
-                            error={plaidPhoneError}
-                          />
-                          <View className="flex-row gap-3">
-                            <Button
-                              label="Cancel"
-                              variant="secondary"
-                              disabled={phoneMutation.isPending}
-                              onPress={() => {
-                                setEditingPhoneItemId(null);
-                                setPlaidPhoneInput("");
-                              }}
-                              className="flex-1"
-                            />
-                            <Button
-                              label={
-                                phoneMutation.isPending
-                                  ? "Saving…"
-                                  : "Save phone"
-                              }
-                              disabled={
-                                !normalizedPlaidPhone || phoneMutation.isPending
-                              }
-                              onPress={() => {
-                                if (!normalizedPlaidPhone) return;
-                                phoneMutation.mutate({
-                                  itemId: item.id,
-                                  phoneNumber: normalizedPlaidPhone,
-                                });
-                              }}
-                              className="flex-1"
-                            />
-                          </View>
-                        </View>
-                      ) : confirmingDisconnectId === item.id ? (
-                        <View className="mt-4 rounded-xl border border-red-200 bg-red-50 p-3 dark:border-red-900 dark:bg-red-950/30">
-                          <Text className="text-sm font-semibold text-red-800 dark:text-red-200">
-                            Disconnect this institution?
-                          </Text>
-                          <Text className="mt-1 text-xs leading-4 text-red-700 dark:text-red-300">
-                            Its accounts and imported history will be removed
-                            from this household.
-                          </Text>
-                          <View className="mt-3 flex-row gap-3">
-                            <Button
-                              label="Cancel"
-                              variant="secondary"
-                              onPress={() => setConfirmingDisconnectId(null)}
-                              className="flex-1"
-                            />
-                            <Button
-                              label={
-                                removingId === item.id
-                                  ? "Disconnecting…"
-                                  : "Disconnect"
-                              }
-                              variant="danger"
-                              disabled={removingId === item.id}
-                              onPress={() => disconnect(item.id)}
-                              className="flex-1"
-                            />
-                          </View>
-                        </View>
-                      ) : (
-                        <View className="mt-4 flex-row flex-wrap items-center gap-3">
-                          {health.action === "reconnect" && ownsConnection ? (
-                            <View className="min-w-[150px] flex-1">
-                              <LinkAccountButton
-                                label="Reconnect"
-                                itemId={item.id}
-                                variant="secondary"
-                                onLinked={() => items.refetch()}
-                              />
-                            </View>
-                          ) : null}
-
-                          {ownsConnection ? (
-                            <>
-                              <Pressable
-                                onPress={() => {
-                                  setEditingPhoneItemId(item.id);
-                                  setPlaidPhoneInput(item.plaid_phone_number ?? "");
-                                }}
-                                accessibilityRole="button"
-                                className="rounded-lg px-2 py-2 hover:bg-mint-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 dark:hover:bg-mint-950"
-                              >
-                                <Text className="text-sm font-semibold text-mint-600 dark:text-mint-400">
-                                  {item.plaid_phone_number
-                                    ? "Edit profile"
-                                    : "Add phone"}
-                                </Text>
-                              </Pressable>
-
-                              <Pressable
-                                onPress={() => setConfirmingDisconnectId(item.id)}
-                                accessibilityRole="button"
-                                className="rounded-lg px-2 py-2 hover:bg-red-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 dark:hover:bg-red-950/30"
-                              >
-                                <Text className="text-sm font-semibold text-negative">
-                                  Disconnect
-                                </Text>
-                              </Pressable>
-                            </>
-                          ) : (
-                            <Text className="px-2 py-2 text-xs text-ink-500 dark:text-ink-400">
-                              Managed by the connection owner
-                            </Text>
-                          )}
-                        </View>
-                      )}
-                    </Card>
-                  );
-                })
-              ) : (
-                <Card className="items-center p-8">
-                  <IconBadge name="link-outline" size={44} />
-                  <Text className="mt-3 text-base font-semibold text-ink-900 dark:text-ink-50">
-                    No banks connected
-                  </Text>
-                  <Text className="mt-1 text-center text-sm text-ink-500 dark:text-ink-400">
-                    Connect an institution to keep balances and activity in
-                    sync.
-                  </Text>
-                </Card>
-              )}
-            </View>
-
-            <View className="mt-4">
-              <PlaidConnectOptions primaryLabel="Connect an institution" />
-            </View>
-          </View>
-        </View>
-
-        <Text className="mt-10 text-center text-xs text-ink-400 dark:text-ink-500">
-          Mintea 0.1.0
-        </Text>
+    <Screen maxWidth="6xl" header={back}>
+      {wide ? <View className="px-4 sm:px-7">{title}</View> : null}
+      <View className={`min-h-0 flex-1 px-4 sm:px-7 ${wide ? 'flex-row gap-8' : compact ? 'gap-1.5 pt-1.5' : 'gap-3'}`}>
+        {header}
+        {matches ? (
+          <ScrollView className="min-w-0 flex-1" {...keyboard} contentContainerClassName="pb-20">
+            {matches}
+          </ScrollView>
+        ) : null}
+        <ScrollView key={current.key} ref={panel} className={searching ? 'hidden' : 'min-w-0 flex-1'}
+          {...keyboard} contentContainerClassName="pb-20">
+          <View ref={panelContent} collapsable={false}>{details}</View>
+        </ScrollView>
       </View>
-    </ScrollView>
+    </Screen>
   );
 }

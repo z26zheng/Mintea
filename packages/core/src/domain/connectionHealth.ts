@@ -19,8 +19,8 @@ export type ConnectionHealth = {
   label: string;
   /** One sentence on what is wrong, in the user's terms. */
   detail: string;
-  /** Present when the user can fix it by re-authenticating with the bank. */
-  action: 'reconnect' | null;
+  /** Recovery option, if one is available. */
+  action: 'reconnect' | 'import-statement' | null;
 };
 
 /** Past this, a connection that reports success is still not trustworthy. */
@@ -55,8 +55,6 @@ const ERROR_COPY: Record<string, string> = {
     'Your bank asked for more information than was provided. Reconnect to finish.',
   USER_PERMISSION_REVOKED:
     'Access was revoked at the bank. Reconnect to restore it.',
-  ITEM_NOT_SUPPORTED:
-    'Your bank no longer supports this connection. Reconnecting may not help.',
 };
 
 /** Which statuses the user can resolve by re-authenticating. */
@@ -67,16 +65,95 @@ const RECONNECTABLE = new Set([
   'error',
 ]);
 
+export const isUnsupportedPlaidLinkExit = (code: unknown) => code === 'ITEM_NOT_SUPPORTED' || code === 'INSTITUTION_NO_LONGER_SUPPORTED';
+
+export function recommendPlaidStatementImport(code: unknown) {
+  return isUnsupportedPlaidLinkExit(code) || code === 'PRODUCTS_NOT_SUPPORTED' || code === 'NO_ACCOUNTS';
+}
+
+export type PlaidStatementRecovery = 'import-first' | 'retry-first';
+
+const isPlaidInstitutionUnavailable = (code: unknown) =>
+  code === 'INSTITUTION_DOWN' || code === 'INSTITUTION_NOT_RESPONDING' || code === 'INSTITUTION_NOT_AVAILABLE';
+
+export function plaidStatementRecovery(code: unknown): PlaidStatementRecovery | undefined {
+  if (recommendPlaidStatementImport(code)) return 'import-first';
+  if (isPlaidInstitutionUnavailable(code)) return 'retry-first';
+}
+
+export function isUnsupportedBankConnection(item: Pick<PlaidItemRow, 'status' | 'error_code'>): boolean {
+  return item.status !== 'good' && (isUnsupportedPlaidLinkExit(item.error_code) || item.error_code === 'SETUP_ACCOUNTS_UNSUPPORTED');
+}
+
+export function isBalanceRefreshUnsupported(item: Pick<PlaidItemRow, 'status' | 'error_code'>): boolean {
+  return item.status === 'error' && item.error_code === 'BALANCE_REFRESH_UNSUPPORTED';
+}
+
+export function isPlaidSetupPending(item: Pick<PlaidItemRow, 'status' | 'error_code'>): boolean {
+  return item.status === 'error' && item.error_code === 'INITIAL_SETUP_PENDING';
+}
+
+export const PLAID_SETUP_PENDING_LABEL = 'Account setup pending';
+export const PLAID_SETUP_PENDING_DETAIL = 'Your bank connection was saved. In Settings, open Banks and choose Refresh banks to finish importing accounts.';
+
+export const BALANCE_REFRESH_UNAVAILABLE_LABEL = 'Balance refresh unavailable';
+const BALANCE_REFRESH_LIMITATION = 'Plaid can’t refresh balances through this connection.';
+const CHECK_CURRENT_BALANCES = 'Check your bank for current balances.';
+export const BALANCE_REFRESH_UNAVAILABLE_DETAIL =
+  `${BALANCE_REFRESH_LIMITATION} Transactions may still update. ${CHECK_CURRENT_BALANCES}`;
+
+/** Only fixed messages leave the SDK callback. */
+export function plaidLinkExitMessage(code: unknown): string {
+  if (isUnsupportedPlaidLinkExit(code)) return 'Plaid can’t sync this bank. You can import a statement from your bank.';
+  if (isPlaidInstitutionUnavailable(code)) return 'Your bank is unavailable through Plaid right now. Try again later or import a statement.';
+  switch (code) {
+    case 'PRODUCTS_NOT_SUPPORTED':
+    case 'NO_ACCOUNTS':
+      return 'Plaid couldn’t find an eligible account for this connection. You can import a statement from your bank.';
+    case 'ITEM_LOCKED':
+      return 'Your bank locked this sign-in. Unlock it directly with your bank before trying again.';
+    case 'INVALID_CREDENTIALS':
+    case 'INSUFFICIENT_CREDENTIALS':
+    case 'ITEM_LOGIN_REQUIRED':
+      return 'Your bank sign-in couldn’t be verified. Check that you can sign in directly with your bank, then try again in Plaid.';
+    case 'INVALID_MFA':
+      return 'Your bank didn’t accept the verification. Check it through your bank before trying again in Plaid.';
+    default:
+      return 'Plaid couldn’t finish connecting this bank. Try again or use a statement from your bank.';
+  }
+}
+
 export function assessConnection(
   item: Pick<
     PlaidItemRow,
     'status' | 'error_code' | 'error_message' | 'last_synced_at' | 'consent_expires_at'
   >,
   now: Date,
+  canManage = true,
 ): ConnectionHealth {
-  const reconnect = RECONNECTABLE.has(item.status) ? ('reconnect' as const) : null;
+  // A shared account exposes the connection status but can omit the reason.
+  // Avoid prescribing a reconnect that only the owner could attempt.
+  if (!canManage && item.status !== 'good') {
+    const expiring = item.status === 'pending_expiration';
+    return {
+      severity: expiring ? 'warning' : 'critical',
+      label: expiring ? 'Expiring soon' : 'Needs attention',
+      detail: expiring ? 'Access to bank updates is expiring soon.' : 'Some updates from this bank may be unavailable.',
+      action: null,
+    };
+  }
+  if (isUnsupportedBankConnection(item)) {
+    return {
+      severity: 'critical',
+      label: 'Unsupported',
+      detail: 'Your bank no longer supports syncing through this connection.',
+      action: 'import-statement',
+    };
+  }
 
-  if (item.status !== 'good') {
+  const balanceRefreshUnsupported = isBalanceRefreshUnsupported(item);
+  const setupPending = isPlaidSetupPending(item);
+  if (item.status !== 'good' && !balanceRefreshUnsupported && !setupPending) {
     const copy =
       (item.error_code ? ERROR_COPY[item.error_code] : undefined) ??
       item.error_message ??
@@ -93,23 +170,24 @@ export function assessConnection(
               ? 'Revoked'
               : 'Error',
       detail: copy,
-      action: reconnect,
+      action: RECONNECTABLE.has(item.status) ? 'reconnect' : null,
     };
   }
 
-  // Consent expiry is checked before staleness: a connection can be syncing
-  // perfectly today and still be days from going dark.
+  // Consent applies to transaction access independently of balance coverage.
   if (item.consent_expires_at) {
-    const expires = new Date(item.consent_expires_at);
-    const days = daysBetween(now, expires);
+    const remaining = Date.parse(item.consent_expires_at) - now.getTime();
+    const days = Math.ceil(remaining / DAY_MS);
+    const balanceLimitation = balanceRefreshUnsupported ? ` ${BALANCE_REFRESH_LIMITATION} ${CHECK_CURRENT_BALANCES}` : '';
 
-    if (days <= 0) {
+    if (remaining <= 0) {
       return {
         severity: 'critical',
         label: 'Access expired',
-        detail:
-          'Your bank has withdrawn access. Reconnect to start updating again.',
-        action: 'reconnect',
+        detail: canManage ? `Your bank has withdrawn access. ${balanceRefreshUnsupported
+          ? 'Reconnect to resume transaction updates.' : 'Reconnect to start updating again.'}${balanceLimitation}`
+          : 'Access to bank updates has expired.',
+        action: canManage ? 'reconnect' : null,
       };
     }
 
@@ -117,12 +195,26 @@ export function assessConnection(
       return {
         severity: 'warning',
         label: 'Expiring soon',
-        detail: `Your bank withdraws access in ${days} day${
+        detail: canManage ? `Your bank withdraws access in ${days} day${
           days === 1 ? '' : 's'
-        }. Reconnect to avoid a gap.`,
-        action: 'reconnect',
+        }. Reconnect to avoid a gap${balanceRefreshUnsupported ? ' in transaction updates' : ''}.${balanceLimitation}`
+          : 'Access to bank updates is expiring soon.',
+        action: canManage ? 'reconnect' : null,
       };
     }
+  }
+
+  if (setupPending) {
+    return { severity: 'warning', label: PLAID_SETUP_PENDING_LABEL, detail: PLAID_SETUP_PENDING_DETAIL, action: null };
+  }
+
+  if (balanceRefreshUnsupported) {
+    return {
+      severity: 'warning',
+      label: BALANCE_REFRESH_UNAVAILABLE_LABEL,
+      detail: BALANCE_REFRESH_UNAVAILABLE_DETAIL,
+      action: null,
+    };
   }
 
   if (!item.last_synced_at) {

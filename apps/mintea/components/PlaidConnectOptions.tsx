@@ -1,9 +1,15 @@
-import { useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { useRouter } from 'expo-router';
+import { Platform, Pressable, Text, View } from 'react-native';
 import { normalizePlaidPhoneNumber } from '@mintea/core';
 
 import { LinkAccountButton } from './PlaidLink';
-import { Field } from './ui';
+import type { BankLinkAlternatives } from './PlaidLinkFailure';
+import { Button, Field } from './ui';
+import { usePlaidConnectionFeedback, usePlaidExchangeReview } from '../lib/usePlaidConnect';
+import { bankConnectionIntent, bankConnectionsHref } from '../lib/bankConnectionNavigation';
+
+const bankAlternatives: BankLinkAlternatives = { manualHref: '/account/new', importCsv: true };
 
 /**
  * New Link sessions normally let Plaid reuse the returning-user profile it
@@ -12,11 +18,34 @@ import { Field } from './ui';
  */
 export function PlaidConnectOptions({
   primaryLabel = 'Connect an account',
+  primaryVariant = 'primary',
+  hasManualActions = false,
+  statementHelp = true,
 }: {
   primaryLabel?: string;
+  primaryVariant?: 'primary' | 'secondary';
+  /** The Accounts card already shows manual entry and CSV next to this control. */
+  hasManualActions?: boolean;
+  statementHelp?: boolean;
 }) {
+  const alternatives = hasManualActions ? undefined : bankAlternatives;
   const [showDifferentAccount, setShowDifferentAccount] = useState(false);
   const [phoneNumber, setPhoneNumber] = useState('');
+  const { review } = usePlaidExchangeReview();
+  const needsReview = review && review.phase !== 'exchanging';
+  const differentAccountButton = useRef<View>(null);
+  const returnFocus = useRef(false);
+  useEffect(() => {
+    if (!showDifferentAccount && returnFocus.current) {
+      returnFocus.current = false;
+      differentAccountButton.current?.focus();
+    }
+  }, [showDifferentAccount]);
+  useEffect(() => {
+    if (!needsReview) return;
+    setShowDifferentAccount(false);
+    setPhoneNumber('');
+  }, [needsReview]);
 
   const normalizedPhoneNumber = normalizePlaidPhoneNumber(phoneNumber);
   const phoneError =
@@ -31,9 +60,10 @@ export function PlaidConnectOptions({
 
   return (
     <View className="gap-3">
-      <LinkAccountButton label={primaryLabel} />
+      <LinkAccountButton label={primaryLabel} variant={primaryVariant} alternatives={alternatives}
+        statementHelp={statementHelp && !showDifferentAccount} />
 
-      {showDifferentAccount ? (
+      {needsReview ? null : showDifferentAccount ? (
         <View className="rounded-2xl border border-ink-200 dark:border-ink-800 bg-ink-50 dark:bg-ink-950 p-4 gap-3">
           <View>
             <Text className="text-base font-semibold text-ink-900 dark:text-ink-50">
@@ -49,6 +79,7 @@ export function PlaidConnectOptions({
           <Field
             label="Plaid phone number"
             value={phoneNumber}
+            autoFocus={Platform.OS === 'web'}
             onChangeText={setPhoneNumber}
             autoComplete="tel"
             keyboardType="phone-pad"
@@ -62,12 +93,14 @@ export function PlaidConnectOptions({
             phoneNumber={normalizedPhoneNumber ?? undefined}
             disabled={!normalizedPhoneNumber}
             onLinked={closeDifferentAccount}
+            alternatives={alternatives}
+            statementHelp={statementHelp}
           />
 
           <Pressable
-            onPress={closeDifferentAccount}
+            onPress={() => { returnFocus.current = Platform.OS === 'web'; closeDifferentAccount(); }}
             accessibilityRole="button"
-            className="self-center px-3 py-1"
+            className="min-h-11 justify-center self-center rounded-lg px-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300"
           >
             <Text className="text-sm font-semibold text-ink-500 dark:text-ink-400">
               Cancel
@@ -76,15 +109,44 @@ export function PlaidConnectOptions({
         </View>
       ) : (
         <Pressable
+          ref={differentAccountButton}
           onPress={() => setShowDifferentAccount(true)}
           accessibilityRole="button"
-          className="self-center px-3 py-1"
+          aria-expanded={false}
+          accessibilityState={{ expanded: false }}
+          className="min-h-11 justify-center self-center rounded-lg px-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300"
         >
           <Text className="text-sm font-semibold text-mint-600 dark:text-mint-400 text-center">
             Connect to a different Plaid account
           </Text>
         </Pressable>
       )}
+    </View>
+  );
+}
+
+/** Mount near the top of Accounts and Dashboard so initial-sync feedback stays visible. */
+export function PlaidConnectionFeedback() {
+  const router = useRouter();
+  const { feedback, isPending, dismiss, retry } = usePlaidConnectionFeedback();
+  if (!feedback) return null;
+  const { notice, linked } = feedback;
+  return (
+    <View className="mb-3 gap-3 rounded-2xl border border-mint-200 bg-mint-50 p-4 dark:border-mint-900 dark:bg-mint-950/60">
+      <View accessibilityLiveRegion="polite" aria-live="polite" className="gap-1">
+        <Text className="font-semibold text-ink-900 dark:text-ink-50">
+          {linked && notice.kind !== 'unsupported' && notice.kind !== 'setup' ? 'Bank connected' : 'Bank connection'}
+        </Text>
+        <Text className="text-sm leading-5 text-ink-700 dark:text-ink-200">{notice.message}</Text>
+      </View>
+      <View className="flex-row flex-wrap items-center gap-2">
+        {notice.action === 'refresh' ? (
+          <Button label="Retry sync" onPress={retry} loading={isPending} variant="secondary" />
+        ) : notice.action === 'connections' ? (
+          <Button label="Review connections" onPress={() => { bankConnectionIntent.clear(); router.navigate(bankConnectionsHref); }} variant="secondary" />
+        ) : null}
+        <Button label="Dismiss" onPress={dismiss} variant="ghost" />
+      </View>
     </View>
   );
 }

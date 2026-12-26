@@ -1,8 +1,8 @@
-import { useEffect } from 'react';
+import { useId, type ReactNode } from 'react';
 import { Text, View } from 'react-native';
-import { usePlaidLink } from 'react-plaid-link';
 
-import { usePlaidConnect } from '../lib/usePlaidConnect';
+import { useWebPlaidFlow } from '../lib/useWebPlaidFlow';
+import { PlaidConnectionSaving, PlaidLinkFailure, PlaidStatementHelp, type BankLinkAlternatives } from './PlaidLinkFailure';
 import { Button } from './ui';
 
 /**
@@ -16,6 +16,12 @@ export function LinkAccountButton({
   variant = 'primary',
   disabled = false,
   onLinked,
+  onImportStatement,
+  alternatives,
+  beforeLink,
+  description,
+  fitContent = false,
+  statementHelp = false,
 }: {
   label?: string;
   /** Provide to re-authenticate an existing connection (Plaid update mode). */
@@ -25,39 +31,53 @@ export function LinkAccountButton({
   variant?: 'primary' | 'secondary';
   disabled?: boolean;
   onLinked?: () => void;
+  onImportStatement?: (opener: unknown) => void;
+  alternatives?: BankLinkAlternatives;
+  beforeLink?: ReactNode;
+  description?: string;
+  fitContent?: boolean;
+  statementHelp?: boolean;
 }) {
-  const { linkToken, error, isBusy, begin, complete, reset } = usePlaidConnect();
-
-  const { open, ready } = usePlaidLink({
-    // `usePlaidLink` accepts a null token and simply stays un-ready until one
-    // arrives, which is exactly the two-step flow we want.
-    token: linkToken,
-    onSuccess: async (publicToken) => {
-      // Typed as nullable by react-plaid-link, but always present on success.
-      if (!publicToken) return;
-      const result = await complete(publicToken, phoneNumber);
-      if (result) onLinked?.();
-    },
-    onExit: () => reset(),
-  });
-
-  // Link is opened as soon as the token lands, so the user sees one click.
-  useEffect(() => {
-    if (linkToken && ready) open();
-  }, [linkToken, ready, open]);
-
-  return (
-    <View>
-      <Button
-        label={label}
-        variant={variant}
+  const descriptionId = useId();
+  const { error, localError, reviewConnections, exchangePending, statementRecovery, differentBank, notice, isBusy, activeHere, phase, start, cancel } = useWebPlaidFlow();
+  const failure = !isBusy && phase === 'idle' ? (itemId ? localError : error) : null;
+  const needsConnectionReview = !itemId && Boolean(failure && reviewConnections);
+  const savingConnection = !itemId && exchangePending;
+  const reconnectImport = itemId && failure && statementRecovery && !disabled && !exchangePending && !reviewConnections
+    ? onImportStatement : undefined;
+  const preferImport = Boolean(failure && statementRecovery === 'import-first' && !savingConnection &&
+    !needsConnectionReview && (!itemId || reconnectImport));
+  const showSetupActions = Boolean(beforeLink) && !savingConnection && !needsConnectionReview && !preferImport;
+  const connectionDescription = !failure && !savingConnection ? description : undefined;
+  const failurePanel = failure && (!itemId || reconnectImport) ? <PlaidLinkFailure message={failure} alternatives={savingConnection ? undefined : alternatives}
+    reviewConnections={reviewConnections} differentBank={differentBank} showAlternativeActions={!showSetupActions}
+    preferImport={preferImport} onImportStatement={reconnectImport} /> : null;
+  const link = (
+    <View className={beforeLink ? 'gap-1.5 border-t border-ink-100 pt-3 dark:border-ink-800' : undefined}>
+      {preferImport ? failurePanel : null}
+      {connectionDescription ? <Text nativeID={descriptionId} aria-hidden className="text-sm leading-5 text-ink-600 dark:text-ink-300">
+        {connectionDescription}
+      </Text> : null}
+      {!needsConnectionReview || differentBank ? <Button
+        label={!itemId && differentBank ? 'Connect a different bank' : label}
+        describedBy={connectionDescription ? descriptionId : undefined}
+        variant={preferImport ? 'secondary' : reconnectImport ? 'primary' : variant}
         loading={isBusy}
-        disabled={disabled}
-        onPress={() => begin({ itemId, phoneNumber })}
-      />
-      {error ? (
-        <Text className="text-sm text-negative mt-2 text-center">{error}</Text>
+        disabled={disabled || savingConnection}
+        className={fitContent ? 'self-start' : undefined}
+        onPress={() => { if (!disabled) start({ itemId, phoneNumber, onLinked }); }}
+      /> : null}
+      {activeHere && (phase === 'preparing' || phase === 'open') ? (
+        <Button label="Cancel bank connection attempt" variant="ghost" onPress={cancel} />
+      ) : null}
+      {failure && itemId && !failurePanel ? <Text accessibilityLiveRegion="polite" className="mt-2 text-sm text-negative">{failure}</Text> : null}
+      {!preferImport ? failurePanel : null}
+      {savingConnection ? <PlaidConnectionSaving /> : null}
+      {statementHelp && !itemId && !failure && !isBusy && !exchangePending && phase === 'idle' ? <PlaidStatementHelp /> : null}
+      {itemId && notice ? (
+        <Text accessibilityLiveRegion="polite" className="mt-2 text-sm text-ink-700 dark:text-ink-200">{notice.message}</Text>
       ) : null}
     </View>
   );
+  return beforeLink ? <View className="gap-3">{showSetupActions ? beforeLink : null}{link}</View> : link;
 }

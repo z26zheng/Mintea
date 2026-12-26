@@ -1,0 +1,65 @@
+.mintea-switch {
+  --off: #727f78;
+  --on: #00774f;
+  --thumb: #fff;
+  --focus: #006342;
+  position: relative;
+  display: inline-flex;
+  flex: 0 0 48px;
+  height: 44px;
+  align-items: center;
+  justify-content: center;
+}
+.dark .mintea-switch {
+  --off: #76857e;
+  --on: #46d794;
+  --focus: #76e6af;
+}
+.mintea-switch input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.mintea-switch span {
+  display: inline-flex;
+  width: 44px;
+  height: 26px;
+  box-sizing: border-box;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--off);
+  pointer-events: none;
+}
+.mintea-switch span::after {
+  content: "";
+  display: block;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--thumb);
+  box-shadow: 0 1px 3px #0d141126;
+}
+.mintea-switch input:checked + span { background: var(--on); }
+.mintea-switch input:checked + span::after { transform: translateX(18px); }
+.dark .mintea-switch input:checked + span::after { background: #0c2e24; }
+.mintea-switch input:disabled { cursor: default; }
+.mintea-switch input:disabled + span { opacity: 0.52; }
+.mintea-switch input:focus-visible + span { outline: 2px solid var(--focus); outline-offset: 3px; }
+@media (prefers-reduced-motion: no-preference) {
+  .mintea-switch span { transition: background-color 160ms ease; }
+  .mintea-switch span::after { transition: transform 160ms ease; }
+}
+@media (forced-colors: active) {
+  .mintea-switch span { display: none; }
+  .mintea-switch input {
+    position: static;
+    width: 24px;
+    height: 24px;
+    appearance: auto;
+    opacity: 1;
+  }
+}

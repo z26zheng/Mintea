@@ -1,0 +1,89 @@
+.mintea-skip {
+  position: fixed;
+  top: 12px;
+  left: 12px;
+  z-index: 10;
+  max-width: calc(100% - 24px);
+  padding: 12px 20px;
+  transform: translateY(calc(-100% - 24px));
+  background: #075942;
+  color: #fff;
+  border-radius: 12px;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.mintea-skip:focus {
+  transform: translateY(0);
+  box-shadow: 0 0 0 3px #fff;
+}
+
+/* Retained tabs lose their id and visibility immediately when unfocused.
+   Only fade the incoming workspace, without a transform that could move
+   a fixed sheet, reset scroll position or change a chart hit target. */
+@media (prefers-reduced-motion: no-preference) {
+  #mintea-content {
+    animation: mintea-open-page 155ms cubic-bezier(.22, .68, .27, 1);
+  }
+
+  :is(nav, [role="navigation"])[aria-label="Main"] :is(a, [role="link"], [role="radio"]),
+  #mintea-content :is([role="button"], [role="radio"], [role="tab"]) {
+    transition-property: background-color, border-color;
+    transition-duration: 140ms;
+    transition-timing-function: ease-out;
+  }
+}
+
+@keyframes mintea-open-page {
+  from { opacity: .76; }
+  to { opacity: 1; }
+}
+
+/* Give an immediate visual response on a cold tab. Keep the message out
+   of the layout and accessibility tree once the route renders content. */
+.mintea-tab-loading {
+  display: none;
+}
+
+.mintea-tab-loading:only-child {
+  display: grid;
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  overflow: hidden;
+  place-items: center;
+  color: #495851;
+  font: 500 15px/1.4 system-ui, sans-serif;
+}
+
+.dark .mintea-tab-loading {
+  color: #c6d0cb;
+}
+
+.mintea-tab-loading:only-child::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 3px;
+  background: linear-gradient(90deg, transparent, #11ab70, transparent);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .mintea-tab-loading:only-child::before {
+    animation: mintea-opening-line 1.35s ease-in-out infinite;
+  }
+
+  .mintea-tab-loading:only-child span {
+    animation: mintea-wait 160ms 120ms ease-out backwards;
+  }
+}
+
+@keyframes mintea-opening-line {
+  from { transform: translateX(-82%); }
+  to { transform: translateX(82%); }
+}
+
+@keyframes mintea-wait {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}

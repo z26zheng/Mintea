@@ -2,8 +2,9 @@
 
 # P13 — Subscription experience
 
-Status: scoped, not started. Depends on [P12](P12-subscriptions.md), which makes
-payment possible; P13 is what makes it comprehensible.
+**Deferred for the free release, December 2026.** The following proposal is
+retained for future planning. No purchase, subscription, entitlement or paid
+feature gate is part of the current product direction.
 
 Billing is the part of a product where a bad experience costs trust rather than
 just conversion. A user who cannot find how to cancel, cannot tell what they are

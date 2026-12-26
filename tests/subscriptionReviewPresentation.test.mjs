@@ -1,0 +1,559 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import ts from 'typescript';
+
+import { formatCompactDate, formatFullDate, formatMonthLabel, formatShortDate } from '../packages/core/src/domain/dates.ts';
+import { formatExactMoney, formatMoney } from '../packages/core/src/domain/money.ts';
+import { ANNUAL_RENEWAL_REVIEW_DAYS, SUBSCRIPTION_REVIEW_DAYS, addBillDays, buildRecurringWorkspace, canRecordBillCancellation, previewBillSchedule, subscriptionCalendarMonths, subscriptionPriceChange, subscriptionReviewAgenda } from '../packages/core/src/domain/recurring.ts';
+import { subscriptionReviewQueue, subscriptionSavingsOptions } from '../apps/mintea/components/subscriptionSavingsComparison.ts';
+
+const TODAY = '2026-12-21';
+const DUE = '2027-01-22';
+const bill = ({ revision = 'first', amount = 12000, changed = 13999, ended = false } = {}) => ({
+  id: 'annual', name: 'Annual music', currency: 'USD', cadence: 'annual', accountName: 'Checking',
+  estimatedAmountCents: amount, payments: [],
+  possiblePriceChange: { id: 'payment', amountCents: changed, date: '2026-12-20' },
+  plan: { id: 'annual', state: 'tracked', classification: 'subscription', updated_at: revision, review_renewal: false,
+    cancellation_effective_date: ended ? TODAY : null, user_id: 'reader', household_id: 'home', currency: 'USD', cadence: 'annual' },
+});
+function agenda(value, { complete, ended, overlap, annual, reviewed }) {
+  const next = ended ? undefined : { date: DUE, nominalDate: '2027-01-21', status: 'expected', bill: value, amountCents: value.estimatedAmountCents };
+  const priceChange = complete ? subscriptionPriceChange(value) : undefined;
+  const priceReviewed = Boolean(priceChange && reviewed.has(priceChange.key));
+  const row = { bill: value, next, ended, overlap, unambiguousUpcoming: ended ? 0 : 3,
+    priceChange, priceReviewed, reasons: complete ? ended ? ['later-charge'] : overlap ? ['possible-overlap']
+      : [...(priceChange && !priceReviewed ? ['price-change'] : []), ...(annual ? ['annual-renewal'] : [])] : [] };
+  return {
+    rows: [row], review: row.reasons.length ? [row] : [], upcoming: next ? [next] : [], possibleDuplicates: [],
+    through: '2027-12-21', possiblePayments: 0, totals: complete && next ? [
+      { currency: 'USD', amountCents: value.estimatedAmountCents, hasOverlap: overlap },
+    ] : [],
+  };
+}
+
+function reviewer({ initialExpanded, browseActive, compact = false } = {}) {
+  const source = new URL('../apps/mintea/components/SubscriptionReview.tsx', import.meta.url);
+  const { outputText } = ts.transpileModule(readFileSync(source, 'utf8'), {
+    fileName: source.pathname, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
+  });
+  const state = [];
+  const log = [];
+  const focusRequests = [];
+  const reviewed = new Set();
+  const dismissed = new Set();
+  let position = 0;
+  const node = (type, props) => ({ type, props });
+  const components = Object.fromEntries(['Button', 'Card', 'DecorativeIcon', 'IconBadge', 'Money', 'SegmentedControl'].map((name) => [name, name]));
+  const dependencies = {
+    react: {
+      useState(initial) {
+        const slot = position++;
+        if (!(slot in state)) state[slot] = typeof initial === 'function' ? initial() : initial;
+        return [state[slot], (next) => { state[slot] = typeof next === 'function' ? next(state[slot]) : next; }];
+      },
+      useEffect() {}, useId: () => 'subscription-renewals', useMemo(compute) { return compute(); }, useRef(current) { return { current }; },
+    },
+    'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
+    'react-native': { Pressable: 'Pressable', Text: 'Text', View: 'View' },
+    '@mintea/core': { ANNUAL_RENEWAL_REVIEW_DAYS, SUBSCRIPTION_REVIEW_DAYS, addBillDays, canRecordBillCancellation,
+      formatCompactDate, formatExactMoney, formatFullDate, formatMoney, formatMonthLabel, formatShortDate, subscriptionCalendarMonths },
+    '../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../lib/useInlineFocus': { useInlineFocus: () => ({
+      target: (_key, ref) => (node) => { if (ref) ref.current = node; }, request: (key) => focusRequests.push(key),
+    }) },
+    './RecurringBills': { BILL_CADENCE_LABELS: { annual: 'Annual', monthly: 'Monthly' }, canOpenBillSavings: (item) => !item.plan.cancellation_effective_date,
+      useCompactBillRows: () => compact,
+      BillScheduleRows: 'BillScheduleRows' },
+    './Switch': { Switch: 'Switch' },
+    './DialogFocusReturn': { DialogFocusReturn: 'DialogFocusReturn' },
+    './SubscriptionTimeline': { SubscriptionTimeline: 'SubscriptionTimeline' },
+    './SubscriptionSavingsDialog': { SubscriptionSavingsDialog: 'SubscriptionSavingsDialog' },
+    './subscriptionSavingsComparison': { subscriptionSavingsOptions },
+    './ui': components,
+  };
+  const exports = {};
+  new Function('require', 'exports', outputText)((name) => {
+    assert.ok(Object.hasOwn(dependencies, name), name);
+    return dependencies[name];
+  }, exports);
+  return {
+    log, focusRequests,
+    render({ value = bill(), complete = true, ended = false, overlap = false, annual = true, savings = {}, firstVisit = false, spending,
+      duplicates = [], extra = [], savedAgenda, paymentReview, ambiguousRenewalReview, initialAmbiguousRenewal, renewalTrigger } = {}) {
+      position = 0;
+      const elements = [];
+      function visit(element) {
+        if (Array.isArray(element)) return element.forEach(visit);
+        if (!element?.props) return;
+        elements.push(element);
+        visit(element.props.children);
+      }
+      const current = savedAgenda ? { ...savedAgenda } : firstVisit ? {
+        rows: [], review: [], upcoming: [], through: '2027-12-21', totals: [],
+      } : agenda(value, { complete, ended, overlap, annual, reviewed });
+      current.possibleDuplicates = duplicates;
+      for (const item of extra) current.rows.push(...agenda(item, { complete, reviewed }).rows);
+      if (spending) visit(exports.SubscriptionSpendingReview({
+        history: spending, busy: false, onOpenPayment: (id) => log.push(['charge', id]), paymentReview,
+        ambiguousRenewalReview, initialAmbiguousRenewal, renewalTrigger,
+      }));
+      else visit(exports.SubscriptionReview({
+        agenda: current, today: TODAY, busy: false,
+        queue: subscriptionReviewQueue(current, complete && savings.savingsFocused && savings.savingsReady ? savings.savingsScope : undefined, dismissed),
+        onDismissDuplicate: (key) => dismissed.add(key), onRestoreDuplicates: () => dismissed.clear(),
+        completeHistory: complete, initialExpanded, browseActive, canRestoreAnnual: false,
+        onReviewAnnual: (item, event) => log.push(['annual', item.id, event.nominalDate]),
+        onUseAmount: (item, amount) => log.push(['amount', item.plan.updated_at, amount]),
+        onShowRenewalDate: (item, date) => log.push(['calendar', item.id, date]),
+        onOpenPayment: (id) => log.push(['charge', id]),
+        onRecordCancellation: (item) => log.push(['review cancellation', item.id, item.plan.updated_at]),
+        onUndoCancellation: (item) => log.push(['clear', item.id]),
+        onKeepPrice: (key) => { reviewed.add(key); log.push(['keep', key]); },
+        onRestorePrices: () => { reviewed.clear(); log.push(['restore']); },
+        ...savings,
+      }));
+      return {
+        find(type, label) { return elements.find((element) => element.type === type &&
+          (label === undefined || element.props.label === label || element.props.accessibilityLabel === label))?.props; },
+        text: elements.flatMap(({ props }) => [props.label, ...[props.children].flat(Infinity)]
+          .filter((part) => typeof part === 'string')).join(' ').replace(/\s+/g, ' ').trim(),
+      };
+    },
+  };
+}
+
+test('posted spending opens by month, labels incomplete evidence and links to the verified charge', () => {
+  const view = reviewer();
+  const charges = [{ id: 'posted-1', date: '2026-02-04', amountCents: 900 }];
+  const spending = { incomplete: true, ambiguous: true, months: [
+    { month: '2026-03', currencies: [{ currency: 'CAD', amountCents: 1500n, subscriptions: [
+      { id: 'news', name: 'News', ended: false, amountCents: 1500n, payments: [{ id: 'posted-2', date: '2026-03-04', amountCents: 1500 }] },
+    ] }] },
+    { month: '2026-02', currencies: [{ currency: 'USD', amountCents: 900n, subscriptions: [
+      { id: 'music', name: 'Music', ended: true, amountCents: 900n, payments: charges },
+    ] }] },
+  ] };
+  let page = view.render({ spending });
+  assert.doesNotMatch(page.text, /Mar 2026|News/);
+  page.find('Pressable').onPress();
+  page = view.render({ spending });
+  assert.match(page.text, /totals may be incomplete.*conflicting subscription links.*Mar 2026.*CAD.*News/);
+  page.find('Button', 'Earlier month').onPress();
+  page = view.render({ spending });
+  assert.match(page.text, /Feb 2026.*USD.*Music · Ended/);
+  page.find('Pressable', 'Show posted payments for Music').onPress();
+  page = view.render({ spending });
+  page.find('Pressable', 'Open Music payment, February 4, 2026 · $9.00 USD').onPress();
+  assert.deepEqual(view.log, [['charge', 'posted-1']]);
+});
+
+test('posted spending offers a separate review for detected renewals before they are confirmed', () => {
+  const view = reviewer();
+  const subscription = bill();
+  const renewal = { bill: subscription, nominalDate: '2026-12-27', date: '2026-12-27',
+    amountCents: 2500, status: 'expected', reviewableDetectedPayment: { id: 'renewal', date: TODAY, amountCents: 2500 } };
+  const spending = { incomplete: false, ambiguous: false, months: [] };
+  const paymentReview = {
+    dates: new Map([[subscription.id, [renewal, { ...renewal, paymentId: 'confirmed', reviewedPaymentMatch: {} }]]]),
+    open: (event) => view.log.push(['review', event.reviewableDetectedPayment.id]),
+  };
+  const collapsed = view.render({ spending, paymentReview });
+  assert.match(collapsed.text, /Posted subscription spending.*1 payment to review/);
+  assert.doesNotMatch(collapsed.text, /Confirm a posted payment/);
+  collapsed.find('Pressable').onPress();
+  let page = view.render({ spending, paymentReview });
+  assert.match(page.text, /1 payment to review.*No verified posted subscription payments/);
+  assert.doesNotMatch(page.text, /\$25\.00/);
+  page.find('Pressable', '1 payment to review')?.onPress();
+  page = view.render({ spending, paymentReview });
+  page.find('Button', 'Review Annual music · $25.00 USD · Posted December 21, 2026 · Due December 27, 2026').onPress();
+  assert.deepEqual(view.log, [['review', 'renewal']]);
+});
+
+test('posted spending keeps ambiguous renewals in a compact inspection list separate from confirmation', () => {
+  const view = reviewer();
+  const spending = { incomplete: false, ambiguous: false, months: [] };
+  const events = ['2026-12-15', '2026-11-15', '2026-10-15', '2026-09-15'].map((date) => ({
+    bill: bill(), date, nominalDate: date.replace('-15', '-12'), hasAmbiguousDetectedPayments: true,
+  }));
+  const ambiguousRenewalReview = { events, open: (event) => view.log.push(['inspect', event.date, event.nominalDate]) };
+  const collapsed = view.render({ spending, ambiguousRenewalReview });
+  assert.match(collapsed.text, /4 renewals with possible matches/);
+  assert.doesNotMatch(collapsed.text, /Annual music/);
+  collapsed.find('Pressable').onPress();
+  let page = view.render({ spending, ambiguousRenewalReview });
+  const toggle = page.find('Pressable', '4 renewals with possible matches');
+  assert.equal(toggle.accessibilityState.expanded, false);
+  toggle.onPress();
+  page = view.render({ spending, ambiguousRenewalReview });
+  assert.equal(page.find('Pressable', '4 renewals with possible matches')['aria-controls'], 'subscription-renewals');
+  assert.match(page.text, /Verified totals exclude these possible matches/);
+  assert.doesNotMatch(page.text, /September 15|Confirm a posted payment/);
+  page.find('Button', 'Show more renewals').onPress();
+  page = view.render({ spending, ambiguousRenewalReview });
+  page.find('Pressable', 'View possible matches for Annual music · Due September 15, 2026 · Originally due September 12, 2026').onPress();
+  assert.deepEqual(view.log, [['inspect', '2026-09-15', '2026-09-12']]);
+  assert.deepEqual(view.focusRequests, ['annual/2026-09-12']);
+  assert.doesNotMatch(view.render({ spending }).text, /possible matches|Annual music/);
+
+  const renewalTrigger = { current: null };
+  const returning = reviewer().render({ spending, ambiguousRenewalReview, renewalTrigger,
+    initialAmbiguousRenewal: { billId: 'annual', date: '2026-09-15', nominalDate: '2026-09-12' } });
+  const restored = returning.find('Pressable', 'View possible matches for Annual music · Due September 15, 2026 · Originally due September 12, 2026');
+  const control = {};
+  restored.ref(control);
+  assert.equal(renewalTrigger.current, control);
+});
+
+test('the public cancellation guide remains in the subscription list when nothing is tracked', () => {
+  const cancellationGuide = { type: 'Button', props: { label: 'Open cancellation guide' } };
+  for (const firstVisit of [true, false]) {
+    const view = reviewer({ browseActive: true }).render({ firstVisit, savings: { cancellationGuide, savingsReady: true } });
+    assert.ok(view.find('Button', 'Open cancellation guide'));
+    if (firstVisit) assert.ok(view.find('Button', 'Manage existing bills'));
+  }
+});
+
+test('the saved estimate rolls from today and shows a future schedule start beyond the window only with current evidence', () => {
+  const plan = { ...bill().plan, name: 'Music', amount_cents: 999, cadence: 'weekly', anchor_date: '2027-01-01',
+    source_payment_id: null, evidence_ids: [] };
+  const saved = (draft, overrides = []) => {
+    const workspace = buildRecurringWorkspace({ plans: [draft], overrides, ledger: [], accounts: [], detected: [], today: TODAY });
+    return subscriptionReviewAgenda(workspace.bills, workspace.events, TODAY, true);
+  };
+  const preview = previewBillSchedule(plan, TODAY);
+  assert.deepEqual([preview.start, preview.end, preview.amountCents], ['2027-01-01', '2027-12-31', 52_947]);
+  const current = saved(plan);
+  assert.deepEqual(current.totals, [{ currency: 'USD', amountCents: 50_949, hasOverlap: false }]);
+  const ui = reviewer();
+  const savings = { savingsFocused: true, savingsReady: true };
+  assert.match(reviewer({ compact: true }).render({ savedAgenda: current, savings }).text,
+    /Dec 21, 2026 – Dec 20, 2027/);
+  assert.match(ui.render({ savedAgenda: current, savings }).text,
+    /Next 12 months.*December 21, 2026 – December 20, 2027.*\$509\.49/);
+
+  const atBoundary = saved({ ...plan, cadence: 'annual', anchor_date: current.through });
+  assert.deepEqual(atBoundary.totals, []);
+  assert.equal(atBoundary.rows[0].next.date, current.through);
+  const boundaryUi = reviewer({ initialExpanded: plan.id, compact: true });
+  const boundary = boundaryUi.render({ savedAgenda: atBoundary, savings });
+  assert.match(boundary.text, /No scheduled charges.*Due Dec 21, 2027 · Outside the next 12 months/);
+  assert.match(boundary.text, /Flag the next unpaid charge when it’s due within 14 days/);
+  boundary.find('Button', 'View due date on calendar').onPress();
+  assert.deepEqual(boundaryUi.log, [['calendar', plan.id, current.through]]);
+
+  const far = { ...plan, cadence: 'monthly', anchor_date: '2028-01-01' };
+  const future = saved(far);
+  assert.equal(future.rows[0].next, undefined);
+  assert.deepEqual(future.totals, []);
+  assert.match(ui.render({ savedAgenda: future, savings }).text,
+    /No scheduled charges.*Schedule starts January 1, 2028.*Outside the next 12 months/);
+  for (const props of [{ complete: false }, { savings: { ...savings, savingsReady: false } },
+    { savings: { ...savings, savingsFocused: false } }]) {
+    assert.doesNotMatch(ui.render({ savedAgenda: future, savings, ...props }).text, /Schedule starts/);
+  }
+
+  const override = { bill_id: far.id, nominal_date: far.anchor_date, status: 'expected', moved_date: null };
+  for (const adjusted of [
+    saved({ ...far, cancellation_effective_date: '2027-12-31' }),
+    saved(far, [{ ...override, status: 'skipped' }]),
+    saved(far, [{ ...override, status: 'paid' }]),
+    saved(far, [{ ...override, moved_date: '2028-01-15' }]),
+  ]) assert.doesNotMatch(ui.render({ savedAgenda: adjusted, savings }).text, /Schedule starts/);
+  const moved = saved(far, [{ ...override, moved_date: '2027-12-01' }]);
+  assert.match(ui.render({ savedAgenda: moved, savings }).text, /Due Dec 1/);
+  assert.doesNotMatch(ui.render({ savedAgenda: moved, savings }).text, /Schedule starts/);
+});
+
+test('a first visit surfaces payment evidence, while tracked subscriptions keep estimates collapsed', () => {
+  const first = reviewer();
+  const existing = reviewer();
+  const repeating = { id: 'source', name: 'Gym', estimatedAmountCents: 2999 };
+  const logs = [];
+  const savings = { savingsFocused: true, savingsReady: true,
+    estimates: { bills: [repeating], actions: {}, onTrackSubscription: (item) => logs.push(item) } };
+  const page = first.render({ firstVisit: true, savings });
+  assert.doesNotMatch(page.text, /No subscriptions tracked|Add subscription/);
+  assert.equal(page.find('Pressable').accessibilityLabel, 'Review 1 repeating payment');
+  assert.equal(page.find('Pressable')['aria-expanded'], true);
+  assert.deepEqual(page.find('BillScheduleRows').bills, [repeating]);
+  assert.equal(existing.render({ savings }).find('BillScheduleRows'), undefined);
+  assert.deepEqual(logs, []);
+  page.find('BillScheduleRows').onTrackSubscription(repeating);
+  assert.deepEqual(logs, [repeating]);
+  const tracked = existing.render({ savings });
+  assert.match(tracked.text, /\$120\.00/);
+  tracked.find('Pressable').onPress();
+  assert.deepEqual(existing.render({ savings }).find('BillScheduleRows').bills, [repeating]);
+  assert.equal(existing.render({ savings, complete: false }).find('BillScheduleRows'), undefined);
+  assert.equal(existing.render({ savings: { ...savings, savingsFocused: false } }).find('BillScheduleRows'), undefined);
+  assert.equal(existing.render({ savings: { ...savings, savingsReady: false } }).find('BillScheduleRows'), undefined);
+  assert.match(first.render({ firstVisit: true, savings: { ...savings, estimates: undefined } }).text, /No subscriptions tracked/);
+});
+
+test('unverified subscription history keeps saved plans accessible without empty or aggregate claims', () => {
+  const ui = reviewer();
+  const verified = ui.render();
+  assert.equal(verified.find('SegmentedControl').value, 'review');
+  const checking = ui.render({ complete: false });
+  assert.match(checking.text, /Saved subscriptions.*Annual music.*Scheduled/);
+  assert.doesNotMatch(checking.text, /Next 12 months|No subscriptions|Refresh payment history/);
+  assert.deepEqual(checking.find('SegmentedControl').options,
+    [{ value: 'active', label: 'Active' }, { value: 'ended', label: 'Ended' }]);
+  assert.equal(checking.find('SegmentedControl').value, 'active');
+  checking.find('SegmentedControl').onChange('ended');
+  assert.doesNotMatch(ui.render({ complete: false }).text, /No subscriptions have ended/);
+  const firstVisit = reviewer().render({ complete: false, firstVisit: true });
+  assert.doesNotMatch(firstVisit.text, /No subscriptions/);
+  assert.ok(firstVisit.find('Button', 'Manage existing bills'));
+});
+
+test('compact subscription rows keep the due amount and date together below the schedule name', () => {
+  for (const compact of [true, false]) {
+    const page = reviewer({ compact }).render();
+    const row = page.find('Pressable');
+    const [title, trailingAmount] = row.children;
+    const amount = compact ? title.props.children.at(-1) : trailingAmount;
+    assert.equal(amount.props.children[0].props.cents, 12000);
+    assert.match(amount.props.children[1].props.children.join(''), /Due Jan 22/);
+    assert.match(amount.props.className, compact ? /flex-wrap/ : /items-end/);
+    assert.equal(row.accessibilityState.expanded, false);
+  }
+});
+
+test('a changed schedule requires confirming the currently displayed charge and opens the exact renewal day', () => {
+  const ui = reviewer();
+  assert.match(ui.render().text, /\$120\.00.*Check a possible price increase.*Annual renewal ahead/);
+  ui.render().find('Pressable').onPress();
+  assert.match(ui.render().text, /moved from Jan 21/);
+  assert.match(ui.render().text, /\$19\.99 more per charge.*3 scheduled dates.*\$59\.97 more over the next 12 months/);
+  ui.render().find('Button', 'Open charge').onPress();
+  ui.render().find('Button', 'Review new amount').onPress();
+  assert.ok(ui.render().find('Button', 'Confirm new scheduled amount'));
+  assert.deepEqual(ui.log, [['charge', 'payment']]);
+  const refreshed = { value: bill({ revision: 'second', changed: 14999 }) };
+  assert.equal(ui.render(refreshed).find('Button', 'Confirm new scheduled amount'), undefined);
+  ui.render(refreshed).find('Button', 'Review new amount').onPress();
+  ui.render(refreshed).find('Button', 'Confirm new scheduled amount').onPress();
+  ui.render(refreshed).find('Button', 'View due date on calendar').onPress();
+  assert.deepEqual(ui.log, [['charge', 'payment'], ['amount', 'second', 14999], ['calendar', 'annual', DUE]]);
+});
+
+test('incomplete or overlapping data withholds the total and does not offer an uncertain amount adoption', () => {
+  const uncertain = reviewer();
+  const partial = { complete: false };
+  assert.match(uncertain.render(partial).text, /Saved subscriptions/);
+  assert.doesNotMatch(uncertain.render(partial).text, /Next 12 months|\$120\.00/);
+  uncertain.render(partial).find('Pressable').onPress();
+  assert.equal(uncertain.render(partial).find('Button', 'Review new amount'), undefined);
+  const overlap = reviewer({ initialExpanded: 'annual' });
+  assert.match(overlap.render({ overlap: true }).text, /Review overlap.*Check overlapping schedules/);
+  assert.ok(overlap.render({ overlap: true }).find('Button', 'Open charge'));
+  assert.equal(overlap.render({ overlap: true }).find('Button', 'Review new amount'), undefined);
+  assert.equal(overlap.render({ overlap: true }).find('Button', 'Keep scheduled amount'), undefined);
+  assert.doesNotMatch(overlap.render({ overlap: true }).text, /more per charge/);
+});
+
+test('keeping an unchanged subscription amount removes only that charge review and can be undone', () => {
+  const ui = reviewer();
+  const input = { annual: false };
+  ui.render(input).find('Pressable').onPress();
+  ui.render(input).find('Button', 'Keep scheduled amount').onPress();
+  assert.match(ui.render(input).text, /No subscriptions need review/);
+  assert.match(ui.render(input).text, /\$120\.00/);
+  assert.deepEqual(ui.log.map(([action]) => action), ['keep']);
+  ui.render(input).find('Button', 'Restore reviewed amount changes').onPress();
+  assert.match(ui.render(input).text, /Check a possible price increase/);
+  assert.deepEqual(ui.log.map(([action]) => action), ['keep', 'restore']);
+});
+
+test('cancellation browsing puts the Active schedules ahead of summaries even when other charges need review', () => {
+  const standard = reviewer().render();
+  assert.equal(standard.find('SegmentedControl').value, 'review');
+  assert.match(standard.text, /Next 12 months.*Review subscriptions.*Annual music/);
+  const ui = reviewer({ browseActive: true, initialExpanded: undefined });
+  const active = ui.render();
+  assert.equal(active.find('SegmentedControl').value, 'active');
+  assert.match(active.text, /Active subscriptions.*Open a subscription for cancellation options.*Annual music.*Next 12 months/);
+  active.find('Pressable').onPress();
+  const opened = ui.render();
+  assert.equal(opened.find('Button', 'Cancellation options').variant, 'secondary');
+  assert.match(opened.text, /Annual music.*Cancellation options.*Next scheduled payment/);
+  assert.equal(opened.text.match(/Cancellation options/g)?.length, 1);
+  active.find('SegmentedControl').onChange('review');
+  const review = ui.render();
+  assert.equal(review.find('SegmentedControl').value, 'review');
+  assert.doesNotMatch(review.text, /Open a subscription for cancellation options/);
+});
+
+test('the shortcut heading targets both the empty setup and the active list and clears when removed', () => {
+  for (const firstVisit of [false, true]) {
+    const headingRef = { current: null };
+    const ui = reviewer({ browseActive: true });
+    const page = ui.render({ firstVisit, savings: { headingRef, savingsFocused: true, savingsReady: true } });
+    const title = page.find('Text');
+    assert.equal(title.accessibilityRole, 'header');
+    assert.equal(title.tabIndex, -1);
+    assert.equal(title.children, firstVisit ? 'No subscriptions tracked' : 'Active subscriptions');
+    const heading = {};
+    title.ref(heading);
+    assert.equal(headingRef.current, heading);
+    title.ref(null);
+    assert.equal(headingRef.current, null);
+  }
+});
+
+test('the cancellation entry shows the empty state before estimated payments', () => {
+  const estimates = { bills: [{ id: 'source', name: 'Gym' }], actions: {}, onTrackSubscription() {} };
+  const cancellation = reviewer({ browseActive: true });
+  const empty = cancellation.render({ firstVisit: true, savings: { savingsFocused: true, savingsReady: true, estimates } });
+  assert.match(empty.text, /No subscriptions tracked.*Manage existing bills.*1 repeating payment/);
+  assert.doesNotMatch(empty.text, /Open a subscription for cancellation options/);
+  const ended = cancellation.render({ ended: true, value: bill({ ended: true }) });
+  assert.match(ended.text, /No active subscriptions.*Next 12 months/);
+  assert.equal(ended.find('SegmentedControl').value, 'active');
+  const ending = cancellation.render({ value: bill({ ended: true }) });
+  assert.doesNotMatch(ending.text, /Open a subscription for cancellation options/);
+});
+
+test('an ended subscription shows dated charge evidence and requires confirmation before clearing the record', () => {
+  const ui = reviewer({ initialExpanded: 'annual' });
+  const input = { value: { ...bill({ ended: true }),
+    possibleChargesAfterCancellation: { payments: [
+      { id: 'later-payment', amountCents: 13999, date: TODAY },
+      { id: 'earlier-payment', amountCents: 12999, date: '2026-11-21' },
+    ], count: 2 } }, ended: true };
+  assert.equal(ui.render(input).find('SegmentedControl').value, 'ended');
+  assert.equal(ui.render(input).find('Button', 'View due date on calendar'), undefined);
+  assert.match(ui.render(input).text, /Possible charges after cancellation.*\$139\.99 charge from December 21, 2026.*\$129\.99 charge from November 21, 2026.*Checking/);
+  assert.doesNotMatch(ui.render({ ...input, complete: false }).text, /Open \$139/);
+  ui.render(input).find('Button', 'Review recorded cancellation').onPress();
+  ui.render(input).find('Button', 'Open $139.99 charge from December 21, 2026').onPress();
+  ui.render(input).find('Button', 'Open $129.99 charge from November 21, 2026').onPress();
+  ui.render(input).find('Button', 'Clear cancellation record').onPress();
+  const reviewed = [['review cancellation', 'annual', 'first'], ['charge', 'later-payment'], ['charge', 'earlier-payment']];
+  assert.deepEqual(ui.log, reviewed);
+  assert.match(ui.render(input).text, /resume projecting charges/);
+  const refreshed = { ...input, value: { ...input.value, plan: { ...input.value.plan, updated_at: 'changed' } } };
+  assert.equal(ui.render(refreshed).find('Button', 'Confirm clear record'), undefined);
+  ui.render(refreshed).find('Button', 'Clear cancellation record').onPress();
+  ui.render(refreshed).find('Button', 'Confirm clear record').onPress();
+  assert.deepEqual(ui.log, [...reviewed, ['clear', 'annual']]);
+});
+
+test('same-date and same-amount post-cancellation charges can each be opened', () => {
+  const ui = reviewer({ initialExpanded: 'annual' });
+  const value = { ...bill({ ended: true }), possibleChargesAfterCancellation: { count: 2, payments: [
+    { id: 'first', amountCents: 1500, date: TODAY }, { id: 'second', amountCents: 1500, date: TODAY },
+  ] } };
+  const page = ui.render({ value, ended: true });
+  assert.match(page.text, /Possible charges after cancellation/);
+  for (const position of [1, 2]) {
+    page.find('Button', `Open $15.00 charge from December 21, 2026 (${position} of 2)`).onPress();
+  }
+  assert.deepEqual(ui.log, [['charge', 'first'], ['charge', 'second']]);
+});
+
+test('an unusually high charge links to the posting without offering to adopt it', () => {
+  const ui = reviewer({ initialExpanded: 'annual' });
+  const value = { ...bill(), possiblePriceChange: undefined, possibleUnusualCharge: {
+    id: 'unusual', amountCents: 25000, date: TODAY, scheduledAmountCents: 12000,
+  } };
+  const savedAgenda = subscriptionReviewAgenda([value], [], TODAY, true);
+  const page = ui.render({ savedAgenda });
+  assert.match(page.text, /Unusually high charge.*\$250\.00.*scheduled amount is \$120\.00/);
+  assert.equal(page.find('Button', 'Review new amount'), undefined);
+  assert.equal(page.find('Button', 'Confirm new scheduled amount'), undefined);
+  page.find('Button', 'Open unusually high charge').onPress();
+  assert.deepEqual(ui.log, [['charge', 'unusual']]);
+  const partial = subscriptionReviewAgenda([value], [], TODAY, false);
+  assert.doesNotMatch(ui.render({ savedAgenda: partial, complete: false }).text, /unusually high charge/i);
+});
+
+test('completing the session review uses the original renewal identity and never writes a charge', () => {
+  const ui = reviewer();
+  ui.render().find('Pressable').onPress();
+  ui.render().find('Button', 'Review complete for this session').onPress();
+  assert.deepEqual(ui.log, [['annual', 'annual', '2027-01-21']]);
+  assert.equal(ui.render().find('Button', 'Review complete for this session'), undefined);
+});
+
+test('the private comparison opens only with eligible subscriptions and withholds the model during refresh', () => {
+  const savings = { savingsScope: { userId: 'reader', householdId: 'home' }, savingsReady: true, savingsFocused: true };
+  const ui = reviewer();
+  assert.equal(ui.render({ savings, complete: false }).find('Button', 'Compare potential savings'), undefined);
+  assert.equal(ui.render({ savings, overlap: true }).find('Button', 'Compare potential savings'), undefined);
+  ui.render({ savings }).find('Button', 'Compare potential savings').onPress();
+  const compare = ui.render({ savings }).find('SubscriptionSavingsDialog');
+  assert.equal(compare.ready, true);
+  assert.equal(compare.options[0].cents, 12000n);
+  const refreshing = ui.render({ savings: { ...savings, savingsReady: false }, complete: false }).find('SubscriptionSavingsDialog');
+  assert.equal(refreshing.ready, false);
+  assert.deepEqual(refreshing.options, []);
+  compare.close();
+  assert.equal(ui.render({ savings }).find('SubscriptionSavingsDialog'), undefined);
+  assert.deepEqual(ui.log, []);
+});
+
+test('possible duplicates display posted evidence and open the chosen schedule only within the verified scope', () => {
+  const ui = reviewer();
+  const checking = { ...bill(), name: 'Stream Plus', accountId: 'bank' };
+  const card = { ...checking, id: 'monthly', cadence: 'monthly', accountName: 'Card', accountId: 'credit' };
+  const duplicates = [{ key: 'one', name: 'Stream Plus', currency: 'USD', schedules: [
+    { bill: checking, latest: { amountCents: 12000, date: '2026-11-05' } },
+    { bill: card, latest: { amountCents: 1100, date: '2026-12-09' } },
+  ] }];
+  const savings = { savingsScope: { userId: 'reader', householdId: 'home' }, savingsReady: true, savingsFocused: true,
+    accounts: [{ id: 'credit', mask: '1234' }] };
+  const input = { value: checking, extra: [card], duplicates, savings };
+  const page = ui.render(input);
+  assert.equal(page.find('SegmentedControl').options[0].label, 'Review · 2', 'a renewal with two subscriptions still counts two schedules');
+  assert.match(page.text, /Possible duplicate subscriptions.*Stream Plus · USD.*Last paid \$120\.00 on November 5, 2026.*Card · ••1234 · Monthly.*Last paid \$11\.00 on December 9, 2026/);
+  page.find('Pressable', 'Review Stream Plus on Card ending in 1234, Monthly, last paid $11.00 on December 9, 2026').onPress();
+  const opened = ui.render(input);
+  assert.equal(opened.find('SegmentedControl').value, 'active');
+  assert.match(opened.text, /Monthly · Card.*Next scheduled payment/);
+  assert.deepEqual(ui.focusRequests, ['schedule:monthly']);
+  assert.deepEqual(ui.log, []);
+  opened.find('SegmentedControl').onChange('review');
+  for (const refresh of [{ complete: false }, { savings: { ...savings, savingsReady: false } },
+    { savings: { ...savings, savingsFocused: false } },
+    { savings: { ...savings, savingsScope: { userId: 'someone-else', householdId: 'home' } } }]) {
+    assert.doesNotMatch(ui.render({ ...input, ...refresh }).text, /Possible duplicate subscriptions/);
+  }
+});
+
+test('dismissed duplicates keep their scheduled charges and refresh when a payment or plan changes', () => {
+  const ui = reviewer();
+  const first = { ...bill({ changed: 12000 }), name: 'Music', accountId: 'bank' };
+  const second = { ...first, id: 'two', accountName: 'Card', accountId: 'card' };
+  const schedules = [first, second].map((bill, index) => ({ bill,
+    latest: { id: 'payment-' + index, amountCents: 12000, date: '2026-11-05' } }));
+  const duplicates = [{ key: 'music', name: 'Music', currency: 'USD', schedules }];
+  const savings = { savingsScope: { userId: 'reader', householdId: 'home' }, savingsReady: true, savingsFocused: true };
+  const input = { value: first, extra: [second], annual: false, duplicates, savings };
+  const firstView = ui.render(input);
+  assert.equal(firstView.find('SegmentedControl').value, 'review');
+  assert.equal(firstView.find('SegmentedControl').options[0].label, 'Review · 2');
+  assert.doesNotMatch(firstView.text, /No subscriptions need review/);
+  firstView.find('Button', 'Dismiss for this session').onPress();
+  const kept = ui.render(input);
+  assert.doesNotMatch(kept.text, /Possible duplicate subscriptions/);
+  assert.equal(kept.find('SegmentedControl').options[0].label, 'Review · 0');
+  assert.match(kept.text, /All charges still count/);
+  assert.deepEqual(ui.focusRequests, ['restore-duplicates']);
+  assert.doesNotMatch(ui.render({ ...input, complete: false }).text, /Restore duplicate checks/);
+  assert.doesNotMatch(ui.render({ ...input, savings: { ...savings, savingsReady: false } }).text, /Restore duplicate checks/);
+  for (const patch of [{ latest: { ...schedules[1].latest, id: 'new-payment' } },
+    { bill: { ...second, plan: { ...second.plan, updated_at: 'other' } } }]) {
+    const changed = [{ ...duplicates[0], schedules: [schedules[0], { ...schedules[1], ...patch }] }];
+    const next = ui.render({ ...input, duplicates: changed });
+    assert.match(next.text, /Possible duplicate subscriptions/);
+    assert.doesNotMatch(next.text, /Restore duplicate checks/);
+  }
+  kept.find('Button', 'Restore duplicate checks').onPress();
+  assert.match(ui.render(input).text, /Possible duplicate subscriptions/);
+  assert.deepEqual(ui.focusRequests, ['restore-duplicates', 'heading']);
+  assert.deepEqual(ui.log, []);
+});

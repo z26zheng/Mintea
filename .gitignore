@@ -2,16 +2,21 @@ node_modules/
 .expo/
 dist/
 web-build/
+apps/mintea/public/static/pdfjs/
 *.tsbuildinfo
 
 # Native build output
 apps/*/ios/
 apps/*/android/
+apps/*/modules/*/android/build/
+apps/*/modules/*/android/.cxx/
 *.jks
 *.p8
 *.p12
 *.key
 *.mobileprovision
+google-services.json
+GoogleService-Info.plist
 *.orig.*
 
 # Secrets — never commit
@@ -26,6 +31,9 @@ supabase/.temp/
 # `*.env`, which none of the patterns above match, so without this line a
 # routine `git add -A` would commit real keys to a public repository.
 vault/
+
+# Local Python verification
+__pycache__/
 
 # OS / editor
 .DS_Store

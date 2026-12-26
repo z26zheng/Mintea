@@ -1,28 +1,45 @@
 import type { MinteaClient } from './client';
 import { unwrap } from './client';
+import { completeEmbeddedTransactionTags } from './tags';
 import type {
   AccountRow,
   CategoryRow,
+  Database,
+  FamilyTransactionAttribution,
+  FamilyTransactionReviewAssignment,
   MerchantRow,
   TagRow,
-  TransferCandidateRow,
+  ReviewedTransferCandidateRow,
   TransactionRow,
 } from '../types/database';
 import type { IsoDate } from '../domain/dates';
 import type { Cents } from '../domain/money';
+import { transactionChangeExpression, transactionSearchExpression } from '../domain/transactionList';
+import { isActivityCurrency, type OpenActivitySearch } from '../domain/activitySavedSearch';
+export {
+  canBulkChangeVisibility, ledgerBulkMessage, ledgerBulkUndo, transactionSelectionIsCurrent,
+  normalizeBulkMerchantName, reviewBulkMerchantSelection, type BulkMerchantChoice, type LedgerBulkOperation,
+} from '../domain/transactionList';
+import type { BulkMerchantChoice, LedgerBulkOperation, LedgerRevision } from '../domain/transactionList';
 
 export type TransactionFilters = {
-  /** Matches description and notes, case-insensitively. */
+  /** Literal case-insensitive match for merchant, descriptions, or notes. */
   search?: string;
   accountIds?: string[];
   categoryIds?: string[];
   merchantIds?: string[];
   tagIds?: string[];
+  /** Restrict the ledger to a member's explicit assignments on Family-visible accounts. */
+  familyMemberId?: string;
+  /** The authenticated reader's open reviews on Family-visible accounts. */
+  assignedReview?: boolean;
   startDate?: IsoDate;
   endDate?: IsoDate;
   /** Bounds on the absolute amount, in cents. */
   minCents?: Cents;
   maxCents?: Cents;
+  /** Match the stored transaction currency, independent of the account currency. */
+  currency?: string;
   needsReview?: boolean;
   /**
    * Reports need the children, which carry the real categorisation; the list
@@ -31,21 +48,17 @@ export type TransactionFilters = {
   includeSplitChildren?: boolean;
   /** Hidden transactions are excluded from reports and, by default, the list. */
   includeHidden?: boolean;
+  hiddenOnly?: boolean;
+  /** Return the reference rows needed to render this page in the ledger. */
+  includeRowReferences?: boolean;
   direction?: 'income' | 'expense';
+  savedActivitySearch?: OpenActivitySearch & { householdId: string };
 };
 
 export const EMPTY_FILTERS: TransactionFilters = {};
 
 export const PAGE_SIZE = 50;
-
-/**
- * PostgREST's `or=(...)` is comma-delimited, so a search term containing a
- * comma or parenthesis would corrupt the filter. Wrapping the value in double
- * quotes (escaping quotes and backslashes) makes it a literal.
- */
-function orLiteral(value: string): string {
-  return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
-}
+const POSTGREST_ROW_CAP = 1000;
 
 /**
  * Transactions with their reference data attached. Categories, merchants and
@@ -99,43 +112,115 @@ export type TransactionPage = {
   transactions: TransactionRow[];
   /** Offset to pass as `page` for the next request, or null at the end. */
   nextPage: number | null;
+  nextCursor: TransactionPageCursor | null;
+  merchants: MerchantRow[];
+  tagIdsByTransaction: Record<string, string[]>;
+};
+
+export type TransactionPageCursor = Pick<TransactionRow, 'date' | 'id'> & {
+  activity_recorded_at: string;
+  activity_purchase_id: string;
+};
+type RequestSignal = Parameters<ReturnType<MinteaClient['rpc']>['abortSignal']>[0];
+type LedgerPageRow = TransactionRow & {
+  activity_recorded_at?: string;
+  activity_purchase_id?: string;
+  ledger_merchant?: MerchantRow | null;
+  transaction_tags?: { tag_id: string }[];
+  tag_search?: unknown;
+  merchant_search?: unknown;
+  family_attribution?: unknown;
+  review_assignment?: unknown;
 };
 
 export async function fetchTransactionsPage(
   client: MinteaClient,
-  options: { filters?: TransactionFilters; page?: number; pageSize?: number } = {},
+  options: { filters?: TransactionFilters; page?: number; pageSize?: number; after?: TransactionPageCursor; signal?: RequestSignal } = {},
 ): Promise<TransactionPage> {
   const filters = options.filters ?? EMPTY_FILTERS;
   const page = options.page ?? 0;
-  const pageSize = options.pageSize ?? PAGE_SIZE;
+  const pageSize = Math.min(options.pageSize ?? PAGE_SIZE, POSTGREST_ROW_CAP);
+  const referenceColumns = filters.includeRowReferences ? ['ledger_merchant:merchants(*)', 'transaction_tags(tag_id)'] : [];
+  const { after, signal } = options;
+  const before = {
+    p_before_date: after?.date, p_before_created_at: after?.activity_recorded_at,
+    p_before_purchase_id: after?.activity_purchase_id, p_before_id: after?.id,
+  };
+  const activityColumns = ['*', 'activity_recorded_at', 'activity_purchase_id', ...referenceColumns].join(',');
 
-  // Tag filtering rides on an inner-joined embed rather than looking the ids up
-  // first and passing them back as `id=in.(…)`: that list grows with the number
-  // of tagged transactions and overruns the request-line limit somewhere in the
-  // low hundreds, which a tag like "Reimbursable" reaches in normal use.
+  if (filters.savedActivitySearch) {
+    const { householdId, id, revision } = filters.savedActivitySearch;
+    let request = client.rpc('read_saved_activity_transaction_page_v2', {
+      p_household_id: householdId, p_id: id, p_revision: revision, p_limit: pageSize, ...before,
+    }).select(activityColumns)
+      .order('date', { ascending: false }).order('activity_recorded_at', { ascending: false })
+      .order('activity_purchase_id', { ascending: false }).order('id', { ascending: false });
+    if (signal) request = request.abortSignal(signal);
+    return ledgerPage(client, unwrap(await request.overrideTypes<LedgerPageRow[], { merge: false }>()), page, pageSize, signal, true);
+  }
+
   const filteringByTag = (filters.tagIds?.length ?? 0) > 0;
+  const filteringByCategory = (filters.categoryIds?.length ?? 0) > 0;
+  const searchTerm = filters.search?.trim();
+  if (filters.currency !== undefined && !isActivityCurrency(filters.currency)) throw new Error('Choose a valid Activity currency.');
+  const splitAware = !filters.includeSplitChildren && (filters.hiddenOnly || filteringByTag || filteringByCategory ||
+    Boolean(filters.merchantIds?.length || searchTerm || filters.currency));
+  if (splitAware) {
+    const args: Database['public']['Functions']['read_ledger_transaction_page_v3']['Args'] = {
+      p_limit: pageSize,
+      p_currency: filters.currency ?? null,
+      p_offset: after ? 0 : page * pageSize,
+      ...before,
+      p_search: searchTerm,
+      p_account_ids: filters.accountIds,
+      p_category_ids: filters.categoryIds,
+      p_merchant_ids: filters.merchantIds,
+      p_tag_ids: filters.tagIds,
+      p_family_member_id: filters.familyMemberId,
+      p_assigned_review: filters.assignedReview,
+      p_start_date: filters.startDate,
+      p_end_date: filters.endDate,
+      p_min_cents: filters.minCents === undefined ? undefined : Math.abs(filters.minCents),
+      p_max_cents: filters.maxCents === undefined ? undefined : Math.abs(filters.maxCents),
+      p_needs_review: filters.needsReview,
+      p_visibility: filters.hiddenOnly ? 'hidden' : filters.includeHidden ? 'all' : 'visible',
+      p_direction: filters.direction,
+    };
+    let query = client.rpc('read_ledger_transaction_page_v3', args).select(activityColumns)
+      .order('date', { ascending: false }).order('activity_recorded_at', { ascending: false })
+      .order('activity_purchase_id', { ascending: false }).order('id', { ascending: false });
+    if (signal) query = query.abortSignal(signal);
+    const rows = unwrap(await query.overrideTypes<LedgerPageRow[], { merge: false }>());
+    return ledgerPage(client, rows, page, pageSize, signal, true);
+  }
+  const search = transactionSearchExpression(filters.search ?? '');
+  const columns = [
+    '*',
+    ...referenceColumns,
+    ...(search ? ['merchant_search:merchants()'] : []),
+    ...(filteringByTag ? ['tag_search:transaction_tags()'] : []),
+    ...(filters.familyMemberId ? ['family_attribution:family_attribution_for_entry!inner()'] : []),
+    ...(filters.assignedReview ? ['review_assignment:family_review_assigned_to_me!inner()'] : []),
+  ].join(',');
 
   let query = client
     .from('transactions')
-    .select('*, transaction_tags(tag_id)')
+    .select(columns)
     .is('deleted_at', null);
 
-  // Split children carry the real categorisation, parents carry the real
-  // amount. Showing only parents keeps list totals correct — except when
-  // filtering by category, where the user is looking for the children.
-  const filteringByCategory =
-    filters.categoryIds !== undefined && filters.categoryIds.length > 0;
+  // Without a split-aware filter, show only whole transactions unless the
+  // caller explicitly needs the raw originals and allocations for reporting.
+  if (!filters.includeSplitChildren) query = query.is('parent_id', null);
 
-  if (!filteringByCategory && !filters.includeSplitChildren) {
-    query = query.is('parent_id', null);
-  }
-
-  if (!filters.includeHidden) {
+  if (filters.hiddenOnly) {
+    query = query.eq('is_hidden', true);
+  } else if (!filters.includeHidden) {
     query = query.eq('is_hidden', false);
   }
 
   if (filters.startDate) query = query.gte('date', filters.startDate);
   if (filters.endDate) query = query.lte('date', filters.endDate);
+  if (filters.currency) query = query.ilike('currency', filters.currency);
 
   if (filters.accountIds?.length) {
     query = query.in('account_id', filters.accountIds);
@@ -149,6 +234,10 @@ export async function fetchTransactionsPage(
     query = query.in('merchant_id', filters.merchantIds);
   }
 
+  if (filters.familyMemberId) {
+    query = query.eq('family_attribution.member_user_id', filters.familyMemberId);
+  }
+
   if (filters.needsReview !== undefined) {
     query = query.eq('needs_review', filters.needsReview);
   }
@@ -156,11 +245,8 @@ export async function fetchTransactionsPage(
   if (filters.direction === 'income') query = query.gt('amount_cents', 0);
   if (filters.direction === 'expense') query = query.lt('amount_cents', 0);
 
-  if (filters.search?.trim()) {
-    const pattern = orLiteral(`%${filters.search.trim()}%`);
-    query = query.or(
-      `description.ilike.${pattern},original_description.ilike.${pattern},notes.ilike.${pattern}`,
-    );
+  if (search) {
+    query = query.filter('merchant_search.name', 'imatch', search.pattern).or(search.or);
   }
 
   // Amount bounds are on magnitude, so "between $20 and $50" catches both a
@@ -180,54 +266,198 @@ export async function fetchTransactionsPage(
     // `not.is.null` is what promotes the join to an inner one so untagged
     // transactions drop out of the result.
     query = query
-      .in('transaction_tags.tag_id', filters.tagIds!)
-      .not('transaction_tags', 'is', null);
+      .in('tag_search.tag_id', filters.tagIds!)
+      .not('tag_search', 'is', null);
   }
 
-  const from = page * pageSize;
+  if (after) {
+    // Keep PostgreSQL's timestamp precision when seeking within a day.
+    const { date, activity_recorded_at, id } = after;
+    query = query.or([
+      `date.lt.${date}`,
+      `and(date.eq.${date},created_at.lt."${activity_recorded_at}")`,
+      `and(date.eq.${date},created_at.eq."${activity_recorded_at}",id.lt.${id})`,
+    ].join(','));
+  }
+  if (signal) query = query.abortSignal(signal);
+  const from = after ? 0 : page * pageSize;
 
   const rows = unwrap(
     await query
       .order('date', { ascending: false })
+      .order('created_at', { ascending: false })
       .order('id', { ascending: false })
       .range(from, from + pageSize - 1),
   );
 
-  // The embed adds a `transaction_tags` key that isn't part of the row; drop it
-  // so callers see the same shape whether or not a tag filter was applied.
-  const transactions = (rows as Array<TransactionRow & { transaction_tags?: unknown }>).map(
-    ({ transaction_tags: _embedded, ...transaction }) => transaction as TransactionRow,
-  );
+  return ledgerPage(client, rows as unknown as LedgerPageRow[], page, pageSize, signal);
+}
 
+async function ledgerPage(
+  client: MinteaClient, rows: LedgerPageRow[], page: number, pageSize: number, signal?: RequestSignal,
+  splitAware = false,
+) {
+  const merchants: MerchantRow[] = [];
+  const tagIdsByTransaction = new Map<string, string[]>();
+  const transactions = rows.map(({ activity_recorded_at: _recordedAt, activity_purchase_id: _purchaseId,
+    ledger_merchant, transaction_tags, tag_search: _tags, merchant_search: _merchant,
+    family_attribution: _attribution, review_assignment: _assignment, ...transaction }) => {
+    if (ledger_merchant) merchants.push(ledger_merchant);
+    if (transaction_tags?.length) tagIdsByTransaction.set(transaction.id, transaction_tags.map(({ tag_id }) => tag_id));
+    return transaction;
+  });
+  await completeEmbeddedTransactionTags(client, tagIdsByTransaction, signal);
+
+  let nextCursor: TransactionPageCursor | null = null;
+  const last = rows.at(-1);
+  if (last && transactions.length === pageSize) {
+    const recordedAt = splitAware ? last.activity_recorded_at : last.created_at;
+    const purchaseId = splitAware ? last.activity_purchase_id : last.id;
+    if (!recordedAt || !purchaseId) throw new Error('Could not verify the Activity page cursor. Refresh and try again.');
+    nextCursor = { date: last.date, activity_recorded_at: recordedAt, activity_purchase_id: purchaseId, id: last.id };
+  }
   return {
     transactions,
     nextPage: transactions.length < pageSize ? null : page + 1,
+    nextCursor,
+    merchants,
+    tagIdsByTransaction: Object.fromEntries(tagIdsByTransaction),
   };
+}
+
+export async function fetchFamilyTransactionAttribution(client: MinteaClient, transactionId: string) {
+  const rows = unwrap(await client.rpc('get_family_transaction_attribution', { p_transaction_id: transactionId }));
+  return rows[0] ?? null;
+}
+
+export async function setFamilyTransactionAttribution(
+  client: MinteaClient, reviewed: FamilyTransactionAttribution, memberId: string | null,
+): Promise<void> {
+  const { error } = await client.rpc('set_family_transaction_attribution', {
+    p_transaction_id: reviewed.transaction_id,
+    p_account_id: reviewed.account_id,
+    p_transaction_updated_at: reviewed.transaction_updated_at,
+    p_account_updated_at: reviewed.account_updated_at,
+    p_expected_revision: reviewed.revision,
+    p_roster: reviewed.roster,
+    p_member_user_id: memberId,
+  });
+  if (error) throw Object.assign(new Error(error.message), { code: error.code });
+}
+
+export async function fetchFamilyTransactionReviewAssignment(client: MinteaClient, transactionId: string) {
+  const rows = unwrap(await client.rpc('get_family_transaction_review_assignment', { p_transaction_id: transactionId }));
+  return rows[0] ?? null;
+}
+
+export async function setFamilyTransactionReviewAssignment(
+  client: MinteaClient, review: FamilyTransactionReviewAssignment, reviewerId: string | null,
+): Promise<void> {
+  const { error } = await client.rpc('set_family_transaction_review_assignment', {
+    p_transaction_id: review.transaction_id,
+    p_account_id: review.account_id,
+    p_transaction_updated_at: review.transaction_updated_at,
+    p_account_updated_at: review.account_updated_at,
+    p_expected_revision: review.revision,
+    p_roster: review.roster,
+    p_reviewer_user_id: reviewerId,
+  });
+  if (error) throw Object.assign(new Error(error.message), { code: error.code });
 }
 
 export async function fetchTransaction(
   client: MinteaClient,
   id: string,
+  signal?: RequestSignal,
 ): Promise<TransactionRow> {
-  return unwrap(
-    await client
-      .from('transactions')
-      .select('*')
-      .eq('id', id)
-      .is('deleted_at', null)
-      .single(),
-  );
+  let request = client.from('transactions').select('*').eq('id', id).is('deleted_at', null);
+  if (signal) request = request.abortSignal(signal);
+  return unwrap(await request.single());
 }
 
 export async function fetchTransferCandidates(
   client: MinteaClient,
   transactionId: string,
-): Promise<TransferCandidateRow[]> {
+): Promise<ReviewedTransferCandidateRow[]> {
   return unwrap(
-    await client.rpc('transfer_candidates', {
+    await client.rpc('reviewed_transfer_candidates', {
       p_transaction_id: transactionId,
     }),
   );
+}
+
+export type ReviewedTransactionAction = {
+  kind: 'remove' | 'match' | 'unlink';
+  rows: LedgerRevision[];
+  counterpartId?: string;
+};
+
+export async function applyReviewedTransactionAction(client: MinteaClient, id: string, action: ReviewedTransactionAction) {
+  const { error } = await client.rpc('apply_reviewed_transaction_action', {
+    p_action: action.kind, p_transaction_id: id, p_expected_rows: action.rows, p_counterpart_id: action.counterpartId,
+  });
+  if (error) throw Object.assign(new Error(error.message), { code: error.code });
+}
+
+export async function fetchManualTransferRemovalPreview(client: MinteaClient, id: string, signal: RequestSignal) {
+  const { data, error } = await client.rpc('preview_manual_transfer_removal', { p_id: id }).abortSignal(signal).maybeSingle();
+  if (error) {
+    if (['PGRST202', '42883'].includes(error.code)) throw new Error('Removing both entries requires a Mintea update.');
+    throw Object.assign(new Error(error.message), { code: error.code });
+  }
+  return data;
+}
+
+export async function removeReviewedManualTransfer(
+  client: MinteaClient, id: string, removal: { reviewRevision: string; requestId: string },
+) {
+  const { error } = await client.rpc('remove_reviewed_manual_transfer', {
+    p_id: id, p_review_revision: removal.reviewRevision, p_request_id: removal.requestId,
+  });
+  if (error) throw Object.assign(new Error(error.message), { code: error.code });
+}
+
+export async function removeManualTransactionWithUndo(
+  client: MinteaClient, input: { id: string; revision: string; accountRevision: string; requestId: string },
+) {
+  const rows = unwrap(await client.rpc('remove_manual_transaction_with_undo', {
+    p_id: input.id, p_revision: input.revision, p_account_revision: input.accountRevision, p_request_id: input.requestId,
+  }));
+  const receipt = rows[0];
+  if (!receipt) throw new Error('Could not confirm the transaction removal.');
+  return receipt;
+}
+
+export async function undoManualTransactionRemoval(client: MinteaClient, id: string, requestId: string) {
+  const { error } = await client.rpc('undo_manual_transaction_removal', { p_id: id, p_request_id: requestId });
+  if (error) throw Object.assign(new Error(error.message), { code: error.code });
+}
+
+export async function fetchTransactionRemovalPreview(client: MinteaClient, selected: TransactionRow) {
+  const root = selected.parent_id ? await fetchTransaction(client, selected.parent_id) : selected;
+  const [children, counterpart] = await Promise.all([
+    root.has_splits ? fetchSplits(client, root.id) : [],
+    root.transfer_pair_id ? fetchTransaction(client, root.transfer_pair_id) : null,
+  ]);
+  const group = [root, ...children];
+  if (!group.some((entry) => entry.id === selected.id && entry.updated_at === selected.updated_at) ||
+    (root.has_splits && !children.length) ||
+    (counterpart && counterpart.transfer_pair_id !== root.id)) {
+    throw new Error('The transaction or related entries changed. Reload and review them again.');
+  }
+  let undoAccountRevision: string | null = null;
+  if (!children.length && !counterpart && !root.is_pending && !root.plaid_transaction_id) {
+    const response = await client.rpc('preview_manual_transaction_removal_undo', { p_id: root.id, p_revision: root.updated_at });
+    // An older deployment still supports the reviewed removal without Undo.
+    if (!response.error) undoAccountRevision = response.data;
+    else if (!['PGRST202', '42883'].includes(response.error.code)) unwrap(response);
+  }
+  return {
+    undoAccountRevision,
+    splitParts: children.length,
+    linked: counterpart !== null,
+    rows: [...group, ...(counterpart ? [counterpart] : [])].map(({ id, updated_at }) => ({ id, updated_at })),
+  };
 }
 
 export async function linkTransferPair(
@@ -253,7 +483,7 @@ export async function unlinkTransferPair(
   if (error) throw new Error(error.message);
 }
 
-/** Children of a split parent, in insertion order. */
+/** Children of a split parent, with generated adjustments after any user allocations. */
 export async function fetchSplits(
   client: MinteaClient,
   parentId: string,
@@ -264,7 +494,9 @@ export async function fetchSplits(
       .select('*')
       .eq('parent_id', parentId)
       .is('deleted_at', null)
-      .order('created_at', { ascending: true }),
+      .order('split_position', { ascending: true, nullsFirst: false })
+      .order('created_at', { ascending: true })
+      .order('id', { ascending: true }),
   );
 }
 
@@ -292,6 +524,8 @@ export async function updateTransaction(
     ...('date' in patch ? { date_overridden: true } : {}),
     ...('amount_cents' in patch ? { amount_overridden: true } : {}),
     ...('merchant_id' in patch ? { merchant_overridden: true } : {}),
+    ...('category_id' in patch ? { category_overridden: true } : {}),
+    ...('needs_review' in patch ? { review_overridden: true } : {}),
   };
 
   return unwrap(
@@ -305,26 +539,89 @@ export async function updateTransaction(
   );
 }
 
+export async function applyLedgerBulkAction(client: MinteaClient, operation: LedgerBulkOperation) {
+  return unwrap(await client.rpc('apply_ledger_bulk_action', {
+    p_action: operation.action,
+    p_rows: operation.rows,
+    p_expected_hidden: operation.expectedHidden,
+    p_reference_id: operation.referenceId,
+  }));
+}
+
+export async function applyReversibleLedgerBulkAction(client: MinteaClient, operation: LedgerBulkOperation) {
+  const rows = operation.rows.map(({ id, updated_at }) => ({ id, updated_at }));
+  if (operation.action === 'categorize') {
+    const reviewed = operation.categoryReview;
+    if (!reviewed || reviewed.choice.id !== operation.referenceId) throw new Error('Review this category again.');
+    return unwrap(await client.rpc('apply_reviewed_ledger_categories', {
+      p_rows: rows, p_expected_hidden: operation.expectedHidden,
+      p_choice: reviewed.choice, p_request_id: reviewed.requestId,
+    }));
+  }
+  return unwrap(await client.rpc('apply_reversible_ledger_bulk_action', {
+    p_action: operation.action,
+    p_rows: rows,
+    p_expected_hidden: operation.expectedHidden,
+    p_reference_id: operation.referenceId,
+  }));
+}
+
+/** A lost response can be checked without sending the edit a second time. */
+export async function checkLedgerCategoryUpdate(client: MinteaClient, requestId: string) {
+  return unwrap(await client.rpc('check_ledger_category_update', { p_request_id: requestId }));
+}
+
+export async function undoLedgerBulkChange(client: MinteaClient, undoId: string) {
+  return unwrap(await client.rpc('undo_ledger_bulk_change', { p_undo_id: undoId }));
+}
+
+export type BulkMerchantChange = { accountId: string; rows: LedgerRevision[]; choice: BulkMerchantChoice };
+
+export async function applyLedgerMerchantChange(client: MinteaClient, { accountId, rows, choice }: BulkMerchantChange) {
+  return unwrap(await client.rpc('apply_ledger_merchant_change', {
+    p_account_id: accountId,
+    p_rows: rows,
+    p_clear: choice.kind === 'clear',
+    ...(choice.kind === 'existing' ? { p_merchant_id: choice.id } : {}),
+    ...(choice.kind === 'name' ? { p_merchant_name: choice.name } : {}),
+  }));
+}
+
+export async function undoLedgerMerchantChange(client: MinteaClient, undoId: string) {
+  return unwrap(await client.rpc('undo_ledger_merchant_change', { p_undo_id: undoId }));
+}
+
 export async function bulkUpdateTransactions(
   client: MinteaClient,
   ids: string[],
   patch: TransactionPatch,
-): Promise<void> {
-  if (ids.length === 0) return;
+  options: { expectedHidden?: boolean } = {},
+): Promise<number> {
+  if (ids.length === 0 || Object.keys(patch).length === 0) return 0;
 
   const durablePatch = {
     ...patch,
     ...('date' in patch ? { date_overridden: true } : {}),
     ...('amount_cents' in patch ? { amount_overridden: true } : {}),
     ...('merchant_id' in patch ? { merchant_overridden: true } : {}),
+    ...('category_id' in patch ? { category_overridden: true } : {}),
+    ...('needs_review' in patch ? { review_overridden: true } : {}),
   };
 
-  const { error } = await client
+  let query = client
     .from('transactions')
-    .update(durablePatch)
-    .in('id', ids);
+    .update(durablePatch, { count: 'exact' })
+    .in('id', ids)
+    .is('deleted_at', null);
 
+  if (options.expectedHidden !== undefined) {
+    query = query.eq('is_hidden', options.expectedHidden);
+  }
+  const changed = transactionChangeExpression(patch);
+  if (changed) query = query.or(changed);
+  const { data, count, error } = await query.select('id');
   if (error) throw new Error(error.message);
+  return count ?? data?.length ?? 0;
 }
 
 export async function createManualTransaction(
@@ -340,6 +637,15 @@ export async function createManualTransaction(
     notes?: string | null;
   },
 ): Promise<TransactionRow> {
+  const account = unwrap(
+    await client
+      .from('accounts')
+      .select('currency')
+      .eq('id', input.accountId)
+      .eq('household_id', input.householdId)
+      .is('deleted_at', null)
+      .single(),
+  );
   return unwrap(
     await client
       .from('transactions')
@@ -348,6 +654,7 @@ export async function createManualTransaction(
         account_id: input.accountId,
         date: input.date,
         amount_cents: input.amountCents,
+        currency: account.currency,
         description: input.description,
         original_description: input.description,
         category_id: input.categoryId ?? null,
@@ -371,71 +678,4 @@ export async function deleteTransaction(
   if (error) throw new Error(error.message);
 }
 
-export type SplitPart = {
-  amountCents: Cents;
-  categoryId: string | null;
-  description?: string;
-};
-
-/**
- * Replaces a transaction's splits. Children inherit the parent's account and
- * date; the parent keeps the full amount and stops being counted directly
- * (`has_splits` is maintained by a database trigger).
- *
- * Throws if the parts don't sum to the parent amount — a split that doesn't
- * reconcile would quietly corrupt every category total.
- */
-export async function splitTransaction(
-  client: MinteaClient,
-  parent: TransactionRow,
-  parts: SplitPart[],
-): Promise<TransactionRow[]> {
-  const total = parts.reduce((sum, part) => sum + part.amountCents, 0);
-
-  if (total !== parent.amount_cents) {
-    throw new Error(
-      `Splits must add up to the transaction amount (got ${total}, expected ${parent.amount_cents})`,
-    );
-  }
-
-  const { error: clearError } = await client
-    .from('transactions')
-    .delete()
-    .eq('parent_id', parent.id);
-
-  if (clearError) throw new Error(clearError.message);
-
-  if (parts.length === 0) return [];
-
-  return unwrap(
-    await client
-      .from('transactions')
-      .insert(
-        parts.map((part) => ({
-          household_id: parent.household_id,
-          account_id: parent.account_id,
-          parent_id: parent.id,
-          date: parent.date,
-          amount_cents: part.amountCents,
-          description: part.description ?? parent.description,
-          original_description: parent.original_description,
-          category_id: part.categoryId,
-          merchant_id: parent.merchant_id,
-          needs_review: false,
-        })),
-      )
-      .select(),
-  );
-}
-
-export async function removeSplits(
-  client: MinteaClient,
-  parentId: string,
-): Promise<void> {
-  const { error } = await client
-    .from('transactions')
-    .delete()
-    .eq('parent_id', parentId);
-
-  if (error) throw new Error(error.message);
-}
+export { removeSplits, saveTransactionSplitEdit, splitTransaction, type SplitPart } from './transactionSplits';

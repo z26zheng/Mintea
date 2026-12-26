@@ -1,63 +1,58 @@
-/**
- * What deleting an account should do, given who else is in the household.
- *
- * Kept separate from the function that carries it out because this is the part
- * with consequences: choosing wrongly either destroys data belonging to other
- * people or leaves a shared household with nobody able to administer it.
- * Neither is something to discover in production.
- */
+export type DeletionBlocker =
+  | 'scope-changed'
+  | 'last-owner'
+  | 'shared-owned-history'
+  | 'another-deletion'
+  | 'inconsistent-ownership'
+  | 'savings-pending'
+  | 'credit-session'
+  | 'bank-review'
+  | 'household-review';
 
-export type HouseholdMember = {
-  user_id: string;
-  role: string;
+export const deletionBlockedMessage: Record<DeletionBlocker, string> = {
+  'scope-changed': 'Mintea couldn’t confirm your deletion details. Review them again before confirming.',
+  'savings-pending': 'A savings transfer is awaiting confirmation. Check transfer activity in Goals before deleting your account.',
+  'credit-session': 'Close temporary report access in Credit center and wait for cleanup before deleting this account.',
+  'bank-review': 'Check Bank connections for an unfinished setup. Contact Mintea support if you can’t resolve it there, then review deletion again.',
+  'household-review': 'This household needs review before it can be deleted. Contact Mintea support.',
+  'last-owner': 'Make another member a family owner before deleting your account.',
+  'shared-owned-history': 'You own shared accounts or history. Resolve ownership of those accounts before deleting your account.',
+  'another-deletion': 'Another account deletion is in progress for this family. Try again shortly.',
+  'inconsistent-ownership': 'Your account ownership needs to be reviewed before deletion can continue.',
 };
 
-/**
- * Whether a failed `/item/remove` means the Item was already gone from Plaid,
- * and local cleanup may safely continue.
- *
- * Only `ITEM_NOT_FOUND` qualifies. `INVALID_ACCESS_TOKEN` used to be accepted
- * here too, because a deployment-wide `PLAID_ENV` could point every call at the
- * wrong host and make perfectly good tokens look invalid. Now that each Item
- * stores the environment it was created in, that can no longer happen — so the
- * error means what it says, and continuing would delete the user's local data
- * while leaving a live bank connection at Plaid that nobody can see or revoke.
- *
- * A failed delete is recoverable; an orphaned bank connection is not.
- */
+export function isDeletionRevision(value: unknown): value is string {
+  return typeof value === 'string' && value.length === 64 && /^[a-f0-9]+$/.test(value);
+}
+
+type Preparation =
+  | { blockedReason: DeletionBlocker }
+  | { blockedReason: null; itemIds: string[] };
+
+type DeletionResult = {
+  outcome: 'household-deleted' | 'left-household';
+  connectionsRemoved: number;
+};
+
+/** Only ITEM_NOT_FOUND verifies that a failed provider removal has no live Item. */
 export function isAlreadyDisconnected(errorCode: string | null): boolean {
   return errorCode === 'ITEM_NOT_FOUND';
 }
 
-export type DeletionPlan =
-  /** The caller is alone. Revoke Plaid, drop the household, delete the user. */
-  | { action: 'delete-household' }
-  /** Others remain. Remove only the caller's membership, profile and user. */
-  | { action: 'leave-household' }
-  /** Refuse, with a message the user can act on. */
-  | { action: 'refuse'; reason: string };
+export async function runAccountDeletion(operations: {
+  prepare: () => Promise<Preparation>;
+  disconnect: (itemId: string) => Promise<void>;
+  finishDatabase: () => Promise<DeletionResult>;
+  deleteIdentity: () => Promise<void>;
+}): Promise<{ blockedReason: DeletionBlocker } | { deleted: true } & DeletionResult> {
+  const preparation = await operations.prepare();
+  if (preparation.blockedReason !== null) return { blockedReason: preparation.blockedReason };
 
-export function planAccountDeletion(
-  members: HouseholdMember[],
-  callerUserId: string,
-): DeletionPlan {
-  const others = members.filter((member) => member.user_id !== callerUserId);
-
-  if (others.length === 0) return { action: 'delete-household' };
-
-  // Promoting someone in the caller's absence would hand out write access they
-  // never agreed to; deleting the household would take data that is not the
-  // caller's alone. Refusing is the only option that does neither.
-  const hasAnotherOwner = others.some((member) => member.role === 'owner');
-
-  if (!hasAnotherOwner) {
-    return {
-      action: 'refuse',
-      reason:
-        'You are the last owner of a shared household. Make someone else an ' +
-        'owner before deleting your account.',
-    };
+  for (const itemId of preparation.itemIds) {
+    await operations.disconnect(itemId);
   }
 
-  return { action: 'leave-household' };
+  const result = await operations.finishDatabase();
+  await operations.deleteIdentity();
+  return { ...result, deleted: true };
 }

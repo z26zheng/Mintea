@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:padding="8dp"
+    android:background="@drawable/mintea_widget_panel">
+  <TextView
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:layout_marginBottom="4dp"
+      android:drawableStart="@drawable/mintea_widget_brand_icon"
+      android:drawablePadding="6dp"
+      android:gravity="center_vertical"
+      android:includeFontPadding="false"
+      android:text="@string/mintea_widget_brand"
+      android:textColor="@android:color/white"
+      android:textSize="14sp"
+      android:textStyle="bold" />
+
+  <LinearLayout
+      android:layout_width="match_parent"
+      android:layout_height="0dp"
+      android:layout_weight="1"
+      android:orientation="horizontal">
+__MINTEA_WIDGET_ACTIONS__
+  </LinearLayout>
+</LinearLayout>

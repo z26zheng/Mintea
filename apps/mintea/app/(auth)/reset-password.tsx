@@ -1,110 +1,266 @@
-import { useState } from 'react';
-import { ScrollView, Text, View } from 'react-native';
-import { Redirect, useRouter } from 'expo-router';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { BackHandler, Platform, TextInput, View } from 'react-native';
+import { Redirect, useFocusEffect, useIsFocused, useRouter } from 'expo-router';
 
+import { AuthButton, AuthFrame, AuthNotice, AuthResourceLinks, AuthTextButton, dismissNativeAuthKeyboard } from '../../components/auth/AuthFrame';
+import { useClearOnLeave } from '../../components/auth/useClearOnLeave';
+import { AuthPasswordField } from '../../components/auth/AuthPasswordField';
+import { SignedInAccountHelp } from '../../components/auth/SignedInAccountHelp';
+import { FinishSignIn } from '../../components/auth/FinishSignIn';
+import { Loading } from '../../components/ui';
 import { useAuth } from '../../lib/auth';
-import { Button, Field, Screen, Title } from '../../components/ui';
+import { PendingVerification } from '../../components/auth/VerificationExit';
+import { completedPasswordReset, MIN_PASSWORD_LENGTH, validateAuthPassword, type PasswordResetCompletion, type SignInStatus } from '../../lib/authFlow';
 
-const MIN_PASSWORD_LENGTH = 8;
+function validateConfirmation(password: string, confirmation: string): string | undefined {
+  if (!confirmation) return 'Confirm your new password.';
+  if (confirmation !== password) return 'Those passwords do not match.';
+}
 
-/**
- * Where the emailed reset link lands.
- *
- * Supabase establishes a real session from the recovery token, so the guard
- * here is `isRecoveringPassword` rather than the absence of a session —
- * otherwise the user would be bounced straight to the dashboard with their old
- * password still in place.
- */
 export default function ResetPassword() {
-  const { session, isRecoveringPassword, updatePassword } = useAuth();
+  const { sessionScope } = useAuth();
+  const [form, setForm] = useState(() => ({ scope: sessionScope, revision: 0 }));
+  // A different recovery can arrive while this route stays focused in another
+  // browser window. Retire the old form before rendering the replacement.
+  if (form.scope !== sessionScope) {
+    setForm({ scope: sessionScope, revision: form.revision + 1 });
+    return null;
+  }
+  return <PasswordResetForm key={form.revision} />;
+}
+
+function PasswordResetForm() {
+  const {
+    session, isLoading, isRecoveringPassword, isUpdatingPassword, isSigningOut, mfaStatus,
+    updatePassword, signOut, authReturn, authTask, linkError, resumeInvite, dismissExitWarning,
+  } = useAuth();
   const router = useRouter();
-
+  const focused = useIsFocused();
+  const passwordInput = useRef<TextInput>(null);
+  const confirmInput = useRef<TextInput>(null);
+  const submitting = useRef(false);
+  const activeReview = useRef<{ status: SignInStatus } | null>(null);
   const [password, setPassword] = useState('');
-  const [confirm, setConfirm] = useState('');
+  const [confirmation, setConfirmation] = useState('');
+  const [passwordTouched, setPasswordTouched] = useState(false);
+  const [confirmationTouched, setConfirmationTouched] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<'save' | 'exit' | null>(null);
+  const [review, setReview] = useState<typeof activeReview.current>(null);
+  const [updated, setUpdated] = useState<PasswordResetCompletion | null>(null);
+  const saving = busy === 'save' || isUpdatingPassword;
+  const leaving = busy === 'exit' || isSigningOut;
 
-  // Reached without a recovery link (or the link expired).
-  if (!session && !isRecoveringPassword) {
-    return <Redirect href="/(auth)/sign-in" />;
+  function clearPasswords() {
+    setPassword('');
+    setConfirmation('');
+    setPasswordTouched(false);
+    setConfirmationTouched(false);
   }
 
-  const submit = async () => {
+  useClearOnLeave(() => {
+    clearPasswords();
+    activeReview.current = null;
+    setReview(null);
     setError(null);
+  });
 
-    if (password.length < MIN_PASSWORD_LENGTH) {
-      setError(`Use at least ${MIN_PASSWORD_LENGTH} characters.`);
+  const cancelReview = useCallback(() => {
+    if (submitting.current || leaving || !activeReview.current) return;
+    if (error && Platform.OS === 'web') dismissExitWarning();
+    activeReview.current = null;
+    setReview(null);
+    setError(null);
+  }, [dismissExitWarning, error, leaving]);
+
+  useFocusEffect(useCallback(() => {
+    if (!review || !isRecoveringPassword || isLoading || mfaStatus !== 'ready') return;
+    if (Platform.OS === 'web') {
+      const escape = (event: KeyboardEvent) => {
+        if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented) return;
+        event.preventDefault();
+        cancelReview();
+      };
+      window.addEventListener('keydown', escape);
+      return () => window.removeEventListener('keydown', escape);
+    }
+    if (Platform.OS === 'android') {
+      const back = BackHandler.addEventListener('hardwareBackPress', () => {
+        cancelReview();
+        return true;
+      });
+      return () => back.remove();
+    }
+  }, [cancelReview, isLoading, isRecoveringPassword, mfaStatus, review]));
+
+  const completed = completedPasswordReset(updated, session?.user.id, authTask.getEpoch(), isRecoveringPassword);
+  useEffect(() => {
+    if (completed?.invite && mfaStatus !== 'ready') resumeInvite(completed.invite);
+  }, [completed, mfaStatus, resumeInvite]);
+
+  if (isLoading) return <Loading label={completed ? 'Finishing sign-in…' : 'Checking your reset link…'} />;
+  if (mfaStatus === 'checking') return <PendingVerification label={completed ? 'Finishing sign-in…' : 'Checking your reset link…'} invite={completed?.invite} />;
+  if (session && mfaStatus !== 'ready') {
+    return <Redirect href="/(auth)/verify-mfa" />;
+  }
+  if (completed) return <FinishSignIn invite={completed.invite} />;
+  if (saving && session && !isRecoveringPassword) return <Loading label="Saving your password…" />;
+
+  if (session && !isRecoveringPassword) return <SignedInAccountHelp password linkError={linkError} />;
+  const invite = authReturn?.flow === 'recovery' ? authReturn.invite : null;
+  if (!session) {
+    return (
+      <AuthFrame
+        title="Get a new reset link"
+        description={linkError ? undefined : 'Open the link in your reset email to choose a new password.'}
+        glyph="key-outline"
+      >
+        {linkError ? <AuthNotice error>{linkError}</AuthNotice> : null}
+        <AuthButton
+          label="Request a reset link"
+          onPress={() => {
+            resumeInvite(invite);
+            router.replace({
+              pathname: '/(auth)/forgot-password',
+              ...(invite ? { params: { resume: 'family' } } : {}),
+            });
+          }}
+        />
+        <View className="items-center">
+          <AuthTextButton label="Back to sign in" onPress={() => backToSignIn()} />
+        </View>
+        <AuthResourceLinks />
+      </AuthFrame>
+    );
+  }
+
+  function backToSignIn(status?: SignInStatus) {
+    resumeInvite(invite);
+    router.replace({
+      pathname: '/(auth)/sign-in',
+      ...(invite || status ? { params: {
+        ...(invite ? { resume: 'family' } : {}),
+        ...(status ? { status } : {}),
+      } } : {}),
+    });
+  }
+
+  async function submit() {
+    if (!focused || !session || submitting.current || saving || leaving || activeReview.current) return;
+    setPasswordTouched(true);
+    setConfirmationTouched(true);
+    if (validateAuthPassword(password, true)) {
+      passwordInput.current?.focus();
       return;
     }
-
-    if (password !== confirm) {
-      setError('Those passwords do not match.');
+    if (validateConfirmation(password, confirmation)) {
+      confirmInput.current?.focus();
       return;
     }
-
-    setBusy(true);
-
+    submitting.current = true;
+    setError(null);
+    setBusy('save');
+    dismissNativeAuthKeyboard();
+    const epoch = authTask.getEpoch();
     try {
       await updatePassword(password);
-      router.replace('/(tabs)/dashboard');
+      clearPasswords();
+      setUpdated({ userId: session.user.id, epoch, invite });
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'Something went wrong.');
+      setError(caught instanceof Error ? caught.message : 'Could not save your password. Try again.');
     } finally {
-      setBusy(false);
+      submitting.current = false;
+      setBusy(null);
     }
-  };
+  }
 
-  return (
-    <Screen>
-      <ScrollView
-        contentContainerClassName="flex-grow justify-center px-6 py-10"
-        keyboardShouldPersistTaps="handled"
-      >
-        <View className="w-full max-w-sm self-center">
-          <Text className="text-5xl mb-3">🔒</Text>
-          <Title>Choose a new password</Title>
-          <Text className="text-base text-ink-500 dark:text-ink-400 mt-1.5 mb-6">
-            You'll be signed in once it's saved.
-          </Text>
+  function reviewExit(status: SignInStatus) {
+    if (!focused || submitting.current || saving || leaving || activeReview.current) return;
+    const next = { status };
+    activeReview.current = next;
+    setReview(next);
+    setError(null);
+    dismissNativeAuthKeyboard();
+  }
 
-          <Field
-            label="New password"
-            value={password}
-            onChangeText={setPassword}
-            secureTextEntry
-            autoCapitalize="none"
-            autoComplete="new-password"
-            textContentType="newPassword"
-            placeholder="••••••••"
-            className="mb-4"
-          />
+  async function confirmExit(decision: NonNullable<typeof review>) {
+    if (!focused || submitting.current || saving || leaving || activeReview.current !== decision) return;
+    submitting.current = true;
+    setError(null);
+    setBusy('exit');
+    clearPasswords();
+    try {
+      await authTask.endSession(decision.status, signOut);
+      if (authTask.signInStatus() === decision.status) backToSignIn(decision.status);
+    } catch {
+      if (activeReview.current === decision) setError('Could not sign out. Try again.');
+    } finally {
+      submitting.current = false;
+      setBusy(null);
+    }
+  }
 
-          <Field
-            label="Confirm new password"
-            value={confirm}
-            onChangeText={setConfirm}
-            secureTextEntry
-            autoCapitalize="none"
-            autoComplete="new-password"
-            textContentType="newPassword"
-            placeholder="••••••••"
-            onSubmitEditing={submit}
-            returnKeyType="go"
-            error={error ?? undefined}
-          />
-
-          <Text className="text-xs text-ink-400 dark:text-ink-500 mt-1.5">
-            At least {MIN_PASSWORD_LENGTH} characters.
-          </Text>
-
-          <Button
-            label="Save password"
-            onPress={submit}
-            loading={busy}
-            className="mt-6"
-          />
+  if (review) {
+    const switching = review.status === 'switch-account';
+    return (
+      <AuthFrame title={switching ? 'Switch accounts?' : 'Sign out of Mintea?'} glyph="log-out-outline"
+        description={session.user.email}>
+        <View className="gap-3" onAccessibilityEscape={cancelReview}>
+          <AuthNotice>
+            {Platform.OS === 'web' ? 'All Mintea tabs in this browser will sign out.' : 'You’ll sign out on this device.'}
+            {' Leaving will discard your password draft. Request a new reset link to start again.'}
+            {switching ? ' You can then sign in to another Mintea account.' : ''}
+          </AuthNotice>
+          {error ? <AuthNotice error>{error}</AuthNotice> : null}
+          <AuthButton label={switching ? 'Switch account' : 'Sign out'}
+            onPress={() => confirmExit(review)} loading={leaving} disabled={saving} />
+          <AuthButton label="Cancel" onPress={cancelReview} secondary disabled={leaving} />
         </View>
-      </ScrollView>
-    </Screen>
+      </AuthFrame>
+    );
+  }
+
+  const passwordError = passwordTouched ? validateAuthPassword(password, true) : undefined;
+  const confirmError = confirmationTouched ? validateConfirmation(password, confirmation) : undefined;
+  return (
+    <AuthFrame title="Choose a new password" glyph="lock-closed-outline"
+      description={session.user.email ? `Resetting the password for ${session.user.email}` : undefined}>
+      <AuthPasswordField
+        ref={passwordInput}
+        label="New password"
+        value={password}
+        onChangeText={(value) => { setPassword(value); setError(null); }}
+        onBlur={() => { if (password) setPasswordTouched(true); }}
+        autoComplete="new-password"
+        textContentType="newPassword"
+        editable={!saving && !leaving}
+        onSubmitEditing={() => {
+          setPasswordTouched(true);
+          if (!validateAuthPassword(password, true)) confirmInput.current?.focus();
+        }}
+        returnKeyType="next"
+        error={passwordError}
+        description={`At least ${MIN_PASSWORD_LENGTH} characters.`}
+      />
+      <AuthPasswordField
+        ref={confirmInput}
+        label="Confirm new password"
+        value={confirmation}
+        onChangeText={(value) => { setConfirmation(value); setError(null); }}
+        onBlur={() => { if (confirmation) setConfirmationTouched(true); }}
+        autoComplete="new-password"
+        textContentType="newPassword"
+        editable={!saving && !leaving}
+        onSubmitEditing={submit}
+        returnKeyType="go"
+        error={confirmError}
+      />
+      {error ? <AuthNotice error>{error}</AuthNotice> : null}
+      <AuthButton label="Save password" onPress={submit} loading={saving} disabled={leaving} />
+      <View className="flex-row flex-wrap justify-center gap-x-2">
+        <AuthTextButton label="Switch account" onPress={() => reviewExit('switch-account')} disabled={saving || leaving} />
+        <AuthTextButton label="Sign out" onPress={() => reviewExit('signed-out')} disabled={saving || leaving} />
+      </View>
+    </AuthFrame>
   );
 }

@@ -5,6 +5,225 @@ Android), Supabase for data/auth, Plaid for bank aggregation, no separate backen
 
 ---
 
+> The architecture is current. Sections 2–4 retain the original milestone plan. Use the
+> [product roadmap](PRODUCT_ROADMAP.md) and [December audit](PRODUCT_REVIEW.md)
+> for current implementation status. The free release defers billing.
+
+## December implementation notes
+
+The browser and native clients share financial logic and typed reads. The
+database commits each multi-row edit with its dependent records. Retry and
+stale-version checks belong at that boundary. A manual transfer, for example,
+saves both transactions and the link in one call.
+
+Guard every user-facing read by household, account and user where applicable.
+The optional authenticator gate covers REST, RPCs, table policies and Edge
+access. Keep server-only jobs scoped to a validated recipient or owner. Treat
+additional policies for new tables and end-to-end tests for each new
+service-role call as part of implementation. Reset financial caches while a
+new identity or sign-in assurance is being established.
+
+The immediate priority is the first week of use. A person must be able to
+leave the session, recover access, enter a balance and fix a mistake.
+Requests, recovery links and drafts belong to the original reader. If a
+save response is lost, check the original operation before offering a new one.
+
+Exercise a committed purchase whose reply never arrives. After the
+15-second wait, retry using the original request and check the ledger
+after reload. For savings, acknowledge a receipt in another tab and
+reload the first tab while its save is still pending. Check that recording
+the same amount again requires a separate confirmation. Keep the lookup
+scoped to the verified reader, household, goal and revision.
+
+The first-week review covers reloading sign-in, leaving a submitted entry
+without confirmation, distinguishing matching account names and undoing a
+bill status. Include searches in everyday language, a list emptied by
+filters and a local plan opened offline after verifying the calendar. Test the negative cases with two browser tabs, two
+logins for one fictional owner and a separate household. [Everyday tasks](PRODUCT_ROADMAP.md#everyday-tasks-come-first)
+
+Search must distinguish an exit on this device from revoking other devices.
+Keep both Profile controls above the phone navigation, including after a
+short access check. A normal settings save may finish after a switch. Drop
+the old result before a different reader can see it. On a locked native
+screen, cancel pending biometric results before showing the exit review.
+
+Exercise the combined failure case as well as each delay separately. Hold
+the browser storage lock, cancel initial security verification, then finish
+verification before the lock expires. Keep the workspace private until
+the person retries sign-out, starts a fresh check or changes sign-in.
+Repeat during a session renewal and a foreground membership check.
+[Recovery evidence](PRODUCT_REVIEW.md#exits-and-recovery-december-23)
+
+Keep a browser PDF inside the signed-in receipt dialog. Load the reader
+and matching worker from the same versioned path on the app origin.
+Cancel rendering and release the canvas when leaving. Test account changes
+both during a load and while a second page is visible.
+[Private receipts](roadmap/P1-smart-transactions.md#private-receipts)
+
+For an unchanged manual cash balance, record the household date only after
+checking the owner, session, account revision, amount, currency and any
+same-day balance. Retry a matching observation safely. For a sign-in return,
+check that another tab has not established a newer session before persisting it.
+
+For a corrected bank purchase, show the saved and verified bank values
+together. A restore needs both revisions and resumes sync for a single field.
+[Bank import](roadmap/P1-smart-transactions.md#reviewing-bank-values)
+
+For a budget limit that already exists, apply the completed month’s carry
+to its base. Revalidate the household, source spending and both saved
+limits together. If confirmation is lost, check both the new limit and
+the carry amount. [Budget](roadmap/P3-budgeting.md)
+
+For a manual credit card, keep a dated balance separate from activity.
+Show a credit and an amount owed with opposite signs. A reviewed removal of
+a manual transfer retires both entries together. A second device can check
+the same request even if an account has since been hidden. A stale bill
+cannot start ignoring a payment that is already gone.
+[Transfer review](roadmap/P1-smart-transactions.md#remove-a-recorded-transfer)
+
+Apply an explicit currency to the transaction before choosing a page of
+results. Keep the same restriction on saved searches, subsequent pages and
+archive previews. The previous ledger function retains its original grants.
+An older client must require an update to open a currency-specific search.
+[Amount lookup](roadmap/P1-smart-transactions.md#search-and-review)
+
+For a lost bulk category response, check the existing operation by its
+request ID. Keep the check available within the same Activity session when
+the reader changes filters. Reject Undo after access changes or a later edit
+to any affected row. Replacing a stored manual description requires a fresh
+review of the accounts, entries and Family audience on both sides.
+[Recovery checks](PRODUCT_REVIEW.md#category-recovery-and-description-replacement-december-23)
+
+Keep account changes separate from pending work. Check the login before
+starting registration, after generating an email verifier and before
+publishing the response. A transaction editor that loses access must
+discard its private state. A failed read with the same access must leave
+unsaved edits available after Retry.
+
+For synced savings, record the revision the reader reviewed and retain
+the original request ID for retries. The server records the contribution
+and its receipt in the same transaction. Check the exact request, goal
+and amount after a lost reply. Acknowledging the receipt leaves the
+contribution in history and available for the owner to verify.
+
+Read transaction values and their audience together. Preserve an independent
+draft field only after the reader accepts the latest saved values. The save
+and Undo paths recheck the reviewed transaction, tags, transfer counterpart
+and audience under locks. A changed audience requires a fresh decision.
+Never request a new audience while submitting the previous draft.
+
+For [private bill payments](roadmap/P4-recurring-bills.md#confirm-a-posted-payment),
+bind the account, original schedule date, current due date, posted debit
+and reviewed revisions to the same reader. Recheck evidence before saving.
+Keep a payment out of competing dates and preserve the verified payee for
+duplicate subscription review. On a lost reply, read the saved association
+without repeating the write.
+
+Activity uses transaction date, full recorded timestamp and ID for the page
+cursor. A split allocation inherits the original purchase’s effective
+recorded time and keeps its own creation time. The earlier RPCs remain
+available for older clients. [Activity migration](../supabase/migrations/20261224080000_order_activity_by_recorded_time.sql) · [Split time migration](../supabase/migrations/20261224090000_preserve_purchase_time_for_splits.sql)
+
+Use the same reader, selected account and request ID to confirm a reviewed
+OFX, QFX, QBO, CAMT.053 or SimpleFIN statement. The database checks the current scope,
+account type, currency and destination identity before applying selected
+rows. A status check verifies the original result without adding rows.
+SimpleFIN’s Edge function protects access in a separate encrypted store.
+Its member-bound claims and reads recheck live session assurance.
+Credit review dates are owner-only rows and stale writes require a fresh
+review. [Statement import](roadmap/P8-connectivity.md#review-a-bank-statement) · [Credit center](CREDIT_CENTER.md)
+
+For manual OFX, QFX and QBO reviews, the [statement matcher](../supabase/migrations/20261225161000_reassign_manual_statement_matches.sql)
+prioritizes same-day matches. It can use a different posting with equally
+strong evidence to cover an adjacent-day charge. One posted purchase
+can explain only one line. A changed preview requires a fresh review.
+Saved receipts still replay.
+
+The [Apple Card statement migration](../supabase/migrations/20261225231000_review_apple_card_statements.sql)
+restricts the reviewed file to a USD credit card owned by the reader.
+It applies the existing duplicate checks, including repeated manual
+purchases and same-request recovery. [Statement review](roadmap/P8-connectivity.md#apple-card-monthly-csv)
+
+[Late card credits](../supabase/migrations/20261226000500_review_late_card_credits.sql)
+extend overlap review to a refund or card payment that a bank posts after
+an import. Only the owner can review a pair and choose to hide the extra
+nonbank entry. The action supports Undo.
+
+[Wallet payment handling](../supabase/migrations/20261226002000_classify_wallet_card_payments.sql)
+classifies explicit card payments as transfers. Other positive Wallet
+rows use the Refunds & credits expense category until the reader
+recategorizes them. Reports exclude an unpaired payment from income.
+Receipt recovery checks the original row types before returning a result.
+
+The [Sandbox savings queue](../supabase/migrations/20261226011000_page_sandbox_savings_recovery_queue.sql)
+returns up to 50 cases at a time to operators. The command checks the
+total, order and snapshot before returning the complete list. If a
+pending item changes during review, the operator starts again.
+[Operator procedure](AUTOMATED_SAVINGS.md)
+
+The [bank connection check](../supabase/migrations/20261226013500_guard_cross_environment_account_merges.sql)
+keeps Sandbox and Production separate. The duplicate review and confirmation
+use the saved environment on each connection. The household setting chooses
+the environment for future connections. Family access to a shared account
+does not reveal the owner’s environment.
+
+The release gate requires schema contract `20261226013500` with the matching
+Edge revision. Expect 259 migrations on a clean database or 262 records after
+[upgrading the Family preview](RELEASE.md#family-preview-history). The service-only
+[balance receipt](../supabase/migrations/20261225084000_record_plaid_balance_refresh_coverage.sql)
+counts the eligible accounts and saved balances in the same transaction.
+A retry gets the original counts. A legacy receipt with no expected count
+keeps that value unknown. Cached webhook writes keep their existing response.
+The [coverage protection](../supabase/migrations/20261225134000_retain_plaid_balance_coverage_loss.sql)
+records the two balance endpoints separately. Each needs a current,
+complete result to clear its warning. Transaction webhooks keep using the
+cached balance endpoint.
+
+The [Activity search upgrade](../supabase/migrations/20261225180000_normalize_activity_search.sql)
+uses the same Unicode normalization for literal fragments, references and
+plain phrases. Verify direct and saved searches against decomposed bank
+descriptions and notes with accents. Preserve punctuation, reader scope
+and page boundaries.
+
+The [detected renewal migration](../supabase/migrations/20261225164000_review_detected_subscription_payments.sql)
+checks the owner’s current private account, a single exact debit and the
+saved payee evidence under the same locks as confirmation. The original
+due date selects the historical price. A moved date shifts the posting
+window. Renaming a detected plan keeps its payment receipts. A current
+receipt can be replayed with the same request after confirmation.
+
+The [receipt upload retry migration](../supabase/migrations/20261225165000_signal_retired_receipt_upload.sql)
+separates a removed upload from a lost reply. Retry an uncertain save with
+its original request ID. Only an explicit save after confirmed removal uses
+a new ID. A different file or an older reservation that still has a receipt
+cannot trigger this recovery.
+
+The [desk upgrade](../supabase/migrations/20261225170000_guard_assisted_bill_desk_actions.sql)
+keeps shift controls with the verified session and requires provider
+contact on the current assignment before publishing a quote. The
+[savings upgrade](../supabase/migrations/20261225171000_check_savings_activation_time.sql)
+checks the current time after locking the reviewed schedule and its
+funding records. The [provider confirmation upgrade](../supabase/migrations/20261225213500_assisted_bill_confirmation_days.sql)
+validates each calendar date in the time zone the owner reviewed. Older
+clients retain their UTC calendar. The [release probe](../scripts/release/service-consent.mjs)
+checks the migration history, callable signatures, execution grants,
+function bodies, time zone validation and event timing. It never creates a
+case or activates a rule.
+
+At `74314a17`, 61 API scenarios
+passed after the populated upgrade. Manual plan edits preserve dates due
+for review. Private goal changes verify the signed-in reader, household
+and assurance before checking the goal revision. The release checks
+rejected 16 altered plan configurations and 21 altered goal configurations.
+
+At `5427dcb8`, the populated local
+upgrade preserved all seven accounts and their history. The balance export
+returned all 1,002 readings through a gateway capped at 1,000 rows. It
+caught a changed balance without relying on the number of dates. The
+release checks rejected 25 changes to the export contract.
+The hosted cutover, provider checks and signed store review remain pending.
+[Database verification](PRODUCT_REVIEW.md#current-release-candidate) · [Release procedure](RELEASE.md) · [Store builds](STORE_BUILDS.md)
+
 ## 1. Architecture
 
 ### 1.1 Stack
@@ -12,7 +231,7 @@ Android), Supabase for data/auth, Plaid for bank aggregation, no separate backen
 | Layer | Choice | Why |
 |---|---|---|
 | App | Expo SDK 57, React Native 0.86, React 19.2 | One codebase → web, iOS, Android |
-| Routing | Expo Router v6 (file-based) | Same routes on all 3 targets; real URLs on web |
+| Routing | Expo Router (file-based) | Same routes on all 3 targets; real URLs on web |
 | Styling | NativeWind 4 (Tailwind syntax on RN primitives) | Familiar DX, works on all targets |
 | State/cache | TanStack Query v5 | Platform-agnostic, handles sync/refetch/optimistic updates |
 | DB + Auth | Supabase (Postgres + RLS + Auth) | Client talks to it directly; RLS is the authorization layer |
@@ -33,7 +252,7 @@ Mintea/
 │   └── core/                # Zero-UI, zero-platform domain layer
 │       ├── src/domain/      # Money math, net worth, rules engine, date ranges
 │       ├── src/db/          # Typed Supabase queries
-│       ├── src/hooks/       # TanStack Query hooks
+│       ├── src/queries/     # TanStack Query definitions
 │       └── src/types/       # Generated DB types + domain types
 ├── supabase/
 │   ├── migrations/          # SQL schema + RLS policies
@@ -53,38 +272,56 @@ bundle or decompiled APK, and it grants access to every Item in the account. The
 true of the per-Item `access_token`.
 
 So a thin server tier is mandatory. It lives inside Supabase as Edge Functions, which means
-there is still nothing separate to deploy, scale, or pay for:
+the app can call a managed runtime for provider operations and delivery. Deploy
+the functions with the matching schema. The production publication probe
+checks the revision on 15 endpoints by preflight. Verify asynchronous
+delivery and provider operations separately. [Readiness probe](../scripts/verify-production-readiness.mjs)
 
 | Function | Responsibility |
 |---|---|
 | `plaid-link-token` | Create `link_token` (also update-mode for re-auth) |
-| `plaid-exchange` | `public_token` → `access_token`; persist Item + Accounts |
+| `plaid-exchange` | Exchange the public token, stage the access token and attach the Item. Return scoped status and accept an explicit review confirmation in the original live session. Normal Link success can start sync. Reviewed recovery leaves import to **Refresh banks**. [Recovery flow](roadmap/P8-connectivity.md#finish-a-saved-authorization) |
 | `plaid-sync` | `/transactions/sync` + throttled real-time balances → Postgres |
 | `plaid-webhook` | Transactions + free cached balances on Plaid notifications |
-| `plaid-remove` | `/item/remove` on disconnect |
+| `plaid-remove` | Revoke an Item, retain or archive history, and resume an interrupted disconnect |
+| `address-search` | Optional address lookup using Photon and the US Census Geocoder |
+| `property-value` | Request a RentCast estimate and honor the owner's refresh permission |
+| `transaction-receipt` | Authorize the transaction owner, validate files and manage private storage |
+| `notification-evaluate` | Evaluate current conditions in the recipient's scope |
+| `notification-dispatch` | Recheck preferences and eligibility before delivery |
+| `notification-email-feedback` | Verify signed provider events and suppress product alerts after permanent bounces or complaints |
+| `native-push-dispatch` | Check current enrollment and topic preferences, send generic notices and verify receipts |
+| `email-welcome` | Send welcome mail for eligible signups |
+| `delete-account` | Review scope and pending service cleanup, remove receipts and connections, and resume deletion across database and Auth |
+| `credit-report` | Run consent-bound fictional report sessions and recover cleanup for enrolled Sandbox testers. [Credit center](CREDIT_CENTER.md) |
+| `savings-transfer-worker` | Process authorized synthetic transfers, reconcile ambiguous outcomes and check returns. [Automated savings](AUTOMATED_SAVINGS.md) |
+| `simplefin-connect` | Claim or forget member-scoped Bridge access and read a throttled, on-demand preview. [SimpleFIN flow](roadmap/P8-connectivity.md#preview-through-simplefin-bridge) |
 
 Access tokens live in `plaid_item_secrets`, a table with RLS enabled and **zero policies** —
 unreachable from any client JWT, readable only by the service role inside Edge Functions.
+During exchange, the staged credential stays in a protected receipt. Attachment
+requires current session and household scope and checks for competing exchanges
+and Item retirement. Held receipts and unknown outcomes require operator
+reconciliation. [Authorization migration](../supabase/migrations/20261225081000_fence_plaid_exchange_cleanup.sql)
 
-Everything else — reading transactions, editing categories, budgets, goals — goes
+Routine ledger, category, budget and goal operations go
 straight from the app to Postgres over PostgREST, protected by RLS.
+The same boundary serves the private score journal and the advisory bill desk.
+Staff work requires a current verified session, shift, assignment and owner
+authorization. Intake starts disabled. [Assisted bills](ASSISTED_BILLS.md)
 
 ### 1.4 Data conventions
 
-- **Money is integer minor units** (`amount_cents bigint`). No floats anywhere in the
-  stack. Exact in both SQL and JS up to ±$90 trillion.
-- **Sign convention: negative = money leaving the account** (expense), positive = money
-  arriving (income). Plaid uses the opposite sign, so it is flipped once at ingest and
-  never again.
-- **Every row carries `household_id`.** Even in single-user mode a household of one is
-  created at signup. This makes shared/partner access (Phase 6) a feature flag rather
-  than a data migration that rewrites every RLS policy.
+- Store ledger amounts in integer minor units. A debit is negative. Reverse Plaid’s sign once on ingest. Manual holdings use integer millionths for quantity and price and round position values to cents.
+- Match time zones and currencies across snapshots, activity, drilldowns and exports. Never add a holding’s value to the account balance again. Posting a manual expense leaves balance reconciliation to the owner.
+- Apply household membership, record ownership and account visibility before aggregating data. Shared reports and budgets may have different actuals for different readers. Personal plans, receipts and alerts have narrower access.
+- Treat expired or changed access as a reason to stop rendering cached information. On a confirmed change of scope, rebuild query and screen state, retaining only the same reader’s personal plans.
 
 ---
 
 ## 2. Feature inventory
 
-Full Monarch surface area, tagged with the phase that delivers it.
+These are the original proposals. The [capability sequence](CAPABILITY_SEQUENCE.md) tracks actual coverage, including scope changes.
 
 ### Accounts — Phase 1
 - Link institutions via Plaid Link (banks, cards, loans, investments)
@@ -150,7 +387,7 @@ Full Monarch surface area, tagged with the phase that delivers it.
 ### Recurring & bills — Phase 4
 - Detect recurring merchant streams from transaction history
 - Upcoming bills calendar, expected amount and date
-- Subscription list with cancel-tracking
+- Subscription list with cancellation tracking and reviewed posted renewals
 
 ### Goals — Phase 5
 - Savings goals: target amount, target date, linked accounts
@@ -211,59 +448,28 @@ usable app on web; runs on iOS/Android simulators from the same source.
 
 ---
 
-## 5. Phase 1 verification status
+## 5. Verification
 
-Refreshed 2026-08-01 after the mobile release pass. The full record, including
-exact errors for everything still blocked, is in
-[IOS_ANDROID_PLAN.md §7](IOS_ANDROID_PLAN.md).
+Use the [development review](PRODUCT_REVIEW.md) for current checks and the
+[mobile delivery plan](IOS_ANDROID_PLAN.md) for each platform. The
+[August verification record](https://github.com/z26zheng/Mintea/blob/f19c439/docs/IMPLEMENTATION_PLAN.md#5-phase-1-verification-status)
+covers older artifacts and a different schema.
 
-| Check | Result |
-|---|---|
-| `npm run typecheck` (both workspaces) | Passes |
-| `npm test` | Passes — 218 tests |
-| `expo export --platform web` | Passes — 1,502 modules |
-| `expo export --platform ios` / `--platform android` | Passes — 2,253 / 2,329 modules |
-| Expo Doctor | Passes — 18/18, run from `apps/mintea` |
-| Web render, light + dark, mobile + desktop | Verified |
-| Routing, auth gating, setup fallback | Verified |
-| `expo prebuild --platform ios` + `pod install` | Succeeds (needs a UTF-8 `LANG`) |
-| iOS simulator build | Passes on Xcode 26.6; app runs on an iOS 26.5 simulator |
-| Android `assembleDebug` | Passes; APK installs and launches on an API 36 emulator |
-| Android `assembleRelease` | Passes — 104 MB standalone APK, sideloadable; sign-in and manual-account creation verified on it |
-| Hosted Supabase | Verified — project active, all seven Edge Functions reachable |
-| Hosted migration parity | In sync; CI now enforces append-only history |
-| Two-user household RLS | Verified in PGlite and against the hosted production database with real signed-in users |
-| Native auth deep links | Verified on Android and iOS, cold start and warm; password recovery run end to end with real Supabase tokens |
-| Native session storage | Device keystore; a real session occupies 2 chunks, and no token appears in either AsyncStorage database |
-| Account deletion | Verified against the hosted project — all three household branches, plus the Settings flow on device |
-| End-to-end against Plaid | Not run — the deployed Plaid environment is **production**, so a Link flow would connect a real bank |
-
-Three things are worth calling out.
-
-**iOS compile is blocked by the host toolchain, not the code.** Expo SDK 57's
-`expo-modules-jsi` declares `swift-tools-version: 6.2`, which ships with Xcode 26. On
-Xcode 16.2 the build fails in the `Build ExpoModulesJSI xcframework` phase with
-`package 'apple' is using Swift tools version 6.2.0 but the installed version is 6.0.0`.
-Everything up to the compile step — prebuild, CocoaPods, the native project — works.
-
-**Android now builds and runs.** Plaid's SDK requires API 26 while the generated project
-declared 24; `expo-build-properties` sets the floor. The debug APK reaches the sign-in
-screen on an emulator with the Plaid native module loaded.
-
-**The backend is real and in use, and household isolation is now proven rather than
-assumed.** A test runs the actual migrations, signs in as two separate users, and checks
-that neither can read or mutate the other across every client table, the household RPCs,
-and `plaid_item_secrets`. What remains untested is anything needing a mailbox, a Plaid
-Sandbox session, or a physical device.
+Run `npm run check:migrations`, `npm run typecheck`, `npm test` and
+`npm run build:web --workspace=@mintea/app`. Check Deno handlers separately.
+Verify fresh and upgraded databases, the API page limit, two members with
+unequal account access and a separate household. Exercise the actual Edge
+handlers with synthetic providers before rehearsing Sandbox or hosted flows.
+Apply the schema before deploying the matching handlers and clients.
 
 ---
 
 ## 6. Security posture
 
-- Plaid `client_secret` and per-Item `access_token` never leave Edge Functions.
+- Keep the Plaid secret and per-Item credentials out of client builds, browser storage and logs.
 - `plaid_item_secrets` has RLS on and no policies → no client JWT can read it.
 - All client access is through RLS-protected PostgREST; the anon key is public by design
   and grants nothing without a valid session.
 - Plaid webhooks verify the `Plaid-Verification` JWT against Plaid's JWKS before acting.
 - Supabase service-role key exists only as an Edge Function secret, never in the app.
-- Phase 6 adds biometric lock and at-rest encryption for cached data on device.
+- Native session storage uses SecureStore. Saved device plans and a biometric or passcode lock are opt-in. A persistent offline ledger remains a proposal.

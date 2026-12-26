@@ -9,60 +9,69 @@
  * throttled function prevents a transaction webhook from creating a billable
  * Balance request.
  */
-import type { SupabaseClient } from 'npm:@supabase/supabase-js@2';
 import {
   isAssetAccount,
+  mapAccountType,
   plaid,
   PlaidApiError,
   toCents,
   type PlaidAccount,
-  type PlaidTransaction,
   type TransactionsSyncResponse,
 } from './plaid.ts';
+import { collectPlaidTransactionDelta } from './plaidTransactionDelta.ts';
+import { plaidTransactionCurrency } from './plaidTransactionCurrency.ts';
+import { isPermanentPlaidCoverageError } from './plaidConsent.ts';
 import type { PlaidEnvironment } from './plaidEnvironment.ts';
+import type { SupabaseClient } from './supabase.ts';
 import { buildCategoryLookup, resolveCategoryId } from './categoryMap.ts';
-import { calendarDateInTimeZone } from './dates.ts';
+import { readDatabasePages } from './readDatabasePages.ts';
 import {
-  BALANCE_REFRESH_COOLDOWN_MS,
   BALANCE_REFRESH_COOLDOWN_SECONDS,
   balanceRefreshWindow,
   cachedBalanceSyncDue,
 } from './balanceThrottle.ts';
-import {
-  normalizeTransactionMatch,
-  resolveTransactionCleanup,
-  type TransactionCleanupRule,
-} from './transactionRules.ts';
 
 export type TransactionSyncResult = {
+  applied: boolean;
   added: number;
   modified: number;
   removed: number;
+  accountsImported: number;
+  historyPending: boolean;
+  superseded: boolean;
+  reviewRequired: boolean;
 };
 
-export type SyncResult = TransactionSyncResult & {
+export type SyncResult = Pick<TransactionSyncResult, 'added' | 'modified' | 'removed' | 'accountsImported'> & {
   accountsUpdated: number;
   balanceRefreshes: number;
   balanceRefreshesSkipped: number;
   balanceRefreshCooldownSeconds: number;
+  connectionsAttempted: number;
+  transactionsSynced: number;
+  transactionsFailed: number;
+  balanceRefreshesFailed: number;
+  balanceRefreshesWithoutData: number;
+  balanceRefreshesPartial: number;
+  pendingHistory: number;
+  supersededSyncs: number;
+  reconnectRequired: number;
+  activityReviewsRequired: number;
 };
 
 export type BalanceRefreshResult = {
   accountsUpdated: number;
   refreshed: boolean;
   skipped: boolean;
+  missingObservation?: boolean;
+  partialObservation?: boolean;
 };
 
 const PAGE_SIZE = 500;
 
-/** Supabase caps request size; large first syncs are written in chunks. */
-async function inChunks<T>(
-  rows: T[],
-  size: number,
-  write: (chunk: T[]) => Promise<void>,
-): Promise<void> {
-  for (let i = 0; i < rows.length; i += size) {
-    await write(rows.slice(i, i + size));
+class TransactionSyncError extends Error {
+  constructor(readonly stage: 'dispatch' | 'accounts' | 'categories' | 'account-discovery' | 'currency' | 'commit', readonly code?: string) {
+    super(stage);
   }
 }
 
@@ -76,16 +85,21 @@ export async function syncTransactions(
     plaidEnvironment: PlaidEnvironment;
   },
 ): Promise<TransactionSyncResult> {
-  const added: PlaidTransaction[] = [];
-  const modified: PlaidTransaction[] = [];
-  const removed: string[] = [];
-
-  let cursor = item.cursor;
-  let hasMore = true;
-
+  // The Item can wait behind other banks in a refresh. Check it again
+  // immediately before dispatch and bind any negative result to this read.
+  const { data: current, error: lookupError } = await admin.from('plaid_items')
+    .select('updated_at,transactions_cursor,balance_health_started_at,balance_refresh_claimed_at')
+    .eq('id', item.id).eq('household_id', item.householdId)
+    .eq('setup_pending', false).is('disconnect_requested_at', null).neq('status', 'revoked').maybeSingle();
+  if (lookupError || !current) throw new TransactionSyncError('dispatch', lookupError?.code ?? 'MTS02');
+  if (current.transactions_cursor !== item.cursor) {
+    return { applied: false, added: 0, modified: 0, removed: 0, accountsImported: 0,
+      historyPending: false, superseded: true, reviewRequired: false };
+  }
+  const startedAt = new Date().toISOString();
   try {
-    while (hasMore) {
-      const page = await plaid<TransactionsSyncResponse>(
+    const delta = await collectPlaidTransactionDelta(
+      (cursor) => plaid<TransactionsSyncResponse>(
         '/transactions/sync',
         {
           access_token: item.accessToken,
@@ -93,200 +107,158 @@ export async function syncTransactions(
           count: PAGE_SIZE,
         },
         item.plaidEnvironment,
-      );
-
-      added.push(...page.added);
-      modified.push(...page.modified);
-      removed.push(...page.removed.map((entry) => entry.transaction_id));
-
-      cursor = page.next_cursor;
-      hasMore = page.has_more;
-    }
-  } catch (error) {
-    await recordItemError(admin, item.id, error);
-    throw error;
-  }
-
-  // Map Plaid account ids to our rows; a transaction for an account we don't
-  // have (a newly added one, mid-sync) is skipped rather than orphaned.
-  const { data: accountRows } = await admin
-    .from('accounts')
-    .select('id, plaid_account_id')
-    .eq('plaid_item_id', item.id)
-    .is('deleted_at', null);
-
-  const accountByPlaidId = new Map<string, string>(
-    (accountRows ?? [])
-      .filter((row): row is { id: string; plaid_account_id: string } =>
-        Boolean(row.plaid_account_id),
-      )
-      .map((row) => [row.plaid_account_id, row.id]),
-  );
-
-  const { data: categoryRows } = await admin
-    .from('categories')
-    .select('id, name, system_key')
-    .eq('household_id', item.householdId);
-
-  const categoryLookup = buildCategoryLookup(categoryRows ?? []);
-  const rulesByDescription = await loadTransactionRules(
-    admin,
-    item.householdId,
-  );
-
-  const merchantIds = await upsertMerchants(
-    admin,
-    item.householdId,
-    [...added, ...modified].filter((transaction) =>
-      accountByPlaidId.has(transaction.account_id)
-    ),
-  );
-
-  // When a pending transaction posts, Plaid sends the posted version in `added`
-  // (pointing at the pending id) and the pending one in `removed`. Carrying the
-  // user's edits across means a category they set while it was pending sticks.
-  const carryOver = await loadPendingEdits(admin, added);
-
-  const addedRows = added.flatMap((transaction) => {
-    const accountId = accountByPlaidId.get(transaction.account_id);
-    if (!accountId) return [];
-
-    const previous = transaction.pending_transaction_id
-      ? carryOver.get(transaction.pending_transaction_id)
-      : undefined;
-
-    const merchantName = transaction.merchant_name ?? transaction.name;
-    const rule = rulesByDescription.get(
-      normalizeTransactionMatch(transaction.name),
-    );
-    const cleanup = resolveTransactionCleanup({
-      bankMerchantId: merchantIds.get(merchantName.toLowerCase()) ?? null,
-      bankCategoryId: resolveCategoryId(
-        transaction.personal_finance_category,
-        categoryLookup,
       ),
-      rule,
-      pending: previous
-        ? {
-            merchantId: previous.merchant_id,
-            merchantOverridden: previous.merchant_overridden,
-            categoryId: previous.category_id,
-            needsReview: previous.needs_review,
-          }
-        : undefined,
+      item.cursor,
+      (error) => error instanceof PlaidApiError && error.code === 'TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION',
+    );
+
+    if (delta.historyPending && delta.cursor === item.cursor &&
+        delta.changes.length === 0 && delta.removed.length === 0) {
+      return {
+        applied: false,
+        added: 0,
+        modified: 0,
+        removed: 0,
+        accountsImported: 0,
+        historyPending: true,
+        superseded: false,
+        reviewRequired: false,
+      };
+    }
+
+    const referencedAccounts = new Set(delta.changes.map(({ transaction }) => transaction.account_id));
+    let discoveredAccounts: PlaidAccount[] = [];
+    let categories = buildCategoryLookup([]);
+    const accountCurrencies = new Map<string, string>();
+
+    if (delta.changes.length > 0) {
+      const [accounts, categoryRows] = await Promise.all([
+        readDatabasePages(async (cursor, size) => {
+          let query = admin.from('accounts').select('id,plaid_account_id,currency')
+            .eq('plaid_item_id', item.id).eq('household_id', item.householdId).order('id').limit(size);
+          if (cursor) query = query.gt('id', cursor);
+          const { data, error } = await query;
+          if (error || !data) throw new TransactionSyncError('accounts', error?.code);
+          return data;
+        }),
+        readDatabasePages(async (cursor, size) => {
+          let query = admin.from('categories').select('id,name,system_key')
+            .eq('household_id', item.householdId).order('id').limit(size);
+          if (cursor) query = query.gt('id', cursor);
+          const { data, error } = await query;
+          if (error || !data) throw new TransactionSyncError('categories', error?.code);
+          return data;
+        }),
+      ]);
+
+      // Removed accounts still have a provider ID and must never be recreated.
+      const known = new Set(accounts.map(({ plaid_account_id }) => plaid_account_id));
+      for (const { plaid_account_id, currency } of accounts) {
+        if (plaid_account_id && currency) accountCurrencies.set(plaid_account_id, currency);
+      }
+      const missing = [...referencedAccounts].filter((id) => !known.has(id));
+      if (missing.length > 0) {
+        // This reads authorized accounts and cached balances. It never calls
+        // Plaid's billable real-time Balance endpoint.
+        let available: PlaidAccount[];
+        try {
+          available = await loadBalancesFromPlaid(item, '/accounts/get');
+        } catch (failure) {
+          if (!(failure instanceof PlaidApiError) || !isPermanentPlaidCoverageError(failure.code)) throw failure;
+          // /transactions/sync succeeded. A rejection during discovery
+          // cannot establish that the whole transaction feed is unsupported.
+          // This rejection supersedes the older cached request only. The
+          // revision also protects any newer observation issued since dispatch.
+          const priorCached = current.balance_health_started_at !== current.balance_refresh_claimed_at
+            ? current.balance_health_started_at : null;
+          const saved = await recordItemError(admin, item, failure, {
+            cursor: item.cursor, startedAt, revision: current.updated_at, balance: 'discovery', priorCached,
+          });
+          throw new TransactionSyncError('account-discovery', saved ? failure.code : undefined);
+        }
+        const missingIds = new Set(missing);
+        discoveredAccounts = available.filter(({ account_id }) => missingIds.has(account_id));
+        const discovered = new Set(discoveredAccounts.map(({ account_id }) => account_id));
+        if (missing.some((id) => !discovered.has(id))) throw new TransactionSyncError('account-discovery');
+        for (const account of discoveredAccounts) {
+          const currency = plaidTransactionCurrency(account.balances.iso_currency_code, account.balances.unofficial_currency_code, null);
+          const balance = observedCents(account.balances.current);
+          if (!currency || balance === null) throw new TransactionSyncError('account-discovery');
+          accountCurrencies.set(account.account_id, currency);
+        }
+      }
+
+      categories = buildCategoryLookup(categoryRows);
+    }
+
+    const changes = delta.changes.map(({ operation, transaction }) => {
+      const currency = plaidTransactionCurrency(transaction.iso_currency_code, transaction.unofficial_currency_code,
+        accountCurrencies.get(transaction.account_id));
+      if (!currency) throw new TransactionSyncError('currency');
+      return {
+        operation,
+        plaid_transaction_id: transaction.transaction_id,
+        pending_transaction_id: transaction.pending_transaction_id,
+        plaid_account_id: transaction.account_id,
+        date: transaction.date,
+        authorized_date: transaction.authorized_date,
+        // Plaid: positive = money out. Mintea: negative = money out.
+        amount_cents: -toCents(transaction.amount),
+        currency,
+        original_description: transaction.name,
+        merchant_name: transaction.merchant_name ?? transaction.name,
+        merchant_logo: transaction.logo_url,
+        bank_category_id: resolveCategoryId(transaction.personal_finance_category, categories),
+        is_pending: transaction.pending,
+        plaid_category: transaction.personal_finance_category,
+      };
     });
 
-    return [
-      {
-        household_id: item.householdId,
-        account_id: accountId,
-        plaid_transaction_id: transaction.transaction_id,
-        date:
-          previous?.date_overridden ? previous.date : transaction.date,
-        authorized_date: transaction.authorized_date,
-        // Plaid: positive = money out. Ours: negative = money out.
-        amount_cents:
-          previous?.amount_overridden
-            ? previous.amount_cents
-            : -toCents(transaction.amount),
-        currency:
-          transaction.iso_currency_code ??
-          transaction.unofficial_currency_code ??
-          'USD',
-        merchant_id: cleanup.merchantId,
-        description: previous?.description ?? merchantName,
-        original_description: transaction.name,
-        category_id: cleanup.categoryId,
-        notes: previous?.notes ?? null,
-        is_pending: transaction.pending,
-        is_hidden: previous?.is_hidden ?? false,
-        needs_review: cleanup.needsReview,
-        date_overridden: previous?.date_overridden ?? false,
-        amount_overridden: previous?.amount_overridden ?? false,
-        merchant_overridden: cleanup.merchantOverridden,
-        deleted_at: previous?.deleted_at ?? null,
-        plaid_category: transaction.personal_finance_category,
-      },
-    ];
-  });
+    const { data, error } = await admin.rpc('apply_reviewed_plaid_transaction_sync', {
+      p_item_id: item.id,
+      p_household_id: item.householdId,
+      p_start_cursor: item.cursor,
+      p_next_cursor: delta.cursor,
+      p_started_at: startedAt,
+      p_accounts: discoveredAccounts.map((account) => ({
+        plaid_account_id: account.account_id,
+        name: account.name,
+        official_name: account.official_name,
+        mask: account.mask,
+        type: mapAccountType(account.type),
+        subtype: account.subtype,
+        currency: accountCurrencies.get(account.account_id),
+        current_balance_cents: (isAssetAccount(account.type) ? 1 : -1) * toCents(account.balances.current),
+        available_balance_cents: account.balances.available === null ? null : toCents(account.balances.available),
+        limit_cents: account.balances.limit === null ? null : toCents(account.balances.limit),
+        is_asset: isAssetAccount(account.type),
+      })),
+      p_changes: changes,
+      p_removed: delta.removed,
+    }).single<{
+      applied: boolean;
+      added: number;
+      modified: number;
+      removed: number;
+      accounts_imported: number;
+      review_required: boolean;
+    }>();
 
-  await inChunks(addedRows, 500, async (chunk) => {
-    const { error } = await admin
-      .from('transactions')
-      .upsert(chunk, {
-        onConflict: 'plaid_transaction_id',
-        ignoreDuplicates: true,
-      });
-
-    if (error) throw new Error(`Failed to insert transactions: ${error.message}`);
-  });
-
-  // On `modified`, only bank-owned fields are touched. Description, category,
-  // merchant and notes are left alone so a re-sync never undoes a user's edit.
-  // Date and amount are also left alone after the user explicitly overrides
-  // either field in Mintea.
-  const modifiedOverrides = await loadModifiedOverrides(admin, modified);
-
-  for (const transaction of modified) {
-    if (!accountByPlaidId.has(transaction.account_id)) continue;
-
-    const overrides = modifiedOverrides.get(transaction.transaction_id);
-    const patch: Record<string, unknown> = {
-      authorized_date: transaction.authorized_date,
-      original_description: transaction.name,
-      is_pending: transaction.pending,
-      plaid_category: transaction.personal_finance_category,
+    if (error || !data) throw new TransactionSyncError('commit', error?.code);
+    return {
+      applied: data.applied,
+      added: data.added,
+      modified: data.modified,
+      removed: data.removed,
+      accountsImported: data.accounts_imported,
+      historyPending: data.applied && delta.historyPending,
+      superseded: !data.applied && !data.review_required,
+      reviewRequired: data.review_required,
     };
-
-    if (!overrides?.date_overridden) {
-      patch.date = transaction.date;
-    }
-
-    if (!overrides?.amount_overridden) {
-      patch.amount_cents = -toCents(transaction.amount);
-    }
-
-    const { error } = await admin
-      .from('transactions')
-      .update(patch)
-      .eq('plaid_transaction_id', transaction.transaction_id);
-
-    if (error) {
-      console.warn(
-        `Could not update ${transaction.transaction_id}: ${error.message}`,
-      );
-    }
+  } catch (error) {
+    const saved = await recordItemError(admin, item, error, { cursor: item.cursor, startedAt, revision: current.updated_at });
+    throw currentConnectionFailure(error, saved);
   }
-
-  await inChunks(removed, 500, async (chunk) => {
-    const { error } = await admin
-      .from('transactions')
-      .delete()
-      .in('plaid_transaction_id', chunk)
-      // Preserve user-removal and account-merge tombstones for audit. Plaid
-      // removal still hard-deletes a live row, which also clears any transfer
-      // counterpart through the existing foreign key.
-      .is('deleted_at', null);
-
-    if (error) throw new Error(`Failed to remove transactions: ${error.message}`);
-  });
-
-  await admin
-    .from('plaid_items')
-    .update({
-      transactions_cursor: cursor,
-      last_synced_at: new Date().toISOString(),
-      status: 'good',
-      error_code: null,
-      error_message: null,
-    })
-    .eq('id', item.id);
-
-  return {
-    added: addedRows.length,
-    modified: modified.length,
-    removed: removed.length,
-  };
 }
 
 /**
@@ -298,117 +270,86 @@ export async function syncTransactions(
  */
 export async function syncCachedBalances(
   admin: SupabaseClient,
-  item: {
-    id: string;
-    householdId: string;
-    accessToken: string;
-    lastBalanceRefreshedAt: string | null;
-    plaidEnvironment: PlaidEnvironment;
-  },
+  item: BalanceItem,
   now: Date = new Date(),
 ): Promise<number> {
   if (!cachedBalanceSyncDue(item.lastBalanceRefreshedAt, now)) return 0;
-
-  const fetchStartedAt = new Date().toISOString();
-  const accounts = await loadBalancesFromPlaid(item, '/accounts/get');
-  return persistBalances(admin, item, accounts, {
-    // If a real-time refresh or user edit updates an account while this cached
-    // request is in flight, leave the newer row and snapshot untouched.
-    onlyAccountsUnchangedSince: fetchStartedAt,
-  });
+  const startedAt = await beginBalanceObservation(admin, item, false);
+  if (!startedAt) return 0;
+  try {
+    const accounts = await loadBalancesFromPlaid(item, '/accounts/get');
+    return (await persistBalances(admin, item, accounts, startedAt, false)).accounts_updated;
+  } catch (error) {
+    const saved = await recordItemError(admin, item, error, { startedAt, balance: 'cached' });
+    throw currentConnectionFailure(error, saved);
+  }
 }
 
-/**
- * Claims and performs a real-time Plaid Balance refresh when the Item is due.
- *
- * The conditional database update is the server-side lock: two function
- * instances can observe an old timestamp, but only one can replace it. If the
- * Plaid call fails, the previous value is restored so a genuine retry is not
- * hidden behind the cooldown.
- */
+type BalanceItem = {
+  id: string;
+  householdId: string;
+  accessToken: string;
+  lastBalanceRefreshedAt: string | null;
+  plaidEnvironment: PlaidEnvironment;
+};
+
+type BalanceCommit = { applied: boolean; accounts_updated: number; accounts_expected?: number | null };
+
+class BalanceSyncError extends Error {
+  constructor(readonly stage: 'balance-claim' | 'balance-commit', readonly code?: string) {
+    super(stage);
+  }
+}
+
+/** Only a claimed observation may trigger a paid provider request. */
 export async function refreshRealtimeBalancesIfDue(
   admin: SupabaseClient,
-  item: {
-    id: string;
-    householdId: string;
-    accessToken: string;
-    lastBalanceRefreshedAt: string | null;
-    plaidEnvironment: PlaidEnvironment;
-  },
+  item: BalanceItem,
   now: Date = new Date(),
 ): Promise<BalanceRefreshResult> {
-  const window = balanceRefreshWindow(item.lastBalanceRefreshedAt, now);
-
-  if (!window.due) {
+  if (!balanceRefreshWindow(item.lastBalanceRefreshedAt, now).due) {
     return { accountsUpdated: 0, refreshed: false, skipped: true };
   }
 
-  const claimedAt = now.toISOString();
-  const cutoff = new Date(
-    now.getTime() - BALANCE_REFRESH_COOLDOWN_MS,
-  ).toISOString();
-
-  let claim = admin
-    .from('plaid_items')
-    .update({ last_balance_refreshed_at: claimedAt })
-    .eq('id', item.id)
-    .eq('household_id', item.householdId);
-
-  claim = item.lastBalanceRefreshedAt
-    ? claim.lte('last_balance_refreshed_at', cutoff)
-    : claim.is('last_balance_refreshed_at', null);
-
-  const { data: claimed, error: claimError } = await claim
-    .select('id')
-    .maybeSingle();
-
-  if (claimError) {
-    throw new Error(`Could not claim balance refresh: ${claimError.message}`);
-  }
-
-  // Another request won the claim after this function loaded the Item.
-  if (!claimed) {
-    return { accountsUpdated: 0, refreshed: false, skipped: true };
-  }
-
-  let balanceRequestSucceeded = false;
+  const startedAt = await beginBalanceObservation(admin, item, true);
+  if (!startedAt) return { accountsUpdated: 0, refreshed: false, skipped: true };
 
   try {
-    const accounts = await loadBalancesFromPlaid(
-      item,
-      '/accounts/balance/get',
-    );
-    // A successful Balance response is the Plaid billing event. Keep the
-    // cooldown claim even if a later database write fails, or retrying would
-    // turn one paid extraction into two.
-    balanceRequestSucceeded = true;
-    const accountsUpdated = await persistBalances(admin, item, accounts);
-
-    return { accountsUpdated, refreshed: true, skipped: false };
+    const accounts = await loadBalancesFromPlaid(item, '/accounts/balance/get');
+    const result = await persistBalances(admin, item, accounts, startedAt, true);
+    const incomplete = result.applied && result.accounts_expected != null && result.accounts_updated < result.accounts_expected;
+    // A disconnect can reject a paid response. Only the applied receipt
+    // counts toward resolving an earlier incomplete balance observation.
+    return { accountsUpdated: result.applied ? result.accounts_updated : 0, refreshed: result.applied, skipped: false,
+      missingObservation: incomplete && result.accounts_updated === 0,
+      partialObservation: incomplete && result.accounts_updated > 0 };
   } catch (error) {
-    if (!balanceRequestSucceeded) {
-      const { error: releaseError } = await admin
-        .from('plaid_items')
-        .update({
-          last_balance_refreshed_at: item.lastBalanceRefreshedAt,
-        })
-        .eq('id', item.id)
-        .eq('last_balance_refreshed_at', claimedAt);
+    // Save against the exact paid claim before releasing it. A webhook
+    // may have advanced the transaction cursor while Plaid was responding.
+    const saved = await recordItemError(admin, item, error, { startedAt, balance: 'realtime' });
 
-      if (releaseError) {
-        console.warn(
-          `Could not release failed balance refresh claim: ${releaseError.message}`,
-        );
-      }
+    // Only an explicit provider rejection confirms the request did not
+    // complete. A timeout, lost response, or database failure keeps the claim.
+    if (error instanceof PlaidApiError && error.status >= 400 && error.status < 500 && error.code) {
+      const { error: releaseError } = await admin.rpc('release_plaid_balance_claim', {
+        p_item_id: item.id, p_household_id: item.householdId, p_started_at: startedAt,
+      });
+      if (releaseError) console.warn('Could not release rejected balance claim', { code: releaseError.code });
     }
 
-    await recordItemError(admin, item.id, error);
-    throw error;
+    throw currentConnectionFailure(error, saved);
   }
 }
 
-export const balanceRefreshCooldownSeconds =
-  BALANCE_REFRESH_COOLDOWN_SECONDS;
+export const balanceRefreshCooldownSeconds = BALANCE_REFRESH_COOLDOWN_SECONDS;
+
+async function beginBalanceObservation(admin: SupabaseClient, item: BalanceItem, realtime: boolean) {
+  const { data, error } = await admin.rpc('begin_plaid_balance_observation', {
+    p_item_id: item.id, p_household_id: item.householdId, p_realtime: realtime,
+  });
+  if (error) throw new BalanceSyncError('balance-claim', error.code);
+  return data as string | null;
+}
 
 async function loadBalancesFromPlaid(
   item: { accessToken: string; plaidEnvironment: PlaidEnvironment },
@@ -423,272 +364,131 @@ async function loadBalancesFromPlaid(
   return accounts;
 }
 
-/** Persists Plaid balances and writes today's net worth snapshot. */
+function observedCents(amount: number | null | undefined): number | null {
+  if (typeof amount !== 'number') return null;
+  const cents = toCents(amount);
+  return Number.isSafeInteger(cents) ? cents : null;
+}
+
+/** Retry a transient database failure with the same provider response. */
 async function persistBalances(
   admin: SupabaseClient,
-  item: { id: string; householdId: string },
+  item: BalanceItem,
   accounts: PlaidAccount[],
-  options: { onlyAccountsUnchangedSince?: string } = {},
-): Promise<number> {
-  const { data: household, error: householdError } = await admin
-    .from('households')
-    .select('timezone')
-    .eq('id', item.householdId)
-    .single();
-
-  if (householdError || !household) {
-    throw new Error(
-      `Could not load household reporting time zone: ${
-        householdError?.message ?? 'household not found'
-      }`,
-    );
+  startedAt: string,
+  realtime: boolean,
+): Promise<BalanceCommit> {
+  const args = {
+    p_item_id: item.id,
+    p_household_id: item.householdId,
+    p_started_at: startedAt,
+    p_accounts: accounts.map((account) => {
+      const limit = observedCents(account.balances.limit);
+      return {
+        plaid_account_id: account.account_id,
+        currency: account.balances.iso_currency_code ?? account.balances.unofficial_currency_code,
+        current_cents: observedCents(account.balances.current),
+        available_cents: observedCents(account.balances.available),
+        limit_cents: limit !== null && limit >= 0 ? limit : null,
+      };
+    }),
+  };
+  const commit = () => (realtime
+    ? admin.rpc('apply_plaid_realtime_balance_observation', args)
+    : admin.rpc('apply_plaid_balance_observation', { ...args, p_realtime: false })).single<BalanceCommit>();
+  let result = await commit();
+  if (result.error && (result.status === 0 || result.status >= 500 || ['40001', '40P01'].includes(result.error.code))) {
+    result = await commit();
   }
-
-  const snapshotDate = calendarDateInTimeZone(
-    new Date(),
-    household.timezone as string,
-  );
-  let updated = 0;
-
-  for (const account of accounts) {
-    const isAsset = isAssetAccount(account.type);
-    const magnitude = toCents(account.balances.current);
-    const signed = isAsset ? magnitude : -magnitude;
-
-    let update = admin
-      .from('accounts')
-      .update({
-        current_balance_cents: signed,
-        available_balance_cents:
-          account.balances.available === null
-            ? null
-            : toCents(account.balances.available),
-        limit_cents:
-          account.balances.limit === null
-            ? null
-            : toCents(account.balances.limit),
-      })
-      .eq('plaid_item_id', item.id)
-      .eq('plaid_account_id', account.account_id)
-      .is('deleted_at', null);
-
-    if (options.onlyAccountsUnchangedSince) {
-      update = update.lt(
-        'updated_at',
-        options.onlyAccountsUnchangedSince,
-      );
-    }
-
-    const { data, error } = await update.select('id').maybeSingle();
-
-    if (error) {
-      throw new Error(
-        `Failed to update balance for account ${account.account_id}: ${error.message}`,
-      );
-    }
-
-    // Plaid can expose a newly added account before its account row has been
-    // imported. It will be picked up by a later item update/link flow.
-    if (!data) continue;
-
-    updated += 1;
-
-    const { error: snapshotError } = await admin
-      .from('account_balances')
-      .upsert(
-        {
-          household_id: item.householdId,
-          account_id: data.id,
-          date: snapshotDate,
-          balance_cents: signed,
-        },
-        { onConflict: 'account_id,date' },
-      );
-
-    if (snapshotError) {
-      throw new Error(
-        `Failed to record balance snapshot for account ${account.account_id}: ${snapshotError.message}`,
-      );
-    }
-  }
-
-  return updated;
+  if (result.error || !result.data) throw new BalanceSyncError('balance-commit', result.error?.code);
+  return result.data;
 }
 
-async function upsertMerchants(
-  admin: SupabaseClient,
-  householdId: string,
-  transactions: PlaidTransaction[],
-): Promise<Map<string, string>> {
-  const names = new Map<string, { name: string; logo: string | null }>();
-
-  for (const transaction of transactions) {
-    const name = transaction.merchant_name ?? transaction.name;
-    if (!name) continue;
-
-    const key = name.toLowerCase();
-    if (!names.has(key)) names.set(key, { name, logo: transaction.logo_url });
-  }
-
-  if (names.size === 0) return new Map();
-
-  const rows = [...names.values()].map((merchant) => ({
-    household_id: householdId,
-    name: merchant.name,
-    ...(merchant.logo ? { logo_url: merchant.logo } : {}),
-  }));
-
-  await inChunks(rows, 500, async (chunk) => {
-    const { error } = await admin
-      .from('merchants')
-      .upsert(chunk, { onConflict: 'household_id,name', ignoreDuplicates: true });
-
-    if (error) console.warn(`Merchant upsert failed: ${error.message}`);
-  });
-
-  const { data } = await admin
-    .from('merchants')
-    .select('id, name')
-    .eq('household_id', householdId)
-    .in('name', [...names.values()].map((merchant) => merchant.name));
-
-  return new Map(
-    (data ?? []).map((merchant) => [
-      (merchant.name as string).toLowerCase(),
-      merchant.id as string,
-    ]),
-  );
-}
-
-async function loadTransactionRules(
-  admin: SupabaseClient,
-  householdId: string,
-): Promise<Map<string, TransactionCleanupRule>> {
-  const { data, error } = await admin
-    .from('transaction_rules')
-    .select('match_description_normalized, merchant_id, category_id')
-    .eq('household_id', householdId)
-    .eq('enabled', true);
-
-  if (error) {
-    throw new Error(`Could not load transaction rules: ${error.message}`);
-  }
-
-  return new Map(
-    (data ?? []).map((rule) => [
-      rule.match_description_normalized as string,
-      {
-        merchantId: rule.merchant_id as string | null,
-        categoryId: rule.category_id as string | null,
-      },
-    ]),
-  );
-}
-
-type CarriedEdits = {
-  date: string;
-  amount_cents: number;
-  description: string;
-  merchant_id: string | null;
-  category_id: string | null;
-  notes: string | null;
-  is_hidden: boolean;
-  needs_review: boolean;
-  date_overridden: boolean;
-  amount_overridden: boolean;
-  merchant_overridden: boolean;
-  deleted_at: string | null;
-};
-
-async function loadPendingEdits(
-  admin: SupabaseClient,
-  added: PlaidTransaction[],
-): Promise<Map<string, CarriedEdits>> {
-  const pendingIds = added
-    .map((transaction) => transaction.pending_transaction_id)
-    .filter((id): id is string => Boolean(id));
-
-  if (pendingIds.length === 0) return new Map();
-
-  const { data } = await admin
-    .from('transactions')
-    .select(
-      'plaid_transaction_id, date, amount_cents, description, merchant_id, category_id, notes, is_hidden, needs_review, date_overridden, amount_overridden, merchant_overridden, deleted_at',
-    )
-    .in('plaid_transaction_id', pendingIds);
-
-  return new Map(
-    (data ?? []).map((row) => [
-      row.plaid_transaction_id as string,
-      {
-        date: row.date as string,
-        amount_cents: row.amount_cents as number,
-        description: row.description as string,
-        merchant_id: row.merchant_id as string | null,
-        category_id: row.category_id as string | null,
-        notes: row.notes as string | null,
-        is_hidden: row.is_hidden as boolean,
-        needs_review: row.needs_review as boolean,
-        date_overridden: row.date_overridden as boolean,
-        amount_overridden: row.amount_overridden as boolean,
-        merchant_overridden: row.merchant_overridden as boolean,
-        deleted_at: row.deleted_at as string | null,
-      },
-    ]),
-  );
-}
-
-type ModifiedOverrides = {
-  date_overridden: boolean;
-  amount_overridden: boolean;
-};
-
-async function loadModifiedOverrides(
-  admin: SupabaseClient,
-  transactions: PlaidTransaction[],
-): Promise<Map<string, ModifiedOverrides>> {
-  const ids = transactions.map((transaction) => transaction.transaction_id);
-  const overrides = new Map<string, ModifiedOverrides>();
-
-  for (let index = 0; index < ids.length; index += PAGE_SIZE) {
-    const { data, error } = await admin
-      .from('transactions')
-      .select('plaid_transaction_id, date_overridden, amount_overridden')
-      .in('plaid_transaction_id', ids.slice(index, index + PAGE_SIZE));
-
-    if (error) {
-      throw new Error(`Could not load transaction overrides: ${error.message}`);
-    }
-
-    for (const row of data ?? []) {
-      overrides.set(row.plaid_transaction_id as string, {
-        date_overridden: row.date_overridden as boolean,
-        amount_overridden: row.amount_overridden as boolean,
-      });
-    }
-  }
-
-  return overrides;
-}
-
-/** Records a Plaid failure on the Item so the UI can prompt a reconnect. */
+/** Provider health errors are the only failures that change connection health. */
 export async function recordItemError(
   admin: SupabaseClient,
-  itemId: string,
+  item: { id: string; householdId: string },
   error: unknown,
-): Promise<void> {
-  const code = error instanceof PlaidApiError ? error.code : null;
-  const message = error instanceof Error ? error.message : String(error);
+  guard: {
+    cursor?: string | null; startedAt: string; balance?: 'cached' | 'realtime' | 'discovery';
+    revision?: string; ownerId?: string; setupPending?: boolean; priorCached?: string | null;
+  },
+): Promise<boolean> {
+  if (!(error instanceof PlaidApiError)) return false;
+  const code = error.code;
+  const status = code === 'ITEM_LOGIN_REQUIRED' || code === 'INVALID_CREDENTIALS' || code === 'ITEM_LOCKED'
+    ? 'login_required'
+    : code === 'ITEM_NOT_FOUND' || code === 'ACCESS_NOT_GRANTED' || code === 'USER_PERMISSION_REVOKED'
+      ? 'revoked'
+      : isPermanentPlaidCoverageError(code) ? 'error' : null;
+  if (!status) return false;
 
-  const status =
-    code === 'ITEM_LOGIN_REQUIRED'
-      ? 'login_required'
-      : code === 'ITEM_NOT_FOUND' || code === 'ACCESS_NOT_GRANTED'
-        ? 'revoked'
-        : 'error';
-
-  await admin
+  // A balance denial belongs to the rejecting endpoint. A transaction
+  // delta or consent repair must not be able to clear that observation.
+  const observation = guard.balance === 'cached' || guard.balance === 'realtime';
+  const priorCached = guard.balance === 'discovery' ? guard.priorCached : null;
+  const update = status === 'error' && guard.balance
+    ? guard.balance === 'realtime' ? { realtime_balance_error_code: code } : { cached_balance_error_code: code }
+    : { status, error_code: status === 'error' && guard.setupPending ? 'SETUP_ACCOUNTS_UNSUPPORTED' : code, error_message: null };
+  let query = admin
     .from('plaid_items')
-    .update({ status, error_code: code, error_message: message })
-    .eq('id', itemId);
+    .update(observation || priorCached ? { ...update, balance_health_started_at: null } : update)
+    .eq('id', item.id)
+    .eq('household_id', item.householdId)
+    .is('disconnect_requested_at', null)
+    .neq('status', 'revoked');
+  if (!observation) {
+    query = guard.revision !== undefined
+      ? query.eq('updated_at', guard.revision)
+      : query.lte('updated_at', guard.startedAt);
+  }
+  if (priorCached) query = query.eq('balance_health_started_at', priorCached);
+  if (guard.ownerId !== undefined) query = query.eq('owner_user_id', guard.ownerId);
+  if (guard.setupPending !== undefined) query = query.eq('setup_pending', guard.setupPending);
+  if (observation) {
+    query = query.eq('balance_observation_started_at', guard.startedAt)
+      .eq('balance_health_started_at', guard.startedAt).eq('setup_pending', false);
+    if (guard.balance === 'realtime') query = query.eq('balance_refresh_claimed_at', guard.startedAt);
+  }
+  if (guard.cursor !== undefined) {
+    query = guard.cursor === null
+      ? query.is('transactions_cursor', null)
+      : query.eq('transactions_cursor', guard.cursor);
+  }
+
+  try {
+    const { data, error: saveError } = await query.select('id').maybeSingle();
+    if (saveError) console.warn('Could not update connection health', { code: saveError.code });
+    return !saveError && data?.id === item.id;
+  } catch {
+    console.warn('Could not update connection health');
+    return false;
+  }
+}
+
+/** Do not present a permanent outage after a newer response or a failed health write. */
+export function currentConnectionFailure(error: unknown, saved: boolean) {
+  return !saved && error instanceof PlaidApiError && isPermanentPlaidCoverageError(error.code)
+    ? new Error('The bank response could not be confirmed against the current connection.')
+    : error;
+}
+
+export function syncFailureInfo(error: unknown) {
+  if (error instanceof PlaidApiError) {
+    const code = error.code;
+    return {
+      code: code && /^[A-Z0-9_]{1,60}$/.test(code) ? code : 'PLAID_REQUEST_FAILED',
+      stage: 'provider',
+      reconnect: code === 'ITEM_LOGIN_REQUIRED' || code === 'ITEM_NOT_FOUND' || code === 'ACCESS_NOT_GRANTED' ||
+        code === 'USER_PERMISSION_REVOKED' || code === 'INVALID_CREDENTIALS' || code === 'ITEM_LOCKED',
+    };
+  }
+  if (error instanceof TransactionSyncError || error instanceof BalanceSyncError) {
+    return {
+      code: error.code && /^[A-Z0-9_]{1,60}$/.test(error.code) ? error.code : undefined,
+      stage: error.stage,
+      reconnect: error.code === 'MTS01',
+    };
+  }
+  return { stage: 'sync', reconnect: false };
 }

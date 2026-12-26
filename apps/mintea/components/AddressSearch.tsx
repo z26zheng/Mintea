@@ -1,129 +1,68 @@
-import { useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, Text, TextInput, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
-import { useQuery } from '@tanstack/react-query';
+import { useRef, useState } from 'react';
+import { Pressable, Text, View } from 'react-native';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { searchAddresses, type AddressMatch } from '@mintea/core';
 
 import { useClient } from '../lib/auth';
 import { useTheme } from '../lib/theme';
+import { Button, Field } from './ui';
 
-/**
- * Address search box with a results list.
- *
- * Matching runs against the free Census geocoder rather than the valuation
- * provider, so typing costs nothing — a RentCast call happens only once the
- * user picks a result.
- */
-export function AddressSearch({
-  onSelect,
-  autoFocus = false,
-}: {
+export function AddressSearch({ onSelect, onClose }: {
   onSelect: (match: AddressMatch) => void;
-  autoFocus?: boolean;
+  onClose: () => void;
 }) {
   const client = useClient();
   const { colors } = useTheme();
-
+  const run = useRef(0);
   const [input, setInput] = useState('');
-  const [query, setQuery] = useState('');
-  const [dismissed, setDismissed] = useState(false);
+  const [matches, setMatches] = useState<AddressMatch[] | null>(null);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-  // Debounced so a search doesn't fire on every keystroke.
-  useEffect(() => {
-    const timer = setTimeout(() => setQuery(input.trim()), 350);
-    return () => clearTimeout(timer);
-  }, [input]);
-
-  const results = useQuery({
-    queryKey: ['address-search', query],
-    queryFn: () => searchAddresses(client, query),
-    // Prefix matching means a street number and part of the street is enough;
-    // below four characters it's all noise.
-    enabled: query.length >= 4,
-    staleTime: 5 * 60 * 1000,
-    retry: false,
-  });
-
-  const matches = results.data ?? [];
-  const showResults = !dismissed && query.length >= 4;
+  async function search() {
+    const query = input.trim();
+    if (query.length < 4 || pending) return;
+    const revision = ++run.current;
+    setPending(true);
+    setMatches(null);
+    setError(null);
+    try {
+      const results = await searchAddresses(client, query);
+      if (revision === run.current) setMatches(results);
+    } catch {
+      if (revision === run.current) setError('Address lookup is unavailable. You can continue with manual entry.');
+    } finally {
+      if (revision === run.current) setPending(false);
+    }
+  }
 
   return (
-    <View>
-      <View className="flex-row items-center bg-white dark:bg-ink-900 border border-ink-300 dark:border-ink-700 rounded-xl h-12 px-3 gap-2">
-        <Ionicons name="search" size={18} color={colors.textMuted} />
-        <TextInput
-          value={input}
-          onChangeText={(value) => {
-            setInput(value);
-            setDismissed(false);
-          }}
-          placeholder="123 Main St, Austin, TX"
-          placeholderTextColor={colors.textMuted}
-          autoCapitalize="words"
-          autoCorrect={false}
-          autoFocus={autoFocus}
-          accessibilityLabel="Search for a property address"
-          className="flex-1 text-base text-ink-900 dark:text-ink-50"
-        />
-        {results.isFetching ? (
-          <ActivityIndicator size="small" color={colors.accent} />
-        ) : input.length > 0 ? (
-          <Pressable
-            onPress={() => {
-              setInput('');
-              setQuery('');
-            }}
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel="Clear address"
-          >
-            <Ionicons name="close-circle" size={18} color={colors.textMuted} />
-          </Pressable>
-        ) : null}
-      </View>
-
-      {showResults ? (
-        <View className="mt-2 rounded-xl border border-ink-200 dark:border-ink-800 bg-white dark:bg-ink-900 overflow-hidden">
-          {results.isError ? (
-            <Text className="text-sm text-negative p-3">
-              {results.error instanceof Error
-                ? results.error.message
-                : 'Address lookup failed'}
-            </Text>
-          ) : results.isFetching && matches.length === 0 ? (
-            <Text className="text-sm text-ink-500 dark:text-ink-400 p-3">
-              Searching…
-            </Text>
-          ) : matches.length === 0 ? (
-            <Text className="text-sm text-ink-500 dark:text-ink-400 p-3">
-              No match yet. Keep typing, or add the city and state to narrow it
-              down.
-            </Text>
-          ) : (
-            matches.map((match, index) => (
-              <Pressable
-                key={`${match.formatted}-${index}`}
-                onPress={() => {
-                  setInput(match.formatted);
-                  setDismissed(true);
-                  onSelect(match);
-                }}
-                accessibilityRole="button"
-                className="flex-row items-center gap-3 px-3 py-3 active:bg-ink-100 dark:active:bg-ink-800"
-              >
-                <Ionicons
-                  name="location-outline"
-                  size={18}
-                  color={colors.textMuted}
-                />
-                <Text className="flex-1 text-base text-ink-900 dark:text-ink-50">
-                  {match.formatted}
-                </Text>
-              </Pressable>
-            ))
-          )}
-        </View>
+    <View className="gap-3 rounded-xl border border-ink-200 bg-ink-50 p-3 dark:border-ink-800 dark:bg-ink-950">
+      <Text className="text-sm leading-5 text-ink-700 dark:text-ink-300">
+        Address lookup sends the search text to Photon by Komoot and, if needed, the US Census Geocoder.
+      </Text>
+      <Field autoFocus label="Address search" value={input} maxLength={200} placeholder="Street, city, state"
+        autoCorrect={false} onChangeText={(value) => {
+          run.current += 1;
+          setInput(value);
+          setPending(false);
+          setMatches(null);
+          setError(null);
+        }} />
+      <Button label="Send search to address providers" variant="secondary" onPress={() => void search()}
+        disabled={input.trim().length < 4} loading={pending} />
+      {error ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" className="text-sm text-red-700 dark:text-red-300">{error}</Text> : null}
+      {matches?.length === 0 ? (
+        <Text accessibilityLiveRegion="polite" className="text-sm text-ink-600 dark:text-ink-400">No matches found. Try including the city or enter the address manually.</Text>
       ) : null}
+      {matches?.map((match) => (
+        <Pressable key={match.formatted} accessibilityRole="button" onPress={() => onSelect(match)}
+          className="min-h-11 flex-row items-center gap-2 rounded-xl bg-white px-3 py-2 focus-visible:ring-2 focus-visible:ring-mint-500 dark:bg-ink-900">
+          <Ionicons aria-hidden accessible={false} name="location-outline" size={18} color={colors.accent} />
+          <Text className="min-w-0 flex-1 text-sm font-medium text-ink-900 dark:text-ink-50">{match.formatted}</Text>
+        </Pressable>
+      ))}
+      <Button label="Close address lookup" variant="ghost" onPress={onClose} />
     </View>
   );
 }

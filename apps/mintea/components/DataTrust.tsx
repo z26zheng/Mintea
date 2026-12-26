@@ -1,11 +1,11 @@
-import { Pressable, Text, View } from "react-native";
-import { Ionicons } from "@expo/vector-icons";
+import { Platform, Pressable, Text, View } from "react-native";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import {
   accountDisplayBalance,
   formatFullDate,
   formatMoney,
   formatPlaidPhoneNumber,
-  type AccountMergePreviewRow,
+  type AccountMergeReview,
   type AccountWithInstitution,
   type DuplicateAccountCandidate,
   type TransactionRow,
@@ -13,6 +13,9 @@ import {
 } from "@mintea/core";
 
 import { useTheme } from "../lib/theme";
+import { accountChoiceLabel, type AccountQualifiers } from "../lib/accountDisambiguation";
+import { moveInlineRadio } from "../lib/choiceKeyboard";
+import { useInlineFocus } from "../lib/useInlineFocus";
 import { Badge, Button, Card, IconBadge, Money } from "./ui";
 
 export function DuplicateAccountsBanner({
@@ -130,17 +133,16 @@ function AccountChoice({
         </View>
 
         <View className="flex-1 min-w-0">
-          <View className="flex-row items-start justify-between gap-2">
-            <View className="flex-1 flex-row items-center gap-2 flex-wrap">
+          <View className="flex-row flex-wrap items-start justify-between gap-2">
+            <View className="min-w-0 grow basis-36 flex-row items-center gap-2 flex-wrap">
               <Text
-                numberOfLines={1}
-                className="text-base font-semibold text-ink-900 dark:text-ink-50 shrink"
+                className="text-base font-semibold text-ink-900 dark:text-ink-50 shrink web:[overflow-wrap:anywhere]"
               >
                 {account.name}
               </Text>
               {recommended ? <Badge label="Recommended" tone="accent" /> : null}
             </View>
-            <View className="items-end shrink-0">
+            <View className="max-w-full items-end">
               <Money
                 cents={displayBalance.cents}
                 currency={account.currency}
@@ -161,14 +163,50 @@ function AccountChoice({
             {account.mask ? ` · ••${account.mask}` : ""}
           </Text>
           <Text
-            numberOfLines={2}
-            className="text-xs text-ink-400 dark:text-ink-500 mt-1"
+            className="text-xs text-ink-600 dark:text-ink-300 mt-1"
           >
             {plaidProfileLabel(account)} · {connectionHealth(account)}
           </Text>
         </View>
       </View>
     </Pressable>
+  );
+}
+
+function sampleDates(dates: string[], count: number) {
+  const more = count - dates.length;
+  return dates.map((date) => formatFullDate(date)).join(" · ") +
+    (more > 0 ? ` · ${more.toLocaleString()} more` : "");
+}
+
+function MergeBalanceChoice({ preview, currency, checked, disabled, change }: {
+  preview: AccountMergeReview;
+  currency: string;
+  checked: boolean;
+  disabled: boolean;
+  change: (checked: boolean) => void;
+}) {
+  const { colors } = useTheme();
+  const count = preview.verified_balance_matches;
+  if (!count) return null;
+  const label = `Use verified ${currency} for ${count.toLocaleString()} matching ${count === 1 ? "date" : "dates"}`;
+  return (
+    <View className="mt-3 gap-1 rounded-2xl border border-mint-200 bg-mint-50 px-3 pb-3 pt-1 dark:border-mint-800 dark:bg-mint-950">
+      <Pressable accessibilityRole="checkbox" accessibilityLabel={label} aria-checked={checked}
+        accessibilityState={{ checked, disabled }} disabled={disabled} onPress={() => change(!checked)}
+        className="min-h-11 flex-row items-center gap-2 rounded-lg py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300">
+        <Ionicons name={checked ? "checkbox" : "square-outline"} size={22} color={colors.accent} accessible={false} />
+        <Text className="min-w-0 flex-1 text-sm font-semibold leading-5 text-mint-950 dark:text-mint-100">{label}</Text>
+      </Pressable>
+      <Text className="text-sm leading-5 text-ink-700 dark:text-ink-200">
+        Both connections report the same balance. Only the old connection recorded its currency.
+        {" "}{checked ? "Mintea will fill in the missing currency without changing any amounts."
+          : "Leave this off to keep that history unverified. Your chart may have gaps."}
+      </Text>
+      <Text className="mt-1 text-xs leading-5 text-mint-900 dark:text-mint-200">
+        {sampleDates(preview.verified_balance_match_dates, count)}
+      </Text>
+    </View>
   );
 }
 
@@ -190,6 +228,8 @@ export function DuplicateReviewCard({
   keepId,
   onKeepChange,
   preview,
+  useVerifiedBalances,
+  onVerifiedBalancesChange,
   previewing = false,
   merging = false,
   disabled = false,
@@ -197,11 +237,14 @@ export function DuplicateReviewCard({
   onPreview,
   onMerge,
   onCancelPreview,
+  onBackup,
 }: {
   candidate: DuplicateAccountCandidate;
   keepId: string;
   onKeepChange: (id: string) => void;
-  preview?: AccountMergePreviewRow | null;
+  preview?: AccountMergeReview | null;
+  useVerifiedBalances: boolean;
+  onVerifiedBalancesChange: (checked: boolean) => void;
   previewing?: boolean;
   merging?: boolean;
   disabled?: boolean;
@@ -209,12 +252,19 @@ export function DuplicateReviewCard({
   onPreview: () => void;
   onMerge: () => void;
   onCancelPreview: () => void;
+  onBackup: () => void;
 }) {
   const keep =
     candidate.first.id === keepId ? candidate.first : candidate.second;
   const archive =
     candidate.first.id === keepId ? candidate.second : candidate.first;
   const interactionLocked = disabled || previewing || merging;
+  const focus = useInlineFocus<"review" | "preview">();
+  const settings = preview ? [
+    [preview.source_rules, "transaction rules"], [preview.source_bills, "bill schedules"],
+    [preview.source_savings_links, "savings links"], [preview.source_alerts, "account alerts"],
+  ] as const : [];
+  const retainedSettings = settings.filter(([count]) => count > 0).map(([count, label]) => `${count} ${label}`);
 
   return (
     <Card className="overflow-hidden">
@@ -264,7 +314,8 @@ export function DuplicateReviewCard({
         <Text className="mb-2 mt-5 text-xs font-semibold uppercase tracking-wider text-ink-500 dark:text-ink-400">
           Keep this connection
         </Text>
-        <View accessibilityRole="radiogroup" className="gap-2 md:flex-row">
+        <View accessibilityRole="radiogroup" accessibilityLabel="Connection to keep" className="gap-2 md:flex-row"
+          {...(Platform.OS === "web" ? { onKeyDown: moveInlineRadio } : {})}>
           <AccountChoice
             account={candidate.first}
             selected={candidate.first.id === keepId}
@@ -285,36 +336,57 @@ export function DuplicateReviewCard({
 
         {preview ? (
           <View className="mt-5">
-            <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">
+            <Text ref={focus.target<Text>("review")} tabIndex={-1} accessibilityRole="header" aria-level={3}
+              className="text-sm font-semibold text-ink-900 dark:text-ink-50">
               What will happen
             </Text>
             <View className="flex-row flex-wrap gap-2 mt-2">
               <ImpactStat
                 value={preview.transaction_count_to_move}
-                label="unique transactions moved"
+                label="transactions moved"
               />
               <ImpactStat
                 value={preview.overlapping_transaction_count}
-                label="duplicate transactions archived"
+                label="overlapping bank transactions archived"
               />
               <ImpactStat
                 value={preview.balance_dates_to_copy}
                 label="balance-history days copied"
               />
+              {preview.receipts_to_move ? <ImpactStat value={preview.receipts_to_move} label="receipt files kept on matching transactions" /> : null}
+              {preview.transfers_to_unlink ? <ImpactStat value={preview.transfers_to_unlink} label="transfer links removed" /> : null}
             </View>
 
+            <MergeBalanceChoice preview={preview} currency={keep.currency} checked={useVerifiedBalances}
+              disabled={interactionLocked} change={onVerifiedBalancesChange} />
             <View className="rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 p-3 mt-3">
               <Text className="text-sm text-amber-900 dark:text-amber-200">
                 <Text className="font-semibold">
                   {archive.name} ({plaidProfileLabel(archive)})
                 </Text>{" "}
-                will stop syncing and stop contributing to net worth. Its
-                archived data and merge audit stay available, but Mintea does
-                not have an undo button yet.
+                will stop syncing and leave net worth. This merge can’t be undone.
               </Text>
+              {preview.verified_balance_conflicts > 0 ? (
+                <View className="mt-2 gap-1">
+                  <Text className="text-sm leading-5 text-amber-900 dark:text-amber-200">
+                    The amount or currency differs on {preview.verified_balance_conflicts.toLocaleString()} {preview.verified_balance_conflicts === 1 ? "date" : "dates"}.
+                    {" "}Mintea will keep the selected connection’s {preview.verified_balance_conflicts === 1 ? "record for that date." : "records for those dates."}
+                  </Text>
+                  <Text className="text-xs leading-5 text-amber-800 dark:text-amber-300">
+                    {sampleDates(preview.verified_balance_conflict_dates, preview.verified_balance_conflicts)}
+                  </Text>
+                </View>
+              ) : null}
+              {retainedSettings.length ? <Text className="mt-1.5 text-sm text-amber-900 dark:text-amber-200">
+                Records tied to the old account stay there ({retainedSettings.join(", ")}). Save the details before merging if you want to set them up again.
+              </Text> : null}
+              {preview.transfers_to_unlink ? <Text className="mt-1.5 text-sm text-amber-900 dark:text-amber-200">
+                Unlinked entries stay in Activity and may count separately in reports.
+              </Text> : null}
               {preview.source_item_will_be_empty ? (
                 <Text className="text-xs text-amber-700 dark:text-amber-300 mt-1.5">
-                  This is the last active account on that Plaid connection.
+                  This is the last active account on the old bank connection.
+                  Confirming will disconnect that connection and keep the other one active.
                 </Text>
               ) : null}
             </View>
@@ -327,17 +399,24 @@ export function DuplicateReviewCard({
               transaction details.
             </Text>
 
+            <View className="mt-3 items-start gap-1">
+              <Button label="Back up before merging" variant="secondary" onPress={onBackup} disabled={interactionLocked} />
+              <Text className="text-xs text-ink-500 dark:text-ink-400">
+                The archive saves your account data. Save any receipt files you want separately from Activity.
+              </Text>
+            </View>
+
             <View className="flex-col sm:flex-row gap-3 mt-4">
               <Button
                 label="Cancel"
                 variant="secondary"
-                onPress={onCancelPreview}
+                onPress={() => { focus.request("preview"); onCancelPreview(); }}
                 disabled={interactionLocked}
                 className="w-full sm:flex-1 px-2"
               />
               <Button
-                label="Merge accounts"
-                onPress={onMerge}
+                label={preview.source_item_will_be_empty ? "Merge and disconnect" : "Merge accounts"}
+                onPress={() => { focus.request("preview"); onMerge(); }}
                 loading={merging}
                 disabled={disabled}
                 className="w-full sm:flex-1 px-2"
@@ -346,8 +425,11 @@ export function DuplicateReviewCard({
           </View>
         ) : (
           <Button
+            // A rejected confirmation clears the preview before the account
+            // refresh finishes. Wait for the retry button to be enabled.
+            ref={interactionLocked ? undefined : focus.target<View>("preview")}
             label="Preview merge"
-            onPress={onPreview}
+            onPress={() => { focus.request("review"); onPreview(); }}
             loading={previewing}
             disabled={disabled}
             className="mt-5"
@@ -357,6 +439,8 @@ export function DuplicateReviewCard({
         {error ? (
           <View className="mt-3 rounded-xl bg-red-50 px-3 py-2.5 dark:bg-red-950/40">
             <Text
+              ref={interactionLocked ? undefined : focus.target<Text>("review")}
+              tabIndex={-1}
               accessibilityLiveRegion="polite"
               className="text-sm text-red-700 dark:text-red-300"
             >
@@ -369,28 +453,34 @@ export function DuplicateReviewCard({
   );
 }
 
-export function TransferMatchPanel({
+export function TransferMatchPanel<Candidate extends TransferCandidateRow>({
   transaction,
   pairedTransaction,
   pairedAccountName,
+  accountQualifiers,
   candidates,
   loading = false,
   error,
   matchingId,
   unlinking = false,
+  disabled = false,
   onMatch,
   onUnlink,
+  onOpenPair,
 }: {
   transaction: TransactionRow;
   pairedTransaction?: TransactionRow | null;
   pairedAccountName?: string | null;
-  candidates: TransferCandidateRow[];
+  accountQualifiers?: AccountQualifiers;
+  candidates: Candidate[];
   loading?: boolean;
   error?: string | null;
   matchingId?: string | null;
   unlinking?: boolean;
-  onMatch: (candidate: TransferCandidateRow) => void;
+  disabled?: boolean;
+  onMatch: (candidate: Candidate) => void;
   onUnlink: () => void;
+  onOpenPair?: () => void;
 }) {
   if (!transaction.transfer_pair_id && !error && candidates.length === 0) {
     return null;
@@ -401,7 +491,7 @@ export function TransferMatchPanel({
       <View className="p-4">
         <View className="flex-row items-start justify-between gap-3">
           <View className="flex-1">
-            <Text className="text-base font-semibold text-ink-900 dark:text-ink-50">
+            <Text accessibilityRole="header" aria-level={2} className="text-base font-semibold text-ink-900 dark:text-ink-50">
               {transaction.transfer_pair_id
                 ? "Linked transfer"
                 : "Possible transfer"}
@@ -445,18 +535,15 @@ export function TransferMatchPanel({
                 <Text className="text-sm text-ink-500 dark:text-ink-400">
                   {loading
                     ? "Loading the other side…"
-                    : "The other side is unavailable. Unlink this match to repair it."}
+                    : "Both transactions must be available to change this match."}
                 </Text>
               )}
             </View>
 
-            <Button
-              label="Unlink transfer"
-              variant="secondary"
-              onPress={onUnlink}
-              loading={unlinking}
-              className="mt-3"
-            />
+            <View className="mt-3 flex-row flex-wrap gap-2">
+              {onOpenPair ? <Button label="View other entry" variant="secondary" onPress={onOpenPair} disabled={disabled} /> : null}
+              <Button label="Unlink transfer" variant="secondary" onPress={onUnlink} loading={unlinking} disabled={disabled} />
+            </View>
           </View>
         ) : loading ? (
           <Text className="text-sm text-ink-500 dark:text-ink-400 mt-3">
@@ -464,48 +551,53 @@ export function TransferMatchPanel({
           </Text>
         ) : (
           <View className="gap-2 mt-3">
-            {candidates.map((candidate) => (
-              <View
-                key={candidate.id}
-                className="rounded-xl bg-ink-50 dark:bg-ink-800 p-3"
-              >
-                <View className="flex-row items-center gap-3">
-                  <View className="flex-1 min-w-0">
-                    <Text
-                      numberOfLines={1}
-                      className="text-sm font-semibold text-ink-900 dark:text-ink-50"
-                    >
-                      {candidate.description}
-                    </Text>
-                    <Text
-                      numberOfLines={1}
-                      className="text-xs text-ink-500 dark:text-ink-400 mt-0.5"
-                    >
-                      {candidate.account_name} ·{" "}
-                      {formatFullDate(candidate.date)}
-                      {candidate.days_apart === 0
-                        ? " · same day"
-                        : ` · ${candidate.days_apart} ${
-                            candidate.days_apart === 1 ? "day" : "days"
-                          } apart`}
+            {candidates.map((candidate) => {
+              const accountName = accountChoiceLabel({ id: candidate.account_id, name: candidate.account_name }, accountQualifiers);
+              const disambiguated = accountQualifiers?.has(candidate.account_id);
+              return (
+                <View
+                  key={candidate.id}
+                  className="rounded-xl bg-ink-50 dark:bg-ink-800 p-3"
+                >
+                  <View className="flex-row items-center gap-3">
+                    <View className="flex-1 min-w-0">
+                      <Text
+                        numberOfLines={1}
+                        className="text-sm font-semibold text-ink-900 dark:text-ink-50"
+                      >
+                        {candidate.description}
+                      </Text>
+                      <Text
+                        numberOfLines={disambiguated ? undefined : 1}
+                        className="text-xs text-ink-500 dark:text-ink-400 mt-0.5"
+                      >
+                        {accountName} ·{" "}
+                        {formatFullDate(candidate.date)}
+                        {candidate.days_apart === 0
+                          ? " · same day"
+                          : ` · ${candidate.days_apart} ${
+                              candidate.days_apart === 1 ? "day" : "days"
+                            } apart`}
+                      </Text>
+                    </View>
+                    <Text className="text-sm font-semibold tabular-nums text-ink-900 dark:text-ink-50">
+                      {formatMoney(candidate.amount_cents, {
+                        currency: candidate.currency,
+                      })}
                     </Text>
                   </View>
-                  <Text className="text-sm font-semibold tabular-nums text-ink-900 dark:text-ink-50">
-                    {formatMoney(candidate.amount_cents, {
-                      currency: candidate.currency,
-                    })}
-                  </Text>
+                  <Button
+                    label="Match transfer"
+                    accessibilityLabel={disambiguated ? `Match transfer with ${accountName}` : undefined}
+                    variant="secondary"
+                    onPress={() => onMatch(candidate)}
+                    loading={matchingId === candidate.id}
+                    disabled={disabled || Boolean(matchingId && matchingId !== candidate.id)}
+                    className="mt-3"
+                  />
                 </View>
-                <Button
-                  label="Match transfer"
-                  variant="secondary"
-                  onPress={() => onMatch(candidate)}
-                  loading={matchingId === candidate.id}
-                  disabled={Boolean(matchingId && matchingId !== candidate.id)}
-                  className="mt-3"
-                />
-              </View>
-            ))}
+              );
+            })}
           </View>
         )}
 

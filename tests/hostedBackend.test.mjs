@@ -1,0 +1,200 @@
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import test from 'node:test';
+import { checkHostedBackend } from '../scripts/check-hosted-backend.mjs';
+import { deployBackend } from '../scripts/deploy-backend.mjs';
+import { canonicalVersions, checkMigrationHistory, historyCatalogSql, legacyBridgeCatalogSql, legacyFiles, pushMigrations } from '../scripts/release/migration-history.mjs';
+import { completed, initial, mixed, preview, reconciled, standard } from './support/hostedHistory.mjs';
+import project from '../scripts/production-supabase.json' with { type: 'json' };
+
+const token = 'test-only';
+const state = {
+  populated: true, upgraded: false, exchange_fenced: false, postgres_17_or_later: true,
+  activity_search_collation: true, compatible: true, protected: false,
+};
+
+test('the owner can inspect a migration plan without holding writes, changing revisions or deploying', async () => {
+  const output = [], calls = [];
+  const request = async (url, options) => {
+    assert.equal(url, `https://api.supabase.com/v1/projects/${project.projectRef}/database/backups`);
+    assert.equal(options.headers.Authorization, 'Bearer ' + token);
+    assert.equal(options.redirect, 'error');
+    assert.equal(options.method ?? 'GET', 'GET');
+    return Response.json({ backups: [
+      { status: 'COMPLETED', inserted_at: '2026-11-01T07:00:00Z', download_url: 'private' },
+      { status: 'FAILED', inserted_at: '2026-11-11T06:00:00Z' },
+      { status: 'COMPLETED', inserted_at: '2026-10-04T14:00:00Z' },
+    ] });
+  };
+  await checkHostedBackend({
+    token, request, log: row => output.push(row),
+    run: args => {
+      calls.push(args);
+      return JSON.stringify([args.at(-1) === historyCatalogSql ? standard :
+        args.at(-1).includes('json_agg') ? { versions: initial } : state]);
+    },
+  });
+  assert.equal(calls.length, 5);
+  assert.deepEqual(calls[0], ['link', '--project-ref', project.projectRef, '--yes']);
+  assert.deepEqual(calls[3], ['db', 'push', '--linked', '--dry-run', '--yes']);
+  for (const index of [1, 2, 4]) {
+    assert.deepEqual(calls[index].slice(0, -1), ['db', 'query', '--linked', '--output', 'json', '--agent', 'no']);
+    assert.doesNotMatch(calls[index].at(-1), /\b(insert|update|delete|create|drop|alter|grant|revoke|truncate)\b/i);
+  }
+  assert.equal(calls[1].at(-1), historyCatalogSql);
+  assert.match(calls[2].at(-1), /from supabase_migrations.schema_migrations/);
+  assert.match(calls[4].at(-1), /pg_catalog\.pg_c_utf8/);
+  assert.match(output.join(' '), /2026-11-01.*initial worker drain/);
+  assert.doesNotMatch(output.join(' '), /private|test-only|2026-11-11/);
+});
+
+test('history distinguishes remote versions, missing earlier files and known objects without printing unknown fields', () => {
+  const output = [];
+  const row = { versions: ['20260727000100', '20260809000300'], family_views: true, unrelated: 'private' };
+  assert.throws(() => checkMigrationHistory(args => JSON.stringify({
+    rows: [args.at(-1) === historyCatalogSql ? { ...standard, notification_states: false, notifications: false, family_views: true } : row],
+  }), message => output.push(message)), /Unexpected migration history/);
+  assert.equal(output[1], 'Hosted-only versions 20260809000300');
+  assert.match(output[2], /^Gaps in hosted history 20260727000200/);
+  assert.equal(output[3], 'Detected legacy objects family_views');
+  assert.throws(() => checkMigrationHistory(() => JSON.stringify([{ versions: ['private'] }]), assert.fail), /Unexpected migration/);
+});
+
+test('preflight distinguishes missing backup access from a rejected credential and suppresses CLI output', async () => {
+  const log = () => {};
+  const rejected = async () => new Response(null, { status: 401 });
+  await assert.rejects(checkHostedBackend({ token, request: rejected, run: assert.fail, log }), /rejected the deployment token/);
+  await assert.rejects(checkHostedBackend({ token: '', request: assert.fail, run: assert.fail, log }), /access token is missing/);
+  const request = async () => new Response(null, { status: 403 });
+  const output = [];
+  await assert.rejects(checkHostedBackend({
+    token, request, log: row => output.push(row),
+    run() { throw Object.assign(new Error('private'), { stderr: 'password authentication failed: private' }); },
+  }), { message: 'Supabase failed the project link. Check database authentication.' });
+  assert.deepEqual(output, ['Backup metadata was unavailable. Confirm a recovery point separately.']);
+});
+
+test('manual database checks cannot run deployment jobs or displace a pending main release', () => {
+  const workflow = readFileSync('.github/workflows/ci.yml', 'utf8');
+  assert.match(workflow, /workflow_dispatch:[\s\S]*backend_preflight:[\s\S]*type: boolean/);
+  assert.match(workflow, /group: ci-\$\{\{ inputs.backend_preflight && 'preflight-'/);
+  const check = workflow.split('  backend-preflight:\n')[1].split('  migrations:\n')[0];
+  assert.match(check, /github\.event_name == 'workflow_dispatch' && inputs.backend_preflight/);
+  assert.match(check, /github\.actor == github\.repository_owner && github\.triggering_actor == github\.repository_owner/);
+  assert.match(check, /run: node scripts\/check-hosted-backend\.mjs/);
+  assert.doesNotMatch(check, /run: .*deploy-backend/);
+  for (const job of ['deploy', 'deploy-functions']) {
+    const section = workflow.split('\n  ' + job + ':\n')[1].split('    runs-on:')[0];
+    assert.match(section, /if: inputs.backend_preflight != true && github.ref == 'refs\/heads\/main'/);
+  }
+});
+
+test('only an owner dispatch on protected main can supply the recovery revision and permit web publication', () => {
+  const workflow = readFileSync('.github/workflows/ci.yml', 'utf8');
+  const deployment = workflow.split('\n  deploy-functions:\n')[1];
+  assert.match(deployment, /deployed: \$\{\{ steps\.rollout\.outputs\.deployed \}\}/);
+  assert.match(deployment, /id: rollout\s+env:\s+MINTEA_RECOVERY_REVISION: >-\s+\$\{\{ github\.event_name == 'workflow_dispatch' && github\.ref_protected &&\s+github\.actor == github\.repository_owner && github\.triggering_actor == github\.repository_owner &&\s+inputs\.recovery_revision \|\| '' \}\}/);
+  assert.match(deployment, /sh scripts\/check-current-main.sh\s+node scripts\/deploy-backend.mjs/);
+  const web = workflow.split('\n  deploy:\n')[1].split('    runs-on:')[0];
+  assert.match(web, /&& needs\.deploy-functions\.outputs\.deployed == 'true'/);
+});
+
+const bridgeReady = {
+  routine_signatures: true, archive_relations: true, trigger_layout: true, policy_layout: true,
+  migration_permissions: true, archive_permissions: true,
+};
+
+function inspect(row, versions) {
+  return checkMigrationHistory(args => {
+    if (args.at(-1) === historyCatalogSql) return JSON.stringify([row]);
+    if (args.at(-1) === legacyBridgeCatalogSql) return JSON.stringify([bridgeReady]);
+    return JSON.stringify([{ versions }]);
+  });
+}
+
+test('migration plans require a contiguous ledger and the matching phase of the Family upgrade', () => {
+  assert.deepEqual(inspect({ ...standard, ledger: false }, []), { legacy: false, count: 0, complete: false });
+  assert.deepEqual(inspect(standard, initial), { legacy: false, count: initial.length, complete: false });
+  assert.deepEqual(inspect(standard, canonicalVersions), { legacy: false, count: canonicalVersions.length, complete: true });
+  assert.deepEqual(inspect(preview, mixed), { legacy: true, count: 22, complete: false });
+  assert.deepEqual(inspect(preview, completed.slice(0, 23)), { legacy: true, count: 23, complete: false });
+  assert.deepEqual(inspect(reconciled, completed.slice(0, 24)), { legacy: true, count: 24, complete: false });
+  assert.deepEqual(inspect(reconciled, completed), { legacy: true, count: completed.length, complete: true });
+  for (const [row, versions] of [
+    [standard, ['private']], [standard, initial.slice(1)], [preview, mixed.slice(0, -1)],
+    [preview, mixed.filter(v => v !== '20260809000400')], [preview, [...mixed, '20260809000601']],
+    [preview, [...mixed, mixed.at(-1)]], [preview, initial], [standard, mixed], [reconciled, mixed],
+    [preview, completed], [reconciled, canonicalVersions], [{ ...preview, definitions_match: false }, mixed],
+    [{ ...preview, notifications: false }, mixed], [{ ...preview, owner_controls: false }, mixed],
+    [{ ...reconciled, public_legacy: true }, completed], [{ ...reconciled, archive_private: false }, completed],
+    [{ ...preview, can_install_erasure: false }, mixed], [{ ...reconciled, erasure_installed: false }, completed],
+    [{ ...reconciled, archive_private: undefined }, completed], [{ ...standard, contributions: true }, initial],
+  ]) assert.throws(() => inspect(row, versions), /Unexpected migration/);
+});
+
+test('a Family incompatibility stops the initial deployment before the migration dry run or maintenance', async () => {
+  const output = [], calls = [];
+  const run = args => {
+    calls.push(args);
+    if (args[0] === 'link') return '';
+    if (args.at(-1) === historyCatalogSql) return JSON.stringify([preview]);
+    if (args.at(-1) === legacyBridgeCatalogSql) {
+      return JSON.stringify([{ ...bridgeReady, trigger_layout: false, policy_layout: false, details: 'private' }]);
+    }
+    if (args.at(-1).includes('json_agg')) return JSON.stringify([{ versions: mixed }]);
+    assert.fail('The deployment reached a step after preflight.');
+  };
+  const error = { message: 'Unexpected migration catalog. Check Family preview trigger definitions, row policies.' };
+  await assert.rejects(checkHostedBackend({
+    token, request: async () => new Response(null, { status: 403 }),
+    log: message => output.push(message), run,
+  }), error);
+  await assert.rejects(deployBackend({
+    run, check: assert.fail, checkMain: assert.fail, wait: assert.fail, env: { GITHUB_SHA: 'a'.repeat(40) },
+  }), error);
+  assert.equal(calls.length, 8);
+  assert.deepEqual(calls.slice(0, 4), calls.slice(4));
+  assert.deepEqual(calls[3].slice(0, -1), ['db', 'query', '--linked', '--output', 'json', '--agent', 'no']);
+  assert.doesNotMatch(calls[3].at(-1).replace(/'[^']*'/g, ''), /\b(insert|update|delete|create|alter|grant|revoke|truncate)\b/i);
+  assert.doesNotMatch(output.join(' '), /private|test-only/);
+});
+
+test('the linked dry run and push see only guarded history markers and clean up on errors', () => {
+  for (const dryRun of [true, false]) {
+    const canonical = [];
+    pushMigrations(args => canonical.push(args), inspect(standard, initial), dryRun);
+    assert.deepEqual(canonical, [['db', 'push', '--linked', ...(dryRun ? ['--dry-run'] : []), '--yes']]);
+    for (const failure of [null, 'link', 'push']) {
+      let dir;
+      const run = args => {
+        assert.equal(args.at(-2), '--workdir');
+        const root = args.at(-1);
+        if (args[0] === 'link') {
+          dir = root;
+          assert.deepEqual(args.slice(0, 4), ['link', '--project-ref', project.projectRef, '--yes']);
+          if (failure === 'link') throw new Error('link stopped');
+          return;
+        }
+        assert.equal(dir, root);
+        assert.deepEqual(args.slice(0, -2), canonical[0]);
+        const base = join(dir, 'supabase');
+        const migrations = join(base, 'migrations');
+        assert.deepEqual(readdirSync(base).sort(), ['config.toml', 'migrations', 'templates']);
+        assert.deepEqual(readdirSync(migrations).map(name => name.slice(0, 14)).sort(), completed);
+        for (const name of legacyFiles) {
+          const guard = readFileSync(join(migrations, name), 'utf8');
+          assert.match(guard, /^do \$\$ begin raise exception 'Historical Family migrations cannot be replayed'; end \$\$;\n$/);
+          assert.equal(existsSync(join('supabase', 'migrations', name)), false);
+        }
+        const bridge = '20260809000800_reconcile_legacy_family_schema.sql';
+        assert.deepEqual(readFileSync(join(migrations, bridge)), readFileSync(join('supabase', 'migrations', bridge)));
+        if (failure === 'push') throw new Error('push stopped');
+      };
+      const apply = () => pushMigrations(run, inspect(preview, mixed), dryRun);
+      if (failure) assert.throws(apply, new RegExp(failure + ' stopped'));
+      else apply();
+      assert.ok(dir && !existsSync(dir));
+    }
+  }
+});

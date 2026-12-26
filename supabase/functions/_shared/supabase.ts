@@ -1,10 +1,13 @@
-import { createClient, type SupabaseClient } from 'npm:@supabase/supabase-js@2';
+import { createClient, type SupabaseClient } from 'npm:@supabase/supabase-js@2.120.1';
 import { HttpError } from './http.ts';
+import { financialSessionAllowed } from './mfaAssurance.ts';
 import { requireEnv } from './plaid.ts';
 import {
   parsePlaidEnvironment,
   type PlaidEnvironment,
 } from './plaidEnvironment.ts';
+
+export type { SupabaseClient };
 
 /**
  * Service-role client. Bypasses RLS, so every function that uses it must check
@@ -49,6 +52,18 @@ export async function requireUser(
 
   if (error || !data.user) {
     throw new HttpError(401, 'Invalid or expired session');
+  }
+
+  if (!await financialSessionAllowed(
+    data.user.id,
+    () => admin.auth.getClaims(token),
+    (sessionId, assurance) => admin.rpc('financial_mfa_authorized_for_session', {
+      p_user_id: data.user.id,
+      p_session_id: sessionId,
+      p_aal: assurance,
+    }),
+  )) {
+    throw new HttpError(403, 'Verify your authenticator to access Mintea.');
   }
 
   return { userId: data.user.id, admin };
@@ -132,7 +147,7 @@ export async function loadItemForCaller(
 }> {
   const { data: item, error } = await caller.admin
     .from('plaid_items')
-    .select('id, owner_user_id, plaid_item_id, household_id, plaid_environment')
+    .select('id, owner_user_id, plaid_item_id, household_id, plaid_environment, disconnect_requested_at')
     .eq('id', itemId)
     .single();
 
@@ -150,6 +165,9 @@ export async function loadItemForCaller(
     // A shared account may make an Item visible to a family member, but the
     // bank authorization remains exclusively managed by its connection owner.
     throw new HttpError(404, 'Connection not found');
+  }
+  if (item.disconnect_requested_at) {
+    throw new HttpError(409, 'Finish disconnecting this bank before connecting it again.');
   }
 
   const { data: secret, error: secretError } = await caller.admin

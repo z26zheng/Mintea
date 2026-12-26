@@ -29,7 +29,11 @@ async function applyMigrations(db) {
   await db.exec(`
     create role anon;
     create role authenticated;
+    create role service_role bypassrls;
     create schema auth;
+    grant usage on schema auth to anon, authenticated;
+    create table auth.mfa_factors (user_id uuid not null, status text not null);
+    create table auth.sessions (id uuid primary key, user_id uuid not null, aal text);
     create table auth.users (
       id uuid primary key,
       email text,

@@ -1,0 +1,286 @@
+# Mintea store builds
+
+Use the EAS `production` profile for App Store and Google Play artifacts.
+It builds an Android App Bundle with an upload key and an iOS device Release
+archive with App Store signing. The Mintea application ID is
+`com.mintea.app` on both platforms. The iOS WidgetKit extension uses
+`com.mintea.app.widgets` and needs its own provisioning profile from the
+same Apple Developer team. [EAS configuration][profiles] · [Widget signing][extensions]
+
+The EAS project and production environment belong to the release owner.
+Use the existing linked project, its intended signing credentials, and
+the public Supabase URL and publishable or legacy anon key for the deployment
+listed in `scripts/production-supabase.json`. Keep private keys in their
+credential stores. Set up native push separately if enabled. Store iOS builds
+use the production APNs entitlement. [EAS environments][environments]
+
+In the EAS production environment for both stores, set
+`EXPO_PUBLIC_MINTEA_PUBLISHER_NAME`, `EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL` and
+`EXPO_PUBLIC_MINTEA_SITE_URL`. Supply the approved publisher name, one
+monitored mailbox for locked-out users and account deletion requests, and
+the same approved custom HTTPS origin as the public web build. Metro requires
+all three settings on store builds. It checks the exact spelling, including
+the organization suffix and capitalization, against the
+[reviewed publisher record](STORE_SUBMISSION.md#verify-the-upload-file).
+The app name stays **Mintea** on both platforms. Run
+`node scripts/check-client-export.mjs store-target` with those settings and
+the intended production Supabase settings before starting EAS builds. Verify
+the mailbox and the signed-out support and deletion pages before submission.
+Confirm that older invitations on the original host still open.
+[Domain rollout](RELEASE.md#custom-public-domain)
+
+The `development`, `preview`, and local Release workflows can still use a
+local synthetic backend or omit both public settings for the sample. Expo
+Metro checks the production target when making a store bundle. A generated
+store Android project rejects a fallback debug keystore. A generated store
+iOS project requires a device Release build with a distribution identity.
+The artifact check confirms the signing and embedded configuration.
+
+## iOS bank return
+
+Leave `MINTEA_PLAID_IOS_TEAM_ID` blank until the publisher has a verified
+Apple team and a custom site. The app can still open ordinary Plaid Link.
+The association applies only to a bank’s return path.
+
+1. Set the same `MINTEA_PLAID_IOS_TEAM_ID` and
+   `EXPO_PUBLIC_MINTEA_SITE_URL` in the website and iOS build environments.
+   Use the ten-character Apple team ID and the exact approved HTTPS origin.
+   The team must match `MINTEA_IOS_TEAM_ID` in the signed package check.
+2. Enable Associated Domains for the main app. Refresh the distribution
+   profile. Verify the only signed domain is `applinks:<approved-host>`.
+   Leave the widget outside this capability. Check the embedded Expo
+   callback, the signature and both profiles with the IPA checks below.
+3. Publish the website and run `node scripts/plaid-ios-association.mjs`
+   from the repository root with the website settings. The public
+   `/.well-known/apple-app-site-association` must return the generated
+   JSON directly with HTTP 200. It must name only this app and
+   `/link/ios`. Recheck the Apple CDN and a signed installation after
+   propagation. Offline previews omit the file.
+4. Register the full approved HTTPS URL ending in `/link/ios` in Plaid.
+   Set Edge `MINTEA_APP_URL` to its origin and `PLAID_IOS_REDIRECT_URI`
+   to the full address. Keep both free of query parameters and fragments.
+   For an IPA with the iOS bank return enabled, the upload check requires
+   the deployed `plaid-link-token` preflight to report the exact callback
+   in the signed IPA and the approved backend revision. The check uses
+   `OPTIONS`, which leaves Plaid and bank accounts untouched. An IPA that
+   ships without the iOS bank return requests ordinary Plaid Link.
+5. Verify that a warm return re-enters the active LinkKit flow. If iOS
+   terminated the app, review Bank connections before starting again.
+   If the link opened in a browser, check that no bank response reaches
+   the web SDK or remains in the address bar.
+
+[Plaid for iOS](https://plaid.com/docs/link/ios/) · [LinkKit 7 lifecycle](https://github.com/plaid/plaid-link-ios/blob/master/v7-migration-guide.md#resume-after-termination) · [Apple Associated Domains](https://developer.apple.com/documentation/xcode/supporting-associated-domains)
+
+## Sign-in email
+
+The change action is off by default. Before enabling it, complete the
+[verified email checks](RELEASE.md#verified-email-changes) using the
+intended mobile build. Verify the native return after each inbox confirms.
+Check that an active two-factor session remains verified and that a
+signed-out reader still needs to sign in.
+
+## Moving an existing login to a phone
+
+Email-only builds offer **Used Google on the web?** on sign-in. Follow the
+email link to set a Mintea password for the verified address. Check the
+same account and household on a second client. Confirm a previous link
+cannot override the latest request. Sign-in also offers **Resend confirmation**
+for a signup that has not been verified. Test delivery, return to the app,
+MFA and switching to another household before distribution.
+
+For a separate Mintea website backed by the same Supabase project, set
+`EXPO_PUBLIC_MINTEA_WEB_ORIGIN` to its exact HTTPS origin. Paste a Family
+link from that website on both platforms. Reject another host and check
+that returning from the review restores the original screen. No wildcard
+or invitation token belongs in the build configuration.
+
+## Native provider sign-in
+
+Store and preview builds offer email and password by default. Set
+`EXPO_PUBLIC_MINTEA_ANDROID_GOOGLE_SIGN_IN=true` to enable Google on Android.
+For iOS builds outside the store profile, set
+`EXPO_PUBLIC_MINTEA_IOS_GOOGLE_APPLE_SIGN_IN=true` to enable Google and Apple
+together. Enable a switch only after verifying the provider and callback
+setup for the build's Supabase environment.
+
+Keep the iOS switch off in the EAS production environment and in local store
+exports. Expo can read store configuration before the platform is available.
+If an Android store build inherits the iOS switch, unset it or set it to
+`false` in the production build environment and retry. Android Google sign-in
+uses its own switch.
+
+- In Supabase Auth, allow a native redirect of the form
+  `mintea://auth/native-callback?flow=oauth&attempt=<uuid>`. Test the allowlist
+  with a generated attempt. At Google, authorize the Supabase HTTPS
+  `/auth/v1/callback` and verify the consent screen permits the release audience.
+  A browser OAuth client handles Android and web.
+- For iOS, configure Sign in with Apple for the application and its associated
+  Services ID in Apple Developer. Register the same Supabase HTTPS provider
+  callback and set the Services ID and client secret in Supabase Auth. Verify
+  Hide My Email and private relay delivery, service credential rotation and
+  Apple token revocation on Mintea account deletion. The current deletion
+  function does not revoke Apple tokens. The iOS store build and artifact
+  checks reject the enabled switch until the revocation integration is available.
+  Verify that integration before changing the release gate. [Apple login rules](https://developer.apple.com/app-store/review/guidelines/#login-services) · [Apple account deletion](https://developer.apple.com/support/offering-account-deletion-in-your-app/)
+- In the exact signed device build, check provider sign-in when enabled and
+  email/password when disabled. Test account switching, returning after
+  cancelling, and fresh and existing accounts. Verify cold and warm returns,
+  authenticator MFA, invitation continuation and a protected-page continuation.
+  Confirm an old browser return after sign-out or retry cannot change the reader.
+  For Apple, check both sharing and hiding the account email before updating the
+  review notes and the [privacy worksheet](store/privacy-worksheet.md).
+
+## Version numbers
+
+Set the user-facing marketing version in `apps/mintea/app.json`. EAS
+manages the Android `versionCode` and iOS `buildNumber` remotely. The
+production profile independently increments each platform's build number.
+Before using that counter for a store registration with an existing build
+history, compare the remote EAS values with Play Console and App Store
+Connect. Seed an uninitialized or behind counter from the latest used number
+with `eas build:version:set` for that platform. Run from `apps/mintea`.
+Verify each artifact against the build number reported by its EAS job. Keep
+the iOS app and widget on the same marketing version and build.
+[EAS app versions][versions]
+
+## Verify before uploading
+
+Use Node 22, Python 3, and `npm ci` from the source checkout used to build the
+packages. Android requires JDK 21 and the official all-in-one bundletool JAR.
+iOS verification requires macOS and the Xcode tools. App Store Connect
+requires builds made with Xcode 26 or later and the iOS 26 SDK or later.
+[Apple submission requirements][apple-sdk]
+
+To test the Android name check without signing credentials, use JDK 21,
+Android SDK Platform 36, Build Tools 36.0.0 and the bundletool JAR. Run
+this from the repository root.
+
+```sh
+python3 scripts/test-android-labels.py --sdk "$ANDROID_HOME" --bundletool "$BUNDLETOOL_JAR"
+```
+
+The test builds ten small, temporary unsigned bundles. It checks labels on
+the application, the launcher activity, aliases, intent filters and translated
+resources. Run the signed package checks below on the actual production file.
+
+Supply the production `EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_ANON_KEY`,
+publisher name, support email and `EXPO_PUBLIC_MINTEA_SITE_URL` used by the build
+in the local verification environment. Match the exact spelling, including any
+trailing slash. The signed package check looks for the configured URL in Hermes.
+The signed package checker runs the same `store-target` preflight.
+The checks do not print those values. For either platform, use the same
+`MINTEA_NATIVE_SIMPLEFIN` setting for the build and package check. It defaults
+to `false`. Only opt in after the [SimpleFIN review](STORE_SUBMISSION.md#optional-simplefin-bridge)
+for the target platform. The server independently restricts access.
+
+When push is enabled, supply `EXPO_PUBLIC_MINTEA_NATIVE_PUSH=true` and
+`EXPO_PUBLIC_MINTEA_PUSH_PROJECT_ID` for both the build and the package
+check. Enrollment uses the embedded `nativePushProjectId` verified in each
+package. It must match the embedded EAS project and the runtime EAS project
+when supplied. A separate Metro environment cannot enable or disable enrollment.
+For Android, set `MINTEA_PUSH_GOOGLE_SERVICES_FILE` to the approved Firebase client file
+for that package in both environments. Use an EAS file variable for the
+build and a private local path for verification. Keep the file outside Git.
+The check validates the manifest components and compares the compiled sender,
+project, app and API key resources with the client file. Android store
+packages need uncapped `POST_NOTIFICATIONS` when push is enabled. The store
+build removes that permission when push is off. Verify actual delivery on
+a signed device separately. [Notification checks](roadmap/P11-notifications.md)
+
+For Android, set `MINTEA_ANDROID_UPLOAD_SHA256` to the upload certificate
+fingerprint from the app's Play App Integrity page. Use the **upload** certificate
+for the AAB you upload. Play signs the downloaded APKs with the app-signing
+certificate. For iOS, set `MINTEA_IOS_TEAM_ID` to the approved Apple Developer
+Team ID. [Play App Signing][play-signing] · [Apple distribution][apple-signing]
+
+Run from the repository root with the actual files and expected EAS counters:
+
+```sh
+python3 scripts/check-store-build.py android "$PLAY_AAB" \
+  --build-number "$PLAY_VERSION_CODE" --bundletool "$BUNDLETOOL_JAR"
+python3 scripts/check-store-build.py ios "$IOS_ARCHIVE_OR_IPA" \
+  --build-number "$IOS_BUILD_NUMBER"
+```
+
+The Android check verifies that every payload entry has the approved JAR
+signer. It validates the base manifest, build and SDK versions, permissions,
+backup and transport settings, and the native 16 KiB packaging configuration.
+It also checks that the exported launcher can receive Mintea's browser
+callbacks through the packaged `mintea` scheme.
+The iOS check validates the signed app and widget, approved team, App Store
+provisioning profiles, entitlements, versions, and permission descriptions.
+The main app must use the default `EXExpoAppSceneDelegate` application scene.
+The iOS verifier checks the Xcode and SDK versions in both signed bundles and
+reads the SDK from every executable architecture. Both platform checks inspect
+the Hermes entry for the intended public backend configuration and support
+contact. A successful check prints the platform,
+version, and build number. The Android checker also reports the verified
+receipt engine ABIs. Supply the Android Google sign-in switch used to build
+the app. The verifier checks the package's embedded Expo sign-in settings.
+[Bundletool][bundletool] · [Android 16 KiB pages][page-size]
+
+The iOS package check reads each packaged `PrivacyInfo.xcprivacy` file,
+including those within widget, framework, and resource bundles. It checks
+the plist structure, the fields for tracking and collected data, and the
+format of required-reason API declarations. The Mintea package must include
+at least one declared API reason.
+
+Before submission, generate the Xcode privacy report from the corresponding
+release archive. Review which required-reason APIs the app, widget, and
+dependencies use, verify that the correct bundles declare them with
+applicable Apple-approved reasons, and confirm the collected-data and tracking
+declarations against the App Privacy answers. Check Apple's SDK list against
+the build's dependency inventory and verify vendor signatures where required.
+[Privacy worksheet](store/privacy-worksheet.md) · [Apple privacy manifests](https://developer.apple.com/documentation/bundleresources/privacy-manifest-files) · [Apple third-party SDK requirements](https://developer.apple.com/support/third-party-SDK-requirements/)
+
+Run `python3 -m unittest discover -s tests -p test_store_build.py` after
+changing the artifact checks.
+
+The [submission check](STORE_SUBMISSION.md) also requests the account
+deletion review URL on the approved public host without a session. It checks
+that the URL serves the same web app as Home. Verify the sign-in continuation
+and deletion review separately with a disposable account.
+
+Keep the verified artifact with its result. Test that exact build in
+Play internal testing or TestFlight and verify production sign-in, the receipt
+picker and on-device scan, and the release permission prompts. Complete the
+store data and app privacy forms for its enabled features. See
+[Android receipt scanning](ANDROID_RECEIPTS.md#privacy-and-play-data-safety).
+
+## Financial features on the signed candidate
+
+Check these flows in the exact signed build with approved fictional records.
+Include the configuration and results in the submission record.
+
+- From signed-out **Help**, open **Where can I get a free U.S. credit
+  report?**, follow the public link and return to the app. In an authorized
+  review account, open **Credit center**, add fictional scores from two
+  supported sources, switch histories and correct a score. Save a past
+  bureau review date, edit and clear it. Verify the private export and confirm
+  a second Family reader sees only their own journal. Use **Check latest**
+  after interrupting a save to check the currently saved date. Confirm that report verification and identity entry remain on the
+  official site. [Credit center review paths](CREDIT_CENTER.md)
+- Use a supported fictional OFX, QFX, QBO or CAMT.053 file and verify the preview, destination,
+  duplicate review and confirmed import without a bank or provider connection.
+  With native SimpleFIN off, check that an existing connection still offers
+  status and removal even for an approved pilot reader. For an enabled
+  build, verify the existing-account setup, read-only preview, confirmed
+  import, clear on exit and removal of the saved credential. Use an approved
+  synthetic setup. Complete the payments and privacy review before enabling
+  the paid third-party path in a distributed build.
+  [Store submission](STORE_SUBMISSION.md#optional-simplefin-bridge) · [Privacy worksheet](store/privacy-worksheet.md)
+- Verify ordinary production accounts cannot access Spinwheel or Dwolla test
+  flows. Do not use actual credit files, identity documents or real bank
+  credentials for store review. Verify the paid-provider state, release
+  declarations, and screenshot copy against the exact build and backend.
+  [Store submission and review access](STORE_SUBMISSION.md#review-access)
+
+[profiles]: https://docs.expo.dev/eas/json/
+[extensions]: https://docs.expo.dev/build-reference/app-extensions/
+[environments]: https://docs.expo.dev/eas/environment-variables/
+[versions]: https://docs.expo.dev/build-reference/app-versions/
+[play-signing]: https://support.google.com/googleplay/android-developer/answer/9842756
+[apple-signing]: https://developer.apple.com/help/account/provisioning-profiles/create-an-app-store-provisioning-profile/
+[apple-sdk]: https://developer.apple.com/news/upcoming-requirements/
+[bundletool]: https://developer.android.com/tools/bundletool
+[page-size]: https://developer.android.com/guide/practices/page-sizes

@@ -1,6 +1,6 @@
 import { Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useQuery } from '@tanstack/react-query';
 import {
   plaidItemsQuery,
@@ -70,7 +70,7 @@ export function ConnectionsBanner({ now }: { now?: Date }) {
           : 'border-amber-300 bg-amber-50 dark:border-amber-900 dark:bg-amber-950/40'
       }`}
     >
-      <Ionicons
+      <Ionicons aria-hidden accessible={false}
         name={critical ? 'alert-circle' : 'time-outline'}
         size={18}
         color={critical ? '#DC2626' : '#B45309'}
@@ -89,7 +89,7 @@ export function ConnectionsBanner({ now }: { now?: Date }) {
 
         <Text
           accessibilityRole="button"
-          onPress={() => router.push('/(tabs)/settings')}
+          onPress={() => router.push({ pathname: '/(tabs)/settings', params: { section: 'banks' } })}
           className={`mt-1 text-sm font-semibold ${
             critical
               ? 'text-red-700 dark:text-red-300'

@@ -1,4 +1,4 @@
-import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { createClient, FunctionsHttpError, type SupabaseClient, type SupabaseClientOptions } from '@supabase/supabase-js';
 import type { Database } from '../types/database';
 
 export type MinteaClient = SupabaseClient<Database>;
@@ -19,6 +19,8 @@ export type CreateMinteaClientOptions = {
   url: string;
   anonKey: string;
   storage: SessionStorage;
+  /** Allow the session adapter to identify the credential being refreshed. */
+  fetch?: NonNullable<SupabaseClientOptions<'public'>['global']>['fetch'];
   /**
    * Only web should enable this — it reads the OAuth/magic-link fragment out of
    * `window.location`. On native the session arrives through a deep link
@@ -31,6 +33,7 @@ export function createMinteaClient({
   url,
   anonKey,
   storage,
+  fetch,
   detectSessionInUrl = false,
 }: CreateMinteaClientOptions): MinteaClient {
   if (!url || !anonKey) {
@@ -41,6 +44,9 @@ export function createMinteaClient({
   }
 
   return createClient<Database>(url, anonKey, {
+    // Identify the version of the editors during a rolling upgrade.
+    // Authorization always comes from Supabase.
+    global: { headers: { 'X-Client-Info': 'mintea/ledger-v2' }, fetch },
     auth: {
       storage,
       persistSession: true,
@@ -49,6 +55,18 @@ export function createMinteaClient({
       flowType: 'pkce',
     },
   });
+}
+
+export class EdgeFunctionResponseError extends Error {
+  readonly status: number;
+  readonly code: string;
+
+  constructor(message: string, status: number, code: string) {
+    super(message);
+    this.name = 'EdgeFunctionResponseError';
+    this.status = status;
+    this.code = code;
+  }
 }
 
 /**
@@ -65,22 +83,32 @@ export function createMinteaClient({
 export async function invokeFunction<T>(
   client: MinteaClient,
   name: string,
-  body?: Record<string, unknown>,
+  body?: Record<string, unknown> | Blob | ArrayBuffer,
+  headers?: Record<string, string>,
+  signal?: NonNullable<Parameters<MinteaClient['functions']['invoke']>[1]>['signal'],
 ): Promise<T> {
   const { data, error } = await client.functions.invoke<T>(name, {
     body: body ?? {},
+    headers,
+    ...(signal ? { signal } : {}),
   });
 
   if (error) {
     // Typed structurally rather than as `Response` so this package needs no
     // DOM lib — it also runs under Hermes.
-    const context = (error as { context?: { json?: () => Promise<unknown> } })
+    const context = (error as { context?: { json?: () => Promise<unknown>; status?: number } })
       .context;
 
     if (context && typeof context.json === 'function') {
       try {
-        const payload = (await context.json()) as { error?: string };
-        if (payload?.error) throw new Error(payload.error);
+        const payload = (await context.json()) as { error?: string; code?: unknown };
+        if (payload?.error) {
+          if (error instanceof FunctionsHttpError && typeof context.status === 'number' &&
+              typeof payload.error === 'string' && typeof payload.code === 'string') {
+            throw new EdgeFunctionResponseError(payload.error, context.status, payload.code);
+          }
+          throw new Error(payload.error);
+        }
       } catch (parsed) {
         // Re-throw the function's own message; only fall through when the body
         // genuinely wasn't parseable JSON.

@@ -1,91 +1,133 @@
 # Mintea Landing Page Evolution Plan
 
-Status: Phase 1 shipped in PRs #17 and #18; production routing corrected in PR #19
-Last updated: July 30, 2026
+Updated December 26, 2026 · [Product review](PRODUCT_REVIEW.md)
 
-## Goal
+## Current implementation
 
-Make Mintea feel as polished and memorable as a modern fintech launch while
-keeping the product immediately understandable. The visual system should own the
-name **Mintea** through calm, clarity, and a subtle tea ritual—not by turning the
-site into a literal beverage brand.
+The configured homepage puts sign-in, free signup and a working demo on the first screen.
+The hosted site still served the August build at the December review. The demo at
+`/preview` uses fictional balances, purchases, scheduled bills and savings goals
+dated June 20, 2026. It has no bank or data-writing actions. Changes are held in
+memory until the preview is closed or reset.
 
-## Product and brand principles
+- The opening section follows the appearance saved in Mintea. With **System**
+  selected, the page uses the device theme. **Try the demo** opens a fictional
+  household without a login. **Create account** and **Sign in** are separate.
+  The chart, feature examples and frequently asked questions use the same theme.
+  Its period control and the demo read the same [sample household](../apps/mintea/lib/sample.ts).
+  Move across the line or use arrow keys to inspect a dated balance and
+  its change from the first plotted day. Home and End reach the endpoints.
+  Escape returns to the latest balance. Touch inspection leaves vertical
+  scrolling available. The selected point follows input without a delay.
+- **Features** lets a visitor put the Cove Market purchase into Groceries,
+  mark a sample bill paid or change a monthly contribution. The three budget
+  rows add up to all seven plans. The trip estimate shows both the number of months and the projected date.
+  Only the fixed fictional choices are accepted through a demo link.
+- **How it works** illustrates a checking balance, a receipt and the net
+  cash flow. Each illustration links to the corresponding activity in the
+  fictional household. The drawings use CSS and SVG with sample values.
+  The call to action and description remain readable without motion.
+- The closing tea scene stays inside its panel. Small screens and people who
+  prefer reduced motion receive the poster. The page scrolls normally and
+  does not require a timed sequence to read it.
+- The homepage describes manual entry and bank linking separately and says
+  exactly what a bill reminder does. No fictional testimonial, bank-coverage
+  figure, plan purchase, or store link is used.
 
-1. **Finance first.** Every visual flourish should reinforce accounts, cash flow,
-   net worth, transactions, or confidence.
-2. **Tea as a metaphor.** Use steeping, settling, warmth, leaves, and steam as
-   restrained cues for clarity.
-3. **Proof over promises.** Realistic product previews and concrete capabilities
-   should occupy more space than abstract claims.
-4. **Motion with purpose.** Animation should explain change, hierarchy, or
-   connection and include a complete reduced-motion experience.
-5. **Calm conversion.** Calls to action should stay direct even when campaign
-   language is expressive.
+### Verification and next steps
 
-## Prioritized roadmap
+On December 26, local WebKit at `fe9c4e46` checked 21 viewport sizes at
+normal and double text size. The chart grew to fit its period buttons. At
+620 × 360 and 667 × 375, **Try the demo** stayed on screen even with
+double text size. Keyboard checks covered menu focus, inspecting a chart
+date, changing periods, expanding a question, returning from sign-in and
+opening the demo.
+The saved light and dark settings each overrode the opposite device theme.
+These checks used reduced motion and blocked external requests.
 
-### Phase 1 — Distinctive brand layer
+An earlier development build was reviewed in Chrome using synthetic data on desktop
+and phone layouts. The 320px signup link opened account creation. Assigning the
+$86.42 sample purchase reduced planned room by $86.42 while net cash flow stayed
+the same. Editing the limit, changing savings dates, recording a bill paid and
+resetting the demo were exercised in independent sample sessions.
 
-Status: **Shipped.**
+A second Chrome session combined all three homepage actions. The preview
+showed $781.90 left, skipped the paid $14.99 subscription and projected
+two months for an $800 contribution. Reset restored $868.32, the bill
+and four months. Refresh kept the original sample. A fresh visit to
+`/#how` now opens the tour after the session check, and Tab reaches the
+first illustration.
 
-- Introduce the campaign line: **“Your financial life, steeped in clarity.”**
-- Add a translucent leaf, gentle steam curves, and a restrained amber rim light
-  to the existing financial universe.
-- Add a “calmer money ritual” section that explains the product in three steps:
-  connect, organize, understand.
-- Use **“Take a sip. See the whole picture.”** as supporting campaign language,
-  while keeping buttons action-oriented.
-- Align page title, description, and social metadata.
-- Validate desktop, tablet, mobile, reduced motion, keyboard navigation, links,
-  and horizontal overflow.
+The latest web build uses Expo Router links with real destinations for the
+demo, tour, sign-in and support pages. In a keyboard check, the $800 choice
+moved the estimate from October 31 to August 31, 2026. Enter opened the
+matching **Savings goal** heading. Back returned to the Goals section at
+the same contribution. Enter on **Sign in** opened the form and Tab reached
+**Email address**. The iOS and Android sample chart shortcut moves to the
+first account without a scrolling animation.
 
-### Phase 2 — Stronger product proof
+Before release, repeat the [review checklist](PRODUCT_REVIEW.md) on a deployed
+build, measure cold-load performance, and have first-time users explain what
+will be shared before inviting a partner. Only publish testimonials, supported
+institutions, privacy commitments and app-store links after verification.
 
-Status: **Not started.**
+### Web startup and page recovery
 
-- Replace static product previews with short, optimized recordings of real
-  Mintea workflows.
-- Add a guided interactive demo that works without authentication.
-- Add trustworthy proof: real customer quotes, institution coverage, and
-  privacy details with verifiable language.
-- Give each primary capability a deep link to a focused product story.
+Production web builds request the selected page on demand. The closing
+animation can load its rendering library when it approaches the viewport.
+Check signed-out home, the resettable preview and a direct private link.
+A failed initial script leaves a visible reload path. If one page fails
+later, other tabs retain their mounted forms until a full reload.
 
-### Phase 3 — Conversion and performance
+In local production-format exports before and after deferred page loading,
+JavaScript referenced by `index.html` fell from 5,457,630 to 2,744,404 bytes.
+Compressing each file with gzip level 6 gave totals of
+1,415,592 and 713,754 bytes respectively. The December 22 build has 50
+deferred scripts and loads one icon font, down from 19. These measurements
+exclude additional page downloads, images, fonts and styles. Measure the
+full visit on a throttled connection after deployment.
 
-Status: **Not started.** No production analytics, conversion-event
-instrumentation, or performance-budget enforcement is currently wired.
+### Native handoff
 
-- Instrument hero, mid-page, and final calls to action.
-- Measure scroll depth, demo completion, signup starts, and signup completion.
-- Run copy and CTA-position experiments without changing the brand system.
-- Enforce performance budgets for JavaScript, WebGL startup, image weight, and
-  Core Web Vitals.
-- Lazy-mount below-the-fold motion and product demos.
+The [mobile sample](../apps/mintea/app/preview.native.tsx) uses the same
+fictional household. Its welcome screen offers a hands-on preview, sign-in
+and free signup. The web tour can put sample choices in the preview URL.
+The native sample starts from the original figures and keeps edits in memory.
+Test reset, leaving for sign-in and large-text task navigation separately
+on each mobile platform.
 
-### Phase 4 — Brand system expansion
+### Preview without a backend
 
-Status: **Not started.**
+Release previews use the full homepage, sample balance chart, interactive
+features and tour. Only the configured app offers account creation and
+sign-in. In the preview, Help, the sample and its own FAQ stay available.
+Private routes return to welcome. A local Expo development build with no
+configuration offers setup instructions.
 
-- Extend the mint-and-warm-amber palette into reusable launch graphics,
-  illustrations, and social assets.
-- Define motion tokens for entrances, transitions, hover responses, and data
-  visualization.
-- Build reusable landing-page sections for future reports, household features,
-  and premium product launches.
+At 1,440, 390 and 320 pixels the preview stayed within the viewport.
+**Take a tour** opened the three sample tasks. Choosing the receipt opened
+the correct $86.42 purchase. Adding it to Groceries left $781.90 in June.
+Exit returned to the homepage. In the calendar, marking Radio Wave paid
+changed the June 22 marker and reduced the 30-day total from $1,935.98 to
+$1,920.99. Returning from July kept the paid state. Clearing the check
+and resetting the demo each restored the original total.
 
-## Phase 1 acceptance criteria
+Within the demo, Back and Forward kept the payment. **Exit demo** cleared
+it even when Back reopened a retained preview page. In the configured
+build, **Start free** opened account creation and pressing Enter on
+**Sign in** opened the sign-in form. Both returned to zero of four paid
+when going back. Opening an account link in a new tab keeps the original
+sample open.
 
-| Criterion | Result |
-|---|---|
-| A first-time visitor can explain what Mintea does after viewing the hero | **Implemented; qualitative usability study still needed** |
-| Tea identity is recognizable without obscuring the financial product | **Shipped** through the leaf, steam, mint/amber treatment, financial universe, and ritual section |
-| CTAs resolve to the intended authentication state | **Shipped and production-tested**; signed-out visitors reach sign-in/sign-up and signed-in visitors reach `/dashboard` |
-| No horizontal overflow at phone, tablet, or desktop widths | **Shipped and browser-tested**, including 390×844 |
-| Motion pauses when offscreen and honors `prefers-reduced-motion` | **Shipped** with scroll-trigger cleanup and a reduced-motion composition |
-| Typecheck, tests, production build, and responsive browser checks pass | **Shipped**; 177 tests, TypeScript, Expo web export, CI, and production browser verification pass |
+### Artwork
 
-## Production release record
+The [glass mint panel](../apps/mintea/public/static/landing/glass-mint-v1.webp)
+was generated with the built-in imagegen tool and encoded for web delivery.
+Its card, chart, text and controls are rendered by the application. The
+original prompt is preserved in [the asset notes](design/landing-art.md).
+
+## July 2026 release history
+
 
 - **PR #17:** cinematic animated landing page and responsive WebGL/scroll
   experience.
@@ -94,4 +136,4 @@ Status: **Not started.**
 - **PR #19:** public `/` for signed-in and signed-out visitors, authenticated
   `/dashboard`, session-aware CTAs, and a clean first paint without stacked
   animation scenes.
-- **Current production baseline:** merged `main` commit `9b946d2`.
+- **July release baseline:** merged `main` commit `9b946d2`.

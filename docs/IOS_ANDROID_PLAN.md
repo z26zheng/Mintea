@@ -1,787 +1,835 @@
-# Mintea iOS and Android Delivery Plan
+# Mintea on iOS and Android
 
-**Status:** Phases 0–3 complete on both platforms, except where an external account is required  
-**Verified:** 2026-08-02 (re-verified after implementation — see §7)  
-**Targets:** iOS, Android, and the existing Supabase project `izrgorgsoxkamebddlon`
+Updated December 26, 2026 · [Product roadmap](PRODUCT_ROADMAP.md) · [Verification record](PRODUCT_REVIEW.md) · [August build notes](https://github.com/z26zheng/Mintea/blob/f19c439/docs/IOS_ANDROID_PLAN.md)
 
-> §2 records the state this plan was written against. §7 records what was
-> measured after the work landed. Where they disagree, §7 is current.
+## Current state
 
-## 1. Decision
+Both clients come from [one Expo Router project](../apps/mintea/app.json).
+Expo SDK 57, React Native 0.86 and React 19 share the ledger, planning,
+reports and account access checks with web. Mintea is free. A visitor
+can use a fictional household before signing in. The demo has a reset
+action and never requests a bank login.
 
-Mintea does not need to be ported or rewritten. `apps/mintea` is already an Expo and
-React Native application, and `packages/core` is already platform-independent. The
-mobile apps should reuse the same UI, domain logic, database, authentication system,
-and Supabase Edge Functions as the web app.
+At `92cde55d`, local iOS simulator and Android ARM64 Release builds
+passed signature and loopback configuration checks. The Android receipt
+test package compiled. Store upload files require separate signing.
 
-The accurate architecture description is:
+The development candidate includes Apple Card and other CSV files, OFX,
+QFX, QBO and CAMT.053 statement pickers, private Credit center scores and review dates, and
+updated phone navigation. At `1448b110`, local Release builds on the iOS
+simulator and Android API 36 emulator passed cancellation, switching
+between fictional households, sign-out and cold restarts. Verify the
+exact candidate on physical devices and in store-signed builds before
+distribution. [Candidate verification](PRODUCT_REVIEW.md#current-release-candidate)
 
-> Mintea has one universal client codebase and a Supabase-managed serverless backend.
+Both builds opened the same fictional receipt, through Photos on iOS
+and the system file picker on Android. Both readers returned three
+prices totaling $10.49 and showed the $0.83 difference. The local fixture
+returned an HTTP 503 after saving the receipt. Retrying kept one
+attachment. All three items reached the unsaved split draft and the
+purchase stayed at $11.32.
 
-```text
-Web / iOS / Android
-        |
-        +-- Supabase Auth
-        +-- PostgREST -> Postgres, authorized by RLS
-        +-- Supabase Edge Functions
-                         +-- Plaid
-                         +-- RentCast
-```
+At the earlier `aea1251c` checkpoint, all 21 Expo Doctor checks, generated
+project checks and both offline bundle validations passed with synthetic
+configuration.
+The iOS Release simulator app also passed local signature verification.
+Its loopback test covered canceling sign-out, switching between fictional
+households, restarting and signing out. The signed-out state survived
+another cold start. On Android API 36, the local ARM64 release APK passed
+signature and permission checks. The emulator kept the first session
+after Back and Cancel, opened only the second household after switching
+and restarted signed out after logout. Both apps used fictional data.
 
-No new custom API server is required. The existing Supabase project remains the
-backend for all three clients.
+Store signing, enrollment,
+hosted release validation and hardware verification remain open.
 
-## 2. Verified current state
+### Daily tasks to verify on both platforms
 
-### 2.1 Repository and JavaScript bundles
+- Tap the Overview balance plot, then use **Explore chart** with a screen
+  reader. Check a day with a recorded value and one that carries a balance
+  forward. A vertical swipe on the preview should scroll the page. Open
+  **View report** and compare the period, net income and spending.
+- Try an unsupported bank as its owner and a Family member. Only the
+  owner should get the connection-specific import action. Verify that
+  the file picker starts without assuming a destination account.
+- Confirm an eligible detected renewal in Bills and remove the match.
+  Check that spending changes in the posting month and Activity and the
+  account balance stay unchanged. Repeat after a second eligible debit
+  posts during review. Verify that confirmation requires fresh, unique
+  evidence. [Payment matching](roadmap/P4-recurring-bills.md#confirm-a-posted-payment)
+- On the smallest supported device, skip setup and reopen it. At larger
+  text sizes, check that the manual, import and bank methods stay readable.
+  Try selection and search together in Activity. Open a report image from
+  **Tools**, dismiss it and check that focus returns to the same action.
+- Try a broken invitation, replace it, then interrupt a confirmed join.
+  Check that **Check join status** comes before another attempt. Repeat
+  across an account switch and a background return with a screen reader.
+- Open the sample and choose **See cash flow**. **Where it went** includes
+  the $86.42 unplanned purchase. Assign it to Groceries. Check that Groceries
+  changes from $343.16 to $429.58 and June spending stays at $2,763.10.
+  Try Back before and after making a change.
+- Check actual tap sizes. A utility class based on rem units can shrink
+  with the native base font size. The Profile, sign-in, Help, sample and
+  shared action controls use explicit minimum heights of 44 points on
+  iOS and 48 dp on Android. Verify large type and short screens separately.
+- Start account creation and choose **Stop waiting**. Check that the
+  password clears and a delayed reply cannot replace a different login.
+  Open Help from a verification challenge, then choose **Continue sign-in
+  verification**. Check that a pending Family invitation stays with the
+  original flow and its token stays out of the Help URL.
+- Start editing a savings goal and use Close or Android Back. Choose
+  **Keep editing** and check the values. Record a contribution, interrupt
+  its reply and relaunch. Verify the receipt against the goal history
+  before choosing **Done**.
+- Lose a synced goal save reply. Use **Check goal status** and verify one
+  goal. Check that **Check later** preserves the request in the same
+  login. Stop retrying a checked edit and confirm the draft survives.
+  With one contribution due, review the date before changing the plan.
+  In the simulator program, lose an activation reply and check the
+  current schedule before another action. No live transfer is involved.
+- From Overview, open **Profile** beside Search. Expect the full label
+  at 320 pixels. Enlarge the text and check that the shortcuts can move
+  below the title while **Profile** stays labeled. Choose **Sign out**.
+  Check the email, cancel and confirm focus returns to the button.
+  Choose **Switch account**, sign in to
+  a second fictional household and relaunch. Check the former user's drafts,
+  session and cached data are absent. Start with a short display and the
+  keyboard open. Repeat through **More → Profile**. In Search try
+  “switch account” and “log out of this phone”. Repeat in Settings search.
+  Check Profile on Accounts, Activity, Budget, Bills, Plan, Alerts and Reports.
+  Try a stalled calendar check. Leave a scrolled Settings screen, then return
+  through a different tab and verify the email is still in view.
+  Opening a search result should show the controls and wait for a decision.
+- In **Settings → Access → Two-factor sign-in**, close a pending change.
+  Return to check whether it completed. Repeat while switching accounts.
+  Only the original sign-in can receive a verification result. Never include
+  QR codes, setup keys or one-time codes in screenshots.
+- Start a transaction edit. Choose **Reset form**, then Back or **Keep
+  editing**. Verify the values and staged tags remain. Confirm a reset,
+  check the editor stays open and compare the saved record. Repeat the
+  cancellation check on a saved budget limit and monthly cap.
+- Interrupt a confirmed sign-out with a failed keystore write. Restart
+  with the same login. Check that **Try signing out again** is available
+  before any household data appears. Check that the saved login cannot
+  reopen the private workspace. Repeat with another login.
+  Interrupt **Switch account**, restart and choose **Retry account switch**. Only a completed
+  removal should open the fresh form for the other account. Simulate
+  an unreadable sign-in record during a sign-out notification. Check
+  that details remain hidden until storage can be verified.
+  Lock the phone after the SDK finds a login and before the final secure
+  read. Retry should check that login and its exit warning again. If another
+  account signs in while the check is pending, only that account’s own
+  recovery and exit state apply. When storage confirms no saved credential,
+  a failed warning read must not block a new sign-in. Provider tests simulate
+  these cases on both platforms. Repeat on a signed device build.
+  If both app storage and the keystore reject writes, the warning can
+  survive only in memory. Confirm sign-out before sharing the phone.
+- From **Money in**, add the first account and record an expense. Check
+  the saved entry without clearing the filter. Open a split allocation,
+  choose **Open split editor** and return with the system Back action.
+  Increase text size and check the currency, sign and cents in Activity.
+- Hold a password reply, choose **Cancel sign-in** and check that the
+  password is empty. Hold the following security check and choose
+  **Cancel and sign out**. During slow initial household verification,
+  review both exits with the financial workspace covered. After signing in
+  to a second household, release the old replies and restart the app.
+- In Net worth, record two eligible accounts for today, then use
+  **Update balance** to correct one. Verify the dated amounts, total
+  and return focus on the smallest screen. Remove the last eligible
+  manual account, open **Review removed accounts** above setup and
+  verify it returns privately after confirmation.
+- On an email-only build, choose **Used Google on the web?** and follow
+  **Set a Mintea password** for an existing verified Google email. Verify
+  that the same household opens. Try **Resend confirmation** for a separate
+  unverified test address. Test a pasted invitation from the configured web
+  origin and reject a similar host from another deployment.
+- Compare a manual card statement with a purchase, refund and payment. Check
+  an unchanged balance, a credit, both entries of a transfer, and cancellation
+  of the removal review. Verify the recorded balance stays the same.
+- Request a reset link. Interrupt the response after the test mail server
+  receives the email. Check that Mintea suggests looking in the inbox and
+  spam folder. Open the delivered link on the original device.
+- Request two reset emails. Try the older link and then the newer one.
+  Reopen the newer link while the exchange is pending. Check that the
+  original request completes once. If a link is still loading when the
+  user leaves, confirm that the next sign-in form stays usable and empty.
+- While offline, try to disconnect a test bank or approve a bank change.
+  Verify the error leaves sign-out available. Reconnect after switching.
+  Check that the bank request never runs and that the device retries any
+  pending notification removal for the previous login.
+- While a bank refresh is running, open Profile and sign out. For a
+  confirmed correction or disconnection, check the waiting message and
+  verify that sign-out becomes available when the write finishes.
+- Hold the reply to a confirmed Family join. Leave the screen, sign in as
+  another person and release the reply. Verify that the new screen and
+  balances stay intact. In a separate run, lose the reply and use **Check
+  join status** to confirm membership without a second submission.
+- From the lock screen, start an unlock and choose **Switch account**.
+  The review must show no name, email or balance. Cancel, repeat and confirm.
+  Sign in as a second fictional user, then repeat with **Sign out**. A late
+  biometric result must leave the old workspace covered. Retry a failed exit
+  while locked. On Android, check hardware Tab, Back and Cancel from each
+  Profile action. Component checks cover these paths. The updated lock
+  screen still needs interactive verification on both platforms.
+- With Device app lock on, leave Mintea for the authenticator during setup.
+  After unlocking, finish that same setup. Cancel or change accounts and
+  verify that the previous key no longer appears. Test an interrupted
+  challenge and an offline return separately.
+- Interrupt recording an expense after dispatch. Check the result without
+  sending it again. Verify that a second login cannot confirm it, even for
+  the same owner. Repeat after adding a transfer destination in the form.
+- Scan a synthetic receipt, close the review by mistake, keep editing and
+  verify the item total. Cancel and confirm the stored transaction did not
+  change. Repeat at large text sizes.
 
-| Check | Result | Evidence or implication |
+In a December 23 Release run, the iPhone 17e simulator and the Android API 36
+emulator both showed the signed-in email and the two Profile actions.
+Taylor’s $4,321.98 was absent after a switch to Riley’s $1,234.56 account.
+Restarting retained Riley alone. Signing out and restarting left the app
+signed out. All records were fictional.
+
+An earlier Android sign-in could crash when the device lock revealed
+the new session. The native screen stack could attach twice. A stable
+parent view now keeps the navigator attached. On the emulator, Back
+dismissed a switch review and abandoned a pending password request.
+Sign-out during delayed security and account checks survived restart.
+Signing out offline, restarting offline and reconnecting kept the former
+account signed out. The notification cleanup checks used test adapters.
+Delivery and dismissal on physical hardware remain unverified.
+
+In an earlier fixture, the iPhone 17e simulator restored Riley after a cold launch. Cancel kept
+Riley signed in. Confirming the switch showed blank fields. After Sam
+signed in and the app restarted, Activity showed one $4.75 purchase and
+the monthly budget showed $145.25 remaining. Sign out followed by another
+restart showed Welcome. On Android API 36, Back dismissed the switch
+confirmation, and switching from Taylor to Riley showed $2,476.59 and
+three entries to review. These checks used a local test service.
+
+### Sample navigation
+
+The welcome chart opens **Account balances**. The initial six months match
+the web sample, from December 20, 2025 to June 20, 2026. The $76,502.68
+balance rose by $9,392.27 in that period. On both phone platforms, tests
+check that choosing one year and returning to the sample keeps the $19,102.06
+change on the overview card. Opening it again preserves the selected year.
+
+Open `mintea://preview?section=review&entry=2` to inspect Maple Coffee.
+While the sample is open, try `mintea://preview?section=budget&limit=Groceries`.
+Only known sample IDs and category names can select a detail. Moving to a
+different example clears unfinished text and keeps saved sample changes.
+
+| Evidence | iOS | Android |
 |---|---|---|
-| TypeScript | **Pass** | Both npm workspaces pass `npm run typecheck`. |
-| Automated tests | **Pass** | 48 tests pass. |
-| Web export | **Pass** | Expo produced a 2.6 MB JS bundle and 20 KB CSS bundle. |
-| iOS JS export | **Pass** | Expo bundled 2,223 modules into a 5.7 MB Hermes bundle. |
-| Android JS export | **Pass** | Expo bundled 2,299 modules into a 5.8 MB Hermes bundle. |
-| Expo Doctor | **Fail: 4 categories** | App config, Metro config, dependency compatibility, and Plaid New Architecture metadata need attention. |
-| EAS configuration | **Missing** | No `eas.json` exists and EAS CLI is not installed globally. |
-| Mobile CI | **Missing** | GitHub Actions verifies and deploys web/backend only. |
+| App identity | `com.mintea.app`, iOS 16.4+, phone and tablet | `com.mintea.app`, minimum API 26, compile and target API 36 |
+| Expo production export | Hermes bundle generated | Hermes bundle generated |
+| Generated project | Swift, UIKit scene delegate, privacy purpose strings, URL scheme | Gradle project, disabled backup, URL scheme, permission exclusions |
+| Home screen | WidgetKit extension embedded in a simulator build, static shortcuts | Generated widget receiver, layout and launcher shortcuts |
+| Notifications | Native registration, consent and notification opening implemented with a build flag | Same consent path and a dedicated Android channel in configured builds |
+| Local native verification | Xcode 27.0 built and installed Debug and Release on an arm64 iPhone 17e simulator running iOS 27.0. A locally signed Hermes test build verified Keychain, local sign-in, ledger totals and Apple Vision receipt text. | An ARM64 Release test APK built locally, passed signature and packaged permission checks, and ran on an Android 16 Pixel 8 emulator. Checked the fictional sample, local sign-in, posted and pending activity, the launcher icon and a home screen widget. |
+| Distribution | TestFlight, physical hardware and App Store review outstanding | Play internal testing, physical hardware and Play review outstanding |
 
-Expo Doctor reported these concrete issues:
+At `1448b110`, eleven Android receipt instrumentation tests passed on the
+API 36 emulator in a host without Internet permission. Five covered image
+recognition and recovery, and six covered PDF rendering, cleanup,
+cross-reference validation and retry. The separate purchase receipt
+flow used a local storage metadata adapter. After a simulated HTTP 503,
+an explicit retry returned the existing attachment. The test verified
+three correct prices in the unsaved split draft. Physical capture
+and hosted receipt storage need separate checks.
+[Android receipts](ANDROID_RECEIPTS.md) · [Candidate verification](PRODUCT_REVIEW.md#current-release-candidate)
 
-1. `newArchEnabled` is not accepted by the installed Expo app-config schema.
-2. The custom Metro `watchFolders` and `disableHierarchicalLookup` values differ from
-   Expo SDK 57 defaults.
-3. `@react-native-async-storage/async-storage` 3.1.1 and
-   `react-native-gesture-handler` 3.1.0 are major-version mismatches for Expo SDK 57.
-4. Six additional Expo/React Native packages have minor or patch mismatches.
-5. React Native Directory metadata marks `react-native-plaid-link-sdk` as untested on
-   New Architecture. This is a compatibility warning, not proof of failure; native
-   builds and device tests are the deciding checks.
+The [shared-device checks](PRODUCT_REVIEW.md#shared-device-checks-december-23)
+include a compact WebKit viewport and native component tests. Repeat the
+new link and keyboard checks in signed apps. Physical capture, assistive
+technology and distribution checks are deferred. [Verification log](PRODUCT_REVIEW.md)
 
-The current app also asks for automatic system appearance without installing
-`expo-system-ui`; Expo prebuild warns that the package is required for this behavior.
+On an iPhone 17e simulator the Release app opened the sample household. Assigning the $86.42 Cove Market purchase to Groceries left $781.90 in planned categories. Marking Radio Wave paid reduced expected bills by $14.99 to $1,920.99. Both changes survived navigation between sample screens.
 
-### 2.2 Android
+After a simulator startup interruption, a dedicated iPhone 17 running
+iOS 27 opened the locally signed Release app in Xcode 27 Device Hub.
+An offline launch showed $76,502.68 in sample net worth. A separate build
+using the isolated service exposed **Home** on the sign-in form and opened
+Overview after the device-lock check. The native builds passed signature,
+widget and client configuration checks. Check foreground privacy, the
+bill summary and VoiceOver playback on an iPhone before distribution.
 
-| Check | Result |
-|---|---|
-| Android SDK and ADB | Installed |
-| Java | OpenJDK 17.0.15 |
-| Connected emulator/device | None at verification time |
-| Expo prebuild | **Pass** |
-| Generated SDK levels | compile/target 36, minimum 24 |
-| Gradle debug APK | **Fail** |
+### Same ledger across devices
 
-The Android compile reaches native dependency compilation and then fails because
-Plaid Android SDK 6.1.0 requires Android API 26 while the generated Mintea app declares
-API 24:
+On December 22, an iPhone 17 simulator and an Android 16 emulator opened
+the same test household as the browser. With a changed bank repost under
+review, both showed $199,232.42 net worth. The three reports agreed on
+18 entries, $5,678.64 net cash flow and $5,514.09 for the prior period.
+The iPhone accessibility tree exposed the selected More link and labeled
+both amounts for each comparison. Three grocery purchases totaled $325.48
+on every platform. The separate $22 credit reduced net spending in that
+category to $303.48.
 
-```text
-uses-sdk:minSdkVersion 24 cannot be smaller than version 26 declared in
-com.plaid.link:sdk-core:6.1.0
-```
+On Android, tapping a chart band scrolled to the $2,100 rent entry.
+Switching to another test household showed $5,540.59 in net worth.
+Two possible duplicate schedules appeared on December 25 and 27. Dismiss
+and restore changed the review count from two to zero and back. The
+$359.76 annual total stayed intact. A native copy test covers the
+email-only account switch after a misleading Google prompt in that run.
 
-This is a deterministic configuration blocker. Set Mintea's Android minimum SDK to 26
-using Expo configuration rather than editing generated Gradle files. Plaid's current
-React Native documentation also requires Android 8.0/API 26, compile SDK 36, and a
-registered Android package name for OAuth institutions.
+### File sharing and private storage
 
-### 2.3 iOS
+A Business & rental CSV can include an uppercase currency code in its
+generated filename. The native filename check now accepts that format.
+Leaving Reports before the file is ready cancels the pending share.
+Per-user planning storage queues removal after earlier migrations and
+multi-part saves so a delayed write cannot restore a deleted plan.
+Automated tests used substitute native modules. Repeat with the system
+share sheet, Keychain and Android Keystore on devices before distribution.
 
-| Check | Result |
-|---|---|
-| Xcode | 16.2, Swift tools 6.0 |
-| CocoaPods | 1.16.2 |
-| Simulator | iPhone 16 Pro on iOS 18.3.1, available and booted |
-| Expo prebuild | **Pass** |
-| `pod install` | **Pass**, 103 pods installed |
-| Simulator compile | **Fail** |
+### Verify which backend the app uses
 
-The compile fails in ExpoModulesJSI before the Mintea application is linked:
+A cached client once pointed a normal release export at the local test
+project. Metro now separates transforms by the public build settings.
+The QA, sample-only and ordinary configurations were exported
+in sequence on all three platforms without clearing the cache. Across those
+nine exports, the QA client used loopback, the sample omitted both projects
+and the ordinary client used the configured project. The first native build
+also found a web-only focus style in the shared stylesheet. The style now
+ships with the web tab component.
 
-```text
-package 'apple' is using Swift tools version 6.2.0 but the installed version is 6.0.0
-```
+A separate incremental Android build reused the previous Hermes output
+when only the environment changed. Gradle marked the bundle task up to date,
+so Metro never checked the new target. The [Android build plugin](../apps/mintea/plugins/withAndroidBundle.cjs)
+now runs Metro for every embedded bundle. With no source changes,
+switching from an offline APK to an isolated test client rebuilt the
+JavaScript and included the intended test settings. The same switch
+worked on iOS. Both offline packages contained the sample data and
+omitted the test and production backend settings. Check the actual
+installed package again before distribution.
 
-The local iOS toolchain must be upgraded to Xcode 26 or newer for the currently
-installed Expo SDK 57 dependency graph. The generated pods raised the effective iOS
-deployment target to 16.4, so that should be treated as the current baseline unless a
-dependency alignment pass proves a lower target works.
+Follow the [client checks](../CONTRIBUTING.md) with the intended public
+configuration for each platform. Repeat against the actual package before
+release. The EAS production profile now rejects a missing configuration,
+a different project, a private key or disabled Expo client values before
+Metro bundles the store client. Local development, the offline demo and
+CI fixture exports use their own settings. Matching an exported URL and
+key does not verify a hosted login.
 
-### 2.4 Existing Supabase backend
+### Shared-device recovery on December 24
 
-| Check | Result |
-|---|---|
-| Linked project | `izrgorgsoxkamebddlon` / Mintea |
-| Project health | **ACTIVE_HEALTHY**, Postgres 17, `us-west-1` |
-| App environment | Points to the linked Mintea project; public anon key configured |
-| Live database | Confirmed; the database contains accounts, Plaid Items, balances, and thousands of transactions |
-| Auth health | HTTP 200 |
-| Hosted signup | Enabled; email confirmation required |
-| Hosted providers | Email and Google enabled |
-| Edge Functions | All seven expected functions are **ACTIVE** and answer HTTP preflight |
-| Function secrets | Plaid, RentCast, URL, anon, and service-role secret names are present |
-| Anonymous data access | Zero visible rows for all 15 tested public tables, including `plaid_item_secrets` |
-| Migration parity | **Fail**; hosted database has two migrations missing from the working tree |
+In a configured build, cancel a pending Google or Apple sign-in before
+the provider opens. Reopen sign-in and check the email and intended
+destination. Test a delayed return from an older attempt. It must leave
+the new sign-in alone. iOS can request dismissal of its browser session.
+Android controls dismissal of its browser tab. Provider behavior on
+physical devices remains unverified.
 
-The active functions are:
+From Settings, review signing out other devices. After success choose
+**Sign out here too**. Confirm that Cancel leaves this sign-in and any
+unsaved draft available. A lost reply must leave the outcome unconfirmed.
 
-- `plaid-link-token`
-- `plaid-exchange`
-- `plaid-sync`
-- `plaid-webhook`
-- `plaid-remove`
-- `property-value`
-- `address-search`
+The current mobile code labels the compact shortcut **Profile & sign out**.
+Component tests covered Android Back during confirmation resend and
+reopening expired confirmation and recovery links after a switch. A tab
+that fails to render offers a retry and a route out to Profile or Help.
+Check these newer changes in a signed build. The simulator and emulator
+observations below cover the earlier Profile shortcut.
 
-Remote migration history contains `20260728001000` and `20260729001100`, but those
-migration files are currently deleted in the working tree. Migration history is
-append-only: if the related feature is intentionally being removed, preserve the old
-migrations and add a new forward migration. Never delete migrations that have already
-run in the hosted project.
+Local Release builds on an iPhone simulator and an Android API 36
+emulator switched between two fictional households. On both platforms the
+first user opened Profile from Budget and the second from Activity.
+Each saw their own email, **Switch account** and **Sign out**. Cancel kept
+the first sign-in. The next sign-in form was blank. After a restart, only
+the second household appeared. A second restart after sign-out showed
+neither household.
 
-Hosted Auth also differs from `supabase/config.toml`: hosted email confirmation is on,
-while the local file says `enable_confirmations = false`. Hosted behavior is the
-release behavior and the two configurations must be reconciled.
+With the app stopped, the test harness set the interrupted-exit marker
+for a test login. This simulates the saved state of an interrupted exit.
+Earlier builds on both platforms hid the name, email and balance on
+launch but offered **Continue sign-in**. The current iPhone simulator run
+confirmed that the old sign-in stays covered. **Try signing out again**
+returned to sign-in, including on a second restart. **Retry account switch**
+opened the other-account prompt with empty fields. Android Back dismissed
+the confirmation without ending the session.
 
-### 2.5 What was not fully verifiable
+On Android, canceling a stalled password sign-in previously left the
+keyboard on the Home link. The corrected Release build cleared the
+password, kept the email and accepted three new characters in the masked
+field. After the original reply arrived, restarting still showed sign-in.
 
-The following require credentials, dashboard state, a compatible toolchain, test users,
-or intentional writes and were not claimed as passing:
+The notification controller now ties enrollment errors to the sign-in that
+started setup. During the device check, interrupt enrollment and switch
+accounts. Only a failed device removal should follow the switch. Verify
+**Retry removal** before enabling alerts on the new account. Release a
+delayed alert and check that it leaves the new account on the same screen.
+These cases passed with a simulated notification adapter. Live delivery and
+system permissions still need a configured device build.
 
-- authenticated cross-household RLS tests with two independent users;
-- cold-start and warm-start email confirmation/password recovery on physical devices;
-- a complete Plaid Sandbox link, exchange, sync, update-mode, and disconnect cycle;
-- Plaid Dashboard OAuth registration and iOS universal-link configuration;
-- exact local-versus-deployed Edge Function source parity;
-- Android runtime behavior on an emulator or physical device;
-- iOS runtime behavior, because the installed Xcode cannot compile the project;
-- signing, EAS cloud builds, TestFlight, Play internal testing, or store submission;
-- hosted Auth redirect allow-list contents;
-- Deno type-checking or a local Supabase stack, because Deno and Docker are not
-  currently available on this Mac.
+The tests used local services and simulator signatures. Repeat with
+store-signed builds and hardware before release.
 
-## 3. Release blockers
+### Signed-in checks on iPhone
 
-### P0: must be resolved before mobile beta
+The signed Release simulator product used refreshed, signed Hermes bundles.
+The build checked for a loopback API
+before installation. This was a local synthetic household. No hosted sign-in
+or bank connection was used.
 
-Status as of the 2026-08-01 implementation pass. "Done" means verified by the
-evidence in §7; "code done" means implemented and unit-tested but not yet
-exercised against the real external service.
+- **Overview.** The iPhone 17e initially drew the balance as a dot even though
+  accessibility announced the full amount. Sizing the headline to the measured
+  width and text scale made $197,375.64 visible. All six date ranges now fit
+  on a single row at standard text size. The 5Y selection showed the available
+  452 days, up $28,911.65 across five accounts. The 6M change was +$10,503.
+- **Activity and Budget.** Two separate daily totals kept −$95.86 posted
+  apart from −$6.75 pending. December’s $4,020 limit less $2,821.72 in
+  spending left $1,198.28. Ordinary phone widths show category icons.
+- **Reports.** Ask Mintea showed $8,523.36 in and $2,843.72 out. Both
+  reconcile to the same $5,679.64 surplus as $8,501.36 net income less
+  $2,821.72 net spending. A narrow-screen layout previously placed savings
+  rate text over the comparison. The corrected view showed 66.81% and
+  opened a comparison of December 1–21 with November 1–21. The previous
+  surplus was $5,569.08, a difference of $110.56.
+- **Planning.** In the local Release bundle, Cash flow
+  offered **Test a purchase** on the phone. Repeat the smaller-cost and
+  later-date actions on both platforms. The [purchase comparison](PRODUCT_REVIEW.md)
+  used a browser.
+- **Native formatting.** The tested Hermes runtime lacked `formatToParts`,
+  ignored `signDisplay` and refused BigInt currency input. Runtime checks
+  covered positive and negative pennies, large exact balances, Canadian
+  dollars, the date in Chicago and receipt currency filtering. The app
+  handles decimal commas in native drafts and keeps CSV parsing separate.
+  Verify comma keyboards and non-default text sizes on physical devices.
+- **Reporting day.** The application uses the household time zone for
+  reporting and questions. When a runtime cannot resolve the zone, the
+  affected screen offers a route to Settings. The reader can correct the
+  setting without opening a report with the wrong date.
 
-1. ~~Restore an append-only migration history~~ — **Done.** Local and hosted
-   histories already matched exactly; a CI guard now prevents regression.
-2. ~~Align all Expo SDK 57 dependencies and make Expo Doctor pass~~ — **Done.**
-   18/18 from `apps/mintea`; see §7.1 for the one documented exclusion.
-3. ~~Remove the invalid `newArchEnabled` field~~ — **Done**, along with the
-   top-level `splash`, which SDK 57 also rejects.
-4. ~~Reduce Metro customization~~ — **Done.** `metro.config.js` is now
-   `getDefaultConfig` plus NativeWind, and `@mintea/core` still resolves.
-5. ~~Set Android `minSdkVersion` to 26 and obtain a successful debug APK~~ —
-   **Done.** `expo-build-properties` sets 26/36/36; `assembleDebug` succeeds and
-   the APK installs and launches on an API 36 emulator.
-6. ~~Upgrade to Xcode 26+ and obtain a successful iOS simulator build~~ —
-   **Done.** Xcode 26.6; `BUILD SUCCEEDED` from a clean prebuild, and the app
-   runs on an iOS 26.5 simulator. An **archive** build still needs signing
-   credentials, so that half remains open.
-7. ~~Implement native Supabase Auth deep-link/session handling~~ — **Done**, and
-   verified on an emulator for the error and wrong-host paths. A real
-   confirmation or recovery link still needs a mailbox; see §7.5.
-8. ~~Add the Android package name to native Plaid link-token creation~~ —
-   **Code done and confirmed live**: Plaid receives it and answers that the
-   package must be registered in the Dashboard, which is the only step left.
-9. Configure iOS Plaid OAuth return handling/universal links — **Partial.** The
-   backend accepts a per-platform iOS redirect URI; the associated-domains entry
-   and Dashboard registration remain.
-10. ~~Store native Supabase sessions in SecureStore~~ — **Done**, chunked, with a
-    one-time migration off AsyncStorage.
-11. ~~Add in-app account deletion and its privileged backend operation~~ —
-    **Code done.** `delete-account` plus a Settings flow; see §7.8. Not executed
-    against a real account, because doing so would delete real data.
-12. Add EAS build profiles, signing, environment configuration, and mobile CI —
-    **Partial.** `eas.json` has three profiles and CI now runs Expo Doctor and
-    both native exports. Still missing: an EAS project, credentials, and cloud
-    builds — all of which need an Expo account.
+### Android signed-in checks
 
-### P1: required before public store release
+On an Android 16 Pixel 8 emulator, a locally signed Release build connected
+to the isolated service. The dashboard showed $197,375.64 and a $10,503
+increase over the selected six months. At standard text size, Add, This
+week and the review count fit. The test widget opened Add, Activity and
+Bills. A signed-out launch resumed after local sign-in.
 
-1. Complete physical-device and accessibility testing.
-2. Add explicit offline, reconnect, expired-session, and partial-sync states.
-3. Add privacy policy, support, data-deletion, and terms surfaces.
-4. Complete Apple privacy and Google Play Data safety declarations for Supabase, Plaid,
-   RentCast, authentication data, financial data, identifiers, and diagnostics.
-5. Prepare store metadata, screenshots, reviewer instructions, and a safe review
-   account or Plaid Sandbox path.
-6. Add production monitoring for Edge Function failures, Plaid webhook failures, and
-   mobile crashes.
+With the number pad open, switching from an $18.42 draft to Activity
+offered **Keep editing**. Reopening Add preserved the amount. Switching
+to Bills and choosing **Discard changes** restored all five tabs and
+the December payments. The previous build could stay on a history check
+with no way to switch tabs. On a repeat run that crossed midnight,
+reopening Add kept December 21 and offered **Use today**. Choosing the
+Bills launcher shortcut and discarding the draft opened December 22.
+A second run kept the account selector open until dismissal before asking
+whether to leave the transfer draft. With a new investment account open
+above the transfer, the Bills widget asked about each draft in order.
+Keeping the transfer left it open. Opening Bills again and discarding it
+restored the calendar with all five tabs. No account or activity was saved.
+Repeat after session expiry.
 
-## 4. Implementation plan
+At 200% system text size the Overview actions stacked. The Budget summary,
+calendar grid, estimated and posted markers and navigation stayed usable.
+The initial Activity test broke **Assigned** across two lines. A second
+build displayed all four filters in a two-by-two group and opened the
+correct empty list. A separate compact label fix kept **This week** visible
+at default size when the review count arrived.
 
-### Phase 0 — Establish the backend and repository source of truth
+### Android sample and keyboard
 
-1. Resolve or commit the current large working-tree change set before changing native
-   dependencies. Do not mix feature deletion, dependency alignment, and mobile release
-   work in one change.
-2. Restore the already-applied migration files:
-   `20260728001000_transaction_tags.sql` and
-   `20260729001100_category_group_management.sql`.
-3. If tags/category groups are intentionally being removed, create a new dated forward
-   migration that removes or transforms them safely.
-4. Compare generated database types with the hosted schema and regenerate only after
-   migration parity is restored.
-5. Reconcile hosted and local Auth settings, especially email confirmation, Site URL,
-   and redirect allow-list.
-6. Record the intended environments: one development/staging Supabase project for beta
-   testing and a separate production project before public launch. Do not use real
-   financial data for automated mobile tests.
-7. Pin Supabase CLI and Node 22 in CI. Node 23 works for the current tests but differs
-   from the repository's Node 22 CI runtime.
+The standalone ARM64 APK launched without a backend connection. The
+welcome screen offered the fictional household, Help and Privacy.
+Selecting June 22 and marking Radio Wave paid showed one of four paid,
+$14.99 paid and $1,920.99 left. July retained that progress. Marking
+$1,850 rent paid left $70.99 on the summary after Android Back.
+Exiting the sample and opening it again restored $1,935.98.
 
-**Exit criteria**
+On Android the Subscriptions preview showed $97.41 against $80.00 after
+assigning the $86.42 sample purchase. The budget showed $781.90 left across
+all planned categories, matching the iOS total for the same purchase. The
+first keyboard check found the limit editor hidden behind the decimal pad.
+The follow-up Release test kept the field, action buttons and
+preview visible with the keypad open. Typing $10.01 in a fresh sample
+showed $0.98 over the limit on $10.99 of spending. Applying the edit left
+$798.33 in the June plan. A monthly contribution of $800 shortened the
+sample savings projection from four months to two. System Back restored
+the sample menu. Reset restored $868.32 in the June plan.
 
-- Local and hosted migration histories match exactly.
-- Generated types match the hosted schema.
-- A two-user RLS test proves each household cannot read or mutate the other household.
-- `plaid_item_secrets` remains unreadable to both anon and signed-in client roles.
-- Auth settings are documented and identical across config and the intended backend.
+The Android ARM64 Release rebuild passed APK signature and manifest checks. Its Hermes bundle used the local test API. The APK was signed with a local test certificate. Store signing remains outstanding.
 
-### Phase 1 — Repair the Expo and native build baseline
+The earlier August report records other versions and devices. Each release
+needs its own installation and launch test. A successful JavaScript export
+does not exercise native startup. The first December iOS binary compiled
+but stopped before JavaScript because iOS 27 requires scene-based startup.
+Expo's `enableSceneSupport` now generates both the scene delegate and factory
+provider. [CI](../.github/workflows/ci.yml) runs a
+[generated project check](../scripts/check-native-projects.py). Revisit the
+SDK 57 switch when upgrading Expo.
 
-1. Run `npx expo install --check`, then install the Expo-recommended versions rather
-   than editing the lockfile manually.
-2. Remove the invalid `newArchEnabled` field. Use the Expo SDK default unless a supported
-   replacement is explicitly required.
-3. Simplify `metro.config.js` to `getDefaultConfig` plus NativeWind. Add back only the
-   smallest monorepo override that a failing resolution test proves necessary.
-4. Install `expo-system-ui` or stop declaring automatic native system appearance.
-5. Add `expo-build-properties` and configure Android minimum SDK 26. Keep compile/target
-   SDK 36 or the later Plaid/Play-required value selected by the aligned Expo SDK.
-6. Upgrade the developer Mac to Xcode 26+ and verify the selected command-line tools.
-7. Decide and explicitly record the supported OS floor. Initial verified assumptions:
-   Android 8.0/API 26+ and iOS 16.4+.
-8. Add `eas.json` with `development`, `preview`, and `production` profiles. Use remote
-   app-version management and production auto-increment.
-9. Confirm ownership of `com.mintea.app`; change it before the first store build if it
-   is not the permanent identifier.
+An unsigned simulator launch can reach React Native while Keychain operations
+fail. Use Xcode’s local simulator signing identity to exercise SecureStore.
+On the simulator, Hermes supplied TextEncoder and base64 support. The
+[mobile auth adapter](../apps/mintea/lib/nativeAuth.ts) supplies missing
+randomness and SHA-256 operations through Expo Crypto. The Supabase client
+selected S256 in a local authorization request. No external provider was
+opened.
 
-**Exit criteria**
+A separate test entry in a copy of the Release simulator product verified
+currency formatting, native digest availability, the recovery URL, Keychain
+access, multi-part Unicode plan and session writes, a private file round trip,
+JPEG conversion and cache cleanup, calendar formatting, export interruption,
+S256, sign-in, visible accounts, membership and assurance, budget spending,
+report totals, session renewal and sign-out. Identity and database traffic
+stayed on loopback. Use an ordinary build after the test entry. This
+exercise leaves system picker interactions, biometrics, screen-reader
+navigation and real hosted returns for the device review.
 
-- Expo Doctor passes all applicable checks without broad warning exclusions.
-- Web, iOS, and Android Expo exports pass.
-- `./gradlew assembleDebug` passes from a clean prebuild.
-- An iOS simulator build passes from a clean prebuild.
-- Development builds install and launch on an Android emulator and iOS simulator.
-- Plaid native module loads without a missing-module or New Architecture crash.
+## Experience and platform boundaries
 
-### Phase 2 — Make authentication production-safe on mobile
+- **Start and navigate.** Native welcome pairs the original mint artwork and
+  sample balances with two choices, explore a sample household or create a
+  free account. Sign in stays available from welcome in a configured app.
+  An offline release keeps the sample chart, Help and Privacy, and omits
+  all account actions. The native sample gives
+  direct access to categorizing a purchase, changing a budget limit, marking
+  a bill paid, and trying a new savings contribution. The bill summary keeps
+  the paid count, paid amount and remaining estimate across both months
+  when a single date is selected. Its fictional changes
+  stay in memory until exit or reset. Leaving for sign-in or signup closes
+  the sample through the same auth routes. Tests cover queued VoiceOver
+  confirmations after the destination heading and projected completion
+  changes that leave focus on the selected contribution. Check the spoken
+  order with VoiceOver on a device. Android Back returns to the
+  previous sample section before leaving the preview. Welcome and sample
+  respect all four safe-area edges and wrap for large text and wide windows.
+  The current app configuration requests portrait orientation.
+  Phones use five bottom destinations with More. Tablets have room for a
+  rail. Protect safe areas, large text, dark mode, keyboard access and Android
+  back throughout forms and sheets. Search opens destinations and tasks
+  from the rail or More. An unconfigured build allows the demo and redirects
+  private links to the welcome screen before financial components mount.
+- **Use a Home Screen shortcut.** Hold the icon for Add transaction, Activity
+  or Bills. These open an empty form, cleared activity filters or the bill
+  calendar. The [native plugin](../apps/mintea/plugins/withHomeShortcuts.cjs)
+  emits iOS static actions and an Android launcher resource. Only the action
+  name travels through the shortcut. The [receiver](../apps/mintea/lib/useHomeShortcuts.ts)
+  waits for foreground access, sign-in, household verification and unlock.
+  Completing an invitation or recovery takes priority. The in-memory request
+  expires after five minutes. A change of reader or verified workspace discards
+  a bound request. Check cold start, repeat taps, lock
+  cancellation, incomplete sign-in and another open transaction draft on
+  both platforms. The generated-project check covers the declared targets
+  and resources. Launcher behavior still needs interactive verification.
+- **Check the numbers.** Overview, the weekly review, Reports and Ask Mintea
+  share the same posted activity rules. Ask processes supported questions
+  locally. A report shows the source entries behind each answer.
+- **Make plans.** Compare up to five saved cash-flow scenarios two at a time.
+  Web keeps local plans in memory. Native readers can opt into keeping them
+  in device-only SecureStore. Multi-part writes publish a new version after
+  all parts succeed. Synced private savings goals are a separate choice.
+- **Sign in and return.** Email, confirmation, password resets, invitations,
+  sign-out, optional authenticator checks and account deletion have shared
+  routes. Native sessions use device-only SecureStore with migration from the
+  older unencrypted storage. The app accepts `mintea://` confirmation and
+  recovery codes on the device that made the request. A token-only link from
+  an older flow needs a new request. Automatic session renewal pauses in
+  the background. A downgrade after a storage upgrade can require sign-in.
+  Opening a second invitation on the same screen starts a new review.
+  Test that the first household and its confirmation never reappear.
+  Google sign-in is available on web. Android Google and iOS Google plus
+  Apple are opt-in native builds. Check the hosted provider, redirect list
+  and signed callback before enabling either build. The iOS store path
+  also requires verified Apple token revocation on deletion. [Build settings](STORE_BUILDS.md)
+- **Switch readers.** Open **More → Profile**, confirm the current name,
+  try **Switch account**, cancel, then repeat and sign in as another person.
+  Verify that Back, app switching, notification routes and cold launch
+  cannot recover the prior user’s work. Try **Sign out** with the network
+  disabled. Check the email reset path under **Settings → Access**.
+  For a configured social provider, interrupt the app after choosing a
+  different account. Return through a failed callback on a cold start and
+  retry. Check that the browser asks which account to use. A regression
+  test covers the request for a fresh session. The provider controls its
+  actual chooser.
+  On Android, try returning through the browser and the app link in both
+  orders. A matching callback can arrive just after dismissal. The tests
+  also cover a delayed cached link, a canceled attempt and a callback
+  arriving beyond the retry window.
+- **Record a refund.** Trigger the missing-category warning and choose a
+  search result immediately. Confirm the preview, original expense category
+  and return focus, then verify the totals after saving.
+- **Lock the app.** A reader can require enrolled device authentication to
+  return to their signed-in session. The setting belongs to that reader on
+  that device. On the iPhone simulator, canceling the system passcode
+  prompt kept the setting off. Test successful authentication, unsupported
+  credentials, backgrounding, changing identities and a failed keystore
+  read on hardware. Local authentication is separate from server MFA.
+- **Protect app previews.** The [iOS subscriber](../apps/mintea/modules/app-switcher-privacy/ios/AppSwitcherPrivacyModule.swift)
+  covers scene windows before UIKit takes a snapshot, including during
+  sign-in. When Device Lock is on and the app returns from the background,
+  the cover waits until the lock surface has mounted in the same scene.
+  A brief interruption that keeps the app in the foreground can release
+  the cover without a new authentication prompt. [Android 13+](../apps/mintea/plugins/withRecentsPrivacy.cjs)
+  disables the stored launcher thumbnail and adds a native cover when
+  leaving the activity. A blank thumbnail alone left the live task visible
+  on the Pixel 8 emulator. Giving the cover its final size before attachment
+  and redrawing the window hid Overview and an open account chooser in
+  Recents. Returning to Mintea restored the chooser. Repeat across vendors,
+  including split-screen panes. Older Android versions wait for capture
+  protection before displaying sign-in, authenticator, invitation and
+  account deletion screens. A failed request offers Retry and
+  keeps those forms covered. Android device lock also protects the signed-in
+  workspace from capture. Try switching apps with a modal open. The
+  Overview detail switch hides figures on that page only.
+- **Bring in a statement.** Pick a UTF-8 CSV up to 10 MiB, map columns and
+  review transactions or manual balance snapshots. Verify the optional
+  category matches and the discard dialog for unfinished reviews. With a
+  number in the original bank description, verify that Preview requires a
+  choice. **Skip flagged rows** omits the affected entries and **Keep full
+  text** sends the descriptions for duplicate checking. Change the source
+  and verify the choice clears. Cancel leaves the ledger unchanged. Verify
+  the original file stays untouched.
+- **Keep receipts.** The owner can attach multiple JPEG, PNG or PDF
+  files to a posted transaction. Each file can be up to 5 MiB and can
+  have a description. The native camera and photo paths render a
+  JPEG with a maximum long edge of 2,400 pixels. File selection preserves
+  bytes. Android API 26–28 offers photos and files without broad storage
+  access. Use physical hardware for camera validation.
+- **Read item prices.** Choose a new JPEG or PNG, or open a saved picture in
+  **Receipts** on a posted purchase before splitting it. The account owner
+  needs current access to open the file. Explicitly request
+  [on-device recognition](roadmap/P1-smart-transactions.md#on-device-receipt-prices).
+  Apple Vision on the simulator read two items from both formats, excluded
+  the tax, heading and total, and rejected invalid bytes. Check skewed and
+  low-light photos on hardware. Review the text before applying the draft.
+  Reveal every selected price before adding items. To attach a new receipt,
+  choose **Save receipt** during review. Adding items alone clears the
+  selection without uploading it. Reading a saved picture reuses the
+  downloaded file. Android uses bundled offline English recognition. The
+  emulator split one $11.32 purchase from a saved PNG and retained one
+  attachment. Repeat on iOS. Check the Play artifact for the model, libraries,
+  permissions and declarations. [Android receipts](ANDROID_RECEIPTS.md)
+- **Review files.** Import positions from a holdings CSV into one
+  investment account. Check the column mapping, invalid rows, duplicates
+  and totals before confirming. No account balance changes.
+- **Take a copy.** Account, transaction and Business CSVs, the version 2 JSON archive, private
+  receipt downloads, cancellation and negotiation templates, credit history
+  and calendar files use the system share sheet. Opening
+  or dismissing the sheet cannot prove the file was saved. Treat exported
+  copies as sensitive. Review [temporary file handling](../apps/mintea/lib/nativeFiles.ts)
+  and test cancellation, low disk space, relaunch and delayed reads on Android.
+  Android keeps the temporary file for 60 seconds after chooser dismissal.
+  Starting another share preserves that window. Startup and later exports
+  clean up abandoned folders. A receiving app that waits longer might miss
+  the file. Check that path with actual Android document providers.
 
-The app registers the `mintea` URL scheme and generates redirect URLs, but it does not
-currently consume an incoming native URL and exchange its PKCE code/session tokens.
-`detectSessionInUrl` is deliberately off on native, so password recovery and confirmed
-signup links cannot be considered implemented until this handler exists.
+### Widgets, links and notifications
 
-1. Add one native auth-link handler at the application root.
-2. Handle both cold start (`getInitialURL`) and a link received while the app is open.
-3. Validate the URL host/path, parse the PKCE code or token payload, and call the
-   appropriate Supabase session exchange method.
-4. Preserve the `PASSWORD_RECOVERY` distinction and route recovery links to the reset
-   form before the normal signed-in redirect.
-5. Add `mintea://**` to the hosted Supabase Auth redirect allow-list for development.
-6. For production, prefer verified HTTPS universal/app links so email clients and OAuth
-   providers can return reliably. Retain the custom scheme as a controlled fallback.
-7. Replace native AsyncStorage session persistence with a SecureStore-backed adapter;
-   retain browser storage for web.
-8. Decide whether Google sign-in is a released feature. The provider is enabled in
-   hosted Supabase but the application currently exposes only email/password UI.
-9. Add account deletion in Settings and a JWT-protected Edge Function that deletes or
-   anonymizes the user's household data and then deletes the Auth user using the service
-   role. Define behavior for multi-member households before implementing it.
+The small WidgetKit tile opens Add transaction. The larger tile and Android
+widget also expose Activity and Bills. Both use the same restricted route
+set as the shortcuts. No account data is written into the widget. Test a
+cold launch, background return, account switch and locked session for
+each action. Check that an email link to `/review` returns to the intended
+screen only after the account is verified. Test malformed and external
+redirects separately.
 
-**Exit criteria**
+Keep native push disabled in ordinary development builds. A configured
+build needs an EAS project, APNs or FCM credentials and per-device
+consent. Enrollment, renewal and withdrawal must follow the signed-in
+session. Verify generic lock-screen copy and loss of access before acting
+on an alert. Follow the [push release checks](roadmap/P11-notifications.md#native-push-release-checks).
+Provider credentials and registration tokens stay outside test artifacts.
 
-- Signup confirmation, sign-in, refresh, sign-out, password reset, and account deletion
-  pass on both platforms.
-- Every flow passes from terminated, backgrounded, and foreground app states.
-- Invalid, expired, replayed, and wrong-host links fail safely.
-- Session material is not stored in plain AsyncStorage on native.
+## Local verification
 
-### Phase 3 — Complete native Plaid behavior
+Start in a fresh worktree and follow [Contributing](../CONTRIBUTING.md).
+Use Node 22 with npm workspaces. Never put a provider secret, bank credential,
+admin link or service-role key in a client environment variable. Use local
+synthetic data or a confirmed Sandbox household. A personal Mintea login and
+a Plaid Sandbox login are different identities.
 
-1. Extend the link-token request contract with platform metadata controlled by the
-   trusted app/backend contract.
-2. For Android Link sessions, send `android_package_name: "com.mintea.app"` from the
-   Edge Function and register the same package in Plaid Dashboard.
-3. Configure Plaid iOS OAuth/universal links and associated domains. Register the final
-   iOS bundle identifier and redirect configuration in Plaid Dashboard.
-4. Keep `PLAID_SECRET` and Item access tokens exclusively in Edge Functions and
-   `plaid_item_secrets`; never add them to EAS or `EXPO_PUBLIC_*` variables.
-5. Verify the deployed Plaid environment intentionally. Do not infer sandbox versus
-   production from the existence of a secret name.
-6. Run the full matrix for new Item, OAuth institution, returning-user phone profile,
-   duplicate Item, update mode, transaction sync, webhook sync, throttled balance
-   refresh, and disconnect.
-7. Capture and monitor `onEvent`/`onExit` metadata without logging credentials, account
-   numbers, access tokens, or other sensitive bank data.
-
-**Exit criteria**
-
-- Plaid Sandbox works end to end on one physical Android and one physical iPhone.
-- At least one OAuth institution returns correctly on each platform.
-- Web behavior remains unchanged.
-- Webhook signature validation and per-user Item authorization tests pass.
-
-### Phase 4 — Mobile UX, resilience, and device QA
-
-1. Test dashboard, accounts, transactions, categories, rules, properties, charts, and
-   settings on small and current phone sizes.
-2. Verify safe areas, keyboard avoidance, modal dismissal, back gestures, Android system
-   back, orientation policy, dark mode, and large system text.
-3. Test slow network, no network, reconnect, background/foreground, expired JWT, Edge
-   Function error, partial Plaid sync, and webhook delay.
-4. Define the first release's offline promise. At minimum, preserve the last successful
-   read state and provide an explicit offline indicator; do not imply edits are saved
-   until the backend accepts them.
-5. Add accessibility labels/roles, focus behavior, sufficient contrast, reduced-motion
-   behavior, and screen-reader smoke tests.
-6. Test performance with the existing live-scale transaction count and a larger
-   synthetic dataset without copying real financial records to fixtures.
-
-**Minimum device matrix**
-
-| Platform | Simulator/emulator | Physical |
-|---|---|---|
-| iOS | Current iPhone Pro plus a small supported iPhone | One current supported iPhone |
-| Android | Current Pixel plus an API 26 emulator | One mid-range Android device |
-
-### Phase 5 — Build, signing, and CI/CD
-
-1. Create or confirm Apple Developer, App Store Connect, Google Play Console, and Expo
-   organization ownership.
-2. Configure EAS project identity and credentials without committing signing secrets.
-3. Put only public Supabase URL/key values in EAS client build environments. Supabase
-   backend secrets stay in the Supabase hosted secret store.
-4. Produce development builds for engineers, preview builds for internal QA, and signed
-   production builds for stores.
-5. Add GitHub checks for Expo Doctor, iOS/Android JS exports, and EAS preview builds.
-6. Keep backend deployment ahead of client publication whenever a client requires a new
-   migration or Edge Function contract.
-7. Add a release checklist that records the app commit, migration head, deployed
-   function versions, EAS build IDs, and Supabase project ref.
-
-Suggested commands after Phase 1 is complete. Note that `expo-doctor` must run
-from `apps/mintea` — from the repository root it finds no Expo app and its
-dependency and config checks pass without checking anything (§7.1):
-
-```bash
+```sh
 npm ci
 npm run typecheck
 npm test
-npx expo-doctor --help >/dev/null && (cd apps/mintea && npx expo-doctor)
-npx expo export --platform ios
-npx expo export --platform android
-eas build --platform all --profile preview
-eas build --platform all --profile production
-eas submit --platform ios
-eas submit --platform android
+cd apps/mintea
+npx expo install --check
+npx expo-doctor
+npx expo export --platform ios --output-dir ../../.artifacts/export-ios
+npx expo export --platform android --output-dir ../../.artifacts/export-android
+npx expo prebuild --no-install
+python3 ../../scripts/check-native-projects.py
 ```
 
-Until EAS credentials exist, a sideloadable Android build without any account:
+For a configured export, verify the actual entry referenced by each
+`metadata.json` against the client environment used during the build.
+The following assumes `apps/mintea/.env.local` supplied both settings.
 
-```bash
-cd apps/mintea && npx expo prebuild --platform android --clean && cd android && ./gradlew assembleRelease
+```sh
+node --env-file=.env.local ../../scripts/check-client-export.mjs ios ../../.artifacts/export-ios
+node --env-file=.env.local ../../scripts/check-client-export.mjs android ../../.artifacts/export-android
 ```
 
-The APK lands at `apps/mintea/android/app/build/outputs/apk/release/app-release.apk`
-and installs with `adb install`. It is debug-key signed — fine for testers,
-rejected by Play.
+When changing build environments, repeat the check after each switch.
+For a demo-only build, omit both client settings and verify that the
+welcome page opens the sample and private links return to welcome.
+The CI mobile bundles use distinct fictional client settings and are
+never release artifacts.
 
-**Exit criteria**
+Generate projects in a clean worktree. Expo can replace the ignored native
+directories on prebuild. Keep configuration changes in the app config and
+plugins. Expo Go cannot load the native Plaid module.
 
-- Preview builds install through internal distribution.
-- Production `.ipa` and `.aab` artifacts build reproducibly.
-- TestFlight and Play internal-track installs pass the release smoke suite.
-- Version codes/build numbers increment automatically and cannot be reused.
+- On macOS, install Xcode 26 or newer, the intended simulator runtime and
+  CocoaPods. Complete Apple's first-launch setup. From the repository root
+  use `npm run ios`. Test from a cold start and after returning from another
+  app. An iOS simulator build can run without a distribution certificate.
+- For Android, install the licensed Android SDK with platform 36, Build Tools
+  36.0.0, NDK 27.1.12297006 and CMake 3.22.1. The local build used JDK 21.
+  Start an emulator and use `npm run android`. Check a release variant as
+  well as Debug. The local test variant uses the generated debug signing
+  key. It must never be distributed.
+- For an isolated local backend, use loopback on the iOS simulator and the
+  appropriate emulator host mapping on Android. Check the actual bundle's
+  public API destination before using a synthetic identity. Stop if a
+  shared or production endpoint is selected.
 
-### Phase 6 — Privacy, compliance, and store launch
+### Check an Android Release build
 
-1. Publish a privacy policy and expose it inside Settings as well as store metadata.
-2. Document collection and processing of identity/contact data, linked-account and
-   transaction data, property addresses, device identifiers, and operational logs.
-3. Include third-party behavior from Supabase, Plaid, RentCast, Expo, and any future
-   crash/analytics SDK in Apple and Google disclosures.
-4. Complete App Store privacy details and Google Play Data safety accurately.
-5. Provide an in-app account-deletion path and the required web deletion/request path.
-6. Add support URL/contact, terms, age rating, category, encryption/export-compliance
-   answers, screenshots, and review notes.
-7. Give reviewers a deterministic demo path that does not expose a real user's bank
-   data. Prefer a dedicated test backend/user and Plaid Sandbox institutions.
-8. Roll out in stages, monitor auth/Plaid/webhook/crash signals, and define rollback
-   criteria before increasing availability.
+On an Apple silicon Mac, the local test used an API 36 ARM64 emulator. Export
+only the public test configuration intended for that build. Starting in
+`apps/mintea/android`, clear host C++ flags for this invocation. Homebrew
+include paths can select a different Folly header during NDK compilation.
 
-**Public-release gate**
-
-- No open P0 blocker.
-- Clean install, upgrade, deep-link, Plaid, and account-deletion suites pass.
-- Backend migration/function versions match the mobile release manifest.
-- Privacy disclosures match observed network and SDK behavior.
-- Support and incident-response ownership is active.
-
-## 5. Recommended delivery order
-
-```text
-Backend/source parity
-    -> Expo dependency and config repair
-    -> Android and iOS clean native builds
-    -> Auth deep links and secure session storage
-    -> Native Plaid OAuth
-    -> Device/resilience QA
-    -> EAS preview builds
-    -> Privacy and store preparation
-    -> TestFlight / Play internal testing
-    -> Staged production release
+```sh
+(
+  unset CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH CFLAGS CXXFLAGS CPPFLAGS LDFLAGS LIBRARY_PATH
+  ./gradlew :app:assembleRelease --no-daemon --max-workers=2 -PreactNativeArchitectures=arm64-v8a
+)
+apk=app/build/outputs/apk/release/app-release.apk
+"$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$apk"
+manifest=$(mktemp)
+"$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest print "$apk" > "$manifest"
+python3 ../../../scripts/check-native-projects.py --release-manifest "$manifest"
 ```
 
-Do not start store submission before Phases 0–3 pass. Store work can proceed in
-parallel with device QA only after identifiers, data practices, and account deletion
-behavior are stable.
+With `-Pandroid.injected.build.abi=arm64-v8a` Gradle places a test-only APK
+under `app/build/intermediates/apk/release`. Select the intended emulator
+explicitly and use `adb -s "$ANDROID_SERIAL" install -t -r "$apk"` for
+that variant. Confirm the package ID and verify the test API destination
+before signing in. Debugging, backup and broad gallery, storage, microphone
+and overlay permissions must be absent. Reconnect checks use Android's
+network status permission. The release check rejects Wi-Fi details access. Receipt selection uses the system
+picker. Expo's capture module can otherwise add gallery access on API 33.
+The default build excludes ML Kit. Recheck the manifest and store disclosures
+when changing SDK dependencies.
 
-## 7. Verification record — implementation pass, 2026-08-01/02
+## Device acceptance
 
-Everything below was run from a clean `npm ci` on branch
-`feat/ios-android-release`. Anything not listed here was not run, and nothing
-here is inferred from a related result.
-
-### 7.1 Expo Doctor — §2 was right, and it is now fixed
-
-An earlier draft of this section claimed Expo Doctor passed and that §2.1's
-four failing categories were not reproducible. **That was wrong**, and it was
-wrong for an embarrassing reason: `npx expo-doctor` was being run from the
-repository root, where there is no Expo app, so the dependency and config
-checks had nothing to compare against and passed vacuously. Run from
-`apps/mintea`, all four categories fail exactly as §2.1 describes. CI caught
-this, because the job added in this branch runs it in the right directory.
-
-All four are now resolved:
-
-| Check | Cause | Fix |
-|---|---|---|
-| App config schema | SDK 57 accepts neither `newArchEnabled` (New Architecture is the default) nor a top-level `splash` | Removed the former; the latter moved into an `expo-splash-screen` plugin entry, same images and colours |
-| Metro config | `watchFolders` and `disableHierarchicalLookup` disagreed with the SDK 57 defaults, which already handle workspaces | Reduced `metro.config.js` to `getDefaultConfig` plus NativeWind. All three exports still resolve `@mintea/core` |
-| SDK version alignment | 8 packages out of date, 2 by a major version | `expo install --fix`, then a clean reinstall to dedupe — with one exception below |
-| React Native Directory | `react-native-plaid-link-sdk` is marked untested on New Architecture | Excluded, with justification: this is metadata, not a test result, and the module now demonstrably loads and runs on both platforms (§7.3) |
-
-**The version-alignment exception is worth knowing about.** Expo's expected
-versions for SDK 57 name `react-native-gesture-handler@~2.32.0` and
-`react-native-safe-area-context@~5.7.0`, but `expo-router@57.0.9` — an Expo
-package — itself depends on `3.1.0` and `5.8.0`. Pinning Expo's numbers
-installs both, and two copies of a native module is a worse problem than a
-version table that disagrees with itself. Those two therefore stay on what
-`expo-router` requires and are listed in `expo.install.exclude`. Everything
-else moved to the expected version, including a deliberate downgrade of
-`@react-native-async-storage/async-storage` from 3.1.1 to 2.2.0.
-
-**The native JS exports were broken, not passing.** §2.1 records iOS and
-Android exports as passing. At `origin/main` both fail:
-
-```text
-TypeError: Cannot read properties of undefined (reading '0')
-    at parseAspectRatio (node_modules/react-native-css-interop/dist/css-to-rn/parseDeclaration.js:1764:30)
-```
-
-The cause is a missing `break` in that library: `case "box-shadow"` falls
-through into `case "aspect-ratio"`, which then reads `.ratio[0]` of a shadow
-value. Any literal `box-shadow` in a file NativeWind compiles for native
-triggers it, and the landing page added 21 of them to `global.css`. Fixed by
-moving the web-only landing styles to `apps/mintea/landing.css`, imported by
-`LandingPage.web.tsx`, so the native bundler never sees them. Web still loads
-them as a separate stylesheet; the rendered page and its computed aspect
-ratios are unchanged.
-
-### 7.2 Backend — passing
-
-| Check | Evidence |
+| Test | Expected result |
 |---|---|
-| Migration parity | `supabase migration list --linked`: all 13 local files present remotely, no remote-only versions |
-| Types vs hosted schema | All 15 remote tables and 19 functions accounted for; the 14 client tables match column for column. `plaid_item_secrets`, `is_valid_reporting_timezone` and `seed_default_categories` are absent from the client types deliberately |
-| Two-user RLS | `tests/householdIsolationMigration.test.mjs` — the real migrations in PGlite, signed in as `authenticated`, across 11 tables, the household RPCs, and cross-household writes |
-| `plaid_item_secrets` | Unreadable to anon and to a signed-in user in that test; a live anon probe against the hosted project returns `[]` |
-| Hosted Auth settings | `GET /auth/v1/settings`: email + Google enabled, `disable_signup: false`, `mailer_autoconfirm: false`. `config.toml` now matches |
+| Empty account, demo, manual setup | Demo resets. Failed reads offer retry. A verified empty household can create an account without a bank. |
+| Narrow phone, tablet, large text, both themes | Primary actions, labels and monetary amounts stay reachable. No keyboard, status-bar or tab overlap. |
+| Foreground and day changes | Revalidate access first. A reporting-day change refreshes bill dates and month-to-date figures. An unchanged user retains drafts. |
+| Account switch and private data | The second reader never sees the first reader's charts, saved questions, receipts or device plans. |
+| Files | Import known CSV, OFX, QFX, QBO and CAMT.053 files, cancel the picker and verify that the selected account type and currency match. Check an interrupted confirmation. Attach a synthetic photo, retrieve it as its owner, deny another reader and reopen the saved CSV, JSON and calendar in a local viewer. |
+| Auth | Confirm sign-in, resend, recovery, invitation, authenticator enrollment and removal, device lock, cold return and expired-link handling. |
+| Bank | Exercise Sandbox Link exit, success, retry, update mode and OAuth return. Verify balances, posted changes, privacy and revocation with two members. |
+| Partial bank updates | Return one valid balance and omit another, then retry inside the hourly limit. Verify that the warning remains, the retry action goes away, and a full refresh clears it. Confirm the date in Settings is qualified. |
+| Statement handoff | Try a missing bank, a linked account in the wrong currency and the correct QBO. Confirm the destination explicitly. Reopen the same statement as OFX and check for a duplicate. |
+| Saved bank authorization | In the original live login, open **Bank connections**, choose **Check bank connections**, then review and finish an eligible authorization. Drop the confirmation reply, check for one saved connection and use **Refresh banks** to import. Repeat after changing the household or login and after the review expires. Those reviews must fail. [Bank recovery](roadmap/P8-connectivity.md#finish-a-saved-authorization) |
+| Recovery | Retry interrupted import, export, connection removal and deletion on a disposable test identity. Check that incomplete requests have a clear safe next step. |
+| Bill payment review | At large text sizes, open two same-day charges. Verify that the notes, date and amount distinguish them, the action buttons stay reachable, and Back exits a status check. Switch users with a choice pending. Check a saved match and its removal after reopening. |
+| Savings corrections | Open **Goal activity** and review Undo on the latest private manual contribution. Check Back or Escape, a lost reply, an intervening goal edit and an account switch. The next user must see no old goal or review. Verify that only an explicit confirmation can change the recorded total. |
+| Activity and navigation | Open account Activity from Accounts and keep its search separate from the main Activity filters. Return from Settings to the prior tab. Record two same-day purchases, split the older one and check that it stays below the newer one. |
+| Credit center | Add a manual score and confirm a bureau review date. Check score age, edit and clear the date, compare the separate JSON export and switch accounts. Return from an official resource link to the same workspace. Review a future check-in and dismiss the share sheet. Open a saved file in a test calendar and verify a single all-day Personal check-in with no credit or account details. |
+| Bill request files | Review both request templates. Confirm each plain-text file opens in a receiving app, then test cancellation and account switching during preparation. Check that Mintea made no provider contact or schedule changes. |
+| Apple Card file | Use a fictional Wallet CSV with a purchase, refund and payment. Check the clearing dates, totals and privacy message. Confirm the payment stays out of income without a linked withdrawal and the refund reduces spending. Only an owned USD credit card should appear. Review a repeat file and verify that unchanged rows do not post again without a fresh decision. |
+| SimpleFIN test | With the default build, check saved status and Forget without setup or preview. With `MINTEA_NATIVE_SIMPLEFIN=true` and approved server access, check the hourly preview, an interrupted setup and provider revocation. Background the app during review and verify the preview clears. A statement row needs explicit approval to reach Activity. |
+| Bank corrections | On a private posted purchase, restore the amount and date separately. Verify that Cancel keeps both edits and restoring preserves the note. A concurrent bank update must require a fresh review. |
 
-The RLS test models hosted Supabase's default table grants on purpose, so RLS
-is the only boundary under test. Disabling RLS on `transactions` makes it fail,
-which is what makes it worth having.
+## Release gates
 
-### 7.3 Android and iOS — both passing
+1. **Backend.** The local populated rehearsal at `663448b1` reached
+   257 migrations through `20261226013500`. All 61 API scenarios
+   and 29 ledger checks passed with synthetic data. A separate merge
+   check confirmed that the older connection reader still worked and a
+   mixed Sandbox and Production pair could not be merged. Verify 259 migrations
+   or 262 records on the [Family preview upgrade](RELEASE.md#family-preview-history).
+   Recheck the release environment, including receipt
+   retries after a lost reply or confirmed removal.
+   Verify the authorization cutover, row access,
+   authentication assurance, private storage and the matching Edge revision.
+   Verify email delivery and suppression in staging before enabling hosted
+   delivery. [Release procedure](RELEASE.md)
+2. **Authentication.** Confirm the hosted redirect allow-list, including the
+   custom scheme and the intended callback, reset and email change paths.
+   Verify the approved public web domain, invitation links, SMTP, templates
+   and expiry on the intended hosted project.
+3. **Plaid.** Confirm each household is in Sandbox before Link. Register
+   `com.mintea.app` for Android. Register the dedicated iOS `/link/ios`
+   return path. The optional build setting generates the Associated
+   Domain and website association for that path. Verify both against the
+   signed build and public host. [iOS bank return](STORE_BUILDS.md#ios-bank-return)
+   Check `PLAID_ANDROID_PACKAGE_NAME` and `PLAID_IOS_REDIRECT_URI` on the
+   server. Test actual provider handoff separately from simulated responses.
+4. **Builds.** Run EAS from `apps/mintea`. The [profiles](../apps/mintea/eas.json)
+   cover Metro development, internal preview, a standalone iOS simulator and
+   store builds. Verify the intended Expo project, environments, public
+   backend settings, signing credentials and versioning. Verify the app name
+   **Mintea** and the independently verified legal publisher with the
+   [store submission check](STORE_SUBMISSION.md). Run TestFlight and
+   Play internal testing before a public release.
+5. **Distribution.** Verify live support, privacy and account deletion URLs,
+   publisher contact, permissions, screenshots and accessibility. Complete
+   Apple privacy details and Google Play Data safety for each signed build.
+   Use authorized synthetic review records. [Store builds](STORE_BUILDS.md) · [Store submission](STORE_SUBMISSION.md)
 
-| Check | Result |
-|---|---|
-| `expo prebuild --platform android --clean` | Pass; `android.minSdkVersion=26`, compile/target 36 |
-| `./gradlew assembleDebug` | **BUILD SUCCESSFUL in 11m 55s**; `app-debug.apk` produced, merged manifest `minSdkVersion="26"` |
-| Install + launch on emulator (API 36) | Pass; `com.mintea.app/.MainActivity` resumed, 2,491 modules bundled, sign-in screen renders, no crash |
-| Plaid native module | Loads without a missing-module or New Architecture crash |
-| `expo prebuild --platform ios --clean` | Pass |
-| `pod install` | Pass, 277 pods — **but only with a UTF-8 locale.** Without `LANG`, CocoaPods 1.16.2 on Ruby 3.4 dies with `Unicode Normalization not appropriate for ASCII-8BIT` |
-| iOS simulator build | **BUILD SUCCEEDED** on Xcode 26.6; 137 MB `Mintea.app` |
-| Launch on iPhone 17 Pro (iOS 26.5) | Pass; 2,413 modules bundled, sign-in screen renders, safe areas clear the Dynamic Island |
-| `./gradlew assembleRelease` | **BUILD SUCCESSFUL in 22m 52s**; 104 MB standalone `app-release.apk` |
+## References
 
-**A distributable Android build exists.** `app-release.apk` bundles the JS, so
-it runs with no Metro and can be sideloaded onto a phone. Installed over the
-debug build on the emulator, it signed in against the hosted project, created a
-manual account, and showed the resulting net worth on the dashboard and in the
-accounts list — the whole read/write path on the artifact a tester would
-actually receive, not the dev build.
+[Expo monorepos](https://docs.expo.dev/build-reference/build-with-monorepos/) ·
+[Expo Build](https://docs.expo.dev/build/introduction/) ·
+[Supabase native return links](https://supabase.com/docs/guides/auth/native-mobile-deep-linking) ·
+[Plaid Link](https://plaid.com/docs/link/react-native/) ·
+[Apple app privacy](https://developer.apple.com/app-store/app-privacy-details/) ·
+[Play Data safety](https://support.google.com/googleplay/android-developer/answer/10787469)
 
-It is signed with the **debug keystore** that Expo's template configures for the
-release build type. That is what makes it installable with no credentials at
-all, and it is equally why Play will reject it. A real upload key is part of the
-EAS credentials work.
+## Mobile lifecycle verification
 
-One trap worth recording for whoever tests next: driving the emulator while a
-Gradle build runs will produce `System UI isn't responding` dialogs that look
-like app crashes. They are not. `assembleRelease --no-daemon` compiles four ABIs
-at once and took the machine to a load average of 200; the app was rendering
-normally underneath. Build first, then test.
+Synthetic tests exercise these interruptions with the same route, account
+and transaction draft kept in memory.
 
-The Swift toolchain failure that blocked this is gone: Xcode 26.6 carries Swift
-6.2, which is what `expo-modules-jsi` asks for, and the
-`Build ExpoModulesJSI xcframework` phase now completes.
+- Cold iOS confirmation and recovery use the Expo scene URL for the auth
+  exchange and continuation. A duplicate launch event exchanges once.
+  Launcher and widget actions can also arrive through a late initial URL.
+  A late initial read cannot replay a consumed action or replace a newer tap.
+  A shortcut waits through session refresh, multi-factor authentication,
+  the device lock and the account access check. A different verified workspace
+  discards it. Repeat with the legacy `mintea://billing` link while signed in,
+  and confirm cold and warm sign-in and password recovery still take their
+  own routes. A lock preference read must finish before a conflicting save.
+- A receipt scan that finishes while the scene is suspended releases its
+  busy state. The selected file stays available for a fresh scan, and the
+  interrupted scan never applies prices to a draft.
+- On iOS, start a second step from Budget options, bulk Activity, a report
+  period, Ask Mintea or search. Lock during dismissal. A disconnected scene
+  cancels the transition. A one-second fallback also handles a missing
+  dismissal while the owner stays mounted. Search discards the destination.
+  Editors and choices can reopen. A late callback must leave the next
+  attempt alone. The tests simulate these interruptions. Repeat on a device
+  with the system animations both enabled and reduced.
+- With reduced motion on, open Positions, reveal a past balance or scanned
+  receipt items, and submit an incomplete transaction. Check that the new
+  content is readable without an animated scroll. Repeat with large type.
+- If iOS misses a draft dialog's dismissal callback, the discard choice
+  reopens with the draft still protected. A late callback from the old
+  dialog cannot dismiss its replacement. The Android Back regression
+  covers a nested picker and a draft opened at the root of the stack.
+  Native transaction amounts accept decimal-comma keypad input and reject
+  extra decimal places on comma-decimal devices.
+- Device lock discards verification results after an interrupted prompt.
+  Android 10 and earlier can resume once from the separate system
+  passcode activity. A later background requires fresh verification.
 
-**Three things the upgrade needed beyond installing Xcode**, each of which
-fails in a way that does not name the real cause:
+Recheck cold launches from actual widgets, email returns, external file
+pickers, Android IME Back, and app-switcher protection with a native modal
+open before release. The synthetic tests retain state during suspension.
+An OS-terminated process can still lose an in-memory draft or staged file.
 
-1. **The licence.** Until `sudo xcodebuild -license accept` runs, every
-   `xcodebuild` and `xcrun` call is refused, including `simctl`. The system
-   still records the *previous* Xcode's version as the agreed one, so this is
-   easy to mistake for a broken install.
-2. **The iOS platform.** Xcode 26 ships no simulator runtime, and the leftover
-   iOS 18.3 runtime is not an eligible destination for it, so
-   `xcodebuild -showdestinations` lists nothing buildable at all and a build
-   reports `iOS 26.5 is not installed` against a placeholder "Any iOS Device"
-   even when a simulator was named explicitly. Fixed by
-   `xcodebuild -downloadPlatform iOS` (8.52 GB).
-3. **The locale**, as above — unchanged, but now on the critical path because
-   the clean prebuild runs `pod install` itself.
-
-Not done: an **archive** build. It needs signing credentials from an Apple
-Developer account.
-
-### 7.4 Bundles and tests — passing
-
-| Check | Result |
-|---|---|
-| `npm run typecheck` | Pass, both workspaces |
-| `npm test` | Pass — 218 tests |
-| `expo export --platform web` | Pass — 1,502 modules |
-| `expo export --platform ios` | Pass — 2,253 modules |
-| `expo export --platform android` | Pass — 2,329 modules |
-| Landing page render | Verified in a browser against the built export; both stylesheets load, no console errors |
-
-### 7.5 Auth deep links — verified on both platforms
-
-Fired as real `android.intent.action.VIEW` intents and, on iOS, through
-`simctl openurl`, at the running app:
-
-| Link | Result |
-|---|---|
-| `mintea:///?error=access_denied` | Sign-in screen shows "That link has expired or was already used." |
-| `mintea:///?error=server_error&error_description=…` | Shows the provider's description |
-| `mintea://attacker.example/?code=…&type=recovery` | No session, no error, no recovery redirect — refused, as intended |
-
-On iOS the wrong-host link was fired while a distinct error banner was showing,
-so "refused" is visible rather than inferred: the banner was still the earlier
-one afterwards, and the app was still on the sign-in screen.
-
-The wrong-host case exposed a second defect: the auth handler ignored the link
-but expo-router still navigated to it and left the user on "Page could not be
-found" with no way back. Any installed app can send that link. `+not-found`
-now redirects to the entry point; re-verified on the emulator.
-
-Cold start was checked separately on both platforms: with the app force-stopped
-(Android) or terminated (iOS), the same link launched it and the error still
-reached the sign-in screen, so `getInitialURL` delivery works and not just the
-warm listener.
-
-One iOS-only behaviour worth knowing when testing: the first `mintea://` link
-of a session raises an "Open in Mintea?" system prompt that must be accepted
-before the app sees the URL. Later links in the same session arrive directly.
-
-The secure-storage adapter was exercised against a real device keystore on both
-platforms through a temporary dev screen (since removed), because app startup
-alone only ever reads an empty session:
-
-| Case | Android keystore | iOS Keychain |
-|---|---|---|
-| 3,733-byte session written and read back | Exact | Exact |
-| Overwrite with a much smaller value | Exact — no orphaned chunk stitched in | Exact |
-| `removeItem` then read | `null` | `null` |
-| 900 emoji (4-byte code points) | Exact — no code point split across a chunk | Exact |
-
-Chunking is only strictly required on Android, whose entries cap at 2,048
-bytes, but running the same path on both keeps one implementation rather than
-two.
-
-Not verified, and not claimable without the missing piece: a real confirmation
-or password-recovery link end to end. That needs a mailbox and a hosted
-redirect allow-list entry for `mintea://**`, which cannot be read or set from
-here.
-
-### 7.6 Account deletion
-
-`delete-account` revokes every Plaid Item at Plaid before deleting anything
-locally, and fails the whole operation if Plaid refuses for any reason other
-than "already gone" — a failed delete can be retried, a bank connection that
-outlives the account cannot be revoked at all.
-
-What deletion means depends on the household, and that decision is unit-tested
-in `tests/accountDeletion.test.mjs`:
-
-| Household | Outcome |
-|---|---|
-| Caller is the only member | Household deleted; everything cascades; Auth user removed |
-| Others remain, another owner exists | Caller leaves; the household's data stays |
-| Others remain, caller is the last owner | Refused — see below |
-
-The refusal is deliberate. Deleting would destroy records belonging to the
-remaining members, and promoting one of them in the caller's absence would grant
-write access they never agreed to. Neither is the app's decision to make. The
-state cannot arise today because there is no invite flow; when sharing ships it
-brings an ownership transfer, and the error message already points there.
-
-The cascade the sole-member path relies on is proven, not assumed: dropping a
-household leaves zero rows in all eleven scoped tables, and no Plaid access
-token outlives its Item.
-
-All three branches were then run for real — see §7.8.
-
-### 7.7 Not attempted
-
-Plaid Sandbox end to end; any OAuth institution; physical devices; EAS builds,
-signing, TestFlight or Play; Plaid Dashboard registration; the hosted Auth
-redirect allow-list; Edge Function source parity against what is deployed;
-Deno type-checking and `supabase db dump`, both of which need Docker or Deno —
-neither is installed on this Mac.
-
-The `plaid-link-token` change is deployed by CI on merge to `main`. It has not
-run against Plaid, and `PLAID_IOS_REDIRECT_URI` / `PLAID_ANDROID_PACKAGE_NAME`
-are not yet set as hosted function secrets.
-
-### 7.8 Live run against the hosted project — 2026-08-02
-
-Run with the owner's explicit go-ahead, using throwaway users created through
-the Auth Admin API (`email_confirm: true`, since hosted signup requires
-confirmation and there is no mailbox). Row counts were taken before and after:
-**2 households, 54 accounts, 2,691 transactions, 8 Plaid Items — identical at
-the end.** Every test user and household was removed; the service-role key was
-held in a 0600 file for the duration and deleted afterwards.
-
-**RLS, against the production database.** A signed-in brand-new user sees 1
-household, 0 accounts, 0 transactions, 0 Plaid Items and 0 rows of
-`plaid_item_secrets`, while the database holds 54 accounts and 2,691 real
-transactions. Reading another household by id, reading a known-real transaction
-by id, renaming the real household, and deleting all its transactions each
-affected nothing and returned `[]`; inserting into another household was
-refused with `42501 new row violates row-level security policy`. The PGlite
-test was right about the real thing.
-
-**Session storage, with a real session.** After signing in on the emulator, the
-keystore holds exactly `sb-…-auth-token` plus `.chunk.0` and `.chunk.1` — a real
-Supabase session needs two chunks, so chunking is genuinely exercised and not
-just unit-tested. Neither `SecureStore.xml` nor either AsyncStorage database
-contains a single `eyJ` or `refresh_token` string. The session survived a full
-`force-stop` and relaunch.
-
-**Password recovery, end to end.** A real recovery link was minted with
-`admin/generate_link`, its tokens delivered to the app as a native deep link;
-the app established the session and routed to the password form rather than the
-dashboard. Setting a new password worked: the old one is now refused with
-`invalid_credentials` and the new one is accepted.
-
-**Account deletion, all three branches, live.**
-
-| Case | Result |
-|---|---|
-| Sole member, deleted from the Settings UI | Household, profile, accounts, transactions, categories and the Auth user all gone; sign-in now `invalid_credentials` |
-| Last owner with a member present | Refused, with the ownership-transfer message |
-| Owner leaving when another owner remains | `left-household`; the other member kept the household and its data |
-| The remaining sole owner deletes | `household-deleted`; nothing left |
-
-**Two findings worth acting on.**
-
-1. **The deployed Plaid environment was production, not Sandbox** — link tokens
-   came back as `link-production-…`. Completing a Link flow against this backend
-   would connect a real bank and create a real, billable Item, so none was
-   attempted.
-
-   **Resolved in code.** The environment is now a property of the household
-   (`households.plaid_environment`) and is stamped onto each Item, so one
-   project serves both at once: flag a test household `sandbox` and run the
-   full Phase 3 matrix while real households keep syncing production. No
-   `PLAID_ENV`, and no second project. See the migration
-   `20260803001200_plaid_multi_env.sql`.
-
-   **One manual step is still required after this merges**, because every
-   household defaults to `production` and the E2E household is no exception:
-
-   ```sql
-   -- mintea-e2e@example.com
-   update households
-      set plaid_environment = 'sandbox'
-    where id = 'ead3e9e9-37c9-4f09-9415-3ca62484b233';
-   ```
-
-   Also set `PLAID_SECRET_SANDBOX` (`supabase secrets set`). Until both are
-   done, the emulator still issues `link-production-…` tokens and completing a
-   Link flow there would connect a real bank and create a real, billable Item.
-   Verify with the token prefix before running the matrix.
-2. **`mintea://**` really is missing from the hosted redirect allow-list.**
-   Asking for `redirect_to=mintea:///reset-password` silently fell back to the
-   website Site URL. A password-reset email today opens the web app, not the
-   mobile app, on a real device. `config.toml` already declares the entry; it
-   has to be added in the Dashboard.
-
-Also confirmed against the real Plaid API: the Android platform metadata is
-sent and Plaid validates it, answering `Android package name must be configured
-in the developer dashboard`. The code path is live and correct; only the
-Dashboard registration is missing. Web and iOS link tokens are issued normally.
-
-One thing to keep in mind when sharing ships: moving a user into another
-household leaves their original one behind with no members and no profile.
-Nothing in the product can do that today — it was set up by hand for this test,
-and the orphan was cleaned up — but an invite flow will need to dispose of it.
-
-### 7.9 Next
-
-Everything left needs a credential or an account that is the owner's to
-provide. None of it is blocked on code, and none of it is blocked on tooling
-any more.
-
-1. **An Apple Developer account**, for signing and therefore for an archive
-   build, TestFlight, and a physical-device run.
-2. **Point Plaid at Sandbox** (or use a separate project) before any Link
-   testing — the deployed environment is production; see §7.8.
-3. **An Expo account and EAS credentials**, then preview builds on both
-   platforms and a Play internal track.
-4. **Plaid Dashboard**: register `com.mintea.app` and the iOS redirect, set
-   `PLAID_ANDROID_PACKAGE_NAME` and `PLAID_IOS_REDIRECT_URI` as function
-   secrets, then run the Sandbox matrix. Plaid has already confirmed the
-   package name is the only thing missing (§7.8).
-5. **Hosted Auth redirect allow-list**: add `mintea://**`. Confirmed missing —
-   reset links currently land on the website instead of the app (§7.8).
-6. **A staging Supabase project**, so this kind of testing stops needing the
-   database that holds live financial data.
-7. Store metadata, privacy disclosures and review notes (Phase 6), once the
-   identifiers above are final.
-
-## 8. Official references
-
-- [Expo EAS Build](https://docs.expo.dev/build/introduction/)
-- [Expo app version management](https://docs.expo.dev/build-reference/app-versions/)
-- [Expo store submission](https://docs.expo.dev/deploy/submit-to-app-stores/)
-- [Supabase native mobile deep linking](https://supabase.com/docs/guides/auth/native-mobile-deep-linking)
-- [Supabase Auth with React Native](https://supabase.com/docs/guides/auth/quickstarts/react-native)
-- [Plaid Link for React Native](https://plaid.com/docs/link/react-native/)
-- [Plaid Link for Android](https://plaid.com/docs/link/android/)
-- [Plaid Link for iOS](https://plaid.com/docs/link/ios/)
-- [Apple App Privacy Details](https://developer.apple.com/app-store/app-privacy-details/)
-- [Google Play Data safety](https://support.google.com/googleplay/android-developer/answer/10787469)
+On iOS, enable device lock, open **Receipts → Choose a file** and send the app
+to the background with Files still open. After unlocking, verify that the
+picker resumes or cancels cleanly. Open a bank CSV in the same process.
+This checks a possible missed dismissal callback when iOS removes a modal
+presenter. The interruption still needs a physical device test.

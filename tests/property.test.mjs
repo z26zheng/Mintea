@@ -3,12 +3,58 @@ import test from 'node:test';
 
 import {
   equityGain,
+  firstInvalidAddressField,
   interpolateValuationHistory,
   isValuationStale,
+  parsePropertyMeasurement,
   propertyAddress,
+  validUsPropertyAddress,
 } from '../packages/core/src/domain/property.ts';
 
 const TODAY = new Date('2026-07-27T12:00:00Z');
+
+test('property history uses household days even when the device skipped a calendar date', () => {
+  const original = process.env.TZ;
+  try {
+    process.env.TZ = 'Pacific/Apia';
+    const points = interpolateValuationHistory({
+      purchasePriceCents: 10_000, purchaseDate: '2011-12-30', currentValueCents: 40_000, todayIso: '2012-01-03',
+    });
+    assert.deepEqual(points, [
+      { date: '2011-12-30', balanceCents: 10_000 },
+      { date: '2012-01-01', balanceCents: 20_000 },
+      { date: '2012-01-03', balanceCents: 40_000 },
+    ]);
+    assert.deepEqual(interpolateValuationHistory({
+      purchasePriceCents: 10_000, purchaseDate: '2011-12-31', currentValueCents: 40_000, todayIso: '2011-12-30',
+    }), []);
+  } finally {
+    if (original === undefined) delete process.env.TZ;
+    else process.env.TZ = original;
+  }
+});
+
+test('manual property entry supports US state and ZIP codes without a lookup', () => {
+  const address = { line: '123 Example St', city: 'Austin', state: 'tx', postalCode: '78701-4444' };
+  assert.equal(validUsPropertyAddress(address), true);
+  assert.equal(firstInvalidAddressField(address), null);
+  assert.equal(firstInvalidAddressField({ ...address, state: 'FF', postalCode: '123' }), 'state');
+  for (const patch of [{ line: '' }, { postalCode: '7870' }, { city: ' ' }, { state: 'XX' }]) {
+    assert.equal(validUsPropertyAddress({ ...address, ...patch }), false);
+    assert.equal(firstInvalidAddressField({ ...address, ...patch }), Object.keys(patch)[0]);
+  }
+});
+
+test('optional measurements distinguish blank, zero, malformed and positive values', () => {
+  assert.equal(parsePropertyMeasurement(' '), undefined);
+  assert.equal(parsePropertyMeasurement('0'), 0);
+  assert.equal(parsePropertyMeasurement('1.5'), 1.5);
+  assert.equal(parsePropertyMeasurement('1.51'), null);
+  assert.equal(parsePropertyMeasurement('1e3'), null);
+  assert.equal(parsePropertyMeasurement('1.5', true), null);
+  assert.equal(parsePropertyMeasurement('0', true), null);
+  assert.equal(parsePropertyMeasurement('2000', true), 2000);
+});
 
 test('anchors the curve to the purchase and the current value', () => {
   const points = interpolateValuationHistory({

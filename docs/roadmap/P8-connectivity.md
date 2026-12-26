@@ -2,56 +2,787 @@
 
 # P8 — Connectivity and specialty integrations
 
-Status: not started.
+The current integration uses Plaid. Its transaction sync stages a full set of
+changes before committing the cursor. Newly discovered accounts start private.
+A pending charge that posts retains applicable user edits. Local fixtures
+exercise interrupted pages, retries and concurrent refreshes. Validate provider
+behavior and Link return paths against Sandbox separately.
 
-Scope:
+## Returning from bank sign-in
 
-- **Planned** — a second aggregation provider, MX; scoped as P8.1 below
-- **Planned** — Apple Card
-- **Planned** — vehicle valuation
-- **Planned** — bill sync
+In a configured web Sandbox build, a bank can return to the same tab
+to finish the original connection. A duplicate return, another sign-in
+or an expired attempt leads to **Review bank connections**. The user
+can check for a saved connection before opening Link again. Browser
+history is cleared of return parameters before the app router starts.
 
-The direct integrations should follow measured demand. The second provider has
-a stricter gate, described first.
+The cold and expired web return in PR #126 checks connection status in
+the current login and household. While it checks, **Review bank
+connections** is disabled. A current `none` result offers **Import
+statements** and opens plain `/import` with no account selected. Pending,
+uncertain, legacy or unavailable results lead to **Review bank
+connections**. A stale reply from a different login, household or Link
+attempt cannot enable import. Verify this flow together with saved
+authorization recovery after integrating the return change.
+[Scoped web return](https://github.com/z26zheng/Mintea/pull/126)
+
+If sign-in stops or its result is unclear, choose **Check bank connections**
+under **Settings → Banks → Bank connections**. Check both the latest
+attempt and the saved list. A bank can appear later. A clear check means
+Mintea found no outstanding evidence at that moment. It cannot rule out
+a late reply. **Continue to connect a different bank** permits a single
+new attempt for a different institution. A new attempt or a change of
+sign-in invalidates the earlier review.
+
+**Can’t find your bank?** also works before opening Plaid. Statement
+import is free. Reuse an account in the statement’s currency and check
+possible duplicates before approving rows. [SimpleFIN Bridge](#preview-through-simplefin-bridge)
+is available only to readers with access to that separate service and an
+enabled Mintea integration. Institution and account-type availability can
+vary between services.
+
+On web, iOS and Android, known Plaid exit errors distinguish a rejected bank
+sign-in or verification, a temporary outage and an unsupported connection.
+Check credentials directly with your bank, then retry inside Plaid. An exit
+without an explicit error returns to the previous screen. Use **Can’t find
+your bank?** when you could not find a match in Link.
+
+During **Reconnect**, an outage keeps **Reconnect** first and offers free
+statement import as another way to keep Activity current. An unsupported
+connection offers statement import first. From a verified bank or card
+account, Mintea suggests that account for the statement. From **Bank
+connections**, choose the matching account yourself.
+
+If a saved connection has no bank name, expand its row in **Bank
+connections**. The owner can see the linked accounts Mintea can verify,
+including their type and last four digits when available. Open an
+account from that list to check it before reconnecting or disconnecting.
+If the account list is unavailable, check it again before relying on it.
+
+In **Settings → Banks → Bank connections**, the general **Import statements**
+shortcut can open an unselected importer if the saved list is unavailable,
+the current household is verified and Mintea has no outstanding exchange to
+review. An interrupted exchange still calls for checking the latest status
+and the saved list before importing the same account.
+
+When a saved connection is marked unsupported with `ITEM_NOT_SUPPORTED` or
+`INSTITUTION_NO_LONGER_SUPPORTED`, its owner can reach import from the account
+or the bank in Settings. From account details, the importer offers that
+account once by name. Check the name and currency before choosing it. A
+mismatch with the file hides the suggestion. An expired session or changed
+access clears it. Starting from the general bank list leaves the destination
+open for selection. Confirm the destination and review the proposed transactions.
+Mintea keeps the connection and its history. A Family member can see when
+updates stop on a shared account. Only the connection owner sees the diagnostic
+and can manage the connection.
+
+**Account setup pending** means Mintea has the bank connection and is
+waiting for one or more accounts. Open **Settings → Banks → Refresh banks**.
+This can happen when a balance is missing. It is separate from waiting
+for transaction history. A request to renew access takes priority when
+the bank requires one.
+
+A permanent rejection during initial account setup or a reconnect can
+also lead to this option. Mintea checks the owner and saved connection
+version before recording the rejection. A reconnect response for a
+different bank cannot establish the cause. When consent is revoked, a
+delayed error or a sign-in webhook cannot restore access. Mintea must
+verify the reconnected bank. Before importing any account, setup checks
+that the saved connection still matches the version read before asking
+the bank. If it changed, refresh again. A new, complete response clears
+only a setup-specific rejection. Review any other problem separately.
+
+Transaction and balance refreshes can have different results. With
+[balance coverage protection](../../supabase/migrations/20261225134000_retain_plaid_balance_coverage_loss.sql),
+a successful transaction download leaves any outstanding balance warning
+in place. Check the latest balance with your bank. Statement imports can
+fill gaps in activity but leave balances unchanged. A complete, current
+balance update clears only the warning for
+the endpoint that supplied the update. An older response, an empty or
+partial observation, or a replay cannot clear a newer warning.
+A rejected balance request never changes a balance or creates a snapshot.
+Repairing access also retires every outstanding balance request. An
+earlier reply cannot write to the ledger after a new refresh begins.
+Open **Review bank connection** from the account for the affected bank.
+If consent is expiring or expired, use **Reconnect** for transaction
+access. Continue checking balances at your bank until a complete update.
+
+An account missing from an incoming transaction can require another
+account lookup. If that lookup fails, Mintea leaves the transaction
+cursor unchanged and shows both the missed activity and the balance
+limitation. The next refresh can retry the same activity.
+
+The iOS build can claim a separate bank return path. A fresh launch
+after the system terminated the app opens connection review. Android
+uses its registered app package. Keep release checks open for hosted
+association, Plaid registration, real Sandbox handoff and signed devices.
+Production web OAuth remains outside this test flow.
+[Setup and test matrix](../RELEASE.md#bank-connection-returns)
+
+## Finish a saved authorization
+
+1. Open **Bank connections** and choose **Check bank connections**. Check
+   the saved list before opening Link again.
+2. After a pending result and a verified saved list, choose **Review saved
+   authorization** if it appears. Mintea shows when the authorization was
+   staged and explains that it could not verify which bank it was. The
+   preview expires shortly. Continue only if you recognize the attempt
+   and the saved list has no matching connection.
+3. Choose **Finish saved authorization**. Verify the connection in the
+   list, then use **Refresh banks** to import available accounts and
+   activity. If the confirmation reply is lost, choose **Check bank
+   connections** to find the saved Item before trying again.
+
+Recovery requires one eligible authorization staged within the last 24
+hours and the original live login, household, membership and Plaid
+environment. The current role must allow account changes, and the session
+must satisfy the household's MFA policy.
+An active exchange, ambiguous attempt, held grant, removal fence or
+stale review can block attachment. Confirmation saves the local connection.
+Only the separate refresh imports accounts and activity.
+
+An older request can remain uncertain even if it was marked closed. If
+Mintea has no record of the bank's decision, the request stays under
+review. Waiting or signing out cannot clear it. An authorized operator
+can reconcile the outcome with provider evidence, including when the
+original login has expired. This review never reconnects the bank.
+[Release checks](../RELEASE.md#saved-bank-authorization-checks)
+
+## Posted purchase evidence
+
+A committed bank sync can keep one latest observation for each posting,
+linked to its item, account and original bank identifiers. Mintea stores
+this evidence separately from the editable ledger. Existing transactions
+receive no guessed observations during the upgrade. A replayed add cannot
+replace a confirmed value. Ambiguous evidence blocks comparison.
+
+A private owner can [review and restore one field](P1-smart-transactions.md#reviewing-bank-values).
+The server checks the saved revision and observation revision again after
+locking the relevant records. A different posting or a competing restore
+invalidates the review. Verify both fields separately, then run a later
+bank update to check that restored fields follow the bank again.
+
+## Pending and posted activity
+
+When an older pending charge has a revision later than its creation time, the
+upgrade preserves its saved category and review state when the charge posts.
+Both a bank refresh and a person could have advanced that revision. If the
+category matters, check it against the final posting. Category suggestions
+use separate evidence from explicit corrections on posted purchases. A
+populated upgrade fixture checks that three matching bank-updated charges keep
+their earlier categories without creating a suggestion. Three new owner
+corrections on those purchases then produce a suggestion.
+
+Plaid transfers and credit card payments use stable system category keys
+when present, including after someone renames the category. Ordinary name
+matches must be unique. The transaction writer preserves applicable user
+category choices and explicit clears during pending-to-posted updates.
+
+## Choose how to add an account
+
+**Accounts → Add account** puts manual entry, statement import and a bank
+connection together. The bank review opens the selected connection.
+Verify the institution and account before reconnecting or removing it.
+Starting from a manual account does not require a bank login. On phones,
+the import, export and archive headers stay visible over long reviews.
+
+## Review a bank statement
+
+Open **Import transactions** from Activity, then choose **Choose
+statement file** on web, iOS or Android. On narrow phones the import
+action is under **Actions**.
+Mintea’s file import is free. Choose a CSV export, an OFX, QFX or
+QuickBooks Web Connect (`.qbo`) bank or card statement, or a CAMT.053
+bank statement. The account picker shows only destinations that match
+the file’s account type and currency. If the list is empty, choose
+**Add manual account** or select another file.
+
+When the file identifies a supported account type and currency, the
+account form starts with those details. Select **Review type and currency**
+to check them. **Use statement details** corrects an incompatible choice
+and keeps the name and balance you entered. Use the amount owed for
+a card debt or select **Credit balance** for a card in credit. The
+suggestion stays in memory for the current sign-in, household and
+access level. The account form URL contains no statement details. If the
+form is reopened without a current suggestion, reopen the statement in
+Import before adding the account.
+
+After saving, choose the new account in Import. A changed account needs
+a fresh selection. Confirm the source and destination, then choose
+**Preview import**. Confirmation includes every row
+marked new. For each possible match, decide whether it represents a separate
+purchase. A pending match must wait. Cancel and choose a smaller export to
+leave out a new transaction. Importing adds activity and leaves balances as
+recorded.
+
+The OFX reader skips well-formed XML comments. Text resembling a bank
+transaction inside a comment never becomes an entry.
+QBO uses the same OFX reader and duplicate checks as QFX. Opening the same
+statement again with a different extension still checks for matches.
+These files read posted debits and credits, validate transaction identifiers
+within the file and mask account identifiers. Use CSV or a corrected export
+if the file contains multiple accounts, unsupported records, malformed data
+or ambiguous corrections. Keep the same review open after an interrupted
+submission and choose **Check for imported rows**. The reviewed destination,
+reader and request ID bind the preview to the confirmation. A renamed
+account, changed readers or a different file calls for a fresh review.
+A statement and a provider can disagree on the posting day. On a manual
+account, Mintea offers a review when the dates are one day apart, the
+signed amount and currency match, and the payee words agree even if the
+punctuation differs. Check the reference number before keeping both.
+
+For manual OFX, QFX and QBO imports, one posted purchase can explain only
+one line. Mintea checks matching amounts on the same day first. If a bank
+file has two identical coffee purchases on the next day and Activity has
+one matching purchase, only one line is a possible match. Check the other
+line under new purchases. Preview again if a prior review has changed.
+A confirmed receipt still identifies rows you already imported.
+
+If two stores charged you the same amount on Monday and one of those
+charges appears on Tuesday’s statement, the Monday match can move to
+an equally good alternative. This keeps both charges available for review.
+Mintea keeps the stronger same-day match when the two differ in quality.
+[Statement import contract](../../supabase/migrations/20261224120000_bind_reviewed_bank_statement_imports.sql) · [Matching rules](../../supabase/migrations/20261225161000_reassign_manual_statement_matches.sql)
+
+### Apple Card monthly CSV
+
+The development build accepts a monthly export from Wallet. On iPhone,
+open Apple Card, tap **Card Balance**, choose a statement and select
+**Export Transactions → CSV**. In Mintea, open **Import transactions**
+and choose the file. Repeat for each month you want to add. Automatic
+Wallet sync is still open.
+
+- Choose your own USD credit card, manual or linked. If you need to create
+  one, choose **Add manual account**. Check whether family members can
+  see that card. Changing the account or its visibility needs a fresh review.
+- Compare the purchase, refund and payment totals for the whole file.
+  Mintea posts on the clearing date. Purchases appear as money out.
+  Refunds and credits reduce spending. You can change their category in
+  Activity to match the original purchase. Payments count as transfers
+  even without a matching bank withdrawal. The account balance stays unchanged.
+- Under **Choose rows to preview**, uncheck entries you want to leave out.
+  Compare **Kept** and **Skipped** before previewing. A skipped entry stays
+  out of both matching and import. After a save attempt, the selection
+  and destination are locked to that request. If the reply is missing,
+  choose **Check for imported rows** and review Activity before starting
+  a new import.
+- Preview the rows and check possible duplicates. The data sent for
+  matching includes the transaction and clearing dates, description
+  and signed amount, plus a marker for payments. A Friday purchase that clears Monday can match
+  a Friday entry or bank authorization. The unused
+  merchant, category and optional **Purchased By** columns stay out of
+  Mintea. Check descriptions for any names or numbers you want to omit.
+- Refresh linked cards first. Skip rows the bank can still send, including
+  refunds and payments. A later sync can add a second copy. Use this
+  option for history outside the dates your bank supplies.
+- If a withdrawal also appears in Activity, link it to the payment to
+  keep both sides out of spending and income. Mintea leaves the choice
+  of withdrawal to you.
+- If you moved the Credit Card Payment category out of a transfer group
+  or Refunds & credits out of an expense group, return it to the right
+  type in Categories. You can also reopen the file and skip those rows.
+  A failed category check leaves the entire import unsaved.
+
+The [Wallet import](../../supabase/migrations/20261226002000_classify_wallet_card_payments.sql)
+uses the statement type to classify each credit. The description alone
+cannot make a refund into a payment. Check the bank category before
+hiding a duplicate. Reports use the category of the entry that stays visible.
+
+The [reader](../../packages/core/src/domain/appleCardStatement.ts)
+checks both dates, the USD amount, the type and its sign. Unexpected
+types and invalid amounts stop the review. The
+[database](../../supabase/migrations/20261225231000_review_apple_card_statements.sql)
+checks the owner, card type and currency again. It checks nearby posting
+dates when the amount and payee agree. One bank posting can explain
+one occurrence, and pending holds stay out of the approved set. Repeating
+a saved request reuses the original receipt. A newly selected file starts
+its own review.
+
+### CAMT.053 bank files
+
+Choose a UTF-8 `.xml` or `.camt` export in version `camt.053.001.08`
+or `camt.053.001.10`. Use one complete page of booked transactions
+from a single bank account. Choose a checking or savings account in the
+statement currency. Export CSV instead for batch payments, reversals,
+unposted entries, multiple currencies or labels available only in
+remittance notes. Mintea checks supplied entry counts, sums and a
+single pair of opening and closing booked balances.
+
+Parsing stays on the device. Check each description before you preview.
+Mintea prefers the counterparty name and can fall back to the bank’s
+transaction or entry text. Preview sends the displayed label, date and
+signed amount to Mintea. Other notes, the file and its name, structured
+account identifiers and bank reference fields stay out of the request.
+
+For both linked and manual accounts, check **Possible matches** before
+including a second purchase with the same payee, amount and date. A
+single existing posting can explain only one statement row. Mintea can
+also suggest a match when posting dates differ by a day. Only a receipt
+from this review confirms a row was already saved. Importing activity
+leaves recorded balances unchanged.
+[CAMT parser](../../packages/core/src/domain/camtStatement.ts) · [Review rules](../../supabase/migrations/20261225080000_review_camt_bank_statement_imports.sql)
+
+## Preview through SimpleFIN Bridge
+
+SimpleFIN Bridge is a separate service for existing subscribers. SimpleFIN
+handles its subscription and institution coverage. Mintea starts with Bridge
+disabled. An approved pilot allows one Mintea reader. Access for all eligible
+household owners and members requires a separate rollout setting.
+[Operator setup and rollback](../RELEASE.md#simplefin-rollout-and-rollback)
+
+The default iOS and Android builds offer **Import → Manage SimpleFIN connection**
+to check or forget saved access. Setup and new previews require platform
+review, `MINTEA_NATIVE_SIMPLEFIN=true` in that build, and server approval.
+Web setup follows the server policy. Free statement imports remain available
+on all three platforms.
+
+When Plaid finds no eligible accounts or cannot support the requested
+products, the recovery panel offers **Import statements** first. Check for
+an existing account before adding another. New users can choose **Add
+manual account**. People reconnecting an account can choose **Record
+activity**. These actions leave the saved bank connection unchanged.
+An unconfirmed bank setup still needs to be checked first.
+
+Where setup is supported, **Settings → Banks → Can’t find your bank?**
+and the help below Plaid Link explain the separate paid Bridge subscription.
+Choose **Check SimpleFIN access** to check availability for your Mintea
+household. Setup and transaction previews still require separate actions.
+On native builds with setup disabled, the bank settings offer **Manage
+SimpleFIN connection** for existing access. Free file imports work on both
+builds. Close Import to return to the bank setup screen.
+
+With approved test access, open **Import → Open SimpleFIN**. Import enables
+setup and previews once it verifies that you own an active, visible manual
+bank or credit card account in the current household. The SimpleFIN API
+checks the current session, household membership and rollout before setup
+or previews. Import checks the destination before you review and save rows.
+Check the listed destination currencies before using the hourly preview.
+If a currency is missing, choose **Add manual destination account**, then
+return to Import and open SimpleFIN again. This step uses the accounts in
+Mintea. It does not contact the bank to check which currencies it supports.
+Use a compatible statement file for an existing linked account.
+
+Enter the one-time Bridge setup token and choose **Connect SimpleFIN**. Mintea keeps
+the resulting read-only access encrypted on the server for the connection owner.
+
+Choose **Preview transactions** to see balances and posted activity from
+today and the prior 29 dates in your household’s reporting time zone. A
+reserved attempt uses the hourly refresh even if interrupted. The preview
+does not write transactions or balances. Pending transactions and unsupported
+currencies are skipped, and provider warnings may indicate incomplete history.
+Choose one source with posted rows and select its existing manual account in
+the same supported currency. If that bank or card account is missing from
+Mintea, choose **Add a manual account** from its preview card. Enter the
+account type, name, opening balance and who can see it. The currency comes from
+the preview. Cancel to return to the same preview, or save and continue to
+transaction review with the new destination. This uses the preview you already
+requested. If the account list refreshes before the save finishes,
+Mintea checks the original request and the details you entered before
+showing the preview again. The account change must be limited to that
+one addition. Switching tabs, leaving Import or changing sign-ins clears
+the preview. Check Accounts for an interrupted save before creating a
+second account.
+
+For a source with more than 20,000 posted rows,
+use a shorter statement file or choose another eligible account from the same
+preview. Only confirmed rows are imported. Recorded balances stay as entered,
+and Family members with access to a shared destination can see its saved rows.
+
+Before importing, Mintea compares the selected rows with posted activity
+in your other active, visible bank and credit card accounts. A possible match
+has the same posting date, currency, signed amount and bank description
+after masking long numeric references on both entries. Separate transactions
+can have the same description after masking, so check the source and destination.
+Open an account under **Possible matches in your other accounts** to review
+the selected statement rows that match. Each row shows its line number,
+posting date, description with account references masked, and signed amount
+with currency. Use **Next** to review additional rows or accounts. Verify the
+destination, then separately confirm whether to import your selected rows.
+Changing your selection requires a fresh check. If the check fails or the
+matches change, review again. No import starts from the failed check.
+
+This comparison uses the accounts you own and checks up to 10,000 entries
+in the selected date span. It runs again just before saving. Activity in
+another account can change during the save. The destination’s own duplicate
+checks still apply when Mintea writes the rows.
+
+After submitting one account, selecting another source from the same
+preview for that destination requires an extra confirmation before review.
+Check Activity if the first submission lost its reply. Returning to the
+first source alone does not trigger a conflict. The warning uses only the
+open preview and clears with it.
+
+Mintea waits up to 15 seconds for each connection request. Use **Check
+connection** after an interrupted setup or an uncertain Forget result. If
+setup is still pending, wait a minute and check again. If setup remains
+unconfirmed, check access in SimpleFIN and revoke any authorization from
+that attempt. Another status check cannot settle an expired request.
+On builds that support setup, confirm that you checked the provider before
+entering a new one-time token. The default mobile builds show the recovery
+instructions and keep file import available.
+
+After an interrupted preview, check the connection for the remaining
+wait. Leaving Import, switching browser windows, hiding the tab, changing
+reader or household, or sending the app to the background clears the preview.
+An account access check that covers the review also clears it. If you already
+submitted an import and the preview cleared, check Activity before trying again.
+
+Choose **Forget SimpleFIN connection**, then **Forget connection**, to remove
+Mintea’s saved credential. This is available to the verified connection owner
+while the feature is disabled or no destination qualifies. Revoke access
+separately in SimpleFIN. Imported transactions remain in the destination.
+Refresh and import each require action in Mintea.
+[Bridge developer guide](https://beta-bridge.simplefin.org/info/developers) · [SimpleFIN protocol](https://www.simplefin.org/protocol.html)
+
+Verify setup, timeouts, interrupted requests, the hourly wait and revocation
+with a simulated Bridge and fictional accounts before enabling the integration.
+Check the exact signed builds and test file-picker retries on physical devices.
+[Operator checks](../RELEASE.md#simplefin-operator-checks) · [Candidate evidence](../PRODUCT_REVIEW.md#current-release-candidate)
+
+## Multi-account statement import
+
+Choose a UTF-8 file with a header row, up to 10 MiB. Web, iOS and Android
+reject unreadable text before showing the preview. Android also accepts a
+CSV offered by its file provider as generic data and checks the filename,
+size and decoded text before use. Re-export the file as UTF-8 if the
+original uses a different encoding. Comma, semicolon and tab separators
+work with statements, holdings and dated balances.
+
+Amounts can use spaces to group thousands, including nonbreaking and
+narrow nonbreaking spaces. Keep the same spacing throughout each amount
+and use groups of three digits, as in `1 234 567,89`. Review the decimal
+convention before importing. Mintea skips inconsistent groups.
+
+An unused zero debit or credit does not choose the decimal format. Use
+whole cents for statement transactions. A two-digit year that would put a
+charge in a future year is skipped until you supply all four digits.
+
+Choose **Import** in Activity or **Import CSV** on the first account
+screen. Searching for Monarch Money, Rocket Money or Mint CSV also opens
+the importer. Once Activity verifies the account list, you can choose a
+file before adding an eligible ledger, including when the existing list
+contains only properties, hidden ledgers or unsupported currencies.
+Use **Add manual account** in the destination card. Canceling the editor
+keeps the current destination.
+
+Saving one new manual account refreshes access. If the reader, household,
+membership and existing account permissions still match, the same screen
+recovers the file, format choices, source and checklist from memory. Choose
+a destination and preview again. No prior posting approval is reused. Leaving
+Import or switching readers clears the file.
+
+Inspect the detected source accounts one at a time. Map each to its destination. Confirm
+the delimiter, decimal convention, dates and debit or credit direction.
+Preview again for each source. The review leaves the other accounts out
+and flags currency mismatches. Repeat an import to check duplicate handling
+before accepting any additional entries.
+
+Account and card numbers are masked in the review. An account identifier
+or name takes priority over an optional card column. A row without a card
+can still belong to an identified account. If a name points to conflicting
+cards and there is no reliable account ID, choose a distinguishing source
+column or separate the file. Card endings, credit limits and available
+balances must never supply transaction amounts.
+
+Check **Numbers in descriptions** before previewing. Mintea looks for
+possible account and reference numbers in both displayed and original
+bank text. **Skip flagged rows** omits those entries from the duplicate
+check and import. **Keep full text** sends their original descriptions to
+Mintea during Preview. Anyone with access to the account can see those
+numbers after import. To remove a number and keep the transaction, edit
+a copy of the file first. Review a changed source or destination again.
+
+For a Mintea transaction export, keep the original ledger columns. The
+preview skips split allocations and checks the signed `Ledger amount`
+against the source amount. A missing parent reference cannot make a blank
+ledger amount count as a new purchase. Conflicting amounts, contradictory
+split labels and repeated transaction IDs within the selected account need
+review. A `Linked transfer` hint prompts a manual check. The CSV cannot
+reconstruct the private side of a transfer or restore the original links.
+
+A file with one fully identified source selects that source automatically.
+Use the account and date controls to review Mint-style debit/credit exports
+and signed exports. A currency named in an amount header, such as Apple Card’s
+`Amount (USD)`, must agree with the destination and any row currency. If a CSV
+includes an original bank description, such as Monarch’s `Original Statement`,
+Mintea uses it to recognize a charge when its display name changed. Rows that
+use an amount column with an unrecognized currency label are skipped.
+If several columns are labeled as the row currency, keep the verified one
+in the source file before importing. Date and decimal suggestions use only
+otherwise readable transactions that match the selected destination currency.
+An out-of-currency transaction or a statement subtotal can leave the date
+order ambiguous, in which case choose the order before previewing.
+If a file provides both transaction and clearing dates, check the mapped
+date against the dates in the destination account before importing.
+
+For Monarch-style exports, a blank merchant can fall back to the original
+statement text. Detailed Rocket Money-style headers can preserve the custom
+or regular merchant name alongside the bank description and use the mapped
+`Date`. Confirm the amount signs against a purchase and a refund before
+previewing. Money in, money out and net totals are available once the format
+is confirmed. Identical source names or account endings at different
+institutions require a distinguishing source column or separate files.
+
+When a detailed Rocket Money export uses the account number, name and
+institution together, Mintea excludes rows with missing details even if
+there is just one complete source. The review shows how many were excluded
+and where to look in the file. Re-export or verify missing details before
+correcting the source. Two accounts with identical details need a distinct
+account ID or separate exports.
+
+Mintea skips explicitly pending, voided, and unfamiliar posting statuses.
+The importer recognizes Status, Transaction Status, Posting Status, Pending
+and Is Pending. Duplicate status or pending columns require review in the
+source file before importing.
+These rows stay out of date and decimal format detection. Transfer categories
+appear as review cues. Review and link transfer pairs in Activity after
+importing the relevant accounts. Notes, tags and report exclusions stay in
+the source file. Importing a statement does not recalculate a manual balance.
+
+An amount header such as `Amount CAD`, `EUR Amount` or `Amount (€)` must
+agree with the destination, row currency and cell symbol. A dollar sign alone
+cannot distinguish USD from CAD. Mintea checks the active debit or credit
+column and rejects incompatible currencies without converting amounts.
+`Is Hidden` and `Hidden` both preserve the flag. Conflicting duplicate columns
+for identity, visibility, split or transfer evidence need correction first.
+
+### Keep matching categories
+
+After previewing, select the matching labels to keep on newly imported
+rows. A label must identify one eligible income or expense category in the
+current household. Transfer candidates, split parents, special categories
+and ambiguous labels receive no suggestion. A purchase and its refund
+can share a category. Skipping a match leaves that row uncategorized.
+All new entries still need review. Existing entries are left as they were.
+
+[Reviewed category assignments](../../supabase/migrations/20261221051000_review_csv_import_categories.sql)
+use the existing matcher and commit with the selected rows. A stale category
+or destination requires another review. The [active household check](../../supabase/migrations/20261221052000_scope_csv_imports_to_active_household.sql)
+also covers older clients. A retained membership cannot authorize an import
+after the reader has switched households.
+
+Close, Escape and Back offer to keep or discard a mapping or unfinished
+review. The prompt also appears when another mapped source has an
+unfinished review. **Change source account** also asks before clearing
+the current source’s row, category, or description choices. **Keep editing**
+returns to that review. **Discard changes** opens the new source for a
+fresh preview. Mintea keeps each source’s format and destination, and the
+checklist keeps completed results. Picking a file or source alone leaves
+the draft clean. A completed receipt with no other unfinished source can
+close directly. Mintea holds the file and draft in memory.
+
+### Reconcile the result
+
+Local synthetic export fixtures cover a purchase and refund, missing
+merchant names, duplicate source labels across different institutions, and
+pending rows with a different date format. The import database tests verify
+that an original bank description still finds an existing charge after its
+merchant name changed.
+
+For a file with multiple sources, the migration checklist keeps the destination
+and result of each review visible until you close Import or open another file.
+A source with only exact matches can be complete without writing transactions.
+Skipped lines and unresolved possible matches stay visible for review. Preview
+and commit each source separately. After importing, use **Preview again** to
+recheck unresolved possible matches or unconfirmed results. If two sources
+map to one destination, confirm that choice before previewing the second
+source. Mintea rechecks the account and household before preview and import.
+
+The **Awaiting bank posting** tab shows CSV rows that could correspond to
+pending bank activity. Import the other rows while those holds are pending,
+then preview the same source again after the bank posts them. On a linked
+account, a hold removed by the bank stays eligible for matching for seven days
+after the removal, since the posted charge can arrive in a later update.
+Mintea shows when to preview again. A user-deleted hold does not start a wait,
+and disconnecting releases the wait on accounts you keep. A posted exact
+match counts as covered. If the bank changed the ledger since the preview,
+review the updated result before accepting any rows. Apply migrations
+`20261221020400` and `20261221020500` before deploying these clients.
+
+The preview also flags a same-day, same-amount entry from a manual or
+statement source when the description differs. Include the CSV line only
+after checking that it is another purchase. Exact matches still count
+occurrences so a file can contain legitimate repeated purchases.
+
+With the [purchase date check](../../supabase/migrations/20261224040000_match_posted_csv_authorizations.sql),
+a posted bank charge can also appear in **Possible matches** when the
+statement uses the bank’s authorization date. The original description
+and signed amount must match. The posting date may fall outside the file.
+Exact matches and pending holds take priority. A bank entry can account
+for only one row in a preview. A possible match stays out unless the
+reader chooses **Include as a separate transaction**.
+
+If an import reply is missing, choose **Check for imported rows**.
+This previews the same file and reports how many selected rows have an
+exact match now. Another client may have recorded those purchases.
+Inspect Activity before including anything again. A stalled preview or
+destination check offers **Retry preview**. Either check preserves the
+original column mapping and number format while the form is open. Review
+categories and possible matches again before approving a new import.
+
+### Review late bank postings
+
+If a bank posts an entry after you import a file, open **Import
+transactions → Review transaction overlaps** and select **Review
+overlaps**. Choose an account you own and a date range of up to 93
+days. Mintea compares posted debits with the same original description and
+amount. It looks for the same day, a matching bank authorization date, or a
+bank posting within seven days. A matching authorization can fall outside the
+selected range. A competing purchase outside the range can also make the
+pair ambiguous and keep it out of review. Older imports without recorded
+provenance appear as other ledger entries.
+
+For a linked credit card, the review also checks positive credits and
+refunds. It needs one bank posting and one nonbank entry with the same
+currency, amount and a specific matching original description. A card
+payment needs a bank classification for a credit card payment and a
+recognized memo on each side. For example, Wallet’s **PAYMENT** can
+match a bank’s **CARD PAYMENT**. The two dates must be within one day or
+the bank authorization must match the date of the other entry. Mintea
+leaves linked transfers, pending transactions and split entries alone.
+Two plausible matches can prevent a suggestion even when one lies
+outside the chosen dates.
+
+Compare the source, dates and details before choosing an extra entry to hide.
+A bank posting stays visible. The hidden entry keeps its edits and
+attachments and can be restored from Activity → Hidden. Undo is also
+available in the review after a confirmed hide. The server rechecks both
+entries, the candidate pair and who can see the account at confirmation.
+If sharing or Family membership changes, review the entries again.
+Both Hide and Undo check who can see the account. Apply migrations
+`20261221026000`, `20261221026010` and `20261221038010` for debit review.
+Apply the [credit extension](../../supabase/migrations/20261226000500_review_late_card_credits.sql)
+in migration order before testing refunds and payments. Older versions
+keep their original purchase-only review.
+
+A local database test found a December 3 authorization from a December 18–21
+posting review. Hiding and undoing the extra entry preserved the bank posting
+and restored the review pair. After a competing charge appeared, the server
+withheld the pair and rejected a stale hide confirmation.
+
+## Cancel an export during verification
+
+Choose **Cancel CSV export** or **Cancel archive export** while Mintea checks
+the preview one last time. Canceling keeps the preview for another attempt.
+The control is available until the browser download starts or the system
+share sheet opens. After handoff, use the browser or system controls.
+[CSV export](P2-reports.md#csv-export) · [Portable JSON archive](P2-reports.md#portable-json-archive)
+
+## Review a bank correction
+
+An incomplete or failed batch leaves the previous cursor available for
+retry. An ordinary bank removal takes the posted entry out of Activity.
+A repost can recover the original transaction, notes, tags and splits.
+A user deletion stays in effect.
+
+A currency correction on a split or a bank change that breaks a transfer
+match pauses the batch. In **Settings → Banks → Bank activity reviews**,
+the connection owner sees when the review opened and can compare the
+saved amount and date with the bank's correction or removal. Approval
+covers the reviewed revision and can be withdrawn before refresh.
+A split's old allocations stay in their original currency outside
+current spending. If the earlier amount and currency return, the owner
+can restore the original split.
+
+If the bank removes one side of a matched transfer, the next refresh after
+approval unlinks the pair and flags any remaining entry for review. That
+leg can count as income or spending. The original bank entry can restore the
+match automatically when it reposts with the same provider ID, date,
+amount and currency and both original rows and accounts still qualify.
+**Open current transaction** opens the returned entry when available.
+The review shows **Transfer restored** for an automatically restored pair
+and **Entry returned** when the original is back separately and needs review.
+
+The paged review API is in `20261221012600`. Apply the budget correction
+before the current bank transfer removal contract.
+[Budget correction](../../supabase/migrations/20261221056000_reconcile_budget_split_adjustments.sql) ·
+[Transfer removal](../../supabase/migrations/20261221057000_review_removed_bank_transfers.sql)
+
+Local database fixtures cover stale approvals, retries and returned entries
+that need review. Verify the removal and repost sequence with the provider
+in Sandbox before rollout.
+
+Link update mode verifies that the same Item returned. If disconnection
+stops partway through, **Finish disconnection** continues the original choice
+to keep or archive the accounts. A refresh without a usable balance keeps
+the prior observation. Apply `20261221011800`, `20261221011900` and
+`20261221011930` with the matching Edge functions. Repeat these cases
+with the Sandbox provider, including a webhook racing a manual refresh.
+When reconnect verification succeeds and history is still preparing, the
+next retry continues the import without repeating consent verification.
+
+## When some balances stay the same
+
+**Refresh accounts** and **Refresh banks** can request real-time Plaid
+balances once per connection per hour. Transaction history can update
+independently. Mintea records a zero balance when the bank returns zero
+in the account currency. Missing amounts, omitted accounts and mismatched
+currencies keep their previous amounts and observation dates.
+
+A warning distinguishes a partial update from a response with no usable
+balances. If a retry only encounters the hourly limit, the warning stays
+visible and the immediate retry action goes away. A later complete refresh
+clears it. The date in Settings indicates when at least one balance on
+that connection refreshed. Check the individual account’s balance history
+before relying on a specific amount.
+
+[Release checks](../RELEASE.md#partial-balance-refreshes)
+
+## Additional providers
+
+Plaid is the only automatic bank feed. A missing institution can still
+use free [statement files](#review-a-bank-statement), including
+[Apple Card monthly CSV](#apple-card-monthly-csv). The gated
+[SimpleFIN Bridge preview](#preview-through-simplefin-bridge) lets an
+existing Bridge subscriber review posted activity and choose what to import.
+Bridge charges separately and Mintea does not refresh it automatically.
+
+MX is a candidate for additional automatic coverage. Direct Wallet sync,
+vehicle valuation and bill sync are also planned. Prioritize verified gaps
+in the accounts readers need.
 
 ## P8.1 — A second aggregation provider (MX)
 
-**Do not start this until the data says to.** Mintea already records what is
-needed to decide: `plaid_items` carries `plaid_institution_id`,
-`institution_name`, status, error code and last sync, and connection health
-already classifies the failures. Nothing reads any of it in aggregate.
+Use the [institution reliability snapshot](../INSTITUTION_RELIABILITY.md)
+to identify where another provider could help. It reports bands for
+recorded failures, including both permanent Plaid coverage errors,
+reconnect eligibility, pending setup and transaction sync freshness. The
+operator query uses saved production connections.
+Each institution needs at least 20 owners and 20 households. A disclosed
+measure needs 10 owners and 10 households on each side. A hidden value
+leaves the result unknown. Local tests use fictional connections.
 
-- **Planned** — a connection-reliability report: failures and reconnect prompts
-  by institution, so the question becomes *which institutions are failing and
-  would MX cover them* rather than *should we add a provider*
+The snapshot cannot count failed attempts before a connection was saved,
+prompt delivery or failures repaired since the last observation. Pair it
+with consented feedback about missing institutions and verify that a
+candidate can connect the affected account types. Compare actual freshness,
+required permissions, duplicate handling and the price at expected volume
+before enabling automatic aggregation. Verify current developer access
+and commercial terms directly with [MX](https://docs.mx.com/).
+The December 26 dashboard offered a login. MX also offers a
+[demo request](https://www.mx.com/request-demo/). We have no evidence
+of access to an approved Mintea tenant.
 
-MX's advantage is concentrated in credit unions and its transaction enrichment.
-If failures are spread evenly across institutions both providers cover, a second
-aggregator is a second vendor relationship and roughly six hundred lines of
-Plaid-shaped code touched, for no user-visible gain.
-
-**What adoption costs.** Evaluation is genuinely self-serve: MX's dashboard
-grants a free developer tier immediately, with aggregation for up to one hundred
-users, though only across a subset of institutions — which may exclude the
-institution being evaluated. Production is requested from the same dashboard,
-but published market pricing is contract-shaped rather than
-card-on-file, so plan for a sales conversation and a commitment. This is the
-main way MX is *less* self-serve than Plaid, whose production path is
-pay-as-you-go.
+[Teller](https://teller.io/) also lists a developer tier with up to 100
+live connections for independent developers and prototyping teams.
+Its [quickstart](https://teller.io/docs/guides/quickstart/) requires an
+application ID. Confirm current enrollment, permitted use, pricing and
+institution overlap before choosing a second provider. Keep test
+connections in the provider's sandbox. Neither candidate is connected.
 
 ### Provider-neutral schema, done first
 
-This is worth doing while there is still one provider and the migration is
-mechanical. Later it means rewriting live tables that budgets, family sharing
-and notifications all read.
+Any new aggregator must preserve the provider and environment of each
+existing connection. Rehearse the change with populated accounts, budgets,
+Family visibility, notifications and an older installed client.
 
 - **Planned** — `plaid_items` becomes a `connections` table carrying an explicit
   provider, and `plaid_item_secrets` becomes its provider-agnostic peer
 - **Planned** — `accounts.plaid_account_id` and
   `transactions.plaid_transaction_id` become provider-scoped identifiers, with
   uniqueness per provider rather than global
-- **Planned** — the `plaid_item_status` enum and `households.plaid_environment`
-  generalize, environment becoming a property of each provider connection
+- **Planned** — preserve the distinction between the household default for new
+  links and the environment already saved on each connection
 - **Planned** — one provider interface behind the Edge Functions — link token,
   exchange, sync, webhook, remove — with Plaid and MX implementations. MX models
   a connection as a *member* belonging to a *user*, which does not map onto a
@@ -66,26 +797,49 @@ and notifications all read.
   provider per institution, changeable without a deploy as coverage and
   reliability move
 
-Both providers can be enumerated on their free tiers — Plaid through
-`/institutions/get`, MX through its Platform API institutions endpoints — so the
-registry can be seeded from a real diff rather than from vendor coverage claims.
+Use fictional institution lists to design and test the registry. Plaid’s
+`/institutions/get` requires provider credentials. Before seeding the registry
+from Plaid or the MX Platform API, confirm current API access, pricing and
+terms for using each provider’s institution list. Check coverage for the
+markets and account types readers need.
+
+The [offline coverage comparison](../INSTITUTION_COVERAGE.md) models verified
+institution mappings, account-type coverage and consent terms from approved
+local lists. Use it to distinguish confirmed coverage gaps from missing
+evidence and rehearse the routing and reconnect rules with fictional data.
+Plaid remains the automatic feed and the SimpleFIN review flow remains separate.
 
 ### Cross-provider duplicate detection, before MX goes live
 
-- **Planned** — duplicate detection keyed on canonical institution rather than
-  on a provider's institution identifier, and no longer gated on both accounts
-  being Plaid Items
+[Account matching](../../packages/core/src/domain/dataTrust.ts) currently
+requires two distinct Plaid connections. Within one environment,
+`sameInstitution` compares provider IDs when both are present. Otherwise
+it checks the normalized institution names. A shared name or the same
+last four digits alone cannot prove that two accounts are the same.
 
-This is a correctness prerequisite, not a refinement. `institutionsMatch` in
-`packages/core/src/domain/dataTrust.ts` compares provider institution
-identifiers and returns false when both are present and differ, never reaching
-its normalized-name fallback. Plaid's identifier for an institution will never
-equal MX's. The same account connected through both providers would therefore
-not be flagged as a duplicate at all, and would silently count twice in net
-worth — the exact failure P0 exists to prevent, reintroduced by the feature
-meant to improve connectivity.
+Before routing a bank through a second aggregator, map provider-specific
+institution IDs to a verified institution record. Test both directions of
+a relink with overlapping history, a missing ID, a different currency and
+two legitimate accounts ending in the same digits. Apply the same
+eligibility rules to suggestions and the server’s reviewed merge. Show
+the user which account and postings would be kept before any change.
+
+For Plaid, duplicate suggestions and merge review require the same
+verified environment on both saved connections. Changing the household
+default applies to future links. Existing Sandbox and Production
+connections keep their original environment and cannot be merged with
+each other.
 
 ### The connect experience
+
+[Bank settings](../../apps/mintea/components/settings/BankSettings.tsx)
+shows the connection owner **Plaid Sandbox** or **Plaid live** after
+checking the saved connection. A shared connection or an earlier server
+that omits the environment gets no label. Expand any connection you own
+to see the linked accounts and their last four digits when available.
+The account links open the selected account even when names match.
+If a saved environment changes during authorization review, check the
+connections again before finishing.
 
 - **Planned** — institution-first connection: the user searches for their bank,
   and the provider is resolved behind it
@@ -99,14 +853,49 @@ meant to improve connectivity.
   second one and leaves the first broken
 - **Planned** — a failed attempt offering one retry by another route, never
   switching silently mid-flow
-- **Planned** — the provider name shown in connection details for support, and
-  nowhere in the connect flow or on an account
+- **Planned** — show the provider for additional connections in the same
+  place in Settings so support can identify the service to contact
 
 The provider must never be a *required* decision and should always be an
 *available* one. Monarch — which routes through Plaid, Finicity and MX — defaults
 to a recommended provider and hides the alternates behind a `…` icon beside the
 institution name. That escape hatch exists because when a bank will not connect,
 *try another way* is the only self-service answer there is.
+
+### Finish linking a bank
+
+Mintea saves a linked bank before importing account balances. The
+first balances and their dated snapshots save together. Refresh resumes
+setup for a saved connection. If no connection appears after an
+interrupted sign-in, review the latest attempt before trying again. If some accounts are still missing values, Refresh in
+Accounts resumes setup using cached bank balances. New accounts are private
+until their owner shares them.
+
+### Balance freshness
+
+Cached and real-time reads receive distinct, ordered start times under the
+connection lock. The database recognizes retries of the same request type.
+A late cached response cannot claim credit for an earlier real-time write.
+A local test simulated equal and slightly reversed clock readings, then
+verified the latest account balance and the paid-read cooldown.
+
+### Disconnect a bank
+
+The member who connected the bank can disconnect it and keep its accounts
+as manual accounts, with their last recorded balances, history, visibility,
+and reporting settings. Pending bank activity stays pending. Choose Remove
+from reports to archive those accounts and exclude their activity from Mintea
+lists, reports, and exports.
+
+Disconnect stops new refreshes and asks Plaid to revoke the connection. It
+uses the balances Mintea already has. After Plaid confirms, Mintea applies
+the chosen disposition and removes the connection and credential together.
+Retry with the original account choice if the request is interrupted.
+
+Individual linked accounts can be removed while the connection still has
+another active account. Removing the last account opens the disconnection
+choice. Mintea checks the current account list before sending the request to
+Plaid, so a newly added account requires a fresh review.
 
 ### What happens after a switch
 

@@ -1,0 +1,416 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { guideResults, guides, guideTopic } from '../apps/mintea/lib/guideTopics.ts';
+import { deletionSections, getPublicSupportContact, publicContactCopy } from '../apps/mintea/lib/publicResources.ts';
+import { searchSettings } from '../apps/mintea/components/settings/settingsCatalog.ts';
+import { searchWorkspaceCommands, workspaceCommands } from '../apps/mintea/lib/workspaceCommands.ts';
+
+test('help finds common tasks, including privacy questions, using only published text', () => {
+  for (const [query, result] of [
+    ['How can I delete my account?', 'delete'], ['forgot password', 'sign-in'],
+    ['refund pending', 'totals'], ['savings rate', 'totals'], ['uncategorized inflows', 'totals'], ['Hidden ACCOUNT', 'restore'], ['cash shortfall', 'forecast'],
+    ['CANCEL sub', 'subscriptions'], ['how do I track NET WÓRTH', 'worth'], ['csv upload', 'import'],
+    ['log out', 'session'], ['switch user', 'session'], ['sign out', 'session'],
+    ['sign out other devices', 'other-sessions'], ['shared computer', 'session'], ['sign out shared computer', 'session'],
+    ['sign out of this browser', 'session'], ['left shared computer', 'other-sessions'], ['logout everywhere', 'other-sessions'],
+    ['change sign-in email', 'sign-in-email'], ['update email address', 'sign-in-email'],
+    ['lost authenticator', 'authenticator'], ['lost phone', 'authenticator'], ['leave family', 'leave-family'],
+    ['find exact amount', 'find-amount'], ['record activity', 'manual'],
+    ['restore bank amount', 'bank-restore'], ['review bank date', 'bank-restore'], ['wrong charge', 'wrong-charge'], ['duplicate charge', 'wrong-charge'], ['dispute', 'wrong-charge'],
+    ['unrecognized charge', 'wrong-charge'], ['mfa', 'sign-in'], ['receipt files', 'sharing'], ['export archive', 'export'],
+  ]) assert.equal(guideResults('help', query)[0]?.id, result, query);
+  assert.equal(guideResults('help', 'SimpleFIN Bridge')[0]?.id, 'simplefin');
+  for (const query of ['Monarch Money', 'Rocket Money', 'rocketmoney', 'Mint CSV', 'import from Monarch', 'OFX', 'QFX', 'QBO', 'QuickBooks Web Connect',
+    'CAMT.053', 'camt.053.001.08', 'camt.053.001.10', 'ISO 20022 XML']) {
+    assert.equal(guideResults('help', query)[0]?.id, 'import', query);
+  }
+  assert.equal(guideResults('privacy', 'net worth').length, 0);
+  assert.deepEqual(guideResults('help', '☕'), []);
+  assert.deepEqual(guideResults('help', 'example@example.test'), []);
+  assert.equal(guideResults('help', '  '), guides.help);
+  assert.equal(guideResults('privacy', '  '), guides.privacy);
+});
+
+test('Wallet statement help explains Apple Card file review and where payments belong', () => {
+  for (const query of ['Apple Card', 'Wallet monthly statement']) {
+    assert.equal(guideResults('help', query)[0]?.id, 'import', query);
+    for (const native of [false, true]) {
+      assert.equal(searchWorkspaceCommands(query, native)[0]?.href, '/import', query);
+      assert.equal(searchSettings(query, native)[0]?.path, '/import', query);
+    }
+  }
+  const details = guideTopic('help', 'import').paragraphs.join(' ');
+  assert.match(details, /Card Balance.*Export Transactions.*USD credit card you own.*Purchased By.*each month/);
+  assert.match(details, /payments count as transfers.*link each card payment.*Refunds and credits reduce spending.*does not update your balance/);
+});
+
+test('duplicate card payment help explains the review and reversible hide', () => {
+  for (const query of ['pending refund', 'refund pending']) assert.equal(guideResults('help', query)[0].id, 'totals');
+  for (const query of ['duplicate card payment', 'duplicate refund', 'bank posted twice']) {
+    assert.equal(guideResults('help', query)[0].id, 'import');
+  }
+  const guide = guideResults('help', 'duplicate card payment')[0];
+  assert.match(guide.paragraphs.join(' '), /Review overlaps.*refunds and card payments.*bank entry stays visible.*undo a hide/);
+});
+
+test('interrupted bank help points to the saved connections and distinguishes importing a statement', () => {
+  const topic = guideTopic('help', 'bank-return');
+  for (const query of ['bank connection interrupted', 'expired bank sign in', 'different bank', 'lost bank connection',
+    'bank sign in stuck', 'Plaid timed out', 'check bank connections']) {
+    assert.equal(guideResults('help', query)[0]?.id, 'bank-return', query);
+  }
+  assert.equal(topic.command, 'bank-settings');
+  assert.deepEqual(workspaceCommands.find(({ id }) => id === topic.command)?.href,
+    { pathname: '/(tabs)/settings', params: { section: 'banks', task: 'connections' } });
+  const help = topic.paragraphs.join(' ');
+  assert.match(help, /Check bank connections.*can still finish.*different bank.*different institution/);
+  assert.match(help, /Import statements.*existing account.*manual account/);
+  assert.equal(guideResults('help', 'missing new transactions')[0].id, 'bank');
+  assert.equal(guideResults('help', 'SimpleFIN Bridge')[0].id, 'simplefin');
+  assert.equal(guideResults('help', 'QFX')[0].id, 'import');
+});
+
+test('an unsupported bank leads to free statement import across Help and Search', () => {
+  for (const query of ["can't find my bank", 'can’t find my bank', 'cannot find my bank', 'unsupported bank',
+    'bank not supported', 'bank unavailable', 'bank not listed', 'my bank isn’t listed']) {
+    assert.equal(guideResults('help', query)[0]?.id, 'unsupported-bank', query);
+    for (const native of [false, true]) {
+      assert.equal(searchWorkspaceCommands(query, native)[0]?.href, '/import', query);
+      assert.equal(searchSettings(query, native)[0]?.path, '/import', query);
+    }
+  }
+  const topic = guideTopic('help', 'unsupported-bank');
+  assert.equal(topic.command, 'import');
+  assert.match(topic.paragraphs.join(' '), /File imports are free.*existing account.*manual account.*separate paid SimpleFIN/);
+  for (const query of ['CSV', 'OFX', 'QFX', 'QBO', 'QuickBooks Web Connect', 'CAMT.053', 'camt.053.001.10', 'ISO 20022 XML', 'SimpleFIN Bridge']) {
+    assert.ok(searchSettings(query, false).some((result) => result.path === '/import'), query);
+  }
+});
+
+test('Settings and Help distinguish one browser’s tabs from sign-out on other devices', () => {
+  for (const [topic, queries] of [
+    ['session', [
+      'log out of all tabs', 'How do I log out of all tabs in this browser?', 'log off all tabs', 'logout all browser tabs',
+      'switch user', 'switch to another account', 'sign in as a different user', 'sign in with another account', 'sign out here too',
+      'log out of every tab', 'log out only this browser', 'switch user without signing out', 'switch to a different account',
+    ]],
+    ['other-sessions', [
+      'sign out on another device', 'log out of another device', 'log out on another phone',
+      'logout everywhere', 'sign out everywhere', 'log out all devices', 'How do I sign out on all devices?',
+      'log out of all my devices', 'log out of all tabs on another device', 'sign out of every device',
+      'sign out on another computer', 'log out all sessions', 'sign out everywhere except here', 'log out from another device',
+      'logout everywhere except this device',
+    ]],
+  ]) {
+    for (const query of queries) {
+      assert.equal(guideResults('help', query)[0]?.id, topic, query);
+      for (const native of [false, true]) {
+        const result = searchSettings(query, native)[0];
+        assert.equal(result?.topic, topic, query);
+        assert.equal(result.section, 'access', query);
+      }
+    }
+  }
+});
+
+test('Help explains how to end both the other sessions and the current sign-in', () => {
+  const result = guideResults('help', 'logout everywhere')[0];
+  const help = result.paragraphs.join(' ');
+  assert.match(help, /Settings → Access → Sign out other devices.*Confirm sign-out.*tabs sharing this login stay signed in/);
+  assert.match(help, /Sign out here too after Mintea confirms the other-device sign-out.*opens the usual sign-out review for this device.*Check your email and confirm/);
+  assert.match(help, /Other sessions cannot renew.*current access expires/);
+  assert.equal(result.command, 'other-sessions');
+});
+
+test('sign-in recovery guidance names both Google recovery controls and keeps the existing account', () => {
+  const signIn = guideTopic('help', 'sign-in');
+  for (const query of ['Continue with Google', 'Previously used Google?', 'Used Google on the web?']) {
+    assert.equal(guideResults('help', query)[0], signIn, query);
+  }
+  const help = signIn.paragraphs.join(' ');
+  const deletion = deletionSections.find(({ title }) => title === 'If you can’t sign in or finish').paragraphs.join(' ');
+  for (const copy of [help, deletion]) {
+    assert.match(copy, /If you use a Mintea password, choose Forgot your password\?/);
+    assert.match(copy, /Continue with Google or Sign in with Apple when available, then select the same account/);
+    assert.match(copy, /If Continue with Google is unavailable, choose Previously used Google\? on the web or Used Google on the web\? in the iOS or Android app/);
+    assert.match(copy, /Enter the verified email address you used with Google and choose Send reset link.*newest link in the browser or on the device that requested it.*Mintea password for your existing account/);
+    assert.match(copy, /If you enabled two-factor sign-in, use an enrolled authenticator/);
+  }
+  assert.match(guideTopic('help', 'session').paragraphs.join(' '), /When you see Choose a Google account, use it to select the other account/);
+});
+
+test('Help finds balance privacy and opens the existing Overview control', () => {
+  const topic = guideTopic('privacy', 'screen');
+  for (const kind of ['help', 'privacy']) {
+    for (const query of ['hide balances', 'How do I hide my balances?', 'show balance', 'mask balances', 'screen privacy']) {
+      assert.equal(guideResults(kind, query)[0], topic, query);
+    }
+  }
+  assert.deepEqual(workspaceCommands.find(({ id }) => id === topic.command)?.href,
+    { pathname: '/(tabs)/dashboard', params: { task: 'overview-privacy' } });
+  assert.match(topic.paragraphs.join(' '), /Other pages still show your records.*Device app lock/);
+});
+
+test('everyday help follows current search, account and recovery controls', () => {
+  const help = (query, id) => {
+    const result = guideResults('help', query)[0];
+    assert.equal(result?.id, id, query);
+    return result.paragraphs.join(' ');
+  };
+  assert.match(help('merchant search', 'find-purchase'), /Search transactions.*Start new search.*Keep current search/);
+  assert.match(help('find amount currency', 'find-amount'), /CHF -12.34.*Across currencies.*clears the previous currency filter/);
+  assert.match(help('check update', 'category-update'), /Actions → Categorize.*Check update.*does not send the edit again.*Undo/);
+  assert.match(help('switch account locked', 'session'), /Switch account or Sign out on the lock screen/);
+  assert.match(guideTopic('help', 'session').paragraphs.join(' '), /check account access.*Switch account or Sign out.*sign out offline/);
+  assert.match(help('cancel reading receipt', 'receipt-prices'), /Cancel reading.*interrupted.*Read item prices on this device again/);
+  assert.match(help('view accounts chart', 'worth'), /View accounts below the chart/);
+  const subscription = guideTopic('help', 'subscriptions');
+  assert.equal(subscription.command, 'bill-cancellation');
+  assert.equal(subscription.billGuide, 'cancel');
+  assert.match(subscription.paragraphs.join(' '), /without tracking.*under Active.*Cancellation options.*once the provider confirms/);
+  assert.match(help('negotiate bills', 'negotiate-bills'), /written quote.*directly with your provider.*Compare prices/);
+});
+
+test('privacy search routes local sign-out and account switches to the session controls', () => {
+  for (const query of ['sign out', 'log out', 'log off', 'logout', 'switch account', 'switch accounts',
+    'switch user', 'sign out of this browser', 'log out on my phone']) {
+    assert.equal(guideResults('privacy', query)[0]?.id, 'device-session', query);
+  }
+  const topic = guideTopic('privacy', 'device-session');
+  const text = topic.paragraphs.join(' ');
+  assert.match(text, /Profile or Settings → Access.*Sign out or Switch account.*check the current email address/);
+  assert.match(text, /every Mintea tab in this browser.*Mintea stays signed in elsewhere.*unsaved drafts.*Files you downloaded remain/);
+  assert.deepEqual(workspaceCommands.find((command) => command.id === topic.command)?.href,
+    { pathname: '/(tabs)/settings', params: { section: 'access', task: 'session' } });
+});
+
+test('public Help separates finding a score from getting an official report and links to the private journal', () => {
+  const topic = guideTopic('help', 'credit-score');
+  for (const query of ['get my credit score', 'free credit score', 'credit score reporting', 'export credit history',
+    'where can I find my credit score?', 'FICO score', 'VantageScore', 'check my credit score']) {
+    assert.equal(guideResults('help', query)[0], topic, query);
+  }
+  assert.equal(guideResults('help', 'get my free credit report')[0]?.id, 'free-credit-reports');
+  assert.equal(topic.creditReportLinkLabel, undefined);
+  assert.equal(workspaceCommands.find(({ id }) => id === topic.command)?.href, '/credit');
+  const copy = topic.paragraphs.join(' ');
+  assert.match(copy, /bank or credit card app.*score date.*bureau.*scoring model/);
+  assert.match(copy, /does not pull your credit file or calculate a score/);
+  assert.match(copy, /private to you.*Export review dates/);
+  assert.match(copy, /Plan a report check-in.*future date.*Personal check-in.*may see it/);
+});
+
+test('Help and Search separate scores, official reports and recorded dates in everyday questions', () => {
+  for (const [topic, queries] of [
+    ['credit-score', ['get my free credit score', 'What is my credit score?', 'check my credit score for free',
+      'where can I get my FICO score?', 'show me my VantageScore', 'how do I find my free Vantage Score?']],
+    ['free-credit-reports', ['review my credit report', 'show my free credit report', 'get my credit reports for free',
+      'where can I view my credit reports?', 'get a copy of my credit report',
+      'get a free copy of my credit report', 'request a copy of my free credit report',
+      'where can I get a copy of my credit report for free?']],
+  ]) {
+    for (const query of queries) {
+      assert.equal(guideResults('help', query)[0]?.id, topic, query);
+      for (const native of [false, true]) {
+        assert.deepEqual(searchWorkspaceCommands(query, native)[0]?.href, { pathname: '/help', params: { topic } }, query);
+      }
+    }
+  }
+  for (const query of ['record my credit report review date', 'edit my review date', 'log a report review date']) {
+    assert.equal(guideResults('help', query)[0]?.command, 'credit', query);
+    assert.equal(searchWorkspaceCommands(query)[0]?.href, '/credit', query);
+  }
+});
+
+test('credit report protections and card disputes lead to different instructions', () => {
+  for (const query of ['dispute credit report', 'dispute an error on my credit report',
+    'dispute a credit report error', 'dispute errors on my credit reports', 'freeze my credit',
+    'credit freeze', 'how do I unfreeze my credit?', 'credit fraud alert', 'fraud alert', 'Equifax freeze']) {
+    assert.equal(guideResults('help', query)[0]?.id, 'credit-protection', query);
+    assert.equal(searchWorkspaceCommands(query)[0]?.href, '/credit', query);
+  }
+  const protection = guideTopic('help', 'credit-protection');
+  assert.equal(protection.command, 'credit');
+  assert.match(protection.paragraphs.join(' '), /You do not need a Mintea account.*Dispute an error.*Freeze or unfreeze.*Fraud alert/);
+  for (const query of ['dispute a debit card charge', 'dispute credit card payment', 'dispute a transaction']) {
+    assert.equal(guideResults('help', query)[0]?.id, 'wrong-charge', query);
+    assert.deepEqual(searchWorkspaceCommands(query)[0]?.href, { pathname: '/help', params: { topic: 'wrong-charge' } }, query);
+  }
+  assert.equal(guideResults('help', 'dispute')[0]?.id, 'wrong-charge');
+  assert.ok(!searchWorkspaceCommands('freeze credit card').some(({ id }) => id === 'credit'));
+  assert.ok(!searchWorkspaceCommands('fraud alert reader@example.test').some(({ id }) => id === 'credit'));
+});
+
+test('bill status searches lead to history while starting a cancellation still opens provider steps', () => {
+  for (const query of ['check my cancellation request', 'cancel subscription status', 'subscription cancellation history',
+    'negotiation request status', 'what is the status of my bill negotiation request?', 'cancellation status',
+    'cancellation request history', 'negotiation request history', 'my subscription cancellation requests']) {
+    const help = guideResults('help', query)[0];
+    assert.equal(help?.id, 'bill-request-status', query);
+    assert.equal(help.command, 'bill-requests');
+    assert.deepEqual(searchWorkspaceCommands(query)[0]?.href,
+      { pathname: '/(tabs)/bills', params: { fromOverview: 'requests' } }, query);
+    assert.match(help.paragraphs.join(' '), /Bill requests.*provider.*schedule/);
+  }
+  assert.equal(guideResults('privacy', 'bill concierge')[0]?.id, 'bill-requests');
+  assert.equal(guideResults('help', 'stop a subscription')[0]?.id, 'subscriptions');
+  assert.equal(guideResults('help', 'cancel a subscription')[0]?.id, 'subscriptions');
+  assert.equal(searchWorkspaceCommands('cancel a subscription')[0]?.id, 'bill-cancellation');
+  for (const query of ['cancel subscriptions', 'cancel my subscriptions', 'stop my subscriptions']) {
+    assert.equal(guideResults('help', query)[0]?.id, 'subscriptions', query);
+  }
+  for (const query of ['negotiate bills', 'compare bills', 'compare a bill', 'compare my bills']) {
+    assert.equal(guideResults('help', query)[0]?.id, 'negotiate-bills', query);
+  }
+});
+
+test('public Help explains where to get free credit reports without a Mintea account', () => {
+  const topic = guideTopic('help', 'free-credit-reports');
+  assert.equal(guideResults('help', 'get my credit report')[0], topic);
+  assert.equal(guideResults('help', 'AnnualCreditReport.com')[0], topic);
+  assert.equal(topic.creditReportLinkLabel, 'Open AnnualCreditReport.com');
+  assert.equal(topic.command, undefined);
+  assert.match(topic.paragraphs.join(' '), /free U\.S\. credit reports.*Equifax, Experian, and TransUnion each week.*Credit scores are separate.*do not need a Mintea account.*directly on AnnualCreditReport\.com/);
+});
+
+test('saved receipts can be scanned again without confusing a split with an upload', () => {
+  assert.equal(guideResults('help', 'scan saved receipt')[0]?.id, 'receipt-prices');
+  const help = guideTopic('help', 'receipt-prices').paragraphs.join(' ');
+  assert.match(help, /open a saved JPEG or PNG.*Read item prices on this device/);
+  assert.match(help, /Show more prices.*Save receipt during review.*without saving clears the selection/);
+  assert.match(help, /Review allocation.*one category.*Details.*Save split/);
+  assert.match(guideTopic('privacy', 'receipt-storage').paragraphs.join(' '), /downloads a copy after an access check.*does not upload another copy/);
+});
+
+test('access and correction guides describe the limits of a local change', () => {
+  const help = (id) => guideTopic('help', id).paragraphs.join(' ');
+  assert.match(help('manual'), /Add manual account.*Record activity.*manual balance is a separate reading/);
+  assert.match(help('find-amount'), /Find exact amount.*money out.*money in.*other filters stay in place/);
+  assert.match(help('find-purchase'), /coffee seattle.*note.*reverse order.*digits or punctuation/);
+  assert.match(help('find-amount'), /split purchase.*amount of each matching part.*total on your statement/);
+  assert.match(help('wrong-charge'), /contact the issuer.*cannot reverse a charge or open a dispute/);
+  assert.match(help('bank-restore'), /Review bank amount.*Review bank date.*restore one field.*future bank updates/);
+  assert.match(help('sign-in-email'), /Settings → Access → Sign-in email.*both inboxes.*Family.*invitations/);
+  assert.match(guideTopic('privacy', 'storage').paragraphs.join(' '), /current inbox and your proposed address/);
+  assert.match(guideTopic('privacy', 'providers').paragraphs.join(' '), /latest date, amount and currency.*separately from your edits/);
+  assert.match(help('authenticator'), /Keep that session open.*Two-factor sign-in.*password reset cannot replace/);
+  assert.equal(guideTopic('help', 'authenticator').command, undefined);
+  assert.match(help('other-sessions'), /Settings → Access → Sign out other devices.*tabs sharing this login stay signed in.*cannot renew.*current access expires.*does not erase files/);
+  assert.match(help('invitation'), /Switch account.*paste the link again.*never joins.*sign-in email/);
+  assert.match(help('leave-family'), /Signing out keeps your Family membership.*Separation review.*lose access/);
+  assert.match(guideTopic('privacy', 'family').paragraphs.join(' '), /People shows your sign-in email.*does not hide your email/);
+});
+
+test('public disclosures describe private scores, device-only receipt scans, and sandbox services', () => {
+  const text = (id) => guideTopic('privacy', id).paragraphs.join(' ');
+  assert.match(text('credit'), /private Credit center.*excluded from shared reports.*eligible for removal in a cleanup run 30 days after provider cleanup/);
+  assert.match(text('receipt-storage'), /iOS and Android.*stay on the device.*Save receipt separately.*private Supabase storage/);
+  assert.match(text('device'), /temporary workspace.*secure storage.*Synced goals are stored online/);
+  assert.match(text('bill-requests'), /time-limited.*confirm cancellation or accept a quote yourself/);
+  assert.match(text('test-transfers'), /synthetic accounts.*Dwolla Sandbox.*No real funds move/);
+});
+
+test('account email delivery is visible separately from optional notifications', () => {
+  const storage = guideTopic('privacy', 'storage');
+  for (const phrase of ['account email', 'Resend password reset']) {
+    assert.equal(guideResults('privacy', phrase)[0]?.id, storage.id, phrase);
+  }
+  assert.match(storage.paragraphs.join(' '), /Resend.*recipient address.*message.*delivery status.*reminders/i);
+  assert.match(guideTopic('help', 'sign-in').paragraphs.join(' '), /can’t send account email.*Account support.*passwords/i);
+});
+
+test('privacy search explains how Plaid phone labels and access tokens are used and removed', () => {
+  const plaid = guideTopic('privacy', 'providers');
+  assert.equal(guideResults('privacy', 'Plaid phone number')[0], plaid);
+  const text = plaid.paragraphs.join(' ');
+  assert.match(text, /choose to enter a phone number.*sends it to Plaid.*connection owner.*change or remove the label in Settings → Banks/);
+  assert.match(text, /keeps an access token on its server.*sync.*completed disconnection removes the token and the phone label.*Plaid and your bank handle their own records/);
+});
+
+test('privacy search explains optional property providers and the SimpleFIN preview lifecycle', () => {
+  const property = guideTopic('privacy', 'property-services');
+  for (const query of ['Photon', 'Census Geocoder', 'RentCast']) {
+    assert.equal(guideResults('privacy', query)[0], property);
+  }
+  const propertyText = property.paragraphs.join(' ');
+  assert.match(propertyText, /sends what you typed to Photon.*no usable match.*same search to the U\.S\. Census Geocoder/);
+  assert.match(propertyText, /RentCast estimate.*address and any property type, bedroom count, bathroom count and square footage.*monthly estimates.*turn off monthly estimates/);
+  const simplefin = guideTopic('privacy', 'simplefin-data');
+  assert.equal(guideResults('privacy', 'SimpleFIN Bridge')[0], simplefin);
+  const simplefinText = simplefin.paragraphs.join(' ');
+  assert.match(simplefinText, /one-time setup token.*read-only access.*credential encrypted/);
+  assert.match(simplefinText, /preview temporarily.*leave Import or switch apps.*saved to the selected Mintea account/);
+  assert.match(simplefinText, /remove the saved credential from Mintea.*Revoke access separately in SimpleFIN/);
+});
+
+test('native management-only Help retains free imports and existing access controls without setup copy', () => {
+  const bank = guideTopic('help', 'unsupported-bank', false);
+  const help = guideTopic('help', 'simplefin', false);
+  const privacy = guideTopic('privacy', 'simplefin-data', false);
+  assert.equal(guideResults('help', 'SimpleFIN Bridge', false)[0], help);
+  assert.equal(guideResults('privacy', 'SimpleFIN Bridge', false)[0], privacy);
+  assert.equal(guideResults('help', 'OFX', false)[0].id, 'import');
+  assert.equal(bank.command, 'import');
+  assert.match(bank.paragraphs.join(' '), /CSV, OFX, QFX, QBO or CAMT\.053.*File imports are free/);
+  assert.match(help.paragraphs.join(' '), /Manage SimpleFIN connection.*Forget SimpleFIN connection/);
+  assert.match(privacy.paragraphs.join(' '), /Previously imported transactions stay.*check or forget access/);
+  for (const entry of [bank, help, privacy]) {
+    assert.doesNotMatch(entry.paragraphs.join(' '), /setup token|paid service|request a preview|subscribe|refresh once an hour/i);
+  }
+});
+
+test('public account deletion explains support for lockouts and records that may remain', () => {
+  assert.match(guideTopic('privacy', 'delete').paragraphs.join(' '), /public Delete account page in a browser.*can’t sign in or finish.*private support contact/);
+  const retention = guideTopic('privacy', 'retention');
+  assert.equal(guideResults('privacy', 'retention')[0], retention);
+  assert.match(retention.paragraphs.join(' '), /Service logs and backups may retain information.*Copies you downloaded or shared/);
+  assert.match(deletionSections.flatMap(({ paragraphs }) => paragraphs).join(' '), /service logs, backups or records held by providers.*outside Mintea/);
+  assert.match(publicContactCopy['delete-account'].description, /private help with your deletion request if you can’t sign in/);
+});
+
+test('guide topics and task links are allowlisted and never execute a change', () => {
+  const ids = new Set();
+  for (const kind of ['help', 'privacy']) {
+    for (const entry of guides[kind]) {
+      assert.equal(ids.has(entry.id), false);
+      ids.add(entry.id);
+      assert.equal(guideTopic(kind, entry.id), entry);
+      if (!entry.command) continue;
+      const action = workspaceCommands.find((command) => command.id === entry.command);
+      assert.ok(action, entry.command);
+      const path = typeof action.href === 'string' ? action.href : action.href.pathname;
+      assert.doesNotMatch(path, /\/dev\/|delete-account|family\/accept|\(auth\)/);
+    }
+  }
+  for (const value of ['sign-in', ['delete'], undefined, '__proto__', '/security/delete-account', 'https://example.com']) {
+    assert.equal(guideTopic('privacy', value), undefined);
+  }
+  assert.match(guideTopic('privacy', 'delete').paragraphs.join(' '), /Review account deletion.*shared history.*cannot be undone/);
+  assert.equal(guideTopic('privacy', 'delete').command, 'access-settings');
+});
+
+test('help and privacy remain discoverable through command and settings searches', () => {
+  for (const [query, href] of [['support', '/help'], ['privacy policy', '/privacy'], ['privacy and data', '/privacy']]) {
+    assert.equal(searchWorkspaceCommands(query)[0].href, href);
+    assert.equal(searchSettings(query, true)[0].path, href);
+    assert.equal(searchSettings(query, false)[0].path, href);
+  }
+  assert.equal(searchSettings('delete account', false)[0].path, '/security/delete-account');
+});
+
+test('public contact requires a publisher and a single safe mailbox and opens a blank draft', () => {
+  const publisherName = '  Société d’Essai & Fils "Test"  ';
+  const email = '  help+mintea@publisher.example.test  ';
+  assert.deepEqual(getPublicSupportContact({ publisherName, email }), {
+    publisher: publisherName.trim(), email: email.trim(), href: 'mailto:help%2Bmintea@publisher.example.test',
+  });
+  for (const badPublisher of ['', ' ', '  <script>', 'Publisher\nName', 'Publisher\u202eName', 'p'.repeat(121)]) {
+    assert.equal(getPublicSupportContact({ publisherName: badPublisher, email }), null);
+  }
+  for (const badEmail of [
+    '', 'help', 'mailto:help@publisher.example.test', '"Help" <help@publisher.example.test>',
+    'help@publisher.example.test,other@example.test', 'help@publisher.example.test?body=fixture',
+    'help@publisher.example.test#fragment', 'help%0A@example.test', 'help@example.test\r\n',
+    'help..desk@example.test', 'help@-publisher.example.test', 'f'.repeat(65) + '@example.test',
+  ]) assert.equal(getPublicSupportContact({ publisherName, email: badEmail }), null);
+});

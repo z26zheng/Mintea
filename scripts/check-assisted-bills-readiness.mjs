@@ -1,0 +1,212 @@
+import { spawnSync } from 'node:child_process';
+import { readFileSync, statSync } from 'node:fs';
+import { isAbsolute } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { parseArgs } from 'node:util';
+
+const usage = 'Usage: node scripts/check-assisted-bills-readiness.mjs --socket /private/pg-socket --database DB --user OPERATOR [--port 5432] [--playbooks FILE]';
+const postgresName = /^[a-z_][a-z0-9_]{0,62}$/;
+const providerId = /^[a-z0-9][a-z0-9-]{1,39}$/;
+const publicUrl = /^https:\/\/([a-z0-9]+[a-z0-9-]*\.)+[a-z]{2,}(\/[A-Za-z0-9/_~.-]*)?$/;
+const playbookFields = ['id', 'name', 'market', 'url', 'channel', 'currencies', 'cancellation', 'negotiation', 'reviewedOn', 'reviewThrough'];
+const MAX_PLAYBOOK_FILE_BYTES = 256 * 1024;
+
+function validDate(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith('0000')) return false;
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+function publicLabel(value, max) {
+  return typeof value === 'string' && value.length >= 2 && value.length <= max && !/[\x00-\x1f\x7f]/.test(value);
+}
+
+function validatePlaybooks(value) {
+  if (!Array.isArray(value)) throw new Error('Playbook reviews must be a JSON array of approved provider scopes.');
+  const ids = new Set();
+  return value.map((review) => {
+    if (!review || Object.keys(review).length !== playbookFields.length ||
+        !playbookFields.every(field => Object.hasOwn(review, field)) ||
+        typeof review.id !== 'string' || !providerId.test(review.id) || ids.has(review.id) ||
+        !publicLabel(review.name, 60) || !publicLabel(review.market, 40) ||
+        typeof review.url !== 'string' || review.url.length > 220 || !publicUrl.test(review.url) ||
+        !['online', 'support', 'app_store'].includes(review.channel) ||
+        !Array.isArray(review.currencies) || review.currencies.length < 1 || review.currencies.length > 10 ||
+        !review.currencies.every(currency => typeof currency === 'string' && /^[A-Z]{3}$/.test(currency)) ||
+        new Set(review.currencies).size !== review.currencies.length ||
+        typeof review.cancellation !== 'boolean' || typeof review.negotiation !== 'boolean' ||
+        !validDate(review.reviewedOn) || !validDate(review.reviewThrough) || review.reviewedOn > review.reviewThrough) {
+      throw new Error('A playbook review is invalid or repeats an approved provider ID.');
+    }
+    ids.add(review.id);
+    const { id, name, market, url, channel, currencies, cancellation, negotiation, reviewedOn, reviewThrough } = review;
+    return {
+      id, scope: { id, name, market, url, channel, currencies: [...currencies].sort(), cancellation, negotiation },
+      reviewed_on: reviewedOn, review_through: reviewThrough,
+    };
+  });
+}
+
+export function assistedBillReadinessSql(playbooks = []) {
+  // Pass data as a base64 literal through stdin. No provider scope is interpreted as SQL.
+  const reviews = Buffer.from(JSON.stringify(validatePlaybooks(playbooks))).toString('base64');
+  return `
+  with clock as (
+    select statement_timestamp() as as_of, (statement_timestamp() at time zone 'UTC')::date as utc_day
+  ), playbooks as (
+    select * from jsonb_to_recordset(convert_from(decode('${reviews}', 'base64'), 'UTF8')::jsonb)
+      as review(id text, scope jsonb, reviewed_on date, review_through date)
+  ), providers as (
+    select p.id, p.enabled, p.cancellation, p.negotiation,
+      case
+        when review.id is null then 'missing'
+        when review.scope <> (bill_concierge.provider_view(p) || jsonb_build_object(
+          'currencies', array(select distinct currency collate "C" from unnest(p.currencies) currency order by 1),
+          'cancellation', p.cancellation, 'negotiation', p.negotiation)) then 'changed'
+        when not (clock.utc_day between review.reviewed_on and review.review_through) then 'out_of_date'
+        else 'covered'
+      end as playbook
+    from bill_concierge.providers p
+    left join playbooks review on review.id = p.id
+    cross join clock
+  ), staff as materialized (
+    select st.user_id, st.enabled, bill_concierge.live_shift(st) as on_duty
+    from bill_concierge.staff st
+  ), open_cases as materialized (
+    select c, c.id, c.user_id, c.provider_id, c.status, c.created_at, c.expires_at,
+      bill_concierge.scope_is_current(c) as current_consent
+    from bill_concierge.cases c
+    where c.status in ('queued', 'working', 'ready')
+  ), assignments as materialized (
+    select c.id, bill_concierge.assignment_is_current(c.c) as current_assignment,
+      (c.c).assigned_to, bill_concierge.assignment_contact_recorded(c.c) as recorded_contact
+    from open_cases c where c.status = 'working' and c.current_consent
+  ), staff_capacity as (
+    select st.*, case when on_duty then greatest(12 - (
+      select count(*) from assignments a where a.current_assignment and a.assigned_to = st.user_id
+    ), 0) else 0 end as slots
+    from staff st
+  ), staffed_work as (
+    select c.id, coalesce(a.current_assignment, false) as assigned,
+      exists (select from staff_capacity st where st.on_duty and st.user_id <> c.user_id) as staffed,
+      exists (select from staff_capacity st where st.slots > 0 and st.user_id <> c.user_id) as can_claim
+    from open_cases c left join assignments a on a.id = c.id
+    where c.status in ('queued', 'working') and c.current_consent
+  ), history as (
+    select c.id,
+      coalesce(bool_or(e.action = 'submitted' and e.revision = 1), false) as submitted,
+      coalesce(bool_or(e.action in ('quote', 'cancellation_steps', 'unavailable')), false) as result_published,
+      max(e.revision) as latest_revision
+    from open_cases c left join bill_concierge.events e on e.case_id = c.id
+    group by c.id
+  )
+  select jsonb_build_object(
+    'asOf', to_char(clock.as_of at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+    'serviceEnabled', bill_concierge.is_enabled(),
+    'staff', (select jsonb_build_object('roster', count(*),
+      'enabled', count(*) filter (where enabled), 'onDuty', count(*) filter (where on_duty),
+      'openAssignmentSlots', coalesce(sum(slots), 0)) from staff_capacity),
+    'providers', (select jsonb_build_object(
+      'configured', count(*), 'enabled', count(*) filter (where enabled),
+      'enabledWithoutSupportedWork', count(*) filter (where enabled and not cancellation and not negotiation),
+      'covered', count(*) filter (where enabled and (cancellation or negotiation) and playbook = 'covered'),
+      'coveredCancellation', count(*) filter (where enabled and cancellation and playbook = 'covered'),
+      'coveredNegotiation', count(*) filter (where enabled and negotiation and playbook = 'covered'),
+      'missingPlaybook', count(*) filter (where enabled and playbook = 'missing'),
+      'changedScope', count(*) filter (where enabled and playbook = 'changed'),
+      'outOfDatePlaybook', count(*) filter (where enabled and playbook = 'out_of_date'),
+      'unmatchedPlaybooks', (select count(*) from playbooks review where not exists (
+        select from providers p where p.id = review.id and p.enabled))
+    ) from providers),
+    'cases', (select jsonb_build_object(
+      'open', count(*), 'agedOpen', count(*) filter (where c.created_at <= clock.as_of - interval '24 hours'),
+      'readyForOwner', count(*) filter (where c.status = 'ready'),
+      'withdrawn', (select count(*) from bill_concierge.cases where status = 'withdrawn'),
+      'expiredOpen', count(*) filter (where c.expires_at <= clock.as_of),
+      'invalidUnexpired', count(*) filter (where c.expires_at > clock.as_of and not c.current_consent),
+      'expiringCurrent', count(*) filter (where c.current_consent and c.expires_at <= clock.as_of + interval '24 hours'),
+      'currentDeskWork', (select count(*) from staffed_work),
+      'queueAtIntakeLimit', (select count(*) >= 50 from staffed_work),
+      'agedCurrentDeskWork', count(*) filter (
+        where c.current_consent and c.status in ('queued', 'working') and c.created_at <= clock.as_of - interval '24 hours'),
+      'currentDeskWorkWithoutStaff', (select count(*) from staffed_work where not staffed),
+      'unassignedCurrentWorkWithoutCapacity', (select count(*) from staffed_work where not assigned and not can_claim),
+      'currentDeskWorkWithoutPlaybook', (select count(*) from staffed_work work
+        join open_cases pending on pending.id = work.id
+        where not exists (select from providers p where p.id = pending.provider_id and p.enabled and p.playbook = 'covered')),
+      'reclaimableCurrentAssignments', (select count(*) from assignments where not current_assignment)
+    ) from open_cases c),
+    'audit', jsonb_build_object(
+      'openCasesWithoutSubmission', (select count(*) from history where not submitted),
+      'openCasesWithRevisionMismatch', (select count(*) from open_cases c join history h on h.id = c.id
+        where h.latest_revision is distinct from (c.c).revision),
+      'readyCasesWithoutPublication', (select count(*) from open_cases c join history h on h.id = c.id
+        where c.status = 'ready' and not h.result_published),
+      'currentAssignmentsWithContact', (select count(*) from assignments where current_assignment and recorded_contact),
+      'currentAssignmentsWithoutContact', (select count(*) from assignments where current_assignment and not recorded_contact)
+    )
+  ) as readiness from clock`;
+}
+
+function runOperator(args) {
+  let values, scope;
+  try {
+    ({ values } = parseArgs({ args, options: {
+      socket: { type: 'string' }, database: { type: 'string' }, user: { type: 'string' },
+      port: { type: 'string', default: '5432' }, playbooks: { type: 'string' },
+    } }));
+    // A comma in libpq's host argument denotes multiple connection targets.
+    if (!values.socket || !isAbsolute(values.socket) || /[,\r\n]/.test(values.socket) || !postgresName.test(values.database ?? '') ||
+        !postgresName.test(values.user ?? '') || !/^[1-9]\d{0,4}$/.test(values.port) ||
+        Number(values.port) > 65535 || !statSync(values.socket).isDirectory() ||
+        !statSync(`${values.socket}/.s.PGSQL.${values.port}`).isSocket()) throw new Error();
+  } catch {
+    console.error(usage);
+    return 2;
+  }
+  try {
+    let reviews = [];
+    if (values.playbooks) {
+      const file = statSync(values.playbooks);
+      if (!file.isFile() || file.size > MAX_PLAYBOOK_FILE_BYTES) throw new Error();
+      reviews = JSON.parse(readFileSync(values.playbooks, 'utf8'));
+    }
+    scope = assistedBillReadinessSql(reviews);
+  } catch {
+    console.error('Could not read approved playbook reviews. Check the documented JSON fields and dates.');
+    return 2;
+  }
+
+  const env = {
+    ...Object.fromEntries(['PATH', 'DYLD_FALLBACK_LIBRARY_PATH', 'LD_LIBRARY_PATH']
+      .filter(name => process.env[name] !== undefined).map(name => [name, process.env[name]])),
+    PGCONNECT_TIMEOUT: '5',
+    PGPASSFILE: '/dev/null',
+  };
+  const result = spawnSync(process.env.MINTEA_LOCAL_LEDGER_PSQL ?? 'psql', [
+    '-X', '-w', '-q', '-A', '-t', '--set=ON_ERROR_STOP=1',
+    `--host=${values.socket}`, `--port=${values.port}`, `--dbname=${values.database}`, `--username=${values.user}`,
+  ], {
+    env, encoding: 'utf8', timeout: 20_000, maxBuffer: 64 * 1024,
+    input: `begin read only;
+      set local search_path = pg_catalog;
+      set local row_security = off;
+      set local statement_timeout = '10s';
+      ${scope};
+      rollback;`,
+  });
+  try {
+    if (result.status !== 0) throw new Error();
+    console.log(JSON.stringify(JSON.parse(result.stdout), null, 2));
+    return 0;
+  } catch {
+    // Database diagnostics can include connection details and private rows.
+    console.error('Could not read the assisted-bills report. Check the local socket, migrations and operator read access.');
+    return 2;
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  if (process.argv.length === 3 && process.argv[2] === '--help') console.log(usage);
+  else process.exitCode = runOperator(process.argv.slice(2));
+}

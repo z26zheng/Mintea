@@ -1,574 +1,2266 @@
-import { useMemo, useState } from "react";
-import { Platform, Pressable, ScrollView, Text, View } from "react-native";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Ionicons } from "@expo/vector-icons";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type Ref, type RefObject } from 'react';
+import { AccessibilityInfo, AppState, Keyboard, Platform, Pressable, Text, useWindowDimensions, View } from 'react-native';
+import { useIsFocused, useLocalSearchParams, useNavigation, useRoute, useRouter } from 'expo-router';
+import type { NavigationProp, ParamListBase } from 'expo-router/react-navigation';
+import { randomUUID } from 'expo-crypto';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  accountsQuery,
-  buildImportRows,
-  detectColumns,
-  fetchImportMatchCandidates,
-  formatMoney,
-  importTransactions,
-  parseCsv,
-  planImport,
-  profileQuery,
-  rowDateRange,
-  type DateOrder,
-  type ImportPlan,
-  type ParseResult,
-} from "@mintea/core";
+  accountsQuery, ACTIVITY_SETUP_HELP, buildImportRows, categoryTreeQuery, centsToCsvAmount, CSV_IMPORT_ROW_LIMIT, csvCategorySuggestions,
+  csvAmountHeaderCurrency, csvCurrencySymbolsMatch, csvSourceAccountLabel, csvSourceAccounts, defaultCsvSourceAccount, detectColumns,
+  fetchAccounts, fetchActiveAccountsForExport, fetchProfile, fetchSimplefinDestinationMatches, importColumnProblem, isMinteaTransactionExport, parseTransactionCsvFile, prepareCsvImport,
+  isManualAccountCurrency, manualActivityAccounts, maskCsvAccountText, parseAppleCardStatement, parseCamtStatement, parseCsvAmount, parseOfxStatement, profileQuery, suggestedCsvAmountSign, sumImportAmounts,
+  type AccountRow, type AmountSign, type ColumnMapping, type CsvAmountFormat, type CsvImportApproval, type CsvImportInput,
+  type CsvSourceAccount, type CsvSourceField, type DateOrder, type ImportPlan,
+  type MinteaClient,
+  type ParsedRow, type RowProblem,
+} from '@mintea/core';
 
-import { useClient } from "../../lib/auth";
-import { useBreakpoint } from "../../lib/breakpoints";
-import { useDismiss } from "../../lib/useDismiss";
-import { useTheme } from "../../lib/theme";
+import { AccountPicker } from '../../components/AccountPicker';
+import { ManualAccountForm } from '../../components/accounts/ManualAccountForm';
+import { CsvColumnMapping } from '../../components/CsvColumnMapping';
+import { CsvImportCategories } from '../../components/CsvImportCategories';
+import { CsvImportChecklist } from '../../components/CsvImportChecklist';
+import { CsvPurchaseOverlaps } from '../../components/CsvPurchaseOverlaps';
+import { CsvSourceAccountPicker } from '../../components/CsvSourceAccountPicker';
+import { RequireAuth } from '../../components/RequireAuth';
 import {
-  Badge,
-  Button,
-  Card,
-  Divider,
-  ErrorNotice,
-  IconBadge,
-  ModalHeader,
-  Screen,
-} from "../../components/ui";
-import { RequireAuth } from "../../components/RequireAuth";
+  SimplefinConnection, SimplefinStatementActions, simplefinAccountLabel, type SimplefinDestinationPreview, type SimplefinDestinations,
+} from '../../components/SimplefinConnection';
+import type { SimplefinPreviewAccount, SimplefinSnapshot } from '../../lib/simplefin';
+import { Button, Card, ErrorNotice, IconBadge, ModalHeader, Screen, SegmentedControl } from '../../components/ui';
+import { useDraftExit } from '../../components/useDraftExit';
+import type { StatementAccountSuggestion, StatementDestinationSuggestion } from '../../lib/accountAccess';
+import { useStatementSetup } from '../../lib/accountAccessBoundary';
+import { accountChoiceLabel, distinguishAccounts } from '../../lib/accountDisambiguation';
+import { useAuth } from '../../lib/auth';
+import { csvCategoryApproval, reviewedCsvCategories, toggleCsvCategory, type CategoryChoices } from '../../lib/csvCategoryReview';
+import {
+  acceptsSimplefinStatement, csvImportDestinationIdentity, csvImportOutcome, csvMappingUnfinished,
+  type AppleCardReview, type CsvImportDestination, type CsvImportOutcome, type CsvSourceProgress, type CsvStatementFormat, type StatementSource,
+} from '../../lib/csvImportChecklist';
+import { useRouteModal } from '../../lib/routeModal';
+import { focusReturnedControl } from '../../lib/modalRouteFocus';
+import { withQueryDeadline, withRequestDeadline } from '../../lib/requestDeadline';
+import { useDismiss } from '../../lib/useDismiss';
+import { useInlineFocus } from '../../lib/useInlineFocus';
+import { useIosDismissalRecovery } from '../../lib/useIosDismissalRecovery';
+import { useAccountDisambiguation } from '../../lib/useAccountDisambiguation';
+import { useReportingDate } from '../../lib/useReportingDate';
+import { canPickCsvFiles, pickStatementFile } from '../../lib/pickCsvFile';
 
-const DATE_ORDERS: Array<{ value: DateOrder; label: string }> = [
-  { value: "mdy", label: "Month / Day" },
-  { value: "dmy", label: "Day / Month" },
-  { value: "iso", label: "Year-Month-Day" },
+const dateOrders: Array<{ value: DateOrder; label: string }> = [
+  { value: 'mdy', label: 'Month first' },
+  { value: 'dmy', label: 'Day first' },
+  { value: 'iso', label: 'Year first' },
 ];
+const amountSigns: Array<{ value: AmountSign; label: string }> = [
+  { value: 'positive-inflow', label: 'Deposits positive' },
+  { value: 'positive-outflow', label: 'Withdrawals positive' },
+];
+const amountFormats: Array<{ value: CsvAmountFormat; label: string }> = [
+  { value: 'decimal-point', label: 'Period (1.23)' },
+  { value: 'decimal-comma', label: 'Comma (1,23)' },
+];
+const detailText = 'max-w-full text-sm leading-5 text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere]';
+const sourceFieldLabels: Record<CsvSourceField, string> = {
+  category: 'Categories', note: 'Notes', tag: 'Tags', reportExclusion: 'Report exclusions',
+};
 
-function StepTitle({
-  number,
-  title,
-  description,
-  complete = false,
-}: {
-  number: number;
-  title: string;
-  description: string;
-  complete?: boolean;
+function SectionHeading({ title, detail, level = 2, headingRef }: {
+  title: string; detail?: string; level?: 2 | 3; headingRef?: Ref<Text> | undefined;
 }) {
   return (
-    <View className="flex-row items-start gap-3">
-      <View
-        className={`h-8 w-8 shrink-0 items-center justify-center rounded-full ${
-          complete ? "bg-mint-600" : "bg-ink-100 dark:bg-ink-800"
-        }`}
-      >
-        <Text
-          className={`text-sm font-bold ${
-            complete ? "text-white" : "text-ink-600 dark:text-ink-300"
-          }`}
-        >
-          {complete ? "✓" : number}
-        </Text>
+    <View className="min-w-0 max-w-full">
+      <Text ref={headingRef} tabIndex={headingRef ? -1 : undefined} accessibilityRole="header" aria-level={level}
+        className="text-base font-semibold tracking-tight text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">
+        {title}
+      </Text>
+      {detail ? <Text className={`mt-1 ${detailText}`}>{detail}</Text> : null}
+    </View>
+  );
+}
+
+type DestinationSuggestion = Pick<StatementDestinationSuggestion, 'accountId' | 'destinationIdentity' | 'revision' | 'sessionScope'> & {
+  repeat?: true;
+};
+type DescriptionChoice = 'skip-rows' | 'full-text';
+type ImportReview = { plan: ImportPlan; key: string; input: CsvImportInput; verification?: string | undefined };
+type ImportScope = { key: string; destination: CsvImportDestination; sourceKey?: string; sourceName?: string; skipped: number; appleSkipped?: number };
+type ImportRequest = { input: CsvImportInput; scope: ImportScope; approval?: CsvImportApproval; simplefinMatches?: string;
+  attempt: string; controller: AbortController };
+type SimplefinMatches = Awaited<ReturnType<typeof fetchSimplefinDestinationMatches>>;
+type SimplefinMatchInput = Pick<CsvImportInput, 'accountId' | 'currency' | 'rows'>;
+type SimplefinMatchAccount = { accountId: string; label: string; lines: number[] };
+const simplefinMatchQuery = 'simplefin-destination-matches';
+const simplefinMatchError = 'Could not check for matches in your other accounts.';
+type StatementRequest = {
+  key: string;
+  input: CsvImportInput & { bankStatement: NonNullable<CsvImportInput['bankStatement']> };
+  saved: boolean;
+  submitted: boolean;
+};
+type AppleCardSelection = { key: string; excluded: ReadonlySet<number> };
+type PostedImport = { count: number; categorized: number; currency: string; totals: ReturnType<typeof sumImportAmounts> | null; scope: ImportScope; outcome: CsvImportOutcome };
+type SourceChange = { group: CsvSourceAccount; attempt: string; phase: 'closing-picker' | 'request' | 'confirming' };
+type BridgePreview = {
+  account: SimplefinPreviewAccount;
+  snapshot: SimplefinSnapshot;
+  submittedSourcePositions: ReadonlyMap<string, ReadonlySet<number>>;
+  createdDestinationId?: string;
+};
+type BridgeAccountEditor = SimplefinDestinationPreview & { suggestion: StatementAccountSuggestion };
+const simplefinColumns = ['Date', 'Description', 'Amount', 'Currency'];
+
+function simplefinStatement(account: SimplefinPreviewAccount, revision: number): StatementSource {
+  const grid = [simplefinColumns, ...account.transactions.map(({ date, description, amountCents }) =>
+    [date, description, centsToCsvAmount(amountCents), account.currency])];
+  return {
+    name: 'SimpleFIN', revision, grid, delimiter: ',',
+    lines: grid.map((_, index) => index + 1),
+    bankStatement: { format: 'simplefin', currency: account.currency, accountType: 'unspecified' },
+  };
+}
+
+function watchSimplefinVisibility(navigation: Pick<NavigationProp<ParamListBase>, 'addListener'>, retire: () => void) {
+  const stopRouteBlur = navigation.addListener('blur', retire);
+  if (Platform.OS === 'web') {
+    if (typeof document === 'undefined') return stopRouteBlur;
+    const hide = () => { if (document.visibilityState !== 'visible') retire(); };
+    document.addEventListener('visibilitychange', hide);
+    window.addEventListener('blur', retire);
+    window.addEventListener('pagehide', retire);
+    hide();
+    return () => {
+      stopRouteBlur();
+      document.removeEventListener('visibilitychange', hide);
+      window.removeEventListener('blur', retire);
+      window.removeEventListener('pagehide', retire);
+    };
+  }
+  const listener = AppState.addEventListener('change', (state) => { if (state !== 'active') retire(); });
+  if (AppState.currentState && AppState.currentState !== 'active') retire();
+  return () => { stopRouteBlur(); listener.remove(); };
+}
+
+function csvMatchesSuggestedCurrency(grid: string[][], columns: ColumnMapping, currencyColumn: number | undefined,
+  accountScope: ReturnType<typeof csvSourceAccounts>, sourceAccount: CsvSourceAccount | undefined, destinationCurrency: string) {
+  if (accountScope && (!sourceAccount || sourceAccount.ambiguous)) return false;
+  const [header, ...rows] = grid;
+  if (!header) return false;
+  const currency = destinationCurrency.trim().toUpperCase();
+  const agrees = ({ labels, symbols }: ReturnType<typeof csvAmountHeaderCurrency>) =>
+    labels.every((label) => label === currency) && csvCurrencySymbolsMatch(symbols, currency);
+  const amountColumns = (columns.amount === undefined ? [columns.debit, columns.credit] : [columns.amount])
+    .flatMap((index) => index === undefined ? [] : [{ index, headingAgrees: agrees(csvAmountHeaderCurrency(header[index] ?? '')) }]);
+
+  return rows.every((cells) => {
+    if (cells.length !== header.length || (accountScope && accountScope.sourceValue(cells) !== sourceAccount?.value)) return true;
+    const explicitCurrency = currencyColumn === undefined ? '' : cells[currencyColumn]?.trim().toUpperCase();
+    if (explicitCurrency && explicitCurrency !== currency) return false;
+    return amountColumns.every(({ index, headingAgrees }) => {
+      const amount = cells[index]?.trim();
+      // Empty and zero debit or credit cells do not use the currency of that column.
+      return !amount || (headingAgrees && agrees(csvAmountHeaderCurrency(amount))) ||
+        parseCsvAmount(amount, 'decimal-point') === 0 || parseCsvAmount(amount, 'decimal-comma') === 0;
+    });
+  });
+}
+
+function sameStatementDestination(account: AccountRow, selection: AccountRow) {
+  return csvImportDestinationIdentity(account) === csvImportDestinationIdentity(selection) &&
+    account.name === selection.name && account.is_manual === selection.is_manual &&
+    account.plaid_item_id === selection.plaid_item_id && account.plaid_account_id === selection.plaid_account_id;
+}
+
+function isAppleCardImport(input: CsvImportInput) {
+  return input.bankStatement?.format === 'apple-card';
+}
+
+function reviewSimplefinMatches(matches: SimplefinMatches, accounts: readonly AccountRow[] | undefined,
+  householdId: string, readerId: string, input: SimplefinMatchInput, sourceNumber?: string) {
+  if (!accounts) return null;
+  if (!matches.length) return { accounts: [], signature: '[]' };
+  // Qualify the displayed names so accounts with the same masked ending can still be distinguished.
+  const names = accounts.map((account) => ({ account, display: { ...account, name: maskCsvAccountText(account.name, sourceNumber) } }));
+  const qualifiers = distinguishAccounts(names.map(({ display }) => display), new Map(), { viewerId: readerId, householdId });
+  const accountsById = new Map(names.map((entry) => [entry.account.id, entry]));
+  const allowedLines = new Set(input.rows.map(({ line }) => line));
+  const matchedAccounts = new Set<string>();
+  const reviewed = [];
+  for (const { accountId, lines } of [...matches].sort((a, b) => a.accountId.localeCompare(b.accountId))) {
+    const entry = accountsById.get(accountId);
+    if (!entry) return null;
+    const { account, display } = entry;
+    if (matchedAccounts.has(accountId) || !lines.length || new Set(lines).size !== lines.length ||
+        lines.some((line) => !allowedLines.has(line)) ||
+        accountId === input.accountId || account.household_id !== householdId ||
+        account.owner_user_id !== readerId || account.currency !== input.currency ||
+        (account.type !== 'depository' && account.type !== 'credit') || account.is_hidden || account.deleted_at ||
+        account.merged_into_account_id || account.merged_at) return null;
+    matchedAccounts.add(accountId);
+    reviewed.push({ account, label: accountChoiceLabel(display, qualifiers), lines: [...lines].sort((a, b) => a - b) });
+  }
+  return {
+    accounts: reviewed.map(({ account, label, lines }) => ({ accountId: account.id, label, lines })),
+    signature: JSON.stringify(reviewed.map(({ account, label, lines }) => [account.id, account.name, label, account.visibility, account.type, lines])),
+  };
+}
+
+function Import() {
+  const { client, session, sessionScope } = useAuth();
+  const { source } = useLocalSearchParams<{ source?: string | string[] }>();
+  const openSimplefinOnArrival = useRef(source === 'simplefin');
+  const profile = useQuery({ ...profileQuery(client), enabled: !!session });
+  const today = useReportingDate(profile.data?.timezone ?? 'UTC');
+  const readerId = session?.user.id;
+  const householdId = profile.data?.id === readerId ? profile.data?.household_id : undefined;
+  const profileUnavailable = profile.isError || profile.isPaused;
+  const dismiss = useDismiss('/(tabs)/settings');
+  const [scene, setScene] = useState(() => ({ scope: sessionScope, revision: 0, cleared: false }));
+  const { receipt, revision } = useStatementSetup();
+  const route = useRoute();
+  const checkingDestination = useSyncExternalStore(receipt.subscribe,
+    () => receipt.checkingSimplefin(readerId, householdId, sessionScope, route.key, revision), () => false);
+  if (scene.scope !== sessionScope) {
+    openSimplefinOnArrival.current = false;
+    setScene({ scope: sessionScope, revision: scene.revision + 1, cleared: false });
+    return null;
+  }
+  if (!readerId || !householdId || checkingDestination) return (
+    <Screen scroll maxWidth="5xl" header={<ModalHeader title="Import transactions" onClose={dismiss} />}>
+      <View className="px-4 py-5 md:px-7">
+        {profileUnavailable ? <ErrorNotice message="Could not verify your household for this import." onRetry={() => profile.refetch()} />
+          : <Text className={detailText}>{checkingDestination ? 'Checking the new account…' : 'Checking your household…'}</Text>}
       </View>
-      <View className="min-w-0 flex-1">
-        <Text className="text-base font-semibold text-ink-900 dark:text-ink-50">
-          {title}
-        </Text>
-        <Text className="mt-0.5 text-sm leading-5 text-ink-500 dark:text-ink-400">
-          {description}
-        </Text>
+    </Screen>
+  );
+  return <ImportWorkflow key={JSON.stringify([readerId, householdId, scene.revision])} client={client} readerId={readerId}
+    householdId={householdId} sessionScope={sessionScope}
+    openSimplefinOnArrival={openSimplefinOnArrival}
+    cleared={scene.cleared} retirePreview={(interrupted) => setScene((current) => current === scene
+      ? { scope: sessionScope, revision: scene.revision + 1, cleared: interrupted } : current)}
+    profileUnavailable={profileUnavailable} retryProfile={() => profile.refetch()} today={today} />;
+}
+
+function ImportWorkflow({ client, readerId, householdId, sessionScope, today, profileUnavailable, retryProfile, cleared, retirePreview, openSimplefinOnArrival }: {
+  client: MinteaClient; readerId: string; householdId: string; sessionScope: object;
+  today: string; profileUnavailable: boolean; retryProfile: () => void;
+  openSimplefinOnArrival: RefObject<boolean>;
+  cleared: boolean; retirePreview: (interrupted: boolean) => void;
+}) {
+  const router = useRouter();
+  const navigation = useNavigation();
+  const { key: routeKey } = useRoute();
+  const { isCurrentSession } = useAuth();
+  const openModal = useRouteModal();
+  const dismiss = useDismiss('/(tabs)/settings');
+  const queryClient = useQueryClient();
+  const accountQuery = accountsQuery(client);
+  const accounts = useQuery({ ...accountQuery, refetchOnMount: 'always', refetchOnWindowFocus: 'always' });
+  const accountQualifiers = useAccountDisambiguation(accounts.data, readerId, profileUnavailable ? undefined : householdId);
+  const focused = useIsFocused();
+  const { receipt, revision, scope, monitor, statementDestination } = useStatementSetup();
+  // A new account rotates the entire financial cache and remounts this form.
+  // Read only the source setup from this route. Rebuild all posting decisions.
+  const savedSetup = receipt.statementAfterSetup(readerId, householdId, revision, scope);
+  const resumed = savedSetup?.sessionScope === sessionScope ? savedSetup : undefined;
+  const resumedBridge = isCurrentSession() && focused && !profileUnavailable
+    ? receipt.simplefinAfterSetup(readerId, householdId, sessionScope, routeKey, monitor) : undefined;
+  const [resumeFocus, setResumeFocus] = useState(Boolean(resumed || resumedBridge));
+  const [source, setSource] = useState<StatementSource | null>(() =>
+    resumedBridge ? simplefinStatement(resumedBridge.account, 1) : resumed?.source ?? null);
+  useLayoutEffect(() => {
+    if (resumedBridge) receipt.clearSimplefin(resumedBridge);
+  }, [receipt, resumedBridge]);
+  useLayoutEffect(() => {
+    if (source) openSimplefinOnArrival.current = false;
+  }, [source, openSimplefinOnArrival]);
+  const [bridge, setBridge] = useState<BridgePreview | null>(() => resumedBridge ? {
+    account: resumedBridge.account, snapshot: resumedBridge.snapshot,
+    createdDestinationId: resumedBridge.accountId, submittedSourcePositions: new Map(),
+  } : null);
+  const liveBridge = useRef<SimplefinSnapshot | null>(bridge?.snapshot ?? null);
+  const [bridgeEditor, setBridgeEditor] = useState<BridgeAccountEditor | null>(null);
+  const activeBridgeEditor = useRef<BridgeAccountEditor | null>(null);
+  const simplefinHeading = useRef<Text>(null);
+  const bridgeEditorReturn = useRef<{ getOpener?: SimplefinDestinationPreview['getOpener'] } | null>(null);
+  const currentSessionScope = useRef(sessionScope);
+  currentSessionScope.current = sessionScope;
+  const coveredBridge = useRef(false);
+  const [bridgeBusy, setBridgeBusy] = useState(false);
+  const [accountChoice, setAccountChoice] = useState<AccountRow | null>(null);
+  const [accountSuggestion, setAccountSuggestion] = useState<DestinationSuggestion>();
+  useEffect(() => {
+    if (!focused || profileUnavailable || !scope || !isCurrentSession()) return;
+    const stack = navigation.getState();
+    if (!stack || stack.routes[stack.index]?.key !== routeKey) return;
+    const suggestion = statementDestination.take(stack.routes[stack.index - 1]?.key, readerId, householdId, revision, sessionScope);
+    if (suggestion) setAccountSuggestion(suggestion);
+  }, [focused, profileUnavailable, scope, isCurrentSession, navigation, routeKey, statementDestination, readerId, householdId, revision, sessionScope]);
+  const [pickingAccount, setPickingAccount] = useState(false);
+  const [pickingSource, setPickingSource] = useState(false);
+  const [sourceChange, setSourceChange] = useState<SourceChange | null>(null);
+  const pendingSourceChange = useRef<SourceChange | null>(null);
+  const [sourceValue, setSourceValue] = useState<string | undefined>(resumed?.sourceValue);
+  const [confirmedSingleAccount, setConfirmedSingleAccount] = useState(resumed?.confirmedSingleAccount ?? false);
+  const [choosingFile, setChoosingFile] = useState(false);
+  const [formats, setFormats] = useState<ReadonlyMap<string | undefined, CsvStatementFormat>>(() => new Map(resumed?.formats));
+  const [columns, setColumns] = useState<ColumnMapping>(() =>
+    resumedBridge ? detectColumns(simplefinColumns) : resumed?.columns ?? {});
+  const [showColumns, setShowColumns] = useState(resumed?.showColumns ?? false);
+  const [review, setReview] = useState<ImportReview | null>(null);
+  const [numberChoice, setNumberChoice] = useState<{ key: string; value: DescriptionChoice } | null>(null);
+  const [appleSelection, setAppleSelection] = useState<AppleCardSelection | null>(null);
+  const currentReview = useRef<string | null>(null);
+  const [overrides, setOverrides] = useState<number[]>([]);
+  const [choices, setChoices] = useState<CategoryChoices>(() => new Map());
+  const [error, setError] = useState<string | null>(cleared
+    ? 'Your SimpleFIN preview was cleared for privacy. If you submitted an import, check Activity before trying again.' : null);
+  const [done, setDone] = useState<PostedImport | null>(null);
+  const [mappings, setMappings] = useState<ReadonlyMap<string, CsvSourceProgress>>(() => {
+    const restored = new Map(resumed?.mappings);
+    // Keep completed receipts. Rows in an old preview are no longer ready to post.
+    for (const [key, { destination, outcome }] of restored) {
+      if (outcome?.pending && !outcome.imported) restored.set(key, { destination });
+    }
+    return restored;
+  });
+  const [acknowledgedOverlap, setAcknowledgedOverlap] = useState<string | null>(null);
+  const [confirmedSimplefinMatches, setConfirmedSimplefinMatches] = useState<string | null>(null);
+  const liveSimplefinReview = useRef<{ key: string; confirmed: boolean } | null>(null);
+  const [reviewRevision, setReviewRevision] = useState(0);
+  const activeRequest = useRef(false);
+  const importController = useRef<AbortController | null>(null);
+  // Reuse the exact request for a lost reply. A confirmed receipt becomes
+  // the predecessor for the remaining rows in this statement review.
+  const statementRequest = useRef<StatementRequest | null>(null);
+  // Keep only line numbers from an unconfirmed submission. A later match
+  // proves that an entry exists, not which request created it.
+  const unconfirmed = useRef<{ key: string; lines: Set<number> } | null>(null);
+  const interruptedRequest = useRef(false);
+  useLayoutEffect(() => {
+    // Activity can disconnect effects while keeping a statement draft mounted.
+    // A provider preview instead starts over when the cover lifts.
+    if (coveredBridge.current) {
+      coveredBridge.current = false;
+      receipt.clearStatement();
+      retirePreview(true);
+      return;
+    }
+    if (interruptedRequest.current) {
+      interruptedRequest.current = false;
+      // An Activity can disconnect effects without unmounting this review.
+      // Keep the statement request for a read-only check after the cover lifts.
+      setReview(null);
+      setOverrides([]);
+      setChoices(new Map());
+      setReviewRevision((revision) => revision + 1);
+      setError(unconfirmed.current
+        ? 'Mintea couldn’t confirm the import. Check for imported rows before trying again.'
+        : 'The review was interrupted. Preview it again.');
+    }
+    return () => {
+      if (liveBridge.current || activeBridgeEditor.current) {
+        coveredBridge.current = true;
+        liveBridge.current = null;
+        activeBridgeEditor.current = null;
+        void queryClient.cancelQueries({ queryKey: [simplefinMatchQuery, routeKey] });
+        statementRequest.current = null;
+        currentReview.current = null;
+      }
+      const controller = importController.current;
+      if (!controller) return;
+      interruptedRequest.current = !coveredBridge.current;
+      currentReview.current = null;
+      importController.current = null;
+      activeRequest.current = false;
+      controller.abort();
+    };
+  }, []);
+  const fileRevision = useRef(source?.revision ?? 0);
+  const manualAccountTrigger = useRef<View>(null);
+  const destinationTrigger = useRef<View>(null);
+  const focus = useInlineFocus<'response' | 'destination' | 'file' | 'picker'>();
+  useEffect(() => {
+    if (!focused) return;
+    statementDestination.accountCreation.clear(routeKey);
+    void receipt.settleStatement(monitor);
+    if (!resumeFocus) return;
+    setResumeFocus(false);
+    // The returning web scene may already have focused its own main landmark.
+    // Leave a reader who has moved to another control alone.
+    if (Platform.OS !== 'web' || typeof document === 'undefined' || document.activeElement === document.body ||
+        document.activeElement?.matches('main,[inert] *,[aria-hidden="true"] *')) focus.request('destination');
+  }, [focused, receipt, monitor, resumeFocus, routeKey, statementDestination]);
+  const { width, fontScale } = useWindowDimensions();
+  // Three equal desktop columns have less room than a wide phone.
+  const formatWidth = (width >= 1024 ? 290 : width - 74) / fontScale;
+
+  const destinations = useMemo(() => {
+    const result = manualActivityAccounts(accounts.data ?? [], householdId, readerId);
+    result.eligible.sort((a, b) => Number(b.is_manual) - Number(a.is_manual) || a.name.localeCompare(b.name));
+    return result;
+  }, [accounts.data, householdId, readerId]);
+  const bridgeDestinations = destinations.eligible.filter((account) => acceptsSimplefinStatement(account, readerId));
+  const bridgeCurrencies = bridgeDestinations.map(({ currency }) => currency);
+  const bridgeDestinationState: SimplefinDestinations = accounts.isError || accounts.isPaused || destinations.scopeChanged
+    ? { state: 'unavailable', retry: () => { void accounts.refetch(); } }
+    : !accounts.isSuccess || accounts.isPlaceholderData ? { state: 'loading' }
+      : accounts.isFetching ? { state: bridgeCurrencies.length ? 'refreshing' : 'loading' }
+        : { state: 'ready', currencies: bridgeCurrencies };
+  const latestBridgeDestinations = useRef(bridgeDestinationState);
+  latestBridgeDestinations.current = bridgeDestinationState;
+  function bridgeAccessIsCurrent() {
+    const access = monitor.getSnapshot();
+    return !profileUnavailable && navigation.isFocused() && isCurrentSession() &&
+      access.status === 'ready' && access.revision === revision;
+  }
+  function bridgeIsCurrent(snapshot: SimplefinSnapshot) {
+    return liveBridge.current === snapshot && bridgeAccessIsCurrent();
+  }
+  function clearBridge(interrupted: boolean) {
+    if (!liveBridge.current) return;
+    liveBridge.current = null;
+    void queryClient.cancelQueries({ queryKey: [simplefinMatchQuery, routeKey] });
+    currentReview.current = null;
+    importController.current?.abort();
+    importController.current = null;
+    statementRequest.current = null;
+    receipt.clearStatement();
+    retirePreview(interrupted);
+  }
+  // A downloaded bank preview may not survive a change of reader, a hidden
+  // tab or a trip to another app. Retire the entire form so the grid, any
+  // review dialogs and pending mutation callbacks go away together.
+  useLayoutEffect(() => {
+    if (!bridge || liveBridge.current !== bridge.snapshot) return;
+    const retire = () => clearBridge(true);
+    if (!focused || !bridgeAccessIsCurrent() || destinations.scopeChanged) {
+      retire();
+      return;
+    }
+    return watchSimplefinVisibility(navigation, retire);
+  }, [bridge, destinations.scopeChanged, focused, profileUnavailable, receipt, retirePreview]);
+
+  function bridgeEditorIsCurrent(editor: BridgeAccountEditor) {
+    return activeBridgeEditor.current === editor && bridgeAccessIsCurrent() && bridgeDestinations.length > 0 &&
+      latestBridgeDestinations.current.state !== 'unavailable' && currentSessionScope.current === editor.suggestion.sessionScope &&
+      (Platform.OS === 'web' ? typeof document === 'undefined' || document.visibilityState === 'visible'
+        : !AppState.currentState || AppState.currentState === 'active');
+  }
+
+  useLayoutEffect(() => {
+    if (!bridgeEditor || activeBridgeEditor.current !== bridgeEditor) return;
+    const retire = () => {
+      if (activeBridgeEditor.current !== bridgeEditor) return;
+      activeBridgeEditor.current = null;
+      retirePreview(true);
+    };
+    if (!focused || !bridgeEditorIsCurrent(bridgeEditor) || destinations.scopeChanged) { retire(); return; }
+    return watchSimplefinVisibility(navigation, retire);
+  }, [bridgeEditor, bridgeDestinationState.state, bridgeDestinations.length, focused, profileUnavailable, revision, retirePreview]);
+
+  useLayoutEffect(() => {
+    const returning = bridgeEditorReturn.current;
+    if (bridgeEditor || !returning) return;
+    bridgeEditorReturn.current = null;
+    const frame = requestAnimationFrame(() => {
+      if (activeBridgeEditor.current || !bridgeAccessIsCurrent()) return;
+      const opener = returning.getOpener?.();
+      if (Platform.OS === 'web') {
+        focusReturnedControl({ opener, fallback: () => simplefinHeading.current });
+      } else if (!AppState.currentState || AppState.currentState === 'active') {
+        const target = opener ?? simplefinHeading.current;
+        if (target) AccessibilityInfo.sendAccessibilityEvent(target, 'focus');
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [bridgeEditor, focused, profileUnavailable, revision]);
+
+  const bankStatement = source?.bankStatement;
+  const fileStatement = bankStatement?.format === 'simplefin' ? undefined : bankStatement;
+  const appleCard = bankStatement?.format === 'apple-card' ? bankStatement : undefined;
+  const statementAccountType = fileStatement?.accountType === 'credit-card' ? 'credit' : 'depository';
+  const bankAccountLabel = bridge ? 'manual bank account or card' : bankStatement?.accountType === 'credit-card' ? 'credit card' : 'bank account';
+  const importable = bridge ? bridgeDestinations.filter(({ currency }) => currency === bridge.account.currency) : destinations.eligible;
+  const destinationAccounts = fileStatement ? importable.filter(({ type, currency, owner_user_id }) =>
+    currency === fileStatement.currency && type === statementAccountType && (!appleCard || owner_user_id === readerId)) : importable;
+  const createdDestinationId = bridgeDestinationState.state === 'ready' && accounts.isFetchedAfterMount
+    ? bridge?.createdDestinationId : undefined;
+  const currentDestination = destinationAccounts.find(({ id }) => id === (accountChoice?.id ?? createdDestinationId));
+  const selected = bankStatement && currentDestination && accountChoice && !sameStatementDestination(currentDestination, accountChoice)
+    ? undefined : currentDestination;
+  const selectedLabel = selected ? accountChoiceLabel(selected, accountQualifiers) : '';
+  const currency = selected?.currency;
+  const destinationSetupHelp = fileStatement && !destinationAccounts.length
+    ? `Add a manual ${bankAccountLabel} in ${fileStatement.currency}, or choose another file.`
+    : destinations.setup === 'empty' ? 'You can choose a file first. Add an account here, then select it to preview your transactions.'
+      : destinations.setup ? ACTIVITY_SETUP_HELP[destinations.setup] : null;
+  const confirmedSource = confirmedSingleAccount && (!bankStatement || !!selected);
+  const canChooseDestination = accounts.isSuccess && !accounts.isPaused && !accounts.isPlaceholderData &&
+    !destinations.scopeChanged && !profileUnavailable;
+  const liveDestinationAccounts = useRef<AccountRow[]>([]);
+  useLayoutEffect(() => {
+    liveDestinationAccounts.current = canChooseDestination ? destinationAccounts : [];
+    return () => { liveDestinationAccounts.current = []; };
+  }, [canChooseDestination, destinationAccounts]);
+  useLayoutEffect(() => {
+    // Consume the new-account suggestion once. A background refresh must
+    // pause a reviewed import without losing the verified destination.
+    if (!createdDestinationId || !canChooseDestination) return;
+    if (!accountChoice && selected) setAccountChoice(selected);
+    setBridge((current) => current?.createdDestinationId === createdDestinationId
+      ? { ...current, createdDestinationId: undefined } : current);
+  }, [createdDestinationId, canChooseDestination, accountChoice, selected]);
+  useLayoutEffect(() => {
+    if (!bankStatement || !accountChoice || selected || !canChooseDestination || accounts.isFetching) return;
+    // Clear the selection so a later account update cannot restore its confirmation.
+    setAccountChoice(null);
+    setConfirmedSingleAccount(false);
+  }, [bankStatement, accountChoice, selected, canChooseDestination, accounts.isFetching]);
+  const header = source?.grid[0];
+  const detected = useMemo(() => detectColumns(header ?? []), [header]);
+  const sourceAccounts = useMemo(() => source ? csvSourceAccounts(source.grid, columns) : null, [source, columns]);
+  const soleSource = defaultCsvSourceAccount(sourceAccounts);
+  const resolvedSourceValue = sourceValue ?? soleSource;
+  const { dateOrder, amountSign, amountFormat } = formats.get(resolvedSourceValue) ?? {};
+  const selectedSource = sourceAccounts?.groups.find(({ value }) => value === resolvedSourceValue);
+  const multiSource = (sourceAccounts?.groups.length ?? 0) > 1;
+  const unassignedGuidance = sourceAccounts?.missingAccountDetails
+    ? 'Each row needs the account number as shown in Rocket Money, the account name, and the institution. Re-export or correct the CSV using verified details, then choose it again.'
+    : undefined;
+  const sourceLabel = selectedSource ? csvSourceAccountLabel(selectedSource) : undefined;
+  const sourceName = sourceLabel && selectedSource && sourceAccounts &&
+    sourceAccounts.groups.some((group) => group !== selectedSource && csvSourceAccountLabel(group) === sourceLabel)
+    ? `${sourceLabel} · Source ${sourceAccounts.groups.indexOf(selectedSource) + 1}` : sourceLabel;
+  const sourceNumber = selectedSource?.accountNumber;
+  const sourceConfirmed = sourceAccounts ? Boolean(selectedSource && !selectedSource.ambiguous) : confirmedSource;
+  const columnError = source ? importColumnProblem(columns, header) : null;
+  const suggestedDestination = accountSuggestion && scope && focused && !bridge && !selected && !profileUnavailable &&
+    (!accountSuggestion.repeat || !multiSource) &&
+    accountSuggestion.revision === revision && accountSuggestion.sessionScope === sessionScope &&
+    accounts.isSuccess && accounts.isFetchedAfterMount && !accounts.isFetching && !accounts.isPaused && !accounts.isPlaceholderData
+    ? destinationAccounts.find((account) => account.id === accountSuggestion.accountId &&
+      (accountSuggestion.repeat || account.owner_user_id === readerId) &&
+      csvImportDestinationIdentity(account) === accountSuggestion.destinationIdentity) : undefined;
+  const suggestedAccount = useMemo(() => {
+    if (!suggestedDestination || !source || bankStatement) return suggestedDestination;
+    if (columnError) return undefined;
+    const matches = csvMatchesSuggestedCurrency(source.grid, columns, detected.currency ?? columns.currency,
+      sourceAccounts, selectedSource, suggestedDestination.currency);
+    return matches ? suggestedDestination : undefined;
+  }, [suggestedDestination, source, bankStatement, columnError, columns, detected.currency, sourceAccounts, selectedSource]);
+  const liveSuggestedAccount = useRef<AccountRow | undefined>(undefined);
+  useLayoutEffect(() => {
+    liveSuggestedAccount.current = suggestedAccount;
+    return () => { liveSuggestedAccount.current = undefined; };
+  }, [suggestedAccount]);
+  const fromMintea = header ? isMinteaTransactionExport(header) : false;
+  const suggestedSign = header && !fromMintea ? suggestedCsvAmountSign(header, columns) : undefined;
+  const selectedAmountSign = bankStatement ? 'positive-inflow' : amountSign ?? suggestedSign?.sign;
+  const needsSign = columns.amount !== undefined && !fromMintea &&
+    (!selectedAmountSign || (selectedAmountSign === 'direction-column' && columns.direction === undefined));
+  const destinationIdentity = selected ? csvImportDestinationIdentity(selected) : undefined;
+  const appleSelectionKey = appleCard && selected
+    ? JSON.stringify([source?.revision, readerId, householdId, revision, destinationIdentity, selected.name, selected.is_manual,
+      selected.plaid_item_id, selected.plaid_account_id])
+    : null;
+  const appleExcluded = appleSelection?.key === appleSelectionKey ? appleSelection.excluded : undefined;
+  const previousAppleSelectionKey = useRef(appleSelectionKey);
+  useLayoutEffect(() => {
+    if (previousAppleSelectionKey.current && previousAppleSelectionKey.current !== appleSelectionKey) setConfirmedSingleAccount(false);
+    previousAppleSelectionKey.current = appleSelectionKey;
+  }, [appleSelectionKey]);
+  function appleSelectionLocked() {
+    const statement = statementRequest.current;
+    return !!statement?.submitted && isAppleCardImport(statement.input);
+  }
+  const appleLocked = appleSelectionLocked();
+  useEffect(() => {
+    if (appleSelection && appleSelection.key !== appleSelectionKey) setAppleSelection(null);
+  }, [appleSelection, appleSelectionKey]);
+  const reportingYear = Number(today.slice(0, 4));
+  const setupKey = JSON.stringify([source?.revision, readerId, householdId, destinationIdentity, selected?.name,
+    selected?.is_manual, selected?.plaid_item_id, selected?.plaid_account_id, resolvedSourceValue, confirmedSingleAccount,
+    columns, dateOrder, selectedAmountSign, amountFormat, reportingYear, appleSelectionKey,
+    appleExcluded && [...appleExcluded].sort((a, b) => a - b)]);
+  const descriptionChoice = numberChoice?.key === setupKey ? numberChoice.value : null;
+  const reviewKey = JSON.stringify([setupKey, descriptionChoice]);
+  const reviewAttempt = `${reviewRevision}:${reviewKey}`;
+  useLayoutEffect(() => {
+    currentReview.current = reviewAttempt;
+    return () => { currentReview.current = null; };
+  }, [reviewAttempt]);
+  useEffect(() => {
+    if (numberChoice && numberChoice.key !== setupKey) setNumberChoice(null);
+  }, [numberChoice, setupKey]);
+  const activeReview = review?.key === reviewKey ? review : null;
+  const plan = activeReview?.plan ?? null;
+  const approvedRows = useMemo(() => {
+    if (!plan) return [];
+    const chosen = new Set(overrides);
+    return [...plan.toImport, ...plan.possibleMatches.filter(({ line }) => chosen.has(line))]
+      .sort((a, b) => a.line - b.line);
+  }, [plan, overrides]);
+  const parseOptions = useMemo(() => ({
+    lines: source?.lines,
+    requireSourceAccount: true, sourceAccountValue: resolvedSourceValue,
+    dateOrder: bankStatement ? 'iso' as const : dateOrder, amountSign: selectedAmountSign,
+    amountFormat: bankStatement ? 'decimal-point' as const : amountFormat,
+    currency, reportingYear,
+  }), [source?.lines, resolvedSourceValue, dateOrder, selectedAmountSign, amountFormat, bankStatement, currency, reportingYear]);
+  const statement = useMemo(() => {
+    if (!source || columnError || (!sourceConfirmed && !appleSelectionKey)) return null;
+    const parsed = buildImportRows(source.grid, columns, parseOptions);
+    if (!appleCard) return parsed;
+    return { ...parsed, rows: parsed.rows.map((row) => ({
+      ...row, transactionDate: appleCard.transactionDates.get(row.line),
+      ...(appleCard.paymentLines.has(row.line) ? { transferCandidate: true } : {}),
+    })) };
+  }, [source, columnError, sourceConfirmed, columns, parseOptions, appleCard, appleSelectionKey]);
+  const limitExceeded = (statement?.rows.length ?? 0) > CSV_IMPORT_ROW_LIMIT;
+  const selectedStatement = useMemo(() => {
+    if (!statement || !appleExcluded?.size) return statement;
+    const rows = statement.rows.filter(({ line }) => !appleExcluded.has(line));
+    return {
+      ...statement,
+      rows,
+      problems: [...statement.problems, ...statement.rows.filter(({ line }) => appleExcluded.has(line))
+        .map(({ line }) => ({ line, reason: 'Skipped by choice before matching' }))].sort((a, b) => a.line - b.line),
+    };
+  }, [statement, appleExcluded]);
+  // The duplicate check also receives original bank descriptions. Never send a
+  // number hidden by the local preview without an explicit choice for this file
+  // and destination. Rewriting descriptions could merge distinct references.
+  const numberLines = useMemo(() => {
+    const lines = new Set<number>();
+    if (selectedStatement && !limitExceeded) {
+      for (const { line, description, originalDescription } of selectedStatement.rows) {
+        if (maskCsvAccountText(description, sourceNumber) !== description ||
+          (originalDescription && maskCsvAccountText(originalDescription, sourceNumber) !== originalDescription)) lines.add(line);
+      }
+    }
+    return lines;
+  }, [limitExceeded, sourceNumber, selectedStatement]);
+  const parsed = useMemo(() => {
+    if (!sourceConfirmed || !selectedStatement) return null;
+    if (descriptionChoice !== 'skip-rows' || !numberLines.size) return selectedStatement;
+    return {
+      ...selectedStatement,
+      rows: selectedStatement.rows.filter(({ line }) => !numberLines.has(line)),
+      problems: [...selectedStatement.problems, ...[...numberLines].map((line) => ({ line, reason: 'Skipped by choice · number in description' }))]
+        .sort((a, b) => a.line - b.line),
+    };
+  }, [descriptionChoice, numberLines, selectedStatement, sourceConfirmed]);
+  const formatConfirmed = parsed && !parsed.dateOrderAssumed && !parsed.amountFormatAssumed && !needsSign;
+  const categoryLabels = parsed?.sourceReview?.categoryByLine;
+  const checkCategories = !!plan && !!categoryLabels && approvedRows.some(({ line }) => categoryLabels.has(line));
+  const tree = useQuery({ ...categoryTreeQuery(client), enabled: checkCategories && !profileUnavailable,
+    staleTime: 0, refetchOnWindowFocus: 'always' });
+  const suggestions = useMemo(() => !checkCategories || !categoryLabels || !tree.data ? [] : csvCategorySuggestions({
+    categoryByLine: categoryLabels, householdId, approvedRows, groups: tree.data,
+    categories: tree.data.flatMap((group) => group.categories),
+  }), [approvedRows, categoryLabels, checkCategories, householdId, tree.data]);
+  const kept = useMemo(() => reviewedCsvCategories(choices, suggestions), [choices, suggestions]);
+  const categoriesUnavailable = tree.isError || tree.isPaused || profileUnavailable;
+  const checkingCategories = checkCategories && !categoriesUnavailable && (tree.isFetching || tree.isPending);
+  const categoryCheckBlocked = !kept || checkingCategories || (choices.size > 0 && categoriesUnavailable);
+  const sourceReview = useMemo(() => {
+    if (!parsed || (!formatConfirmed && parsed.rows.length > 0)) return null;
+    const counts: Record<CsvSourceField, number> = { category: 0, note: 0, tag: 0, reportExclusion: 0 };
+    const rows = plan ? approvedRows : parsed.rows;
+    for (const { line } of rows) {
+      for (const field of parsed.sourceReview?.fieldsByLine.get(line) ?? []) {
+        if (field !== 'category' || !kept?.byLine.has(line)) counts[field]++;
+      }
+    }
+    const fields = (Object.keys(sourceFieldLabels) as CsvSourceField[]).filter((field) => counts[field] > 0);
+    const allocations = parsed.sourceReview?.skippedAllocations ?? 0;
+    const transfers = rows.some((row) => row.transferCandidate);
+    return fields.length || allocations || transfers ? { counts, fields, allocations, transfers } : null;
+  }, [approvedRows, formatConfirmed, kept, parsed, plan]);
+  const overlappingSources = !selected ? [] : bridge
+    ? [...(bridge.submittedSourcePositions.get(selected.id) ?? [])].filter((position) => position !== bridge.snapshot.accounts.indexOf(bridge.account))
+    : [...mappings].flatMap(([sourceKey, progress]) =>
+      sourceKey !== resolvedSourceValue && progress.destination.id === selected.id ? [sourceKey] : []);
+  const overlapKey = overlappingSources.length ? JSON.stringify([setupKey, overlappingSources.sort()]) : null;
+  const appleReviewChanged = appleLocked && statementRequest.current?.key !== reviewKey;
+  const canPreview = !appleReviewChanged && !profileUnavailable && accounts.isSuccess && !accounts.isFetching && !accounts.isPaused && !!selected && !!parsed?.rows.length &&
+    formatConfirmed && !limitExceeded && (!numberLines.size || !!descriptionChoice) && (!overlapKey || overlapKey === acknowledgedOverlap);
+  const previewHelp = !selected ? 'Choose a destination account to preview this file.'
+    : overlapKey && overlapKey !== acknowledgedOverlap ? 'Confirm that the sources belong in the same destination account.'
+    : parsed?.dateOrderAssumed ? 'Choose the date order in Statement format.'
+    : needsSign ? 'Choose how the file marks money in and out under Amount signs.'
+    : parsed?.amountFormatAssumed ? 'Choose a decimal separator in Statement format.'
+    : numberLines.size && !descriptionChoice ? 'Choose how to handle numbers in descriptions before previewing.'
+    : descriptionChoice === 'skip-rows' && !parsed?.rows.length ? 'No rows left to preview. Choose another file or review the descriptions.'
+    : null;
+  const currentMapping = resolvedSourceValue === undefined ? undefined : mappings.get(resolvedSourceValue);
+  const previousDestination = currentMapping?.destination;
+  const reusableDestination = previousDestination && !selected ? destinationAccounts.find((account) =>
+    csvImportDestinationIdentity(account) === previousDestination.identity) : undefined;
+
+  useEffect(() => {
+    if (review && review.key !== reviewKey) {
+      setReview(null);
+      setOverrides([]);
+      setChoices(new Map());
+    }
+  }, [review, reviewKey]);
+  useEffect(() => {
+    if (!accounts.isSuccess || accounts.isFetching || accounts.isPaused) return;
+    const identities = new Set(importable.map(csvImportDestinationIdentity));
+    setDone((current) => current && !identities.has(current.scope.destination.identity) ? null : current);
+    setMappings((current) => {
+      const invalid = [...current].filter(([, progress]) => progress.outcome && !identities.has(progress.destination.identity));
+      if (!invalid.length) return current;
+      const next = new Map(current);
+      for (const [key, { destination }] of invalid) next.set(key, { destination });
+      return next;
+    });
+  }, [accounts.isSuccess, accounts.isFetching, accounts.isPaused, importable]);
+
+  const simplefinMatchInput = bridge && activeReview && approvedRows.length
+    ? { ...activeReview.input, rows: approvedRows } : null;
+  const simplefinMatchKey = [simplefinMatchQuery, routeKey, revision, reviewRevision, simplefinMatchInput?.bankStatement?.requestId,
+    simplefinMatchInput?.rows.map(({ line }) => line)] as const;
+  const matchAccountsReady = canChooseDestination && accounts.isFetchedAfterMount && !accounts.isFetching;
+  const simplefinScopeReady = Boolean(bridge && bridgeIsCurrent(bridge.snapshot));
+  const simplefinMatchRead = useQuery({
+    queryKey: simplefinMatchKey,
+    enabled: Boolean(simplefinMatchInput && matchAccountsReady && simplefinScopeReady),
+    queryFn: ({ signal }) => withQueryDeadline(signal, (request) => {
+      if (!simplefinMatchInput || !bridge || !bridgeIsCurrent(bridge.snapshot) || currentReview.current !== reviewAttempt) {
+        return Promise.reject(new Error(simplefinMatchError));
+      }
+      return fetchSimplefinDestinationMatches(client, simplefinMatchInput, request);
+    }, simplefinMatchError),
+    networkMode: 'always',
+    retry: false,
+    staleTime: Infinity,
+    gcTime: 0,
+  });
+  const simplefinMatches = simplefinMatchInput && simplefinScopeReady && matchAccountsReady && simplefinMatchRead.isSuccess &&
+    !simplefinMatchRead.isFetching && !simplefinMatchRead.isPaused && !simplefinMatchRead.isPlaceholderData
+    ? reviewSimplefinMatches(simplefinMatchRead.data, accounts.data, householdId, readerId, simplefinMatchInput, sourceNumber) : null;
+  const simplefinReviewKey = simplefinMatches ? JSON.stringify([simplefinMatchKey, simplefinMatches.signature]) : null;
+  const simplefinConfirmed = Boolean(simplefinMatches && (!simplefinMatches.accounts.length ||
+    confirmedSimplefinMatches === simplefinReviewKey));
+  const simplefinMatchUnavailable = accounts.isError || accounts.isPaused || simplefinMatchRead.isError || simplefinMatchRead.isPaused ||
+    (matchAccountsReady && simplefinMatchRead.isSuccess && !simplefinMatchRead.isFetching && !simplefinMatches);
+  useLayoutEffect(() => {
+    liveSimplefinReview.current = simplefinReviewKey ? { key: simplefinReviewKey, confirmed: simplefinConfirmed } : null;
+    return () => { liveSimplefinReview.current = null; };
+  }, [simplefinReviewKey, simplefinConfirmed]);
+  useEffect(() => {
+    if (confirmedSimplefinMatches && confirmedSimplefinMatches !== simplefinReviewKey) setConfirmedSimplefinMatches(null);
+  }, [confirmedSimplefinMatches, simplefinReviewKey]);
+
+  function currentSimplefinMatches(matches: SimplefinMatches, input: SimplefinMatchInput) {
+    const current = queryClient.getQueryState<AccountRow[]>(accountQuery.queryKey);
+    return current?.status === 'success' && current.fetchStatus === 'idle'
+      ? reviewSimplefinMatches(matches, current.data, householdId, readerId, input, sourceNumber) : null;
+  }
+
+  const run = useMutation({
+    // An offline review must not become a queued write when the connection returns.
+    networkMode: 'always',
+    retry: false,
+    mutationFn: async ({ input, approval, simplefinMatches: reviewedMatches, scope, attempt, controller }: ImportRequest) => {
+      const [reader, [destination]] = await withRequestDeadline((signal) => Promise.all([
+        fetchProfile(client, signal), fetchActiveAccountsForExport(client, input.accountId, signal),
+      ]), 'The destination check took too long. No import started.', 15_000, controller);
+      if (controller.signal.aborted || !isCurrentSession() || currentReview.current !== attempt ||
+          reader.id !== readerId || reader.household_id !== householdId || !destination ||
+          !manualActivityAccounts([destination], householdId, readerId).eligible.length ||
+          (bridge && (!bridgeIsCurrent(bridge.snapshot) || !acceptsSimplefinStatement(destination, readerId, bridge.account.currency))) ||
+          destination.name !== scope.destination.name || csvImportDestinationIdentity(destination) !== scope.destination.identity) {
+        throw new Error('The destination or your household access changed. Choose the account and review the import again.');
+      }
+      if (approval) {
+        if (input.bankStatement?.format === 'simplefin') {
+          const approved = new Set(approval.approved);
+          const matchInput = { ...input, rows: input.rows.filter(({ line }) => approved.has(line)) };
+          const bridgeReviewIsCurrent = () => bridge && bridgeIsCurrent(bridge.snapshot) && currentReview.current === attempt &&
+            !controller.signal.aborted && importController.current === controller;
+          const { matches, freshAccounts } = await withRequestDeadline(async (signal) => {
+            const matches = await fetchSimplefinDestinationMatches(client, matchInput, signal);
+            // Other accounts can affect a match label even when their transactions did not match.
+            const freshAccounts = matches.length && bridgeReviewIsCurrent() ? await fetchAccounts(client, signal) : undefined;
+            return { matches, freshAccounts };
+          },
+            simplefinMatchError, 15_000, controller)
+            .catch(() => { throw new Error(`${simplefinMatchError} No import started.`); });
+          if (!bridgeReviewIsCurrent()) {
+            throw new Error('The import review changed. No import started.');
+          }
+          const currentMatches = currentSimplefinMatches(matches, matchInput);
+          const freshMatches = freshAccounts
+            ? reviewSimplefinMatches(matches, freshAccounts, householdId, readerId, matchInput, sourceNumber) : currentMatches;
+          if (freshAccounts && freshMatches?.signature !== currentMatches?.signature) void accounts.refetch();
+          if (!currentMatches || !freshMatches) throw new Error(`${simplefinMatchError} No import started.`);
+          if (currentMatches.signature !== reviewedMatches || freshMatches.signature !== reviewedMatches) {
+            throw new Error('The matches in your other accounts changed. No import started.');
+          }
+        }
+        unconfirmed.current = { key: scope.key, lines: new Set(approval.approved) };
+        if (bridge) {
+          // Keep the pairing once the approval can reach the ledger, even if its reply is lost.
+          const position = bridge.snapshot.accounts.indexOf(bridge.account);
+          setBridge((current) => {
+            if (!current || current.snapshot !== bridge.snapshot) return current;
+            const previous = current.submittedSourcePositions.get(destination.id);
+            if (previous?.has(position)) return current;
+            const submittedSourcePositions = new Map(current.submittedSourcePositions).set(destination.id, new Set(previous).add(position));
+            return { ...current, submittedSourcePositions };
+          });
+        }
+      }
+      return withRequestDeadline((signal) => prepareCsvImport(client, input, approval, signal), approval
+        ? 'Mintea couldn’t confirm the import. The rows may already be in Activity.'
+        : 'The preview took too long. Your file and settings are still here.', 15_000, controller);
+    },
+    onSuccess: (result, { input, scope, approval, controller, attempt }) => {
+      if (importController.current !== controller) return;
+      if (bridge && !bridgeIsCurrent(bridge.snapshot)) { clearBridge(true); return; }
+      if (isAppleCardImport(input) && (!isCurrentSession() || currentReview.current !== attempt)) return;
+      const checked = unconfirmed.current?.key === scope.key ? unconfirmed.current.lines : null;
+      unconfirmed.current = null;
+      setChoices(new Map());
+      const statement = statementRequest.current;
+      if (statement?.input === input && (result.statementSaved || (approval && !result.changed))) statement.saved = true;
+      if (result.changed) {
+        recordMapping(scope.sourceKey, scope.destination, csvImportOutcome(result.plan, scope.skipped));
+        setReview({ plan: result.plan, key: scope.key, input });
+        setOverrides([]);
+        setReviewRevision((revision) => revision + 1);
+        setError('The ledger changed since your preview. Review the updated rows and any category choices before importing again.');
+        void queryClient.invalidateQueries();
+      } else if (approval) {
+        receipt.clearStatement();
+        const lines = new Set(approval.approved);
+        const outcome = csvImportOutcome(result.plan, scope.skipped, { approval, imported: result.imported });
+        recordMapping(scope.sourceKey, scope.destination, outcome);
+        const totals = result.imported === lines.size ? sumImportAmounts(input.rows.filter(({ line }) => lines.has(line))) : null;
+        setDone({ count: result.imported, categorized: totals ? approval.categoryReview?.assignments.length ?? 0 : 0,
+          currency: input.currency, scope, totals, outcome });
+        setReview(null);
+        void queryClient.invalidateQueries();
+      } else {
+        recordMapping(scope.sourceKey, scope.destination, csvImportOutcome(result.plan, scope.skipped));
+        setDone(null);
+        setOverrides([]);
+        let verification: string | undefined;
+        if (checked?.size) {
+          const matches = result.plan.duplicates.filter(({ line }) => checked.has(line)).length;
+          const count = checked.size === 1
+            ? matches ? 'Your selected row now has an exact match in this account.' : 'No exact match was found for your selected row.'
+            : `${matches.toLocaleString()} of ${checked.size.toLocaleString()} selected rows now have an exact match in this account.`;
+          verification = count + ' This check added no transactions.' +
+            (matches < checked.size ? ' Check Activity before importing again.' : '');
+        }
+        setReview({ plan: result.plan, key: scope.key, input, verification });
+        setReviewRevision((revision) => revision + 1);
+      }
+    },
+    onError: (caught, { approval, scope, controller, input, attempt }) => {
+      if (importController.current !== controller) return;
+      if (bridge && !bridgeIsCurrent(bridge.snapshot)) { clearBridge(true); return; }
+      if (isAppleCardImport(input) && (!isCurrentSession() || currentReview.current !== attempt)) return;
+      recordMapping(scope.sourceKey, scope.destination);
+      setError(!approval ? caught.message : `${caught.message} Preview again before retrying.`);
+      if (approval) {
+        // The server may already have committed. Retire even a previously
+        // captured submit handler and ask the matcher before offering Save.
+        currentReview.current = null;
+        setReviewRevision((revision) => revision + 1);
+        setReview(null);
+        setOverrides([]);
+        setChoices(new Map());
+        void queryClient.invalidateQueries({ refetchType: 'none' });
+      }
+    },
+    onSettled: (_result, _error, request) => {
+      if (request && importController.current !== request.controller) return;
+      importController.current = null;
+      activeRequest.current = false;
+    },
+    gcTime: 0,
+  });
+  const busy = choosingFile || run.isPending || bridgeBusy;
+  const columnRoles = Object.keys({ ...detected, ...columns }) as Array<keyof ColumnMapping>;
+  const columnsEdited = columnRoles.some((role) => columns[role] !== detected[role]);
+  const mappingEdited = columnsEdited || confirmedSingleAccount ||
+    ((!multiSource || !currentMapping) && (!!accountChoice || formats.has(resolvedSourceValue)));
+  const hasReviewChoices = !done && Boolean(appleExcluded?.size || descriptionChoice || (plan && (overrides.length || choices.size)));
+  const reviewEditable = !!plan && (plan.toImport.length > 0 || plan.possibleMatches.length > 0);
+  // A receipt only completes the current source. Ignore untouched sources and
+  // previews whose remaining rows were already matched or deferred by the bank.
+  const otherDraftCount = sourceAccounts && multiSource ? sourceAccounts.groups.filter(({ value, ambiguous }) => {
+    if (ambiguous || value === resolvedSourceValue) return false;
+    const progress = mappings.get(value);
+    return progress ? csvMappingUnfinished(progress) : formats.has(value);
+  }).length : 0;
+  const currentMappingUnfinished = multiSource && currentMapping && csvMappingUnfinished(currentMapping);
+  const appleUncertain = appleLocked && unconfirmed.current?.key === statementRequest.current?.key;
+  const ownDraft = !done && (appleUncertain || hasReviewChoices || (plan ? reviewEditable : mappingEdited || currentMappingUnfinished));
+  const otherDraftNotice = otherDraftCount === 1
+    ? 'Another source in this file has unfinished mapping work.'
+    : `${otherDraftCount.toLocaleString()} other sources in this file have unfinished mapping work.`;
+  // A confirmed commit may still be refreshing queries when its receipt appears.
+  const refreshingAfterCommit = !!done && run.variables?.approval !== undefined;
+  const exitBusy = choosingFile || pickingAccount || pickingSource || (run.isPending && !refreshingAfterCommit);
+  const exit = useDraftExit({
+    enabled: !bridgeEditor,
+    dirty: !!source && (ownDraft || otherDraftCount > 0),
+    busy: exitBusy,
+    dismiss,
+    message: sourceChange ? 'Switching sources clears your row, category, and description choices for this review.'
+      : appleUncertain ? 'Mintea couldn’t confirm the import. Check Activity before importing this statement again.'
+        : otherDraftCount ? `${otherDraftNotice} Discarding clears your unfinished CSV mapping and review choices. Imported transactions stay in Activity.`
+          : bankStatement ? 'Your statement and review choices for this import will be cleared.'
+            : 'Your CSV mapping and review choices for this import will be lost.',
+  });
+  const accountEditorBlocked = Boolean(bridgeEditor) || exitBusy || bridgeBusy || !!bridge || profileUnavailable || Boolean(exit.confirmation) || appleLocked;
+
+  function stageSourceChange(change: SourceChange | null) {
+    pendingSourceChange.current = change;
+    setSourceChange(change);
+  }
+
+  function closeSourcePicker() {
+    setPickingSource(false);
+    if (pendingSourceChange.current?.phase === 'closing-picker') stageSourceChange(null);
+  }
+
+  useIosDismissalRecovery(sourceChange?.phase === 'closing-picker' ? sourceChange : null, (change) => {
+    if (pendingSourceChange.current === change) closeSourcePicker();
+  });
+
+  useLayoutEffect(() => {
+    if (sourceChange !== pendingSourceChange.current || !sourceChange) return;
+    if (sourceChange.phase === 'confirming' && !exit.confirmation) stageSourceChange(null);
+    if (sourceChange.phase !== 'request') return;
+    if (!focused || activeRequest.current || currentReview.current !== sourceChange.attempt) {
+      stageSourceChange(null);
+      return;
+    }
+    exit.confirmReset(() => {
+      if (!activeRequest.current && currentReview.current === sourceChange.attempt) applySource(sourceChange.group);
+    });
+    stageSourceChange({ ...sourceChange, phase: 'confirming' });
+  }, [exit.confirmation, exit.confirmReset, focused, sourceChange]);
+
+  function addManualAccount(opener: unknown = manualAccountTrigger.current, preview?: SimplefinDestinationPreview) {
+    if (activeRequest.current || accountEditorBlocked || appleSelectionLocked() || bridge || !navigation.isFocused() || !isCurrentSession()) return false;
+    const access = monitor.getSnapshot();
+    if (!scope || access.status !== 'ready' || access.revision !== revision) return false;
+    if (activeBridgeEditor.current) return false;
+    if (preview) {
+      const { account, snapshot } = preview;
+      const latest = latestBridgeDestinations.current;
+      if (source || latest.state !== 'ready' || !latest.currencies.length ||
+          !snapshot.accounts.includes(account) || !isManualAccountCurrency(account.currency) ||
+          !account.transactions.length || account.transactions.length > CSV_IMPORT_ROW_LIMIT) return false;
+      const editor = { ...preview, suggestion: {
+        currency: account.currency, originatingRoute: routeKey, viewer: readerId, householdId, revision, sessionScope,
+      } };
+      activeBridgeEditor.current = editor;
+      setBridgeEditor(editor);
+      return true;
+    }
+    receipt.rememberStatement(readerId, householdId, revision, scope, source ? {
+      source, columns, showColumns, sourceValue, confirmedSingleAccount, formats, mappings, sessionScope,
+    } : null);
+    const destinationCurrency = fileStatement?.currency;
+    if (destinationCurrency) {
+      statementDestination.accountCreation.remember({
+        ...(fileStatement ? { type: statementAccountType } : {}),
+        currency: destinationCurrency, originatingRoute: routeKey, viewer: readerId, householdId, revision, sessionScope,
+      });
+    } else {
+      statementDestination.accountCreation.clear(routeKey);
+    }
+    if (Platform.OS !== 'web') Keyboard.dismiss();
+    // Keep the editor restricted even if the private one-shot hint expires
+    // before the account route mounts. The route carries only the origin flag.
+    openModal(destinationCurrency ? { pathname: '/account/new', params: { fromStatement: '1' } } : '/account/new',
+      opener, () => destinationTrigger.current ?? manualAccountTrigger.current);
+    return true;
+  }
+
+  function recordMapping(sourceKey: string | undefined, destination: CsvImportDestination, outcome?: CsvImportOutcome) {
+    if (sourceKey !== undefined) setMappings((current) => new Map(current).set(sourceKey, { destination, outcome }));
+  }
+
+  function invalidateCurrentOutcome() {
+    if (previousDestination) recordMapping(resolvedSourceValue, previousDestination);
+  }
+
+  function selectDestination(choice: AccountRow) {
+    if (activeRequest.current || appleSelectionLocked() || currentReview.current !== reviewAttempt || !isCurrentSession()) return;
+    const account = liveDestinationAccounts.current.find((candidate) => candidate.id === choice.id);
+    if (!account || !sameStatementDestination(account, choice)) return;
+    setAccountSuggestion(undefined);
+    const destination = { id: account.id, name: account.name, currency: account.currency, identity: csvImportDestinationIdentity(account) };
+    if (account.id === selected?.id && (!previousDestination || previousDestination.identity === destination.identity)) return;
+    statementRequest.current = null;
+    setAppleSelection(null);
+    if (previousDestination?.identity !== destination.identity) recordMapping(resolvedSourceValue, destination);
+    setAccountChoice(account);
+    if (bankStatement) setConfirmedSingleAccount(false);
+    resetPreview();
+  }
+
+  function resetPreview() {
+    currentReview.current = null;
+    unconfirmed.current = null;
+    setConfirmedSimplefinMatches(null);
+    setNumberChoice(null);
+    focus.cancel();
+    run.reset();
+    setReview(null);
+    setOverrides([]);
+    setChoices(new Map());
+    setError(null);
+    setDone(null);
+    setReviewRevision((revision) => revision + 1);
+  }
+
+  function updateAppleSelection(excluded: Set<number>) {
+    if (!appleSelectionKey || !canChooseDestination || accounts.isFetching || appleSelectionLocked() ||
+        activeRequest.current || currentReview.current !== reviewAttempt || !navigation.isFocused() || !isCurrentSession()) return;
+    statementRequest.current = null;
+    setAppleSelection(excluded.size ? { key: appleSelectionKey, excluded } : null);
+    setConfirmedSingleAccount(false);
+    resetPreview();
+  }
+
+  function applySource(group: CsvSourceAccount) {
+    if (multiSource || resolvedSourceValue !== undefined) setAccountChoice(null);
+    setSourceValue(group.value);
+    resetPreview();
+    // Changing source removes the picker opener from the receipt or preview.
+    if (multiSource) focus.request('destination');
+  }
+
+  function selectSource(group: CsvSourceAccount, fromPicker = false) {
+    if (activeRequest.current || pendingSourceChange.current || exit.confirmation || currentReview.current !== reviewAttempt) return;
+    if (group.ambiguous || group.value === resolvedSourceValue) {
+      if (fromPicker) closeSourcePicker();
+      return;
+    }
+    if (hasReviewChoices) {
+      // UIKit must release the picker before the discard dialog opens.
+      const closingPicker = fromPicker && Platform.OS === 'ios';
+      if (fromPicker && !closingPicker) closeSourcePicker();
+      stageSourceChange({ group, attempt: reviewAttempt, phase: closingPicker ? 'closing-picker' : 'request' });
+      return;
+    }
+    if (fromPicker) closeSourcePicker();
+    applySource(group);
+  }
+
+  function changeColumns(mapping: ColumnMapping) {
+    const roles = Object.keys({ ...columns, ...mapping }) as Array<keyof ColumnMapping>;
+    const changed = roles.filter((role) => columns[role] !== mapping[role]);
+    if (activeRequest.current || !changed.length) return;
+    if (mapping.sourceAccount !== columns.sourceAccount) {
+      setSourceValue(undefined);
+      setConfirmedSingleAccount(false);
+      setAccountChoice(null);
+      setMappings(new Map());
+    } else {
+      setMappings((current) => new Map([...current].map(([key, { destination }]) => [key, { destination }])));
+    }
+    setColumns(mapping);
+    // Keep explicit choices for columns that still describe the same data.
+    // A new source mapping invalidates the keys themselves.
+    if (changed.includes('sourceAccount')) {
+      setFormats(new Map());
+    } else {
+      const dates = changed.includes('date');
+      const amounts = changed.some((role) => role === 'amount' || role === 'debit' || role === 'credit');
+      const signs = amounts || changed.includes('direction');
+      if (dates || signs) setFormats((current) => {
+        const next = new Map<string | undefined, CsvStatementFormat>();
+        for (const [key, format] of current) {
+          const kept = { ...format };
+          if (dates) delete kept.dateOrder;
+          if (amounts) delete kept.amountFormat;
+          if (signs) delete kept.amountSign;
+          if (Object.keys(kept).length) next.set(key, kept);
+        }
+        return next;
+      });
+    }
+    resetPreview();
+  }
+
+  function changeFormat(change: CsvStatementFormat) {
+    if (activeRequest.current) return;
+    const updated = { ...formats.get(resolvedSourceValue), ...change };
+    if (change.amountSign !== undefined && change.amountSign === suggestedSign?.sign) delete updated.amountSign;
+    // When returning from an override, verify whether auto-detection would
+    // already choose this value. An explicit answer to ambiguity stays a draft.
+    const checkDate = change.dateOrder !== undefined && dateOrder !== undefined;
+    const checkAmount = change.amountFormat !== undefined && amountFormat !== undefined;
+    if (source && (checkDate || checkAmount)) {
+      const automatic = buildImportRows(source.grid, columns, {
+        ...parseOptions, dateOrder: checkDate ? undefined : dateOrder, amountFormat: checkAmount ? undefined : amountFormat,
+      });
+      if (checkDate && !automatic.dateOrderAssumed && automatic.dateOrder === change.dateOrder) delete updated.dateOrder;
+      if (checkAmount && !automatic.amountFormatAssumed && automatic.amountFormat === change.amountFormat) delete updated.amountFormat;
+    }
+    setFormats((current) => {
+      const next = new Map(current);
+      if (Object.keys(updated).length) next.set(resolvedSourceValue, updated);
+      else next.delete(resolvedSourceValue);
+      return next;
+    });
+    invalidateCurrentOutcome();
+    resetPreview();
+  }
+
+  function anotherSource() {
+    setPickingSource(true);
+  }
+
+  function chooseBridgeAccount(account: SimplefinPreviewAccount, snapshot: SimplefinSnapshot) {
+    if (!focused || busy || activeRequest.current || activeBridgeEditor.current || pendingSourceChange.current || !bridgeAccessIsCurrent() ||
+        (bridge && liveBridge.current !== snapshot) ||
+        currentReview.current !== reviewAttempt || !snapshot.accounts.includes(account) ||
+        latestBridgeDestinations.current.state !== 'ready') return false;
+    if (!latestBridgeDestinations.current.currencies.includes(account.currency) || !account.transactions.length ||
+        account.transactions.length > CSV_IMPORT_ROW_LIMIT) {
+      setError('Choose an account with posted transactions and a matching manual bank or card account. For longer histories, import statement files.');
+      return false;
+    }
+    const opener = focus.captureOrigin();
+    exit.confirmReset(() => {
+      const latestDestinations = latestBridgeDestinations.current;
+      if (activeRequest.current || !bridgeAccessIsCurrent() || currentReview.current !== reviewAttempt ||
+          (bridge && liveBridge.current !== snapshot) || latestDestinations.state !== 'ready' ||
+          !latestDestinations.currencies.includes(account.currency)) return;
+      applyBridgeAccount(account, snapshot);
+      focus.request('file', opener);
+    });
+    return true;
+  }
+
+  function applyBridgeAccount(account: SimplefinPreviewAccount, snapshot: SimplefinSnapshot, createdDestinationId?: string) {
+    receipt.clearStatement();
+    statementRequest.current = null;
+    liveBridge.current = snapshot;
+    setBridge((current) => ({ account, snapshot, createdDestinationId,
+      submittedSourcePositions: current?.snapshot === snapshot ? current.submittedSourcePositions : new Map(),
+    }));
+    setSource(simplefinStatement(account, ++fileRevision.current));
+    setColumns(detectColumns(simplefinColumns));
+    setShowColumns(false);
+    setAccountChoice(null);
+    setSourceValue(undefined);
+    setConfirmedSingleAccount(false);
+    setMappings(new Map());
+    setAcknowledgedOverlap(null);
+    setFormats(new Map());
+    resetPreview();
+  }
+
+  function closeBridgeEditor(editor: BridgeAccountEditor) {
+    if (!bridgeEditorIsCurrent(editor)) return;
+    activeBridgeEditor.current = null;
+    bridgeEditorReturn.current = { getOpener: editor.getOpener };
+    setBridgeEditor(null);
+  }
+
+  // A periodic access check can replace the account screen before the
+  // create response arrives. Keep the preview hidden until the original
+  // save receipt verifies the only new account in the household.
+  function watchBridgeSave(editor: BridgeAccountEditor, accountId: string,
+    readReceipt?: (signal: AbortSignal) => Promise<string | undefined>) {
+    if (!bridgeEditorIsCurrent(editor)) return;
+    const controller = new AbortController();
+    const continuation = { ...editor.suggestion, accountId, account: editor.account, snapshot: editor.snapshot, release };
+    const clear = () => receipt.clearSimplefin(continuation);
+    let reading = false;
+    let stopVisibilityWatch: (() => void) | undefined;
+    const expiry = setTimeout(clear, 15_000);
+    const stopAccessWatch = monitor.subscribe(() => {
+      const latest = monitor.getSnapshot();
+      if (latest.status !== 'ready' || !isCurrentSession()) return clear();
+      if (latest.revision === revision) return;
+      if (continuation.accountId) {
+        if (!monitor.verifiedAccountAdded(continuation)) clear();
+        return;
+      }
+      if (!readReceipt || !monitor.possibleOwnAccountAddition(continuation)) return clear();
+      if (reading) return;
+      reading = true;
+      void readReceipt(controller.signal).then((id) => {
+        if (controller.signal.aborted) return;
+        if (!id || !isCurrentSession() || !navigation.isFocused() || !monitor.verifiedScope() ||
+            !monitor.verifiedAccountAdded({ ...continuation, accountId: id })) return clear();
+        receipt.confirmSimplefin(continuation, id);
+      }, clear);
+    });
+    function release() {
+      controller.abort();
+      clearTimeout(expiry);
+      stopVisibilityWatch?.();
+      stopAccessWatch();
+    }
+    receipt.rememberSimplefin(continuation);
+    stopVisibilityWatch = watchSimplefinVisibility(navigation, clear);
+    if (controller.signal.aborted) stopVisibilityWatch();
+    return {
+      continuation, clear, signal: controller.signal,
+      finish: () => { if (!reading) clear(); },
+    };
+  }
+
+  async function continueAfterBridgeSave(editor: BridgeAccountEditor, accountId: string) {
+    const watch = watchBridgeSave(editor, accountId);
+    if (!watch) return;
+    const { continuation, clear, signal } = watch;
+    try {
+      await monitor.verifyAfterReturn();
+      if (!bridgeEditorIsCurrent(editor)) return;
+      activeBridgeEditor.current = null;
+      setBridgeEditor(null);
+      if (signal.aborted) {
+        retirePreview(true);
+        return;
+      }
+      applyBridgeAccount(editor.account, editor.snapshot, accountId);
+      focus.request('destination');
+      void queryClient.invalidateQueries();
+    } finally {
+      // A verified rotation can publish before React mounts the replacement
+      // screen. Let that screen consume the handoff, or retire it on blur.
+      if (!monitor.verifiedScope() || !monitor.verifiedAccountAdded(continuation)) clear();
+    }
+  }
+
+  async function chooseFile() {
+    if (activeRequest.current || pendingSourceChange.current || activeBridgeEditor.current || bridgeBusy || bridge || !isCurrentSession()) return;
+    openSimplefinOnArrival.current = false;
+    activeRequest.current = true;
+    const attempt = currentReview.current;
+    const opener = focus.captureOrigin();
+    setChoosingFile(true);
+    try {
+      const picked = await pickStatementFile();
+      if (currentReview.current !== attempt || !isCurrentSession()) return;
+      if (!picked) {
+        focus.request('picker', opener);
+        return;
+      }
+      let file: Omit<StatementSource, 'name' | 'revision'>;
+      if (picked.format) {
+        const parseStatement = picked.format === 'camt' ? parseCamtStatement : parseOfxStatement;
+        const { grid, lines, currency, accountType } = parseStatement(picked.text, CSV_IMPORT_ROW_LIMIT);
+        if (!isManualAccountCurrency(currency)) throw new Error('This statement uses an unsupported currency. Import requires two decimal places.');
+        file = { grid, lines, delimiter: ',', bankStatement: { format: picked.format, currency, accountType } };
+      } else {
+        const csv = parseTransactionCsvFile(picked.text);
+        const card = parseAppleCardStatement(csv.grid, CSV_IMPORT_ROW_LIMIT);
+        if (card) {
+          // Keep only the normalized columns. The optional Purchased By field
+          // and all other unused columns stay out of the review and request.
+          const { grid, paymentRows, refundRows, transactionDates, ...totals } = card;
+          const linesFor = (rows: number[]) => new Set(rows.map((row) => csv.lines[row]!));
+          file = {
+            grid, lines: csv.lines, delimiter: csv.delimiter,
+            bankStatement: {
+              ...totals, format: 'apple-card', currency: 'USD', accountType: 'credit-card',
+              paymentLines: linesFor(paymentRows), refundLines: linesFor(refundRows),
+              transactionDates: new Map(transactionDates.map((date, index) => [csv.lines[index + 1]!, date])),
+            },
+          };
+        } else file = csv;
+      }
+      if (file.grid.length < 2) throw new Error('The file needs a header and at least one transaction.');
+      exit.confirmReset(() => {
+        if (currentReview.current !== attempt || !isCurrentSession()) return;
+        const matched = detectColumns(file.grid[0]!);
+        receipt.clearStatement();
+        statementRequest.current = null;
+        setAppleSelection(null);
+        fileRevision.current += 1;
+        setSource({ name: file.bankStatement?.format === 'apple-card' ? 'Apple Card' : picked.name, revision: fileRevision.current, ...file });
+        setColumns(matched);
+        setShowColumns(!!importColumnProblem(matched, file.grid[0]));
+        if (source) setAccountChoice(null);
+        const previous = done?.scope.destination;
+        if (previous) {
+          setAccountSuggestion({
+            accountId: previous.id, destinationIdentity: previous.identity, sessionScope, revision, repeat: true,
+          });
+        } else {
+          setAccountSuggestion((current) => current?.repeat ? undefined : current);
+        }
+        setSourceValue(undefined);
+        setConfirmedSingleAccount(false);
+        setMappings(new Map());
+        setAcknowledgedOverlap(null);
+        setFormats(new Map());
+        resetPreview();
+        focus.request('file', opener);
+      });
+    } catch (caught) {
+      if (currentReview.current !== attempt || !isCurrentSession()) return;
+      const message = caught instanceof Error ? caught.message : 'Could not open the statement file.';
+      if (source && !done) {
+        if (appleUncertain) {
+          setError(`${message} The previous file is still selected. Check for imported rows before trying again.`);
+        } else {
+          // A failed replacement must never leave the old file one tap from posting.
+          if (plan) invalidateCurrentOutcome();
+          resetPreview();
+          setError(`${message} The previous file is still selected. Preview it again or choose another file.`);
+        }
+      } else {
+        setError(message);
+      }
+      focus.request('response', opener);
+    } finally {
+      activeRequest.current = false;
+      setChoosingFile(false);
+    }
+  }
+
+  function submit(commit: boolean) {
+    if (activeRequest.current || pendingSourceChange.current || currentReview.current !== reviewAttempt || !selected || !parsed || !canPreview ||
+        (appleSelectionLocked() && statementRequest.current?.key !== reviewKey) ||
+        (bridge && !bridgeIsCurrent(bridge.snapshot)) ||
+        (commit && (!activeReview || !approvedRows.length || categoryCheckBlocked))) return;
+    if (commit && bridge) {
+      const live = liveSimplefinReview.current;
+      if (!live || live.key !== simplefinReviewKey || !live.confirmed || !simplefinMatches || !simplefinMatchInput) return;
+      const check = queryClient.getQueryState<SimplefinMatches>(simplefinMatchKey);
+      if (check?.status !== 'success' || check.fetchStatus !== 'idle' || !check.data ||
+          currentSimplefinMatches(check.data, simplefinMatchInput)?.signature !== simplefinMatches.signature) return;
+    }
+    let input: CsvImportInput = commit && activeReview ? activeReview.input
+      : { accountId: selected.id, currency: selected.currency, rows: parsed.rows };
+    if (bankStatement) {
+      let statement = statementRequest.current?.key === reviewKey ? statementRequest.current : null;
+      if (!statement || statement.saved) {
+        const previous = statement?.input;
+        const { name, owner_user_id, household_id, visibility, type, is_manual, plaid_item_id, plaid_account_id } = selected;
+        try {
+          statement = {
+            key: reviewKey,
+            saved: false,
+            submitted: statement?.submitted ?? false,
+            input: {
+              ...(previous ?? input),
+              bankStatement: {
+                // QuickBooks Web Connect uses the existing OFX receipt format.
+                format: bankStatement.format === 'qbo' ? 'ofx' : bankStatement.format, readerId, requestId: randomUUID(),
+                ...(previous ? { previousRequestId: previous.bankStatement.requestId } : {}),
+                destination: previous?.bankStatement.destination ?? {
+                  name, owner_user_id, household_id, visibility, type, is_manual, plaid_item_id, plaid_account_id,
+                },
+              },
+            },
+          };
+          statementRequest.current = statement;
+        } catch {
+          setError('Could not start this statement review. Reopen Mintea and try again.');
+          focus.request('response');
+          return;
+        }
+      }
+      input = statement.input;
+      if (commit && isAppleCardImport(input)) statement.submitted = true;
+    }
+    if (Platform.OS !== 'web') Keyboard.dismiss();
+    activeRequest.current = true;
+    focus.request('response');
+    setError(null);
+    const controller = new AbortController();
+    importController.current = controller;
+    run.mutate({
+      controller, attempt: reviewAttempt,
+      input,
+      scope: { key: reviewKey, destination: { id: selected.id, name: selected.name, currency: selected.currency,
+        identity: csvImportDestinationIdentity(selected) }, sourceKey: resolvedSourceValue,
+        sourceName, skipped: parsed.problems.length - (appleExcluded?.size ?? 0),
+        ...(appleExcluded?.size ? { appleSkipped: appleExcluded.size } : {}) },
+      ...(commit && bridge && simplefinMatches ? { simplefinMatches: simplefinMatches.signature } : {}),
+      ...(commit && plan && kept ? { approval: {
+        approved: approvedRows.map(({ line }) => line),
+        reviewedPossible: plan.possibleMatches.map(({ line }) => line).sort((a, b) => a - b),
+        reviewedPending: plan.pendingMatches.map(({ line }) => line).sort((a, b) => a - b),
+        overrides,
+        ...csvCategoryApproval(selected, kept.assignments),
+      } } : {}),
+    });
+  }
+
+  const bridgeLabel = bridge ? simplefinAccountLabel(bridge.account, bridge.snapshot) : undefined;
+  const reviewSourceName = bridgeLabel ?? sourceName;
+  const bridgeActions = bridge ? (
+    <SimplefinStatementActions key={source?.revision} snapshot={bridge.snapshot} account={bridge.account}
+      currencies={bridgeDestinationState.state === 'ready' ? bridgeDestinationState.currencies : []} disabled={busy || exitBusy || !!exit.confirmation}
+      onChange={(next) => chooseBridgeAccount(next, bridge.snapshot)}
+      onClear={() => {
+        if (liveBridge.current !== bridge.snapshot) return;
+        exit.confirmReset(() => { if (liveBridge.current === bridge.snapshot) clearBridge(false); });
+      }} />
+  ) : null;
+
+  const importScreen = (
+    <Screen scroll="form" maxWidth="5xl" className={bridgeEditor ? 'hidden' : undefined}
+      header={<ModalHeader title="Import transactions" onClose={exit.close} closeDisabled={exitBusy} />}>
+      {profileUnavailable ? (
+        <View className="px-4 pt-5 md:px-7">
+          <ErrorNotice message="Could not verify your household for this import." onRetry={retryProfile} />
+        </View>
+      ) : null}
+      {canPickCsvFiles ? (
+        <View className="gap-4 px-4 pb-8 pt-5 md:px-7">
+          {error ? <View ref={focus.target('response')} tabIndex={-1} className="gap-2">
+            <ErrorNotice message={maskCsvAccountText(error, sourceNumber)} />
+            {run.isError && canPreview && !busy && !plan && !done && run.variables?.scope.key === reviewKey ? (
+              <Button label={unconfirmed.current?.key === reviewKey ? 'Check for imported rows' : 'Retry preview'} variant="secondary"
+                className="self-start" onPress={() => submit(false)} />
+            ) : null}
+          </View> : null}
+          {multiSource && sourceAccounts ? (
+            <CsvImportChecklist key={source?.revision} groups={sourceAccounts.groups} mappings={mappings} headingRef={focus.target('file')}
+              qualifiers={accountQualifiers}
+              accounts={accounts.isSuccess && !accounts.isPaused ? importable : []} unassigned={sourceAccounts.unassigned}
+              unassignedGuidance={unassignedGuidance}
+              selected={resolvedSourceValue} onSelect={selectSource} busy={busy} />
+          ) : null}
+          {done ? (
+            <Card className="gap-4 p-5">
+              <IconBadge name="checkmark-outline" size={42} />
+              <View accessibilityLiveRegion="polite">
+                <SectionHeading headingRef={error ? undefined : focus.target('response')} title={`Imported ${done.count.toLocaleString()} ${done.count === 1 ? 'transaction' : 'transactions'}`}
+                  detail={`${done.scope.sourceName ? `${done.scope.sourceName} imported into` : 'Imported into'} ${accountChoiceLabel(done.scope.destination, accountQualifiers)}. New transactions are marked for review.`} />
+              </View>
+              {done.totals ? <ImportTotals currency={done.currency} amounts={done.totals} /> :
+                <ErrorNotice message="The import did not confirm all reviewed rows. Preview this source again to see what remains." />}
+              {appleCard?.payments ? (
+                <Text className={detailText}>Imported card payments count as transfers. If the withdrawal appears in Activity, link it to the payment to keep both sides out of spending and income.</Text>
+              ) : null}
+              {done.categorized ? (
+                <Text className={detailText}>
+                  Kept categories on {done.categorized.toLocaleString()} {done.categorized === 1 ? 'transaction' : 'transactions'}.
+                </Text>
+              ) : null}
+              {done.outcome.pendingBank ? (
+                <Text className={detailText}>
+                  {done.outcome.pendingBank.toLocaleString()} {done.outcome.pendingBank === 1 ? 'row is' : 'rows are'} deferred
+                  until the bank activity posts or the waiting period shown in the preview has passed.
+                </Text>
+              ) : null}
+              {done.outcome.possible || done.outcome.skipped ? <Text className={detailText}>
+                {done.outcome.possible ? `${done.outcome.possible.toLocaleString()} possible ${done.outcome.possible === 1 ? 'match' : 'matches'} still excluded. ` : ''}
+                {done.outcome.skipped ? `${done.outcome.skipped.toLocaleString()} unreadable or ineligible ${done.outcome.skipped === 1 ? 'row' : 'rows'} skipped.` : ''}
+              </Text> : null}
+              {done.scope.appleSkipped ? <Text className={detailText}>
+                {`${done.scope.appleSkipped.toLocaleString()} ${done.scope.appleSkipped === 1 ? 'row' : 'rows'} skipped before matching.`}
+              </Text> : null}
+              {otherDraftCount > 0 ? <Text className={detailText}>{otherDraftNotice}</Text> : null}
+              <View className="flex-row flex-wrap gap-2">
+                <Button label="Done" onPress={exit.close} disabled={exitBusy} />
+                {done.count > 0 ? (
+                  <Button label="Review account in Activity" variant="secondary" disabled={exitBusy} onPress={() => exit.confirmExit(() => router.dismissTo({
+                    pathname: '/(tabs)/transactions', params: { accountId: done.scope.destination.id, review: '1', resetFilters: '1' },
+                  }))} />
+                ) : null}
+                {!done.totals || done.outcome.possible > 0 || done.outcome.pendingBank > 0 ? <Button label="Preview again" variant="secondary"
+                  onPress={() => submit(false)} loading={run.isPending} disabled={!canPreview || busy} /> : null}
+                {multiSource ? (
+                  <Button label="Choose another account from this file" variant="secondary" onPress={anotherSource} disabled={busy} />
+                ) : null}
+                {bridgeActions ?? <Button ref={focus.target('picker')} label="Import another file" variant="secondary" onPress={chooseFile} loading={choosingFile} disabled={busy || exitBusy} />}
+              </View>
+            </Card>
+          ) : (
+            <>
+              <View className="gap-4 lg:flex-row lg:items-start">
+                <Card className="min-w-0 gap-4 p-5 lg:flex-1">
+                  <View className="flex-row items-start gap-3">
+                    <IconBadge name={bridge ? 'link-outline' : 'document-text-outline'} size={38} />
+                    <View className="min-w-0 flex-1">
+                      <SectionHeading title={bridge ? 'SimpleFIN preview' : 'Statement file'} headingRef={multiSource ? undefined : focus.target('file')}
+                        detail={bridgeLabel ?? (appleCard ? 'Apple Card · USD credit card' : bankStatement ? `${bankStatement.format === 'camt' ? 'CAMT.053' : bankStatement.format.toUpperCase()} · ${bankStatement.currency} ${bankAccountLabel}`
+                          : source ? maskCsvAccountText(source.name, sourceNumber)
+                            : 'Choose a CSV (including Apple Card), OFX, QFX, QuickBooks Web Connect (.qbo) or CAMT.053 statement.')} />
+                    </View>
+                  </View>
+                  {bridgeActions ?? <Button ref={focus.target('picker')} label={source ? 'Choose another file' : 'Choose statement file'} variant={source ? 'secondary' : 'primary'} onPress={chooseFile} loading={choosingFile} disabled={run.isPending || bridgeBusy} />}
+                  {!source ? <SimplefinConnection disabled={!!bridgeEditor || exitBusy || profileUnavailable || !!exit.confirmation}
+                    headingRef={simplefinHeading} openOnArrival={openSimplefinOnArrival}
+                    destinations={bridgeDestinationState}
+                    isAccessCurrent={bridgeAccessIsCurrent}
+                    onAddDestination={accountEditorBlocked && !bridgeEditor ? undefined : (opener, preview) =>
+                      bridgeAccessIsCurrent() && addManualAccount(opener, preview)}
+                    onBusyChange={setBridgeBusy} onChoose={chooseBridgeAccount} /> : null}
+                </Card>
+                <Card className="min-w-0 gap-4 p-5 lg:flex-1">
+                  <View className="flex-row items-start gap-3">
+                    <IconBadge name="wallet-outline" size={38} />
+                    <View className="min-w-0 flex-1">
+                      <SectionHeading title="Destination account" headingRef={focus.target('destination')}
+                        detail={selected ? `${selectedLabel} · ${selected.currency}` : appleCard ? 'Choose a USD credit card you own.'
+                          : fileStatement ? `Choose a ${fileStatement.currency} ${bankAccountLabel}.`
+                          : 'Choose the account and currency for this statement.'} />
+                    </View>
+                  </View>
+                  {bridge && selected?.visibility === 'family' ? (
+                    <Text className={detailText}>Family members with account access will see the transactions you import.</Text>
+                  ) : null}
+                  {accounts.isPaused ? (
+                    <Text className={detailText}>Connect to verify the destination account before previewing.</Text>
+                  ) : accounts.isError || destinations.scopeChanged ? (
+                    <Button label="Try loading accounts again" variant="secondary" onPress={() => accounts.refetch()} />
+                  ) : accounts.isPending || (!destinationAccounts.length && accounts.isFetching) ? (
+                    <Text className={detailText}>Loading accounts…</Text>
+                  ) : bridge && !importable.length ? (
+                    <Text className={detailText}>No matching manual account is available. Clear this preview to import a statement into an existing linked account.</Text>
+                  ) : destinationSetupHelp ? (
+                    <>
+                      <Text className={detailText}>{destinationSetupHelp}</Text>
+                      <Button ref={manualAccountTrigger} label="Add manual account" variant="secondary"
+                        onPress={() => addManualAccount()} disabled={accountEditorBlocked} />
+                    </>
+                  ) : (
+                    <View className="flex-row flex-wrap items-center gap-2">
+                      <Button ref={destinationTrigger} label={selected ? 'Change account' : 'Choose account'} variant="secondary"
+                        onPress={() => { if (!appleSelectionLocked()) setPickingAccount(true); }} disabled={busy || appleLocked} />
+                      {importable.length > 0 && !bridge ? (
+                        <Button ref={manualAccountTrigger} label="Add manual account" variant="ghost"
+                          onPress={() => addManualAccount()} disabled={accountEditorBlocked} />
+                      ) : null}
+                    </View>
+                  )}
+                  {reusableDestination ? <Button label={`Use previous destination: ${accountChoiceLabel(reusableDestination, accountQualifiers)}`} variant="ghost"
+                    disabled={busy || accounts.isFetching} onPress={() => selectDestination(reusableDestination)} /> : null}
+                  {suggestedAccount ? (
+                    <Button label={`Use ${accountChoiceLabel(suggestedAccount, accountQualifiers)}${accountSuggestion?.repeat ? ' again' : ''}`}
+                      variant="secondary" disabled={busy}
+                      onPress={() => {
+                        const current = monitor.getSnapshot();
+                        if (!busy && navigation.isFocused() && isCurrentSession() && current.status === 'ready' &&
+                            current.revision === revision && currentReview.current === reviewAttempt &&
+                            liveSuggestedAccount.current === suggestedAccount) selectDestination(suggestedAccount);
+                      }} />
+                  ) : null}
+                  {overlapKey ? (
+                    <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: acknowledgedOverlap === overlapKey, disabled: busy }}
+                      aria-checked={acknowledgedOverlap === overlapKey}
+                      disabled={busy} className="min-h-11 flex-row items-center gap-2 self-start rounded-lg p-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500"
+                      onPress={() => {
+                        if (busy || activeRequest.current || !isCurrentSession() || currentReview.current !== reviewAttempt) return;
+                        setAcknowledgedOverlap(acknowledgedOverlap === overlapKey ? null : overlapKey);
+                        resetPreview();
+                      }}>
+                      <Text aria-hidden className="text-lg font-semibold text-mint-700 dark:text-mint-300">{acknowledgedOverlap === overlapKey ? '☑' : '☐'}</Text>
+                      <Text className="min-w-0 shrink text-sm font-semibold text-ink-900 dark:text-ink-50">
+                        I confirm this source and another listed source belong in the same destination account.
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                </Card>
+              </View>
+
+              {source && !multiSource ? (
+                <Card className="gap-3 p-5">
+                  <SectionHeading title={appleCard ? 'Apple Card statement' : 'Source account'} detail={appleCard
+                    ? 'Check the totals for the whole file. Mintea posts on the clearing date, checks both dates for matches, and leaves out the Purchased By column.'
+                    : bankStatement?.format === 'camt' ? `This statement lists one ${bankStatement.currency} bank account. Choose the account where these transactions originally posted.`
+                    : bankStatement ? `This statement lists one ${bankAccountLabel} in ${bankStatement.currency}. Check that it belongs to the destination you chose.` : sourceAccounts
+                    ? soleSource !== undefined ? 'All rows identify the same source account.'
+                      : sourceAccounts.groups.length === 0 ? undefined
+                        : `Choose which rows to use from ${maskCsvAccountText(header?.[sourceAccounts.column]?.trim() ?? '', sourceNumber)
+                          || `column ${sourceAccounts.column + 1}`}.`
+                    : 'Map a source account column if this CSV contains more than one account.'} />
+                  {appleCard ? (
+                    <>
+                      <AppleCardTotals statement={appleCard} />
+                      {appleCard.refunds ? <Text className={detailText}>Refunds and credits reduce spending. In Activity, you can change the category to match the original purchase.</Text> : null}
+                      {selected && !selected.is_manual ? (
+                        <Text className={detailText}>This card syncs with a bank. Refresh it first. A later sync can add a second copy of a purchase, refund or payment.</Text>
+                      ) : null}
+                      {selected ? <Text className={detailText}>{selected.visibility === 'family'
+                        ? 'Family members with access to this card will see the transactions you import.'
+                        : 'Only you can see transactions in this private account.'}</Text> : null}
+                      {appleReviewChanged ? <ErrorNotice message="The original review changed. Check Activity before choosing the file again." /> : null}
+                      {selected && appleSelectionKey && statement?.rows.length ? (
+                        <AppleCardRows key={appleSelectionKey} rows={statement.rows} statement={appleCard} excluded={appleExcluded}
+                          linked={!selected.is_manual} locked={appleLocked} disabled={busy || !canChooseDestination || accounts.isFetching}
+                          onToggle={(line) => {
+                            const next = new Set(appleExcluded);
+                            if (next.has(line)) next.delete(line);
+                            else next.add(line);
+                            updateAppleSelection(next);
+                          }} />
+                      ) : null}
+                    </>
+                  ) : null}
+                  {sourceAccounts && sourceAccounts.unassigned > 0 ? (
+                    <Text className={detailText}>
+                      {`${sourceAccounts.unassigned.toLocaleString()} ${sourceAccounts.unassigned === 1 ? 'line is' : 'lines are'} excluded because the source account is unclear.${unassignedGuidance ? ` ${unassignedGuidance}` : ''}`}
+                    </Text>
+                  ) : null}
+                  {sourceAccounts ? sourceAccounts.groups.length === 0 ? (
+                    <ErrorNotice message={unassignedGuidance ? 'No rows can be assigned to an account.'
+                      : 'This column has no readable account values. Check the column mapping.'} />
+                  ) : sourceAccounts.groups.every(({ ambiguous }) => ambiguous) ? (
+                    <ErrorNotice message="This source value combines different accounts. Edit the column mapping or split the CSV by account." />
+                  ) : (
+                    <View className="flex-row flex-wrap items-center justify-between gap-2">
+                      {selectedSource ? <Text className={detailText}>
+                        {sourceName} · {selectedSource.count.toLocaleString()} {selectedSource.count === 1 ? 'row' : 'rows'}
+                      </Text> : null}
+                      {soleSource === undefined ? <Button label={selectedSource ? 'Change source account' : 'Choose source account'} variant="secondary"
+                        disabled={busy} onPress={() => setPickingSource(true)} /> : null}
+                    </View>
+                  ) : (
+                    <Pressable accessibilityRole="checkbox" aria-checked={confirmedSource}
+                      accessibilityState={{ checked: confirmedSource, disabled: busy || appleLocked || (!!bankStatement && !selected) }}
+                      disabled={busy || appleLocked || (!!bankStatement && !selected)}
+                      className="min-h-11 flex-row items-center gap-2 self-start rounded-lg p-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500"
+                      onPress={() => {
+                        if (bankStatement && (!selected || activeRequest.current || appleSelectionLocked() ||
+                            currentReview.current !== reviewAttempt || !isCurrentSession())) return;
+                        setConfirmedSingleAccount(!confirmedSource);
+                        resetPreview();
+                      }}>
+                      <Text aria-hidden className="text-lg font-semibold text-mint-700 dark:text-mint-300">{confirmedSource ? '☑' : '☐'}</Text>
+                      <Text className="min-w-0 shrink text-sm font-semibold text-ink-900 dark:text-ink-50">
+                        {appleCard ? selected && !selected.is_manual
+                          ? 'I checked the card, selected rows and who can see them'
+                          : 'I checked the totals, card and who can see these transactions'
+                          : bankStatement ? 'This statement belongs to my selected destination' : 'This file contains transactions for one account'}
+                      </Text>
+                    </Pressable>
+                  )}
+                </Card>
+              ) : null}
+
+              {source && header && !bankStatement ? (
+                <Card className="gap-4 p-5">
+                  <View className="flex-row flex-wrap items-start justify-between gap-2">
+                    <SectionHeading title="Statement format" detail={
+                      columnError ? 'Match the file’s columns to the fields Mintea needs.'
+                        : source.delimiter !== ',' ? `Detected ${source.delimiter === ';' ? 'semicolon' : 'tab'} separation. Check the date and amount formats.`
+                          : 'Check how the statement records dates and amounts.'
+                    } />
+                    <Button label={showColumns ? 'Done editing columns' : 'Edit column mapping'} variant="ghost" disabled={busy}
+                      onPress={() => setShowColumns(!showColumns)} />
+                  </View>
+                  <View className={showColumns ? '' : 'hidden'}>
+                    <CsvColumnMapping key={source.revision} header={header} sample={source.grid[1] ?? []}
+                      columns={columns} disabled={busy} lockedCurrency={detected.currency !== undefined}
+                      protectedAccountColumn={detected.accountId} detectedSourceAccount={detected.sourceAccount}
+                      directionAvailable={!fromMintea}
+                      onChange={changeColumns} />
+                  </View>
+                  {columnError ? <ErrorNotice message={columnError} /> : null}
+                  {parsed && !parsed.fileProblem ? (
+                    <View className="gap-4 lg:flex-row">
+                      <View className="min-w-0 gap-2 lg:flex-1">
+                        <SectionHeading title="Date order" level={3} detail={parsed.dateOrderAssumed
+                          ? 'Choose the order in your statement. 03/04 can mean March 4 or April 3.'
+                          : undefined} />
+                        <SegmentedControl columns={formatWidth < 205 ? 1 : undefined} options={dateOrders} value={parsed.dateOrderAssumed ? '' : dateOrder ?? parsed.dateOrder ?? ''}
+                          disabled={busy} onChange={(value) => {
+                            if (value && (parsed.dateOrderAssumed || value !== parsed.dateOrder)) changeFormat({ dateOrder: value });
+                          }} />
+                      </View>
+                      <View className="min-w-0 gap-2 lg:flex-1">
+                        <SectionHeading title="Amount signs" level={3} detail={suggestedSign && !amountSign
+                          ? `Using ${suggestedSign.source}’s format. Check the purchase and refund amounts before importing.`
+                          : selectedAmountSign === 'direction-column'
+                            ? 'The direction column determines money in or out. The amount supplies the magnitude.'
+                            : needsSign ? 'Choose how the file indicates money in and out.' : undefined} />
+                        {columns.amount !== undefined && !fromMintea ? (
+                          <SegmentedControl columns={formatWidth < (columns.direction === undefined ? 215 : 355) ? 1 : undefined}
+                            options={columns.direction === undefined ? amountSigns : [
+                            ...amountSigns, { value: 'direction-column', label: 'Use direction column' },
+                          ]} value={selectedAmountSign ?? ''} disabled={busy} onChange={(value) => {
+                            if (value && value !== selectedAmountSign) changeFormat({ amountSign: value });
+                          }} />
+                        ) : (
+                          <Text className={detailText}>{fromMintea && columns.amount !== undefined
+                            ? 'Deposits are positive and withdrawals are negative.'
+                            : 'Debit is money out. Credit is money in.'}</Text>
+                        )}
+                      </View>
+                      {!fromMintea ? (
+                        <View className="min-w-0 gap-2 lg:flex-1">
+                          <SectionHeading title="Decimal separator" level={3} detail={parsed.amountFormatAssumed
+                            ? 'Choose the format used in this account’s amounts.' : undefined} />
+                          <SegmentedControl columns={formatWidth < 215 ? 1 : undefined} options={amountFormats} value={parsed.amountFormatAssumed ? '' : parsed.amountFormat ?? ''}
+                            disabled={busy} onChange={(value) => {
+                              if (value && (parsed.amountFormatAssumed || value !== parsed.amountFormat)) changeFormat({ amountFormat: value });
+                            }} />
+                        </View>
+                      ) : null}
+                    </View>
+                  ) : null}
+                </Card>
+              ) : null}
+
+              {parsed?.fileProblem ? <ErrorNotice message={maskCsvAccountText(parsed.fileProblem, sourceNumber)} /> : null}
+              {!bankStatement && parsed?.declaredCurrency && currency && parsed.declaredCurrency !== currency.trim().toUpperCase() ? (
+                <ErrorNotice message={`The amount header is labelled ${parsed.declaredCurrency}. Choose a ${parsed.declaredCurrency} destination account.`} />
+              ) : null}
+              {parsed && !parsed.fileProblem ? (
+                <Card className="gap-4 p-5">
+                  <SectionHeading title="Review the import" headingRef={plan && !error && !busy ? focus.target('response') : undefined}
+                    detail={plan && selected
+                    ? `${reviewSourceName ? `${reviewSourceName} → ` : 'Destination: '}${selectedLabel} · ${selected.currency}.`
+                    : 'Preview checks your selected account for existing matches before you import.'} />
+                  {activeReview?.verification ? (
+                    <Text accessibilityLiveRegion="polite" aria-live="polite"
+                      className="rounded-xl bg-mint-50 p-3 text-sm font-medium leading-5 text-mint-950 dark:bg-mint-950 dark:text-mint-100">
+                      {activeReview.verification}
+                    </Text>
+                  ) : null}
+                  {selected?.visibility === 'family' ? (
+                    <Text className={detailText}>Family members with access to this account can see the new transactions and their categories.</Text>
+                  ) : null}
+                  {parsed.sourceScope ? (
+                    <Text className={detailText}>
+                      {parsed.sourceScope.selected.toLocaleString()} {parsed.sourceScope.selected === 1 ? 'row' : 'rows'} for this source.
+                      {parsed.sourceScope.otherAccounts ? ` ${parsed.sourceScope.otherAccounts.toLocaleString()} from other accounts excluded.` : ''}
+                      {parsed.sourceScope.unassigned ? ` ${parsed.sourceScope.unassigned.toLocaleString()} ${parsed.sourceScope.unassigned === 1 ? 'row' : 'rows'} with no identifiable account excluded.` : ''}
+                    </Text>
+                  ) : null}
+                  {limitExceeded ? <ErrorNotice message={`This account has more than ${CSV_IMPORT_ROW_LIMIT.toLocaleString()} readable records. Split its rows into smaller files.`} /> : null}
+                  {selected && formatConfirmed && numberLines.size > 0 ? (
+                    <View className="gap-2 rounded-2xl bg-ink-50 p-3 dark:bg-ink-950">
+                      <Text accessibilityRole="header" aria-level={3} className="text-sm font-semibold text-ink-900 dark:text-ink-50">
+                        Numbers in descriptions
+                      </Text>
+                      <Text className={detailText}>
+                        {`${numberLines.size === 1 ? 'Line' : 'Lines'} ${[...numberLines].slice(0, 6).join(', ')}${numberLines.size > 6 ? ` and ${(numberLines.size - 6).toLocaleString()} more` : ''}`}
+                      </Text>
+                      <Text className={detailText}>
+                        These rows may contain account or reference numbers, including in the bank’s original description. This screen hides most digits.
+                      </Text>
+                      <SegmentedControl<DescriptionChoice | ''> columns={formatWidth < 275 ? 1 : undefined}
+                        options={[{ value: 'skip-rows', label: 'Skip flagged rows' }, { value: 'full-text', label: 'Keep full text' }]}
+                        value={descriptionChoice ?? ''} disabled={busy || appleLocked} onChange={(value) => {
+                          if (!value || value === descriptionChoice || appleSelectionLocked() || activeRequest.current ||
+                              currentReview.current !== reviewAttempt) return;
+                          if (appleSelectionKey && value === 'skip-rows') {
+                            updateAppleSelection(new Set([...(appleExcluded ?? []), ...numberLines]));
+                            return;
+                          }
+                          invalidateCurrentOutcome();
+                          resetPreview();
+                          setNumberChoice({ key: setupKey, value });
+                        }} />
+                      <Text accessibilityLiveRegion="polite" aria-live="polite" className={detailText}>
+                        {descriptionChoice === 'skip-rows'
+                          ? bankStatement ? 'Preview and import will leave these rows out.'
+                            : 'Preview and import will leave these rows out. You can edit the CSV and try again.'
+                          : 'If you keep the full descriptions, Preview sends them to Mintea to check for matches. Anyone with account access can see the numbers after import.'}
+                      </Text>
+                    </View>
+                  ) : null}
+                  {formatConfirmed || (parsed.rows.length === 0 && parsed.problems.length > 0) ? (
+                    <ImportPreview key={`preview-${reviewRevision}`} rows={parsed.rows} skipped={parsed.problems}
+                      unassigned={parsed.unassignedProblems} plan={plan} sourceNumber={sourceNumber} bankStatement={!!bankStatement} appleCard={appleCard}
+                      approvedRows={approvedRows} overrides={overrides} currency={currency} busy={busy} categories={kept?.byLine}
+                      onOverride={(line) => {
+                        if (appleSelectionKey && (activeRequest.current || currentReview.current !== reviewAttempt ||
+                            !isCurrentSession() || !plan?.possibleMatches.some((row) => row.line === line))) return;
+                        if (bridge) {
+                          if (activeRequest.current || currentReview.current !== reviewAttempt || !bridgeIsCurrent(bridge.snapshot)) return;
+                          liveSimplefinReview.current = null;
+                          setConfirmedSimplefinMatches(null);
+                        }
+                        setOverrides((current) => current.includes(line) ? current.filter((value) => value !== line) : [...current, line]);
+                      }} />
+                  ) : null}
+                  {plan && (checkCategories || choices.size > 0) ? (
+                    <CsvImportCategories key={`categories-${reviewRevision}`} choices={choices} suggestions={suggestions} sourceNumber={sourceNumber}
+                      selectedCount={kept?.byLine.size ?? 0} stale={!kept} unavailable={categoriesUnavailable}
+                      loading={checkingCategories} busy={busy} onRetry={() => tree.refetch()}
+                      onClear={() => setChoices(new Map())}
+                      onToggle={(choice) => setChoices((current) => toggleCsvCategory(current, choice))} />
+                  ) : null}
+                  {sourceReview ? (
+                    <View accessibilityLiveRegion="polite" aria-live="polite" className="gap-2 rounded-xl bg-ink-50 p-3 dark:bg-ink-950">
+                      <Text accessibilityRole="header" aria-level={3} className="text-sm font-semibold text-ink-900 dark:text-ink-100">
+                        {appleCard ? 'Card payments' : plan || !categoryLabels ? 'What stays in the CSV' : 'Details in your CSV'}
+                      </Text>
+                      {sourceReview.fields.length ? (
+                        <View className="flex-row flex-wrap gap-x-4 gap-y-1">
+                          {sourceReview.fields.map((field) => (
+                            <Text key={field} className={`max-w-full ${detailText}`}>
+                              {`${sourceFieldLabels[field]} · ${sourceReview.counts[field].toLocaleString()} ${sourceReview.counts[field] === 1 ? 'row' : 'rows'}`}
+                            </Text>
+                          ))}
+                        </View>
+                      ) : null}
+                      {!plan && categoryLabels ? (
+                        <Text className={detailText}>Preview to find matching categories. Notes and tags stay in the CSV.</Text>
+                      ) : sourceReview.fields.some((field) => field !== 'reportExclusion') ? (
+                        <Text className={detailText}>Keep the CSV for reference when adding these details in Activity.</Text>
+                      ) : null}
+                      {sourceReview.counts.reportExclusion ? (
+                        <Text className={detailText}>To exclude an imported entry from Mintea reports, hide it in Activity.</Text>
+                      ) : null}
+                      {sourceReview.allocations ? (
+                        <Text className={detailText}>
+                          {`${sourceReview.allocations.toLocaleString()} split ${sourceReview.allocations === 1 ? 'allocation stays' : 'allocations stay'} in the CSV. You can recreate splits from the original charges in Activity.`}
+                        </Text>
+                      ) : null}
+                      {sourceReview.transfers ? <Text className={detailText}>{appleCard
+                        ? 'Card payments count as transfers and stay out of income. You can link each payment to its bank withdrawal in Activity when both appear.'
+                        : 'Link transfers in Activity after both entries appear there.'}</Text> : null}
+                    </View>
+                  ) : null}
+                  {simplefinMatchInput && simplefinScopeReady ? !simplefinMatches ? (
+                    simplefinMatchUnavailable ? (
+                      <ErrorNotice message={simplefinMatchError} onRetry={canPreview && !busy ? () => {
+                        submit(false);
+                        void accounts.refetch();
+                      } : undefined} />
+                    ) : (
+                      <Text className={detailText} accessibilityLiveRegion="polite" aria-live="polite">
+                        Checking for matches in your other accounts…
+                      </Text>
+                    )
+                  ) : simplefinMatches.accounts.length ? (
+                    <View className="min-w-0 gap-2 rounded-xl bg-amber-50 p-3 dark:bg-amber-950">
+                      <View className="min-w-0 gap-1" accessibilityLiveRegion="polite" aria-live="polite">
+                        <SectionHeading title="Possible matches in your other accounts" level={3}
+                          detail="These selected transactions may already be in Mintea. Review the matches or change the destination account above." />
+                      </View>
+                      <SimplefinMatchDetails key={simplefinReviewKey} accounts={simplefinMatches.accounts} rows={simplefinMatchInput.rows}
+                        currency={simplefinMatchInput.currency} sourceNumber={sourceNumber} />
+                      <Pressable accessibilityRole="checkbox" accessibilityLabel="Continue with this destination despite possible matches"
+                        accessibilityState={{ checked: simplefinConfirmed, disabled: busy }} aria-checked={simplefinConfirmed}
+                        disabled={busy} className="min-h-11 min-w-0 flex-row items-center gap-2 rounded-lg p-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500"
+                        onPress={() => {
+                          if (!bridge || !bridgeIsCurrent(bridge.snapshot) || !simplefinReviewKey || activeRequest.current ||
+                              currentReview.current !== reviewAttempt || liveSimplefinReview.current?.key !== simplefinReviewKey) return;
+                          liveSimplefinReview.current = null;
+                          setConfirmedSimplefinMatches((current) => current === simplefinReviewKey ? null : simplefinReviewKey);
+                        }}>
+                        <Text aria-hidden className="text-lg font-semibold text-mint-700 dark:text-mint-300">{simplefinConfirmed ? '☑' : '☐'}</Text>
+                        <Text className="min-w-0 shrink text-sm font-semibold text-ink-900 dark:text-ink-50">
+                          Continue with this destination despite possible matches
+                        </Text>
+                      </Pressable>
+                    </View>
+                  ) : null : null}
+                  {plan ? (
+                    approvedRows.length ? (
+                      <Button label={`Import ${approvedRows.length.toLocaleString()} ${approvedRows.length === 1 ? 'transaction' : 'transactions'}`}
+                        onPress={() => submit(true)} loading={run.isPending && run.variables?.approval !== undefined}
+                        disabled={!canPreview || busy || categoryCheckBlocked || (!!bridge && !simplefinConfirmed)} />
+                    ) : (
+                      <View className="gap-2">
+                        {plan.possibleMatches.length > 0 || plan.pendingMatches.length === 0 ? (
+                          <Text accessibilityLiveRegion="polite" className="text-sm font-semibold text-mint-800 dark:text-mint-300">
+                            {plan.possibleMatches.length ? 'No transactions selected. Review possible matches to include a row.'
+                              : 'All readable transactions already have an exact match in this account.'}
+                          </Text>
+                        ) : null}
+                        {multiSource ? <Button label="Choose another source" variant="secondary" disabled={busy} onPress={anotherSource} /> : null}
+                      </View>
+                    )
+                  ) : (
+                    <>
+                      {previewHelp ? (
+                        <Text accessibilityLiveRegion="polite" aria-live="polite" className={detailText}>{previewHelp}</Text>
+                      ) : null}
+                      <Button label="Preview import" onPress={() => submit(false)}
+                        loading={run.isPending && run.variables?.approval === undefined} disabled={!canPreview || busy} />
+                    </>
+                  )}
+                  {plan && plan.pendingMatches.length > 0 ? <Button label="Preview again" variant="secondary"
+                    onPress={() => submit(false)} loading={run.isPending && run.variables?.approval === undefined}
+                    disabled={!canPreview || busy} /> : null}
+                </Card>
+              ) : null}
+            </>
+          )}
+        </View>
+      ) : (
+        <View className="px-5 py-8"><SectionHeading title="Open Mintea on the web" detail="The web app reads CSV, OFX, QFX, QuickBooks Web Connect (.qbo) and CAMT.053 statements." /></View>
+      )}
+      <View className="px-4 pb-8 md:px-7">
+        {accounts.isError ? <ErrorNotice message="Could not verify accounts for overlap review." onRetry={() => accounts.refetch()} /> : null}
+        {importable.length > 0 ? <CsvPurchaseOverlaps client={client} readerId={readerId} householdId={householdId} today={today}
+          qualifiers={accountQualifiers}
+          accounts={accounts.isSuccess && !accounts.isPaused ? importable : []}
+          suggestedAccountId={selected?.id} disabled={busy || profileUnavailable || !accounts.isSuccess || accounts.isPaused}
+          openTransaction={(id) => router.push({ pathname: '/transaction/[id]', params: { id } })} /> : null}
+      </View>
+      {canPickCsvFiles ? <AccountPicker
+        visible={pickingAccount}
+        accounts={destinationAccounts}
+        qualifiers={accountQualifiers}
+        selectedId={selected?.id ?? null}
+        subtitle="Where this statement’s transactions should post"
+        onClose={() => setPickingAccount(false)}
+        onSelect={selectDestination}
+      /> : null}
+      {pickingSource && sourceAccounts ? <CsvSourceAccountPicker groups={sourceAccounts.groups} selected={resolvedSourceValue}
+        visible={sourceChange?.phase !== 'closing-picker'} onSelect={(group) => selectSource(group, true)} onClose={closeSourcePicker}
+        onDismiss={() => {
+          if (sourceChange?.phase !== 'closing-picker' || pendingSourceChange.current !== sourceChange) return;
+          setPickingSource(false);
+          stageSourceChange({ ...sourceChange, phase: 'request' });
+        }} /> : null}
+      {exit.confirmation}
+    </Screen>
+  );
+
+  return (
+    <>
+      {importScreen}
+      {bridgeEditor ? <ManualAccountForm currentSessionScope={currentSessionScope} simplefin={{
+        suggestion: bridgeEditor.suggestion,
+        isCurrent: () => bridgeEditorIsCurrent(bridgeEditor),
+        onClose: () => closeBridgeEditor(bridgeEditor),
+        onSaving: (read) => watchBridgeSave(bridgeEditor, '', read)?.finish,
+        onSaved: (accountId) => continueAfterBridgeSave(bridgeEditor, accountId),
+      }} /> : null}
+    </>
+  );
+}
+
+function AppleCardTotals({ statement }: { statement: AppleCardReview }) {
+  return (
+    <View className="flex-row flex-wrap gap-3 rounded-xl bg-ink-50 p-4 dark:bg-ink-950">
+      {([
+        ['Purchases', statement.purchases, -statement.purchaseCents],
+        ['Refunds and credits', statement.refunds, statement.refundCents],
+        ['Payments', statement.payments, statement.paymentCents],
+      ] as const).map(([label, count, cents]) => (
+        <View key={label} className="min-w-[118px] max-w-full grow gap-1">
+          <Text className="text-xs font-medium text-ink-600 dark:text-ink-300">{label} · {count.toLocaleString()}</Text>
+          <Text className="text-base font-semibold tabular-nums text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">
+            USD {cents > 0 ? '+' : ''}{centsToCsvAmount(cents)}
+          </Text>
+        </View>
+      ))}
+    </View>
+  );
+}
+
+function AppleCardRows({ rows, statement, excluded, linked, locked, disabled, onToggle }: {
+  rows: ParsedRow[];
+  statement: AppleCardReview;
+  excluded?: ReadonlySet<number>;
+  linked: boolean;
+  locked: boolean;
+  disabled: boolean;
+  onToggle: (line: number) => void;
+}) {
+  const [page, setPage] = useState(0);
+  const start = page * PAGE_SIZE;
+  const skipped = rows.filter(({ line }) => excluded?.has(line));
+  const kept = rows.filter(({ line }) => !excluded?.has(line));
+  return (
+    <View className="gap-2 rounded-xl border border-ink-200 p-3 dark:border-ink-800">
+      <SectionHeading title="Choose rows to preview" level={3} detail={locked
+        ? 'This statement’s receipt uses the selected rows. Check Activity before starting another import with a different selection.'
+        : linked ? 'Uncheck any transactions the bank may still send. Skipped rows stay out of the match check and import.'
+          : 'Uncheck any transactions you want to skip. Preview checks the rows you keep.'} />
+      <View accessibilityLiveRegion="polite" aria-live="polite" className="flex-row flex-wrap gap-x-5 gap-y-2">
+        {([['Kept', kept], ['Skipped', skipped]] as const).map(([label, group]) => {
+          const { inflow, outflow } = sumImportAmounts(group);
+          return (
+            <View key={label} className="max-w-full">
+              <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">
+                {`${label} · ${group.length.toLocaleString()} ${group.length === 1 ? 'row' : 'rows'}`}
+              </Text>
+              <Text className={`${detailText} tabular-nums`}>{`USD ${centsToCsvAmount(inflow)} in · USD ${centsToCsvAmount(outflow)} out`}</Text>
+            </View>
+          );
+        })}
+      </View>
+      {kept.length === 0 ? <Text className={detailText}>Keep at least one row to preview this statement.</Text> : null}
+      {rows.slice(start, start + PAGE_SIZE).map((row) => {
+        const checked = !excluded?.has(row.line);
+        const kind = statement.paymentLines.has(row.line) ? 'Card payment' : statement.refundLines.has(row.line) ? 'Refund or credit' : 'Purchase';
+        const description = maskCsvAccountText(row.description);
+        const dates = `Cleared ${row.date}${row.transactionDate && row.transactionDate !== row.date ? ` · Transaction date ${row.transactionDate}` : ''}`;
+        const amount = `${row.amountCents > 0 ? '+' : ''}${centsToCsvAmount(row.amountCents)} USD`;
+        return (
+          <Pressable key={row.line} accessibilityRole="checkbox" aria-checked={checked}
+            accessibilityLabel={`Keep Apple Card line ${row.line} for preview. ${description}. ${kind}. ${dates}. ${amount}.`}
+            accessibilityState={{ checked, disabled: locked || disabled }} disabled={locked || disabled}
+            onPress={() => onToggle(row.line)}
+            className="min-h-11 flex-row items-start gap-2 rounded-lg px-2 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500">
+            <Text aria-hidden className="text-lg font-semibold text-mint-700 dark:text-mint-300">{checked ? '☑' : '☐'}</Text>
+            <View className="min-w-0 flex-1 flex-row flex-wrap items-baseline justify-between gap-x-2">
+              <View className="min-w-0 max-w-full grow basis-[100px]">
+                <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">
+                  {description}
+                </Text>
+                <Text className={detailText}>
+                  {`Line ${row.line.toLocaleString()} · ${kind} · ${dates}${checked ? '' : ' · Skipped'}`}
+                </Text>
+              </View>
+              <Text className="max-w-full text-sm font-semibold tabular-nums text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">
+                {amount}
+              </Text>
+            </View>
+          </Pressable>
+        );
+      })}
+      {rows.length > PAGE_SIZE ? (
+        <View className="flex-row flex-wrap items-center justify-between gap-2">
+          <Text accessibilityLiveRegion="polite" className={detailText}>{(start + 1).toLocaleString()}–{Math.min(start + PAGE_SIZE, rows.length).toLocaleString()} of {rows.length.toLocaleString()} rows</Text>
+          <View className="flex-row flex-wrap gap-1">
+            <Button label="Previous statement rows" variant="ghost" onPress={() => setPage((index) => index - 1)} disabled={page === 0} />
+            <Button label="Next statement rows" variant="ghost" onPress={() => setPage((index) => index + 1)} disabled={start + PAGE_SIZE >= rows.length} />
+          </View>
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+function ImportTotals({ currency, amounts }: { currency: string; amounts: ReturnType<typeof sumImportAmounts> }) {
+  return (
+    <View className="flex-row flex-wrap gap-3 rounded-xl bg-mint-50 p-4 dark:bg-mint-950">
+      {([
+        ['Money in', amounts.inflow], ['Money out', amounts.outflow], ['Net', amounts.net],
+      ] as const).map(([label, amount]) => (
+        <View key={label} className="min-w-[110px] max-w-full grow gap-1">
+          <Text className="text-xs font-medium text-mint-800 dark:text-mint-200">{label}</Text>
+          <Text className="text-sm font-semibold tabular-nums text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">{currency} {centsToCsvAmount(amount)}</Text>
+        </View>
+      ))}
+    </View>
+  );
+}
+
+type ReviewTab = 'included' | 'duplicates' | 'possible' | 'pending' | 'skipped' | 'unassigned';
+const PAGE_SIZE = 8;
+
+function SimplefinMatchPages({ page, count, label, onPageChange }: {
+  page: number; count: number; label: 'matching rows' | 'matching accounts'; onPageChange: (page: number) => void;
+}) {
+  if (count <= PAGE_SIZE) return null;
+  const start = page * PAGE_SIZE;
+  const end = Math.min(start + PAGE_SIZE, count);
+  const first = (start + 1).toLocaleString();
+  const range = end === start + 1 ? first : `${first}–${end.toLocaleString()}`;
+  return (
+    <View className="flex-row flex-wrap items-center justify-between gap-1">
+      <Text accessibilityLiveRegion="polite" aria-live="polite" className={detailText}>
+        {`${range} of ${count.toLocaleString()} ${label}`}
+      </Text>
+      <View className="flex-row flex-wrap gap-1">
+        <Button label="Previous" accessibilityLabel={`Previous ${label}`} variant="ghost"
+          disabled={page === 0} onPress={() => onPageChange(page - 1)} />
+        <Button label="Next" accessibilityLabel={`Next ${label}`} variant="ghost"
+          disabled={end === count} onPress={() => onPageChange(page + 1)} />
       </View>
     </View>
   );
 }
 
-function Import() {
-  const client = useClient();
-  const queryClient = useQueryClient();
-  const dismiss = useDismiss("/(tabs)/settings");
-  const { isLarge } = useBreakpoint();
-  const { colors } = useTheme();
-
-  const profile = useQuery(profileQuery(client));
-  const accounts = useQuery(accountsQuery(client));
-
-  const [fileName, setFileName] = useState<string | null>(null);
-  const [grid, setGrid] = useState<string[][] | null>(null);
-  const [accountId, setAccountId] = useState<string | null>(null);
-  const [dateOrder, setDateOrder] = useState<DateOrder | null>(null);
-  const [plan, setPlan] = useState<ImportPlan | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [done, setDone] = useState<string | null>(null);
-
-  const parsed = useMemo<ParseResult | null>(() => {
-    if (!grid || grid.length === 0) return null;
-    return buildImportRows(grid, detectColumns(grid[0]!), {
-      ...(dateOrder ? { dateOrder } : {}),
-    });
-  }, [grid, dateOrder]);
-
-  // Manual accounts first: importing into a Plaid-fed account is legitimate
-  // but far more likely to double up, so it should not be the easy default.
-  const importable = useMemo(
-    () =>
-      [...(accounts.data ?? [])].sort(
-        (a, b) => Number(b.is_manual) - Number(a.is_manual),
-      ),
-    [accounts.data],
-  );
-  const selectedAccount = importable.find(
-    (account) => account.id === accountId,
-  );
-
-  const pickFile = () => {
-    setError(null);
-    setDone(null);
-    setPlan(null);
-
-    const input = document.createElement("input");
-    input.type = "file";
-    input.accept = ".csv,text/csv";
-    input.onchange = async () => {
-      const file = input.files?.[0];
-      if (!file) return;
-      try {
-        const text = await file.text();
-        setFileName(file.name);
-        setGrid(parseCsv(text));
-        setDateOrder(null);
-      } catch {
-        setError("Could not read that file");
-      }
-    };
-    input.click();
-  };
-
-  const check = useMutation({
-    mutationFn: async () => {
-      if (!parsed || !accountId)
-        throw new Error("Choose a file and an account");
-      const range = rowDateRange(parsed.rows);
-      if (!range) throw new Error("Nothing in this file could be read");
-
-      const existing = await fetchImportMatchCandidates(
-        client,
-        accountId,
-        range,
-      );
-      return planImport(parsed.rows, existing);
-    },
-    onSuccess: setPlan,
-    onError: (caught) =>
-      setError(
-        caught instanceof Error ? caught.message : "Could not check the file",
-      ),
-  });
-
-  const commit = useMutation({
-    mutationFn: async () => {
-      if (!plan || !accountId || !profile.data)
-        throw new Error("Nothing to import");
-      return importTransactions(client, {
-        householdId: profile.data.household_id,
-        accountId,
-        currency: profile.data.currency,
-        rows: plan.toImport,
-      });
-    },
-    onSuccess: async (count: number) => {
-      setDone(`Imported ${count} transaction${count === 1 ? "" : "s"}.`);
-      setPlan(null);
-      setGrid(null);
-      setFileName(null);
-      await queryClient.invalidateQueries({ queryKey: ["transactions"] });
-    },
-    onError: (caught) =>
-      setError(caught instanceof Error ? caught.message : "Could not import"),
-  });
-
-  if (Platform.OS !== "web") {
-    return (
-      <Screen maxWidth="5xl">
-        <ModalHeader
-          title="Import transactions"
-          subtitle="Bring bank history into Mintea"
-          onClose={dismiss}
-        />
-        <Card className="m-4 flex-row items-start gap-3 p-4">
-          <IconBadge name="desktop-outline" tone="neutral" />
-          <View className="min-w-0 flex-1">
-            <Text className="font-semibold text-ink-900 dark:text-ink-50">
-              Continue on the web
-            </Text>
-            <Text className="mt-1 text-sm leading-5 text-ink-600 dark:text-ink-300">
-              CSV importing is only available in the web app right now.
-            </Text>
-          </View>
-        </Card>
-      </Screen>
-    );
-  }
-
+function SimplefinMatchDetails({ accounts, rows, currency, sourceNumber }: {
+  accounts: SimplefinMatchAccount[]; rows: ParsedRow[]; currency: string; sourceNumber?: string;
+}) {
+  const [accountPage, setAccountPage] = useState(0);
+  const [open, setOpen] = useState<{ accountId: string; rowPage: number } | null>(null);
+  const rowsByLine = useMemo(() => new Map(rows.map((row) => [row.line, row])), [rows]);
+  const start = accountPage * PAGE_SIZE;
   return (
-    <Screen maxWidth="5xl">
-      <ModalHeader
-        title="Import transactions"
-        subtitle="Bring bank history into Mintea"
-        onClose={dismiss}
-      />
-
-      <ScrollView
-        contentContainerClassName="p-4 pb-16"
-        showsVerticalScrollIndicator={false}
-      >
-        {error ? <ErrorNotice message={error} /> : null}
-
-        {done ? (
-          <Card className="mb-4 flex-row items-start gap-3 border-mint-300 bg-mint-50 p-4 dark:border-mint-800 dark:bg-mint-950/40">
-            <Ionicons name="checkmark-circle" size={22} color={colors.accent} />
-            <View className="min-w-0 flex-1">
-              <Text
-                accessibilityLiveRegion="polite"
-                className="font-semibold text-mint-900 dark:text-mint-100"
-              >
-                {done}
-              </Text>
-              <Text className="mt-1 text-sm leading-5 text-mint-800 dark:text-mint-200">
-                Imported transactions are ready for review, just like new bank
-                activity.
-              </Text>
-            </View>
-          </Card>
-        ) : null}
-
-        <View className={`gap-4 ${isLarge ? "flex-row items-start" : ""}`}>
-          <View className={isLarge ? "w-[310px] shrink-0 gap-4" : "gap-4"}>
-            <Card className="overflow-hidden">
-              <View className="h-1 bg-mint-500" />
-              <View className="p-4">
-                <IconBadge name="cloud-upload-outline" size={44} />
-                <Text className="mt-4 text-lg font-semibold text-ink-900 dark:text-ink-50">
-                  Bring your history with confidence
-                </Text>
-                <Text className="mt-1 text-sm leading-5 text-ink-500 dark:text-ink-400">
-                  Mintea reads the file first, checks the destination account,
-                  and shows exactly what will be added before anything changes.
-                </Text>
-                <View className="mt-4 flex-row flex-wrap gap-2">
-                  <Badge label="CSV only" tone="neutral" />
-                  <Badge label="Duplicate check" tone="accent" />
-                  <Badge label="Reviewable" tone="neutral" />
-                </View>
-              </View>
-            </Card>
-
-            <Card className="p-4">
-              <View className="flex-row items-start gap-3">
-                <IconBadge
-                  name="shield-checkmark-outline"
-                  size={38}
-                  tone="neutral"
-                />
-                <View className="min-w-0 flex-1">
-                  <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">
-                    Safer destination
-                  </Text>
-                  <Text className="mt-1 text-xs leading-4 text-ink-500 dark:text-ink-400">
-                    Manual accounts appear first. Importing into a connected
-                    account works, but deserves a closer duplicate review.
-                  </Text>
-                </View>
-              </View>
-            </Card>
-          </View>
-
-          <View className={isLarge ? "min-w-0 flex-1 gap-4" : "gap-4"}>
-            <Card className="p-4">
-              <StepTitle
-                number={1}
-                title="Choose a CSV file"
-                description="Use the download from your bank or another finance app."
-                complete={Boolean(parsed)}
-              />
-              {fileName && parsed ? (
-                <View className="mt-4 flex-row items-center gap-3 rounded-xl bg-ink-50 p-3 dark:bg-ink-800">
-                  <IconBadge
-                    name="document-text-outline"
-                    size={36}
-                    tone="neutral"
-                  />
-                  <View className="min-w-0 flex-1">
-                    <Text
-                      numberOfLines={1}
-                      className="text-sm font-semibold text-ink-900 dark:text-ink-50"
-                    >
-                      {fileName}
-                    </Text>
-                    <Text className="mt-0.5 text-xs text-ink-500 dark:text-ink-400">
-                      {parsed.rows.length.toLocaleString()} readable row
-                      {parsed.rows.length === 1 ? "" : "s"}
-                      {parsed.problems.length
-                        ? ` · ${parsed.problems.length.toLocaleString()} skipped`
-                        : ""}
-                    </Text>
-                  </View>
-                </View>
-              ) : null}
-              <Button
-                label={fileName ? "Choose a different file" : "Choose CSV file"}
-                variant={fileName ? "secondary" : "primary"}
-                onPress={pickFile}
-                className="mt-4"
-              />
-              <Text className="mt-3 text-xs leading-4 text-ink-400 dark:text-ink-500">
-                Expected columns include a date, description, and amount. Your
-                file stays in this browser until you confirm the import.
-              </Text>
-            </Card>
-
-            {parsed ? (
-              <>
-                <Card className="overflow-hidden">
-                  <View className="p-4">
-                    <StepTitle
-                      number={2}
-                      title="Choose the destination account"
-                      description="Every imported row will belong to this account."
-                      complete={Boolean(selectedAccount)}
-                    />
-                  </View>
-                  <Divider />
-                  <View accessibilityRole="radiogroup">
-                    {importable.map((account, index) => {
-                      const selected = accountId === account.id;
-                      return (
-                        <View key={account.id}>
-                          {index > 0 ? <Divider /> : null}
-                          <Pressable
-                            onPress={() => {
-                              setAccountId(account.id);
-                              setPlan(null);
-                            }}
-                            accessibilityRole="radio"
-                            accessibilityState={{ checked: selected }}
-                            aria-checked={selected}
-                            className={`min-h-14 flex-row items-center gap-3 px-4 py-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-500 ${
-                              selected
-                                ? "bg-mint-50 dark:bg-mint-950/50"
-                                : "hover:bg-ink-50 active:bg-ink-100 dark:hover:bg-ink-800/70"
-                            }`}
-                          >
-                            <View
-                              className={`h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 ${
-                                selected
-                                  ? "border-mint-600 dark:border-mint-400"
-                                  : "border-ink-300 dark:border-ink-600"
-                              }`}
-                            >
-                              {selected ? (
-                                <View className="h-2.5 w-2.5 rounded-full bg-mint-600 dark:bg-mint-400" />
-                              ) : null}
-                            </View>
-                            <View className="min-w-0 flex-1">
-                              <Text
-                                numberOfLines={1}
-                                className={`text-base ${
-                                  selected
-                                    ? "font-semibold text-mint-700 dark:text-mint-300"
-                                    : "text-ink-900 dark:text-ink-50"
-                                }`}
-                              >
-                                {account.name}
-                              </Text>
-                              <Text className="mt-0.5 text-sm text-ink-500 dark:text-ink-400">
-                                {account.is_manual
-                                  ? "Manual account · preferred for imported history"
-                                  : "Bank connected · review matches carefully"}
-                              </Text>
-                            </View>
-                            {account.is_manual ? (
-                              <Badge label="Manual" tone="neutral" />
-                            ) : (
-                              <Ionicons
-                                name="link-outline"
-                                size={18}
-                                color={colors.textMuted}
-                              />
-                            )}
-                          </Pressable>
-                        </View>
-                      );
-                    })}
-                  </View>
-                </Card>
-
-                {parsed.dateOrderAssumed ? (
-                  <Card className="border-amber-300 bg-amber-50 p-4 dark:border-amber-900 dark:bg-amber-950/40">
-                    <View className="flex-row items-start gap-3">
-                      <IconBadge
-                        name="calendar-outline"
-                        size={38}
-                        tone="warning"
-                      />
-                      <View className="min-w-0 flex-1">
-                        <Text className="text-sm font-semibold text-amber-900 dark:text-amber-100">
-                          Confirm the date order
+    <View className="min-w-0 gap-1">
+      {accounts.slice(start, start + PAGE_SIZE).map(({ accountId, label, lines }) => {
+        const expanded = open?.accountId === accountId;
+        const summary = `${label} · ${lines.length.toLocaleString()} ${lines.length === 1 ? 'match' : 'matches'}`;
+        const action = expanded ? 'Hide matching rows' : 'Review matching rows';
+        const firstLine = expanded ? open.rowPage * PAGE_SIZE : 0;
+        return (
+          <View key={accountId} className="min-w-0 border-b border-amber-200 dark:border-amber-800">
+            <Pressable accessibilityRole="button" accessibilityLabel={`${action} for ${summary}`}
+              accessibilityState={{ expanded }} aria-expanded={expanded}
+              className="min-h-11 min-w-0 gap-0.5 rounded-lg px-2 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500"
+              onPress={() => setOpen(expanded ? null : { accountId, rowPage: 0 })}>
+              <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">{summary}</Text>
+              <Text className={detailText}>{action}</Text>
+            </Pressable>
+            {expanded ? (
+              <View className="min-w-0 gap-1 px-2 pb-2">
+                {lines.slice(firstLine, firstLine + PAGE_SIZE).map((line) => {
+                  const row = rowsByLine.get(line)!;
+                  const amount = `${currency} ${row.amountCents > 0 ? '+' : ''}${centsToCsvAmount(row.amountCents)}`;
+                  return (
+                    <View key={line} className="min-w-0 flex-row flex-wrap justify-between gap-x-3 gap-y-1 border-t border-amber-200 py-2 dark:border-amber-800">
+                      <View className="min-w-0 max-w-full grow basis-[116px]">
+                        <Text className="text-sm font-medium text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">
+                          {maskCsvAccountText(row.description, sourceNumber)}
                         </Text>
-                        <Text className="mt-1 text-sm leading-5 text-amber-800 dark:text-amber-300">
-                          Dates such as 03/04 can mean March 4 or April 3. Pick
-                          the format your bank uses.
-                        </Text>
+                        <Text className={detailText}>{`Line ${line.toLocaleString()} · ${row.date}`}</Text>
                       </View>
-                    </View>
-                    <View
-                      accessibilityRole="radiogroup"
-                      className="mt-4 flex-row flex-wrap gap-2"
-                    >
-                      {DATE_ORDERS.map((option) => {
-                        const selected =
-                          (dateOrder ?? parsed.dateOrder) === option.value;
-                        return (
-                          <Pressable
-                            key={option.value}
-                            onPress={() => {
-                              setDateOrder(option.value);
-                              setPlan(null);
-                            }}
-                            accessibilityRole="radio"
-                            accessibilityState={{ checked: selected }}
-                            aria-checked={selected}
-                            className={`min-h-10 items-center justify-center rounded-xl border px-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 ${
-                              selected
-                                ? "border-mint-600 bg-mint-600"
-                                : "border-amber-300 bg-white/70 hover:bg-white dark:border-amber-800 dark:bg-amber-950/20"
-                            }`}
-                          >
-                            <Text
-                              className={`text-sm font-medium ${
-                                selected
-                                  ? "text-white"
-                                  : "text-amber-900 dark:text-amber-200"
-                              }`}
-                            >
-                              {option.label}
-                            </Text>
-                          </Pressable>
-                        );
-                      })}
-                    </View>
-                  </Card>
-                ) : null}
-
-                <Card className="p-4">
-                  <StepTitle
-                    number={3}
-                    title="Check what Mintea found"
-                    description="Unreadable rows are skipped; possible duplicates are compared only inside the selected account."
-                    complete={Boolean(plan)}
-                  />
-                  <View className="mt-4 flex-row gap-2">
-                    <View className="min-w-0 flex-1 rounded-xl bg-mint-50 px-3 py-3 dark:bg-mint-950/50">
-                      <Text className="text-xl font-bold tabular-nums text-mint-700 dark:text-mint-300">
-                        {parsed.rows.length.toLocaleString()}
-                      </Text>
-                      <Text className="text-xs text-mint-700 dark:text-mint-300">
-                        Readable
+                      <Text className="max-w-full text-sm font-semibold tabular-nums text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">
+                        {amount}
                       </Text>
                     </View>
-                    <View className="min-w-0 flex-1 rounded-xl bg-ink-50 px-3 py-3 dark:bg-ink-800">
-                      <Text className="text-xl font-bold tabular-nums text-ink-900 dark:text-ink-50">
-                        {parsed.problems.length.toLocaleString()}
-                      </Text>
-                      <Text className="text-xs text-ink-500 dark:text-ink-400">
-                        Skipped
-                      </Text>
-                    </View>
-                  </View>
-
-                  {parsed.problems.slice(0, 5).map((problem) => (
-                    <Text
-                      key={problem.line}
-                      className="mt-2 text-xs text-ink-500 dark:text-ink-400"
-                    >
-                      Line {problem.line}: {problem.reason}
-                    </Text>
-                  ))}
-
-                  <Button
-                    label={
-                      check.isPending ? "Checking…" : "Check for duplicates"
-                    }
-                    onPress={() => check.mutate()}
-                    loading={check.isPending}
-                    disabled={!accountId || parsed.rows.length === 0}
-                    className="mt-4"
-                  />
-                </Card>
-
-                {plan ? (
-                  <Card className="overflow-hidden">
-                    <View className="h-1 bg-mint-500" />
-                    <View className="p-4">
-                      <StepTitle
-                        number={4}
-                        title="Review and import"
-                        description="Only the new rows below will be written to Mintea."
-                      />
-                      <View className="mt-4 flex-row gap-2">
-                        <View className="min-w-0 flex-1 rounded-xl bg-mint-50 px-3 py-3 dark:bg-mint-950/50">
-                          <Text className="text-2xl font-bold tabular-nums text-mint-700 dark:text-mint-300">
-                            {plan.toImport.length.toLocaleString()}
-                          </Text>
-                          <Text className="text-xs text-mint-700 dark:text-mint-300">
-                            New
-                          </Text>
-                        </View>
-                        <View className="min-w-0 flex-1 rounded-xl bg-ink-50 px-3 py-3 dark:bg-ink-800">
-                          <Text className="text-2xl font-bold tabular-nums text-ink-900 dark:text-ink-50">
-                            {plan.duplicates.length.toLocaleString()}
-                          </Text>
-                          <Text className="text-xs text-ink-500 dark:text-ink-400">
-                            Already present
-                          </Text>
-                        </View>
-                      </View>
-                      <Text className="mt-3 text-xs leading-4 text-ink-500 dark:text-ink-400">
-                        A row matches when this account already has the same
-                        amount on the same day, regardless of its description.
-                      </Text>
-
-                      {plan.duplicates.slice(0, 4).map((row) => (
-                        <Text
-                          key={`${row.line}`}
-                          numberOfLines={1}
-                          className="mt-1 text-xs text-ink-400 dark:text-ink-500"
-                        >
-                          Skipping {row.date} · {row.description} ·{" "}
-                          {formatMoney(row.amountCents)}
-                        </Text>
-                      ))}
-
-                      <Button
-                        label={`Import ${plan.toImport.length.toLocaleString()} transaction${
-                          plan.toImport.length === 1 ? "" : "s"
-                        }`}
-                        onPress={() => commit.mutate()}
-                        loading={commit.isPending}
-                        disabled={plan.toImport.length === 0}
-                        className="mt-4"
-                      />
-                    </View>
-                  </Card>
-                ) : null}
-              </>
+                  );
+                })}
+                <SimplefinMatchPages page={open.rowPage} count={lines.length} label="matching rows"
+                  onPageChange={(rowPage) => setOpen({ accountId, rowPage })} />
+              </View>
             ) : null}
           </View>
+        );
+      })}
+      <SimplefinMatchPages page={accountPage} count={accounts.length} label="matching accounts"
+        onPageChange={(page) => { setOpen(null); setAccountPage(page); }} />
+    </View>
+  );
+}
+
+function ImportPreview({
+  rows, skipped, unassigned = [], plan, approvedRows, overrides, currency, busy, onOverride, categories, sourceNumber, bankStatement, appleCard,
+}: {
+  bankStatement: boolean;
+  appleCard?: AppleCardReview | undefined;
+  rows: ParsedRow[]; skipped: RowProblem[]; unassigned?: RowProblem[]; plan: ImportPlan | null; approvedRows: ParsedRow[];
+  overrides: number[]; currency: string | undefined; busy: boolean; onOverride: (line: number) => void;
+  categories?: ReadonlyMap<number, string> | undefined;
+  sourceNumber?: string;
+}) {
+  const [current, setCurrent] = useState<ReviewTab>(() => {
+    if (plan?.toImport.length) return 'included';
+    if (plan?.pendingMatches.length) return 'pending';
+    if (plan?.possibleMatches.length) return 'possible';
+    if (plan) return 'duplicates';
+    return rows.length ? 'included' : 'skipped';
+  });
+  const [page, setPage] = useState(0);
+  const included = plan ? approvedRows : rows;
+  const duplicates = plan?.duplicates ?? [];
+  const possible = plan?.possibleMatches ?? [];
+  const pending = plan?.pendingMatches ?? [];
+  const selected = new Set(overrides);
+  const tabs = [
+    { id: 'included', label: plan ? 'Will post' : 'Readable', count: included.length },
+    ...(plan ? [
+      { id: 'duplicates', label: 'Exact matches', count: duplicates.length },
+      { id: 'possible', label: 'Possible matches', count: possible.length },
+      ...(pending.length ? [{ id: 'pending', label: 'Awaiting bank posting', count: pending.length }] as const : []),
+    ] as const : []),
+    { id: 'skipped', label: 'Skipped', count: skipped.length },
+    ...(unassigned.length ? [{ id: 'unassigned', label: 'Unassigned', count: unassigned.length }] as const : []),
+  ] as const;
+  const list = { included, duplicates, possible, pending, skipped, unassigned }[current];
+  const emptyMessage = {
+    included: 'No transactions in this view.',
+    duplicates: 'No exact matches.',
+    possible: 'No possible matches.',
+    pending: 'No rows awaiting bank posting.',
+    skipped: 'No skipped rows.',
+    unassigned: 'Every row has an identified source account.',
+  }[current];
+  const start = page * PAGE_SIZE;
+  return (
+    <>
+      {currency && included.length ? <ImportTotals currency={currency} amounts={sumImportAmounts(included)} /> : null}
+      <View className="flex-row flex-wrap gap-2">
+        {tabs.map(({ id, label, count }) => (
+          <Pressable key={id} onPress={() => { setCurrent(id); setPage(0); }} accessibilityRole="button"
+            aria-pressed={id === current}
+            accessibilityState={{ selected: id === current }}
+            accessibilityLabel={`${label}, ${count.toLocaleString()} ${count === 1 ? 'record' : 'records'}`}
+            className={`min-w-[88px] grow gap-0.5 rounded-xl border p-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 ${id === current
+              ? 'border-mint-600 bg-mint-50 dark:border-mint-700 dark:bg-mint-950'
+              : 'border-ink-200 hover:bg-ink-50 dark:border-ink-800 dark:hover:bg-ink-800'}`}>
+            <Text className="text-xl font-semibold tabular-nums text-ink-900 dark:text-ink-50">{count.toLocaleString()}</Text>
+            <Text className="text-xs font-medium text-ink-700 dark:text-ink-300">{label}</Text>
+          </Pressable>
+        ))}
+      </View>
+      {pending.length > 0 ? (
+        <Text className={detailText}>These rows may match pending bank activity. Preview again after the bank posts the hold or after the retry date shown for a removed hold.</Text>
+      ) : null}
+      {current === 'possible' && possible.length ? (
+        <Text className={detailText}>{bankStatement
+          ? 'The same amount appears on this date, a nearby posting date or the bank’s purchase date. Even identical purchases can be separate. Include a row only after checking Activity.'
+          : 'A posted entry matches the amount and either the posting date or the bank’s purchase date. Include a row only if you’ve checked that it represents a separate transaction.'}</Text>
+      ) : null}
+      {list.length ? (
+        <View>
+          {list.slice(start, start + PAGE_SIZE).map((row) => (
+            <View key={row.line} className="flex-row flex-wrap items-start justify-between gap-2 border-b border-ink-200 py-2.5 dark:border-ink-800">
+              {'reason' in row ? (
+                <View className="max-w-full gap-1">
+                  <Text className="text-sm font-medium text-ink-900 dark:text-ink-50">Line {row.line.toLocaleString()}</Text>
+                  <Text className={detailText}>{maskCsvAccountText(row.reason, sourceNumber)}</Text>
+                </View>
+              ) : (
+                <>
+                  <View className="min-w-0 max-w-full grow basis-[116px]">
+                    <Text className="text-sm font-medium text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">
+                      {maskCsvAccountText(row.description, sourceNumber)}
+                    </Text>
+                    <Text className="text-xs leading-5 text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere]">
+                      {row.date} · Line {row.line.toLocaleString()}{row.hidden ? ' · Hidden' : ''}
+                      {appleCard && row.transactionDate && row.transactionDate !== row.date ? ` · Transaction date ${row.transactionDate}` : ''}
+                      {appleCard ? appleCard.paymentLines.has(row.line) ? ' · Card payment'
+                        : appleCard.refundLines.has(row.line) ? ' · Refund or credit' : ' · Purchase'
+                        : row.transferCandidate ? ' · Source marked as transfer' : ''}
+                      {current === 'included' && selected.has(row.line) ? ' · Included after review' : ''}
+                      {categories?.has(row.line) ? ` · ${maskCsvAccountText(categories.get(row.line)!, sourceNumber)}` : ''}
+                    </Text>
+                    {'retryAfter' in row && typeof row.retryAfter === 'string' ? (
+                      <Text className={detailText}>
+                        If still removed, preview again after {new Date(row.retryAfter).toLocaleString(undefined, {
+                          dateStyle: 'medium', timeStyle: 'short',
+                        })}.
+                      </Text>
+                    ) : null}
+                  </View>
+                  <Text className="max-w-full text-sm font-semibold tabular-nums text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">
+                    {currency ? `${currency} ` : ''}{centsToCsvAmount(row.amountCents)}
+                  </Text>
+                  {current === 'possible' ? (
+                    <Pressable accessibilityRole="checkbox" aria-checked={selected.has(row.line)}
+                      accessibilityState={{ checked: selected.has(row.line), disabled: busy }} disabled={busy}
+                      accessibilityLabel={`Include possible match on line ${row.line}`}
+                      className="min-h-11 w-full justify-center rounded-lg px-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500"
+                      onPress={() => onOverride(row.line)}>
+                      <Text className="text-sm font-semibold text-mint-800 dark:text-mint-300">
+                        {selected.has(row.line) ? '✓ Included · Undo' : 'Include as a separate transaction'}
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                </>
+              )}
+            </View>
+          ))}
         </View>
-      </ScrollView>
-    </Screen>
+      ) : (
+        <Text className={detailText}>{emptyMessage}</Text>
+      )}
+      {list.length > PAGE_SIZE ? (
+        <View className="flex-row flex-wrap items-center justify-between gap-2">
+          <Text accessibilityLiveRegion="polite" className={detailText}>{(start + 1).toLocaleString()}–{Math.min(start + PAGE_SIZE, list.length).toLocaleString()} of {list.length.toLocaleString()}</Text>
+          <View className="flex-row flex-wrap gap-1">
+            <Button label="Previous" variant="ghost" onPress={() => setPage((index) => index - 1)} disabled={page === 0} />
+            <Button label="Next" variant="ghost" onPress={() => setPage((index) => index + 1)} disabled={start + PAGE_SIZE >= list.length} />
+          </View>
+        </View>
+      ) : null}
+    </>
   );
 }
 
 export default function ImportRoute() {
-  return (
-    <RequireAuth>
-      <Import />
-    </RequireAuth>
-  );
+  return <RequireAuth><Import /></RequireAuth>;
 }

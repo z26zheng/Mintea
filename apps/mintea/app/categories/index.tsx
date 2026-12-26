@@ -1,10 +1,10 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import { Switch } from '../../components/Switch';
+import Ionicons from '@expo/vector-icons/Ionicons';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  categoryGroupsQuery,
   categoryTreeQuery,
   createCategory,
   createCategoryGroup,
@@ -30,6 +30,7 @@ import {
   Card,
   Divider,
   ErrorNotice,
+  Field,
   IconBadge,
   IconButton,
   Loading,
@@ -40,7 +41,7 @@ import { RequireAuth } from '../../components/RequireAuth';
 import { useBreakpoint } from '../../lib/breakpoints';
 import { useDismiss } from '../../lib/useDismiss';
 import { useTheme } from '../../lib/theme';
-import { CategoryPicker } from '../../components/CategoryPicker';
+import { LedgerActionChoice, LedgerActionDialog } from '../../components/LedgerActionDialog';
 
 const GROUP_TYPES: Array<{ value: CategoryType; label: string }> = [
   { value: 'expense', label: 'Spending' },
@@ -66,27 +67,35 @@ function Categories() {
   const tree = useQuery(categoryTreeQuery(client));
   const profile = useQuery(profileQuery(client));
 
-  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingCategory, setEditingCategory] = useState<CategoryRow | null>(null);
+  const editingId = editingCategory?.id;
   const [draftName, setDraftName] = useState('');
   const [draftIcon, setDraftIcon] = useState('');
+  const [draftExcluded, setDraftExcluded] = useState(false);
   const [addingToGroup, setAddingToGroup] = useState<string | null>(null);
   const [newName, setNewName] = useState('');
   const [deleting, setDeleting] = useState<CategoryRow | null>(null);
+  const [destinationCategory, setDestinationCategory] = useState<CategoryRow | null>(null);
   const [reassigning, setReassigning] = useState(false);
+  const [replacementSearch, setReplacementSearch] = useState('');
+  const [shownReplacements, setShownReplacements] = useState(12);
+  const [search, setSearch] = useState('');
+  const searchInput = useRef<TextInput>(null);
+  const [shownByGroup, setShownByGroup] = useState<Record<string, number>>({});
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
+  const [editingGroup, setEditingGroup] = useState<CategoryGroupRow | null>(null);
+  const editingGroupId = editingGroup?.id;
   const [groupDraftName, setGroupDraftName] = useState('');
   const [groupDraftType, setGroupDraftType] = useState<CategoryType>('expense');
-  const [deletingGroup, setDeletingGroup] = useState<CategoryGroupRow | null>(null);
+  const [deletingGroup, setDeletingGroup] = useState<(CategoryGroupRow & { categoryCount: number }) | null>(null);
   const [moveToGroupId, setMoveToGroupId] = useState<string | null>(null);
   const [addingGroup, setAddingGroup] = useState(false);
   const [newGroupName, setNewGroupName] = useState('');
   const [newGroupType, setNewGroupType] = useState<CategoryType>('expense');
 
-  const groups = useQuery(categoryGroupsQuery(client));
-  const allGroups = groups.data ?? [];
+  const allGroups = tree.data ?? [];
   const totalCategories = (tree.data ?? []).reduce(
     (total, group) => total + group.categories.length,
     0,
@@ -120,11 +129,13 @@ function Categories() {
           allGroups.reduce((max, group) => Math.max(max, group.display_order), -1) + 1,
       });
     },
-    onSuccess: async () => {
+    onMutate: () => search,
+    onSuccess: async (group, _variables, startedSearch) => {
       setAddingGroup(false);
       setNewGroupName('');
       setNewGroupType('expense');
       setError(null);
+      revealCreated(group.name, startedSearch);
       await refreshAll();
     },
     onError: (caught) =>
@@ -132,13 +143,13 @@ function Categories() {
   });
 
   const renameGroup = useMutation({
-    mutationFn: async (id: string) => {
+    mutationFn: async (group: CategoryGroupRow) => {
       const name = normalizeGroupName(groupDraftName);
       if (!name) throw new Error('Enter a group name');
-      return updateCategoryGroup(client, id, { name, type: groupDraftType });
+      return updateCategoryGroup(client, group.id, { name, type: groupDraftType }, group);
     },
     onSuccess: async () => {
-      setEditingGroupId(null);
+      setEditingGroup(null);
       setError(null);
       await refreshAll();
     },
@@ -147,8 +158,8 @@ function Categories() {
   });
 
   const removeGroup = useMutation({
-    mutationFn: (group: CategoryGroupRow) =>
-      deleteCategoryGroup(client, group.id, moveToGroupId),
+    mutationFn: (group: CategoryGroupRow & { categoryCount: number }) =>
+      deleteCategoryGroup(client, group, moveToGroupId, group.categoryCount),
     onSuccess: async (moved: number) => {
       setDeletingGroup(null);
       setMoveToGroupId(null);
@@ -186,11 +197,13 @@ function Categories() {
   const rename = useMutation({
     mutationFn: (category: CategoryRow) =>
       updateCategory(client, category.id, {
-        name: draftName.trim() || category.name,
+        name: draftName.trim(),
         icon: draftIcon.trim() || category.icon,
-      }),
+        exclude_from_budget: draftExcluded,
+      }, category.updated_at),
     onSuccess: async () => {
-      setEditingId(null);
+      setEditingCategory(null);
+      setError(null);
       await queryClient.invalidateQueries();
     },
     onError: (caught) =>
@@ -207,10 +220,13 @@ function Categories() {
         name: newName.trim(),
       });
     },
-    onSuccess: async () => {
+    onMutate: () => search,
+    onSuccess: async (category, _groupId, startedSearch) => {
       setAddingToGroup(null);
       setNewName('');
-      await queryClient.invalidateQueries();
+      setError(null);
+      revealCreated(category.name, startedSearch);
+      await refreshAll();
     },
     onError: (caught) =>
       setError(caught instanceof Error ? caught.message : 'Could not add'),
@@ -223,16 +239,43 @@ function Categories() {
     }: {
       category: CategoryRow;
       reassignTo: string | null;
-    }) => deleteCategory(client, category.id, reassignTo),
+    }) => deleteCategory(client, category, reassignTo),
     onSuccess: async () => {
       setDeleting(null);
+      setDestinationCategory(null);
+      setError(null);
       await queryClient.invalidateQueries();
     },
     onError: (caught) =>
       setError(caught instanceof Error ? caught.message : 'Could not delete'),
   });
 
-  if (tree.isPending) return <Loading />;
+  function updateSearch(value: string) {
+    setSearch(value);
+    setShownByGroup({});
+  }
+
+  function revealCreated(name: string, startedSearch: string | undefined) {
+    setSearch((current) => current === startedSearch && current.trim() ? name : current);
+    setNotice(`Added ${name}.`);
+  }
+
+  const busy = addGroup.isPending || renameGroup.isPending || removeGroup.isPending || reorder.isPending ||
+    rename.isPending || add.isPending || remove.isPending;
+  const term = search.trim().toLowerCase();
+  const matchingGroups = allGroups.map((group, index) => ({
+    group,
+    index,
+    categories: !term || group.name.toLowerCase().includes(term) ? group.categories : group.categories.filter((category) =>
+      category.id === editingId || category.name.toLowerCase().includes(term)),
+  })).filter(({ group, categories }) => !term || group.name.toLowerCase().includes(term) ||
+    categories.length > 0 || editingGroupId === group.id || addingToGroup === group.id);
+  const deletingType = allGroups.find(({ id }) => id === deleting?.group_id)?.type;
+  const replacements = deleting ? allGroups.filter(({ type }) => type === deletingType).flatMap((group) =>
+    group.categories.filter(({ id }) => id !== deleting.id).map((category) => ({ category, groupName: group.name }))) : [];
+  const replacementTerm = replacementSearch.trim().toLowerCase();
+  const matchingReplacements = replacements.filter(({ category, groupName }) =>
+    category.name.toLowerCase().includes(replacementTerm) || groupName.toLowerCase().includes(replacementTerm));
 
   return (
     <Screen maxWidth="5xl">
@@ -242,12 +285,16 @@ function Categories() {
         onClose={() => dismiss()}
       />
 
-      <ScrollView contentContainerClassName="pb-16">
-        {error ? <ErrorNotice message={error} /> : null}
+      <ScrollView contentContainerClassName="pb-16" keyboardShouldPersistTaps="handled">
+        {error && !deleting && !deletingGroup ? <ErrorNotice message={error} onRetry={() => { void tree.refetch(); }} /> : null}
+        {tree.isPending ? <Loading label="Loading categories…" /> : tree.isError ? (
+          <ErrorNotice message="Could not load categories and groups." onRetry={() => { void tree.refetch(); }} />
+        ) : <>
+        {profile.isError ? <ErrorNotice message="Could not load your household." onRetry={() => { void profile.refetch(); }} /> : null}
 
         {notice ? (
           <Card className="mx-4 mt-4 flex-row items-center gap-3 border-mint-200 bg-mint-50 p-4 dark:border-mint-900 dark:bg-mint-950/40">
-            <Ionicons
+            <Ionicons aria-hidden accessible={false}
               name="checkmark-circle"
               size={20}
               color={colors.accent}
@@ -302,25 +349,19 @@ function Categories() {
         </Card>
 
         {deletingGroup ? (
-          <Card className="mx-4 mt-4 border-red-300 p-4 dark:border-red-900">
-            <View className="flex-row items-center gap-3">
-              <IconBadge name="trash-outline" size={40} tone="danger" />
-              <Text className="min-w-0 flex-1 text-base font-semibold text-ink-900 dark:text-ink-50">
-                Delete "{deletingGroup.name}"?
-              </Text>
-            </View>
-
-            {groupCategoryCount(deletingGroup.id) === 0 ? (
+          <LedgerActionDialog title={`Delete ${deletingGroup.name}?`}
+            onClose={() => { if (!busy) { setDeletingGroup(null); setError(null); } }}>
+            {error ? <ErrorNotice message={error} /> : null}
+            {deletingGroup.categoryCount === 0 ? (
               <Text className="text-sm text-ink-500 dark:text-ink-400 mt-1 mb-4">
                 It has no categories, so nothing else changes.
               </Text>
             ) : (
               <>
                 <Text className="text-sm text-ink-500 dark:text-ink-400 mt-1">
-                  It holds {groupCategoryCount(deletingGroup.id)} categor
-                  {groupCategoryCount(deletingGroup.id) === 1 ? 'y' : 'ies'}.
-                  They move to another group, keeping every transaction
-                  categorised exactly as it is now.
+                  It holds {deletingGroup.categoryCount} categor
+                  {deletingGroup.categoryCount === 1 ? 'y' : 'ies'}.
+                  Categories keep their transaction assignments. Moving them to a different reporting type can change reports and budgets.
                 </Text>
 
                 <Text className="mt-4 text-xs font-semibold uppercase tracking-wider text-ink-500 dark:text-ink-400">
@@ -335,10 +376,12 @@ function Categories() {
                     <Pressable
                       key={option.id}
                       onPress={() => setMoveToGroupId(option.id)}
+                      disabled={busy}
                       accessibilityRole="radio"
                       accessibilityState={{
                         checked: moveToGroupId === option.id,
                       }}
+                      aria-checked={moveToGroupId === option.id}
                       className={`rounded-full border px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 ${
                         moveToGroupId === option.id
                           ? 'border-mint-600 bg-mint-600'
@@ -352,7 +395,7 @@ function Categories() {
                             : 'text-ink-600 dark:text-ink-300'
                         }`}
                       >
-                        {option.name}
+                        {option.name} · {groupTypeLabel(option.type)}
                       </Text>
                     </Pressable>
                   ))}
@@ -365,6 +408,7 @@ function Categories() {
               <Button
                 label="Cancel"
                 variant="secondary"
+                disabled={busy}
                 onPress={() => {
                   setDeletingGroup(null);
                   setMoveToGroupId(null);
@@ -375,336 +419,80 @@ function Categories() {
                 label={removeGroup.isPending ? 'Removing…' : 'Delete group'}
                 variant="danger"
                 disabled={
-                  removeGroup.isPending ||
-                  (groupCategoryCount(deletingGroup.id) > 0 && !moveToGroupId)
+                  busy || (deletingGroup.categoryCount > 0 && !allGroups.some(({ id }) => id === moveToGroupId))
                 }
                 onPress={() => removeGroup.mutate(deletingGroup)}
                 className="flex-1"
               />
             </View>
-          </Card>
+          </LedgerActionDialog>
         ) : null}
 
         {deleting ? (
-          <Card className="mx-4 mt-4 border-red-300 p-4 dark:border-red-900">
-            <View className="flex-row items-center gap-3">
-              <IconBadge name="trash-outline" size={40} tone="danger" />
-              <Text className="min-w-0 flex-1 text-base font-semibold text-ink-900 dark:text-ink-50">
-                Delete "{deleting.name}"?
-              </Text>
-            </View>
+          <LedgerActionDialog title={reassigning ? 'Choose a replacement category' : `Delete ${deleting.name}?`}
+            onClose={() => {
+              if (busy) return;
+              if (reassigning) setReassigning(false);
+              else { setDeleting(null); setError(null); }
+            }}>
+            {reassigning ? <>
+              <Field label="Search categories and groups" value={replacementSearch} autoFocus autoCorrect={false}
+                onChangeText={(value) => { setReplacementSearch(value); setShownReplacements(12); }} />
+              {matchingReplacements.slice(0, shownReplacements).map(({ category, groupName }) => (
+                <LedgerActionChoice key={category.id} label={category.name} detail={groupName} onPress={() => {
+                  setDestinationCategory(category);
+                  setReassigning(false);
+                }} />
+              ))}
+              {!matchingReplacements.length ? <Text className="text-sm text-ink-500 dark:text-ink-400">No replacement categories match your search.</Text> : null}
+              {matchingReplacements.length > shownReplacements ? (
+                <Button label="Show more categories" variant="ghost" onPress={() => setShownReplacements((count) => count + 12)} />
+              ) : null}
+              <Button label="Back" variant="secondary" onPress={() => setReassigning(false)} />
+            </> : <>
+            {error ? <ErrorNotice message={error} /> : null}
             <Text className="text-sm text-ink-500 dark:text-ink-400 mt-1 mb-4">
-              Choose where its existing transactions should go. They keep their
-              amounts and dates either way.
+              {destinationCategory
+                ? `Its transactions will move to ${destinationCategory.name}.`
+                : 'Choose a replacement or confirm that its transactions should become uncategorized.'}
             </Text>
 
             <View className="gap-3">
               <Button
-                label="Move them to another category…"
+                label={destinationCategory ? 'Choose a different replacement' : 'Choose a replacement category'}
                 variant="secondary"
-                onPress={() => setReassigning(true)}
+                disabled={busy || replacements.length === 0}
+                onPress={() => { setReplacementSearch(''); setShownReplacements(12); setReassigning(true); }}
               />
               <Button
-                label="Leave them uncategorized"
-                variant="secondary"
+                label={destinationCategory ? 'Move transactions and delete' : 'Delete and uncategorize transactions'}
+                variant="danger"
+                loading={remove.isPending}
+                disabled={busy}
                 onPress={() =>
-                  remove.mutate({ category: deleting, reassignTo: null })
+                  remove.mutate({ category: deleting, reassignTo: destinationCategory?.id ?? null })
                 }
               />
+              {destinationCategory ? <Button label="Clear replacement" variant="ghost" onPress={() => setDestinationCategory(null)} disabled={busy} /> : null}
               <Button
                 label="Cancel"
                 variant="ghost"
-                onPress={() => setDeleting(null)}
+                disabled={busy}
+                onPress={() => { setDeleting(null); setError(null); }}
               />
             </View>
-          </Card>
+            </>}
+          </LedgerActionDialog>
         ) : null}
 
-        <View
-          className={
-            isLarge ? 'flex-row flex-wrap items-start px-2' : undefined
-          }
-        >
-          {tree.data?.map((group, groupIndex) => (
-          <View
-            key={group.id}
-            className={isLarge ? 'mt-4 w-1/2 px-2' : 'mt-4 px-4'}
-          >
-            {editingGroupId === group.id ? (
-              <Card className="overflow-hidden p-4">
-                <View className="mb-4 flex-row items-center gap-3">
-                  <IconBadge name="create-outline" size={38} />
-                  <View className="min-w-0 flex-1">
-                    <Text className="text-base font-semibold text-ink-900 dark:text-ink-50">
-                      Edit group
-                    </Text>
-                    <Text className="mt-0.5 text-xs text-ink-500 dark:text-ink-400">
-                      This classification changes report calculations.
-                    </Text>
-                  </View>
-                </View>
-                <TextInput
-                  value={groupDraftName}
-                  onChangeText={setGroupDraftName}
-                  autoFocus
-                  accessibilityLabel={`Rename ${group.name}`}
-                  placeholderTextColor="#A4ADB8"
-                  className="h-12 rounded-xl border border-ink-300 bg-white px-4 text-base text-ink-900 focus:border-mint-500 focus:outline-none dark:border-ink-700 dark:bg-ink-800 dark:text-ink-50"
-                />
-
-                {groupNameProblem ? (
-                  <Text className="text-sm text-negative mt-2">
-                    {describeGroupNameProblem(groupNameProblem, groupDraftName)}
-                  </Text>
-                ) : null}
-
-                <Text className="mt-4 text-xs font-semibold uppercase tracking-wider text-ink-500 dark:text-ink-400">
-                  Counts as
-                </Text>
-                <View
-                  className="mt-2 flex-row flex-wrap gap-2"
-                  accessibilityRole="radiogroup"
-                  accessibilityLabel={`Reporting type for ${group.name}`}
-                >
-                  {GROUP_TYPES.map((option) => (
-                    <Pressable
-                      key={option.value}
-                      onPress={() => setGroupDraftType(option.value)}
-                      accessibilityRole="radio"
-                      accessibilityState={{
-                        checked: groupDraftType === option.value,
-                      }}
-                      className={`rounded-full border px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 ${
-                        groupDraftType === option.value
-                          ? 'border-mint-600 bg-mint-600'
-                          : 'border-ink-300 bg-white hover:border-mint-300 hover:bg-mint-50 dark:border-ink-700 dark:bg-ink-900 dark:hover:border-mint-800'
-                      }`}
-                    >
-                      <Text
-                        className={`text-sm font-medium ${
-                          groupDraftType === option.value
-                            ? 'text-white'
-                            : 'text-ink-600 dark:text-ink-300'
-                        }`}
-                      >
-                        {option.label}
-                      </Text>
-                    </Pressable>
-                  ))}
-                </View>
-                <Text className="mt-2 text-xs leading-4 text-ink-400 dark:text-ink-500">
-                  Changing this moves every category in the group between income
-                  and spending in your reports.
-                </Text>
-
-                <View className="mt-4 flex-row items-center gap-3">
-                  <IconButton
-                    name="arrow-up"
-                    label={`Move ${group.name} up`}
-                    onPress={() => moveGroup(groupIndex, groupIndex - 1)}
-                    disabled={groupIndex === 0}
-                  />
-                  <IconButton
-                    name="arrow-down"
-                    label={`Move ${group.name} down`}
-                    onPress={() => moveGroup(groupIndex, groupIndex + 1)}
-                    disabled={groupIndex === (tree.data?.length ?? 0) - 1}
-                  />
-
-                  <View className="flex-1" />
-
-                  <IconButton
-                    name="trash-outline"
-                    label={`Delete ${group.name}`}
-                    tone="danger"
-                    onPress={() => {
-                      setDeletingGroup(group);
-                      setMoveToGroupId(
-                        destinationsFor(tree.data ?? [], group.id)[0]?.id ?? null,
-                      );
-                      setEditingGroupId(null);
-                    }}
-                  />
-                </View>
-
-                <View className="mt-4 flex-row gap-3">
-                  <Button
-                    label="Cancel"
-                    variant="secondary"
-                    onPress={() => setEditingGroupId(null)}
-                    className="flex-1"
-                  />
-                  <Button
-                    label={renameGroup.isPending ? 'Saving…' : 'Save'}
-                    disabled={groupNameProblem !== null || renameGroup.isPending}
-                    onPress={() => renameGroup.mutate(group.id)}
-                    className="flex-1"
-                  />
-                </View>
-              </Card>
-            ) : (
-              <View className="mb-2 flex-row items-center justify-between gap-3 px-1">
-                <View className="min-w-0 flex-1">
-                  <Text
-                    numberOfLines={1}
-                    className="text-base font-semibold text-ink-900 dark:text-ink-50"
-                  >
-                    {group.name}
-                  </Text>
-                  <Text className="mt-0.5 text-xs text-ink-500 dark:text-ink-400">
-                    {groupTypeLabel(group.type)} · {group.categories.length}{' '}
-                    categor{group.categories.length === 1 ? 'y' : 'ies'}
-                  </Text>
-                </View>
-                <View className="flex-row items-center gap-2">
-                  <IconButton
-                    name="pencil-outline"
-                    label={`Edit group ${group.name}`}
-                    onPress={() => {
-                      setEditingGroupId(group.id);
-                      setGroupDraftName(group.name);
-                      setGroupDraftType(group.type);
-                      setAddingToGroup(null);
-                      setError(null);
-                    }}
-                  />
-                  <IconButton
-                    name={
-                      addingToGroup === group.id ? 'close' : 'add'
-                    }
-                    label={
-                      addingToGroup === group.id
-                        ? `Cancel adding to ${group.name}`
-                        : `Add category to ${group.name}`
-                    }
-                    tone="accent"
-                    onPress={() => {
-                      setAddingToGroup(
-                        addingToGroup === group.id ? null : group.id,
-                      );
-                      setNewName('');
-                    }}
-                  />
-                </View>
-              </View>
-            )}
-
-            <Card className="overflow-hidden">
-              {addingToGroup === group.id ? (
-                <View className="flex-row items-center gap-2 bg-mint-50/60 p-3 dark:bg-mint-950/20">
-                  <TextInput
-                    value={newName}
-                    onChangeText={setNewName}
-                    placeholder="Category name"
-                    placeholderTextColor="#A4ADB8"
-                    autoFocus
-                    accessibilityLabel={`New category in ${group.name}`}
-                    onSubmitEditing={() => newName.trim() && add.mutate(group.id)}
-                    className="h-11 flex-1 rounded-xl border border-ink-300 bg-white px-3 text-base text-ink-900 focus:border-mint-500 focus:outline-none dark:border-ink-700 dark:bg-ink-900 dark:text-ink-50"
-                  />
-                  <IconButton
-                    name="checkmark"
-                    label={`Save category in ${group.name}`}
-                    tone="accent"
-                    disabled={!newName.trim() || add.isPending}
-                    onPress={() => newName.trim() && add.mutate(group.id)}
-                  />
-                </View>
-              ) : null}
-
-              {group.categories.map((category, index) => (
-                <View key={category.id}>
-                  {index > 0 || addingToGroup === group.id ? <Divider /> : null}
-
-                  {editingId === category.id ? (
-                    <View className="flex-row items-center gap-2 bg-ink-50/80 p-3 dark:bg-ink-800/50">
-                      <TextInput
-                        value={draftIcon}
-                        onChangeText={setDraftIcon}
-                        accessibilityLabel={`Icon for ${category.name}`}
-                        className="h-11 w-12 rounded-xl border border-ink-300 bg-white text-center text-lg focus:border-mint-500 focus:outline-none dark:border-ink-700 dark:bg-ink-900"
-                        maxLength={4}
-                      />
-                      <TextInput
-                        value={draftName}
-                        onChangeText={setDraftName}
-                        autoFocus
-                        accessibilityLabel={`Name for ${category.name}`}
-                        onSubmitEditing={() => rename.mutate(category)}
-                        className="h-11 flex-1 rounded-xl border border-ink-300 bg-white px-3 text-base text-ink-900 focus:border-mint-500 focus:outline-none dark:border-ink-700 dark:bg-ink-900 dark:text-ink-50"
-                      />
-                      <IconButton
-                        name="checkmark"
-                        label={`Save ${category.name}`}
-                        tone="accent"
-                        disabled={rename.isPending}
-                        onPress={() => rename.mutate(category)}
-                      />
-                      <IconButton
-                        name="close"
-                        label={`Cancel editing ${category.name}`}
-                        onPress={() => setEditingId(null)}
-                      />
-                    </View>
-                  ) : (
-                    <View className="flex-row items-center gap-3 px-4 py-3">
-                      <View className="h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-ink-50 dark:bg-ink-800">
-                        <Text className="text-lg">{category.icon}</Text>
-                      </View>
-                      <View className="min-w-0 flex-1">
-                        <Text
-                          numberOfLines={1}
-                          className="text-base font-medium text-ink-900 dark:text-ink-50"
-                        >
-                          {category.name}
-                        </Text>
-                        {category.is_system ? (
-                          <Text className="mt-0.5 text-xs text-ink-400 dark:text-ink-500">
-                            System category
-                          </Text>
-                        ) : null}
-                      </View>
-
-                      <IconButton
-                        name="pencil-outline"
-                        label={`Rename ${category.name}`}
-                        onPress={() => {
-                          setEditingId(category.id);
-                          setDraftName(category.name);
-                          setDraftIcon(category.icon);
-                        }}
-                      />
-
-                      {/* System categories are load-bearing — ingest falls back
-                          to "Uncategorized", transfers need "Transfer". */}
-                      {category.is_system ? null : (
-                        <IconButton
-                          name="trash-outline"
-                          label={`Delete ${category.name}`}
-                          tone="danger"
-                          onPress={() => {
-                            setError(null);
-                            setDeleting(category);
-                          }}
-                        />
-                      )}
-                    </View>
-                  )}
-                </View>
-              ))}
-
-              {group.categories.length === 0 && addingToGroup !== group.id ? (
-                <Text className="text-sm text-ink-400 dark:text-ink-500 p-4">
-                  No categories in this group.
-                </Text>
-              ) : null}
-            </Card>
-          </View>
-          ))}
-        </View>
-
+        <Field ref={searchInput} className="mx-4 mt-4" label="Search categories and groups" role="searchbox" value={search}
+          autoCorrect={false} returnKeyType="search" onChangeText={updateSearch}
+          accessory={search ? <IconButton label="Clear category search" name="close" onPress={() => {
+            updateSearch('');
+            searchInput.current?.focus();
+          }} /> : undefined} />
         {addingGroup ? (
-          <Card className="mx-4 mt-6 overflow-hidden p-4">
+          <Card className="mx-4 mt-3 overflow-hidden p-4">
             <View className="mb-4 flex-row items-center gap-3">
               <IconBadge name="add-circle-outline" size={40} />
               <View className="min-w-0 flex-1">
@@ -720,6 +508,8 @@ function Categories() {
               value={newGroupName}
               onChangeText={setNewGroupName}
               autoFocus
+              editable={!busy}
+              onSubmitEditing={() => { if (normalizeGroupName(newGroupName) && !newGroupProblem && !busy && profile.data) addGroup.mutate(); }}
               placeholder="Subscriptions"
               placeholderTextColor="#A4ADB8"
               accessibilityLabel="New group name"
@@ -745,6 +535,7 @@ function Categories() {
                   accessibilityState={{
                     checked: newGroupType === option.value,
                   }}
+                  aria-checked={newGroupType === option.value}
                   className={`rounded-full border px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 ${
                     newGroupType === option.value
                       ? 'border-mint-600 bg-mint-600'
@@ -779,7 +570,7 @@ function Categories() {
                 disabled={
                   normalizeGroupName(newGroupName) === null ||
                   newGroupProblem !== null ||
-                  addGroup.isPending
+                  busy || !profile.data
                 }
                 onPress={() => addGroup.mutate()}
                 className="flex-1"
@@ -787,30 +578,346 @@ function Categories() {
             </View>
           </Card>
         ) : (
-          <View className="px-4 mt-6">
+          <View className="mt-3 px-4">
             <Button
               label="New group"
+              className="self-start"
+              disabled={busy || !profile.data}
               onPress={() => {
                 setAddingGroup(true);
-                setEditingGroupId(null);
+                setEditingGroup(null);
                 setError(null);
               }}
             />
           </View>
         )}
+
+        {matchingGroups.length === 0 ? <Text className="px-4 py-5 text-sm text-ink-500 dark:text-ink-400">
+          {term ? 'No categories or groups match your search.' : 'Add a group to create your first category.'}
+        </Text> : null}
+
+        <View
+          className={
+            isLarge ? 'flex-row flex-wrap items-start px-2' : undefined
+          }
+        >
+          {matchingGroups.map(({ group, index: groupIndex, categories }) => (
+          <View
+            key={group.id}
+            className={isLarge ? 'mt-4 w-1/2 px-2' : 'mt-4 px-4'}
+          >
+            {editingGroupId === group.id ? (
+              <Card className="overflow-hidden p-4">
+                <View className="mb-4 flex-row items-center gap-3">
+                  <IconBadge name="create-outline" size={38} />
+                  <View className="min-w-0 flex-1">
+                    <Text className="text-base font-semibold text-ink-900 dark:text-ink-50">
+                      Edit group
+                    </Text>
+                    <Text className="mt-0.5 text-xs text-ink-500 dark:text-ink-400">
+                      This classification changes report calculations.
+                    </Text>
+                  </View>
+                </View>
+                <TextInput
+                  value={groupDraftName}
+                  onChangeText={setGroupDraftName}
+                  autoFocus
+                  editable={!busy}
+                  onSubmitEditing={() => {
+                    if (editingGroup && normalizeGroupName(groupDraftName) && !groupNameProblem && !busy) renameGroup.mutate(editingGroup);
+                  }}
+                  accessibilityLabel={`Rename ${group.name}`}
+                  placeholderTextColor="#A4ADB8"
+                  className="h-12 rounded-xl border border-ink-300 bg-white px-4 text-base text-ink-900 focus:border-mint-500 focus:outline-none dark:border-ink-700 dark:bg-ink-800 dark:text-ink-50"
+                />
+
+                {groupNameProblem ? (
+                  <Text className="text-sm text-negative mt-2">
+                    {describeGroupNameProblem(groupNameProblem, groupDraftName)}
+                  </Text>
+                ) : null}
+
+                <Text className="mt-4 text-xs font-semibold uppercase tracking-wider text-ink-500 dark:text-ink-400">
+                  Counts as
+                </Text>
+                <View
+                  className="mt-2 flex-row flex-wrap gap-2"
+                  accessibilityRole="radiogroup"
+                  accessibilityLabel={`Reporting type for ${group.name}`}
+                >
+                  {GROUP_TYPES.map((option) => (
+                    <Pressable
+                      key={option.value}
+                      onPress={() => setGroupDraftType(option.value)}
+                      accessibilityRole="radio"
+                      accessibilityState={{
+                        checked: groupDraftType === option.value,
+                      }}
+                      aria-checked={groupDraftType === option.value}
+                      className={`rounded-full border px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500 ${
+                        groupDraftType === option.value
+                          ? 'border-mint-600 bg-mint-600'
+                          : 'border-ink-300 bg-white hover:border-mint-300 hover:bg-mint-50 dark:border-ink-700 dark:bg-ink-900 dark:hover:border-mint-800'
+                      }`}
+                    >
+                      <Text
+                        className={`text-sm font-medium ${
+                          groupDraftType === option.value
+                            ? 'text-white'
+                            : 'text-ink-600 dark:text-ink-300'
+                        }`}
+                      >
+                        {option.label}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </View>
+                <Text className="mt-2 text-xs leading-4 text-ink-400 dark:text-ink-500">
+                  Changing this moves every category in the group between income
+                  and spending in your reports.
+                </Text>
+
+                <View className="mt-4 flex-row items-center gap-3">
+                  <IconButton
+                    name="arrow-up"
+                    label={`Move ${group.name} up`}
+                    onPress={() => moveGroup(groupIndex, groupIndex - 1)}
+                    disabled={busy || groupIndex === 0 || Boolean(term)}
+                  />
+                  <IconButton
+                    name="arrow-down"
+                    label={`Move ${group.name} down`}
+                    onPress={() => moveGroup(groupIndex, groupIndex + 1)}
+                    disabled={busy || groupIndex === allGroups.length - 1 || Boolean(term)}
+                  />
+
+                  <View className="flex-1" />
+
+                  <IconButton
+                    name="trash-outline"
+                    label={`Delete ${group.name}`}
+                    tone="danger"
+                    disabled={busy}
+                    onPress={() => {
+                      setError(null);
+                      setDeletingGroup({ ...group, categoryCount: groupCategoryCount(group.id) });
+                      setMoveToGroupId(null);
+                    }}
+                  />
+                </View>
+
+                <View className="mt-4 flex-row gap-3">
+                  <Button
+                    label="Cancel"
+                    variant="secondary"
+                    onPress={() => { setEditingGroup(null); setError(null); }}
+                    disabled={busy}
+                    className="flex-1"
+                  />
+                  <Button
+                    label={renameGroup.isPending ? 'Saving…' : 'Save'}
+                    disabled={groupNameProblem !== null || !normalizeGroupName(groupDraftName) || busy}
+                    onPress={() => { if (editingGroup) renameGroup.mutate(editingGroup); }}
+                    className="flex-1"
+                  />
+                </View>
+              </Card>
+            ) : (
+              <View className="mb-2 flex-row items-center justify-between gap-3 px-1">
+                <View className="min-w-0 flex-1">
+                  <Text
+                    numberOfLines={1}
+                    className="text-base font-semibold text-ink-900 dark:text-ink-50"
+                  >
+                    {group.name}
+                  </Text>
+                  <Text className="mt-0.5 text-xs text-ink-500 dark:text-ink-400">
+                    {groupTypeLabel(group.type)} · {group.categories.length}{' '}
+                    categor{group.categories.length === 1 ? 'y' : 'ies'}
+                  </Text>
+                </View>
+                <View className="flex-row items-center gap-2">
+                  <IconButton
+                    name="pencil-outline"
+                    label={`Edit group ${group.name}`}
+                    disabled={busy}
+                    onPress={() => {
+                      setEditingGroup(group);
+                      setGroupDraftName(group.name);
+                      setGroupDraftType(group.type);
+                      setAddingToGroup(null);
+                      setError(null);
+                    }}
+                  />
+                  <IconButton
+                    name={
+                      addingToGroup === group.id ? 'close' : 'add'
+                    }
+                    label={
+                      addingToGroup === group.id
+                        ? `Cancel adding to ${group.name}`
+                        : `Add category to ${group.name}`
+                    }
+                    tone="accent"
+                    disabled={busy || !profile.data}
+                    onPress={() => {
+                      setAddingToGroup(
+                        addingToGroup === group.id ? null : group.id,
+                      );
+                      setNewName('');
+                    }}
+                  />
+                </View>
+              </View>
+            )}
+
+            <Card className="overflow-hidden">
+              {addingToGroup === group.id ? (
+                <View className="flex-row items-center gap-2 bg-mint-50/60 p-3 dark:bg-mint-950/20">
+                  <TextInput
+                    value={newName}
+                    onChangeText={setNewName}
+                    placeholder="Category name"
+                    placeholderTextColor="#A4ADB8"
+                    autoFocus
+                    accessibilityLabel={`New category in ${group.name}`}
+                    editable={!busy}
+                    onSubmitEditing={() => { if (newName.trim() && profile.data && !busy) add.mutate(group.id); }}
+                    className="h-11 flex-1 rounded-xl border border-ink-300 bg-white px-3 text-base text-ink-900 focus:border-mint-500 focus:outline-none dark:border-ink-700 dark:bg-ink-900 dark:text-ink-50"
+                  />
+                  <IconButton
+                    name="checkmark"
+                    label={`Save category in ${group.name}`}
+                    tone="accent"
+                    disabled={!newName.trim() || busy || !profile.data}
+                    onPress={() => newName.trim() && add.mutate(group.id)}
+                  />
+                </View>
+              ) : null}
+
+              {categories.slice(0, shownByGroup[group.id] ?? 24).map((category, index) => (
+                <View key={category.id}>
+                  {index > 0 || addingToGroup === group.id ? <Divider /> : null}
+
+                  {editingId === category.id ? (
+                    <View className="gap-3 bg-ink-50/80 p-3 dark:bg-ink-800/50">
+                      <View className="flex-row flex-wrap items-center gap-2">
+                        <TextInput
+                          value={draftIcon}
+                          onChangeText={setDraftIcon}
+                          editable={!busy}
+                          accessibilityLabel={`Icon for ${category.name}`}
+                          className="h-11 w-12 rounded-xl border border-ink-300 bg-white text-center text-lg focus:border-mint-500 focus:outline-none dark:border-ink-700 dark:bg-ink-900"
+                          maxLength={24}
+                        />
+                        <TextInput
+                          value={draftName}
+                          onChangeText={setDraftName}
+                          autoFocus
+                          accessibilityLabel={`Name for ${category.name}`}
+                          editable={!busy}
+                          onSubmitEditing={() => { if (editingCategory && draftName.trim() && !busy) rename.mutate(editingCategory); }}
+                          className="h-11 min-w-[8rem] flex-1 rounded-xl border border-ink-300 bg-white px-3 text-base text-ink-900 focus:border-mint-500 focus:outline-none dark:border-ink-700 dark:bg-ink-900 dark:text-ink-50"
+                        />
+                        <IconButton
+                          name="checkmark"
+                          label={`Save ${category.name}`}
+                          tone="accent"
+                          disabled={busy || !draftName.trim()}
+                          onPress={() => { if (editingCategory) rename.mutate(editingCategory); }}
+                        />
+                        <IconButton
+                          name="close"
+                          label={`Cancel editing ${category.name}`}
+                          disabled={busy}
+                          onPress={() => { setEditingCategory(null); setError(null); }}
+                        />
+                      </View>
+                      {group.type === 'expense' && category.system_key !== 'uncategorized' ? (
+                        <View className="flex-row items-center justify-between gap-3 px-1">
+                          <View className="min-w-0 flex-1">
+                            <Text className="text-sm font-medium text-ink-900 dark:text-ink-50">Include in budget</Text>
+                            <Text className="text-xs text-ink-500 dark:text-ink-400">Uses posted activity in the monthly budget.</Text>
+                          </View>
+                          <Switch
+                            accessibilityLabel={`Include ${category.name} in budget`}
+                            value={!draftExcluded}
+                            onValueChange={(include) => setDraftExcluded(!include)}
+                            disabled={rename.isPending}
+                          />
+                        </View>
+                      ) : null}
+                    </View>
+                  ) : (
+                    <View className="flex-row items-center gap-3 px-4 py-3">
+                      <View className="h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-ink-50 dark:bg-ink-800">
+                        <Text className="text-lg">{category.icon}</Text>
+                      </View>
+                      <View className="min-w-0 flex-1">
+                        <Text
+                          numberOfLines={1}
+                          className="text-base font-medium text-ink-900 dark:text-ink-50"
+                        >
+                          {category.name}
+                        </Text>
+                        {(category.is_system || (group.type === 'expense' && category.exclude_from_budget)) ? (
+                          <Text className="mt-0.5 text-xs text-ink-400 dark:text-ink-500">
+                            {group.type === 'expense' && category.exclude_from_budget ? 'Excluded from budget' : 'System category'}
+                          </Text>
+                        ) : null}
+                      </View>
+
+                      <IconButton
+                        name="pencil-outline"
+                        label={`Edit ${category.name}`}
+                        disabled={busy}
+                        onPress={() => {
+                          setError(null);
+                          setEditingCategory(category);
+                          setDraftName(category.name);
+                          setDraftIcon(category.icon);
+                          setDraftExcluded(category.exclude_from_budget);
+                        }}
+                      />
+
+                      {/* System categories are load-bearing — ingest falls back
+                          to "Uncategorized", transfers need "Transfer". */}
+                      {category.is_system ? null : (
+                        <IconButton
+                          name="trash-outline"
+                          label={`Delete ${category.name}`}
+                          tone="danger"
+                          disabled={busy}
+                          onPress={() => {
+                            setError(null);
+                            setDestinationCategory(null);
+                            setDeleting(category);
+                          }}
+                        />
+                      )}
+                    </View>
+                  )}
+                </View>
+              ))}
+              {categories.length > (shownByGroup[group.id] ?? 24) ? (
+                <Button label={`Show more in ${group.name}`} variant="ghost" className="self-start px-4"
+                  onPress={() => setShownByGroup((shown) => ({ ...shown, [group.id]: (shown[group.id] ?? 24) + 24 }))} />
+              ) : null}
+
+              {categories.length === 0 && addingToGroup !== group.id ? (
+                <Text className="text-sm text-ink-400 dark:text-ink-500 p-4">
+                  No categories in this group.
+                </Text>
+              ) : null}
+            </Card>
+          </View>
+          ))}
+        </View>
+
+        </>}
       </ScrollView>
 
-      <CategoryPicker
-        visible={reassigning}
-        onClose={() => setReassigning(false)}
-        title="Move transactions to"
-        onSelect={(target) => {
-          if (deleting) {
-            remove.mutate({ category: deleting, reassignTo: target.id });
-          }
-          setReassigning(false);
-        }}
-      />
     </Screen>
   );
 }

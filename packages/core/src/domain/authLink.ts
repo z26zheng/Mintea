@@ -11,7 +11,7 @@
  * Three shapes arrive in practice:
  *
  *   mintea:///?code=…                     PKCE — exchange it for a session
- *   mintea:///#access_token=…&type=…      implicit — set the session directly
+ *   mintea:///#access_token=…&type=…      legacy tokens — refuse on native
  *   mintea:///?error=…&error_description=…  the link was refused upstream
  *
  * Anything else — a different scheme, an unexpected host, a link with no auth
@@ -91,7 +91,9 @@ export function parseAuthLink(
   }
 
   // `URL` keeps the colon: "mintea:".
-  if (parsed.protocol !== `${scheme}:`) return { kind: 'none' };
+  if (parsed.protocol !== `${scheme}:` || parsed.username || parsed.password || parsed.port) {
+    return { kind: 'none' };
+  }
 
   const route = routeOf(parsed);
   if (!ALLOWED_ROUTES.has(route)) return { kind: 'none' };
@@ -115,7 +117,11 @@ export function parseAuthLink(
   // password still in place.
   const isRecovery = get('type') === 'recovery' || route === RECOVERY_ROUTE;
 
-  const code = get('code');
+  const codes = [...query.getAll('code'), ...fragment.getAll('code')];
+  if (codes.length > 1 || (codes.length && (get('access_token') !== null || get('refresh_token') !== null))) {
+    return { kind: 'error', message: 'Request a new sign-in link.' };
+  }
+  const code = codes[0];
   if (code) return { kind: 'code', code, isRecovery };
 
   const accessToken = get('access_token');

@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import {
   assessConnection,
+  recommendPlaidStatementImport,
   summarizeConnections,
   CONSENT_WARNING_DAYS,
   STALE_AFTER_DAYS,
@@ -37,6 +38,104 @@ test('translates a Plaid error code into something actionable', () => {
   assert.equal(health.label, 'Needs sign-in');
   assert.match(health.detail, /sign in again/);
   assert.equal(health.action, 'reconnect');
+});
+
+test('an unsupported bank connection offers statement import', () => {
+  for (const error_code of ['ITEM_NOT_SUPPORTED', 'INSTITUTION_NO_LONGER_SUPPORTED', 'SETUP_ACCOUNTS_UNSUPPORTED']) {
+    const health = assessConnection(item({ status: 'error', error_code }), NOW);
+    assert.deepEqual(health, {
+      severity: 'critical',
+      label: 'Unsupported',
+      detail: 'Your bank no longer supports syncing through this connection.',
+      action: 'import-statement',
+    });
+  }
+  const temporary = assessConnection(item({ status: 'error', error_code: 'INSTITUTION_NOT_AVAILABLE' }), NOW);
+  assert.equal(temporary.label, 'Error');
+});
+
+test('a Link exit without an eligible account recommends import without declaring a saved bank unsupported', () => {
+  for (const error_code of ['PRODUCTS_NOT_SUPPORTED', 'NO_ACCOUNTS']) {
+    assert.equal(recommendPlaidStatementImport(error_code), true);
+    const health = assessConnection(item({ status: 'error', error_code }), NOW);
+    assert.equal(health.label, 'Error');
+    assert.notEqual(health.action, 'import-statement');
+  }
+});
+
+test('a balance-only warning keeps consent renewal available when access is expiring or expired', () => {
+  const balanceOnly = item({ status: 'error', error_code: 'BALANCE_REFRESH_UNSUPPORTED' });
+  const soon = new Date(NOW.getTime() + 86_400_000).toISOString();
+  for (const [consent_expires_at, label, severity] of [
+    [soon, 'Expiring soon', 'warning'],
+    [NOW.toISOString(), 'Access expired', 'critical'],
+    ['2026-07-28T12:00:00Z', 'Access expired', 'critical'],
+  ]) {
+    const projection = { ...balanceOnly, consent_expires_at };
+    const health = assessConnection(projection, NOW);
+    assert.equal(health.label, label);
+    assert.equal(health.severity, severity);
+    assert.equal(health.action, 'reconnect');
+    assert.match(health.detail, /Reconnect.*transaction updates/);
+    assert.match(health.detail, /can’t refresh balances.*Check your bank for current balances/);
+    assert.doesNotMatch(health.detail, /Transactions may still update/);
+
+    const family = assessConnection({ ...projection, error_code: null }, NOW, false);
+    assert.deepEqual(assessConnection(projection, NOW, false), family);
+    assert.equal(family.action, null);
+    assert.doesNotMatch(family.detail, /reconnect|consent|balances/iu);
+  }
+
+  const active = assessConnection(balanceOnly, NOW);
+  assert.equal(active.label, 'Balance refresh unavailable');
+  assert.equal(active.action, null);
+  assert.match(active.detail, /Transactions may still update/);
+});
+
+test('expired consent does not override an explicit connection failure', () => {
+  const expiry = { consent_expires_at: NOW.toISOString() };
+  for (const [status, error_code, label, action] of [
+    ['error', 'ITEM_NOT_SUPPORTED', 'Unsupported', 'import-statement'],
+    ['login_required', 'ITEM_LOGIN_REQUIRED', 'Needs sign-in', 'reconnect'],
+    ['revoked', 'USER_PERMISSION_REVOKED', 'Revoked', 'reconnect'],
+  ]) {
+    const health = assessConnection(item({ status, error_code, ...expiry }), NOW);
+    assert.equal(health.label, label);
+    assert.equal(health.action, action);
+  }
+});
+
+test('pending account setup recommends refresh while real expiry still requires renewal', () => {
+  const pending = item({ status: 'error', error_code: 'INITIAL_SETUP_PENDING', last_synced_at: null });
+  const health = assessConnection(pending, NOW);
+  assert.equal(health.label, 'Account setup pending');
+  assert.equal(health.action, null);
+  assert.match(health.detail, /Settings.*Refresh banks.*finish importing accounts/);
+  assert.doesNotMatch(health.detail, /reconnect/i);
+  assert.equal(assessConnection({ ...pending, consent_expires_at: NOW.toISOString() }, NOW).action, 'reconnect');
+  assert.equal(assessConnection({ ...pending, error_code: null }, NOW, false).label, 'Needs attention');
+  assert.doesNotMatch(assessConnection(pending, NOW, false).detail, /setup|refresh banks/i);
+  assert.equal(assessConnection(item(), NOW).label, 'Connected');
+});
+
+test('a Family member gets the warning without owner-only recovery advice or diagnostics', () => {
+  for (const problem of [
+    { status: 'error' },
+    { status: 'error', error_code: 'ITEM_NOT_SUPPORTED' },
+    { status: 'error', error_code: 'INSTITUTION_NO_LONGER_SUPPORTED' },
+    { status: 'error', error_code: 'BALANCE_REFRESH_UNSUPPORTED' },
+    { status: 'login_required', error_message: 'Owner diagnostic' },
+    { status: 'pending_expiration' },
+    { consent_expires_at: '2026-07-30T12:00:00Z' },
+    { consent_expires_at: '2026-07-25T12:00:00Z' },
+  ]) {
+    const health = assessConnection(item(problem), NOW, false);
+    assert.equal(health.action, null);
+    assert.doesNotMatch(health.detail, /owner diagnostic|reconnect|unsupported|sign in|statement/iu);
+    assert.match(health.detail, /updates/);
+    assert.ok(['critical', 'warning'].includes(health.severity));
+  }
+  assert.deepEqual(assessConnection(item(), NOW, false), assessConnection(item(), NOW));
 });
 
 test('falls back to the bank message rather than swallowing an unknown code', () => {
@@ -162,4 +261,10 @@ test('summary counts only what is actually wrong', () => {
 
   assert.equal(summary.needingAttention, 1);
   assert.doesNotMatch(summary.message, /other connection/);
+});
+
+test('consent remains active until the exact expiry instant', () => {
+  const expiry = new Date(NOW.getTime() + 60 * 60_000);
+  assert.equal(assessConnection(item({ consent_expires_at: expiry.toISOString() }), NOW).label, 'Expiring soon');
+  assert.equal(assessConnection(item({ consent_expires_at: expiry.toISOString() }), expiry).label, 'Access expired');
 });

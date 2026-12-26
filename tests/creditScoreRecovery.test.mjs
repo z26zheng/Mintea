@@ -1,0 +1,1819 @@
+import assert from 'node:assert/strict';
+import { resolveObjectURL } from 'node:buffer';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import ts from 'typescript';
+import * as creditAccess from '../apps/mintea/lib/creditAccess.ts';
+import * as journalDomain from '../packages/core/src/domain/creditJournal.ts';
+import { tryToIsoDateInTimeZone } from '../packages/core/src/domain/dates.ts';
+import { createCreditDraft } from '../apps/mintea/components/credit/creditDraft.ts';
+
+const original = { id: 'score-1', revision: 1, score: 700, asOf: '2026-12-01', bureau: 'Experian', model: 'FICO_SCORE_8' };
+const initial = { userId: 'reader', today: '2026-12-24', entries: [original], reviewed: {}, reviewRevisions: {} };
+
+function load(path, modules, browserDocument, browserWindow, clock = Date) {
+  const source = readFileSync(new URL(path, import.meta.url), 'utf8');
+  const { outputText } = ts.transpileModule(source, { compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS } });
+  const exports = {};
+  new Function('require', 'exports', 'document', 'window', 'Date', outputText)((name) => {
+    assert.ok(Object.hasOwn(modules, name), name);
+    return modules[name];
+  }, exports, browserDocument, browserWindow, clock);
+  return exports;
+}
+
+function findProps(element, matches) {
+  if (Array.isArray(element)) return element.map(child => findProps(child, matches)).find(Boolean);
+  if (!element?.props) return;
+  if (typeof element.type === 'function') return findProps(element.type(element.props), matches);
+  if (matches(element)) return element.props;
+  return findProps(element.props.children, matches) ?? findProps(element.props.footer, matches);
+}
+
+function workspace(journal = initial, continuity = {}) {
+  const states = [];
+  const refs = [];
+  const layoutDependencies = [];
+  const layouts = [];
+  let stateIndex = 0;
+  let refIndex = 0;
+  let layoutIndex = 0;
+  const node = (type, props) => ({ type, props });
+  const { CreditScores } = load('../apps/mintea/components/credit/CreditScores.tsx', {
+    react: {
+      useEffectEvent: callback => callback,
+      useLayoutEffect(effect, deps) {
+        const slot = layoutIndex++;
+        if (layoutDependencies[slot]?.every((value, index) => Object.is(value, deps[index]))) return;
+        layoutDependencies[slot] = deps;
+        layouts.push(effect);
+      },
+      useRef(initialValue) {
+        const slot = refIndex++;
+        return refs[slot] ?? (refs[slot] = { current: initialValue });
+      },
+      useState(initialValue) {
+        const slot = stateIndex++;
+        if (!(slot in states)) states[slot] = initialValue;
+        return [states[slot], (value) => { states[slot] = value; }];
+      },
+    },
+    'react/jsx-runtime': { jsx: node, jsxs: node },
+    'react-native': { View: 'View', Text: 'Text', Pressable: 'Pressable', useWindowDimensions: () => ({ width: 390, fontScale: 1 }) },
+    '@mintea/core': { ...journalDomain, formatFullDate: (value) => value },
+    'expo-router': { Link: 'Link' },
+    '../../lib/routeModal': { useRememberRouteModal: () => assert.fail('Only the Help control should register a route') },
+    '../budget/BudgetDialog': { BudgetDialog: 'BudgetDialog' },
+    '../DateInput': { DateInput: 'DateInput' },
+    '../DialogFocusReturn': { DialogFocusReturn: 'DialogFocusReturn' },
+    '../ui': { Button: 'Button', Card: 'Card', DecorativeIcon: 'DecorativeIcon', Field: 'Field' },
+    './CreditParts': { CreditOptions: 'CreditOptions', CreditRefreshNotice: 'CreditRefreshNotice', ScoreLine: 'ScoreLine', Section: 'Section', ReportIllustration: 'ReportIllustration' },
+  });
+  const { getCreditJournal } = load('../packages/core/src/db/creditJournal.ts', { '../domain/creditJournal': journalDomain });
+
+  const fresh = { data: initial, error: null };
+  const requests = [];
+  const writes = [];
+  const props = {
+    journal, navigation: { choice: '', limit: 8 }, busy: false, refreshNeeded: null, ...continuity,
+    async commit(change) {
+      writes.push(change);
+      if (writes.length === 1) throw new Error('Couldn’t confirm the change.');
+    },
+    async checkLatest() {
+      props.journal = await getCreditJournal({ rpc(name, body) {
+        requests.push([name, body]);
+        return Promise.resolve(fresh);
+      } }, initial.userId);
+      return props.journal;
+    },
+  };
+
+  function render() {
+    stateIndex = 0;
+    refIndex = 0;
+    layoutIndex = 0;
+    layouts.length = 0;
+    return CreditScores(props);
+  }
+
+  function query(type, label) {
+    const match = findProps(render(), element => element.type === type &&
+      [element.props.label, element.props.accessibilityLabel, element.props.children].includes(label));
+    for (const layout of layouts) layout();
+    return match;
+  }
+
+  async function press(type, label) {
+    query(type, label).onPress();
+    await new Promise(setImmediate);
+  }
+  return { fresh, props, requests, writes, query, press, render };
+}
+
+function reportWorkspace(continuity = {}) {
+  const states = [];
+  const refs = [];
+  let stateIndex;
+  let refIndex;
+  const node = (type, props) => ({ type, props });
+  const { CreditReports } = load('../apps/mintea/components/credit/CreditReports.tsx', {
+    react: {
+      useState(value) {
+        const index = stateIndex++;
+        if (!(index in states)) states[index] = value;
+        return [states[index], next => { states[index] = next; }];
+      },
+      useRef(value) {
+        const index = refIndex++;
+        return refs[index] ??= { current: value };
+      },
+    },
+    'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
+    'react-native': { View: 'View', Text: 'Text', Pressable: 'Pressable' },
+    '@mintea/core': { ...journalDomain, formatFullDate: date => date },
+    '../../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../budget/BudgetDialog': { BudgetDialog: 'BudgetDialog' },
+    '../DateInput': { DateInput: 'DateInput' },
+    '../DialogFocusReturn': { DialogFocusReturn: 'DialogFocusReturn' },
+    '../ui': { Button: 'Button', Card: 'Card', DecorativeIcon: 'DecorativeIcon' },
+    './CreditCheckInCalendar': { CreditCheckInCalendar: 'CreditCheckInCalendar' },
+    './CreditParts': { CreditRefreshNotice: 'CreditRefreshNotice', OfficialLink: 'OfficialLink', Section: 'Section' },
+  });
+  const { getCreditJournal, changeCreditJournal } = load('../packages/core/src/db/creditJournal.ts', {
+    '../domain/creditJournal': journalDomain,
+  });
+  const fresh = { ...initial, reviewed: { Equifax: '2026-12-01' }, reviewRevisions: { Equifax: 1 } };
+  const requests = [];
+  const remote = { data: fresh, writeError: new Error('Fictional response lost') };
+  const client = { rpc(name, input) {
+    requests.push([name, input]);
+    return Promise.resolve(name === 'read_credit_journal' ? { data: remote.data } : { error: remote.writeError });
+  } };
+  const props = {
+    journal: fresh, busy: false, navigation: { expanded: 'Equifax' }, refreshNeeded: null, ...continuity,
+    commit: change => changeCreditJournal(client, props.journal, change),
+    async checkLatest() {
+      props.journal = await getCreditJournal(client, initial.userId);
+      return props.journal;
+    },
+  };
+  function query(type, label) {
+    stateIndex = refIndex = 0;
+    return findProps(CreditReports(props), element => element.type === type &&
+      [element.props.label, element.props.accessibilityLabel, element.props.children].includes(label));
+  }
+  async function press(label) {
+    const button = query('Button', label);
+    assert.ok(button, label);
+    assert.notEqual(button.disabled, true, label);
+    button.onPress();
+    await new Promise(setImmediate);
+  }
+  return { query, press, props, remote, requests };
+}
+
+test('report edits keep their reviewed revision and require a new confirmation after a check', async () => {
+  const screen = reportWorkspace();
+  await screen.press('Edit Equifax review date');
+  assert.equal(screen.query('DateInput', 'Report review date').value, '2026-12-01');
+  const field = screen.query('DateInput', 'Report review date').ref;
+  assert.ok(field);
+  assert.equal(screen.query('BudgetDialog', undefined).focusTarget, field);
+  screen.query('DateInput', 'Report review date').onChange('2026-12-25');
+  assert.equal(screen.query('Button', 'Review date change').disabled, true);
+  screen.query('DateInput', 'Report review date').onChange('2024-02-29');
+  await screen.press('Review date change');
+  assert.equal(screen.query('BudgetDialog', undefined).focusTarget, undefined);
+  await screen.press('Edit date');
+  assert.equal(screen.query('BudgetDialog', undefined).focusTarget, field);
+  assert.equal(screen.query('DateInput', 'Report review date').value, '2024-02-29');
+  await screen.press('Review date change');
+  assert.deepEqual(screen.requests, []);
+  screen.remote.data = { ...screen.props.journal, reviewed: { Equifax: '2026-12-20' }, reviewRevisions: { Equifax: 2 } };
+  screen.props.journal = screen.remote.data; // A passive refresh did not rebind the confirmation.
+  await screen.press('Save date');
+  assert.deepEqual(screen.requests, []);
+  assert.equal(screen.query('Button', 'Save date'), undefined);
+
+  await screen.press('Check latest');
+  assert.deepEqual(screen.requests, [['read_credit_journal', { p_viewer: 'reader' }]]);
+  assert.ok(screen.query('Text', 'Saved review date: 2026-12-20.'));
+  screen.remote.writeError = null;
+  await screen.press('Save date');
+  assert.deepEqual(screen.requests[1], ['set_credit_review_date', {
+    p_viewer: 'reader', p_bureau: 'Equifax', p_reviewed_on: '2024-02-29', p_expected_revision: 2,
+  }]);
+});
+
+test('the official report link names its public destination and leaves journal data private', () => {
+  const screen = reportWorkspace();
+  assert.equal(screen.query('OfficialLink', 'Open AnnualCreditReport.com').url, 'https://www.annualcreditreport.com/');
+  assert.deepEqual(screen.requests, []);
+});
+
+test('an uncertain clear checks for the current saved date without clearing it twice', async () => {
+  const screen = reportWorkspace();
+  await screen.press('Clear Equifax review date');
+  assert.deepEqual(screen.requests, []);
+  await screen.press('Clear date');
+  screen.remote.data = { ...screen.props.journal, reviewed: {}, reviewRevisions: { Equifax: 2 } };
+  await screen.press('Check latest');
+  assert.deepEqual(screen.requests, [
+    ['set_credit_review_date', { p_viewer: 'reader', p_bureau: 'Equifax', p_reviewed_on: null, p_expected_revision: 1 }],
+    ['read_credit_journal', { p_viewer: 'reader' }],
+  ]);
+  assert.ok(screen.query('Text', 'No review date is saved.'));
+  assert.equal(screen.query('Button', 'Clear date'), undefined);
+  await screen.press('Done');
+  assert.ok(screen.query('Button', 'Add Equifax review date'));
+});
+
+test('the report calendar action receives only the reader, reporting day and paused state', async () => {
+  const screen = reportWorkspace();
+  const reminder = () => screen.query('CreditCheckInCalendar', undefined);
+  assert.deepEqual(reminder(), { viewer: initial.userId, today: initial.today, paused: false });
+  screen.props.refreshNeeded = { pending: false, retry() {} };
+  assert.equal(reminder().paused, true);
+  screen.props.refreshNeeded = null;
+  await screen.press('Edit Equifax review date');
+  assert.equal(reminder(), undefined);
+  screen.props.journal = null;
+  assert.equal(reminder(), undefined);
+});
+
+async function testReportWorkspace(responses, platform = 'ios') {
+  const states = [];
+  const effects = [];
+  const requests = [];
+  const signals = [];
+  const refs = [];
+  const files = [];
+  const routeEvents = new EventTarget();
+  const appEvents = new EventTarget();
+  const accountEvents = new EventTarget();
+  const reader = { active: true, current: true, focused: true, locked: false, revision: 0, resume: 0 };
+  const listen = (events, type, callback) => {
+    events.addEventListener(type, callback);
+    return () => events.removeEventListener(type, callback);
+  };
+  let mounting = true;
+  let stateIndex = 0;
+  let refIndex = 0;
+  const node = (type, props) => ({ type, props });
+  const client = { functions: { async invoke(name, { body, signal }) {
+    assert.equal(name, 'credit-report');
+    requests.push(body);
+    signals.push(signal);
+    assert.ok(responses.length, 'unexpected test report request');
+    const reply = responses.shift();
+    return typeof reply === 'function' ? reply(signal) : reply;
+  } } };
+  const navigation = { isFocused: () => reader.focused, addListener: (type, handler) => listen(routeEvents, type, handler) };
+  const monitor = { getSnapshot: () => ({ status: 'ready', revision: reader.revision }),
+    subscribe: handler => listen(accountEvents, 'change', handler) };
+  const device = { getSnapshot: () => ({ appState: reader.active ? 'active' : 'background',
+    locked: reader.locked, nativeResumeGeneration: reader.resume }) };
+  const appState = {
+    get currentState() { return reader.active ? 'active' : 'background'; },
+    addEventListener(type, handler) { return { remove: listen(appEvents, type, event => handler(event.detail)) }; },
+  };
+  const document = Object.assign(new EventTarget(), {
+    visibilityState: 'visible', body: { appendChild() {} },
+    createElement() { return { click() { files.push({ name: this.download, blob: resolveObjectURL(this.href) }); }, remove() {} }; },
+  });
+  const window = Object.assign(new EventTarget(), { setTimeout: cleanup => cleanup() });
+  const requestDeadline = load('../apps/mintea/lib/requestDeadline.ts', {});
+  const fileHandoff = load('../apps/mintea/lib/fileHandoff.ts', { './requestDeadline': requestDeadline }, document, window);
+  const filePolicy = load('../apps/mintea/lib/filePolicy.ts', {});
+  const receiptCore = { receiptFileSizeLimit: 5 * 1024 * 1024 };
+  const webDownload = load('../apps/mintea/lib/webDownload.ts', {
+    './webAuthStorage': { async withBrowserAuthLock(dispatch) { await reader.waitForDispatch?.(); return dispatch(); } },
+  }, document, window);
+  const receiptFile = platform === 'web' ? load('../apps/mintea/lib/receiptFile.web.ts', {
+    '@mintea/core': receiptCore, './webDownload': webDownload, './filePolicy': filePolicy, './fileHandoff': fileHandoff,
+  }) : load('../apps/mintea/lib/receiptFile.ts', {
+    '@mintea/core': receiptCore, 'react-native': { Platform: { OS: platform } }, './filePolicy': filePolicy,
+    'expo-image-picker': {}, 'expo-file-system': {}, 'expo-image-manipulator': {}, './receiptCameraAccess': {},
+    './nativeFiles': { async sharePrivateFile(name, bytes, mime, { isCurrent, verifyBeforeHandoff, handoff }) {
+      await fileHandoff.prepareFileHandoff(async signal => {
+        await reader.waitForAvailability?.();
+        if (!signal.aborted && isCurrent()) await verifyBeforeHandoff(signal);
+      }, handoff);
+      await reader.waitForDispatch?.();
+      if (!isCurrent()) return false;
+      handoff.onHandoff();
+      files.push({ name, bytes, mime });
+      await reader.waitForShare?.();
+      return true;
+    } },
+  });
+  const { CreditReportSession } = load('../apps/mintea/components/credit/CreditReportSession.tsx', {
+    react: {
+      useState(value) {
+        const index = stateIndex++;
+        if (!(index in states)) states[index] = typeof value === 'function' ? value() : value;
+        return [states[index], next => { states[index] = typeof next === 'function' ? next(states[index]) : next; }];
+      },
+      useRef(value) {
+        const index = refIndex++;
+        return refs[index] ??= { current: value };
+      },
+      useCallback: callback => callback,
+      useEffect(effect) { if (mounting) effects.push(effect); },
+      useLayoutEffect(effect, dependencies) { if (!dependencies) effect(); },
+    },
+    'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
+    'react-native': { View: 'View', Text: 'Text', Pressable: 'Pressable', AppState: appState, Platform: { OS: platform } },
+    'expo-router': { useNavigation: () => navigation },
+    '@mintea/core': { formatFullDate: date => date },
+    '../../lib/accountAccessBoundary': { useAccountAccess: () => ({ monitor, status: monitor.getSnapshot().status }) },
+    '../../lib/auth': { useAuth: () => ({ client, isCurrentSession: () => reader.current }) },
+    '../../lib/creditAccess': creditAccess,
+    '../../lib/deviceLock': { useDeviceLock: () => platform === 'web' ? null : device },
+    '../../lib/deviceLockState': { deviceLockCoversSession: lock => lock.locked },
+    '../../lib/fileHandoff': fileHandoff,
+    '../../lib/receiptFile': receiptFile,
+    '../../lib/requestDeadline': requestDeadline,
+    '../ui': { Button: 'Button', Card: 'Card', DecorativeIcon: 'DecorativeIcon', Field: 'Field' },
+    './CreditParts': { CreditOptions: 'CreditOptions', OfficialLink: 'OfficialLink', Section: 'Section' },
+  }, document, window);
+  function render() {
+    stateIndex = refIndex = 0;
+    return CreditReportSession({ viewer: 'test-reader', reveal() {} });
+  }
+  assert.equal(render(), null);
+  mounting = false;
+  effects.forEach(effect => effect());
+  await new Promise(setImmediate);
+  return {
+    render, requests, signals, files, reader,
+    blurWindow: () => window.dispatchEvent(new Event('blur')),
+    blurRoute: () => routeEvents.dispatchEvent(new Event('blur')),
+    pageHidden: () => window.dispatchEvent(new Event('pagehide')),
+    changeVisibility(state) {
+      document.visibilityState = state;
+      document.dispatchEvent(new Event('visibilitychange'));
+    },
+    changeAppState(active) {
+      reader.active = active;
+      appEvents.dispatchEvent(new CustomEvent('change', { detail: appState.currentState }));
+    },
+    changeHousehold() {
+      reader.revision++;
+      accountEvents.dispatchEvent(new Event('change'));
+    },
+    async press(type, label) {
+      const control = findProps(render(), element => element.type === type &&
+        (element.props.label === label || element.props.accessibilityRole === label));
+      assert.ok(control, label);
+      assert.notEqual(control.disabled, true, label);
+      control.onPress();
+      await new Promise(setImmediate);
+    },
+    query(type, label) {
+      return findProps(render(), element => element.type === type &&
+        [element.props.label, element.props.children].includes(label));
+    },
+  };
+}
+
+const reportMode = { phase: 'off', mode: 'simulator' };
+const lostReply = { error: new Error('Fictional request interrupted') };
+const reportStatus = status => ({ data: { status } });
+
+test('the test-report card stays hidden when there is no verified test access', async () => {
+  const screen = await testReportWorkspace([reportStatus({ phase: 'off', mode: null })]);
+  assert.equal(screen.render(), null);
+  assert.deepEqual(screen.requests, [{ viewer: 'test-reader', action: 'status' }]);
+});
+
+test('an unavailable initial status offers a neutral retry without exposing test controls', async () => {
+  for (const initialStatus of [
+    lostReply, reportStatus({ phase: 'off', mode: 'unexpected' }),
+    reportStatus({ mode: 'simulator' }), reportStatus({ phase: 'close', mode: 'simulator' }),
+  ]) {
+    const screen = await testReportWorkspace([initialStatus]);
+    assert.ok(screen.query('Text', 'Couldn’t check optional test report access. Your private score history is separate.'));
+    assert.ok(screen.query('Button', 'Retry test report access'));
+    assert.equal(screen.query('Section', 'Credit report testing'), undefined);
+    assert.equal(screen.query('Section', 'Local report simulation'), undefined);
+    assert.equal(screen.query('Button', 'Review test access'), undefined);
+    assert.equal(screen.query('Button', 'Refresh session status'), undefined);
+    assert.deepEqual(screen.requests, [{ viewer: 'test-reader', action: 'status' }]);
+  }
+});
+
+test('a failed initial status can recover an existing test session using only status requests', async () => {
+  const pending = Promise.withResolvers();
+  const running = { phase: 'available', mode: 'simulator', id: 'fictional-session',
+    bureau: 'Equifax', expiresAt: '2099-01-01T00:15:00Z' };
+  const screen = await testReportWorkspace([lostReply, pending.promise, reportStatus(running)]);
+
+  await screen.press('Button', 'Retry test report access');
+  const retry = screen.query('Button', 'Retry test report access');
+  assert.equal(retry.disabled, true);
+  assert.equal(retry.loading, true);
+  retry.onPress();
+  assert.equal(screen.requests.length, 2);
+  pending.resolve(lostReply);
+  await new Promise(setImmediate);
+  assert.ok(screen.query('Text', 'Couldn’t check optional test report access. Your private score history is separate.'));
+
+  await screen.press('Button', 'Retry test report access');
+  assert.equal(screen.query('Button', 'Retry test report access'), undefined);
+  assert.ok(screen.query('Button', 'Read existing test report'));
+  assert.ok(screen.query('Button', 'Revoke and close test access'));
+  assert.deepEqual(screen.requests, Array.from({ length: 3 }, () => ({ viewer: 'test-reader', action: 'status' })));
+});
+
+test('the neutral retry disappears when status confirms there is no test access', async () => {
+  const screen = await testReportWorkspace([lostReply, reportStatus({ phase: 'off', mode: null })]);
+  await screen.press('Button', 'Retry test report access');
+  assert.equal(screen.render(), null);
+  assert.deepEqual(screen.requests, [
+    { viewer: 'test-reader', action: 'status' }, { viewer: 'test-reader', action: 'status' },
+  ]);
+});
+
+test('Sandbox explains that the score is optional and availability is a request limit', async () => {
+  const mode = { phase: 'off', mode: 'spinwheel-sandbox' };
+  const screen = await testReportWorkspace([reportStatus(mode)]);
+  await screen.press('Button', 'Review test access');
+  const text = (fragment) => findProps(screen.render(), element => element.type === 'Text' &&
+    typeof element.props.children === 'string' && element.props.children.includes(fragment));
+  assert.ok(text('one fictional report from the selected bureau'));
+  assert.ok(text('may include a VantageScore 4.0'));
+  assert.ok(text('only the selected fictional bureau file'));
+  assert.ok(text('real verification text to the preapproved test phone'));
+  assert.ok(text('Spinwheel’s standard authorization'));
+  assert.ok(text('from any consumer reporting agency'));
+  assert.equal(screen.query('OfficialLink', 'Spinwheel End User Agreement').url, 'https://spinwheel.io/legal/end-user-agreement');
+  assert.equal(screen.query('Button', 'Send verification text').disabled, true);
+  screen.query('CreditOptions', 'Test bureau').change('Equifax');
+  await screen.press('Pressable', 'checkbox');
+  assert.equal(screen.query('Button', 'Send verification text').disabled, false);
+  screen.query('CreditOptions', 'Test bureau').change('TransUnion');
+  assert.equal(screen.query('Button', 'Send verification text').disabled, true);
+  const simulation = await testReportWorkspace([reportStatus(reportMode)]);
+  await simulation.press('Button', 'Review test access');
+  assert.equal(simulation.query('OfficialLink', 'Spinwheel End User Agreement'), undefined);
+  assert.equal(simulation.query('Button', 'Send verification text'), undefined);
+  assert.deepEqual(screen.requests.map(({ action }) => action), ['status']);
+  const limited = await testReportWorkspace([reportStatus({ ...mode, nextPull: '2099-01-01T00:00:00Z' })]);
+  assert.equal(limited.query('Button', 'Review test access'), undefined);
+  assert.ok(findProps(limited.render(), element => element.type === 'Text' &&
+    Array.isArray(element.props.children) && element.props.children.join('').includes('Test requests are limited to one every 24 hours.')));
+});
+
+test('after a lost connect response a verified tester can check status without requesting another test report', async () => {
+  const verify = { phase: 'verification', mode: 'simulator', id: 'fictional-session',
+    expiresAt: '2099-01-01T00:15:00Z', challengeUntil: '2099-01-01T00:05:00Z' };
+  const screen = await testReportWorkspace([reportStatus(reportMode), lostReply, lostReply, reportStatus(verify)]);
+  await screen.press('Button', 'Review test access');
+  screen.query('CreditOptions', 'Test bureau').change('Equifax');
+  await screen.press('Pressable', 'checkbox');
+  await screen.press('Button', 'Start simulation');
+  assert.equal(screen.query('Button', 'Start simulation'), undefined);
+  assert.ok(screen.query('Button', 'Refresh session status'));
+  await screen.press('Button', 'Refresh session status');
+  assert.ok(screen.query('Field', 'Six-digit test code'));
+  assert.deepEqual(screen.requests.map(({ action }) => action), ['status', 'connect', 'status', 'status']);
+});
+
+test('changing from the simulator to Sandbox requires fresh consent before the verification text', async () => {
+  const sandbox = { phase: 'off', mode: 'spinwheel-sandbox' };
+  const verifying = { ...sandbox, phase: 'verification', id: 'fictional-session',
+    expiresAt: '2099-01-01T00:15:00Z', challengeUntil: '2099-01-01T00:05:00Z' };
+  const screen = await testReportWorkspace([reportStatus(reportMode), lostReply, reportStatus(sandbox),
+    { data: { done: true } }, reportStatus(verifying)]);
+  await screen.press('Button', 'Review test access');
+  screen.query('CreditOptions', 'Test bureau').change('Equifax');
+  await screen.press('Pressable', 'checkbox');
+  await screen.press('Button', 'Start simulation');
+  assert.deepEqual(screen.requests[1], {
+    viewer: 'test-reader', action: 'connect', bureau: 'Equifax', disclosure: '2026-12-22', reviewedMode: 'simulator',
+  });
+  assert.ok(screen.query('Text', 'Test access changed. Review the current test before continuing.'));
+  assert.equal(screen.query('Button', 'Send verification text'), undefined);
+
+  await screen.press('Button', 'Review test access');
+  assert.equal(screen.query('CreditOptions', 'Test bureau').current, null);
+  screen.query('CreditOptions', 'Test bureau').change('Equifax');
+  assert.equal(screen.query('Button', 'Send verification text').disabled, true);
+  await screen.press('Pressable', 'checkbox');
+  await screen.press('Button', 'Send verification text');
+  assert.equal(screen.requests[3].reviewedMode, 'spinwheel-sandbox');
+  assert.ok(screen.query('Field', 'Six-digit test code'));
+});
+
+test('a failed cleanup check keeps withdrawal available and a lost reply can still confirm removal', async () => {
+  const close = { phase: 'close', mode: 'spinwheel-sandbox', id: 'fictional-session' };
+  let finish;
+  const pending = new Promise(resolve => { finish = resolve; });
+  const screen = await testReportWorkspace([
+    reportStatus(close), lostReply, lostReply, pending, reportStatus({ phase: 'off', mode: null }),
+  ]);
+  await screen.press('Button', 'Finish cleanup');
+  assert.ok(screen.query('Button', 'Finish cleanup'));
+  assert.ok(screen.query('Button', 'Refresh session status'));
+  assert.equal(screen.query('Button', 'Read existing test report'), undefined);
+  await screen.press('Button', 'Finish cleanup');
+  assert.equal(screen.query('Button', 'Finish cleanup').loading, true);
+  assert.equal(screen.query('Button', 'Refresh session status').disabled, true);
+  finish(lostReply);
+  await new Promise(setImmediate);
+  assert.equal(screen.query('Button', 'Finish cleanup'), undefined);
+  assert.ok(screen.query('Text', 'Report access revoked and the temporary connection removed.'));
+  assert.deepEqual(screen.requests.map(({ action, id }) => [action, id ?? null]), [
+    ['status', null], ['revoke', close.id], ['status', null], ['revoke', close.id], ['status', null],
+  ]);
+});
+
+test('a verified test file is hidden after a failed status refresh while withdrawal remains available', async () => {
+  const running = { phase: 'available', mode: 'simulator', id: 'fictional-session',
+    bureau: 'Equifax', expiresAt: '2099-01-01T00:15:00Z' };
+  const report = { bureau: 'Equifax', model: 'VANTAGE_SCORE_4_0', reportedOn: '2026-12-24', factors: [] };
+  const ready = reportStatus(running);
+  const screen = await testReportWorkspace([ready, { data: { report } }, ready, lostReply, lostReply]);
+  await screen.press('Button', 'Read existing test report');
+  const heading = findProps(screen.render(), element => element.type === 'Text' && element.props['aria-level'] === 3);
+  assert.ok(heading);
+  await screen.press('Button', 'Refresh session status');
+  assert.equal(findProps(screen.render(), element => element.type === 'Text' && element.props['aria-level'] === 3), undefined);
+  assert.equal(screen.query('Button', 'Read existing test report'), undefined);
+  assert.ok(screen.query('Button', 'Revoke and close test access'));
+  assert.deepEqual(screen.requests.map(({ action }) => action), ['status', 'read', 'status', 'status', 'status']);
+});
+
+const testPdfGrant = { phase: 'available', mode: 'spinwheel-sandbox', id: 'fictional-session',
+  bureau: 'Equifax', expiresAt: '2099-01-01T00:15:00Z' };
+
+async function openTestPdf(platform, ...responses) {
+  const ready = reportStatus(testPdfGrant);
+  const report = { bureau: 'Equifax', model: 'VANTAGE_SCORE_4_0', reportedOn: '2026-12-24', factors: [] };
+  const screen = await testReportWorkspace([ready, { data: { report } }, ready, ...responses], platform);
+  await screen.press('Button', 'Read existing test report');
+  return screen;
+}
+
+test('a slow test PDF still has time to verify its grant before handoff', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const ready = reportStatus(testPdfGrant);
+  const pdf = new Blob(['%PDF-fictional\n%%EOF'], { type: 'application/pdf' });
+  const settleAfter = (delay, result) => new Promise(resolve => setTimeout(() => resolve(result), delay));
+  const screen = await openTestPdf('web', async () => {
+    await settleAfter(11_000);
+    return settleAfter(11_000, { data: pdf });
+  }, () => settleAfter(11_000, ready), ready);
+  screen.reader.waitForDispatch = () => settleAfter(3_000);
+
+  await screen.press('Button', 'Save full test report');
+  t.mock.timers.tick(11_000);
+  await new Promise(setImmediate);
+  t.mock.timers.tick(11_000);
+  await new Promise(setImmediate);
+  assert.equal(screen.signals[3].aborted, false);
+  assert.deepEqual(screen.requests.map(({ action }) => action), ['status', 'read', 'status', 'pdf', 'status']);
+  assert.equal(screen.files.length, 0);
+
+  t.mock.timers.tick(11_000);
+  await new Promise(setImmediate);
+  t.mock.timers.tick(3_000);
+  await new Promise(setImmediate);
+  assert.equal(screen.files.length, 1);
+  assert.equal(await screen.files[0].blob.text(), '%PDF-fictional\n%%EOF');
+  assert.equal(screen.requests.at(-1).action, 'status');
+});
+
+test('a stalled test PDF stops at its fetch deadline and ignores a late file', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const pdf = Promise.withResolvers();
+  const screen = await openTestPdf('web', pdf.promise, reportStatus(testPdfGrant));
+  await screen.press('Button', 'Save full test report');
+  t.mock.timers.tick(29_999);
+  assert.equal(screen.signals[3].aborted, false);
+  t.mock.timers.tick(1);
+  await new Promise(setImmediate);
+  assert.equal(screen.signals[3].aborted, true);
+  assert.ok(screen.query('Text', 'Couldn’t prepare this file. Reopen your report to check access.'));
+
+  pdf.resolve({ data: new Blob(['%PDF-fictional\n%%EOF']) });
+  await new Promise(setImmediate);
+  assert.equal(screen.files.length, 0);
+  assert.deepEqual(screen.requests.map(({ action }) => action), ['status', 'read', 'status', 'pdf', 'status']);
+});
+
+test('losing focus during a slow test PDF cancels even a transport that ignores abort', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const pdf = Promise.withResolvers();
+  const screen = await openTestPdf('web', pdf.promise);
+  await screen.press('Button', 'Save full test report');
+  t.mock.timers.tick(16_000);
+  assert.equal(screen.signals[3].aborted, false);
+
+  screen.blurRoute();
+  assert.equal(screen.signals[3].aborted, true);
+  await new Promise(setImmediate);
+  assert.equal(screen.query('Button', 'Read existing test report').disabled, false);
+  pdf.resolve({ data: new Blob(['%PDF-fictional\n%%EOF']) });
+  await new Promise(setImmediate);
+  assert.equal(screen.files.length, 0);
+  assert.deepEqual(screen.requests.map(({ action }) => action), ['status', 'read', 'status', 'pdf']);
+});
+
+test('the test PDF verifies its grant after file decoding and native share preparation', async () => {
+  for (const platform of ['web', 'ios']) {
+    const decoded = Promise.withResolvers();
+    const available = Promise.withResolvers();
+    const pdf = new Blob(['%PDF-fictional\n%%EOF'], { type: 'application/pdf' });
+    const bytes = pdf.arrayBuffer.bind(pdf);
+    pdf.arrayBuffer = async () => { await decoded.promise; return bytes(); };
+    const ready = reportStatus(testPdfGrant);
+    const screen = await openTestPdf(platform, { data: pdf }, ready, ready);
+    screen.reader.waitForAvailability = () => available.promise;
+    await screen.press('Button', 'Save full test report');
+    assert.deepEqual(screen.requests.map(({ action }) => action), ['status', 'read', 'status', 'pdf']);
+    decoded.resolve();
+    await new Promise(setImmediate);
+    if (platform === 'ios') {
+      assert.equal(screen.requests.at(-1).action, 'pdf');
+      assert.equal(screen.files.length, 0);
+    }
+    available.resolve();
+    await new Promise(setImmediate);
+    assert.deepEqual(screen.requests.map(({ action }) => action), ['status', 'read', 'status', 'pdf', 'status', 'status']);
+    assert.equal(screen.files.length, 1);
+    assert.equal(screen.files[0].name, 'mintea-test-credit.pdf');
+    const contents = screen.files[0].blob ? await screen.files[0].blob.text() : new TextDecoder().decode(screen.files[0].bytes);
+    assert.equal(contents, '%PDF-fictional\n%%EOF');
+  }
+});
+
+test('the test PDF refuses a revoked or replaced grant before sharing', async () => {
+  for (const latest of [
+    reportStatus({ ...testPdfGrant, phase: 'close' }),
+    reportStatus({ ...testPdfGrant, id: 'replacement' }),
+    lostReply,
+  ]) {
+    const screen = await openTestPdf('ios', { data: new Blob(['%PDF-fictional']) }, latest, latest);
+    await screen.press('Button', 'Save full test report');
+    assert.equal(screen.files.length, 0);
+    assert.equal(screen.query('Button', 'Save full test report'), undefined);
+  }
+});
+
+test('an interruption after PDF verification blocks the last browser click or native share', async () => {
+  for (const [platform, interrupt] of [
+    ['web', screen => screen.blurWindow()],
+    ['web', screen => { screen.changeVisibility('hidden'); screen.changeVisibility('visible'); }],
+    ['web', screen => screen.pageHidden()],
+    ['web', screen => screen.blurRoute()],
+    ['web', screen => screen.changeHousehold()],
+    ['web', screen => { screen.reader.current = false; }],
+    ['ios', screen => { screen.changeAppState(false); screen.changeAppState(true); }],
+    ['ios', screen => { screen.reader.resume++; }],
+    ['ios', screen => { screen.reader.locked = true; }],
+  ]) {
+    const dispatch = Promise.withResolvers();
+    const queued = Promise.withResolvers();
+    const screen = await openTestPdf(platform, { data: new Blob(['%PDF-fictional']) }, reportStatus(testPdfGrant));
+    screen.reader.waitForDispatch = () => { queued.resolve(); return dispatch.promise; };
+    await screen.press('Button', 'Save full test report');
+    await queued.promise;
+    assert.equal(screen.requests.at(-1).action, 'status');
+    interrupt(screen);
+    dispatch.resolve();
+    await new Promise(setImmediate);
+    assert.equal(screen.files.length, 0);
+    assert.equal(screen.requests.length, 5);
+  }
+});
+
+test('a user can revoke during PDF preparation even when its download ignores cancellation', async () => {
+  const pdf = Promise.withResolvers();
+  const screen = await openTestPdf('web', pdf.promise, { data: { done: true } }, reportStatus({ phase: 'off', mode: 'spinwheel-sandbox' }));
+  await screen.press('Button', 'Save full test report');
+  assert.equal(screen.signals.at(-1).aborted, false);
+  await screen.press('Button', 'Revoke and close test access');
+  assert.equal(screen.signals[3].aborted, true);
+  pdf.resolve({ data: new Blob(['%PDF-fictional']) });
+  await new Promise(setImmediate);
+  assert.deepEqual(screen.requests.map(({ action }) => action), ['status', 'read', 'status', 'pdf', 'revoke', 'status']);
+  assert.equal(screen.files.length, 0);
+  assert.ok(screen.query('Text', 'Report access revoked and the temporary connection removed.'));
+});
+
+async function creditRoute({ platform = 'ios', timezone, initialRead } = {}) {
+  const state = [];
+  const refs = [];
+  const layouts = [];
+  const callbacks = [];
+  const nextLayouts = [];
+  const profileOptions = [];
+  let dayEffect;
+  let stopDayEffect;
+  const reads = [];
+  const writes = [];
+  const files = [];
+  const handoffs = [];
+  const focus = [];
+  const reader = { timezone: timezone ?? 'UTC', read: initialRead, journal: initial, availability: Promise.resolve(), current: true, online: true,
+    focused: true, visible: true, appState: 'active', locked: false, scope: {}, resume: 0 };
+  const clock = timezone ? Date : class extends Date {
+    constructor(...args) { super(...(args.length ? args : [initial.today + 'T20:00:00Z'])); }
+  };
+  const browserDocument = Object.defineProperty(Object.assign(new EventTarget(), {
+    body: { appendChild() {} },
+    createElement(tag) {
+      assert.equal(tag, 'a');
+      return {
+        click() { files.push({ name: this.download, blob: resolveObjectURL(this.href) }); },
+        remove() {},
+      };
+    },
+  }), 'visibilityState', { get: () => reader.visible ? 'visible' : 'hidden' });
+  const browserWindow = Object.assign(new EventTarget(), {
+    setTimeout(cleanup) {
+      reader.afterFileHandoff?.();
+      cleanup();
+    },
+  });
+  const device = { appState: 'active', get nativeResumeGeneration() { return reader.resume; },
+    getSnapshot: () => ({ appState: reader.appState, locked: reader.locked, nativeResumeGeneration: reader.resume }) };
+  let stateIndex;
+  let refIndex;
+  let layoutIndex;
+  let callbackIndex;
+  let renderingAccess = false;
+  let updateAccess = false;
+  let accessLayout;
+  let nextAccessLayout;
+  let scene;
+  const node = (type, props, key) => ({ type, props, key });
+  const journalApi = load('../packages/core/src/db/creditJournal.ts', { '../domain/creditJournal': journalDomain });
+  const client = { rpc(name, input) {
+    return { async abortSignal(signal) {
+      if (name === 'read_credit_journal') {
+        reads.push(input.p_viewer);
+        return reader.read ? reader.read(signal) : { status: 200, error: null, data: reader.journal };
+      }
+      writes.push([name, input]);
+      return reader.write ? reader.write(signal) : { status: 200, error: null };
+    } };
+  } };
+  const routeEvents = new EventTarget();
+  const route = { isFocused: () => reader.focused, addListener(event, listener) {
+    routeEvents.addEventListener(event, listener);
+    return () => routeEvents.removeEventListener(event, listener);
+  } };
+  const membership = { revision: 0, status: 'ready' };
+  const accessEvents = new EventTarget();
+  const monitor = { getSnapshot: () => membership, subscribe(listener) {
+    accessEvents.addEventListener('change', listener);
+    return () => accessEvents.removeEventListener('change', listener);
+  } };
+  const requestDeadline = load('../apps/mintea/lib/requestDeadline.ts', {});
+  const reportingDate = load('../apps/mintea/lib/useReportingDate.ts', { react: {}, 'react-native': {}, '@mintea/core': {} });
+  const fileHandoff = load('../apps/mintea/lib/fileHandoff.ts', { './requestDeadline': requestDeadline }, browserDocument, browserWindow);
+  const { prepareFileHandoff } = fileHandoff;
+  const webDownload = load('../apps/mintea/lib/webDownload.ts', {
+    './webAuthStorage': { async withBrowserAuthLock(handoff) {
+      await reader.waitForFileLock?.();
+      return handoff();
+    } },
+  }, browserDocument, browserWindow);
+  const { saveTextFile } = platform === 'web' ? load('../apps/mintea/lib/saveFile.web.ts', {
+    './webDownload': webDownload,
+    './fileHandoff': fileHandoff,
+  }) : load('../apps/mintea/lib/saveFile.ts', {
+    './nativeFiles': {
+      async sharePrivateFile(name, contents, mime, { isCurrent, verifyBeforeHandoff, handoff }) {
+        await prepareFileHandoff(async signal => {
+          await reader.availability;
+          if (!signal.aborted && isCurrent()) await verifyBeforeHandoff(signal);
+        }, handoff);
+        if (!isCurrent() || handoff.signal.aborted) return false;
+        handoff.onHandoff();
+        files.push({ name, contents, mime });
+        await reader.openShare?.();
+        return true;
+      },
+    },
+  });
+  const { default: Credit } = load('../apps/mintea/app/credit.tsx', {
+    react: {
+      useRef(value) {
+        const index = refIndex++;
+        return refs[index] ??= { current: value };
+      },
+      useState(value) {
+        const index = stateIndex++;
+        if (!(index in state)) state[index] = typeof value === 'function' ? value() : value;
+        return [state[index], next => {
+          state[index] = typeof next === 'function' ? next(state[index]) : next;
+          if (renderingAccess) updateAccess = true;
+        }];
+      },
+      useCallback(callback, deps) {
+        const index = callbackIndex++;
+        const previous = callbacks[index];
+        if (previous?.deps.every((value, i) => Object.is(value, deps[i]))) return previous.callback;
+        callbacks[index] = { callback, deps };
+        return callback;
+      },
+      useLayoutEffect(effect, deps) {
+        if (renderingAccess) nextAccessLayout = { effect, deps };
+        else {
+          const index = layoutIndex++;
+          if (!layouts[index]?.deps.every((value, i) => Object.is(value, deps[i]))) nextLayouts.push({ index, effect, deps });
+        }
+      },
+      useEffect(effect) {
+        if (!renderingAccess) dayEffect = effect;
+      },
+    },
+    'react/jsx-runtime': { jsx: node, jsxs: node },
+    'react-native': {
+      AccessibilityInfo: { sendAccessibilityEvent: (target, event) => focus.push([target, event]) },
+      AppState: { get currentState() { return reader.appState; } }, Platform: { OS: platform }, ScrollView: 'ScrollView', Text: 'Text', View: 'View',
+    },
+    '@tanstack/react-query': {
+      useQuery: (options) => {
+        profileOptions.push(options);
+        return { data: { id: reader.profileId ?? initial.userId, timezone: reader.timezone },
+          dataUpdatedAt: reader.profileUpdatedAt ?? 1,
+          isSuccess: !reader.profileError, isFetching: !!reader.profileFetching, isStale: !!reader.profileStale,
+          refetch: () => reader.refetchProfile?.() };
+      },
+      onlineManager: { isOnline: () => reader.online },
+    },
+    'expo-router': { useIsFocused: () => reader.focused, useNavigation: () => route },
+    '@mintea/core': { ...journalDomain, ...journalApi, profileQuery() {}, tryToIsoDateInTimeZone },
+    '../components/accounts/CardPaymentWhatIf': { CardPaymentWhatIf: 'CardPaymentWhatIf' },
+    '../components/credit/CreditReportSession': { CreditReportSession: 'CreditReportSession' },
+    '../components/credit/CreditReports': { CreditReports: 'CreditReports' },
+    '../components/credit/CreditScores': { CreditScores: 'CreditScores', CreditScoreHelp: 'CreditScoreHelp' },
+    '../components/credit/creditDraft': { createCreditDraft },
+    '../components/RequireAuth': { RequireAuth: 'RequireAuth' },
+    '../components/ui': { Button: 'Button', ErrorNotice: 'ErrorNotice', Loading: 'Loading', ModalHeader: 'ModalHeader', Screen: 'Screen' },
+    '../lib/auth': { useAuth: () => {
+      const scope = reader.scope;
+      return { client, queryViewer: initial.userId, session: { user: { id: initial.userId } }, sessionScope: scope,
+        isCurrentSession: () => reader.current && scope === reader.scope };
+    } },
+    '../lib/accountAccessBoundary': { useAccountAccess: () => ({ managed: true, monitor, ...membership }) },
+    '../lib/breakpoints': { useBreakpoint: () => ({ width: 320, fontScale: 1 }) },
+    '../lib/deviceLock': { useDeviceLock: () => device },
+    '../lib/deviceLockState': { deviceLockCoversSession: (lock) => Boolean(lock.locked) },
+    '../lib/fileHandoff': fileHandoff,
+    '../lib/requestDeadline': requestDeadline,
+    '../lib/saveFile': { saveTextFile(...args) {
+      handoffs.push(args[5]);
+      return saveTextFile(...args);
+    } },
+    '../lib/useDismiss': { useDismiss: () => () => {} },
+    '../lib/useReportingDate': reportingDate,
+  }, browserDocument, browserWindow, clock);
+
+  function close() {
+    stopDayEffect?.();
+    stopDayEffect = undefined;
+    layouts.splice(0).forEach(({ cleanup }) => cleanup?.());
+  }
+
+  function render() {
+    let next;
+    do {
+      stateIndex = 0;
+      refIndex = 0;
+      updateAccess = false;
+      renderingAccess = true;
+      const access = Credit().props.children;
+      next = access.type(access.props);
+      renderingAccess = false;
+    } while (updateAccess);
+    if (nextAccessLayout && (!accessLayout ||
+      nextAccessLayout.deps.some((value, index) => value !== accessLayout.deps[index]))) {
+      accessLayout?.dispose?.();
+      accessLayout = { ...nextAccessLayout, dispose: nextAccessLayout.effect() };
+    }
+
+    const replaced = scene?.key !== next?.key;
+    if (replaced) {
+      close();
+      state.length = stateIndex;
+      refs.length = refIndex;
+      callbacks.length = 0;
+    }
+    scene = next;
+    if (!scene) return null;
+    layoutIndex = callbackIndex = 0;
+    nextLayouts.length = 0;
+    const body = scene.type(scene.props);
+    for (const { index, effect, deps } of nextLayouts) {
+      layouts[index]?.cleanup?.();
+      layouts[index] = { deps, cleanup: effect() };
+    }
+    stopDayEffect?.();
+    stopDayEffect = dayEffect?.();
+    return body;
+  }
+  const find = (type) => findProps(render(), element => element.type === type);
+  const scores = () => find('CreditScores');
+  const refresh = async () => {
+    find('ModalHeader').action.onPress();
+    await new Promise(setImmediate);
+  };
+  render();
+  await new Promise(setImmediate);
+  return { reader, reads, writes, files, handoffs, focus, scores, find, refresh, render, close, profileOptions, scene: () => scene,
+    browserBlur: () => browserWindow.dispatchEvent(new Event('blur')),
+    pageHide: () => browserWindow.dispatchEvent(new Event('pagehide')),
+    routeBlur: () => routeEvents.dispatchEvent(new Event('blur')),
+    changeAccess(next) {
+      Object.assign(membership, next);
+      accessEvents.dispatchEvent(new Event('change'));
+    },
+    changeVisibility(visible) {
+      reader.visible = visible;
+      browserDocument.dispatchEvent(new Event('visibilitychange'));
+    },
+  };
+}
+
+const manualDraft = { kind: 'score', original: { id: original.id, revision: original.revision },
+  fields: { bureau: original.bureau, model: original.model, date: original.asOf, score: '735' } };
+
+test('a reporting zone change updates both date limits and keeps the dates the user entered', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: Date.parse('2026-12-24T20:00:00Z') });
+  const route = await creditRoute({ platform: 'web', timezone: 'America/Los_Angeles' });
+  t.after(route.close);
+  const { refetchOnMount, refetchOnWindowFocus, refetchOnReconnect, refetchInterval } = route.profileOptions.at(-1);
+  assert.deepEqual([refetchOnMount, refetchOnWindowFocus, refetchOnReconnect, refetchInterval], ['always', 'always', 'always', 300_000]);
+  const scores = workspace(route.scores().journal);
+  await scores.press('Pressable', 'Add a score');
+  scores.query('DateInput', 'Score date').onChange('2026-12-22');
+  scores.query('Field', 'Credit score').onChangeText('732');
+  const reports = reportWorkspace();
+  await reports.press('Edit Equifax review date');
+  reports.query('DateInput', 'Report review date').onChange('2026-12-23');
+  route.reader.timezone = 'America/New_York';
+  route.render();
+  assert.deepEqual(route.reads, ['reader']);
+  route.reader.timezone = 'Pacific/Kiritimati';
+  route.reader.journal = { ...initial, today: '2026-12-25' };
+  route.render();
+  await new Promise(setImmediate);
+  assert.deepEqual(route.reads, ['reader', 'reader']);
+  scores.props.journal = route.scores().journal;
+  reports.props.journal = route.find('CreditReports').journal;
+  for (const [screen, label, date] of [[scores, 'Score date', '2026-12-22'], [reports, 'Report review date', '2026-12-23']]) {
+    const field = screen.query('DateInput', label);
+    assert.equal(field.max, '2026-12-25');
+    assert.equal(field.today, '2026-12-25');
+    assert.equal(field.value, date);
+  }
+  assert.equal(scores.query('Field', 'Credit score').value, '732');
+  route.reader.timezone = 'America/Los_Angeles';
+  route.reader.journal = initial;
+  route.render();
+  await new Promise(setImmediate);
+  assert.equal(route.scores().journal.today, '2026-12-24');
+  assert.equal(route.reads.length, 3);
+  assert.deepEqual(route.writes, []);
+});
+
+test('a stale reporting profile retires a pending journal read before a new zone can enable writes', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: Date.parse('2026-12-24T20:00:00Z') });
+  const route = await creditRoute({ timezone: 'America/Los_Angeles' });
+  t.after(route.close);
+  const previous = Promise.withResolvers();
+  let previousSignal;
+  route.reader.read = (signal) => { previousSignal = signal; return previous.promise; };
+  const commit = route.scores().commit;
+  await route.refresh();
+  assert.equal(route.reads.length, 2);
+
+  route.reader.profileStale = true;
+  route.reader.profileFetching = true;
+  route.render();
+  assert.equal(previousSignal.aborted, true);
+  assert.equal(route.scores().refreshNeeded.pending, true);
+  await assert.rejects(commit({ action: 'remove', original }), /Check your latest credit history/);
+
+  const next = Promise.withResolvers();
+  route.reader.read = () => next.promise;
+  route.reader.timezone = 'Pacific/Kiritimati';
+  route.reader.profileStale = false;
+  route.reader.profileFetching = false;
+  route.render();
+  assert.equal(route.reads.length, 3);
+  previous.resolve({ status: 200, error: null, data: { ...initial, entries: [{ ...original, score: 800 }] } });
+  await new Promise(setImmediate);
+  assert.equal(route.scores().journal.entries[0].score, original.score);
+  assert.equal(route.scores().refreshNeeded.pending, true);
+  next.resolve({ status: 200, error: null, data: { ...initial, today: '2026-12-25' } });
+  await new Promise(setImmediate);
+  assert.equal(route.scores().journal.today, '2026-12-25');
+  assert.equal(route.scores().refreshNeeded, null);
+  assert.deepEqual(route.writes, []);
+});
+
+test('an unchanged device day retries after clock skew until the server date catches up', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: Date.parse('2026-12-24T23:59:50Z') });
+  t.mock.method(performance, 'now', () => Date.now());
+  const route = await creditRoute({ timezone: 'UTC' });
+  t.after(route.close);
+  route.render();
+  assert.equal(route.reads.length, 1);
+  t.mock.timers.tick(30_000);
+  await new Promise(setImmediate);
+  assert.equal(route.scores().journal.today, '2026-12-24');
+  assert.equal(route.reads.length, 2);
+  t.mock.timers.tick(270_000);
+  assert.equal(route.reads.length, 2);
+  t.mock.timers.tick(30_000);
+  await new Promise(setImmediate);
+  assert.equal(route.scores().journal.today, '2026-12-24');
+  assert.equal(route.reads.length, 3);
+
+  route.reader.journal = { ...initial, today: '2026-12-25' };
+  t.mock.timers.tick(270_000);
+  assert.equal(route.reads.length, 3);
+  t.mock.timers.tick(30_000);
+  await new Promise(setImmediate);
+  assert.equal(route.scores().journal.today, '2026-12-25');
+  assert.equal(route.scores().refreshNeeded, null);
+  assert.equal(route.reads.length, 4);
+  t.mock.timers.tick(300_000);
+  assert.equal(route.reads.length, 4);
+
+  route.reader.timezone = 'Invalid/Zone';
+  route.render();
+  route.reader.profileId = 'another reader';
+  route.reader.timezone = 'Pacific/Kiritimati';
+  route.render();
+  t.mock.timers.tick(60_000);
+  assert.equal(route.reads.length, 4);
+  assert.deepEqual(route.writes, []);
+});
+
+test('a skew retry cannot replace a journal read under a newer check of the same reporting zone', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: Date.parse('2026-12-24T23:59:50Z') });
+  t.mock.method(performance, 'now', () => Date.now());
+  const route = await creditRoute({ timezone: 'UTC' });
+  t.after(route.close);
+  route.render();
+  t.mock.timers.tick(30_000);
+  await new Promise(setImmediate);
+  assert.equal(route.scores().journal.today, '2026-12-24');
+  assert.equal(route.reads.length, 2);
+
+  const obsolete = Promise.withResolvers();
+  let obsoleteSignal;
+  route.reader.read = (signal) => { obsoleteSignal = signal; return obsolete.promise; };
+  t.mock.timers.tick(300_000);
+  assert.equal(route.reads.length, 3);
+  assert.equal(obsoleteSignal.aborted, false);
+
+  // A fast profile check can finish before the workspace renders its fetching state.
+  route.reader.journal = { ...initial, today: '2026-12-25' };
+  route.reader.read = undefined;
+  route.reader.profileUpdatedAt = 2;
+  route.render();
+  assert.equal(obsoleteSignal.aborted, true);
+  route.render();
+  await new Promise(setImmediate);
+  assert.equal(route.reads.length, 4);
+  assert.equal(route.scores().journal.today, '2026-12-25');
+
+  obsolete.resolve({ status: 200, error: null, data: initial });
+  await new Promise(setImmediate);
+  assert.equal(route.scores().journal.today, '2026-12-25');
+  assert.equal(route.scores().refreshNeeded, null);
+  t.mock.timers.tick(300_000);
+  assert.deepEqual(route.reads, ['reader', 'reader', 'reader', 'reader']);
+  assert.deepEqual(route.writes, []);
+});
+
+test('a brief web tab switch restores only manual fields after a fresh journal read', async () => {
+  const screen = await creditRoute({ platform: 'web' });
+  screen.scores().rememberDraft(manualDraft);
+  screen.changeVisibility(false);
+  assert.equal(screen.render(), null);
+  const read = Promise.withResolvers();
+  screen.reader.read = () => read.promise;
+  screen.changeVisibility(true);
+  assert.equal(screen.scores(), undefined);
+  read.resolve({ status: 200, error: null, data: initial });
+  await new Promise(setImmediate);
+  assert.deepEqual(screen.scores().restored, manualDraft);
+  assert.equal(screen.find('CreditReports').restored, undefined);
+  assert.deepEqual(screen.reads, ['reader', 'reader']);
+  assert.deepEqual(screen.writes, []);
+  screen.close();
+});
+
+test('a read started before a tab switch cannot claim the held manual draft', async () => {
+  const screen = await creditRoute({ platform: 'web' });
+  screen.scores().rememberDraft(manualDraft);
+  const earlier = Promise.withResolvers();
+  screen.reader.read = () => earlier.promise;
+  const refresh = screen.refresh();
+  screen.changeVisibility(false);
+  screen.changeVisibility(true);
+  earlier.resolve({ status: 200, error: null, data: initial });
+  await refresh;
+
+  screen.reader.read = undefined;
+  screen.render();
+  await new Promise(setImmediate);
+  assert.deepEqual(screen.scores().restored, manualDraft);
+  assert.deepEqual(screen.reads, ['reader', 'reader', 'reader']);
+  screen.close();
+});
+
+test('access rotation before a tab switch and dismissal during a recheck discard the draft', async () => {
+  for (const rotateBeforeHide of [true, false]) {
+    const screen = await creditRoute({ platform: 'web' });
+    screen.scores().rememberDraft(manualDraft);
+    if (rotateBeforeHide) screen.changeAccess({ revision: 1 });
+    screen.changeVisibility(false);
+    assert.equal(screen.render(), null);
+    const read = Promise.withResolvers();
+    screen.reader.read = () => read.promise;
+    screen.changeVisibility(true);
+    assert.equal(screen.scores(), undefined);
+    if (!rotateBeforeHide) screen.routeBlur();
+    read.resolve({ status: 200, error: null, data: initial });
+    await new Promise(setImmediate);
+    assert.equal(screen.scores().restored, undefined);
+    screen.close();
+  }
+});
+
+test('manual drafts expire with a changed revision, access loss, page exit, session change, or failed read', async () => {
+  for (const interrupt of [
+    screen => { screen.reader.journal = { ...initial, entries: [{ ...original, revision: 2 }] }; },
+    screen => { screen.changeAccess({ revision: 1 }); },
+    screen => { screen.changeAccess({ status: 'unavailable' }); screen.changeAccess({ status: 'ready' }); },
+    screen => { screen.pageHide(); },
+    screen => { screen.routeBlur(); },
+    screen => { screen.reader.scope = {}; },
+    screen => { screen.reader.locked = true; },
+    screen => { screen.reader.read = () => ({ status: 503, error: { code: 'PGRST000' }, data: null }); },
+  ]) {
+    const screen = await creditRoute({ platform: 'web' });
+    screen.scores().rememberDraft(manualDraft);
+    screen.changeVisibility(false);
+    assert.equal(screen.render(), null);
+    interrupt(screen);
+    screen.changeVisibility(true);
+    screen.render();
+    await new Promise(setImmediate);
+    // A failed first return may be followed by a later successful refresh.
+    screen.reader.read = undefined;
+    await screen.refresh();
+    assert.equal(screen.scores().restored, undefined);
+    assert.deepEqual(screen.writes, []);
+    screen.close();
+  }
+});
+
+test('a return read finishing at the two-minute limit discards the manual draft', (t) => {
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  const draft = createCreditDraft();
+  const monitor = {};
+  draft.remember(manualDraft, monitor, 0);
+  let watching = true;
+  draft.hold(monitor, 0, () => true, () => () => { watching = false; });
+  const restore = draft.prepareRestore();
+  now = 120_000;
+  assert.equal(restore(initial), null);
+  assert.equal(watching, false);
+});
+
+test('a suspended tab cannot reopen manual credit fields after sleep or a backwards clock adjustment', (t) => {
+  let wall = 1_800_000_000_000;
+  t.mock.method(performance, 'now', () => 100);
+  t.mock.method(Date, 'now', () => wall);
+  for (const elapsed of [120_000, 300_000, -1, 119_999]) {
+    const draft = createCreditDraft();
+    const monitor = {};
+    draft.remember(manualDraft, monitor, 0);
+    let watching = true;
+    draft.hold(monitor, 0, () => true, () => () => { watching = false; });
+    const restore = draft.prepareRestore();
+    wall += elapsed;
+    assert.equal(restore(initial), elapsed === 119_999 ? manualDraft : null);
+    assert.equal(watching, false);
+    assert.equal(draft.prepareRestore(), undefined);
+    draft.clear();
+  }
+});
+
+test('manual fields reopen in their editor without restoring a review confirmation', async () => {
+  const received = [];
+  const scores = workspace(initial, { restored: manualDraft, rememberDraft: (value) => received.push(value) });
+  assert.equal(scores.query('Field', 'Credit score').value, '735');
+  scores.query('Field', 'Credit score').onChangeText('740');
+  assert.equal(received.at(-1).fields.score, '740');
+  await scores.press('Button', 'Save changes');
+  assert.equal(received.at(-1), null);
+
+  const reports = reportWorkspace({ restored: { kind: 'review', bureau: 'Equifax', date: '2026-12-18', revision: 1 },
+    rememberDraft: (value) => received.push(value) });
+  assert.equal(reports.query('DateInput', 'Report review date').value, '2026-12-18');
+  assert.equal(reports.query('Button', 'Save date'), undefined);
+  reports.query('DateInput', 'Report review date').onChange('2026-12-19');
+  assert.equal(received.at(-1).date, '2026-12-19');
+  await reports.press('Review date change');
+  await reports.press('Save date');
+  assert.equal(received.at(-1), null);
+});
+
+test('removing the last score leaves a mounted heading for dialog focus return', async () => {
+  const scores = workspace();
+  scores.props.commit = async () => { scores.props.journal = { ...initial, entries: [] }; };
+  await scores.press('Pressable', 'Remove score 700 on 2026-12-01');
+  const { fallback } = scores.query('DialogFocusReturn', undefined);
+  assert.equal(fallback, scores.query('Text', 'Your scores').ref);
+  await scores.press('Button', 'Remove score');
+  assert.equal(fallback, scores.query('Section', 'What to record').ref);
+});
+
+test('a credit export checks the journal immediately before handoff and rejects a newly changed copy', async () => {
+  const screen = await creditRoute();
+  let makeAvailable;
+  screen.reader.availability = new Promise(resolve => { makeAvailable = resolve; });
+  const attempt = screen.scores().download();
+  assert.deepEqual(screen.reads, ['reader']);
+  screen.reader.journal = { ...initial, entries: [{ ...original, score: 731, revision: 2 }] };
+  makeAvailable();
+  await assert.rejects(attempt, /Your history changed/);
+  assert.equal(screen.scores().journal.entries[0].score, 731);
+  assert.deepEqual(screen.files, []);
+
+  await screen.scores().download();
+  assert.deepEqual(screen.reads, ['reader', 'reader', 'reader']);
+  assert.deepEqual(screen.files, [{ name: 'mintea-credit-history.json', mime: 'application/json',
+    contents: journalDomain.creditJournalExport(screen.reader.journal) }]);
+  screen.close();
+});
+
+test('a permission failure during final export verification clears history and prevents handoff', async () => {
+  const screen = await creditRoute();
+  screen.reader.read = () => ({ status: 403, data: null, error: { code: '42501', message: 'private response' } });
+  await assert.rejects(screen.scores().download(), /Couldn’t verify your latest credit history/);
+  assert.deepEqual(screen.files, []);
+  assert.equal(screen.scores(), undefined);
+  assert.equal(screen.find('CreditReports').journal, null);
+  screen.close();
+});
+
+test('leaving the credit workspace cancels export preparation before any new private read or handoff', async () => {
+  const screen = await creditRoute();
+  let makeAvailable;
+  screen.reader.availability = new Promise(resolve => { makeAvailable = resolve; });
+  const stopped = assert.rejects(screen.scores().download(), /The export check ended/);
+  screen.close();
+  makeAvailable();
+  await stopped;
+  assert.deepEqual(screen.reads, ['reader']);
+  assert.deepEqual(screen.files, []);
+});
+
+test('a credit export rechecks route focus, visibility and device lock immediately before handoff', async () => {
+  for (const [platform, change] of [
+    ['web', { visible: false }], ['web', { focused: false }], ['ios', { locked: true }], ['android', { appState: 'background' }],
+  ]) {
+    const screen = await creditRoute({ platform });
+    let finish;
+    screen.reader.read = () => new Promise(resolve => { finish = resolve; });
+    const pending = screen.scores().download();
+    await new Promise(setImmediate);
+    assert.deepEqual(screen.reads, ['reader', 'reader']);
+    // Change live access without rendering or running the unmount cleanup.
+    Object.assign(screen.reader, change);
+    finish({ status: 200, data: initial, error: null });
+    await pending;
+    assert.deepEqual(screen.files, []);
+    screen.close();
+  }
+});
+
+test('a browser blur or brief hide cancels credit export during verification and the auth lock wait', async () => {
+  for (const stage of ['verification', 'auth lock']) {
+    for (const event of ['blur', 'visibilitychange']) {
+      const screen = await creditRoute({ platform: 'web' });
+      const entered = Promise.withResolvers();
+      const resume = Promise.withResolvers();
+      const interrupt = () => {
+        if (event === 'blur') screen.browserBlur();
+        else {
+          screen.changeVisibility(false);
+          screen.changeVisibility(true);
+        }
+      };
+      if (stage === 'verification') {
+        screen.reader.read = async signal => {
+          entered.resolve(signal);
+          await resume.promise;
+          return { status: 200, data: initial, error: null };
+        };
+      } else {
+        screen.reader.waitForFileLock = () => {
+          entered.resolve();
+          return resume.promise;
+        };
+      }
+      const attempt = screen.scores().download();
+      const settled = stage === 'verification' ? assert.rejects(attempt, /The export check ended/) : attempt;
+      const verification = await entered.promise;
+      assert.equal(screen.handoffs[0].signal.aborted, false);
+      interrupt();
+      assert.equal(screen.handoffs[0].signal.aborted, true);
+      if (verification) assert.equal(verification.aborted, true);
+      assert.equal(screen.reader.focused, true);
+      resume.resolve();
+      await settled;
+      assert.deepEqual(screen.files, []);
+
+      screen.reader.read = undefined;
+      screen.reader.waitForFileLock = undefined;
+      screen.render();
+      await new Promise(setImmediate); // A tab hide starts a fresh journal read.
+      // Runs after the click and onHandoff, before saveTextFile settles.
+      screen.reader.afterFileHandoff = interrupt;
+      await screen.scores().download();
+      assert.equal(screen.handoffs[1].signal.aborted, false);
+      assert.equal(screen.files.length, 1);
+      assert.equal(screen.files[0].name, 'mintea-credit-history.json');
+      assert.equal(await screen.files[0].blob.text(), journalDomain.creditJournalExport(initial));
+      screen.close();
+    }
+  }
+});
+
+test('closing the credit workspace after handoff leaves the native share active', async () => {
+  const screen = await creditRoute();
+  const chooser = Promise.withResolvers();
+  screen.reader.openShare = () => chooser.promise;
+  const attempt = screen.scores().download();
+  await new Promise(setImmediate);
+  assert.equal(screen.files.length, 1);
+  assert.equal(screen.handoffs[0].signal.aborted, false);
+  screen.close();
+  assert.equal(screen.handoffs[0].signal.aborted, false);
+  chooser.resolve();
+  await attempt;
+});
+
+test('refocusing between verification and handoff never revives a retired credit export', async () => {
+  const screen = await creditRoute();
+  let finish;
+  screen.reader.read = () => new Promise(resolve => { finish = resolve; });
+  const pending = screen.scores().download();
+  await new Promise(setImmediate);
+  let blurred = true;
+  Object.defineProperty(screen.reader, 'focused', { get() {
+    if (!blurred) return true;
+    blurred = false;
+    return false;
+  } });
+  finish({ status: 200, data: initial, error: null });
+  await pending;
+  assert.equal(blurred, false);
+  assert.deepEqual(screen.files, []);
+  screen.close();
+});
+
+test('a same-user replacement starts a fresh credit workspace while refresh keeps the current workspace', async () => {
+  const screen = await creditRoute();
+  const originalScene = screen.scene();
+  const navigation = originalScene.props.navigation;
+  Object.assign(navigation, { y: 150, expanded: 'Equifax', choice: 'Experian/FICO_SCORE_8', limit: 20 });
+  const editor = workspace(screen.scores().journal);
+  await editor.press('Pressable', 'Edit score 700 on 2026-12-01');
+  editor.query('Field', 'Credit score').onChangeText('742');
+
+  screen.reader.journal = { ...initial, entries: [{ ...original, score: 731, revision: 2 }] };
+  await screen.refresh();
+  assert.equal(screen.scene().key, originalScene.key);
+  assert.equal(screen.scene().props.navigation, navigation);
+  assert.equal(screen.scene().props.navigation.limit, 20);
+  editor.props.journal = screen.scores().journal;
+  assert.equal(editor.props.journal.entries[0].score, 731);
+  assert.equal(editor.query('Field', 'Credit score').value, '742');
+
+  screen.reader.scope = {};
+  assert.equal(screen.scores(), undefined);
+  const replacement = screen.scene();
+  assert.equal(replacement.props.viewer, originalScene.props.viewer);
+  assert.notEqual(replacement.key, originalScene.key);
+  assert.notEqual(replacement.props.navigation, navigation);
+  assert.deepEqual(replacement.props.navigation, { y: 0, expanded: null, choice: '', limit: 8 });
+  await new Promise(setImmediate);
+  assert.ok(screen.scores());
+  screen.close();
+});
+
+test('an export started in a retired workspace cannot finish through two quick session changes', async () => {
+  const screen = await creditRoute({ platform: 'web' });
+  const firstScope = screen.reader.scope;
+  const firstKey = screen.scene().key;
+  let finish;
+  screen.reader.read = () => new Promise(resolve => { finish = resolve; });
+  const stopped = assert.rejects(screen.scores().download(), /The export check ended/);
+  await new Promise(setImmediate);
+  assert.deepEqual(screen.reads, ['reader', 'reader']);
+  screen.reader.read = undefined;
+
+  screen.reader.scope = {};
+  screen.render();
+  const secondKey = screen.scene().key;
+  screen.reader.scope = firstScope;
+  screen.render();
+  assert.notEqual(secondKey, firstKey);
+  assert.notEqual(screen.scene().key, secondKey);
+  assert.notEqual(screen.scene().key, firstKey);
+
+  finish({ status: 200, data: initial, error: null });
+  await stopped;
+  await new Promise(setImmediate);
+  assert.deepEqual(screen.files, []);
+  assert.ok(screen.scores());
+  await screen.scores().download();
+  assert.equal(screen.files.length, 1);
+  screen.close();
+});
+
+test('an export also retires after a native resume even if the workspace has not rerendered', async () => {
+  const screen = await creditRoute();
+  let finish;
+  screen.reader.read = () => new Promise(resolve => { finish = resolve; });
+  const pending = screen.scores().download();
+  await new Promise(setImmediate);
+  screen.reader.resume += 2;
+  finish({ status: 200, data: initial, error: null });
+  await pending;
+  assert.deepEqual(screen.files, []);
+  screen.close();
+});
+test('an in-flight or temporarily failed refresh pauses writes and export until a new private read succeeds', async () => {
+  const screen = await creditRoute();
+  let finish;
+  screen.reader.read = () => new Promise(resolve => { finish = resolve; });
+  await screen.refresh();
+  assert.equal(screen.scores().refreshNeeded.pending, true);
+  const change = { action: 'save', original, input: { ...original, score: 740 } };
+  await assert.rejects(screen.scores().commit(change), /Check your latest/);
+  finish({ status: 503, data: null, error: { message: 'private response' } });
+  await new Promise(setImmediate);
+  assert.equal(screen.scores().journal, initial);
+  assert.equal(screen.scores().refreshNeeded.pending, false);
+  assert.match(screen.find('ErrorNotice').message, /Showing your last checked history/);
+  await assert.rejects(screen.scores().download(), /Check your latest/);
+  assert.deepEqual(screen.writes, []);
+  assert.deepEqual(screen.files, []);
+
+  screen.reader.read = undefined;
+  await screen.refresh();
+  assert.equal(screen.scores().refreshNeeded, null);
+  assert.equal(screen.find('ErrorNotice'), undefined);
+  screen.close();
+});
+
+test('a permission failure or invalid journal clears private history and disables report editing', async () => {
+  for (const reply of [
+    { status: 403, data: null, error: { code: '42501', message: 'private response' } },
+    { status: 503, data: null, error: { code: '42501', message: 'private response' } },
+    { status: 200, data: { ...initial, userId: 'different-reader' }, error: null },
+    { status: 200, data: { ...initial, entries: null }, error: null },
+  ]) {
+    const screen = await creditRoute();
+    screen.reader.read = () => reply;
+    await screen.refresh();
+    assert.equal(screen.scores(), undefined);
+    assert.equal(screen.find('CreditReports').journal, null);
+    assert.match(screen.find('ErrorNotice').message, /official report links/);
+    assert.deepEqual(screen.find('CardPaymentWhatIf'), {});
+    assert.ok(screen.find('CreditScoreHelp'));
+    assert.doesNotMatch(screen.find('ErrorNotice').message, /private response|different-reader/);
+    screen.close();
+  }
+});
+
+test('an acknowledged save with a failed refresh pauses further mutations without repeating the save', async () => {
+  const screen = await creditRoute();
+  const change = { action: 'save', original, input: { ...original, score: 740 } };
+  screen.reader.read = () => ({ status: 0, data: null, error: { message: 'lost connection' } });
+  await screen.scores().commit(change);
+  assert.ok(findProps(screen.render(), element => element.type === 'Text' && element.props.children === 'Score saved.'));
+  assert.equal(screen.scores().journal, initial);
+  assert.equal(screen.scores().refreshNeeded.pending, false);
+  await assert.rejects(screen.scores().commit(change), /Check your latest/);
+  assert.equal(screen.writes.length, 1);
+
+  screen.reader.journal = { ...initial, entries: [{ ...change.input, revision: 2 }] };
+  screen.reader.read = undefined;
+  await screen.refresh();
+  assert.equal(screen.scores().journal.entries[0].score, 740);
+  assert.equal(screen.scores().refreshNeeded, null);
+  assert.equal(screen.writes.length, 1);
+  screen.close();
+});
+
+test('a score edit with an outdated revision does not send a mutation', async () => {
+  const screen = await creditRoute();
+  screen.reader.journal = { ...initial, entries: [{ ...original, score: 725, revision: 2 }] };
+  await screen.refresh();
+  await assert.rejects(screen.scores().commit({ action: 'save', original, input: { ...original, score: 740 } }), /This score changed/);
+  assert.deepEqual(screen.writes, []);
+  assert.equal(screen.scores().journal.entries[0].score, 725);
+  screen.close();
+});
+
+test('a private workspace stops displaying both histories when the session is no longer current', async () => {
+  const screen = await creditRoute();
+  assert.ok(screen.scores());
+  screen.reader.current = false;
+  assert.equal(screen.render(), null);
+  screen.close();
+});
+
+test('the manual estimate opens without reading account data when the first journal request fails', async () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const screen = await creditRoute({ platform, initialRead: () => ({ status: 503, data: null, error: { message: 'offline' } }) });
+    assert.equal(screen.scores(), undefined);
+    assert.deepEqual(screen.find('CardPaymentWhatIf'), {});
+    assert.deepEqual(screen.writes, []);
+    screen.reader.current = false;
+    assert.equal(screen.render(), null);
+    screen.close();
+  }
+});
+
+test('the phone route offers a report review jump and groups scores ahead of the reports section', async () => {
+  const screen = await creditRoute();
+  const tree = screen.render();
+  const jump = findProps(tree, element => element.type === 'Button' && element.props.label === 'Report review dates');
+  const content = findProps(tree, element => element.type === 'View' && element.props.collapsable === false);
+  const [scoreColumn, reportColumn] = content.children;
+  const [scoreSection, calculator] = scoreColumn.props.children;
+  assert.equal(calculator.type, 'CardPaymentWhatIf');
+  assert.deepEqual(calculator.props, {});
+  const [reportSection] = reportColumn.props.children;
+  assert.equal(scoreSection.type, 'CreditScores');
+  assert.equal(reportSection.type, 'CreditReports');
+  assert.strictEqual(reportSection.props.journal, initial);
+  content.ref.current = {};
+  const scrolls = [];
+  screen.find('ScrollView').ref.current = { scrollTo: ({ y }) => scrolls.push(y) };
+  const heading = { measureLayout: (_content, done) => done(0, 600) };
+  reportSection.props.heading.current = heading;
+  jump.onPress();
+  assert.deepEqual(scrolls, [600]);
+  assert.deepEqual(screen.focus, [[heading, 'focus']]);
+  screen.close();
+});
+
+test('score history choices next to the chart identify each source and the age of its latest score', () => {
+  const otherBureau = { ...original, id: 'equifax', bureau: 'Equifax', score: 734, asOf: initial.today };
+  const otherModel = { ...original, id: 'vantage', model: 'VANTAGE_SCORE_4_0', score: 712, asOf: '2026-12-23' };
+  const older = { ...original, id: 'older', score: 690, asOf: '2026-11-01' };
+  const screen = workspace({ ...initial, entries: [original, otherBureau, otherModel, older] });
+  const label = 'Score history by bureau and model';
+  const choices = screen.query('CreditOptions', label);
+  assert.equal(choices.current, 'Equifax/FICO_SCORE_8');
+  assert.deepEqual(choices.options, [
+    { id: 'Equifax/FICO_SCORE_8', name: 'Equifax · FICO Score 8', description: 'Latest score 734 · 2026-12-24 · today' },
+    { id: 'Experian/VANTAGE_SCORE_4_0', name: 'Experian · VantageScore 4.0', description: 'Latest score 712 · 2026-12-23 · 1 day old' },
+    { id: 'Experian/FICO_SCORE_8', name: 'Experian · FICO Score 8', description: 'Latest score 700 · 2026-12-01 · 23 days old' },
+  ]);
+  choices.change('Experian/FICO_SCORE_8');
+  assert.ok(screen.query('Text', 'Entered by you · Score dated 2026-12-01 · 23 days old'));
+  assert.ok(screen.query('Pressable', 'Edit score 690 on 2026-11-01'));
+  assert.equal(screen.query('Pressable', 'Edit score 712 on 2026-12-23'), undefined);
+
+  const empty = workspace({ ...initial, entries: [] });
+  assert.ok(empty.query('Text', 'Track your credit'));
+  assert.equal(empty.query('CreditOptions', label), undefined);
+});
+
+test('score Help returns to the current control when the private workspace remounts', () => {
+  const node = (type, props) => ({ type, props });
+  let destination;
+  const { CreditScoreHelp } = load('../apps/mintea/components/credit/CreditScores.tsx', {
+    react: {}, 'react/jsx-runtime': { jsx: node, jsxs: node },
+    'react-native': { Pressable: 'Pressable', Text: 'Text' }, 'expo-router': { Link: 'Link' },
+    '@mintea/core': journalDomain, '../budget/BudgetDialog': {}, '../DateInput': {}, '../DialogFocusReturn': {},
+    '../ui': {}, './CreditParts': {}, '../../lib/routeModal': {
+      useRememberRouteModal: () => (href, opener, fallback) => { destination = { href, opener, fallback }; },
+    },
+  });
+  const target = { current: { mounted: 'before' } };
+  const link = CreditScoreHelp({ target });
+  assert.equal(link.type, 'Link');
+  assert.equal(link.props.asChild, true);
+  assert.equal(link.props.onPress, undefined);
+  assert.deepEqual(link.props.href, { pathname: '/help', params: { topic: 'credit-score' } });
+  const trigger = link.props.children;
+  assert.equal(trigger.props.ref, target);
+  assert.equal(trigger.props.accessibilityRole, 'link');
+  trigger.props.onPress({ currentTarget: target.current });
+  assert.equal(destination.opener, target.current);
+  assert.equal(destination.href, link.props.href);
+  target.current = null;
+  assert.equal(destination.fallback(), null);
+  target.current = { mounted: 'after' };
+  assert.equal(destination.fallback(), target.current);
+});
+
+test('score Help stays in the workspace while the private journal is reloading after navigation', async () => {
+  const screen = await creditRoute();
+  const trigger = screen.find('CreditScoreHelp').target;
+  screen.reader.focused = false;
+  assert.equal(screen.render(), null);
+  screen.reader.read = () => new Promise(() => {});
+  screen.reader.focused = true;
+  assert.equal(screen.find('CreditScoreHelp').target, trigger);
+  assert.ok(screen.find('Loading'));
+  assert.equal(screen.scores(), undefined);
+  screen.close();
+});
+
+test('refresh saved history reloads the signed-in journal without writing', async () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const screen = await creditRoute({ platform });
+    try {
+      const before = screen.reads.length;
+      assert.equal(screen.find('ModalHeader').action.label, 'Refresh saved history');
+      await screen.refresh();
+      assert.deepEqual(screen.reads.slice(before), [initial.userId]);
+      assert.deepEqual(screen.writes, []);
+    } finally {
+      screen.close();
+    }
+  }
+});
+
+test('new entries stay independent of the selected score history', async () => {
+  for (const journal of [initial, { ...initial, entries: [] }]) {
+    const screen = workspace(journal);
+    await screen.press('Pressable', 'Add a score');
+    assert.equal(screen.query('CreditOptions', 'Credit bureau').current, null);
+    assert.equal(screen.query('CreditOptions', 'Scoring model').current, null);
+    assert.equal(screen.query('DateInput', 'Score date').value, '');
+    screen.query('Field', 'Credit score').onChangeText('742');
+    await screen.press('Button', 'Save score');
+    assert.ok(screen.query('Text', 'Choose the bureau and model printed with your score.'));
+    screen.query('CreditOptions', 'Credit bureau').change('Equifax');
+    screen.query('CreditOptions', 'Scoring model').change('FICO_SCORE_8');
+    await screen.press('Button', 'Save score');
+    assert.ok(screen.query('Text', 'Enter the date shown with the score. Choose Today only if the score is dated today.'));
+    assert.deepEqual(screen.writes, []);
+    screen.query('DateInput', 'Score date').onChange('2026-12-15');
+    await screen.press('Button', 'Save score');
+    assert.deepEqual(screen.writes, [{ action: 'save', original: null, input: {
+      bureau: 'Equifax', model: 'FICO_SCORE_8', asOf: '2026-12-15', score: 742,
+    } }]);
+  }
+});
+
+test('editing a score retains the recorded source and date', async () => {
+  const screen = workspace();
+  await screen.press('Pressable', 'Edit score 700 on 2026-12-01');
+  assert.equal(screen.query('CreditOptions', 'Credit bureau').current, original.bureau);
+  assert.equal(screen.query('CreditOptions', 'Scoring model').current, original.model);
+  assert.equal(screen.query('DateInput', 'Score date').value, original.asOf);
+});
+
+test('checking an edit re-reads the journal, preserves its draft and requires review of the current score', async () => {
+  const screen = workspace();
+  await screen.press('Pressable', 'Edit score 700 on 2026-12-01');
+  screen.query('Field', 'Credit score').onChangeText('740');
+  await screen.press('Button', 'Save changes');
+  assert.equal(screen.query('Button', 'Save changes').disabled, true);
+
+  screen.fresh.error = new Error('Couldn’t connect');
+  await screen.press('Button', 'Check latest');
+  assert.equal(screen.query('Field', 'Credit score').value, '740');
+  assert.ok(screen.query('Button', 'Check latest'));
+
+  const latest = { ...original, score: 730, revision: 2 };
+  screen.fresh.data = { ...initial, entries: [latest] };
+  screen.fresh.error = null;
+  await screen.press('Button', 'Check latest');
+  assert.deepEqual(screen.requests, [1, 2].map(() => ['read_credit_journal', { p_viewer: 'reader' }]));
+  assert.ok(screen.query('Text', 'Your history now shows 730 from Experian · FICO Score 8 for 2026-12-01. Review this version before saving your draft.'));
+  assert.equal(screen.query('Field', 'Credit score').value, '740');
+  await screen.press('Button', 'Save changes');
+  assert.equal(screen.writes.length, 1);
+  await screen.press('Button', 'Keep my score draft');
+  assert.equal(screen.query('Button', 'Save changes').disabled, false);
+  await screen.press('Button', 'Save changes');
+  assert.deepEqual(screen.writes.map(({ original: reviewed, input }) => [reviewed.revision, input.score]), [[1, 740], [2, 740]]);
+});
+
+test('a recovered score draft survives a brief tab switch only on the reviewed revision', async () => {
+  for (const [editAgain, revisionChanges] of [[false, false], [true, false], [true, true]]) {
+    const route = await creditRoute({ platform: 'web' });
+    try {
+      const scores = workspace(initial, { rememberDraft: value => route.scores().rememberDraft(value) });
+      await scores.press('Pressable', 'Edit score 700 on 2026-12-01');
+      scores.query('Field', 'Credit score').onChangeText('740');
+      await scores.press('Button', 'Save changes');
+
+      const reviewed = { ...original, score: 730, revision: 2 };
+      route.reader.journal = scores.fresh.data = { ...initial, entries: [reviewed] };
+      await scores.press('Button', 'Check latest');
+      await scores.press('Button', 'Keep my score draft');
+      if (editAgain) scores.query('Field', 'Credit score').onChangeText('741');
+      const score = editAgain ? '741' : '740';
+      assert.equal(scores.query('Field', 'Credit score').value, score);
+
+      route.changeVisibility(false);
+      assert.equal(route.render(), null);
+      if (revisionChanges) route.reader.journal = { ...initial, entries: [{ ...reviewed, revision: 3 }] };
+      route.changeVisibility(true);
+      assert.equal(route.scores(), undefined);
+      await new Promise(setImmediate);
+      const restored = route.scores().restored;
+      if (revisionChanges) {
+        assert.equal(restored, undefined);
+      } else {
+        assert.deepEqual(restored, {
+          ...manualDraft,
+          fields: { ...manualDraft.fields, score },
+          original: { id: reviewed.id, revision: reviewed.revision },
+        });
+        const reopened = workspace(route.reader.journal, { restored });
+        assert.equal(reopened.query('Field', 'Credit score').value, score);
+      }
+      assert.deepEqual(route.reads, ['reader', 'reader']);
+      assert.deepEqual(route.writes, []);
+      assert.equal(scores.writes.length, 1);
+    } finally {
+      route.close();
+    }
+  }
+});
+
+test('a stale foreground snapshot keeps an edited score and review date in their drafts', async () => {
+  const scores = workspace();
+  await scores.press('Pressable', 'Edit score 700 on 2026-12-01');
+  scores.query('Field', 'Credit score').onChangeText('740');
+  scores.props.refreshNeeded = { pending: false, retry() {} };
+  assert.equal(scores.query('Field', 'Credit score').value, '740');
+  assert.equal(scores.query('DateInput', 'Score date').today, undefined);
+  assert.equal(scores.query('Button', 'Save changes').disabled, true);
+  await scores.press('Button', 'Save changes');
+  assert.deepEqual(scores.writes, []);
+  scores.props.refreshNeeded = null;
+  assert.equal(scores.query('Field', 'Credit score').value, '740');
+  assert.equal(scores.query('DateInput', 'Score date').today, initial.today);
+  assert.equal(scores.query('Button', 'Save changes').disabled, false);
+
+  const reports = reportWorkspace();
+  await reports.press('Edit Equifax review date');
+  reports.query('DateInput', 'Report review date').onChange('2026-12-12');
+  reports.props.refreshNeeded = { pending: true, retry() {} };
+  assert.equal(reports.query('DateInput', 'Report review date').value, '2026-12-12');
+  assert.equal(reports.query('DateInput', 'Report review date').today, undefined);
+  reports.props.refreshNeeded = null;
+  await reports.press('Review date change');
+  reports.props.refreshNeeded = { pending: false, retry() {} };
+  assert.ok(reports.query('Text', 'Save 2026-12-12 as your review date?'));
+  assert.equal(reports.query('Button', 'Save date').disabled, true);
+  reports.query('Button', 'Save date').onPress();
+  assert.deepEqual(reports.requests, []);
+  reports.props.refreshNeeded = null;
+  assert.equal(reports.query('Button', 'Save date').disabled, false);
+});
+
+test('checking a missing score settles removal without acting on a replacement with the same details', async () => {
+  const screen = workspace();
+  await screen.press('Pressable', 'Remove score 700 on 2026-12-01');
+  await screen.press('Button', 'Remove score');
+  screen.fresh.data = { ...initial, entries: [{ ...original, id: 'replacement' }] };
+  await screen.press('Button', 'Check latest');
+  assert.ok(screen.query('Text', 'The score you selected is no longer in your credit history.'));
+  assert.equal(screen.query('Button', 'Remove score'), undefined);
+  assert.deepEqual(screen.writes, [{ action: 'remove', original }]);
+});
+
+test('recheck uses the score ID for edits and every entered detail for matching new scores', () => {
+  const { recheckScoreChange } = journalDomain;
+  const input = { ...original, score: 742 };
+  const save = { action: 'save', original, input };
+  const snapshot = (row) => ({ ...initial, entries: [row] });
+  assert.deepEqual(recheckScoreChange(snapshot({ ...input, revision: 2 }), save), { kind: 'matches' });
+  assert.deepEqual(recheckScoreChange(snapshot({ ...input, id: 'replacement' }), save), { kind: 'missing' });
+  const add = { ...save, original: null };
+  assert.deepEqual(recheckScoreChange(snapshot({ ...input, id: 'new' }), add), { kind: 'matches' });
+  assert.deepEqual(recheckScoreChange(snapshot({ ...input, score: 743 }), add), { kind: 'occupied' });
+  assert.deepEqual(recheckScoreChange(snapshot({ ...input, bureau: 'Equifax' }), add), { kind: 'ready' });
+});

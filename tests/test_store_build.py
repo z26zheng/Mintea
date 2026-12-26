@@ -1,0 +1,668 @@
+from datetime import datetime, timedelta, timezone
+import json
+import os
+from pathlib import Path
+import plistlib
+import runpy
+import sys
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+from tempfile import TemporaryDirectory
+from zipfile import ZipFile
+
+script = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts" / "check-store-build.py"))
+APP = script["APP"]
+SDK = script["BUILD_PROPERTIES"]
+PACKAGE = APP["android"]["package"]
+IPHONE = APP["ios"]["bundleIdentifier"]
+TEAM = "ABCD123456"
+BUILD = "8"
+ASSOCIATED_DOMAINS = "com.apple.developer.associated-domains"
+PLAID_DOMAIN = "applinks:app.example.com"
+PLAID_REDIRECT = "https://app.example.com/link/ios"
+PUSH_PROJECT = "01234567-89ab-4def-8123-0123456789ab"
+PRIVACY_MANIFEST = "PrivacyInfo.xcprivacy"
+PRIVACY_API_ENTRY = {
+    "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryFixture",
+    "NSPrivacyAccessedAPITypeReasons": ["ABCD.1"],
+}
+PRIVACY_DATA_ENTRY = {
+    "NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypeFixture",
+    "NSPrivacyCollectedDataTypeLinked": True,
+    "NSPrivacyCollectedDataTypeTracking": False,
+    "NSPrivacyCollectedDataTypePurposes": ["Fixture purpose"],
+}
+ANDROID_PUSH_SETTINGS = {
+    "EXPO_PUBLIC_MINTEA_NATIVE_PUSH": "true",
+    "EXPO_PUBLIC_MINTEA_PUSH_PROJECT_ID": PUSH_PROJECT,
+}
+FIREBASE_INITIALIZER = ('<provider android:name="com.google.firebase.provider.FirebaseInitProvider" '
+                        f'android:authorities="{PACKAGE}.firebaseinitprovider"/>')
+FIREBASE_LISTENER = ('<service android:name="expo.modules.notifications.service.ExpoFirebaseMessagingService">'
+                     '<intent-filter><action android:name="com.google.firebase.MESSAGING_EVENT"/></intent-filter></service>')
+
+LAUNCHER_INTENT = (
+    '<intent-filter><action android:name="android.intent.action.MAIN"/>'
+    '<category android:name="android.intent.category.LAUNCHER"/></intent-filter>'
+)
+CALLBACK_INTENT = (
+    '<intent-filter><action android:name="android.intent.action.VIEW"/>'
+    '<category android:name="android.intent.category.DEFAULT"/>'
+    '<category android:name="android.intent.category.BROWSABLE"/>'
+    f'<data android:scheme="{APP["scheme"]}"/></intent-filter>'
+)
+
+
+def android_activity(*, name=".MainActivity", flags='android:exported="true"',
+                     launcher=LAUNCHER_INTENT, callback=CALLBACK_INTENT):
+    return f'<activity android:name="{name}" {flags}>{launcher}{callback}</activity>'
+
+
+def android_manifest(*, permission="", flags="", version=BUILD, package=PACKAGE,
+                     activity=None, components=""):
+    sdk = SDK["android"]
+    permissions = "".join(
+        f'<uses-permission android:name="{name}"/>' for name in script["REQUIRED_PERMISSIONS"]
+    )
+    if activity is None:
+        activity = android_activity()
+    return (
+        '<manifest xmlns:android="http://schemas.android.com/apk/res/android" '
+        f'package="{package}" android:versionName="{APP["version"]}" android:versionCode="{version}">'
+        f'<uses-sdk android:minSdkVersion="{sdk["minSdkVersion"]}" android:targetSdkVersion="{sdk["targetSdkVersion"]}"/>'
+        f'{permissions}{permission}<application android:allowBackup="false" {flags}>'
+        f'{activity}{components}</application></manifest>'
+    )
+
+
+def ios_info(identifier=IPHONE, *, widget=False):
+    info = {
+        "CFBundleIdentifier": identifier, "CFBundleShortVersionString": APP["version"], "CFBundleVersion": BUILD,
+        "CFBundleDisplayName": APP["name"], "CFBundleName": APP["name"],
+        "DTPlatformName": "iphoneos", "CFBundleSupportedPlatforms": ["iPhoneOS"],
+        "DTXcode": "2600", "DTSDKName": "iphoneos26.0",
+        "MinimumOSVersion": SDK["ios"]["deploymentTarget"], "UIDeviceFamily": [1, 2],
+        "NSCameraUsageDescription": "Receipt camera", "NSPhotoLibraryUsageDescription": "Receipt selection",
+        "NSFaceIDUsageDescription": "Device lock", "CFBundleURLTypes": [{"CFBundleURLSchemes": [APP["scheme"]]}],
+        "NSAppTransportSecurity": {"NSAllowsArbitraryLoads": False, "NSAllowsLocalNetworking": False},
+        "UIApplicationSceneManifest": {"UISceneConfigurations": {"UIWindowSceneSessionRoleApplication": [{
+            "UISceneConfigurationName": "Default Configuration", "UISceneDelegateClassName": "EXExpoAppSceneDelegate",
+        }]}},
+    }
+    if widget:
+        for key in list(info):
+            if key.endswith("UsageDescription") or key == "UIApplicationSceneManifest":
+                del info[key]
+        info["NSExtension"] = {"NSExtensionPointIdentifier": "com.apple.widgetkit-extension"}
+        info["CFBundleDisplayName"] = "Mintea Widgets"
+        info["CFBundleName"] = "MinteaWidgets"
+    return info
+
+
+def ios_profile(identifier=IPHONE):
+    return {
+        "Platform": ["iOS"], "TeamIdentifier": [TEAM],
+        "Entitlements": {"application-identifier": f"{TEAM}.{identifier}", "beta-reports-active": True},
+        "DeveloperCertificates": [b"test-distribution-certificate"],
+        "ExpirationDate": datetime.now(timezone.utc) + timedelta(days=1),
+    }
+
+
+class TestStoreBuild(unittest.TestCase):
+    def test_native_sign_in_must_match_the_embedded_platform_configuration(self):
+        check = script["check_native_sign_in"]
+        switch = "EXPO_PUBLIC_MINTEA_ANDROID_GOOGLE_SIGN_IN"
+        config = {"extra": {"nativeSignIn": {"androidGoogle": True, "iosGoogleAndApple": True}}}
+        check({}, "android", {})
+        check(config, "android", {switch: "true"})
+        with self.assertRaisesRegex(SystemExit, "unexpected native sign-in setting"):
+            check(config, "android", {switch: "false"})
+        with self.assertRaisesRegex(SystemExit, "unexpected native sign-in setting"):
+            check({}, "android", {switch: "true"})
+
+    def test_ios_store_rejects_social_sign_in_even_if_it_matches_environment(self):
+        check = script["check_native_sign_in"]
+        switch = "EXPO_PUBLIC_MINTEA_IOS_GOOGLE_APPLE_SIGN_IN"
+        config = {"extra": {"nativeSignIn": {"iosGoogleAndApple": True}}}
+        check({}, "ios", {})
+        check({}, "ios", {switch: "false"})
+        for embedded, env in ((config, {switch: "true"}), (config, {}), ({}, {switch: "true"})):
+            with self.subTest(embedded=embedded, env=env), self.assertRaisesRegex(SystemExit, "Apple token revocation"):
+                check(embedded, "ios", env)
+
+    def test_store_bundle_checks_the_exact_publisher_support_email_and_site(self):
+        check = script["check_store_contact_strings"]
+        domain = "https://app.example.com/"
+        env = {"EXPO_PUBLIC_MINTEA_PUBLISHER_NAME": "金融 Co", "EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL": "help@example.test",
+               "EXPO_PUBLIC_MINTEA_SITE_URL": domain}
+        publisher = (b"UTF-16", rb"\xD1\x91\x8D\x87\x20\x00\x43\x00\x6F\x00")
+        email = (b"ASCII", b"help@example.test")
+        site = (b"ASCII", domain.encode())
+        check({publisher, email, site}, env)
+        with self.assertRaisesRegex(SystemExit, "configured Mintea website"):
+            check({publisher, email, site}, {**env, "EXPO_PUBLIC_MINTEA_SITE_URL": ""})
+        with self.assertRaisesRegex(SystemExit, "configured Mintea website"):
+            check({publisher, email}, env)
+        for other in ("https://mintea-seven.vercel.app", domain + "unexpected", "https://app.example.com.evil.test"):
+            with self.subTest(host=other), self.assertRaisesRegex(SystemExit, "configured Mintea website"):
+                check({publisher, email, (b"ASCII", other.encode())}, env)
+        check({(b"ASCII", b"Mintea Fixture"), email, site}, {**env, "EXPO_PUBLIC_MINTEA_PUBLISHER_NAME": "Mintea Fixture"})
+        for strings in ({publisher}, {email}, {publisher, (b"ASCII", b"old@example.test")}):
+            with self.subTest(strings=strings), self.assertRaisesRegex(SystemExit, "publisher name and support email"):
+                check(strings, env)
+
+    def test_android_accepts_reviewed_manifest_and_rejects_other_settings(self):
+        check = script["check_android_manifest"]
+        check(android_manifest(), BUILD)
+        for manifest, message in (
+            (android_manifest(package="com.example.demo"), "package"),
+            (android_manifest(version="7"), "versionCode"),
+            (android_manifest(permission='<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>'),
+             "Unexpected permission"),
+            (android_manifest(permission='<uses-permission-sdk-23 android:name="android.permission.READ_MEDIA_IMAGES"/>'),
+             "READ_MEDIA_IMAGES"),
+            (android_manifest(flags='android:testOnly="true"'), "release network policy"),
+            (android_manifest(flags='android:networkSecurityConfig="@xml/loopback"'), "release network policy"),
+        ):
+            with self.subTest(message=message), self.assertRaisesRegex(SystemExit, message):
+                check(manifest, BUILD)
+
+    def test_android_requires_an_exported_launcher_with_the_browser_callback(self):
+        check = script["check_android_manifest"]
+        check(android_manifest(activity=android_activity(name=f"{PACKAGE}.MainActivity"),
+                               components=android_activity(name=".OptionalActivity", launcher="", callback="")), BUILD)
+        for activity, flags in (
+            ("", ""),
+            (android_activity(), 'android:enabled="false"'),
+            (android_activity(flags=""), ""),
+            (android_activity(flags='android:exported="false"'), ""),
+            (android_activity(flags='android:exported="true" android:enabled="false"'), ""),
+            (android_activity(flags='android:exported="true" android:permission="com.mintea.private"'), ""),
+            (android_activity(), 'android:permission="com.mintea.private"'),
+            (android_activity(launcher=""), ""),
+            (android_activity(callback=""), ""),
+            (android_activity(callback="") + android_activity(name=".OtherActivity", launcher=""), ""),
+            (android_activity(callback=CALLBACK_INTENT.replace("android.intent.action.VIEW", "android.intent.action.MAIN")), ""),
+            (android_activity(callback=CALLBACK_INTENT.replace('<category android:name="android.intent.category.DEFAULT"/>', '')), ""),
+            (android_activity(callback=CALLBACK_INTENT.replace('<category android:name="android.intent.category.BROWSABLE"/>', '')), ""),
+            (android_activity(callback=CALLBACK_INTENT.replace(f'android:scheme="{APP["scheme"]}"', 'android:scheme="other"')), ""),
+            (android_activity(callback=CALLBACK_INTENT.replace('</intent-filter>', '<data android:host="quick-action"/></intent-filter>')), ""),
+            (android_activity(callback=CALLBACK_INTENT.replace('</intent-filter>', '<data android:mimeType="text/plain"/></intent-filter>')), ""),
+            (android_activity(callback=CALLBACK_INTENT.replace('<data ', '</intent-filter><intent-filter><data ')), ""),
+        ):
+            with self.subTest(activity=activity, flags=flags), self.assertRaisesRegex(SystemExit, "launcher|callback"):
+                check(android_manifest(activity=activity, flags=flags), BUILD)
+
+    def test_android_checks_packaged_labels_when_push_is_disabled(self):
+        check = script["check_android"]
+        with TemporaryDirectory() as directory:
+            bundle = Path(directory) / "fixture.aab"
+            bundletool = Path(directory) / "bundletool.jar"
+            bundletool.touch()
+            with ZipFile(bundle, "w") as archive:
+                archive.writestr("base/manifest/AndroidManifest.xml", b"fixture")
+                archive.writestr("base/assets/app.config", json.dumps({"name": APP["name"]}))
+                archive.writestr("base/assets/index.android.bundle", b"fixture")
+            checked = []
+
+            def run(command, _):
+                if command[1:2] == ["--class-path"]:
+                    self.assertEqual(command[2:], [
+                        str(bundletool), str(script["SCRIPTS"] / "release/VerifyAndroidLabels.java"),
+                        str(bundle), PACKAGE, "Mintea",
+                    ])
+                    checked.append("labels")
+                elif command[3:5] == ["dump", "manifest"]:
+                    return SimpleNamespace(stdout=android_manifest(flags='android:label="Mintea"').encode())
+                elif command[3:5] == ["dump", "config"]:
+                    return SimpleNamespace(stdout=json.dumps({"optimizations": {
+                        "uncompressNativeLibraries": {"alignment": "PAGE_ALIGNMENT_16K"},
+                    }}).encode())
+
+            read_script = runpy.run_path
+
+            def read_receipt_or_manifest(path):
+                if Path(path).name == "check-android-receipts.py":
+                    return {"check_package": lambda package: self.assertEqual(package, bundle)}
+                return read_script(path)
+
+            with patch.dict(os.environ, {"MINTEA_ANDROID_UPLOAD_SHA256": "a" * 64}, clear=True), patch.dict(check.__globals__, {
+                "run": run, "runpy": SimpleNamespace(run_path=read_receipt_or_manifest),
+                "check_bundle": lambda data, url, key: self.assertEqual(data, b"fixture"),
+            }):
+                check(bundle, bundletool, BUILD, "https://example.test", "fixture")
+            self.assertEqual(checked, ["labels"])
+
+    def test_simplefin_is_off_by_default_and_matches_reviewed_native_build(self):
+        check = script["check_native_simplefin"]
+        enabled = {"MINTEA_NATIVE_SIMPLEFIN": "true"}
+        opt_in = {"extra": {"nativeSimplefin": True}}
+        check({}, {})
+        check({"extra": {"nativeSimplefin": False}}, {"MINTEA_NATIVE_SIMPLEFIN": "false"})
+        check(opt_in, enabled)
+        for embedded, env in (
+            (opt_in, {}), ({}, enabled), (opt_in, {"MINTEA_NATIVE_SIMPLEFIN": "yes"}),
+            ({"extra": {"nativeSimplefin": "true"}}, enabled),
+            ({"extra": {"nativeSimplefin": 1}}, enabled),
+            ({"extra": {"nativeSimplefin": None}}, {}),
+        ):
+            with self.subTest(embedded=embedded, env=env), self.assertRaisesRegex(SystemExit, "(?i)simplefin"):
+                check(embedded, env)
+
+    def test_native_push_matches_the_reviewed_project_and_requires_packaged_android_registrations(self):
+        check_config = script["check_native_push_config"]
+        config = {"extra": {"nativePushProjectId": PUSH_PROJECT, "eas": {"projectId": PUSH_PROJECT}}}
+        self.assertTrue(check_config(config, ANDROID_PUSH_SETTINGS))
+        self.assertFalse(check_config({"extra": {"eas": {"projectId": PUSH_PROJECT}}}, {}))
+        for embedded, settings in (
+            (config, {}), ({}, ANDROID_PUSH_SETTINGS),
+            ({"extra": {**config["extra"], "eas": {"projectId": "wrong"}}}, ANDROID_PUSH_SETTINGS),
+        ):
+            with self.assertRaises(SystemExit):
+                check_config(embedded, settings)
+
+        check = script["check_android_manifest"]
+        permission = '<uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>'
+        initializer = FIREBASE_INITIALIZER
+        listener = FIREBASE_LISTENER
+        check(android_manifest(permission=permission, components=initializer + listener), BUILD, push=True)
+        for manifest, error in (
+            (android_manifest(components=initializer + listener), "notifications permission"),
+            (android_manifest(permission=permission, components=listener), "Firebase initializer"),
+            (android_manifest(permission=permission, components=initializer), "Firebase message service"),
+            (android_manifest(permission=permission, components=initializer.replace(PACKAGE, "com.example.wrong") + listener),
+             "Firebase initializer"),
+        ):
+            with self.subTest(error=error), self.assertRaisesRegex(SystemExit, error):
+                check(manifest, BUILD, push=True)
+
+    def test_android_push_permission_must_be_uncapped_and_absent_when_disabled(self):
+        check = script["check_android_manifest"]
+        components = FIREBASE_INITIALIZER + FIREBASE_LISTENER
+        for tag in ("uses-permission", "uses-permission-sdk-23", "uses-permission-sdk-m"):
+            uncapped = f'<{tag} android:name="android.permission.POST_NOTIFICATIONS"/>'
+            capped = uncapped.replace("/>", ' android:maxSdkVersion="32"/>')
+            unrelated = f'<{tag} android:name="android.permission.VIBRATE" android:maxSdkVersion="32"/>'
+            check(android_manifest(permission=uncapped + unrelated, components=components), BUILD, push=True)
+            check(android_manifest(permission=unrelated), BUILD, push=False)
+            with self.subTest(tag=tag, push=True), self.assertRaisesRegex(SystemExit, "uncapped"):
+                check(android_manifest(permission=capped, components=components), BUILD, push=True)
+            for permission in (uncapped, capped):
+                with self.subTest(permission=permission, push=False), self.assertRaisesRegex(SystemExit, "POST_NOTIFICATIONS"):
+                    check(android_manifest(permission=permission), BUILD, push=False)
+
+    def test_bundle_requires_release_bytecode_and_expected_client(self):
+        check = script["check_client_strings"]
+        project = json.loads((script["SCRIPTS"] / "production-supabase.json").read_text())["projectRef"]
+        url = f"https://{project}.supabase.co"
+        key = "sb_publishable_store_verifier_fixture"
+        valid = {url.encode(), key.encode()}
+        check(valid, url, key)
+        for strings, message in (
+            (set(), "missing the production"),
+            ({b"http://127.0.0.1:54321", key.encode()}, "missing the production"),
+            ({url.encode() + b".example.test", key.encode()}, "missing the production"),
+            (valid | {url.replace(project, "x" * len(project)).encode()}, "different Supabase project"),
+        ):
+            with self.subTest(message=message), self.assertRaisesRegex(SystemExit, message):
+                check(strings, url, key)
+        with self.assertRaisesRegex(SystemExit, "Hermes"):
+            script["check_bundle"](b"plain bundle", url, key)
+
+    def test_ios_checks_the_bundle_id_version_settings_and_usage(self):
+        check = script["check_ios_info"]
+        check(ios_info(), IPHONE, BUILD, False)
+        for changes, message in (
+            ({"DTPlatformName": "iphonesimulator"}, "device iOS"),
+            ({"CFBundleVersion": "7"}, "iOS build number"),
+            ({"CFBundleDisplayName": "mintea"}, "app display name"),
+            ({"CFBundleName": "Internal Name"}, "app display name"),
+            ({"CFBundleName": "$(PRODUCT_NAME)"}, "app display name"),
+            ({"NSMicrophoneUsageDescription": "Device microphone"}, "Unexpected iOS permission"),
+            ({"NSCameraUsageDescription": ""}, "Missing iOS usage"),
+            ({"NSAppTransportSecurity": {"NSAllowsLocalNetworking": True}}, "Transport Security"),
+            ({"NSAppTransportSecurity": {}}, "Transport Security"),
+            ({"UIApplicationSceneManifest": {}}, "default Expo application scene delegate"),
+        ):
+            with self.subTest(changes=changes), self.assertRaisesRegex(SystemExit, message):
+                check({**ios_info(), **changes}, IPHONE, BUILD, False)
+        widget = ios_info(f"{IPHONE}.widgets", widget=True)
+        check(widget, f"{IPHONE}.widgets", BUILD, True)
+        with self.assertRaisesRegex(SystemExit, "iOS build number"):
+            check({**widget, "CFBundleVersion": "1"}, f"{IPHONE}.widgets", BUILD, True)
+
+    def test_ios_rejects_wrong_or_ambiguous_application_scene_configuration(self):
+        check = script["check_ios_info"]
+        info = ios_info()
+        manifest = info.pop("UIApplicationSceneManifest")
+        with self.assertRaisesRegex(SystemExit, "default Expo application scene delegate"):
+            check(info, IPHONE, BUILD, False)
+        configurations = manifest["UISceneConfigurations"]["UIWindowSceneSessionRoleApplication"]
+        expected = configurations[0]
+        for replacement in (
+            [{**expected, "UISceneConfigurationName": "Secondary"}],
+            [{**expected, "UISceneDelegateClassName": "SomeOtherDelegate"}],
+            [expected, {**expected, "UISceneDelegateClassName": "SomeOtherDelegate"}],
+        ):
+            configurations[:] = replacement
+            with self.assertRaisesRegex(SystemExit, "default Expo application scene delegate"):
+                check({**info, "UIApplicationSceneManifest": manifest}, IPHONE, BUILD, False)
+
+    def test_ios_entitlements_reject_debug_other_teams_and_development_push(self):
+        check = script["check_ios_entitlements"]
+        app_id = f"{TEAM}.{IPHONE}"
+        entitlements = {"application-identifier": app_id, "com.apple.developer.team-identifier": TEAM}
+        check(entitlements, TEAM, IPHONE, False)
+        check({**entitlements, "aps-environment": "production"}, TEAM, IPHONE, True)
+        for changes, message in (
+            ({"get-task-allow": True}, "debugging"),
+            ({"com.apple.developer.team-identifier": "ZZZZ123456"}, "signing identity"),
+            ({"aps-environment": "development"}, "push entitlement"),
+            ({"keychain-access-groups": [f"{TEAM}.*"]}, "Keychain"),
+            ({"com.apple.security.application-groups": ["group.fixture"]}, "unreviewed entitlements"),
+        ):
+            with self.subTest(changes=changes), self.assertRaisesRegex(SystemExit, message):
+                check({**entitlements, **changes}, TEAM, IPHONE, False)
+
+    def test_ios_product_reads_xml_entitlements_for_app_and_widget(self):
+        check = script["check_ios_product"]
+        for name, identifier, widget in (("Mintea.app", IPHONE, False),
+                                         ("MinteaWidget.appex", f"{IPHONE}.widgets", True)):
+            with self.subTest(name=name), TemporaryDirectory() as directory:
+                product = Path(directory) / name
+                product.mkdir()
+                info = {**ios_info(identifier, widget=widget), "CFBundleExecutable": product.stem}
+                (product / "Info.plist").write_bytes(plistlib.dumps(info))
+                localized = product / "fr.lproj/InfoPlist.strings"
+                localized.parent.mkdir()
+                localized.write_bytes(plistlib.dumps({"CFBundleDisplayName": info["CFBundleDisplayName"]},
+                                                     fmt=plistlib.FMT_BINARY))
+                if not widget:
+                    for bundle in ("PlugIns/MinteaWidget.appex", "Frameworks/ReceiptText.framework"):
+                        nested = product / bundle / "fr.lproj/InfoPlist.strings"
+                        nested.parent.mkdir(parents=True)
+                        nested.write_bytes(plistlib.dumps({"CFBundleDisplayName": nested.parent.parent.stem}))
+                entitlements = {"application-identifier": f"{TEAM}.{identifier}",
+                                "com.apple.developer.team-identifier": TEAM}
+                profile = ios_profile(identifier)
+
+                def run(command, _):
+                    if command[:2] == ["codesign", "--verify"]:
+                        return SimpleNamespace()
+                    if command[:2] == ["codesign", "--display"]:
+                        prefix = next(arg.split("=", 1)[1] for arg in command if arg.startswith("--extract-certificates="))
+                        Path(prefix + "0").write_bytes(profile["DeveloperCertificates"][0])
+                        # Current codesign defaults to abstract text unless XML is requested.
+                        output = plistlib.dumps(entitlements) if "--xml" in command else b"[Dict]\n"
+                        return SimpleNamespace(stdout=output, stderr=b"Authority=Apple Distribution: Fixture\n")
+                    if command[:2] == ["security", "cms"]:
+                        return SimpleNamespace(stdout=plistlib.dumps(profile))
+                    self.fail(f"Unexpected verification command: {command[:2]}")
+
+                with patch.dict(os.environ, {"EXPO_PUBLIC_MINTEA_NATIVE_PUSH": "false"}), patch.dict(check.__globals__, {
+                    "run": run,
+                    "check_ios_executable": lambda path: self.assertEqual(path, product / product.stem),
+                }):
+                    check(product, identifier, BUILD, TEAM, widget=widget)
+                    if not widget:
+                        for key in ("CFBundleDisplayName", "CFBundleName"):
+                            localized.write_bytes(plistlib.dumps({key: "Old name"}, fmt=plistlib.FMT_BINARY))
+                            with self.subTest(key=key), self.assertRaisesRegex(
+                                SystemExit, rf"localized iOS app name must match Mintea .*{key}"
+                            ):
+                                check(product, identifier, BUILD, TEAM)
+
+    @unittest.skipUnless(sys.platform == "darwin", "Requires Apple's plutil for OpenStep strings")
+    def test_ios_localized_names_read_utf16_openstep_strings(self):
+        check = script["check_ios_localized_names"]
+        with TemporaryDirectory() as directory:
+            app = Path(directory)
+            localized = app / "Base.lproj/InfoPlist.strings"
+            localized.parent.mkdir()
+            localized.write_bytes('"NSCameraUsageDescription" = "Appareil photo";\n'.encode("utf-16"))
+            base = app / "InfoPlist.strings"
+            base.write_bytes('"CFBundleName" = "Mintea";\n'.encode("utf-16"))
+            check(app)
+            base.write_bytes('"CFBundleName" = "Old name";\n'.encode("utf-16"))
+            with self.assertRaisesRegex(SystemExit, "localized iOS app name must match Mintea .*CFBundleName"):
+                check(app)
+
+    def test_ios_privacy_manifests_require_packaged_required_reason_declarations(self):
+        check = script["check_ios_privacy_manifests"]
+        with TemporaryDirectory() as directory:
+            app = Path(directory) / "Mintea.app"
+            framework = app / "Frameworks" / "Vendor.framework"
+            framework.mkdir(parents=True)
+            with self.assertRaisesRegex(SystemExit, "must contain a PrivacyInfo.xcprivacy manifest"):
+                check(app)
+
+            (app / PRIVACY_MANIFEST).write_bytes(plistlib.dumps({
+                "NSPrivacyTracking": False,
+                "NSPrivacyTrackingDomains": [],
+                "NSPrivacyCollectedDataTypes": [],
+                "NSPrivacyAccessedAPITypes": [],
+            }))
+            with self.assertRaisesRegex(SystemExit, "must include required-reason API declarations"):
+                check(app)
+
+            manifest = {
+                "NSPrivacyAccessedAPITypes": [PRIVACY_API_ENTRY],
+                "NSPrivacyCollectedDataTypes": [PRIVACY_DATA_ENTRY],
+            }
+            (framework / PRIVACY_MANIFEST).write_bytes(plistlib.dumps(manifest, fmt=plistlib.FMT_BINARY))
+            check(app)
+
+    def test_ios_privacy_manifests_reject_invalid_nested_declarations(self):
+        check = script["check_ios_privacy_manifests"]
+        with TemporaryDirectory() as directory:
+            app = Path(directory) / "Mintea.app"
+            widget = app / "PlugIns" / "MinteaWidget.appex"
+            widget.mkdir(parents=True)
+            (app / PRIVACY_MANIFEST).write_bytes(plistlib.dumps({"NSPrivacyAccessedAPITypes": [PRIVACY_API_ENTRY]}))
+            manifest = widget / PRIVACY_MANIFEST
+            for data, problem in (
+                (b"invalid", "Could not read"),
+                (plistlib.dumps([]), "must be a plist dictionary"),
+                (plistlib.dumps({"NSPrivacyTracking": 1}), "must be a Boolean"),
+                (plistlib.dumps({"NSPrivacyTrackingDomains": [""]}), "must be an array of strings"),
+                (plistlib.dumps({"NSPrivacyCollectedDataTypes": {}}), "must be an array"),
+                (plistlib.dumps({"NSPrivacyCollectedDataTypes": [{}]}), "Malformed collected data"),
+                (plistlib.dumps({"NSPrivacyCollectedDataTypes": [
+                    {**PRIVACY_DATA_ENTRY, "NSPrivacyCollectedDataTypePurposes": []},
+                ]}), "missing valid purposes"),
+                (plistlib.dumps({"NSPrivacyAccessedAPITypes": {}}), "must be an array"),
+                (plistlib.dumps({"NSPrivacyAccessedAPITypes": [{}]}), "Malformed required-reason API category"),
+            ):
+                manifest.write_bytes(data)
+                with self.subTest(problem=problem), self.assertRaisesRegex(SystemExit, problem) as error:
+                    check(app)
+                self.assertIn(str(manifest.relative_to(app)), str(error.exception))
+
+            for reasons in ([], "", ["invalid"], ["ABCD.1", 1]):
+                manifest.write_bytes(plistlib.dumps({"NSPrivacyAccessedAPITypes": [
+                    {**PRIVACY_API_ENTRY, "NSPrivacyAccessedAPITypeReasons": reasons},
+                ]}, fmt=plistlib.FMT_BINARY))
+                with self.subTest(reasons=reasons), self.assertRaisesRegex(
+                    SystemExit, "Missing or malformed required-reason API codes"
+                ):
+                    check(app)
+
+    def test_ios_plaid_expected_link_uses_the_shared_config_and_approved_signing_team(self):
+        check = script["expected_ios_plaid_link"]
+        env = {"PATH": os.environ["PATH"], "EXPO_PUBLIC_MINTEA_SITE_URL": "https://app.example.com/"}
+        with patch.dict(os.environ, env, clear=True):
+            self.assertIsNone(check(TEAM))
+        with patch.dict(os.environ, {**env, "MINTEA_PLAID_IOS_TEAM_ID": TEAM}, clear=True):
+            self.assertEqual(check(TEAM), {
+                "teamId": TEAM, "origin": "https://app.example.com",
+                "associatedDomain": PLAID_DOMAIN, "redirectUri": PLAID_REDIRECT,
+            })
+            with self.assertRaisesRegex(SystemExit, "match the approved Apple signing team"):
+                check("ZZZZ123456")
+        for changes in (
+            {"MINTEA_PLAID_IOS_TEAM_ID": "abcd123456"},
+            {"EXPO_PUBLIC_MINTEA_SITE_URL": "https://mintea-seven.vercel.app"},
+            {"EXPO_PUBLIC_MINTEA_SITE_URL": "https://app.example.com:443"},
+            {"EXPO_PUBLIC_MINTEA_SITE_URL": ""},
+        ):
+            with (
+                self.subTest(changes=changes),
+                patch.dict(os.environ, {**env, "MINTEA_PLAID_IOS_TEAM_ID": TEAM, **changes}, clear=True),
+                self.assertRaisesRegex(SystemExit, "MINTEA_PLAID_IOS_TEAM_ID and approved EXPO_PUBLIC_MINTEA_SITE_URL"),
+            ):
+                check(TEAM)
+
+    def test_ios_plaid_requires_the_exact_public_expo_configuration(self):
+        check = script["check_ios_plaid_config"]
+        link = {"associatedDomain": PLAID_DOMAIN, "redirectUri": PLAID_REDIRECT}
+        config = {"ios": {"associatedDomains": [PLAID_DOMAIN]}, "extra": {"plaidIosLink": PLAID_REDIRECT}}
+        check(config, link)
+        check({"ios": {}, "extra": {"eas": {"projectId": "fixture"}}}, None)
+        for altered in (
+            {},
+            {**config, "ios": {"associatedDomains": [PLAID_DOMAIN, "applinks:other.example.com"]}},
+            {**config, "ios": {"associatedDomains": [PLAID_REDIRECT]}},
+            {**config, "extra": {"plaidIosLink": None}},
+            {**config, "extra": {"plaidIosLink": "https://other.example.com/link/ios"}},
+            {**config, "extra": {"plaidIosLink": "https://app.example.com/link/oauth"}},
+            {**config, "extra": {"plaidIosLink": PLAID_REDIRECT + "?oauth_state_id=fixture"}},
+        ):
+            with self.subTest(altered=altered), self.assertRaisesRegex(SystemExit, "approved iOS Plaid callback"):
+                check(altered, link)
+        for altered in (config, {"ios": {"associatedDomains": []}}, {"extra": {"plaidIosLink": None}}):
+            with self.subTest(altered=altered), self.assertRaisesRegex(SystemExit, "unexpectedly enables iOS Plaid"):
+                check(altered, None)
+        with self.assertRaisesRegex(SystemExit, "embedded iOS Expo configuration"):
+            check({"ios": None}, link)
+
+    def test_ios_plaid_requires_only_the_approved_signed_domain_on_the_main_app(self):
+        check = script["check_ios_entitlements"]
+        identity = {"application-identifier": f"{TEAM}.{IPHONE}", "com.apple.developer.team-identifier": TEAM}
+        check({**identity, ASSOCIATED_DOMAINS: [PLAID_DOMAIN]}, TEAM, IPHONE, False, plaid_domain=PLAID_DOMAIN)
+        with self.assertRaisesRegex(SystemExit, "exactly the approved Plaid Associated Domain"):
+            check(identity, TEAM, IPHONE, False, plaid_domain=PLAID_DOMAIN)
+        for domains in ([], [PLAID_DOMAIN, PLAID_DOMAIN], [PLAID_DOMAIN, "applinks:other.example.com"],
+                        ["applinks:*.example.com"], ["*"], [PLAID_DOMAIN + "?mode=developer"], PLAID_DOMAIN):
+            with self.subTest(domains=domains), self.assertRaisesRegex(SystemExit, "exactly the approved Plaid Associated Domain"):
+                check({**identity, ASSOCIATED_DOMAINS: domains}, TEAM, IPHONE, False, plaid_domain=PLAID_DOMAIN)
+        for identifier in (IPHONE, f"{IPHONE}.widgets"):
+            with self.subTest(identifier=identifier), self.assertRaisesRegex(SystemExit, "Unexpected Associated Domains"):
+                check({**identity, "application-identifier": f"{TEAM}.{identifier}", ASSOCIATED_DOMAINS: [PLAID_DOMAIN]},
+                      TEAM, identifier, False)
+
+    def test_ios_plaid_provisioning_profile_must_authorize_the_signed_domain(self):
+        check = script["check_profile"]
+        certificate = b"test-distribution-certificate"
+        profile = ios_profile()
+        with self.assertRaisesRegex(SystemExit, "must authorize the approved Plaid Associated Domain"):
+            check(profile, TEAM, IPHONE, False, certificate, plaid_domain=PLAID_DOMAIN)
+        for domains in ([PLAID_DOMAIN], ["*"], [PLAID_DOMAIN, "applinks:other.example.com"]):
+            with self.subTest(domains=domains):
+                authorized = {**profile, "Entitlements": {**profile["Entitlements"], ASSOCIATED_DOMAINS: domains}}
+                check(authorized, TEAM, IPHONE, False, certificate, plaid_domain=PLAID_DOMAIN)
+        for domains in ([], [None, PLAID_DOMAIN], ["applinks:other.example.com"], ["applinks:*.example.com"], "*"):
+            with self.subTest(domains=domains), self.assertRaisesRegex(SystemExit, "must authorize the approved Plaid Associated Domain"):
+                unauthorized = {**profile, "Entitlements": {**profile["Entitlements"], ASSOCIATED_DOMAINS: domains}}
+                check(unauthorized, TEAM, IPHONE, False, certificate, plaid_domain=PLAID_DOMAIN)
+        for identifier in (IPHONE, f"{IPHONE}.widgets"):
+            with self.subTest(identifier=identifier), self.assertRaisesRegex(SystemExit, "Unexpected Associated Domains"):
+                disabled = ios_profile(identifier)
+                disabled["Entitlements"][ASSOCIATED_DOMAINS] = ["*"]
+                check(disabled, TEAM, identifier, False, certificate)
+
+    def test_ios_app_checks_plaid_configuration_and_passes_expected_domain_only_to_main_product(self):
+        check = script["check_ios_app"]
+        with TemporaryDirectory() as directory:
+            app = Path(directory) / "Mintea.app"
+            widget = app / "PlugIns" / "MinteaWidget.appex"
+            widget.mkdir(parents=True)
+            constants = app / "EXConstants.bundle"
+            constants.mkdir()
+            config = constants / "app.config"
+            (app / "main.jsbundle").write_bytes(b"fixture")
+            (app / PRIVACY_MANIFEST).write_bytes(plistlib.dumps({"NSPrivacyAccessedAPITypes": [PRIVACY_API_ENTRY]}))
+            link = {"associatedDomain": PLAID_DOMAIN, "redirectUri": PLAID_REDIRECT}
+            config.write_text(json.dumps({"ios": {"associatedDomains": [PLAID_DOMAIN]}, "extra": {"plaidIosLink": PLAID_REDIRECT}}))
+            calls = []
+            with patch.dict(os.environ, {"MINTEA_IOS_TEAM_ID": TEAM}), patch.dict(check.__globals__, {
+                "expected_ios_plaid_link": lambda team: link,
+                "check_ios_product": lambda *args, **kwargs: calls.append((args, kwargs)),
+                "check_bundle": lambda *_: None,
+            }):
+                check(app, BUILD, "fixture-url", "fixture-key")
+                self.assertEqual(calls, [
+                    ((app, IPHONE, BUILD, TEAM), {"plaid_domain": PLAID_DOMAIN}),
+                    ((widget, f"{IPHONE}.widgets", BUILD, TEAM), {"widget": True}),
+                ])
+                config.write_text("{}")
+                with self.assertRaisesRegex(SystemExit, "approved iOS Plaid callback"):
+                    check(app, BUILD, "fixture-url", "fixture-key")
+                (app / PRIVACY_MANIFEST).unlink()
+                with self.assertRaisesRegex(SystemExit, "must contain a PrivacyInfo.xcprivacy manifest"):
+                    check(app, BUILD, "fixture-url", "fixture-key")
+
+    def test_ios_info_requires_supported_xcode_and_device_sdk_for_app_and_widget(self):
+        check = script["check_ios_info"]
+        for widget in (False, True):
+            bundle_info = ios_info(f"{IPHONE}.widgets" if widget else IPHONE, widget=widget)
+            for xcode, sdk in (("2600", "iphoneos26.0"), ("2700", "iphoneos27.0.1")):
+                check({**bundle_info, "DTXcode": xcode, "DTSDKName": sdk},
+                      bundle_info["CFBundleIdentifier"], BUILD, widget)
+            for changes, message in (
+                ({"DTXcode": "1640"}, "Xcode 26"),
+                ({"DTXcode": ""}, "Xcode 26"),
+                ({"DTSDKName": "iphoneos18.5"}, "iOS 26 device SDK"),
+                ({"DTSDKName": "iphonesimulator26.0"}, "iOS 26 device SDK"),
+                ({"DTSDKName": ""}, "iOS 26 device SDK"),
+            ):
+                with self.subTest(widget=widget, changes=changes), self.assertRaisesRegex(SystemExit, message):
+                    check({**bundle_info, **changes}, bundle_info["CFBundleIdentifier"], BUILD, widget)
+
+    def test_ios_linker_sdk_is_checked_for_every_executable_slice(self):
+        check = script["check_ios_executable"]
+        executable = Path("Mintea")
+        build = b"Load command 9\n      cmd LC_BUILD_VERSION\n platform IOS\n    minos 16.0\n      sdk 26.0\n"
+        for second_slice in (
+            build.replace(b"26.0", b"18.5"),
+            build.replace(b"platform IOS", b"platform IOSSIMULATOR"),
+            b"",
+        ):
+            outputs = iter([b"arm64 arm64e\n", build, second_slice])
+            with self.subTest(second_slice=second_slice), patch.dict(check.__globals__, {
+                "run": lambda *_: SimpleNamespace(stdout=next(outputs)),
+            }):
+                with self.assertRaisesRegex(SystemExit, "arm64e executable must use the iOS 26 device SDK"):
+                    check(executable)
+        outputs = iter([b"arm64 arm64e\n", build, build.replace(b"26.0", b"27.1")])
+        with patch.dict(check.__globals__, {"run": lambda *_: SimpleNamespace(stdout=next(outputs))}):
+            check(executable)
+
+    def test_ios_profile_rejects_adhoc_development_wrong_bundle_and_expiry(self):
+        check = script["check_profile"]
+        profile = ios_profile()
+        entitlements = profile["Entitlements"]
+        check(profile, TEAM, IPHONE, False, b"test-distribution-certificate")
+        for changes, message in (
+            ({"ProvisionedDevices": ["test-device"]}, "App Store provisioning"),
+            ({"ProvisionsAllDevices": True}, "App Store provisioning"),
+            ({"ExpirationDate": datetime.now(timezone.utc) - timedelta(days=1)}, "unexpired"),
+            ({"DeveloperCertificates": []}, "signing certificate"),
+            ({"Entitlements": {**entitlements, "get-task-allow": True}}, "App Store provisioning"),
+            ({"Entitlements": {**entitlements, "application-identifier": f"{TEAM}.other"}}, "match the bundle"),
+        ):
+            with self.subTest(changes=changes), self.assertRaisesRegex(SystemExit, message):
+                check({**profile, **changes}, TEAM, IPHONE, False, b"test-distribution-certificate")
+
+    def test_ipa_extractor_rejects_paths_outside_the_archive(self):
+        with TemporaryDirectory() as temp:
+            directory = Path(temp)
+            package = directory / "sample.ipa"
+            with ZipFile(package, "w") as ipa:
+                ipa.writestr("Payload/../../escape", "fixture")
+            with self.assertRaisesRegex(SystemExit, "Unsafe"):
+                script["extract_ipa"](package, directory)
+
+
+if __name__ == "__main__":
+    unittest.main()

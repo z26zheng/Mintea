@@ -1,0 +1,115 @@
+import { useRef, useState, type Ref } from 'react';
+import Constants from 'expo-constants';
+import { useRouter, type Href } from 'expo-router';
+import { Platform, Text, View, type GestureResponderEvent } from 'react-native';
+
+import { bankConnectionIntent, bankConnectionsHref, simplefinAccessLabel, simplefinImportHref } from '../lib/bankConnectionNavigation';
+import { useRouteModal } from '../lib/routeModal';
+import { allowsSimplefinActivity } from '../lib/simplefin';
+import { Button } from './ui';
+
+export type BankLinkAlternatives = { manualHref: Href; importCsv?: boolean };
+
+const detail = 'text-sm leading-5 text-ink-700 dark:text-ink-200';
+export const statementAccountGuidance = 'Choose the existing account that matches the statement and review the transactions. Add a manual account only if it’s missing.';
+
+export function SimplefinBankOption({ onPress, allowManagement = false, disabled, ref }: {
+  onPress: (event: GestureResponderEvent) => void;
+  allowManagement?: boolean;
+  disabled?: boolean;
+  ref?: Ref<View>;
+}) {
+  const allowsActivity = allowsSimplefinActivity(Platform.OS, Constants.expoConfig?.extra?.nativeSimplefin);
+  if (!allowsActivity && !allowManagement) return null;
+  const guidance = allowsActivity ? 'Requires an existing paid SimpleFIN Bridge subscription. Availability depends on your Mintea account.'
+    : 'Check or forget a saved SimpleFIN connection.';
+  return (
+    <View className="gap-1">
+      <Text className={detail}>{guidance}</Text>
+      <Button ref={ref} label={allowsActivity ? simplefinAccessLabel : 'Manage SimpleFIN connection'} accessibilityHint={guidance}
+        variant="ghost" disabled={disabled} onPress={onPress} />
+    </View>
+  );
+}
+
+export function PlaidConnectionSaving() {
+  return <Text accessibilityLiveRegion="polite" aria-live="polite" className={detail}>Saving your bank connection…</Text>;
+}
+
+export function PlaidStatementHelp() {
+  const [expanded, setExpanded] = useState(false);
+  const trigger = useRef<View>(null);
+  const open = useRouteModal();
+  return (
+    <View className="min-w-0 gap-2">
+      <Button ref={trigger} label="Can’t find your bank?" variant="ghost" className="self-start px-2"
+        expanded={expanded} onPress={() => setExpanded(!expanded)} />
+      {expanded ? (
+        <View className="gap-2 rounded-xl border border-ink-200 p-3 dark:border-ink-700">
+          <Text className={detail}>Download a CSV, OFX, QFX, QBO or CAMT.053 statement from your bank and import it for free.</Text>
+          <Text className={detail}>{statementAccountGuidance}</Text>
+          <Button label="Import a statement" variant="secondary"
+            onPress={(event) => open('/import', event.currentTarget, () => trigger.current)} />
+          <SimplefinBankOption
+            onPress={(event) => open(simplefinImportHref, event.currentTarget, () => trigger.current)} />
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+export function PlaidLinkFailure({ message, alternatives, reviewConnections, differentBank, showAlternativeActions = true, preferImport,
+  onImportStatement }: {
+  message: string; alternatives?: BankLinkAlternatives; reviewConnections?: boolean; differentBank?: boolean;
+  showAlternativeActions?: boolean; preferImport?: boolean;
+  onImportStatement?: (opener: unknown) => void;
+}) {
+  const open = useRouteModal();
+  const router = useRouter();
+  const heading = useRef<Text>(null);
+  const importAction = preferImport || alternatives?.importCsv || onImportStatement ? (
+    <View className="gap-2">
+      <Text className={detail}>File imports are free. {statementAccountGuidance}</Text>
+      <Button label="Import statements" variant={preferImport ? 'primary' : onImportStatement ? 'secondary' : 'ghost'}
+        onPress={(event) => {
+          if (onImportStatement) onImportStatement(event.currentTarget);
+          else open('/import', event.currentTarget, () => heading.current);
+        }} />
+    </View>
+  ) : null;
+  return (
+    <View className="mt-2 min-w-0 gap-3 rounded-2xl border border-ink-200 bg-ink-50 p-3 dark:border-ink-700 dark:bg-ink-950/60 sm:p-4">
+      <View accessibilityLiveRegion="polite" aria-live="polite" className="gap-1">
+        <Text ref={heading} tabIndex={-1} accessibilityRole="header" aria-level={3} className="font-semibold text-ink-950 dark:text-ink-50">
+          Bank connection needs attention
+        </Text>
+        <Text className={detail}>{message}</Text>
+      </View>
+      {reviewConnections ? (
+        <Button label="Review bank connections" variant="secondary" onPress={() => {
+          bankConnectionIntent.clear();
+          router.navigate(bankConnectionsHref);
+        }} />
+      ) : null}
+      {reviewConnections || alternatives ? (
+        <Text className={detail}>
+          {differentBank ? 'The earlier bank may still finish connecting. Use this attempt only for a different institution.'
+            : reviewConnections ? 'Check for a saved connection before adding or importing the same account.'
+            : 'You can continue without a bank connection.'}
+        </Text>
+      ) : null}
+      {!reviewConnections && showAlternativeActions ? (
+        <>
+          {preferImport ? importAction : null}
+          {alternatives ? <Button label="Add manual account" variant="secondary"
+            onPress={(event) => open(alternatives.manualHref, event.currentTarget, () => heading.current)} /> : null}
+          {preferImport && !alternatives ? <Button label="Record activity" variant="secondary"
+            onPress={(event) => open('/transaction/new', event.currentTarget, () => heading.current)} /> : null}
+          {!preferImport ? importAction : null}
+          {preferImport ? <SimplefinBankOption
+            onPress={(event) => open(simplefinImportHref, event.currentTarget, () => heading.current)} /> : null}
+        </>
+      ) : null}
+    </View>
+  );
+}

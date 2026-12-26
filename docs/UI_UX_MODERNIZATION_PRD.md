@@ -1,12 +1,503 @@
 # Mintea UI/UX Modernization PRD
 
-Status: P0–P2 substantially shipped in PR #16; landing follow-ons shipped in PRs #17–#19; remaining gaps tracked below
+December 2026 update for the development branch. The July release
+notes and original brief are retained for context.
 Owner: Product and frontend
-Last updated: July 30, 2026
+Design review updated December 25, 2026
 Target: Web, iOS, and Android
-Related: `PRODUCT_ROADMAP.md` (index; packages under `roadmap/`), `IMPLEMENTATION_PLAN.md`, `LANDING_PAGE_EVOLUTION_PLAN.md`
+Related documents include the [product roadmap](PRODUCT_ROADMAP.md),
+[implementation plan](IMPLEMENTATION_PLAN.md) and
+[landing page plan](LANDING_PAGE_EVOLUTION_PLAN.md).
 
-## Executive summary
+## December 2026 review
+
+### Small screens and large text
+
+- Make the first balance readable before asking for earlier balances.
+  On a short landscape screen, drop the redundant **Current total**
+  caption before reducing the space for the amount. Keep the recording
+  date or partial coverage alongside a dated balance. Show the full date
+  to screen readers when the visible date is abbreviated.
+- Preserve the sign, currency, thousands groups and cents at 200% text
+  size. Let a long negative amount wrap between digit groups. Keep all
+  five tab labels in order when navigation needs two rows.
+- Keep **Add** and **Actions** next to each other on narrow phones.
+  On Activity, group Refresh, Import and Select under Actions. Keep
+  Search and Filters usable at 200% text size. A short ledger should
+  end with the last entry. A long one should still page to its oldest
+  purchase.
+- At 200% text size, let transaction types and actions wrap between words.
+  Keep **Record** and **Save** reachable. In both the Add and Edit forms,
+  leave room for the full date beside a calendar button at least 44 pixels
+  wide and tall. Return keyboard focus to the button on Escape.
+- Keep Search and Profile within reach when a tablet's sidebar scrolls.
+  Page through full rows where they fit. Keep the focused destination
+  visible and return focus when an overlay closes.
+- On Bills, put the date range and due amount near the top. Let the
+  actions wrap at larger text sizes, including **Review bill requests**.
+  Keep the shortcut on the same control when a follow-up arrives.
+- On Activity, keep Search editable in landscape, leave room for the
+  first purchase and group entries under their posting dates. On Budget,
+  give a first-time reader a choice of a monthly cap or a category limit.
+  Keep a purchase draft intact when the phone rotates and the tools move.
+- Distinguish a first visit to Bills from a schedule with no payment in
+  the selected dates. Clear amounts and empty-state copy together when a
+  household changes or a refresh, offline device or new day invalidates
+  the schedule.
+
+See the [small-screen verification results](PRODUCT_REVIEW.md#daily-use-on-small-screens-december-25).
+
+### Home and connected accounts
+
+- With few observations, size the net worth card to its contents and
+  move cash flow up. Keep the full chart available when history grows.
+  On a wide Overview, let each column follow the heights of its own cards
+  while preserving the reading order.
+- When only linked accounts are available and no transactions have arrived,
+  explain the sync wait before offering **Import transactions**. Link
+  **Review removed accounts** directly to the recovery dialog and return
+  focus to the opener after Cancel.
+- Explain which balances could still show older amounts. If the hourly
+  limit blocks a retry, keep that warning visible without another immediate
+  retry button. Use the qualified date in Bank settings. Show card usage
+  percentages only with a verified observation and credit limit.
+- An account-specific statement handoff offers one matching destination.
+  Require selection and explicit confirmation. Avoid preselecting a
+  destination from general bank help or from a mismatched statement.
+
+### Account access and daily use
+
+- Show **Profile & sign out** on the compact shortcut beside Search
+  on a 320-pixel phone. Opening the shortcut leaves the session active.
+  With larger text, let the shortcuts move below the title and let Settings
+  and Help stack in More. Help searches for hiding or showing balances
+  should lead to Overview privacy. Keep Help beside Appearance in the
+  fixed desktop footer and return focus to Help on close.
+- Give the five phone tabs a labeled **Profile** entry. Keep it on Bills,
+  Plan, Alerts and Reports. Preserve access during setup, loading and errors.
+  On mobile web, announce **More** as the current section when the open page
+  is a child of More. Only the exact destination is the current page.
+- On every return to Profile, show the email above **Switch account** and
+  **Sign out**. Move focus to Switch account without scrolling the identity
+  out of view. Never show account details in a locked or unverified state.
+  Preserve the Activity query when returning from Profile through its
+  visible control or browser Back.
+- When the sidebar is too short to show every page, offer a visible
+  control to reach the links below and a way back to the top. Keep
+  Profile in place. Hide the extra control when every link fits. In a short
+  tablet window, prioritize Search, Home, Accounts, Activity and Budget.
+- Give fields a visible outline and a distinct focus ring. Keep at least
+  3:1 contrast against both the fill and adjacent surface in each theme.
+- Give the asset and liability figures room to show their cents. Move
+  the account and balance actions below the figures when the card is
+  narrow, including when the full sidebar replaces the tablet rail.
+- Keep the balance prominent on a phone. Put **Explore chart** and
+  **View accounts** below the preview. Tap to expand and leave vertical
+  scrolling and pinch zoom alone. A keyboard user can expand the same
+  chart, inspect posted and carried values, then collapse it.
+- Compare net income and spending on a common scale when both have
+  activity. When only one side has movement, show the two amounts and
+  entry count without a redundant full-width bar. Keep exact amounts
+  in text and let **View report** wrap before splitting a month name.
+  Preserve the same period and reporting currency when opening the report.
+- On a populated Overview, show recent activity beside net worth when
+  both cards have at least 352 pixels. Keep the same reading order as
+  the sidebar expands. Show cash flow and spending without an empty
+  band beneath a short goal or a long list of bills. Preserve custom
+  layouts, setup and the privacy view.
+- Place **Switch account** and **Sign out** with the current email. Keep
+  the review readable before confirmation and return keyboard focus on
+  Cancel or failure. Omit identifying information on a locked screen.
+- If a session check is slow, keep the workspace covered and offer an
+  exit. After a failed exit, offer **Retry account switch** or **Try
+  signing out again**. Keep the household hidden through reload and in
+  other tabs sharing this login when browser storage is available.
+- Preserve **Switch account** through a retry. When the user opens a
+  Family invitation during that interruption, carry it into the next
+  sign-in in memory and ask the invited person to review it.
+- On a synced goal, distinguish a pending entry from another receipt
+  for the same amount. If the balance changed, lead with **Check
+  contribution status**. Show the updated balance and preserve the
+  amount for review before enabling a new save.
+- If a new contribution matches an entry from the past 24 hours, show
+  the earlier time and amount. Require an explicit choice to record a
+  separate deposit. Pressing Enter twice in the amount field must leave
+  the recorded balance unchanged.
+- Keep the manual and CSV setup choices above the bank action when
+  linking cannot start. If linking may have succeeded, offer **Review
+  bank connections** before suggesting another way to add the account.
+- Keep the account picker open through a reading pause. Returning from
+  first-day setup should land on Overview when its original action disappears.
+- Keep the latest seven-day report action with its date range. Leave
+  prior-week figures and their retry action together.
+- Label **Add transaction** and **Weekly review** on phones. Keep visibility,
+  layout and refresh controls together. When text grows, describe the hidden
+  Weekly review action on **Tools** and keep it available by keyboard.
+  Give a transaction needing review the direct shortcut when present.
+  Show setup first for a new household. Keep the balance action above the
+  chart when eligible. Label accounts that still need today’s balance.
+- Use one confirmation when the reader corrects a just-recorded purchase.
+  Keep the direct link and the appropriate balance action. Give **Undo edit**
+  a visible button outline and retire it after use. Leave space for
+  Activity filters and results at enlarged text sizes.
+- On a narrow net worth card, wrap **Update balance** beside the chart
+  options and currency choice. Keep it available before the plot.
+- Keep an exit available while a read stalls. **Stop checking** preserves
+  the draft. Stopping a file check must prevent a late download or share.
+- Ask before removing a saved budget limit or resetting a transaction draft.
+  Make **Keep editing** and Escape work as soon as the confirmation opens.
+  Animate the transaction confirmation surface independently of keyboard
+  handling and honor reduced motion.
+
+See the [current WebKit checks](PRODUCT_REVIEW.md#daily-use-on-small-screens-december-25)
+and the [earlier session checks](PRODUCT_REVIEW.md#everyday-checks-december-24).
+
+### Findings from the second pass
+
+- **From a number to an answer.** Put the current and previous amounts
+  together for each metric. Selecting an outflow should reveal its
+  payments. A refund belongs with credits in a cash-movement chart and
+  reduces its category in net spending. Verify both views with one ledger.
+- **Reviewing duplicates.** Count affected schedules consistently across
+  Upcoming and Subscriptions. Show the accounts, dates and prices. Dismissing
+  a suggestion keeps every scheduled amount in the forecast. Offer Restore.
+- **Finding the right entry.** Expose a single page heading with sections
+  beneath it. Preserve the last four account digits and the full amount at
+  large text sizes. On web, Up and Down move from a search field into
+  available results. Enter or Space confirms a focused result.
+- **First visit.** Keep the same selected example across the homepage,
+  demo and browser Back. Focus the new heading and name only sign-in
+  options that are available on the current platform.
+
+- **First balance.** A single reading needs a clear next action. Explain
+  what adding an earlier balance enables. Once a range is available,
+  show one main amount with its source date, selection and change. Keep
+  the chart, account breakdown and transaction evidence in agreement.
+- **Inspecting a chart.** Keep the date and amount together. Arrow keys
+  and the Values list should reach the same observations. Preserve the
+  selection during refresh, cancel a touch when the reader starts scrolling
+  and return focus after clearing a selection.
+- **Page changes.** Expose one active main landmark. If a slow page finishes
+  loading after navigation, focus the destination only while the reader is
+  still waiting for it. After a dialog closes, prefer its opening control.
+  If saving removed that control, use the active page.
+- **Moving a ledger.** Put Import next to Add in Transactions. Keep the
+  source, destination, signs, optional categories and exact posting total
+  visible during review. Distinguish a duplicate-only file from an
+  unfinished import. A canceled file picker must preserve the prior work.
+- **Decision support.** Link a category preview to daily cash flow. Show
+  the minimum to keep, every affected date and a smaller cost when one
+  fits. Avoid suggesting that the user submitted a transaction or payment.
+- **Native layout.** Verify line breaks using the rendered app. A compact
+  Overview row that fit in the browser clipped the review count on Android.
+  Measure the available row width and stack controls as text size grows.
+  Reserve enough text width for **This week** when a late review count
+  adds a third action. At large type sizes, use two rows of Activity
+  filters for a Family household so **Assigned** stays on one line.
+- **State recovery.** Test a keyboard, a modal and an external shortcut
+  together. A suspended screen can miss a focus or keyboard event. On
+  return, restore the tab bar and recheck payment history before reporting
+  that an agenda is empty. Preserve the ability to retry.
+- **Bills and service desk.** Offer **Cancellation options** from eligible
+  expanded rows. Keep payment actions first and restore focus to the opener
+  or the surviving row. Return from concierge review to the provider or
+  request row. Use arrow navigation for quote choices and stack fields at
+  larger text sizes. Confirm provider outcomes explicitly. Concierge intake
+  starts disabled. [Assisted bills](ASSISTED_BILLS.md)
+- **Public support and deletion.** Keep Help, Privacy and the deletion request
+  accessible while signed out. Return from authentication to the private
+  deletion review, which requires explicit typed confirmation. Verify the live
+  URLs and publisher contact before submission. [Store submission](STORE_SUBMISSION.md)
+- **Credit and receipts.** Keep manual scores private with a separate
+  export. Label fictional report sessions and test transfers at the decision.
+  Review receipt prices on-device before saving split totals. Attach an
+  image through a separate action. [Credit center](CREDIT_CENTER.md) · [Android receipts](ANDROID_RECEIPTS.md)
+
+### Design principles
+
+Prioritize the first session, a useful weekly check-in and explicit consent
+before financial data becomes visible to Family. A reader should be able to
+try the product, add one balance or set a limit, and open the records behind
+each number. Keep access verification, focus return and failed reads in the
+design review. Check shared interactions on web before platform-specific
+verification. [Product and design review](PRODUCT_REVIEW.md)
+
+### Current design decisions
+
+- Let people practice on the signed-out web page. Categorize a sample
+  purchase, mark a bill paid or change a savings contribution and see the
+  result. The resettable preview uses the same fictional household.
+  Keep the original 30-day window while the reader browses dates. Show
+  the number and value of paid bills alongside the remaining amount.
+  Label each payment in text so the segmented meter is optional.
+  [Landing page plan](LANDING_PAGE_EVOLUTION_PLAN.md)
+- Offer manual entry and Plaid as distinct ways to add an account. Budget can
+  start with a monthly cap or category limit before any account exists.
+  A first statement can also start from Overview, Accounts or Transactions.
+  Keep the file through account setup and ask the reader to choose the
+  destination and check its currency before previewing.
+- Keep the active destination visible on desktop, collapse to a rail on
+  tablets and use five phone tabs with More for occasional tasks.
+- Give the dated balance visual priority. Pair its change with the same
+  interval as the chart. Provide exact values by keyboard and tapping.
+- Keep the budget and upcoming bills close to the trend. Link the review
+  count to the exact activity that needs attention. Keep the recovery path
+  visible when a user hides an account or transaction.
+- **Hide overview details** conceals amounts and identifying ledger text on
+  Overview while keeping summary context and navigation available. Account
+  access is enforced independently.
+- Use one primary action per decision, clear financial consequences before a
+  destructive action, and a retry after a failed read. Reserve empty states
+  for successful requests.
+
+The [homepage examples](LANDING_PAGE_EVOLUTION_PLAN.md) share one fictional
+household. A demonstration has a change the visitor can make and an amount
+they can check. The keyboard sequence goes through the feature selector,
+the active example and a link into that same part of the demo. Reserve
+the illustrated tour for three useful actions. Give sample and real data
+different destinations.
+
+### Financial decisions at phone width
+
+- In Bills, put each due date beside the amount and name. Keep the time
+  window visible when switching between a week and a month. Show optional
+  fees and promotions when they apply. Return advances through the terms.
+- In statement review, lead with the signed difference. Opening an entry
+  should preserve the search on return. Choosing a different period starts a
+  fresh search. Explain a currency mismatch before showing a total.
+- In Budget, label posted spending and limits in USD and link other currencies
+  to Reports for the selected period. Keep the personal savings calculation
+  separate from household limits. Explain what is left to set aside and what
+  cash would remain. On invalid input, keep focus on the relevant field.
+- In Ask Mintea, label the dates on each side of a comparison and give
+  each period its own supporting transactions. Never silently shorten a
+  requested period to fit the data.
+
+### Comparisons and first visits
+
+- Show monthly flexible room first. The amount per day includes today.
+  Compare it with the same plan before posted activity and disclose
+  reserves. A projected amount can differ from a bank balance.
+- The Overview bill total and its list cover the same 30 days, even at
+  year end. Keep currencies separate. Each row can open its calendar day.
+- Show recorded balances and eligible **Account return** in Investments
+  before positions exist. Setup actions belong to eligible owners. Show an
+  account or currency selector when the reader has choices.
+- On a goal card, pair the progress bar with the amount left and the next
+  useful action. Keep recurring setup collapsed until requested. A due
+  contribution should offer a review, with its original amount on retry.
+- When testing a purchase, consider every projected closing balance after
+  the selected date. Only offer a smaller cost or later date if the original
+  forecast meets the minimum and the change meets it throughout.
+
+### Recovery and large amounts
+
+A filled form protects an actual edit. Keep formatting-only changes clean
+and return focus to the control that launched a picker. Account detail
+groups the signed balance with Activity, History and Reconcile. Visibility
+and inclusion in net worth remain independent. The compact sharing control
+shows the current state and opens a review before any change. New manual
+accounts and properties start private. Choosing Family displays the current
+audience and requires confirmation that future members will also have access.
+[Family privacy and sharing](roadmap/P6-family-accounts.md#p61--family-sharing-and-account-privacy)
+
+When more than one currency is present, **All currencies** is optional.
+Keep the native balances on screen, identify the estimate and its currency,
+and expose the source and publication date. Currency search returns focus to
+the selector. A failed check must withhold the estimate. The bank and type
+groups must still use separate currencies.
+
+Recent currency comparisons separate the effect of moving a balance,
+the effect of a different exchange rate and the first available observation
+for an account. Show both publication dates and original amounts on request.
+Withhold a closing total if a current account has no reading by the end date.
+
+**Show more** should put the next keyboard action on the first newly revealed
+item. A refresh failure should retain any entries whose scope is still verified.
+Appearance, focus and selected state must survive ordinary layout changes.
+An off switch needs a visible outline or track in both themes.
+
+### Browser review and responsive behavior
+
+In the browser, the manual account type grid used three columns at wide
+width, two at 390px and one at 320px. It uses the available space inside the
+form and the effective text size. Browser checks confirmed the private default,
+named Family consent and removal of the sharing confirmation on switching back
+to **Only me**. Returning from a purchase in Overview’s Recent activity, Weekly
+review, the category picker or the tag picker restored focus to the opener.
+
+At default text size the six chart ranges fit in one row at 320px. Calendar
+controls allow keyboard navigation. The sample budget accepts Enter, and the
+preview restores focus after navigation.
+Account checks cover financial views temporarily while preserving active
+drafts for an unchanged viewer. A verified access change clears stale views.
+On web, the selected tab stays registered during the check. Returning to a
+deep link must preserve the browser address and the selected page together.
+At 320px the cap row and category toolbar each fit on a line with default
+text sizing. The monthly cap, category limit and weekly target use distinct
+forms. Escape restores focus to the originating control.
+See the [browser evidence](PRODUCT_REVIEW.md#verification-in-the-development-branch)
+for the dates, amounts and links used in the review.
+
+On a wide Overview, Cash flow follows Net worth in one column while
+Recent activity, Budget and Upcoming bills stack in the other. The columns
+respond to their own card heights while keeping the reading order. The layout
+uses available space inside navigation and honors the saved card order for
+custom layouts. See the [Overview layout checks](PRODUCT_REVIEW.md#daily-use-on-small-screens-december-25).
+Cash flow shows the posted entry count when the savings rate is
+unavailable. Changing theme or opening Accounts and returning preserves
+the chart style and date range. The [mobile plan](IOS_ANDROID_PLAN.md) tracks
+the native welcome, device lock, picker and share sheet checks.
+
+**What changed?** opens the balances behind the first and last chart
+dates. Separate a new balance from a change in an existing one. An account
+opens its source dates in History, with the actual recorded date for a
+carried balance. The loan view states amounts owed. In net worth, paying
+down that loan increases the total. **View values** shows twelve dated
+readings per page. Page Up and Page Down move through the plot itself.
+
+Investments and Family have direct workspace links on wide web layouts and
+open as sheets on native. On phones, More groups these destinations with
+occasional tasks. Opening a dialog must keep the previous page and its
+launcher available for the return trip.
+On web, track the launcher on the child pressable so Expo Router can still
+handle the link.
+
+The signed-in workspace has a page and task search. Open it with ⌘K or
+Ctrl+K, from the desktop rail, or from More. It lists existing destinations,
+including review, importing, export and Settings sections. The catalog
+contains no amounts, account identifiers or merchant names. The search
+opens the chosen screen for review. Escape returns focus to the launcher.
+Settings search supports the same arrow and Return interaction. Choosing
+a task such as Sign out or Appearance through the global search replaces
+a stale Settings query. Return lands on the current theme, the editable
+time zone or the session controls. An account action opens a confirmation
+with Escape returning to the exact button used to start it.
+
+Opening a Reports total reveals the posted entries behind the number.
+Chart selection and the period shown in the detail list share one state.
+In Budget, selecting a future expense opens its month with the schedule
+expanded. A funding check always uses today's household date. Changing
+the target or latest check during a correction requires another review.
+
+The Reports calendar keeps the selected view, date and totals ahead of the
+grid. Credits use a visible plus sign and a consistent color. Transaction
+drafts survive a cancelled return to a report. Validate browser Back,
+Forward, the editor’s Close button and Escape separately.
+
+Chrome’s accessibility tree exposed an unreported selection on the
+scenario controls. The web components now publish checked, pressed and
+expanded state alongside the native properties.
+
+Empty states now use the same icon library as the navigation. A quiet
+Reports period can lead to the last comparable range with posted entries.
+With no accounts, Reports directs the household to Accounts. A reader
+can also start a statement from Overview or Transactions.
+
+The calendar next to an editable date opens on the selected date or the
+household’s reporting day. Arrow keys move the cursor, Enter selects, and
+Escape closes the calendar before the enclosing form. Date limits disable
+out-of-range days. People who prefer typing can still enter `YYYY-MM-DD`.
+Overview and Transactions use a common category icon. A category still
+loading no longer makes an assigned purchase appear uncategorized.
+
+### First-screen findings
+
+On desktop, the original Overview placed its add and review actions on a
+separate line with a wide gap before the queue. They now sit beside the title
+at the same height as edit and refresh. On a phone the three actions use one
+row, with a full-width fallback for larger type. The 320px review exposed the
+clipped Weekly review action. Activating **This week** now opens that review
+and the separate count opens exactly the transactions needing attention.
+
+The change beside net worth gives one date range and a separate last-reading
+date when needed. At 375px and 390px the six period choices fit in one row
+with touch targets at least 44 points tall. At 1280px the income and spending
+bars share a scale, and the first recent purchase and next bill are visible
+without scrolling. Check that a net credit, income reversal or missing amount
+remains understandable without color.
+
+### Welcome and compact account forms
+
+The pre-release web Welcome page wraps its account links and sample net worth
+period buttons as space tightens. In ordinary sign-in and signup below 480 CSS
+pixels, the email and password fields lead and the configured provider action
+follows the primary button. The layout uses width, so a keyboard shrinking the
+available height keeps the control order. Large action labels can wrap, and the
+busy indicator can stop animating for reduced motion.
+
+Returning to the same Welcome history entry after a sample, sign-in, or signup
+visit restores focus to the initiating link when it still matches, including
+after a page remount. Check narrow and short screens, text enlargement,
+keyboard focus and assistive technology on the release build. [Pre-release checks](PRODUCT_REVIEW.md#first-use-and-account-comparison)
+
+### Account and activity density
+
+On a 320×600 viewport, the original summary and two rows of controls used
+the full height above navigation. Compact totals, a single-line allocation
+key for two groups and a counted Hidden control beside search now leave
+room for the first complete account. The accessible account name omits
+its decorative icon. A hidden match has a path to reveal it. Filtering
+changes list subtotals while net worth keeps every included balance.
+
+Activity keeps the search, active scope, filters and selection tools
+together. A day separates pending charges from posted entries and labels
+each currency. Choosing a tag and category can reveal an allocation.
+Searching by the same description without those filters returns the whole
+purchase. Both views must explain which amount the user is editing.
+
+### Form review
+
+At 320px, Return can move from a weekly amount into a review. Edit returns
+to the same amount. Escape restores the originating button. In the card
+planner, an amount outside the minimum and statement balance shows the
+allowed range and retains focus. A valid correction moves to the payment
+account. Bringing a field into view must keep the keyboard active.
+Native forms retain their platform’s scroll-to-dismiss behavior.
+
+In **Add manual account**, a valid balance moves to the selected privacy
+option. An invalid balance keeps focus and explains the allowed precision.
+In **Recently removed**, review counts line up with their labels. Focus moves
+to the review heading, back to the chosen removal or to the verified
+confirmation after restoration. A result links to the currently authorized
+account. Both pointer activation and Return must open the same editor.
+
+### Planning and charts
+
+The large introduction in Plan pushed the forecast below the fold. The
+current layout puts the tool selector beside the desktop title, moves
+storage details into the subtitle and makes the starting balance editable
+in place. At 1280px the chart and the first shortfall now fit in the
+initial view. At 375px the goal amount, contribution action and history
+control fit together. Explain an incomplete estimate beside its number.
+
+The Overview chart labels carried balances, marks the source dates and
+shows exact high and low amounts. Reports now includes a spending calendar.
+The calendar follows the active filters and currency. Weekly details show
+the charges and credits behind the net amount.
+
+### Interaction review
+
+| User task | Current direction | Keep checking |
+|---|---|---|
+| Check balances | A dated value and change lead Overview. Eight cards can be reordered, hidden and reset per reader. | Verify the earlier-balance action with multiple manual accounts. A shortcut must open the same month, currency and entries. |
+| Correct a charge | Show filters and selection controls. Review split totals and the rows affected by bulk edits. | Preserve typed values through a failed request. Make hidden activity and supported undo paths reachable. |
+| Plan spending | Show the tighter constraint first and the full monthly cap separately. Use the same labels and numbers in Budget and Overview. | Test a narrow screen with a long category, an irregular target, a refund and a negative result. |
+| Inspect cash flow | Put the report figures above the visualization. Expose each Sankey group through a labeled control and transaction list. | Verify small touch targets, incomplete periods, credit-only groups, deficits and neutral totals. |
+| Track a renewal | Keep due dates, paid dates and cancellation dates distinct. Let the user select a day or browse a list. | Test keyboard month changes, a missed bill and an unexpected post-cancellation debit. |
+| Manage access | Name the audience and records before inviting, sharing, exporting, disconnecting or deleting. | Recheck permissions after a tab resumes. Keep retry available without rendering cached financial data. |
+
+### Remaining usability checks
+
+Exercise the first week on a short phone, a tablet and a large monitor.
+Compare a solo household, a partner with fewer accounts and a member with
+only manual activity. Check focus order, text enlargement, reduced motion,
+both appearances and how much space a software keyboard leaves each editor.
+Verify that busy states preserve drafts and a switch of identity clears them.
+The desktop and phone browser observations above leave native keyboard,
+assistive technology and app-switcher behavior for platform verification.
+
+## Original executive summary
 
 Mintea now has enough real product depth that its interface should stop feeling
 like a well-organized engineering prototype and start feeling like a polished,
@@ -33,10 +524,11 @@ data model, new Plaid products, or new reporting calculations.
 
 ## Shipped implementation status — July 30, 2026
 
-The modernization is live in production. PR #16 shipped five signed-in-product
-passes, PRs #17 and #18 shipped the cinematic landing page and its Mintea brand
-story, and PR #19 separated the public landing route from the authenticated
-dashboard. Production currently serves the merged `main` commit `9b946d2`.
+This section records the July release. PR #16 shipped five signed-in-product
+passes, PRs #17 and #18 shipped the cinematic landing page and its Mintea
+brand story, and PR #19 separated the public landing route from the
+authenticated dashboard. Production then served the merged `main` commit
+`9b946d2`.
 
 | Area | Status | Production scope | Remaining scope |
 |---|---|---|---|
@@ -46,7 +538,7 @@ dashboard. Production currently serves the merged `main` commit `9b946d2`.
 | **P3 — Delight and refinement** | **Partially started** | Reduced-motion-aware reveals, responsive transitions, richer chart and picker feedback, and the cinematic public landing experience | Number-change motion; richer chart interpolation; reliable merchant/institution identity; optional desktop density; polished first-run experience |
 | **Landing evolution** | **Phase 1 shipped** | Distinctive campaign language, 3D financial universe, tea cues, three-step ritual, responsive metadata, authenticated landing CTAs, and a stable `/dashboard` route | Guided demo and recordings; verifiable customer/institution/privacy proof; deep product stories; conversion analytics; performance budgets and lazy mounting; reusable launch assets |
 
-The current production release is evidence-backed by 177 passing automated
+The July release was verified with 177 passing automated
 tests, a clean TypeScript workspace check, a successful Expo web export, and
 the successful `main` CI run for `9b946d2`. Browser verification covered the
 public landing page and authenticated dashboard in production, plus signed-out
@@ -490,8 +982,8 @@ Desktop:
 - reserve a footer region for profile, theme, sync state, and Settings;
 - allow the primary content canvas to expand independently of the sidebar;
 - keep page headers aligned across routes;
-- support a persistent contextual panel for transaction/account details at
-  large widths.
+- keep the source page in place when a detail dialog opens, and restore the
+  originating control on return.
 
 Mobile:
 
@@ -500,11 +992,10 @@ Mobile:
 - use a small top app bar only where a screen needs context or actions;
 - prevent content and snackbars from sitting behind the bottom bar.
 
-Information architecture should be reviewed after Reports stabilizes. A likely
-target is Dashboard, Accounts, Transactions, and Reports as primary destinations,
-with Settings under the profile entry. The first visual slice may preserve the
-existing destinations to avoid mixing a navigation migration into foundational
-styling.
+The phone bar keeps Home, Accounts, Activity, Budget and More. More gives
+access to Bills, Plan, Reports, Investments, Family and Settings. Wide web
+layouts list the destinations in the sidebar. Workspace search opens pages
+and tasks from fixed labels and omits account names and ledger values.
 
 ### Page header
 
@@ -605,21 +1096,19 @@ Notices must avoid exposing sensitive financial content on a locked device.
 
 ### Authentication and first-run
 
-- Replace emoji-first branding with the Mintea mark and wordmark.
-- Give desktop auth a balanced split composition or branded background detail
-  while keeping the form narrow and focused.
-- Maintain a simple single-column form on phone.
-- Animate sign-in/sign-up mode changes without moving entered values
-  unexpectedly.
-- Show password visibility and clear validation states.
-- Design confirmation-email, password-reset, offline, and configuration-missing
-  states as part of the same system.
-- Keep financial promises factual; do not imply bank-grade guarantees Mintea
-  has not independently established.
+- Keep sign-in and account creation focused on a single clear form. Preserve
+  entered values across ordinary layout changes, expose password visibility
+  and keep field errors next to the affected input.
+- Offer the same fictional household from the public web page and native
+  welcome. The native sample can return to its original sign-in or signup flow.
+- Give confirmation, password-reset, offline and configuration-missing states
+  a recovery action. Restore only supported destinations after sign-in.
+- After sign-in, offer an opening balance, bank linking or a spending limit.
+  Explain any account eligibility requirements at the point of action.
 
-### Dashboard
+### Overview
 
-The dashboard should answer three questions in order:
+Overview should answer three questions in order:
 
 1. Where do I stand?
 2. What changed?
@@ -631,8 +1120,8 @@ Requirements:
   range, and metric controls.
 - Preserve tabular digits and keep the primary amount on one line where
   possible; use a tested compact formatter only when space truly requires it.
-- Replace the current two equal summary cards with an adaptive stat grid that
-  can include cash, assets, debt, and cash flow without awkward wrapping.
+- Put the dated trend first with Budget and cash-flow summaries close by.
+  Keep the reader’s saved card order on phones.
 - Make review, sync, and duplicate-account alerts visually distinct by severity
   and actionability.
 - Give recent activity a stronger relationship to the transaction list.
@@ -659,12 +1148,12 @@ Requirements:
 - Animate hiding/showing zero-balance rows while preserving the scroll position.
 - Give duplicate-account and connection-health banners distinct semantics and
   visual treatments.
-- On desktop, support compact and comfortable density only after the default
-  layout is stable.
-- Group connect/add actions into one clear action menu or action card rather
-  than four equal buttons at the end of a long list.
+- Keep one stable default density. Group the connect and add actions clearly.
+- Show the opening balance’s contribution to net worth and keep sharing
+  independent of inclusion in net worth. Leave new accounts private until
+  Family access is explicitly reviewed.
 
-### Transactions
+### Activity
 
 Requirements:
 
@@ -682,8 +1171,8 @@ Requirements:
 - Give row hover, focus, pressed, and selected states separate treatments.
 - Keep amount alignment stable regardless of merchant-name length.
 - Show selection count and bulk actions in a sticky contextual toolbar.
-- Open detail in a desktop contextual panel and a mobile route/sheet while
-  preserving list position and filters.
+- Open detail in a dialog or sheet while preserving list position and filters.
+  Return focus to the row or control that opened it.
 - Animate edits back into the row so the user can see what changed.
 - Provide loading skeletons that match date headers and transaction rows.
 
@@ -693,7 +1182,7 @@ Requirements:
 
 - Elevate report summaries from plain tiles into a consistent metric-card
   system with period comparison.
-- Add a chart-ready presentation pattern even before every planned chart ships.
+- Keep the selected report interval, chart and supporting ledger rows aligned.
 - Use accessible chart colors and direct labels.
 - Keep drilldown visually obvious for interactive rows and absent for
   non-interactive group rows.
@@ -705,13 +1194,14 @@ Requirements:
 
 Requirements:
 
-- Desktop uses a bounded side panel or dialog; mobile uses a full-height sheet
-  or route with native-feeling navigation.
+- Desktop uses a bounded dialog. Mobile uses a sheet or route. Escape and Back
+  step through the active picker or discard review before closing the editor.
 - Header, amount, merchant/account identity, editable fields, and dangerous
   actions follow a consistent hierarchy.
 - Keep Save visible when a long form is dirty.
 - Indicate unsaved changes and confirm before discarding them.
-- Use inline pickers on desktop and searchable sheets on mobile.
+- Use anchored menus for desktop filters. Searchable editor pickers return
+  focus to the exact control that opened them.
 - Show mutation progress locally and preserve entered values on failure.
 - Move secondary metadata and rare actions into progressive disclosure.
 
@@ -855,9 +1345,10 @@ Every interactive primitive must define:
 
 Purpose: remove visible quality defects and create the system future slices use.
 
-Status: **Substantially shipped in PR #16.** The remaining P0 gates are the
-global notice/Undo system, visual-regression and automated accessibility
-harnesses, native smoke builds, and formal design-token documentation.
+The shared foundation shipped in July. The current release checks focus on
+320px layouts, large text, visible focus, contrast and layout changes.
+Visual-regression automation, accessibility automation and native checks
+remain open.
 
 Scope:
 
@@ -882,14 +1373,14 @@ Exit criteria:
 - keyboard focus is visible across primary navigation and shared controls;
 - no Expo starter identity remains in production.
 
-### P1 — Dashboard and transaction experience
+### P1 — Overview and Activity experience
 
 Purpose: apply the foundation to the highest-frequency financial workflows.
 
-Status: **Substantially shipped in PR #16.** The remaining P1 work is the
-persistent desktop detail panel, consistent optimistic save/Undo feedback,
-complete offline/partial/error states, and a final audit of list-context
-preservation across editing routes.
+The development branch uses Overview and Activity dialogs, with Undo for
+eligible reviewed actions. Prioritize the first transaction, weekly check-in
+and reliable recovery from failed or stale reads. Continue auditing list
+context and focus return across editing routes.
 
 Scope:
 
@@ -897,8 +1388,7 @@ Scope:
   sparse-history state;
 - transaction search/filter bar, active filters, mobile Filters summary,
   desktop density, row states, merchant/category badges, and bulk toolbar;
-- contextual detail panel on desktop and polished sheet/route transitions on
-  mobile;
+- bounded detail dialogs on desktop and sheet or route transitions on mobile;
 - optimistic edit feedback and Undo where safe;
 - skeleton, empty, partial, error, and offline states for both screens.
 
@@ -914,9 +1404,9 @@ Exit criteria:
 
 Purpose: make the remainder of the signed-in product feel like one system.
 
-Status: **Substantially shipped in PR #16.** The remaining P2 work is shared
-dirty-form/discard handling, consolidation of remaining one-off states, and the
-native and assistive-technology verification matrix.
+Shared discard protection and account consent review are part of the current
+experience. Verify retained drafts, changed access, and retry before expanding
+the native and assistive-technology matrix.
 
 Scope:
 
@@ -940,10 +1430,9 @@ Exit criteria:
 
 Purpose: add memorable polish only after the core system is stable.
 
-Status: **Partially started.** The signed-in application now has
-reduced-motion-aware reveals and more deliberate interaction feedback, while
-PRs #17 and #18 established the expressive motion and brand language for the
-public landing page. The candidate items below are not otherwise complete.
+The public page now leads with interactive product examples. Keep motion
+secondary to controls, labels and totals. The refinements below follow the
+first-session, access and recovery work.
 
 Candidate scope:
 
@@ -951,12 +1440,11 @@ Candidate scope:
 - refined chart interpolation and touch exploration;
 - merchant and institution identity enhancements;
 - optional compact density on desktop;
-- polished first-run illustration;
 - subtle seasonal or brand moments that never obscure financial content.
 
 P3 items ship individually only when they preserve accessibility and performance.
 
-## First implementation slice — release result
+## Historical first implementation slice
 
 The first slice was **P0 foundation plus the dashboard**. It had the highest
 visual leverage and exposed the hardest primitives: large money, responsive
@@ -991,13 +1479,13 @@ sparse-data states.
 
 ### Browser and device matrix
 
-| Surface     | Required configurations                                                  |
-| ----------- | ------------------------------------------------------------------------ |
-| Web phone   | 320×568 and 390×844                                                      |
-| Web tablet  | 768×1024 and 820×1180                                                    |
-| Web desktop | 1024×768 and 1440×900                                                    |
-| iOS         | Current supported iPhone size plus one small device                      |
-| Android     | Current supported Pixel size plus one mid-range physical/emulated device |
+| Surface | Required configurations |
+| --- | --- |
+| Web phone | 320×568 and 390×844. Check short height, wrapping, focus return and the one- to two-column account type grid. |
+| Web tablet | 768×1024 and 820×1180. Check the rail, three-column grid where it fits, and dialog size. |
+| Web desktop | 1024×768 and 1440×900. Check the sidebar, keyboard order and how the form adapts beside the net worth preview. |
+| iOS | Current supported iPhone size plus one small device. Check VoiceOver, keyboard insets, app lock and return with a modal open. |
+| Android | Current supported Pixel size plus one mid-range physical or emulated device. Check TalkBack, Back, keyboard insets and recents privacy. |
 
 Run each core flow in:
 
@@ -1024,8 +1512,14 @@ Run each core flow in:
 
 ### Critical flow checklist
 
-- sign in, sign up, confirmation, and reset;
-- switch dashboard metric/range/chart and inspect a point;
+- change a category, bill or contribution in the sample and reset it;
+- sign in, sign up, confirm and reset, including returning to a supported destination;
+- start Budget before adding an account, then record activity in the intended account;
+- choose an account type and currency, review net worth contribution and confirm
+  Family visibility with the current named audience;
+- switch the Overview metric, range or chart and inspect an exact reading;
+- open and close a recent purchase, Weekly review and category and tag pickers
+  using both keyboard and pointer, then confirm focus return;
 - refresh accounts and understand cooldown feedback;
 - hide/show zero-balance accounts;
 - review duplicate-account and connection-health banners;
@@ -1037,18 +1531,12 @@ Run each core flow in:
 
 ## Rollout
 
-- **Completed:** dogfooded all five signed-in passes against disposable,
-  production-shaped households.
-- **Completed:** merged the signed-in modernization through PR #16 and the
-  landing releases through PRs #17–#19.
-- **Completed:** deployed through Vercel's GitHub integration and verified the
-  public `/` and authenticated `/dashboard` routes in production.
-- **Not implemented:** frontend feature flags or cohort rollout. The release was
-  presentation-only and retained a code-level rollback path without coupling to
-  database migrations.
-- **Still required:** privacy-safe analytics, performance monitoring,
-  navigation-abandonment signals, visual regression, native smoke builds, and
-  continued responsive-bug monitoring.
+Exercise the current client with a solo reader, two members with different
+account access and a reader in a separate household. Verify that a membership
+change requires a fresh sharing review before saving, and rehearse client and
+schema compatibility. The browser results above cover development interactions.
+Track hosted, native and performance checks in the
+[product review](PRODUCT_REVIEW.md) and [release guide](RELEASE.md).
 
 ## Open decisions
 
@@ -1056,10 +1544,10 @@ Run each core flow in:
 |---|---|
 | Final mark/wordmark direction | **Resolved for this release:** the shipped mark and one-word “Mintea” lockup are the production identity |
 | Typeface | **Open:** retain the current system/serif pairing until native and web performance are evaluated |
-| Reports in primary navigation | **Open:** Reports remains reachable from Dashboard and Settings rather than becoming a fifth primary tab |
+| Reports in primary navigation | Reports is in the wide sidebar and in More on phones. |
 | Desktop compact/comfortable density | **Open:** ship one stable default before adding a preference |
 | Merchant and institution logos | **Open:** require reliable sourcing and monogram fallbacks |
-| Desktop detail presentation | **Open:** compare a persistent right panel at large widths with a centered tablet dialog |
+| Desktop detail presentation | Use bounded dialogs and prioritize reliable return to the source page. |
 
 Open decisions should be resolved with focused prototypes and the verification
 matrix above. They no longer block the shipped foundation or brand system.

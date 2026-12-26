@@ -7,7 +7,7 @@
   body,
   #root {
     min-height: 100%;
-    background: #f7f9f7;
+    background: #f5f7f6;
   }
 
   body {
@@ -22,7 +22,16 @@
   .dark,
   .dark body,
   .dark #root {
-    background: #0e1513;
+    background: #0d1411;
+  }
+
+  .dark {
+    color-scheme: dark;
+  }
+
+  :focus-visible {
+    outline: 2px solid #11ab70;
+    outline-offset: 3px;
   }
 
   ::selection {
@@ -35,6 +44,10 @@
     scrollbar-width: thin;
   }
 
+  .dark * {
+    scrollbar-color: #34453e transparent;
+  }
+
   @media (prefers-reduced-motion: reduce) {
     *,
     *::before,
@@ -42,5 +55,129 @@
       scroll-behavior: auto !important;
     }
   }
+}
+
+/* Keep dialog controls and keyboard dismissal active throughout entry. */
+@media (prefers-reduced-motion: no-preference) {
+  [data-ledger-dialog="surface"] {
+    animation: mintea-open-action 150ms ease-out;
+  }
+}
+
+@keyframes mintea-open-action {
+  from { opacity: 0.75; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* Indicate that the list continues without masking the keyboard focus ring. */
+[data-navigation-edge] {
+  scroll-padding-block: 16px;
+}
+
+[data-navigation-edge="start"]:not(:focus-within) {
+  mask-image: linear-gradient(#000 calc(100% - 20px), transparent);
+}
+
+[data-navigation-edge="middle"]:not(:focus-within) {
+  mask-image: linear-gradient(transparent, #000 16px, #000 calc(100% - 20px), transparent);
+}
+
+[data-navigation-edge="end"]:not(:focus-within) {
+  mask-image: linear-gradient(transparent, #000 16px);
+}
+
+/* Keep the same keyed card elements and reading order across layouts.
+   In the wide grid, only the cards produce boxes. Two-pixel tracks
+   let each column grow with its own cards. */
+@supports (display: grid) and (display: contents) {
+  #root [data-overview-grid] {
+    display: grid;
+    grid-template-columns: minmax(0, 1.65fr) minmax(352px, 1fr);
+    grid-auto-flow: row dense;
+    align-items: start;
+    row-gap: 0;
+  }
+
+  #root [data-overview-grid] [data-overview-card-group] { display: contents; }
+  #root [data-overview-grid][data-overview-fit] { grid-auto-rows: 2px; }
+  [data-overview-grid] [data-overview-card] {
+    grid-column: 1;
+    padding-block-end: 1.25rem;
+  }
+  [data-overview-grid][data-overview-fit] [data-overview-card] {
+    grid-row-end: span var(--overview-rows, 1);
+  }
+  [data-overview-grid] :is([data-overview-card="activity"], [data-overview-card="bills"], [data-overview-card="goal"]),
+  [data-overview-grid="default"] [data-overview-card="budget"] { grid-column: 2; }
+  [data-overview-grid="default"] :is([data-overview-card="spending"], [data-overview-card="goal"]) { padding-block-end: 0; }
+  [data-overview-grid="summary"] :is([data-overview-card="budget"], [data-overview-card="goal"]) { order: 1; }
+  [data-overview-grid="summary"] [data-overview-card="spending"] {
+    grid-column: 1 / -1;
+    order: 2;
+    padding-block-end: 0;
+  }
+}
+
+.mintea-recovery {
+  display: flex;
+  flex: 1;
+  align-items: safe center;
+  justify-content: center;
+  background: #f5f7f6;
+  color: #132c22;
+  min-height: 0;
+  padding: 24px;
+  overflow: auto;
+}
+
+.mintea-recovery > div {
+  max-width: 27rem;
+  display: grid;
+  gap: 16px;
+}
+
+.mintea-recovery h1 {
+  font-size: 1.65rem;
+  font-weight: 650;
+  letter-spacing: -0.04em;
+  line-height: 1.15;
+  margin: 0 0 10px;
+}
+
+.mintea-recovery p {
+  font-size: 1rem;
+  line-height: 1.55;
+  margin: 0;
+}
+
+.mintea-recovery-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.mintea-recovery-actions :is(button, a) {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 10px 18px;
+  border: 1px solid currentColor;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  text-decoration: none;
+  border-radius: 16px;
+  cursor: pointer;
+}
+
+.mintea-recovery-actions :is(button, a):first-child {
+  background: #007852;
+  border-color: transparent;
+  color: white;
+}
+
+.dark .mintea-recovery {
+  background: #0d1411;
+  color: #f1f9f6;
 }
 

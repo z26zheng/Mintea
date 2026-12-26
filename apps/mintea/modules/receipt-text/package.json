@@ -1,0 +1,6 @@
+{
+  "name": "mintea-receipt-text",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Local image text recognition for Mintea receipts"
+}

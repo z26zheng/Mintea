@@ -1,78 +1,419 @@
 import type { MinteaClient } from './client';
-import { unwrap } from './client';
-import type { MatchCandidate, ParsedRow } from '../domain/csvImport';
+import type { ImportPlan, ParsedRow } from '../domain/csvImport';
+import type { DateRange } from '../domain/dates';
+import type { AccountRow, AccountVisibility, Json } from '../types/database';
 
-/**
- * Existing transactions in the window a file covers, for duplicate matching.
- *
- * Only date and amount are fetched: those are what the match is on, and
- * pulling whole rows for a multi-year import would be wasteful.
- */
-export async function fetchImportMatchCandidates(
+type RequestSignal = Parameters<ReturnType<MinteaClient['rpc']>['abortSignal']>[0];
+
+export type CsvImportInput = {
+  accountId: string;
+  currency: string;
+  rows: ParsedRow[];
+  bankStatement?: {
+    format: 'simplefin' | 'ofx' | 'qfx' | 'camt' | 'apple-card';
+    readerId: string;
+    requestId: string;
+    previousRequestId?: string;
+    destination: Pick<AccountRow, 'name' | 'owner_user_id' | 'household_id' | 'visibility' | 'type' |
+      'is_manual' | 'plaid_item_id' | 'plaid_account_id'>;
+  };
+};
+
+export type CsvReviewedCategory = {
+  line: number;
+  categoryId: string;
+  name: string;
+  updatedAt: string;
+  groupId: string;
+  groupName: string;
+  groupType: 'income' | 'expense';
+};
+
+export type CsvImportApproval = {
+  approved: number[];
+  reviewedPossible: number[];
+  reviewedPending: number[];
+  overrides: number[];
+  categoryReview?: {
+    destination: Pick<AccountRow, 'name' | 'owner_user_id' | 'household_id' | 'visibility' | 'type'>;
+    assignments: CsvReviewedCategory[];
+  };
+};
+
+/** Preview and commit both use the account-scoped, atomic database matcher. */
+export async function prepareCsvImport(
   client: MinteaClient,
-  accountId: string,
-  range: { start: string; end: string },
-): Promise<MatchCandidate[]> {
-  const rows: MatchCandidate[] = [];
-  const PAGE = 1000;
+  input: CsvImportInput,
+  approval?: CsvImportApproval,
+  signal?: RequestSignal,
+): Promise<{ plan: ImportPlan; imported: number; changed: boolean; statementSaved?: boolean }> {
+  if (signal?.aborted) throw new Error('Import canceled.');
+  const statement = input.bankStatement;
+  const args = {
+    p_account_id: input.accountId,
+    p_currency: input.currency,
+    p_rows: input.rows.map((row) => ({
+      line: row.line,
+      date: row.date,
+      description: row.description,
+      amount_cents: row.amountCents,
+      hidden: row.hidden ?? false,
+      ...(row.originalDescription ? { original_description: row.originalDescription } : {}),
+      ...(statement?.format === 'apple-card' && row.transactionDate ? { transaction_date: row.transactionDate } : {}),
+      ...(statement?.format === 'apple-card' && row.transferCandidate ? { card_payment: true } : {}),
+    })),
+    ...(approval ? {
+      p_approved_lines: approval.approved,
+      p_reviewed_possible_lines: approval.reviewedPossible,
+      p_reviewed_pending_lines: approval.reviewedPending,
+      p_override_lines: approval.overrides,
+    } : {}),
+  };
+  const categoryReview = approval?.categoryReview;
+  if (statement && categoryReview?.assignments.length) throw new Error('Review transaction categories after importing the statement.');
+  const statementRpc = statement?.format === 'apple-card' ? 'import_reviewed_apple_card' : 'import_reviewed_bank_statement';
+  const request = statement ? client.rpc(statementRpc, {
+    ...args,
+    p_format: statement.format,
+    p_reader_id: statement.readerId,
+    p_request_id: statement.requestId,
+    ...(statement.previousRequestId ? { p_previous_request_id: statement.previousRequestId } : {}),
+    p_destination: {
+      name: statement.destination.name,
+      owner_user_id: statement.destination.owner_user_id,
+      household_id: statement.destination.household_id,
+      visibility: statement.destination.visibility,
+      type: statement.destination.type,
+      is_manual: statement.destination.is_manual,
+      plaid_item_id: statement.destination.plaid_item_id,
+      plaid_account_id: statement.destination.plaid_account_id,
+    },
+  }) : approval && categoryReview?.assignments.length
+    ? client.rpc('import_reviewed_csv_transactions_v4', {
+      ...args,
+      p_approved_lines: approval.approved,
+      p_reviewed_possible_lines: approval.reviewedPossible,
+      p_reviewed_pending_lines: approval.reviewedPending,
+      p_override_lines: approval.overrides,
+      p_category_review: {
+        destination: {
+          name: categoryReview.destination.name,
+          owner_user_id: categoryReview.destination.owner_user_id,
+          household_id: categoryReview.destination.household_id,
+          visibility: categoryReview.destination.visibility,
+          type: categoryReview.destination.type,
+        },
+        assignments: categoryReview.assignments.map((choice) => ({
+          line: choice.line, category_id: choice.categoryId, name: choice.name, updated_at: choice.updatedAt,
+          group_id: choice.groupId, group_name: choice.groupName, group_type: choice.groupType,
+        })),
+      },
+    })
+    : client.rpc('import_reviewed_csv_transactions_v3', args);
+  const { data, error } = await (signal ? request.abortSignal(signal) : request).single();
+  if (signal?.aborted) throw new Error('Import canceled.');
+  if (error) {
+    if (statement && ['PGRST202', '42883'].includes(error.code)) {
+      throw new Error('Reviewed statement imports are currently unavailable. Your import was not saved.');
+    }
+    if (categoryReview?.assignments.length && ['PGRST202', '42883'].includes(error.code)) {
+      throw new Error('Reviewed categories are currently unavailable. Your import was not saved.');
+    }
+    throw new Error(error.message);
+  }
+  const saved = 'statement_saved' in data ? data.statement_saved : undefined;
+  if (statement && (typeof saved !== 'boolean' || (approval && !data.preview_changed && !saved))) {
+    throw new Error('Could not confirm the statement receipt. Check Activity before continuing.');
+  }
+  const newLines = new Set(data.new_lines);
+  const exactLines = new Set(data.exact_match_lines);
+  const possibleLines = new Set(data.possible_match_lines);
+  const pendingLines = new Set(data.pending_match_lines);
+  const deadlines = data.pending_match_deadlines;
+  const pendingMatches = input.rows.filter(({ line }) => pendingLines.has(line)).map((row) => {
+    const retryAfter = deadlines && typeof deadlines === 'object' && !Array.isArray(deadlines)
+      ? deadlines[String(row.line)] : undefined;
+    return typeof retryAfter === 'string' ? { ...row, retryAfter } : row;
+  });
+  const rows = input.rows.map((row) => ({ ...row, duplicate: exactLines.has(row.line) }));
+  return {
+    plan: {
+      rows,
+      toImport: rows.filter((row) => newLines.has(row.line)),
+      duplicates: rows.filter((row) => exactLines.has(row.line)),
+      possibleMatches: rows.filter((row) => possibleLines.has(row.line)),
+      pendingMatches,
+    },
+    imported: data.inserted_count,
+    changed: data.preview_changed,
+    ...(statement && typeof saved === 'boolean' ? { statementSaved: saved } : {}),
+  };
+}
 
-  for (let offset = 0; ; offset += PAGE) {
-    const chunk = unwrap(
-      await client
-        .from('transactions')
-        .select('date,amount_cents')
-        .eq('account_id', accountId)
-        .is('deleted_at', null)
-        .gte('date', range.start)
-        .lte('date', range.end)
-        .range(offset, offset + PAGE - 1),
-    );
+const simplefinMatchPageSize = 500;
+const simplefinMatchLedgerLimit = 10_000;
+const simplefinMatchUnavailable = 'Could not check for matching transactions in other accounts. Review the import again.';
+const uuidPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 
-    rows.push(
-      ...chunk.map((row) => ({ date: row.date, amountCents: row.amount_cents })),
-    );
+type SimplefinMatchEntry = {
+  id: string;
+  account_id: string;
+  date: string;
+  amount_cents: string;
+  description: string;
+  original_description: string | null;
+};
 
-    if (chunk.length < PAGE) return rows;
+function checkSimplefinMatchAbort(signal?: RequestSignal) {
+  if (signal?.aborted) throw Object.assign(new Error('Read canceled.'), { name: 'AbortError' });
+}
+
+async function readSimplefinMatchViewer(client: MinteaClient, signal?: RequestSignal) {
+  checkSimplefinMatchAbort(signal);
+  if (!signal) return client.auth.getUser();
+  // The Auth SDK does not accept a signal for getUser. Stop waiting on
+  // cancellation and never use its late reply to start a ledger read.
+  let cancel!: () => void;
+  const canceled = new Promise<null>((resolve) => {
+    cancel = () => resolve(null);
+    signal.addEventListener('abort', cancel, { once: true });
+  });
+  try {
+    return await Promise.race([client.auth.getUser(), canceled]);
+  } finally {
+    signal.removeEventListener('abort', cancel);
   }
 }
 
-/**
- * Writes imported rows.
- *
- * Marked `needs_review` so an import lands in the same triage queue as a fresh
- * Plaid sync rather than quietly joining the reviewed history, and left
- * uncategorised so existing rules and the user decide rather than the file.
- */
-export async function importTransactions(
-  client: MinteaClient,
-  input: {
-    householdId: string;
-    accountId: string;
-    currency: string;
-    rows: ParsedRow[];
-  },
-): Promise<number> {
-  if (input.rows.length === 0) return 0;
+function isPostingDate(value: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value < '0001-01-01') return false;
+  const date = new Date(value + 'T00:00:00Z');
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
 
-  const payload = input.rows.map((row) => ({
-    household_id: input.householdId,
-    account_id: input.accountId,
-    date: row.date,
-    description: row.description,
-    original_description: row.description,
-    amount_cents: row.amountCents,
-    currency: input.currency,
-    needs_review: true,
-  }));
+function simplefinMatchKey(date: string, cents: string, description: string, original?: string | null) {
+  // Bridge previews mask long references before reaching the app. Use the
+  // same policy on ledger memos for possible matches without exposing digits.
+  const text = (original?.trim() || description).replace(/[\p{C}\p{Z}]/gu, ' ').trim()
+    .replace(/(?:\p{Nd}[ ./-]*){6,}\p{Nd}/gu, '••••')
+    .replace(/\s+/g, ' ').toLowerCase();
+  return text ? JSON.stringify([date, cents, text]) : null;
+}
 
-  for (let i = 0; i < payload.length; i += 500) {
-    unwrap(
-      await client
-        .from('transactions')
-        .insert(payload.slice(i, i + 500))
-        .select('id'),
-    );
+/** Compare posted occurrences in the reader's other bank and card accounts in memory. */
+export async function fetchSimplefinDestinationMatches(
+  client: MinteaClient, input: CsvImportInput, signal?: RequestSignal,
+): Promise<{ accountId: string; lines: number[] }[]> {
+  checkSimplefinMatchAbort(signal);
+  const { accountId, bankStatement, currency, rows } = input;
+  if (bankStatement?.format !== 'simplefin' || !rows.length) return [];
+  const { readerId, destination } = bankStatement;
+  const { household_id: householdId } = destination;
+  const bankTypes = ['depository', 'credit'] as const;
+  if (![accountId, readerId, householdId].every((value) => uuidPattern.test(value)) || !/^[A-Z]{3}$/.test(currency) ||
+      destination.owner_user_id !== readerId || !bankTypes.some((type) => type === destination.type) ||
+      !destination.is_manual || destination.plaid_item_id !== null || destination.plaid_account_id !== null) {
+    throw new Error(simplefinMatchUnavailable);
   }
 
-  return payload.length;
+  const inputLines = new Map<string, number[]>();
+  const seenLines = new Set<number>();
+  let firstDate = rows[0]!.date;
+  let lastDate = firstDate;
+  for (const { date, line, amountCents, description, originalDescription } of rows) {
+    if (!isPostingDate(date) || !Number.isSafeInteger(line) || line < 1 || seenLines.has(line) ||
+        !Number.isSafeInteger(amountCents)) throw new Error(simplefinMatchUnavailable);
+    const key = simplefinMatchKey(date, String(amountCents), description, originalDescription);
+    if (!key) throw new Error(simplefinMatchUnavailable);
+    seenLines.add(line);
+    const lines = inputLines.get(key) ?? [];
+    lines.push(line);
+    inputLines.set(key, lines);
+    if (date < firstDate) firstDate = date;
+    if (date > lastDate) lastDate = date;
+  }
+  for (const lines of inputLines.values()) lines.sort((a, b) => a - b);
+
+  async function verifyScope() {
+    const profile = client.from('profiles').select('household_id').eq('id', readerId).eq('household_id', householdId);
+    const account = client.from('accounts').select('id')
+      .eq('id', accountId).eq('household_id', householdId).eq('owner_user_id', readerId)
+      .eq('currency', currency).eq('type', destination.type).eq('is_manual', true).eq('is_hidden', false)
+      .is('deleted_at', null).is('merged_into_account_id', null).is('merged_at', null)
+      .is('plaid_item_id', null).is('plaid_account_id', null);
+    const [activeProfile, currentDestination] = await Promise.all([
+      (signal ? profile.abortSignal(signal) : profile).maybeSingle(),
+      (signal ? account.abortSignal(signal) : account).maybeSingle(),
+    ]);
+    checkSimplefinMatchAbort(signal);
+    if (activeProfile.error || activeProfile.data?.household_id !== householdId ||
+        currentDestination.error || currentDestination.data?.id !== accountId) throw new Error(simplefinMatchUnavailable);
+  }
+
+  const accountCounts = new Map<string, Map<string, number>>();
+  try {
+    // A caller-supplied reader ID cannot establish ownership of a Family account.
+    const viewer = await readSimplefinMatchViewer(client, signal);
+    checkSimplefinMatchAbort(signal);
+    if (!viewer || viewer.error || viewer.data.user?.id !== readerId) throw new Error(simplefinMatchUnavailable);
+    await verifyScope();
+
+    let cursor: string | undefined;
+    let readCount = 0;
+    let expectedCount: number | null = null;
+    for (;;) {
+      checkSimplefinMatchAbort(signal);
+      // Apply the ownership and live-account constraints to every RLS-scoped page.
+      // Query parameters contain only ledger scope and the validated posting-day span.
+      let query = client.from('transactions')
+        .select('id,account_id,date,amount_cents::text,description,original_description,account:accounts!transactions_account_id_fkey!inner()',
+          cursor ? undefined : { count: 'exact' })
+        .eq('household_id', householdId).eq('currency', currency).neq('account_id', accountId)
+        .eq('account.household_id', householdId).eq('account.owner_user_id', readerId).eq('account.currency', currency)
+        .in('account.type', bankTypes).eq('account.is_hidden', false)
+        .is('account.deleted_at', null).is('account.merged_into_account_id', null).is('account.merged_at', null)
+        .eq('is_pending', false).is('deleted_at', null).is('parent_id', null)
+        .gte('date', firstDate).lte('date', lastDate).order('id').limit(simplefinMatchPageSize);
+      if (cursor) query = query.gt('id', cursor);
+      const { data, error, count } = await (signal ? query.abortSignal(signal) : query)
+        .overrideTypes<SimplefinMatchEntry[], { merge: false }>();
+      checkSimplefinMatchAbort(signal);
+      if (error || !Array.isArray(data) || data.length > simplefinMatchPageSize) throw new Error(simplefinMatchUnavailable);
+      if (!cursor) {
+        if (count === null || !Number.isSafeInteger(count) || count < 0 || count > simplefinMatchLedgerLimit) {
+          throw new Error(simplefinMatchUnavailable);
+        }
+        expectedCount = count;
+      }
+      readCount += data.length;
+      if (expectedCount === null || readCount > expectedCount) throw new Error(simplefinMatchUnavailable);
+      if (!data.length) {
+        if (readCount !== expectedCount) throw new Error(simplefinMatchUnavailable);
+        break;
+      }
+      for (const entry of data) {
+        if (!entry || !uuidPattern.test(entry.id) || (cursor && entry.id <= cursor) ||
+            !uuidPattern.test(entry.account_id) || entry.account_id === accountId || !isPostingDate(entry.date) ||
+            entry.date < firstDate || entry.date > lastDate ||
+            typeof entry.amount_cents !== 'string' || !/^-?\d+$/.test(entry.amount_cents) ||
+            typeof entry.description !== 'string' || (entry.original_description !== null && typeof entry.original_description !== 'string')) {
+          throw new Error(simplefinMatchUnavailable);
+        }
+        cursor = entry.id;
+        const key = simplefinMatchKey(entry.date, entry.amount_cents, entry.description, entry.original_description);
+        if (!key || !inputLines.has(key)) continue;
+        const counts = accountCounts.get(entry.account_id) ?? new Map<string, number>();
+        counts.set(key, (counts.get(key) ?? 0) + 1);
+        accountCounts.set(entry.account_id, counts);
+      }
+    }
+    await verifyScope();
+  } catch {
+    checkSimplefinMatchAbort(signal);
+    // A backend error can include field values or the query. Keep them private.
+    throw new Error(simplefinMatchUnavailable);
+  }
+
+  return [...accountCounts.keys()].sort().map((accountId) => {
+    const lines = [...accountCounts.get(accountId)!].flatMap(([key, count]) => inputLines.get(key)!.slice(0, count));
+    return { accountId, lines: lines.sort((a, b) => a - b) };
+  });
+}
+
+export type CsvOverlapEntry = {
+  id: string;
+  updated_at: string;
+  created_at: string;
+  date: string;
+  authorized_date: string | null;
+  description: string;
+  original_description: string | null;
+  category: string | null;
+  source: 'bank' | 'manual' | 'other';
+  amount_cents: number;
+  currency: string;
+  has_note: boolean;
+  tag_count: number;
+  audience_stamp: string;
+};
+
+export type CsvPurchaseOverlap = {
+  evidence: 'same-date' | 'authorization-date' | 'nearby-bank-posting' | 'card-payment';
+  entries: [CsvOverlapEntry, CsvOverlapEntry];
+  accountVisibility: AccountVisibility;
+};
+
+function isOverlapEntry(value: Json | undefined): value is CsvOverlapEntry {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  return typeof value.id === 'string' && uuidPattern.test(value.id)
+    && typeof value.updated_at === 'string' && Number.isFinite(Date.parse(value.updated_at))
+    && typeof value.created_at === 'string' && isPostingDate(value.created_at.slice(0, 10)) && Number.isFinite(Date.parse(value.created_at))
+    && typeof value.date === 'string' && isPostingDate(value.date) && typeof value.description === 'string'
+    && typeof value.currency === 'string' && /^[A-Z]{3}$/.test(value.currency)
+    && (value.authorized_date === null || (typeof value.authorized_date === 'string' && isPostingDate(value.authorized_date)))
+    && (value.original_description === null || typeof value.original_description === 'string')
+    && (value.category === null || typeof value.category === 'string')
+    && (value.source === 'bank' || value.source === 'manual' || value.source === 'other')
+    && typeof value.amount_cents === 'number' && Number.isSafeInteger(value.amount_cents)
+    && typeof value.has_note === 'boolean' && typeof value.tag_count === 'number' && Number.isSafeInteger(value.tag_count)
+    && value.tag_count >= 0 && typeof value.audience_stamp === 'string' && /^[a-f0-9]{64}$/.test(value.audience_stamp);
+}
+
+function overlapEvidenceMatches(evidence: CsvPurchaseOverlap['evidence'], first: CsvOverlapEntry, second: CsvOverlapEntry, range: DateRange) {
+  if (first.id === second.id || first.currency !== second.currency || first.amount_cents !== second.amount_cents ||
+      first.amount_cents === 0 || (first.source === 'bank' && second.source === 'bank')) return false;
+  const bank = first.source === 'bank' ? first : second.source === 'bank' ? second : null;
+  const other = bank === first ? second : first;
+  const positive = first.amount_cents > 0;
+  const dates = [first.date, second.date, bank?.authorized_date];
+  if (!dates.some((date) => date && date >= range.start && date <= range.end)) return false;
+  if (positive && (!bank || [first.date, second.date, first.authorized_date, second.authorized_date]
+    .some((date) => date && date < '1900-01-01'))) return false;
+  const differences = Math.abs(Date.parse(first.date) - Date.parse(second.date)) / 86_400_000;
+  const authorizationMatches = bank?.authorized_date === other.date;
+  switch (evidence) {
+    case 'same-date': return differences === 0;
+    case 'authorization-date': return authorizationMatches;
+    case 'nearby-bank-posting': return !!bank && differences <= 7;
+    case 'card-payment': return positive && !!bank && (differences <= 1 || authorizationMatches);
+  }
+}
+
+export async function fetchCsvPurchaseOverlaps(client: MinteaClient, accountId: string, range: DateRange, signal?: RequestSignal) {
+  const request = client.rpc('read_csv_transaction_overlaps', { p_account_id: accountId, p_start: range.start, p_end: range.end });
+  const { data, error } = await (signal ? request.abortSignal(signal) : request);
+  if (error) throw error;
+  if (!Array.isArray(data)) throw new Error('Could not verify the overlap evidence.');
+  const pairs = data.map((row): CsvPurchaseOverlap => {
+    const { evidence, entries, account_visibility: accountVisibility } = row ?? {};
+    if ((accountVisibility !== 'private' && accountVisibility !== 'family') ||
+      (evidence !== 'same-date' && evidence !== 'authorization-date' && evidence !== 'nearby-bank-posting' && evidence !== 'card-payment') ||
+      !Array.isArray(entries) || entries.length !== 2 || !isOverlapEntry(entries[0]) || !isOverlapEntry(entries[1]) ||
+      !overlapEvidenceMatches(evidence, entries[0], entries[1], range)) {
+      throw new Error('Could not verify the overlap evidence.');
+    }
+    return { evidence, entries: [entries[0], entries[1]], accountVisibility };
+  });
+  if (pairs.some((pair) => pair.accountVisibility !== pairs[0]?.accountVisibility)) {
+    throw new Error('Could not verify the overlap evidence.');
+  }
+  return { pairs: pairs.slice(0, 50), limited: pairs.length > 50 };
+}
+
+export async function hideCsvPurchaseOverlap(
+  client: MinteaClient, accountId: string, range: DateRange, keep: CsvOverlapEntry, extra: CsvOverlapEntry, accountVisibility: AccountVisibility,
+) {
+  if ((accountVisibility !== 'private' && accountVisibility !== 'family') ||
+      !isOverlapEntry(extra) || !isOverlapEntry(keep) || extra.source === 'bank' || (extra.amount_cents > 0 && keep.source !== 'bank') ||
+      keep.id === extra.id || keep.amount_cents !== extra.amount_cents || keep.currency !== extra.currency) {
+    throw new Error('Could not verify the entry to hide. Check the overlap again.');
+  }
+  const { data, error } = await client.rpc('hide_reviewed_csv_transaction_overlap', {
+    p_account_id: accountId, p_start: range.start, p_end: range.end,
+    p_keep_id: keep.id, p_keep_updated_at: keep.updated_at, p_extra_id: extra.id, p_extra_updated_at: extra.updated_at,
+    p_expected_account_visibility: accountVisibility, p_expected_audience_stamp: extra.audience_stamp,
+  });
+  if (error) throw error;
+  if (typeof data !== 'string' || !uuidPattern.test(data)) throw new Error('Could not verify the overlap update.');
+  return data;
 }
