@@ -487,9 +487,10 @@ the encryption key. Verify the hosted recovery point separately.
    one fewer recorded deposit, unchanged decision rows and the same next
    due date. The activity must retain both entries and the duplicate
    check must find the first. Verify that deposits made before this
-   migration stay ineligible for planned Undo. Restore a reader that
-   includes reversed amounts and check that the release guard rejects
-   it before publishing an incorrect budget total.
+   migration stay ineligible for planned Undo. Run the reader drift check
+   **only in a disposable local database**. Inside a transaction, substitute
+   a reader that includes reversed amounts, verify the guard rejects it,
+   then roll back. Keep the verified reader on the release target.
    After `20261226075000`, apply the
    [final charge lookup](../supabase/migrations/20261226083000_read_final_bill_charge.sql).
    Verify a missing result, a committed bill after a lost reply, a duplicate
@@ -756,9 +757,11 @@ The check reads the pages anonymously on `mintea-ai.app` and
 `mintea-seven.vercel.app`. Each page must serve the selected revision directly.
 Sign-in, recovery, Family and bank return paths require `Cache-Control: no-store`
 and `Referrer-Policy: no-referrer`. The probe requests Home with each of
-`code`, `error`, `error_code` and `error_description` separately. It uses
-fictional query values, verifies each response against the Home entry
-and checks the same privacy headers. The standalone command checks the
+`code`, `error`, `error_code`, `error_description`, `access_token`, `refresh_token`,
+`provider_token` and `provider_refresh_token` separately. It uses fictional query values
+and checks the same privacy headers. Without a build manifest, each return
+must match the public metadata and fallback content at the bare Home URL
+on that host. The standalone command checks the
 scripts against their declared integrity values and confirms the stylesheets load.
 CI also compares the script and stylesheet paths, full file digests and
 public page content with the verified build. If
@@ -1426,8 +1429,7 @@ The `store-site` check probes account callback, recovery and email-change
 URLs using fixed fictional parameters. With `--revision` it checks the
 active app scripts on every page, including legacy returns. The combined
 store submission command always supplies the approved revision. It also checks each legacy Home
-query marker (`code`, `error`, `error_code`, and `error_description`)
-independently. Ordinary Home requests keep their existing policy.
+query marker independently, including access, refresh and provider tokens. Ordinary Home requests keep their existing policy.
 For `https://mintea-ai.app`, the check probes account returns on both the
 configured site and `https://mintea-seven.vercel.app`. Both hosts must serve
 the return pages directly with the privacy headers and usable app assets

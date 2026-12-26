@@ -33,7 +33,12 @@ const returns = ['/sign-in', '/verify-mfa', '/auth/callback', '/reset-password',
   '/family/accept', '/link/oauth', '/link/ios'];
 const pages = [...Object.keys(publicRoutes), ...returns, '/security/delete-account'];
 const homeReturns = ['/?code=mintea-static-check', '/?error=access_denied', '/?error_code=otp_expired',
-  '/?error_description=mintea-static-check'];
+  '/?error_description=mintea-static-check',
+  '/?access_token=mintea-static-check',
+  '/?refresh_token=mintea-static-check',
+  '/?provider_token=mintea-static-check',
+  '/?provider_refresh_token=mintea-static-check',
+];
 
 function pageDocument(path, template = stamped, contact = false) {
   const resource = publicRoutes[path];
@@ -218,6 +223,28 @@ test('legacy Home return queries on both hosts retain private headers and the ve
       const path = new URL(url).pathname;
       return html(pageDocument(path, stamped, url === origin + homeReturns[0]));
     }, { manifest }), /does not match the verified public page content/);
+  }
+});
+
+test('standalone revision checks compare legacy returns with bare Home on the same host', async () => {
+  for (const changedHost of origins) {
+    for (const changedPath of homeReturns) {
+      const serve = (change) => async (url) => {
+        if (url.endsWith(entryPath)) return javascript(entry);
+        if (url.endsWith(stylesheetPath)) return stylesheet();
+        const { origin, pathname } = new URL(url);
+        // Host-specific contact text is allowed in a check without a build manifest.
+        const contact = (origin === origins[1]) !== (change && url === changedHost + changedPath);
+        return html(pageDocument(pathname, stamped, contact));
+      };
+      await assert.rejects(checkPublishedWebRevision(revision, serve(true)), (error) => {
+        assert.match(error.message, /does not match the public Home page/);
+        assert.ok(error.message.includes(new URL(changedHost).host));
+        assert.doesNotMatch(error.message, /mintea-static-check|access_denied|otp_expired|@/);
+        return true;
+      });
+      if (changedPath === homeReturns[0]) await checkPublishedWebRevision(revision, serve(false));
+    }
   }
 });
 

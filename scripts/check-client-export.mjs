@@ -58,6 +58,10 @@ const legacyHomeReturns = [
   '/?error=access_denied',
   '/?error_code=otp_expired',
   '/?error_description=mintea-static-check',
+  '/?access_token=mintea-static-check',
+  '/?refresh_token=mintea-static-check',
+  '/?provider_token=mintea-static-check',
+  '/?provider_refresh_token=mintea-static-check',
 ];
 const publishedReturns = authDestinations.flatMap((path) => {
   const joiner = path.includes('?') ? '&' : '?';
@@ -694,6 +698,7 @@ export async function checkPublishedWebRevision(revision, request = fetch, { man
   }
   const signal = AbortSignal.timeout(20_000);
   await Promise.all([canonicalMinteaOrigin, legacyMinteaOrigin].map(async (origin) => {
+    const homePages = new Map();
     const byPage = await Promise.all(promotionPages.map(async ({ path, route, privateReturn }) => {
       const pageUrl = new URL(path, origin);
       const pageKey = pageUrl.pathname;
@@ -709,6 +714,7 @@ export async function checkPublishedWebRevision(revision, request = fetch, { man
       }
       if (route) {
         const fingerprint = publicPageFingerprint(html, route, page);
+        if (!manifest && route === 'home') homePages.set(path, fingerprint);
         if (manifest && fingerprint !== manifest.publicPages?.[pageKey]) {
           throw new Error(`The published ${page} page does not match the verified public page content.`);
         }
@@ -727,6 +733,16 @@ export async function checkPublishedWebRevision(revision, request = fetch, { man
       });
       return [...scripts, ...verifiedStyles];
     }));
+    if (!manifest) {
+      const home = homePages.get('/');
+      for (const path of legacyHomeReturns) {
+        if (!home || homePages.get(path) !== home) {
+          const url = new URL(path, origin);
+          const key = url.searchParams.keys().next().value;
+          throw new Error(`The published ${url.host}/ (${key}) return does not match the public Home page.`);
+        }
+      }
+    }
     const entries = distinctPublishedAssets(byPage.flat(), new URL(origin).host + ' web client');
     const budgets = { script: { remaining: maximumEntryBytes }, style: { remaining: maximumEntryBytes } };
     await Promise.all(entries.map((entry) => checkPublishedAsset(entry, request, signal, budgets[entry.kind])));

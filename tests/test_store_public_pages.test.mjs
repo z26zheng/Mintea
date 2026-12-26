@@ -61,6 +61,10 @@ const returns = destinations.flatMap((path) => [
   '/?error=access_denied',
   '/?error_code=otp_expired',
   '/?error_description=mintea-static-check',
+  '/?access_token=mintea-static-check',
+  '/?refresh_token=mintea-static-check',
+  '/?provider_token=mintea-static-check',
+  '/?provider_refresh_token=mintea-static-check',
   ...actionDestinations,
 ]);
 const pageTitles = {
@@ -295,6 +299,8 @@ test('rejects unusable legacy return pages and assets with only the expected hos
     ['/?error=access_denied', () => Response.json({ error: 'sensitive-fixture' }), /HTTP 200 HTML/],
     ['/?error_code=otp_expired', () => html(legacyShell, { 'cache-control': 'public, max-age=60' }), /Cache-Control no-store/],
     ['/?error_description=mintea-static-check', () => html(legacyShell, { 'referrer-policy': 'origin' }), /Referrer-Policy no-referrer/],
+    ['/?access_token=mintea-static-check', () => html(legacyShell, { 'referrer-policy': 'same-origin' }), /Referrer-Policy no-referrer/],
+    ['/?refresh_token=mintea-static-check', () => html(legacyShell, { 'cache-control': 'private' }), /Cache-Control no-store/],
     [returns[0], () => html(legacyShell, { 'content-security-policy': "script-src 'none'; report-uri /sensitive-fixture" }), /Content-Security-Policy/],
     [returns[3], () => html(legacyShell.replace('id="root"', 'id="missing"')), /web app root/],
     [returns[6], () => html(legacyShell.replace('<script ', '<script nomodule ')), /web app script and stylesheet/],
