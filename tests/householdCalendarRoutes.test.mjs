@@ -422,10 +422,10 @@ test('Plan keeps the offline Local workspace separate from unverified Synced and
   assert.notEqual(view.limitControls.get('local goals')?.active, true);
 });
 
-test('Plan requires confirmation before turning off device storage for local goals and kept scenarios', () => {
+test('Plan opened from deletion review requires confirmation before turning off device saving', () => {
   const view = screen('plan', {}, 'ios');
   view.setWidth(320);
-  view.setParams({ section: 'goals', goalLocation: 'local' });
+  view.setParams({ section: 'goals', goalLocation: 'local', fromDeletionReview: '1' });
   const verified = { isSuccess: true, data: reader };
   const localGoal = { id: 'local', name: 'Emergency fund' };
   const saved = { remember: true, goals: [localGoal], scenarios: [{ id: 'scenario' }] };

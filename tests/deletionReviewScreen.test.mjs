@@ -45,6 +45,7 @@ function deletionScreen({ resume, initial = preview, platform = 'web', profile =
   const replies = [];
   const profileReads = [];
   const cleanupMarkerReads = [];
+  let focused = true;
   let sessionScope = {};
   let session = { user: { id: 'reader', email: 'test@example.test' }, access_token: 'first-login' };
   let stored = session;
@@ -100,7 +101,7 @@ function deletionScreen({ resume, initial = preview, platform = 'web', profile =
     'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
     'react-native': { Platform: { OS: platform }, ScrollView: 'ScrollView', Text: 'Text', View: 'View' },
     'expo-router': {
-      useIsFocused: () => true, useLocalSearchParams: () => ({ resume }),
+      useIsFocused: () => focused, useLocalSearchParams: () => ({ resume }),
       useRouter: () => ({ replace: (location) => finishes.push(['replace', location]), push: (location) => destinations.push(location) }),
     },
     '@tanstack/react-query': {
@@ -178,6 +179,7 @@ function deletionScreen({ resume, initial = preview, platform = 'web', profile =
   return {
     cache, requests, finishes, replies, destinations, routeOpeners, profileReads, cleanupMarkers, cleanupMarkerReads,
     render, setPreview(next) { currentPreview = next; },
+    setFocused(next) { focused = next; },
     setDeleteReply(next) { deleteReply = next; },
     setProfileReply(next) { profileReply = next; },
     setCleanupMarkerReply(next) { cleanupMarkerReply = next; },
@@ -292,12 +294,16 @@ test('the totals offer relevant review links and leaving clears typed consent', 
   assert.deepEqual(screen.routeOpeners, []);
 });
 
-test('iOS Accounts and Bank connections can pop their workspace to the same deletion review', async () => {
-  for (const { label, blockedReason, tab } of [
-    { label: 'View accounts', blockedReason: null, tab: 'accounts' },
-    { label: 'View bank connections', blockedReason: null, tab: 'settings' },
-    { label: 'View accounts', blockedReason: 'shared-owned-history', tab: 'accounts' },
-    { label: 'Open Bank connections', blockedReason: 'bank-review', tab: 'settings' },
+test('iOS review destinations can pop their workspace to the same deletion review', async () => {
+  const accounts = { fromDeletionReview: '1' };
+  const banks = { section: 'banks', task: 'connections', fromDeletionReview: '1' };
+  const plans = { section: 'goals', goalLocation: 'local', fromDeletionReview: '1' };
+  for (const { label, blockedReason, tab, params: expectedParams } of [
+    { label: 'View accounts', blockedReason: null, tab: 'accounts', params: accounts },
+    { label: 'View bank connections', blockedReason: null, tab: 'settings', params: banks },
+    { label: 'View accounts', blockedReason: 'shared-owned-history', tab: 'accounts', params: accounts },
+    { label: 'Open Bank connections', blockedReason: 'bank-review', tab: 'settings', params: banks },
+    { label: 'Open device plans', blockedReason: null, tab: 'plan', params: plans },
   ]) {
     const resume = blockedReason ? '1' : undefined;
     const screen = deletionScreen({ platform: 'ios', resume, initial: { ...preview, blockedReason, inProgress: Boolean(blockedReason) } });
@@ -307,8 +313,7 @@ test('iOS Accounts and Bank connections can pop their workspace to the same dele
     screen.render()('Button', label).onPress();
     const [destination] = screen.destinations;
     assert.equal(destination.pathname, `/(tabs)/${tab}`);
-    assert.deepEqual(destination.params, tab === 'accounts' ? { fromDeletionReview: '1' }
-      : { section: 'banks', task: 'connections', fromDeletionReview: '1' });
+    assert.deepEqual(destination.params, expectedParams);
     if (!blockedReason) assert.equal(screen.render()('Field').value, '');
     assert.deepEqual(screen.writes, []);
 
@@ -351,6 +356,42 @@ test('iOS Accounts and Bank connections can pop their workspace to the same dele
     assert.equal(getReturn(), undefined);
     back.props.onPress();
     assert.equal(actions.length, 1);
+  }
+});
+
+test('reviewing native device plans clears consent and checks deletion details on return', async () => {
+  const screen = deletionScreen({ platform: 'android' });
+  screen.render();
+  await screen.read();
+  screen.confirm();
+  const find = screen.render();
+  assert.match(find('Text', ({ children }) => typeof children === 'string' &&
+    children.includes('Saved copies of local goals')).children, /may remain if this device can’t confirm deletion.*Turn off device saving in Plan, then Remove device copies/s);
+  const staleConfirm = find('Button', 'Delete permanently').onPress;
+  find('Button', 'Open device plans').onPress();
+  staleConfirm();
+  assert.deepEqual(screen.destinations, [{ pathname: '/(tabs)/plan', params: { section: 'goals', goalLocation: 'local' } }]);
+  assert.deepEqual(screen.finishes, []);
+  screen.setFocused(false);
+  screen.render();
+  screen.setPreview({ ...changed, blockedReason: 'last-owner' });
+  screen.setFocused(true);
+  screen.render();
+  await screen.read();
+  const refreshed = screen.render();
+  assert.ok(refreshed('Button', 'Manage family'));
+  assert.equal(refreshed('Field', 'Type DELETE to confirm'), undefined);
+  assert.equal(screen.requests.filter(({ body }) => body.preview).length, 2);
+  assert.deepEqual(screen.writes, []);
+});
+
+test('the device plans preparation link is limited to a new native deletion review', async () => {
+  for (const options of [{ platform: 'web' },
+    { platform: 'ios', resume: '1', initial: { ...preview, inProgress: true } }]) {
+    const screen = deletionScreen(options);
+    screen.render();
+    await screen.read();
+    assert.equal(screen.render()('Button', 'Open device plans'), undefined);
   }
 });
 
