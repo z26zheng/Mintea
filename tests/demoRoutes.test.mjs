@@ -267,7 +267,9 @@ test('closing an invitation returns to Family, with Overview as the fallback for
       '../../lib/auth': { useAuth: () => auth, useClient: empty },
       '../../lib/authFlow': authFlow, '../../lib/accountAccessBoundary': { useAccountAccess: empty },
       '../../lib/usePlanningWorkspace': {},
-      '../../lib/useDismiss': loadRoute('lib/useDismiss.ts', { 'expo-router': expo }),
+      '../../lib/useDismiss': loadRoute('lib/useDismiss.ts', {
+        'expo-router': { useNavigation: () => ({ isFocused: () => true }), ...expo }, './auth': { useOptionalAuth: () => null },
+      }),
       '../../lib/supabase': { isSupabaseConfigured: true },
       '../../components/settings/SessionSettings': { SessionSettings: empty },
       '../../components/ui': { Screen: pass, Card: pass, Button: empty, Field: empty, IconBadge: empty,
@@ -1377,7 +1379,9 @@ test('sign-in restoration Help renders at 320px while signed out and returns thr
     '../lib/auth': { useAuth: () => ({ session: null, isLoading: true, mfaStatus: 'checking' }) },
     '../lib/guideTopics': guideTopics, '../lib/publicResources': publicResources, '../lib/formKeyboard': formKeyboard,
     '../lib/routeModal': { useRememberRouteModal: () => empty }, '../lib/supabase': { isSupabaseConfigured: true }, '../lib/theme': theme,
-    '../lib/useDismiss': loadRoute('lib/useDismiss.ts', { 'expo-router': expo }),
+    '../lib/useDismiss': loadRoute('lib/useDismiss.ts', {
+        'expo-router': { useNavigation: () => ({ isFocused: () => true }), ...expo }, './auth': { useOptionalAuth: () => null },
+      }),
     '../lib/workspaceCommands': { workspaceCommands: [] }, './ui': { DecorativeIcon: empty }, ...billGuideComponents,
     './PublicResources': {
       ...recoveryResources, PublicResourceHeader: ({ onClose }) => { close = onClose; return null; }, PublicSupportContact: empty,
@@ -1666,7 +1670,9 @@ test('public sign-in Help offers only the action available for the current auth 
     '../lib/auth': { useAuth: () => auth },
     '../lib/guideTopics': guideTopics, '../lib/publicResources': publicResources, '../lib/formKeyboard': formKeyboard,
     '../lib/routeModal': { useRememberRouteModal: () => empty }, '../lib/supabase': { isSupabaseConfigured: true }, '../lib/theme': theme,
-    '../lib/useDismiss': loadRoute('lib/useDismiss.ts', { 'expo-router': expo }),
+    '../lib/useDismiss': loadRoute('lib/useDismiss.ts', {
+        'expo-router': { useNavigation: () => ({ isFocused: () => true }), ...expo }, './auth': { useOptionalAuth: () => null },
+      }),
     '../lib/workspaceCommands': { workspaceCommands: [] }, './ui': { DecorativeIcon: empty },
     ...billGuideComponents, './PublicResources': {
       ...recoveryResources, PublicSupportContact: empty,

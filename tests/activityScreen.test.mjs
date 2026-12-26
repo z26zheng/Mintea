@@ -2224,9 +2224,10 @@ test('account activity skips the unavailable account detail on close even when i
     dismissTo: (destination) => calls.push(['dismissTo', destination]),
   };
   const modules = {
-    react: { useCallback: (fn) => fn },
+    react: { useCallback: (fn) => fn, useState: (initial) => [initial], useRef: current => ({ current }), useLayoutEffect() {} },
+    './auth': { useOptionalAuth: () => null },
     'react/jsx-runtime': { jsx: (type, props) => ({ type, props }) },
-    'expo-router': { useRouter: () => router, useLocalSearchParams: () => ({ id: accountId }) },
+    'expo-router': { useRouter: () => router, useLocalSearchParams: () => ({ id: accountId }), useNavigation: () => ({ isFocused: () => true }) },
     '../../../components/RequireAuth': { RequireAuth: 'RequireAuth' },
     '../../(tabs)/transactions': { __esModule: true, default: 'TransactionsRoute' },
   };

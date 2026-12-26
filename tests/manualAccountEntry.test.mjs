@@ -1618,7 +1618,7 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', sibl
         replace(href) { dismissed++; exits.push(href); },
         navigate(href) { opened.push(href); },
       }),
-      useNavigation: () => ({ addListener(event, listener) {
+      useNavigation: () => ({ isFocused: () => focused, addListener(event, listener) {
         assert.equal(event, 'blur');
         blurListeners.add(listener);
         return () => blurListeners.delete(listener);
@@ -1722,7 +1722,7 @@ function manualCardEditor(owner = 'viewer', initial = {}, platform = 'ios', sibl
     '../../lib/manualAccountEntry': { normalizeOpeningBalance },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
   };
-  modules['../../lib/useDismiss'] = load('lib/useDismiss.ts', modules);
+  modules['../../lib/useDismiss'] = load('lib/useDismiss.ts', { ...modules, './auth': { useOptionalAuth: () => viewer } });
   modules['../../lib/useEvidenceFocus'] = load('lib/useEvidenceFocus.ts', modules);
   if (focus === 'balance') {
     modules['../../components/accounts/ConfirmManualBalance'] = load('components/accounts/ConfirmManualBalance.tsx', {

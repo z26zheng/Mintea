@@ -2503,8 +2503,13 @@ function friendlyAuthError({ code, message }: { code?: string; message: string }
   return new AuthActionError(fallback);
 }
 
+/** Public routes also render in a demo-only build without an auth provider. */
+export function useOptionalAuth(): AuthState | null {
+  return useContext(AuthContext);
+}
+
 export function useAuth(): AuthState {
-  const context = useContext(AuthContext);
+  const context = useOptionalAuth();
   if (!context) throw new Error('useAuth must be used inside <AuthProvider>');
   return context;
 }
