@@ -15,7 +15,7 @@ import { Button, ErrorNotice, IconBadge, Loading } from '../components/ui';
 import { useAuth } from './auth';
 import type { SignInStatus } from './authFlow';
 import {
-  createDeviceLock, deviceLockCoversSession,
+  canExitLockedSession, createDeviceLock, deviceLockCoversSession,
   type DeviceAppState, type DeviceLockAction, type DeviceLockControls,
 } from './deviceLockState';
 
@@ -236,7 +236,7 @@ function LockedDevice({ userId, controls, exit, isCurrentExit, changeExit }: {
   const loading = !sameUser || controls.preference === 'loading';
   const unavailable = controls.preference === 'unavailable' || !controls.privacyReady;
   const ready = controls.appState === 'active';
-  const exitDisabled = !ready || !sameUser || enabling || controls.busy === 'disable';
+  const exitDisabled = !canExitLockedSession(controls, userId);
 
   const focusHeading = useCallback(() => {
     if (heading.current) AccessibilityInfo.sendAccessibilityEvent(heading.current, 'focus');
@@ -259,9 +259,7 @@ function LockedDevice({ userId, controls, exit, isCurrentExit, changeExit }: {
   }
 
   function canLeave() {
-    const current = controls.getSnapshot();
-    return AppState.currentState === 'active' && current.appState === 'active' && current.userId === userId &&
-      current.busy !== 'enable' && current.busy !== 'disable';
+    return AppState.currentState === 'active' && canExitLockedSession(controls.getSnapshot(), userId);
   }
 
   function reviewExit(next: SignInStatus) {

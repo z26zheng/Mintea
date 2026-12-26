@@ -12,6 +12,7 @@ export type DeviceLockSnapshot = {
   appState: DeviceAppState;
   nativeResumeGeneration?: number;
   busy: DeviceLockAction | null;
+  savingPreference: boolean;
   error: string | null;
 };
 
@@ -51,6 +52,11 @@ export function canLockDeviceNow(state: DeviceLockSnapshot, userId: string) {
     state.privacyReady && state.canAuthenticate === true && state.busy !== 'enable' && state.busy !== 'disable';
 }
 
+export function canExitLockedSession(state: DeviceLockSnapshot, userId: string) {
+  return state.userId === userId && state.appState === 'active' &&
+    (state.savingPreference || (state.busy !== 'enable' && state.busy !== 'disable'));
+}
+
 export function createDeviceLock({
   appState, readPreference, writePreference, supported, authenticate, privacy,
   usesSeparateCredentialActivity = false, synchronizePrivacyOnStart = false, now = () => performance.now(),
@@ -67,12 +73,12 @@ export function createDeviceLock({
 }) {
   let state: DeviceLockSnapshot = {
     userId: null, preference: 'off', locked: false, privacyReady: !synchronizePrivacyOnStart,
-    canAuthenticate: null, appState, busy: null, error: null,
+    canAuthenticate: null, appState, busy: null, savingPreference: false, error: null,
   };
   let identityRevision = 0;
   let backgroundRevision = 0;
   let resumeUntil: number | null = null;
-  let promptPending = false;
+  let pendingPrompt: object | null = null;
   let cancelPendingUnlock: (() => void) | null = null;
   let protectionApplied: boolean | null = synchronizePrivacyOnStart ? null : false;
   let protectionQueue = Promise.resolve();
@@ -114,7 +120,7 @@ export function createDeviceLock({
     resumeUntil = null;
     publish({
       userId, preference: userId ? 'loading' : 'off', locked: Boolean(userId), privacyReady: !userId && !synchronizePrivacyOnStart,
-      canAuthenticate: null, busy: null, error: null,
+      canAuthenticate: null, busy: null, savingPreference: false, error: null,
     });
     if (!userId) {
       await syncSignedOutPrivacy(revision);
@@ -198,12 +204,17 @@ export function createDeviceLock({
     const { userId, preference, locked, privacyReady } = state;
     const allowed = kind === 'enable' ? preference === 'off'
       : preference === 'on' && (kind === 'unlock' ? privacyReady && locked : !locked || !privacyReady);
-    if (!userId || state.appState !== 'active' || !allowed || state.busy || promptPending) return;
+    if (!userId || state.appState !== 'active' || !allowed || state.busy || pendingPrompt) return;
     const revision = identityRevision;
     const requestedBackground = backgroundRevision;
     let canceled = false;
-    if (kind === 'unlock') cancelPendingUnlock = () => { canceled = true; };
-    promptPending = true;
+    const cancel = kind === 'unlock' ? () => { canceled = true; } : null;
+    if (cancel) cancelPendingUnlock = cancel;
+    const prompt = {};
+    pendingPrompt = prompt;
+    const releasePrompt = () => {
+      if (pendingPrompt === prompt) pendingPrompt = null;
+    };
     publish({ busy: kind, error: null });
     try {
       const capable = await supported();
@@ -214,6 +225,7 @@ export function createDeviceLock({
         return;
       }
       const verification = await authenticate(kind);
+      releasePrompt();
       if (canceled || revision !== identityRevision) return;
       if (!verification.success) {
         publish({ error: authenticationMessage(verification.error) });
@@ -229,6 +241,9 @@ export function createDeviceLock({
       const authenticatedAt = now();
       const authenticatedBackground = backgroundRevision;
 
+      // The system prompt has closed. Saving a lock setting can take longer
+      // than local sign-out, and a replacement reader can use their own prompt.
+      if (kind !== 'unlock') publish({ savingPreference: true });
       if (kind === 'enable') {
         await configurePrivacy(true, revision);
         if (revision !== identityRevision) return;
@@ -265,10 +280,10 @@ export function createDeviceLock({
           : 'Could not change the device lock setting. Try again.' });
       }
     } finally {
-      if (kind === 'unlock') cancelPendingUnlock = null;
-      promptPending = false;
+      if (cancel && cancelPendingUnlock === cancel) cancelPendingUnlock = null;
+      releasePrompt();
       if (revision === identityRevision) {
-        publish({ busy: null, ...(state.preference === 'off' ? { locked: false } : {}) });
+        publish({ busy: null, savingPreference: false, ...(state.preference === 'off' ? { locked: false } : {}) });
       }
     }
   }
