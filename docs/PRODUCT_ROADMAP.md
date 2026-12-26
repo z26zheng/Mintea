@@ -502,9 +502,11 @@ with one active receipt after a simulated HTTP 503.
 
 At `89ac1b18`, the Android 16 emulator read three prices while the
 test backend was unavailable. The first upload happened only after
-**Save receipt**. Retrying a lost reply left one attachment. Repeat
-the [photo-picker check](PRODUCT_REVIEW.md#current-release-candidate)
-on iOS and verify the gallery can reopen and read a saved picture.
+**Save receipt**. Retrying a lost reply left one attachment. The
+[iPhone simulator check](PRODUCT_REVIEW.md#current-release-candidate)
+at `077856b5` also read the same three prices from a saved picture
+without a new upload. The Play build checks now require camera and
+autofocus hardware to be optional for people who use file import.
 
 An earlier iPhone 17e simulator run checked local sign-in, reports and Apple
 Vision with synthetic receipts. An earlier Android run read a saved

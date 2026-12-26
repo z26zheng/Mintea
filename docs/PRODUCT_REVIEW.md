@@ -124,9 +124,24 @@ purchase from the file picker. The [three item prices](ANDROID_RECEIPTS.md#verif
 totaled $10.49. The local server refused requests throughout the scan
 and received no upload until **Save receipt**. It committed the first
 save and withheld the reply. The retry returned the same request and
-attachment. A later iPhone simulator run at `077856b5` reached the
-purchase and opened Photos, which remained on its loading screen.
-Repeat that run before relying on the latest iOS scan.
+attachment.
+
+On an iPhone 17e simulator running iOS 27, the Release build at
+`077856b5` opened the fictional receipt from Photos. A slow initial
+load and six default simulator pictures made the first attempts
+unreliable. The successful run selected the paper receipt, then blocked
+the test backend during recognition. Vision found $3.49, $4.75 and
+$2.25, totaling $10.49. It excluded $0.83 in tax and the $11.32 total.
+The first save committed and lost its reply. Retrying the same request
+left one receipt and one stored file. The gallery downloaded that file,
+and a second scan with the backend blocked returned the same three
+prices with no further upload. The split draft was discarded.
+
+This test isolates recognition from the network. During a separate run,
+the routine foreground access check fell inside the outage. Mintea hid
+the private screen until it could verify access. Both successful scans
+started with verified access and an image already on the device.
+The test used neither a physical camera nor a store-signed binary.
 
 A native photo test finished validating the main image at 29 seconds.
 A stalled preview crossed the original 30-second deadline. The image
@@ -1601,7 +1616,7 @@ purchases, accounts, email addresses and provider responses were fictional.
 
 | Task | Result with fictional data |
 |---|---|
-| Read a saved picture | On Android 16, the account owner opened a saved PNG on an unsplit purchase and chose **Read item prices on this device**. **Keep reviewing** retained three selected items after a close attempt. The calculator distributed $0.83 over $10.49 of items. The adjusted prices were $3.77, $5.12 and $2.43. The review grouped these into $3.77 and $7.55. After saving, the local database held one $11.32 parent, two matching parts and the same single attachment. Recheck saved pictures on iOS and physical hardware. |
+| Read a saved picture | On Android 16, the account owner opened a saved PNG on an unsplit purchase and chose **Read item prices on this device**. **Keep reviewing** retained three selected items after a close attempt. The calculator distributed $0.83 over $10.49 of items. The adjusted prices were $3.77, $5.12 and $2.43. The review grouped these into $3.77 and $7.55. After saving, the local database held one $11.32 parent, two matching parts and the same single attachment. The [iPhone simulator check](#current-release-candidate) covered reopening and scanning without saving a split. Physical camera checks remain open. |
 | Check the savings rate | With $92.99 of spending, an unclassified $1.13 refund was the only income. The review explained why the rate came to −8,129.2%. Moving the refund to Groceries left $91.86 of spending and no income. Net cash flow remained −$91.86. The explanation now said positive net income was needed. |
 | Reach Profile without scrolling the whole sidebar | At 1280 × 720 the desktop sidebar kept Search, Appearance and Profile visible around the navigation links. The links can scroll independently. |
 
