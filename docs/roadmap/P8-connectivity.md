@@ -454,8 +454,16 @@ instructions and keep file import available.
 After an interrupted preview, check the connection for the remaining
 wait. Leaving Import, switching browser windows, hiding the tab, changing
 reader or household, or sending the app to the background clears the preview.
-An account access check that covers the review also clears it. If you already
-submitted an import and the preview cleared, check Activity before trying again.
+An account access check that covers the review also clears it.
+
+If the preview disappears during a save, return to the open Import screen
+and choose **Check import receipt**. The original session can confirm how
+many transactions Mintea saved, even if an entry later changed. The check
+adds no rows and makes no request to SimpleFIN. A missing receipt can mean
+the save is still finishing. Review Activity before trying again if the
+save stays unconfirmed. Closing Import, switching users or changing
+households clears the request ID from memory.
+
 The server authorizes new imports from a preview for up to two hours. A newer
 successful preview replaces the previous authorization and its comparison
 references. Expired references can remain on the server until a successful
@@ -465,7 +473,10 @@ Mintea’s server derives comparison references from SimpleFIN’s connection,
 account and transaction identifiers. The app preview and the import receipt
 omit the raw provider identifiers. The receipt keeps derived references for
 the source, posting and reported details, plus Mintea IDs for the destination
-and the saved transaction while it exists.
+and the saved transaction while it exists. The [save record](../../supabase/migrations/20261226130500_check_simplefin_import_receipt.sql)
+also records the destination’s visibility. A receipt check requires the same
+session and membership, a currently accessible destination and unchanged
+visibility.
 
 Choose **Forget SimpleFIN connection**, then **Forget connection**, to remove
 Mintea’s saved credential and server preview references. This is available to

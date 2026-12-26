@@ -43,6 +43,11 @@ the original purchase ID and then the displayed row ID. Allocations stay
 with their purchase when it is split between page requests. The next page
 uses the last date, full recorded timestamp, purchase ID and row ID.
 Preserve the fractional seconds from the server.
+
+On web, activate **Load more** with the keyboard to move focus to a newly
+loaded transaction or the end of the list. If the request fails, the same
+control offers a retry. Moving to a different control while waiting keeps
+focus there. The search field and Clear button have separate focus outlines.
 [Release checks](../RELEASE.md#rehearsal-and-verification)
 
 From **Accounts**, open the account and select **Activity** to look through

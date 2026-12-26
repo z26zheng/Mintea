@@ -58,12 +58,21 @@ day and the latest day. The Overview shortcut for a December 29 bill
 moved focus to that date in the agenda. A failed sign-in link offered
 sign-in and an expired recovery link reached the reset form.
 
-The candidate at `20261226113000` passed 33 local PostgreSQL and PostgREST
+In the browser at 390 pixels, opening the November 24 Juniper Stream
+payment and returning restored the expanded subscription and keyboard focus.
+A second Experian FICO 8 entry for December 1 showed the saved 717 next
+to the proposed 724. **Back to draft** restored 724, the date, bureau
+and model, with focus in the score field. Profile offered both account
+actions. Signing out returned to an empty form. All data was fictional.
+
+The candidate at `20261226130500` passed 34 local PostgreSQL and PostgREST
 ledger checks and six account-deletion checks. The clean database applied
-267 migrations. A separate cluster restored the encrypted 22-record Family
-fixture and upgraded it to 270 records. When two clients saved the same
+268 migrations. A separate cluster restored the encrypted 22-record Family
+fixture and upgraded it to 271 records. When two clients saved the same
 SimpleFIN posting to different accounts, only one save succeeded. The
-original request recovered the result after a lost response. A later
+original request recovered the result after a lost response. A read-only
+receipt check waited for the save and returned its original count. The
+check withheld the count for another session or a visibility change. A later
 preview skipped the same posting after edits and deletion, and held
 changed bank details for manual review. A concurrent sharing change
 invalidated the original destination. These tests used synthetic bank data.

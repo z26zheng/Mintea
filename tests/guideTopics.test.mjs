@@ -55,13 +55,14 @@ test('duplicate card payment help explains the review and reversible hide', () =
 
 test('SimpleFIN help explains already imported and changed transactions', () => {
   const topic = guideTopic('help', 'simplefin');
-  for (const query of ['SimpleFIN already imported', 'SimpleFIN changed transaction', 'SimpleFIN duplicate transaction', 'SimpleFIN import receipt']) {
+  for (const query of ['SimpleFIN already imported', 'SimpleFIN changed transaction', 'SimpleFIN duplicate transaction', 'SimpleFIN import receipt', 'check import receipt', 'SimpleFIN import interrupted']) {
     assert.equal(guideResults('help', query)[0], topic, query);
   }
   const help = topic.paragraphs.join(' ');
   assert.match(help, /today and the previous 29 days.*reporting time zone.*once an hour.*interrupted refresh still uses/);
   assert.match(help, /private import receipt.*same posting comes back.*skips it.*edited, moved, split or deleted.*different destination/);
   assert.match(help, /different date, amount, currency or description.*flags it as changed and skips it.*Compare SimpleFIN with Activity.*correction manually/);
+  assert.match(help, /stay in Import and choose Check import receipt.*originally saved without adding rows or contacting your bank.*check Activity before trying again/);
   assert.match(help, /Forget SimpleFIN connection.*revoke access in SimpleFIN.*imported transactions and private import receipts stay/);
 });
 
@@ -401,6 +402,7 @@ test('privacy search explains optional property providers and the SimpleFIN prev
   assert.match(simplefinText, /clears the preview from the app.*leave Import, switch apps or change access.*authorize new imports for up to two hours.*Expired preview references can stay on the server until a newer preview replaces them or you remove the connection/);
   assert.match(simplefinText, /saved to the selected Mintea account.*access to a shared account can see them/);
   assert.match(simplefinText, /receipt stays after you delete the transaction or forget the connection.*removes the receipt when your membership in that household ends/);
+  assert.match(simplefinText, /request ID in memory.*Closing Import, switching users or changing households clears that ID.*original session and your access to the destination/);
   assert.match(simplefinText, /remove the saved credential and preview references.*Revoke access separately in SimpleFIN.*Imported transactions stay in Activity/);
 });
 

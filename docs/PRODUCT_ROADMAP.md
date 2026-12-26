@@ -35,6 +35,12 @@ accounts, Plaid may still recognize a previous profile. If you have no
 bank connected, choose **Use a different Plaid profile** during setup.
 Enter the phone number for that profile. Your Mintea sign-in stays the same.
 
+**Where are my subscriptions?** Choose **Subscriptions** in Search.
+The link opens that section in Bills, even when you need to sign in first.
+Use the search field and its separate Clear button by keyboard. When
+you load another page in Activity, focus follows the new transactions
+unless you have already moved elsewhere.
+
 **How do I find help quickly?** Try “cancel my Netflix subscription,”
 “negotiate my internet bill” or “what’s my credit score” in Search or
 Help. These open guides. Opening a guide never contacts a biller or
@@ -48,11 +54,14 @@ the payment to its withdrawal in Activity when both appear. Import
 a new file for each month. [Apple Card guide](roadmap/P8-connectivity.md#apple-card-monthly-csv)
 
 **Do I have to connect a bank?** You can use **Skip for now** at the
-top of the setup card on a phone. Use **Show account setup** to come
-back. Manual balances and file imports remain available. With a linked
+top of the setup card on a phone. **Show account setup** stays above
+Budget so you can come back. Manual balances and file imports remain available. With a linked
 account and no activity, Home offers **Import transactions**. Check the
 last sync before importing the same dates. When the only account was
 removed, **Review removed accounts** opens the recovery dialog.
+If the accounts are hidden, **Review accounts** opens the existing list.
+The cash forecast starts in an available account currency and respects
+a currency you choose.
 
 **Why can’t I choose my account?** For a bank or card statement, Mintea
 shows accounts with the right currency and account type. If none match,
@@ -362,12 +371,18 @@ a second import of a saved posting, including after an edit or deletion.
 If the bank changes the date, amount, currency or displayed description,
 compare the change with Activity before correcting the saved transaction.
 Older imports without receipts still rely on transaction matching.
+If your preview closes during a save, choose **Check import receipt**
+in the open Import screen. The original session can check the count
+without contacting the bank. If the result is unclear, check Activity
+before importing again.
 The [Teller rehearsal](roadmap/P8-connectivity.md) now separates preview,
 confirmation and read-only recovery. It uses fictional responses.
 
-The release contains 267 migrations plus three earlier records on a Family
+The release contains 268 migrations plus three earlier records on a Family
 preview installation. A separate local database restored an encrypted
-22-record Family fixture and upgraded it to 270 records. The previous PostgreSQL 17.12 rehearsal reached 262 records. It preserved balances, transactions, property
+22-record Family fixture and upgraded it to 271 records. The local checks
+passed 34 ledger and six account-deletion scenarios. The previous PostgreSQL
+17.12 rehearsal reached 262 records. It preserved balances, transactions, property
 details, household membership and Family history. The earlier 258-migration
 rehearsal passed 25 schema checks, 29 ledger checks and 61 local API scenarios.
 In WebKit, retrying a lost upload reply reused its original request. A

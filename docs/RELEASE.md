@@ -8,9 +8,9 @@ its current state. The owner authorizes the [upgrade or retry](#start-the-initia
 after checking recovery. Normal main deployments resume automatically while
 the backend records a published revision.
 Vercel’s Git build can start before GitHub Actions finishes.
-The current candidate requires contract `20261226113000` and the exact build
-revision on the schema and Edge Functions. A clean database has 267 migration
-records. A project with the [Family preview](#family-preview-history) has 270.
+The current candidate requires contract `20261226130500` and the exact build
+revision on the schema and Edge Functions. A clean database has 268 migration
+records. A project with the [Family preview](#family-preview-history) has 271.
 
 ## Backend deployment credentials
 
@@ -200,7 +200,7 @@ corrupt file and a revoked Storage grant.
 
 The final restore checks the owner's Auth identity link, owner and Family
 visibility, denial for an unrelated reader and the bytes behind the Storage
-metadata. The upgrade to 270 records must preserve the original migration
+metadata. The upgrade to 271 records must preserve the original migration
 versions, names and SQL. Each fixture migration uses one statement array
 entry containing the full SQL file. Use the CLI rehearsal to check its own
 statement splitting. The test discards both clusters, files, archives and
@@ -526,7 +526,12 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    Keep the connection feature gated until both the worker and the client
    use source-specific review IDs. Clear any older open preview before
    testing the new flow. Verify that approved file formats still work.
-   Require `20261226113000` and a cleared deployment revision before
+   After `20261226113000`, apply the
+   [SimpleFIN receipt check](../supabase/migrations/20261226130500_check_simplefin_import_receipt.sql).
+   Check the original count from a second request in the same session.
+   Earlier saves lack a destination visibility record and still require
+   the original review for exact replay.
+   Require `20261226130500` and a cleared deployment revision before
    deploying workers. Check the authenticated transaction read, hide
    and Undo operations and the purchase-only APIs for installed clients.
    Confirm that private receipt metadata stays inaccessible. Check that an imported refund and a
@@ -697,7 +702,8 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    It checks the SimpleFIN storage permissions, household cleanup triggers
    and service-only connection RPC. The posting check verifies the private
    tables, service-only preview, authenticated import and retirement of
-   the old SimpleFIN path. It verifies the private credit journal
+   the old SimpleFIN path. It also checks the authenticated receipt lookup
+   and destination permissions. It verifies the private credit journal
    and its authenticated review date functions. The statement gate checks
    the caller-rights import RPC and its reader-scoped receipt storage.
    The authorization gate checks receipt storage, worker permissions,
@@ -739,7 +745,7 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    The readiness probe checks the anonymous version RPC before and after
    15 Edge preflights, including
    `simplefin-connect`. Each result must equal
-   `20261226113000@<full commit SHA>` for the exact build.
+   `20261226130500@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait
@@ -785,12 +791,14 @@ require separate verification.
 
 ## Rehearsal and verification
 
-The latest local rehearsal applied 267 migrations on a clean database.
+The latest local rehearsal applied 268 migrations on a clean database.
 The encrypted restore test recovered a fictional 22-record Family installation
-in a separate cluster and upgraded it to 270 records. All 33 PostgreSQL
+in a separate cluster and upgraded it to 271 records. All 34 PostgreSQL
 and PostgREST ledger checks passed. Two clients tried to save the same
 SimpleFIN posting to different destinations. One import committed and
-its original request recovered the result after a lost reply.
+its original request recovered the result after a lost reply. A concurrent
+receipt check waited for the save and confirmed its original row count.
+A different session or changed destination visibility withheld the result.
 Other cases include provider approval expiring under lock,
 a final charge checked and renamed in another session, rejected recurring
 or pre-cancellation edits, a stale duplicate check and concurrent attempts to undo one scheduled
@@ -1282,8 +1290,16 @@ signed-in requests to check access and recovery.
   again at save and ensure only the approved rows reach Activity, with the
   recorded account balance and balance history intact. Family members with
   access to a shared destination can see the saved rows. If the save reply is
-  lost, check the same review for imported rows while it remains open. If the
-  preview cleared, check Activity before starting another review.
+  lost, check the same review for imported rows while it remains open.
+- Interrupt a save by hiding the tab or backgrounding the app. Return
+  to the open Import screen and choose **Check import receipt**. Verify
+  the preview disappeared and the request returns only the original count,
+  with no new import, balance change or provider call. Check while the save
+  holds its lock, then release it. Confirm that another session, revoked
+  membership, changed visibility or a hidden destination withholds the count.
+  A missing receipt leaves the save uncertain. Check Activity before retrying.
+  Closing Import, switching users or changing households must clear the
+  in-memory request ID. Late replies must stay out of the next screen.
 - Try another source’s review ID, a different session, a changed reporting
   timezone, an expired preview and the previous statement function.
   Each must reject a new SimpleFIN import. Refresh successfully and verify

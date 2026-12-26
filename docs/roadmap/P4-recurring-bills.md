@@ -13,6 +13,10 @@ Family bills or a new bill. If an offer needs attention, **Review bill
 requests** replaces **Bill requests** in the same place. At larger
 text sizes the controls wrap so each label remains visible.
 
+- **Go straight to subscriptions.** Choose **Subscriptions** in Search or
+  open `/bills?section=subscriptions`. Sign in if prompted. The selection
+  opens once and moves focus to the section heading. A link with conflicting
+  section choices opens Bills with its usual selection.
 - **Find a bill.** Use **Search bills** in the management view. The counts
   filter with the search. When a different list has a match, choose
   **Show matches** to open that list with the same search. Clearing the
