@@ -1,5 +1,5 @@
 import { reportingProfileRefresh, useReportingDate } from './useReportingDate';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   addBillMonths,
@@ -112,8 +112,14 @@ export function useRecurringBills(
   const today = useReportingDate(timezone);
   const enabled = Boolean(userId && householdId);
   const hasScope = !billWorkspaceNeedsProfile(enabled, profile.isError, profile.isPaused);
+  const reviewScope = `${userId}.${householdId}`;
   const includeSubscriptionHistory = subscriptions === 'history';
-  const readRates = focused && subscriptions !== 'off';
+  const readRates = focused && subscriptions !== 'off' && hasScope && isCurrentSession();
+  const activeRateScope = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    activeRateScope.current = readRates ? reviewScope : null;
+    return () => { activeRateScope.current = null; };
+  }, [readRates, reviewScope]);
   const subscriptionRates = useSubscriptionRateReviews(hasScope ? scope : undefined, readRates, true);
   const historyQuery = recurringBillsQuery(client, { ...scope, today });
   const history = useQuery({ ...historyQuery, enabled: hasScope });
@@ -130,7 +136,6 @@ export function useRecurringBills(
     queryFn: ({ signal }) => withQueryDeadline(signal, (requestSignal) => fetchBillTracking(client, scope, requestSignal),
       'Could not load your bill schedules.'),
   });
-  const reviewScope = `${userId}.${householdId}`;
   const historyScope = verifyHistoryOnFocus && focused && hasScope ? `${reviewScope}.${timezone}.${today}` : null;
   const [checkedHistoryScope, setCheckedHistoryScope] = useState<string | null>(null);
   const historyRequest = useRef(0);
@@ -481,8 +486,7 @@ export function useRecurringBills(
 
   const trackingReady = tracking.isSuccess && tracking.fetchStatus === 'idle' &&
     queryClient.getQueryState(query.queryKey)?.isInvalidated === false && !profile.isFetching && !update.isPending;
-  const ratesReady = readRates && hasScope && isCurrentSession() &&
-    subscriptionRates.isSuccess && subscriptionRates.isFetchedAfterMount && subscriptionRates.fetchStatus === 'idle' &&
+  const ratesReady = readRates && subscriptionRates.isSuccess && subscriptionRates.isFetchedAfterMount && subscriptionRates.fetchStatus === 'idle' &&
     !subscriptionRates.isPlaceholderData && queryClient.getQueryState(subscriptionRateReviewsKey(scope))?.isInvalidated === false;
   const spendingRates = ratesReady && history.isSuccess && history.fetchStatus === 'idle' && !history.isPlaceholderData &&
     queryClient.getQueryState(historyQuery.queryKey)?.isInvalidated === false ? subscriptionRates.data : undefined;
@@ -552,10 +556,13 @@ export function useRecurringBills(
     subscriptionRates,
     subscriptionRateEvidence,
     currentSubscriptionRates: ratesReady ? subscriptionRates.data : undefined,
-    isRefreshing: profile.isRefetching || history.isRefetching || tracking.isRefetching || reviewQuery.isRefetching,
+    isRefreshing: profile.isRefetching || history.isRefetching || tracking.isRefetching || reviewQuery.isRefetching ||
+      (readRates && subscriptionRates.fetchStatus === 'fetching'),
     refetch: hasScope ? () => Promise.all([
       refreshHistory(true), tracking.refetch(), ...(review ? [reviewQuery.refetch()] : []),
       ...(focused ? [profile.refetch()] : []),
+      // TanStack can refetch a disabled observer. A queued press must still belong to the active rate scope.
+      ...(readRates && activeRateScope.current === reviewScope && isCurrentSession() ? [subscriptionRates.refetch()] : []),
     ]) : profile.refetch,
     refetchTracking: hasScope ? tracking.refetch : undefined,
     isSaving: update.isPending,

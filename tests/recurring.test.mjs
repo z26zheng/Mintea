@@ -206,6 +206,9 @@ test('tracking a subscription checks current scope and payments before every sav
   let reviewedPaymentMatches;
   let currentRateSession = true;
   let rateQuery = { isSuccess: false };
+  let rateInvalidated = false;
+  const activeRateScope = { current: null };
+  const rateRefreshes = [];
   let afterTrackingRead;
   let afterPlanRead;
   let manualDeadline;
@@ -224,16 +227,18 @@ test('tracking a subscription checks current scope and payments before every sav
   const { outputText } = ts.transpileModule(readFileSync(source, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } });
   const hooks = {};
   const dependencies = {
-    react: { useCallback: (fn) => fn, useEffect() {}, useRef: (current) => ({ current }),
+    react: { useCallback: (fn) => fn, useEffect() {}, useLayoutEffect: (fn) => fn(),
+      useRef: (current) => current === null ? activeRateScope : { current },
       useMemo: (fn) => fn(), useState: () => [null, () => {}] },
     '@tanstack/react-query': {
-      useQueryClient: () => ({ getQueryState: () => ({ isInvalidated: false }),
+      useQueryClient: () => ({ getQueryState: (key) => ({ isInvalidated: key[1] === 'subscription-rate-reviews' && rateInvalidated }),
         invalidateQueries: ({ queryKey }) => refreshed.push(queryKey[0]) }),
       useQuery: (query) => {
-        if (query.queryKey[0] === 'profile') return { ...profileRead, error: null };
+        const refetch = async () => ({ data: query.initial });
+        if (query.queryKey[0] === 'profile') return { ...profileRead, error: null, refetch };
         if (query.enabled !== false) calendarReads.push(query.queryKey);
         if (historyFailed && query.queryKey[0] === 'history') return { isError: true, data: query.initial };
-        return { isSuccess: true, error: null, fetchStatus: 'idle', data: query.initial };
+        return { isSuccess: true, error: null, fetchStatus: 'idle', data: query.initial, refetch };
       },
       useMutation: ({ mutationFn, onError }) => ({ mutateAsync: async (input) => {
         try { return await mutationFn(input); } catch (error) { await onError(error, input); throw error; }
@@ -270,7 +275,10 @@ test('tracking a subscription checks current scope and payments before every sav
     './auth': { useAuth: () => ({ session: { user: { id: 'reader' } }, client: {}, isCurrentSession: () => currentRateSession }) },
     './requestDeadline': { withRequestDeadline: (run, message, ms) => withRequestDeadline(run, message, manualDeadline ?? ms) },
     '../components/billCalendarView': calendarView, './billCalendarExport': {}, './billEstimateReview': estimateReview,
-    './subscriptionRates': { useSubscriptionRateReviews: () => rateQuery,
+    './subscriptionRates': { useSubscriptionRateReviews: (scope, enabled) => ({ ...rateQuery, refetch: async () => {
+      rateRefreshes.push({ scope, enabled });
+      return rateQuery;
+    } }),
       subscriptionRateReviewsKey: ({ userId, householdId }) => ['transactions', 'subscription-rate-reviews', userId, householdId] },
   };
   new Function('require', 'exports', outputText)((key) => {
@@ -345,6 +353,50 @@ test('tracking a subscription checks current scope and payments before every sav
     reviewedPaymentMatches = undefined;
     plans = [];
   });
+  await context.test('Refresh bills waits for the rate query only when its current scope is enabled', async () => {
+    const render = (focused, mode) => hooks.useRecurringBills(false, undefined, false, focused, mode);
+    const focused = render(true, 'history');
+    assert.deepEqual((await focused.refetch()).at(-1), rateQuery);
+    assert.deepEqual(rateRefreshes, [{ scope: { userId: 'reader', householdId: 'family' }, enabled: true }]);
+
+    rateQuery = { isSuccess: false, fetchStatus: 'fetching' };
+    const upcoming = render(true, 'rates');
+    assert.equal(upcoming.isRefreshing, true);
+    await upcoming.refetch();
+    assert.equal(rateRefreshes.length, 2);
+
+    const blurred = render(false, 'history');
+    assert.equal(blurred.isRefreshing, false);
+    await blurred.refetch();
+    await upcoming.refetch();
+    assert.equal(rateRefreshes.length, 2);
+
+    const disabled = render(true, 'off');
+    assert.equal(disabled.isRefreshing, false);
+    await disabled.refetch();
+    assert.equal(rateRefreshes.length, 2);
+
+    const oldHousehold = render(true, 'history');
+    profileRead = { isSuccess: true, data: { ...profile, household_id: 'another-family' } };
+    render(true, 'history');
+    await oldHousehold.refetch();
+    assert.equal(rateRefreshes.length, 2);
+
+    profileRead = { isSuccess: true, data: profile };
+    const active = render(true, 'history');
+    currentRateSession = false;
+    await active.refetch();
+    assert.equal(render(true, 'history').isRefreshing, false);
+    currentRateSession = true;
+
+    profileRead = { isSuccess: true, data: profile, isPlaceholderData: true };
+    const missingScope = render(true, 'history');
+    assert.equal(missingScope.isRefreshing, false);
+    await missingScope.refetch();
+    assert.equal(rateRefreshes.length, 2);
+    profileRead = { isSuccess: true, data: profile };
+    rateQuery = { isSuccess: false };
+  });
   await context.test('monthly totals require a settled current-session rate read and preserve earlier payment links', () => {
     const account = { ...REFERENCE.accounts[0], household_id: 'family', owner_user_id: 'reader', currency: 'USD', visibility: 'private' };
     const plan = { id: 'video', name: 'Video', account_id: account.id, user_id: 'reader', household_id: 'family',
@@ -365,18 +417,28 @@ test('tracking a subscription checks current scope and payments before every sav
     for (const state of [
       { isSuccess: false, isError: true, error: { code: 'PGRST202' } },
       { isFetchedAfterMount: false }, { fetchStatus: 'fetching' }, { fetchStatus: 'paused' }, { isPlaceholderData: true },
-      { data: [{ ...rate, payment_revision: undefined }] },
+      { isSuccess: false, isFetchedAfterMount: false, data: undefined }, { isInvalidated: true },
     ]) {
-      rateQuery = { ...settled, ...state };
-      assert.deepEqual(read().months.map(({ month }) => month), ['2026-11']);
-      assert.equal(read().months[0].currencies[0].amountCents, 1299n);
-      if (!state.data) {
-        const subscription = hooks.useRecurringBills(false, undefined, false, true, 'history');
-        assert.equal(subscription.currentSubscriptionRates, undefined);
-        assert.equal(subscription.subscriptionRateEvidence, undefined);
-      }
+      const { isInvalidated = false, ...result } = state;
+      rateInvalidated = isInvalidated;
+      rateQuery = { ...settled, ...result };
+      const subscription = hooks.useRecurringBills(false, undefined, false, true, 'history');
+      assert.equal(subscription.currentSubscriptionRates, undefined);
+      assert.equal(subscription.subscriptionRateEvidence, undefined);
+      const { incomplete, months } = subscription.subscriptionHistory;
+      assert.equal(incomplete, true);
+      assert.deepEqual(months.map(({ month }) => month), ['2026-11']);
+      assert.equal(months[0].currencies[0].amountCents, 1299n);
+      assert.equal(months[0].currencies[0].subscriptions[0].payments[0].id, 'earlier');
     }
+    rateInvalidated = false;
+    rateQuery = { ...settled, data: [{ ...rate, payment_revision: undefined }] };
+    assert.deepEqual(read().months.map(({ month }) => month), ['2026-11']);
+    rateQuery = { ...settled, data: [] };
+    assert.equal(read().incomplete, false);
+    assert.equal(read().months[0].currencies[0].subscriptions[0].payments[0].id, 'earlier');
     rateQuery = settled;
+    assert.equal(read().incomplete, false);
     assert.equal(read().months[0].currencies[0].amountCents, 949n);
     const upcoming = hooks.useRecurringBills(true, undefined, false, true, 'rates');
     assert.deepEqual(upcoming.subscriptionRateEvidence.rates, [rate]);
@@ -553,12 +615,14 @@ test('Bills rechecks a revealed tab and ignores work from previous focuses, hous
   };
   let checked = null;
   const counter = { current: 0 };
+  const activeRateScope = { current: null };
   let callback;
   let effect;
   let commit;
   const same = (a, b) => a?.length === b.length && b.every((value, index) => Object.is(a[index], value));
   const react = {
-    useMemo: (fn) => fn(), useRef: () => counter, useState: () => [checked, (value) => { checked = value; }],
+    useMemo: (fn) => fn(), useRef: (initial) => initial === 0 ? counter : activeRateScope,
+    useLayoutEffect: (fn) => fn(), useState: () => [checked, (value) => { checked = value; }],
     useCallback(fn, deps) {
       if (!same(callback?.deps, deps)) callback = { fn, deps };
       return callback.fn;
