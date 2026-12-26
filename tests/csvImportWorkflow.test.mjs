@@ -9,6 +9,7 @@ import * as csv from '../packages/core/src/domain/csvImport.ts';
 import { parseAppleCardStatement } from '../packages/core/src/domain/appleCardStatement.ts';
 import { parseOfxStatement } from '../packages/core/src/domain/ofxStatement.ts';
 import { centsToCsvAmount } from '../packages/core/src/domain/csv.ts';
+import { isValidIsoDate } from '../packages/core/src/domain/dates.ts';
 import * as manualAccounts from '../packages/core/src/domain/manualAccounts.ts';
 import * as checklist from '../apps/mintea/lib/csvImportChecklist.ts';
 import * as categoryReview from '../apps/mintea/lib/csvCategoryReview.ts';
@@ -242,7 +243,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
         };
       },
     },
-    '@mintea/core': { ...csv, parseAppleCardStatement, parseCamtStatement, parseOfxStatement, ...manualAccounts, centsToCsvAmount, accountsQuery: () => ({ queryKey: ['accounts'] }),
+    '@mintea/core': { ...csv, parseAppleCardStatement, parseCamtStatement, parseOfxStatement, ...manualAccounts, centsToCsvAmount, isValidIsoDate, accountsQuery: () => ({ queryKey: ['accounts'] }),
       fetchProfile: (...args) => backend.profile(...args),
       fetchActiveAccountsForExport: (...args) => backend.accounts(...args),
       fetchAccounts: (...args) => backend.accountList(...args),
@@ -1143,6 +1144,54 @@ test('SimpleFIN requires another review when a remote rename changes the confirm
     assert.deepEqual(writes, [[view.requests[0].input.rows[0].line]]);
     assert.equal(accountReads, 2);
   }
+});
+
+test('SimpleFIN shows both nearby dates and requires a new confirmation when only the other-account date changes', async () => {
+  const view = workflow([account, linkedSimplefinMatch]);
+  view.trackSimplefinMatches();
+  const source = bridgeAccount('Coffee');
+  const writes = [];
+  let ledgerDate = '2026-12-11';
+  view.backend.simplefinMatches = async (_client, { rows: [{ line }] }) => [
+    { accountId: linkedSimplefinMatch.id, lines: [line], nearby: [{ line, ledgerDate }] },
+  ];
+  view.backend.import = (_client, input, approval) => {
+    if (approval) writes.push(approval.approved);
+    return simplefinApprovalResult(input, approval);
+  };
+
+  view.show().bridge.onChoose(source, { accounts: [source] });
+  selectBridgeDestination(view, account).button('Preview import').onPress();
+  await view.runRequest();
+  view.show();
+  await view.runSimplefinMatchCheck();
+  view.show().matchDisclosure('Linked checking · 1 match').onPress();
+  const first = view.show();
+  assert.match(first.matchText, /SimpleFIN date 2026-12-12 Other account date 2026-12-11/);
+  assert.equal(first.button('Import 1 transaction').disabled, true);
+  first.simplefinMatches.onPress();
+  const confirm = view.show().button('Import 1 transaction');
+  assert.equal(confirm.disabled, false);
+
+  ledgerDate = '2026-12-13';
+  confirm.onPress();
+  await view.runRequest();
+  assert.deepEqual(writes, []);
+  const recovery = view.show();
+  assert.match(recovery.error.message, /matches.*changed.*No import started/);
+  recovery.button('Retry preview').onPress();
+  await view.runRequest();
+  view.show();
+  await view.runSimplefinMatchCheck();
+  view.show().matchDisclosure('Linked checking · 1 match').onPress();
+  const reopened = view.show();
+  assert.match(reopened.matchText, /SimpleFIN date 2026-12-12 Other account date 2026-12-13/);
+  assert.equal(reopened.simplefinMatches['aria-checked'], false);
+  assert.equal(reopened.button('Import 1 transaction').disabled, true);
+  reopened.simplefinMatches.onPress();
+  view.show().button('Import 1 transaction').onPress();
+  await view.runRequest();
+  assert.deepEqual(writes, [[view.requests[0].input.rows[0].line]]);
 });
 
 test('SimpleFIN imports the selected lines into the chosen destination when the warning stays the same', async () => {
@@ -2846,6 +2895,21 @@ test('a later table after a dated row blocks the preview before any mapping or w
     await view.show().button('Choose statement file').onPress();
     const file = view.show();
     assert.match(file.error?.message ?? '', /statement header on line 3.*Keep currency and pending status/);
+    assert.equal(file.columnMapping, undefined);
+    assert.equal(file.button('Preview import'), undefined);
+    assert.deepEqual(view.requests, []);
+  }
+});
+
+test('a dated section notice after a custom purchase stops before column mapping or preview', async () => {
+  for (const notice of ['Status,Pending,2026-12-21,1234', 'Account currency,2026-12-21,EUR',
+    '2026-12-21,Posting status,Pending', '2026-12-21,Statement currency,EUR', '2026-12-21,Pending transactions only,1234']) {
+    const view = workflow([account], [
+      'Datum,Text,Betrag', '2026-12-19,Tea,-4.50', notice, '2026-12-22,Rail,-10.00',
+    ].join('\n'));
+    await view.show().button('Choose statement file').onPress();
+    const file = view.show();
+    assert.match(file.error?.message ?? '', /details on line 3.*Keep currency and pending status/);
     assert.equal(file.columnMapping, undefined);
     assert.equal(file.button('Preview import'), undefined);
     assert.deepEqual(view.requests, []);

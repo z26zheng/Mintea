@@ -8,7 +8,7 @@ import {
   accountsQuery, ACTIVITY_SETUP_HELP, buildImportRows, categoryTreeQuery, centsToCsvAmount, CSV_IMPORT_ROW_LIMIT, csvCategorySuggestions,
   csvAmountHeaderCurrency, csvCurrencySymbolsMatch, csvSourceAccountLabel, csvSourceAccounts, defaultCsvSourceAccount, detectColumns,
   fetchAccounts, fetchActiveAccountsForExport, fetchProfile, fetchSimplefinDestinationMatches, importColumnProblem, isMinteaTransactionExport, parseTransactionCsvForReview, prepareCsvImport,
-  isManualAccountCurrency, manualActivityAccounts, maskCsvAccountText, parseAppleCardStatement, parseCamtStatement, parseCsvAmount, parseOfxStatement, profileQuery, suggestedCsvAmountSign, sumImportAmounts,
+  isManualAccountCurrency, isValidIsoDate, manualActivityAccounts, maskCsvAccountText, parseAppleCardStatement, parseCamtStatement, parseCsvAmount, parseOfxStatement, profileQuery, suggestedCsvAmountSign, sumImportAmounts,
   type AccountRow, type AmountSign, type ColumnMapping, type CsvAmountFormat, type CsvImportApproval, type CsvImportInput,
   type CsvSourceAccount, type CsvSourceField, type DateOrder, type ImportPlan,
   type MinteaClient,
@@ -93,7 +93,7 @@ type ImportRequest = { input: CsvImportInput; scope: ImportScope; approval?: Csv
   attempt: string; controller: AbortController };
 type SimplefinMatches = Awaited<ReturnType<typeof fetchSimplefinDestinationMatches>>;
 type SimplefinMatchInput = Pick<CsvImportInput, 'accountId' | 'currency' | 'rows'>;
-type SimplefinMatchAccount = { accountId: string; label: string; lines: number[] };
+type SimplefinMatchAccount = SimplefinMatches[number] & { label: string };
 const simplefinMatchQuery = 'simplefin-destination-matches';
 const simplefinMatchError = 'Could not check for matches in your other accounts.';
 type StatementRequest = {
@@ -187,25 +187,37 @@ function reviewSimplefinMatches(matches: SimplefinMatches, accounts: readonly Ac
   const names = accounts.map((account) => ({ account, display: { ...account, name: maskCsvAccountText(account.name, sourceNumber) } }));
   const qualifiers = distinguishAccounts(names.map(({ display }) => display), new Map(), { viewerId: readerId, householdId });
   const accountsById = new Map(names.map((entry) => [entry.account.id, entry]));
-  const allowedLines = new Set(input.rows.map(({ line }) => line));
+  const allowedDates = new Map(input.rows.map(({ line, date }) => [line, date]));
   const matchedAccounts = new Set<string>();
   const reviewed = [];
-  for (const { accountId, lines } of [...matches].sort((a, b) => a.accountId.localeCompare(b.accountId))) {
+  for (const { accountId, lines, nearby = [] } of [...matches].sort((a, b) => a.accountId.localeCompare(b.accountId))) {
     const entry = accountsById.get(accountId);
     if (!entry) return null;
     const { account, display } = entry;
-    if (matchedAccounts.has(accountId) || !lines.length || new Set(lines).size !== lines.length ||
-        lines.some((line) => !allowedLines.has(line)) ||
+    const matchedLines = new Set(lines);
+    if (matchedAccounts.has(accountId) || !lines.length || matchedLines.size !== lines.length ||
+        lines.some((line) => !allowedDates.has(line)) ||
         accountId === input.accountId || account.household_id !== householdId ||
         account.owner_user_id !== readerId || account.currency !== input.currency ||
         (account.type !== 'depository' && account.type !== 'credit') || account.is_hidden || account.deleted_at ||
         account.merged_into_account_id || account.merged_at) return null;
+    const nearbyLines = new Set<number>();
+    for (const { line, ledgerDate } of nearby) {
+      const date = allowedDates.get(line);
+      if (!date || !matchedLines.has(line) || nearbyLines.has(line) || !isValidIsoDate(ledgerDate) ||
+          Math.abs(Date.parse(ledgerDate) - Date.parse(date)) !== 86_400_000) return null;
+      nearbyLines.add(line);
+    }
     matchedAccounts.add(accountId);
-    reviewed.push({ account, label: accountChoiceLabel(display, qualifiers), lines: [...lines].sort((a, b) => a - b) });
+    reviewed.push({
+      account, label: accountChoiceLabel(display, qualifiers), lines: [...lines].sort((a, b) => a - b),
+      nearby: [...nearby].sort((a, b) => a.line - b.line),
+    });
   }
   return {
-    accounts: reviewed.map(({ account, label, lines }) => ({ accountId: account.id, label, lines })),
-    signature: JSON.stringify(reviewed.map(({ account, label, lines }) => [account.id, account.name, label, account.visibility, account.type, lines])),
+    accounts: reviewed.map(({ account, label, lines, nearby }) => ({ accountId: account.id, label, lines, nearby })),
+    signature: JSON.stringify(reviewed.map(({ account, label, lines, nearby }) =>
+      [account.id, account.name, label, account.visibility, account.type, lines, nearby])),
   };
 }
 
@@ -1903,7 +1915,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                     <View className="min-w-0 gap-2 rounded-xl bg-amber-50 p-3 dark:bg-amber-950">
                       <View className="min-w-0 gap-1" accessibilityLiveRegion="polite" aria-live="polite">
                         <SectionHeading title="Possible matches in your other accounts" level={3}
-                          detail="These selected transactions may already be in Mintea. Review the matches or change the destination account above." />
+                          detail="These selected transactions may already be in Mintea. After reviewing the matches, you can change the destination or confirm that you want to import the selected rows here." />
                       </View>
                       <SimplefinMatchDetails key={simplefinReviewKey} accounts={simplefinMatches.accounts} rows={simplefinMatchInput.rows}
                         currency={simplefinMatchInput.currency} sourceNumber={sourceNumber} />
@@ -2145,11 +2157,12 @@ function SimplefinMatchDetails({ accounts, rows, currency, sourceNumber }: {
   const start = accountPage * PAGE_SIZE;
   return (
     <View className="min-w-0 gap-1">
-      {accounts.slice(start, start + PAGE_SIZE).map(({ accountId, label, lines }) => {
+      {accounts.slice(start, start + PAGE_SIZE).map(({ accountId, label, lines, nearby }) => {
         const expanded = open?.accountId === accountId;
         const summary = `${label} · ${lines.length.toLocaleString()} ${lines.length === 1 ? 'match' : 'matches'}`;
         const action = expanded ? 'Hide matching rows' : 'Review matching rows';
         const firstLine = expanded ? open.rowPage * PAGE_SIZE : 0;
+        const nearbyDates = expanded ? new Map<number, string>(nearby?.map(({ line, ledgerDate }) => [line, ledgerDate])) : null;
         return (
           <View key={accountId} className="min-w-0 border-b border-amber-200 dark:border-amber-800">
             <Pressable accessibilityRole="button" accessibilityLabel={`${action} for ${summary}`}
@@ -2164,13 +2177,15 @@ function SimplefinMatchDetails({ accounts, rows, currency, sourceNumber }: {
                 {lines.slice(firstLine, firstLine + PAGE_SIZE).map((line) => {
                   const row = rowsByLine.get(line)!;
                   const amount = `${currency} ${row.amountCents > 0 ? '+' : ''}${centsToCsvAmount(row.amountCents)}`;
+                  const ledgerDate = nearbyDates?.get(line);
                   return (
                     <View key={line} className="min-w-0 flex-row flex-wrap justify-between gap-x-3 gap-y-1 border-t border-amber-200 py-2 dark:border-amber-800">
                       <View className="min-w-0 max-w-full grow basis-[116px]">
                         <Text className="text-sm font-medium text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">
                           {maskCsvAccountText(row.description, sourceNumber)}
                         </Text>
-                        <Text className={detailText}>{`Line ${line.toLocaleString()} · ${row.date}`}</Text>
+                        <Text className={detailText}>{`Line ${line.toLocaleString()} · ${ledgerDate ? 'SimpleFIN date ' : ''}${row.date}`}</Text>
+                        {ledgerDate ? <Text className={detailText}>{`Other account date ${ledgerDate}`}</Text> : null}
                       </View>
                       <Text className="max-w-full text-sm font-semibold tabular-nums text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">
                         {amount}

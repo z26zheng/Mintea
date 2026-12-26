@@ -60,12 +60,13 @@ function fixture(entries = [], options = {}) {
         return Response.json(options.destination ?? [{ id: destinationId }]);
       }
       const after = searchParams.get('id')?.slice(3);
+      const [firstDate, lastDate] = searchParams.getAll('date').map(filter => filter.slice(4));
       const eligible = entries.filter((row) =>
         row.household_id === house && row.currency === 'CAD' && row.account_id !== destinationId &&
         row.account.household_id === house && row.account.owner_user_id === reader && row.account.currency === 'CAD' &&
         ['depository', 'credit'].includes(row.account.type) && !row.account.is_hidden && !row.account.deleted_at &&
         !row.account.merged_into_account_id && !row.account.merged_at &&
-        !row.is_pending && !row.deleted_at && !row.parent_id && row.date >= date && row.date <= '2026-12-16');
+        !row.is_pending && !row.deleted_at && !row.parent_id && row.date >= firstDate && row.date <= lastDate);
       const page = eligible.filter((row) => !after || row.id > after).sort((a, b) => a.id.localeCompare(b.id)).slice(0, 2)
         .map(({ id, account_id, date, amount_cents, description, original_description }) =>
           ({ id, account_id, date, amount_cents, description, original_description }));
@@ -104,7 +105,8 @@ test('checks only scoped bank and card postings and pairs exact occurrences inde
     entry(123, { ...linkedCard, id: id(123), merged_at: archived }),
   ]);
   assert.deepEqual(await fetchSimplefinDestinationMatches(client, input), [
-    { accountId: cardId, lines: [3, 15] }, { accountId: bankId, lines: [3, 4] },
+    { accountId: cardId, lines: [3, 15] },
+    { accountId: bankId, lines: [3, 4, 15], nearby: [{ line: 15, ledgerDate: '2026-12-15' }] },
   ]);
 
   const ledger = queries.filter(({ pathname }) => pathname === '/rest/v1/transactions');
@@ -126,7 +128,7 @@ test('checks only scoped bank and card postings and pairs exact occurrences inde
   for (const { params, init } of ledger) {
     assert.equal(init.method, 'GET');
     assert.equal(init.body, undefined);
-    assert.deepEqual(params.getAll('date'), [`gte.${date}`, 'lte.2026-12-16']);
+    assert.deepEqual(params.getAll('date'), ['gte.2026-12-13', 'lte.2026-12-17']);
     const { id: cursor, date: range, ...filters } = Object.fromEntries(params);
     assert.deepEqual(filters, expectedFilters);
   }
@@ -162,11 +164,33 @@ test('compares masked Bridge references and preserves occurrence counts without 
     entry(109, manualBank, { original_description: 'Cedar Utility AUTOPAY 98765432', date: '2026-12-15' }),
   ]);
   assert.deepEqual(await fetchSimplefinDestinationMatches(client, { ...input, rows }), [
-    { accountId: cardId, lines: [3, 6, 15] }, { accountId: bankId, lines: [3] },
+    { accountId: cardId, lines: [3, 6, 15] },
+    { accountId: bankId, lines: [3, 15], nearby: [{ line: 15, ledgerDate: '2026-12-15' }] },
   ]);
   for (const { params, init } of queries) {
     assert.equal(init.body, undefined);
     assert.doesNotMatch(decodeURIComponent(params.toString()), /Cedar|12345678|98765432|١٢٣|4821|6821|••••/i);
+  }
+});
+
+test('reserves exact dates first and spends nearby posted occurrences only once across the year boundary', async () => {
+  const rows = [[11, '2026-12-31'], [3, '2027-01-01'], [8, '2027-01-01'], [5, '2027-01-03']]
+    .map(([line, date]) => ({ line, date, description: postingText, amountCents: -4317 }));
+  const { client, queries } = fixture([
+    entry(101, linkedCard, { date: '2026-12-30' }),
+    entry(102, linkedCard, { date: '2027-01-01' }),
+    entry(103, linkedCard, { date: '2027-01-02' }),
+    entry(104, linkedCard, { date: '2027-01-05' }),
+    entry(105, manualBank, { date: '2027-01-01' }),
+  ]);
+  assert.deepEqual(await fetchSimplefinDestinationMatches(client, { ...input, rows }), [
+    { accountId: cardId, lines: [3, 8, 11], nearby: [
+      { line: 8, ledgerDate: '2027-01-02' }, { line: 11, ledgerDate: '2026-12-30' },
+    ] },
+    { accountId: bankId, lines: [3] },
+  ]);
+  for (const { params } of queries.filter(({ pathname }) => pathname === '/rest/v1/transactions')) {
+    assert.deepEqual(params.getAll('date'), ['gte.2026-12-30', 'lte.2027-01-04']);
   }
 });
 
