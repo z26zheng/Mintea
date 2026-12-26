@@ -31,6 +31,7 @@ export function LinkAccountButton({
   onImportStatement,
   alternatives,
   beforeLink,
+  bankStatus,
   description,
   fitContent = false,
   statementHelp = false,
@@ -47,6 +48,8 @@ export function LinkAccountButton({
   onImportStatement?: (opener: unknown) => void;
   alternatives?: BankLinkAlternatives;
   beforeLink?: ReactNode;
+  /** Replaces the bank controls while first-account availability is checked. Null suppresses the bank controls without an extra notice. */
+  bankStatus?: ReactNode;
   description?: string;
   fitContent?: boolean;
   statementHelp?: boolean;
@@ -120,15 +123,22 @@ export function LinkAccountButton({
     ? onImportStatement : undefined;
   const preferImport = Boolean(failure && statementRecovery === 'import-first' && !savingConnection &&
     !needsConnectionReview && (!itemId || reconnectImport));
-  const showSetupActions = Boolean(beforeLink) && !savingConnection && !needsConnectionReview && !preferImport;
+  const showSetupActions = Boolean(beforeLink) && !savingConnection &&
+    (bankStatus !== undefined || (!needsConnectionReview && !preferImport));
   const showStatementHelp = statementHelp && !itemId && !reviewConnections && !preferImport && !isBusy && !exchangePending && phase === 'idle';
   const connectionDescription = !message && !savingConnection ? description : undefined;
   const buttonLabel = !itemId && differentBank ? 'Connect a different bank' : label;
   const failurePanel = message && (!itemId || reconnectImport) ? <PlaidLinkFailure message={message} alternatives={savingConnection ? undefined : alternatives}
     reviewConnections={reviewConnections} differentBank={differentBank} showAlternativeActions={!showSetupActions}
     preferImport={preferImport} hasStatementImport={hasStatementImport} onImportStatement={reconnectImport} /> : null;
-  const link = (
-    <View className={beforeLink ? 'gap-1.5 border-t border-ink-100 pt-3 dark:border-ink-800' : undefined}>
+  const bankSection = beforeLink ? 'min-w-0 gap-1.5 border-t border-ink-100 pt-3 dark:border-ink-800' : undefined;
+  const link = bankStatus !== undefined ? (
+    <View className={bankSection}>
+      {savingConnection ? <PlaidConnectionSaving /> : null}
+      {bankStatus}
+    </View>
+  ) : (
+    <View className={bankSection}>
       {preferImport ? failurePanel : null}
       {connectionDescription ? <Text accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
         className="text-sm leading-5 text-ink-600 dark:text-ink-300">

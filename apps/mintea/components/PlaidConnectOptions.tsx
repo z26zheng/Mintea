@@ -31,13 +31,14 @@ export function PlaidConnectOptions({
   /** The Accounts card already shows manual entry and CSV next to this control. */
   hasManualActions?: boolean;
   statementHelp?: boolean;
-  firstSetup?: { actions: ReactNode; fitContent: boolean };
+  firstSetup?: { actions: ReactNode; fitContent: boolean; bankStatus?: ReactNode };
 }) {
   const alternatives = firstSetup ? firstBankAlternatives : hasManualActions ? undefined : bankAlternatives;
   const [showDifferentAccount, setShowDifferentAccount] = useState(false);
   const [phoneNumber, setPhoneNumber] = useState('');
   const { review } = usePlaidExchangeReview();
   const needsReview = !!review && (!!firstSetup || review.phase !== 'exchanging');
+  const canChooseProfile = !needsReview && firstSetup?.bankStatus === undefined;
   const differentAccountButton = useRef<View>(null);
   const returnFocus = useRef(false);
   useEffect(() => {
@@ -47,10 +48,11 @@ export function PlaidConnectOptions({
     }
   }, [showDifferentAccount]);
   useEffect(() => {
-    if (!needsReview) return;
+    if (canChooseProfile) return;
+    returnFocus.current = false;
     setShowDifferentAccount(false);
     setPhoneNumber('');
-  }, [needsReview]);
+  }, [canChooseProfile]);
 
   const normalizedPhoneNumber = normalizePlaidPhoneNumber(phoneNumber);
   const phoneError =
@@ -64,19 +66,19 @@ export function PlaidConnectOptions({
   };
 
   return (
-    <View className={firstSetup ? 'gap-1' : 'gap-3'}>
+    <View className={firstSetup ? 'min-w-0 gap-1' : 'min-w-0 gap-3'}>
       <LinkAccountButton label={primaryLabel} variant={primaryVariant} alternatives={alternatives}
-        beforeLink={firstSetup?.actions} fitContent={firstSetup?.fitContent}
+        beforeLink={firstSetup?.actions} bankStatus={firstSetup?.bankStatus} fitContent={firstSetup?.fitContent}
         description={firstSetup ? 'Optional. Read-only sync of balances and transactions.' : undefined}
         statementHelp={statementHelp && !showDifferentAccount} hasStatementImport={hasManualActions} />
 
-      {needsReview ? null : showDifferentAccount ? (
+      {!canChooseProfile ? null : showDifferentAccount ? (
         <View className="rounded-2xl border border-ink-200 dark:border-ink-800 bg-ink-50 dark:bg-ink-950 p-4 gap-3">
           <View>
-            <Text className="text-base font-semibold text-ink-900 dark:text-ink-50">
+            <Text className="text-base font-semibold text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">
               Different Plaid account
             </Text>
-            <Text className="text-sm text-ink-500 dark:text-ink-400 mt-1">
+            <Text className="mt-1 text-sm text-ink-500 dark:text-ink-400 web:[overflow-wrap:anywhere]">
               Enter the phone number associated with the other Plaid profile.
               Mintea saves it on this connection so each imported account shows
               which Plaid profile it uses.

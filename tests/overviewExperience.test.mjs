@@ -4,9 +4,10 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import test from 'node:test';
 import { QueryClient, QueryObserver } from '@tanstack/react-query';
-import { createElement, useId } from 'react';
+import { act, createElement, useId } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
+import { mountDomFixture } from './support/mountDomFixture.mjs';
 
 import * as overviewReadScope from '../apps/mintea/components/overview/overviewReadScope.ts';
 import { overviewBillScopeMatches, overviewEmptyActivity, overviewHistoryScope, overviewReviewAction } from '../apps/mintea/components/overview/overviewReadScope.ts';
@@ -730,10 +731,11 @@ test('first-account setup keeps manual and budget actions available while bank a
     Card: pass, Screen: pass, IconBadge: empty };
   const Saving = () => createElement('p', { 'aria-live': 'polite' }, 'Saving your bank connection…');
   const usePlaidExchangeReview = () => ({ review: exchangeReview });
-  function LinkAccountButton({ label, beforeLink, description, statementHelp, disabled, phoneNumber }) {
-    if (['exchanging', 'recovering'].includes(exchangeReview?.phase)) return createElement(Saving);
+  function LinkAccountButton({ label, beforeLink, bankStatus, description, statementHelp, disabled, phoneNumber }) {
+    if (['exchanging', 'recovering'].includes(exchangeReview?.phase)) return createElement('div', null, createElement(Saving), bankStatus);
     if (exchangeReview) return 'Review the interrupted link';
     if (label === 'Continue with this number') continued = { phoneNumber, disabled };
+    if (bankStatus !== undefined) return createElement('div', null, beforeLink, bankStatus);
     return createElement('div', null, beforeLink, description, label, statementHelp ? 'Can’t find your bank?' : null);
   }
   const { PlaidConnectOptions } = loadOverview('../PlaidConnectOptions.tsx', {
@@ -792,7 +794,7 @@ test('first-account setup keeps manual and budget actions available while bank a
   };
   assert.match(render({ data: [], isSuccess: true, isFetching: true }), /Add manual account.*Checking bank connections.*Open Budget/);
   const failed = render({ data: [], isError: true });
-  assert.match(failed, /Couldn’t check bank connections.*Add manual account.*Import statements.*Retry bank connections.*Open Budget/);
+  assert.match(failed, /Add manual account.*Import statements.*Couldn’t check bank connections.*Retry bank connections.*Open Budget/);
   assert.equal(failed.match(/Add manual account/g)?.length, 1);
   assert.equal(failed.match(/Import statements/g)?.length, 1);
   assert.doesNotMatch(failed, /Connect a bank with Plaid|Use a different Plaid profile/);
@@ -886,7 +888,7 @@ test('first-account setup keeps manual and budget actions available while bank a
   const recovery = renderSetup({ data: [{ household_id: 'home', owner_user_id: 'self' }], isSuccess: true }, 'Review removed accounts');
   assert.match(recovery, /Add an account.*Skip for now.*Review removed accounts.*Add manual account.*Import statements.*Review bank connections/);
   const retry = renderSetup({ isError: true });
-  assert.match(retry, /Skip for now.*Couldn’t check bank connections.*Add manual account.*Import statements.*Retry bank connections/);
+  assert.match(retry, /Skip for now.*Add manual account.*Import statements.*Couldn’t check bank connections.*Retry bank connections/);
   windowWidth = 1260;
   assert.match(renderSetup({ data: [], isSuccess: true }), /Add manual account.*Import statements.*Connect a bank with Plaid.*Add real estate.*Skip for now/);
 
@@ -902,7 +904,7 @@ test('first-account setup keeps manual and budget actions available while bank a
   await new Promise(setImmediate);
 
   assert.equal(requests[0].signal.aborted, true);
-  assert.match(renderLive(), /Couldn’t check bank connections.*Add manual account.*Import statements.*Retry bank connections/);
+  assert.match(renderLive(), /Add manual account.*Import statements.*Couldn’t check bank connections.*Retry bank connections/);
   assert.doesNotMatch(renderLive(), /Connect a bank with Plaid|Use a different Plaid profile/);
   actions.get('Retry bank connections')();
   assert.equal(requests.length, 2);
@@ -916,6 +918,63 @@ test('first-account setup keeps manual and budget actions available while bank a
   assert.doesNotMatch(renderLive(), /Connect a bank with Plaid|Use a different Plaid profile/);
   exchangeReview = { phase: 'unconfirmed' };
   assert.match(renderLive(), /Review the interrupted link/);
+});
+
+test('first-account bank checks keep the focused manual and import buttons mounted', async (t) => {
+  const { root, document, visibleNodes } = mountDomFixture(t);
+  const actions = ['Add manual account', 'Import statements'];
+  const Text = ({ children }) => createElement('span', null, children);
+  const Button = ({ label, ref, onPress }) => createElement('button', { ref, onClick: onPress }, label);
+  const views = { View: 'div', Text, Platform: { OS: 'web' }, Pressable: ({ children }) => createElement('button', null, children) };
+  const ui = { Button };
+  let bankRead;
+  const usePlaidExchangeReview = () => ({ review: null });
+  const { LinkAccountButton } = loadOverview('../PlaidLink.web.tsx', {
+    'react-native': views, './ui': ui,
+    '../lib/useWebPlaidFlow': { useWebPlaidFlow: () => ({ phase: 'idle' }) },
+    './PlaidLinkFailure': { PlaidLinkFailure: empty, PlaidConnectionSaving: empty, PlaidStatementHelp: empty },
+  });
+  const { PlaidConnectOptions } = loadOverview('../PlaidConnectOptions.tsx', {
+    'react-native': views, './ui': ui, './PlaidLink': { LinkAccountButton },
+    'expo-router': { useRouter: empty }, '@mintea/core': { normalizePlaidPhoneNumber },
+    '../lib/usePlaidConnect': { usePlaidExchangeReview }, '../lib/bankConnectionNavigation': {},
+  });
+  const { FirstBankAction } = loadOverview('FirstBankAction.tsx', {
+    'react-native': views, '../ui': ui, '../PlaidConnectOptions': { PlaidConnectOptions },
+    '@tanstack/react-query': { useQuery: () => bankRead },
+    '@mintea/core': { queryKeys: { plaidItems: ['plaid-items'] } },
+    'expo-router': { useRouter: empty }, '../../lib/auth': { useAuth: () => ({ session: { user: { id: 'reader' } } }) },
+    '../../lib/bankConnectionNavigation': {}, '../../lib/requestDeadline': deadlines,
+    '../../lib/usePlaidConnect': { usePlaidExchangeReview, plaidExchangeReviewBusy: () => false },
+  });
+  const button = (label) => visibleNodes().find(node => node.tagName === 'BUTTON' && node.textContent === label);
+  const render = async (read) => {
+    bankRead = read;
+    await act(() => root.render(createElement(FirstBankAction, {
+      householdId: 'home',
+      setupActions: createElement('div', null, actions.map(label => createElement(Button, { label, key: label }))),
+    })));
+  };
+  const ready = { data: [], isSuccess: true, isFetchedAfterMount: true };
+  await render({ ...ready, isFetching: true });
+  const [manual, importer] = actions.map(button);
+  manual.focus();
+  assert.equal(button('Connect a bank with Plaid'), undefined);
+  await render(ready);
+  assert.equal(document.activeElement, manual);
+  assert.equal(button(actions[0]), manual);
+  assert.ok(button('Use a different Plaid profile'));
+
+  importer.focus();
+  for (const status of [
+    { ...ready, isFetching: true }, { isError: true },
+    { ...ready, data: [{ household_id: 'home', owner_user_id: 'reader' }] },
+    ready,
+  ]) {
+    await render(status);
+    assert.equal(document.activeElement, importer);
+    assert.equal(button(actions[1]), importer);
+  }
 });
 
 test('Plaid offers a free statement route and gates setup while an exchange saves or needs review', async () => {
