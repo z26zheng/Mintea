@@ -2177,7 +2177,9 @@ test('native sample budget, bill, and savings controls recompute their fictional
   const savings = view('components/sample/NativeSampleHousehold.tsx', { params: { section: 'goal' } });
   assert.match(savings.render(), /4 months at this pace/);
   savings.actions.get('$800').onPress();
-  assert.match(savings.render(), /2 months at this pace/);
+  assert.match(savings.render(), /2 months at this pace\. 2 months sooner than at \$400 a month/);
+  savings.actions.get('$200').onPress();
+  assert.match(savings.render(), /February 28, 2027.*8 months at this pace\. 4 months later than at \$400 a month/);
 });
 
 test('native sample subpages offer a footer Back and keep edits when returning to the overview', () => {
@@ -2469,7 +2471,7 @@ test('the savings projection announces changed estimates only on VoiceOver along
     if (platform === 'ios') {
       assert.equal(announcements.length, 1);
       const [, text, options] = announcements[0];
-      assert.equal(text, 'Projected completion. August 31, 2026. 2 months at this pace.');
+      assert.equal(text, 'Projected completion. August 31, 2026. 2 months at this pace. 2 months sooner than at $400 a month.');
       assert.deepEqual(options, { queue: true });
     } else assert.deepEqual(announcements, []);
   }

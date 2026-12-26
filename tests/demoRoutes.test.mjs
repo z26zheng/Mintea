@@ -108,6 +108,7 @@ function findElement(node, type, match = () => true) {
   return Children.toArray(node.props.children).map((child) => findElement(child, type, match)).find(Boolean);
 }
 
+const lisbonSkyline = loadRoute('components/sample/LisbonSkyline.web.tsx', {});
 const previewNavigation = loadRoute('lib/samplePreviewNavigation.ts', { './sample': sample });
 const sampleBudget = loadRoute('lib/sampleBudget.ts', { '@mintea/core': { ...budget, ...money } });
 
@@ -3019,6 +3020,7 @@ test('welcome opens the sample and its exit dismisses back to welcome without au
     '../components/overview/Activity': {},
     '../components/overview/MonthlyCards': { BudgetSnapshot: empty, CashSnapshot: empty },
     '../components/overview/TrendPanel': {},
+    '../components/sample/LisbonSkyline.web': lisbonSkyline,
     '../components/sample/SampleBillCalendar': { SampleBillCalendar: unexpected },
     '../components/ui': { Button: empty, Card: pass, IconBadge: empty, IconButton: empty, Money: empty },
   });
@@ -3047,6 +3049,7 @@ test('landing what-if results expose the same cents and goal dates that the samp
   let slot = 0;
   const states = [];
   const { MoneyStories } = loadRoute('components/landing/MoneyStories.web.tsx', {
+    '../sample/LisbonSkyline.web': lisbonSkyline,
     './LandingLink.web': landingLink,
     react: {
       useState(initial) {
@@ -3235,6 +3238,7 @@ function webPreview(section, width = 320, { configured = true, signedIn = false,
       BudgetSnapshot: (props) => { summaries.set('budget', props); return null; },
       CashSnapshot: (props) => { summaries.set('report', props); return null; },
     },
+    '../components/sample/LisbonSkyline.web': lisbonSkyline,
     '../components/sample/SampleBillCalendar': sampleBillCalendar,
     '../components/ui': { ...ui, Loading: () => 'Opening Mintea' },
   }, { document, HTMLElement: Control, requestAnimationFrame: (callback) => frames.push(callback), cancelAnimationFrame: empty });
@@ -3588,6 +3592,29 @@ test('Exit demo returns to the landing entry and Back does not reopen a prior sa
   assert.equal(screen.routeName(), 'index');
   screen.back();
   assert.equal(screen.routeName(), 'index');
+});
+
+test('sample goals compare every monthly pace against the same balance on compact and wide screens', () => {
+  for (const [width, fontScale] of [[320, 1], [390, 1], [667, 1], [1280, 1], [320, 2]]) {
+    const screen = webPreview('goal', width, { fontScale });
+    const initial = screen.render();
+    assert.match(initial, /\$1,600.*to go.*\$2,400 of \$4,000 saved · 60%/);
+    assert.match(initial, /October 31, 2026.*4 months at this pace\./);
+    assert.doesNotMatch(initial, /sooner than|later than/);
+    assert.equal(initial.includes('viewBox="0 0 400 100"'), width / fontScale >= 380);
+    for (const [label, expected] of [
+      ['$800', /August 31, 2026.*2 months at this pace\. 2 months sooner than at \$400 a month/],
+      ['$200', /February 28, 2027.*8 months at this pace\. 4 months later than at \$400 a month/],
+      ['$400', /October 31, 2026.*4 months at this pace\./],
+    ]) {
+      screen.press(label);
+      const markup = screen.render();
+      assert.match(markup, expected);
+      assert.match(markup, /\$1,600.*to go.*\$2,400 of \$4,000 saved · 60%/);
+      assert.equal(screen.actions.get(label)['aria-pressed'], true);
+      assert.equal(['$200', '$400', '$800'].filter(key => screen.actions.get(key)['aria-pressed']).length, 1);
+    }
+  }
 });
 
 test('the web demo stays interactive and offers Exit while a saved sign-in is restoring', () => {

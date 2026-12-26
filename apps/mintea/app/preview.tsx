@@ -15,7 +15,7 @@ import { isSupabaseConfigured } from '../lib/supabase';
 import { useTheme } from '../lib/theme';
 import { inlineEscape } from '../lib/useInlineFocus';
 import {
-  changeSampleCategory, createSampleEdits, sampleAccounts, sampleBills, sampleBillSummary, sampleCashFlow, sampleDate, sampleGoal, sampleHistory,
+  changeSampleCategory, createSampleEdits, sampleAccounts, sampleBills, sampleBillSummary, sampleCashFlow, sampleContributions, sampleDate, sampleGoal, samplePace, sampleHistory,
   sampleLimits, sampleRows, sampleSpending, sampleStart, sampleStoryEdits, sampleSummary, toggleSampleBill,
   type SampleEdits,
 } from '../lib/sample';
@@ -26,8 +26,9 @@ import { ActivityGlyph } from '../components/ActivityGlyph';
 import { Activity, ComingUp } from '../components/overview/Activity';
 import { BudgetSnapshot, CashSnapshot } from '../components/overview/MonthlyCards';
 import { TrendPanel } from '../components/overview/TrendPanel';
+import { LisbonSkyline } from '../components/sample/LisbonSkyline.web';
 import { SampleBillCalendar } from '../components/sample/SampleBillCalendar';
-import { Button, Card, Field, IconBadge, IconButton, Money } from '../components/ui';
+import { Button, Card, Field, IconButton, Money } from '../components/ui';
 import '../sample-preview.css';
 
 const noSubscription = () => () => {};
@@ -109,6 +110,7 @@ function Preview({ signedIn, authPending = false }: { signedIn: boolean; authPen
   const pairedCards = !wide && readableWidth > 720;
   const showReviewLabel = readableWidth > 620;
   const billsSideBySide = Math.min(width - 64, 756) / textScale >= 690;
+  const goalSideBySide = Math.min(width - 64, 756) / textScale >= 530;
   const compactBills = readableWidth < 380;
   const [localPage, setPage] = useState(panel.page);
   const page = isWeb ? panel.page : localPage;
@@ -169,6 +171,8 @@ function Preview({ signedIn, authPending = false }: { signedIn: boolean; authPen
   const report = sampleCashFlow(rows);
   const budget = budgetTotal(spending);
   const goal = estimateSavingsGoal({ ...sampleGoal, monthlyCents }, sampleDate);
+  const goalPace = samplePace(goal.months, estimateSavingsGoal(sampleGoal, sampleDate).months,
+    formatMoney(sampleGoal.monthlyCents, { hideCents: true }));
   const { upcoming, dueCents, paidCents, paidCount } = sampleBillSummary(paid);
   const amount = parseBudgetAmount(decimalFormAmount(draft) ?? '');
   const invalidAmount = amount == null || amount > 1_000_000;
@@ -621,29 +625,45 @@ function Preview({ signedIn, authPending = false }: { signedIn: boolean; authPen
             </>
           ) : null}
           {page === 'goal' ? (
-            <Card className="gap-5 p-5 sm:p-7">
-              <IconBadge name="airplane-outline" />
-              <Text className="text-2xl font-semibold tracking-tight text-ink-900 dark:text-ink-50">{sampleGoal.name}</Text>
-              <Progress ratio={goal.progress} />
-              <Text className="text-base text-ink-700 dark:text-ink-300">{formatMoney(sampleGoal.savedCents)} saved toward {formatMoney(sampleGoal.targetCents)}</Text>
-              <Text className="text-sm leading-5 text-ink-500 dark:text-ink-400">Change the monthly contribution to see how soon you could reach your goal.</Text>
-              <View className="flex-row flex-wrap gap-2" role="group" accessibilityLabel="Monthly contribution">
-                {[20_000, 40_000, 80_000].map((cents) => (
-                  <Pressable key={cents} accessibilityRole="button" aria-pressed={monthlyCents === cents}
-                    accessibilityState={{ selected: monthlyCents === cents }}
-                    onPress={() => updateSample((current) => ({ ...current, monthlyCents: cents }))}
-                    {...sampleMotion.control}
-                    className={`min-h-12 justify-center rounded-full px-5 ${focus} ${monthlyCents === cents ? 'bg-mint-700 dark:bg-mint-900' : 'bg-ink-100 hover:bg-ink-200 dark:bg-ink-800 dark:hover:bg-ink-700'}`}>
-                    <Text className={`font-semibold ${monthlyCents === cents ? 'text-white' : 'text-ink-800 dark:text-ink-100'}`}>{formatMoney(cents, { hideCents: true })}</Text>
-                  </Pressable>
-                ))}
+            <Card className={goalSideBySide ? 'flex-row items-stretch overflow-hidden' : 'overflow-hidden'}>
+              <View className={`min-w-0 justify-between bg-[#0B3D30] ${goalSideBySide ? 'flex-1' : ''}`}>
+                <View className={readableWidth < 380 ? 'gap-2 p-4' : 'gap-3 p-5 sm:p-6'}>
+                  <Text accessibilityRole="header" aria-level={2} className="text-base font-medium text-mint-100">{sampleGoal.name}</Text>
+                  <View className="flex-row flex-wrap items-baseline gap-x-2">
+                    <Text className="text-[34px] font-semibold leading-10 tracking-[-1.3px] text-white">{formatMoney(goal.remainingCents, { hideCents: true })}</Text>
+                    <Text className="text-base font-medium text-mint-100">to go</Text>
+                  </View>
+                  <View className="h-2 overflow-hidden rounded-full bg-white/20" aria-hidden>
+                    <View className="h-full rounded-full bg-mint-300" style={{ width: `${goal.progress * 100}%` }} />
+                  </View>
+                  <Text className="text-sm leading-5 text-mint-100">
+                    {formatMoney(sampleGoal.savedCents, { hideCents: true })} of {formatMoney(sampleGoal.targetCents, { hideCents: true })} saved · {Math.round(goal.progress * 100)}%
+                  </Text>
+                </View>
+                {isWeb && (goalSideBySide || readableWidth >= 380) ? <LisbonSkyline /> : null}
               </View>
-              <View accessibilityLiveRegion="polite" aria-live="polite" aria-atomic="true" className="rounded-2xl bg-mint-50 p-4 dark:bg-mint-950">
-                <Text key={goal.completionDate ?? 'none'} {...sampleMotion.result} className="text-lg font-semibold tabular-nums text-mint-700 dark:text-mint-300">
-                  {goal.completionDate ? `${goal.months} months to go · ${formatFullDate(goal.completionDate)}` : 'No estimate'}
-                </Text>
+              <View className={`min-w-0 justify-center ${goalSideBySide ? 'flex-[1.08]' : ''} ${readableWidth < 380 ? 'gap-3 p-4' : 'gap-4 p-5 sm:p-6'}`}>
+                <Text className="text-base font-semibold text-ink-900 dark:text-ink-100">Set aside each month</Text>
+                <View className="flex-row flex-wrap gap-2" role="group" accessibilityLabel="Monthly contribution">
+                  {sampleContributions.map((cents) => (
+                    <Pressable key={cents} accessibilityRole="button" aria-pressed={monthlyCents === cents}
+                      accessibilityState={{ selected: monthlyCents === cents }}
+                      onPress={() => updateSample((current) => ({ ...current, monthlyCents: cents }))}
+                      {...sampleMotion.control}
+                      className={`min-h-12 max-w-full flex-[1_1_4.25rem] items-center justify-center rounded-full px-2 py-2 ${focus} ${monthlyCents === cents ? 'bg-ink-900 dark:bg-mint-300' : 'bg-ink-100 hover:bg-ink-200 dark:bg-ink-800 dark:hover:bg-ink-700'}`}>
+                      <Text className={`text-center text-base font-semibold tabular-nums ${monthlyCents === cents ? 'text-white dark:text-ink-950' : 'text-ink-800 dark:text-ink-100'}`}>{formatMoney(cents, { hideCents: true })}</Text>
+                    </Pressable>
+                  ))}
+                </View>
+                <View accessibilityLiveRegion="polite" aria-live="polite" aria-atomic="true" className="gap-1">
+                  <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">Projected completion</Text>
+                  <Text key={goal.completionDate ?? 'none'} {...sampleMotion.result} className="text-2xl font-semibold tracking-tight text-mint-800 dark:text-mint-200">
+                    {goal.completionDate ? formatFullDate(goal.completionDate) : 'No estimate'}
+                  </Text>
+                  <Text className="text-sm leading-5 text-ink-700 dark:text-ink-200">{goalPace}</Text>
+                </View>
+                <Text className="text-sm leading-5 text-ink-500 dark:text-ink-400">Assumes monthly deposits starting next month, with no interest or withdrawals.</Text>
               </View>
-              <Text className="text-sm text-ink-500 dark:text-ink-400">Assumes monthly contributions starting next month, with no interest or withdrawals.</Text>
             </Card>
           ) : null}
           {page !== 'overview' ? <Button variant="ghost" label={backLabel} onPress={() => returnTo(previous)} /> : null}
