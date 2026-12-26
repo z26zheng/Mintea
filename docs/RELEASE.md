@@ -495,16 +495,18 @@ the encryption key. Verify the hosted recovery point separately.
    Verify a missing result, a committed bill after a lost reply, a duplicate
    attempt and removal. Change the subscription revision, reader and account
    visibility separately. Each stale review must fail without exposing the
-   saved bill. The deployment check verifies the reader, writer, membership
-   helper, private receipts and single-charge index.
+   saved bill. Try to change the bill to a recurring charge or move it
+   before the cancellation date. Both edits must fail. Rename the bill
+   and move it to the cancellation date, then retry the original request.
+   The deployment check verifies the reader, writer, membership helper,
+   private receipts, single-charge index, date column and three triggers.
    After `20261226083000`, apply the
-
    [unresolved savings transfer read](../supabase/migrations/20261226101000_automated_savings_attention.sql).
-
    Verify an unresolved transfer on a revoked schedule still appears on the
    goal and in Transfer activity after more than 20 later skips. Confirm the
    read requires the owner, current workspace and financial MFA, and the
-   summary exposes only the date, amount and status with the review flag.
+   summary exposes the date, amount, status, review flag and the original
+   account name only when that account remains visible to its owner.
    After `20261226101000`, apply the
    [staff publication check](../supabase/migrations/20261226102500_check_assisted_bill_publication.sql).
    Drop the response to a staff offer and verify the submitting worker can

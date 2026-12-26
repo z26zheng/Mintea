@@ -1954,8 +1954,9 @@ $$;
     const finalChargeBody = readFileSync(finalChargeMigration, 'utf8')
       .match(/create function public\.save_reviewed_final_bill_charge[\s\S]+?\$\$;/)[0]
       .replace('create function', 'create or replace function');
-    const chargeReader = readFileSync(chargeReadMigration, 'utf8').split('do $release$')[0]
-      .replaceAll('create function', 'create or replace function');
+    const chargeReader = readFileSync(chargeReadMigration, 'utf8')
+      .match(/create function public\.(?:read_reviewed_final_bill_charge|check_reviewed_final_bill_charge_request)\([\s\S]+?\$\$;/g)
+      .join('\n').replaceAll('create function', 'create or replace function');
     const receiptCheck = 'request.reader_id = viewer.user_id and request.request_id = p_request_id';
     assert.ok(chargeReader.includes(receiptCheck));
     const membershipCheck = 'saved_charge.membership_token is distinct from viewer.membership_token';
@@ -1966,6 +1967,19 @@ $$;
     for (const drift of [
       `delete from supabase_migrations.schema_migrations where version = '${finalChargeRelease}'`,
       `delete from supabase_migrations.schema_migrations where version = '${chargeReadRelease}'`,
+      'alter table public.recurring_bill_plans disable trigger recurring_bill_final_charge_guard',
+      'alter table public.recurring_bill_plans alter column final_charge_on_or_after set default current_date',
+      'alter table public.recurring_bill_occurrences disable trigger recurring_bill_final_charge_move_guard',
+      `alter table ${finalChargeReceipt} disable trigger reviewed_final_bill_charge_cutoff`,
+      'alter function public.guard_reviewed_final_bill_charge() security invoker',
+      'grant execute on function public.guard_reviewed_final_bill_move() to authenticated',
+      'alter function public.record_final_bill_charge_cutoff() security definer',
+      `create or replace trigger recurring_bill_final_charge_guard before insert or update of cadence
+        on public.recurring_bill_plans for each row execute function public.guard_reviewed_final_bill_charge()`,
+      `create or replace trigger reviewed_final_bill_charge_cutoff after insert on ${finalChargeReceipt}
+        for each row when (new.bill_id is null) execute function public.record_final_bill_charge_cutoff()`,
+      `create or replace function public.guard_reviewed_final_bill_move() returns trigger language plpgsql
+        security invoker set search_path = '' as $$begin return new; end;$$`,
       `drop function ${chargeRequestRpc}`,
       `revoke execute on function ${chargeRequestRpc} from authenticated`,
       `grant execute on function ${chargeRequestRpc} to anon`,

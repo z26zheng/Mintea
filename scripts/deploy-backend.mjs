@@ -1159,6 +1159,47 @@ export const releasedSchemaSql = `
             and pg_get_indexdef(idx.indexrelid, 2, true) = 'cancellation_date'
             and regexp_replace(pg_get_expr(idx.indpred, idx.indrelid), '[[:space:]()]', '', 'g') = 'bill_idISNOTNULL'
         )
+    ) and exists (
+      select 1 from pg_catalog.pg_attribute column_def
+      where column_def.attrelid = to_regclass('public.recurring_bill_plans')
+        and column_def.attname = 'final_charge_on_or_after' and not column_def.attisdropped
+        and column_def.atttypid = 'date'::regtype and not column_def.attnotnull and not column_def.atthasdef
+    ) and 3 = (
+      -- The lookup can be correct while ordinary edits or calendar moves bypass the cutoff.
+      select count(*) from (values
+        ('public.recurring_bill_plans', 'recurring_bill_final_charge_guard',
+          'public.guard_reviewed_final_bill_charge()', 23, true,
+          array['final_charge_on_or_after','cadence','classification','anchor_date','card_account_id'],
+          null, '${migrationDigest(finalChargeReadMigration, 'guard_reviewed_final_bill_charge')}'),
+        ('public.reviewed_final_bill_charge_requests', 'reviewed_final_bill_charge_cutoff',
+          'public.record_final_bill_charge_cutoff()', 5, false, array[]::text[],
+          'BILL_ID', '${migrationDigest(finalChargeReadMigration, 'record_final_bill_charge_cutoff')}'),
+        ('public.recurring_bill_occurrences', 'recurring_bill_final_charge_move_guard',
+          'public.guard_reviewed_final_bill_move()', 23, false, array['bill_id','moved_date'],
+          'MOVED_DATE', '${migrationDigest(finalChargeReadMigration, 'guard_reviewed_final_bill_move')}')
+      ) as expected(relation, name, handler, kind, definer, watched, required_column, digest)
+      join pg_catalog.pg_trigger tr on tr.tgrelid = to_regclass(expected.relation) and tr.tgname = expected.name
+        and tr.tgfoid = to_regprocedure(expected.handler)
+      join pg_catalog.pg_proc fn on fn.oid = tr.tgfoid
+      join pg_catalog.pg_language lang on lang.oid = fn.prolang
+      where tr.tgenabled in ('O', 'A') and tr.tgtype = expected.kind and not tr.tgisinternal and tr.tgnargs = 0
+        and array(
+          select att.attname::text from unnest(tr.tgattr) with ordinality cols(num, ordinal)
+          join pg_catalog.pg_attribute att on att.attrelid = tr.tgrelid and att.attnum = cols.num and not att.attisdropped
+          order by cols.ordinal
+        ) = expected.watched
+        and case when expected.required_column is null then tr.tgqual is null
+          else tr.tgqual is not null and position(
+            'WHENNEW.' || expected.required_column || 'ISNOTNULLEXECUTEFUNCTION' in
+            regexp_replace(upper(pg_get_triggerdef(tr.oid)), '[[:space:]()]', '', 'g')
+          ) > 0 end
+        and lang.lanname = 'plpgsql' and fn.prokind = 'f' and fn.provolatile = 'v'
+        and fn.prosecdef = expected.definer and fn.prorettype = 'trigger'::regtype
+        and not fn.proretset and not fn.proisstrict and fn.proconfig = array['search_path=""']
+        and not has_function_privilege('authenticated', fn.oid, 'EXECUTE')
+        and not has_function_privilege('anon', fn.oid, 'EXECUTE')
+        and not has_function_privilege('service_role', fn.oid, 'EXECUTE')
+        and encode(sha256(convert_to(replace(fn.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = expected.digest
     ) as final_bill_charge_guard,
     (${plaidExchangeGuard}) as plaid_exchange_guard,
     exists (

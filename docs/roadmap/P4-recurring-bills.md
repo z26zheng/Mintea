@@ -313,8 +313,12 @@ restart. If the account became private or the check fails, the save
 stays unconfirmed. Check access, refresh Bills and try the check again.
 If someone deleted the saved bill, review the cancellation again before
 adding a replacement. Mintea never reuses the deleted bill’s request.
-A saved final charge is a separate bill. Review it in Manage if
-the provider later changes the cancellation.
+A saved final charge stays a one-time bill. Edit it from **Manage** or
+the original cancellation. You can change its name, amount, payment
+account or date. The due date and calendar moves must stay on or after
+the original cancellation date. If the provider changes the cancellation,
+check the separate bill in **Manage**. Mintea keeps the original cutoff
+and asks you to correct an invalid older schedule when you edit it.
 
 With complete payment history, Review can show eligible posted debits
 dated on or after the effective cancellation date and near a canceled

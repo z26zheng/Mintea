@@ -467,6 +467,18 @@ async function checkFinalBillCharge({ client, readers, memberAgain, service, hou
     classification: 'bill', state: 'tracked' });
   assert.deepEqual(await counts(id), { bills: 1, receipts: 1 });
   assert.deepEqual(await read(freshOwner), current);
+  assert.equal(saved.final_charge_on_or_after, freshReview.cancellationDate);
+  const editFinal = (changes) => freshOwner.from('recurring_bill_plans').update(changes)
+    .eq('id', id).select('name,cadence,anchor_date,final_charge_on_or_after').abortSignal(signal).single();
+  for (const change of [{ cadence: 'monthly' }, { anchor_date: '2026-03-01' }, { final_charge_on_or_after: null }]) {
+    assert.equal((await editFinal(change)).error?.code, '23514');
+  }
+  assert.deepEqual(await read(freshOwner, id), saved);
+  const updated = resultData(await editFinal({ name: 'Final payment confirmed', anchor_date: freshReview.cancellationDate }));
+  assert.deepEqual(updated, { name: 'Final payment confirmed', cadence: 'once', anchor_date: freshReview.cancellationDate,
+    final_charge_on_or_after: freshReview.cancellationDate });
+  assert.equal(resultData(await lookup(freshOwner, freshReview)), id);
+  assert.equal(await recover(), 'saved');
   for (const denied of [owner, member, outsider, anon, service]) {
     const receipt = await denied.from('reviewed_final_bill_charge_requests').select('request_id').eq('request_id', id).abortSignal(signal);
     assert.ok(receipt.error, 'Direct receipt access must fail even for the owner and service role.');

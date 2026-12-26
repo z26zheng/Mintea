@@ -70,8 +70,12 @@ unavailable. A schedule may end while an authorized transfer is still being
 confirmed. The goal card and **Transfer activity** show the date, amount and
 status of an unresolved transfer for that goal, even if more recent scheduled
 dates have filled the first page. A transfer with conflicting records takes
-priority. If provider review is needed, contact support with the date and
-amount. Goal progress comes from its linked account, and transfer history is
+priority. Mintea displays the original checking account when you still have
+access, even if you’ve set up a replacement schedule. While the goal is
+visible and online, Mintea checks active schedules and unresolved transfers
+every 30 seconds. A failed refresh hides stale details and the next check
+can recover without another transfer. If provider review is needed,
+contact support with the date and amount. Goal progress comes from its linked account, and transfer history is
 separate from recorded contribution history.
 
 Deleting a goal or the Mintea user is blocked while a transfer is submitting,
