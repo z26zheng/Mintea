@@ -25,10 +25,10 @@ export type DeleteAccountPreview = {
   reviewRevision: string;
 };
 
-export const previewAccountDeletion = (client: MinteaClient, accessToken: string) =>
+export const previewAccountDeletion = (client: MinteaClient, accessToken: string, signal?: RequestSignal) =>
   invokeFunction<DeleteAccountPreview>(client, 'delete-account', { preview: true }, {
     Authorization: `Bearer ${accessToken}`,
-  });
+  }, signal);
 
 /**
  * Deletes the signed-in user's account after explicit confirmation.
