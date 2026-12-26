@@ -53,6 +53,11 @@ function loadOverview(file, modules, globals = {}) {
     modules['../../lib/overviewLayout'] = overviewLayout;
     modules['./MonthlyCards'] ??= { LeafContours: ({ quiet }) => quiet ? '[quiet leaf]' : null };
   }
+  if (file === 'Welcome.tsx') {
+    modules['react-native'] = { Pressable: pass, ...modules['react-native'] };
+    modules['../ui'] = { DecorativeIcon: empty, ...modules['../ui'] };
+    modules['../../lib/theme'] ??= { useTheme: () => ({ colors: {} }) };
+  }
   if (file === 'Activity.tsx') {
     modules['../ActivityGlyph'] ??= { OverviewActivityGlyph: empty };
   }
@@ -616,7 +621,8 @@ test('Overview and Accounts include file import on first use and remember each o
   let webTextScale = 1;
   let layout;
   let measureWebText;
-  let manualStyle;
+  const choices = new Map();
+  const glyphs = [];
   let compactBank;
   let outsideEdges;
   const platform = { OS: 'web' };
@@ -626,8 +632,13 @@ test('Overview and Accounts include file import on first use and remember each o
     'expo-router': { useRouter: () => ({ navigate: (route) => routes.push(route) }),
       useNavigation: () => ({ navigate: (route) => routes.push(route) }) },
     'react-native': {
-      Platform: platform, useWindowDimensions: () => ({ fontScale }),
+      Platform: platform, useWindowDimensions: () => ({ width: 320, fontScale }),
       Text: ({ children, 'aria-level': level }) => createElement(level ? 'h' + level : 'span', null, children),
+      Pressable: (props) => {
+        choices.set(props.accessibilityLabel, props);
+        actions.set(props.accessibilityLabel, props.onPress);
+        return props.children;
+      },
       View: ({ children, onLayout, 'aria-hidden': hidden }) => {
         if (onLayout && hidden) measureWebText = onLayout;
         else if (onLayout) layout = onLayout;
@@ -636,11 +647,10 @@ test('Overview and Accounts include file import on first use and remember each o
     },
     'react-native-safe-area-context': { SafeAreaView: ({ edges, children }) => { outsideEdges = edges; return children; } },
     '../../lib/routeModal': { useRouteModal: () => (...args) => routes.push(args) },
-    '../ui': { Button: ({ label, onPress, className }) => {
-      if (label === 'Add manual account') manualStyle = className;
+    '../ui': { Button: ({ label, onPress }) => {
       actions.set(label, onPress);
       return label;
-    }, Card: pass, Screen: pass },
+    }, Card: pass, Screen: pass, DecorativeIcon: ({ name }) => { glyphs.push(name); return null; } },
     '../PlaidConnectOptions': { PlaidConnectionFeedback: () => 'Bank sync status' },
     './FirstBankAction': { FirstBankAction: ({ householdId, fitContent, setupActions }) => {
       compactBank = fitContent;
@@ -648,9 +658,11 @@ test('Overview and Accounts include file import on first use and remember each o
     } },
     './WelcomeIllustration': { WelcomeIllustration: () => 'Balance illustration' },
   });
-  const render = (page = 'Accounts') => {
+  const render = (page = 'Accounts', firstAccount = true) => {
     refIndex = 0;
-    return renderToStaticMarkup(createElement(Welcome, { householdId: 'home', page, nextFocus: next },
+    choices.clear();
+    glyphs.length = 0;
+    return renderToStaticMarkup(createElement(Welcome, { householdId: 'home', page, nextFocus: next, firstAccount },
       page === 'Accounts' ? 'Recently removed account' : undefined));
   };
   for (const page of ['Overview', 'Accounts']) {
@@ -669,23 +681,40 @@ test('Overview and Accounts include file import on first use and remember each o
   }
   platform.OS = 'web';
 
-  for (const [contentWidth, scale, isWide] of [[288, 1, false], [288, 2, false], [950, 1, true], [950, 1.75, false]]) {
+  for (const [contentWidth, scale, showArt, sideBySide] of [
+    [288, 1, false, false], [288, 2, false, false], [358, 1, false, false], [358, 2, false, false],
+    [470, 1, true, false], [540, 1, true, true], [540, 2, false, false], [950, 1, true, true],
+  ]) {
     layout({ nativeEvent: { layout: { width: contentWidth } } });
     fontScale = scale;
     const welcome = render();
     assert.equal(welcome.includes('Start with a balance or import your transactions.'), contentWidth / scale < 320);
-    assert.equal(welcome.includes('Balance illustration'), isWide);
-    assert.equal(compactBank, isWide);
-    assert.equal(manualStyle, isWide ? 'self-start' : undefined);
-    assert.match(welcome, /Add manual account.*Bank option for home.*Add real estate.*Open Budget/);
+    assert.equal(welcome.includes('Balance illustration'), showArt);
+    assert.equal(compactBank, contentWidth / scale >= 404);
+    assert.match(welcome, /Add manual account.*Start with a balance.*Import statements.*Bring in transactions from a file.*Bank option for home.*Add real estate.*Open Budget/);
+    assert.deepEqual([...choices.keys()], ['Add manual account', 'Import statements']);
+    assert.deepEqual(glyphs.filter((name) => name !== 'chevron-forward'), ['wallet-outline', 'document-text-outline']);
+    assert.equal(glyphs.includes('chevron-forward'), contentWidth / scale >= 260);
+    for (const [label, choice] of choices) {
+      assert.equal(choice.accessibilityRole, 'button');
+      assert.equal(choice.accessibilityLabel, label);
+      assert.match(choice.className, /min-h-\[44px\].*android:min-h-\[48px\]/);
+      assert.match(choice.className, /focus-visible:ring-2.*focus-visible:ring-inset/);
+      assert.match(choice.className, /hover:bg-.*active:bg-/);
+      assert.equal(choice.className.includes('flex-1 items-start'), sideBySide);
+      assert.equal(choice.className.includes('flex-row items-center'), !sideBySide);
+    }
   }
 
   fontScale = 1;
+  layout({ nativeEvent: { layout: { width: 540 } } });
   assert.match(render(), /Balance illustration/);
+  const returning = render('Accounts', false);
+  assert.match(returning, /<h2>Add an account<\/h2>/);
+  assert.doesNotMatch(returning, /Balance illustration/);
   measureWebText({ nativeEvent: { layout: { width: 32 } } });
   assert.doesNotMatch(render(), /Balance illustration/);
   assert.equal(compactBank, false);
-  assert.equal(manualStyle, undefined);
   assert.match(render(), /Add manual account.*Import statements.*Add real estate/);
 
   actions.get('Add manual account')();
@@ -790,6 +819,11 @@ test('first-account setup keeps manual and budget actions available while bank a
   const { Welcome, AccountSetupCard } = loadOverview('Welcome.tsx', {
     'expo-router': { useRouter: () => router, useNavigation: () => router }, 'react-native': {
       Platform: platform, View: pass, useWindowDimensions: () => ({ width: windowWidth, fontScale }),
+      Pressable: (props) => {
+        controls.set(props.accessibilityLabel, props);
+        actions.set(props.accessibilityLabel, props.onPress);
+        return props.children;
+      },
       Text: ({ children, nativeID, className, 'aria-level': level }) => {
         if (nativeID) details.set(nativeID, children);
         if (level === 2) setupTitle = className;
@@ -902,17 +936,22 @@ test('first-account setup keeps manual and budget actions available while bank a
     assert.equal(phone.indexOf('Skip for now') < phone.indexOf('Add manual account'), scale === 1);
     for (const [label, description] of [['Add manual account', 'Start with a balance.'], ['Import statements', 'Bring in transactions from a file.']]) {
       const control = controls.get(label);
-      assert.equal(details.get(control.describedBy), description);
-      assert.match(control.className, /!px-\[12px\]/);
+      assert.equal(details.get(control['aria-describedby']), description);
+      assert.equal(control.accessibilityHint, undefined);
+      assert.equal(control.children[1].props.children[1].props.nativeID, control['aria-describedby']);
+      assert.equal(control.children[1].props.children[1].props.children, description);
     }
     for (const action of [/Skip for now/g, /Add manual account/g, /Import statements/g, /Connect a bank with Plaid/g, /Use a different Plaid profile/g]) {
       assert.equal(phone.match(action)?.length, 1);
     }
   }
-  platform.OS = 'ios';
-  renderSetup(ready);
-  assert.equal(controls.get('Add manual account').accessibilityHint, 'Start with a balance.');
-  assert.equal(controls.get('Import statements').accessibilityHint, 'Bring in transactions from a file.');
+  for (const os of ['ios', 'android']) {
+    platform.OS = os;
+    renderSetup(ready);
+    assert.equal(controls.get('Add manual account').accessibilityHint, 'Start with a balance.');
+    assert.equal(controls.get('Import statements').accessibilityHint, 'Bring in transactions from a file.');
+    assert.equal(controls.get('Import statements')['aria-describedby'], undefined);
+  }
   actions.get('Skip for now')();
   assert.equal(skipped, 1);
   platform.OS = 'web';
@@ -3321,7 +3360,7 @@ test('the first-visit artwork is one static decorative vector with light and dar
   const render = () => renderToStaticMarkup(createElement('section', null, createElement(WelcomeIllustration), createElement(WelcomeIllustration)));
   const light = render();
   assert.equal((light.match(/aria-hidden="true" data-pointer-events="none"/g) ?? []).length, 2);
-  assert.match(light, /viewBox="0 0 400 340"/);
+  assert.match(light, /viewBox="48 28 304 276"/);
   const finishes = [...light.matchAll(/<linearGradient id="([^"]+)"/g)].map(([, id]) => id);
   assert.equal(new Set(finishes).size, 2);
   for (const id of finishes) assert.ok(light.includes('fill="url(#' + id + ')"'));

@@ -11,9 +11,9 @@ export function WelcomeIllustration() {
 
   return (
     <View aria-hidden accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
-      pointerEvents="none" className="relative min-h-[315px] min-w-0 flex-1 overflow-hidden border-l border-mint-200/60 bg-mint-50 dark:border-mint-800/50 dark:bg-mint-950">
+      pointerEvents="none" className="relative h-[96px] w-[132px] shrink-0 overflow-hidden rounded-2xl border border-mint-200/70 bg-mint-100/60 dark:border-mint-800/70 dark:bg-mint-900/60">
       <View className="absolute inset-0">
-        <Svg width="100%" height="100%" viewBox="0 0 400 340">
+        <Svg width="100%" height="100%" viewBox="48 28 304 276">
           <Defs>
             <LinearGradient id={finish} x1="0%" y1="0%" x2="100%" y2="100%">
               <Stop offset="0" stopColor={isDark ? '#DBF8E9' : '#FAFFFC'} />
