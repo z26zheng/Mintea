@@ -364,7 +364,9 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
       const exact = target?.node ?? links[link.position];
       // A narrower layout can hide the header link. Find a visible link for
       // the same action, including when two account actions share a URL.
-      const fallback = () => links.find((node) => matches(node) && node.getClientRects().length > 0) ?? null;
+      // The reset notice can clear after the reader opens password settings.
+      const fallback = () => links.find((node) => matches(node) && node.getClientRects().length > 0) ??
+        (link.href === '/reset-password' ? headline.current : null);
       const features = link.fromFeatures && window.location.hash === '#features'
         ? page.current?.querySelector<HTMLElement>('#features') : null;
       const controls = { opener: matches(exact) ? exact : null, fallback, replaceFocus: features ?? null };

@@ -111,8 +111,8 @@ export function PlaidBankReturn() {
                   : 'Check for a saved connection first. If you import a statement, choose the matching existing account and review the transactions.'}
               </Text>
               <Button label="Import statements" variant={preferImport ? 'primary' : 'secondary'} onPress={() => openRecovery('/import')} />
+              <Button label="Record activity" variant={preferImport ? 'secondary' : 'ghost'} onPress={() => openRecovery('/transaction/new')} />
               {preferImport ? <>
-                <Button label="Record activity" variant="secondary" onPress={() => openRecovery('/transaction/new')} />
                 <SimplefinBankOption onPress={() => openRecovery(simplefinImportHref)} />
                 {reviewAction}
                 <BankCoverageRequest />

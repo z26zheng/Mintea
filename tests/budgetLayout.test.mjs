@@ -68,8 +68,8 @@ function budgetView(name, overrides = {}, exportName = name, directory = budgetC
   const fields = new Map();
   let dialog;
   let index;
-  const button = ({ label, accessibilityLabel, children, onPress, disabled, accessibilityState, accessibilityHint, variant, className, ref }) => {
-    buttons.set(accessibilityLabel ?? label ?? children?.props?.children, { disabled, onPress, accessibilityState, accessibilityHint, variant, className, ...(ref ? { ref } : {}) });
+  const button = ({ label, accessibilityLabel, children, onPress, disabled, accessibilityState, accessibilityHint, describedBy, variant, className, ref }) => {
+    buttons.set(accessibilityLabel ?? label ?? children?.props?.children, { disabled, onPress, accessibilityState, accessibilityHint, describedBy, variant, className, ...(ref ? { ref } : {}) });
     return children ?? label;
   };
   const modules = {
@@ -107,8 +107,8 @@ function budgetView(name, overrides = {}, exportName = name, directory = budgetC
       },
     },
     'react-native': {
-      Text: ({ children, 'aria-live': live, 'aria-atomic': atomic }) =>
-        atomic ? createElement('span', { 'aria-live': live, 'aria-atomic': atomic }, children) : children,
+      Text: ({ children, nativeID, 'aria-live': live, 'aria-atomic': atomic }) =>
+        atomic || nativeID ? createElement('span', { id: nativeID, 'aria-live': live, 'aria-atomic': atomic }, children) : children,
       View: pass, Pressable: button, Platform: { OS: 'web' }, Keyboard: { dismiss() {} },
       useWindowDimensions: () => dimensions },
     'expo-router': { useIsFocused: () => true, usePathname: () => '/budget' },
@@ -1200,6 +1200,14 @@ test('a reviewed planned contribution confirms the date and balance, then remain
   const review = open();
   assert.equal(view.getDialog().title, 'Undo planned contribution?');
   assert.match(review, /Undo the \$2\.00 contribution planned for December 18, 2026.*Recorded Dec 18, 2026.*Saved now · \$9\.75.*After undo · \$7\.75/);
+  const descriptionIds = view.buttons.get('Undo $2.00').describedBy.split(' ');
+  const descriptions = [
+    'Undo the $2.00 contribution planned for December 18, 2026?',
+    `Recorded ${reportingTimestampFormatter('UTC')(new Date(state.entry.created_at))}`,
+    'After undo · $7.75',
+  ];
+  assert.equal(descriptionIds.length, descriptions.length);
+  for (const [index, id] of descriptionIds.entries()) assert.ok(review.includes(`<span id="${id}">${descriptions[index]}</span>`));
   assert.match(review, /No money moves.*This date stays resolved and the plan continues on its existing schedule.*record a separate contribution/);
   press('Keep contribution');
   assert.deepEqual(writes, []);

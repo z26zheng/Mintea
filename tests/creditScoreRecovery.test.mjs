@@ -30,7 +30,7 @@ function findProps(element, matches) {
   return findProps(element.props.children, matches) ?? findProps(element.props.footer, matches);
 }
 
-function workspace(journal = initial, continuity = {}, platform = 'web', fontScale = 1) {
+function workspace(journal = initial, continuity = {}, platform = 'web', fontScale = 1, width = 390) {
   const states = [];
   const refs = [];
   const layoutDependencies = [];
@@ -38,6 +38,7 @@ function workspace(journal = initial, continuity = {}, platform = 'web', fontSca
   let stateIndex = 0;
   let refIndex = 0;
   let layoutIndex = 0;
+  let access = null;
   const node = (type, props) => ({ type, props });
   const body = {};
   const document = { body, activeElement: body, visibilityState: 'visible' };
@@ -59,13 +60,13 @@ function workspace(journal = initial, continuity = {}, platform = 'web', fontSca
       },
       useState(initialValue) {
         const slot = stateIndex++;
-        if (!(slot in states)) states[slot] = initialValue;
+        if (!(slot in states)) states[slot] = typeof initialValue === 'function' ? initialValue() : initialValue;
         return [states[slot], (value) => { states[slot] = value; }];
       },
     },
     'react-native': { View: 'View', Text: 'Text', Pressable: 'Pressable', Platform: { OS: platform },
       AccessibilityInfo: { sendAccessibilityEvent: (control, event) => accessibilityFocus.push([control, event]) },
-      useWindowDimensions: () => ({ width: 390, fontScale }) },
+      useWindowDimensions: () => ({ width, fontScale }) },
   };
   const inlineFocus = load('../apps/mintea/lib/useInlineFocus.ts', runtime, document);
   const { CreditScores } = load('../apps/mintea/components/credit/CreditScores.tsx', {
@@ -73,6 +74,7 @@ function workspace(journal = initial, continuity = {}, platform = 'web', fontSca
     'react/jsx-runtime': { jsx: node, jsxs: node },
     '@mintea/core': { ...journalDomain, formatFullDate: (value) => value },
     'expo-router': { Link: 'Link' },
+    '../../lib/accountAccessBoundary': { useAccountAccess: () => access },
     '../../lib/routeModal': { useRememberRouteModal: () => assert.fail('Only the Help control should register a route') },
     '../../lib/useInlineFocus': inlineFocus,
     '../budget/BudgetDialog': { BudgetDialog: 'BudgetDialog' },
@@ -121,7 +123,9 @@ function workspace(journal = initial, continuity = {}, platform = 'web', fontSca
     query(type, label).onPress();
     await new Promise(setImmediate);
   }
-  return { fresh, props, requests, writes, query, press, render, document, accessibilityFocus };
+  return { fresh, props, requests, writes, query, press, render, document, accessibilityFocus,
+    setAccess(next) { access = next; },
+  };
 }
 
 function reportWorkspace(continuity = {}) {
@@ -619,6 +623,65 @@ test('a verified test file is hidden after a failed status refresh while withdra
 
 const testPdfGrant = { phase: 'available', mode: 'spinwheel-sandbox', id: 'fictional-session',
   bureau: 'Equifax', expiresAt: '2099-01-01T00:15:00Z' };
+
+test('an available grant can return provider guidance and later open a report without a score', async () => {
+  const ready = reportStatus(testPdfGrant);
+  const noScore = { bureau: 'Equifax', model: 'VANTAGE_SCORE_4_0', reportedOn: '2026-12-24',
+    score: null, asOf: null, secured: 0, unsecured: null, inquiries: 0, bankruptcies: null, factors: [] };
+  const screen = await testReportWorkspace([ready,
+    { data: { reportState: 'pending' } }, ready,
+    { data: { reportState: 'frozen' } }, ready,
+    { data: { reportState: 'unavailable' } }, ready,
+    { data: { report: noScore } }, ready]);
+
+  for (const progress of ['pending', 'frozen', 'unavailable']) {
+    await screen.press('Button', 'Read existing test report');
+    const message = screen.query('Text', creditAccess.progressMessage(progress));
+    assert.equal(message.role, 'status');
+    assert.equal(message.accessibilityLiveRegion, 'polite');
+    assert.equal(screen.query('Button', 'Save full test report'), undefined);
+    assert.equal(screen.query('Button', 'Request one Equifax test report'), undefined);
+  }
+
+  await screen.press('Button', 'Read existing test report');
+  assert.equal(screen.query('Text', creditAccess.progressMessage('unavailable')), undefined);
+  assert.ok(screen.query('Text', 'This report has no score.'));
+  assert.ok(screen.query('Text', 'Unavailable'));
+  assert.ok(screen.query('Button', 'Save full test report'));
+  assert.deepEqual(screen.requests.map(({ action, id }) => [action, id ?? null]), [
+    ['status', null], ...Array.from({ length: 4 }, () => [['read', testPdfGrant.id], ['status', null]]).flat(),
+  ]);
+});
+
+test('a provider outcome is withheld when its grant is replaced, changes bureau, or closes', async () => {
+  for (const change of [{ id: 'replacement' }, { bureau: 'TransUnion' }, { phase: 'close' }]) {
+    const screen = await testReportWorkspace([reportStatus(testPdfGrant), { data: { reportState: 'frozen' } },
+      reportStatus({ ...testPdfGrant, ...change })]);
+    await screen.press('Button', 'Read existing test report');
+    assert.equal(screen.query('Text', creditAccess.progressMessage('frozen')), undefined);
+    assert.equal(screen.query('Button', 'Save full test report'), undefined);
+    assert.deepEqual(screen.requests.map(({ action }) => action), ['status', 'read', 'status']);
+  }
+});
+
+test('a lost pull reply recovers the existing request without offering or issuing another pull', async () => {
+  const verified = { ...testPdfGrant, phase: 'verified' };
+  const requested = { ...testPdfGrant, phase: 'requested' };
+  const screen = await testReportWorkspace([reportStatus(verified), lostReply, reportStatus(requested),
+    lostReply, reportStatus(requested), { data: { reportState: 'pending' } }, reportStatus(requested)]);
+
+  await screen.press('Button', 'Request one Equifax test report');
+  assert.equal(screen.query('Text', 'Your test report was already requested. Read the existing test report to check its result.').role, 'status');
+  assert.equal(screen.query('Button', 'Request one Equifax test report'), undefined);
+  await screen.press('Button', 'Read existing test report');
+  assert.equal(screen.query('Text', 'Couldn’t read this test report. Try reading the existing test report again.').accessibilityRole, 'alert');
+  await screen.press('Button', 'Read existing test report');
+  assert.equal(screen.query('Text', creditAccess.progressMessage('pending')).role, 'status');
+  assert.deepEqual(screen.requests.map(({ action, id }) => [action, id ?? null]), [
+    ['status', null], ['pull', verified.id], ['status', null],
+    ['read', verified.id], ['status', null], ['read', verified.id], ['status', null],
+  ]);
+});
 
 async function openTestPdf(platform, ...responses) {
   const ready = reportStatus(testPdfGrant);
@@ -1803,38 +1866,54 @@ test('historical score rows show changes against the previous dated score in the
   assert.deepEqual(screen.writes, []);
 });
 
-test('saved-score comparisons page through earlier entries and focus the result at large text sizes', async () => {
+test('both comparison dates can change from a paged list at 320px with large text', async () => {
   const entries = Array.from({ length: 21 }, (_, index) => ({
     ...original, id: `entry-${index}`, score: 750 - index, asOf: `2026-12-${String(24 - index).padStart(2, '0')}`,
   }));
   const other = { ...original, id: 'other', score: 800, bureau: 'Equifax' };
   const otherModel = { ...original, id: 'vantage', score: 789, model: 'VANTAGE_SCORE_4_0' };
   for (const platform of ['web', 'ios', 'android']) {
-    const screen = workspace({ ...initial, entries: [other, otherModel, ...entries] }, {}, platform, 2);
+    const screen = workspace({ ...initial, entries: [other, otherModel, ...entries] }, {}, platform, 2, 320);
     assert.equal(screen.query('BudgetDialog', undefined), undefined);
     assert.ok(screen.query('Text', 'From 749 on 2026-12-23'));
     await screen.press('Button', 'Compare scores');
+    const defaultDialog = screen.query('BudgetDialog', undefined);
+    assert.equal(defaultDialog.title, 'Compare saved scores');
+    assert.equal(defaultDialog.subtitle, 'Experian · FICO Score 8');
+    assert.equal(defaultDialog.focusTarget, screen.query('Text',
+      'Up 1 point\nEarlier saved score 749 on 2026-12-23\nLatest saved score 750 on 2026-12-24').ref);
+    await screen.press('Button', 'Change earlier date');
     const firstPage = screen.query('BudgetDialog', undefined);
-    assert.equal(firstPage.title, 'Compare saved scores');
-    assert.equal(firstPage.subtitle, 'Experian · FICO Score 8');
-    const prompt = 'Choose an earlier score.\nLatest saved score 750 on 2026-12-24';
-    assert.equal(firstPage.focusTarget, screen.query('Text', `${prompt}\nPage 1 of 3`).ref);
+    const prompt = 'Choose a date to compare with 750 on 2026-12-24.';
+    assert.equal(firstPage.focusTarget, screen.query('Text', `${prompt}\nPage 1 of 4`).ref);
+    assert.notEqual(firstPage.focusKey, defaultDialog.focusKey);
     assert.equal(screen.query('Button', 'Newer scores').disabled, true);
     for (const label of ['750 on 2026-12-24', '800 on 2026-12-01', '789 on 2026-12-01', '730 on 2026-12-04']) {
       assert.equal(screen.query('Button', `Compare with ${label}`), undefined);
     }
 
-    await screen.press('Button', 'Older scores');
-    assert.ok(screen.query('Text', `${prompt}\nPage 2 of 3`));
-    assert.notEqual(screen.query('BudgetDialog', undefined).focusKey, firstPage.focusKey);
-    await screen.press('Button', 'Older scores');
+    for (const page of [2, 3, 4]) {
+      await screen.press('Button', 'Older scores');
+      assert.ok(screen.query('Text', `${prompt}\nPage ${page} of 4`));
+      assert.notEqual(screen.query('BudgetDialog', undefined).focusKey, firstPage.focusKey);
+    }
     const lastPage = screen.query('BudgetDialog', undefined);
-    assert.ok(screen.query('Text', `${prompt}\nPage 3 of 3`));
     assert.equal(screen.query('Button', 'Older scores').disabled, true);
     await screen.press('Button', 'Compare with 730 on 2026-12-04');
     const result = screen.query('Text', 'Up 20 points\nEarlier saved score 730 on 2026-12-04\nLatest saved score 750 on 2026-12-24');
     const dialog = screen.query('BudgetDialog', undefined);
     assert.equal(dialog.focusTarget, result.ref);
+    assert.equal(result.accessibilityRole, 'header');
+    assert.equal(result['aria-level'], 3);
+    assert.equal(result.children, 'Up 20 points');
+    assert.equal(result.accessibilityLabel, 'Up 20 points\nEarlier saved score 730 on 2026-12-04\nLatest saved score 750 on 2026-12-24');
+    const table = findProps(dialog.children, ({ type, props }) => type === 'View' && props['aria-hidden'] === true);
+    assert.equal(table.accessibilityElementsHidden, true);
+    assert.equal(table.importantForAccessibility, 'no-hide-descendants');
+    assert.deepEqual(table.children.map(({ props }) => {
+      const [date, score] = props.children;
+      return [...date.props.children.map(({ props }) => props.children), score.props.children];
+    }), [['Earlier', '2026-12-04', 730], ['Latest', '2026-12-24', 750]]);
     assert.notEqual(dialog.focusKey, lastPage.focusKey);
     assert.equal(result.tabIndex, -1);
     assert.equal(result['aria-live'], 'polite');
@@ -1842,10 +1921,18 @@ test('saved-score comparisons page through earlier entries and focus the result 
     assert.equal(result.accessibilityLiveRegion, 'polite');
     assert.ok(screen.query('Text', 'From 749 on 2026-12-23'));
     assert.ok(screen.query('Button', 'Show older scores'));
-    await screen.press('Button', 'Choose another score');
-    assert.ok(screen.query('Text', `${prompt}\nPage 3 of 3`));
+    await screen.press('Button', 'Change earlier date');
+    assert.ok(screen.query('Text', `${prompt}\nPage 4 of 4`));
     await screen.press('Button', 'Newer scores');
-    assert.ok(screen.query('Text', `${prompt}\nPage 2 of 3`));
+    assert.ok(screen.query('Text', `${prompt}\nPage 3 of 4`));
+    await screen.press('Button', 'Back to comparison');
+    await screen.press('Button', 'Change later date');
+    const historicalPrompt = 'Choose a date to compare with 730 on 2026-12-04.';
+    assert.ok(screen.query('Text', `${historicalPrompt}\nPage 1 of 4`));
+    assert.equal(screen.query('Button', 'Compare with 730 on 2026-12-04'), undefined);
+    await screen.press('Button', 'Older scores');
+    await screen.press('Button', 'Compare with 741 on 2026-12-15');
+    assert.ok(screen.query('Text', 'Up 11 points\nEarlier saved score 730 on 2026-12-04\nLater saved score 741 on 2026-12-15'));
     await screen.press('Button', 'Done');
     assert.equal(screen.query('BudgetDialog', undefined), undefined);
     assert.deepEqual(screen.requests, []);
@@ -1854,33 +1941,64 @@ test('saved-score comparisons page through earlier entries and focus the result 
   }
 });
 
-test('comparison follows saved edits and retires a baseline that disappears or becomes the latest score', async () => {
+test('the result sorts reversed dates and retires a selected entry that disappears', async () => {
   const latest = { ...original, id: 'latest', score: 742, asOf: '2026-12-24' };
   const older = { ...original, id: 'older', score: 730, asOf: '2026-11-11' };
-  for (const invalidate of ['removed', 'became latest']) {
-    const screen = workspace({ ...initial, entries: [original, latest, older] });
-    await screen.press('Button', 'Compare scores');
-    await screen.press('Button', 'Compare with 730 on 2026-11-11');
-    const focusBefore = screen.query('BudgetDialog', undefined).focusKey;
-    const revised = { ...older, revision: 2, score: 745, asOf: '2026-11-12' };
-    screen.props.journal = { ...initial, entries: [original, latest, revised] };
-    assert.ok(screen.query('Text', 'Down 3 points\nEarlier saved score 745 on 2026-11-12\nLatest saved score 742 on 2026-12-24'));
-    assert.equal(screen.query('BudgetDialog', undefined).focusKey, focusBefore);
-    screen.props.journal = { ...initial, entries: [original, revised] };
-    assert.ok(screen.query('Text', 'Down 45 points\nEarlier saved score 745 on 2026-11-12\nLatest saved score 700 on 2026-12-01'));
+  const screen = workspace({ ...initial, entries: [original, latest, older] });
+  await screen.press('Button', 'Compare scores');
+  await screen.press('Button', 'Change later date');
+  await screen.press('Button', 'Compare with 730 on 2026-11-11');
+  assert.ok(screen.query('Text', 'Down 30 points\nEarlier saved score 730 on 2026-11-11\nLater saved score 700 on 2026-12-01'));
+  await screen.press('Button', 'Change earlier date');
+  await screen.press('Button', 'Compare with 742 on 2026-12-24');
+  assert.ok(screen.query('Text', 'Up 42 points\nEarlier saved score 700 on 2026-12-01\nLatest saved score 742 on 2026-12-24'));
 
-    const isRemoved = invalidate === 'removed';
-    const nowLatest = { ...revised, revision: 3, asOf: '2026-12-22' };
-    screen.props.journal = { ...initial, entries: isRemoved ? [original] : [original, nowLatest] };
-    const summary = screen.query('Text', `That score is no longer an earlier entry in this history.\nLatest saved score ${isRemoved ? '700 on 2026-12-01' : '745 on 2026-12-22'}`);
-    const dialog = screen.query('BudgetDialog', undefined);
-    assert.equal(dialog.focusTarget, summary.ref);
-    assert.notEqual(dialog.focusKey, focusBefore);
-    assert.equal(Boolean(screen.query('Button', 'Choose another score')), !isRemoved);
-    screen.props.journal = { ...initial, entries: [original, latest, revised] };
-    assert.ok(screen.query('Text', 'That score is no longer an earlier entry in this history.\nLatest saved score 742 on 2026-12-24'));
-    assert.equal(screen.query('Text', 'Down 3 points\nEarlier saved score 745 on 2026-11-12\nLatest saved score 742 on 2026-12-24'), undefined);
-  }
+  const revised = { ...original, revision: 2, score: 745, asOf: '2026-12-20' };
+  const updated = 'Down 3 points\nEarlier saved score 745 on 2026-12-20\nLatest saved score 742 on 2026-12-24';
+  screen.props.journal = { ...initial, entries: [revised, latest, older] };
+  assert.ok(screen.query('Text', updated));
+  const replacement = { ...revised, id: 'replacement', revision: 1 };
+  screen.props.journal = { ...initial, entries: [replacement, latest, older] };
+  const prompt = screen.query('Text', 'Choose a new comparison of your saved scores.');
+  assert.equal(screen.query('BudgetDialog', undefined).focusTarget, prompt.ref);
+  screen.props.journal = { ...initial, entries: [revised, latest, older] };
+  assert.equal(screen.query('Text', updated), undefined);
+  await screen.press('Button', 'Compare latest scores');
+  assert.ok(screen.query('Text', updated));
+});
+
+test('refresh hides the old pair and comparison resumes only from verified scores', async () => {
+  const latest = { ...original, id: 'latest', score: 742, asOf: '2026-12-24' };
+  const older = { ...original, id: 'older', score: 730, asOf: '2026-11-11' };
+  const screen = workspace({ ...initial, entries: [original, latest, older] });
+  await screen.press('Button', 'Compare scores');
+  await screen.press('Button', 'Change later date');
+  await screen.press('Button', 'Compare with 730 on 2026-11-11');
+  const previous = 'Down 30 points\nEarlier saved score 730 on 2026-11-11\nLater saved score 700 on 2026-12-01';
+  assert.ok(screen.query('Text', previous));
+
+  let checks = 0;
+  screen.props.refreshNeeded = { pending: true, retry() { checks++; } };
+  assert.equal(screen.query('Text', previous), undefined);
+  assert.equal(screen.query('Text', 'Earlier'), undefined);
+  assert.equal(screen.query('Text', 'Later'), undefined);
+  assert.equal(screen.query('Button', 'Change earlier date'), undefined);
+  assert.equal(screen.query('Button', 'Compare scores').disabled, true);
+  assert.ok(screen.query('Text', 'Checking saved scores…'));
+  assert.equal(checks, 0);
+  screen.props.refreshNeeded.pending = false;
+  assert.ok(screen.query('Text', 'Check your latest scores before comparing dates.'));
+  await screen.press('Button', 'Check latest');
+  assert.equal(checks, 1);
+
+  screen.props.journal = { ...initial, entries: [{ ...original, revision: 2, score: 713 }, latest, older] };
+  screen.props.refreshNeeded = null;
+  assert.equal(screen.query('Text', previous), undefined);
+  assert.ok(screen.query('Text', 'Choose a new comparison of your saved scores.'));
+  await screen.press('Button', 'Compare latest scores');
+  assert.ok(screen.query('Text', 'Up 29 points\nEarlier saved score 713 on 2026-12-01\nLatest saved score 742 on 2026-12-24'));
+  assert.deepEqual(screen.requests, []);
+  assert.deepEqual(screen.writes, []);
 });
 
 test('only one saved history can be compared and changing bureau or reader closes its comparison', async () => {
@@ -1890,11 +2008,9 @@ test('only one saved history can be compared and changing bureau or reader close
   assert.equal(workspace().query('Button', 'Compare scores'), undefined);
   for (const change of ['bureau', 'reader']) {
     const screen = workspace({ ...initial, entries: [original, older, other] }, {
-      refreshNeeded: { pending: false, retry() {} }, rememberDraft() { assert.fail('A comparison has no saved draft'); },
+      rememberDraft() { assert.fail('A comparison has no saved draft'); },
     });
     await screen.press('Button', 'Compare scores');
-    assert.ok(screen.query('Text', 'Showing your last checked scores.'));
-    await screen.press('Button', 'Compare with 700 on 2026-11-01');
     assert.ok(screen.query('Text', comparison));
     if (change === 'bureau') {
       screen.query('CreditOptions', 'Score history by bureau and model').change('Equifax/FICO_SCORE_8');
@@ -1907,6 +2023,33 @@ test('only one saved history can be compared and changing bureau or reader close
     }
     assert.equal(screen.query('BudgetDialog', undefined), undefined);
     assert.equal(screen.query('Text', comparison), undefined);
+  }
+});
+
+test('a comparison closes on unavailable account access or a new access revision', async () => {
+  const older = { ...original, id: 'older', asOf: '2026-11-01' };
+  for (const changed of [{ status: 'unavailable', revision: 1 }, { status: 'ready', revision: 2 }]) {
+    const screen = workspace({ ...initial, entries: [original, older] });
+    const initialAccess = { status: 'ready', revision: 1 };
+    let snapshot = initialAccess;
+    const monitor = { getSnapshot: () => snapshot };
+    screen.setAccess({ ...snapshot, monitor, managed: true });
+    const opener = screen.query('Button', 'Compare scores');
+    await screen.press('Button', 'Compare scores');
+    assert.ok(screen.query('BudgetDialog', undefined));
+
+    snapshot = changed;
+    screen.setAccess({ ...snapshot, monitor, managed: true });
+    assert.equal(screen.query('BudgetDialog', undefined), undefined);
+    opener.onPress();
+    assert.equal(screen.query('BudgetDialog', undefined), undefined);
+
+    snapshot = initialAccess;
+    screen.setAccess({ ...snapshot, monitor, managed: true });
+    assert.equal(screen.query('BudgetDialog', undefined), undefined);
+    await screen.press('Button', 'Compare scores');
+    assert.ok(screen.query('BudgetDialog', undefined));
+    assert.deepEqual(screen.requests, []);
   }
 });
 
@@ -1945,7 +2088,7 @@ test('score Help returns to the current control when the private workspace remou
     react: {}, 'react/jsx-runtime': { jsx: node, jsxs: node },
     'react-native': { Pressable: 'Pressable', Text: 'Text' }, 'expo-router': { Link: 'Link' },
     '@mintea/core': journalDomain, '../budget/BudgetDialog': {}, '../DateInput': {}, '../DialogFocusReturn': {},
-    '../ui': {}, './CreditParts': {}, '../../lib/useInlineFocus': {}, '../../lib/routeModal': {
+    '../ui': {}, './CreditParts': {}, '../../lib/useInlineFocus': {}, '../../lib/accountAccessBoundary': {}, '../../lib/routeModal': {
       useRememberRouteModal: () => (href, opener, fallback) => { destination = { href, opener, fallback }; },
     },
   });

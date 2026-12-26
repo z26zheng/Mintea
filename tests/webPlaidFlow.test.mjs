@@ -161,6 +161,7 @@ function returnFixture({ support = {}, openMail = async () => {} } = {}) {
 }
 
 const importLabel = 'Import statements';
+const recordLabel = 'Record activity';
 const reviewLabel = 'Review bank connections';
 const coverageLabel = 'Prepare bank coverage email';
 
@@ -214,8 +215,8 @@ test('missing-bank help retains the selectable support address when its email op
   assert.deepEqual(selectable, [email]);
 });
 
-test('an expired browser return offers generic import only after its scoped check is clear', async () => {
-  const { flow, render, received, checks, routes, clearIntent } = returnFixture();
+test('an expired browser return offers statement and manual entry only after its scoped check is clear', async () => {
+  const { flow, render, received, checks, routes, clearIntent, beginAttempt } = returnFixture();
   assert.equal(render().actions.has(importLabel), false);
   assert.deepEqual(received, []);
   flow.loadingHousehold = false;
@@ -227,6 +228,7 @@ test('an expired browser return offers generic import only after its scoped chec
   render().actions.get('Cancel bank connection attempt').onPress();
   const checking = render();
   assert.equal(checking.actions.has(importLabel), false);
+  assert.equal(checking.actions.has(recordLabel), false);
   assert.equal(checking.actions.get(reviewLabel).disabled, true);
   assert.equal(checks.length, 1);
   flow.error = 'This bank connection expired or was already used.';
@@ -234,14 +236,20 @@ test('an expired browser return offers generic import only after its scoped chec
   await flush();
   const { actions, copy } = render();
   assert.match(copy, /connection expired.*Check for a saved connection first.*matching existing account/);
-  assert.deepEqual([...actions.keys()], [reviewLabel, importLabel]);
+  assert.deepEqual([...actions.keys()], [reviewLabel, importLabel, recordLabel]);
   actions.get(importLabel).onPress();
+  actions.get(recordLabel).onPress();
   actions.get(reviewLabel).onPress();
-  assert.deepEqual(routes, ['/import', bankConnectionsHref]);
+  assert.deepEqual(routes, ['/import', '/transaction/new', bankConnectionsHref]);
   assert.equal(clearIntent(), 1);
+
+  beginAttempt();
+  actions.get(recordLabel).onPress();
+  assert.deepEqual(routes, ['/import', '/transaction/new', bankConnectionsHref]);
 
   flow.phase = 'finishing';
   assert.equal(render().actions.has(importLabel), false);
+  assert.equal(render().actions.has(recordLabel), false);
   flow.phase = 'idle';
   flow.connectionSaved = true;
   const saved = render();
@@ -315,6 +323,7 @@ test('a clear result from an older login, household, or Link attempt cannot unlo
     view.checks[0].resolve('none');
     await flush();
     assert.equal(view.render().actions.has(importLabel), false, change);
+    assert.equal(view.render().actions.has(recordLabel), false, change);
     assert.equal(view.checks.length, 2, change);
     view.checks[1].resolve('pending');
     await flush();

@@ -5,7 +5,7 @@ import ts from 'typescript';
 
 import { formatCompactDate, formatFullDate, formatMonthLabel, formatShortDate } from '../packages/core/src/domain/dates.ts';
 import { formatExactMoney, formatMoney } from '../packages/core/src/domain/money.ts';
-import { ANNUAL_RENEWAL_REVIEW_DAYS, SUBSCRIPTION_REVIEW_DAYS, addBillDays, buildRecurringWorkspace, canRecordBillCancellation, previewBillSchedule, subscriptionCalendarMonths, subscriptionPriceChange, subscriptionReviewAgenda } from '../packages/core/src/domain/recurring.ts';
+import { ANNUAL_RENEWAL_REVIEW_DAYS, SUBSCRIPTION_REVIEW_DAYS, addBillDays, buildRecurringWorkspace, canRecordBillCancellation, estimatedAnnualSubscriptionCost, previewBillSchedule, subscriptionCalendarMonths, subscriptionPriceChange, subscriptionReviewAgenda } from '../packages/core/src/domain/recurring.ts';
 import { subscriptionReviewQueue, subscriptionSavingsOptions } from '../apps/mintea/components/subscriptionSavingsComparison.ts';
 
 const TODAY = '2026-12-21';
@@ -56,13 +56,13 @@ function reviewer({ initialExpanded, entry, compact = false } = {}) {
     },
     'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
     'react-native': { Platform: { OS: 'web' }, Pressable: 'Pressable', Text: 'Text', View: 'View' },
-    '@mintea/core': { ANNUAL_RENEWAL_REVIEW_DAYS, SUBSCRIPTION_REVIEW_DAYS, addBillDays, canRecordBillCancellation,
+    '@mintea/core': { ANNUAL_RENEWAL_REVIEW_DAYS, SUBSCRIPTION_REVIEW_DAYS, addBillDays, canRecordBillCancellation, estimatedAnnualSubscriptionCost,
       formatCompactDate, formatExactMoney, formatFullDate, formatMoney, formatMonthLabel, formatShortDate, subscriptionCalendarMonths },
     '../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../lib/useInlineFocus': { useInlineFocus: () => ({
       target: (_key, ref) => (node) => { if (ref) ref.current = node; }, request: (key) => focusRequests.push(key),
     }) },
-    './RecurringBills': { BILL_CADENCE_LABELS: { annual: 'Annual', monthly: 'Monthly' }, canOpenBillSavings: (item) => !item.plan.cancellation_effective_date,
+    './RecurringBills': { BILL_CADENCE_LABELS: { annual: 'Annual', monthly: 'Monthly', weekly: 'Weekly', once: 'One time' }, canOpenBillSavings: (item) => !item.plan.cancellation_effective_date,
       useCompactBillRows: () => compact,
       BillScheduleRows: 'BillScheduleRows' },
     './Switch': { Switch: 'Switch' },
@@ -269,6 +269,29 @@ test('the saved estimate rolls from today and shows a future schedule start beyo
   assert.doesNotMatch(ui.render({ savedAgenda: moved, savings }).text, /Schedule starts/);
 });
 
+test('Next due orders displayed future start dates and puts unavailable dates last', () => {
+  const original = { ...bill().plan, amount_cents: 1000, cadence: 'monthly', source_payment_id: null, evidence_ids: [] };
+  const plans = [
+    { ...original, id: 'next', name: 'Upcoming video', anchor_date: '2027-01-02' },
+    { ...original, id: 'far-later', name: 'Alpha news', anchor_date: '2028-06-04' },
+    { ...original, id: 'far-earlier', name: 'Zebra fitness', anchor_date: '2028-01-04' },
+    { ...original, id: 'unknown', name: 'Aardvark radio', anchor_date: '2028-01-03' },
+  ];
+  const overrides = [{ bill_id: 'unknown', nominal_date: '2028-01-03', moved_date: null, status: 'skipped' }];
+  const workspace = buildRecurringWorkspace({ plans, overrides, ledger: [], accounts: [], detected: [], today: TODAY });
+  const view = reviewer({ entry: 'subscriptions', compact: true });
+  const savings = { savingsFocused: true, savingsReady: true };
+  const ready = subscriptionReviewAgenda(workspace.bills, workspace.events, TODAY, true);
+  const page = view.render({ savedAgenda: ready, savings });
+  assert.match(page.text, /Upcoming video.*Zebra fitness.*Schedule starts Jan 4, 2028.*Alpha news.*Schedule starts Jun 4, 2028.*Aardvark radio/);
+  assert.equal(page.all('SegmentedControl').find(({ options }) => options.some(({ label }) => label === 'Next due')).value, 'due');
+
+  const partial = subscriptionReviewAgenda(workspace.bills, workspace.events, TODAY, false);
+  const checking = view.render({ savedAgenda: partial, complete: false, savings });
+  assert.match(checking.text, /Upcoming video.*Aardvark radio.*Alpha news.*Zebra fitness/);
+  assert.doesNotMatch(checking.text, /Schedule starts/);
+});
+
 test('a first visit surfaces payment evidence, while tracked subscriptions keep estimates collapsed', () => {
   const first = reviewer();
   const existing = reviewer();
@@ -385,6 +408,74 @@ test('highest charge sorts saved schedules within each currency and retains the 
   page = ui.render(input);
   sort().onChange('due');
   assert.match(ui.render(input).text, /Music.*TV.*Mobile.*Network/);
+});
+
+test('annual cost compares billing cadences within each currency on the compact saved list', () => {
+  function recorded(id, name, cadence, amount, currency = 'USD', cutoff = null) {
+    const original = bill({ amount });
+    return { ...original, id, name, cadence, currency, possiblePriceChange: undefined,
+      plan: { ...original.plan, id, cadence, currency, cancellation_effective_date: cutoff } };
+  }
+  const annual = recorded('annual', 'Annual music', 'annual', 14999);
+  const weekly = recorded('weekly', 'Weekly fitness', 'weekly', 299);
+  const monthly = recorded('monthly', 'Monthly video', 'monthly', 1299);
+  const cad = recorded('cad', 'Canadian news', 'monthly', 499, 'CAD');
+  const once = recorded('once', 'One-off setup', 'once', 100000);
+  const ending = recorded('ending', 'Ending streaming', 'weekly', 100000, 'USD', '2027-03-05');
+  const ended = recorded('ended', 'Old subscription', 'annual', 99999, 'USD', TODAY);
+  const input = { value: annual, extra: [weekly, monthly, cad, once, ending, ended], annual: false };
+  const ui = reviewer({ compact: true, entry: 'subscriptions' });
+  let page = ui.render(input);
+  const sort = () => page.all('SegmentedControl').find(({ options }) => options.some(({ label }) => label === 'Annual cost'));
+  assert.equal(page.all('View').find(({ accessibilityLabel }) => accessibilityLabel === 'Sort subscriptions').role, 'group');
+  assert.equal(sort().value, 'due');
+  assert.doesNotMatch(page.text, /estimated per year/);
+  sort().onChange('annual');
+  page = ui.render(input);
+  assert.match(page.text, /assume a full year at the same price/);
+  assert.deepEqual(page.all('Text').filter(({ accessibilityRole, 'aria-level': level }) => accessibilityRole === 'header' && level === 3)
+    .map(({ children }) => children), ['CAD', 'USD']);
+  assert.match(page.text, /Canadian news.*CA\$59\.88 CAD estimated per year 12 charges of CA\$4\.99.*USD.*Monthly video.*\$155\.88 USD estimated per year 12 charges of \$12\.99.*Weekly fitness.*\$155\.48 USD estimated per year 52 charges of \$2\.99.*Annual music.*\$149\.99 USD estimated per year 1 charge of \$149\.99/);
+  for (const compact of [true, false]) {
+    const list = reviewer({ compact, entry: 'subscriptions' });
+    list.render(input).all('SegmentedControl').find(({ options }) => options.some(({ value }) => value === 'annual')).onChange('annual');
+    const sorted = list.render(input);
+    assert.deepEqual(sorted.all('Text').filter(({ children, className }) =>
+      typeof children === 'string' && / (USD|CAD)$/.test(children) && /font-semibold/.test(className))
+      .map(({ children }) => children), ['CA$59.88 CAD', '$155.88 USD', '$155.48 USD', '$149.99 USD']);
+    assert.match(sorted.text, /Weekly fitness Weekly .*Checking.*52 charges of \$2\.99 Due Jan 22/);
+    assert.deepEqual(sorted.all('Money').map(({ cents }) => cents), [once.estimatedAmountCents, ending.estimatedAmountCents]);
+  }
+  assert.match(page.text, /Annual music.*One-off setup.*No annual estimate.*Ending streaming.*No annual estimate/);
+  assert.doesNotMatch(page.text, /Old subscription/);
+
+  page.find('Field', 'Search subscriptions').onChangeText('fitness');
+  page = ui.render({ ...input, complete: false });
+  assert.match(page.text, /1 match.*Weekly fitness.*\$155\.48 USD estimated per year/);
+  assert.doesNotMatch(page.text, /Canadian news|Monthly video/);
+  page.find('IconButton', 'Clear subscription search').onPress();
+  page = ui.render(input);
+  page.find('SegmentedControl').onChange('ended');
+  page = ui.render(input);
+  assert.match(page.text, /Old subscription/);
+  assert.doesNotMatch(page.text, /estimated per year|No annual estimate|Annual cost/);
+  assert.equal(sort(), undefined);
+});
+
+test('annual estimates preserve exact cents and exclude nonrecurring or inactive plans', () => {
+  const { plan } = bill();
+  for (const [cadence, charges] of [['weekly', 52], ['biweekly', 26], ['monthly', 12], ['quarterly', 4], ['annual', 1]]) {
+    assert.deepEqual(estimatedAnnualSubscriptionCost({ plan, cadence, estimatedAmountCents: 399 }),
+      { charges, amountCents: 399n * BigInt(charges) });
+  }
+  assert.deepEqual(estimatedAnnualSubscriptionCost({ plan, cadence: 'weekly', estimatedAmountCents: Number.MAX_SAFE_INTEGER }),
+    { charges: 52, amountCents: 468374361246531532n });
+
+  const recurring = { plan, cadence: 'monthly', estimatedAmountCents: 399 };
+  for (const fields of [
+    { cadence: 'once' }, { estimatedAmountCents: 0 }, { estimatedAmountCents: Number.MAX_SAFE_INTEGER + 1 },
+    { plan: null }, { plan: { ...plan, state: 'ignored' } }, { plan: { ...plan, cancellation_effective_date: '2027-03-05' } },
+  ]) assert.equal(estimatedAnnualSubscriptionCost({ ...recurring, ...fields }), null);
 });
 
 test('a changed schedule requires confirming the currently displayed charge and opens the exact renewal day', () => {

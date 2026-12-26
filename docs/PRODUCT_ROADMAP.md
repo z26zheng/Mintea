@@ -39,7 +39,9 @@ Enter the phone number for that profile. Your Mintea sign-in stays the same.
 The link opens that section in Bills, even when you need to sign in first.
 Search **Active** or **Ended** by name or account. With two or more
 active schedules, **Highest charge** sorts the next charges within each
-currency. To follow up on a cancellation or negotiation, search for
+currency. **Annual cost** highlights the estimated yearly total in the
+original currency. Each row shows how many payments make up that amount,
+the charge and its due date when available. To follow up on a cancellation or negotiation, search for
 “check the status of my cancellation request” and open **Bill requests**.
 [Subscription review](roadmap/P4-recurring-bills.md)
 
@@ -100,8 +102,8 @@ even when the history is long. If it’s the same deposit, skip that due date.
 switch tabs briefly and come back within two minutes. Mintea checks
 your access and history before showing unfinished fields again. Each
 score with a prior entry shows the point change and the earlier score
-and date for that bureau and model. Choose **Compare scores** to check
-the latest score against an earlier entry in that history. Reloading
+and date for that bureau and model. Choose **Compare scores** for the
+latest pair or select any two dates in that history. Reloading
 or switching accounts clears unfinished fields. **Today** updates with the reporting
 time zone while the editor keeps your chosen date. [Credit center](CREDIT_CENTER.md)
 
@@ -122,7 +124,9 @@ opens the one on the saved entry. Return to the purchase to keep reviewing.
 
 **Is this balance from today?** On Overview, tap the plot or choose
 **Explore chart**. Select a day to see whether Mintea recorded a balance
-or carried one forward. Open **View values** for the dates and amounts.
+or carried one forward. If the range starts before your first balance,
+the expanded chart explains why the comparison covers fewer days.
+Open **View values** for the dates and amounts.
 Choose **View report** on the cash flow card to check the posted entries.
 A [partial bank update](roadmap/P8-connectivity.md#when-some-balances-stay-the-same)
 keeps the previous amounts on missing accounts. Open the individual
@@ -189,7 +193,11 @@ statements**. Check the latest sync before importing overlapping dates.
 If Plaid finds no eligible accounts or cannot connect a supported product,
 choose **Import statements** in the recovery panel. File imports are free.
 New users can add a manual account and returning users can record activity.
-Where available, SimpleFIN Bridge requires its own paid subscription.
+After a retryable connection failure, **Other ways to add activity**
+keeps the alternatives available. Where available, SimpleFIN Bridge
+requires its own paid subscription. Plaid remains the automatic feed.
+The [MX catalog and fictional member checks](MX_INTEGRATION.md) and [Finicity Sandbox check](roadmap/P8-connectivity.md#mastercard-open-finance-us)
+need approved test access to verify additional institutions and account types.
 [Connection alternatives](roadmap/P8-connectivity.md#preview-through-simplefin-bridge)
 
 An expired [web Sandbox return](roadmap/P8-connectivity.md#returning-from-bank-sign-in)
@@ -405,8 +413,8 @@ before importing again.
 The [Teller rehearsal](roadmap/P8-connectivity.md) now separates preview,
 confirmation and read-only recovery. It uses fictional responses.
 
-The release contains 269 migrations plus three earlier records on a Family
-preview installation. A separate local database restored an encrypted
+The release contains 270 migrations plus three earlier records on a Family
+preview installation. At the previous contract, a local database restored an encrypted
 22-record Family fixture and upgraded it to 272 records. The local checks
 passed 35 ledger and six account-deletion scenarios. Both preview and
 replay withheld SimpleFIN details after the test session expired under lock. The previous PostgreSQL

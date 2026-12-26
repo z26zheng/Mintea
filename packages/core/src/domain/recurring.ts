@@ -397,6 +397,14 @@ export function annualizedSubscriptionCents(bill: Pick<RecurringBill, 'cadence' 
   return bill.estimatedAmountCents * ANNUAL_PAYMENTS[bill.cadence];
 }
 
+export function estimatedAnnualSubscriptionCost({ plan, cadence, estimatedAmountCents }:
+  Pick<VisibleBill, 'plan' | 'cadence' | 'estimatedAmountCents'>) {
+  const charges = ANNUAL_PAYMENTS[cadence];
+  if (plan?.classification !== 'subscription' || plan.state !== 'tracked' || plan.cancellation_effective_date ||
+      !charges || !Number.isSafeInteger(estimatedAmountCents) || estimatedAmountCents <= 0) return null;
+  return { charges, amountCents: BigInt(estimatedAmountCents) * BigInt(charges) };
+}
+
 export function annualSubscriptionTotals(bills: VisibleBill[]) {
   const totals = new Map<string, number>();
   for (const bill of bills) {
@@ -422,6 +430,8 @@ export type BillEvent = RecurringOccurrence<VisibleBill> & {
   reviewableDetectedPayment?: BillPayment;
   hasAmbiguousDetectedPayments?: boolean;
   hasPossibleMatch?: boolean;
+  /** A nearby debit merits review without settling the occurrence. */
+  hasPossibleUnusualCharge?: boolean;
   hasPossibleScheduleOverlap?: boolean;
   possiblePayments?: BillPayment[];
 };
@@ -503,6 +513,12 @@ function independentlyBilled(a: DuplicateSchedule, b: DuplicateSchedule) {
     Math.min(a.yearlyCents, b.yearlyCents) / Math.max(a.yearlyCents, b.yearlyCents) >= 0.75);
 }
 
+// A high debit can make one renewal uncertain without being eligible for
+// the ordinary payment matcher. Preserve that distinction in the ledger.
+function uncertainSubscriptionCharge(event: BillEvent) {
+  return Boolean(event.hasPossibleMatch || event.hasPossibleUnusualCharge);
+}
+
 function possibleDuplicateSubscriptions(
   rows: readonly { bill: VisibleBill; next?: BillEvent; overlap: boolean }[],
   today: IsoDate,
@@ -514,7 +530,7 @@ function possibleDuplicateSubscriptions(
     const name = normalizePayee(bill.name);
     if (!plan?.account_id || !plan.user_id || !plan.household_id || plan.card_account_id || plan.cancellation_effective_date ||
         plan.cadence === 'once' || !name || genericPayee(name) || overlap ||
-        !/^[A-Z]{3}$/.test(plan.currency) || !next || next.date > through || next.hasPossibleMatch ||
+        !/^[A-Z]{3}$/.test(plan.currency) || !next || next.date > through || uncertainSubscriptionCharge(next) ||
         next.nominalDate < addBillDays(today, -paymentTolerance(plan.cadence))) continue;
     const [latest, previous] = bill.postedSubscriptionCharges ?? [];
     const anchorDay = plan.month_anchor_day ?? Number(plan.anchor_date.slice(8));
@@ -591,6 +607,8 @@ export function subscriptionReviewAgenda(
     'later-charge', 'possible-overlap', 'unusual-charge', 'price-change', 'possible-payment', 'flagged', 'annual-renewal',
   ];
   const annualThrough = addBillDays(today, ANNUAL_RENEWAL_REVIEW_DAYS - 1);
+  const scheduledDateForSort = (bill: VisibleBill, next: BillEvent | undefined) =>
+    next?.date ?? (completeHistory ? bill.scheduledStartBeyondWindow : undefined) ?? '9999-12-31';
   const rows = subscriptions.map((bill) => {
     const cancellation = bill.plan?.cancellation_effective_date;
     const dates = upcomingByBill.get(bill.id) ?? [];
@@ -616,14 +634,14 @@ export function subscriptionReviewAgenda(
           next.date !== bill.plan?.reviewed_renewal_date &&
           !reviewedAnnual.has(annualSubscriptionReviewKey(bill, next))) reasons.push('annual-renewal');
     }
-    const unambiguousUpcoming = dates.filter(({ date, hasPossibleMatch }) => date < through && !hasPossibleMatch).length;
+    const unambiguousUpcoming = dates.filter((event) => event.date < through && !uncertainSubscriptionCharge(event)).length;
     return {
       bill, next, reasons, sharedPayment, overlap, unambiguousUpcoming, priceChange, priceReviewed,
       ended: Boolean(cancellation && cancellation <= today),
     };
   }).sort((a, b) =>
     Number(a.ended) - Number(b.ended) ||
-    (a.next?.date ?? '9999-12-31').localeCompare(b.next?.date ?? '9999-12-31') ||
+    scheduledDateForSort(a.bill, a.next).localeCompare(scheduledDateForSort(b.bill, b.next)) ||
     a.bill.name.localeCompare(b.bill.name) || a.bill.id.localeCompare(b.bill.id));
   const review = rows.filter(({ reasons }) => reasons.length).sort((a, b) =>
     priorities.indexOf(a.reasons[0]!) - priorities.indexOf(b.reasons[0]!));
@@ -631,7 +649,7 @@ export function subscriptionReviewAgenda(
   let possiblePayments = 0;
   if (completeHistory) {
     for (const event of upcoming) {
-      if (event.hasPossibleMatch) possiblePayments++;
+      if (uncertainSubscriptionCharge(event)) possiblePayments++;
       const currency = event.bill.currency;
       const total = grouped.has(currency) ? grouped.get(currency)! : 0n;
       grouped.set(currency, total !== null && Number.isSafeInteger(event.amountCents) && event.amountCents >= 0
@@ -679,7 +697,7 @@ export function subscriptionCalendarMonths(
       if (!bucket || event.date < bucket.start || event.date > bucket.end || event.status !== 'expected' ||
           !Number.isSafeInteger(event.amountCents) || event.amountCents < 0) return [];
       bucket.charges.push(event);
-      if (event.hasPossibleMatch) bucket.possible++;
+      if (uncertainSubscriptionCharge(event)) bucket.possible++;
       bucket.cents += event.amountCents;
       total += event.amountCents;
     }
@@ -1577,8 +1595,9 @@ export function buildRecurringWorkspace({
     const recordedOwners = recordedPaymentOwners.get(id);
     if (recordedOwners && !(postedForBill && recordedOwners.size === 1 && recordedOwners.has(event.bill.id))) continue;
     if ((activeClaims.get(id) ?? 0) > Number(postedForBill) || cancellationClaims.has(id) || unusualClaims.get(id) !== 1 ||
-        event.bill.payments.some((payment) => payment.date >= date && !(postedForBill && payment.id === id)) ||
-        date <= (event.bill.possibleUnusualCharge?.date ?? '')) continue;
+        event.bill.payments.some((payment) => payment.date >= date && !(postedForBill && payment.id === id))) continue;
+    if (event.status === 'expected') event.hasPossibleUnusualCharge = true;
+    if (date <= (event.bill.possibleUnusualCharge?.date ?? '')) continue;
     const scheduledAmountCents = occurrenceMatchAmount(event.bill.plan!, event.nominalDate);
     event.bill.possibleUnusualCharge = { id, date, amountCents, scheduledAmountCents };
   }

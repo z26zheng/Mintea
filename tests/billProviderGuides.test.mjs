@@ -77,12 +77,58 @@ test('the catalog distinguishes the customer’s direct biller, app store, inter
   assert.deepEqual([...new Set(searchBillProviderGuides('cancel').map(({ group }) => group))], BILL_PROVIDER_GUIDE_GROUPS.map(({ id }) => id));
 });
 
+test('new cancellation and billing guides are available under their own provider names and categories', () => {
+  for (const [kind, query, group, id] of [
+    ['cancel', 'YouTube TV', 'streaming', 'youtube-tv'],
+    ['cancel', 'FuboTV', 'streaming', 'fubo'],
+    ['cancel', 'Sirius XM', 'streaming', 'siriusxm'],
+    ['cancel', 'Century Link', 'internet', 'centurylink'],
+    ['negotiate', 'CenturyLink', 'internet', 'centurylink'],
+    ['negotiate', 'Astound Broadband', 'internet', 'astound'],
+    ['cancel', 'Office 365', 'other', 'microsoft-365'],
+    ['cancel', 'GoogleOne', 'other', 'google-one'],
+    ['cancel', 'NYT', 'other', 'nytimes'],
+    ['cancel', 'Hulu Live TV', 'streaming', 'hulu'],
+    ['cancel', 'Hulu + Live TV', 'streaming', 'hulu'],
+    ['cancel', 'Disney+', 'streaming', 'disney-plus'],
+    ['cancel', 'Disney Plus', 'streaming', 'disney-plus'],
+    ['cancel', 'DisneyPlus', 'streaming', 'disney-plus'],
+    ['cancel', 'Paramount+', 'streaming', 'paramount-plus'],
+    ['cancel', 'Paramount Plus', 'streaming', 'paramount-plus'],
+    ['cancel', 'Creative Cloud', 'other', 'adobe'],
+    ['cancel', 'Adobe Acrobat', 'other', 'adobe'],
+  ]) {
+    const matches = searchBillProviderGuides(kind, query, group);
+    assert.deepEqual(matches.map((match) => match.id), [id], query);
+    assert.equal(matches[0].guide, billProviderGuide(id, kind));
+  }
+  assert.equal(billProviderGuide('astound', 'cancel'), undefined);
+  assert.equal(billProviderGuide('fubo', 'negotiate'), undefined);
+  assert.match(billProviderGuide('fubo', 'cancel').detail, /whether Fubo or Roku bills you/);
+  assert.match(billProviderGuide('microsoft-365', 'cancel').detail, /contact the original biller/);
+  assert.match(billProviderGuide('centurylink', 'cancel').detail, /US cancellation guide/);
+});
+
+test('similar or unrelated merchant descriptors do not substitute for the billing service', () => {
+  const ids = (query, group) => searchBillProviderGuides('cancel', query, group).map(({ id }) => id);
+  assert.deepEqual(ids('YouTube'), ['youtube', 'youtube-tv']);
+  assert.deepEqual(ids('YouTube Music Premium'), ['youtube']);
+  assert.deepEqual(ids('YouTube TV'), ['youtube-tv']);
+  assert.deepEqual(ids('Google', 'stores'), ['google-play']);
+  assert.deepEqual(ids('Google One'), ['google-one']);
+  for (const query of ['Microsoft Xbox', 'Century 21', 'New York Post', 'Fubo Internet', 'Google One Wireless']) {
+    assert.deepEqual(ids(query), [], query);
+  }
+});
+
 test('every directory result points to a static public help URL without account context or action parameters', () => {
   const expectedHosts = new Set([
     'support.apple.com', 'support.google.com', 'support.roku.com', 'help.netflix.com', 'help.hbomax.com',
     'www.peacocktv.com', 'support.spotify.com', 'www.xfinity.com', 'www.verizon.com', 'www.att.com',
     'frontier.com', 'www.optimum.net', 'www.t-mobile.com', 'www.cricketwireless.com',
     'help.openai.com', 'support.patreon.com', 'help.dropbox.com', 'www.playstation.com',
+    'support.fubo.tv', 'www.siriusxm.com', 'www.centurylink.com', 'www.astound.com', 'support.microsoft.com', 'help.nytimes.com',
+    'help.disneyplus.com', 'help.hulu.com', 'help.paramountplus.com', 'helpx.adobe.com',
   ]);
   for (const kind of ['cancel', 'negotiate']) for (const { guide } of searchBillProviderGuides(kind)) {
     const url = new URL(guide.url);
@@ -119,6 +165,33 @@ test('a web search exposes the official guide link only after choosing the match
   screen().get('Field', 'Search billers').onChangeText('Unknown');
   assert.equal(screen().get('Pressable', 'link'), undefined);
   assert.match(screen().text, /No verified guide found/);
+});
+
+test('a Disney Bundle leaves the choice of billing service to the reader', () => {
+  const { render, opens } = directory('web');
+  const screen = () => render('cancel');
+  screen().get('Pressable', 'Find official cancellation guides').onPress();
+  screen().get('Field', 'Search billers').onChangeText('Disney Bundle');
+  assert.match(screen().text, /2\s+billers\s+found/);
+  assert.equal(screen().get('Pressable', 'link'), undefined);
+  screen().get('Pressable', 'Hulu').onPress();
+  assert.equal(screen().get('Pressable', 'link').href, 'https://help.hulu.com/article/hulu-cancel-hulu-subscription');
+  screen().get('Pressable', 'Disney+').onPress();
+  assert.equal(screen().get('Pressable', 'link').href, 'https://help.disneyplus.com/article/disneyplus-cancel');
+  assert.deepEqual(opens, []);
+});
+
+test('a shared YouTube merchant name leaves the two cancellation guides as separate choices', () => {
+  const { render } = directory('web');
+  const screen = () => render('cancel');
+  screen().get('Pressable', 'Find official cancellation guides').onPress();
+  screen().get('Field', 'Search billers').onChangeText('YouTube');
+  assert.match(screen().text, /2\s+billers\s+found/);
+  assert.equal(screen().get('Pressable', 'link'), undefined);
+  screen().get('Pressable', 'YouTube TV').onPress();
+  assert.equal(screen().get('Pressable', 'link').href, 'https://support.google.com/youtubetv/answer/7129668');
+  screen().get('Pressable', 'YouTube Premium').onPress();
+  assert.equal(screen().get('Pressable', 'link').href, 'https://support.google.com/youtube/answer/6308278');
 });
 
 test('native billing support opens only the expressly selected public document and offers a safe fallback on failure', async () => {

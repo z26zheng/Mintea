@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { FinicityReadError, readFinicitySandboxTransactions } from '../scripts/bank-feed/finicity-sandbox.ts';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { FinicityReadError, finicityReadErrorCode, readFinicitySandboxTransactions } from '../scripts/bank-feed/finicity-sandbox.ts';
 import { summarizeFinBankActivity } from '../scripts/check-finicity-sandbox.mjs';
 
 const customer = { id: '123', username: 'mock-user-1', type: 'testing' };
@@ -53,7 +55,7 @@ test('FinBank binds one testing account, traverses one-based pages, and keeps ce
     postings: [
       { id: '11', date: '2024-02-29', amountCents: -1203, currency: 'USD', description: 'Cafe ••••', posted: true },
       { id: '12', date: '2024-02-01', amountCents: 29, currency: 'USD', description: 'Refund', posted: true },
-    ], shadows: 0, outsideWindow: 0,
+    ], shadows: 0, zeroAmounts: 0, outsideWindow: 0,
   });
   assert.deepEqual(calls.map(call => call.url.pathname), [
     '/aggregation/v1/customers', '/aggregation/v2/customers/123/accounts/456',
@@ -76,6 +78,23 @@ test('FinBank excludes shadow rows and keeps a late posting in its original tran
   assert.equal(result.outsideWindow, 1);
   assert.equal('checkpoint' in result, false);
   assert.deepEqual((await read([customer, account, page([]), account])).postings, []);
+});
+
+test('FinBank counts zero amounts separately and includes them in pagination and identity checks', async () => {
+  const zero = { ...debit, amount: 0, postedDate: end + 1 };
+  const first = page([zero], { found: 2, moreAvailable: 'true' });
+  const second = page([credit], { found: 2 });
+  const { transport, calls } = scripted([customer, account, first, second, account]);
+  const observed = await readFinicitySandboxTransactions({ ...options, transport, pageSize: 1 });
+  assert.deepEqual(observed.postings.map(({ id }) => id), ['12']);
+  assert.equal(observed.zeroAmounts, 1);
+  assert.equal(observed.outsideWindow, 0);
+  assert.deepEqual(calls.slice(2, 4).map(({ url }) => url.searchParams.get('start')), ['1', '2']);
+  await assert.rejects(read([customer, account, first, page([zero], { found: 2 })]), expect('invalid_response'));
+  for (const status of ['active', 'shadow']) {
+    const undated = { ...zero, status, postedDate: undefined, transactionDate: undefined };
+    await assert.rejects(read([customer, account, page([undated])]), expect('incomplete'));
+  }
 });
 
 test('no account is read for an active, mismatched or unknown customer', async () => {
@@ -136,7 +155,7 @@ test('FinBank rejects inconsistent pages, changing totals, repeated rows and out
 });
 
 test('FinBank verifies posted status, wire precision, ownership, description and currency', async () => {
-  for (const bad of [{ amount: 0 }, { amount: -12.034 }, { amount: '1203' }, { id: 1e18 }, { currency: 'CAD' }, { postedDate: undefined },
+  for (const bad of [{ amount: -12.034 }, { amount: '1203' }, { id: 1e18 }, { currency: 'CAD' }, { postedDate: undefined },
     { status: 'pending' }, { status: 'other' }, { customerId: 999 }, { accountId: 100 }, { description: '\u200b' },
     { description: 'private\ntext' }, { description: '0'.repeat(513) }]) {
     await assert.rejects(read([customer, account, page([{ ...debit, ...bad }])]), expect('invalid_response'));
@@ -164,13 +183,13 @@ test('opt-in command uses only pinned read routes, discards all details and neve
     MINTEA_FINICITY_TEST_ACCOUNT: '456', MINTEA_FINICITY_TEST_INSTITUTION: '789',
     MINTEA_FINICITY_TEST_USERNAME: customer.username, MINTEA_FINICITY_TEST_LOGIN: '551', MINTEA_FINICITY_FIRST_DATE: '2024-02-01', MINTEA_FINICITY_THROUGH_DATE: '2024-02-29',
   };
-  const { calls, transport } = scripted([customer, account, page([debit, credit]), account]);
+  const { calls, transport } = scripted([customer, account, page([debit, { ...debit, id: 42, amount: 0 }, credit]), account]);
   for (const bad of [{ MINTEA_FINICITY_SANDBOX_QA: '' }, { MINTEA_FINICITY_SANDBOX_APP_TOKEN: '' }, { NODE_TLS_REJECT_UNAUTHORIZED: '0' }]) {
-    await assert.rejects(summarizeFinBankActivity({ ...env, ...bad }, transport), /private Sandbox settings/);
+    await assert.rejects(summarizeFinBankActivity({ ...env, ...bad }, transport), expect('invalid_request'));
   }
   assert.equal(calls.length, 0);
   const result = await summarizeFinBankActivity(env, transport);
-  assert.deepEqual(result, { posted: 2, credits: 1, debits: 1, shadows: 0, outsideWindow: 0 });
+  assert.deepEqual(result, { posted: 2, credits: 1, debits: 1, shadows: 0, zeroAmounts: 1, outsideWindow: 0 });
   assert.equal(calls.length, 4);
   for (const { url, init } of calls) {
     assert.equal(url.origin, 'https://api.finicity.com');
@@ -183,4 +202,18 @@ test('opt-in command uses only pinned read routes, discards all details and neve
     assert.ok(!url.toString().includes('fictional'));
     assert.ok(!init.body);
   }
+});
+
+test('FinBank command diagnostics use only allowlisted codes', () => {
+  assert.equal(finicityReadErrorCode(new FinicityReadError('wrong_environment')), 'wrong_environment');
+  assert.equal(finicityReadErrorCode(new FinicityReadError('fictional private code')), 'unavailable');
+  assert.equal(finicityReadErrorCode(Object.assign(new Error('fictional private detail'), { code: 'invalid_request' })), 'unavailable');
+
+  const command = fileURLToPath(new URL('../scripts/check-finicity-sandbox.mjs', import.meta.url));
+  const result = spawnSync(process.execPath, ['--experimental-strip-types', '--disable-warning=MODULE_TYPELESS_PACKAGE_JSON', command], {
+    env: { MINTEA_FINICITY_SANDBOX_QA: '0' }, encoding: 'utf8', timeout: 2000,
+  });
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout, '');
+  assert.deepEqual(JSON.parse(result.stderr), { error: 'invalid_request' });
 });

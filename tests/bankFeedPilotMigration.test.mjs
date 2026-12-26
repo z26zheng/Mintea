@@ -259,3 +259,45 @@ test('confirmation rechecks overlaps and confirms once, while receipt verificati
   assert.equal((await rows(db, 'select checkpoint from mintea_bank_pilot.connections'))[0].checkpoint, 'second');
   assert.equal((await saved(db)).length, 2);
 }));
+
+test('Friday holds defer a matching Monday settlement while posted entries keep their shorter window', () => scenario(async (db) => {
+  await install(db);
+  const store = fixtureFeedStore(db, scope);
+  const source = await store.open();
+  const stage = () => store.stage(batch(source, 'after-weekend', [
+    posted('monday-settlement', { date: '2024-02-26', description: 'Fixture cafe' }),
+  ]));
+  const deferred = /may already be in the ledger/;
+  const before = await stage();
+  const [hold] = await rows(db, `insert into transactions
+    (household_id, account_id, date, currency, amount_cents, description, is_pending, plaid_transaction_id)
+    values ($1,$2,'2024-02-23','CAD',$3,'Fixture cafe',true,'pending-weekend-cafe') returning id`, [home, cash, amount]);
+
+  await assert.rejects(stage(), deferred);
+  await assert.rejects(store.confirm(before.reviewId), deferred);
+
+  // Either bank date is sufficient, including the seven-day boundary.
+  await db.query("update transactions set date = '2024-02-16', authorized_date = '2024-02-23' where id = $1", [hold.id]);
+  await assert.rejects(stage(), deferred);
+  await db.query("update transactions set authorized_date = '2024-02-19' where id = $1", [hold.id]);
+  await assert.rejects(stage(), deferred);
+  await db.query("update transactions set authorized_date = '2024-02-18' where id = $1", [hold.id]);
+  const outsidePendingWindow = await stage();
+  assert.equal(outsidePendingWindow.rows[0].status, 'new');
+
+  await db.query(`update transactions set authorized_date = '2024-02-23', deleted_at = statement_timestamp() - interval '167 hours',
+    plaid_pending_removed_at = statement_timestamp() - interval '167 hours' where id = $1`, [hold.id]);
+  await assert.rejects(stage(), deferred);
+  await assert.rejects(store.confirm(outsidePendingWindow.reviewId), deferred);
+  await db.query("update transactions set date = '2024-02-23', authorized_date = null where id = $1", [hold.id]);
+  await assert.rejects(stage(), deferred);
+
+  await db.query('update transactions set deleted_at = null, plaid_pending_removed_at = null, is_pending = false where id = $1', [hold.id]);
+  const outsidePostedWindow = await stage();
+  assert.equal(outsidePostedWindow.rows[0].status, 'new');
+  await db.query("update transactions set date = '2024-02-25' where id = $1", [hold.id]);
+  await assert.rejects(stage(), deferred);
+  await assert.rejects(store.confirm(outsidePostedWindow.reviewId), deferred);
+  assert.equal((await store.open()).checkpoint, null);
+  assert.deepEqual(await saved(db), []);
+}));

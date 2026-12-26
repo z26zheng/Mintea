@@ -3,6 +3,10 @@ import type { BillEvent, subscriptionReviewAgenda } from '@mintea/core';
 export type SubscriptionSavingsScope = { userId: string; householdId: string };
 type Agenda = ReturnType<typeof subscriptionReviewAgenda>;
 
+function hasUnresolvedPayment(event: BillEvent) {
+  return Boolean(event.hasPossibleMatch || event.hasPossibleUnusualCharge);
+}
+
 /** Count a schedule once, even when it also has a price or renewal review. */
 export function subscriptionReviewQueue(agenda: Agenda | null, verified: SubscriptionSavingsScope | undefined,
   dismissed?: ReadonlySet<string>) {
@@ -40,13 +44,13 @@ export function subscriptionSavingsOptions(agenda: Agenda, scope: SubscriptionSa
     const dates = upcoming.get(bill.id) ?? [];
     if (dates.some((event) => event.bill.plan?.updated_at !== plan.updated_at || event.bill.plan.user_id !== scope.userId ||
         event.bill.plan.household_id !== scope.householdId || event.bill.currency !== plan.currency)) return [];
-    const charges = dates.filter(({ hasPossibleMatch }) => !hasPossibleMatch);
+    const charges = dates.filter((event) => !hasUnresolvedPayment(event));
     if (!charges.length || charges.some(({ amountCents }) => !Number.isSafeInteger(amountCents) || amountCents < 0)) return [];
     const cents = charges.reduce((sum, { amountCents }) => sum + BigInt(amountCents), 0n);
     if (cents === 0n) return [];
 
     const fingerprint = JSON.stringify([today, agenda.through, plan.updated_at, plan.currency, dates.map((event) => [
-      event.nominalDate, event.date, event.amountCents, Boolean(event.hasPossibleMatch),
+      event.nominalDate, event.date, event.amountCents, hasUnresolvedPayment(event),
     ]).sort(([a], [b]) => String(a).localeCompare(String(b)))]);
     return [{
       id: bill.id, name: bill.name, currency: plan.currency, accountName: bill.accountName, cadence: plan.cadence,

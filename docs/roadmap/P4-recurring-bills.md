@@ -21,11 +21,17 @@ text sizes the controls wrap so each label remains visible.
   account. The same search follows you between those two lists. Clearing
   the search returns focus to the field. The review queue and totals
   stay independent of the search.
-- **Compare charges.** With multiple active schedules, choose **Highest
-  charge** to rank each scheduled payment within its currency. A yearly
-  renewal uses the full payment amount. Switch back to **Next due** for
-  date order. While payment history is incomplete the date option reads
-  **Scheduled date**.
+- **Compare charges.** With multiple active schedules, **Highest charge**
+  ranks individual payments within each currency. **Annual cost** compares
+  prices at the current rate for a full year. For example, $12 a month ranks
+  above $120 a year because 12 monthly payments total $144. The annual
+  total appears above the number and amount of the payments. Check the due
+  date for the next charge. One-time and ending schedules stay
+  visible below the estimates in their currency. Use **Next 12 months** for
+  a forecast based on actual scheduled dates.
+- **Check the next renewal.** Choose **Next due** for date order, including
+  plans that start after the forecast ends. While payment history is
+  incomplete the date option reads **Scheduled date**.
 - **Find a bill.** Use **Search bills** in the management view. The counts
   filter with the search. When a different list has a match, choose
   **Show matches** to open that list with the same search. Clearing the
@@ -517,8 +523,10 @@ In Subscriptions, select tracked plans to estimate which charges would
 be avoided if they stopped before their next payment. Totals use the
 same adjusted dates and separate currencies as the agenda. The comparison
 leaves out paid or skipped dates, possible matches, overlaps, and plans
-already marked to end. Both previews leave schedules and provider
-accounts unchanged.
+already marked to end. If an unusually high charge could belong to one
+renewal, Mintea leaves that occurrence out of possible savings while
+you review it. Later eligible dates still count. The estimate leaves
+the payment unconfirmed and changes no schedules or provider accounts.
 
 ## Advisory concierge
 

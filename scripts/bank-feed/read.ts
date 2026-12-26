@@ -14,7 +14,7 @@ export function maskFeedDescription(input: string) {
 }
 
 async function readJson(transport: FeedTransport, url: URL, signal: AbortSignal, takeBytes: (count: number) => void,
-  fail: Fail, parse: (text: string) => unknown, knownError: (error: unknown) => boolean): Promise<unknown> {
+  fail: Fail, parse: (text: string) => unknown, knownError: (error: unknown) => boolean, onNotFound?: () => never): Promise<unknown> {
   signal.throwIfAborted();
   const requestedUrl = url.href;
   let response: Response;
@@ -31,6 +31,7 @@ async function readJson(transport: FeedTransport, url: URL, signal: AbortSignal,
     signal.throwIfAborted();
     if (unexpectedUrl || (response.status >= 300 && response.status < 400)) fail('invalid_response');
     if (response.status === 401 || response.status === 403) fail('access_denied');
+    if (response.status === 404 && onNotFound) onNotFound();
     if (response.status === 429) fail('rate_limited');
     fail('unavailable');
   }
@@ -60,9 +61,9 @@ async function readJson(transport: FeedTransport, url: URL, signal: AbortSignal,
   }
 }
 
-export async function withFeedReader<T>({ transport, signal, timeoutMs = 15_000, fail, knownError, parse = JSON.parse }: {
+export async function withFeedReader<T>({ transport, signal, timeoutMs = 15_000, fail, knownError, parse = JSON.parse, onNotFound }: {
   transport: FeedTransport; signal?: AbortSignal | undefined; timeoutMs?: number | undefined; fail: Fail;
-  knownError: (error: unknown) => boolean; parse?: (text: string) => unknown;
+  knownError: (error: unknown) => boolean; parse?: (text: string) => unknown; onNotFound?: () => never;
 }, work: (read: ReadJson) => Promise<T>): Promise<T> {
   if (typeof transport !== 'function' || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 60_000) fail('invalid_request');
   if (signal?.aborted) fail('cancelled');
@@ -72,7 +73,7 @@ export async function withFeedReader<T>({ transport, signal, timeoutMs = 15_000,
   const read: ReadJson = (url) => readJson(transport, url, scope, (count) => {
     bytes += count;
     if (bytes > maximumBytes) fail('too_large');
-  }, fail, parse, knownError);
+  }, fail, parse, knownError, onNotFound);
   let stop!: () => void;
   const interrupted = new Promise<never>((_, reject) => { stop = () => reject(scope.reason); });
   scope.addEventListener('abort', stop, { once: true });

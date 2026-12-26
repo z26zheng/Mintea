@@ -68,7 +68,7 @@ export function PlaidConnectOptions({
       <LinkAccountButton label={primaryLabel} variant={primaryVariant} alternatives={alternatives}
         beforeLink={firstSetup?.actions} fitContent={firstSetup?.fitContent}
         description={firstSetup ? 'Optional. Read-only sync of balances and transactions.' : undefined}
-        statementHelp={statementHelp && !showDifferentAccount} />
+        statementHelp={statementHelp && !showDifferentAccount} hasStatementImport={hasManualActions} />
 
       {needsReview ? null : showDifferentAccount ? (
         <View className="rounded-2xl border border-ink-200 dark:border-ink-800 bg-ink-50 dark:bg-ink-950 p-4 gap-3">
@@ -101,7 +101,7 @@ export function PlaidConnectOptions({
             disabled={!normalizedPhoneNumber}
             onLinked={closeDifferentAccount}
             alternatives={alternatives}
-            statementHelp={statementHelp}
+            statementHelp={statementHelp} hasStatementImport={hasManualActions || Boolean(firstSetup?.actions)}
           />
 
           <Pressable

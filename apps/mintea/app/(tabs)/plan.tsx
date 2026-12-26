@@ -506,7 +506,9 @@ function Plan({ calendar }: { calendar: Calendar }) {
           </Text>
           <View className="flex-row flex-wrap justify-end gap-2">
             <Button label="Keep saving" variant="secondary" onPress={() => closeDeviceReview(reviewingDeviceSaving, false)} />
-            <Button label="Remove device copies" variant="danger" disabled={workspace.isSaving} onPress={() => closeDeviceReview(reviewingDeviceSaving, true)} />
+            <Button label="Remove device copies" variant="danger"
+              accessibilityHint={Platform.OS === 'web' ? undefined : 'Local goals and kept cash flow scenarios will stop being saved on this device.'}
+              disabled={workspace.isSaving} onPress={() => closeDeviceReview(reviewingDeviceSaving, true)} />
           </View>
         </BudgetDialog>
       ) : null}

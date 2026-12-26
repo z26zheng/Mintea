@@ -76,6 +76,14 @@ original provider and environment even if the recommendation for a new link chan
 or the original consent expired. Record consent expiry as a UTC timestamp ending
 in `Z`. Missing, invalid or ambiguous values leave the consent status unverified.
 
+Use the [MX Integration catalog](MX_INTEGRATION.md) to check an exact
+institution and its reported products. The separate
+[member check](MX_INTEGRATION.md#check-an-authorized-fictional-member)
+counts observed account types for a connected fictional test member.
+The [Finicity Sandbox reader](roadmap/P8-connectivity.md#mastercard-open-finance-us)
+checks posted activity for a previously authorized fictional FinBank account.
+These checks leave production account types unverified for this comparison.
+
 The CLI and fixtures exercise the offline foundation. The app still uses Plaid
 for automatic connectivity and SimpleFIN for reviewed imports. A live second feed
 needs approved provider access, coverage and consent checks on the approved tenant,

@@ -34,6 +34,7 @@ export function LinkAccountButton({
   description,
   fitContent = false,
   statementHelp = false,
+  hasStatementImport = false,
 }: {
   label?: string;
   /** Provide to re-authenticate an existing connection (Plaid update mode). */
@@ -49,6 +50,7 @@ export function LinkAccountButton({
   description?: string;
   fitContent?: boolean;
   statementHelp?: boolean;
+  hasStatementImport?: boolean;
 }) {
   const { client, session, isCurrentSession } = useAuth();
   const navigation = useNavigation();
@@ -119,11 +121,12 @@ export function LinkAccountButton({
   const preferImport = Boolean(failure && statementRecovery === 'import-first' && !savingConnection &&
     !needsConnectionReview && (!itemId || reconnectImport));
   const showSetupActions = Boolean(beforeLink) && !savingConnection && !needsConnectionReview && !preferImport;
+  const showStatementHelp = statementHelp && !itemId && !reviewConnections && !preferImport && !isBusy && !exchangePending && phase === 'idle';
   const connectionDescription = !message && !savingConnection ? description : undefined;
   const buttonLabel = !itemId && differentBank ? 'Connect a different bank' : label;
   const failurePanel = message && (!itemId || reconnectImport) ? <PlaidLinkFailure message={message} alternatives={savingConnection ? undefined : alternatives}
     reviewConnections={reviewConnections} differentBank={differentBank} showAlternativeActions={!showSetupActions}
-    preferImport={preferImport} onImportStatement={reconnectImport} /> : null;
+    preferImport={preferImport} hasStatementImport={hasStatementImport} onImportStatement={reconnectImport} /> : null;
   const link = (
     <View className={beforeLink ? 'gap-1.5 border-t border-ink-100 pt-3 dark:border-ink-800' : undefined}>
       {preferImport ? failurePanel : null}
@@ -146,7 +149,8 @@ export function LinkAccountButton({
       {message && itemId && !failurePanel ? <Text accessibilityLiveRegion="polite" className="mt-2 text-sm text-negative">{message}</Text> : null}
       {!preferImport ? failurePanel : null}
       {savingConnection ? <PlaidConnectionSaving /> : null}
-      {statementHelp && !itemId && !message && !isBusy && !exchangePending && phase === 'idle' ? <PlaidStatementHelp /> : null}
+      {showStatementHelp ? <PlaidStatementHelp afterFailure={Boolean(failure)}
+        hasStatementImport={hasStatementImport || showSetupActions || Boolean(failure && alternatives?.importCsv)} /> : null}
       {itemId && notice ? (
         <Text accessibilityLiveRegion="polite" className="mt-2 text-sm text-ink-700 dark:text-ink-200">{notice.message}</Text>
       ) : null}

@@ -62,6 +62,8 @@ const simplefinPostingMigration = 'supabase/migrations/20261226113000_review_sim
 const simplefinReceiptRelease = '20261226130500';
 const simplefinRecheckRelease = '20261226145500';
 const simplefinRecheckMigration = 'supabase/migrations/20261226145500_reverify_simplefin_after_lock.sql';
+const simplefinLedgerLockRelease = '20261226160000';
+const simplefinLedgerLockMigration = 'supabase/migrations/20261226160000_serialize_simplefin_ledger_review.sql';
 const simplefinReceiptMigration = 'supabase/migrations/20261226130500_check_simplefin_import_receipt.sql';
 const simplefinReviewRpc = 'public.stage_simplefin_posting_reviews(uuid,uuid,uuid,text,uuid,text,jsonb)';
 const simplefinImportRpc = 'public.import_reviewed_simplefin_statement(uuid,text,jsonb,uuid,uuid,jsonb,uuid,integer[],integer[],integer[],integer[],uuid)';
@@ -194,7 +196,7 @@ const activityTimestamp = 'public.activity_recorded_at(public.transactions)';
 const activityPurchase = 'public.activity_purchase_id(public.transactions)';
 
 test('web promotion verifies the exact schema and all client endpoints without sending a user session', async () => {
-  assert.equal(release, simplefinRecheckRelease);
+  assert.equal(release, simplefinLedgerLockRelease);
   const observed = [];
   const request = async (url, options) => {
     assert.equal(options.redirect, 'error');
@@ -242,7 +244,8 @@ test('web promotion verifies the exact schema and all client endpoints without s
     environmentMergeRelease + '@' + revision, playbookRelease + '@' + revision, returnChecksRelease + '@' + revision,
     recentMatchRelease + '@' + revision, plannedUndoRelease + '@' + revision,
     chargeReadRelease + '@' + revision, savingsAttentionRelease + '@' + revision, publicationRelease + '@' + revision,
-    simplefinPostingRelease + '@' + revision, simplefinReceiptRelease + '@' + revision, release, release + '@' + 'a'.repeat(40)]) {
+    simplefinPostingRelease + '@' + revision, simplefinReceiptRelease + '@' + revision,
+    simplefinRecheckRelease + '@' + revision, release, release + '@' + 'a'.repeat(40)]) {
     // A migration marker with no verified worker revision must not promote.
     assert.equal(await ready(env, async () => Response.json(prior)), false);
   }
@@ -392,11 +395,11 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
       assert.ok(args.at(-1).includes(environmentReader));
       assert.ok(args.at(-1).includes(mergeEnvironmentPreview));
       for (const marker of [playbookRelease, returnChecksRelease, recentMatchRelease, plannedUndoRelease, chargeReadRelease,
-        savingsAttentionRelease, publicationRelease, simplefinPostingRelease, simplefinReceiptRelease, simplefinRecheckRelease]) {
+        savingsAttentionRelease, publicationRelease, simplefinPostingRelease, simplefinReceiptRelease, simplefinRecheckRelease, simplefinLedgerLockRelease]) {
         assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${marker}'`));
       }
       assert.ok(args.at(-1).includes('bill_concierge.revise_provider_scope()'));
-      return stdout([{ contract: fail === 'incomplete' ? '20261221047000' : fail === 'previous-contract' ? simplefinReceiptRelease : release,
+      return stdout([{ contract: fail === 'incomplete' ? '20261221047000' : fail === 'previous-contract' ? simplefinRecheckRelease : release,
         released: fail !== 'held', bill_guard: fail !== 'missing-bill-guard', deletion_guard: fail !== 'missing-deletion-guard',
         capture_guard: fail !== 'missing-capture-guard',
         csv_guard: fail === 'missing-csv-result' ? undefined : fail !== 'missing-csv-guard',
@@ -888,7 +891,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         // New RPCs keep the prior contract until their release step confirms
         // the complete set and required permissions.
-        const expected = step >= simplefinReceiptRelease ? simplefinReceiptRelease
+        const expected = step >= simplefinRecheckRelease ? simplefinRecheckRelease
+          : step >= simplefinReceiptRelease ? simplefinReceiptRelease
           : step >= simplefinPostingRelease ? simplefinPostingRelease
           : step >= publicationRelease ? publicationRelease
           : step >= savingsAttentionRelease ? savingsAttentionRelease
@@ -1037,6 +1041,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           [publicationRelease, simplefinPostingMigration, savingsAttentionRelease],
           [simplefinPostingRelease, simplefinReceiptMigration, publicationRelease],
           [simplefinReceiptRelease, simplefinRecheckMigration, simplefinPostingRelease],
+          [simplefinRecheckRelease, simplefinLedgerLockMigration, simplefinReceiptRelease],
         ];
         const upgrade = upgrades.find(([current]) => current === step);
         if (upgrade) {
@@ -1636,6 +1641,9 @@ $$;
     for (const drift of [
       "delete from supabase_migrations.schema_migrations where version = '20261224060000'",
       `delete from supabase_migrations.schema_migrations where version = '${plannedUndoRelease}'`,
+      'alter table public.savings_goal_contributions drop column reviewed_revision',
+      'alter table public.savings_goal_contributions alter column reviewed_revision type bigint',
+      'alter table public.savings_goal_contributions alter column reviewed_revision set not null',
       `drop function ${canReverseRpc}`,
       `grant execute on function ${canReverseRpc} to authenticated`,
       `grant execute on function ${canReverseRpc} to service_role`,
@@ -1874,6 +1882,11 @@ $$;
       'alter table mintea_bridge.review_postings disable row level security',
       `delete from supabase_migrations.schema_migrations where version = '${simplefinReceiptRelease}'`,
       `delete from supabase_migrations.schema_migrations where version = '${simplefinRecheckRelease}'`,
+      `delete from supabase_migrations.schema_migrations where version = '${simplefinLedgerLockRelease}'`,
+      `do $drift$ begin
+        execute replace(pg_get_functiondef('${simplefinImportRpc}'::regprocedure),
+          'order by tx.id for share of tx;', 'order by tx.id;');
+      end; $drift$`,
       `do $drift$ begin
         execute replace(pg_get_functiondef('${simplefinImportRpc}'::regprocedure),
           $guard$  if prior.request_id is not null then

@@ -1,7 +1,8 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { AccessibilityInfo, Keyboard, Platform, Pressable, Text, View, type TextInput } from 'react-native';
 import {
-  ANNUAL_RENEWAL_REVIEW_DAYS, SUBSCRIPTION_REVIEW_DAYS, addBillDays, formatCompactDate, formatExactMoney, formatFullDate, formatMoney,
+  ANNUAL_RENEWAL_REVIEW_DAYS, SUBSCRIPTION_REVIEW_DAYS, addBillDays, estimatedAnnualSubscriptionCost,
+  formatCompactDate, formatExactMoney, formatFullDate, formatMoney,
   formatMonthLabel, formatShortDate, subscriptionCalendarMonths, canRecordBillCancellation, type AccountRow, type BillEvent,
   type SubscriptionReviewReason, type SubscriptionSpendingHistory, type VisibleBill, type subscriptionReviewAgenda,
 } from '@mintea/core';
@@ -18,7 +19,7 @@ import { Button, Card, DecorativeIcon, Field, IconBadge, IconButton, Money, Segm
 
 type Agenda = ReturnType<typeof subscriptionReviewAgenda>;
 type SubscriptionFilter = 'review' | 'active' | 'ended';
-type SubscriptionSort = 'due' | 'amount';
+type SubscriptionSort = 'due' | 'amount' | 'annual';
 export type AmbiguousRenewalTarget = Pick<BillEvent, 'date' | 'nominalDate'> & { billId: string };
 type AmbiguousRenewalReview = { events: readonly BillEvent[]; open: (event: BillEvent) => void };
 type ReviewActions = {
@@ -300,10 +301,19 @@ export function SubscriptionReview({
     normalizeSearch(bill.name).includes(searchTerm) || normalizeSearch(bill.accountName ?? '').includes(searchTerm)) : rows;
   const showSearch = visibleFilter !== 'review';
   const showSort = visibleFilter === 'active' && active.length > 1;
-  const sortByCharge = showSort && sort === 'amount';
-  const visible = sortByCharge ? [...matches].sort((a, b) => a.bill.currency.localeCompare(b.bill.currency) ||
-    scheduledChargeForSort(b) - scheduledChargeForSort(a)) : matches;
-  const showCurrencyGroups = sortByCharge && visible.some(({ bill }) => bill.currency !== visible[0]?.bill.currency);
+  const sortByCost = showSort && sort !== 'due';
+  const sortByAnnual = showSort && sort === 'annual';
+  const annualCosts = sortByAnnual ? new Map(matches.map(({ bill }) => [bill.id, estimatedAnnualSubscriptionCost(bill)])) : null;
+  const sortCost = (row: Agenda['rows'][number]) => annualCosts
+    ? annualCosts.get(row.bill.id)?.amountCents ?? -1n : scheduledChargeForSort(row);
+  const visible = sortByCost ? [...matches].sort((a, b) => {
+    const currencyOrder = a.bill.currency.localeCompare(b.bill.currency);
+    if (currencyOrder) return currencyOrder;
+    const first = sortCost(a);
+    const second = sortCost(b);
+    return first === second ? 0 : first > second ? -1 : 1;
+  }) : matches;
+  const showCurrencyGroups = sortByCost && visible.some(({ bill }) => bill.currency !== visible[0]?.bill.currency);
   const choosingCancellation = entry === 'cancel' && visibleFilter === 'active' && rows.some(({ bill }) => canRecordBillCancellation(bill));
   const listHeading = entry && visibleFilter !== 'review' ? visibleFilter === 'active' ? 'Active subscriptions' : 'Ended subscriptions'
     : completeHistory ? 'Review subscriptions' : 'Saved subscriptions';
@@ -453,16 +463,20 @@ export function SubscriptionReview({
                   }} /> : null}
                 </>} />
               {showSort ? (
-                <View className="min-w-0 max-w-full grow basis-[220px] gap-1.5">
+                <View role="group" accessibilityLabel="Sort subscriptions" className="min-w-0 max-w-full grow basis-[220px] gap-1.5">
                   <Text className="text-sm font-medium text-ink-600 dark:text-ink-300">Sort by</Text>
                   <SegmentedControl<SubscriptionSort> value={sort} onChange={setSort} options={[
                     { value: 'due', label: completeHistory ? 'Next due' : 'Scheduled date' },
                     { value: 'amount', label: 'Highest charge' },
+                    { value: 'annual', label: 'Annual cost' },
                   ]} />
                 </View>
               ) : null}
             </View>
           ) : null}
+          {sortByAnnual ? <Text className={subdued}>
+            Estimates use the saved charge and assume a full year at the same price. One-time and ending subscriptions have no annual estimate.
+          </Text> : null}
           {searchTerm ? (
             <Text accessibilityLiveRegion="polite" aria-live="polite" className={subdued}>
               {visible.length === 0 ? 'No matching subscriptions.' : `${visible.length.toLocaleString()} ${visible.length === 1 ? 'match' : 'matches'}`}
@@ -574,10 +588,22 @@ export function SubscriptionReview({
           const priceLabel = perChargeChange > 0
             ? priceChange?.possible ? 'Check a possible price increase' : 'Review a higher charge'
             : reasonLabels['price-change'];
-          const dateStyle = `max-w-full shrink text-xs text-ink-600 dark:text-ink-300 ${compact ? '' : 'text-right'}`;
+          const annualCost = annualCosts?.get(bill.id);
+          const dateStyle = `max-w-full shrink text-xs leading-4 text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere] ${compact ? '' : 'text-right'}`;
+          const annualAmount = annualCost ? `${formatExactMoney(annualCost.amountCents, bill.currency)} ${bill.currency}` : null;
           const amountDetails = (
-            <View className={compact ? 'mt-1.5 min-w-0 flex-row flex-wrap items-baseline gap-x-2 gap-y-0.5' : 'min-w-0 max-w-[47%] items-end'}>
-              {!effectiveDate || next ? <Money cents={bill.estimatedAmountCents} currency={bill.currency} size="sm" /> : null}
+            <View className={compact ? 'mt-1.5 min-w-0 flex-row flex-wrap items-baseline gap-x-2 gap-y-0.5' : 'min-w-0 max-w-[47%] items-end gap-0.5'}>
+              {annualCost ? <>
+                <View className={`flex-row flex-wrap items-baseline gap-x-1.5 ${compact ? 'w-full' : 'max-w-full justify-end'}`}>
+                  <Text className={`max-w-full text-base font-semibold tabular-nums text-ink-950 dark:text-ink-50 web:[overflow-wrap:anywhere] ${compact ? '' : 'text-right'}`}>
+                    {annualAmount}
+                  </Text>
+                  <Text className={dateStyle}>estimated per year</Text>
+                </View>
+                <Text className={dateStyle}>
+                  {`${annualCost.charges} ${annualCost.charges === 1 ? 'charge' : 'charges'} of ${formatExactMoney(bill.estimatedAmountCents, bill.currency)}`}
+                </Text>
+              </> : !effectiveDate || next ? <Money cents={bill.estimatedAmountCents} currency={bill.currency} size="sm" /> : null}
               {outsideWindow ? <Text className={`mt-0.5 ${dateStyle}`}>
                 {next ? 'Due' : 'Schedule starts'} {rangeDate(outsideWindow)} · Outside the next 12 months
               </Text> : next ? <Text className={`mt-0.5 ${dateStyle}`}>{completeHistory ? 'Due' : 'Scheduled'} {formatShortDate(next.date)}</Text> : null}
@@ -606,9 +632,10 @@ export function SubscriptionReview({
                   ? 'bg-mint-50 dark:bg-mint-950/60' : 'hover:bg-ink-50 dark:hover:bg-ink-800'}`}>
                 <View className="min-w-0 flex-1">
                   <Text className="font-semibold text-ink-950 dark:text-ink-50 web:[overflow-wrap:anywhere]">{bill.name}</Text>
-                  <Text className="mt-0.5 text-xs text-ink-600 dark:text-ink-300">
+                  <Text className="mt-0.5 text-xs text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere]">
                     {BILL_CADENCE_LABELS[bill.cadence]}{bill.accountName ? ` · ${bill.accountName}` : ''}
                   </Text>
+                  {sortByAnnual && !annualCost ? <Text className={`mt-1 ${subdued}`}>No annual estimate</Text> : null}
                   {reasons.map((reason) => (
                     <Text key={reason} className="mt-1 text-xs font-semibold text-[#4E5DB0] dark:text-[#B3BEFF]">
                       {reason === 'price-change' ? priceLabel : reasonLabels[reason]}

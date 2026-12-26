@@ -8,9 +8,9 @@ its current state. The owner authorizes the [upgrade or retry](#start-the-initia
 after checking recovery. Normal main deployments resume automatically while
 the backend records a published revision.
 Vercel’s Git build can start before GitHub Actions finishes.
-The current candidate requires contract `20261226145500` and the exact build
-revision on the schema and Edge Functions. A clean database has 269 migration
-records. A project with the [Family preview](#family-preview-history) has 272.
+The current candidate requires contract `20261226160000` and the exact build
+revision on the schema and Edge Functions. A clean database has 270 migration
+records. A project with the [Family preview](#family-preview-history) has 273.
 
 ## Backend deployment credentials
 
@@ -57,6 +57,11 @@ from stored objects without printing names or counts. An incomplete or
 unreadable Storage inventory stops the preflight. Verify the actual export
 role, restored grants and RLS, and any Storage object files separately. Recheck
 Storage coverage at the final recovery point.
+The [writer inventory](RECOVERY_INVENTORY.md) reports whether the probe
+can read both Auth identity tables without filtering and whether it saw
+write locks, maintenance or active local schedules. These are observations
+at the time of each probe. Verify the continuous pause or final delta
+independently.
 
 - Use an isolated populated database to rehearse from the 19 original
   migrations. Follow the [upgrade checks](PRODUCT_ROADMAP.md#upgrade-checks).
@@ -202,7 +207,7 @@ corrupt file and a revoked Storage grant.
 
 The final restore checks the owner's Auth identity link, owner and Family
 visibility, denial for an unrelated reader and the bytes behind the Storage
-metadata. The upgrade to 272 records must preserve the original migration
+metadata. The upgrade to 273 records must preserve the original migration
 versions, names and SQL. Each fixture migration uses one statement array
 entry containing the full SQL file. Use the CLI rehearsal to check its own
 statement splitting. The test discards both clusters, files, archives and
@@ -538,7 +543,12 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    Hold the destination account lock in a test database. Expire the
    original session while a replay or preview is waiting. Neither request
    should return a result. A fresh login cannot claim the original receipt.
-   Require `20261226145500` and a cleared deployment revision before
+   After `20261226145500`, apply the
+   [ledger lock](../supabase/migrations/20261226160000_serialize_simplefin_ledger_review.sql).
+   Hold an edit to an existing transaction in a second session. Confirm a
+   reviewed import waits and detects the newly matching amount or date.
+   An expired session must receive no match details or import receipt.
+   Require `20261226160000` and a cleared deployment revision before
    deploying workers. Check the authenticated transaction read, hide
    and Undo operations and the purchase-only APIs for installed clients.
    Confirm that private receipt metadata stays inaccessible. Check that an imported refund and a
@@ -752,7 +762,7 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    The readiness probe checks the anonymous version RPC before and after
    15 Edge preflights, including
    `simplefin-connect`. Each result must equal
-   `20261226145500@<full commit SHA>` for the exact build.
+   `20261226160000@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait
@@ -798,7 +808,7 @@ require separate verification.
 
 ## Rehearsal and verification
 
-The latest local rehearsal applied 269 migrations on a clean database.
+The rehearsal at `7c6da51e` used a schema with 269 migrations on a clean database.
 The encrypted restore test recovered a fictional 22-record Family installation
 in a separate cluster and upgraded it to 272 records. All 35 PostgreSQL
 and PostgREST ledger checks passed. Two clients tried to save the same

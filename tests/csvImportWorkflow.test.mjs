@@ -15,6 +15,7 @@ import * as checklist from '../apps/mintea/lib/csvImportChecklist.ts';
 import * as categoryReview from '../apps/mintea/lib/csvCategoryReview.ts';
 import { withQueryDeadline, withRequestDeadline } from '../apps/mintea/lib/requestDeadline.ts';
 import * as exitHistory from '../apps/mintea/lib/transactionEditorExit.ts';
+import { focusReturnedControl } from '../apps/mintea/lib/modalRouteFocus.ts';
 import * as webRecovery from '../apps/mintea/lib/webSignInRecovery.ts';
 import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
 import { accountAccessFingerprint, createAccountFormReceipt, createStatementDestinationSetup } from '../apps/mintea/lib/accountAccess.ts';
@@ -56,8 +57,8 @@ const { simplefinAccountLabel } = loadModule('apps/mintea/components/SimplefinCo
 function workflow(accounts = [account], csvText = statement, dimensions = { width: 390, fontScale: 1 }, os = 'web', importSource) {
   const slots = [];
   const receipt = createAccountFormReceipt();
-  const scope = () => accountAccessFingerprint('reader', [{ user_id: 'reader', household_id: 'home', role: 'owner' }],
-    accounts.filter((row) => row.household_id === 'home').map((row) => ({ plaid_item_id: null, ...row })));
+  const scope = (householdId = 'home') => accountAccessFingerprint('reader', [{ user_id: 'reader', household_id: householdId, role: 'owner' }],
+    accounts.filter((row) => row.household_id === householdId).map((row) => ({ plaid_item_id: null, ...row })));
   let accessStatus = 'ready';
   const accessListeners = new Set();
   let verifiedAddedAccount;
@@ -77,6 +78,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
   let removeGuard;
   let readerId = 'reader';
   let sessionScope = {};
+  let routeKey = 'import';
   let previousRoute = 'activity';
   let workflowKey;
   let matchDetailsKey;
@@ -112,6 +114,16 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
   const browser = new EventTarget();
   const body = {};
   browser.document = Object.assign(new EventTarget(), { visibilityState: 'visible', body, activeElement: body });
+  class FocusControl {
+    ownerDocument = browser.document;
+    isConnected = true;
+    closest() { return null; }
+    getClientRects() { return [{}]; }
+    focus() { browser.document.activeElement = this; }
+    scrollIntoView() {}
+  }
+  browser.document.defaultView = { HTMLElement: FocusControl, getComputedStyle: () => ({ visibility: 'visible' }) };
+  browser.document.querySelectorAll = () => [];
   const routeEvents = new EventTarget();
   browser.navigation = new EventTarget();
   browser.location = new URL('https://example.test/import');
@@ -169,7 +181,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
       routeEvents.addEventListener(type, handler);
       return () => routeEvents.removeEventListener(type, handler);
     },
-    getState: () => previousRoute == null ? undefined : ({ index: 1, routes: [{ key: previousRoute }, { key: 'import' }] }),
+    getState: () => previousRoute == null ? undefined : ({ index: 1, routes: [{ key: previousRoute }, { key: routeKey }] }),
   };
   const common = {
     react,
@@ -193,7 +205,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
       useRouter: () => ({ dismissTo: (target) => { depart(['dismissTo', target]); destinations.push(target); } }),
       useNavigation: () => navigation,
       usePathname: () => '/import',
-      useRoute: () => ({ key: 'import' }),
+      useRoute: () => ({ key: routeKey }),
       useIsFocused: () => true,
       useFocusEffect: (effect) => react.useEffect(effect, [effect]),
     },
@@ -277,13 +289,14 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
     '../../lib/requestDeadline': { withQueryDeadline, withRequestDeadline },
     '../../lib/routeModal': { useRouteModal: () => (href, opener, fallback) => modalOpeners.push({ href, opener, fallback }) },
     '../../lib/modalRouteFocus': { focusReturnedControl: ({ opener, fallback }) => {
+      if (opener instanceof FocusControl) return focusReturnedControl({ opener, fallback }, browser.document);
       restoredFocus.push({ target: opener ?? fallback(), event: 'focus' });
     } },
     '../../lib/useDismiss': { useDismiss: () => dismiss },
     '../../lib/useInlineFocus': { useInlineFocus: () => ({
       captureOrigin: () => opener,
       request: (key, origin) => { if (origin !== undefined) assert.equal(origin, opener); focus.push(key); },
-      target: (key) => key, cancel() {},
+      target: (key, ref) => ref ? (node) => { ref.current = node; } : key, cancel() {},
     }) },
     '../../lib/useIosDismissalRecovery': { useIosDismissalRecovery: (attempt, recover) => {
       recoverSourcePicker = attempt === null ? null : () => recover(attempt);
@@ -298,6 +311,9 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
   return {
     requests,
     backend,
+    receipt,
+    get sessionScope() { return sessionScope; },
+    setRouteKey(key) { routeKey = key; },
     trackSimplefinMatches() { trackSimplefinMatches = true; },
     async runSimplefinMatchCheck() {
       assert.ok(matchOptions);
@@ -335,17 +351,19 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
         slot.deps = undefined;
       }
     },
-    rotateAccess(addedAccountId) {
+    rotateAccess(addedAccountId, householdId) {
       for (const slot of slots) slot?.cleanup?.();
       slots.length = 0;
       setup.revision++;
-      setup.scope = scope();
+      setup.scope = scope(householdId);
       verifiedAddedAccount = addedAccountId;
       for (const listener of accessListeners) listener();
     },
     verifyAfterAccountSave(verify) { verifyAfterReturn = verify; },
     destinations,
     focus,
+    document: browser.document,
+    FocusControl,
     restoredFocus,
     departures,
     modalOpeners,
@@ -381,9 +399,9 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
         sessionScope, originatingRoute: origin, destinationIdentity: checklist.csvImportDestinationIdentity(account),
       });
     },
-    replaceReader(next) {
+    replaceReader(next, scope = {}) {
       readerId = next;
-      sessionScope = {};
+      sessionScope = scope;
       if (next) profile.data = { ...profile.data, id: next };
     },
     profile,
@@ -394,7 +412,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
       handlers.onSettled(undefined, undefined, requests.at(-1));
       pending = false;
     },
-    show() {
+    show(attachRefs) {
       cursor = 0;
       effects = [];
       const route = Import();
@@ -404,6 +422,8 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
         workflowKey = route?.key;
       }
       const nodes = elements(typeof route?.type === 'function' ? route.type(route.props) : route);
+      const button = (label) => nodes.find(({ type, props }) => type === 'Button' && props.label === label)?.props;
+      attachRefs?.(button);
       effects.forEach((effect) => effect());
       const details = nodes.find(({ type }) => type.name === 'SimplefinMatchDetails');
       if (details?.key !== matchDetailsKey) {
@@ -429,7 +449,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
       const simplefinMatches = checkboxes.find(({ props }) =>
         props.accessibilityLabel === 'Continue with this destination despite possible matches');
       return {
-        button: (label) => nodes.find(({ type, props }) => type === 'Button' && props.label === label)?.props,
+        button,
         control: (value) => nodes.find(({ type, props }) => type === 'SegmentedControl' &&
           props.options.some((option) => option.value === value))?.props,
         section: (title) => nodes.find(({ type, props }) => type.name === 'SectionHeading' && props.title === title)?.props,
@@ -1536,6 +1556,59 @@ test('an interrupted SimpleFIN posting can be checked without its preview or ano
     view.show();
     assert.equal(view.show().section('SimpleFIN saved 2 transactions'), undefined);
   }
+});
+
+test('committed SimpleFIN posting scope changes permanently retire the old receipt handle', async () => {
+  for (const boundary of ['household', 'household with revised access', 'verified household before profile load', 'reader', 'session', 'route']) {
+    const view = await interruptedSimplefinImport('blurWindow');
+    const originalScope = view.sessionScope;
+    const check = view.show().button('Check import receipt').onPress;
+    const requestId = view.requests.at(-1).input.bankStatement.requestId;
+    assert.equal(view.receipt.pendingSimplefinPosting('reader', 'home', originalScope, 'import'), requestId);
+
+    if (boundary === 'verified household before profile load') {
+      view.profile.data = undefined;
+      view.rotateAccess(undefined, 'other-home');
+    } else if (boundary.startsWith('household')) {
+      view.profile.data = { ...view.profile.data, household_id: 'other-home' };
+      if (boundary === 'household with revised access') view.rotateAccess(undefined, 'other-home');
+    } else if (boundary === 'reader') view.replaceReader('other-reader', originalScope);
+    else if (boundary === 'session') view.replaceReader('reader');
+    else view.setRouteKey('other-import');
+    view.show();
+    assert.equal(view.show().button('Check import receipt'), undefined, boundary);
+    assert.equal(view.receipt.pendingSimplefinPosting('reader', 'home', originalScope, 'import'), null, boundary);
+
+    // Return to exactly the original identity, even when the access revision increased.
+    view.profile.data = { ...view.profile.data, id: 'reader', household_id: 'home', timezone: 'America/Los_Angeles' };
+    view.replaceReader('reader', originalScope);
+    view.setRouteKey('import');
+    if (boundary === 'household with revised access' || boundary === 'verified household before profile load') view.rotateAccess();
+    view.show();
+    assert.equal(view.show().button('Check import receipt'), undefined, boundary);
+    let reads = 0;
+    view.backend.checkReceipt = async () => { reads++; return 1; };
+    await check();
+    assert.equal(reads, 0, boundary);
+
+    view.receipt.rememberSimplefinPosting('reader', 'home', originalScope, 'import', 'new-request');
+    view.receipt.clearSimplefinPosting(requestId);
+    assert.equal(view.receipt.pendingSimplefinPosting('reader', 'home', originalScope, 'import'), 'new-request', boundary);
+  }
+});
+
+test('speculative receipt reads and a temporary unknown household keep the same SimpleFIN handle', async () => {
+  const view = await interruptedSimplefinImport('blurWindow');
+  const requestId = view.requests.at(-1).input.bankStatement.requestId;
+  const scope = view.sessionScope;
+  assert.equal(view.receipt.pendingSimplefinPosting('reader', 'speculative-home', scope, 'import'), null);
+  assert.equal(view.receipt.pendingSimplefinPosting('reader', 'home', scope, 'import'), requestId);
+  const profile = view.profile.data;
+  view.profile.data = undefined;
+  assert.equal(view.show().button('Check import receipt'), undefined);
+  view.profile.data = profile;
+  assert.ok(view.show().button('Check import receipt'));
+  assert.equal(view.receipt.pendingSimplefinPosting('reader', 'home', scope, 'import'), requestId);
 });
 
 test('late receipt results stay hidden across interruptions, a household change and a new login', async () => {
@@ -3010,6 +3083,39 @@ test('canceling a replacement header keeps the prior review and a retired confir
   view.show().button('Keep editing').onPress();
   assert.equal(view.show().section('Statement file').detail, 'travel.csv');
   assert.deepEqual(view.requests, []);
+});
+
+test('keeping edits after accepting a replacement header restores the remounted file picker', async () => {
+  for (const outcome of ['keep', 'moved focus', 'discard']) {
+    const view = workflow();
+    const { document, FocusControl } = view;
+    await view.show().button('Choose statement file').onPress();
+    view.show().accountPicker.onSelect(account);
+    view.show().control('mdy').onChange('mdy');
+    view.choose({ name: 'letterhead.csv', text: bankLetterhead });
+    await view.show().button('Choose another file').onPress();
+    const header = new FocusControl();
+    header.focus();
+    view.show().button('Use line 4 as the header').onPress();
+    header.isConnected = false;
+    document.activeElement = document.body;
+
+    const keep = new FocusControl();
+    const dialog = view.show((button) => { button('Keep editing').ref.current = keep; });
+    assert.equal(document.activeElement, keep);
+    const elsewhere = new FocusControl();
+    if (outcome === 'moved focus') elsewhere.focus();
+    dialog.button(outcome === 'discard' ? 'Discard changes' : 'Keep editing').onPress();
+    keep.isConnected = false;
+    if (document.activeElement === keep) document.activeElement = document.body;
+
+    const picker = new FocusControl();
+    view.show((button) => button('Choose another file').ref(picker));
+    assert.equal(document.activeElement, outcome === 'keep' ? picker : outcome === 'moved focus' ? elsewhere : document.body, outcome);
+    assert.equal(view.show().section('Statement file').detail, outcome === 'discard' ? 'letterhead.csv' : 'travel.csv');
+    if (outcome === 'discard') assert.equal(view.focus.at(-1), 'file');
+    assert.deepEqual(view.requests, []);
+  }
 });
 
 test('back from a replacement header can keep editing or discard the dirty previous file', async () => {

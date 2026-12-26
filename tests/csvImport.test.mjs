@@ -1034,6 +1034,35 @@ test('statement dates and account references can precede a single identifiable h
   }
 });
 
+test('statement recovery skips empty records only in the recovered table delimiter', () => {
+  for (const [delimiter, empty, differentDelimiter] of [[';', ';;;;', ',,,,'], ['\t', '""\t\t""', ';;;;']]) {
+    const table = `Date${delimiter}Description${delimiter}Amount\r\n2026-12-19${delimiter}Rail${delimiter}-8.00`;
+    const text = `\uFEFFAccount statement\r\n${empty}\r\n${table}`;
+    const expected = { delimiter, headerLine: 3, lines: [3, 4],
+      grid: [['Date', 'Description', 'Amount'], ['2026-12-19', 'Rail', '-8.00']] };
+    assert.deepEqual(recoverTransactionCsvHeader(text), expected);
+    assert.deepEqual(parseTransactionCsvForReview(text), expected);
+
+    const wrongSeparator = `Account statement\r\n${differentDelimiter}\r\n${table}`;
+    assert.equal(recoverTransactionCsvHeader(wrongSeparator), null);
+    assert.throws(() => parseTransactionCsvForReview(wrongSeparator), /statement header on line 3/);
+  }
+});
+
+test('a comma in an unquoted statement date is metadata only when the table delimiter keeps the date together', () => {
+  for (const delimiter of [';', '\t']) {
+    const text = ['Statement for June 1, 2026', ['Date', 'Description', 'Amount'].join(delimiter),
+      ['2026-06-20', 'Rail', '-8.00'].join(delimiter)].join('\n');
+    const expected = { delimiter, headerLine: 2, lines: [2, 3],
+      grid: [['Date', 'Description', 'Amount'], ['2026-06-20', 'Rail', '-8.00']] };
+    assert.deepEqual(recoverTransactionCsvHeader(text), expected);
+    assert.deepEqual(parseTransactionCsvForReview(text), expected);
+  }
+  const comma = 'Statement for June 1, 2026\nDate,Description,Amount\n2026-06-20,Rail,-8.00';
+  assert.equal(recoverTransactionCsvHeader(comma), null);
+  assert.throws(() => parseTransactionCsvForReview(comma), /statement header on line 2/);
+});
+
 test('statement header recovery keeps tab-delimited accounts and protected columns in review', () => {
   const recovered = recoverTransactionCsvHeader([
     'Account statement',
@@ -1425,6 +1454,25 @@ test('split posting-status declarations accept either position of only as a sect
   }
 });
 
+test('a mapped status section is blocked even when a later status label is followed by an unrelated note', () => {
+  for (const delimiter of [',', ';', '\t']) {
+    for (const [statusColumn, posted] of [['Status', 'Posted'], ['Pending', 'No']]) {
+      const headline = ['Date', 'Reference', statusColumn, 'Description', 'Amount', 'Notes'];
+      const notice = ['2026-12-20', 'receipt', 'Pending transactions only', 'Posting status', '1234', 'Unrelated note'];
+      const purchase = ['2026-12-21', 'receipt', posted, 'Posting status', '-8.00', 'Personal note'];
+      const csv = (rows) => rows.map(row => row.join(delimiter)).join('\n');
+      const text = csv([headline, notice, purchase]);
+      assert.throws(() => parseTransactionCsvForReview(text), /details on line 2.*Keep currency and pending status/);
+      assert.equal(recoverTransactionCsvHeader('Account statement\n' + text), null);
+
+      const file = parseTransactionCsvForReview(csv([headline, purchase]));
+      const result = buildImportRows(file.grid, detectColumns(file.grid[0]), { lines: file.lines, currency: 'USD' });
+      assert.deepEqual(result.rows.map(({ description, amountCents }) => [description, amountCents]), [['Posting status', -800]]);
+      assert.deepEqual(result.problems, []);
+    }
+  }
+});
+
 test('a dated purchase can use a statement word as its description with ordinary, custom, and recovered headings', () => {
   for (const delimiter of [',', ';', '\t']) {
     for (const [headings, prefix, date, description] of [
@@ -1486,6 +1534,31 @@ test('explicit statement currency names in separate fields remain declarations e
       assert.throws(() => parseTransactionCsvForReview(text), /Keep currency and pending status/);
       assert.equal(recoverTransactionCsvHeader(text), null);
     }
+  }
+});
+
+test('an adjacent currency code or symbol exposes an account-level declaration before manual mapping', () => {
+  for (const delimiter of [',', ';', '\t']) {
+    const csv = (rows) => rows.map(row => row.join(delimiter)).join('\n');
+    const custom = ['Währung', 'Text', 'Datum', 'Betrag'];
+    assert.match(importColumnProblem(detectColumns(custom), custom), /Choose a date and description/);
+    for (const currency of ['EUR', '€']) {
+      for (const amount of ['1234', '-12.34']) {
+        const notice = [currency, 'Account currency', '2026-12-20', amount];
+        const purchase = ['EUR', 'Rail', '2026-12-21', '-8.00'];
+        assert.throws(() => parseTransactionCsvForReview(csv([custom, notice, purchase])),
+          /details on line 2.*Keep currency and pending status/);
+      }
+    }
+
+    const customFile = parseTransactionCsvForReview(csv([custom, ['EUR', 'Currency', '2026-12-20', '-8.00']]));
+    const reviewed = buildImportRows(customFile.grid, { currency: 0, description: 1, date: 2, amount: 3 }, { currency: 'EUR' });
+    assert.deepEqual(reviewed.rows.map(({ description, amountCents }) => [description, amountCents]), [['Currency', -800]]);
+    const mapped = parseTransactionCsvForReview(csv([['Currency', 'Description', 'Date', 'Amount'],
+      ['EUR', 'Account currency', '2026-12-20', '-8.00'], ['USD', 'Rail', '2026-12-21', '-9.00']]));
+    const result = buildImportRows(mapped.grid, detectColumns(mapped.grid[0]), { lines: mapped.lines, currency: 'EUR' });
+    assert.deepEqual(result.rows.map(({ description, amountCents }) => [description, amountCents]), [['Account currency', -800]]);
+    assert.deepEqual(result.problems.map(({ line, reason }) => [line, reason]), [[3, 'Currency USD does not match the destination account (EUR)']]);
   }
 });
 
@@ -1639,6 +1712,26 @@ test('standalone notices in another supported delimiter block files while memos 
         assert.throws(() => parseTransactionCsvForReview(text), /details on line 3.*Keep currency and pending status/, text);
       }
     }
+  }
+});
+
+test('a receipt-shaped pending declaration in another delimiter blocks the file when it occupies the date column', () => {
+  const header = 'Date,Description,Amount';
+  const purchase = '2026-12-19,Rail,-8.00';
+  for (const delimiter of [';', '\t']) {
+    const notice = `Posting status${delimiter}Pending`;
+    for (const description of ['December', '2026-12-18']) {
+      const text = [header, `${notice},${description},1234`, purchase].join('\n');
+      assert.throws(() => parseTransactionCsvForReview(text), /details on line 2.*Keep currency and pending status/);
+    }
+
+    const text = [header, `,${notice},-8.00`, `2026-12-20,${notice},-9.00`, purchase].join('\n');
+    const file = parseTransactionCsvForReview(text);
+    assert.equal(file.grid[1][1], notice);
+    const result = buildImportRows(file.grid, detectColumns(file.grid[0]), { lines: file.lines, currency: 'USD' });
+    assert.deepEqual(result.rows.map(({ line, description }) => [line, description]), [[3, notice], [4, 'Rail']]);
+    assert.deepEqual(result.problems.map(({ line }) => line), [2]);
+    assert.match(result.problems[0].reason, /date/i);
   }
 });
 

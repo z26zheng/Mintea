@@ -1,5 +1,5 @@
 import { pathToFileURL } from 'node:url';
-import { readFinicitySandboxTransactions } from './bank-feed/finicity-sandbox.ts';
+import { FinicityReadError, finicityReadErrorCode, readFinicitySandboxTransactions } from './bank-feed/finicity-sandbox.ts';
 
 // Use an existing short-lived token. This operator check creates no customers,
 // starts no refresh, and exposes only counts for an already linked test account.
@@ -14,7 +14,7 @@ export async function summarizeFinBankActivity(env, request = fetch) {
   } = env;
   if (enabled !== '1' || env.NODE_TLS_REJECT_UNAUTHORIZED === '0' ||
       ![key, token].every(value => typeof value === 'string' && /^[\x21-\x7e]{1,4096}$/.test(value))) {
-    throw new Error('Check the opt-in and private Sandbox settings.');
+    throw new FinicityReadError('invalid_request');
   }
   const routes = new Set([
     '/aggregation/v1/customers',
@@ -41,7 +41,7 @@ export async function summarizeFinBankActivity(env, request = fetch) {
     posted: observed.postings.length,
     credits: observed.postings.filter(row => row.amountCents > 0).length,
     debits: observed.postings.filter(row => row.amountCents < 0).length,
-    shadows: observed.shadows, outsideWindow: observed.outsideWindow,
+    shadows: observed.shadows, zeroAmounts: observed.zeroAmounts, outsideWindow: observed.outsideWindow,
   };
 }
 
@@ -49,8 +49,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   try {
     const counts = await summarizeFinBankActivity(process.env);
     console.log('Observed by transaction date (UTC). Posted includes settlements outside the window. No ledger changes.', JSON.stringify(counts));
-  } catch {
-    console.error('Could not verify the FinBank window. Check Sandbox access, the test account, refresh and dates.');
+  } catch (error) {
+    console.error(JSON.stringify({ error: finicityReadErrorCode(error) }));
     process.exitCode = 1;
   }
 }

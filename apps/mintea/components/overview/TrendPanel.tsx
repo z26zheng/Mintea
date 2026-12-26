@@ -240,6 +240,13 @@ export function TrendPanel({
       ? `No verified ${currency} balance for ${formatFullDate(balanceEndpoints.last.date)}. Only verified amounts appear in the chart.`
       : `Some amounts have a different or unverified currency. The chart shows verified ${currency} balances only.`
     : null;
+  // The query returns every requested day. The balance series starts when a value is available.
+  const requestedStart = data?.[0]?.date;
+  const shorterHistory = !preview && !error && first?.coverage && requestedStart && first.date > requestedStart;
+  const historyNotice = shorterHistory
+    ? change ? 'This comparison starts at the first available balance.'
+      : `Available balances begin ${formatFullDate(first.date)}.`
+    : null;
   const cashFlowAction = metric === 'cashFlow' && openCashFlow ? (
     <Pressable accessibilityRole="button" onPress={openCashFlow}
       className={`min-h-11 flex-row items-center gap-2 self-start rounded-lg px-1 ${focus}`}>
@@ -264,6 +271,8 @@ export function TrendPanel({
           </Text>
         </View>
       ) : through ? <Text className="text-sm text-ink-600 dark:text-ink-300">Through {through}</Text> : null}
+      {historyNotice ? <Text aria-live="polite" accessibilityLiveRegion="polite"
+        className="max-w-full text-xs leading-5 text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere]">{historyNotice}</Text> : null}
       {context ? <Text className="text-xs leading-5 text-ink-600 dark:text-ink-300">{context}</Text> : null}
     </View>
   );

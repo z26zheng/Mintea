@@ -1018,8 +1018,12 @@ test('Plaid offers a free statement route and gates setup while an exchange save
     assert.equal(actions.has(simplefinAccessLabel), false);
     actions.get('Can’t find your bank?').onPress();
     const expanded = render({ beforeLink, statementHelp: true });
-    assert.match(expanded, /CSV, OFX, QFX, QBO or CAMT\.053.*for free.*existing account that matches the statement.*Import a statement/);
+    assert.match(expanded, /Use Import statements to review a CSV, OFX, QFX, QBO or CAMT\.053.*for free.*existing account that matches the statement/);
     assert.equal(actions.get('Can’t find your bank?').expanded, true);
+    assert.equal(actions.has('Import a statement'), false, 'first setup already offers statement import');
+    render({ statementHelp: true, hasStatementImport: true });
+    assert.equal(actions.has('Import a statement'), false, 'Accounts already offers statement import');
+    render({ statementHelp: true });
     const statementOpener = {};
     actions.get('Import a statement').onPress({ currentTarget: statementOpener });
     assert.deepEqual(modals.pop().slice(0, 2), ['/import', statementOpener]);
@@ -1031,6 +1035,7 @@ test('Plaid offers a free statement route and gates setup while an exchange save
       assert.doesNotMatch(expanded, /SimpleFIN/);
       assert.equal(actions.has(simplefinAccessLabel), false);
     }
+    actions.get('Can’t find your bank?').onPress();
     hook.failToOpen();
     const failed = render({ beforeLink, description });
     assert.match(failed, /Add manual account.*Import statements.*Connect an account.*Plaid Link could not open.*You can continue without a bank connection/);
@@ -1043,6 +1048,24 @@ test('Plaid offers a free statement route and gates setup while an exchange save
     for (const [label] of setupActions) actions.get(label).onPress();
     assert.deepEqual(setupRoutes, [manualHref, '/import']);
     assert.deepEqual(modals, []);
+
+    const recoveryLabel = 'Other ways to add activity';
+    const failedWithHelp = render({ beforeLink, statementHelp: true });
+    assert.match(failedWithHelp, /Plaid Link could not open.*Other ways to add activity/);
+    assert.equal(actions.has('Can’t find your bank?'), false);
+    assert.equal(actions.get(recoveryLabel).expanded, false);
+    assert.equal(actions.has(simplefinAccessLabel), false);
+    actions.get(recoveryLabel).onPress();
+    assert.match(render({ beforeLink, statementHelp: true }), /Other ways to add activity.*Use Import statements/);
+    assert.equal(actions.has('Import a statement'), false);
+    assert.equal(actions.has(simplefinAccessLabel), canStartSimplefin);
+    render({ statementHelp: true });
+    assert.equal(actions.has('Import statements'), true, 'the failure panel offers import without first setup');
+    assert.equal(actions.has('Import a statement'), false);
+    if (canStartSimplefin) {
+      actions.get(simplefinAccessLabel).onPress({ currentTarget: statementOpener });
+      assert.deepEqual(modals.pop().slice(0, 2), [simplefinImportHref, statementOpener]);
+    }
 
     assert.match(render({}), /Plaid Link could not open.*You can continue without a bank connection.*Add manual account.*Import statements/);
     for (const [label, href] of setupActions) {
@@ -1061,6 +1084,7 @@ test('Plaid offers a free statement route and gates setup while an exchange save
     assert.equal(unsupported.match(/Import statements/g)?.length, 1);
     assert.match(unsupported, /Import statements.*Prepare bank coverage email.*support@example\.test/);
     assert.equal(unsupported.match(/Prepare bank coverage email/g)?.length, 1);
+    assert.equal(actions.has(recoveryLabel), false, 'unsupported-bank recovery already shows alternatives');
     assert.equal(actions.get('Import statements').variant, 'primary');
     assert.equal(actions.get('Connect an account').variant, 'secondary');
     const importOpener = {};
@@ -1069,6 +1093,8 @@ test('Plaid offers a free statement route and gates setup while an exchange save
     actions.get('Add manual account').onPress({ currentTarget: importOpener });
     assert.deepEqual(modals.pop().slice(0, 2), [manualHref, importOpener]);
     assert.match(render({ alternatives: undefined }), /Import statements.*Record activity.*Connect an account/);
+    assert.match(render({ alternatives: undefined, hasStatementImport: true }), /File imports are free.*Record activity.*Connect an account/);
+    assert.equal(actions.has('Import statements'), false, 'the existing Accounts import action remains the only import button');
     const reconnectImports = [];
     const reconnect = { itemId: 'existing-bank', alternatives: undefined, label: 'Reconnect',
       variant: 'secondary', onImportStatement: (opener) => reconnectImports.push(opener) };
@@ -1118,7 +1144,7 @@ test('Plaid offers a free statement route and gates setup while an exchange save
       assert.equal(actions.get('Connect an account').describedBy, undefined);
       assert.equal(actions.get('Connect an account').accessibilityLabel, undefined);
       if (remount) assert.equal(actions.get('Connect an account').loading, false);
-      assert.doesNotMatch(saving, /Add manual account|Import statements|Import a statement|Can’t find your bank|Prepare bank coverage email/);
+      assert.doesNotMatch(saving, /Add manual account|Import statements|Import a statement|Can’t find your bank|Other ways to add activity|Prepare bank coverage email/);
       assert.equal(actions.has(simplefinAccessLabel), false);
     }
     if (platform !== 'web') {
@@ -1134,7 +1160,7 @@ test('Plaid offers a free statement route and gates setup while an exchange save
     const unconfirmed = render({ beforeLink, description, statementHelp: true });
     assert.match(unconfirmed, /Could not confirm whether this bank connection was saved.*Review bank connections.*Check for a saved connection/);
     assert.ok(!unconfirmed.includes(description));
-    assert.doesNotMatch(unconfirmed, /Add manual account|Import a statement|Import statements|Can’t find your bank|Connect an account/);
+    assert.doesNotMatch(unconfirmed, /Add manual account|Import a statement|Import statements|Can’t find your bank|Other ways to add activity|Connect an account/);
     assert.equal(actions.has(simplefinAccessLabel), false);
     const accounts = render({ alternatives: undefined });
     assert.match(accounts, /Review bank connections.*Check for a saved connection/);
@@ -3384,6 +3410,68 @@ test('no included balances is unavailable while zero is still a recorded amount'
     ...props, balancesStale: true, summary: { netCents: 0, assetsCents: 0, liabilitiesCents: 0 },
   }));
   assert.doesNotMatch(stale, /View accounts/);
+});
+
+test('Overview explains a shorter balance comparison within the selected range', () => {
+  const reading = (date, cents, coverage = {}) => {
+    const metric = {
+      eligibleAccounts: 1, coveredAccounts: 1, recordedAccounts: 1, lastRecordedDate: date, ...coverage,
+    };
+    return { date, netCents: cents, assetsCents: cents, cashFlowCents: 0, balanceCoverage: { netWorth: metric, assets: metric } };
+  };
+  const june = { date: '2026-06-26', netCents: null, assetsCents: null, cashFlowCents: 0, balanceCoverage: null };
+  const september = reading('2026-09-26', 25000);
+  const december = reading('2026-12-26', 30000);
+  for (const platform of ['web', 'ios']) {
+    const { TrendPanel } = loadOverview('TrendPanel.tsx', {
+      'react-native': {
+        Platform: { OS: platform }, View: pass, useWindowDimensions: () => ({ width: 320, height: 568, fontScale: 2 }),
+        Text: ({ children, className, accessibilityLiveRegion, 'aria-live': live }) => createElement('span', {
+          className, 'aria-live': live, 'data-live-region': accessibilityLiveRegion,
+        }, children),
+        Pressable: ({ children, accessibilityLabel, 'aria-checked': checked }) =>
+          createElement('button', { 'aria-label': accessibilityLabel, 'aria-checked': checked }, children),
+      },
+      '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
+      '@mintea/core': { ...financialCharts, formatFullDate, formatShortDate, formatMoney, RANGE_PRESETS: ['3M', '6M'] },
+      '../../lib/theme': { useTheme: () => ({ colors: {} }) },
+      '../../lib/useMotionAllowed': { useMotionAllowed: () => false },
+      '../../lib/choiceKeyboard': { moveInlineRadio: empty },
+      '../ui': { Card: pass, ErrorNotice: empty, Money: empty },
+      '../FinancialChart': {
+        FinancialChart: ({ comparison, headlineLabel }) => createElement('div', { 'data-headline': headlineLabel }, comparison),
+        balancePointStatus: (point, carriedLabel) => point.coverage?.recordedAccounts ? 'Recorded' : carriedLabel,
+      },
+      './TrendControls': { TrendControls: empty },
+    });
+    const render = (overrides = {}) => renderToStaticMarkup(createElement(TrendPanel, {
+      data: [june, september, december], preset: '6M', currency: 'USD', currencies: ['USD', 'CAD'],
+      summary: { netCents: 30000, assetsCents: 30000, liabilitiesCents: 0 }, openAccounts: empty,
+      ...overrides,
+    })).replaceAll('<!-- -->', '');
+    const short = render();
+    const note = 'This comparison starts at the first available balance.';
+    assert.match(short, /aria-label="6M chart range" aria-checked="true"/);
+    assert.match(short, /\+\$50\.00 \(20\.0%\).*Sep 26 – Dec 26/);
+    assert.equal(short.split(note).length - 1, 1);
+    assert.match(short, /dark:text-ink-300[^>]*aria-live="polite" data-live-region="polite">This comparison starts/);
+
+    const carry = reading('2026-06-26', 10000, { recordedAccounts: 0, lastRecordedDate: '2026-06-18' });
+    const complete = render({ data: [carry, september, december] });
+    assert.match(complete, /Jun 26 – Dec 26/);
+    assert.doesNotMatch(complete, /first available balance|Available balances begin/);
+
+    const unverified = reading('2026-07-02', null, { recordedAccounts: 0, coveredAccounts: 0, lastRecordedDate: null, unverifiedAccounts: 1 });
+    const asset = render({ data: [june, unverified, september, december], currency: 'CAD', display: { metric: 'assets', chart: 'bar' } });
+    assert.match(asset, /Verified assets, December 26, 2026.*Available balances begin September 26, 2026.*verified CAD balances only/);
+    assert.doesNotMatch(asset, /20\.0%|first available balance/);
+
+    const lastUnverified = { ...unverified, date: '2026-12-26' };
+    const endingGap = render({ data: [carry, september, lastUnverified], currency: 'CAD' });
+    assert.match(endingGap, /Verified net worth, September 26, 2026.*No verified CAD balance for December 26, 2026/);
+    assert.doesNotMatch(endingGap, /first available balance|Available balances begin/);
+    assert.doesNotMatch(render({ display: { metric: 'cashFlow', chart: 'line' } }), /first available balance|Available balances begin/);
+  }
 });
 
 test('Overview shows one amount before and after the first balance date, with ranges to find earlier observations', () => {

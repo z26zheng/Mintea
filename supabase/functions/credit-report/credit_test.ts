@@ -46,6 +46,7 @@ const report = {
 const profile = { ...metadata, creditReports: [report], networkToken: 'private' };
 const reply = (data: unknown, status = 200) =>
   Response.json({ status: { code: status, desc: 'success' }, data }, { status });
+const partial = (data: unknown) => Response.json({ status: { code: 200, desc: 'success' }, data }, { status: 206 });
 const valid = {
   bureau: 'TransUnion',
   model: 'VANTAGE_SCORE_4_0',
@@ -153,19 +154,79 @@ Deno.test('Wrong identity, ambiguous reports, expired access and malformed provi
     );
   }
 });
-Deno.test('Documented partial profiles retain identity and expose only matching verified report data', async () => {
-  const partial = (data: unknown) => Response.json({ status: { code: 200, desc: 'success' }, data }, { status: 206 });
+Deno.test('Partial profiles preserve identity checks and withhold cached reports', async () => {
   const frozen = { ...report, reportStatus: { status: 'FROZEN_REPORT' } };
   equal(await mock(partial({ ...profile, creditReports: [frozen] })).send(task, 'read'), { reportState: 'frozen' });
+  const cachedFrozen = { ...report, connectionStatus: {
+    statusCode: 2000, description: 'Frozen credit report detected.', isAuthSuccessful: true, dataStatus: { status: 'COMPLETED' },
+  } };
+  const blocked = { ...profile, creditReports: [cachedFrozen] };
+  const access: Access = {
+    status: () => Promise.resolve({ phase: 'available', id, bureau: task.bureau, mode: task.mode }),
+    claim: () => Promise.resolve(task),
+    finish: (_task, result) => {
+      equal(result, { reportState: 'frozen' });
+      return Promise.resolve(true);
+    },
+  };
+  const { send, calls } = mock(partial(blocked));
+  equal(await executeCreditRequest(access, { action: 'read', id }, () => send), { reportState: 'frozen' });
+  equal(calls.map((call) => [call.method, call.url]), [['GET', cache]]);
+  equal(await mock(partial(profile)).send(task, 'read'), { reportState: 'unavailable' });
+  equal(await mock(partial(metadata)).send(task, 'read'), { reportState: 'unavailable' });
+  for (const response of [partial(blocked), reply(blocked), partial(profile)]) {
+    const { send, calls } = mock(response);
+    await rejects(send(task, 'pdf'));
+    equal(calls.map((call) => call.url), [cache]);
+  }
+  await rejects(mock(partial({ ...metadata, userId: owner })).send(task, 'read'));
+});
+
+Deno.test('A complete profile can omit the score, while unfinished provider data stays hidden', async () => {
   equal(await mock(reply({ ...metadata })).send(task, 'pull'), { reportState: 'pending' });
   equal(await mock(reply({ ...profile, creditReports: [{ ...report, sourceBureau: 'Equifax' }] })).send(task, 'pull'),
     { reportState: 'unavailable' });
   const otherModel = { ...detail, model: 'FICO_SCORE_8' };
-  equal(await mock(partial({ ...profile, creditReports: [{ ...report, creditScoreDetails: [otherModel, detail] }] }))
+  equal(await mock(reply({ ...profile, creditReports: [{ ...report, creditScoreDetails: [otherModel, detail] }] }))
     .send(task, 'read'), { report: valid });
-  const missing = mock(reply({ ...profile, creditReports: [{ ...report, creditScoreDetails: [otherModel] }] }));
-  equal((await missing.send(task, 'read')).report?.score, null);
-  await rejects(mock(partial({ ...metadata, userId: owner })).send(task, 'read'));
+  for (const incomplete of [otherModel, { ...detail, creditScore: undefined }, { ...detail, reportedDate: undefined }]) {
+    const missing = mock(reply({ ...profile, creditReports: [{ ...report, creditScoreDetails: [incomplete] }] }));
+    equal(await missing.send(task, 'read'), { report: { ...valid, score: null, asOf: null, factors: [] } });
+  }
+  for (const [connectionStatus, reportState] of [
+    [{ dataStatus: { status: 'IN_PROGRESS' } }, 'pending'],
+    [{ dataStatus: { status: 'ERROR' } }, 'unavailable'],
+    [{ isValid: false }, 'unavailable'],
+  ] as const) {
+    const incomplete = { ...profile, creditReports: [{ ...report, connectionStatus }] };
+    equal(await mock(reply(incomplete)).send(task, 'read'), { reportState });
+    const pdf = mock(reply(incomplete));
+    await rejects(pdf.send(task, 'pdf'));
+    equal(pdf.calls.map((call) => call.url), [cache]);
+  }
+  const flagged = { ...report, reportStatus: { status: 'FRAUD_INDICATOR' },
+    connectionStatus: { dataStatus: { status: 'IN_PROGRESS' } } };
+  equal(await mock(reply({ ...profile, creditReports: [flagged] })).send(task, 'read'), { reportState: 'unavailable' });
+});
+
+Deno.test('Documented order responses distinguish an in-flight pull from blocked or rate-limited reports', async () => {
+  const concurrent = Response.json({ status: 429, error: 'Only one concurrent request is allowed per user' }, { status: 429 });
+  const order = mock(concurrent, reply(profile));
+  equal(await order.send(task, 'pull'), { reportState: 'pending' });
+  equal(await order.send(task, 'read'), { report: valid });
+  equal(order.calls.map((call) => [call.method, call.url]), [['POST', user + '/debtProfile'], ['GET', cache]]);
+  for (const [code, desc, reportState] of [
+    [400, 'FROZEN_REPORT', 'frozen'],
+    [400, 'LOCKED_REPORT', 'unavailable'],
+    [400, 'MANUAL_REVIEW_REQUIRED', 'unavailable'],
+    [404, 'CREDIT_REPORT_NOT_FOUND', 'unavailable'],
+    [409, 'REFERRED_FILE', 'unavailable'],
+  ] as const) {
+    const blocked = Response.json({ status: { code, desc }, data: profile }, { status: code });
+    equal(await mock(blocked).send(task, 'pull'), { reportState });
+  }
+  const limit = Response.json({ status: { code: 429, desc: 'DAILY_USER_REQUEST_LIMIT_REACHED' } }, { status: 429 });
+  await rejects(mock(limit).send(task, 'pull'), /could not be verified/);
 });
 Deno.test('PDF is gated on rechecking the matching profile, MIME, size and file boundaries', async () => {
   const bytes = new TextEncoder().encode('%PDF-1.7\nfixture\n%%EOF\n');

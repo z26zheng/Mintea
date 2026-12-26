@@ -189,9 +189,12 @@ It requires current membership and the original destination visibility.
 The [session recheck](../supabase/migrations/20261226145500_reverify_simplefin_after_lock.sql)
 keeps a preview or replay private if the session expires while another
 account change holds the lock.
+The [ledger review](../supabase/migrations/20261226160000_serialize_simplefin_ledger_review.sql)
+waits for edits to existing transactions before comparing an approved import.
+It checks the session and preview expiration again after the wait.
 
-The release gate requires schema contract `20261226145500` with the matching
-Edge revision. Expect 269 migrations on a clean database or 272 records after
+The release gate requires schema contract `20261226160000` with the matching
+Edge revision. Expect 270 migrations on a clean database or 273 records after
 [upgrading the Family preview](RELEASE.md#family-preview-history). The service-only
 [balance receipt](../supabase/migrations/20261225084000_record_plaid_balance_refresh_coverage.sql)
 counts the eligible accounts and saved balances in the same transaction.

@@ -1769,7 +1769,7 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
           // A footer can unmount during the scroll. Watch for a later reader
           // interaction even when focus is temporarily on the document body.
           const cancel = () => stopPagingFocus(request);
-          const events = ['focusin', 'pointerdown', 'wheel', 'visibilitychange'] as const;
+          const events = ['focusin', 'pointerdown', 'wheel', 'keydown', 'visibilitychange'] as const;
           for (const event of events) document.addEventListener(event, cancel, true);
           jump.release = () => { for (const event of events) document.removeEventListener(event, cancel, true); };
         }
