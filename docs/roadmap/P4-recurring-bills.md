@@ -276,10 +276,14 @@ provider’s confirmation. If the schedule has no date, choose **Review
 cancellation again** and confirm the provider’s date before saving. If the
 check fails, retry the status check.
 
-If the provider confirmed one more payment, check that there is no
-existing bill for it. Choose **Review final charge** after recording
-the cancellation. Enter the confirmed amount and due date, then choose
-**Save bill**. For example, if access ends on January 15 but one last
+If the provider confirmed one more payment, choose **Review final charge**
+after recording the cancellation. Mintea looks for the bill saved from
+this cancellation, including a bill you renamed. If found, **Edit saved
+final charge** opens that bill. If the check fails, retry or choose **Done**.
+
+A new draft opens only when the check finds no linked charge. Check for a
+bill you may have entered separately. Enter the confirmed amount and due
+date and choose **Save bill**. For example, if access ends on January 15 but one last
 payment is due January 20, the forecast can include that one payment
 without bringing back future renewals. The form starts with the
 subscription name and currency and leaves the amount and date blank.
@@ -287,8 +291,11 @@ The due date must be on or after cancellation. Mintea verifies the current
 subscription revision, cancellation date, and account access when saving
 the one-time bill. If the schedule or access changed, reopen the current
 cancellation to review the charge. Each subscription and cancellation date
-can have one saved final charge at a time. If it already exists, find it in
-Manage.
+can have one saved final charge at a time. If another session saved it
+while you were entering the charge, choose **Find saved final charge**.
+The [lookup](../../supabase/migrations/20261226083000_read_final_bill_charge.sql)
+checks the current reader, membership, cancellation and account access.
+It never infers a match from the amount or the provider’s name.
 
 **Back to cancellation** returns to the confirmation. **Done** closes
 it without adding a charge. You can add a one-time bill later. If Mintea

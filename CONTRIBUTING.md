@@ -262,6 +262,12 @@ receipt before retrying. The same request must save only one purchase.
 Changing its format must fail. Verify that neither a Family member nor
 an unrelated account can read the private transaction.
 
+For a subscription cancellation, check the final charge before and after a
+save with a lost reply. A second attempt must find the exact one-time bill.
+Recheck after a duplicate, a changed cancellation, hiding each linked
+account and deleting the bill. A different reader must never receive its ID.
+The receipt table stays private.
+
 The same run drops replies after recording and acknowledging private savings
 contributions. It reopens the receipt with another client for the owner, checks
 that a Family member cannot see or acknowledge it, and races two equal

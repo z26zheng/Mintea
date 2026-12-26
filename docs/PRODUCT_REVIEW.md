@@ -50,7 +50,13 @@ the credit entry available for date review.
 ### Current release candidate
 
 The development build passed 32 PostgreSQL and PostgREST ledger checks and
-six account-deletion checks at contract `20261226075000`. Two readers
+six account-deletion checks at contract `20261226083000`. The final charge
+check returned the saved bill after a lost reply and a duplicate attempt.
+It rejected a stale review, another reader and a hidden account on either
+bill. Deleting the charge allowed a new review and preserved the old request
+as used. [Subscription cancellation](roadmap/P4-recurring-bills.md#record-a-cancellation)
+
+Two readers
 acting as the same owner undid the same scheduled deposit while another
 client retried the original recording. The goal balance fell once. The
 recorded count fell from two to one, and the due dates stayed intact.
@@ -89,7 +95,7 @@ An encrypted restore rehearsal on PostgreSQL 17.12 rejected a modified
 archive and recovered the 22-version fictional Family database in a new
 database on the same isolated cluster. With the fixture’s roles already
 present, the restored database preserved shared and private access, then
-passed the upgrade to 266 migration records. The test discarded the archive
+passed the upgrade to 267 migration records. The test discarded the archive
 and encryption key. [Rehearsal instructions](RELEASE.md#family-preview-history)
 
 On December 26 the populated upgrade at `663448b1` applied 257 migrations

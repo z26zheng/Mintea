@@ -8,9 +8,9 @@ its current state. The owner authorizes the [upgrade or retry](#start-the-initia
 after checking recovery. Normal main deployments resume automatically while
 the backend records a published revision.
 Vercel’s Git build can start before GitHub Actions finishes.
-The current candidate requires contract `20261226075000` and the exact build
-revision on the schema and Edge Functions. A clean database has 263 migration
-records. A project with the [Family preview](#family-preview-history) has 266.
+The current candidate requires contract `20261226083000` and the exact build
+revision on the schema and Edge Functions. A clean database has 264 migration
+records. A project with the [Family preview](#family-preview-history) has 267.
 
 ## Backend deployment credentials
 
@@ -197,7 +197,7 @@ temporary cluster on its own private Unix socket receives explicitly
 created fixture roles and memberships before restoring the original archive.
 The rehearsal verifies restored rows, the owner's Auth identity link, owner
 and Family access, and denial for an unrelated reader. It then upgrades the
-restored database to 266 records and discards both clusters, the archive and
+restored database to 267 records and discards both clusters, the archive and
 the encryption key. Verify the hosted recovery point separately.
 
 ## What runs on main
@@ -490,7 +490,14 @@ the encryption key. Verify the hosted recovery point separately.
    migration stay ineligible for planned Undo. Restore a reader that
    includes reversed amounts and check that the release guard rejects
    it before publishing an incorrect budget total.
-   Require `20261226075000` and a cleared deployment revision before
+   After `20261226075000`, apply the
+   [final charge lookup](../supabase/migrations/20261226083000_read_final_bill_charge.sql).
+   Verify a missing result, a committed bill after a lost reply, a duplicate
+   attempt and removal. Change the subscription revision, reader and account
+   visibility separately. Each stale review must fail without exposing the
+   saved bill. The deployment check verifies the reader, writer, membership
+   helper, private receipts and single-charge index.
+   Require `20261226083000` and a cleared deployment revision before
    deploying workers. Check the authenticated transaction read, hide
    and Undo operations and the purchase-only APIs for installed clients.
    Confirm that private receipt metadata stays inaccessible. Check that an imported refund and a
@@ -701,7 +708,7 @@ the encryption key. Verify the hosted recovery point separately.
    The readiness probe checks the anonymous version RPC before and after
    15 Edge preflights, including
    `simplefin-connect`. Each result must equal
-   `20261226075000@<full commit SHA>` for the exact build.
+   `20261226083000@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait
@@ -745,11 +752,12 @@ require separate verification.
 
 ## Rehearsal and verification
 
-The latest local rehearsal applied 263 migrations on a clean database.
+The latest local rehearsal applied 264 migrations on a clean database.
 The encrypted restore test recovered a fictional 22-record Family installation
-and upgraded it to 266 records. All 32 PostgreSQL and PostgREST ledger
+and upgraded it to 267 records. All 32 PostgreSQL and PostgREST ledger
 checks passed. The cases include provider approval expiring under lock,
-a stale duplicate check and concurrent attempts to undo one scheduled
+a saved final charge checked from another session, a stale duplicate
+check and concurrent attempts to undo one scheduled
 deposit after a lost reply. The deletion suite verified six scenarios.
 These checks leave the hosted database unchanged.
 
