@@ -4543,7 +4543,7 @@ test('web overview describes the scheduled sample bills and acknowledges when al
 test('signed-in web navigation keeps Overview reachable without clamping enlarged labels', () => {
   let width = 320;
   let fontScale = 1;
-  const { AppNavigation } = loadRoute('components/AppNavigation.tsx', {
+  const { AppNavigation, ProfileShortcut } = loadRoute('components/AppNavigation.tsx', {
     'react-native': {
       Keyboard: {}, Platform: { OS: 'web' }, View: pass, ScrollView: pass,
       Text: ({ children, numberOfLines, maxFontSizeMultiplier }) =>
@@ -4584,9 +4584,12 @@ test('signed-in web navigation keeps Overview reachable without clamping enlarge
       assert.match(markup, /<span[^>]*>Profile<\/span>/);
     }
   }
+  const compactProfile = renderToStaticMarkup(createElement(ProfileShortcut, { placement: 'more', current: 'more' }));
+  assert.match(compactProfile, /<span>Profile<\/span><span>&amp; sign out<\/span>/);
+  assert.doesNotMatch(compactProfile, /Switch account or sign out/);
 });
 
-test('More keeps Expo link focus tracking as Settings and Help reflow at large text sizes', () => {
+test('More keeps profile and alerts in its header and puts money routes before utilities', () => {
   const paths = [];
   const remembered = [];
   const states = [];
@@ -4627,7 +4630,7 @@ test('More keeps Expo link focus tracking as Settings and Help reflow at large t
     'react-native': { Platform: platform, Pressable: pass, Text: pass, useWindowDimensions: () => ({ width, fontScale }),
       View: ({ className, onLayout, children }) => {
         if (className === 'absolute h-px w-4 opacity-0') measureRem = onLayout;
-        if (className === 'mx-4 mb-[12px]' && onLayout) measureUtilities = onLayout;
+        if (className === 'mx-4 mt-4' && onLayout) measureUtilities = onLayout;
         return children;
       } },
     '../../components/AppNavigation': {
@@ -4638,41 +4641,44 @@ test('More keeps Expo link focus tracking as Settings and Help reflow at large t
         return 'profile shortcut';
       },
     },
-    '../../components/ui': { Card: pass, PageHeader: ({ action }) => action, DecorativeIcon: empty, Divider: empty, Screen: pass },
+    '../../components/ui': { Card: pass, PageHeader: ({ action, compact, title }) =>
+      createElement('header', { 'data-compact': compact }, title, action), DecorativeIcon: empty, Divider: empty, Screen: pass },
     '../../components/navigation/WorkspaceSearch': { WorkspaceSearchButton: () => 'search shortcut' },
     '../../lib/appDestinations': appDestinations,
+    '../../lib/breakpoints': { BREAKPOINTS: { md: 768 } },
     '../../lib/routeModal': { useRememberRouteModal: () => (path, opener) => {
       assert.equal(path, opener);
       remembered.push(path);
     } },
     '../../lib/theme': theme,
   });
-  function render() {
+  function render(compact) {
     stateIndex = 0;
     paths.length = 0;
     remembered.length = 0;
     const markup = renderToStaticMarkup(createElement(More));
-    assert.match(markup, /profile shortcut.*search shortcut.*Settings.*Help.*Money.*Bills.*Plan.*Weekly review.*Reports/);
+    assert.match(markup, /<header[^>]*>Moreprofile shortcutAlerts(?:99\+|1)?<\/header>search shortcutMoney.*Bills.*Plan.*Weekly review.*Reports.*Settings.*Help/);
+    assert.match(markup, new RegExp(`<header data-compact="${compact}">`));
     assert.equal(markup.split('Weekly review').length, 2);
-    assert.deepEqual(remembered, ['/help', '/review', '/credit', '/holdings', '/family', '/import', '/export']);
+    assert.deepEqual(remembered, ['/review', '/credit', '/holdings', '/family', '/help', '/import', '/export']);
     assert.deepEqual(paths.filter((path) => !remembered.includes(path)), [
       '/(tabs)/notifications',
-      { pathname: '/(tabs)/settings', params: { section: 'profile', task: 'section' } },
       '/(tabs)/bills', '/(tabs)/plan', '/(tabs)/reports',
+      { pathname: '/(tabs)/settings', params: { section: 'profile', task: 'section' } },
     ]);
   }
   inline = true;
-  render();
+  render(true);
   measureRem({ nativeEvent: { layout: { width: 32 } } });
   measureUtilities({ nativeEvent: { layout: { width: 256 } } });
   inline = false;
-  render();
+  render(true);
 
   states.length = 0;
   platform.OS = 'android';
   fontScale = 2;
   unread = 105;
-  render();
+  render(true);
 
   states.length = 0;
   platform.OS = 'web';
@@ -4680,7 +4686,10 @@ test('More keeps Expo link focus tracking as Settings and Help reflow at large t
   fontScale = 1;
   unread = 1;
   inline = true;
-  render();
+  render(false);
+
+  fontScale = 2;
+  render(true);
 });
 
 test('the sample overview puts edits and the new balance within reach on every screen', () => {
