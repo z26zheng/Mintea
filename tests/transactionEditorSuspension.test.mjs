@@ -3388,6 +3388,129 @@ test('retiring a move replaces a read started while its outcome was pending', as
   assert.equal(screen.currentRecord().updated_at, 'settled-revision');
 });
 
+test('access verification and a saved move check can settle in either order', async () => {
+  for (const [outcomeFirst, outcome] of [[false, 'moved'], [true, 'retired']]) {
+    const result = Promise.withResolvers();
+    const workspace = { store: createTransactionMoveRecovery(), reader: {} };
+    const saveCheck = {};
+    const screen = transactionScreen({ moveWorkspace: workspace, moveTarget: true, moveError: new Error('Lost response'),
+      moveRead: { checkOutcome: () => result.promise }, record: { household_id: 'home' },
+      bank: { account: { household_id: 'home' } }, saveCheck });
+    screen.accountRows.at(-1).household_id = 'home';
+    (await reviewMove(screen))('Button', 'Move transaction').onPress();
+    await screen.finishAction();
+    screen.render()('Button', 'Close move review').onPress();
+    await screen.finishEditorRead();
+    const baselineReads = saveCheck.reads;
+    const check = screen.render()('Button', 'Check saved transaction').onPress();
+    screen.setEditAccess({ status: 'checking', revision: 4 });
+    screen.render();
+    if (outcomeFirst) {
+      result.resolve(outcome);
+      await check;
+      screen.render();
+      assert.equal(saveCheck.reads, baselineReads);
+    }
+    screen.setEditAccess({ status: 'ready' });
+    screen.render();
+    if (!outcomeFirst) {
+      assert.equal(workspace.store.read('transaction')?.status, 'checking');
+      assert.equal(saveCheck.reads, baselineReads);
+      screen.commitLostMove();
+      result.resolve(outcome);
+      await check;
+      screen.render();
+    }
+    await new Promise(setImmediate);
+    await screen.finishEditorRead();
+    screen.render();
+    const settled = screen.render();
+    assert.equal(workspace.store.read('transaction'), null, outcome);
+    assert.equal(saveCheck.reads, baselineReads + 1);
+    assert.equal(settled('Button', 'Check saved transaction'), undefined);
+    assert.equal(settled('Pressable', ({ accessibilityLabel }) => accessibilityLabel?.startsWith('View account,')).disabled, false);
+    assert.equal(screen.currentRecord().account_id, outcome === 'moved' ? 'wallet' : 'checking');
+    assert.equal(screen.moveChecks.length, 1);
+    assert.equal(screen.moves.length, 1);
+  }
+});
+
+test('a checked move arriving in a ready editor replaces its older snapshot read', async () => {
+  const outcome = Promise.withResolvers();
+  const staleReply = Promise.withResolvers();
+  const staleStarted = Promise.withResolvers();
+  const workspace = { store: createTransactionMoveRecovery(), reader: {} };
+  const options = { moveWorkspace: workspace, moveTarget: true, record: { household_id: 'home' },
+    bank: { account: { household_id: 'home' } } };
+  const original = transactionScreen({ ...options, moveError: new Error('Lost response'), moveRead: { checkOutcome: () => outcome.promise } });
+  original.accountRows.at(-1).household_id = 'home';
+  (await reviewMove(original))('Button', 'Move transaction').onPress();
+  await original.finishAction();
+  original.render()('Button', 'Close move review').onPress();
+  await original.finishEditorRead();
+  const checking = original.render()('Button', 'Check saved transaction').onPress();
+  original.setFocused(false);
+  original.render();
+
+  const saveCheck = {};
+  const moveRead = { editorWait: (signal) => { staleStarted.resolve(signal); return staleReply.promise; } };
+  const reopened = transactionScreen({ ...options, moveRead, saveCheck });
+  reopened.accountRows.at(-1).household_id = 'home';
+  reopened.render();
+  const stale = reopened.readEditor();
+  const staleSignal = await staleStarted.promise;
+  delete moveRead.editorWait;
+  saveCheck.readFromServer = (snapshot) => ({ ...snapshot, transaction: {
+    ...snapshot.transaction, description: 'Checked after move retirement', updated_at: 'latest-revision',
+  } });
+  outcome.resolve('retired');
+  await checking;
+  try {
+    reopened.render();
+    reopened.render();
+    await new Promise(setImmediate);
+    assert.equal(staleSignal.aborted, true);
+    await reopened.finishEditorRead();
+    reopened.render();
+    assert.equal(workspace.store.read('transaction'), null);
+    assert.equal(reopened.currentRecord().updated_at, 'latest-revision');
+    assert.equal(saveCheck.reads, 2);
+    assert.deepEqual(reopened.moveChecks, []);
+    assert.deepEqual(reopened.moves, []);
+  } finally {
+    staleReply.resolve();
+    await stale;
+  }
+  assert.equal(reopened.currentRecord().updated_at, 'latest-revision');
+});
+
+test('changing sign-in during move snapshot cancellation does not start a read under the new scope', async () => {
+  const cancel = Promise.withResolvers();
+  const saveCheck = { cancelWait: cancel.promise };
+  const bank = { account: { household_id: 'home' } };
+  const workspace = { store: createTransactionMoveRecovery(), reader: {} };
+  const screen = transactionScreen({ moveWorkspace: workspace, moveTarget: true, record: { household_id: 'home' }, bank, saveCheck });
+  screen.render();
+  const receipt = {
+    reader: workspace.reader, accessRevision: 3, householdId: 'home', status: 'retired', retrying: false,
+    request: { id: 'transaction', requestId: 'checked-move', revision: 'reviewed-revision',
+      target: { source_id: 'checking', destination_id: 'wallet' } },
+  };
+  workspace.store.replace('transaction', null, receipt);
+  screen.render();
+  screen.render();
+  assert.equal(saveCheck.canceled, 1);
+  bank.reader = {};
+  screen.render();
+  cancel.resolve();
+  await new Promise(setImmediate);
+  const switched = screen.render();
+  assert.equal(workspace.store.read('transaction'), receipt);
+  assert.equal(saveCheck.reads, undefined);
+  assert.equal(switched('Button', 'Check saved transaction'), undefined);
+  assert.deepEqual(screen.editDeliveries, []);
+});
+
 test('an interrupted move cannot retry from a stale draft or a replaced access revision', async () => {
   for (const change of ['draft', 'access']) {
     const screen = transactionScreen({ moveTarget: true, moveError: new Error('Lost response') });

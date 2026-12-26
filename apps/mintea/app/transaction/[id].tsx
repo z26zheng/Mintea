@@ -406,12 +406,15 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
   }
   const moveCheck = useSyncExternalStore(moveRecoveryStore?.subscribe ?? subscribeWithoutMoveRecovery, currentMoveRecovery, currentMoveRecovery);
   const [moveOutcomeNotice, setMoveOutcomeNotice] = useState<MoveOutcomeNotice | null>(null);
+  const editorSnapshotRead = useRef<{ check: TransactionMoveRecovery | null; accessRevision: number; signal: AbortSignal } | null>(null);
+  const moveOutcomeRead = useRef<{ check: TransactionMoveRecovery; accessRevision: number; pending: Promise<void> | null } | null>(null);
   const transaction = useQuery({
     queryKey: editorKey,
     queryFn: async ({ signal }) => {
       // A read already in flight when a move finishes cannot verify its result.
       const check = currentMoveRecovery();
       const accessRevision = access?.revision ?? 0;
+      editorSnapshotRead.current = { check, accessRevision, signal };
       const latest = await withQueryDeadline(signal,
         (request) => fetchTransactionEditorSnapshot(client, id, request), 'Could not check this transaction.');
       // A new revision can be an unrelated edit. Only the move receipt or a
@@ -1244,12 +1247,38 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
     return currentMoveRecovery() !== null;
   }
 
+  function readCheckedMove(check: TransactionMoveRecovery, retry = false) {
+    const { accessRevision } = accountAccess;
+    if (currentMoveRecovery() !== check || !editorAccessIsCurrent(accountAccess) || !readOnline()) return;
+    const existing = moveOutcomeRead.current;
+    if (existing?.check === check && existing.accessRevision === accessRevision && (existing.pending || !retry)) {
+      return existing.pending;
+    }
+
+    const read = { check, accessRevision, pending: null as Promise<void> | null };
+    moveOutcomeRead.current = read;
+    const stillCurrent = () => moveOutcomeRead.current === read && isCurrentSession() &&
+      editorAccessIsCurrent(accountAccess) && readOnline();
+    read.pending = (async () => {
+      const active = editorSnapshotRead.current;
+      if (active?.check !== check || active.accessRevision !== accessRevision || active.signal.aborted) {
+        // Even an initial read with no cached transaction may predate the checked result.
+        await queryClient.cancelQueries({ queryKey: editorKey, exact: true });
+      }
+      if (!stillCurrent() || currentMoveRecovery() !== check) return;
+      await Promise.all([transaction.refetch({ cancelRefetch: false }), accounts.refetch({ cancelRefetch: false })]);
+      if (stillCurrent() && !currentMoveRecovery()) setDialog((open) => open === 'move' ? null : open);
+    })().finally(() => { read.pending = null; });
+    return read.pending;
+  }
+
   async function checkMovedAccount(checkOutcome = false) {
     const check = currentMoveRecovery();
     if (!check || check.status === 'sending' || check.status === 'checking' || !editorAccessIsCurrent(accountAccess) ||
         !readOnline() || pendingOperation.current || reloadingRef.current || transaction.isFetching ||
         queryClient.getQueryState(editorKey)?.fetchStatus === 'fetching') return;
 
+    if (check.status === 'recovered' || check.status === 'retired') return readCheckedMove(check, checkOutcome);
     const verifyOutcome = checkOutcome && check.status === 'unconfirmed';
     if (verifyOutcome) {
       const checking = { ...check, status: 'checking' } as const;
@@ -1267,7 +1296,9 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
       // A recovered write still needs the Activity refresh normally performed
       // by the mutation's success handler. A retirement can keep the old row.
       const status = outcome === 'retired' ? 'retired' : outcome === 'moved' ? 'recovered' : 'unconfirmed';
-      if (!moveRecoveryStore.replace(id, checking, { ...check, status })) return;
+      const checked = { ...check, status } as const;
+      if (!moveRecoveryStore.replace(id, checking, checked)) return;
+      if (checked.status !== 'unconfirmed') return readCheckedMove(checked);
     }
     if (!isCurrentSession() || !editorAccessIsCurrent(accountAccess)) return;
     if (verifyOutcome) {
@@ -1285,17 +1316,14 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
   }
 
   const moveAccessReady = focused && isCurrentSession() && editorAccessIsCurrent(accountAccess);
-  const previouslyReady = useRef(moveAccessReady);
+  useLayoutEffect(() => () => { moveOutcomeRead.current = null; },
+    [accountAccess.accessRevision, id, moveAccessReady, online, sessionScope]);
   useEffect(() => {
-    const resumed = moveAccessReady && !previouslyReady.current;
-    previouslyReady.current = moveAccessReady;
-    if (resumed && (moveCheck?.status === 'recovered' || moveCheck?.status === 'retired') &&
-        currentMoveRecovery() === moveCheck && readOnline()) {
-      // The result is already known. Read the current row without sending
-      // the move or checking its outcome a second time.
-      void transaction.refetch({ cancelRefetch: false });
+    if (moveAccessReady && online && (moveCheck?.status === 'recovered' || moveCheck?.status === 'retired')) {
+      // A result can arrive after verification or while another editor is focused.
+      void readCheckedMove(moveCheck);
     }
-  }, [moveAccessReady, moveCheck, transaction.refetch]);
+  }, [accountAccess.accessRevision, moveAccessReady, moveCheck, online, transaction.refetch]);
 
   const reviewedAccountsReady = moveCheck && moveAccessReady && accounts.isSuccess && accounts.isFetchedAfterMount &&
     !accounts.isPaused && !accounts.isPlaceholderData && transaction.isSuccess && !transaction.isPlaceholderData &&
