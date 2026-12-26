@@ -3,10 +3,14 @@ import { readSubscriptionRateReviews } from '@mintea/core';
 import { useAuth } from './auth';
 import { withQueryDeadline } from './requestDeadline';
 
+export function subscriptionRateReviewsKey(scope: { userId: string; householdId: string } | undefined) {
+  return ['transactions', 'subscription-rate-reviews', scope?.userId, scope?.householdId] as const;
+}
+
 export function useSubscriptionRateReviews(scope: { userId: string; householdId: string } | undefined, enabled: boolean) {
   const { client, isCurrentSession } = useAuth();
   return useQuery({
-    queryKey: ['transactions', 'subscription-rate-reviews', scope?.userId, scope?.householdId],
+    queryKey: subscriptionRateReviewsKey(scope),
     enabled: enabled && !!scope && isCurrentSession(),
     retry: false,
     refetchOnWindowFocus: 'always',

@@ -2510,10 +2510,10 @@ export default function Bills() {
                   onClose={closeDialog} />
               ) : null}
               {dialog.kind === 'subscription-rate-review' && dialog.sessionScope === sessionScope && recurring.verifiedScope && today ? (
-                <SubscriptionRateReviewDialog plan={privateRatePlan(dialog.billId)} review={ratesByBill.get(dialog.billId)}
+                <SubscriptionRateReviewDialog billId={dialog.billId} plan={privateRatePlan(dialog.billId)} review={ratesByBill.get(dialog.billId)}
                   householdId={recurring.verifiedScope.householdId} userId={recurring.verifiedScope.userId}
                   today={today} nextDue={ownedTrackedBill(dialog.billId)?.nextTrackedDue} visible={active && focused}
-                  checking={rates.isPending || rates.isFetching} loadError={rates.isError}
+                  checking={rates.isPending || rates.isFetching} loadError={rates.isError} paused={rates.isPaused}
                   refresh={async () => (await rates.refetch({ throwOnError: true })).data ?? []} close={closeDialog} />
               ) : null}
               {dialog.kind === 'remove' ? (

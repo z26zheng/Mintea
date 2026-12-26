@@ -75,6 +75,7 @@ function billMutation({ saveBillOccurrence, saveBillPlan, readReviewedFinalBillC
     './billCalendarExport': {},
     './billEstimateReview': {},
     './requestDeadline': { withQueryDeadline, withRequestDeadline: (run, message) => withRequestDeadline(run, message, 10) },
+    './subscriptionRates': { subscriptionRateReviewsKey: ({ userId, householdId }) => ['transactions', 'subscription-rate-reviews', userId, householdId] },
   };
   const exports = {};
   new Function('require', 'exports', moduleText)((name) => {
@@ -235,6 +236,8 @@ function workspace({ historyStatus = 'checking', bills = [], events = [], initia
     '../../components/BillPrivateRequest': elements('BillPrivateRequest'),
     '../../components/DialogFocusReturn': elements('DialogFocusReturn'),
     '../../components/BillSavingsDialog': elements('BillSavingsDialog'),
+    '../../components/SubscriptionRateReviewDialog': elements('SubscriptionRateReviewDialog'),
+    '../../lib/subscriptionRates': { useSubscriptionRateReviews: () => ({ isPending: false }) },
     '../../components/billCalendarView': calendar,
     '../../components/MissedBillReview': { ...elements('MissedBillReview'), billReviewKey: (event) => event.bill.id },
     '../../components/SubscriptionReview': elements('SubscriptionReview'),
@@ -2246,6 +2249,26 @@ test('a payment check from a previous workspace cannot publish a late confirmati
   await new Promise(setImmediate);
   assert.doesNotMatch(ui.render().text, /Marked paid\./);
   assert.equal(ui.render().find('Button', 'Review payment'), undefined);
+});
+
+test('paying, moving or editing a bill refreshes the same reader’s saved subscription rates', async () => {
+  const due = { bill, nominalDate: plan.anchor_date };
+  for (const change of [
+    { change: 'occurrence', event: due, status: 'paid' },
+    { change: 'occurrence', event: due, status: 'expected', movedDate: '2026-12-27' },
+    { change: 'save', id: plan.id, editedAt: plan.updated_at, input: plan },
+  ]) {
+    const invalidations = [];
+    const { bills } = billMutation({
+      invalidateQueries: async ({ queryKey }) => { invalidations.push(queryKey); },
+      saveBillOccurrence: async () => {},
+      saveBillPlan: async () => {},
+    });
+    await bills.change(change);
+    assert.deepEqual(invalidations.filter((key) => key[1] === 'subscription-rate-reviews'),
+      [['transactions', 'subscription-rate-reviews', 'reader', 'home']]);
+    assert.ok(invalidations.some(([key]) => key === 'tracking'));
+  }
 });
 
 test('a stalled occurrence RPC or post-write refresh releases the mutation and checks the exact saved mark', async () => {

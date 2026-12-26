@@ -268,6 +268,7 @@ test('tracking a subscription checks current scope and payments before every sav
     './auth': { useAuth: () => ({ session: { user: { id: 'reader' } }, client: {} }) },
     './requestDeadline': { withRequestDeadline: (run, message, ms) => withRequestDeadline(run, message, manualDeadline ?? ms) },
     '../components/billCalendarView': calendarView, './billCalendarExport': {}, './billEstimateReview': estimateReview,
+    './subscriptionRates': { subscriptionRateReviewsKey: ({ userId, householdId }) => ['transactions', 'subscription-rate-reviews', userId, householdId] },
   };
   new Function('require', 'exports', outputText)((key) => {
     assert.ok(Object.hasOwn(dependencies, key), key);

@@ -55,6 +55,7 @@ import { verifyBillCalendar } from './billCalendarExport';
 import type { BillCreationKind } from './billCreationStore';
 import { reviewedBillSource, sameBillEstimate } from './billEstimateReview';
 import { withQueryDeadline, withRequestDeadline } from './requestDeadline';
+import { subscriptionRateReviewsKey } from './subscriptionRates';
 
 type BillChange =
   | { change: 'save'; id?: string; editedAt?: string; creationId?: string; input: BillPlanInput; estimate?: VisibleBill;
@@ -389,6 +390,7 @@ export function useRecurringBills(
       }
     },
     onSuccess: async (_data, input) => {
+      void queryClient.invalidateQueries({ queryKey: subscriptionRateReviewsKey(scope) });
       if (input.change === 'occurrence') {
         void queryClient.invalidateQueries({ queryKey: queryKeys.notifications });
         await withRequestDeadline(() => queryClient.invalidateQueries({ queryKey: query.queryKey }, { throwOnError: true }),
@@ -403,6 +405,7 @@ export function useRecurringBills(
       else await refresh;
     },
     onError: (_error, input) => {
+      void queryClient.invalidateQueries({ queryKey: subscriptionRateReviewsKey(scope) });
       const refresh = Promise.all([
         queryClient.invalidateQueries({ queryKey: query.queryKey }),
         ...(input.change === 'subscription' && input.evidence || input.change === 'save' && input.estimate ? [
@@ -439,6 +442,7 @@ export function useRecurringBills(
     } finally {
       // Keep this editor recoverable even if a list refresh stalls.
       void queryClient.invalidateQueries({ queryKey: query.queryKey });
+      void queryClient.invalidateQueries({ queryKey: subscriptionRateReviewsKey(scope) });
       if (saved) void queryClient.invalidateQueries({ queryKey: queryKeys.notifications });
     }
   }
