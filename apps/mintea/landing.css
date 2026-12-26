@@ -967,9 +967,10 @@
 @container landing (max-width: 30rem) {
   .mt-hero { grid-template-columns: minmax(0, 1fr); }
 }
-@container landing (max-width: 20rem) {
-  /* The hero still offers account creation beside the public demo. */
-  .mintea-landing .mt-header-signup { display: none; }
+@container landing (max-width: 27rem) {
+  /* Keep Help, Sign in or Profile beside Menu. The next action already
+     appears in the hero. A pending sign-out is the only action and stays. */
+  .mt-account .mt-plain + .mt-pill { display: none; }
 }
 @container landing (max-width: 13rem) {
   .mt-hero h1 { font-size: 1.75rem; }

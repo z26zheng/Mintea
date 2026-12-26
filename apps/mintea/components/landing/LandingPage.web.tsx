@@ -365,7 +365,7 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
               {configured ? 'Sign in' : 'Help'}
             </LandingLink>
           )}
-          <LandingLink href={primary} className={configured && !signedIn ? 'mt-pill mt-header-signup' : 'mt-pill'}>
+          <LandingLink href={primary} className="mt-pill">
             {label}<Arrow />
           </LandingLink>
         </div>

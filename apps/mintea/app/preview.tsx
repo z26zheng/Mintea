@@ -21,7 +21,7 @@ import {
 } from '../lib/sample';
 import { sampleCategoryNotice, sampleLimitProjection, sampleSpentAgainstLimit } from '../lib/sampleBudget';
 import { previewPages, previewPanel, previewSession, previewStack, type PreviewPage } from '../lib/samplePreviewNavigation';
-import { MinteaLockup } from '../components/BrandMark';
+import { MinteaLockup, MinteaMark } from '../components/BrandMark';
 import { ActivityGlyph } from '../components/ActivityGlyph';
 import { Activity, ComingUp } from '../components/overview/Activity';
 import { BudgetSnapshot, CashSnapshot } from '../components/overview/MonthlyCards';
@@ -33,6 +33,7 @@ import '../sample-preview.css';
 const noSubscription = () => () => {};
 const noSnapshot = () => null;
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300';
+const touchSize = 'min-h-11 ios:min-h-[44px] android:min-h-[48px] ios:min-w-[44px] android:min-w-[48px]';
 // React Native Web forwards dataSet as DOM data attributes.
 const sampleMotion = {
   control: { dataSet: { sampleMotion: 'control' } },
@@ -59,7 +60,7 @@ function SampleActions({ width, readableWidth, onOpen }: {
       {sampleTasks.map(({ page, icon, label, action }) => (
         <Pressable key={page} accessibilityRole="button" accessibilityLabel={action} onPress={(event) => onOpen(page, event.currentTarget)}
           {...sampleMotion.control}
-          className={`min-h-11 max-w-full flex-row items-center gap-1.5 rounded-full border border-mint-100 bg-mint-50 py-2 hover:bg-mint-100 dark:border-mint-900 dark:bg-mint-950 dark:hover:bg-mint-900 ${chipLayout} ${focus}`}>
+          className={`${touchSize} max-w-full flex-row items-center gap-1.5 rounded-full border border-mint-100 bg-mint-50 py-2 hover:bg-mint-100 dark:border-mint-900 dark:bg-mint-950 dark:hover:bg-mint-900 ${chipLayout} ${focus}`}>
           {stacked || width >= 360 ? <Ionicons name={icon} size={shortLabels ? 16 : 18} color={colors.accent} accessible={false} /> : null}
           <Text className="min-w-0 shrink text-sm font-semibold text-ink-800 dark:text-ink-100 web:[overflow-wrap:anywhere]">{shortLabels ? label : action}</Text>
         </Pressable>
@@ -278,7 +279,7 @@ function Preview({ signedIn, authPending = false }: { signedIn: boolean; authPen
     <Pressable accessibilityRole={isSupabaseConfigured ? 'link' : 'button'}
       onPress={isSupabaseConfigured ? discardOnExitLink : exitDemo}
       aria-describedby={showAccountSetup ? sampleNotice : undefined}
-      className={`min-h-11 justify-center rounded-full bg-ink-900 px-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 focus-visible:ring-offset-2 hover:bg-ink-700 dark:bg-mint-300 dark:focus-visible:ring-mint-300 dark:focus-visible:ring-offset-ink-950 dark:hover:bg-mint-200`}>
+      className={`${touchSize} justify-center rounded-full bg-ink-900 px-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 focus-visible:ring-offset-2 hover:bg-ink-700 dark:bg-mint-300 dark:focus-visible:ring-mint-300 dark:focus-visible:ring-offset-ink-950 dark:hover:bg-mint-200`}>
       <Text className="text-sm font-semibold text-white dark:text-ink-950">
         {!isSupabaseConfigured ? 'Exit demo' : signedIn ? 'Open app' : 'Create account'}
       </Text>
@@ -310,20 +311,20 @@ function Preview({ signedIn, authPending = false }: { signedIn: boolean; authPen
           {isSupabaseConfigured ? (
             <Link href="/" dismissTo asChild>
               <Pressable accessibilityRole="link" onPress={discardOnExitLink}
-                className={`min-h-11 max-w-full flex-row items-center gap-2 rounded-xl px-2 ${focus}`}>
+                className={`${touchSize} max-w-full flex-row items-center gap-2 rounded-xl px-2 ${focus}`}>
                 <Ionicons name="arrow-back" size={18} color={colors.text} accessible={false} aria-hidden />
                 <Text className="shrink text-sm font-semibold text-ink-900 dark:text-ink-50">Exit demo</Text>
               </Pressable>
             </Link>
-          ) : <MinteaLockup compact />}
+          ) : readableWidth < 360 ? <MinteaMark size={32} /> : <MinteaLockup compact />}
           <View className="max-w-full flex-row flex-wrap items-center gap-2 sm:gap-4">
-            <Pressable accessibilityRole="button" accessibilityLabel="Reset demo" onPress={reset} className={`min-h-11 flex-row items-center gap-1 rounded-xl px-2 ${focus}`}>
+            <Pressable accessibilityRole="button" accessibilityLabel="Reset demo" onPress={reset} className={`${touchSize} flex-row items-center gap-1 rounded-xl px-2 ${focus}`}>
               <Ionicons name="refresh-outline" size={16} color={colors.textMuted} accessible={false} />
               <Text className="text-sm font-medium text-ink-600 dark:text-ink-300">Reset</Text>
             </Pressable>
             {showAccountSetup ? (
               <Link href="/(auth)/sign-in" asChild>
-                <Pressable accessibilityRole="link" onPress={discardOnExitLink} className={`min-h-11 justify-center rounded-xl px-2 ${focus}`}>
+                <Pressable accessibilityRole="link" onPress={discardOnExitLink} className={`${touchSize} justify-center rounded-xl px-2 ${focus}`}>
                   <Text className="text-sm font-semibold text-ink-700 dark:text-ink-200">Sign in</Text>
                 </Pressable>
               </Link>
@@ -502,7 +503,7 @@ function Preview({ signedIn, authPending = false }: { signedIn: boolean; authPen
                       aria-describedby={`${categoryAmounts}-${item.category}`}
                       aria-expanded={editing === item.category}
                       accessibilityState={{ expanded: editing === item.category }}
-                      className={`min-h-11 flex-row items-center gap-3 rounded-lg ${focus}`}>
+                      className={`${touchSize} flex-row items-center gap-3 rounded-lg ${focus}`}>
                       <View className="min-w-0 flex-1 gap-2">
                         <View className="flex-row flex-wrap items-center justify-between gap-1">
                           <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">{item.category}</Text>
@@ -578,7 +579,7 @@ function Preview({ signedIn, authPending = false }: { signedIn: boolean; authPen
                       <Pressable accessibilityRole="checkbox" accessibilityLabel={`Paid, ${bill.name}`}
                         accessibilityState={{ checked: complete }} aria-checked={complete}
                         {...sampleMotion.control}
-                        className={`min-h-11 flex-row items-center gap-1.5 rounded-xl border px-3 py-2 ${focus} ${complete
+                        className={`${touchSize} flex-row items-center gap-1.5 rounded-xl border px-3 py-2 ${focus} ${complete
                           ? 'border-mint-600 bg-mint-50 dark:border-mint-500 dark:bg-mint-950'
                           : 'border-ink-300 hover:bg-ink-50 dark:border-ink-700 dark:hover:bg-ink-800'}`}
                         onPress={() => updateSample((current) => ({

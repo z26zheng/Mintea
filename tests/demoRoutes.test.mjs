@@ -2388,7 +2388,7 @@ test('narrow Welcome balances text scaling with reachable account and demo contr
   assert.match(css, /@container landing \(max-width: 52\.5rem\) \{[\s\S]*?\.mt-topbar > nav \{ display: none; \}/);
   assert.match(landscape, /@container landing \(max-width: 30rem\) \{\s*\.mt-hero \{ grid-template-columns: minmax\(0, 1fr\); \}/);
   assert.match(landscape, /\.mt-hero h1 \{ font-size: 1\.875rem; \}/);
-  assert.match(css, /@container landing \(max-width: 20rem\) \{[^}]*\.mintea-landing \.mt-header-signup \{ display: none; \}/);
+  assert.match(css, /@container landing \(max-width: 27rem\) \{[^}]*\.mt-account \.mt-plain \+ \.mt-pill \{ display: none; \}/);
   assert.match(css, /@container landing \(max-width: 13rem\) \{\s*\.mt-hero h1 \{ font-size: 1\.75rem; \}\s*\.mt-balance \{ width: calc\(100% - 8px\);/);
   // An aspect ratio on the clipping parent hid the period buttons on
   // short screens. The artwork supplies the minimum height in the same row.
@@ -2402,7 +2402,7 @@ test('narrow Welcome balances text scaling with reachable account and demo contr
   assert.match(css, /\.mt-intro p \{ font-size: 1\.0625rem;/);
   assert.match(smallPhone, /\.mt-hero h1 \{ font-size: clamp\(2\.5rem, 14\.4vw, 3\.375rem\);/);
   const welcome = renderToStaticMarkup(createElement(loadLanding()));
-  assert.match(welcome, /<header[^>]*>.*?href="\/sign-in"[^>]*>Sign in.*?href="\/sign-in\?mode=sign-up"[^>]*class="mt-pill mt-header-signup"[^>]*>Start free/);
+  assert.match(welcome, /<header[^>]*>.*?href="\/sign-in"[^>]*>Sign in.*?href="\/sign-in\?mode=sign-up"[^>]*class="mt-pill"[^>]*>Start free/);
   assert.match(welcome, /<h1 id="headline">.*?<\/h1>.*?href="\/preview"[^>]*>Try the demo/);
   assert.match(welcome, /<main[^>]*>.*?href="\/sign-in\?mode=sign-up"[^>]*>Create account/);
 });
@@ -2420,7 +2420,8 @@ test('Welcome describes the demo separately from signup and uses the resolved th
   }
   for (const interruptedSignOut of [true, false]) {
     const page = renderToStaticMarkup(createElement(Landing, { isAuthenticated: true, interruptedSignOut }));
-    assert.doesNotMatch(page, /demo-note|Create account|mt-header-signup/);
+    assert.doesNotMatch(page, /demo-note|Create account/);
+    if (interruptedSignOut) assert.match(page, /<div class="mt-account"><a [^>]*class="mt-pill"[^>]*>Finish signing out/);
   }
 });
 
@@ -3162,7 +3163,8 @@ function webPreview(section, width = 320, { configured = true, signedIn = false,
     '../lib/formKeyboard': formKeyboard,
     '../lib/modalRouteFocus': modalRouteFocus,
     '../lib/samplePreviewNavigation': previewNavigation,
-    '../lib/theme': theme, '../components/BrandMark': { MinteaMark: empty, MinteaLockup: empty }, '../components/ActivityGlyph': { ActivityGlyph: empty },
+    '../lib/theme': theme, '../components/BrandMark': { MinteaMark: ({ size }) => 'Mark ' + size, MinteaLockup: () => 'Mintea' },
+    '../components/ActivityGlyph': { ActivityGlyph: empty },
     '../components/overview/Activity': { Activity: empty, ComingUp },
     '../components/overview/TrendPanel': { TrendPanel: empty },
     '../components/overview/MonthlyCards': {
@@ -3484,6 +3486,20 @@ test('abandoning an editor and leaving the demo clears its draft even when the b
   screen.press('Edit Groceries limit');
   screen.render();
   assert.equal(screen.fields.get('Groceries limit (USD)').value, '550.00');
+});
+
+test('small demo headers leave room for Reset and Exit without shrinking native touch targets', () => {
+  for (const [width, fontScale, brand] of [[320, 1, 'Mark 32'], [390, 1, 'Mintea'], [390, 2, 'Mark 32']]) {
+    const demo = webPreview('overview', width, { configured: false, fontScale });
+    assert.ok(demo.render().includes(brand));
+    for (const label of ['Reset demo', 'Exit demo', 'Adjust budget', 'Check bills', 'Plan a goal']) {
+      const styles = demo.actions.get(label).className.split(' ');
+      for (const [platform, minimum] of [['ios', 44], ['android', 48]]) {
+        assert.ok(styles.includes(`${platform}:min-h-[${minimum}px]`), label);
+        assert.ok(styles.includes(`${platform}:min-w-[${minimum}px]`), label);
+      }
+    }
+  }
 });
 
 test('configured web demos visibly offer Exit demo to return home on small and wide screens', () => {
