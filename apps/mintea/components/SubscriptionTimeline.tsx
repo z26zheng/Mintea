@@ -107,9 +107,9 @@ export function SubscriptionTimeline({ series, onOpen, initialCharge, chargeTrig
           <DecorativeIcon name={expanded ? 'chevron-up' : 'chevron-down'} size={15} color="#D8F6E5" />
         </Pressable>
       ) : <Text className="py-3 text-sm text-mint-100">No charges scheduled for these dates.</Text>}
-      {expanded ? selected.charges.map(({ bill, date, amountCents, nominalDate, hasPossibleMatch }) => {
+      {expanded ? selected.charges.map(({ bill, date, amountCents, nominalDate, hasPossibleMatch, hasPossibleUnusualCharge }) => {
         const detail = [date !== nominalDate ? `Moved from ${formatFullDate(nominalDate)}` : null,
-          hasPossibleMatch ? 'Possible payment match' : null].filter(Boolean).join(' · ');
+          hasPossibleUnusualCharge ? 'Check an unusually high charge' : hasPossibleMatch ? 'Possible payment match' : null].filter(Boolean).join(' · ');
         return (
           <Pressable key={`${bill.id}.${nominalDate}`} accessibilityRole="button"
             ref={bill.id === restore?.bill.id && nominalDate === restore.nominalDate ? chargeTrigger : undefined}

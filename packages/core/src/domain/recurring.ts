@@ -513,6 +513,12 @@ function independentlyBilled(a: DuplicateSchedule, b: DuplicateSchedule) {
     Math.min(a.yearlyCents, b.yearlyCents) / Math.max(a.yearlyCents, b.yearlyCents) >= 0.75);
 }
 
+// A high debit can make one renewal uncertain without being eligible for
+// the ordinary payment matcher. Preserve that distinction in the ledger.
+function uncertainSubscriptionCharge(event: BillEvent) {
+  return Boolean(event.hasPossibleMatch || event.hasPossibleUnusualCharge);
+}
+
 function possibleDuplicateSubscriptions(
   rows: readonly { bill: VisibleBill; next?: BillEvent; overlap: boolean }[],
   today: IsoDate,
@@ -524,7 +530,7 @@ function possibleDuplicateSubscriptions(
     const name = normalizePayee(bill.name);
     if (!plan?.account_id || !plan.user_id || !plan.household_id || plan.card_account_id || plan.cancellation_effective_date ||
         plan.cadence === 'once' || !name || genericPayee(name) || overlap ||
-        !/^[A-Z]{3}$/.test(plan.currency) || !next || next.date > through || next.hasPossibleMatch ||
+        !/^[A-Z]{3}$/.test(plan.currency) || !next || next.date > through || uncertainSubscriptionCharge(next) ||
         next.nominalDate < addBillDays(today, -paymentTolerance(plan.cadence))) continue;
     const [latest, previous] = bill.postedSubscriptionCharges ?? [];
     const anchorDay = plan.month_anchor_day ?? Number(plan.anchor_date.slice(8));
@@ -628,7 +634,7 @@ export function subscriptionReviewAgenda(
           next.date !== bill.plan?.reviewed_renewal_date &&
           !reviewedAnnual.has(annualSubscriptionReviewKey(bill, next))) reasons.push('annual-renewal');
     }
-    const unambiguousUpcoming = dates.filter(({ date, hasPossibleMatch }) => date < through && !hasPossibleMatch).length;
+    const unambiguousUpcoming = dates.filter((event) => event.date < through && !uncertainSubscriptionCharge(event)).length;
     return {
       bill, next, reasons, sharedPayment, overlap, unambiguousUpcoming, priceChange, priceReviewed,
       ended: Boolean(cancellation && cancellation <= today),
@@ -643,7 +649,7 @@ export function subscriptionReviewAgenda(
   let possiblePayments = 0;
   if (completeHistory) {
     for (const event of upcoming) {
-      if (event.hasPossibleMatch) possiblePayments++;
+      if (uncertainSubscriptionCharge(event)) possiblePayments++;
       const currency = event.bill.currency;
       const total = grouped.has(currency) ? grouped.get(currency)! : 0n;
       grouped.set(currency, total !== null && Number.isSafeInteger(event.amountCents) && event.amountCents >= 0
@@ -691,7 +697,7 @@ export function subscriptionCalendarMonths(
       if (!bucket || event.date < bucket.start || event.date > bucket.end || event.status !== 'expected' ||
           !Number.isSafeInteger(event.amountCents) || event.amountCents < 0) return [];
       bucket.charges.push(event);
-      if (event.hasPossibleMatch) bucket.possible++;
+      if (uncertainSubscriptionCharge(event)) bucket.possible++;
       bucket.cents += event.amountCents;
       total += event.amountCents;
     }
