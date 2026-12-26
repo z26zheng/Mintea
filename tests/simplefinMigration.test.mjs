@@ -89,3 +89,89 @@ test('SimpleFIN checks a live owner, serializes provider requests, and removes a
     assert.equal(await count(), 0);
     assert.equal((await rows(db, 'select count(*)::int as n from public.transactions'))[0].n, 0);
   }));
+
+test('SimpleFIN posts each verified source identity once while preserving edits, deletions, and reviewed ambiguity', () =>
+  scenario(async (db) => {
+    const [session, secondSession, connection, firstDestination, secondDestination] = Array.from({ length: 5 }, () => randomUUID());
+    await db.query("insert into auth.sessions values ($1,$3,'aal1'),($2,$3,'aal1')", [session, secondSession, owner]);
+    await db.query(`insert into mintea_bridge.connections(owner_id,household_id,connection_id,envelope,refresh_after)
+      values ($1,$2,$3,$4,now() + interval '1 hour')`, [owner, home, connection, envelope]);
+    await db.query(`insert into accounts(id,household_id,owner_user_id,name,type,is_manual,visibility,currency)
+      values ($1,$3,$4,'First manual account','depository',true,'private','CAD'),
+        ($2,$3,$4,'Second manual account','depository',true,'private','CAD')`, [firstDestination, secondDestination, home, owner]);
+    const destination = (id) => ({ name: id === firstDestination ? 'First manual account' : 'Second manual account',
+      owner_user_id: owner, household_id: home, visibility: 'private', type: 'depository', is_manual: true,
+      plaid_item_id: null, plaid_account_id: null });
+    const digest = (n) => String(n).padStart(64, '0');
+    const first = { posting_digest: digest(1), date: '2026-12-22', amount_cents: -850, description: 'Coffee' };
+    const second = { ...first, posting_digest: digest(2) };
+    const third = { ...first, posting_digest: digest(3) };
+    const display = (postings) => postings.map(({ posting_digest: _, ...row }, index) => ({ ...row, line: index + 2 }));
+
+    async function asRole(role, work, { actor = owner, device = session } = {}) {
+      await db.query(`select set_config('request.jwt.claim.sub',$1,false), set_config('request.jwt.claims',$2,false)`,
+        [actor, JSON.stringify({ session_id: device, aal: 'aal1' })]);
+      await db.exec('set role ' + role);
+      try { return await work(); } finally { await db.exec('reset role'); }
+    }
+    const stage = (postings, role = 'service_role') => asRole(role, async () => {
+      const [{ status }] = await rows(db, 'select public.stage_simplefin_posting_reviews($1,$2,$3,$4,$5,$6,$7) as status',
+        [owner, home, session, 'aal1', connection, 'Etc/GMT+12', JSON.stringify([{ currency: 'CAD', source_digest: digest(20), postings }])]);
+      return status.reviewIds[0];
+    });
+    const request = (review, postings, options = {}) => asRole(options.role ?? 'authenticated', async () => {
+      const target = options.target ?? firstDestination;
+      return (await rows(db, `select * from public.import_reviewed_simplefin_statement($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+        [target, 'CAD', JSON.stringify(options.display ?? display(postings)), options.actor ?? owner, options.id ?? randomUUID(),
+          JSON.stringify(destination(target)), review, options.approved ?? null, options.possible ?? null,
+          options.overrides ?? null, options.approved ? [] : null, options.previous ?? null]))[0];
+    }, options);
+
+    await assert.rejects(stage([first], 'authenticated'), denied);
+    const firstReview = await stage([first]);
+    assert.deepEqual((await rows(db, `select column_name from information_schema.columns
+      where table_schema = 'mintea_bridge' and table_name = 'review_postings' order by ordinal_position`))
+      .map(({ column_name }) => column_name), ['review_id', 'line', 'posting_digest', 'fact_digest']);
+    await assert.rejects(request(firstReview, [first], { device: secondSession }), changed);
+    await assert.rejects(request(firstReview, [first], { actor: member }), changed);
+    await assert.rejects(request(firstReview, [first], { role: 'service_role' }), denied);
+    await assert.rejects(request(firstReview, [first], { display: [{ ...display([first])[0], amount_cents: -800 }] }), changed);
+
+    const approval = { id: randomUUID(), approved: [2], possible: [], overrides: [] };
+    assert.deepEqual((await request(firstReview, [first])).new_lines, [2]);
+    assert.equal((await request(firstReview, [first], approval)).inserted_count, 1);
+    const rekeyed = await stage([second]);
+    assert.deepEqual((await request(rekeyed, [second])).possible_match_lines, [2], 'an absent old identity still supplies fuzzy evidence');
+    const nextReview = await stage([first, second]);
+    assert.equal((await request(firstReview, [first], approval)).inserted_count, 1, 'accepted receipt survived the retired review');
+    await assert.rejects(request(firstReview, [first], { ...approval, target: secondDestination }), changed);
+    const next = await request(nextReview, [first, second]);
+    assert.deepEqual(next.exact_match_lines, [2]);
+    assert.deepEqual(next.new_lines, [3]);
+    assert.deepEqual(next.possible_match_lines, []);
+    assert.equal((await request(nextReview, [first, second], { approved: [3], possible: [], overrides: [] })).inserted_count, 1);
+    const differentDestination = await request(nextReview, [first, second], { target: secondDestination });
+    assert.deepEqual(differentDestination.exact_match_lines, [2, 3]);
+    assert.deepEqual(differentDestination.new_lines, []);
+
+    await db.query(`update transactions set amount_cents = -800, date = date '2026-12-24'
+      where id in (select transaction_id from mintea_bridge.posting_receipts where posting_digest = decode($1,'hex'))`, [first.posting_digest]);
+    await db.query(`delete from transactions
+      where id in (select transaction_id from mintea_bridge.posting_receipts where posting_digest = decode($1,'hex'))`, [second.posting_digest]);
+    const unchanged = await stage([first, second]);
+    assert.deepEqual((await request(unchanged, [first, second])).exact_match_lines, [2, 3]);
+
+    await db.query(`insert into transactions (household_id,account_id,date,amount_cents,currency,description)
+      values ($1,$2,'2026-12-22',-850,'CAD','Coffee')`, [home, firstDestination]);
+    const updatedFirst = { ...first, amount_cents: -900 };
+    const updated = await stage([updatedFirst, second, third]);
+    const preview = await request(updated, [updatedFirst, second, third]);
+    assert.deepEqual(preview.changed_posting_lines, [2]);
+    assert.deepEqual(preview.exact_match_lines, [3]);
+    assert.deepEqual(preview.possible_match_lines, [4], 'known rows cannot use the separate untracked fuzzy candidate');
+    assert.equal((await request(updated, [updatedFirst, second, third], { approved: [2], possible: [4], overrides: [2] })).preview_changed, true);
+    await db.query("update mintea_bridge.posting_reviews set expires_at = now() - interval '1 minute' where id=$1", [updated]);
+    await assert.rejects(request(updated, [updatedFirst, second, third]), changed);
+    assert.deepEqual(await rows(db, `select amount_cents::integer as cents from transactions where account_id=$1 order by amount_cents`,
+      [firstDestination]), [{ cents: -850 }, { cents: -800 }]);
+  }));

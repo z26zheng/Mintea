@@ -20,6 +20,7 @@ const camtMigration = '20261225080000_review_camt_bank_statement_imports.sql';
 const manualOccurrencesMigration = '20261225152000_match_manual_statement_occurrences.sql';
 const reassignmentMigration = '20261225161000_reassign_manual_statement_matches.sql';
 const lateCardCreditsMigration = '20261226000500_review_late_card_credits.sql';
+const simplefinReceiptsMigration = '20261226113000_review_simplefin_posting_receipts.sql';
 const id = (n) => `65000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const [owner, other, household, otherHousehold, account, privateAccount, item, parent] =
   Array.from({ length: 8 }, (_, index) => id(index + 1));
@@ -32,7 +33,7 @@ const rows = [
 ];
 
 async function withDb(run, { staged = false, beforeCamt = false, beforeManualOccurrences = false, beforeReassignment = false,
-  beforeLateCardCredits = false } = {}) {
+  beforeLateCardCredits = false, beforeSimplefinReceipts = false } = {}) {
   const db = new PGlite();
   try {
     await db.exec(`
@@ -52,6 +53,7 @@ async function withDb(run, { staged = false, beforeCamt = false, beforeManualOcc
       if (beforeManualOccurrences && file >= manualOccurrencesMigration) continue;
       if (beforeReassignment && file >= reassignmentMigration) continue;
       if (beforeLateCardCredits && file >= lateCardCreditsMigration) continue;
+      if (beforeSimplefinReceipts && file >= simplefinReceiptsMigration) continue;
       let sql = await readFile(new URL(file, dir), 'utf8');
       if (file === '20260727000100_initial_schema.sql') {
         sql = sql.replace(/create extension if not exists (?:pgcrypto|pg_trgm);\s*/g, '')
@@ -827,7 +829,7 @@ test('adjacent-day statements flag punctuation variants without merging unrelate
   assert.deepEqual(preview.new_lines, [3, 5, 6, 7, 9, 10, 11, 12]);
   assert.deepEqual(preview.exact_match_lines, []);
   assert.equal(preview.inserted_count, 0);
-}));
+}, { beforeSimplefinReceipts: true }));
 
 test('same-day statement matches use the payee before the order of equal-amount rows', () => withDb(async (db) => {
   await setupBankStatementAccount(db);
@@ -863,7 +865,7 @@ test('same-day statement matches use the payee before the order of equal-amount 
   assert.deepEqual(recovered.exact_match_lines, [2, 4, 5]);
   assert.deepEqual(recovered.possible_match_lines, [3, 6, 7]);
   assert.deepEqual(recovered.new_lines, []);
-}));
+}, { beforeSimplefinReceipts: true }));
 
 test('manual statements review adjacent-day duplicates and same-day lookalikes, with exact Mintea request recovery', () => withDb(async (db) => {
   await setupBankStatementAccount(db);
@@ -926,7 +928,7 @@ test('manual statements review adjacent-day duplicates and same-day lookalikes, 
   await db.query('delete from transactions where account_id=$1', [statementDestination]);
   await db.query('delete from accounts where id=$1', [statementDestination]);
   assert.deepEqual((await db.query('select request_id from mintea_statement_import.receipts')).rows, []);
-}));
+}, { beforeSimplefinReceipts: true }));
 
 test('an earlier bank statement review cannot approve a changed audience, reader or linked state', () => withDb(async (db) => {
   await setupBankStatementAccount(db);
@@ -950,7 +952,7 @@ test('an earlier bank statement review cannot approve a changed audience, reader
   assert.equal((await db.query('select count(*)::int as count from transactions where account_id=$1', [statementDestination])).rows[0].count, 0);
   await db.exec('reset role');
   assert.equal((await db.query('select count(*)::int as count from mintea_statement_import.receipts')).rows[0].count, 0);
-}));
+}, { beforeSimplefinReceipts: true }));
 
 test('CAMT requires an authenticated reviewed depository account in the statement currency', () => withDb(async (db) => {
   await setupBankStatementAccount(db);
@@ -987,7 +989,7 @@ test('CAMT requires an authenticated reviewed depository account in the statemen
   const connected = { ...statementAccount, is_manual: false, plaid_item_id: item, plaid_account_id: 'connected' };
   await assert.rejects(applyBankStatement(db, data, approval), /destination account changed/i);
   assert.deepEqual((await applyBankStatement(db, data, { ...input, destination: connected })).new_lines, [2]);
-  await assert.rejects(applyBankStatement(db, data, { format: 'simplefin', destination: connected }), /own manual bank or card account/i);
+  await assert.rejects(applyBankStatement(db, data, { format: 'simplefin', destination: connected }), { code: '42501' });
   assert.deepEqual((await db.query('select id from transactions where account_id=$1', [statementDestination])).rows, []);
   assert.deepEqual((await db.query('select request_id from mintea_statement_import.receipts')).rows, []);
 }));
@@ -1416,9 +1418,7 @@ test('manual OFX, QFX and CAMT assign nearby evidence only to remaining occurren
       assert.deepEqual(preview.pending_match_lines, []);
     }
   }
-  const bridge = await applyBankStatement(db, data, { format: 'simplefin' });
-  assert.deepEqual(bridge.new_lines, []);
-  assert.deepEqual(bridge.possible_match_lines, [2, 3, 5, 6, 7, 8, 2_147_483_647]);
+  await assert.rejects(applyBankStatement(db, data, { format: 'simplefin' }), { code: '42501' });
 }));
 
 test('manual OFX and QFX reserve same-day evidence before looking nearby', () => withDb(async (db) => {

@@ -228,12 +228,12 @@ export function confirmRevision(run, env) {
 
 // Check each stored body without invoking it as the deployment role. Match
 // by name because earlier migrations can define several functions.
-function migrationDigest(filename, name, schema = 'public') {
+function migrationDigest(filename, name, schema = 'public', transform = (body) => body) {
   const source = readFileSync(new URL('../supabase/migrations/' + filename, import.meta.url), 'utf8');
   const definitions = [...source.matchAll(/create (?:or replace )?function (\w+)\.(\w+)\([\s\S]*?as \$\$([\s\S]*?)\$\$;/gi)]
     .filter(([, namespace, candidate]) => namespace === schema && candidate === name);
   if (definitions.length !== 1 || !definitions[0][3]) throw new Error('Expected one body for ' + name + ' in ' + filename);
-  return createHash('sha256').update(definitions[0][3].replaceAll('\r\n', '\n')).digest('hex');
+  return createHash('sha256').update(transform(definitions[0][3].replaceAll('\r\n', '\n'))).digest('hex');
 }
 const searchDigest = migrationDigest('20261225180000_normalize_activity_search.sql', 'ledger_matches_literal');
 const renewalMigration = '20261225164000_review_detected_subscription_payments.sql';
@@ -251,7 +251,13 @@ const finalChargeReadMigration = '20261226083000_read_final_bill_charge.sql';
 const finalChargeReadDigest = migrationDigest(finalChargeReadMigration, 'read_reviewed_final_bill_charge');
 const finalChargeRequestDigest = migrationDigest(finalChargeReadMigration, 'check_reviewed_final_bill_charge_request');
 const billMemberDigest = migrationDigest('20261221032000_review_family_bill_sharing.sql', 'family_bill_member');
-const statementDigest = migrationDigest('20261225231000_review_apple_card_statements.sql', 'import_reviewed_bank_statement');
+const statementMigration = '20261225231000_review_apple_card_statements.sql';
+const statementDigest = migrationDigest(statementMigration, 'import_reviewed_bank_statement');
+const guardedStatementDigest = migrationDigest(statementMigration, 'import_reviewed_bank_statement', 'public', (body) =>
+  body.replace("p_format not in ('simplefin', 'ofx', 'qfx', 'camt', 'apple-card')", "p_format not in ('ofx', 'qfx', 'camt', 'apple-card')"));
+const simplefinPostingMigration = '20261226113000_review_simplefin_posting_receipts.sql';
+const simplefinReviewDigest = migrationDigest(simplefinPostingMigration, 'stage_simplefin_posting_reviews');
+const simplefinImportDigest = migrationDigest(simplefinPostingMigration, 'import_reviewed_simplefin_statement');
 const savingsReviewQueueDigest = migrationDigest('20261222121000_automated_savings_recovery.sql', 'automated_savings_review_queue');
 const savingsReviewPageDigest = migrationDigest('20261226011000_page_sandbox_savings_recovery_queue.sql', 'automated_savings_review_queue_page');
 const savingsReadDigests = [
@@ -927,6 +933,39 @@ export const releasedSchemaSql = `
         and not exists (select 1 from pg_catalog.pg_proc other
           where other.pronamespace = f.pronamespace and other.proname = f.proname and other.oid <> f.oid)
     ) as private_bridge_guard,
+    exists (select 1 from supabase_migrations.schema_migrations where version = '20261226113000')
+    and 2 = (
+      select count(*) from (values
+        ('public.stage_simplefin_posting_reviews(uuid,uuid,uuid,text,uuid,text,jsonb)', 'jsonb'::regtype, false, 0, false,
+          array['p_owner','p_household','p_session','p_aal','p_connection','p_calendar','p_accounts'], '${simplefinReviewDigest}'),
+        ('public.import_reviewed_simplefin_statement(uuid,text,jsonb,uuid,uuid,jsonb,uuid,integer[],integer[],integer[],integer[],uuid)',
+          'record'::regtype, true, 5, true,
+          array['p_account_id','p_currency','p_rows','p_reader_id','p_request_id','p_destination','p_simplefin_review_id',
+            'p_approved_lines','p_reviewed_possible_lines','p_override_lines','p_reviewed_pending_lines','p_previous_request_id',
+            'new_lines','exact_match_lines','possible_match_lines','changed_posting_lines','pending_match_lines',
+            'pending_match_deadlines','inserted_count','preview_changed','statement_saved'], '${simplefinImportDigest}')
+      ) as expected(signature, return_type, returns_rows, defaults, reader, argument_names, digest)
+      join pg_catalog.pg_proc rpc on rpc.oid = to_regprocedure(expected.signature)
+      join pg_catalog.pg_language lang on lang.oid = rpc.prolang
+      where lang.lanname = 'plpgsql' and rpc.prokind = 'f' and rpc.prosecdef and rpc.provolatile = 'v'
+        and not rpc.proisstrict and rpc.prorettype = expected.return_type and rpc.proretset = expected.returns_rows
+        and rpc.pronargdefaults = expected.defaults and rpc.provariadic = 0 and rpc.proargnames = expected.argument_names
+        and rpc.proconfig = array['search_path=""']
+        and has_function_privilege('authenticated', rpc.oid, 'EXECUTE') = expected.reader
+        and has_function_privilege('service_role', rpc.oid, 'EXECUTE') = (not expected.reader)
+        and not has_function_privilege('anon', rpc.oid, 'EXECUTE')
+        and not exists (select 1 from pg_catalog.pg_proc other where other.pronamespace = rpc.pronamespace
+          and other.proname = rpc.proname and other.oid <> rpc.oid)
+        and encode(sha256(convert_to(replace(rpc.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = expected.digest
+    ) and not exists (
+      select 1 from (values ('posting_reviews'), ('review_postings'), ('posting_receipts'), ('posting_imports')) as required(name)
+      left join pg_catalog.pg_class relation on relation.oid = to_regclass('mintea_bridge.' || required.name)
+      where relation.oid is null or relation.relkind <> 'r' or not relation.relrowsecurity
+        or exists (select 1 from pg_catalog.pg_policy policy where policy.polrelid = relation.oid)
+        or exists (select 1 from (values ('anon'), ('authenticated'), ('service_role')) as api(name)
+          where has_table_privilege(api.name, relation.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')
+            or has_any_column_privilege(api.name, relation.oid, 'SELECT, INSERT, UPDATE, REFERENCES'))
+    ) as simplefin_posting_guard,
     exists (
       select 1 from supabase_migrations.schema_migrations where version = '20261224110000'
     ) and not exists (
@@ -1043,7 +1082,9 @@ export const releasedSchemaSql = `
       )
     ) and (
       select count(*) = 2 from (values
-        ('public.import_reviewed_bank_statement(uuid,text,jsonb,text,uuid,uuid,jsonb,integer[],integer[],integer[],integer[],uuid)', '${statementDigest}'),
+        ('public.import_reviewed_bank_statement(uuid,text,jsonb,text,uuid,uuid,jsonb,integer[],integer[],integer[],integer[],uuid)',
+          case when exists (select 1 from supabase_migrations.schema_migrations where version = '20261226113000')
+            then '${guardedStatementDigest}' else '${statementDigest}' end),
         ('public.import_reviewed_apple_card(uuid,text,jsonb,text,uuid,uuid,jsonb,integer[],integer[],integer[],integer[],uuid)', '${walletPaymentDigest}')
       ) as expected(signature, digest)
       join pg_catalog.pg_proc rpc on rpc.oid = to_regprocedure(expected.signature)
@@ -1563,6 +1604,9 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
   }
   if (schema[0].private_bridge_guard !== true) {
     throw new DeploymentError('Could not verify the private SimpleFIN storage and RPC. Keep the current workers in place.');
+  }
+  if (schema[0].simplefin_posting_guard !== true) {
+    throw new DeploymentError('Could not verify the SimpleFIN review and posting receipts. Keep the current workers in place.');
   }
   if (schema[0].credit_review_guard !== true) {
     throw new DeploymentError('Could not verify the private credit review dates and RPCs. Keep the current workers in place.');

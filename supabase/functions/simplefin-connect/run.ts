@@ -9,7 +9,11 @@ type Input = { action: 'status' } | { action: 'claim'; setupToken: string } |
 export type Operation = { action: 'status' | 'begin' } |
   { action: 'finish'; connectionId: string; envelope: string } |
   { action: 'forget' | 'read'; connectionId: string } |
-  { action: 'verify'; connectionId: string; calendar: string };
+  { action: 'stage'; connectionId: string; calendar: string; accounts: (PostingReview | null)[] };
+
+type PostingReview = { currency: string; source_digest: string; postings: {
+  posting_digest: string; date: string; amount_cents: number; description: string;
+}[] };
 type RecordValue = Record<string, unknown>;
 export type Store = (operation: Operation) => Promise<RecordValue>;
 const isUuid = (value: unknown): value is string =>
@@ -96,12 +100,40 @@ function status(record: RecordValue, available: boolean, expected?: string | nul
   return { enabled: available && eligible, connectionId, refreshAfter, ...(claimState ? { claimState } : {}) };
 }
 
-function preview(data: SimplefinSnapshot) {
+const encoder = new TextEncoder();
+async function reference(parts: string[]) {
+  const digest = await crypto.subtle.digest('SHA-256', encoder.encode(JSON.stringify(['mintea:simplefin:posting:v1', ...parts])));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+async function stage(data: SimplefinSnapshot, signal?: AbortSignal) {
+  if (data.accounts.length > 1000) throw new SimplefinBridgeError('response_too_large');
+  const accounts: (PostingReview | null)[] = [];
+  for (const { connectionId, id, currency, transactions } of data.accounts) {
+    if (!transactions.length || transactions.length > 20_000) {
+      accounts.push(null);
+      continue;
+    }
+    const source = await reference([connectionId, id]);
+    const postings: PostingReview['postings'] = [];
+    // Keep only derived references and the facts already visible in this preview.
+    for (let offset = 0; offset < transactions.length; offset += 128) {
+      if (signal?.aborted) changed();
+      const batch = await Promise.all(transactions.slice(offset, offset + 128).map(async ({ id, date, amountCents, description }) =>
+        ({ posting_digest: await reference([source, id]), date, amount_cents: amountCents, description })));
+      postings.push(...batch);
+    }
+    accounts.push({ currency, source_digest: source, postings });
+  }
+  return accounts;
+}
+
+function preview(data: SimplefinSnapshot, reviewIds: (string | null)[]) {
   // Use a positive list. A provider can add fields to its responses without
   // disclosing a connection, account or transaction identifier to the app.
   return {
-    accounts: data.accounts.map(({ name, currency, balanceCents, availableBalanceCents, balanceDate, transactions }) => ({
-      name, currency, balanceCents, availableBalanceCents, balanceDate,
+    accounts: data.accounts.map(({ name, currency, balanceCents, availableBalanceCents, balanceDate, transactions }, index) => ({
+      name, currency, balanceCents, availableBalanceCents, balanceDate, reviewId: reviewIds[index],
       transactions: transactions.map(({ date, amountCents, description }) => ({ date, amountCents, description })),
     })),
     skippedPendingCount: data.skippedPendingCount,
@@ -131,7 +163,13 @@ export async function execute(
   if (typeof envelope !== 'string' || typeof calendar !== 'string' || !calendar) changed();
   const access = await open(key, scope, connectionId, envelope);
   const result = await readSimplefinAccounts(access, { ...options, timeZone: calendar });
-  const after = status(await store({ action: 'verify', connectionId, calendar }), true, connectionId);
+  const accounts = await stage(result, options.signal);
+  if (options.signal?.aborted) changed();
+  const verified = await store({ action: 'stage', connectionId, calendar, accounts });
+  const after = status(verified, true, connectionId);
   if (!after.enabled || !after.refreshAfter || options.signal?.aborted) changed();
-  return { ...after, snapshot: preview(result) };
+  const reviewIds = verified.reviewIds;
+  if (!Array.isArray(reviewIds) || reviewIds.length !== accounts.length ||
+      !accounts.every((account, index) => account ? isUuid(reviewIds[index]) : reviewIds[index] === null)) changed();
+  return { ...after, snapshot: preview(result, reviewIds) };
 }
