@@ -1001,10 +1001,21 @@ makes client certificates optional in Sandbox and requires them for
 Development and Production. The same API hostname serves all three.
 Tests replace the network with fictional responses.
 
-A hosted integration still needs the authenticated route, deployment of
-the private store and its cleanup schedule, confirmed conversion from Teller’s
-wire signature to raw Ed25519 bytes, a verified Sandbox application and a
-browser Connect check. No app builds enable this account check.
+The [Sandbox route](../../scripts/bank-feed/teller-sandbox-route.ts)
+accepts same-origin JSON requests to begin or complete a check. Its host
+must resolve the signed-in owner, session, workspace eligibility and
+approved account on each request. Give every new approval a fresh review
+ID. The route binds each challenge to that review and expires it at the
+earlier of five minutes or the authorization deadline. A revoked approval
+cannot return success. The response contains a challenge, a check result
+or a generic error. Exclude request bodies from logs and traces.
+
+No app build mounts this route. A hosted check still needs the live review
+resolver, deployment of the private store and its cleanup schedule,
+confirmed conversion from Teller’s wire signature to raw Ed25519 bytes, a
+verified Sandbox application with its signing key and a browser Connect
+check. The [route tests](../../tests/tellerSandboxRoute.test.mjs) use a
+fictional signature encoding and simulated account responses.
 [Enrollment fixture](../../tests/tellerEnrollment.test.mjs)
 
 ```sh
