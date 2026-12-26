@@ -88,6 +88,13 @@ hosted release validation and hardware verification remain open.
   server response. Verify that local cleanup and account deletion have
   separate results. On a second login, check that old controls cannot
   change the new reader's plans or sign them out.
+  After removing copies first, close the app while waiting for the
+  reply. Restart, sign in as the original reader and confirm that new
+  device saves are still paused. Try an incomplete or failed status check,
+  a deletion in progress and an unreadable secure store. The pause should
+  survive each one. Retry deliberately after the server confirms there
+  is no active deletion. Check that the last Family owner can save plans
+  again even when that role still prevents account deletion.
 
 - Tap the Overview balance plot, then use **Explore chart** with a screen
   reader. Check a day with a recorded value and one that carries a balance

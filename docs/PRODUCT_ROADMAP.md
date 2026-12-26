@@ -39,7 +39,11 @@ account deletion. If the reply is lost, those copies can remain. Turn on
 **Remove device copies first** to clear them before sending the request.
 They stay removed even if account deletion fails. Changing this choice
 clears the typed confirmation. After a lost reply, use **Check deletion
-status**. Signing out alone does not prove deletion.
+status**. If you chose to remove device copies first, the updated app
+remembers that it needs to check even after you restart the phone.
+You can save plans again once the check confirms deletion is no longer
+in progress. Other people who use the phone can still save their plans.
+Signing out alone does not prove deletion.
 
 **Did my scheduled deposit go through?** If the answer to Record or Skip
 didn’t arrive, choose **Check current plan** before leaving the goal.
@@ -127,6 +131,8 @@ and a second live bank feed remain open.
 Activity. If the bank posted a second copy, the account owner can use
 [Review overlaps](roadmap/P8-connectivity.md#review-late-bank-postings) to
 compare eligible entries and hide the extra one. Undo restores it.
+If a matching deposit is still pending, wait for the bank to finish
+posting it before you decide which copy to keep.
 
 **Do I have to connect a bank?** Choose **Skip for now** in account
 setup. On phones with larger text, look below the setup card.
@@ -478,7 +484,7 @@ before importing again.
 The [Teller rehearsal](roadmap/P8-connectivity.md) now separates preview,
 confirmation and read-only recovery. It uses fictional responses.
 
-The release contains 276 migrations plus three earlier records on a Family
+The release contains 277 migrations plus three earlier records on a Family
 preview installation. In an earlier rehearsal, a local database restored an encrypted
 22-record Family fixture and upgraded it to 272 records. The local checks
 passed 35 ledger and six account-deletion scenarios. Both preview and

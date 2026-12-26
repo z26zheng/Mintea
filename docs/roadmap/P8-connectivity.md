@@ -257,6 +257,8 @@ reader and request ID bind the preview to the confirmation. A renamed
 account, changed readers or a different file calls for a fresh review.
 
 OFX, QFX and QBO entries marked `XFER` are listed under **Skipped**.
+An explicit bank or credit card destination (`BANKACCTTO` or `CCACCTTO`)
+also identifies a transfer, even on a row labeled as a credit or payment.
 They stay out of matching, preview totals and import. A file containing
 only transfers has nothing to post. Choose **Review activity** to check
 both accounts. If neither entry is recorded and you own both manual
@@ -799,7 +801,10 @@ currency and specific original description. The dates must match, or the
 bank must report an authorization date equal to the other entry’s date
 within seven days of posting. A generic label such as **ACH DEPOSIT**
 or **MOBILE CHECK DEPOSIT**, a transfer, a payment or a competing
-posting can rule out a match. If separate statement entries match the
+posting can rule out a match. A matching pending bank credit can also
+block an earlier suggestion before you confirm it. The check recognizes
+labels such as **ONLINE_TRANSFER_SAVINGS** even when the bank supplies
+no category. If separate statement entries match the
 bank’s posting date and authorization date, Mintea leaves both for
 manual review, even when only one date is in the selected range.
 The review leaves the ledger unchanged until the owner confirms a hide.
@@ -813,7 +818,8 @@ If sharing or Family membership changes, review the entries again.
 Both Hide and Undo check who can see the account. Apply migrations
 `20261221026000`, `20261221026010` and `20261221038010` for debit review.
 Apply the [card review](../../supabase/migrations/20261226000500_review_late_card_credits.sql)
-and [checking and savings review](../../supabase/migrations/20261226212000_review_late_depository_credits.sql)
+then the [checking and savings review](../../supabase/migrations/20261226212000_review_late_depository_credits.sql)
+and [transfer and pending checks](../../supabase/migrations/20261226225000_review_depository_transfer_evidence.sql)
 in migration order before testing credits. Installed clients that use
 the purchase-only review keep their original behavior.
 

@@ -137,11 +137,26 @@ Google sign-in, restoring focus and ignoring a delayed attempt after
 another login. The native deletion tests changed the cleanup choice,
 interrupted the final review after removing local copies and dropped a
 server reply. Only the affected reader's local plan saves pause after an
-unconfirmed device-first attempt. The pause lasts for the current app
-process. A fresh **Check deletion status** result can release that pause
+unconfirmed device-first attempt. That version kept the pause only until
+the app closed. A fresh **Check deletion status** result can release that pause
 when it verifies deletion is no longer in progress. A stale response
 cannot clear a newer attempt. These tests used simulated providers and
 device storage.
+
+The later native client saves a per-reader flag in secure storage before
+sending the request. The flag contains no plan or financial information.
+Opening an older build’s unresolved attempt cannot restore a flag that
+was never written. Simulated cold starts covered an unreadable store,
+a different reader and a stale status result. A regression also showed
+that a last Family owner could stay paused indefinitely. A fresh status
+check now lets that owner save plans again when no deletion is in progress.
+The ownership restriction still prevents account deletion.
+
+In statement tests, a credit with a destination account could affect
+income when the file omitted the transfer code. Automatic duplicate
+suggestions could also include a masked memo or a transfer with underscores
+in the description. The updated checks reject these cases. A competing
+pending credit now invalidates an earlier confirmation.
 
 At `074ba64f`, a Release build on an iPhone 17e simulator read $3.49,
 $4.75 and $2.25 from a fictional receipt and again from its saved photo.
