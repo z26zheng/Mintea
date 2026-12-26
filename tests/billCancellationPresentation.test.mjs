@@ -168,6 +168,31 @@ test('recorded cancellation explains the final charge and leaves the bill review
   assert.deepEqual(ui.record, []);
 });
 
+test('a narrow recorded cancellation can retry or dismiss a final charge lookup', () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const ui = cancellation(320, 2, platform);
+    let reviews = 0;
+    let closed = 0;
+    const props = { recordedDate: '2027-01-15', onReviewFinalCharge: () => reviews++, onClose: () => closed++ };
+    const checking = ui.dialog({ ...props, finalChargeStatus: 'checking' });
+    assert.equal(checking('Button', 'Checking final charge…').loading, true);
+    assert.match(checking('Button', 'Checking final charge…').className, /w-full/);
+    assert.match(checking.text, /Looking for a saved final charge/);
+    assert.equal(checking('BillDialog').busy, false);
+    assert.equal(checking('Button', 'Done').disabled, false);
+    checking('Button', 'Done').onPress();
+
+    const failed = ui.dialog({ ...props, finalChargeStatus: 'failed' });
+    assert.match(failed('ErrorNotice').message, /Could not check for a saved final charge/);
+    failed('Button', 'Retry final charge check').onPress();
+    const duplicate = ui.dialog({ ...props, finalChargeDuplicate: true });
+    assert.match(duplicate.text, /final charge was already saved/);
+    duplicate('Button', 'Find saved final charge').onPress();
+    assert.equal(reviews, 2);
+    assert.equal(closed, 1);
+  }
+});
+
 test('an uncertain cancellation shows a read-only check and explains a different saved date', () => {
   const ui = cancellation();
   let checks = 0;

@@ -128,13 +128,15 @@ type BillAlertArrival = { request: string; origin: HTMLElement | null; cancelled
 type ManualBillAttempt = { scope: string; id: string; kind: BillCreationKind; check: BillCreationCheck;
   input?: BillPlanInput; finalCharge?: FinalBillReview; deviceOnly?: boolean; error?: string };
 type FinalCharge = Pick<FinalBillReview, 'billId' | 'cancellationDate'> & { revision?: string };
+type FinalChargeLookup = { key: string; session: AbortController; status: 'checking' | 'failed' | 'missing' };
 type CancellationRecovery = { date: string } & (
   | { status: 'unconfirmed' | 'unavailable' | 'check-failed' }
   | { status: 'checking'; session: AbortController }
   | { status: 'missing'; revision: string }
 );
 type CancellationDialog = { kind: 'cancel-subscription'; bill: VisibleBill; fromRequest?: true; confirmedDate?: string; recordedDate?: string;
-  checkedAgainst?: string; recovery?: CancellationRecovery | undefined; review?: number; focus?: BillCancellationFocus | undefined };
+  checkedAgainst?: string; recovery?: CancellationRecovery | undefined; review?: number; focus?: BillCancellationFocus | undefined;
+  finalChargeDuplicate?: boolean };
 type AcceptedOffer = AssistedBillCase & { bill_id: string; result: AssistedBillQuote;
   resolution: { action: 'confirmed_offer'; date: string } };
 type AcceptedOfferDialog = { kind: 'accepted-offer'; item: AcceptedOffer; planRevision: string };
@@ -223,6 +225,9 @@ export default function Bills() {
   const billStorageRead = useRef(0);
   const billReader = useRef('');
   const cancellationSession = useRef<AbortController | null>(null);
+  const finalChargeRequest = useRef<FinalChargeLookup | null>(null);
+  const [finalChargeLookup, setFinalChargeLookup] = useState<FinalChargeLookup | null>(null);
+  const currentFinalChargeKey = useRef<string | null>(null);
   const dialogId = useRef(0);
   const scroll = useRef<ScrollView>(null);
   const scrollContent = useRef<View>(null);
@@ -913,15 +918,39 @@ export default function Bills() {
     return plan;
   }
 
-  function openFinalCharge(finalCharge: FinalCharge, parentId: number) {
-    if (!canShowDialog || activeDialog?.id !== parentId || pendingManual || !isCurrentSession() ||
-        billReader.current !== reviewScope) return;
-    const plan = currentFinalCharge(finalCharge);
-    if (!plan) return;
-    openManualEditor({
-      name: plan.name, account_id: null, amount_cents: 0, currency: plan.currency, cadence: 'once', anchor_date: '',
-      state: 'tracked', classification: 'bill', source_payment_id: null, evidence_ids: [],
-    }, 'Review final charge', { ...finalCharge, revision: plan.updated_at });
+  async function reviewFinalCharge(parentId: number, key: string, reviewed: FinalBillReview, subscription: BillPlanRow, existingOnly: boolean) {
+    const session = cancellationSession.current;
+    if (!session || session.signal.aborted || currentFinalChargeKey.current !== key || !isCurrentSession() ||
+        billReader.current !== reviewScope || changing.current || recurring.isSaving || finalChargeRequest.current?.session === session) return;
+    const request = { key, session, status: 'checking' } as const;
+    finalChargeRequest.current = request;
+    setFinalChargeLookup(request);
+    const stillCurrent = () => finalChargeRequest.current === request && cancellationSession.current === session &&
+      !session.signal.aborted && currentFinalChargeKey.current === key && billReader.current === reviewScope && isCurrentSession();
+    try {
+      const saved = await recurring.checkFinalCharge(reviewed, session.signal);
+      if (!stillCurrent()) return;
+      if (saved) {
+        void recurring.refetchTracking?.({ cancelRefetch: false });
+        openDialog({ kind: 'schedule', id: saved.id, editedAt: saved.updated_at,
+          title: 'Edit saved final charge', input: editablePlan(saved) }, 'push');
+      } else if (existingOnly) {
+        updateCancellationDialog(parentId, (current) => ({ ...current, finalChargeDuplicate: false }));
+        setFinalChargeLookup({ ...request, status: 'missing' });
+      } else {
+        openManualEditor({
+          name: subscription.name, account_id: null, amount_cents: 0, currency: subscription.currency, cadence: 'once', anchor_date: '',
+          state: 'tracked', classification: 'bill', source_payment_id: null, evidence_ids: [],
+        }, 'Review final charge', reviewed);
+      }
+    } catch {
+      if (stillCurrent()) setFinalChargeLookup({ ...request, status: 'failed' });
+    } finally {
+      if (finalChargeRequest.current === request) {
+        finalChargeRequest.current = null;
+        setFinalChargeLookup((previous) => previous === request ? null : previous);
+      }
+    }
   }
 
   async function recordCancellation(bill: VisibleBill, date: string, parentId: number) {
@@ -1008,6 +1037,7 @@ export default function Bills() {
 
   function closeDialog() {
     if (changing.current || recurring.isSaving) return;
+    if (dialog?.kind === 'cancel-subscription') cancellationSession.current?.abort();
     if (dialog?.kind === 'schedule' && dialog.manual && pendingManual && (pendingManual.check.status === 'found' ||
         (pendingManual.kind === 'final-charge' && pendingManual.check.status === 'missing'))) {
       setManualAttempt(null);
@@ -1083,6 +1113,27 @@ export default function Bills() {
         setFeedback(message);
       }
     } catch (error) {
+      if (finalCharge && typeof error === 'object' && error !== null && 'code' in error && error.code === '23505') {
+        // The server rejected this attempt before creating another bill.
+        void billCreationStore.forget(reviewScope, id).catch(() => {});
+        if (billReader.current === reviewScope && isCurrentSession()) {
+          const parent = dialogLayers.at(-2);
+          const backToCancellation = parent?.dialog.kind === 'cancel-subscription';
+          const subscription = ownedTrackedBill(finalCharge.billId);
+          const cancellation: CancellationDialog | null = backToCancellation ? parent.dialog
+            : subscription ? { kind: 'cancel-subscription', bill: subscription, recordedDate: finalCharge.cancellationDate } : null;
+          setManualAttempt((previous) => previous?.scope === reviewScope && previous.id === id ? null : previous);
+          const next = cancellation ? { id: backToCancellation ? parent.id : ++dialogId.current,
+            dialog: { ...cancellation, finalChargeDuplicate: true } } : null;
+          setOpened((previous) => {
+            const closed = closeBillDialog(previous, reviewScope, activeDialog?.id);
+            if (closed === previous || !next) return closed;
+            return openBillDialog(closed, reviewScope, next, backToCancellation ? 'replace' : 'push');
+          });
+          if (!next) setFeedback('A final charge already exists. Open Manage to find the saved bill.');
+        }
+        return;
+      }
       if (billReader.current === reviewScope) {
         setManualAttempt({ scope: reviewScope, id, kind, input, deviceOnly, check: { status: 'unconfirmed' },
           ...(finalCharge ? { finalCharge } : {}),
@@ -1512,6 +1563,14 @@ export default function Bills() {
       latestCancellation?.plan?.updated_at !== dialog.bill.plan?.updated_at || latestCancellation?.payeeKey !== dialog.bill.payeeKey);
   const staleCancellation = dialog?.kind === 'cancel-subscription' && !dialog.recordedDate && canShowDialog && !recurring.isSaving &&
     (!latestCancellation || latestCancellation.plan?.updated_at !== dialog.bill.plan?.updated_at || latestCancellation.payeeKey !== dialog.bill.payeeKey);
+  const finalChargeSubscription = dialog?.kind === 'cancel-subscription' && dialog.recordedDate && canShowDialog && !pendingManual
+    ? currentFinalCharge({ billId: dialog.bill.id, cancellationDate: dialog.recordedDate }) : undefined;
+  const finalChargeReview = finalChargeSubscription && dialog?.kind === 'cancel-subscription' && dialog.recordedDate
+    ? { billId: dialog.bill.id, cancellationDate: dialog.recordedDate, revision: finalChargeSubscription.updated_at } : null;
+  const finalChargeKey = finalChargeReview ? JSON.stringify([reviewScope, activeDialog?.id, finalChargeReview]) : null;
+  currentFinalChargeKey.current = finalChargeKey;
+  const currentFinalChargeLookup = finalChargeLookup?.key === finalChargeKey && finalChargeLookup.session === cancellationSession.current
+    ? finalChargeLookup.status : undefined;
   const refreshBills = () => {
     void recurring.refetch();
     billFollowUp.refresh();
@@ -2088,7 +2147,7 @@ export default function Bills() {
                   saving={recurring.isSaving || Boolean(dialog.manual && manualSaving)}
                   visible={!offerEditorUnavailable && (visible || Boolean(manual && active && focused && recurring.hasScope))} stale={staleSchedule}
                   finalChargeOnOrAfter={finalCharge?.cancellationDate}
-                  backLabel={finalCharge && parent === 'cancel-subscription' ? 'Back to cancellation' : offerEditor ? 'Back to accepted offer' : undefined}
+                  backLabel={parent === 'cancel-subscription' ? 'Back to cancellation' : offerEditor ? 'Back to accepted offer' : undefined}
                   reviewingAcceptedOffer={offerEditor}
                   creating={!dialog.id} reviewingEstimate={Boolean(source)} saveBlocked={finalChargeUnavailable || offerEditorUnavailable || Boolean(manual && recurring.isError)}
                   error={finalChargeUnavailable ? 'Could not verify the recorded cancellation. Refresh Bills before saving this charge.'
@@ -2175,7 +2234,10 @@ export default function Bills() {
                   onRecord={(date) => {
                     if (visible && !dialog.recordedDate) void recordCancellation(dialog.bill, date, id);
                   }}
-                  onReviewFinalCharge={visible && finalCharge && !finalChargeUnavailable && !pendingManual ? () => openFinalCharge(finalCharge, id) : undefined} />
+                  finalChargeStatus={visible ? currentFinalChargeLookup : undefined} finalChargeDuplicate={dialog.finalChargeDuplicate}
+                  onReviewFinalCharge={visible && finalChargeSubscription && finalChargeReview && finalChargeKey
+                    ? () => reviewFinalCharge(id, finalChargeKey, finalChargeReview, finalChargeSubscription, Boolean(dialog.finalChargeDuplicate))
+                    : undefined} />
               ) : null}
               {dialog.kind === 'compare-prices' && savingsTarget && savingsDraftId ? (
                 <BillSavingsDialog key={draftKey} bill={savingsBill} today={data?.today ?? savingsTarget.openedOn} visible={active && focused} issue={savingsIssue}

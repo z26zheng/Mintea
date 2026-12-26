@@ -23,6 +23,7 @@ import {
   movedBillDatesOutsideCalendar,
   profileQuery,
   queryKeys,
+  readReviewedFinalBillCharge,
   recurringBillsQuery,
   removeBillPlan,
   reviewMissedPaychecks,
@@ -231,6 +232,27 @@ export function useRecurringBills(
       await verifyWorkspaceScope(changed);
       return plan;
     }, 'Could not check the latest bill schedule. Try again.');
+  }
+
+  async function checkFinalCharge(reviewed: FinalBillReview, signal: AbortSignal) {
+    const unavailable = 'Could not check the final charge. Refresh Bills and try again.';
+    if (!hasScope) throw new Error(unavailable);
+    return withQueryDeadline(signal, async (requestSignal) => {
+      await verifyWorkspaceScope(unavailable, requestSignal);
+      const id = await readReviewedFinalBillCharge(client, scope, reviewed, requestSignal);
+      const plan = id === null ? null : await fetchBillPlan(client, scope, id, requestSignal);
+      if (id !== null && (!plan || plan.id !== id || plan.user_id !== userId || plan.household_id !== householdId ||
+          plan.state !== 'tracked' || plan.card_account_id)) {
+        throw new Error(unavailable);
+      }
+      if (plan?.account_id) {
+        const accounts = await fetchAccounts(client, requestSignal);
+        if (!accounts.some((account) => account.id === plan.account_id && account.household_id === householdId &&
+            isActiveBillAccount(account))) throw new Error(unavailable);
+      }
+      await verifyWorkspaceScope(unavailable, requestSignal);
+      return plan;
+    }, unavailable);
   }
 
   async function checkPaymentStatus(target: { billId: string; nominalDate: string }) {
@@ -502,6 +524,7 @@ export function useRecurringBills(
     checkManualBill,
     checkPaymentStatus,
     checkCancellationStatus,
+    checkFinalCharge,
     resetSave: update.reset,
     prepareCalendar,
   };

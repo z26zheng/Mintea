@@ -32,7 +32,7 @@ export function CancellationChannelInstructions({ channel }: { channel: Cancella
 
 export function BillCancellationDialog({
   bill, today, visible, busy, stale, error, confirmedDate, recordedDate, checkedAgainst, showSummary = true, recovery, request,
-  onGetHelp, onClose, onReload, onRecord, onCheckStatus, onReviewAgain, onReviewFinalCharge,
+  onGetHelp, onClose, onReload, onRecord, onCheckStatus, onReviewAgain, onReviewFinalCharge, finalChargeStatus, finalChargeDuplicate,
 }: {
   bill: VisibleBill;
   today: string;
@@ -53,6 +53,8 @@ export function BillCancellationDialog({
   onCheckStatus?: (() => void) | undefined;
   onReviewAgain?: (() => void) | undefined;
   onReviewFinalCharge?: (() => void) | undefined;
+  finalChargeStatus?: 'checking' | 'failed' | 'missing' | undefined;
+  finalChargeDuplicate?: boolean | undefined;
 }) {
   const { colors } = useTheme();
   const { width, fontScale } = useWindowDimensions();
@@ -70,6 +72,9 @@ export function BillCancellationDialog({
   const confirmed = confirmation === confirmationKey;
   const canRecord = valid && confirmed && !stale && !busy;
   const checking = recovery === 'checking';
+  const checkingFinalCharge = finalChargeStatus === 'checking';
+  const finalChargeAction = checkingFinalCharge ? 'Checking final charge…' : finalChargeStatus === 'failed' ? 'Retry final charge check'
+    : finalChargeDuplicate ? 'Find saved final charge' : 'Review final charge';
 
   return (
     <BillDialog title={recordedDate ? 'Cancellation recorded' : recovery ? 'Check cancellation status' : recording ? 'Record cancellation' : 'Cancellation options'}
@@ -87,15 +92,23 @@ export function BillCancellationDialog({
         <>
           <Text className={detail}>
             Your Mintea schedule shows a cancellation date of {formatFullDate(recordedDate)}. If the provider confirmed a final charge due on or after that date,
-            you can review and save it as a one-time bill. Check Bills first if you already track that charge.
+            you can review it as a one-time bill.
           </Text>
           {checkedAgainst && checkedAgainst !== recordedDate ? (
             <Text className={detail}>You entered {formatFullDate(checkedAgainst)}. Check the date on the schedule against the provider’s confirmation.</Text>
           ) : null}
           {error ? <ErrorNotice message={error} /> : null}
+          {finalChargeDuplicate ? <Text accessibilityLiveRegion="polite" aria-live="polite" className={detail}>
+            A final charge was already saved for this cancellation.
+          </Text> : null}
+          {checkingFinalCharge ? <Text accessibilityLiveRegion="polite" aria-live="polite" className={detail}>Looking for a saved final charge…</Text> : null}
+          {finalChargeStatus === 'failed' ? <ErrorNotice message="Could not check for a saved final charge. Try again." /> : null}
+          {finalChargeStatus === 'missing' ? <Text accessibilityLiveRegion="polite" aria-live="polite" className={detail}>
+            The saved final charge is no longer available. You can review a new charge.
+          </Text> : null}
           <View className={actionRow}>
             {onReviewFinalCharge ? (
-              <Button label="Review final charge" className={actionWidth} disabled={busy} onPress={onReviewFinalCharge} />
+              <Button label={finalChargeAction} className={actionWidth} loading={checkingFinalCharge} disabled={busy} onPress={onReviewFinalCharge} />
             ) : null}
             <Button label="Done" className={actionWidth} variant="secondary" disabled={busy} onPress={onClose} />
           </View>
