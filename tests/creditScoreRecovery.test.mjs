@@ -295,6 +295,7 @@ async function testReportWorkspace(responses, platform = 'ios') {
   }) : load('../apps/mintea/lib/receiptFile.ts', {
     '@mintea/core': receiptCore, 'react-native': { Platform: { OS: platform } }, './filePolicy': filePolicy,
     'expo-image-picker': {}, 'expo-file-system': {}, 'expo-image-manipulator': {}, './receiptCameraAccess': {},
+    './requestDeadline': requestDeadline,
     './nativeFiles': { async sharePrivateFile(name, bytes, mime, { isCurrent, verifyBeforeHandoff, handoff }) {
       await fileHandoff.prepareFileHandoff(async signal => {
         await reader.waitForAvailability?.();

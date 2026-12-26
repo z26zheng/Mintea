@@ -17,6 +17,14 @@ another upload. A PDF can be attached but cannot be scanned.
    adjustments** shows how tax or any remainder changes each item’s price.
    **Save split** stores the category totals.
 
+While a file is being prepared, **Cancel selection** returns to the picker
+options. A late result from the canceled selection cannot replace another
+file. While Photos finishes an earlier request, **Choose a file** remains
+available. If the file picker is busy, choose a photo. The 30-second
+preparation limit begins once the system hands Mintea the selection.
+A missing thumbnail does not prevent review or saving. Mintea uploads
+the receipt only when you choose **Save receipt**.
+
 You can also enter or paste prices. Adding prices without saving clears
 the selected file without uploading it. A previously saved picture stays
 attached to the original purchase. If Mintea cannot check categories,
@@ -140,7 +148,7 @@ cd android
 ./gradlew :mintea-receipt-text:connectedDebugAndroidTest -PreactNativeArchitectures=arm64-v8a
 ```
 
-At `1448b110`, all 11 instrumentation tests passed again on an ARM64 Android 16
+At `16911846`, all 11 instrumentation tests passed again on an ARM64 Android 16
 (API 36) emulator in a test host without Internet permission.
 
 - Five tests cover image recognition from a transparent PNG and EXIF-rotated JPEG,
