@@ -664,9 +664,23 @@ test('the outer Vercel verification uses only allowlisted production settings an
 test('Vercel checks production and builds previews offline even with production settings', () => {
   const cwd = mkdtempSync(join(tmpdir(), 'mintea-vercel-build-'));
   try {
+    const nativeSettings = {
+      EXPO_PUBLIC_MINTEA_ANDROID_GOOGLE_SIGN_IN: 'true',
+      EXPO_PUBLIC_MINTEA_IOS_GOOGLE_APPLE_SIGN_IN: 'true',
+      MINTEA_WALLET_PICKER: 'invalid',
+      MINTEA_NATIVE_SIMPLEFIN: 'invalid',
+      MINTEA_EAS_PROJECT_ID: 'invalid',
+      EXPO_PUBLIC_MINTEA_NATIVE_PUSH: 'true',
+      EXPO_PUBLIC_MINTEA_PUSH_PROJECT_ID: '00000000-0000-0000-0000-000000000001',
+      MINTEA_PUSH_GOOGLE_SERVICES_FILE: 'fixture-google-services.json',
+      MINTEA_PUSH_APNS_ENV: 'production',
+    };
     const scripts = join(cwd, 'scripts');
     const bin = join(cwd, 'bin');
     copyPublicVerifier(cwd, storePublicConfig);
+    for (const filename of ['apps/mintea/app.config.js', 'scripts/android-firebase.cjs']) {
+      copyFileSync(new URL(`../${filename}`, import.meta.url), join(cwd, filename));
+    }
     mkdirSync(bin);
     for (const filename of ['build-vercel.sh', 'build-production-web.sh', 'build-web-demo.sh']) {
       copyFileSync(new URL(`../scripts/${filename}`, import.meta.url), join(scripts, filename));
@@ -680,6 +694,7 @@ test('Vercel checks production and builds previews offline even with production 
     writeFileSync(join(cwd, 'apps/mintea/.env.local'), Object.entries(production).map(([key, value]) => `${key}=${value}`).join('\n'));
     writeFileSync(join(scripts, 'fake-web-build.mjs'), `
       import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
+      import { createRequire } from 'node:module';
       import assert from 'node:assert/strict';
       assert.deepEqual(process.argv.slice(2), ['run', 'build:web', '--workspace=@mintea/app']);
       if (process.env.FIXTURE_EXPECT_DEMO) {
@@ -694,6 +709,15 @@ test('Vercel checks production and builds previews offline even with production 
       }
       if (process.env.EXPO_NO_DOTENV !== '1') process.loadEnvFile('apps/mintea/.env.local');
       appendFileSync('trace', 'build\\n');
+      const require = createRequire(import.meta.url);
+      const { expo } = require('../apps/mintea/app.json');
+      const config = require('../apps/mintea/app.config.js')({ config: expo });
+      if (process.env.FIXTURE_EXPECT_DEMO) {
+        for (const variable of ${JSON.stringify(Object.keys(nativeSettings))}) {
+          assert.equal(process.env[variable], undefined, variable);
+        }
+        assert.deepEqual(config, expo);
+      }
       const root = 'apps/mintea/dist', js = '_expo/static/js/web/entry.js';
       mkdirSync(root + '/_expo/static/js/web', { recursive: true });
       mkdirSync(root + '/_expo/static/css', { recursive: true });
@@ -741,7 +765,7 @@ test('Vercel checks production and builds previews offline even with production 
 
     assert.deepEqual(run(production), [1, '']);
     assert.deepEqual(run({ ...production, VERCEL_ENV: 'unknown' }), [1, '']);
-    const demo = { ...production, FIXTURE_EXPECT_DEMO: '1', MINTEA_STORE_BUILD: '1', EAS_BUILD_PROFILE: 'production',
+    const demo = { ...production, ...nativeSettings, FIXTURE_EXPECT_DEMO: '1', MINTEA_STORE_BUILD: '1', EAS_BUILD_PROFILE: 'production',
       MINTEA_PLAID_IOS_TEAM_ID: 'AB12CD34EF', EXPO_PUBLIC_MINTEA_PLAID_WEB_OAUTH: 'true' };
     for (const vercelEnv of ['preview', 'development']) {
       assert.deepEqual(run({ ...demo, VERCEL_ENV: vercelEnv }), [0, 'build\n']);
@@ -753,6 +777,7 @@ test('Vercel checks production and builds previews offline even with production 
     assert.deepEqual(run({ VERCEL_ENV: 'production', ...production, FIXTURE_UNREADY: '1' }), [1, 'build\nreadiness\n']);
     assert.deepEqual(run({ VERCEL_ENV: 'production', ...production, FIXTURE_DEMO_EXPORT: '1' }), [1, 'build\n']);
     assert.deepEqual(run({ VERCEL_ENV: 'production', ...production }), [0, 'build\nreadiness\n']);
+    assert.deepEqual(run({ VERCEL_ENV: 'production', ...production, MINTEA_WALLET_PICKER: 'invalid' }), [1, 'build\n']);
     const store = { VERCEL_ENV: 'production', ...production, MINTEA_STORE_BUILD: '1' };
     assert.deepEqual(run(store), [1, '']);
     assert.deepEqual(run({ ...store, ...storeContact }), [1, '']);
