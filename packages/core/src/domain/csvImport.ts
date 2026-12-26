@@ -406,6 +406,10 @@ function hasStatementDeclaration(cells: string[], tableHeader: boolean, datedRow
 
   const [first = ''] = fields;
   if (/^(?:account |bank )?statement for\b/i.test(first)) return !isStatementMetadata(fields);
+  // A balance amount with its own units is statement metadata even when
+  // the following table uses unfamiliar names. It must not become a header.
+  if (!datedRow && /^(?:opening|closing) balance(?:\s*[:=]|$)/i.test(first) &&
+      fields.some((field) => /\d/u.test(field))) return true;
   if (tableHeader || isStatementMetadata(fields)) return false;
   // A label followed by a value above the actual table can use a currency
   // name in any language. Do not rely on a list of English names or symbols.
@@ -580,7 +584,14 @@ function inspectTransactionCsvHeader(
     // A longer interpretation may contain transaction fields in a different delimiter.
     // Check it before accepting a shorter interpretation of the same physical line.
     const widest = Math.max(...interpretations.map(({ cells }) => cells.length));
-    if (!interpretations.length || interpretations.some(({ cells }) => cells.length === widest && !isStatementMetadata(cells))) safePreamble = false;
+    // "Opening balance;1.234,56" has two equal-width interpretations.
+    // Ignore only a split at the decimal comma of an otherwise plain
+    // balance. Revalidate every metadata row with the table delimiter below.
+    const decimalBalance = widest === 2 && interpretations.some(({ delimiter, cells }) =>
+      delimiter !== ',' && cells.length === 2 && /^(?:opening|closing) balance$/i.test(cells[0]!.trim()) &&
+      /^[+-]?\d[\d. ]*,\d{1,3}$/.test(cells[1]!.trim()) && isStatementMetadata(cells));
+    if (!interpretations.length || interpretations.some(({ delimiter, cells }) =>
+      cells.length === widest && !(decimalBalance && delimiter === ',') && !isStatementMetadata(cells))) safePreamble = false;
     rowIndex++;
   }
   if (!selected) return null;

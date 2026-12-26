@@ -1184,6 +1184,34 @@ test('status or currency declarations cannot be mapped around unfamiliar column 
     /statement header on line 2/);
 });
 
+test('a semicolon statement can recover a plain balance with a decimal comma', () => {
+  const rows = 'Date;Description;Amount\n2026-12-19;Train ticket;-12,80';
+  for (const intro of ['Opening balance;1.234,56', 'Closing balance;1234,50', 'Opening balance;-12,30']) {
+    const file = parseTransactionCsvForReview(intro + '\n' + rows);
+    assert.equal(file.headerLine, 2);
+    assert.equal(file.delimiter, ';');
+    assert.equal(recoverTransactionCsvHeader(intro + '\n' + rows)?.headerLine, 2);
+    assert.deepEqual(file.lines, [2, 3]);
+  }
+  for (const intro of ['2026-12-17,Book,-12.34', 'Opening balance;1.234,56,USD', 'Opening balance;€1.234,56']) {
+    assert.throws(() => parseTransactionCsvForReview(intro + '\n' + rows), /statement header on line 2/);
+  }
+});
+
+test('balance units and pending metadata cannot disappear above manually mapped columns', () => {
+  const table = 'Datum,Text,Betrag\n2026-12-19,Train ticket,-12.80';
+  for (const intro of ['Opening Balance,€62.00,Checking', 'Closing balance,62.00 CHF,Checking',
+    'Opening balance: 62 euros,Checking', 'Closing balance,Checking,£55.00']) {
+    assert.throws(() => parseTransactionCsvForReview(intro + '\n' + table), /Keep currency and pending status/, intro);
+  }
+  const dated = 'Statement,Pending only,2026-12-21,1234\nDatum,Text,Betrag,Reference\n2026-12-19,Train ticket,-12.80,ABC';
+  for (const prior of ['', 'Statement period,2026-12-01 to 2026-12-31,,\n']) {
+    assert.throws(() => parseTransactionCsvForReview(prior + dated), /Keep currency and pending status/);
+  }
+  const purchase = parseTransactionCsvForReview('Date,Description,Amount\n2026-12-19,Opening Balance,-5.00');
+  assert.equal(purchase.grid.length, 2);
+});
+
 test('ordinary status, pending, account and currency headings remain mappable in any position', () => {
   const values = {
     Date: '2026-12-19', Description: 'Rail', Amount: '-12.80',
