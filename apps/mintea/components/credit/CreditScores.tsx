@@ -7,6 +7,7 @@ import {
 } from '@mintea/core';
 
 import { useRememberRouteModal } from '../../lib/routeModal';
+import { useInlineFocus } from '../../lib/useInlineFocus';
 import { BudgetDialog } from '../budget/BudgetDialog';
 import { DateInput } from '../DateInput';
 import { DialogFocusReturn } from '../DialogFocusReturn';
@@ -237,7 +238,12 @@ export function CreditScores({ journal, busy, commit, download, checkLatest, nav
 }) {
   const histories = creditHistories(journal.entries);
   const [choice, select] = useState(navigation.choice);
-  const setChoice = (key: string) => { navigation.choice = key; select(key); };
+  const pageFocus = useInlineFocus();
+  const setChoice = (key: string) => {
+    pageFocus.cancel();
+    navigation.choice = key;
+    select(key);
+  };
   const history = histories.find(item => item.key === choice) ?? histories[0];
   const [limit, show] = useState(navigation.limit);
   const setLimit = (count: number) => { navigation.limit = count; show(count); };
@@ -368,7 +374,8 @@ export function CreditScores({ journal, busy, commit, download, checkLatest, nav
               <View key={row.id} className="min-h-16 flex-row flex-wrap items-center justify-between gap-x-3 gap-y-0.5 border-t border-ink-200 pt-2.5 dark:border-ink-800">
                 <View className="min-w-0 max-w-full grow basis-40 gap-0.5">
                   <View className="flex-row flex-wrap items-center gap-x-3 gap-y-1">
-                    <Text className="text-xl font-semibold text-ink-900 tabular-nums dark:text-ink-50">{row.score}</Text>
+                    <Text ref={pageFocus.target(row.id)} tabIndex={-1} accessibilityLabel={`Score ${label}${change ? `, ${change}` : ''}`}
+                      className={`rounded-sm text-xl font-semibold text-ink-900 tabular-nums dark:text-ink-50 ${ring}`}>{row.score}</Text>
                     <Text className={detail}>{formatFullDate(row.asOf)}</Text>
                   </View>
                   {change ? <Text className={detail}>{change}</Text> : null}
@@ -386,7 +393,10 @@ export function CreditScores({ journal, busy, commit, download, checkLatest, nav
               </View>
             );
           })}
-          {history.rows.length > limit ? <Button variant="secondary" label="Show older scores" onPress={() => setLimit(limit + 12)} /> : null}
+          {history.rows.length > limit ? <Button variant="secondary" label="Show older scores" onPress={() => {
+            pageFocus.request(history.rows[limit]!.id);
+            setLimit(limit + 12);
+          }} /> : null}
         </Card>
       ) : (
         <Card className="gap-2 p-4 sm:p-5">

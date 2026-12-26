@@ -30,7 +30,7 @@ function findProps(element, matches) {
   return findProps(element.props.children, matches) ?? findProps(element.props.footer, matches);
 }
 
-function workspace(journal = initial, continuity = {}, platform = 'web') {
+function workspace(journal = initial, continuity = {}, platform = 'web', fontScale = 1) {
   const states = [];
   const refs = [];
   const layoutDependencies = [];
@@ -39,8 +39,13 @@ function workspace(journal = initial, continuity = {}, platform = 'web') {
   let refIndex = 0;
   let layoutIndex = 0;
   const node = (type, props) => ({ type, props });
-  const { CreditScores } = load('../apps/mintea/components/credit/CreditScores.tsx', {
+  const body = {};
+  const document = { body, activeElement: body, visibilityState: 'visible' };
+  const accessibilityFocus = [];
+  const runtime = {
     react: {
+      useCallback: callback => callback,
+      useEffect: effect => layouts.push(effect),
       useEffectEvent: callback => callback,
       useLayoutEffect(effect, deps) {
         const slot = layoutIndex++;
@@ -58,12 +63,18 @@ function workspace(journal = initial, continuity = {}, platform = 'web') {
         return [states[slot], (value) => { states[slot] = value; }];
       },
     },
-    'react/jsx-runtime': { jsx: node, jsxs: node },
     'react-native': { View: 'View', Text: 'Text', Pressable: 'Pressable', Platform: { OS: platform },
-      useWindowDimensions: () => ({ width: 390, fontScale: 1 }) },
+      AccessibilityInfo: { sendAccessibilityEvent: (control, event) => accessibilityFocus.push([control, event]) },
+      useWindowDimensions: () => ({ width: 390, fontScale }) },
+  };
+  const inlineFocus = load('../apps/mintea/lib/useInlineFocus.ts', runtime, document);
+  const { CreditScores } = load('../apps/mintea/components/credit/CreditScores.tsx', {
+    ...runtime,
+    'react/jsx-runtime': { jsx: node, jsxs: node },
     '@mintea/core': { ...journalDomain, formatFullDate: (value) => value },
     'expo-router': { Link: 'Link' },
     '../../lib/routeModal': { useRememberRouteModal: () => assert.fail('Only the Help control should register a route') },
+    '../../lib/useInlineFocus': inlineFocus,
     '../budget/BudgetDialog': { BudgetDialog: 'BudgetDialog' },
     '../DateInput': { DateInput: 'DateInput' },
     '../DialogFocusReturn': { DialogFocusReturn: 'DialogFocusReturn' },
@@ -98,9 +109,10 @@ function workspace(journal = initial, continuity = {}, platform = 'web') {
     return CreditScores(props);
   }
 
-  function query(type, label) {
+  function query(type, label, control) {
     const match = findProps(render(), element => element.type === type &&
       [element.props.label, element.props.accessibilityLabel, element.props.children].includes(label));
+    if (control) match?.ref?.(control);
     for (const layout of layouts) layout();
     return match;
   }
@@ -109,7 +121,7 @@ function workspace(journal = initial, continuity = {}, platform = 'web') {
     query(type, label).onPress();
     await new Promise(setImmediate);
   }
-  return { fresh, props, requests, writes, query, press, render };
+  return { fresh, props, requests, writes, query, press, render, document, accessibilityFocus };
 }
 
 function reportWorkspace(continuity = {}) {
@@ -1791,6 +1803,34 @@ test('historical score rows show changes against the previous dated score in the
   assert.deepEqual(screen.writes, []);
 });
 
+test('showing older scores focuses the first newly visible comparison, including on the last page', async () => {
+  const entries = Array.from({ length: 21 }, (_, index) => ({
+    ...original, id: `entry-${index}`, score: 750 - index, asOf: `2026-12-${String(24 - index).padStart(2, '0')}`,
+  }));
+  for (const platform of ['web', 'ios', 'android']) {
+    const screen = workspace({ ...initial, entries }, {}, platform, 2);
+    for (const label of [
+      'Score 742 on 2026-12-16, Up 1 point from 741 on 2026-12-15',
+      'Score 730 on 2026-12-04, Earliest saved score',
+    ]) {
+      assert.equal(screen.query('Text', label), undefined);
+      screen.document.activeElement = {};
+      await screen.press('Button', 'Show older scores');
+      const control = { focus() { screen.document.activeElement = control; } };
+      assert.equal(screen.query('Text', label, control)?.tabIndex, -1);
+      if (platform === 'web') assert.equal(screen.document.activeElement, control);
+      else assert.deepEqual(screen.accessibilityFocus.at(-1), [control, 'focus']);
+      const focusCount = screen.accessibilityFocus.length;
+      screen.document.activeElement = {};
+      screen.query('Text', label, control);
+      assert.notEqual(screen.document.activeElement, control);
+      assert.equal(screen.accessibilityFocus.length, focusCount);
+    }
+    assert.equal(screen.query('Button', 'Show older scores'), undefined);
+    assert.deepEqual(screen.writes, []);
+  }
+});
+
 test('score Help returns to the current control when the private workspace remounts', () => {
   const node = (type, props) => ({ type, props });
   let destination;
@@ -1798,7 +1838,7 @@ test('score Help returns to the current control when the private workspace remou
     react: {}, 'react/jsx-runtime': { jsx: node, jsxs: node },
     'react-native': { Pressable: 'Pressable', Text: 'Text' }, 'expo-router': { Link: 'Link' },
     '@mintea/core': journalDomain, '../budget/BudgetDialog': {}, '../DateInput': {}, '../DialogFocusReturn': {},
-    '../ui': {}, './CreditParts': {}, '../../lib/routeModal': {
+    '../ui': {}, './CreditParts': {}, '../../lib/useInlineFocus': {}, '../../lib/routeModal': {
       useRememberRouteModal: () => (href, opener, fallback) => { destination = { href, opener, fallback }; },
     },
   });
