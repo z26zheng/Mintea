@@ -1256,6 +1256,58 @@ test('balance units and pending metadata cannot disappear above manually mapped 
   assert.equal(purchase.grid.length, 2);
 });
 
+test('posting-status notices above custom columns cannot be manually mapped', () => {
+  for (const delimiter of [',', ';', '\t']) {
+    for (const label of ['Posting status: Pending', 'Posting-status: Pending', 'Posting_status = Pending', 'Transaction status: Unposted']) {
+      const text = [[label, 'December', 'Checking'], ['Datum', 'Text', 'Betrag'], ['2026-12-19', 'Train ticket', '-12.80']]
+        .map((row) => row.join(delimiter)).join('\n');
+      assert.throws(() => parseTransactionCsvForReview(text), /details on line 1.*Keep currency and pending status/, label);
+    }
+  }
+});
+
+test('a recovered statement retains pending rows that only have a transaction date', () => {
+  for (const [statusColumn, pending, posted] of [['Posting status', 'Pending', 'Posted'], ['Pending', 'true', 'false']]) {
+    const table = ['Account statement', 'Statement period,December 2026',
+      `Transaction Date,Posted Date,Description,Amount,${statusColumn}`, '',
+      `2026-12-19,,Train ticket,-12.80,${pending}`, `2026-12-20,2026-12-21,Tea,-4.50,${posted}`].join('\n');
+    const file = parseTransactionCsvForReview(table);
+    assert.equal(file.headerLine, 3);
+    assert.deepEqual(file.lines, [3, 5, 6]);
+    assert.deepEqual(file.grid[1], ['2026-12-19', '', 'Train ticket', '-12.80', pending]);
+    const result = buildImportRows(file.grid, detectColumns(file.grid[0]), { lines: file.lines, currency: 'USD' });
+    assert.deepEqual(result.rows.map(({ line, date, description }) => [line, date, description]), [[6, '2026-12-21', 'Tea']]);
+    assert.deepEqual(result.problems, [{ line: 5, reason: 'Pending transaction skipped. Import it after it posts' }]);
+    const onlyPending = parseTransactionCsvForReview(table.slice(0, table.lastIndexOf('\n')));
+    assert.deepEqual(onlyPending.lines, [3, 5]);
+    assert.deepEqual(buildImportRows(onlyPending.grid, detectColumns(onlyPending.grid[0]), { lines: onlyPending.lines }).problems,
+      result.problems);
+
+    for (const invalid of [table.replace(`-12.80,${pending}`, `-12.80,${posted}`),
+      table.replace('2026-12-19', '2026-02-30'), table.replace('2026-12-19,,', '2026-12-19,invalid,'),
+      table.replace('Train ticket,-12.80,', 'Train ticket,-12.80,extra,')]) {
+      assert.throws(() => parseTransactionCsvForReview(invalid), /statement header on line 3/);
+    }
+  }
+});
+
+test('bare pending section labels cannot give later purchases the first table’s status', () => {
+  for (const delimiter of [',', ';', '\t']) {
+    for (const columns of [['Date', 'Description', 'Amount', 'Pending'], ['Datum', 'Text', 'Betrag', 'Pending']]) {
+      const heading = columns.join(delimiter);
+      const purchase = ['2026-12-19', 'Pending', '-12.80', 'false'].join(delimiter);
+      const table = [heading, purchase];
+      const file = parseTransactionCsvForReview(table.join('\n'));
+      const result = buildImportRows(file.grid, { date: 0, description: 1, amount: 2 }, { lines: file.lines, currency: 'USD' });
+      assert.deepEqual(result.rows.map(({ description }) => description), ['Pending']);
+      for (const label of [['Pending'], ['Pending', '', '', ''], ['Unposted'], ['Uncleared']]) {
+        assert.throws(() => parseTransactionCsvForReview([...table, label.join(delimiter), purchase].join('\n')),
+          /details on line 3.*Keep currency and pending status/, label[0]);
+      }
+    }
+  }
+});
+
 test('ordinary status, pending, account and currency headings remain mappable in any position', () => {
   const values = {
     Date: '2026-12-19', Description: 'Rail', Amount: '-12.80',
@@ -1416,6 +1468,35 @@ test('explicit statement currency names in separate fields remain declarations e
       assert.throws(() => parseTransactionCsvForReview(text), /Keep currency and pending status/);
       assert.equal(recoverTransactionCsvHeader(text), null);
     }
+  }
+});
+
+test('statement currency labels and written-out units cannot trade places to become a purchase', () => {
+  for (const delimiter of [',', ';', '\t']) {
+    for (const headings of [['Date', 'Description', 'Amount', 'Reference'], ['Datum', 'Text', 'Betrag', 'Referenz']]) {
+      for (const [label, value] of [['Statement currency', 'Swiss francs'], ['Reporting currency code', '人民幣']]) {
+        for (const [description, reference] of [[label, value], [value, label]]) {
+          const notice = ['2026-12-19', description, '1234', reference];
+          for (const rows of [[headings, notice], [[...headings, 'Notes'], [...notice, '--']]]) {
+            const text = rows.map((row) => row.join(delimiter)).join('\n');
+            assert.throws(() => parseTransactionCsvForReview(text), /details on line 2.*Keep currency and pending status/, text);
+          }
+        }
+      }
+      const receipt = [headings, ['2026-12-19', 'Bookshop', '-7.99', 'Statement currency']]
+        .map((row) => row.join(delimiter)).join('\n');
+      assert.deepEqual(parseTransactionCsvForReview(receipt).lines, [1, 2]);
+    }
+    const purchases = [
+      ['Date', 'Description', 'Amount', 'Reference', 'Currency'],
+      ['2026-12-19', 'Bookshop', '-7.99', 'Statement currency', 'USD'],
+      ['2026-12-20', 'Statement currency', '-4.50', 'Receipt 1', 'USD'],
+      ['2026-12-21', 'Statement currency', '-5.50', 'Receipt 2', 'CHF'],
+    ].map((row) => row.join(delimiter)).join('\n');
+    const file = parseTransactionCsvForReview(purchases);
+    const result = buildImportRows(file.grid, detectColumns(file.grid[0]), { lines: file.lines, currency: 'USD' });
+    assert.deepEqual(result.rows.map(({ amountCents }) => amountCents), [-799, -450]);
+    assert.match(result.problems[0].reason, /CHF/);
   }
 });
 
