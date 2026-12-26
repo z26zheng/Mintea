@@ -1,6 +1,6 @@
 import type { Plaid, PlaidHandler } from 'react-plaid-link';
 import type { PlaidLinkAttempt } from './nativePlaidLink';
-import { isUnsupportedPlaidLinkExit, plaidLinkExitMessage } from '@mintea/core/domain/connectionHealth';
+import { plaidLinkExitMessage, recommendPlaidStatementImport } from '@mintea/core/domain/connectionHealth';
 
 const LINK_SCRIPT = 'https://cdn.plaid.com/link/v2/stable/link-initialize.js';
 
@@ -100,7 +100,7 @@ export function createWebPlaidLauncher(load = loadPlaidWeb, setupMs = 45_000) {
         onSuccess: (publicToken) => { if (opened) finish(() => attempt.complete(publicToken)); },
         onExit: (error) => finish(error?.error_code || error?.error_message
           ? () => {
-            if (opened) attempt.fail(plaidLinkExitMessage(error.error_code), isUnsupportedPlaidLinkExit(error.error_code));
+            if (opened) attempt.fail(plaidLinkExitMessage(error.error_code), recommendPlaidStatementImport(error.error_code));
             else attempt.fail();
           } : attempt.reset),
       });

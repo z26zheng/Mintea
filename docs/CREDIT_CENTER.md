@@ -25,6 +25,11 @@ Check your bank, credit card issuer or lender for a dated score. The
 [Consumer Financial Protection Bureau](https://www.consumerfinance.gov/ask-cfpb/where-can-i-get-my-credit-scores-en-316/)
 describes where to look. Opening Help sends no score or account details.
 
+If optional test report access cannot be verified, choose **Retry test
+report access**. The check reads test eligibility and any pending cleanup.
+Your private scores and review dates use a separate service. Test controls
+appear only when the server confirms access.
+
 **Add a score** starts with an empty date, bureau and model. Use the date on
 the source, even when you received it later. Choose **Today** only for a score
 dated today. Editing an entry keeps its existing source and date.
@@ -41,6 +46,15 @@ Sign in and open **Credit center** from the sidebar, **More** on a phone, **Acco
 
 The [journal rules](../packages/core/src/domain/creditJournal.ts) and [database checks](../supabase/migrations/20261222120000_private_credit_journal.sql) allow up to 600 manual entries. Each bureau, model and date can have one score. On a conflicting edit, refresh before deciding which entry to keep. Review dates come from your own checklist. The public Credit center keeps manual entries and links to official resources. It does not retrieve real reports, provide credit scores, send credit alerts or determine lending eligibility. [Review date rules](../supabase/migrations/20261224110000_credit_review_dates.sql)
 
+While Credit center is open, **Today** follows your reporting time zone.
+Mintea checks for time-zone changes when the workspace returns to the
+foreground or reconnects and periodically while it stays open. If the
+reporting day changes, Mintea checks the new date with the server and keeps
+any date you entered for a score or report review. If your device reaches
+midnight before the server, the journal uses the last verified date and
+checks again about five minutes later. Check the date on the original
+document before saving.
+
 If a save or removal loses its reply, check the latest entry before
 trying again. A temporary network error lets you keep editing in the
 same session. Refresh before exporting. Losing access to the journal or
@@ -54,6 +68,25 @@ Credit center, hide the app or lock it while Mintea is preparing a file,
 return to the journal and start the export again. Returning to the screen
 does not resume the earlier download. Files already handed to another
 app stay under that app’s control.
+
+## Estimate a card payment
+
+Sign in and choose **Estimate a card payment** in Credit center. Enter the
+amount owed, credit limit, three-letter currency code and a target from 0%
+to 100% in whole numbers. You can use the calculator even when saved scores
+are unavailable. For a card you track in Mintea, open **Accounts → Card usage**
+and choose **Payment estimate** beside a verified balance. Check the date
+and credit limit before entering a target.
+
+For example, a $140.01 balance on a $100.03 limit needs a $110.01 payment
+to get down to 30% or less. Keeping $30.01 would put you just above 30%.
+Mintea rounds the allowed balance down to a whole cent. If you already
+meet your target, the result is zero. You may still owe a minimum payment.
+
+The estimate uses the balance and limit you see. Interest, new charges and
+the balance your issuer reports can differ. Check your statement before
+making a payment. Mintea sends no money and makes no score prediction.
+Closing the calculator or leaving the screen clears the entries.
 
 ## Plan the next review
 

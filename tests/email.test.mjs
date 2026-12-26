@@ -13,7 +13,7 @@ import {
   welcomeEmail,
 } from '../supabase/functions/_shared/emailTemplates.ts';
 import { emailOrigin } from '../supabase/functions/_shared/emailOrigin.ts';
-import { configuredMinteaOrigin, legacyMinteaOrigin } from '../apps/mintea/lib/siteUrl.js';
+import { configuredMinteaOrigin, publishedMinteaOrigin } from '../apps/mintea/lib/siteUrl.js';
 import { authEmailTemplatePatch } from '../scripts/sync-auth-email-templates.mjs';
 
 test('brandedEmail escapes user-controlled content and includes a text fallback', () => {
@@ -244,8 +244,8 @@ test('welcome email includes Mintea branding, CTA, HTML, and plaintext', () => {
   const email = welcomeEmail();
 
   assert.match(email.html, /Take a sip of your wealth\./);
-  assert.match(email.html, /https:\/\/mintea-seven\.vercel\.app\//);
-  assert.match(email.text, /Open Mintea: https:\/\/mintea-seven\.vercel\.app\//);
+  assert.match(email.html, /https:\/\/mintea-ai\.app\//);
+  assert.match(email.text, /Open Mintea: https:\/\/mintea-ai\.app\//);
   assert.match(email.text, /cash flow, and net worth/);
 });
 
@@ -261,7 +261,7 @@ test('welcome links normalize the configured public origin without carrying a pr
 test('Edge email and the client accept the same canonical public site origins', () => {
   for (const unset of [undefined, '']) {
     assert.equal(configuredMinteaOrigin(unset), null);
-    assert.equal(emailOrigin(unset), legacyMinteaOrigin);
+    assert.equal(emailOrigin(unset), publishedMinteaOrigin(''));
   }
   for (const valid of ['https://example.com', 'HTTPS://MINTEA.EXAMPLE.COM/', 'https://xn--bcher-kva.example.com',
     'https://example.xn--p1ai']) {
@@ -301,7 +301,7 @@ test('weekly review email uses a fixed authenticated path and carries no financi
     message: 'Sign in to Mintea to open your current Weekly Review.',
     action: { label: 'Open Weekly Review', url: 'https://mintea.example.com/review' },
   });
-  assert.equal(weeklyReviewEmail('').action.url, 'https://mintea-seven.vercel.app/review');
+  assert.equal(weeklyReviewEmail('').action.url, 'https://mintea-ai.app/review');
   for (const unsafe of ['javascript:alert(1)', 'https://account:secret@mintea.example.com', 'http://mintea.example.com',
     'https://mintea.example.com/private/?token=secret#fragment']) {
     assert.throws(() => weeklyReviewEmail(unsafe), /^Error: Set MINTEA_APP_URL /);

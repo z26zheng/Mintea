@@ -30,6 +30,16 @@ class TestNativeDisplayNames(unittest.TestCase):
             with self.subTest(key=key), self.assertRaisesRegex(SystemExit, "iOS app display name"):
                 check({**names, key: "mintea"})
 
+    def test_ios_requires_the_scene_delegate_to_start_react_native(self):
+        check = script["check_ios_application_scene"]
+        info = {"UIApplicationSceneManifest": {"UISceneConfigurations": {
+            "UIWindowSceneSessionRoleApplication": [{"UISceneDelegateClassName": "EXExpoAppSceneDelegate"}],
+        }}}
+        delegate = "class AppDelegate: ExpoAppDelegate, ExpoReactNativeFactoryProvider {}"
+        check(info, delegate)
+        with self.assertRaisesRegex(SystemExit, "Start React Native through the Expo scene delegate"):
+            check(info, delegate + '\n    factory.startReactNative(withModuleName: "main", in: window)')
+
     def test_launcher_alias_resolves_its_target_before_inheriting_the_application_label(self):
         check = script["check_android_display_name"]
         ns = script["ANDROID"]

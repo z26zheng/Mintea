@@ -10,7 +10,9 @@ import test from 'node:test';
 import { createElement, Suspense } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
+import { checkClientExport } from '../scripts/check-client-export.mjs';
 import { writeWebStyles } from './webStylesFixture.mjs';
+import { copyPublicVerifier } from './publicIdentityFixture.mjs';
 import * as appDestinations from '../apps/mintea/lib/appDestinations.ts';
 import * as webRecovery from '../apps/mintea/lib/webSignInRecovery.ts';
 
@@ -19,6 +21,8 @@ const read = (path) => readFileSync(new URL('../' + path, import.meta.url), 'utf
 const require = createRequire(import.meta.url);
 const metadataInjector = fileURLToPath(new URL('../scripts/inject-web-metadata.mjs', import.meta.url));
 const contactEnv = { ...process.env, EXPO_NO_CLIENT_ENV_VARS: '0', EXPO_NO_DOTENV: '0', __EXPO_ENV_LOADED: '' };
+// These generated exports model another deployment even on the production runner.
+delete contactEnv.VERCEL_ENV;
 delete contactEnv.EXPO_PUBLIC_MINTEA_PUBLISHER_NAME;
 delete contactEnv.EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL;
 delete contactEnv.EXPO_PUBLIC_MINTEA_SITE_URL;
@@ -82,7 +86,7 @@ test('Expo exports with missing, partial or duplicate page metadata receive one 
   assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [1200, 630]);
   const title = 'Mintea — Free budgeting and personal finance';
   const description = 'Track net worth, plan a budget, spot recurring bills and set savings goals for free. Try Mintea with sample data before connecting an account.';
-  const url = 'https://mintea-seven.vercel.app/';
+  const url = 'https://mintea-ai.app/';
   const alt = 'Mintea — Your whole financial life, in focus.';
   const expected = {
     description,
@@ -143,21 +147,34 @@ test('Expo exports with missing, partial or duplicate page metadata receive one 
 test('production public URLs get independent metadata and readable content without JavaScript', (t) => {
   const cwd = mkdtempSync(join(tmpdir(), 'mintea-public-'));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
-  mkdirSync(join(cwd, 'dist'));
-  writeFileSync(join(cwd, 'dist/index.html'), '<!doctype html><html lang="en"><head></head><body><div id="root"></div><script src="/entry.js" defer></script></body></html>');
-  execFileSync(process.execPath, ['--experimental-strip-types', metadataInjector], { cwd, env: contactEnv });
+  const dist = join(cwd, 'dist');
+  const entry = '_expo/static/js/web/entry.js';
+  const client = {
+    EXPO_PUBLIC_SUPABASE_URL: 'https://fixture.supabase.co',
+    EXPO_PUBLIC_SUPABASE_ANON_KEY: 'sb_publishable_fixture',
+    EXPO_PUBLIC_MINTEA_WEB_ORIGIN: 'https://preview.example.com',
+  };
+  const env = { ...contactEnv, ...client };
+  mkdirSync(join(dist, '_expo/static/js/web'), { recursive: true });
+  writeFileSync(join(dist, entry), JSON.stringify([...Object.values(client), 'mintea-personal-site-v1']));
+  writeFileSync(join(dist, 'index.html'), `<!doctype html><html lang="en"><head>${writeWebStyles(dist)}</head><body><div id="root"></div><script src="/${entry}" defer></script></body></html>`);
+  execFileSync(process.execPath, ['--experimental-strip-types', metadataInjector], { cwd, env });
 
   const { rewrites } = JSON.parse(read('vercel.json'));
   assert.deepEqual(rewrites[3], { source: '/', destination: '/static/resources/home.html' });
   assert.equal(rewrites[4].destination, '/index.html');
-  const home = readFileSync(join(cwd, 'dist', rewrites[3].destination), 'utf8');
-  assert.match(home, /<link rel="canonical" href="https:\/\/mintea-seven\.vercel\.app\/"/);
-  assert.match(home, /<meta property="og:url" content="https:\/\/mintea-seven\.vercel\.app\/"/);
-  assert.doesNotMatch(home, /id="about"/);
+  const homePath = join(dist, rewrites[3].destination);
+  const home = readFileSync(homePath, 'utf8');
+  assert.match(home, /<link rel="canonical" href="https:\/\/mintea-ai\.app\/"/);
+  assert.match(home, /<meta property="og:url" content="https:\/\/mintea-ai\.app\/"/);
+  assert.doesNotMatch(home, /id="about"|Mintea is operated by|mailto:/);
+  assert.match(home, /<main class="mintea-resource">[\s\S]+<h1>Mintea<\/h1>/);
+  assert.match(home, /Enable JavaScript to sign in or try the demo/);
+  for (const page of ['help', 'privacy', 'delete-account']) assert.ok(home.includes(`href="/${page}"`));
   for (const [index, [slug, title, heading, expected]] of [
     ['help', 'Help', 'Mintea support', /Forgot your password.*Known issues.*public issues/s],
     ['privacy', 'Privacy policy', 'Privacy policy', /private Supabase storage.*eligible for removal in a cleanup run 30 days after provider cleanup.*No real funds move/s],
-    ['delete-account', 'Delete your Mintea account', 'Delete your Mintea account', /href="\/security\/delete-account".*type DELETE.*keeps its shared history.*mobile app only offers email sign-in, choose Used Google on the web\?.*Check account deletion status/s],
+    ['delete-account', 'Delete your Mintea account', 'Delete your Mintea account', /href="\/security\/delete-account".*type DELETE.*keeps its shared history.*Previously used Google\? on the web or Used Google on the web\? in the iOS or Android app.*Send reset link.*Check account deletion status/s],
   ].entries()) {
     const { source, destination } = rewrites[index];
     assert.equal(source, `/${slug}`);
@@ -168,16 +185,19 @@ test('production public URLs get independent metadata and readable content witho
     assert.ok(html.includes(`<meta name="twitter:title" content="${title} · Mintea" />`));
     assert.match(html, /<meta name="application-name" content="Mintea" \/>/);
     assert.match(html, /<meta name="apple-mobile-web-app-title" content="Mintea" \/>/);
-    assert.ok(html.includes(`<meta property="og:url" content="https://mintea-seven.vercel.app/${slug}" />`));
-    assert.ok(html.includes(`<link rel="canonical" href="https://mintea-seven.vercel.app/${slug}" />`));
+    assert.ok(html.includes(`<meta property="og:url" content="https://mintea-ai.app/${slug}" />`));
+    assert.ok(html.includes(`<link rel="canonical" href="https://mintea-ai.app/${slug}" />`));
     assert.ok(html.includes(`<h1>${heading}</h1>`));
     assert.match(html, expected);
     if (slug === 'help') {
       assert.match(html, /<h2>Where can I get a free U\.S\. credit report\?<\/h2>.*<a href="https:\/\/www\.annualcreditreport\.com\/" target="_blank" rel="noopener noreferrer">Open AnnualCreditReport\.com<\/a>/s);
     }
     assert.doesNotMatch(html, /<form|mailto:|api\/delete-account|confirm=true/i);
-    assert.match(html, /<div id="root"><\/div><script src="\/entry.js" defer>/);
+    assert.ok(html.includes(`<div id="root"></div><script src="/${entry}" defer>`));
   }
+  checkClientExport('web', dist, env, { productionWeb: true });
+  writeFileSync(homePath, home.replace('rel="canonical" href="https://mintea-ai.app', 'rel="canonical" href="https://mintea-seven.vercel.app'));
+  assert.throws(() => checkClientExport('web', dist, env, { productionWeb: true }), /unexpected canonical URL/);
 });
 
 test('static public pages use escaped build-time publisher details and a blank support email', (t) => {
@@ -243,7 +263,11 @@ test('static public pages use escaped build-time publisher details and a blank s
     decorate({ ...configured, ...overrides });
     for (const [slug] of pages) assert.doesNotMatch(resource(slug), /mailto:|Published by|onerror=alert/);
     assert.doesNotMatch(resource('home'), /id="about"|Mintea is operated by/);
-    if (overrides.EXPO_NO_CLIENT_ENV_VARS) assert.doesNotMatch(resource('home'), /rel="canonical"|mintea\.example\.com/);
+    assert.ok(!resource('home').includes(warning));
+    if (overrides.EXPO_NO_CLIENT_ENV_VARS) {
+      assert.doesNotMatch(resource('home'), /rel="canonical"|mintea\.example\.com|to sign in/);
+      assert.match(resource('home'), /try the demo with sample data/);
+    }
     assert.match(resource('help'), /Forgot your password.*Known issues/s);
     assert.match(resource('delete-account'), /href="\/security\/delete-account"/);
   }
@@ -265,14 +289,14 @@ test('store web proof checks the publisher and blank email link on each final pu
     EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL: 'help+mintea@publisher.example.test',
     EXPO_PUBLIC_MINTEA_SITE_URL: 'https://budget.example.com/' };
   const webValues = [...Object.values(client), env.EXPO_PUBLIC_MINTEA_PUBLISHER_NAME,
-    env.EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL, env.EXPO_PUBLIC_MINTEA_SITE_URL];
+    env.EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL, env.EXPO_PUBLIC_MINTEA_SITE_URL, 'mintea-publisher-site-v1'];
   const writeEntry = (values) => writeFileSync(join(dist, entry), JSON.stringify(values));
   writeEntry(webValues);
   delete env.MINTEA_STORE_BUILD;
   delete env.EAS_BUILD_PROFILE;
   execFileSync(process.execPath, ['--experimental-strip-types', metadataInjector], { cwd, env });
 
-  const verifier = fileURLToPath(new URL('../scripts/check-client-export.mjs', import.meta.url));
+  const verifier = copyPublicVerifier(cwd, { ...env, EXPO_PUBLIC_MINTEA_SITE_URL: 'https://budget.example.com' });
   const check = (mode, extraEnv = {}) => spawnSync(process.execPath, ['--no-experimental-strip-types', verifier, mode, dist], {
     encoding: 'utf8', env: { ...env, ...extraEnv },
   });
@@ -303,6 +327,9 @@ test('store web proof checks the publisher and blank email link on each final pu
     const original = readFileSync(file, 'utf8');
     for (const broken of [
       original.replace('Société &amp; Fils', 'Previous Publisher'),
+      original.replace('</noscript>', '<section data-mintea-publisher-contact>Previous Publisher</section></noscript>'),
+      original.replace('</noscript>', '<p>Published by Previous Publisher</p></noscript>'),
+      original.replace('</noscript>', '<a href="mailto:previous@example.test">Old contact</a></noscript>'),
       original.replace('mailto:help%2Bmintea@publisher.example.test', 'mailto:help%2Bmintea@publisher.example.test?subject=Private'),
       original.replace('>help+mintea@publisher.example.test</a>', '>other@example.test</a>'),
       original.replace(/<noscript>[\s\S]*?<\/noscript>/g, '<!--$&-->'),

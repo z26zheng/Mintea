@@ -6,6 +6,7 @@ import { isValidIsoDate } from '../packages/core/src/domain/dates.ts';
 import { addBillDays } from '../packages/core/src/domain/recurring.ts';
 import * as desk from '../apps/mintea/lib/assistedBillDesk.ts';
 import { moveInlineRadio } from '../apps/mintea/lib/choiceKeyboard.ts';
+import { withRequestDeadline } from '../apps/mintea/lib/requestDeadline.ts';
 
 const source = (name) => readFileSync(new URL(`../apps/mintea/${name}`, import.meta.url), 'utf8');
 const now = Date.parse('2026-12-22T20:00:00Z');
@@ -80,6 +81,415 @@ function deskUi(name, { platform = 'web', width = 1024, fontScale = 1 } = {}) {
   return { screen, exports };
 }
 
+function deskWorkspace(t) {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const mounted = new Map();
+  const layouts = [];
+  const effects = [];
+  const calls = [];
+  const intervals = new Map();
+  const dismiss = t.mock.fn();
+  const document = Object.assign(new EventTarget(), { visibilityState: 'visible' });
+  let slots;
+  let cursor = 0;
+  let focused = true;
+  let auth = { staffId: 'test-staff', scope: {} };
+  let id = 0;
+  function memo(create, deps) {
+    const index = cursor++;
+    const prior = slots[index];
+    if (!prior || deps.some((value, i) => !Object.is(value, prior.deps[i]))) slots[index] = { value: create(), deps };
+    return slots[index].value;
+  }
+  function queueEffect(queue, effect, deps) {
+    const state = slots;
+    const index = cursor++;
+    const prior = state[index];
+    if (prior && deps.every((value, i) => Object.is(value, prior.deps[i]))) return;
+    queue.push(() => {
+      prior?.cleanup?.();
+      state[index] = { deps, cleanup: effect() };
+    });
+  }
+  const react = {
+    useCallback: (callback, deps) => memo(() => callback, deps),
+    useEffect: (effect, deps) => queueEffect(effects, effect, deps),
+    useLayoutEffect: (effect, deps) => queueEffect(layouts, effect, deps),
+    useState(initial) {
+      const state = slots;
+      const index = cursor++;
+      if (!(index in state)) state[index] = typeof initial === 'function' ? initial() : initial;
+      return [state[index], (value) => { state[index] = typeof value === 'function' ? value(state[index]) : value; }];
+    },
+    useRef(initial) {
+      const index = cursor++;
+      return slots[index] ??= { current: initial };
+    },
+  };
+  const client = { rpc: (name, input) => ({ abortSignal(signal) {
+    const result = Promise.withResolvers();
+    calls.push({ name, input, signal, finish: (data) => result.resolve({ data, error: null }),
+      reject: (code, status) => result.resolve({ error: { code }, status }) });
+    return result.promise;
+  } }) };
+  const navigation = { isFocused: () => focused };
+  const node = (type, props, key) => ({ type, props, key });
+  const modules = {
+    react, 'react/jsx-runtime': { jsx: node, jsxs: node },
+    'react-native': { Platform: { OS: 'web' }, ScrollView: 'ScrollView', Text: 'Text', View: 'View',
+      useWindowDimensions: () => ({ width: 390, fontScale: 1 }) },
+    'expo-router': { useIsFocused: () => focused, useNavigation: () => navigation },
+    'expo-crypto': { randomUUID: () => `request-${++id}` },
+    'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' }, '@mintea/core': { formatFullDate: (day) => day },
+    '../components/AssistedBillHistory': { AssistedBillOffer: 'AssistedBillOffer' },
+    '../components/budget/BudgetDialog': { BudgetDialog: 'BudgetDialog' },
+    '../components/DialogFocusReturn': { DialogFocusReturn: 'DialogFocusReturn' },
+    '../components/RequireAuth': { RequireAuth: 'RequireAuth' },
+    '../components/serviceDesk/DeskRequestDialog': { DeskRequestDialog: 'DeskRequestDialog' },
+    '../components/ui': { Button: 'Button', Card: 'Card', ErrorNotice: 'ErrorNotice', IconButton: 'IconButton', Loading: 'Loading' },
+    '../lib/auth': { useAuth() {
+      const current = auth;
+      return { client, isCurrentSession: () => auth === current, queryViewer: current.staffId, mfaStatus: 'ready',
+        session: { user: { id: current.staffId } }, sessionScope: current.scope };
+    } },
+    '../lib/assistedBillDesk': desk, '../lib/requestDeadline': { withRequestDeadline },
+    '../lib/useDismiss': { useDismiss: () => dismiss }, '../lib/deviceLock': { useDeviceLock: () => undefined }, '../lib/deviceLockState': {},
+  };
+  const { outputText } = ts.transpileModule(source('app/service-desk.tsx'), {
+    compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
+  });
+  const Route = new Function('require', 'exports', 'Date', 'document', 'setInterval', 'clearInterval', `${outputText}
+return ServiceDesk;`)(
+    (module) => { assert.ok(Object.hasOwn(modules, module), module); return modules[module]; }, {},
+    class extends Date { static now() { return now; } }, document,
+    (callback, duration) => { intervals.set(duration, callback); return duration; }, (interval) => intervals.delete(interval),
+  );
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  function unmount(component, instance) {
+    for (const slot of instance.slots) slot?.cleanup?.();
+    mounted.delete(component);
+  }
+  t.after(() => { for (const [component, instance] of mounted) unmount(component, instance); });
+
+  function screen() {
+    const seen = new Set();
+    const elements = [];
+    const texts = [];
+    function visit(element, parent) {
+      if (Array.isArray(element)) return element.forEach((child) => visit(child, parent));
+      if (typeof element === 'string' || typeof element === 'number') { texts.push(element); return; }
+      if (!element?.props) return;
+      if (typeof element.type === 'function') {
+        const previous = mounted.get(element.type);
+        // Match the route key and parent mount so a route or visibility change
+        // runs cleanup and cannot reuse the previous workspace's hook state.
+        const same = previous && previous.key === element.key && previous.parent === parent;
+        if (previous && !same) unmount(element.type, previous);
+        const instance = same ? previous : { key: element.key, parent, slots: [] };
+        mounted.set(element.type, instance);
+        seen.add(element.type);
+        slots = instance.slots;
+        cursor = 0;
+        return visit(element.type(element.props), instance);
+      }
+      elements.push(element);
+      visit(element.props.children, parent);
+    }
+    visit(Route());
+    for (const [component, instance] of mounted) {
+      if (!seen.has(component)) unmount(component, instance);
+    }
+    for (const effect of [...layouts.splice(0), ...effects.splice(0)]) effect();
+    return {
+      text: texts.join(' '),
+      get: (type, label) => elements.find((element) => element.type === type &&
+        (label === undefined || element.props.label === label))?.props,
+    };
+  }
+  return { screen, calls, dismiss, poll: () => intervals.get(15_000)(), settle,
+    async timeout() { t.mock.timers.tick(15_000); await settle(); },
+    leave() { focused = false; return screen(); },
+    reopen() { focused = true; return screen(); },
+    show(visible) {
+      document.visibilityState = visible ? 'visible' : 'hidden';
+      document.dispatchEvent(new Event('visibilitychange'));
+      return screen();
+    },
+    signIn(staffId = auth.staffId) { auth = { staffId, scope: {} }; return screen(); },
+  };
+}
+
+const queued = { ...item, created_at: '2026-12-22T19:00:00Z', status: 'queued', assigned_until: null };
+const availableDesk = { ...snapshot, queue: [queued], assigned: [] };
+
+test('the desk stops checking on deadline and ignores a late reply without polling over an in-flight read', async (t) => {
+  const view = deskWorkspace(t);
+  assert.equal(view.screen().get('Loading').label, 'Checking verified staff access…');
+  const [stalled] = view.calls;
+  view.poll();
+  view.poll();
+  assert.equal(view.calls.length, 1);
+  assert.equal(stalled.signal.aborted, false);
+  await view.timeout();
+  assert.equal(stalled.signal.aborted, true);
+  const unavailable = view.screen();
+  assert.match(unavailable.get('ErrorNotice').message, /Checking staff access took too long/);
+  assert.equal(unavailable.get('Loading'), undefined);
+  unavailable.get('ErrorNotice').onRetry();
+  view.calls.at(-1).finish(availableDesk);
+  await view.settle();
+  assert.match(view.screen().text, /Example ISP/);
+  view.poll();
+  await view.timeout();
+  assert.doesNotMatch(view.screen().text, /Example ISP/);
+  stalled.finish(availableDesk);
+  await view.settle();
+  assert.doesNotMatch(view.screen().text, /Example ISP/);
+});
+
+test('a stalled case write allows closing and can replay only its checked request ID and payload', async (t) => {
+  const view = deskWorkspace(t);
+  view.screen();
+  view.calls[0].finish(availableDesk);
+  await view.settle();
+  const claim = view.screen().get('Button', 'Claim request').onPress;
+  view.poll();
+  const superseded = view.calls.at(-1);
+  claim();
+  const original = view.calls.at(-1);
+  assert.equal(superseded.signal.aborted, true);
+  assert.equal(original.name, 'assisted_bill_staff_case');
+  await view.settle();
+  assert.equal(view.screen().get('ErrorNotice'), undefined);
+  assert.equal(view.screen().get('IconButton', 'Close service desk').disabled, true);
+  await view.timeout();
+  assert.equal(original.signal.aborted, true);
+  const uncertain = view.screen();
+  assert.match(uncertain.text, /Could not confirm the request update/);
+  assert.doesNotMatch(uncertain.text, /Example ISP|assigned to you/i);
+  assert.equal(uncertain.get('IconButton', 'Close service desk').disabled, false);
+  assert.equal(uncertain.get('Button', 'Retry same action'), undefined);
+  claim();
+  assert.equal(view.calls.filter(({ name }) => name === original.name).length, 1);
+  view.calls.at(-1).finish(availableDesk);
+  await view.settle();
+  assert.equal(view.screen().get('Button', 'Claim request').disabled, true);
+  view.screen().get('Button', 'Retry same action').onPress();
+  const retry = view.calls.at(-1);
+  assert.equal(retry.name, original.name);
+  assert.deepEqual(retry.input, original.input);
+  retry.finish(queued.id);
+  await view.settle();
+  view.calls.at(-1).finish({ ...snapshot, assigned: [{ ...item, revision: queued.revision + 1 }] });
+  await view.settle();
+  original.finish(queued.id);
+  await view.settle();
+  assert.match(view.screen().text, /Request assigned to you/);
+  assert.equal(view.screen().get('Button', 'Retry same action'), undefined);
+});
+
+test('staff can review a delayed offer and continue without replaying it', async (t) => {
+  const view = deskWorkspace(t);
+  const available = { ...snapshot, assigned: [{ ...item, contacted: true, created_at: queued.created_at }] };
+  view.screen();
+  view.calls[0].finish(available);
+  await view.settle();
+  const offer = { monthly_cents: 3500, expires_on: '2026-12-24' };
+  view.screen().get('Button', 'Enter offer').onPress();
+  view.screen().get('DeskRequestDialog').save({ action: 'quote', result: offer });
+  view.calls.at(-1).reject('');
+  await view.settle();
+  assert.equal(view.screen().get('AssistedBillOffer'), undefined);
+  view.calls.at(-1).finish(available);
+  await view.settle();
+  const review = view.screen();
+  assert.match(review.text, /Publish verified offer/);
+  assert.deepEqual(review.get('AssistedBillOffer').quote, { type: 'quote', ...offer });
+  assert.equal(review.get('AssistedBillOffer').currency, 'CAD');
+  const oldRetry = review.get('Button', 'Retry same action').onPress;
+  review.get('Button', 'Continue without retrying').onPress();
+  assert.equal(view.calls.at(-1).name, 'assisted_bill_staff_queue');
+  view.calls.at(-1).finish(available);
+  await view.settle();
+  oldRetry();
+  assert.equal(view.calls.filter(({ name }) => name === 'assisted_bill_staff_case').length, 1);
+  assert.match(view.screen().text, /No retry sent/);
+  assert.equal(view.screen().get('Button', 'End shift').disabled, false);
+  assert.equal(view.screen().get('AssistedBillOffer'), undefined);
+});
+
+test('an absent case does not confirm publication or permit replay', async (t) => {
+  const view = deskWorkspace(t);
+  view.screen();
+  view.calls[0].finish({ ...snapshot, assigned: [{ ...item, contacted: true }] });
+  await view.settle();
+  view.screen().get('Button', 'Enter offer').onPress();
+  const submission = view.screen().get('DeskRequestDialog').save;
+  submission({ action: 'quote', result: { monthly_cents: 3500 } });
+  view.calls.at(-1).reject('');
+  await view.settle();
+  assert.match(view.screen().text, /Could not confirm the request update/);
+  view.calls.at(-1).finish({ ...snapshot, assigned: [] });
+  await view.settle();
+  assert.match(view.screen().text, /This request changed or is no longer available/);
+  assert.doesNotMatch(view.screen().text, /Result published/);
+  assert.equal(view.screen().get('Button', 'Retry same action'), undefined);
+  submission({ action: 'quote', result: { monthly_cents: 3500 } });
+  assert.equal(view.calls.filter(({ name }) => name === 'assisted_bill_staff_case').length, 1);
+});
+
+const quoteReadyDesk = { ...snapshot, assigned: [{ ...item, contacted: true, created_at: queued.created_at }] };
+
+async function dispatchOffer(view) {
+  if (!view.screen().get('Button', 'Enter offer')) {
+    view.calls.at(-1).finish(quoteReadyDesk);
+    await view.settle();
+  }
+  view.screen().get('Button', 'Enter offer').onPress();
+  const save = view.screen().get('DeskRequestDialog').save;
+  save({ action: 'quote', result: { monthly_cents: 3500, expires_on: '2026-12-24' } });
+  return { write: view.calls.at(-1), save };
+}
+
+test('returning to the desk checks an interrupted publication before presenting an exact replay', async (t) => {
+  const view = deskWorkspace(t);
+  const { write, save } = await dispatchOffer(view);
+  assert.equal(write.name, 'assisted_bill_staff_case');
+  assert.equal(view.show(false).text, '');
+  assert.equal(write.signal.aborted, true);
+  const returned = view.show(true);
+  const check = view.calls.at(-1);
+  assert.equal(check.name, 'assisted_bill_staff_queue');
+  assert.match(returned.text, /Could not confirm the request update/);
+  assert.doesNotMatch(returned.text, /Example ISP|MT-SYNTHETIC|Result published/);
+  assert.equal(returned.get('AssistedBillOffer'), undefined);
+  assert.equal(returned.get('Button', 'Retry same action'), undefined);
+
+  // The old transport ignores abort and delivers its successful reply after remount.
+  write.finish(item.id);
+  save({ action: 'quote', result: { monthly_cents: 4400, expires_on: '2026-12-24' } });
+  await view.settle();
+  assert.equal(view.calls.at(-1), check);
+  assert.doesNotMatch(view.screen().text, /Result published/);
+
+  check.finish(quoteReadyDesk);
+  await view.settle();
+  const reviewed = view.screen();
+  assert.equal(reviewed.get('AssistedBillOffer').quote.monthly_cents, 3500);
+  reviewed.get('Button', 'Retry same action').onPress();
+  const retry = view.calls.at(-1);
+  assert.equal(retry.name, write.name);
+  assert.deepEqual(retry.input, write.input);
+  reviewed.get('Button', 'Retry same action').onPress();
+  assert.equal(view.calls.filter(({ name }) => name === write.name).length, 2);
+  retry.finish(item.id);
+  await view.settle();
+  view.calls.at(-1).finish({ ...snapshot, assigned: [] });
+  await view.settle();
+  assert.match(view.screen().text, /Result published for the owner/);
+  assert.equal(view.screen().get('AssistedBillOffer'), undefined);
+});
+
+test('a reopened desk drops the old offer when the assignment revision changes', async (t) => {
+  const view = deskWorkspace(t);
+  const { write } = await dispatchOffer(view);
+  view.leave();
+  assert.equal(write.signal.aborted, true);
+  view.reopen();
+  view.calls.at(-1).finish({ ...quoteReadyDesk, assigned: [{ ...quoteReadyDesk.assigned[0], revision: item.revision + 1 }] });
+  await view.settle();
+  const updated = view.screen();
+  assert.match(updated.text, /This request changed or is no longer available/);
+  assert.equal(updated.get('AssistedBillOffer'), undefined);
+  assert.equal(updated.get('Button', 'Retry same action'), undefined);
+  assert.equal(updated.get('Button', 'Enter offer').disabled, false);
+  assert.equal(view.calls.filter(({ name }) => name === write.name).length, 1);
+});
+
+test('an explicit access denial discards an interrupted offer even if staff access later returns', async (t) => {
+  const view = deskWorkspace(t);
+  const { write } = await dispatchOffer(view);
+  view.show(false);
+  view.show(true);
+  view.calls.at(-1).reject('42501');
+  await view.settle();
+  const denied = view.screen();
+  assert.match(denied.get('ErrorNotice').message, /Staff access requires a verified authenticator session/);
+  assert.doesNotMatch(denied.text, /Could not confirm the request update|Example ISP|MT-SYNTHETIC/);
+  assert.equal(denied.get('AssistedBillOffer'), undefined);
+
+  denied.get('ErrorNotice').onRetry();
+  view.calls.at(-1).finish(quoteReadyDesk);
+  await view.settle();
+  const restored = view.screen();
+  assert.equal(restored.get('Button', 'Enter offer').disabled, false);
+  assert.equal(restored.get('Button', 'Retry same action'), undefined);
+  assert.equal(view.calls.filter(({ name }) => name === write.name).length, 1);
+});
+
+test('neither a new login for the same staff member nor another staff member receives an interrupted offer', async (t) => {
+  const view = deskWorkspace(t);
+  for (const replacement of [undefined, 'other-staff']) {
+    const { write } = await dispatchOffer(view);
+    view.signIn(replacement);
+    assert.equal(write.signal.aborted, true);
+    const returned = view.screen();
+    assert.doesNotMatch(returned.text, /Could not confirm the request update|Example ISP/);
+    assert.equal(returned.get('AssistedBillOffer'), undefined);
+    const fresh = view.calls.at(-1);
+    write.finish(item.id);
+    fresh.finish(quoteReadyDesk);
+    await view.settle();
+    const verified = view.screen();
+    assert.doesNotMatch(verified.text, /Result published|Could not confirm the request update/);
+    assert.equal(verified.get('Button', 'Retry same action'), undefined);
+    assert.equal(verified.get('AssistedBillOffer'), undefined);
+    assert.equal(verified.get('Button', 'Enter offer').disabled, false);
+  }
+});
+
+test('an unconfirmed shift reads the live sign-in state before offering shift actions again', async (t) => {
+  const view = deskWorkspace(t);
+  view.screen();
+  view.calls[0].finish(snapshot);
+  await view.settle();
+  view.screen().get('Button', 'End shift').onPress();
+  const shift = view.calls.at(-1);
+  assert.equal(shift.name, 'assisted_bill_staff_shift');
+  await view.timeout();
+  assert.equal(shift.signal.aborted, true);
+  assert.match(view.screen().text, /Could not confirm the shift change/);
+  assert.equal(view.screen().get('Button', 'Start shift'), undefined);
+  assert.equal(view.screen().get('IconButton', 'Close service desk').disabled, false);
+  view.calls.at(-1).finish({ ...snapshot, available_until: null, assigned: [] });
+  await view.settle();
+  assert.match(view.screen().text, /This sign-in is off duty/);
+  assert.equal(view.screen().get('Button', 'Start shift').disabled, false);
+  assert.equal(view.calls.filter(({ name }) => name === shift.name).length, 1);
+});
+
+test('contact permission lookup times out, and leaving discards an in-flight reply', async (t) => {
+  const view = deskWorkspace(t);
+  view.screen();
+  view.calls[0].finish(snapshot);
+  await view.settle();
+  view.screen().get('Button', 'Check contact permission').onPress();
+  const first = view.screen().get('DeskRequestDialog').verify();
+  await view.timeout();
+  assert.equal(await first, undefined);
+  assert.match(view.screen().get('DeskRequestDialog').error, /Checking contact permission took too long/);
+  assert.equal(view.screen().get('DeskRequestDialog').busy, false);
+  view.calls.at(-1).finish(snapshot);
+  await view.settle();
+  const second = view.screen().get('DeskRequestDialog').verify();
+  const verification = view.calls.at(-1);
+  view.leave();
+  assert.equal(verification.signal.aborted, true);
+  verification.finish(check);
+  assert.equal(await second, undefined);
+  assert.equal(view.calls.at(-1), verification);
+});
+
 test('contact permission is exact and expires on the earliest scope deadline', () => {
   assert.equal(desk.deskCanContact(check, item, snapshot, now), true);
   assert.equal(desk.deskCanContact(check, item, snapshot, now + 5 * 60_000), false);
@@ -123,6 +533,34 @@ test('quote payload accepts bounded all-in terms and rejects incomplete, inconsi
     { intro: '', introMonths: '3' }, { commitment: '12.5' }, { commitment: '37' }, { expiry: '2099-01-01' },
     { renewal: 'ends', commitment: '2' }, { monthly: '30,000' }, { service: '' },
   ]) assert.equal(exports.readDeskQuote({ ...quoteInput, ...invalid }, review), null, JSON.stringify(invalid));
+});
+
+test('a negotiation offer can be entered only after recorded contact on the assignment', () => {
+  const calls = [];
+  const { screen } = deskUi('DeskRequestDialog');
+  const props = { task: 'quote', item, snapshot, now, busy: false, error: '', close: empty, save: (command) => calls.push(command) };
+  const beforeContact = screen(props);
+  assert.match(beforeContact.text, /Record actual provider contact for this assignment/);
+  assert.equal(beforeContact.get('DeskQuoteForm'), undefined);
+  const afterContact = screen({ ...props, item: { ...item, contacted: true } });
+  const { exports } = deskUi('DeskQuoteForm');
+  const quote = exports.readDeskQuote(quoteInput, '2026-12-22');
+  afterContact.get('DeskQuoteForm').publish(quote);
+  assert.deepEqual(calls, [{ action: 'quote', result: quote }]);
+  assert.equal(desk.deskError('PT409'), desk.quoteContactRequired);
+});
+
+test('changing a shift distinguishes a stale sign-in from a changed case', async () => {
+  const signal = new AbortController().signal;
+  const client = { rpc: (name, args) => {
+    assert.equal(name, 'assisted_bill_staff_shift');
+    assert.deepEqual(args, { p_on_duty: false });
+    return { abortSignal: (requestSignal) => {
+      assert.equal(requestSignal, signal);
+      return { error: { code: '40001' } };
+    } };
+  } };
+  await assert.rejects(desk.setBillDeskShift(client, false, signal), /This sign-in no longer owns the shift/);
 });
 
 test('owner handoff and staff contact remain explicit actions and unsupported outcomes use structured reasons', () => {

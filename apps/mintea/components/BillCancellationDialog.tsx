@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { Platform, Pressable, Text, View, useWindowDimensions } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { isValidIsoDate, type VisibleBill } from '@mintea/core';
+import { formatFullDate, isValidIsoDate, type VisibleBill } from '@mintea/core';
 import { moveInlineRadio } from '../lib/choiceKeyboard';
 import { useTheme } from '../lib/theme';
 import { BillDateInput } from './BillDateInput';
@@ -30,7 +30,10 @@ export function CancellationChannelInstructions({ channel }: { channel: Cancella
   );
 }
 
-export function BillCancellationDialog({ bill, today, visible, busy, stale, error, confirmedDate, request, onGetHelp, onClose, onReload, onRecord }: {
+export function BillCancellationDialog({
+  bill, today, visible, busy, stale, error, confirmedDate, recordedDate, checkedAgainst, showSummary = true, recovery, request,
+  onGetHelp, onClose, onReload, onRecord, onCheckStatus, onReviewAgain, onReviewFinalCharge,
+}: {
   bill: VisibleBill;
   today: string;
   visible: boolean;
@@ -38,11 +41,18 @@ export function BillCancellationDialog({ bill, today, visible, busy, stale, erro
   stale?: boolean;
   error?: string;
   confirmedDate?: string | undefined;
+  recordedDate?: string | undefined;
+  checkedAgainst?: string | undefined;
+  showSummary?: boolean;
+  recovery?: 'unconfirmed' | 'checking' | 'unavailable' | 'check-failed' | 'missing' | undefined;
   request?: ReactNode;
   onGetHelp?: () => void;
   onClose: () => void;
   onReload?: () => void;
   onRecord: (date: string) => void;
+  onCheckStatus?: (() => void) | undefined;
+  onReviewAgain?: (() => void) | undefined;
+  onReviewFinalCharge?: (() => void) | undefined;
 }) {
   const { colors } = useTheme();
   const { width, fontScale } = useWindowDimensions();
@@ -59,11 +69,13 @@ export function BillCancellationDialog({ bill, today, visible, busy, stale, erro
   const confirmationKey = JSON.stringify([bill.id, bill.plan?.updated_at, bill.payeeKey, channel, date]);
   const confirmed = confirmation === confirmationKey;
   const canRecord = valid && confirmed && !stale && !busy;
+  const checking = recovery === 'checking';
 
   return (
-    <BillDialog title={recording ? 'Record cancellation' : 'Cancellation options'} onClose={onClose} visible={visible} busy={busy}>
-      <BillSheetSummary name={bill.name} amountCents={bill.plan?.amount_cents ?? bill.estimatedAmountCents}
-        currency={bill.currency} cadence={bill.cadence} nextDue={bill.nextTrackedDue} />
+    <BillDialog title={recordedDate ? 'Cancellation recorded' : recovery ? 'Check cancellation status' : recording ? 'Record cancellation' : 'Cancellation options'}
+      onClose={onClose} visible={visible} busy={busy || checking} focusKey={recordedDate ?? recovery}>
+      {showSummary ? <BillSheetSummary name={bill.name} amountCents={bill.plan?.amount_cents ?? bill.estimatedAmountCents}
+        currency={bill.currency} cadence={bill.cadence} nextDue={bill.nextTrackedDue} /> : null}
       {stale ? (
         <View className="items-start gap-2">
           <ErrorNotice message={onReload ? 'The subscription changed. Check the latest schedule before recording the date.'
@@ -71,7 +83,38 @@ export function BillCancellationDialog({ bill, today, visible, busy, stale, erro
           {onReload ? <Button label="Check latest schedule" variant="secondary" onPress={() => { setConfirmation(null); onReload(); }} /> : null}
         </View>
       ) : null}
-      {recording ? (
+      {recordedDate ? (
+        <>
+          <Text className={detail}>
+            Your Mintea schedule shows a cancellation date of {formatFullDate(recordedDate)}. If the provider confirmed a final charge due on or after that date,
+            you can review and save it as a one-time bill. Check Bills first if you already track that charge.
+          </Text>
+          {checkedAgainst && checkedAgainst !== recordedDate ? (
+            <Text className={detail}>You entered {formatFullDate(checkedAgainst)}. Check the date on the schedule against the provider’s confirmation.</Text>
+          ) : null}
+          {error ? <ErrorNotice message={error} /> : null}
+          <View className={actionRow}>
+            {onReviewFinalCharge ? (
+              <Button label="Review final charge" className={actionWidth} disabled={busy} onPress={onReviewFinalCharge} />
+            ) : null}
+            <Button label="Done" className={actionWidth} variant="secondary" disabled={busy} onPress={onClose} />
+          </View>
+        </>
+      ) : recovery ? (
+        <>
+          <Text accessibilityLiveRegion="polite" className={detail}>{busy ? 'Saving the cancellation date…'
+            : checking ? 'Checking the current schedule…'
+              : recovery === 'missing' ? 'The current schedule has no cancellation date. Review the provider’s confirmation before recording it again.'
+                : recovery === 'unavailable' ? 'This subscription is unavailable. Check again or close this dialog to review Bills.'
+                  : recovery === 'check-failed' ? 'Could not check the current schedule. Try checking again.'
+                    : 'The cancellation date is unconfirmed. Check the current schedule to see whether it has a recorded date.'}</Text>
+          <View className={actionRow}>
+            {onCheckStatus ? <Button label="Check cancellation status" className={actionWidth} loading={checking} disabled={busy || checking}
+              variant={onReviewAgain ? 'secondary' : 'primary'} onPress={onCheckStatus} /> : null}
+            {onReviewAgain ? <Button label="Review cancellation again" className={actionWidth} disabled={busy || checking} onPress={onReviewAgain} /> : null}
+          </View>
+        </>
+      ) : recording ? (
         <>
           <BillDateInput label="Effective cancellation date" value={date} onChange={(next) => {
             if (next !== date) setConfirmation(null);

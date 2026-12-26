@@ -138,6 +138,38 @@ test('checks only scoped bank and card postings and pairs exact occurrences inde
 
 const unavailable = /Could not check for matching transactions in other accounts/;
 
+test('compares masked Bridge references and preserves occurrence counts without matching different short references', async () => {
+  const masked = 'Cedar Utility AUTOPAY ••••';
+  const ref = '١٢٣-٤٥٦-٧٨٩';
+  const rows = [
+    { line: 15, date, amountCents: -4317, description: masked },
+    { line: 3, date, amountCents: -4317, description: masked },
+    { line: 21, date, amountCents: -4317, description: masked },
+    { line: 5, date, amountCents: -4317, description: 'Cedar Utility AUTOPAY 123456' },
+    { line: 6, date, amountCents: -4317, description: 'Cedar Utility AUTOPAY 4821' },
+    { line: 7, date, amountCents: -4317, description: 'Cedar Utility AUTOPAY 6821' },
+    { line: 8, date: '2026-12-16', amountCents: -4317, description: 'Different transaction' },
+  ];
+  const { client, queries } = fixture([
+    entry(101, linkedCard, { original_description: 'Cedar Utility\u200BAUTOPAY 12345678' }),
+    entry(102, linkedCard, { original_description: `CEDAR UTILITY AUTOPAY ${ref}` }),
+    entry(103, linkedCard, { original_description: 'Cedar Utility AUTOPAY 123457' }),
+    entry(104, linkedCard, { original_description: 'Cedar Utility AUTOPAY 4821' }),
+    entry(105, manualBank, { description: masked, original_description: 'A different payee 12345678' }),
+    entry(106, manualBank, { description: 'Cedar Utility AUTOPAY 98765432', original_description: null }),
+    entry(107, manualBank, { original_description: 'Cedar Utility AUTOPAY 5821' }),
+    entry(108, manualBank, { original_description: 'Cedar Utility AUTOPAY 98765432', amount_cents: '4317' }),
+    entry(109, manualBank, { original_description: 'Cedar Utility AUTOPAY 98765432', date: '2026-12-15' }),
+  ]);
+  assert.deepEqual(await fetchSimplefinDestinationMatches(client, { ...input, rows }), [
+    { accountId: cardId, lines: [3, 6, 15] }, { accountId: bankId, lines: [3] },
+  ]);
+  for (const { params, init } of queries) {
+    assert.equal(init.body, undefined);
+    assert.doesNotMatch(decodeURIComponent(params.toString()), /Cedar|12345678|98765432|١٢٣|4821|6821|••••/i);
+  }
+});
+
 test('skips other import formats and rejects an unverified reader, profile or destination before a ledger read', async () => {
   const unused = fixture([], { getUser: () => assert.fail('Auth should not run for a non-SimpleFIN file') });
   for (const format of ['camt', 'ofx', 'qfx']) {

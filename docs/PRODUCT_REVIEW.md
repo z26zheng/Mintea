@@ -1,6 +1,6 @@
 # Product, bug and design review
 
-December 25, 2026 · Baseline [f19c439](https://github.com/z26zheng/Mintea/commit/f19c439) · [Delivery plan](PRODUCT_ROADMAP.md)
+December 26, 2026 · Baseline [f19c439](https://github.com/z26zheng/Mintea/commit/f19c439) · [Delivery plan](PRODUCT_ROADMAP.md)
 
 ## Scope and method
 
@@ -14,6 +14,234 @@ Unless stated otherwise, these results came from synthetic fixtures in a local
 development environment. Hosted release checks remain separate.
 
 ### Current release candidate
+
+On December 26 the populated upgrade at `663448b1` applied 257 migrations
+through `20261226013500`. Seven accounts, 303 transactions and 2,708
+balance observations kept their identifiers and totals between migrations
+209 and 257. All 61 local API scenarios and the 29 checks in the
+[ledger script](../scripts/test-local-ledger.mjs) passed. The copied CSV
+scenario used the existing synthetic sample after its path was corrected.
+
+A PGlite test reproduced the risk of merging a Sandbox account with
+one in Production. After the fix, PostgreSQL 17 and PostgREST 16
+confirmed that only the connection owner could see the saved
+environment. The new reader preserved the old reader’s account
+access. Review and confirmation both rejected a mixed pair. The source,
+its posted charge and the connection stayed unchanged. A fresh review
+with matching environments succeeded. This used fictional connections.
+
+An earlier populated upgrade at `35ef407c` applied all 256
+migrations through `20261226011000`. The rehearsal preserved the identifiers
+and balances for 7 accounts, 303 transactions and 2,708 dated observations
+between migrations 209 and 256. All 61 API scenarios and the PostgreSQL
+and PostgREST ledger checks passed. Authentication, storage and providers
+used local substitutes.
+
+- The first rehearsal caught a missing restrictive MFA policy on the
+  private final-charge receipts. The table already denied direct API
+  access. The corrected run verified the policy and rejected a stale
+  cancellation. An interrupted receipt insert rolled back the bill.
+  Replaying a completed request recovered the original charge.
+- The [Sandbox savings queue](AUTOMATED_SAVINGS.md) returned 125 cases
+  in pages of 50, 50 and 25. The old API still returned its first 50.
+  A change that preserved the count invalidated the original cursor.
+  Only the service role could read the queue.
+- A historical CSV test needed the account visibility returned by the
+  current review. With that input, the test exercised the same assertions.
+
+An earlier run passed 27 ledger checks. A linked card’s Wallet payment and refund each matched a later
+bank posting. Two sessions confirmed the same extra entry. One hide
+succeeded and both sessions could check the same Undo result. Changing
+sharing while a confirmation or Undo waited for the account lock
+blocked the stale request. The purchase-only API returned no credit
+rows to an older client.
+
+At `c5b637fd`, WebKit at 320 pixels showed the original transaction and
+clearing dates from a fictional Apple Card statement. A reversed sign
+failed locally. Only explicit approval added three private rows. The
+balance stayed unchanged and a repeated file added nothing. In Credit
+center, an older time-zone response could not replace the verified day.
+The draft survived the tab return without changing saved history.
+Bank recovery checks covered the owner and a Family member at 320 and
+390 pixels. A simulated SimpleFIN account rename on another client
+stopped the import until the owner reviewed it again.
+
+At `1448b110`, local Release builds on the iPhone simulator and Android
+API 36 emulator switched between two fictional households. The second
+household survived a cold restart. After sign-out both apps restarted
+at sign-in. The generated app labels read **Mintea**.
+
+The same fictional receipt opened through Photos on iOS and the file
+picker on Android. Both readers found $3.49, $4.75 and $2.25, leaving
+$0.83 on the $11.32 purchase. The local fixture stored the receipt
+metadata, then returned an HTTP 503. Retrying kept one active attachment
+and the original amount. All three items appeared in each unsaved split
+draft. Eleven Android image and PDF tests also passed in a test host
+without Internet permission. [Details](ANDROID_RECEIPTS.md)
+
+At `1448b110`, eleven local WebKit journeys covered the main profile
+entry, Overview, small-phone statement import, localized amounts, transfer
+receipts, bill workflows and a simulated second bank connection. Both manual
+and linked statement imports posted one approved line and left the
+balance unchanged. Profile returned to the right person across tabs.
+
+- A delayed SimpleFIN destination save previously lost the reviewed
+  statement when the new account appeared in a background refresh. The
+  revised flow checked the saved account once and kept the review open.
+  Another client’s rename still required a new review. Leaving the
+  browser window cleared the bank preview.
+- A lost transfer receipt reply triggered a read-only check. The ledger,
+  goals and balances stayed unchanged. Staff recovered a delayed case
+  action using a fresh queue check and the original request ID.
+
+The Apple Card file review addressed two risks in generic mapping.
+A positive purchase could look like income and an optional purchaser
+column had no role in duplicate matching. The dedicated file review
+now checks signs and discards that column before preparing rows. Tests
+cover a private card becoming shared and a repeated request against
+manual and linked destinations.
+
+Two regression cases failed before the fixes. A seven-column CAD file
+now stays in the generic CSV mapper. A linked purchase posted one day
+after its clearing date is now offered for review. One posting accounts
+for one occurrence, even when the file repeats the amount. The local
+PostgREST test recovered a lost reply with only the intended refund
+and payment added to the private card. [Supported exports](roadmap/P8-connectivity.md#apple-card-monthly-csv)
+
+At `0d071aef`, 32 local WebKit checks covered the public home, help,
+privacy and deletion pages in both personal and publisher builds. We
+checked 320, 390 and 1,440-pixel widths and loaded the pages at 390
+pixels with JavaScript disabled. The publisher build showed its configured
+name and one support link on each page. The personal build kept the
+product name and public links without publisher details.
+
+In the compact menu, Escape returned focus to **Menu**. Choosing a
+section moved focus to that section. After a provider confirmation
+near midnight in Kiritimati, a fresh read returned the chosen local
+date and one new revision. The tracked bill stayed unchanged.
+
+At `594b6e55`, the December 25 PostgreSQL 17 and PostgREST rehearsal
+upgraded from 19 historical migrations to 251 and reached contract
+`20261225213500`. The populated fixture retained seven accounts, 303
+transactions and 2,708 balance observations across the final upgrades.
+All 61 API scenarios and 25 ledger checks passed. The release probe
+rejected 11 changes to Activity search, 26 to statement imports, 86 to
+purchase move recovery and 27 to concierge and savings consent checks.
+The first bank check expected a redirect from a legacy iOS build. With
+that expectation corrected, all 21 authenticated checks passed against
+a simulated provider. Only an opted-in iOS build with a matching return
+address received a redirect.
+
+- The owner recorded an accepted offer using either side of midnight UTC
+  in Los Angeles and Kiritimati. A Family member and an unrelated reader
+  could neither read nor resolve it. After a lost response, the legacy
+  and current clients recovered one receipt and the tracked schedule
+  stayed unchanged.
+
+- Two sessions chose a destination from the same list. One received a
+  review and the other had to refresh. A delayed choice left the winner
+  intact. A lost reply could be checked without moving the entry again.
+- SimpleFIN compared the selected lines with posted activity in the
+  reader’s other accounts. The API checks covered repeated charges,
+  individual account counts and other readers’ access.
+- A savings review and a funding verification each expired while the
+  database was waiting for a row. Neither created a schedule or event.
+  A fresh review worked and an exact retry returned the same receipt.
+
+At `dc774ba7`, WebKit found both composed and decomposed accents in
+the signed-in household. A saved search retained literal punctuation
+after reopening and excluded wildcard lookalikes.
+
+Local WebKit checks at `d5f3ddea` used the 249-migration schema.
+
+- At 320 and 390 pixels, four Overview controls fit in one row with
+  44-pixel targets. At 390 pixels the single **Bills** shortcut opened
+  **Due soon** directly. **Close** on desktop and browser Back on a narrow
+  dark display restored focus to the selected account.
+- A lost move reply recovered the purchase under its intended account
+  after one write. In a separate case, renaming the destination disabled
+  retry, and checking the move retired the original request. The server
+  rejected its delayed arrival.
+- Banks checked SimpleFIN access without requesting a preview or making
+  an import. CAD setup started with no account type and an empty opening
+  balance. Canceling discarded the preview without a write. A separate
+  destination rename required fresh review. Explicit confirmation
+  imported one charge and left the original entry and balance unchanged.
+- A detected renewal counted in its posting month and was removed
+  without a ledger or provider change. Two eligible debits remained
+  reviewable without recording a match. The first differing-price case
+  timed out waiting for **Posted subscription spending**. A fresh,
+  independent rerun matched only the exact renewal and removed it
+  without a ledger or provider change.
+- Canceling a held sign-in cleared the password and restored focus.
+  Another held request timed out after 20 seconds. A replacement sign-in
+  completed before the old reply. In two tabs, only the fresh login
+  submitted after release of the lock.
+- At 844 × 390 with 100% and 200% text, both transaction pickers reached
+  the last result, restored focus and left the ledger unchanged until
+  **Record**. Free U.S. credit report help opened from Search and while
+  signed out.
+
+Local Release builds at `f643d794` passed cancellation, switching between
+fictional households, sign-out and cold restarts on the iOS simulator
+and Android API 36 emulator. Eleven Android receipt instrumentation tests
+passed in a host without Internet permission. Five covered image
+recognition and recovery, and six covered PDF previews. In a separate
+Android flow, an explicit retry after a simulated HTTP 503 retained one
+active receipt using a local storage metadata adapter. The automation
+continued from the split draft and verified three item prices, $3.49,
+$4.75 and $2.25. The split was left unsaved.
+[Mobile verification](IOS_ANDROID_PLAN.md#current-state)
+
+The local runs used fictional records and simulated providers. Hosted
+rollout, live bank and service checks, physical devices and store signing
+remain open.
+
+**Hosted release remains blocked.** The latest recorded read-only
+production check at `58b5574c` returned HTTP 404 for the release RPC
+and four Edge routes. Eleven other routes responded without the required
+release revision. No deployment took place.
+[Hosted checks](RELEASE.md#rehearsal-and-verification)
+
+#### December 26 browser and sign-in checks
+
+- WebKit at `fe9c4e46` checked 21 sizes twice, at standard and double
+  text size. All 42 layouts kept the tested text, controls and chart
+  within their containers. The short landscape tests also checked the
+  whole **Try the demo** button before scrolling. Stored preferences,
+  keyboard navigation, demo entry and browser Back used local routes.
+- At `406ca907`, the compact Overview identified the Activity queue
+  beside Weekly review at 667 × 375. At 320 × 503 the first purchase
+  and its amount remained visible. Closing Weekly review restored
+  focus. At 320 pixels in dark mode, signed-out Help separated scores,
+  reports, bureau protections, card charges and bill request status.
+  It left the search phrase out of the URL. Signed-in Search opened
+  the corresponding guide, bureau resources or private history.
+- At `fe9c4e46`, the accepted offer compared a $120 quarterly schedule
+  ($480 for the year) with three $20 monthly charges, nine $40 charges
+  and a $10 setup fee ($430). The comparison required a first charge
+  date and left the saved schedule intact. A separate cancellation
+  committed once and lost its response. A scoped read recovered the
+  date, and a full reload kept it without another write.
+- The WebKit account tests at `50328e80` used simulated sign-in and
+  local PostgreSQL. They covered the original browser, a different
+  browser, a replacement email, password recovery, account switching,
+  a failed Google return and six account email templates. The same
+  browser build checked masked SimpleFIN matches and adding another
+  destination in the same currency without reading the provider again.
+- The corrected [local Auth check](../scripts/test-local-auth.mjs)
+  at `a39557c8` ran against GoTrue 2.200.0 and four disposable local
+  databases. Recovery, sign-out isolation, authenticator enrollment,
+  both email-change confirmation orders and signup resend passed.
+  The capture service received 13 fictional messages. Hosted delivery,
+  Google sign-in and actual bank authorization remain separate checks.
+
+#### Earlier checkpoints
+
+At `df6515c3`, the earlier rehearsal reached the same contract after
+248 migrations. All 61 API scenarios passed, and the earlier review
+recorded 23 passing ledger checks. The release probe rejected 74 changes
+to move recovery and 10 to concierge and savings consent checks.
 
 At `49751662`, the populated PostgreSQL 17 and PostgREST rehearsal reached
 contract `20261225164000` after 244 migrations. It retained seven accounts,
@@ -31,11 +259,6 @@ replayed the same request. The receipt stayed private and the ledger and
 balance stayed unchanged during confirmation and replay. WebKit confirmed
 one renewal in its posting month, then removed the match. The ledger and
 provider state stayed unchanged. [Payment matching](roadmap/P4-recurring-bills.md#confirm-a-posted-payment)
-
-**Hosted release remains blocked.** The latest read-only production check at
-`58b5574c` returned HTTP 404 for the release RPC and four Edge routes.
-Eleven other routes responded without the required release revision. No
-deployment took place. [Hosted checks](RELEASE.md#rehearsal-and-verification)
 
 ### Earlier December 25 candidate checks
 
@@ -117,7 +340,7 @@ The earlier rehearsal at `76e12f62` covers CAMT.053 imports, [Overview and bank 
 | Bills | Private payment confirmation and removal, self-service guidance and private request tracking are implemented. Subscription history groups verified posted payments by month and currency. | Repeat the changed price, cancellation and ambiguous payment checks on the release environment. Advisory concierge intake remains disabled. [Bills roadmap](roadmap/P4-recurring-bills.md#posted-subscription-spending) |
 | Credit and savings | Manual scores show age and source, bureau review dates require confirmation and their export includes both. Private goal contributions support reviewed Undo with the journal retained. Fictional report and transfer flows have restricted test paths. | Verify external Sandbox access and cleanup when available. Live bureau access and automated transfers require separate approvals and provider arrangements. [Credit center](CREDIT_CENTER.md) · [Goals roadmap](roadmap/P5-goals.md) |
 | Investments | Two eligible accounts can show side-by-side time-weighted returns over the same completed dates and currency, with reviewed account evidence. | Verify missing balances and cash flows, concurrent edits and access changes. External pricing, trade and benchmark feeds remain pending. [Investments roadmap](roadmap/P7-investments.md#compare-account-returns) |
-| Receipt scanning | Ten Android instrumentation tests passed on an API 36 emulator without Internet permission. Four cover picture recognition and recovery. Six cover PDF rendering, cleanup, cross-reference validation and retry. Earlier iOS simulator checks exercised Apple Vision with synthetic receipts. | Physical capture, assistive technology, file destinations and store-signed runs remain unverified. [Android receipts](ANDROID_RECEIPTS.md) · [Mobile plan](IOS_ANDROID_PLAN.md) |
+| Receipt scanning | At `1448b110`, eleven Android instrumentation tests passed on an API 36 emulator in a host without Internet permission. Five covered picture recognition and recovery. Six covered PDF rendering, cleanup, cross-reference validation and retry. On both platforms an interrupted receipt save recovered one attachment and three item prices. | Physical capture, assistive technology, file destinations and store-signed runs remain unverified. [Android receipts](ANDROID_RECEIPTS.md) · [Mobile plan](IOS_ANDROID_PLAN.md) |
 | Public web, store and account deletion | Help, Privacy and the deletion request path are implemented. The company section appears when publisher name and support email are configured. The client and outbound email support an approved site origin. | Verify the domain, redirects, mail links, public URLs and publisher contact after deployment. Complete signing, listing declarations and review access using synthetic records. [Store submission](STORE_SUBMISSION.md) · [Store builds](STORE_BUILDS.md) |
 
 ### First-use and account comparison
@@ -238,8 +461,9 @@ pixels. More was checked at 320, 390 and 660, and Bills, Plan, Alerts and
 Reports at 320. Repeated Profile visits preserved the Activity query
 through both the visible return control and browser Back.
 
-Production and current-candidate iOS simulator and Android emulator checks
-remain pending. Physical device and assistive technology checks are deferred.
+The current candidate has local iOS simulator and Android emulator evidence.
+Production, physical devices and assistive technology checks remain open.
+[Current candidate](#current-release-candidate)
 
 At `ce943aac`, an Overview with posted activity and no review queue
 fit Add, Weekly review, privacy and Tools in one row at 390 pixels. At

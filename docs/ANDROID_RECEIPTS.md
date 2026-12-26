@@ -8,15 +8,25 @@ another upload. A PDF can be attached but cannot be scanned.
 
 1. Choose **Show source picture** to check names and prices. Zoom or
    scroll the picture to inspect details. Hiding it keeps edits and selections.
-2. Edit or deselect items. Add the items to the draft and assign categories.
-   For a single category, cancel the split and set the category under **Details**.
+2. Edit or deselect items. Use **Show more prices** to reveal every selected
+   item. Choose **Save receipt** during review if you also want to attach
+   a new picture. Wait for **Receipt added**. Add the items to the draft
+   and assign categories. For a single category, cancel the split and set
+   the category under **Details**.
 3. Choose **Review allocation** and check the category amounts. **Show item
    adjustments** shows how tax or any remainder changes each item’s price.
    **Save split** stores the category totals.
 
-You can also enter or paste prices. If you scanned a new file and want to
-keep it, choose it again and tap **Save receipt**. A previously saved picture
-remains attached to the original purchase.
+You can also enter or paste prices. Adding prices without saving clears
+the selected file without uploading it. A previously saved picture stays
+attached to the original purchase. If Mintea cannot check categories,
+retry in the receipt dialog. The picture stays selected while you retry.
+Mintea waits up to 60 seconds to confirm **Save receipt**. If the save
+remains unconfirmed, the file and item edits stay in the review. Choose
+**Save receipt** again when connected. The retry checks the original
+request so a lost reply can be recovered without adding a second attachment.
+If Mintea confirms the failed upload was cleared, the next **Save receipt**
+starts a fresh request with the same file.
 
 In an Android 16 emulator check, the three prices on a saved PNG totaled
 $10.49. The reader excluded the heading, tax and total. The calculator added
@@ -130,17 +140,26 @@ cd android
 ./gradlew :mintea-receipt-text:connectedDebugAndroidTest -PreactNativeArchitectures=arm64-v8a
 ```
 
-At `196755fb`, all 10 instrumentation tests passed on an ARM64 Android 16
-(API 36) emulator in a test host without Internet permission. The receipt
-module and tests match `259da743`.
+At `1448b110`, all 11 instrumentation tests passed again on an ARM64 Android 16
+(API 36) emulator in a test host without Internet permission.
 
-- Four tests cover image recognition from a transparent PNG and EXIF-rotated JPEG,
-  recovery from an interrupted OCR model setup, and retry after invalid input.
+- Five tests cover image recognition from a transparent PNG and EXIF-rotated JPEG,
+  recovery from an interrupted OCR model setup, retry after invalid input and
+  preservation of price detail at image sampling boundaries.
 - Six tests cover PDF page selection, cache cleanup, harmless `/Encrypt`
   text, reachable encryption metadata, malformed cross-references, bounded
   traversal, and retry after oversized, damaged, encrypted or out-of-range input.
 
-The earlier `f013fd17` run passed seven tests, four for OCR and three for PDF.
+The same emulator opened a 2,401-pixel fictional PNG through the system
+file picker. The Release build read three prices totaling $10.49 and
+showed a $0.83 difference on an $11.32 purchase. The local server simulated
+a lost reply after activation in PostgreSQL. Retrying returned one attachment.
+The draft held $3.49, $4.75 and $2.25 in the three price fields. This check
+used local storage metadata and a test HTTP endpoint. It did not upload to
+a hosted bucket or commit a split.
+
+The earlier `196755fb` run passed ten tests. The `f013fd17` run passed
+seven tests, four for OCR and three for PDF.
 A PDF preview does not scan for item prices.
 The JavaScript receipt gallery and parser tests cover explicit reading,
 review, cancellation and parsing. See the
@@ -153,7 +172,10 @@ libraries, absence of OCR PNG dependencies, and 16 KB ELF segment alignment.
 Use Android's `zipalign -c -P 16 4` for APK ZIP alignment and verify APK/AAB
 signatures and app-wide permissions separately. On a device, check the receipt UI end to end, including denying
 camera permission, picking a picture, scanning while offline, returning from
-review, replacing the file, reviewing a split and saving a receipt.
+review, replacing the file, reviewing a split and saving a receipt. Delay an
+upload reply past 60 seconds. Verify that you can close the review or use
+**Save receipt** again, that edits remain if you keep reviewing, and that
+retrying a committed upload leaves one attachment.
 
 [wrapper]: https://github.com/adaptech-cz/Tesseract4Android/tree/15c534717b1cb58261b58d4e4c1200c7f81f668c
 [model]: https://github.com/tesseract-ocr/tessdata_fast/tree/65727574dfcd264acbb0c3e07860e4e9e9b22185

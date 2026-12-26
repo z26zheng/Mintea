@@ -42,6 +42,7 @@ export * from './domain/csv';
 export * from './domain/csvImport';
 export * from './domain/ofxStatement';
 export * from './domain/camtStatement';
+export * from './domain/appleCardStatement';
 export * from './domain/csvNumbers';
 export * from './domain/reports';
 export * from './domain/businessStatement';

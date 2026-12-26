@@ -1,7 +1,7 @@
 import type { MinteaClient } from './client';
 import type { ImportPlan, ParsedRow } from '../domain/csvImport';
 import type { DateRange } from '../domain/dates';
-import type { AccountRow, Json } from '../types/database';
+import type { AccountRow, AccountVisibility, Json } from '../types/database';
 
 type RequestSignal = Parameters<ReturnType<MinteaClient['rpc']>['abortSignal']>[0];
 
@@ -10,7 +10,7 @@ export type CsvImportInput = {
   currency: string;
   rows: ParsedRow[];
   bankStatement?: {
-    format: 'simplefin' | 'ofx' | 'qfx' | 'camt';
+    format: 'simplefin' | 'ofx' | 'qfx' | 'camt' | 'apple-card';
     readerId: string;
     requestId: string;
     previousRequestId?: string;
@@ -48,6 +48,7 @@ export async function prepareCsvImport(
   signal?: RequestSignal,
 ): Promise<{ plan: ImportPlan; imported: number; changed: boolean; statementSaved?: boolean }> {
   if (signal?.aborted) throw new Error('Import canceled.');
+  const statement = input.bankStatement;
   const args = {
     p_account_id: input.accountId,
     p_currency: input.currency,
@@ -58,6 +59,8 @@ export async function prepareCsvImport(
       amount_cents: row.amountCents,
       hidden: row.hidden ?? false,
       ...(row.originalDescription ? { original_description: row.originalDescription } : {}),
+      ...(statement?.format === 'apple-card' && row.transactionDate ? { transaction_date: row.transactionDate } : {}),
+      ...(statement?.format === 'apple-card' && row.transferCandidate ? { card_payment: true } : {}),
     })),
     ...(approval ? {
       p_approved_lines: approval.approved,
@@ -67,9 +70,9 @@ export async function prepareCsvImport(
     } : {}),
   };
   const categoryReview = approval?.categoryReview;
-  const statement = input.bankStatement;
   if (statement && categoryReview?.assignments.length) throw new Error('Review transaction categories after importing the statement.');
-  const request = statement ? client.rpc('import_reviewed_bank_statement', {
+  const statementRpc = statement?.format === 'apple-card' ? 'import_reviewed_apple_card' : 'import_reviewed_bank_statement';
+  const request = statement ? client.rpc(statementRpc, {
     ...args,
     p_format: statement.format,
     p_reader_id: statement.readerId,
@@ -182,14 +185,18 @@ async function readSimplefinMatchViewer(client: MinteaClient, signal?: RequestSi
   }
 }
 
-function isSimplefinPostingDate(value: string) {
+function isPostingDate(value: string) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value < '0001-01-01') return false;
   const date = new Date(value + 'T00:00:00Z');
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
 function simplefinMatchKey(date: string, cents: string, description: string, original?: string | null) {
-  const text = (original?.trim() || description.trim()).replace(/\s+/g, ' ').toLowerCase();
+  // Bridge previews mask long references before reaching the app. Use the
+  // same policy on ledger memos for possible matches without exposing digits.
+  const text = (original?.trim() || description).replace(/[\p{C}\p{Z}]/gu, ' ').trim()
+    .replace(/(?:\p{Nd}[ ./-]*){6,}\p{Nd}/gu, '••••')
+    .replace(/\s+/g, ' ').toLowerCase();
   return text ? JSON.stringify([date, cents, text]) : null;
 }
 
@@ -214,7 +221,7 @@ export async function fetchSimplefinDestinationMatches(
   let firstDate = rows[0]!.date;
   let lastDate = firstDate;
   for (const { date, line, amountCents, description, originalDescription } of rows) {
-    if (!isSimplefinPostingDate(date) || !Number.isSafeInteger(line) || line < 1 || seenLines.has(line) ||
+    if (!isPostingDate(date) || !Number.isSafeInteger(line) || line < 1 || seenLines.has(line) ||
         !Number.isSafeInteger(amountCents)) throw new Error(simplefinMatchUnavailable);
     const key = simplefinMatchKey(date, String(amountCents), description, originalDescription);
     if (!key) throw new Error(simplefinMatchUnavailable);
@@ -286,7 +293,7 @@ export async function fetchSimplefinDestinationMatches(
       }
       for (const entry of data) {
         if (!entry || !uuidPattern.test(entry.id) || (cursor && entry.id <= cursor) ||
-            !uuidPattern.test(entry.account_id) || entry.account_id === accountId || !isSimplefinPostingDate(entry.date) ||
+            !uuidPattern.test(entry.account_id) || entry.account_id === accountId || !isPostingDate(entry.date) ||
             entry.date < firstDate || entry.date > lastDate ||
             typeof entry.amount_cents !== 'string' || !/^-?\d+$/.test(entry.amount_cents) ||
             typeof entry.description !== 'string' || (entry.original_description !== null && typeof entry.original_description !== 'string')) {
@@ -327,46 +334,86 @@ export type CsvOverlapEntry = {
   currency: string;
   has_note: boolean;
   tag_count: number;
+  audience_stamp: string;
 };
 
 export type CsvPurchaseOverlap = {
-  evidence: 'same-date' | 'authorization-date' | 'nearby-bank-posting';
+  evidence: 'same-date' | 'authorization-date' | 'nearby-bank-posting' | 'card-payment';
   entries: [CsvOverlapEntry, CsvOverlapEntry];
+  accountVisibility: AccountVisibility;
 };
 
 function isOverlapEntry(value: Json | undefined): value is CsvOverlapEntry {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  return typeof value.id === 'string' && typeof value.updated_at === 'string' && typeof value.created_at === 'string'
-    && typeof value.date === 'string' && typeof value.description === 'string' && typeof value.currency === 'string'
-    && (value.authorized_date === null || typeof value.authorized_date === 'string')
+  return typeof value.id === 'string' && uuidPattern.test(value.id)
+    && typeof value.updated_at === 'string' && Number.isFinite(Date.parse(value.updated_at))
+    && typeof value.created_at === 'string' && isPostingDate(value.created_at.slice(0, 10)) && Number.isFinite(Date.parse(value.created_at))
+    && typeof value.date === 'string' && isPostingDate(value.date) && typeof value.description === 'string'
+    && typeof value.currency === 'string' && /^[A-Z]{3}$/.test(value.currency)
+    && (value.authorized_date === null || (typeof value.authorized_date === 'string' && isPostingDate(value.authorized_date)))
     && (value.original_description === null || typeof value.original_description === 'string')
     && (value.category === null || typeof value.category === 'string')
     && (value.source === 'bank' || value.source === 'manual' || value.source === 'other')
     && typeof value.amount_cents === 'number' && Number.isSafeInteger(value.amount_cents)
-    && typeof value.has_note === 'boolean' && typeof value.tag_count === 'number' && Number.isSafeInteger(value.tag_count);
+    && typeof value.has_note === 'boolean' && typeof value.tag_count === 'number' && Number.isSafeInteger(value.tag_count)
+    && value.tag_count >= 0 && typeof value.audience_stamp === 'string' && /^[a-f0-9]{64}$/.test(value.audience_stamp);
+}
+
+function overlapEvidenceMatches(evidence: CsvPurchaseOverlap['evidence'], first: CsvOverlapEntry, second: CsvOverlapEntry, range: DateRange) {
+  if (first.id === second.id || first.currency !== second.currency || first.amount_cents !== second.amount_cents ||
+      first.amount_cents === 0 || (first.source === 'bank' && second.source === 'bank')) return false;
+  const bank = first.source === 'bank' ? first : second.source === 'bank' ? second : null;
+  const other = bank === first ? second : first;
+  const positive = first.amount_cents > 0;
+  const dates = [first.date, second.date, bank?.authorized_date];
+  if (!dates.some((date) => date && date >= range.start && date <= range.end)) return false;
+  if (positive && (!bank || [first.date, second.date, first.authorized_date, second.authorized_date]
+    .some((date) => date && date < '1900-01-01'))) return false;
+  const differences = Math.abs(Date.parse(first.date) - Date.parse(second.date)) / 86_400_000;
+  const authorizationMatches = bank?.authorized_date === other.date;
+  switch (evidence) {
+    case 'same-date': return differences === 0;
+    case 'authorization-date': return authorizationMatches;
+    case 'nearby-bank-posting': return !!bank && differences <= 7;
+    case 'card-payment': return positive && !!bank && (differences <= 1 || authorizationMatches);
+  }
 }
 
 export async function fetchCsvPurchaseOverlaps(client: MinteaClient, accountId: string, range: DateRange, signal?: RequestSignal) {
-  const request = client.rpc('read_csv_purchase_overlaps', { p_account_id: accountId, p_start: range.start, p_end: range.end });
+  const request = client.rpc('read_csv_transaction_overlaps', { p_account_id: accountId, p_start: range.start, p_end: range.end });
   const { data, error } = await (signal ? request.abortSignal(signal) : request);
   if (error) throw error;
-  const pairs = data.map(({ evidence, entries }): CsvPurchaseOverlap => {
-    if ((evidence !== 'same-date' && evidence !== 'authorization-date' && evidence !== 'nearby-bank-posting') ||
-      !Array.isArray(entries) || entries.length !== 2 || !isOverlapEntry(entries[0]) || !isOverlapEntry(entries[1])) {
+  if (!Array.isArray(data)) throw new Error('Could not verify the overlap evidence.');
+  const pairs = data.map((row): CsvPurchaseOverlap => {
+    const { evidence, entries, account_visibility: accountVisibility } = row ?? {};
+    if ((accountVisibility !== 'private' && accountVisibility !== 'family') ||
+      (evidence !== 'same-date' && evidence !== 'authorization-date' && evidence !== 'nearby-bank-posting' && evidence !== 'card-payment') ||
+      !Array.isArray(entries) || entries.length !== 2 || !isOverlapEntry(entries[0]) || !isOverlapEntry(entries[1]) ||
+      !overlapEvidenceMatches(evidence, entries[0], entries[1], range)) {
       throw new Error('Could not verify the overlap evidence.');
     }
-    return { evidence, entries: [entries[0], entries[1]] };
+    return { evidence, entries: [entries[0], entries[1]], accountVisibility };
   });
+  if (pairs.some((pair) => pair.accountVisibility !== pairs[0]?.accountVisibility)) {
+    throw new Error('Could not verify the overlap evidence.');
+  }
   return { pairs: pairs.slice(0, 50), limited: pairs.length > 50 };
 }
 
 export async function hideCsvPurchaseOverlap(
-  client: MinteaClient, accountId: string, range: DateRange, keep: CsvOverlapEntry, extra: CsvOverlapEntry,
+  client: MinteaClient, accountId: string, range: DateRange, keep: CsvOverlapEntry, extra: CsvOverlapEntry, accountVisibility: AccountVisibility,
 ) {
-  const { data, error } = await client.rpc('hide_reviewed_csv_purchase_overlap', {
+  if ((accountVisibility !== 'private' && accountVisibility !== 'family') ||
+      !isOverlapEntry(extra) || !isOverlapEntry(keep) || extra.source === 'bank' || (extra.amount_cents > 0 && keep.source !== 'bank') ||
+      keep.id === extra.id || keep.amount_cents !== extra.amount_cents || keep.currency !== extra.currency) {
+    throw new Error('Could not verify the entry to hide. Check the overlap again.');
+  }
+  const { data, error } = await client.rpc('hide_reviewed_csv_transaction_overlap', {
     p_account_id: accountId, p_start: range.start, p_end: range.end,
     p_keep_id: keep.id, p_keep_updated_at: keep.updated_at, p_extra_id: extra.id, p_extra_updated_at: extra.updated_at,
+    p_expected_account_visibility: accountVisibility, p_expected_audience_stamp: extra.audience_stamp,
   });
   if (error) throw error;
+  if (typeof data !== 'string' || !uuidPattern.test(data)) throw new Error('Could not verify the overlap update.');
   return data;
 }

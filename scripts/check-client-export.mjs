@@ -4,13 +4,16 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseEnv } from 'node:util';
-import { assertPublicClient, checkProductionClientTarget, checkStorePublicConfig, checkStoreSupportContact, isStoreBuild } from './public-client.cjs';
+import { assertPublicClient, checkProductionClientTarget, checkReleaseIdentity, checkStorePublicConfig, checkStoreSupportContact, isStoreBuild } from './public-client.cjs';
 import { createRequire } from 'node:module';
 import { checkIosAssociation } from './plaid-ios-association.mjs';
 import { configuredPlaidIosLink, PLAID_IOS_CALLBACK_PATH } from './plaid-ios-link.cjs';
 import appConfig from '../apps/mintea/app.json' with { type: 'json' };
+import releaseIdentity from './production-identity.json' with { type: 'json' };
 import { validatePublicSupportContact } from '../apps/mintea/lib/publicSupportContact.js';
-import { configuredMinteaOrigin, httpsSiteOrigin, legacyMinteaOrigin } from '../apps/mintea/lib/siteUrl.js';
+import {
+  canonicalMinteaOrigin, configuredMinteaOrigin, httpsSiteOrigin, legacyMinteaOrigin, publishedMinteaOrigin,
+} from '../apps/mintea/lib/siteUrl.js';
 
 export { checkProductionClientTarget };
 
@@ -37,7 +40,7 @@ const publicPageTitles = {
 };
 const publicPageRoutes = Object.keys(publicPageTitles);
 const deletionReviewPath = '/security/delete-account';
-const officialStoreOrigin = 'https://mintea-ai.app';
+const officialStoreOrigin = releaseIdentity.origin;
 // Probe the client destination and both shapes of a provider return.
 // All parameters are constants without a real session or verifier. Never
 // execute the resulting page or send a request to an identity provider.
@@ -87,8 +90,39 @@ function readPulledEnv(env) {
   return config;
 }
 
+// Verify the public byline against the same independent record as the signed
+// apps. Read repository identity from the runner, never from the pulled file.
+function checkProductionWebsite(env, runner) {
+  const repository = 'z26zheng/mintea';
+  const projectHost = runner.VERCEL_PROJECT_PRODUCTION_URL?.toLowerCase();
+  // A separate Vercel project can deploy this public repository unchanged.
+  // The production hostname identifies that project when available, while
+  // the official GitHub promotion always checks the repository independently.
+  const linkedProject = projectHost
+    ? [officialStoreOrigin, legacyMinteaOrigin].includes('https://' + projectHost)
+    : [runner.VERCEL_GIT_REPO_OWNER, runner.VERCEL_GIT_REPO_SLUG].join('/').toLowerCase() === repository;
+  const officialDeployment = runner.VERCEL_ENV === 'production' &&
+    (runner.GITHUB_REPOSITORY?.toLowerCase() === repository || linkedProject);
+  const origin = env.EXPO_PUBLIC_MINTEA_SITE_URL?.replace(/\/$/, '');
+  if (!officialDeployment && configuredMinteaOrigin(env.EXPO_PUBLIC_MINTEA_SITE_URL) !== officialStoreOrigin) return;
+  if (origin !== officialStoreOrigin) {
+    throw new Error('Set EXPO_PUBLIC_MINTEA_SITE_URL to the approved Mintea domain before publishing this site.');
+  }
+  if (env.MINTEA_STORE_BUILD && !['0', '1'].includes(env.MINTEA_STORE_BUILD)) {
+    throw new Error('Use 1 for MINTEA_STORE_BUILD on a store release, or 0 for a personal site.');
+  }
+  const publisher = env.EXPO_PUBLIC_MINTEA_PUBLISHER_NAME;
+  const email = env.EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL;
+  // A private project can use the public hostname before store enrollment.
+  if (!publisher && !email) {
+    console.log('Personal site only. Store distribution requires verified publisher and support details.');
+    return;
+  }
+  return checkReleaseIdentity(env);
+}
+
 function productionWebConfig(env, storeWeb) {
-  const store = storeWeb ? checkStorePublicConfig(env) : null;
+  const store = storeWeb ? checkReleaseIdentity(env) : null;
   const webOrigin = env.EXPO_PUBLIC_MINTEA_WEB_ORIGIN;
   if (webOrigin && !httpsSiteOrigin(webOrigin)) {
     throw new Error('Set EXPO_PUBLIC_MINTEA_WEB_ORIGIN to an HTTPS DNS origin without a port, path, query or fragment for production web.');
@@ -99,7 +133,7 @@ function productionWebConfig(env, storeWeb) {
   if ((publisherName || email) && !contact) {
     throw new Error('Set EXPO_PUBLIC_MINTEA_PUBLISHER_NAME and EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL together to a valid public publisher name and support email.');
   }
-  return { origin: store?.origin ?? configuredMinteaOrigin(env.EXPO_PUBLIC_MINTEA_SITE_URL) ?? legacyMinteaOrigin, webOrigin, contact };
+  return { origin: store?.origin ?? publishedMinteaOrigin(env.EXPO_PUBLIC_MINTEA_SITE_URL ?? ''), webOrigin, contact };
 }
 
 function baselineStylesheet(attributes) {
@@ -345,7 +379,13 @@ function checkPublicPage(html, route, { origin, contact }) {
   const document = parsePage(html, false);
   const canonical = [];
   let fallback;
+  let markers = 0;
+  let mailLinks = 0;
+  let bylines = 0;
   for (const { node, tag, attributes } of htmlElements(document, true)) {
+    if (attributes.has('data-mintea-publisher-contact')) markers++;
+    if (tag === 'a' && /^mailto:/i.test(attributes.get('href')?.trim() ?? '')) mailLinks++;
+    if (tag === 'p' && /^(?:Published by |Mintea is operated by )/.test(exactText(node).trim())) bylines++;
     if (tag === 'link' && node.parentNode.tagName === 'head' && linkRelations(attributes).includes('canonical')) {
       canonical.push(attributes.get('href'));
     }
@@ -356,14 +396,26 @@ function checkPublicPage(html, route, { origin, contact }) {
   if (canonical.length !== 1 || canonical[0] !== origin + path) {
     throw new Error('The ' + path + ' page has an unexpected canonical URL. Check the intended website.');
   }
-  if (contact && !fallback) {
-    throw new Error('The ' + path + ' page is missing the configured publisher or support email in its no-JavaScript content.');
+  if (contact && (!fallback || markers !== 1 || mailLinks !== 1 || bylines !== 1)) {
+    throw new Error('The ' + path + ' page must have exactly one configured publisher and support email in its no-JavaScript content.');
+  }
+  if (!contact && (markers || mailLinks || bylines)) {
+    throw new Error('The ' + path + ' page still contains a publisher or support contact. Rebuild the personal site.');
   }
   checkPublicPageMetadata(document, path, publicPageTitles[route]);
   return fallback;
 }
 
+function checkSiteMode(entries, expectPublisher) {
+  const personal = hasWebValue(entries, 'mintea-personal-site-v1');
+  const publisher = hasWebValue(entries, 'mintea-publisher-site-v1');
+  if (personal === publisher || publisher !== expectPublisher) {
+    throw new Error('The web client does not match the intended personal or publisher site. Rebuild the client.');
+  }
+}
+
 function checkWebPages(directory, env, files, styles, entries, { origin, contact }) {
+  if (origin === officialStoreOrigin) checkSiteMode(entries, Boolean(contact));
   if (contact && (!hasWebValue(entries, env.EXPO_PUBLIC_MINTEA_PUBLISHER_NAME) ||
       !hasWebValue(entries, env.EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL))) {
     throw new Error('The running web app is missing the configured publisher or support email. Rebuild the client.');
@@ -543,6 +595,7 @@ function verifyPublishedClient(env, scripts) {
       !hasWebValue(scripts, env.EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL)) {
     throw new Error('The published web entry is missing the configured site, publisher or support email.');
   }
+  checkSiteMode(scripts, true);
 }
 
 function distinctPublishedAssets(entries, label) {
@@ -564,7 +617,7 @@ export async function checkPublishedStorePages(env, request = fetch, { iosBankRe
   const signal = AbortSignal.timeout(15_000);
   const privateReturns = [...publishedReturns];
   if (iosBankReturn) privateReturns.push(PLAID_IOS_CALLBACK_PATH + '?oauth_state_id=mintea-static-check');
-  const checkLegacy = config.origin === officialStoreOrigin;
+  const checkLegacy = config.origin === canonicalMinteaOrigin;
   const routes = [...publicPageRoutes, deletionReviewPath, ...privateReturns].map((route) => [config.origin, route]);
   if (checkLegacy) routes.push(...publishedReturns.map((route) => [legacyMinteaOrigin, route]));
   const pages = await Promise.all(routes.map(async ([origin, route]) => {
@@ -661,7 +714,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       console.log('Verified the production client targets the Supabase deployment project.');
     } else if (mode === 'store-contact') {
       checkStoreSupportContact(env);
-      console.log('Verified the configured publisher name and support email.');
+      console.log('Publisher and support email formats are valid. Run store-target to verify the approved identity.');
     } else if (mode === 'store-site' && (directory === undefined || directory === '--ios-bank-return')) {
       const iosBankReturn = directory === '--ios-bank-return';
       await checkPublishedStorePages(env, fetch, { iosBankReturn });
@@ -671,6 +724,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       if (productionWeb) checkProductionClientTarget(env);
       const platform = productionWeb ? 'web' : mode;
       const storeWeb = mode === 'store-web' || (productionWeb && isStoreBuild(env));
+      if (productionWeb && !storeWeb) checkProductionWebsite(env, process.env);
       checkClientExport(platform, directory, env, { productionWeb, storeWeb });
       if (storeWeb) {
         console.log('Verified the publisher and support link on Home, Help, Privacy, and Delete account.');

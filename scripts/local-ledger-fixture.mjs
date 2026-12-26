@@ -10,6 +10,17 @@ import { createClient } from '@supabase/supabase-js';
 import { releasedSchemaSql } from './deploy-backend.mjs';
 import { release } from './verify-production-readiness.mjs';
 
+// The release probe returns a contract plus boolean checks. Enforce every
+// check, including new ones, before seeding users or running a ledger test.
+export const ledgerReadySql = `
+  select 1 as ready from (${releasedSchemaSql}) as probe
+  where probe.contract = '${release}' and probe.released and probe.service_consent_guard
+    and not exists (
+      select 1 from jsonb_each(to_jsonb(probe) - 'contract') as checks
+      where checks.value is distinct from 'true'::jsonb
+    )
+`;
+
 const origin = 'http://127.0.0.1';
 const migrations = new URL('../supabase/migrations/', import.meta.url);
 const runFile = promisify(execFile);
@@ -162,13 +173,7 @@ export async function withLedgerFixture(run, signal, { fixtureSql = '', serviceA
     const stages = [bootstrap, ...names.map((name) => `\\i ${name}
       insert into supabase_migrations.schema_migrations (version) values ('${name.slice(0, 14)}');`)];
     stages.push(`do $$ begin
-      if not exists (select 1 from (${releasedSchemaSql}) as ready where contract = '${release}'
-        and released and bill_guard and deletion_guard and capture_guard
-        and savings_guard and savings_plan_guard and savings_goal_scope_guard
-        and csv_guard and transaction_edit_guard and private_goal_correction_guard
-        and private_bill_payment_guard and chronological_activity_guard and private_bridge_guard and credit_review_guard
-        and statement_import_guard and activity_search_guard and plaid_exchange_guard and balance_history_export_guard
-        and balance_coverage_guard and transaction_move_check_guard) then
+      if not exists (${ledgerReadySql}) then
         raise exception 'The disposable ledger does not satisfy the release schema and RPC permissions';
       end if;
     end $$;`, seed(readers, memberAgain));

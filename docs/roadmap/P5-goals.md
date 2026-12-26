@@ -8,7 +8,9 @@ Automated savings schedules are test-only. Enrolled households use verified
 synthetic accounts in a simulator or separately gated Dwolla Sandbox. Keep
 ordinary savings on linked balances and recorded contributions. External
 Sandbox integration, processor approval and live transfer operations are
-pending. [Automated savings](../AUTOMATED_SAVINGS.md)
+pending. An activation waiting on another edit rechecks the review and
+account verification deadlines before creating a schedule. Reopen the
+review after either expires. [Automated savings](../AUTOMATED_SAVINGS.md)
 
 - **Implemented** — named savings goals with a target amount, optional target date,
   monthly contribution, manual contribution recording, and progress.
@@ -191,6 +193,16 @@ separate reviewed action. The linked balance still determines progress.
 A receipt creates no transaction, contribution, automatic transfer or second
 increase in savings. After you switch back to manual tracking, prior receipts
 stay available under **Goal activity → Transfer receipts**.
+
+If no eligible pair appears, choose **Open savings account activity** on
+a verified link. Match the posted deposit to the withdrawal from your other
+account. Pending transfers and transfers with saved receipts stay out of
+the list.
+
+After a lost reply, **Check transfer receipts** refreshes the goal,
+saved receipts and any open matches. Review the list before saving or
+removing again. The check sends no second write. Matching an amount and
+date alone cannot confirm which transfer changed.
 
 Apply `20261221014300` with the archive update. Verify retries, reversed
 or unmatched transfers, unlink and relink, loss of access and owner-only

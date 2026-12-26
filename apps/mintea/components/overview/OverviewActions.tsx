@@ -12,12 +12,15 @@ const compactGap = 8;
 
 export const weeklyReviewLabel = 'Weekly review';
 export const phoneWeeklyReviewMinWidth = 350;
+export const landscapeWeeklyReviewMinWidth = 560;
 const compactPhoneOverviewWidth = 280;
 
-export function OverviewActions({ add, addRef, weekly, review, queue, issue, retry, width, fontScale, firstTransaction = false, needsAccount = false, controls, phoneToolbar = false, weeklyInTools = false, billsShortcut = false }: {
+export function OverviewActions({ add, addRef, weekly, weeklyRef, review, queue, queueRef, issue, retry, width, fontScale, firstTransaction = false, needsAccount = false, controls, phoneToolbar = false, weeklyInToolbar = !review?.count, billsShortcut = false }: {
   add: () => void;
   addRef?: Ref<View>;
   weekly: (event: GestureResponderEvent) => void;
+  weeklyRef?: Ref<View>;
+  queueRef?: Ref<View>;
   review: { count: number; more: boolean } | null;
   queue: () => void;
   issue: string | null;
@@ -28,7 +31,7 @@ export function OverviewActions({ add, addRef, weekly, review, queue, issue, ret
   needsAccount?: boolean;
   controls?: ReactNode;
   phoneToolbar?: boolean;
-  weeklyInTools?: boolean;
+  weeklyInToolbar?: boolean;
   billsShortcut?: boolean;
 }) {
   const { colors } = useTheme();
@@ -36,6 +39,7 @@ export function OverviewActions({ add, addRef, weekly, review, queue, issue, ret
   const hasReview = count > 0;
   const visibleCount = `${count}${review?.more ? '+' : ''}`;
   const queueLabel = `${visibleCount} ${count === 1 && !review?.more ? 'transaction to review' : 'transactions to review'}`;
+  const activityQueueLabel = `Activity, ${queueLabel}`;
   const compactQueueLabel = `${visibleCount} to review`;
   const scale = Math.max(1, fontScale);
   const readableWidth = width / scale;
@@ -48,12 +52,12 @@ export function OverviewActions({ add, addRef, weekly, review, queue, issue, ret
   ) : null;
   if (phoneToolbar) {
     const compact = readableWidth < compactPhoneOverviewWidth;
-    const inlineWeekly = !hasReview && !weeklyInTools && readableWidth >= phoneWeeklyReviewMinWidth && readableWidth < 380;
+    const inlineWeekly = !hasReview && weeklyInToolbar && readableWidth >= phoneWeeklyReviewMinWidth && readableWidth < 380;
     const shortAdd = compact || (billsShortcut && (inlineWeekly || (hasReview && readableWidth < 352)));
-    const showIcons = billsShortcut ? readableWidth >= 460 : readableWidth >= 380 || (!hasReview && weeklyInTools && readableWidth >= 260);
+    const showIcons = billsShortcut ? readableWidth >= 460 : readableWidth >= 380 || (!hasReview && !weeklyInToolbar && readableWidth >= 260);
     const shownAdd = shortAdd ? needsAccount ? 'Add account' : 'Add'
       : firstTransaction && readableWidth < 320 ? 'Add transaction' : addLabel;
-    const addSizing = shortAdd || (!hasReview && weeklyInTools) ? 'grow'
+    const addSizing = shortAdd || (!hasReview && !weeklyInToolbar) ? 'grow'
       : showIcons ? 'flex-[1.15] web:!min-w-[7rem]'
       : billsShortcut && hasReview ? 'flex-[1.15] web:!min-w-[7.25rem]'
       : hasReview && !billsShortcut && readableWidth < 320 ? 'flex-[1.65] web:!min-w-[5.5rem]' : 'flex-[1.15] web:!min-w-[5.5rem]';
@@ -73,13 +77,18 @@ export function OverviewActions({ add, addRef, weekly, review, queue, issue, ret
             {showIcons || (inlineWeekly && shortAdd) ? <Ionicons name="add" size={18} color="#FFFFFF" accessible={false} aria-hidden /> : null}
             <Text className={`${text} text-white`}>{shownAdd}</Text>
           </Pressable>
-          {hasReview ? <Pressable key="review-queue" accessibilityRole="button" accessibilityLabel={compact ? queueLabel : `${compactQueueLabel} in Activity`}
+          {hasReview ? <Pressable key="review-queue" ref={queueRef} accessibilityRole="button"
+            accessibilityLabel={weeklyInToolbar ? activityQueueLabel : compact ? queueLabel : `${compactQueueLabel} in Activity`}
             accessibilityHint="Opens transactions marked for review" onPress={queue}
-            className={`${touch} max-w-[148px] ${queueSizing} bg-mint-100 hover:bg-mint-200 active:bg-mint-200 dark:bg-mint-950 dark:hover:bg-mint-900 dark:active:bg-mint-900 ${focus}`}>
-            {compact ? <Ionicons name="file-tray-outline" size={16} color={colors.accent} accessible={false} aria-hidden /> : null}
-            <Text className={`${text} text-mint-900 dark:text-mint-100`}>{compact ? visibleCount : compactQueueLabel}</Text>
-          </Pressable> : !weeklyInTools ? (
-            <Pressable key="weekly-review" accessibilityRole="button" accessibilityLabel={weeklyReviewLabel} onPress={weekly}
+            className={`${touch} max-w-[148px] ${queueSizing} bg-ink-100/75 hover:bg-ink-100 active:bg-ink-200 dark:bg-ink-900 dark:hover:bg-ink-800 dark:active:bg-ink-800 ${focus}`}>
+            {compact && !weeklyInToolbar ? <Ionicons name="file-tray-outline" size={16} color={colors.accent} accessible={false} aria-hidden /> : null}
+            <Text className={`${text} text-ink-800 dark:text-ink-100`}>
+              {weeklyInToolbar ? 'Activity · ' : null}
+              <Text className="text-mint-800 dark:text-mint-300">{visibleCount}</Text>{compact || weeklyInToolbar ? null : ' to review'}
+            </Text>
+          </Pressable> : null}
+          {weeklyInToolbar ? (
+            <Pressable key="weekly-review" ref={weeklyRef} accessibilityRole="button" accessibilityLabel={weeklyReviewLabel} onPress={weekly}
               style={inlineWeekly ? { minWidth: Math.ceil(112 * scale) } : undefined}
               className={`${touch} max-w-[148px] web:!max-w-[10rem] flex-1 ${showIcons ? 'web:!min-w-[5.5rem]' : 'web:!min-w-[4rem]'} border border-ink-200 bg-white hover:bg-ink-100 active:bg-ink-200 dark:border-ink-700 dark:bg-ink-900 dark:hover:bg-ink-800 dark:active:bg-ink-800 ${focus}`}>
               {showIcons ? <Ionicons name="calendar-outline" size={16} color={colors.textMuted} accessible={false} aria-hidden /> : null}
@@ -121,7 +130,7 @@ export function OverviewActions({ add, addRef, weekly, review, queue, issue, ret
   const weeklyLabelWidth = inlineControls ? toolbarWeeklyWidth - 10
     : short ? Math.min(Math.ceil(74 * scale), weeklyWidth - (icon ? 32 : 10)) : undefined;
   const brief = short && !inlineControls;
-  const visibleQueueLabel = brief ? compactQueueLabel : queueLabel;
+  const visibleQueueLabel = brief ? `Activity · ${visibleCount}` : queueLabel;
   const primaryActions = (
     <>
       <Pressable ref={addRef} accessibilityRole="button" accessibilityLabel={addLabel} onPress={add}
@@ -141,7 +150,7 @@ export function OverviewActions({ add, addRef, weekly, review, queue, issue, ret
     </>
   );
   const reviewAction = hasReview ? (
-    <Pressable accessibilityRole="button" accessibilityLabel={visibleQueueLabel}
+    <Pressable accessibilityRole="button" accessibilityLabel={brief ? activityQueueLabel : queueLabel}
       accessibilityHint="Opens transactions marked for review" onPress={queue}
       style={short && !inlineControls ? { width: compactWidth - addWidth - weeklyWidth } : undefined}
       className={`${action} ${target} ${inlineControls ? 'self-start px-3.5' : size} gap-1.5 bg-mint-100 hover:bg-mint-200 dark:bg-mint-950 dark:hover:bg-mint-900 ${focus}`}>

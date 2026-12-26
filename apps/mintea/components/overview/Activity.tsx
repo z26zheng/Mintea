@@ -10,12 +10,13 @@ const titleText = 'min-w-0 text-base font-semibold leading-6 text-ink-950 dark:t
 const detailText = 'min-w-0 text-[13px] leading-[18px] text-ink-600 dark:text-ink-300 web:text-[0.8125rem] web:leading-[1.125rem] web:[overflow-wrap:anywhere]';
 const columns = 'flex-row flex-wrap items-start gap-x-3 gap-y-1';
 
-export function SectionTop({ title, action, onPress, heading, onLayout }: {
+export function SectionTop({ title, action, onPress, heading, onLayout, compactSpacing = false }: {
   title: string; action: string; onPress?: (event: GestureResponderEvent) => void;
   heading?: Ref<Text>; onLayout?: (event: LayoutChangeEvent) => void;
+  compactSpacing?: boolean;
 }) {
   return (
-    <View onLayout={onLayout} className="flex-row flex-wrap items-center justify-between gap-1 px-5 pb-1 pt-3 sm:px-6">
+    <View onLayout={onLayout} className={`flex-row flex-wrap items-center justify-between gap-1 px-5 sm:px-6 ${compactSpacing ? 'pt-1' : 'pb-1 pt-3'}`}>
       <Text ref={heading} tabIndex={heading ? -1 : undefined} accessibilityRole="header" aria-level={2} className="min-w-[120px] flex-1 text-lg font-semibold tracking-tight text-ink-900 dark:text-ink-50">{title}</Text>
       {onPress ? <Pressable onPress={onPress} accessibilityLabel={`${action}, ${title}`} accessibilityRole="button"
         className={`min-h-11 min-w-11 items-center justify-center rounded-lg px-1 ${focus}`}>
@@ -87,8 +88,9 @@ function PendingText() {
   return <Text className="font-medium text-amber-800 dark:text-amber-300">Pending</Text>;
 }
 
-function ActivityRow({ entry, stacked, nameWidth, today, onRow, summaryLayout, showGlyph }: {
-  entry: RecentRow; stacked: boolean; nameWidth: number; today: string; onRow: OpenActivityRow; summaryLayout: boolean; showGlyph: boolean;
+function ActivityRow({ entry, stacked, narrow, nameWidth, today, onRow, summaryLayout, showGlyph, compactSpacing }: {
+  entry: RecentRow; stacked: boolean; nameWidth: number; today: string; onRow: OpenActivityRow;
+  summaryLayout: boolean; showGlyph: boolean; compactSpacing: boolean; narrow: boolean;
 }) {
   const valid = Number.isSafeInteger(entry.amountCents);
   const transfer = entry.transferPairId && valid && entry.amountCents !== 0
@@ -98,7 +100,7 @@ function ActivityRow({ entry, stacked, nameWidth, today, onRow, summaryLayout, s
   return (
     <Pressable onPress={(event) => onRow(entry.id, event.currentTarget)} accessibilityRole="button"
       accessibilityLabel={rowLabel(entry, category, entry.account)}
-      className={`min-h-[56px] flex-row items-start gap-2.5 ${summaryLayout ? 'py-2' : 'py-2.5'} ${rowAction}`}>
+      className={`min-h-[56px] flex-row items-start gap-2.5 ${compactSpacing ? 'py-1.5' : summaryLayout ? 'py-2' : 'py-2.5'} ${rowAction}`}>
       {showGlyph ? <OverviewActivityGlyph category={category} transfer={transfer} hasAccount={Boolean(entry.account)}
         incoming={valid && entry.amountCents > 0} /> : null}
       <View className="min-w-0 flex-1 gap-0.5">
@@ -117,7 +119,7 @@ function ActivityRow({ entry, stacked, nameWidth, today, onRow, summaryLayout, s
             {entry.account ? ` · ${entry.account}` : ''}
           </Text>
           {stacked ? amount : null}
-          <Text className={`${detailText} max-w-full ${stacked ? '' : 'ml-auto text-right'}`}>
+          <Text className={`${detailText} max-w-full ${stacked || narrow ? '' : 'ml-auto text-right'}`}>
             {entry.pending ? <><PendingText />{' · '}</> : null}{formatTransactionDate(entry.date, today)}
           </Text>
         </View>
@@ -154,11 +156,12 @@ function ActivityTransfer({ transfer: [from, to], stacked, nameWidth, today, onR
   );
 }
 
-export function Activity({ rows, today, onAll, onRow, children, footer, fallback, heading, compact = false, summaryLayout = false,
+export function Activity({ rows, today, onAll, onRow, children, footer, fallback, heading, compact = false, compactSpacing = false, summaryLayout = false,
   textScale: measuredTextScale = 1 }: {
   rows: RecentRow[]; today: string; onAll?: (event: GestureResponderEvent) => void; onRow: OpenActivityRow;
   heading?: Ref<Text>;
   compact?: boolean;
+  compactSpacing?: boolean;
   summaryLayout?: boolean;
   textScale?: number;
   children?: ReactNode; footer?: ReactNode; fallback?: ReactNode;
@@ -172,15 +175,15 @@ export function Activity({ rows, today, onAll, onRow, children, footer, fallback
   const nameWidth = (showGlyph ? 136 : 96) * textScale;
   return (
     <Card className="overflow-hidden pb-2">
-      <SectionTop title="Recent activity" action="See all" onPress={onAll} heading={heading}
+      <SectionTop title="Recent activity" action="See all" onPress={onAll} heading={heading} compactSpacing={compactSpacing}
         onLayout={(event) => setCardWidth(event.nativeEvent.layout.width)} />
       {children}
       {fallback ?? recentActivityItems(rows, (compact || summaryLayout) && onAll ? 3 : 6).map(({ entry, transfer }) => (
         <View key={entry.id}>
           <View aria-hidden className="mx-5 border-t border-ink-100 dark:border-ink-800 sm:mx-6" />
           {transfer ? <ActivityTransfer transfer={transfer} stacked={stacked} nameWidth={nameWidth} today={today} onRow={onRow} showGlyph={showGlyph} />
-            : <ActivityRow entry={entry} stacked={stacked} nameWidth={96 * textScale} today={today} onRow={onRow}
-              summaryLayout={summaryLayout} showGlyph={showGlyph} />}
+            : <ActivityRow entry={entry} stacked={stacked} narrow={readableWidth < 400} nameWidth={96 * textScale} today={today} onRow={onRow}
+              summaryLayout={summaryLayout} showGlyph={showGlyph} compactSpacing={compactSpacing} />}
         </View>
       ))}
       {footer}

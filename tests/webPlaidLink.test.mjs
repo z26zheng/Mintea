@@ -125,9 +125,11 @@ test('opening web Link stops the deadline and explicit cancel disposes the same 
 
 test('web provider exits distinguish sign-in, unsupported banks, outages and cancellation', async () => {
   const { launcher, calls, handlers, attempt } = fixture();
-  for (const [code, copy] of [
+  for (const [code, copy, recommendsImport = false] of [
     ['INVALID_CREDENTIALS', /sign in directly with your bank/],
-    ['ITEM_NOT_SUPPORTED', /Plaid can’t sync this bank.*import a statement/],
+    ['ITEM_NOT_SUPPORTED', /Plaid can’t sync this bank.*import a statement/, true],
+    ['PRODUCTS_NOT_SUPPORTED', /couldn’t find an eligible account.*import a statement/, true],
+    ['NO_ACCOUNTS', /couldn’t find an eligible account.*import a statement/, true],
     ['INSTITUTION_DOWN', /unavailable through Plaid right now/],
     ['UNEXPECTED_PRIVATE_CODE', /couldn’t finish connecting this bank/],
     [null, null],
@@ -145,7 +147,7 @@ test('web provider exits distinguish sign-in, unsupported banks, outages and can
     await flush();
     if (copy) {
       assert.match(message, copy);
-      assert.equal(recommendImport, code === 'ITEM_NOT_SUPPORTED');
+      assert.equal(recommendImport, recommendsImport);
       assert.doesNotMatch(message, /private|[A-Z]+_/i);
     } else {
       assert.equal(message, undefined);

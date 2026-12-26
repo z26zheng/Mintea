@@ -42,3 +42,26 @@ test('profile editing is limited to the viewer’s name and cannot replace membe
     assert.deepEqual(profile, { display_name: 'Jo', household_id: home });
   });
 }));
+
+test('the connection environment is visible only to its owner and never expands the connection roster', () => scenario(async (db) => {
+  const [item] = await rows(db, `insert into public.plaid_items
+    (household_id,owner_user_id,plaid_item_id,institution_name,plaid_environment)
+    values ($1,$2,'environment-fixture','Example','sandbox') returning id`, [home, owner]);
+  await db.query('update accounts set plaid_item_id=$1 where id=$2', [item.id, linked]);
+
+  const visible = () => rows(db, 'select * from public.get_visible_bank_connections_with_environment()');
+  const legacy = () => rows(db, 'select * from public.get_visible_bank_connections()');
+  for (const [viewer, expectedEnvironment] of [[owner, 'sandbox'], [member, null]]) {
+    await asUser(db, viewer, async () => {
+      const [{ plaid_environment, ...connection }] = await visible();
+      assert.equal(plaid_environment, expectedEnvironment);
+      assert.deepEqual([connection], await legacy());
+    });
+  }
+  await asUser(db, outsider, async () => assert.deepEqual(await visible(), []));
+  await db.exec('set role anon');
+  await assert.rejects(visible(), { code: '42501' });
+  await db.exec('reset role');
+  await db.query("insert into auth.mfa_factors (user_id,status) values ($1,'verified')", [owner]);
+  await asUser(db, owner, async () => assert.deepEqual(await visible(), []));
+}));

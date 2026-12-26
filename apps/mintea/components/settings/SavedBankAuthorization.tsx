@@ -13,7 +13,7 @@ import { Button, ErrorNotice } from '../ui';
 
 export function bankConnectionSnapshot(items: BankConnection[]) {
   return JSON.stringify([...items].sort((a, b) => a.id.localeCompare(b.id)).map((item) => [item.id, item.household_id, item.owner_user_id,
-    item.plaid_institution_id, item.institution_name, item.plaid_phone_number, item.status]));
+    item.plaid_institution_id, item.institution_name, item.plaid_phone_number, item.status, item.plaid_environment]));
 }
 
 export type CheckedSavedAuthorization = {

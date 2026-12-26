@@ -400,8 +400,8 @@ function reportComponent(file, exportName, provided = {}, options = {}) {
       headings: nodes.filter(({ props }) => props.accessibilityRole === 'header').map(({ props }) => (
         [props['aria-level'], [props.children].flat(Infinity).join('')]
       )),
-      find(type, label) {
-        return nodes.find((node) => (node.type === type || node.type?.name === type) && (label === undefined ||
+      find(type, label, accepts = () => true) {
+        return nodes.find((node) => (node.type === type || node.type?.name === type) && accepts(node.props) && (label === undefined ||
           (String(node.props.label ?? node.props.accessibilityLabel ?? '').includes(label) ||
             node.props.options?.some((option) => option.label === label))))?.props;
       },
@@ -889,9 +889,42 @@ async function chartImports() {
 }
 
 function chartControl(screen) {
-  const root = screen.find('View');
-  return root.children.flat(Infinity).find((node) => node?.props?.accessibilityRole === 'adjustable').props;
+  return screen.find('View', undefined, ({ accessibilityRole }) => accessibilityRole === 'adjustable');
 }
+
+test('a chart disclosure keeps the headline and trigger ahead of the plot and clears inspection for a new range', async () => {
+  const chart = reportComponent('../apps/mintea/components/FinancialChart.tsx', 'FinancialChart', await chartImports());
+  const series = [
+    { date: '2026-12-01', valueCents: 1200 },
+    { date: '2026-12-20', valueCents: 4500 },
+  ];
+  const props = { featured: true, series, chartType: 'line', label: 'Net worth', headlineLabel: 'Closing balance',
+    headlineCents: 4500, granularity: 'daily', comparison: 'December change', overviewPreview: true,
+    overviewDisclosure: { id: 'details', view: '6M', ranges: 'Chart ranges',
+      trigger: { type: 'Pressable', props: { accessibilityLabel: 'Chart disclosure', children: 'Chart disclosure' } } } };
+  const render = () => chart.render(props);
+  render().find('View').onLayout({ nativeEvent: { layout: { width: 320 } } });
+  const collapsed = render();
+  assert.match(collapsed.text, /\$45\.00.*December change.*Chart disclosure/);
+  assert.doesNotMatch(collapsed.text, /Chart ranges|View values/);
+  assert.equal(chartControl(collapsed), undefined);
+  const headline = collapsed.find('Text', 'Closing balance');
+
+  props.overviewPreview = false;
+  const expanded = render();
+  assert.match(expanded.text, /\$45\.00.*December change.*Chart disclosure.*Chart ranges.*View values/);
+  assert.deepEqual(expanded.find('Text', 'Closing balance'), headline);
+  chartControl(expanded).onKeyDown({ key: 'Home', preventDefault() {} });
+  assert.match(render().text, /\$12\.00.*2026-12-01.*Chart disclosure/);
+  render().find('Pressable', 'View values').onPress();
+  assert.match(render().text, /Hide values/);
+
+  props.overviewDisclosure = { ...props.overviewDisclosure, view: '1M' };
+  const next = render();
+  assert.deepEqual(next.find('Text', 'Closing balance'), headline);
+  assert.match(next.text, /View values/);
+  assert.doesNotMatch(next.text, /Hide values/);
+});
 
 test('report chart commits a selected period on clicks and keyboard actions while default charts still scrub on hover', async () => {
   const imports = await chartImports();

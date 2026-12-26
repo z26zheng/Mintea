@@ -1,8 +1,11 @@
 # Competitive Gap Analysis: Monarch and Rocket Money
 
-Updated December 25, 2026. The Mintea column includes work tested locally
-through `49751662`. The [release roadmap](PRODUCT_ROADMAP.md) tracks remaining
-validation and external approvals.
+Updated December 26, 2026. The local checks include the populated
+backend at `663448b1`, mobile Release builds at `1448b110`, browser
+workflows at `406ca907` and `fe9c4e46`, and local Supabase Auth at
+`a39557c8`.
+The [release roadmap](PRODUCT_ROADMAP.md) tracks remaining validation
+and external approvals.
 
 ## Method and findings
 
@@ -44,7 +47,10 @@ evidence. The [product review](PRODUCT_REVIEW.md) lists concrete test cases.
   U.S. credit report guidance and prepare a cancellation or negotiation
   request. Either bill guide can export an optional generic calendar
   check-in for manual import. Account holders can compare documented offers,
-  track private credit scores and record savings.
+  record private credit scores and track savings. Search and Help distinguish
+  a credit score from an official report and a disputed charge from a credit
+  report error. Accepted quotes can be compared with a tracked schedule.
+  A cancellation check reads the saved date after an interrupted update.
   Concierge intake starts disabled. Provider credit reports and automated
   transfers are restricted to enrolled test households. Live services require
   separate authorization and verification. [Release roadmap](PRODUCT_ROADMAP.md)
@@ -61,14 +67,15 @@ subset. The comparison does not certify equivalent coverage or a public release.
 
 | Capability | Mintea | Monarch | Rocket Money |
 |---|---|---|---|
-| Bank aggregation | Implemented — Plaid with owner review for split corrections, removed transfer entries and [restoring an edited date or amount](roadmap/P1-smart-transactions.md#reviewing-bank-values) | Core — Plaid, Finicity and MX | Free |
-| User-selectable data provider | Partial — gated SimpleFIN Bridge preview for users with existing Bridge access and a manual, reviewed import. Automatic aggregation remains Plaid-only. [Connectivity roadmap](roadmap/P8-connectivity.md#preview-through-simplefin-bridge) | Core — recommended default, alternates behind a `…` | Absent |
+| Bank aggregation | Implemented — Plaid with separate Sandbox and Production merge checks, owner review for split corrections, removed transfer entries and [restoring an edited date or amount](roadmap/P1-smart-transactions.md#reviewing-bank-values) | Core — Plaid, Finicity and MX | Free |
+| User-selectable data provider | Partial — free statement files and a gated, reviewed preview for existing subscribers to the separate paid SimpleFIN Bridge service. Plaid is the only automatic aggregator. [Connectivity roadmap](roadmap/P8-connectivity.md#preview-through-simplefin-bridge) | Core — recommended default, alternates behind a `…` | Absent |
 | Plain-language connection errors | Shipped. Candidate distinguishes pending bank setup, sign-in recovery, unsupported banks and balance-only warnings. Statement imports stay available. [Bank checks](roadmap/P8-connectivity.md) | Core | Free |
 | In-place reconnect (Link update mode) | Shipped | Core | Free |
 | On-demand balance refresh | Shipped — 1×/item/hour | Core | Premium |
 | Guided duplicate-account merge | Implemented — owner review tied to records and settings, optional currency recovery on matching dates, pending-charge checks, retryable disconnect and private merge history | No equivalent | No equivalent |
-| CSV import | Implemented — choose a file before adding an account, per-source checklist, optional matching categories, masked numbers and review of flagged descriptions, currency and debit checks, protected reviews, pending holds and late bank overlap review, per-date manual balance imports and investment positions | Core | Absent |
+| CSV import | Implemented — choose a file before adding an account, per-source checklist, optional matching categories, masked numbers and review of flagged descriptions, currency and debit checks, protected reviews, pending holds and [late purchase, refund and card payment review](roadmap/P8-connectivity.md#review-late-bank-postings), per-date manual balance imports and investment positions | Core | Absent |
 | OFX, QFX and QuickBooks Web Connect (QBO) import | Implemented — one bank or card statement, posted rows, matching type and currency, destination review and retry protection. CSV remains available. [Statement review](roadmap/P8-connectivity.md#review-a-bank-statement) | Format coverage unverified | Format coverage unverified |
+| Apple Card monthly statements | Implemented for [reviewed Wallet CSVs](roadmap/P8-connectivity.md#apple-card-monthly-csv) with owner, credit type and USD checks. Payments count as transfers, and refunds reduce spending. Automatic Wallet sync remains open. | File coverage unverified | File coverage unverified |
 | CAMT.053 bank files | Implemented for single-account UTF-8 versions .001.08 and .001.10. Review similar postings and wait for pending holds. [Supported files](roadmap/P8-connectivity.md#camt053-bank-files) | Format coverage unverified | Format coverage unverified |
 | CSV export | Implemented — scoped downloads or native sharing, signed ledger and split columns, transfer hints, import consistency checks and [dated balances for one account](roadmap/P2-reports.md#account-balance-history) | Core | Premium |
 
@@ -80,7 +87,7 @@ subset. The comparison does not certify equivalent coverage or a public release.
 | Net worth tracking | Implemented — original balances plus an optional current estimate in 25 currencies using dated ECB rates | Core | Premium |
 | Balance and net-worth history | Implemented — recorded and carried dates, changes by account, two-date currency comparisons and links to source balances | Core | Premium |
 | Account grouping and visibility | Shipped | Core | Premium |
-| Credit utilization | Implemented — dated usage by currency, positive manual limits, credit balances and over-limit warnings. No bureau data | Core | Free |
+| Credit utilization | Implemented — dated usage by currency, manual limits, credits, over-limit warnings and [payment estimates](CREDIT_CENTER.md#estimate-a-card-payment) from recorded or entered amounts. No bureau data | Core | Free |
 | Automatic property valuation | Implemented — optional RentCast with consent | Core | Absent |
 
 ### C · Transactions
@@ -167,6 +174,7 @@ subset. The comparison does not certify equivalent coverage or a public release.
 | Capability | Mintea | Monarch | Rocket Money |
 |---|---|---|---|
 | Subscription cancellation concierge | Self-service provider guides, plain-text requests, cancellation records, and an optional generic calendar follow-up on web and phones. Users import the file themselves and confirm changes with providers. Advisory concierge starts disabled. [Assisted bills](ASSISTED_BILLS.md) | Absent | Premium — signature feature |
+| Planning the last charge | In development, [record a final payment as a one-time bill](roadmap/P4-recurring-bills.md#record-a-cancellation) after a confirmed cancellation | Not assessed | Not assessed |
 | Bill negotiation | Self-service price and fee comparison, a downloadable request, and the same optional calendar follow-up. Staffed negotiation remains disabled pending provider and operator approval. [Guide follow-up](ASSISTED_BILLS.md#choose-a-calendar-follow-up) | Absent | Free to start, 35–60% success fee |
 | Credit score | Official score-finding guidance, private manual histories with explicit dates grouped by bureau and model, score age and a separate export. Bureau-supplied scores and ongoing monitoring remain unavailable. [Credit center](CREDIT_CENTER.md) | Absent | Free |
 | Full credit report | Official consumer report, dispute, freeze and fraud resources with private review dates and an optional calendar file for a future check-in. In-app reports are fictional and test-only. Live bureau access pending | Absent | Premium — FICO 2, Experian |

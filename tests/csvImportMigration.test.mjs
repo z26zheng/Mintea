@@ -3,9 +3,11 @@ import { readdir, readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
 import { buildImportRows, detectColumns, parseTransactionCsvFile } from '../packages/core/src/domain/csvImport.ts';
+import { parseAppleCardStatement } from '../packages/core/src/domain/appleCardStatement.ts';
 import { parseOfxStatement } from '../packages/core/src/domain/ofxStatement.ts';
 import { prepareCsvImport } from '../packages/core/src/db/import.ts';
 import { release } from '../scripts/verify-production-readiness.mjs';
+import { buildGroupTypeByCategoryId, reportableTransactions, summarizePeriod } from '../packages/core/src/domain/reports.ts';
 
 const dir = new URL('../supabase/migrations/', import.meta.url);
 const overlapMigrations = [
@@ -17,6 +19,7 @@ const activeHouseholdMigration = '20261221052000_scope_csv_imports_to_active_hou
 const camtMigration = '20261225080000_review_camt_bank_statement_imports.sql';
 const manualOccurrencesMigration = '20261225152000_match_manual_statement_occurrences.sql';
 const reassignmentMigration = '20261225161000_reassign_manual_statement_matches.sql';
+const lateCardCreditsMigration = '20261226000500_review_late_card_credits.sql';
 const id = (n) => `65000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const [owner, other, household, otherHousehold, account, privateAccount, item, parent] =
   Array.from({ length: 8 }, (_, index) => id(index + 1));
@@ -28,7 +31,8 @@ const rows = [
   statementRow(6, -700, 'Different manual charge'), statementRow(7, -800, 'Preserve hidden', true),
 ];
 
-async function withDb(run, { staged = false, beforeCamt = false, beforeManualOccurrences = false, beforeReassignment = false } = {}) {
+async function withDb(run, { staged = false, beforeCamt = false, beforeManualOccurrences = false, beforeReassignment = false,
+  beforeLateCardCredits = false } = {}) {
   const db = new PGlite();
   try {
     await db.exec(`
@@ -47,6 +51,7 @@ async function withDb(run, { staged = false, beforeCamt = false, beforeManualOcc
       if (beforeCamt && file >= camtMigration) continue;
       if (beforeManualOccurrences && file >= manualOccurrencesMigration) continue;
       if (beforeReassignment && file >= reassignmentMigration) continue;
+      if (beforeLateCardCredits && file >= lateCardCreditsMigration) continue;
       let sql = await readFile(new URL(file, dir), 'utf8');
       if (file === '20260727000100_initial_schema.sql') {
         sql = sql.replace(/create extension if not exists (?:pgcrypto|pg_trgm);\s*/g, '')
@@ -625,13 +630,13 @@ test('a renamed merchant with its original statement text remains an exact match
 }));
 
 const overlapRange = ['2026-12-18', '2026-12-21'];
-async function readOverlaps(db, target = account) {
-  return (await db.query('select * from public.read_csv_purchase_overlaps($1, $2, $3)', [target, ...overlapRange])).rows;
+async function readOverlaps(db, target = account, range = overlapRange) {
+  return (await db.query('select * from public.read_csv_purchase_overlaps($1, $2, $3)', [target, ...range])).rows;
 }
 
-async function hideOverlap(db, keep, extra, target = account) {
+async function hideOverlap(db, keep, extra, target = account, range = overlapRange) {
   return (await db.query('select public.hide_reviewed_csv_purchase_overlap($1, $2, $3, $4, $5, $6, $7) as undo',
-    [target, ...overlapRange, keep.id, keep.updated_at, extra.id, extra.updated_at])).rows[0].undo;
+    [target, ...range, keep.id, keep.updated_at, extra.id, extra.updated_at])).rows[0].undo;
 }
 
 test('upgrading a populated account can review an expired-hold import after a later bank sync', () => withDb(async (db) => {
@@ -780,12 +785,14 @@ async function setupBankStatementAccount(db) {
 }
 
 async function applyBankStatement(db, data, {
-  requestId = id(971), reader = owner, destination = statementAccount, format = 'simplefin', currency = 'CAD',
-  approved = null, possible = null, overrides = null, pending = null, previousRequestId = null,
+  requestId = id(971), reader = owner, target = statementDestination, destination = statementAccount,
+  format = 'simplefin', currency = 'CAD', approved = null, possible = null, overrides = null, pending = null,
+  previousRequestId = null, wallet = false,
 } = {}) {
-  return (await db.query(`select * from public.import_reviewed_bank_statement(
+  const rpc = wallet ? 'import_reviewed_apple_card' : 'import_reviewed_bank_statement';
+  return (await db.query(`select * from public.${rpc}(
     $1,$2,$3::jsonb,$4,$5,$6,$7::jsonb,$8::integer[],$9::integer[],$10::integer[],$11::integer[],$12::uuid)`,
-  [statementDestination, currency, JSON.stringify(data), format, reader, requestId, JSON.stringify(destination),
+  [target, currency, JSON.stringify(data), format, reader, requestId, JSON.stringify(destination),
     approved, possible, overrides, pending, previousRequestId])).rows[0];
 }
 
@@ -1617,6 +1624,596 @@ test('CAMT review and receipt recovery are bound to the reader and reviewed visi
   await db.query("update accounts set visibility='private' where id=$1", [statementDestination]);
   assert.equal((await applyBankStatement(db, data, input)).statement_saved, true);
   assert.equal((await db.query('select count(*)::int as count from transactions where account_id=$1', [statementDestination])).rows[0].count, 1);
+}));
+
+const appleCardAccount = { ...statementAccount, name: 'Fixture Apple Card', type: 'credit' };
+
+async function insertAppleCardFixtureAccount(db, target, destination, currency = 'USD') {
+  await db.query(`insert into accounts(id,household_id,owner_user_id,name,type,currency,visibility,is_manual,
+    plaid_item_id,plaid_account_id,is_asset,current_balance_cents) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,-4125)`,
+  [target, destination.household_id, destination.owner_user_id, destination.name, destination.type, currency,
+    destination.visibility, destination.is_manual, destination.plaid_item_id, destination.plaid_account_id,
+    destination.type !== 'credit']);
+}
+
+test('Apple Card requires an active visible USD credit account owned by the reader and a fresh visibility review', () => withDb(async (db) => {
+  const wrongType = { ...appleCardAccount, name: 'Fixture checking', type: 'depository' };
+  const wrongCurrency = { ...appleCardAccount, name: 'Fixture non-USD card' };
+  const otherCard = { ...appleCardAccount, name: 'Other fixture card', owner_user_id: other, visibility: 'family' };
+  await db.query('insert into household_members (household_id, user_id, role) values ($1, $2, $3)', [household, other, 'member']);
+  await insertAppleCardFixtureAccount(db, statementDestination, appleCardAccount);
+  await insertAppleCardFixtureAccount(db, id(3101), wrongType);
+  await insertAppleCardFixtureAccount(db, id(3102), wrongCurrency, 'CAD');
+  await insertAppleCardFixtureAccount(db, id(3103), otherCard);
+  const data = [statementRow(2, -1600, 'Fixture card purchase')];
+  const input = { format: 'apple-card', currency: 'USD', destination: appleCardAccount };
+  const approval = { ...input, approved: [2], possible: [], pending: [], overrides: [] };
+
+  await asOwner(db);
+  assert.equal((await db.query('select id from accounts where id = $1', [id(3103)])).rows[0].id, id(3103));
+  for (const change of [
+    { target: id(3101), destination: wrongType },
+    { target: id(3102), destination: wrongCurrency, currency: 'CAD' },
+    { target: id(3103), destination: otherCard },
+  ]) {
+    await assert.rejects(applyBankStatement(db, data, { ...input, ...change }), { code: '42501' });
+    await assert.rejects(applyBankStatement(db, data, { ...approval, ...change }), { code: '42501' });
+  }
+  const preview = await applyBankStatement(db, data, input);
+  assert.deepEqual(preview.new_lines, [2]);
+  assert.equal(preview.inserted_count, 0);
+  assert.equal(preview.statement_saved, false);
+
+  await db.query('update accounts set is_hidden = true where id = $1', [statementDestination]);
+  await assert.rejects(applyBankStatement(db, data, approval), { code: '40001' });
+  await db.query("update accounts set is_hidden = false, visibility = 'family' where id = $1", [statementDestination]);
+  await assert.rejects(applyBankStatement(db, data, approval), { code: '40001' });
+  const beforeConfirmation = await db.query('select id from transactions where account_id = $1', [statementDestination]);
+  assert.deepEqual(beforeConfirmation.rows, []);
+
+  const family = { ...input, destination: { ...appleCardAccount, visibility: 'family' }, requestId: id(3104) };
+  assert.deepEqual((await applyBankStatement(db, data, family)).new_lines, [2]);
+  const confirmed = await applyBankStatement(db, data, { ...approval, ...family });
+  assert.equal(confirmed.statement_saved, true);
+  assert.equal(confirmed.inserted_count, 1);
+  assert.deepEqual((await db.query("select description from transactions where account_id = $1", [statementDestination])).rows,
+    [{ description: 'Fixture card purchase' }]);
+}));
+
+test('linked Apple Card review checks adjacent clearing dates and active holds without counting one posting twice', () => withDb(async (db) => {
+  const destination = { ...appleCardAccount, is_manual: false, plaid_item_id: item, plaid_account_id: 'apple-linked' };
+  await insertAppleCardFixtureAccount(db, statementDestination, destination);
+  const input = { format: 'apple-card', destination, currency: 'USD', requestId: id(3120) };
+  await db.query(`insert into transactions(household_id,account_id,date,authorized_date,amount_cents,description,currency,is_pending,plaid_transaction_id)
+    values ($1,$2,'2026-12-06','2026-12-03',-1570,'Coffee cart','USD',false,'apple-adjacent'),
+      ($1,$2,'2026-12-04','2026-12-03',-1725,'Tea stall','USD',true,'apple-held'),
+      ($1,$2,'2026-12-05','2026-12-03',-1725,'Tea stall','USD',false,'apple-posted'),
+      ($1,$2,'2026-12-06','2026-12-03',2100,'Tea stall','USD',false,'apple-refund')`,
+    [household, statementDestination]);
+  await asOwner(db);
+  const data = [
+    statementRow(2, -1570, 'Coffee cart'),
+    statementRow(3, -1570, 'Coffee cart'),
+    statementRow(4, -1725, 'Tea stall'),
+    statementRow(5, -2100, 'Tea stall'),
+  ].map((row) => ({ ...row, date: '2026-12-05' }));
+  const plan = await applyBankStatement(db, data, input);
+  assert.deepEqual(plan.possible_match_lines, [2]);
+  assert.deepEqual(plan.pending_match_lines, [4]);
+  assert.deepEqual(plan.new_lines, [3, 5]);
+  const stale = await applyBankStatement(db, data, { ...input, approved: [2, 3, 5], possible: [], pending: [4], overrides: [] });
+  assert.equal(stale.preview_changed, true);
+  assert.equal(stale.inserted_count, 0);
+  const saved = await applyBankStatement(db, data, { ...input, approved: [3, 5], possible: [2], pending: [4], overrides: [] });
+  assert.equal(saved.statement_saved, true);
+  assert.equal(saved.inserted_count, 2);
+  const result = await db.query("select count(*)::int as count from transactions where account_id=$1 and date='2026-12-05' and plaid_transaction_id is null", [statementDestination]);
+  assert.equal(result.rows[0].count, 2);
+}));
+
+test('Apple Card uses purchase and authorization dates for long clearing delays without sharing a match', () => withDb(async (db) => {
+  const linked = { ...appleCardAccount, is_manual: false, plaid_item_id: item, plaid_account_id: 'long-delay' };
+  const remote = id(3145);
+  await insertAppleCardFixtureAccount(db, statementDestination, appleCardAccount);
+  await insertAppleCardFixtureAccount(db, remote, linked);
+  await db.query(`insert into transactions(household_id,account_id,date,authorized_date,amount_cents,description,currency,is_pending,plaid_transaction_id)
+    values ($1,$2,'2026-12-04',null,-1200,'Coffee shop','USD',false,null),
+      ($1,$3,'2026-12-05','2026-12-04',-1200,'Coffee shop','USD',false,'delayed-coffee'),
+      ($1,$3,'2026-12-04','2026-12-03',-4500,'Holiday market','USD',true,'long-hold')`,
+    [household, statementDestination, remote]);
+  await asOwner(db);
+  const purchases = [
+    { ...statementRow(2, -1200, 'Coffee shop'), date: '2026-12-09', transaction_date: '2026-12-04' },
+    { ...statementRow(3, -1200, 'Coffee shop'), date: '2026-12-09', transaction_date: '2026-12-04' },
+    { ...statementRow(4, 1200, 'Coffee shop'), date: '2026-12-09', transaction_date: '2026-12-04' },
+    { ...statementRow(5, -1200, 'Unrelated books'), date: '2026-12-09', transaction_date: '2026-12-04' },
+    { ...statementRow(6, -4500, 'Holiday market'), date: '2026-12-22', transaction_date: '2026-12-03' },
+  ];
+  for (const [destination, target] of [[appleCardAccount, statementDestination], [linked, remote]]) {
+    const input = { format: 'apple-card', currency: 'USD', target, destination };
+    const preview = await applyBankStatement(db, purchases, input);
+    assert.deepEqual(preview.possible_match_lines, [2]);
+    assert.deepEqual(preview.pending_match_lines, target === remote ? [6] : []);
+    assert.deepEqual(preview.new_lines, target === remote ? [3, 4, 5] : [3, 4, 5, 6]);
+    const changed = await applyBankStatement(db, purchases, {
+      ...input, approved: [2, 3, 4, 5, 6], possible: [], pending: [], overrides: [],
+    });
+    assert.equal(changed.preview_changed, true);
+    assert.equal(changed.inserted_count, 0);
+  }
+}));
+
+test('Wallet upgrades preserve Family invitation eligibility only for an untouched category tree', () => withDb(async (db) => {
+  for (const householdId of [household, otherHousehold]) {
+    await db.query('select public.seed_default_categories($1)', [householdId]);
+  }
+  await db.query("update categories set name = 'My purchases' where household_id = $1 and system_key = 'uncategorized'", [otherHousehold]);
+  const matches = async () => (await db.query(`select public.household_category_configuration(id) =
+    (select configuration from public.family_bootstrap_category_configuration) as unchanged
+    from households where id in ($1, $2) order by id`, [household, otherHousehold])).rows.map(row => row.unchanged);
+  assert.deepEqual(await matches(), [true, false]);
+  await db.exec(await readFile(new URL(lateCardCreditsMigration, dir), 'utf8'));
+  await db.exec(await readFile(new URL('20261226002000_classify_wallet_card_payments.sql', dir), 'utf8'));
+  assert.deepEqual(await matches(), [true, false]);
+  const fresh = id(3579);
+  await db.query("insert into households(id, name) values ($1, 'New')", [fresh]);
+  await db.query('select public.seed_default_categories($1)', [fresh]);
+  assert.equal((await db.query(`select public.household_category_configuration($1) =
+    (select configuration from public.family_bootstrap_category_configuration) as unchanged`, [fresh])).rows[0].unchanged, true);
+  const seeded = await db.query(`select c.household_id, g.type from categories c
+    join category_groups g on g.id = c.group_id and g.household_id = c.household_id
+    where c.system_key = 'card_refund' and c.is_system order by c.household_id`);
+  assert.deepEqual(seeded.rows, [household, otherHousehold, fresh].map(household_id => ({ household_id, type: 'expense' })));
+}, { beforeLateCardCredits: true }));
+
+test('only explicit Wallet payments are transfers, even without the matching withdrawal', () => withDb(async (db) => {
+  await setupCsvCategories(db);
+  const target = statementDestination;
+  await insertAppleCardFixtureAccount(db, target, lateCreditAccount);
+  const file = [statementRow(2, -1400, 'Cafe'), statementRow(5, 375, 'PAYMENT'),
+    { ...statementRow(9, 1400, 'PAYMENT'), card_payment: true }];
+  const input = { target, destination: lateCreditAccount, wallet: true, format: 'apple-card', currency: 'USD' };
+  const approval = { ...input, approved: [2, 5, 9], possible: [], pending: [], overrides: [] };
+  await asOwner(db);
+  assert.deepEqual((await applyBankStatement(db, file, input)).new_lines, [2, 5, 9]);
+  await assert.rejects(applyBankStatement(db, file, approval), /transfer category is unavailable/);
+  assert.equal((await db.query('select id from transactions where account_id=$1', [target])).rows.length, 0);
+  await db.exec('reset role');
+  await db.query("update categories set system_key='credit_card_payment', is_system=true where id=$1", [id(605)]);
+  await asOwner(db);
+  await assert.rejects(applyBankStatement(db, file, approval), /expense group/);
+  await db.exec('reset role');
+  await db.query(`insert into categories (household_id, group_id, name, system_key, is_system)
+    values ($1, $2, 'Custom title', 'uncategorized', true)`, [household, categoryGroup]);
+  const [{ id: credit }] = (await db.query("select id from categories where system_key = 'card_refund'")).rows;
+  await db.query("update category_groups set type='income' where id=$1", [id(602)]);
+  await asOwner(db);
+  await assert.rejects(applyBankStatement(db, file, approval), /skip payments/);
+  assert.equal((await db.query('select id from transactions where account_id=$1', [target])).rows.length, 0);
+  await db.exec('reset role');
+  await db.query("update category_groups set type='transfer' where id=$1", [id(602)]);
+  await asOwner(db);
+  await assert.rejects(applyBankStatement(db, file, { ...input, format: 'qfx' }), { code: '22023' });
+  for (const changed of [[{ ...file[0], card_payment: true }], [{ ...file[2], card_payment: 'true' }],
+    [{ ...file[2], card_payment: null }]]) {
+    await assert.rejects(applyBankStatement(db, changed, input), { code: '22023' });
+  }
+  assert.equal((await applyBankStatement(db, file, { ...approval, approved: [2, 9] })).preview_changed, true);
+  assert.equal((await applyBankStatement(db, file, approval)).inserted_count, 3);
+  assert.equal((await applyBankStatement(db, file, input)).statement_saved, true);
+  assert.equal((await applyBankStatement(db, file, approval)).inserted_count, 3);
+  await assert.rejects(applyBankStatement(db, file, { ...approval, approved: [2, 9] }), { code: '40001' });
+  await assert.rejects(applyBankStatement(db, file.map(({ card_payment, ...row }) => row), approval), { code: '40001' });
+  const result = await db.query(`select amount_cents::int, category_id, category_overridden, transfer_pair_id
+    from transactions where account_id=$1 order by amount_cents`, [target]);
+  assert.deepEqual(result.rows, [
+    { amount_cents: -1400, category_id: null, category_overridden: false, transfer_pair_id: null },
+    { amount_cents: 375, category_id: credit, category_overridden: true, transfer_pair_id: null },
+    { amount_cents: 1400, category_id: id(605), category_overridden: true, transfer_pair_id: null },
+  ]);
+  const types = buildGroupTypeByCategoryId((await db.query('select id, group_id from categories')).rows,
+    (await db.query('select id, type from category_groups')).rows);
+  const rows = (await db.query(`select id, amount_cents::int, category_id, transfer_pair_id, is_hidden, is_pending
+    from transactions where account_id = $1 order by amount_cents`, [target])).rows;
+  assert.deepEqual(reportableTransactions(rows, types).map(row => row.amount_cents), [-1400, 375]);
+  assert.deepEqual(summarizePeriod(rows, types), {
+    incomeCents: 0, spendingCents: 1025, netCents: -1025, savingsRate: null, countedTransactions: 2,
+  });
+  await db.exec('reset role');
+  await insertCreditEvidence(db, target, [{ id: id(3740), date, amount_cents: 375, description: 'Card payment',
+    plaid_transaction_id: 'separate-payment', plaid_category: { ...paymentClassification, confidence_level: 'HIGH' } }]);
+  await asOwner(db);
+  assert.deepEqual(await readTransactionOverlaps(db, target), [], 'A refund named PAYMENT is not a card payment');
+}));
+
+test('manual and linked Apple Card statements review duplicates and replay saved receipts without repeating writes', () => withDb(async (db) => {
+  const linkedCard = { ...appleCardAccount, name: 'Linked fixture card', is_manual: false,
+    plaid_item_id: item, plaid_account_id: 'fixture-linked-card' };
+  const linkedTarget = id(3110);
+  await insertAppleCardFixtureAccount(db, statementDestination, appleCardAccount);
+  await insertAppleCardFixtureAccount(db, linkedTarget, linkedCard);
+  const data = [
+    statementRow(2, -1600, 'Existing card purchase'),
+    statementRow(3, 750, 'Fixture card refund'),
+    statementRow(4, 2500, 'Fixture card payment'),
+  ];
+  await db.query(`insert into transactions(household_id,account_id,date,amount_cents,description,currency,plaid_transaction_id)
+    values ($1,$2,$3,-1600,'Existing card purchase','USD',null),
+      ($1,$4,$3,-1600,'Existing card purchase','USD','fixture-linked-posting')`,
+  [household, statementDestination, date, linkedTarget]);
+  await asOwner(db);
+
+  for (const [target, destination, requestId, nextRequestId] of [
+    [statementDestination, appleCardAccount, id(3111), id(3112)],
+    [linkedTarget, linkedCard, id(3113), id(3114)],
+  ]) {
+    const input = { format: 'apple-card', currency: 'USD', target, destination, requestId };
+    const preview = await applyBankStatement(db, data, input);
+    assert.deepEqual(preview.new_lines, [3, 4]);
+    assert.deepEqual([...preview.exact_match_lines, ...preview.possible_match_lines], [2]);
+    assert.equal(preview.inserted_count, 0);
+    assert.equal(preview.statement_saved, false);
+
+    const approval = { ...input, approved: [3, 4], possible: preview.possible_match_lines,
+      pending: preview.pending_match_lines, overrides: [] };
+    const saved = await applyBankStatement(db, data, approval);
+    assert.equal(saved.inserted_count, 2);
+    assert.equal(saved.statement_saved, true);
+    const replayed = await applyBankStatement(db, data, approval);
+    assert.equal(replayed.inserted_count, 2);
+    assert.equal(replayed.statement_saved, true);
+    const recovered = await applyBankStatement(db, data, input);
+    assert.equal(recovered.inserted_count, 0);
+    assert.equal(recovered.statement_saved, true);
+    assert.ok([3, 4].every((line) => recovered.exact_match_lines.includes(line)));
+
+    const freshInput = { ...input, requestId: nextRequestId };
+    const fresh = await applyBankStatement(db, data, freshInput);
+    assert.deepEqual(fresh.new_lines, []);
+    assert.deepEqual([...fresh.exact_match_lines, ...fresh.possible_match_lines].sort((a, b) => a - b), [2, 3, 4]);
+    const stale = await applyBankStatement(db, data, { ...approval, ...freshInput, possible: fresh.possible_match_lines });
+    assert.equal(stale.preview_changed, true);
+    assert.equal(stale.inserted_count, 0);
+    assert.equal(stale.statement_saved, false);
+
+    const ledger = await db.query(`select description, amount_cents::int as cents from transactions
+      where account_id = $1 order by amount_cents`, [target]);
+    assert.deepEqual(ledger.rows, [
+      { description: 'Existing card purchase', cents: -1600 },
+      { description: 'Fixture card refund', cents: 750 },
+      { description: 'Fixture card payment', cents: 2500 },
+    ]);
+    const balance = await db.query('select current_balance_cents::int as cents from accounts where id = $1', [target]);
+    assert.equal(balance.rows[0].cents, -4125);
+  }
+  await db.exec('reset role');
+  const receipts = await db.query(`select account_id, inserted_lines from mintea_statement_import.receipts
+    where reader_id = $1 order by account_id`, [owner]);
+  assert.deepEqual(receipts.rows, [
+    { account_id: statementDestination, inserted_lines: [3, 4] },
+    { account_id: linkedTarget, inserted_lines: [3, 4] },
+  ]);
+}));
+
+const lateCreditAccount = { ...appleCardAccount, visibility: 'family', is_manual: false,
+  plaid_item_id: item, plaid_account_id: 'late-credit-card' };
+const paymentClassification = { primary: 'LOAN_PAYMENTS', detailed: 'LOAN_PAYMENTS_CREDIT_CARD_PAYMENT' };
+
+async function readTransactionOverlaps(db, target, range = overlapRange) {
+  return (await db.query('select * from public.read_csv_transaction_overlaps($1, $2, $3)', [target, ...range])).rows;
+}
+
+async function hideTransactionOverlap(db, keep, extra, target, visibility, range = overlapRange) {
+  return (await db.query('select public.hide_reviewed_csv_transaction_overlap($1, $2, $3, $4, $5, $6, $7, $8, $9) as undo',
+    [target, ...range, keep.id, keep.updated_at, extra.id, extra.updated_at, visibility, extra.audience_stamp])).rows[0].undo;
+}
+
+test('a late card credit or payment can be reviewed, hidden explicitly, and undone after upgrading', () => withDb(async (db) => {
+  const target = id(3200);
+  await setupCsvCategories(db);
+  await insertAppleCardFixtureAccount(db, target, lateCreditAccount);
+  const input = { format: 'apple-card', currency: 'USD', target, destination: lateCreditAccount };
+  const csv = parseTransactionCsvFile([
+    'Transaction Date,Clearing Date,Description,Merchant,Category,Type,Amount (USD),Purchased By',
+    '12/19/2026,12/20/2026,Market return,Fictional Market,Shopping,Refund,-12.50,Fixture Purchaser',
+    '12/19/2026,12/20/2026,PAYMENT,Payment,Payment,Payment,-38.00,Fixture Purchaser',
+    '12/19/2026,12/20/2026,Fictional stationery,Fictional Shop,Shopping,Sale,19.00,Fixture Purchaser',
+  ].join('\n'));
+  const { grid, transactionDates } = parseAppleCardStatement(csv.grid, 10);
+  const parsed = buildImportRows(grid, detectColumns(grid[0]), {
+    lines: csv.lines, currency: 'USD', dateOrder: 'iso', amountSign: 'positive-inflow', amountFormat: 'decimal-point',
+  });
+  assert.deepEqual(parsed.problems, []);
+  const file = parsed.rows.map(({ line, date, amountCents, description, originalDescription }, index) => ({
+    line, date, amount_cents: amountCents, description, original_description: originalDescription, transaction_date: transactionDates[index],
+  }));
+  assert.equal(file[1].description, 'PAYMENT');
+  await asOwner(db);
+  assert.deepEqual((await applyBankStatement(db, file, input)).new_lines, [2, 3, 4]);
+  assert.equal((await applyBankStatement(db, file, { ...input, approved: [2, 3, 4], possible: [], pending: [], overrides: [] })).inserted_count, 3);
+  await db.exec('reset role');
+  const tags = id(3201);
+  const attachment = id(3202);
+  const [{ id: manualRefund }] = (await db.query(`update transactions set notes = 'Preserve the receipt', description = 'Reviewed market return'
+    where account_id = $1 and amount_cents = 1250 returning id`, [target])).rows;
+  await db.query('insert into tags (id, household_id, name) values ($1, $2, $3)', [tags, household, 'Synthetic tag']);
+  await db.query('insert into transaction_tags (household_id, transaction_id, tag_id) values ($1, $2, $3)', [household, manualRefund, tags]);
+  await db.query(`insert into transaction_receipts (id, transaction_id, household_id, owner_user_id, content_type, size_bytes)
+    values ($1, $2, $3, $4, 'image/png', 100)`, [attachment, manualRefund, household, owner]);
+  const syncRows = [
+    { operation: 'added', plaid_transaction_id: 'late-credit', plaid_account_id: lateCreditAccount.plaid_account_id,
+      date: '2026-12-29', authorized_date: date, amount_cents: 1250, currency: 'USD', original_description: 'MARKET   RETURN',
+      merchant_name: 'Market credit at bank', is_pending: false, bank_category_id: categoryId },
+    { operation: 'added', plaid_transaction_id: 'late-card-payment', plaid_account_id: lateCreditAccount.plaid_account_id,
+      date: '2026-12-21', amount_cents: 3800, currency: 'USD', original_description: 'CARD   PAYMENT',
+      is_pending: false, plaid_category: { ...paymentClassification, confidence_level: 'HIGH' }, bank_category_id: id(605) },
+    { operation: 'added', plaid_transaction_id: 'late-card-purchase', plaid_account_id: lateCreditAccount.plaid_account_id,
+      date, amount_cents: -1900, currency: 'USD', original_description: 'Fictional stationery',
+      is_pending: false, bank_category_id: categoryId },
+  ];
+  await db.query('select * from public.apply_plaid_transaction_sync($1, $2, $3, $4, $5, $6, $7, $8)',
+    [item, household, null, 'late-card-credit-cursor', new Date().toISOString(), '[]', JSON.stringify(syncRows), []]);
+  await asOwner(db);
+  const legacyPairs = await readOverlaps(db, target);
+  assert.deepEqual(legacyPairs.map(({ evidence }) => evidence), ['same-date']);
+  await db.exec('reset role');
+  await db.query('update mintea_deploy.backend set revision = $1', ['a'.repeat(40)]);
+  const internalFunctions = [
+    'public.csv_purchase_overlap_evidence(date,date,boolean,date,date,boolean)',
+    'public.csv_purchase_overlap_candidates(uuid,uuid,text,date,date)',
+  ];
+  const reviewedFunctions = [
+    'public.read_csv_purchase_overlaps(uuid,date,date)',
+    'public.hide_reviewed_csv_purchase_overlap(uuid,date,date,uuid,timestamptz,uuid,timestamptz)',
+  ];
+  await db.exec(`grant execute on function ${[...internalFunctions, ...reviewedFunctions].join(', ')} to service_role`);
+  await db.exec(await readFile(new URL(lateCardCreditsMigration, dir), 'utf8'));
+  assert.deepEqual((await db.query('select contract, revision from mintea_deploy.backend')).rows,
+    [{ contract: '20261226000500', revision: null }]);
+  reviewedFunctions.push('public.read_csv_transaction_overlaps(uuid,date,date)',
+    'public.hide_reviewed_csv_transaction_overlap(uuid,date,date,uuid,timestamptz,uuid,timestamptz,text,text)',
+    'public.undo_ledger_bulk_change(uuid)');
+  internalFunctions.push('mintea_statement_import.card_credit_overlap_candidates(uuid,uuid,text,date,date)',
+    'mintea_statement_import.transaction_overlap_candidates(uuid,uuid,text,date,date)',
+    'mintea_statement_import.undo_ledger_bulk_change_existing(uuid)');
+  for (const signature of [...internalFunctions, ...reviewedFunctions]) {
+    const [grants] = (await db.query(`select has_function_privilege('anon', $1, 'EXECUTE') as anon,
+      has_function_privilege('authenticated', $1, 'EXECUTE') as authenticated,
+      has_function_privilege('service_role', $1, 'EXECUTE') as service_role`, [signature])).rows;
+    assert.deepEqual(grants, { anon: false, authenticated: reviewedFunctions.includes(signature), service_role: false }, signature);
+  }
+
+  const ledger = async () => (await db.query(`select id, description, notes, plaid_transaction_id, is_hidden, deleted_at
+    from transactions where account_id = $1 order by id`, [target])).rows;
+  const balance = async () => (await db.query('select current_balance_cents::int as cents from accounts where id = $1', [target])).rows[0].cents;
+  const before = await ledger();
+  assert.equal(before.length, 6);
+  assert.ok(before.every(entry => !entry.is_hidden && !entry.deleted_at));
+  const recordedBalance = await balance();
+  await asOwner(db);
+  assert.deepEqual(await readOverlaps(db, target), legacyPairs);
+  await assert.rejects(db.query('select undo_id from mintea_statement_import.overlap_undo_audiences'), { code: '42501' });
+  const pairs = await readTransactionOverlaps(db, target);
+  assert.deepEqual(pairs.map(({ evidence }) => evidence).sort(), ['authorization-date', 'card-payment', 'same-date']);
+  assert.ok(pairs.every(({ account_visibility }) => account_visibility === 'family'));
+  assert.deepEqual(await ledger(), before, 'Review is read-only');
+  const refund = pairs.find(({ evidence }) => evidence === 'authorization-date');
+  const [extra, keep] = refund.entries;
+  assert.deepEqual([extra.id, extra.description, extra.has_note, extra.tag_count, keep.source],
+    [manualRefund, 'Reviewed market return', true, 1, 'bank']);
+  await assert.rejects(hideOverlap(db, keep, extra, target), { code: '40001' });
+  await assert.rejects(hideTransactionOverlap(db, extra, keep, target, refund.account_visibility), { code: '40001' });
+
+  const hideRefund = () => hideTransactionOverlap(db, keep, extra, target, refund.account_visibility);
+  const attempts = await Promise.allSettled([hideRefund(), hideRefund()]);
+  const success = attempts.filter(({ status }) => status === 'fulfilled');
+  const rejected = attempts.filter(({ status }) => status === 'rejected');
+  assert.equal(success.length, 1, 'Only one confirmation of the same review can hide the entry');
+  assert.equal(rejected.length, 1);
+  assert.equal(rejected[0].reason.code, '40001');
+  assert.deepEqual(await ledger(), before.map(entry => entry.id === manualRefund ? { ...entry, is_hidden: true } : entry));
+  assert.equal(await balance(), recordedBalance);
+  assert.equal((await db.query('select transaction_id from transaction_receipts where id = $1', [attachment])).rows[0].transaction_id, manualRefund);
+  assert.equal((await db.query('select tag_id from transaction_tags where transaction_id = $1', [manualRefund])).rows[0].tag_id, tags);
+  assert.deepEqual((await readTransactionOverlaps(db, target)).map(({ evidence }) => evidence), ['card-payment', 'same-date']);
+  const undone = (await db.query('select public.undo_ledger_bulk_change($1) as result', [success[0].value])).rows[0].result;
+  assert.deepEqual(undone.changed.map(({ id }) => id), [manualRefund]);
+  assert.deepEqual(await ledger(), before);
+  assert.deepEqual((await db.query('select public.undo_ledger_bulk_change($1) as result', [success[0].value])).rows[0].result, undone);
+  const restored = await readTransactionOverlaps(db, target);
+  assert.equal(restored.length, 3);
+  const payment = restored.find(({ evidence }) => evidence === 'card-payment');
+  const [paymentExtra, paymentKeep] = payment.entries;
+  assert.deepEqual([paymentExtra.original_description, paymentKeep.original_description], ['PAYMENT', 'CARD   PAYMENT']);
+  const undoPayment = await hideTransactionOverlap(db, paymentKeep, paymentExtra, target, payment.account_visibility);
+  assert.deepEqual(await ledger(), before.map(entry => entry.id === paymentExtra.id ? { ...entry, is_hidden: true } : entry));
+  await db.query('select public.undo_ledger_bulk_change($1)', [undoPayment]);
+  assert.deepEqual(await ledger(), before);
+  const [{ entries: legacyEntries }] = await readOverlaps(db, target);
+  const legacyExtra = legacyEntries.find(({ source }) => source !== 'bank');
+  const legacyKeep = legacyEntries.find(({ source }) => source === 'bank');
+  const legacyUndo = await hideOverlap(db, legacyKeep, legacyExtra, target);
+  await assert.rejects(db.query('select public.undo_ledger_bulk_change($1)', [undoPayment]), { code: '40001' });
+  await db.query('select public.undo_ledger_bulk_change($1)', [legacyUndo]);
+  assert.deepEqual(await ledger(), before);
+  assert.equal(await balance(), recordedBalance);
+}, { beforeLateCardCredits: true }));
+
+async function insertCreditEvidence(db, target, entries) {
+  await db.query(`insert into transactions (id, household_id, account_id, date, authorized_date, amount_cents, currency,
+      description, plaid_transaction_id, plaid_category, is_pending, is_hidden, deleted_at, has_splits,
+      date_overridden, amount_overridden, category_id)
+    select row.id, $1, $2, row.date, row.authorized_date, row.amount_cents, coalesce(row.currency, 'USD'),
+      row.description, row.plaid_transaction_id, row.plaid_category, coalesce(row.is_pending, false),
+      coalesce(row.is_hidden, false), row.deleted_at, coalesce(row.has_splits, false),
+      coalesce(row.date_overridden, false), coalesce(row.amount_overridden, false), row.category_id
+    from jsonb_to_recordset($3::jsonb) as row(id uuid, date date, authorized_date date, amount_cents bigint, currency text,
+      description text, plaid_transaction_id text, plaid_category jsonb, is_pending boolean, is_hidden boolean,
+      deleted_at timestamptz, has_splits boolean, date_overridden boolean, amount_overridden boolean, category_id uuid)`,
+  [household, target, JSON.stringify(entries)]);
+}
+
+test('card credit overlaps exclude weaker, ineligible, and out-of-scope evidence', () => withDb(async (db) => {
+  const target = id(3210);
+  await insertAppleCardFixtureAccount(db, target, lateCreditAccount);
+  await insertAppleCardFixtureAccount(db, id(3211), appleCardAccount);
+  let nextId = 3220;
+  const fixtures = [];
+  function pair(description, amount, extra = {}, bank = {}) {
+    fixtures.push(
+      { id: id(nextId++), date, description, amount_cents: amount, ...extra },
+      { id: id(nextId++), date, description, amount_cents: amount, plaid_transaction_id: `fixture-${nextId}`, ...bank },
+    );
+  }
+  pair('Book shop merchandise credit', 1001);
+  pair('Bike repair refund', 1002, {}, { date: '2026-12-27' });
+  pair('Apple Card Payment', 1003, {}, { date: '2026-12-29', authorized_date: date, plaid_category: paymentClassification });
+  pair('Card Payment', 1004, {}, { date: '2026-12-22', plaid_category: paymentClassification });
+  pair('Card Payment', 1005);
+  pair('Card Payment', 1006, {}, { description: 'Credit Card Payment', plaid_category: paymentClassification });
+  pair('CARD PAYMENT - 9876', 1007, {}, { plaid_category: paymentClassification });
+  pair('Statement credit', 1008);
+  pair('Duplicate provider refunds', 1009, { plaid_transaction_id: 'independent-provider' });
+  pair('Two unlinked source refunds', 1010, {}, { plaid_transaction_id: null });
+  pair('Opposite sign refund', 1011, {}, { amount_cents: -1011 });
+  pair('Wrong currency refund', 1012, {}, { currency: 'CAD' });
+  pair('Nonmatching ledger currency', 1013, { currency: 'CAD' }, { currency: 'CAD' });
+  pair('Pending refund', 1014, {}, { is_pending: true });
+  pair('Hidden refund', 1015, { is_hidden: true });
+  pair('Deleted refund', 1016, { deleted_at: '2026-12-20T20:00:00Z' });
+  pair('Split refund', 1017, { has_splits: true });
+  pair('Edited amount refund', 1018, {}, { amount_overridden: true });
+  pair('Edited date refund', 1019, {}, { date_overridden: true });
+  pair('Oversized refund', '9007199254740992');
+  pair('Already linked credit', 1020);
+  const linkedExtra = fixtures.at(-2).id;
+  pair('Card Payment', 1021, {}, { plaid_category: { ...paymentClassification, confidence_level: 'LOW' } });
+  pair('Card Payment', 1022, {}, { plaid_category: { ...paymentClassification, confidence_level: 'HIGH' } });
+  const linkedCompetitor = id(nextId++);
+  fixtures.push({ id: linkedCompetitor, date, description: 'Card Payment', amount_cents: 1022,
+    plaid_transaction_id: 'separate-matched-payment', plaid_category: paymentClassification });
+  pair('PAYMENT', 1023, {}, { plaid_category: paymentClassification });
+  pair('PAYMENT', 1024);
+  const fundingEntry = id(3299);
+  const otherFundingEntry = id(3298);
+  await insertCreditEvidence(db, target, fixtures);
+  await db.query(`insert into transactions (id, household_id, account_id, date, amount_cents, currency, description)
+    values ($1, $3, $4, $5, -1020, 'USD', 'Matched withdrawal'), ($2, $3, $4, $5, -1022, 'USD', 'Matched withdrawal')`,
+  [fundingEntry, otherFundingEntry, household, account, date]);
+  for (const [withdrawal, credit] of [[fundingEntry, linkedExtra], [otherFundingEntry, linkedCompetitor]]) {
+    await db.query(`update transactions set transfer_pair_id = case when id = $1 then $2 else $1 end
+      where id in ($1, $2)`, [withdrawal, credit]);
+  }
+  await insertCreditEvidence(db, id(3211), fixtures.slice(0, 2).map((entry, index) => ({
+    ...entry, id: id(3300 + index), plaid_transaction_id: index ? 'unexpected-manual-bank-id' : null,
+  })));
+  await db.query('update profiles set household_id = $1 where id = $2', [household, other]);
+  await db.query("insert into household_members (household_id, user_id, role) values ($1, $2, 'member')", [household, other]);
+  await asOwner(db);
+  const qualified = (await readTransactionOverlaps(db, target)).map(({ entries, evidence }) => [entries[0].amount_cents, evidence]);
+  assert.deepEqual(qualified.sort(([first], [second]) => first - second),
+    [[1001, 'same-date'], [1002, 'nearby-bank-posting'], [1003, 'card-payment'], [1006, 'card-payment'], [1023, 'card-payment']]);
+  assert.deepEqual(await readTransactionOverlaps(db, id(3211)), []);
+  const [{ entries: [first, second], account_visibility: visibility }] = await readTransactionOverlaps(db, target);
+  await db.query("select set_config('request.jwt.claim.sub', $1, false)", [other]);
+  assert.ok((await db.query('select id from accounts where id = $1', [target])).rows.length, 'The other member can see the Family account');
+  await assert.rejects(readTransactionOverlaps(db, target), { code: '42501' });
+  await assert.rejects(hideTransactionOverlap(db, first, second, target, visibility), { code: '42501' });
+  await asOwner(db);
+  await assert.rejects(readTransactionOverlaps(db, privateAccount), { code: '42501' });
+  await assert.rejects(db.query('select * from mintea_statement_import.card_credit_overlap_candidates($1,$2,$3,$4,$5)',
+    [target, household, 'USD', ...overlapRange]), { code: '42501' });
+  await db.exec('reset role');
+  await db.query("insert into auth.mfa_factors (user_id, status) values ($1, 'verified')", [owner]);
+  await asOwner(db);
+  await assert.rejects(readTransactionOverlaps(db, target), { code: '42501' });
+  await assert.rejects(hideTransactionOverlap(db, first, second, target, visibility), { code: '42501' });
+}));
+
+test('late card credit review rejects stale evidence and competing occurrences outside the selected date range', () => withDb(async (db) => {
+  const target = id(3310);
+  await insertAppleCardFixtureAccount(db, target, lateCreditAccount);
+  await insertCreditEvidence(db, target, [
+    { id: id(3311), date: '2026-12-21', amount_cents: 900, description: 'Repair store refund' },
+    { id: id(3312), date: '2026-12-28', amount_cents: 900, description: 'Repair store refund', plaid_transaction_id: 'repair-refund' },
+    { id: id(3313), date: '2026-12-21', amount_cents: 5100, description: 'Credit Card Payment' },
+    { id: id(3314), date: '2026-12-22', amount_cents: 5100, description: 'Credit Card Payment',
+      plaid_transaction_id: 'credit-payment', plaid_category: paymentClassification },
+  ]);
+  await asOwner(db);
+  const selectPairs = () => readTransactionOverlaps(db, target);
+  const initialPairs = await selectPairs();
+  const refundPair = initialPairs.find(({ entries }) => entries[0].amount_cents === 900);
+  const paymentPair = initialPairs.find(({ entries }) => entries[0].amount_cents === 5100);
+  assert.equal(refundPair.evidence, 'nearby-bank-posting');
+  assert.equal(paymentPair.evidence, 'card-payment');
+  const [refundExtra, refundKeep] = refundPair.entries;
+  const [paymentExtra, paymentKeep] = paymentPair.entries;
+  await db.query("update transactions set notes = 'Updated after review' where id = $1", [refundKeep.id]);
+  await assert.rejects(hideTransactionOverlap(db, refundKeep, refundExtra, target, refundPair.account_visibility), { code: '40001' });
+  const { entries: [freshExtra, freshKeep] } = (await selectPairs()).find(({ entries }) => entries[0].amount_cents === 900);
+  await db.exec('reset role');
+  await insertCreditEvidence(db, target, [
+    { id: id(3315), date: '2027-01-03', amount_cents: 900, description: 'Repair store refund' },
+    { id: id(3316), date: '2026-12-27', amount_cents: 5100, description: 'Payment' },
+  ]);
+  await asOwner(db);
+  assert.deepEqual(await selectPairs(), []);
+  await assert.rejects(hideTransactionOverlap(db, freshKeep, freshExtra, target, refundPair.account_visibility), { code: '40001' });
+  await assert.rejects(hideTransactionOverlap(db, paymentKeep, paymentExtra, target, paymentPair.account_visibility), { code: '40001' });
+  assert.equal((await db.query('select count(*)::int as count from transactions where account_id = $1 and is_hidden', [target])).rows[0].count, 0);
+}));
+
+test('reviewed card credit hide and Undo reject changes to the account audience', () => withDb(async (db) => {
+  const target = id(3320);
+  await insertAppleCardFixtureAccount(db, target, { ...lateCreditAccount, visibility: 'private' });
+  await insertCreditEvidence(db, target, [
+    { id: id(3321), date, amount_cents: 4800, description: 'Independent bike shop refund' },
+    { id: id(3322), date, amount_cents: 4800, description: 'Independent bike shop refund', plaid_transaction_id: 'scope-refund' },
+  ]);
+  await asOwner(db);
+  const visibility = next => db.query('update accounts set visibility = $2 where id = $1', [target, next]);
+  const read = () => readTransactionOverlaps(db, target);
+  const undo = receipt => db.query('select public.undo_ledger_bulk_change($1) as result', [receipt]);
+  const hidden = async () => (await db.query('select is_hidden from transactions where id = $1', [id(3321)])).rows[0].is_hidden;
+
+  const [privatePair] = await read();
+  const [extra, keep] = privatePair.entries;
+  assert.equal(privatePair.account_visibility, 'private');
+  await visibility('family');
+  await assert.rejects(hideTransactionOverlap(db, keep, extra, target, privatePair.account_visibility), { code: '40001' });
+  assert.equal(await hidden(), false);
+  const [familyPair] = await read();
+  assert.equal(familyPair.account_visibility, 'family');
+  const [familyExtra, familyKeep] = familyPair.entries;
+  assert.notEqual(familyExtra.audience_stamp, extra.audience_stamp);
+  await assert.rejects(hideTransactionOverlap(db, keep, extra, target, 'family'), { code: '40001' });
+  await db.exec('reset role');
+  await db.query("insert into household_members (household_id, user_id, role) values ($1, $2, 'member')", [household, other]);
+  await asOwner(db);
+  await assert.rejects(hideTransactionOverlap(db, familyKeep, familyExtra, target, 'family'), { code: '40001' });
+  assert.equal(await hidden(), false);
+  await db.exec('reset role');
+  await db.query('delete from household_members where household_id = $1 and user_id = $2', [household, other]);
+  await asOwner(db);
+  const receipt = await hideTransactionOverlap(db, familyKeep, familyExtra, target, familyPair.account_visibility);
+  await visibility('private');
+  await assert.rejects(undo(receipt), { code: '40001' });
+  assert.equal(await hidden(), true);
+  await visibility('family');
+  await db.exec('reset role');
+  await db.query("insert into household_members (household_id, user_id, role) values ($1, $2, 'member')", [household, other]);
+  await asOwner(db);
+  await assert.rejects(undo(receipt), { code: '40001' });
+  assert.equal(await hidden(), true);
+  await db.exec('reset role');
+  await db.query('delete from household_members where household_id = $1 and user_id = $2', [household, other]);
+  await asOwner(db);
+  const [result] = (await undo(receipt)).rows;
+  assert.deepEqual(result.result.changed.map(({ id }) => id), [extra.id]);
+  await visibility('private');
+  await assert.rejects(undo(receipt), { code: '40001' });
+  assert.equal(await hidden(), false);
 }));
 
 test('the statement SDK sends locked destination evidence and the Mintea request key without bank IDs', async () => {

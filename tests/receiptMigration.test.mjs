@@ -126,17 +126,28 @@ test('receipt metadata and Storage lifecycle follow owner, household, MFA and ac
       (await db.query("select * from reserve_transaction_receipt_upload_v2($1,$2,$3,'image/png',$4,$5,$6)",
         [user, household, transaction, size, request, digest])).rows[0]);
     await assert.rejects(reserveGallery(member), /Transaction not found/);
+    const missingRequest = '31000000-0000-4000-8000-000000000043';
+    await db.exec(`
+      create function test_skip_receipt_request() returns trigger language plpgsql as $$ begin return null; end; $$;
+      create trigger test_skip_receipt_request before insert on receipt_upload_requests
+        for each row when (new.request_id = '${missingRequest}') execute function test_skip_receipt_request();
+    `);
+    await assert.rejects(reserveGallery(owner, missingRequest), { code: '55000', message: /could not be verified/ });
+    await db.exec('drop trigger test_skip_receipt_request on receipt_upload_requests; drop function test_skip_receipt_request()');
     const added = await reserveGallery(owner);
     assert.equal(added.phase, 'reserved');
     assert.notEqual(added.receipt_id, id);
     assert.deepEqual(await reserveGallery(owner), { receipt_id: added.receipt_id, phase: 'uploading' });
     await assert.rejects(reserveGallery(owner, receiptRequest, 27), /already in use/);
-    await assert.rejects(reserveGallery(owner, receiptRequest, 26, 'b'.repeat(64)), /another file/);
+    await assert.rejects(reserveGallery(owner, receiptRequest, 26, 'b'.repeat(64)), { code: '40001', message: /another file/ });
     await assert.rejects(reserveGallery(owner, '31000000-0000-4000-8000-000000000041', 5242881), /size_bytes_check/);
     await db.query("insert into storage.objects values ('transaction-receipts', $1)", [added.receipt_id]);
     assert.deepEqual(await reserveGallery(owner), { receipt_id: added.receipt_id, phase: 'available' });
-    await assert.rejects(reserveGallery(owner, receiptRequest, 26, 'b'.repeat(64)), /another file/);
+    await assert.rejects(reserveGallery(owner, receiptRequest, 26, 'b'.repeat(64)), { code: '40001', message: /another file/ });
     assert.deepEqual(await reserveGallery(owner), { receipt_id: added.receipt_id, phase: 'available' });
+    await db.query('update receipt_upload_requests set sha256 = null where request_id = $1', [receiptRequest]);
+    await assert.rejects(reserveGallery(owner), { code: '40001', message: /no longer available/ });
+    await db.query('update receipt_upload_requests set sha256 = $2 where request_id = $1', [receiptRequest, 'a'.repeat(64)]);
     const gallery = async () => (await db.query('select id, description from list_transaction_receipts($1) order by id', [transaction])).rows;
     const portableReceipts = async (cursor = null) => (await db.query(
       'select * from read_archive_receipt_metadata($1,$2,1)', [household, cursor],
@@ -185,7 +196,7 @@ test('receipt metadata and Storage lifecycle follow owner, household, MFA and ac
     assert.deepEqual(await reserveGallery(owner), { receipt_id: added.receipt_id, phase: 'deleting' });
     await db.query("delete from storage.objects where bucket_id = 'transaction-receipts' and name = $1", [added.receipt_id]);
     await asRole(db, 'service_role', {}, () => db.query('select finish_transaction_receipt_removal($1)', [added.receipt_id]));
-    await assert.rejects(reserveGallery(owner), /no longer available/);
+    await assert.rejects(reserveGallery(owner), { code: 'MTR01', message: /no longer available/ });
     assert.deepEqual((await db.query('select receipt_id, sha256 from receipt_upload_requests where request_id=$1', [receiptRequest])).rows,
       [{ receipt_id: null, sha256: null }]);
     assert.deepEqual((await db.query('select id from transaction_receipts')).rows, [{ id }]);

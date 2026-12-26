@@ -173,7 +173,7 @@ test('Family URL parameters and pasted links reject ambiguous tokens', () => {
 test('published origin normalizes a valid host, defaults when unset, and rejects explicit errors', () => {
   assert.equal(configuredMinteaOrigin(), null);
   assert.equal(configuredMinteaOrigin(''), null);
-  assert.equal(publishedMinteaOrigin(''), legacyMinteaOrigin);
+  assert.equal(publishedMinteaOrigin(''), 'https://mintea-ai.app');
   assert.equal(publishedMinteaOrigin('HTTPS://MINTEA.Example.com/'), returnOrigin);
   for (const value of [' ', 'mintea.example.com', 'https://mintea.local',
     'http://mintea.example.com', 'https://127.0.0.1', 'https://localhost', 'https://[::1]',
@@ -202,6 +202,21 @@ test('browser auth callbacks stay on the initiating approved origin', () => {
   assert.equal(browserAuthReturnUrl('oauth', 'attempt', returnOrigin, malformed), null);
   assert.equal(browserAuthReturnUrl('oauth', 'attempt', legacyMinteaOrigin, malformed),
     `${legacyMinteaOrigin}/auth/callback?flow=oauth&attempt=attempt`);
+});
+
+test('the default canonical host is trusted for the production backend only', () => {
+  const canonical = 'https://mintea-ai.app';
+  const backend = `https://${productionSupabase.projectRef}.supabase.co`;
+  const path = '/auth/callback?flow=oauth&attempt=attempt';
+  for (const siteUrl of ['', undefined]) {
+    const settings = { authUrl: backend, siteUrl };
+    assert.equal(browserAuthReturnUrl('oauth', 'attempt', canonical, settings), canonical + path);
+    assert.equal(browserAuthReturnUrl('oauth', 'attempt', legacyMinteaOrigin, settings), legacyMinteaOrigin + path);
+    assert.equal(browserAuthReturnUrl('oauth', 'attempt', canonical, { ...settings, authUrl: 'https://other.supabase.co' }), null);
+  }
+  for (const siteUrl of [returnOrigin, `${canonical}/invalid`]) {
+    assert.equal(browserAuthReturnUrl('oauth', 'attempt', canonical, { authUrl: backend, siteUrl }), null);
+  }
 });
 
 test('auth returns allow a dashboard or one validated family invitation', () => {
@@ -247,6 +262,7 @@ test('native cold and warm links supply a canonical page without retaining URL p
 test('signed-out web links keep the initial page while Expo has only mounted the tab layout', () => {
   for (const [path, title, href] of [
     ['/budget', 'Budget', '/(tabs)/budget'], ['/reports', 'Reports', '/(tabs)/reports'],
+    ['/credit', 'Credit center', '/credit'],
     ['/holdings', 'Investments', '/holdings'], ['/family', 'Family', '/family'],
     ['/review', 'Weekly review', '/review'], ['/billing', 'Bills', '/(tabs)/bills'],
   ]) {
@@ -262,6 +278,15 @@ test('signed-out web links keep the initial page while Expo has only mounted the
     assert.equal(createAuthTask(Date.now, path).peek(), null);
     assert.equal(signInDestinationHint(path), undefined);
   }
+});
+
+test('a direct link opens Credit center after sign-in and drops all extra data', () => {
+  assert.equal(webAuthTask('/credit', '?score=700&card=private&returnTo=elsewhere'), '/credit');
+  assert.equal(nativeAccountReturnPath('mintea://credit?score=700#private'), '/credit');
+  assert.equal(nativeAccountReturnPath('mintea://credit/700'), null);
+  assert.equal(accountReturnPath('/credit?score=700'), null);
+  assert.equal(accountReturnPath('/credit/other'), null);
+  assert.equal(signedInDestination(null, accountReturnPath('/credit')), '/credit');
 });
 
 test('public web entry tasks resume only a fixed action or an allowlisted Budget or review parameter', () => {
@@ -553,7 +578,7 @@ test('native production invitations open the browser review only for the release
   const token = 'a'.repeat(64);
   const backend = `https://${productionSupabase.projectRef}.supabase.co`;
   const url = productionFamilyInviteUrl(token, backend);
-  assert.equal(url, `https://mintea-seven.vercel.app/family/accept#token=${token}`);
+  assert.equal(url, `https://mintea-ai.app/family/accept#token=${token}`);
   assert.equal(productionFamilyInviteUrl(token, `${backend}/`), url);
   assert.equal(new URL(url).search, '');
   for (const other of [undefined, 'http://localhost:54321', 'https://another.supabase.co', `${backend}/rest/v1`, `${backend}?preview`, `${backend}.example.com`]) {

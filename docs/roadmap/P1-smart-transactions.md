@@ -24,6 +24,11 @@ each other. The same rules apply when opening a saved search, so existing
 saved phrases can return additional matches within the reader’s access.
 [Search migration](../../supabase/migrations/20261225060000_find_activity_by_words.sql)
 
+A search for `café` also finds `Café-43` when the imported description
+stores the accent separately. Accents still matter. A percent sign or
+underscore must appear in the reference to match. The saved search keeps
+the original text. [Unicode handling](../../supabase/migrations/20261225180000_normalize_activity_search.sql)
+
 Activity lists the newest transaction date first. Within one date, a newly
 recorded purchase appears before earlier entries. A purchase dated yesterday
 stays in yesterday’s group. Mintea uses the recorded time, which can differ
@@ -889,14 +894,20 @@ Check and edit the suggested names and prices, select items and assign
 categories. If the entire charge belongs in one category, use **Details**.
 For a split, review the exact amounts after proportional adjustments for
 tax or other differences. **Save split** stores category totals. The scan
-and draft stay in memory. Applying new prices closes file selection. To
-attach a new file, choose it again and tap **Save receipt**.
+and draft stay in memory. Choose **Show more prices** until all selected
+prices are visible. Choose **Save receipt** before adding items if you
+want to attach a new picture. Adding items alone clears the file
+selection without uploading it. Retry a failed category check from the
+same picture.
 
 iOS uses Apple Vision. Android includes a bundled English Tesseract scanner.
-Ten Android instrumentation tests passed on the API 36 emulator, four for
-image recognition and six for PDF previews. Physical camera and end-to-end
-file checks remain deferred. Verify Play declarations
-and the exact release bundle’s dependencies and permissions.
+At `f643d794`, eleven Android instrumentation tests passed offline on an
+API 36 emulator, five for image recognition and recovery and six for PDF
+previews. A separate emulator run retained three item prices in an unsaved
+split draft and one attachment after a simulated HTTP 503 and an explicit
+retry. It used a local storage metadata adapter. Verify physical camera
+capture, end-to-end storage and the exact release bundle’s permissions
+and dependencies before submitting the Play declarations.
 [Apple Vision](https://developer.apple.com/documentation/vision/vnrecognizetextrequest) · [Android receipts](../ANDROID_RECEIPTS.md)
 
 ### Private receipts
@@ -907,6 +918,9 @@ download or remove a file. Each description can span up to 80 characters
 on one line. Sharing an account keeps the receipts private. The original
 filename is omitted. An upload retry checks the request and file contents.
 Reusing a removed file’s request cannot bring the attachment back.
+The app waits up to 60 seconds for upload confirmation and holds the selected
+file for an explicit retry. It starts a fresh request only after the receipt
+service confirms the previous request was retired.
 Apply `20261221012200` and `20261221012610` with the matching receipt
 service and check existing files before rollout. Removing a
 receipt permanently deletes it. A receipt remains attached through a soft

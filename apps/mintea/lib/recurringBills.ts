@@ -18,6 +18,7 @@ import {
   fetchRecurringHistory,
   isActiveBillAccount,
   isCalendarBillCadence,
+  isValidIsoDate,
   matchesMovedBillDate,
   movedBillDatesOutsideCalendar,
   profileQuery,
@@ -28,6 +29,7 @@ import {
   reviewOverdueBills,
   saveBillOccurrence,
   saveBillPlan,
+  saveReviewedFinalBillCharge,
   subscriptionAmountEvidence,
   subscriptionReviewAgenda,
   subscriptionSpendingHistory,
@@ -39,6 +41,7 @@ import {
   type BillEvent,
   type BillPlanInput,
   type BillPlanRow,
+  type FinalBillReview,
   type MovedBillDate,
   type SubscriptionAmountEvidence,
   type VisibleBill,
@@ -51,7 +54,8 @@ import { reviewedBillSource, sameBillEstimate } from './billEstimateReview';
 import { withQueryDeadline, withRequestDeadline } from './requestDeadline';
 
 type BillChange =
-  | { change: 'save'; id?: string; editedAt?: string; creationId?: string; input: BillPlanInput; estimate?: VisibleBill }
+  | { change: 'save'; id?: string; editedAt?: string; creationId?: string; input: BillPlanInput; estimate?: VisibleBill;
+      finalCharge?: FinalBillReview }
   | { change: 'delete'; plan: Pick<BillPlanRow, 'id' | 'updated_at'> }
   | { change: 'state'; plan: Pick<BillPlanRow, 'id' | 'updated_at'>; state: 'hidden' | 'tracked' }
   | { change: 'amount'; plan: Pick<BillPlanRow, 'id' | 'updated_at'>; amountCents: number }
@@ -188,10 +192,32 @@ export function useRecurringBills(
     }
   }
 
-  async function verifyWorkspaceScope(changed: string) {
-    const current = await fetchProfile(client);
-    if (current.id !== userId || current.household_id !== householdId || current.timezone !== timezone ||
+  async function verifyWorkspaceScope(changed: string, signal?: AbortSignal) {
+    const current = await fetchProfile(client, signal);
+    if (signal?.aborted || current.id !== userId || current.household_id !== householdId || current.timezone !== timezone ||
         toIsoDateInTimeZone(new Date(), current.timezone) !== today) throw new Error(changed);
+  }
+
+  async function checkCancellationStatus(target: { billId: string; accountId: string | null }, signal: AbortSignal) {
+    const unavailable = 'Could not verify the latest cancellation date.';
+    if (!hasScope) throw new Error(unavailable);
+    return withQueryDeadline(signal, async (requestSignal) => {
+      await verifyWorkspaceScope(unavailable, requestSignal);
+      const plan = await fetchBillPlan(client, scope, target.billId, requestSignal);
+      if (requestSignal.aborted) throw new Error(unavailable);
+      if (!plan || plan.id !== target.billId || plan.user_id !== userId || plan.household_id !== householdId ||
+          plan.state !== 'tracked' || plan.classification !== 'subscription' || plan.card_account_id ||
+          plan.account_id !== target.accountId) return null;
+      if (plan.account_id) {
+        const accounts = await fetchAccounts(client, requestSignal);
+        if (!accounts.some((account) => account.id === plan.account_id && account.household_id === householdId &&
+            isActiveBillAccount(account))) return null;
+      }
+      await verifyWorkspaceScope(unavailable, requestSignal);
+      const date = plan.cancellation_effective_date;
+      if (date !== null && (!isValidIsoDate(date) || date < '1900-01-01')) throw new Error(unavailable);
+      return plan;
+    }, unavailable);
   }
 
   async function checkManualBill(creationId: string) {
@@ -297,6 +323,10 @@ export function useRecurringBills(
         case 'amount':
           return updateBillPlan(client, input.plan, { amount_cents: input.amountCents });
         case 'subscription':
+          if (input.patch.cancellation_effective_date) {
+            return withRequestDeadline((signal) => updateSubscriptionReview(client, scope, input.id, input.revision, input.patch, signal),
+              'Could not confirm the cancellation update.');
+          }
           if (input.patch.amount_cents !== undefined) {
             const occurrence = await verifySubscriptionAmount(input.id, input.revision, input.patch.amount_cents, input.evidence);
             if (occurrence) return adoptManualSubscriptionPrice(client, scope, input.id, input.revision, occurrence, today);
@@ -328,10 +358,12 @@ export function useRecurringBills(
           'Could not refresh the payment status.');
         return;
       }
-      await Promise.all([
+      const refresh = Promise.all([
         queryClient.invalidateQueries({ queryKey: query.queryKey }),
         queryClient.invalidateQueries({ queryKey: queryKeys.notifications }),
       ]);
+      if (input.change === 'subscription' && input.patch.cancellation_effective_date) void refresh;
+      else await refresh;
     },
     onError: (_error, input) => {
       const refresh = Promise.all([
@@ -344,13 +376,16 @@ export function useRecurringBills(
           queryClient.invalidateQueries({ queryKey: reviewKey }),
         ] : []),
       ]);
-      // A slow refresh must not hold an uncertain occurrence mutation open.
-      if (input.change !== 'occurrence') return refresh;
+      // A slow refresh must not hold an uncertain payment or cancellation open.
+      if (input.change !== 'occurrence' && !(input.change === 'subscription' && input.patch.cancellation_effective_date)) return refresh;
       void refresh;
     },
   });
 
   async function change(input: BillChange) {
+    if (input.change === 'save' && input.finalCharge && (!input.creationId || input.id || input.estimate)) {
+      throw new Error('Review the final charge before starting a new bill save.');
+    }
     if (input.change !== 'save' || !input.creationId) return update.mutateAsync(input);
     if (!hasScope) throw new Error('Your household could not load. Refresh and try again.');
     const creationId = input.creationId;
@@ -360,7 +395,8 @@ export function useRecurringBills(
         const changed = 'Your Bills workspace changed. Refresh and try again.';
         await verifyWorkspaceScope(changed);
         if (signal.aborted) throw new Error(changed);
-        await saveBillPlan(client, scope, input.input, undefined, undefined, creationId, signal);
+        if (input.finalCharge) await saveReviewedFinalBillCharge(client, scope, input.finalCharge, input.input, creationId, signal);
+        else await saveBillPlan(client, scope, input.input, undefined, undefined, creationId, signal);
       }, 'Could not confirm the bill save. Check the latest schedule before trying again.');
       saved = true;
     } finally {
@@ -465,6 +501,7 @@ export function useRecurringBills(
     change,
     checkManualBill,
     checkPaymentStatus,
+    checkCancellationStatus,
     resetSave: update.reset,
     prepareCalendar,
   };

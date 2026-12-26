@@ -168,7 +168,7 @@ export function CreditReports({ journal, commit, checkLatest, busy, navigation, 
             ) : dialog.step === 'check' ? <Button label="Check latest" loading={busy} onPress={() => void check()} /> :
               <Button label="Done" onPress={() => setDialog(null)} />}>
             {dialog.step === 'edit' ? (
-              <DateInput ref={reviewDate} label="Report review date" today={journal.today} min="2000-01-01" max={journal.today}
+              <DateInput ref={reviewDate} label="Report review date" today={refreshNeeded ? undefined : journal.today} min="2000-01-01" max={journal.today}
                 value={dialog.draft.date ?? ''} editable={!busy} error={dialog.draft.date ? issue ?? undefined : undefined}
                 onChange={date => {
                   const { bureau, revision, original } = dialog.draft;

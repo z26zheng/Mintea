@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { checkPublishedStorePages } from '../scripts/check-client-export.mjs';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { copyPublicVerifier } from './publicIdentityFixture.mjs';
 import project from '../scripts/production-supabase.json' with { type: 'json' };
 
 const origin = 'https://mintea.example.com';
@@ -16,6 +20,15 @@ const settings = {
   EXPO_PUBLIC_SUPABASE_ANON_KEY: 'sb_publishable_syntheticFixture',
 };
 const officialSettings = { ...settings, EXPO_PUBLIC_MINTEA_SITE_URL: officialOrigin };
+// Each synthetic release has its own reviewed identity, outside the source tree.
+async function verifierFor(record) {
+  const directory = mkdtempSync(join(tmpdir(), 'mintea-delivery-'));
+  test.after(() => rmSync(directory, { recursive: true, force: true }));
+  const script = copyPublicVerifier(directory, record);
+  return (await import(pathToFileURL(script).href)).checkPublishedStorePages;
+}
+const checkPublishedStorePages = await verifierFor(settings);
+const checkOfficialSite = await verifierFor(officialSettings);
 const legacySettings = {
   EXPO_PUBLIC_SUPABASE_URL: settings.EXPO_PUBLIC_SUPABASE_URL + '/',
   EXPO_PUBLIC_SUPABASE_ANON_KEY: settings.EXPO_PUBLIC_SUPABASE_ANON_KEY,
@@ -91,7 +104,9 @@ function html(content, headers = {}) {
   } });
 }
 
-const scriptBody = (values = settings) => 'globalThis.mintea = ' + JSON.stringify(values) + ';';
+const scriptBody = (values = settings) => 'globalThis.mintea = ' + JSON.stringify({
+  ...values, mode: values.EXPO_PUBLIC_MINTEA_PUBLISHER_NAME ? 'mintea-publisher-site-v1' : 'mintea-personal-site-v1',
+}) + ';';
 function asset(path, values = settings) {
   return path.endsWith('.css')
     ? new Response('.flex-row { display: flex }', { headers: { 'content-type': 'text/css; charset=UTF-8' } })
@@ -153,12 +168,13 @@ test('checks the public pages, deletion review shell and app assets on the confi
 test('uses a configured personal publisher, approved alternate origin, and encoded mailbox', async () => {
   const personalOrigin = 'https://family.example.com';
   const personal = {
-    ...settings, EXPO_PUBLIC_MINTEA_SITE_URL: personalOrigin.toUpperCase() + '/',
+    ...settings, EXPO_PUBLIC_MINTEA_SITE_URL: personalOrigin + '/',
     EXPO_PUBLIC_MINTEA_WEB_ORIGIN: officialOrigin,
     EXPO_PUBLIC_MINTEA_PUBLISHER_NAME: "Ziyou & Family's Budget",
     EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL: 'support+mintea@family.example.com',
   };
-  await checkPublishedStorePages(personal, async (url) => {
+  const checkPersonalSite = await verifierFor({ ...personal, EXPO_PUBLIC_MINTEA_SITE_URL: personalOrigin });
+  await checkPersonalSite(personal, async (url) => {
     const { origin: site, pathname } = new URL(url);
     assert.equal(site, personalOrigin);
     if (!routes.includes(pathname)) return asset(pathname, personal);
@@ -174,9 +190,9 @@ test('uses a configured personal publisher, approved alternate origin, and encod
 test('checks official auth returns on both origins and keeps public pages and the optional bank return on the configured site', async () => {
   const seen = [];
   const bankReturn = '/link/ios?oauth_state_id=mintea-static-check';
-  await checkPublishedStorePages({
+  await checkOfficialSite({
     ...officialSettings,
-    EXPO_PUBLIC_MINTEA_SITE_URL: officialOrigin.toUpperCase() + '/',
+    EXPO_PUBLIC_MINTEA_SITE_URL: officialOrigin + '/',
     MINTEA_PLAID_IOS_TEAM_ID: 'ABCD123456',
   }, async (url, options) => {
     const page = new URL(url);
@@ -212,7 +228,7 @@ test('rejects unusable legacy return pages and assets with only the expected hos
     [legacyStyle, () => html('<p>sensitive-fixture</p>'), /CSS reference 1 returned fallback HTML/],
   ]) {
     const expectedPage = path.startsWith('/_expo/') ? returns[0].split('?')[0] : path.split('?')[0];
-    await assert.rejects(checkPublishedStorePages(officialSettings, async (url) =>
+    await assert.rejects(checkOfficialSite(officialSettings, async (url) =>
       url === legacyOrigin + path ? invalid() : officialResponse(new URL(url))),
     (error) => error.message.includes('mintea-seven.vercel.app' + expectedPage) && reason.test(error.message) &&
       !/\?|sensitive-fixture|mintea-ai\.app|elsewhere\.example\.com|previous\.js/.test(error.message));
@@ -227,14 +243,14 @@ test('requires the approved project and public key in each legacy return’s act
     { ...legacySettings, EXPO_PUBLIC_SUPABASE_URL: wrongProject },
     { ...legacySettings, EXPO_PUBLIC_SUPABASE_ANON_KEY: wrongKey },
   ]) {
-    await assert.rejects(checkPublishedStorePages(officialSettings, async (url) =>
+    await assert.rejects(checkOfficialSite(officialSettings, async (url) =>
       url === legacyOrigin + legacyScript ? asset(legacyScript, values) : officialResponse(new URL(url))),
     { message: 'The published mintea-seven.vercel.app/auth/callback page does not load the expected public Supabase configuration.' });
   }
 
   const returnPath = '/auth/email-change?code=mintea-static-check';
   const demoScript = '/_expo/static/js/web/demo.js';
-  await assert.rejects(checkPublishedStorePages(officialSettings, async (url) => {
+  await assert.rejects(checkOfficialSite(officialSettings, async (url) => {
     if (url === legacyOrigin + returnPath) {
       // The correct entry is executed on the other return pages and preloaded here.
       return html(shellMarkup(demoScript, legacyStyle)
@@ -466,6 +482,9 @@ test('the active entry must carry the correct project, public key, website and c
   });
   for (const [source, reason] of [
     ['globalThis.mintea = {};', /public Supabase/],
+    [scriptBody().replace('mintea-publisher-site-v1', ''), /personal or publisher site/],
+    [scriptBody().replace('mintea-publisher-site-v1', 'mintea-personal-site-v1'), /personal or publisher site/],
+    [scriptBody() + '"mintea-personal-site-v1"', /personal or publisher site/],
     [scriptBody({ ...settings, EXPO_PUBLIC_SUPABASE_URL: settings.EXPO_PUBLIC_SUPABASE_URL + '.example.org' }), /public Supabase/],
     [scriptBody({ ...settings, EXPO_PUBLIC_SUPABASE_ANON_KEY: settings.EXPO_PUBLIC_SUPABASE_ANON_KEY + 'invalid' }), /public Supabase/],
     [scriptBody({ ...settings, EXPO_PUBLIC_MINTEA_SITE_URL: undefined }), /site, publisher/],
@@ -504,6 +523,20 @@ test('aborts an oversized executed bundle even when the server omits its length'
     return pathname === entryScript ? new Response(script, { headers: { 'content-type': 'text/javascript' } }) : asset(pathname);
   }), /JavaScript reference.*could not be read/);
   assert.ok(cancelled);
+});
+
+test('an unreviewed site, publisher or address stops the release before any request', async () => {
+  for (const overrides of [
+    { EXPO_PUBLIC_MINTEA_SITE_URL: 'https://unreviewed.example.com' },
+    { EXPO_PUBLIC_MINTEA_SITE_URL: officialOrigin.toUpperCase() },
+    { EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL: 'unreviewed@example.com' },
+    { EXPO_PUBLIC_MINTEA_PUBLISHER_NAME: 'Unreviewed publisher' },
+  ]) {
+    let requests = 0;
+    await assert.rejects(checkOfficialSite({ ...officialSettings, ...overrides }, async () => { requests++; }),
+      (error) => /approved Mintea release identity/.test(error.message) && !/unreviewed/i.test(error.message));
+    assert.equal(requests, 0);
+  }
 });
 
 test('rejects a missing contact and an unusable website before requests', async () => {

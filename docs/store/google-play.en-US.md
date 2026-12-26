@@ -11,7 +11,9 @@ vendor settings support that declaration. [Store listing fields](https://support
   record before verifying the Play Console Organization account.
 - Use **Mintea** in the app name field. Use the verified organization name
   for the public developer display name. Preview the developer profile to
-  confirm the publisher and contact information Play displays.
+  confirm the publisher and contact information Play displays. Check the
+  name against the [same approved publisher record](../STORE_SUBMISSION.md#verify-the-upload-file)
+  used for the public site and the Apple seller.
 - Use a work contact for account verification and the approved public
   support contact in the listing. Supply fictional reviewer credentials
   only in the secure **App access** fields.

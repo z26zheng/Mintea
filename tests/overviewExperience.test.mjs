@@ -30,6 +30,7 @@ import siteUrl from '../apps/mintea/lib/siteUrl.js';
 import { focusNativeSetting } from '../apps/mintea/components/settings/nativeSettingsFocus.ts';
 import { reviewRemovedAccountsCommand, searchWorkspaceCommands } from '../apps/mintea/lib/workspaceCommands.ts';
 import { simplefinAccessLabel, simplefinImportHref } from '../apps/mintea/lib/bankConnectionNavigation.ts';
+import { allowsSimplefinActivity } from '../apps/mintea/lib/simplefin.ts';
 
 const account = (id, extra = {}) => ({ id, name: id, currency: 'USD', include_in_net_worth: true, is_asset: true, type: 'depository', ...extra });
 const pass = ({ children }) => children;
@@ -44,7 +45,7 @@ function loadOverview(file, modules, globals = {}) {
   const exports = {};
   if (file === 'TrendPanel.tsx') {
     modules['../accounts/FittedAccountBalance'] ??= { FittedAccountBalance: modules['../ui'].Money };
-    modules['../../lib/useMotionAllowed'] = loadMotionHook({ react: require('react'), ...modules });
+    modules['../../lib/useMotionAllowed'] ??= loadMotionHook({ react: require('react'), ...modules });
     modules['../../lib/overviewLayout'] = overviewLayout;
     modules['./MonthlyCards'] ??= { LeafContours: ({ quiet }) => quiet ? '[quiet leaf]' : null };
   }
@@ -404,10 +405,10 @@ test('the action strip keeps each action once and sends the review count to the 
     actions.clear();
     clicked.length = 0;
     const phone = renderToStaticMarkup(createElement(OverviewActions, { ...props, review, width }));
-    assert.match(phone, /Add transactionWeekly review1\+ to review/);
+    assert.match(phone, /Add transactionWeekly reviewActivity · 1\+/);
     actions.get('Add transaction')();
     actions.get('Weekly review')();
-    actions.get('1+ to review')();
+    actions.get('Activity, 1+ transactions to review')();
     assert.deepEqual(clicked, ['add', 'weekly', 'queue']);
   }
   const largeText = renderToStaticMarkup(createElement(OverviewActions, {
@@ -456,7 +457,7 @@ test('compact Overview assigns definite widths to every action and stacks at lar
     [288, 1, [70, 89, 113]], [384, 1, [95, 121, 152]], [384, 1.4, [95, 121, 152]],
   ]) {
     const markup = render(width, fontScale);
-    assert.match(markup, /Add transactionWeekly review3 to review/);
+    assert.match(markup, /Add transactionWeekly reviewActivity · 3/);
     assert.deepEqual(buttons.map(({ style }) => style.width), expected);
     const weekly = labels.find(({ children }) => children === 'Weekly review');
     assert.match(weekly.className, /text-xs/);
@@ -572,11 +573,13 @@ test('phone quick actions give the review queue priority and keep full accessibl
     assert.match(html, /Add transaction3\+ to reviewPrivacy Options/);
     const row = rows.find(({ accessibilityLabel }) => accessibilityLabel === 'Quick actions');
     assert.match(row.className, /flex-row flex-wrap.*gap-1.5/);
-    assert.equal(row.children.length, 3);
+    assert.equal(row.children.filter(Boolean).length, 3);
     const controls = [...buttons.values()];
     assert.deepEqual([...buttons.keys()], ['Add transaction', '3+ to review in Activity']);
     assert.ok(buttons.get('Add transaction').className.includes(width >= 380 ? 'web:!min-w-[7rem]' : 'web:!min-w-[5.5rem]'));
-    assert.ok(buttons.get('3+ to review in Activity').className.includes('web:!min-w-[4.75rem]'));
+    const queue = buttons.get('3+ to review in Activity');
+    assert.ok(queue.className.includes('web:!min-w-[4.75rem]'));
+    assert.match(queue.className, /bg-ink-100\/75.*dark:bg-ink-900/);
     assert.ok(buttons.get('Add transaction').children[1].props.className.includes('web:!leading-5'));
     assert.ok(controls.every(({ className }) =>
       /min-h-\[44px\] min-w-\[44px\].*android:min-h-\[48px\] android:min-w-\[48px\].*active:bg-/.test(className)));
@@ -585,7 +588,7 @@ test('phone quick actions give the review queue priority and keep full accessibl
   const large = render(288, 2);
   assert.match(large, /Add\[queue icon\]3\+Privacy Options/);
   assert.equal(buttons.get('Add transaction').children[1].props.children, 'Add');
-  assert.equal(buttons.get('3+ transactions to review').children[1].props.children, '3+');
+  assert.equal(buttons.get('3+ transactions to review').accessibilityHint, 'Opens transactions marked for review');
   for (const button of buttons.values()) button.onPress();
   assert.deepEqual(invoked, ['add', 'queue']);
 
@@ -594,7 +597,7 @@ test('phone quick actions give the review queue priority and keep full accessibl
   assert.ok(buttons.get('Weekly review').className.includes('web:!min-w-[4rem]'));
   buttons.get('Weekly review').onPress();
   assert.equal(invoked.at(-1), 'weekly');
-  assert.match(render(288, 2, { review: null, weeklyInTools: true, firstTransaction: true }), /AddPrivacy Options/);
+  assert.match(render(288, 2, { review: null, weeklyInToolbar: false, firstTransaction: true }), /AddPrivacy Options/);
   assert.deepEqual([...buttons.keys()], ['Add your first transaction']);
 
   assert.match(render(288, 1, { billsShortcut: true, controls: 'Bills Privacy Options' }), /Add3\+ to reviewBills Privacy Options/);
@@ -608,6 +611,10 @@ test('phone quick actions give the review queue priority and keep full accessibl
   }
   render(460, 1, { billsShortcut: true, controls: 'Bills Privacy Options' });
   assert.equal(buttons.get('Add transaction').children[0].props.name, 'add');
+  const landscape = render(611, 1, { billsShortcut: true, controls: 'Bills Privacy Options', weeklyInToolbar: true });
+  assert.match(landscape, /Add transactionActivity · 3\+Weekly reviewBills Privacy Options/);
+  assert.equal(buttons.get('Activity, 3+ transactions to review').accessibilityHint, 'Opens transactions marked for review');
+  assert.ok([...buttons.values()].every(({ className }) => className.includes('min-h-[44px]') && className.includes('min-w-[44px]')));
   assert.match(render(358, 1, { billsShortcut: true, controls: 'Bills Privacy Options', review: null }), /AddWeekly reviewBills Privacy Options/);
   assert.match(render(288, 2, { billsShortcut: true, controls: 'Bills Privacy Options' }), /Add\[queue icon\]3\+Bills Privacy Options/);
 });
@@ -819,7 +826,8 @@ test('first-account setup keeps manual and budget actions available while bank a
 });
 
 test('Plaid offers a free statement route and gates setup while an exchange saves or needs review', async () => {
-  for (const platform of ['web', 'ios', 'android']) {
+  for (const [platform, nativeSimplefin] of [['web', false], ['ios', false], ['android', false], ['ios', true]]) {
+    const canStartSimplefin = platform === 'web' || nativeSimplefin;
     const actions = new Map();
     const modals = [];
     const setupRoutes = [];
@@ -860,7 +868,7 @@ test('Plaid offers a free statement route and gates setup while an exchange save
       './auth': { useAuth: () => ({ session: { user: { id: 'reader' } }, sessionScope, isCurrentSession: () => true }) },
       './authSession': { localSessionId: empty },
       './requestDeadline': deadlines,
-      'expo-constants': {},
+      'expo-constants': { __esModule: true, default: { expoConfig: { extra: { nativeSimplefin } } } },
       './siteUrl.js': siteUrl,
       './ui': { Button: ({ label, ...props }) => { actions.set(label, props); return createElement('button', null, label); } },
       '../lib/accountAccessBoundary': { useAccountAccess: () => ({ monitor: {} }) },
@@ -869,6 +877,7 @@ test('Plaid offers a free statement route and gates setup while an exchange save
       '../lib/deviceLock': { useDeviceLock: empty },
       '../lib/deviceLockState': { deviceLockCoversSession: empty },
       '../lib/routeModal': { useRouteModal: () => (...args) => modals.push(args) },
+      '../lib/simplefin': { allowsSimplefinActivity },
       '../lib/nativePlaidLink': {
         createNativePlaidLauncher: () => ({ getSnapshot: () => phase }),
         PLAID_RESTART_REQUIRED: 'Restart Mintea to connect a bank.',
@@ -897,13 +906,20 @@ test('Plaid offers a free statement route and gates setup while an exchange save
     assert.equal(actions.has('Import a statement'), false);
     assert.equal(actions.has(simplefinAccessLabel), false);
     actions.get('Can’t find your bank?').onPress();
-    assert.match(render({ beforeLink, statementHelp: true }), /CSV, OFX, QFX, QBO or CAMT\.053.*for free.*existing account that matches the statement.*Import a statement/);
+    const expanded = render({ beforeLink, statementHelp: true });
+    assert.match(expanded, /CSV, OFX, QFX, QBO or CAMT\.053.*for free.*existing account that matches the statement.*Import a statement/);
     assert.equal(actions.get('Can’t find your bank?').expanded, true);
     const statementOpener = {};
     actions.get('Import a statement').onPress({ currentTarget: statementOpener });
     assert.deepEqual(modals.pop().slice(0, 2), ['/import', statementOpener]);
-    actions.get(simplefinAccessLabel).onPress({ currentTarget: statementOpener });
-    assert.deepEqual(modals.pop().slice(0, 2), [simplefinImportHref, statementOpener]);
+    if (canStartSimplefin) {
+      assert.match(expanded, /existing paid SimpleFIN Bridge subscription.*Availability depends on your Mintea account/);
+      actions.get(simplefinAccessLabel).onPress({ currentTarget: statementOpener });
+      assert.deepEqual(modals.pop().slice(0, 2), [simplefinImportHref, statementOpener]);
+    } else {
+      assert.doesNotMatch(expanded, /SimpleFIN/);
+      assert.equal(actions.has(simplefinAccessLabel), false);
+    }
     hook.failToOpen();
     const failed = render({ beforeLink });
     assert.match(failed, /Add manual account.*Import statements.*Connect an account.*Plaid Link could not open.*You can continue without a bank connection/);
@@ -925,24 +941,33 @@ test('Plaid offers a free statement route and gates setup while an exchange save
     }
     assert.doesNotMatch(render({ itemId: 'existing-bank' }), /Add manual account|Import statements|Review bank connections/);
 
-    hook.failToOpen('Plaid can’t sync this bank. You can import a statement from your bank.', true);
+    hook.failToOpen('Plaid couldn’t find an eligible account for this connection. You can import a statement from your bank.', true);
     const unsupported = render({ beforeLink, statementHelp: true });
-    assert.match(unsupported, /Plaid can’t sync this bank.*existing account that matches the statement.*Import statements.*Add manual account.*Connect an account/);
+    assert.match(unsupported, /Plaid couldn’t find an eligible account.*File imports are free.*existing account that matches the statement.*Import statements.*Add manual account.*Connect an account/);
     assert.equal(unsupported.match(/Import statements/g)?.length, 1);
     assert.equal(actions.get('Import statements').variant, 'primary');
     assert.equal(actions.get('Connect an account').variant, 'secondary');
     const importOpener = {};
     actions.get('Import statements').onPress({ currentTarget: importOpener });
     assert.deepEqual(modals.pop().slice(0, 2), ['/import', importOpener]);
+    actions.get('Add manual account').onPress({ currentTarget: importOpener });
+    assert.deepEqual(modals.pop().slice(0, 2), [manualHref, importOpener]);
+    assert.match(render({ alternatives: undefined }), /Import statements.*Record activity.*Connect an account/);
     const unsupportedReconnect = render({ itemId: 'existing-bank', alternatives: undefined });
-    assert.match(unsupportedReconnect, /Plaid can’t sync this bank.*existing account that matches the statement.*Import statements/);
+    assert.match(unsupportedReconnect, /Plaid couldn’t find an eligible account.*File imports are free.*Import statements.*Record activity/);
     assert.equal(actions.get('Import statements').variant, 'primary');
     assert.equal(actions.has('Add manual account'), false);
-    actions.get(simplefinAccessLabel).onPress({ currentTarget: importOpener });
-    const [bridgeDestination, bridgeOpener, bridgeFallback] = modals.pop();
-    assert.deepEqual(bridgeDestination, simplefinImportHref);
-    assert.equal(bridgeOpener, importOpener);
-    assert.equal(bridgeFallback(), heading);
+    actions.get('Record activity').onPress({ currentTarget: importOpener });
+    assert.deepEqual(modals.pop().slice(0, 2), ['/transaction/new', importOpener]);
+    if (canStartSimplefin) {
+      actions.get(simplefinAccessLabel).onPress({ currentTarget: importOpener });
+      const [bridgeDestination, bridgeOpener, bridgeFallback] = modals.pop();
+      assert.deepEqual(bridgeDestination, simplefinImportHref);
+      assert.equal(bridgeOpener, importOpener);
+      assert.equal(bridgeFallback(), heading);
+    } else {
+      assert.equal(actions.has(simplefinAccessLabel), false);
+    }
 
     waitingExchange = Promise.withResolvers();
     const savingExchange = hook.complete('test-public-token');
@@ -1316,6 +1341,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   const breakpoints = loadOverview('../../lib/breakpoints.ts', shared);
   let evidenceAccounts;
   let noBalanceHistory;
+  let chartAllowsPreview;
   let mountedBalanceTriggers = [];
   let hideDetails = false;
   let recurringBills = {};
@@ -1379,9 +1405,10 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     '../../components/overview/OverviewActions': actualActions, '../../components/overview/overviewReadScope': overviewReadScope,
     '../../components/overview/BalanceChanges': {}, '../../components/overview/OverviewDetails': { TopSpending: empty, AccountBalances: empty },
     '../../components/overview/TrendPanel': { DEFAULT_TREND_DISPLAY: { metric: 'netWorth' }, TrendPanel: ({
-      noBalanceHistory: emptyHistory, todayBalance, updateBalance, earlierBalances, onCurrency, openAccounts, openCombined,
+      noBalanceHistory: emptyHistory, todayBalance, updateBalance, earlierBalances, onCurrency, openAccounts, openCombined, allowPreview,
     }) => {
       noBalanceHistory = emptyHistory;
+      chartAllowsPreview = allowPreview;
       actions.set('View accounts in selected currency', openAccounts);
       actions.set('All currencies in Accounts', openCombined);
       actions.set('Select trend currency', onCurrency);
@@ -1499,6 +1526,7 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     assert.equal(buttons.get('Weekly review').accessibilityLabel, 'Weekly review');
     assert.match(review.props.className, /min-h-11/);
     assert.match(group.props.className, /shrink-0 flex-row/);
+    assert.match(group.props.className, /rounded-xl bg-ink-100\/75 dark:bg-ink-900/);
     assert.equal(group.props.accessibilityLabel, 'Overview controls');
     const [privacy, options] = group.props.children.filter(Boolean);
     assert.equal(privacy.props.label, 'Hide overview details');
@@ -1594,6 +1622,19 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   assert.doesNotMatch(landscape, /Weekly review/);
   assert.equal(buttons.get('Tools').accessibilityHint, 'Includes Weekly review');
   assert.equal(buttons.has('Add your first transaction'), true);
+  assert.equal(chartAllowsPreview, true);
+  fontScale = 1;
+  width = 667;
+  height = 375;
+  render();
+  assert.equal(chartAllowsPreview, true);
+  width = 844;
+  height = 390;
+  render();
+  assert.equal(chartAllowsPreview, true);
+  width = 1024;
+  render();
+  assert.equal(chartAllowsPreview, false);
   height = 844;
   width = 390;
   fontScale = 1;
@@ -2091,11 +2132,43 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   const posted = render();
   assert.match(posted, /December budget.*\$137\.25.*\$12\.75 spent.*December cash flow.*Posted entries1/);
   assert.doesNotMatch(posted, /Review uncategorized inflows/);
-  await context.test('390px exposes Weekly review without displacing the queue, privacy or Tools', () => {
+  await context.test('667px landscape keeps the review queue and Weekly review beside the phone tools', () => {
+    const previousQueue = reads.review;
+    width = 667;
+    height = 375;
+    measureContent({ nativeEvent: { layout: { width: 611 } } });
+    reads.review = successful({ pages: [{ transactions: [{ ...purchase, needs_review: true }], nextPage: null }] });
+    const landscape = render();
+    assert.match(landscape, /Profile<\/a>.*Add transactionActivity · 1Weekly reviewBills.*Hide overview details.*Tools.*Balance chart/);
+    actions.get('Activity, 1 transaction to review')();
+    assert.deepEqual(routes.pop(), { pathname: '/(tabs)/transactions', params: { review: '1', fromOverview: '1' } });
+    assert.equal(landscape.match(/Weekly review/g)?.length, 1);
+    assert.equal(buttons.get('Tools').accessibilityHint, undefined);
+    assert.equal(chartAllowsPreview, true);
+
+    const opener = setFocus('Weekly review');
+    actions.get('Weekly review')({ currentTarget: opener });
+    assert.deepEqual(routes.pop(), { pathname: '/review', params: { currency: 'USD' } });
+    assert.equal(routeFocus.pop().opener, opener);
+
+    fontScale = 2;
+    const enlarged = render();
+    assert.match(enlarged, /Recent activity.*Weekly review/);
+    assert.equal(enlarged.match(/Weekly review/g)?.length, 1);
+    assert.ok(actions.has('Hide overview details'));
+    assert.ok(actions.has('Bills'));
+
+    width = 390;
+    height = 844;
+    fontScale = 1;
+    measureContent({ nativeEvent: { layout: { width: 358 } } });
+    reads.review = previousQueue;
+    document.activeElement = document.body;
+    render();
+  });
+  await context.test('390px keeps Weekly review in Recent activity as the review count changes', () => {
     const verifiedEmptyQueue = reads.review;
-    assert.match(render(), /AddWeekly reviewBills.*Hide overview details.*Tools/);
-    assert.equal(buttons.get('Add transaction').children[1].props.children, 'Add');
-    assert.equal(buttons.get('Weekly review').style.minWidth, 112);
+    assert.match(render(), /Add transactionBills.*Hide overview details.*Tools.*Recent activity.*Weekly review/);
     assert.match(buttons.get('Weekly review').className, /min-h-\[44px\].*focus-visible:ring-2/);
     assert.match(buttons.get('Tools').className, /min-h-\[44px\] min-w-\[48px\]/);
     assert.equal(buttons.get('Tools').accessibilityHint, undefined);
@@ -2103,41 +2176,60 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
     actions.get('Tools')();
     const tools = render();
     assert.equal(tools.match(/Weekly review/g)?.length, 1);
-    assert.match(tools, /ToolsEdit overviewRefresh overview/);
+    assert.match(tools, /ToolsEdit overviewRefresh overview.*Recent activity.*Weekly review/);
     actions.get('Tools')();
     render();
     const opener = setFocus('Weekly review');
     actions.get('Weekly review')({ currentTarget: opener });
     assert.deepEqual(routes.pop(), { pathname: '/review', params: { currency: 'USD' } });
-    const open = routeFocus.pop();
-    assert.equal(open.opener, opener);
+    const fromActivity = routeFocus.pop();
+    assert.equal(fromActivity.opener, opener);
 
     reads.review = successful({ pages: [{ transactions: [{ ...purchase, needs_review: true }], nextPage: null }] });
     const withQueue = render();
     assert.match(withQueue, /Add transaction1 to reviewBills.*Hide overview details.*Tools.*Recent activity.*Weekly review/);
     assert.equal(buttons.get('Tools').accessibilityHint, undefined);
-    assert.equal(open.fallback().name, 'Tools');
-    const activityOpener = setFocus('Weekly review');
-    actions.get('Weekly review')({ currentTarget: activityOpener });
-    assert.deepEqual(routes.pop(), { pathname: '/review', params: { currency: 'USD' } });
-    const fromActivity = routeFocus.pop();
-    assert.equal(fromActivity.opener, activityOpener);
+    assert.equal(fromActivity.fallback().name, 'Weekly review');
     actions.get('Tools')();
     const withTools = render();
     assert.equal(withTools.match(/Weekly review/g)?.length, 1);
     assert.match(withTools, /ToolsEdit overviewRefresh overview.*Recent activity.*Weekly review/);
     actions.get('Tools')();
+    const queue = buttons.get('1 to review in Activity');
+    const focusedQueue = setFocus('1 to review in Activity');
+    document.activeElement = focusedQueue;
+    queue.ref(focusedQueue);
+    queue.ref(null);
+    focusedQueue.isConnected = false;
+    document.activeElement = document.body;
+    reads.review = verifiedEmptyQueue;
+    assert.match(render(), /Add transactionBills.*Recent activity.*Weekly review/);
+    assert.equal(document.activeElement.name, 'Add transaction');
+
+    const weekly = buttons.get('Weekly review');
+    const focusedWeekly = setFocus('Weekly review');
+    document.activeElement = focusedWeekly;
+    weekly.ref(focusedWeekly);
+    weekly.ref(null);
+    focusedWeekly.isConnected = false;
+    document.activeElement = document.body;
     const eligible = reads.activity;
     reads.activity = { isError: true, refetch: empty };
     assert.doesNotMatch(render(), /Weekly review/);
     assert.equal(buttons.get('Tools').accessibilityHint, 'Includes Weekly review');
+    assert.equal(document.activeElement.name, 'Tools');
+    assert.equal(fromActivity.fallback().name, 'Tools');
+    actions.get('Tools')();
+    assert.match(render(), /ToolsWeekly reviewEdit overviewRefresh overview/);
+    actions.get('Tools')();
     reads.activity = eligible;
+    document.activeElement = document.body;
 
-    reads.review = verifiedEmptyQueue;
     fontScale = 2;
-    render();
-    assert.equal(actions.has('Weekly review'), false);
-    assert.equal(buttons.get('Tools').accessibilityHint, 'Includes Weekly review');
+    const enlarged = render();
+    assert.match(enlarged, /Recent activity.*Weekly review/);
+    assert.equal(enlarged.match(/Weekly review/g)?.length, 1);
+    assert.equal(buttons.get('Tools').accessibilityHint, undefined);
     assert.ok(actions.has('Hide overview details'));
     fontScale = 1;
     render();
@@ -2797,6 +2889,35 @@ test('the recent activity card omits See all when it has no entries to open', ()
   assert.deepEqual(opened, [['groceries', opener]]);
 });
 
+test('short Overview spacing keeps the complete transaction and the original tap targets', () => {
+  const { Activity } = loadOverview('Activity.tsx', {
+    react: { useState: () => [288, empty] },
+    'react-native': {
+      Pressable: ({ accessibilityLabel, children, className }) => createElement('button', { 'aria-label': accessibilityLabel, className }, children),
+      Text: ({ children, className }) => createElement('span', { className }, children),
+      View: ({ children, className }) => createElement('div', { className }, children),
+      useWindowDimensions: () => ({ width: 320, height: 568, fontScale: 1 }),
+    },
+    '@mintea/core': { formatFullDate, formatTransactionDate: dates.formatTransactionDate, formatMoney },
+    '../ui': { Card: pass, Money: pass },
+  });
+  const today = '2026-12-25';
+  const rows = [{
+    id: 'pass', name: 'Harbor transit pass', category: 'Maple transport', account: 'Maple credit card',
+    amountCents: -4285, currency: 'USD', date: today,
+  }];
+  const render = (compactSpacing) => renderToStaticMarkup(createElement(Activity, { today, rows, onRow: empty, onAll: empty, compactSpacing }));
+  const compact = render(true);
+  assert.match(compact, /gap-1 px-5 sm:px-6 pt-1/);
+  assert.match(compact, /See all, Recent activity" class="min-h-11 min-w-11/);
+  assert.match(compact, /min-h-\[56px\] flex-row items-start gap-2\.5 py-1\.5/);
+  assert.match(compact, />Harbor transit pass<.*>\-\$42\.85<.*>Maple transport<\/span> · Maple credit card<\/span>.*>Today</);
+  assert.match(compact, /web:\[overflow-wrap:anywhere\]/);
+  const ordinary = render(false);
+  assert.match(ordinary, /gap-1 px-5 sm:px-6 pb-1 pt-3/);
+  assert.match(ordinary, /min-h-\[56px\] flex-row items-start gap-2\.5 py-2\.5/);
+});
+
 test('recent activity uses measured space for aligned, readable amounts and stacks narrow rows', () => {
   let cardWidth = 0;
   let fontScale = 1;
@@ -2836,6 +2957,7 @@ test('recent activity uses measured space for aligned, readable amounts and stac
     assert.equal(regular.match(/justify-between gap-x-2 gap-y-0\.5/g)?.length, rows.length);
     assert.equal(regular.match(/ml-auto items-end/g)?.length, rows.length);
     assert.equal(regular.match(/text-lg font-semibold leading-6 tracking-tight tabular-nums/g)?.length, rows.length);
+    assert.equal(regular.match(/ml-auto text-right/g)?.length ?? 0, width >= 400 ? rows.length : 0);
     assert.match(regular, /Market refund.*\+CA\$1\.32.* CAD.*Pending.*Today/);
     assert.match(regular, /90,071,992,547,409\.91.*>Transfer out</);
     assert.match(regular, /Amount out of range/);
@@ -3325,28 +3447,38 @@ test('a phone trend preview keeps verified dates and amounts and expands in the 
   let evidence;
   let chart;
   let toggle;
+  let accountsLink;
   let controlledChart;
+  let motion = true;
+  const window = { width: 320, height: 568, fontScale: 1 };
   const states = [];
   const { TrendPanel } = loadOverview('TrendPanel.tsx', {
     react: { ...createRequire(import.meta.url)('react'), useState(initial) {
       const i = slot++;
       if (!(i in states)) states[i] = initial;
       return [states[i], (value) => { states[i] = value; }];
-    } },
+    }, useRef(initial) { return states[slot++] ??= { current: initial }; } },
     'react-native': { Platform: { OS: 'web' }, Text: pass, View: (props) => {
-      if (props.nativeID) controlledChart = props.nativeID;
+      if (props.nativeID) controlledChart = props;
       return props.children;
-    }, useWindowDimensions: () => ({ width: 320, fontScale: 1 }),
+    }, useWindowDimensions: () => window,
       Pressable: (props) => {
         if (props.accessibilityState?.expanded !== undefined) toggle = props;
+        if (props.accessibilityHint?.startsWith('Open account balances')) accountsLink = props;
         return props.children;
       } },
     '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
     '@mintea/core': { ...financialCharts, formatFullDate, formatShortDate, formatMoney, RANGE_PRESETS: ['1M', '6M'] },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../../lib/useMotionAllowed': { useMotionAllowed: () => motion },
     '../../lib/choiceKeyboard': { moveInlineRadio: empty },
     '../ui': { Card: pass, ErrorNotice: empty, Money: empty },
-    '../FinancialChart': { FinancialChart: (props) => { chart = props; return props.comparison; }, balancePointStatus: () => 'Recorded' },
+    '../FinancialChart': { FinancialChart: (props) => {
+      chart = props;
+      const disclosure = props.overviewDisclosure;
+      controlledChart = disclosure ? { nativeID: disclosure.id, children: props.overviewPreview ? null : disclosure.ranges } : undefined;
+      return createElement('div', null, formatMoney(props.headlineCents), props.comparison, disclosure?.trigger, controlledChart?.children);
+    }, balancePointStatus: (point, carriedLabel) => point.coverage?.recordedAccounts ? 'Recorded' : carriedLabel },
     './TrendControls': { TrendControls: ({ balanceAction }) => balanceAction },
   });
   const reading = (date, netCents, coverage = {}) => ({ date, netCents, balanceCoverage: { netWorth: {
@@ -3366,33 +3498,69 @@ test('a phone trend preview keeps verified dates and amounts and expands in the 
     return renderToStaticMarkup(createElement(TrendPanel, { ...props, ...overrides }));
   };
   const preview = render();
-  assert.match(preview, /Update balance.*\+\$50\.10.*Dec 1 – Dec 20.*Explore chart.*View accounts in USD/);
+  assert.match(preview, /Update balance.*\$150\.10.*\+\$50\.10.*since Dec 1 · as of Dec 20.*Explore chart.*View accounts in USD/);
   assert.doesNotMatch(preview, /1M6M|Latest assets|Balance details/);
   assert.equal(chart.overviewPreview, true);
+  assert.equal(chart.height, 50);
+  window.height = 503;
+  render();
+  assert.equal(chart.height, 40);
+  const carried = reading('2026-12-23', 15010, { recordedAccounts: 0, lastRecordedDate: last.date });
+  assert.match(render({ data: [first, last, carried] }), /\+\$50\.10.*since Dec 1 · last recorded Dec 20.*Explore chart/);
+  assert.equal(chart.height, 40);
+  assert.match(chart.headlineLabel, /December 23, 2026/);
+  render();
+  assert.equal(toggle.accessibilityState.expanded, false);
   assert.equal(chart.headlineCents, 15010);
   assert.match(chart.headlineLabel, /December 20, 2026/);
   assert.equal(evidence, 0);
   assert.equal(toggle.accessibilityState.expanded, false);
+  for (const action of [toggle, accountsLink]) {
+    assert.match(action.className, /min-h-\[44px\] min-w-\[44px\] android:min-h-\[48px\] android:min-w-\[48px\]/);
+  }
+  Object.assign(window, { width: 390, height: 844 });
+  render();
+  assert.equal(chart.height, 76);
+  Object.assign(window, { width: 667, height: 375 });
+  render();
+  assert.equal(chart.height, 50);
+  Object.assign(window, { width: 320, height: 568, fontScale: 2 });
+  assert.match(render(), /since Dec 1 · as of Dec 20.*Explore chart.*View accounts in USD/);
+  assert.equal(chart.height, 76);
+  window.fontScale = 1;
+  render();
   const chartId = toggle['aria-controls'];
   assert.ok(chartId);
-  assert.equal(chartId, controlledChart);
+  assert.equal(chartId, controlledChart.nativeID);
+  assert.equal(controlledChart.children, null);
   assert.equal(chart.onExplorePreview, toggle.onPress);
   chart.onExplorePreview();
   const expanded = render();
-  assert.match(expanded, /Collapse chart.*1M6M.*Balance details.*Latest assets.*View accounts in USD/);
+  assert.match(expanded, /Update balance.*\$150\.10.*\+\$50\.10 \(50\.1%\).*Dec 1 – Dec 20.*Collapse chart.*1M6M.*Balance details.*Latest assets.*View accounts in USD/);
   assert.equal(toggle.accessibilityState.expanded, true);
   assert.equal(toggle['aria-controls'], chartId);
-  assert.equal(controlledChart, chartId);
+  assert.equal(controlledChart.nativeID, chartId);
+  assert.equal(controlledChart.children.props.accessibilityRole, 'radiogroup');
   assert.equal(chart.overviewPreview, false);
+  assert.equal(chart.height, 108);
   assert.equal(chart.onExplorePreview, undefined);
+  assert.equal(chart.takeTransition(), true);
+  assert.equal(chart.takeTransition(), false);
   assert.equal(evidence, 1);
+  Object.assign(window, { width: 667, height: 375 });
+  render();
+  assert.equal(chart.height, 120);
+  assert.ok(chart.overviewDisclosure.dateAxis);
+  Object.assign(window, { width: 320, height: 568 });
   assert.match(render({ historyScope: ['second', 'home', [['bank']]] }), /Explore chart/);
   assert.match(render({ currency: 'CAD' }), /Explore chart.*View accounts in CAD/);
   render();
   toggle.onPress();
   assert.match(render(), /Explore chart/);
+  motion = false;
   toggle.onPress();
   assert.match(render(), /Collapse chart/);
+  assert.equal(chart.takeTransition, undefined);
   for (const overrides of [
     { allowPreview: false }, { balancesStale: true }, { error: true }, { data: undefined }, { data: [last] },
     { summary: { ...props.summary, netCents: 15011 } }, { display: { metric: 'netWorth', chart: 'bar' } },
@@ -3440,7 +3608,7 @@ function renderBalanceChart(platform, options = {}, fontScale = 1) {
     '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
     'react-native-svg': { __esModule: true, default: pass,
       ...Object.fromEntries(['Circle', 'ClipPath', 'Defs', 'Line', 'LinearGradient', 'Path', 'Rect', 'Stop'].map((name) => [name, empty])) },
-    '../lib/theme': { useTheme: () => ({ colors: {} }) }, '../lib/plot': plot,
+    '../lib/theme': { useTheme: () => ({ colors: { textMuted: '#536663' } }) }, '../lib/plot': plot,
   }, { requestAnimationFrame: (callback) => frames.push(callback) });
   const balance = (date, valueCents, recordedAccounts, lastRecordedDate = date, eligibleAccounts = 2) => ({
     date, valueCents, coverage: { eligibleAccounts, coveredAccounts: 2, recordedAccounts, lastRecordedDate },
@@ -3458,6 +3626,7 @@ function renderBalanceChart(platform, options = {}, fontScale = 1) {
     }));
     frames.splice(0).forEach((callback) => callback());
     return { html, buttons, texts, focusMoves, layout: views[0].onLayout, chart: views.find(({ onPointerDown }) => onPointerDown),
+      carrySwatch: views.find(({ className }) => className?.includes('w-4 border-t-2 border-dashed')),
       comparison: views.find(({ className }) => className === 'mt-1 justify-center'),
       title: views[0].children[0].props.children[0] };
   };
@@ -3588,6 +3757,8 @@ test('selected balance dates show their provenance and evidence keeps row focus 
   assert.match(recorded.buttons.get('View values').className, /min-h-\[44px\] min-w-\[44px\]/);
   key('ArrowRight');
   const carried = render();
+  assert.equal(carried.carrySwatch.style.borderColor, '#536663');
+  assert.equal(carried.buttons.get('View values').accessibilityHint, 'Open the list of net worth values by date.');
   assert.match(carried.html, /Dec 2, 2026\$100\.10Carried forward.*View values.*Last recorded Dec 1, 2026/);
   assert.match(carried.chart.accessibilityValue.text, /December 2, 2026 · Carried from December 1, 2026, \$100\.10/);
   carried.buttons.get('View values').onPress();

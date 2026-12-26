@@ -25,6 +25,30 @@ function deferred() {
   return { promise, resolve };
 }
 
+test('account setup checks a receipt only for one new unlinked account owned by the same reader', async () => {
+  const added = { ...accounts[0], id: 'new', visibility: 'private' };
+  for (const [next, eligible] of [
+    [[...accounts, added], true],
+    [[...accounts, { ...added, owner_user_id: partner }], false],
+    [[...accounts, { ...added, plaid_item_id: 'linked' }], false],
+    [[...accounts, added, { ...added, id: 'another' }], false],
+    [[{ ...accounts[0], visibility: 'private' }, accounts[1], added], false],
+  ]) {
+    let fingerprint = accountAccessFingerprint(viewer, members, accounts);
+    const monitor = createAccountAccessMonitor({ initialCache: {}, replaceCache: () => ({}), read: async () => fingerprint });
+    await monitor.activate();
+    const scope = { viewer, householdId: household, revision: monitor.getSnapshot().revision };
+    assert.equal(monitor.possibleOwnAccountAddition(scope), false);
+    fingerprint = accountAccessFingerprint(viewer, members, next);
+    await monitor.verify();
+    assert.equal(monitor.possibleOwnAccountAddition(scope), eligible);
+    assert.equal(monitor.verifiedAccountAdded({ ...scope, accountId: 'other' }), false);
+    assert.equal(monitor.verifiedAccountAdded({ ...scope, accountId: 'new' }), eligible);
+    monitor.pause();
+    assert.equal(monitor.possibleOwnAccountAddition(scope), false);
+  }
+});
+
 test('only the active owner can recover a rejected entry after its exact verified sharing change', async () => {
   const scene = {};
   const session = {};

@@ -298,7 +298,7 @@ export type PlaidItemRow = {
 
 export type BankConnection = Omit<PlaidItemRow,
   'plaid_item_id' | 'transactions_cursor' | 'created_at' | 'updated_at'
->;
+> & { plaid_environment?: 'sandbox' | 'production' | null };
 
 export type ManualAccountRemovalReview = {
   revision: string;
@@ -1472,6 +1472,10 @@ export type Database = {
         Args: { p_case_id: string; p_revision: number; p_request_id: string; p_action: string; p_confirmation_date?: string | null };
         Returns: string;
       };
+      assisted_bill_resolve_local: {
+        Args: { p_case_id: string; p_revision: number; p_request_id: string; p_action: string; p_confirmation_date: string | null; p_time_zone: string };
+        Returns: string;
+      };
       read_credit_journal: { Args: { p_viewer: string }; Returns: Json };
       save_credit_entry: {
         Args: { p_viewer: string; p_bureau: string; p_model: string; p_score: number; p_as_of: string;
@@ -1547,6 +1551,10 @@ export type Database = {
         Returns: { item_id: string; mode: 'keep' | 'remove' }[];
       };
       get_visible_bank_connections: {
+        Args: Record<string, never>;
+        Returns: BankConnection[];
+      };
+      get_visible_bank_connections_with_environment: {
         Args: Record<string, never>;
         Returns: BankConnection[];
       };
@@ -1668,6 +1676,12 @@ export type Database = {
         Args: { p_household_id: string; p_card_id: string; p_payment_id: string; p_currency: string;
           p_statement_date: string; p_due_date: string; p_statement_cents: number; p_minimum_cents: number;
           p_planned_cents: number | null; p_plan_id: string | null; p_plan_revision: string | null };
+        Returns: string;
+      };
+      save_reviewed_final_bill_charge: {
+        Args: { p_household_id: string; p_request_id: string; p_subscription_id: string; p_plan_revision: string;
+          p_cancellation_date: string; p_name: string; p_amount_cents: number; p_currency: string;
+          p_due_date: string; p_account_id: string | null };
         Returns: string;
       };
       list_reviewed_bill_payment_candidates: {
@@ -2424,13 +2438,14 @@ export type Database = {
       };
       import_reviewed_bank_statement: {
         Args: Database['public']['Functions']['import_reviewed_csv_transactions_v3']['Args'] & {
-          p_format: 'simplefin' | 'ofx' | 'qfx' | 'camt'; p_reader_id: string; p_request_id: string; p_destination: Json;
+          p_format: 'simplefin' | 'ofx' | 'qfx' | 'camt' | 'apple-card'; p_reader_id: string; p_request_id: string; p_destination: Json;
           p_previous_request_id?: string;
         };
         Returns: (Database['public']['Functions']['import_reviewed_csv_transactions_v3']['Returns'][number] & {
           statement_saved: boolean;
         })[];
       };
+      import_reviewed_apple_card: Database['public']['Functions']['import_reviewed_bank_statement'];
       import_reviewed_csv_transactions_v4: {
         Args: {
           p_account_id: string;
@@ -2452,6 +2467,17 @@ export type Database = {
         Args: {
           p_account_id: string; p_start: string; p_end: string;
           p_keep_id: string; p_keep_updated_at: string; p_extra_id: string; p_extra_updated_at: string;
+        };
+        Returns: string;
+      };
+      read_csv_transaction_overlaps: {
+        Args: Database['public']['Functions']['read_csv_purchase_overlaps']['Args'];
+        Returns: { evidence: string; entries: Json; account_visibility: AccountVisibility }[];
+      };
+      hide_reviewed_csv_transaction_overlap: {
+        Args: Database['public']['Functions']['hide_reviewed_csv_purchase_overlap']['Args'] & {
+          p_expected_account_visibility: AccountVisibility;
+          p_expected_audience_stamp: string;
         };
         Returns: string;
       };

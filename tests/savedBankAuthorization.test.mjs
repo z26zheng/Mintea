@@ -272,6 +272,20 @@ test('a retired login, household, access revision, MFA, or changed list requires
   }
 });
 
+test('a change to the saved environment invalidates an authorization reviewed against the same bank', async () => {
+  const screen = settings();
+  screen.data.items = [{ ...item, plaid_environment: 'sandbox' }];
+  screen.checkConnections();
+  screen.render().actions.get(previewLabel)();
+  await flush();
+  screen.data.read = async () => [{ ...item, plaid_environment: 'production' }];
+  screen.render().actions.get(finishLabel)();
+  await flush();
+  assert.deepEqual(screen.requests, [{ action: 'review-saved' }, 'read connections']);
+  assert.equal(screen.render().actions.has(finishLabel), false);
+  screen.unmount();
+});
+
 test('the finish preflight rejects a changed connection list or a mismatched server login or household', async () => {
   for (const change of [
     (data) => { data.read = async () => [item]; },

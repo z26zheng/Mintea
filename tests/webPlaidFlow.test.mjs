@@ -10,6 +10,7 @@ import { localSessionId } from '../apps/mintea/lib/authSession.ts';
 import { bankConnectionsHref, simplefinAccessLabel, simplefinImportHref } from '../apps/mintea/lib/bankConnectionNavigation.ts';
 import * as callback from '../apps/mintea/lib/plaidWebCallback.ts';
 import * as deadlines from '../apps/mintea/lib/requestDeadline.ts';
+import { allowsSimplefinActivity } from '../apps/mintea/lib/simplefin.ts';
 import { createWebPlaidLauncher } from '../apps/mintea/lib/webPlaidLink.ts';
 import { plaidConnectionRefreshFeedback } from '../packages/core/src/domain/plaidSync.ts';
 
@@ -43,6 +44,7 @@ function compile(file) {
 const connectModule = compile('lib/usePlaidConnect.ts');
 const flowModule = compile('lib/useWebPlaidFlow.ts');
 const returnModule = compile('components/PlaidBankReturn.web.tsx');
+const failureModule = compile('components/PlaidLinkFailure.tsx');
 
 function returnFixture() {
   const routes = [];
@@ -90,7 +92,7 @@ function returnFixture() {
   }
   let scope = createScope();
   const node = (type, props) => ({ type, props });
-  const { PlaidBankReturn } = returnModule({
+  const modules = {
     react: {
       useEffect(callback, deps) {
         const index = hookIndex++;
@@ -113,16 +115,21 @@ function returnFixture() {
       useSyncExternalStore: (_subscribe, read) => { hookIndex++; return read(); },
     },
     'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
-    'react-native': { Text: 'Text', View: 'View' },
+    'react-native': { Platform: { OS: 'web' }, Text: 'Text', View: 'View' },
+    'expo-constants': { default: {} },
     'expo-router': { useIsFocused: () => true, useRouter: () => ({ replace: (route) => routes.push(route) }) },
     '../lib/bankConnectionNavigation': { bankConnectionsHref, simplefinAccessLabel, simplefinImportHref,
       bankConnectionIntent: { clear: () => { clearIntent++; } } },
+    '../lib/routeModal': {},
+    '../lib/simplefin': { allowsSimplefinActivity },
     '../lib/plaidWebReturn': { clearPlaidWebAttempt: () => assert.fail('Return cleanup belongs to the resumed flow') },
     '../lib/plaidWebStartup': { takeInitialPlaidWebReturn: () => receivedRedirectUri },
     '../lib/usePlaidConnect': { usePlaidExchangeReview: () => scope },
     '../lib/useWebPlaidFlow': { useWebPlaidFlow: () => flow },
     './ui': { Button: 'Button', Card: 'Card', Screen: 'Screen' },
-  }, {}, {});
+  };
+  const { SimplefinBankOption } = failureModule(modules, {}, {});
+  const { PlaidBankReturn } = returnModule({ ...modules, './PlaidLinkFailure': { SimplefinBankOption } }, {}, {});
   function render() {
     hookIndex = 0;
     const actions = new Map();
@@ -130,6 +137,7 @@ function returnFixture() {
     function visit(entry) {
       if (Array.isArray(entry)) return entry.forEach(visit);
       if (typeof entry === 'string') copy.push(entry);
+      if (entry?.type === SimplefinBankOption) return visit(SimplefinBankOption(entry.props));
       if (entry?.type === 'Button') actions.set(entry.props.label, entry.props);
       if (entry?.props) visit(entry.props.children);
     }
@@ -197,17 +205,21 @@ test('a known unsupported bank return offers statement and SimpleFIN import only
     assert.deepEqual([...render().actions.keys()], [reviewLabel]);
     checks[0].resolve(outcome);
     await flush();
-    const { actions } = render();
+    const { actions, copy } = render();
     if (outcome === 'none') {
-      assert.deepEqual([...actions.keys()], [importLabel, simplefinAccessLabel, reviewLabel]);
+      assert.deepEqual([...actions.keys()], [importLabel, 'Record activity', simplefinAccessLabel, reviewLabel]);
       assert.equal(actions.get(importLabel).variant, 'primary');
+      assert.match(copy, /File imports are free.*existing paid SimpleFIN Bridge subscription/);
       actions.get(importLabel).onPress();
+      const recordAction = actions.get('Record activity');
+      recordAction.onPress();
       const bridgeAction = actions.get(simplefinAccessLabel);
       bridgeAction.onPress();
-      assert.deepEqual(routes, ['/import', simplefinImportHref]);
+      assert.deepEqual(routes, ['/import', '/transaction/new', simplefinImportHref]);
       beginAttempt();
+      recordAction.onPress();
       bridgeAction.onPress();
-      assert.deepEqual(routes, ['/import', simplefinImportHref]);
+      assert.deepEqual(routes, ['/import', '/transaction/new', simplefinImportHref]);
     } else {
       assert.deepEqual([...actions.keys()], [reviewLabel]);
       assert.equal(actions.get(reviewLabel).variant, 'primary');

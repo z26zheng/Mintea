@@ -1,6 +1,9 @@
 // @ts-check
 
+const { projectRef } = require('../../../scripts/production-supabase.json');
+const canonicalMinteaOrigin = 'https://mintea-ai.app';
 const legacyMinteaOrigin = 'https://mintea-seven.vercel.app';
+const productionMinteaAuthOrigin = `https://${projectRef}.supabase.co`;
 const reservedSuffixes = new Set(['example', 'home', 'internal', 'invalid', 'lan', 'local', 'localhost', 'onion', 'test']);
 
 /** Read an HTTPS DNS origin as text before URL parsing can normalize a path, port or userinfo.
@@ -47,7 +50,12 @@ function configuredMinteaOrigin(value) {
 }
 
 function publishedMinteaOrigin(value = process.env.EXPO_PUBLIC_MINTEA_SITE_URL) {
-  return configuredMinteaOrigin(value) ?? legacyMinteaOrigin;
+  return configuredMinteaOrigin(value) ?? canonicalMinteaOrigin;
+}
+
+/** @param {string | undefined} value */
+function isProductionMinteaAuth(value) {
+  return value === productionMinteaAuthOrigin || value === productionMinteaAuthOrigin + '/';
 }
 
 /** @param {string | undefined} value */
@@ -70,14 +78,18 @@ function trustedMinteaWebOrigin(value, {
 } = {}) {
   const origin = httpsSiteOrigin(value);
   if (origin && (isPublishedMinteaOrigin(origin, siteUrl) || origin === httpsSiteOrigin(previewOrigin))) return origin;
+  // An independent project must opt in to its own hosted origins explicitly.
+  if (origin === canonicalMinteaOrigin && !siteUrl && isProductionMinteaAuth(authUrl)) return origin;
   const local = loopbackSiteOrigin(value);
   return local && (loopbackSiteOrigin(authUrl) || local === loopbackSiteOrigin(previewOrigin)) ? local : null;
 }
 
+exports.canonicalMinteaOrigin = canonicalMinteaOrigin;
 exports.legacyMinteaOrigin = legacyMinteaOrigin;
 exports.httpsSiteOrigin = httpsSiteOrigin;
 exports.loopbackSiteOrigin = loopbackSiteOrigin;
 exports.configuredMinteaOrigin = configuredMinteaOrigin;
 exports.publishedMinteaOrigin = publishedMinteaOrigin;
+exports.isProductionMinteaAuth = isProductionMinteaAuth;
 exports.isPublishedMinteaOrigin = isPublishedMinteaOrigin;
 exports.trustedMinteaWebOrigin = trustedMinteaWebOrigin;

@@ -20,7 +20,7 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
   canUndoRemoval = false, loseRemovalResponse = false, loseUndoResponse = false, visibility = 'private', preview = {}, previewStatus = {},
   legacyRemovalError, legacyRemovalCommitted = true,
   moveTarget = false, moveError, moveRetryError, moveCommitted = false, moveRead = {}, moveWorkspace, bank = {},
-  categoryGroups = [], treeStatus = {}, platform = 'ios', activityEdit,
+  categoryGroups = [], categoryStatus = {}, treeStatus = {}, platform = 'ios', activityEdit,
   insets = { top: 0, right: 0, bottom: 0, left: 0 }, pair = {}, context = {}, qualifiers = new Map(), manualDescription = {},
   saveCheck = {}, width = 390, fontScale = 1 } = {}) {
   const slots = [];
@@ -194,7 +194,8 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
         }
         : queryKey[1] === 'detail' ? { isSuccess: true, data: pair.transaction, ...pair.status }
         : queryKey[0] === 'transfer-removal-preview' ? { isSuccess: true, data: pair.removalPreview, ...pair.removalRead }
-        : ({ isSuccess: true, ...(queryKey[0] === 'category-tree' ? treeStatus : {}),
+        : ({ isSuccess: true, ...(queryKey[0] === 'categories' ? categoryStatus : {}),
+          ...(queryKey[0] === 'category-tree' ? treeStatus : {}),
           ...(queryKey[0] === 'transaction-removal-preview' ? previewStatus : {}),
           ...(['accounts', 'transaction-move-preview'].includes(queryKey[0]) ? {
             isFetchedAfterMount: true, ...moveRead[queryKey[0]],
@@ -1308,6 +1309,31 @@ test('the ordinary editor explains an expense credit without changing the existi
   form('TransactionFormHeader').onSave();
   assert.equal(screen.saves[0].patch.category_id, dining.id);
   assert.equal(screen.saves[0].patch.amount_cents, undefined);
+});
+
+test('receipt category checks recover without closing the editor', () => {
+  const reads = [];
+  const categoryStatus = { refetch: () => reads.push('names') };
+  const treeStatus = { isSuccess: false, isError: true, refetch: () => reads.push('groups') };
+  const screen = transactionScreen({ platform: 'android', focus: 'add-receipt', receiptScan: true, categoryStatus, treeStatus });
+  screen.render();
+  screen.render();
+  const receipt = screen.render()('TransactionReceipt');
+  assert.ok(receipt.canAttach);
+  assert.equal(receipt.scanTarget, undefined);
+  assert.equal(receipt.scanCategoryStatus.message, 'Could not check categories for receipt items.');
+  screen.setFocused(false);
+  receipt.scanCategoryStatus.onRetry();
+  assert.deepEqual(reads, []);
+  screen.setFocused(true);
+  receipt.scanCategoryStatus.onRetry();
+  assert.deepEqual(reads, ['names', 'groups']);
+  Object.assign(treeStatus, { isFetching: true });
+  assert.equal(screen.render()('TransactionReceipt').scanCategoryStatus.message, 'Checking categories for receipt items…');
+  Object.assign(treeStatus, { isFetching: false, isError: false, isSuccess: true });
+  const ready = screen.render()('TransactionReceipt');
+  assert.equal(ready.scanCategoryStatus, undefined);
+  assert.equal(ready.scanTarget.postedCents, -1200);
 });
 
 test('scanned items reveal the measured split panel on iOS and Android with the latest motion preference', () => {

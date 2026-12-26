@@ -115,3 +115,11 @@ export function formatCardUsage(owedCents: bigint, limitCents: bigint): string {
   const decimal = tenths % 10n;
   return `${tenths / 10n}${decimal ? `.${decimal}` : ''}%`;
 }
+
+/** Floor the target balance to the last cent at or below the chosen ratio. */
+export function estimateCardUsagePayment(owedCents: bigint, limitCents: bigint, targetPercent: number) {
+  if (owedCents < 0n || limitCents <= 0n || !Number.isInteger(targetPercent) || targetPercent < 0 || targetPercent > 100) return null;
+  const targetBalance = limitCents * BigInt(targetPercent) / 100n;
+  const remainingCents = owedCents < targetBalance ? owedCents : targetBalance;
+  return { paymentCents: owedCents - remainingCents, remainingCents };
+}

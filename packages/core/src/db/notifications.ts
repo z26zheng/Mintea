@@ -256,7 +256,7 @@ export async function fetchInAppNotifications(
   // independent sources near the end and verify the original household below.
   const [accounts, items, states, stored, personal, currentProfile, currentPreferences, bills, budgetReminders] = await Promise.all([
     includeDuplicates ? fetchAccounts(client) : [],
-    includeConnections || includeDuplicates ? fetchPlaidItems(client) : [],
+    includeConnections || includeDuplicates ? fetchPlaidItems(client, undefined, { includeEnvironment: includeDuplicates }) : [],
     fetchNotificationStates(client),
     fetchStoredNotifications(client, profile.household_id),
     client.rpc('current_account_alert_details'),

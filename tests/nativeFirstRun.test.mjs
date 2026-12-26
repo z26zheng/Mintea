@@ -691,18 +691,27 @@ test('native sign-in and signup offer an accessible link back to welcome', () =>
   }
 });
 
-test('web signup Home dismisses the account form even after showing the email confirmation', async () => {
+test('narrow web signup shows the exact recipient and keeps available actions ahead of the resend cooldown', async () => {
+  const cooldown = {
+    seconds: 0, canResend: () => cooldown.seconds === 0,
+    start: () => { cooldown.seconds = 60; }, clear: () => { cooldown.seconds = 0; },
+  };
   const screen = view('app/(auth)/sign-in.tsx', {
-    platform: 'web', params: { mode: 'sign-up' }, auth: { signUp: async () => ({ status: 'confirmation-required' }) },
+    platform: 'web', width: 320, height: 568, fontScale: 2, emailCooldown: cooldown,
+    params: { mode: 'sign-up' }, auth: { signUp: async () => ({ status: 'confirmation-required' }) },
   });
   screen.render();
-  screen.fields.get('Email address').onChangeText('new@example.test');
+  screen.fields.get('Email address').onChangeText('new-reader+fixture@example.test');
   screen.fields.get('Create password').onChangeText('fixture-password');
   screen.render();
   await screen.actions.get('Create account').onPress();
-  assert.match(screen.render(), /Check your inbox.*If.*new@example\.test.*still needs confirmation.*open the newest link in this browser/);
-  assert.match(screen.render(), /already confirmed.*back to sign in.*Using another browser or device\? Request a fresh link and open it in the browser where you requested it/);
-  assert.equal(screen.actions.has('Back to sign in'), true);
+  const inbox = screen.render();
+  assert.match(inbox, /Check your inbox.*Email addressnew-reader\+fixture@<wbr\/>example\.test.*If you receive a confirmation email, open the newest link in this browser/);
+  assert.match(inbox, /Back to sign in.*Change email.*Resend in 60s.*Already confirmed\? Sign in with this email.*On another browser or device, request and open a fresh link there/);
+  assert.equal(screen.actions.get('Resend in 60s').disabled, true);
+  assert.equal(screen.actions.get('Back to sign in').disabled, false);
+  assert.ok(screen.classes.some((name) => name?.includes('text-[calc(16px_+_0.75rem)]')));
+  assert.ok(screen.classes.some((name) => name?.includes('text-base') && name.includes('overflow-wrap:anywhere')));
   assert.deepEqual(screen.links.find(({ href }) => href === '/'), { href: '/', dismissTo: true, asChild: true });
 });
 

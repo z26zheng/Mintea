@@ -1,4 +1,4 @@
-import { emailOrigin } from './emailOrigin.ts';
+import { emailOrigin, legacyMinteaOrigin } from './emailOrigin.ts';
 import type { PlaidEnvironment } from './plaidEnvironment.ts';
 
 const webCallbackPath = '/link/oauth';
@@ -34,7 +34,7 @@ export function approvedIosRedirect(
   if (!iosRedirectUri || !appUrl) return null;
   try {
     const origin = emailOrigin(appUrl);
-    return origin !== emailOrigin() &&
+    return origin !== legacyMinteaOrigin &&
         iosRedirectUri === `${origin}${iosCallbackPath}`
       ? iosRedirectUri
       : null;

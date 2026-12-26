@@ -19,7 +19,10 @@ In the EAS production environment for both stores, set
 `EXPO_PUBLIC_MINTEA_SITE_URL`. Supply the approved publisher name, one
 monitored mailbox for locked-out users and account deletion requests, and
 the same approved custom HTTPS origin as the public web build. Metro requires
-all three settings on store builds. Run
+all three settings on store builds. It checks the exact spelling, including
+the organization suffix and capitalization, against the
+[reviewed publisher record](STORE_SUBMISSION.md#verify-the-upload-file).
+The app name stays **Mintea** on both platforms. Run
 `node scripts/check-client-export.mjs store-target` with those settings and
 the intended production Supabase settings before starting EAS builds. Verify
 the mailbox and the signed-out support and deletion pages before submission.

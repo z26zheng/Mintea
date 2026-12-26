@@ -147,7 +147,7 @@ export const accountsWithInstitutionsQuery = (client: MinteaClient) =>
     queryFn: async () => {
       const [accounts, items] = await Promise.all([
         fetchAccounts(client),
-        fetchPlaidItems(client),
+        fetchPlaidItems(client, undefined, { includeEnvironment: true }),
       ]);
       return attachInstitutions(accounts, items);
     },

@@ -6,6 +6,8 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.Rect
 import android.media.ExifInterface
 import android.system.Os
 import android.util.Base64
@@ -15,11 +17,14 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.roundToInt
 
 internal object ReceiptTextRecognizer {
   private const val maxBytes = 5 * 1024 * 1024
   private const val maxPixels = 50_000_000L
   private const val targetDimension = 2400
+  // Bound the temporary ARGB bitmap to ~32 MB, even for nearly square photos.
+  private const val maxDecodePixels = 8_000_000L
   private const val maxPictureBytes = 2 * 1024 * 1024
   private const val maxLines = 300
   private const val maxCharacters = 16_000
@@ -152,18 +157,31 @@ internal object ReceiptTextRecognizer {
       )
     } else ExifInterface.ORIENTATION_NORMAL
     val edge = maxOf(bounds.outWidth, bounds.outHeight)
-    val options = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 }
-    while ((edge + options.inSampleSize.coerceAtLeast(1) - 1) / options.inSampleSize.coerceAtLeast(1) > targetDimension) {
-      options.inSampleSize = options.inSampleSize.coerceAtLeast(1) * 2
+    // BitmapFactory samples in powers of two. Allow a bounded intermediate
+    // image so a 2,401-pixel receipt doesn't lose half its line detail.
+    var sample = 1
+    fun pixelsAt(divisor: Int): Long =
+      ((bounds.outWidth + divisor - 1L) / divisor) * ((bounds.outHeight + divisor - 1L) / divisor)
+    while (edge / (sample * 2) >= targetDimension || pixelsAt(sample) > maxDecodePixels) {
+      sample *= 2
+    }
+    val options = BitmapFactory.Options().apply {
+      inPreferredConfig = Bitmap.Config.ARGB_8888
+      inSampleSize = sample
     }
     val decoded = requireNotNull(BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options))
-    val original = if (decoded.hasAlpha()) {
+    val decodedEdge = maxOf(decoded.width, decoded.height)
+    val original = if (decoded.hasAlpha() || decodedEdge > targetDimension) {
       try {
-        Bitmap.createBitmap(decoded.width, decoded.height, Bitmap.Config.ARGB_8888).apply {
+        val scale = minOf(1.0, targetDimension.toDouble() / decodedEdge)
+        val width = (decoded.width * scale).roundToInt().coerceAtLeast(1)
+        val height = (decoded.height * scale).roundToInt().coerceAtLeast(1)
+        // Flatten transparency against white and resize in the same pass.
+        Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply {
           setHasAlpha(false)
           Canvas(this).apply {
             drawColor(Color.WHITE)
-            drawBitmap(decoded, 0f, 0f, null)
+            drawBitmap(decoded, null, Rect(0, 0, width, height), Paint(Paint.FILTER_BITMAP_FLAG))
           }
         }
       } finally {

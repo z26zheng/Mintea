@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
+import { accountTypeLabels } from '../apps/mintea/lib/accountDisambiguation.ts';
 import { bankConnectionLabels } from '../apps/mintea/lib/bankConnectionLabels.ts';
 import { bankConnectionsHref, createBankConnectionIntent, simplefinAccessLabel, simplefinImportHref } from '../apps/mintea/lib/bankConnectionNavigation.ts';
 import { settingsBankDisconnectKey } from '../apps/mintea/components/settings/settingsMutations.ts';
@@ -60,6 +61,15 @@ test('repeated or absent phone endings use consistent labels in either row order
   assert.deepEqual(rows.map(({ id }) => id), [second.id, noPhone.id, first.id]);
 });
 
+test('a real institution name cannot be mistaken for a numbered unnamed bank', () => {
+  const unnamed = [first, second].map((row) => ({ ...row, institution_name: null, plaid_phone_number: null }));
+  const named = { ...first, id: 'named', institution_name: 'BANK CONNECTION 1' };
+  const labels = bankConnectionLabels([...unnamed, named], reader.userId);
+  assert.equal(labels.get(first.id), 'Bank connection · Connection 1');
+  assert.equal(labels.get(second.id), 'Bank connection 2');
+  assert.equal(labels.get(named.id), named.institution_name);
+});
+
 function bankPanel() {
   const state = [];
   const modals = [];
@@ -86,8 +96,9 @@ function bankPanel() {
     'expo-router': { useIsFocused: () => data.focused, useNavigation: () => ({ isFocused: () => data.focused }) },
     '@tanstack/react-query': { useIsMutating: () => 0, useQuery: ({ queryKey }) =>
       queryKey[0] === 'items' ? data.items : queryKey[0] === 'profile' ? data.profile : {} },
-    '@mintea/core': { plaidItemsQuery: () => ({ queryKey: ['items'] }), profileQuery: () => ({ queryKey: ['profile'] }) },
+    '@mintea/core': { queryKeys: { plaidItems: ['items'] }, profileQuery: () => ({ queryKey: ['profile'] }) },
     '../../lib/auth': { useAuth: () => ({ session: { user: { id: data.userId } }, isCurrentSession: () => true }) },
+    '../../lib/accountDisambiguation': { accountTypeLabels },
     '../../lib/bankConnectionLabels': { bankConnectionLabels },
     '../../lib/bankConnectionNavigation': { bankConnectionIntent, simplefinAccessLabel, simplefinImportHref },
     '../../lib/routeModal': { useRouteModal: () => (...args) => modals.push(args) },
@@ -99,7 +110,8 @@ function bankPanel() {
     './settingsCatalog': { settingsTopics: { connect: { label: 'Connect a bank', icon: 'add' } } },
     './settingsDrafts': {}, './DisconnectBank': {}, './PlaidActivityReviews': { PlaidActivityReviews: 'ActivityReviews' },
     '../PlaidConnectOptions': { PlaidConnectOptions: 'PlaidConnectOptions', PlaidConnectionFeedback: 'ConnectionFeedback' },
-    '../PlaidLink': {}, '../PlaidLinkFailure': { statementAccountGuidance: 'Choose the matching account.' }, '../ConnectionHealth': {},
+    '../PlaidLink': {}, '../PlaidLinkFailure': { SimplefinBankOption: 'SimplefinBankOption', statementAccountGuidance: 'Choose the matching account.' },
+    '../ConnectionHealth': {},
     '../../lib/usePlaidConnect': { plaidExchangeReviewBusy: () => false,
       usePlaidExchangeReview: () => ({ review: data.exchangeReview, store: exchange }) },
     './SavedBankAuthorization': { SavedBankAuthorization: 'SavedBankAuthorization', bankConnectionSnapshot: JSON.stringify },
@@ -123,6 +135,7 @@ function bankPanel() {
         if (child.type.name === 'Bank') rows.push(child.props);
         if (child.type === 'View' && child.props.ref === targetRef) headingTarget = true;
         if (child.type === 'Button') buttons.set(child.props.label, child.props);
+        if (child.type === 'SimplefinBankOption') buttons.set(simplefinAccessLabel, child.props);
         visit(child.props.children);
       }
       visit(tree);
@@ -215,4 +228,45 @@ test('a paused household verification falls back to the heading even if the bank
   assert.ok(fallback.rows.every(({ expanded, targetRef }) => !expanded && !targetRef));
   assert.equal(panel.bankConnectionIntent.read(reader.userId), undefined);
   assert.ok(panel.render().rows.every(({ expanded }) => !expanded));
+});
+
+test('only current, verified connections owned by the reader can show linked accounts and their environment', () => {
+  const panel = bankPanel();
+  const unnamed = [
+    { ...first, institution_name: null, plaid_phone_number: null, plaid_environment: 'sandbox' },
+    { ...second, institution_name: '   ', plaid_phone_number: null, plaid_environment: 'production' },
+  ];
+  panel.data.items = { data: [
+    ...unnamed,
+    { ...first, id: 'named', institution_name: 'Named bank' },
+    { ...second, id: 'shared', owner_user_id: 'other-reader', institution_name: null, plaid_environment: 'sandbox' },
+    { ...second, id: 'past-household', household_id: 'other-home', institution_name: null },
+  ], isSuccess: true, isFetchedAfterMount: true };
+
+  const eligible = () => panel.render().rows.filter(({ showOwnerDetails }) => showOwnerDetails).map(({ item }) => item.id);
+  assert.deepEqual(eligible(), [first.id, second.id, 'named']);
+  assert.deepEqual(panel.render().rows.slice(0, 2).map(({ label }) => label),
+    ['Bank connection 1', 'Bank connection 2']);
+  panel.data.items.data[0] = { ...unnamed[0], institution_name: 'Verified bank' };
+  assert.deepEqual(eligible(), [first.id, second.id, 'named']);
+  panel.data.items.data[0] = unnamed[0];
+
+  for (const property of ['isFetching', 'isPaused', 'isPlaceholderData']) {
+    panel.data.items[property] = true;
+    assert.deepEqual(eligible(), []);
+    panel.data.items[property] = false;
+  }
+  panel.data.items.isFetchedAfterMount = false;
+  assert.deepEqual(eligible(), []);
+  panel.data.items.isFetchedAfterMount = true;
+  panel.data.profile.isFetching = true;
+  assert.deepEqual(eligible(), []);
+  panel.data.profile.isFetching = false;
+  panel.data.focused = false;
+  assert.deepEqual(eligible(), []);
+  panel.data.focused = true;
+  panel.data.profile.data = { id: reader.userId, household_id: 'other-home' };
+  assert.deepEqual(eligible(), ['past-household']);
+  panel.data.userId = 'different-reader';
+  assert.deepEqual(eligible(), []);
 });

@@ -115,6 +115,7 @@ function mountProvider({ client, storage, sdkSessionStorage, storageKey, href, m
     './nativeAuth': nativeAuth,
   }, browser, env, authFetch);
   check(supabase.authSessionKey === storageKey, 'The fixture must use the same storage key as Mintea.');
+  const plaidWebCallback = loadModule(compileLib('plaidWebCallback.ts'), {}, browser, env);
   const { AuthProvider } = loadModule(compileLib('auth.tsx'), {
     react: hooks,
     'react/jsx-runtime': { jsx: (_type, props) => props.value },
@@ -140,6 +141,13 @@ function mountProvider({ client, storage, sdkSessionStorage, storageKey, href, m
       './signInEmailChange': signInEmail,
     }, browser, env),
     './webSignInRecovery': loadModule(compileLib('webSignInRecovery.ts'), {}, browser, env),
+    './plaidWebReturn': loadModule(compileLib('plaidWebReturn.ts'), {
+      './plaidWebCallback': plaidWebCallback,
+      './webAuthStorage': loadModule(compileLib('webAuthStorage.ts'), {}, browser, env),
+    }, browser, env),
+    './plaidWebStartup': loadModule(compileLib('plaidWebStartup.ts'), {
+      './plaidWebCallback': plaidWebCallback,
+    }, browser, env),
     './assuranceState': assurance,
     './nativeAuth': nativeAuth,
     './homeShortcuts': {},
@@ -161,6 +169,24 @@ function mountProvider({ client, storage, sdkSessionStorage, storageKey, href, m
       slots.forEach((slot) => slot?.cleanup?.());
     },
   };
+}
+
+// Exercise the same transpilation and module bindings in the regular Node
+// suite without rendering the provider or starting an authentication service.
+function checkHarnessBindings() {
+  const origin = 'http://127.0.0.1';
+  const offline = () => { throw new CheckFailure('The local harness binding check must stay offline.'); };
+  const view = mountProvider({
+    client: {},
+    storage: {},
+    sdkSessionStorage: { fetch: offline },
+    storageKey: 'sb-127-auth-token',
+    href: origin + '/sign-in',
+    makeSdk: offline,
+    env: { EXPO_PUBLIC_SUPABASE_URL: origin, EXPO_PUBLIC_SUPABASE_ANON_KEY: 'fixture-key' },
+    authFetch: offline,
+  });
+  view.dispose();
 }
 
 async function untilState(view, predicate, description) {
@@ -732,7 +758,8 @@ async function run() {
 const { warn, error: logError } = console;
 console.warn = console.error = () => {};
 try {
-  await run();
+  if (process.argv.includes('--check-harness-bindings')) checkHarnessBindings();
+  else await run();
 } catch (error) {
   // Authentication SDK errors and URLs can contain credentials. Only render
   // assertion descriptions constructed in this file.

@@ -56,7 +56,8 @@ async function fixture(db) {
       assert.equal(originals.length, 3);
       await db.exec(sql);
       assert.deepEqual(await legacy(), originals);
-    } else if (path === '20261225060000_find_activity_by_words.sql') {
+    } else if (path === '20261225060000_find_activity_by_words.sql' ||
+        path === '20261225180000_normalize_activity_search.sql') {
       const matcherContract = async () => (await db.query(`
         select oid, proacl, prosecdef, provolatile, proconfig, proargnames
         from pg_proc where oid = 'public.ledger_matches_literal(public.transactions,text)'::regprocedure
@@ -182,6 +183,11 @@ test('split-aware ledger pages match report allocations and preserve original re
         assert.deepEqual(await search('walk coffee river seattle'), [root]);
         assert.deepEqual(await search('coffee seattle', { p_category_ids: [travel] }), [travelPart]);
         assert.deepEqual(await search('coffee seattle', {}, owner), [privateRoot, root]);
+        assert.deepEqual(await search('café'), [standalone]);
+        assert.deepEqual(await search('CAFÉ-BOTTEGA'), [standalone]);
+        assert.deepEqual(await search('fé-b'), [standalone]);
+        assert.deepEqual(await search('cafè-bottega'), []);
+        assert.deepEqual(await search('café bottega #'), []);
         assert.deepEqual(await search('café 東京'), [standalone]);
         assert.deepEqual(await search('東京 café'), [standalone]);
         assert.deepEqual(await search('transit seattle'), []);
@@ -196,6 +202,13 @@ test('split-aware ledger pages match report allocations and preserve original re
         assert.deepEqual(await search('%_*'), [root]);
         assert.deepEqual(await search('coffee shop unusual seattle river walk one two'), [root]);
         assert.deepEqual(await search('coffee shop unusual seattle river walk one two three'), []);
+
+        await db.query("update transactions set original_description='ÉPICERIE 4%_*', notes='ZÜRICH' where id=$1", [standalone]);
+        assert.deepEqual(await search('e\u0301picerie 4%_*'), [standalone]);
+        assert.deepEqual(await search('épicerie 4___'), []);
+        assert.deepEqual(await search('zu\u0308rich'), [standalone]);
+        await db.query("update merchants set name='BÄCKEREI' where id=$1", [shop]);
+        assert.deepEqual(await search('ba\u0308ckerei'), [root]);
       } finally {
         await db.exec('rollback');
       }

@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { configuredMinteaOrigin } from '../apps/mintea/lib/siteUrl.js';
+import { publishedMinteaOrigin } from '../apps/mintea/lib/siteUrl.js';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const TEMPLATES = join(ROOT, 'supabase', 'templates');
@@ -24,7 +24,7 @@ const definitions = [
 ];
 
 export async function authEmailTemplatePatch(siteUrl) {
-  const supportUrl = (configuredMinteaOrigin(siteUrl) ?? 'https://mintea-ai.app') + '/help';
+  const supportUrl = publishedMinteaOrigin(siteUrl ?? '') + '/help';
   const patch = {};
   for (const [name, subject, filename] of definitions) {
     patch[`mailer_subjects_${name}`] = subject;

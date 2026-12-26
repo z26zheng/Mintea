@@ -47,6 +47,23 @@ test('previously issued browser invitations with query tokens can still be paste
   assert.equal(authFlow.readFamilyInvitationInput(`${legacyMinteaOrigin}/family/accept?token=${token}`), token);
 });
 
+test('production clients generate and read canonical invitations without an explicit site', () => {
+  const token = 'de'.repeat(32);
+  const authUrl = `https://${productionSupabase.projectRef}.supabase.co`;
+  const env = { EXPO_PUBLIC_SUPABASE_URL: authUrl, EXPO_PUBLIC_MINTEA_SITE_URL: '' };
+  const canonical = 'https://mintea-ai.app';
+  const link = `${canonical}/family/accept#token=${token}`;
+  for (const browserOrigin of [legacyMinteaOrigin, canonical]) {
+    assert.equal(inviteFunctions('web', browserOrigin, env).inviteUrl(token), link);
+  }
+  for (const OS of ['android', 'ios']) {
+    assert.equal(inviteFunctions(OS, undefined, env).inviteUrl(token), link);
+  }
+  assert.equal(authFlow.readFamilyInvitationInput(link, { authUrl, siteUrl: '' }), token);
+  assert.equal(authFlow.readFamilyInvitationInput(link, { authUrl, siteUrl: origin }), null);
+  assert.equal(authFlow.readFamilyInvitationInput(link, { authUrl: 'https://other.supabase.co', siteUrl: '' }), null);
+});
+
 test('native invitation review accepts generated links only from its web deployment or production', () => {
   const token = 'ac'.repeat(32);
   const webEnv = { EXPO_PUBLIC_MINTEA_WEB_ORIGIN: preview + '/' };

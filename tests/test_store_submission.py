@@ -45,7 +45,8 @@ class StoreSubmissionTest(unittest.TestCase):
         self.directory = Path(directory.name)
         self.calls = []
         fixture = hashlib.sha256(f"{PUBLISHER}\n{SUPPORT}\n{ORIGIN}".encode()).hexdigest()
-        approved = patch.dict(SCRIPT["check_publisher"].__globals__, PUBLIC_IDENTITY_SHA256=fixture)
+        approved = patch.dict(SCRIPT["check_publisher"].__globals__,
+                              PUBLIC_IDENTITY={"origin": ORIGIN, "sha256": fixture})
         approved.start()
         self.addCleanup(approved.stop)
 

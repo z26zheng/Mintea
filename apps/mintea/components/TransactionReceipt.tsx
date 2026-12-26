@@ -1,17 +1,17 @@
-import { Activity, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { Activity, useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { AccessibilityInfo, AppState, Image, Linking, Platform, Text, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useIsFocused, useNavigation } from 'expo-router';
 import { randomUUID } from 'expo-crypto';
 import { onlineManager, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  deleteTransactionReceipt, downloadTransactionReceipt, fetchTransactionReceipts,
+  deleteTransactionReceipt, downloadTransactionReceipt, EdgeFunctionResponseError, fetchTransactionReceipts,
   receiptFileName, receiptFileTypes, setReceiptDescription, uploadGalleryReceipt,
   type TransactionReceiptRow,
 } from '@mintea/core';
 
 import { useAuth } from '../lib/auth';
-import { withQueryDeadline } from '../lib/requestDeadline';
+import { withQueryDeadline, withRequestDeadline } from '../lib/requestDeadline';
 import { ProtectOlderAndroid } from '../lib/deviceLock';
 import { useAccountAccess } from '../lib/accountAccessBoundary';
 import { canCaptureReceipt, pickReceiptFile, prepareReceiptView, saveReceiptFile, type CameraRequestState, type PickedReceiptFile, type ReceiptSource } from '../lib/receiptFile';
@@ -29,12 +29,49 @@ const title = 'text-sm font-semibold text-ink-900 dark:text-ink-50';
 const detail = 'text-sm leading-5 text-ink-600 dark:text-ink-300';
 const subscribeOnline = (listener: () => void) => onlineManager.subscribe(listener);
 const readOnline = () => onlineManager.isOnline();
+// A 5 MiB file takes about 42 seconds on a 1 Mbps uplink before server work.
+const receiptUploadDeadlineMs = 60_000;
+const receiptUploadUnconfirmed = 'Could not confirm the receipt upload.';
 // Keep image descriptions in TalkBack without adding a hardware Tab stop.
 const previewAccessibility = Platform.OS === 'android'
   ? { accessible: false, accessibilityRole: 'image', importantForAccessibility: 'yes', screenReaderFocusable: true } as const
   : { accessible: true, accessibilityRole: 'image' } as const;
 
-type StagedReceipt = PickedReceiptFile & { requestId: string };
+// The upload endpoint returns both reviewed instructions and SDK or parser errors.
+// Only the known instructions can be shown verbatim in a receipt review.
+const receiptUploadInstructions = new Set([
+  'Transaction not found.',
+  'Choose the receipt again.',
+  'Choose the receipt again before uploading.',
+  'Choose a receipt file.',
+  'Choose a JPEG, PNG, or PDF receipt.',
+  'Receipt files can be up to 5 MB.',
+  'This file does not match the selected receipt format.',
+  'This upload is still unfinished. Refresh or remove the unfinished receipt before retrying.',
+  'Finish removing this receipt before retrying.',
+  'Receipt removal is pending. Try again.',
+  'Could not start the receipt upload. Try again.',
+  'Receipt status could not be confirmed. Refresh before trying again.',
+  'Could not confirm the receipt upload. Refresh before trying again.',
+  'Verify your authenticator to access Mintea.',
+]);
+
+function receiptUploadFailure(error: unknown, offline: boolean, reviewing: boolean, retired: boolean) {
+  const message = error instanceof Error ? error.message : '';
+  const kept = reviewing ? 'Your selected file and item edits are still here.' : 'Your selected file is still here.';
+  if (retired) return `The upload was cleared. Choose Save receipt to start a new upload. ${kept}`;
+  if (receiptUploadInstructions.has(message)) return `${message} ${kept}`;
+  if (offline) return `We couldn’t confirm the upload. Reconnect and choose Save receipt again. ${kept}`;
+  if (message === 'Failed to send a request to the Edge Function') {
+    return `We couldn’t reach Mintea. Check your connection and choose Save receipt again. ${kept}`;
+  }
+  if (message === 'Invalid or expired session' || message === 'Missing authorization header') {
+    return `Your sign-in may have expired. Check your account before trying again. ${kept}`;
+  }
+  return `We couldn’t confirm the upload. Choose Save receipt to try again. ${kept}`;
+}
+
+type StagedReceipt = PickedReceiptFile & { requestId: string; transactionId: string; sessionScope: object };
 export type ReceiptScanTarget = {
   key: string;
   currency: string;
@@ -48,8 +85,10 @@ type ScanScope = {
   monitor?: NonNullable<ReturnType<typeof useAccountAccess>>['monitor'];
   accessRevision?: number;
 };
+type ReceiptUploadAttempt = { kind: 'upload'; selection: StagedReceipt; scope: ScanScope; controller: AbortController };
+type ReceiptScanCategoryStatus = { message: string; onRetry?: () => void };
 type ScanSession = ScanScope & { ticket: number; preview?: ReceiptPreview };
-type LocalWork = { kind: 'choose' | 'scan' };
+type LocalWork = { kind: 'choose' | 'scan' } | ReceiptUploadAttempt;
 type DiscardIntent = 'close' | 'receipt' | 'review';
 type ReceiptPreview = { kind: 'preview'; receipt: TransactionReceiptRow; file: Blob; scope: ScanScope };
 type ReceiptRemoval = { kind: 'remove'; receipt: TransactionReceiptRow; outcome?: 'processing' | 'present' | 'unknown' };
@@ -71,7 +110,7 @@ function receiptLabel(receipt: TransactionReceiptRow) {
   return receipt.description || receiptFileTypes[receipt.content_type].label;
 }
 
-function Preview({ receipt, file, onBack, backDisabled, busy, sharing, scanning, onShare, onRead, pdfIsCurrent }: {
+function Preview({ receipt, file, onBack, backDisabled, busy, sharing, scanning, onShare, onRead, scanCategoryNotice, pdfIsCurrent }: {
   receipt: TransactionReceiptRow;
   file: Blob;
   onBack: () => void;
@@ -81,6 +120,7 @@ function Preview({ receipt, file, onBack, backDisabled, busy, sharing, scanning,
   scanning: boolean;
   onShare: () => void;
   onRead?: ((loadImage: LoadScanImage) => void) | undefined;
+  scanCategoryNotice?: ReactNode;
   pdfIsCurrent?: (() => boolean) | undefined;
 }) {
   const [view, setView] = useState<{
@@ -127,6 +167,7 @@ function Preview({ receipt, file, onBack, backDisabled, busy, sharing, scanning,
           </ReceiptEntryControl>
         </View>
       ) : null}
+      {loadScanImage ? scanCategoryNotice : null}
       {!web ? <Text className={detail}>
         {pdf ? 'The system share sheet opens with the complete original PDF, including every page.' :
           'The system share sheet opens with the original receipt image.'} Saved or shared copies stay outside Mintea.
@@ -145,8 +186,9 @@ function Preview({ receipt, file, onBack, backDisabled, busy, sharing, scanning,
 
 // Retain the file selection above the browser file-picker portal. A financial
 // access recheck can suspend the portal without losing the selection.
-export function TransactionReceipt({ transactionId, initiallyAdding = false, canAttach = true, scanTarget, onClose }: {
-  transactionId: string; initiallyAdding?: boolean; canAttach?: boolean; scanTarget?: ReceiptScanTarget; onClose: () => void;
+export function TransactionReceipt({ transactionId, initiallyAdding = false, canAttach = true, scanTarget, scanCategoryStatus, onClose }: {
+  transactionId: string; initiallyAdding?: boolean; canAttach?: boolean; scanTarget?: ReceiptScanTarget;
+  scanCategoryStatus?: ReceiptScanCategoryStatus; onClose: () => void;
 }) {
   const { client, session, sessionScope, isCurrentSession } = useAuth();
   const navigation = useNavigation();
@@ -169,7 +211,8 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
   const [choosing, setChoosing] = useState(false);
   const [wantsToAdd, setAdding] = useState(initiallyAdding);
   const adding = canAttach && wantsToAdd;
-  const [picked, setPicked] = useState<StagedReceipt | null>(null);
+  const [staged, setPicked] = useState<StagedReceipt | null>(null);
+  const picked = staged?.sessionScope === sessionScope && staged.transactionId === transactionId ? staged : null;
   const [scanning, setScanning] = useState(false);
   const [scanReview, setScanReview] = useState<(ScanSession & ReceiptScanResult) | null>(null);
   const [panel, setPanel] = useState<DetailPanel | null>(null);
@@ -219,6 +262,19 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
     fileRequest.current = null;
   }, []);
 
+  const uploadScopeMatches = useCallback((scope: ScanScope) => {
+    const latest = latestScanScope.current;
+    return canAttachReceipt.current && scope.sessionScope === latest.sessionScope && scope.transactionId === latest.transactionId &&
+      scope.monitor === latest.monitor && scope.accessRevision === latest.accessRevision;
+  }, []);
+
+  const retireUpload = useCallback(() => {
+    const work = localWork.current;
+    if (work?.kind !== 'upload') return;
+    localWork.current = null;
+    work.controller.abort();
+  }, []);
+
   const retireScan = useCallback(() => {
     scanTicket.current++;
     setScanReview(null);
@@ -243,21 +299,30 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
     }) : undefined;
     return () => {
       mounted.current = false;
+      retireUpload();
       retireFileRequest();
       retireScan();
       retirePdf();
       subscription?.remove();
     };
-  }, [retireFileRequest, retirePdf, retireScan]);
+  }, [retireFileRequest, retirePdf, retireScan, retireUpload]);
   useEffect(() => {
     return monitor?.subscribe(() => {
       const access = monitor.getSnapshot();
       if (access.status === 'ready' && access.revision === accessRevision) return;
+      retireUpload();
       retireFileRequest();
       retireScan();
       retirePdf();
     });
-  }, [monitor, accessRevision, retireFileRequest, retirePdf, retireScan]);
+  }, [monitor, accessRevision, retireFileRequest, retirePdf, retireScan, retireUpload]);
+  useEffect(() => {
+    const work = localWork.current;
+    if (work?.kind === 'upload' && !uploadScopeMatches(work.scope)) retireUpload();
+  }, [transactionId, sessionScope, monitor, accessRevision, canAttach, retireUpload, uploadScopeMatches]);
+  useEffect(() => {
+    setPicked((current) => current?.sessionScope === sessionScope && current.transactionId === transactionId ? current : null);
+  }, [transactionId, sessionScope]);
   useEffect(() => {
     if (isNativePdfPreview(panel) && !availablePreview) retirePdf();
   }, [panel, availablePreview, retirePdf]);
@@ -334,10 +399,26 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
   const upload = useMutation({
     gcTime: 0,
     networkMode: 'always',
-    mutationFn: ({ file, contentType, requestId }: StagedReceipt) =>
-      uploadGalleryReceipt(client, transactionId, requestId, file, contentType),
-    onSuccess: () => { setPicked(null); setAdding(false); setNotice('Receipt added.'); },
-    onSettled: refresh,
+    retry: false,
+    mutationFn: async (attempt: ReceiptUploadAttempt) => {
+      if (!uploadIsCurrent(attempt)) throw new Error(receiptUploadUnconfirmed);
+      const { selection: { file, contentType, requestId }, scope, controller } = attempt;
+      const result = await withRequestDeadline((signal) =>
+        uploadGalleryReceipt(client, scope.transactionId, requestId, file, contentType, signal),
+      receiptUploadUnconfirmed, receiptUploadDeadlineMs, controller);
+      if (!uploadIsCurrent(attempt)) throw new Error(receiptUploadUnconfirmed);
+      return result;
+    },
+    onSuccess: (_result, attempt) => {
+      if (!uploadIsCurrent(attempt)) return;
+      uploadableFile.current = null;
+      setPicked(null);
+      setAdding(false);
+      setNotice('Receipt added.');
+    },
+    onSettled: (_result, _error, attempt) => {
+      if (uploadIsCurrent(attempt)) refresh();
+    },
   });
   const open = useMutation({
     gcTime: 0,
@@ -457,23 +538,62 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
     onSettled: refresh,
   });
 
-  const dismissalBlocked = choosing || scanning || upload.isPending || remove.isPending || rename.isPending;
+  const currentUpload = upload.variables && uploadScopeMatches(upload.variables.scope) ? upload.variables : null;
+  const uploading = Boolean(currentUpload && upload.isPending);
+  const dismissalBlocked = choosing || scanning || uploading || remove.isPending || rename.isPending;
   const busy = dismissalBlocked || open.isPending || share.isPending;
-  const error = fileError ?? upload.error?.message ?? open.error?.message ?? share.error?.message ?? rename.error?.message;
-  const progress = scanning ? 'Reading item prices on this device…' : choosing ? 'Preparing your selection…' : upload.isPending ? 'Uploading receipt…' :
+  // A button captured before a file was replaced, saved or discarded must
+  // never upload that old selection.
+  const receiptUploadError = currentUpload?.selection === picked ? upload.error : null;
+  const retired = receiptUploadError instanceof EdgeFunctionResponseError && receiptUploadError.status === 409 &&
+    receiptUploadError.code === 'receipt_upload_retired';
+  const uploadableFile = useRef<{ selection: StagedReceipt; retired: boolean } | null>(null);
+  uploadableFile.current = canUpload && adding && !busy && !discard && picked ? { selection: picked, retired } : null;
+  const uploadError = receiptUploadError != null ? receiptUploadFailure(receiptUploadError, offline, reviewIsCurrent, retired) : null;
+  const error = fileError ?? (reviewIsCurrent ? null : uploadError) ?? open.error?.message ?? share.error?.message ?? rename.error?.message;
+  const progress = scanning ? 'Reading item prices on this device…' : choosing ? 'Preparing your selection…' : uploading ? 'Uploading receipt…' :
     open.isPending ? 'Opening receipt…' : share.isPending ? 'Preparing receipt to share…' :
       remove.isPending ? (remove.variables?.checkOnly ? 'Checking removal status…' : 'Removing receipt…')
         : rename.isPending ? 'Saving description…' : notice;
 
-  function clearActionErrors() {
+  function clearActionErrors({ keepUpload = false } = {}) {
     setFileError(null);
     setCameraBlock(null);
     setNotice('');
-    upload.reset();
+    if (!keepUpload) upload.reset();
     open.reset();
     share.reset();
     remove.reset();
     rename.reset();
+  }
+
+  function uploadIsCurrent(attempt: ReceiptUploadAttempt) {
+    const access = attempt.scope.monitor?.getSnapshot();
+    return localWork.current === attempt && !attempt.controller.signal.aborted && mounted.current &&
+      isCurrentSession() && uploadScopeMatches(attempt.scope) &&
+      (!access || (access.status === 'ready' && access.revision === attempt.scope.accessRevision));
+  }
+
+  function savePickedReceipt(file: StagedReceipt, startFresh: boolean) {
+    const access = monitor?.getSnapshot();
+    if (file !== uploadableFile.current?.selection || startFresh !== uploadableFile.current.retired ||
+        localWork.current || !readOnline() || !mounted.current || !navigation.isFocused() || !isCurrentSession() ||
+        !uploadScopeMatches(scanScope) || (access && (access.status !== 'ready' || access.revision !== accessRevision)) ||
+        (scanReview && !scanIsCurrent(scanReview))) return;
+
+    const selection = startFresh ? { ...file, requestId: randomUUID() } : file;
+    clearActionErrors();
+    const work: ReceiptUploadAttempt = { kind: 'upload', selection, scope: scanScope, controller: new AbortController() };
+    localWork.current = work;
+    if (startFresh) {
+      uploadableFile.current = null;
+      setPicked(selection);
+    }
+    void upload.mutateAsync(work).then(() => {
+      if (uploadIsCurrent(work)) upload.reset();
+    }, () => {}).finally(() => {
+      if (localWork.current === work) localWork.current = null;
+    });
   }
 
   async function choose(source: ReceiptSource = 'file') {
@@ -491,7 +611,7 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
     try {
       const file = await pickReceiptFile(source, cameraState);
       if (file && localWork.current === work && (source !== 'camera' || cameraScopeMatches(scanScope))) {
-        setPicked({ ...file, requestId: randomUUID() });
+        setPicked({ ...file, requestId: randomUUID(), transactionId, sessionScope });
       }
     } catch (caught) {
       if (localWork.current === work && (source !== 'camera' || cameraState() === 'ready')) {
@@ -551,7 +671,7 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
     if (!scanIsCurrent(session)) return;
     const work: LocalWork = { kind: 'scan' };
     localWork.current = work;
-    clearActionErrors();
+    clearActionErrors({ keepUpload: retired });
     setScanning(true);
     try {
       const image = typeof source === 'function' ? await source() : source;
@@ -616,15 +736,17 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
     </>
   );
   const galleryReady = !adding && !offline && !receipts.isPending && !receipts.isError && !panel;
-  const canReadSelectedFile = picked && receiptTextReader.available && scanTarget && canReadReceiptImage(picked);
+  const selectedImage = picked && receiptTextReader.available && canReadReceiptImage(picked) ? picked : null;
+  const canReadSelectedFile = selectedImage && scanTarget;
+  const scanCategoryNotice = scanCategoryStatus ? (
+    scanCategoryStatus.onRetry ? <ErrorNotice message={scanCategoryStatus.message} onRetry={scanCategoryStatus.onRetry} /> :
+      <Text accessibilityLiveRegion="polite" className={detail}>{scanCategoryStatus.message}</Text>
+  ) : null;
   const verifyReceiptAccess = !offline && receipts.isError;
+  const unsavedScanFile = reviewTarget && !scanReview?.preview ? picked : null;
   const primaryAction = adding && picked ? (
-    <Button label="Save receipt" loading={upload.isPending} disabled={busy || !canUpload}
-      onPress={() => {
-        if (busy || localWork.current || !canUpload || !readOnline()) return;
-        clearActionErrors();
-        void upload.mutateAsync(picked).then(() => upload.reset(), () => {});
-      }} />
+    <Button label="Save receipt" loading={uploading} disabled={busy || !canUpload}
+      onPress={() => savePickedReceipt(picked, retired)} />
   ) : galleryReady && canAttach ? (
     <Button label="Add a receipt" disabled={busy} onPress={() => { clearActionErrors(); setAdding(true); }} />
   ) : null;
@@ -632,11 +754,26 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
   const content = reviewTarget && scanReview ? (
     <ReceiptPasteReview currency={reviewTarget.currency} postedCents={reviewTarget.postedCents}
       initialScannedText={scanReview.text} sourcePicture={scanReview.picture} existingCount={0} existingSubtotal={0n} incompleteDraft={false}
+      attachmentAction={unsavedScanFile ? (
+        <View className="gap-2 rounded-xl bg-ink-50 p-3 dark:bg-ink-800">
+          <Text className={detail}>Adding items clears the selected file. To keep it on this purchase, save the receipt first.</Text>
+          {offline ? <Text className={detail}>Reconnect to save the receipt.</Text> : verifyReceiptAccess ? (
+            <ErrorNotice message="Could not verify receipt access." onRetry={() => { void receipts.refetch(); }} />
+          ) : !canUpload ? <Text accessibilityLiveRegion="polite" className={detail}>Checking receipt access…</Text> : null}
+          {uploadError ? <ErrorNotice message={uploadError} /> : null}
+          <Button label="Save receipt" variant="secondary" className="self-start" loading={uploading}
+            disabled={busy || !canUpload} onPress={() => savePickedReceipt(unsavedScanFile, retired)} />
+        </View>
+      ) : null}
       layout={(body, action, phase) => (
         <ReceiptDialogContent key={phase} primaryAction={action}>{body}{status}</ReceiptDialogContent>
       )}
-      disabled={busy} onCancel={() => setDiscard('review')} onApply={(items) => {
-        if (!scanIsCurrent(scanReview)) return;
+      disabled={busy} onCancel={requestClose} onApply={(items) => {
+        if (busy || localWork.current || !scanIsCurrent(scanReview)) return;
+        if (unsavedScanFile) {
+          setPicked(null);
+          setAdding(false);
+        }
         retireScan();
         reviewTarget.onApply(items);
       }} />
@@ -661,6 +798,7 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
               sharing={share.isPending} scanning={scanning}
               pdfIsCurrent={isNativePdfPreview(panel) ? pdfIsCurrent : undefined}
               onRead={receiptTextReader.available && savedScanPreview ? (loadImage) => { void readImage(loadImage, savedScanPreview); } : undefined}
+              scanCategoryNotice={scanCategoryNotice}
               onBack={() => {
                 if (dismissalBlocked || localWork.current) return;
                 retireFileRequest();
@@ -732,10 +870,11 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
                     <Text className={detail}>Reading prices is optional. Mintea reads the picture offline and shows you the results to review. To upload the file, choose Save receipt.</Text>
                     <ReceiptEntryControl>
                       <Button label="Read item prices on this device" variant="secondary" disabled={busy} loading={scanning}
-                        onPress={() => { void readImage(picked); }} />
+                        onPress={() => { void readImage(selectedImage); }} />
                     </ReceiptEntryControl>
                   </View>
                 ) : null}
+                {selectedImage ? scanCategoryNotice : null}
                 {verifyReceiptAccess ? <ErrorNotice message="Could not verify receipt access." onRetry={() => { void receipts.refetch(); }} /> : null}
                 <ReceiptEntryControl first={!canReadSelectedFile && !verifyReceiptAccess}>
                   <Button label="Choose another file" variant="ghost" disabled={busy}
@@ -806,7 +945,7 @@ export function TransactionReceipt({ transactionId, initiallyAdding = false, can
       {discard ? (
         <ReceiptDialogContent>
           <Text className={detail}>{discard === 'review'
-            ? scanReview?.preview ? 'Your reviewed prices will be cleared. You can read the saved receipt again.'
+            ? !unsavedScanFile ? 'Your reviewed prices will be cleared. You can read the saved receipt again.'
               : 'Your reviewed prices will be cleared. You can still save the receipt or read its prices again.'
             : 'The selected file will be cleared from this form.'}</Text>
           <ReceiptEntryControl>

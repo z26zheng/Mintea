@@ -67,6 +67,10 @@ const RECONNECTABLE = new Set([
 
 export const isUnsupportedPlaidLinkExit = (code: unknown) => code === 'ITEM_NOT_SUPPORTED' || code === 'INSTITUTION_NO_LONGER_SUPPORTED';
 
+export function recommendPlaidStatementImport(code: unknown) {
+  return isUnsupportedPlaidLinkExit(code) || code === 'PRODUCTS_NOT_SUPPORTED' || code === 'NO_ACCOUNTS';
+}
+
 export function isUnsupportedBankConnection(item: Pick<PlaidItemRow, 'status' | 'error_code'>): boolean {
   return item.status !== 'good' && (isUnsupportedPlaidLinkExit(item.error_code) || item.error_code === 'SETUP_ACCOUNTS_UNSUPPORTED');
 }

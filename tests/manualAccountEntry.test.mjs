@@ -123,7 +123,7 @@ function recoveryStorage() {
 }
 
 function accountEntry(platform, { transferSetup, recordActivity, activityReturn, invalidateQueries, verifyAfterReturn, destinationCurrency,
-  width = 1280, storage = recoveryStorage(), capture, previousRoute, fromStatement, verifiedAccountAdded } = {}) {
+  width = 1280, storage = recoveryStorage(), capture, previousRoute, fromStatement, verifiedAccountAdded, inlineSetup } = {}) {
   const virtual = (type, props) => ({ type, props });
   const profile = { data: { id: 'viewer', household_id: 'home' }, isSuccess: true, isPaused: false };
   const defaultCurrency = { data: 'USD', isPaused: false };
@@ -298,6 +298,12 @@ function accountEntry(platform, { transferSetup, recordActivity, activityReturn,
   const environment = { document: doc, requestAnimationFrame: (callback) => { frames.set(++frameId, callback); return frameId; },
     cancelAnimationFrame: (id) => frames.delete(id) };
   modules['../../lib/useInlineFocus'] = load('lib/useInlineFocus.ts', modules, environment);
+  const formModules = { ...modules };
+  for (const [name, module] of Object.entries(modules)) {
+    if (name.startsWith('../../components/')) formModules[name.replace('../../components/', '../')] = module;
+  }
+  const form = load('components/accounts/ManualAccountForm.tsx', formModules, environment);
+  modules['../../components/accounts/ManualAccountForm'] = form;
   const { default: Route } = load('app/account/new.tsx', modules, environment);
   function render() {
     slot = 0;
@@ -320,7 +326,13 @@ function accountEntry(platform, { transferSetup, recordActivity, activityReturn,
       nodes.push(node);
       visit(node.props.children);
     }
-    visit(Route());
+    visit(inlineSetup ? virtual(form.ManualAccountForm, {
+      currentSessionScope: { current: sessionScope },
+      simplefin: {
+        suggestion: { originatingRoute: 'import', viewer: 'viewer', householdId: 'home', revision: 0, sessionScope, currency: 'CAD' },
+        ...inlineSetup,
+      },
+    }) : Route());
     effects.splice(0).forEach((effect) => effect());
     return (label) => nodes.find(({ type, props }) => [props.label, props.accessibilityLabel, props.nativeID, props.children, type].includes(label) ||
       props.options?.some((option) => option.label === label))?.props;
@@ -743,6 +755,33 @@ test('a card statement starts compact and can review or restore the matching typ
   screen('Add account').onPress();
   assert.deepEqual(entry.writes.map(({ type, currency, balanceCents }) => ({ type, currency, balanceCents })),
     [{ type: 'credit', currency: 'CAD', balanceCents: 2523 }]);
+});
+
+test('the in-place SimpleFIN account form saves reviewed details and forwards the exact account ID', async () => {
+  const completed = [];
+  let current = true;
+  const entry = accountEntry('web', { inlineSetup: {
+    isCurrent: () => current,
+    onClose: () => assert.fail('the form should forward a verified save'),
+    onSaving: () => () => completed.push('settled'),
+    onSaved: (id) => { completed.push(id); },
+  } });
+  const form = entry.render();
+  assert.equal(form('ManualCurrencyPicker'), undefined);
+  assert.equal(form('Only me').value, 'private');
+  form('Account name').onChangeText('Canadian card');
+  form('Credit card').onPress();
+  entry.render()('Amount owed (CAD)').onChangeText('15.75');
+  const save = entry.render()('Add account');
+  current = false;
+  save.onPress();
+  assert.deepEqual(entry.writes, []);
+  current = true;
+  save.onPress();
+  await entry.settle();
+  assert.deepEqual(completed, ['created', 'settled']);
+  assert.deepEqual(entry.rpcWrites.map(({ name, type, currency, balanceCents, visibility }) =>
+    [name, type, currency, balanceCents, visibility]), [['Canadian card', 'credit', 'CAD', 1575, 'private']]);
 });
 
 test('a SimpleFIN destination inherits only currency and requires a bank or card choice', () => {

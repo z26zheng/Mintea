@@ -93,7 +93,7 @@ function AcceptFamilyInvitation({ initialToken, switchReview, pastedHandoff, inv
   const focused = useIsFocused();
   const queryClient = useQueryClient();
   const monitor = useAccountAccess()?.monitor;
-  const { authTask, session, sessionScope, switchFamilyAccount } = useAuth();
+  const { authTask, isCurrentSession, session, sessionScope, switchFamilyAccount } = useAuth();
   const [token, setToken] = useState(initialToken);
   const [error, setError] = useState<string | null>(null);
   const [review, setReview] = useState<FamilyInvitationReview | null>(null);
@@ -114,7 +114,8 @@ function AcceptFamilyInvitation({ initialToken, switchReview, pastedHandoff, inv
 
   function bindSession(userId: string) {
     const epoch = authTask.getEpoch();
-    return () => latestSession.current === sessionScope && authTask.isUser(userId) && authTask.getEpoch() === epoch;
+    return () => latestSession.current === sessionScope && authTask.isUser(userId) &&
+      authTask.getEpoch() === epoch && isCurrentSession();
   }
 
   const preview = useMutation({

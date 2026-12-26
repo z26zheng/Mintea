@@ -264,6 +264,35 @@ Bills, new reminder exports, and forecasts stop projecting charges from the
 effective date. Clear the record to resume Mintea's schedule after a
 fresh confirmation.
 
+If Mintea cannot confirm the save, choose **Check cancellation status**.
+It reads the current schedule for that subscription without sending another
+update. If there is a date, Mintea shows the date found on the schedule and
+calls out any difference from the date you entered. Compare it with the
+provider’s confirmation. If the schedule has no date, choose **Review
+cancellation again** and confirm the provider’s date before saving. If the
+check fails, retry the status check.
+
+If the provider confirmed one more payment, check that there is no
+existing bill for it. Choose **Review final charge** after recording
+the cancellation. Enter the confirmed amount and due date, then choose
+**Save bill**. For example, if access ends on January 15 but one last
+payment is due January 20, the forecast can include that one payment
+without bringing back future renewals. The form starts with the
+subscription name and currency and leaves the amount and date blank.
+The due date must be on or after cancellation. Mintea verifies the current
+subscription revision, cancellation date, and account access when saving
+the one-time bill. If the schedule or access changed, reopen the current
+cancellation to review the charge. Each subscription and cancellation date
+can have one saved final charge at a time. If it already exists, find it in
+Manage.
+
+**Back to cancellation** returns to the confirmation. **Done** closes
+it without adding a charge. You can add a one-time bill later. If Mintea
+has a previous unconfirmed save, open **Add bill** and check that attempt
+first. The check looks up the saved bill by its request ID before any retry.
+A saved final charge is a separate bill. Review it in Manage if
+the provider later changes the cancellation.
+
 With complete payment history, Review can show eligible posted debits
 dated on or after the effective cancellation date and near a canceled
 due date. The check uses the subscription's account and currency,
@@ -399,6 +428,20 @@ date from which the offer stays at or below the current plan’s cumulative
 cost. With matching monthly charge dates, a $20 service costs $240.
 Three months at $10, nine at $25, and a $5 fee cost $260.
 
+If the first offer charge comes later, confirm what you will still owe
+on the current plan before then. Choose **I’ll pay all scheduled charges**
+or **All charges are waived** only when the provider has confirmed that
+arrangement. For uncertain or mixed terms choose **Not sure**. Mintea
+withholds the comparison and price target until the costs are clear.
+Changes to the terms or verified schedule can require a new choice.
+
+For example, keeping a $100 monthly plan from January through June and
+switching to a $100 monthly offer in July costs $1,200 in the first year.
+The savings are $0. If January through June are waived, the same offer
+costs $600. Mintea treats the first offer date as the start of the new
+schedule. Include any final current-plan charge due on that date in
+one-time fees.
+
 Keep the tracked next date and frequency to use the saved schedule.
 Moving a March 31 charge to April 3 still leaves the regular April 30
 charge. Known skips, marks paid, and matched payments stay out of the
@@ -445,6 +488,13 @@ private request and can withdraw it from **Bill requests**. A maintainer
 verifies each provider’s authorized billing channel and handoff and tests
 scope changes before opening intake. The owner confirms cancellations or
 accepts quotes with the provider and reviews any schedule change separately.
+**Today** uses the device calendar for provider confirmations. The owner
+can check the displayed time zone and must review the date again if the
+zone changes. Quote deadlines and staff access still use UTC.
+An interrupted submission can be checked and retried under the same
+request ID. Changing an unavailable provider requires a fresh review and
+permission. Staff record provider contact on the current assignment before
+sharing a quote. An expired assignment or offer blocks publication.
 [Assisted bills](../ASSISTED_BILLS.md)
 
 ## Planned

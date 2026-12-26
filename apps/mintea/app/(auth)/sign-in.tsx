@@ -401,39 +401,54 @@ export default function SignIn() {
   );
 
   if (confirmation) {
+    const narrow = Platform.OS === 'web' && width < 480;
+    const domainStart = confirmation.email.lastIndexOf('@') + 1;
+    // Prefer wrapping before the domain. Let unusually long parts wrap as needed.
+    const recipient = Platform.OS === 'web' && domainStart > 0 && domainStart < confirmation.email.length
+      ? <>{confirmation.email.slice(0, domainStart)}<wbr />{confirmation.email.slice(domainStart)}</>
+      : confirmation.email;
+    const resendAction = (
+      <AuthButton
+        label={cooldown.seconds > 0 ? `Resend in ${cooldown.seconds}s` : confirmation.requested ? 'Resend confirmation email' : 'Send confirmation email'}
+        onPress={resend}
+        loading={busy === 'resend'}
+        disabled={cooldown.seconds > 0}
+        secondary={confirmation.requested}
+        narrowWebForm={narrow}
+      />
+    );
     return (
       <AuthFrame title={confirmation.requested ? 'Check your inbox' : 'Confirm your email'}
-        glyph="mail-outline" nativeHome={nativeHome} layoutHeight={layoutHeight}>
-        <Text className="text-base leading-6 text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere]">
-          {confirmation.requested ? 'If ' : 'Confirm the address '}
-          <Text className="font-semibold text-ink-950 dark:text-ink-50">{confirmation.email}</Text>
-          {confirmation.requested
-            ? ` still needs confirmation, look for a Mintea email and open the newest link ${Platform.OS === 'web' ? 'in this browser' : 'in Mintea on this device'}.`
-            : ' to sign in.'}
-        </Text>
+        glyph={narrow ? undefined : 'mail-outline'} compact={narrow} narrowWebForm={narrow}
+        nativeHome={nativeHome} layoutHeight={layoutHeight}>
+        <View className="min-w-0 gap-1">
+          <Text className="text-sm font-medium text-ink-600 dark:text-ink-300">Email address</Text>
+          <Text selectable accessibilityLabel={confirmation.email}
+            className="min-w-0 text-base font-semibold leading-6 text-ink-950 dark:text-ink-50 web:[overflow-wrap:anywhere]">
+            {recipient}
+          </Text>
+        </View>
         <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
-          {confirmation.requested ? 'Check spam if you don’t see an email. If you’ve already confirmed your address, go back to sign in.'
-            : 'Request a new confirmation link below.'}
+          {confirmation.requested
+            ? `If you receive a confirmation email, open the newest link ${Platform.OS === 'web' ? 'in this browser' : 'in Mintea on this device'}.`
+            : 'Confirm this address to sign in.'}
         </Text>
+        {error ? <AuthNotice error>{error}</AuthNotice> : null}
+        {notice ? <AuthNotice>{notice}</AuthNotice> : null}
+        {!confirmation.requested ? resendAction : null}
+        <View className="flex-row flex-wrap gap-x-2">
+          <AuthTextButton label="Back to sign in" onPress={() => openForm('sign-in')} />
+          <AuthTextButton label="Change email" onPress={() => openForm(mode)} />
+        </View>
+        {confirmation.requested ? resendAction : null}
         {confirmation.requested ? <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
-          {Platform.OS === 'web' ? 'Using another browser or device? Request a fresh link and open it in the browser where you requested it.'
-            : 'Using another device? Request a fresh link in Mintea and open it on that device.'}
+          {Platform.OS === 'web'
+            ? 'Already confirmed? Sign in with this email. Otherwise, check spam. On another browser or device, request and open a fresh link there.'
+            : 'Already confirmed? Sign in with this email. Otherwise, check spam. On another device, request and open a fresh link in Mintea there.'}
         </Text> : null}
         {pastedWebInvite ? <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
           After signing in, open Family → Join a family and paste your invitation again.
         </Text> : null}
-        {error ? <AuthNotice error>{error}</AuthNotice> : null}
-        {notice ? <AuthNotice>{notice}</AuthNotice> : null}
-        <AuthButton
-          label={cooldown.seconds > 0 ? `Resend in ${cooldown.seconds}s` : confirmation.requested ? 'Resend confirmation email' : 'Send confirmation email'}
-          onPress={resend}
-          loading={busy === 'resend'}
-          disabled={cooldown.seconds > 0}
-        />
-        <View className="flex-row flex-wrap justify-between gap-x-2">
-          <AuthTextButton label="Change email" onPress={() => openForm(mode)} />
-          <AuthTextButton label="Back to sign in" onPress={() => openForm('sign-in')} />
-        </View>
         <AuthResourceLinks disabled={Boolean(busy)} />
       </AuthFrame>
     );

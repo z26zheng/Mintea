@@ -1,15 +1,36 @@
-import { useRef, useState } from 'react';
+import { useRef, useState, type Ref } from 'react';
+import Constants from 'expo-constants';
 import { useRouter, type Href } from 'expo-router';
-import { Text, View } from 'react-native';
+import { Platform, Text, View, type GestureResponderEvent } from 'react-native';
 
 import { bankConnectionIntent, bankConnectionsHref, simplefinAccessLabel, simplefinImportHref } from '../lib/bankConnectionNavigation';
 import { useRouteModal } from '../lib/routeModal';
+import { allowsSimplefinActivity } from '../lib/simplefin';
 import { Button } from './ui';
 
 export type BankLinkAlternatives = { manualHref: Href; importCsv?: boolean };
 
 const detail = 'text-sm leading-5 text-ink-700 dark:text-ink-200';
 export const statementAccountGuidance = 'Choose the existing account that matches the statement and review the transactions. Add a manual account only if it’s missing.';
+
+export function SimplefinBankOption({ onPress, allowManagement = false, disabled, ref }: {
+  onPress: (event: GestureResponderEvent) => void;
+  allowManagement?: boolean;
+  disabled?: boolean;
+  ref?: Ref<View>;
+}) {
+  const allowsActivity = allowsSimplefinActivity(Platform.OS, Constants.expoConfig?.extra?.nativeSimplefin);
+  if (!allowsActivity && !allowManagement) return null;
+  const guidance = allowsActivity ? 'Requires an existing paid SimpleFIN Bridge subscription. Availability depends on your Mintea account.'
+    : 'Check or forget a saved SimpleFIN connection.';
+  return (
+    <View className="gap-1">
+      <Text className={detail}>{guidance}</Text>
+      <Button ref={ref} label={allowsActivity ? simplefinAccessLabel : 'Manage SimpleFIN connection'} accessibilityHint={guidance}
+        variant="ghost" disabled={disabled} onPress={onPress} />
+    </View>
+  );
+}
 
 export function PlaidConnectionSaving() {
   return <Text accessibilityLiveRegion="polite" aria-live="polite" className={detail}>Saving your bank connection…</Text>;
@@ -29,7 +50,7 @@ export function PlaidStatementHelp() {
           <Text className={detail}>{statementAccountGuidance}</Text>
           <Button label="Import a statement" variant="secondary"
             onPress={(event) => open('/import', event.currentTarget, () => trigger.current)} />
-          <Button label={simplefinAccessLabel} variant="ghost"
+          <SimplefinBankOption
             onPress={(event) => open(simplefinImportHref, event.currentTarget, () => trigger.current)} />
         </View>
       ) : null}
@@ -37,16 +58,16 @@ export function PlaidStatementHelp() {
   );
 }
 
-export function PlaidLinkFailure({ message, alternatives, reviewConnections, differentBank, showAlternativeActions = true, preferImport, offerSimplefin }: {
+export function PlaidLinkFailure({ message, alternatives, reviewConnections, differentBank, showAlternativeActions = true, preferImport }: {
   message: string; alternatives?: BankLinkAlternatives; reviewConnections?: boolean; differentBank?: boolean;
-  showAlternativeActions?: boolean; preferImport?: boolean; offerSimplefin?: boolean;
+  showAlternativeActions?: boolean; preferImport?: boolean;
 }) {
   const open = useRouteModal();
   const router = useRouter();
   const heading = useRef<Text>(null);
   const importAction = preferImport || alternatives?.importCsv ? (
     <View className="gap-2">
-      <Text className={detail}>{statementAccountGuidance}</Text>
+      <Text className={detail}>File imports are free. {statementAccountGuidance}</Text>
       <Button label="Import statements" variant={preferImport ? 'primary' : 'ghost'}
         onPress={(event) => open('/import', event.currentTarget, () => heading.current)} />
     </View>
@@ -77,8 +98,10 @@ export function PlaidLinkFailure({ message, alternatives, reviewConnections, dif
           {preferImport ? importAction : null}
           {alternatives ? <Button label="Add manual account" variant="secondary"
             onPress={(event) => open(alternatives.manualHref, event.currentTarget, () => heading.current)} /> : null}
+          {preferImport && !alternatives ? <Button label="Record activity" variant="secondary"
+            onPress={(event) => open('/transaction/new', event.currentTarget, () => heading.current)} /> : null}
           {!preferImport ? importAction : null}
-          {offerSimplefin ? <Button label={simplefinAccessLabel} variant="ghost"
+          {preferImport ? <SimplefinBankOption
             onPress={(event) => open(simplefinImportHref, event.currentTarget, () => heading.current)} /> : null}
         </>
       ) : null}

@@ -7,12 +7,14 @@ export const MAX_BILL_SAVINGS_CENTS = 1_000_000_000_000;
 export type BillSavingsCadence = (typeof BILL_SAVINGS_CADENCES)[number];
 export type BillPrice = { cents: number; cadence: BillSavingsCadence; firstChargeOn?: string; monthAnchorDay?: number | null };
 export type BillIntroduction = { cents: number } & ({ months: number } | { endsBefore: string });
+export type BillTransition = 'kept' | 'waived';
 type BillCostComparison = {
   start: string;
   current: BillPrice;
   currentDates?: readonly string[];
   offer: BillPrice;
   introduction?: BillIntroduction;
+  transition?: BillTransition;
   feeCents: number;
 };
 
@@ -82,7 +84,7 @@ export function trackedBillComparisonDates(
 }
 
 /** Compare each charge over the same start-inclusive, anniversary-exclusive year. */
-export function compareBillCosts({ start, current, currentDates: trackedDates, offer, introduction, feeCents }: BillCostComparison) {
+export function compareBillCosts({ start, current, currentDates: trackedDates, offer, introduction, transition, feeCents }: BillCostComparison) {
   const end = billComparisonEnd(start);
   if (!end ||
       !isComparisonPrice(current) || !isComparisonPrice(offer) || !isBillSavingsAmount(feeCents)) return null;
@@ -90,6 +92,7 @@ export function compareBillCosts({ start, current, currentDates: trackedDates, o
   const offerFirst = offer.firstChargeOn ?? start;
   if (!isComparisonDate(currentFirst) || currentFirst < start || currentFirst > end ||
       !isComparisonDate(offerFirst) || offerFirst < start || offerFirst > end) return null;
+  if (currentFirst < offerFirst && transition !== 'kept' && transition !== 'waived') return null;
   if (trackedDates && (trackedDates[0] !== currentFirst ||
       trackedDates.some((date) => !isComparisonDate(date) || date < currentFirst || date > end))) return null;
   const introductionEnd = introduction ? billIntroductionEnd(offerFirst, introduction) : null;
@@ -101,9 +104,14 @@ export function compareBillCosts({ start, current, currentDates: trackedDates, o
   function apply(date: string, change: number) {
     days.set(date, (days.get(date) ?? 0) + change);
   }
+  const transitionDates = transition === 'kept' ? currentDates.filter((date) => date < offerFirst) : [];
+  const transitionCharges = transitionDates.length;
+  const transitionCents = transitionCharges * current.cents;
   for (const date of currentDates) apply(date, current.cents);
+  // The first offer date belongs to the offer schedule. Any overlap can be entered as a fee.
+  for (const date of transitionDates) apply(date, -current.cents);
   let introductoryCharges = 0;
-  let offerCents = feeCents;
+  let offerCents = feeCents + transitionCents;
   for (const date of offerDates) {
     const discounted = introduction && introductionEnd && date < introductionEnd;
     const cents = discounted ? introduction.cents : offer.cents;
@@ -131,6 +139,8 @@ export function compareBillCosts({ start, current, currentDates: trackedDates, o
     currentCents: currentDates.length * current.cents,
     currentCharges: currentDates.length,
     offerCents,
+    transitionCharges,
+    transitionCents,
     introductoryCharges,
     regularCharges: offerDates.length - introductoryCharges,
     introductionEnd,
@@ -144,8 +154,8 @@ export function compareBillCosts({ start, current, currentDates: trackedDates, o
 export function billOfferPriceTarget(terms: Omit<BillCostComparison, 'offer'> & { offer: Omit<BillPrice, 'cents'> }) {
   const estimate = compareBillCosts({ ...terms, offer: { ...terms.offer, cents: 0 } });
   if (!estimate) return null;
-  const { currentCents, offerCents: fixedCosts, savingsCents: room, regularCharges, start, end } = estimate;
-  const totals = { currentCents, fixedCosts, regularCharges, start, end };
+  const { currentCents, offerCents: fixedCosts, transitionCents, savingsCents: room, regularCharges, start, end } = estimate;
+  const totals = { currentCents, fixedCosts, transitionCents, regularCharges, start, end };
   if (room < 0) return { ...totals, kind: 'fixed-costs-too-high' as const, excessCents: -room };
   if (!regularCharges) return { ...totals, kind: 'no-regular-charges' as const };
   const maximumCents = Math.floor(room / regularCharges);

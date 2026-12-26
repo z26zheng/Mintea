@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
+import { runSavingsOperator } from '../scripts/automated-savings.ts';
 import { runSavingsWorker } from '../supabase/functions/savings-transfer-worker/run.ts';
 
 const alice = '00000000-aaaa-4000-8000-000000000001';
@@ -204,6 +205,56 @@ test('private enrollment requires verified ownership, a bound server preview and
     const march = await rpc(db, 'automated_savings_next_date', '2027-02-28', '2027-01-31', 'monthly');
     assert.equal(february.toISOString().slice(0, 10), '2027-02-28');
     assert.equal(march.toISOString().slice(0, 10), '2027-03-31');
+  });
+});
+
+test('activation checks review and binding deadlines after the statement begins', async () => {
+  await withDatabase(async (db, household) => {
+    const source = await seedAccount(db, household, 'Test checking', 'checking', alice, 50000);
+    const destination = await seedAccount(db, household, 'Test savings', 'savings', alice, 1000);
+    const goal = await privateGoal(db, destination, 'activation-expiry');
+    await enableProgram(db, household);
+    const review = () => asRole(db, 'authenticated', alice, () => preview(db, household, goal, source));
+    const confirm = (offer) => asRole(db, 'authenticated', alice, () =>
+      rpc(db, 'activate_automated_savings', household, goal.id, offer.id, 1, true));
+    const confirmAfterDeadline = (offer, deadline) => asRole(db, 'authenticated', alice, () => db.query(`
+      with delayed as materialized (
+        select pg_sleep_until($4::timestamptz + interval '30 milliseconds')
+        where statement_timestamp() < $4::timestamptz
+      )
+      select public.activate_automated_savings($1, $2, $3, 1, true) from delayed`,
+    [household, goal.id, offer.id, deadline]));
+
+    const expiringReview = await review();
+    const { rows: [offerDeadline] } = await db.query(`update automated_savings_previews
+      set expires_at = clock_timestamp() + interval '1 second' where id = $1 returning expires_at`, [expiringReview.id]);
+    await assert.rejects(confirmAfterDeadline(expiringReview, offerDeadline.expires_at),
+      { code: '40001', message: /This review expired/ });
+
+    for (const account of [source, destination]) {
+      const offer = await review();
+      const { rows: [bindingDeadline] } = await db.query(`update automated_savings_bindings
+        set verified_until = clock_timestamp() + interval '1 second' where account_id = $1 returning verified_until`, [account]);
+      await assert.rejects(confirmAfterDeadline(offer, bindingDeadline.verified_until),
+        { code: '40001', message: /Transfer account verification changed/ });
+      await db.query(`update automated_savings_bindings
+        set verified_until = clock_timestamp() + interval '1 year' where account_id = $1`, [account]);
+    }
+
+    await db.exec("set time zone 'Etc/GMT+12'");
+    await db.query("update households set timezone = 'Pacific/Kiritimati' where id = $1", [household]);
+    const offer = await review();
+    const { rows: [days] } = await db.query(`update automated_savings_previews
+      set start_on = (clock_timestamp() at time zone timezone)::date where id = $1
+      returning (start_on > current_date) as future_in_server_zone`, [offer.id]);
+    assert.equal(days.future_in_server_zone, true);
+    await assert.rejects(confirm(offer), { code: '40001', message: /The schedule changed/ });
+
+    const { rows: [counts] } = await db.query(`select
+      (select count(*)::integer from automated_savings_rules) as rules,
+      (select count(*)::integer from automated_savings_rule_events) as events`);
+    assert.deepEqual(counts, { rules: 0, events: 0 });
+    assert.equal((await confirm(await review())).status, 'active');
   });
 });
 
@@ -430,6 +481,115 @@ test('sandbox reconciliation preserves settlement during an outage and blocks fu
     const reenrolled = await asRole(db, 'authenticated', alice, () => rpc(db, 'read_automated_savings', household, goal.id));
     assert.equal(reenrolled.setup.provider, provider);
     assert.equal(reenrolled.rule.ready, false);
+  });
+});
+
+test('the Sandbox recovery operator reads a complete consistent queue beyond the legacy 50-row limit', async () => {
+  await withDatabase(async (db, household) => {
+    const servicePage = (after = null, snapshot = null) =>
+      asRole(db, 'service_role', null, () => rpc(db, 'automated_savings_review_queue_page', after, snapshot));
+    const empty = await servicePage();
+    assert.deepEqual(empty.rows, []);
+    assert.equal(empty.next, null);
+    assert.equal(empty.total, 0);
+    for (const role of ['anon', 'authenticated']) {
+      await assert.rejects(asRole(db, role, alice, () => rpc(db, 'automated_savings_review_queue_page', null, null)),
+        { code: '42501' });
+    }
+
+    const provider = 'dwolla-sandbox';
+    const source = await seedAccount(db, household, 'Queue Checking', 'checking', alice, 0, 'settle', provider);
+    const destination = await seedAccount(db, household, 'Queue Savings', 'savings', alice, 0, 'settle', provider);
+    const goal = await privateGoal(db, null, 'review-queue');
+    const { rows: [rule] } = await db.query(`
+      insert into automated_savings_rules (
+        id, goal_id, household_id, owner_user_id, timezone, provider, customer_reference, source_id, destination_id,
+        source_reference, destination_reference, source_verification_id, destination_verification_id, amount_cents,
+        reserve_cents, cap_cents, cadence, start_on, end_on, terms_version, accepted_at, status, changed_at
+      ) values (gen_random_uuid(), $1, $2, $3, 'UTC', 'dwolla-sandbox', 'synthetic-private-customer',
+        $4, $5, 'synthetic-private-source', 'synthetic-private-destination', gen_random_uuid(), gen_random_uuid(),
+        100, 2500, 10000, 'weekly', '2026-01-01', '2026-12-31', 1, now(), 'revoked', now())
+      returning id`, [goal.id, household, alice, source, destination]);
+    await db.query(`
+      insert into automated_savings_occurrences (
+        id, rule_id, due_on, amount_cents, provider, source_id, status, authorized_at,
+        provider_transfer_id, provider_id_verified, review_required, check_after
+      ) select ('87650000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid, $1, date '2026-01-01' + n, 100,
+        case when n = 127 then 'simulator' else 'dwolla-sandbox' end, $2,
+        case when n = 126 then 'settled' when n <= 56 then 'unknown'
+          when n % 3 = 0 then 'submitting' else 'pending' end,
+        case when n % 7 <> 0 then timestamp with time zone '2026-01-02 03:04:05+00' end,
+        'synthetic-private-provider-' || n::text, n % 2 = 0, n <= 56,
+        case when n > 56 then timestamp with time zone '2026-02-10 01:00:00+00' end
+      from generate_series(1, 127) n`, [rule.id, source]);
+    const { rows: ordered } = await db.query(`
+      select id from automated_savings_occurrences
+      where provider = 'dwolla-sandbox' and status in ('submitting','pending','unknown')
+      order by review_required desc, authorized_at, id`);
+    const first = await servicePage();
+    assert.deepEqual(Object.keys(first.rows[0]).sort(), ['due_on', 'next_check_at', 'occurrence_id',
+      'operator_review_required', 'status', 'verified_provider_id']);
+    assert.doesNotMatch(JSON.stringify(first), /synthetic-private|authorized_at|source_id|lease_token/);
+    const second = await servicePage(first.next, first.snapshot);
+    const last = await servicePage(second.next, second.snapshot);
+    assert.deepEqual([first, second, last].map(({ rows, total }) => [rows.length, total]), [[50, 125], [50, 125], [25, 125]]);
+    assert.equal(last.next, null);
+    assert.equal(last.snapshot, first.snapshot);
+    assert.deepEqual([...first.rows, ...second.rows, ...last.rows].map(({ occurrence_id }) => occurrence_id), ordered.map(({ id }) => id));
+    const legacy = await asRole(db, 'service_role', null, () => db.query('select * from public.automated_savings_review_queue()'));
+    assert.deepEqual(legacy.rows.map(({ occurrence_id }) => occurrence_id), ordered.slice(0, 50).map(({ id }) => id));
+    await assert.rejects(servicePage(first.next), { code: '22023' });
+    await assert.rejects(servicePage(first.next, 'invalid'), { code: '22023' });
+    await assert.rejects(servicePage('87650000-0000-4000-8000-000000000127', first.snapshot), { code: '40001' });
+
+    const requests = [];
+    const operator = (respond) => runSavingsOperator(['review'], {
+      env: (name) => ({ SUPABASE_URL: 'http://127.0.0.1', SUPABASE_SERVICE_ROLE_KEY: 'synthetic-local-role' })[name],
+      request: (url, init) => {
+        assert.equal(url, 'http://127.0.0.1/rest/v1/rpc/automated_savings_review_queue_page');
+        const body = JSON.parse(init.body);
+        requests.push(body);
+        return respond(body);
+      },
+    });
+    const readPage = async ({ p_after_id, p_snapshot }) => Response.json(await servicePage(p_after_id, p_snapshot));
+    const { output, exitCode } = await operator(readPage);
+    assert.equal(exitCode, 0);
+    const rows = JSON.parse(output);
+    assert.deepEqual(rows.map(({ occurrence }) => occurrence), ordered.map(({ id }) => id));
+    assert.deepEqual(Object.keys(rows[0]).sort(), ['nextCheck', 'occurrence', 'providerIdVerified', 'requiresReview', 'scheduledOn', 'status']);
+    assert.doesNotMatch(output, /synthetic-private|source|authorized_at|snapshot/);
+    assert.deepEqual(requests, [
+      { p_after_id: null, p_snapshot: null },
+      { p_after_id: first.next, p_snapshot: first.snapshot },
+      { p_after_id: second.next, p_snapshot: first.snapshot },
+    ]);
+
+    // Keep the total unchanged but reorder a row ahead of the first cursor.
+    const promoted = '87650000-0000-4000-8000-000000000125';
+    await assert.rejects(operator(async (body) => {
+      if (body.p_after_id !== null) {
+        await db.query(`update automated_savings_occurrences set review_required = true, status = 'unknown' where id = $1`, [promoted]);
+        await assert.rejects(servicePage(body.p_after_id, body.p_snapshot), { code: '40001' });
+        return new Response(null, { status: 409 });
+      }
+      return readPage(body);
+    }), /Could not read the complete Sandbox savings recovery queue/);
+    const refreshed = await operator(readPage);
+    const refreshedRows = JSON.parse(refreshed.output);
+    assert.equal(new Set(refreshedRows.map(({ occurrence }) => occurrence)).size, 125);
+    assert.equal(refreshedRows.find(({ occurrence }) => occurrence === promoted).requiresReview, true);
+
+    for (const malformed of [
+      (page) => ({ ...page, next: page.rows[0].occurrence_id }),
+      (page) => ({ ...page, rows: page.rows.slice(0, -1) }),
+      (page) => ({ ...page, rows: [first.rows[0], ...page.rows.slice(1)] }),
+    ]) {
+      await assert.rejects(operator(async (body) => {
+        const response = await readPage(body);
+        return body.p_after_id === null ? response : Response.json(malformed(await response.json()));
+      }), /Could not read the complete Sandbox savings recovery queue/);
+    }
   });
 });
 

@@ -654,8 +654,15 @@ export function SubscriptionReview({
                         }} />
                       </View>
                     </View>
-                  ) : effectiveDate ? <Button label="Clear cancellation record" variant="ghost" className="self-start"
-                    disabled={busy} onPress={() => setConfirmClear(clearKey)} /> : null}
+                  ) : effectiveDate ? (
+                    <View className="flex-row flex-wrap gap-2">
+                      {!plan.account_id || bill.accountName ? (
+                        <Button label="Review recorded cancellation" variant="secondary" disabled={busy}
+                          onPress={() => actions.onRecordCancellation(bill)} />
+                      ) : null}
+                      <Button label="Clear cancellation record" variant="ghost" disabled={busy} onPress={() => setConfirmClear(clearKey)} />
+                    </View>
+                  ) : null}
                 </View>
               ) : null}
             </View>

@@ -30,6 +30,7 @@ const empty = () => null;
 
 function dialog(latestPayment = { date: '2027-03-02', amountCents: 2_550 }, width = 360, fontScale = 1) {
   const state = [];
+  const effects = [];
   const actions = new Map();
   const inputs = new Map();
   const props = {
@@ -42,6 +43,7 @@ function dialog(latestPayment = { date: '2027-03-02', amountCents: 2_550 }, widt
   const modules = {
     react: {
       useId, useRef: (current) => ({ current }),
+      useEffect: (effect) => effects.push(effect),
       useState(initial) {
         const slot = cursor++;
         if (!(slot in state)) state[slot] = initial;
@@ -91,12 +93,33 @@ function dialog(latestPayment = { date: '2027-03-02', amountCents: 2_550 }, widt
       cursor = 0;
       actions.clear();
       inputs.clear();
-      return renderToStaticMarkup(createElement(exports.BillSavingsDialog, props));
+      const markup = renderToStaticMarkup(createElement(exports.BillSavingsDialog, props));
+      for (const effect of effects.splice(0)) effect();
+      return markup;
     },
     press(label) { actions.get(label)(); },
     enter(label, value) { inputs.get(label)(value); this.render(); },
   };
 }
+
+test('a monthly accepted quote keeps the quarterly baseline and prices each promotion and fee separately', () => {
+  const screen = dialog();
+  screen.props.bill.plan = { ...screen.props.bill.plan, amount_cents: 12000, cadence: 'quarterly', anchor_date: '2027-04-15', month_anchor_day: null };
+  screen.props.bill.nextTrackedDue = '2027-04-15';
+  screen.props.acceptedQuote = { type: 'quote', monthly_cents: 4000, intro_cents: 2000, intro_months: 3, setup_cents: 1000, exit_cents: 500,
+    commitment_months: 12, renewal: 'month_to_month', service: 'same', verified_terms: true, expires_on: '2027-03-25' };
+  const initial = screen.render();
+  assert.match(initial, /Compare your accepted quote.*Next charge on current plan 2027-04-15.*First charge under offer <\/span>/);
+  screen.press('Review comparison');
+  assert.match(screen.render(), /Enter today or a future billing date/);
+  screen.enter('First charge under offer', '2027-04-15');
+  assert.deepEqual([screen.props.draft.currentCadence, screen.props.draft.offerCadence, screen.props.draft.introductory,
+    screen.props.draft.offer, screen.props.draft.fee], ['quarterly', 'monthly', '20.00', '40.00', '10.00']);
+  screen.press('Review comparison');
+  const result = screen.render();
+  assert.match(result, /\$50\.00 less with the offer.*\$480\.00.*4 × \$120\.00 quarterly.*\$430\.00/s);
+  assert.match(result, /3 × \$20\.00 monthly.*9 × \$40\.00 monthly.*One-time fees on the first offer charge \$10\.00/s);
+});
 
 test('negotiation notes work before a quote, reflect edited offer terms, and reset to scheduled terms', () => {
   const screen = dialog();
@@ -154,6 +177,7 @@ test('each first billing date is reviewed over the same year with the actual bre
   assert.match(comparison, /January 1, 2027 through December 31, 2027/);
   assert.match(comparison, /\$288\.00.*Next charge January 15, 2027.*\$288\.00.*First charge January 1, 2027/);
   assert.match(comparison, /costs no more in total from December 15, 2027/);
+  assert.doesNotMatch(comparison, /Current-plan charges before the offer/);
   assert.match(comparison, /overlapping charges, prorated amounts, refunds, or an early exit fee/);
   screen.press('Edit prices');
   assert.match(screen.render(), /Next charge on current plan 2027-01-15.*First charge under offer 2027-01-01/);
@@ -162,6 +186,122 @@ test('each first billing date is reviewed over the same year with the actual bre
   assert.match(screen.render(), /Both first charges must fall within the same comparison year/);
   screen.press('Reset prices');
   assert.match(screen.render(), /Next charge on current plan 2027-01-15.*First charge under offer 2027-01-15/);
+});
+
+test('a delayed offer with unknown transition costs blocks savings and the negotiation target', () => {
+  const screen = dialog();
+  screen.props.today = '2027-01-01';
+  screen.props.bill.nextTrackedDue = '2027-01-01';
+  Object.assign(screen.props.bill.plan, { anchor_date: '2027-01-01', month_anchor_day: 1, amount_cents: 10_000 });
+  screen.render();
+  screen.enter('First charge under offer', '2027-07-01');
+  screen.enter('Offer price per charge', '100.00');
+  screen.press('Review comparison');
+  let comparison = screen.render();
+  assert.match(comparison, /Confirm what you’ll still pay on the current plan before the first offer charge/);
+  assert.doesNotMatch(comparison, /First-year comparison|less with the offer/);
+  screen.press('Prepare to negotiate');
+  let guide = screen.render();
+  assert.match(guide, /Which current-plan charges would I still owe before the first offer charge or on the same day/);
+  assert.doesNotMatch(guide, /Price to ask for/);
+  screen.press('Edit terms');
+  screen.render();
+  screen.press('I’ll pay all scheduled charges');
+  screen.render();
+  screen.press('Review comparison');
+  comparison = screen.render();
+  assert.match(comparison, /Same first-year cost/);
+  assert.match(comparison, /Current-plan charges before the offer \$600\.00 · 6 × \$100\.00 monthly/);
+  screen.press('Prepare to negotiate');
+  guide = screen.render();
+  assert.match(guide, /\$100\.00 monthly or less/);
+  assert.match(guide, /\$600\.00 in fees, introductory charges, and current-plan charges paid before the offer starts/);
+  screen.press('Edit terms');
+  screen.render();
+  screen.press('All charges are waived');
+  screen.render();
+  screen.press('Review comparison');
+  comparison = screen.render();
+  assert.match(comparison, /\$600\.00 less with the offer/);
+  assert.match(comparison, /Current-plan charges before the offer waived · \$0\.00/);
+  screen.press('Prepare to negotiate');
+  assert.match(screen.render(), /\$200\.00 monthly or less/);
+});
+
+test('editing a date, price, frequency, or fee clears a transition confirmation', () => {
+  for (const edit of [
+    (screen) => screen.enter('Next charge on current plan', '2027-04-01'),
+    (screen) => screen.enter('First charge under offer', '2027-07-01'),
+    (screen) => screen.enter('Current price per charge', '26.00'),
+    (screen) => screen.enter('Offer price per charge', '27.00'),
+    (screen) => screen.enter('One-time fees (optional)', '5.00'),
+    (screen) => {
+      screen.press('Current billing frequency, Monthly');
+      screen.render();
+      screen.press('Weekly');
+    },
+    (screen) => {
+      screen.press('Offer billing frequency, Monthly');
+      screen.render();
+      screen.press('Quarterly');
+    },
+  ]) {
+    const screen = dialog();
+    screen.render();
+    screen.enter('First charge under offer', '2027-06-01');
+    screen.enter('Offer price per charge', '25.00');
+    screen.press('I’ll pay all scheduled charges');
+    screen.render();
+    assert.equal(screen.props.draft.transition.choice, 'kept');
+    edit(screen);
+    assert.match(screen.render(), /Confirm what you’ll still pay on the current plan/);
+    assert.equal(screen.props.draft.transition, undefined);
+    screen.press('Prepare to negotiate');
+    assert.doesNotMatch(screen.render(), /Price to ask for/);
+  }
+});
+
+test('a confirmed delayed transition can set a negotiation target before the offer price is known', () => {
+  const screen = dialog();
+  screen.render();
+  screen.enter('First charge under offer', '2027-04-30');
+  screen.press('I’ll pay all scheduled charges');
+  screen.render();
+  screen.press('Prepare to negotiate');
+  assert.match(screen.render(), /\$22\.00 monthly or less.*12 regular charges and \$24\.00 in fees, introductory charges, and current-plan charges/);
+});
+
+test('a verified tracked charge change clears a saved transition confirmation', () => {
+  const original = dialog();
+  original.render();
+  original.enter('First charge under offer', '2027-06-01');
+  original.enter('Offer price per charge', '25.00');
+  original.press('I’ll pay all scheduled charges');
+  original.render();
+
+  const reopened = dialog();
+  reopened.props.draft = original.props.draft;
+  reopened.render();
+  reopened.press('Review comparison');
+  assert.match(reopened.render(), /Current-plan charges before the offer \$72\.00 · 3 × \$24\.00 monthly/);
+
+  reopened.props.bill.calendarReady = false;
+  assert.doesNotMatch(reopened.render(), /First-year comparison/);
+  assert.equal(reopened.props.draft.transition.choice, 'kept');
+  reopened.props.bill.calendarReady = true;
+  assert.match(reopened.render(), /First-year comparison/);
+
+  reopened.props.bill.marks = [{ nominal_date: '2027-05-31', moved_date: '2027-06-03', status: 'expected' }];
+  assert.match(reopened.render(), /Confirm what you’ll still pay on the current plan/);
+  assert.equal(reopened.props.draft.transition, undefined);
+  reopened.props.bill.marks = [];
+  assert.match(reopened.render(), /Confirm what you’ll still pay on the current plan/);
+  reopened.props.bill.marks = [{ nominal_date: '2027-05-31', moved_date: '2027-06-03', status: 'expected' }];
+  reopened.render();
+  reopened.press('I’ll pay all scheduled charges');
+  reopened.render();
+  reopened.press('Review comparison');
+  assert.match(reopened.render(), /Current-plan charges before the offer \$48\.00 · 2 × \$24\.00 monthly/);
 });
 
 test('saved billing dates drive a moved charge comparison, and unverified dates suppress totals', () => {
@@ -253,6 +393,8 @@ test('missing tracked dates and promotion dates before the offer block compariso
   screen.press('Review comparison');
   assert.match(screen.render(), /Enter a date after the first offer charge/);
   screen.enter('First date outside the promotion', '2027-06-01');
+  screen.press('I’ll pay all scheduled charges');
+  screen.render();
   screen.press('Review comparison');
   const comparison = screen.render();
   assert.match(comparison, /2 × \$7\.50 monthly before June 1, 2027/);

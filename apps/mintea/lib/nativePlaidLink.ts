@@ -1,5 +1,5 @@
 import type PlaidSdk from 'react-native-plaid-link-sdk';
-import { isUnsupportedPlaidLinkExit, plaidLinkExitMessage } from '@mintea/core/domain/connectionHealth';
+import { plaidLinkExitMessage, recommendPlaidStatementImport } from '@mintea/core/domain/connectionHealth';
 
 type Foreground = {
   currentState: string | null;
@@ -105,7 +105,7 @@ export function createNativePlaidLauncher(sdk: Sdk, app: Foreground, setupMs = P
     }
 
     function reportExit(code: unknown) {
-      attempt.fail(plaidLinkExitMessage(code), isUnsupportedPlaidLinkExit(code));
+      attempt.fail(plaidLinkExitMessage(code), recommendPlaidStatementImport(code));
     }
 
     // Native handlers broadcast to every subscriber. A completed or

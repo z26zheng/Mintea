@@ -11,6 +11,7 @@ import { pathToFileURL } from 'node:url';
 import project from './production-supabase.json' with { type: 'json' };
 import { balanceCoverageGuard } from './release/balance-coverage.mjs';
 import { plaidExchangeGuard } from './release/plaid-exchange.mjs';
+import { serviceConsentGuard } from './release/service-consent.mjs';
 import { transactionMoveGuard } from './release/transaction-move.mjs';
 import { checkWorkers, clientFunctions, legacyFunctions, release, releaseRevision, waitForRelease } from './verify-production-readiness.mjs';
 
@@ -49,6 +50,8 @@ export function readUpgradeState(run) {
     )
     select to_regclass('public.accounts') is not null as populated,
       to_regclass('mintea_deploy.backend') is not null as upgraded,
+      pg_catalog.current_setting('server_version_num')::integer >= 170000 as postgres_17_or_later,
+      pg_catalog.to_regcollation('pg_catalog.pg_c_utf8') is not null as activity_search_collation,
       to_regclass('mintea_plaid_escrow.removed_items') is not null
         and to_regprocedure('public.begin_plaid_exchange(uuid,uuid,text,text,uuid,text)') is not null
         and to_regprocedure('public.close_plaid_exchange(uuid,text,uuid,boolean)') is null as exchange_fenced,
@@ -61,13 +64,18 @@ export function readUpgradeState(run) {
         select from hooks where setrole <> 0 and setting = 'pgrst.db_pre_request=public.enforce_financial_mfa'
       ) as protected
   `);
-  if (rows.length !== 1 || ['populated', 'upgraded', 'compatible', 'protected', 'exchange_fenced'].some((key) => typeof rows[0]?.[key] !== 'boolean')) {
+  const [state] = rows;
+  const checks = ['populated', 'upgraded', 'compatible', 'protected', 'exchange_fenced', 'postgres_17_or_later', 'activity_search_collation'];
+  if (rows.length !== 1 || checks.some((key) => typeof state?.[key] !== 'boolean')) {
     throw new Error('Could not verify the linked database state.');
   }
-  if (!rows[0].compatible || (rows[0].upgraded && !rows[0].protected)) {
+  if (!state.postgres_17_or_later || !state.activity_search_collation) {
+    throw new Error('Mintea requires PostgreSQL 17 or later with the pg_catalog.pg_c_utf8 collation for Activity search.');
+  }
+  if (!state.compatible || (state.upgraded && !state.protected)) {
     throw new Error('Verify the effective PostgREST pre-request hook for the Mintea MFA gate.');
   }
-  return rows[0];
+  return state;
 }
 
 function deployWorkers(run, deploy, version, pauseNames) {
@@ -146,14 +154,14 @@ export function confirmRevision(run, env) {
 
 // Check each stored body without invoking it as the deployment role. Match
 // by name because earlier migrations can define several functions.
-function migrationDigest(filename, name) {
+function migrationDigest(filename, name, schema = 'public') {
   const source = readFileSync(new URL('../supabase/migrations/' + filename, import.meta.url), 'utf8');
-  const definitions = [...source.matchAll(/create (?:or replace )?function public\.(\w+)\([\s\S]*?as \$\$([\s\S]*?)\$\$;/gi)]
-    .filter(([, candidate]) => candidate === name);
-  if (definitions.length !== 1 || !definitions[0][2]) throw new Error('Expected one body for ' + name + ' in ' + filename);
-  return createHash('sha256').update(definitions[0][2].replaceAll('\r\n', '\n')).digest('hex');
+  const definitions = [...source.matchAll(/create (?:or replace )?function (\w+)\.(\w+)\([\s\S]*?as \$\$([\s\S]*?)\$\$;/gi)]
+    .filter(([, namespace, candidate]) => namespace === schema && candidate === name);
+  if (definitions.length !== 1 || !definitions[0][3]) throw new Error('Expected one body for ' + name + ' in ' + filename);
+  return createHash('sha256').update(definitions[0][3].replaceAll('\r\n', '\n')).digest('hex');
 }
-const searchDigest = migrationDigest('20261225060000_find_activity_by_words.sql', 'ledger_matches_literal');
+const searchDigest = migrationDigest('20261225180000_normalize_activity_search.sql', 'ledger_matches_literal');
 const renewalMigration = '20261225164000_review_detected_subscription_payments.sql';
 const paymentAmountDigest = migrationDigest(renewalMigration, 'reviewed_bill_payment_amount');
 const paymentClaimDigest = migrationDigest(renewalMigration, 'reviewed_bill_payment_other_claim');
@@ -162,7 +170,29 @@ const paymentSaveDigest = migrationDigest(renewalMigration, 'save_reviewed_bill_
 const paymentEvidenceDigest = migrationDigest(renewalMigration, 'reviewed_bill_payment_evidence');
 const paymentRetirementDigest = migrationDigest(renewalMigration, 'retire_reviewed_bill_payment_matches');
 const subscriptionPriceDigest = migrationDigest(renewalMigration, 'record_manual_subscription_price');
-const statementDigest = migrationDigest('20261225161000_reassign_manual_statement_matches.sql', 'import_reviewed_bank_statement');
+const receiptUploadDigest = migrationDigest('20261225165000_signal_retired_receipt_upload.sql', 'reserve_transaction_receipt_upload_v2');
+const receiptRetirementDigest = migrationDigest('20261221012610_bind_receipt_upload_requests.sql', 'retire_receipt_upload_request');
+const finalChargeDigest = migrationDigest('20261225235000_review_final_bill_charge.sql', 'save_reviewed_final_bill_charge');
+const statementDigest = migrationDigest('20261225231000_review_apple_card_statements.sql', 'import_reviewed_bank_statement');
+const savingsReviewQueueDigest = migrationDigest('20261222121000_automated_savings_recovery.sql', 'automated_savings_review_queue');
+const savingsReviewPageDigest = migrationDigest('20261226011000_page_sandbox_savings_recovery_queue.sql', 'automated_savings_review_queue_page');
+const environmentMergeMigration = '20261226013500_guard_cross_environment_account_merges.sql';
+const connectionEnvironmentDigest = migrationDigest(environmentMergeMigration, 'get_visible_bank_connections_with_environment');
+const accountMergePreviewDigest = migrationDigest(environmentMergeMigration, 'account_merge_preview');
+const walletPaymentDigest = migrationDigest('20261226002000_classify_wallet_card_payments.sql', 'import_reviewed_apple_card');
+const walletSeedDigest = migrationDigest('20261226002000_classify_wallet_card_payments.sql', 'seed_card_credits', 'mintea_statement_import');
+const creditOverlapMigration = '20261226000500_review_late_card_credits.sql';
+const overlapApiMigration = '20261221026010_review_posted_purchase_overlaps.sql';
+const creditOverlapDigest = migrationDigest(creditOverlapMigration, 'card_credit_overlap_candidates', 'mintea_statement_import');
+const transactionOverlapDigest = migrationDigest(creditOverlapMigration, 'transaction_overlap_candidates', 'mintea_statement_import');
+const transactionReadDigest = migrationDigest(creditOverlapMigration, 'read_csv_transaction_overlaps');
+const transactionHideDigest = migrationDigest(creditOverlapMigration, 'hide_reviewed_csv_transaction_overlap');
+const overlapUndoDigest = migrationDigest(creditOverlapMigration, 'undo_ledger_bulk_change');
+const previousUndoDigest = migrationDigest('20261223022000_reversible_bulk_categories.sql', 'undo_ledger_bulk_change');
+const overlapCandidatesDigest = migrationDigest('20261221038010_review_cross_window_csv_overlaps.sql', 'csv_purchase_overlap_candidates');
+const overlapEvidenceDigest = migrationDigest('20261221038010_review_cross_window_csv_overlaps.sql', 'csv_purchase_overlap_evidence');
+const overlapReadDigest = migrationDigest(overlapApiMigration, 'read_csv_purchase_overlaps');
+const overlapHideDigest = migrationDigest(overlapApiMigration, 'hide_reviewed_csv_purchase_overlap');
 const csvDigest = migrationDigest('20261225080000_review_camt_bank_statement_imports.sql', 'import_reviewed_csv_transactions_v3');
 const balanceHistoryExportDigest = migrationDigest('20261225081500_verify_balance_history_export.sql', 'verify_balance_history_export');
 const savingsPlanDigest = migrationDigest('20261225082000_preserve_due_savings_contributions.sql', 'save_savings_contribution_plan');
@@ -575,6 +605,8 @@ export const releasedSchemaSql = `
     exists (
       select 1 from supabase_migrations.schema_migrations where version = '20261225060000'
     ) and exists (
+      select 1 from supabase_migrations.schema_migrations where version = '20261225180000'
+    ) and exists (
       select 1 from pg_catalog.pg_proc matcher
       join pg_catalog.pg_language lang on lang.oid = matcher.prolang
       where matcher.oid = to_regprocedure('public.ledger_matches_literal(public.transactions,text)')
@@ -681,11 +713,76 @@ export const releasedSchemaSql = `
     ) and exists (
       select 1 from supabase_migrations.schema_migrations where version = '20261225161000'
     ) and exists (
-      select 1 from pg_catalog.pg_proc rpc
+      select 1 from supabase_migrations.schema_migrations where version = '20261225231000'
+    ) and exists (
+      select 1 from supabase_migrations.schema_migrations where version = '20261226000500'
+    ) and exists (
+      select 1 from supabase_migrations.schema_migrations where version = '20261226002000'
+    ) and exists (
+      select 1 from pg_catalog.pg_trigger
+      where tgrelid = 'public.categories'::regclass and tgname = 'seed_card_credits'
+        and tgfoid = to_regprocedure('mintea_statement_import.seed_card_credits()')
+        and tgtype = 5 and tgqual is null and tgenabled in ('O', 'A') and not tgisinternal
+    ) and exists (
+      select 1 from pg_catalog.pg_class receipt
+      where receipt.oid = to_regclass('mintea_statement_import.overlap_undo_audiences')
+        and receipt.relkind = 'r' and receipt.relrowsecurity
+        and not exists (select 1 from pg_catalog.pg_policy p where p.polrelid = receipt.oid)
+        and not exists (
+          select 1 from (values ('anon'), ('authenticated'), ('service_role')) as client(role_name)
+          where has_table_privilege(client.role_name, receipt.oid, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+            or has_any_column_privilege(client.role_name, receipt.oid, 'SELECT,INSERT,UPDATE,REFERENCES')
+        )
+    ) and not exists (
+      -- Installed clients still use the purchase-only endpoints. The new
+      -- endpoints include credits and check who can see an account on Undo.
+      select 1 from (values
+        ('mintea_statement_import.seed_card_credits()',
+          'trigger', false, 'plpgsql', 'v', false, false, '${walletSeedDigest}'),
+        ('mintea_statement_import.card_credit_overlap_candidates(uuid,uuid,text,date,date)',
+          'record', true, 'sql', 's', false, false, '${creditOverlapDigest}'),
+        ('mintea_statement_import.transaction_overlap_candidates(uuid,uuid,text,date,date)',
+          'record', true, 'sql', 's', false, false, '${transactionOverlapDigest}'),
+        ('public.csv_purchase_overlap_candidates(uuid,uuid,text,date,date)',
+          'record', true, 'sql', 's', false, false, '${overlapCandidatesDigest}'),
+        ('public.csv_purchase_overlap_evidence(date,date,boolean,date,date,boolean)',
+          'text', false, 'sql', 'i', false, false, '${overlapEvidenceDigest}'),
+        ('public.read_csv_purchase_overlaps(uuid,date,date)',
+          'record', true, 'plpgsql', 's', true, true, '${overlapReadDigest}'),
+        ('public.hide_reviewed_csv_purchase_overlap(uuid,date,date,uuid,timestamptz,uuid,timestamptz)',
+          'text', false, 'plpgsql', 'v', true, true, '${overlapHideDigest}'),
+        ('public.read_csv_transaction_overlaps(uuid,date,date)',
+          'record', true, 'plpgsql', 's', true, true, '${transactionReadDigest}'),
+        ('public.hide_reviewed_csv_transaction_overlap(uuid,date,date,uuid,timestamptz,uuid,timestamptz,text,text)',
+          'text', false, 'plpgsql', 'v', true, true, '${transactionHideDigest}'),
+        ('public.undo_ledger_bulk_change(uuid)',
+          'jsonb', false, 'plpgsql', 'v', true, true, '${overlapUndoDigest}'),
+        ('mintea_statement_import.undo_ledger_bulk_change_existing(uuid)',
+          'jsonb', false, 'plpgsql', 'v', true, false, '${previousUndoDigest}')
+      ) as expected(signature, result_type, returns_rows, language, volatility, definer, exposed, digest)
+      where not exists (
+        select 1 from pg_catalog.pg_proc rpc join pg_catalog.pg_language lang on lang.oid = rpc.prolang
+        where rpc.oid = to_regprocedure(expected.signature) and rpc.prokind = 'f'
+          and rpc.prorettype = to_regtype(expected.result_type) and rpc.proretset = expected.returns_rows
+          and lang.lanname = expected.language and rpc.provolatile::text = expected.volatility
+          and rpc.prosecdef = expected.definer and not rpc.proisstrict
+          and rpc.pronargdefaults = 0 and rpc.provariadic = 0 and 'search_path=""' = any(rpc.proconfig)
+          and encode(sha256(convert_to(replace(rpc.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = expected.digest
+          and has_function_privilege('authenticated', rpc.oid, 'EXECUTE') = expected.exposed
+          and not has_function_privilege('anon', rpc.oid, 'EXECUTE')
+          and not has_function_privilege('service_role', rpc.oid, 'EXECUTE')
+          and not exists (select 1 from pg_catalog.pg_proc other
+            where other.pronamespace = rpc.pronamespace and other.proname = rpc.proname and other.oid <> rpc.oid)
+      )
+    ) and (
+      select count(*) = 2 from (values
+        ('public.import_reviewed_bank_statement(uuid,text,jsonb,text,uuid,uuid,jsonb,integer[],integer[],integer[],integer[],uuid)', '${statementDigest}'),
+        ('public.import_reviewed_apple_card(uuid,text,jsonb,text,uuid,uuid,jsonb,integer[],integer[],integer[],integer[],uuid)', '${walletPaymentDigest}')
+      ) as expected(signature, digest)
+      join pg_catalog.pg_proc rpc on rpc.oid = to_regprocedure(expected.signature)
       join pg_catalog.pg_language lang on lang.oid = rpc.prolang
-      where rpc.oid = to_regprocedure('public.import_reviewed_bank_statement(uuid,text,jsonb,text,uuid,uuid,jsonb,integer[],integer[],integer[],integer[],uuid)')
-        and lang.lanname = 'plpgsql' and not rpc.proisstrict
-        and encode(sha256(convert_to(replace(rpc.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = '${statementDigest}'
+      where lang.lanname = 'plpgsql' and not rpc.proisstrict
+        and encode(sha256(convert_to(replace(rpc.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = expected.digest
         and rpc.prokind = 'f' and not rpc.prosecdef and rpc.proretset and rpc.prorettype = 'record'::regtype
         and rpc.provolatile = 'v' and rpc.pronargdefaults = 5 and rpc.provariadic = 0
         and rpc.proargnames = array['p_account_id','p_currency','p_rows','p_format','p_reader_id','p_request_id','p_destination',
@@ -725,6 +822,57 @@ export const releasedSchemaSql = `
         and exists (select 1 from pg_catalog.pg_policy policy where policy.polrelid = relation.oid
           and policy.polname = 'statement_receipts_insert' and policy.polcmd = 'a')
     ) as statement_import_guard,
+    exists (
+      select 1 from supabase_migrations.schema_migrations where version = '20261225235000'
+    ) and exists (
+      select 1 from pg_catalog.pg_proc rpc
+      join pg_catalog.pg_language lang on lang.oid = rpc.prolang
+      where rpc.oid = to_regprocedure('public.save_reviewed_final_bill_charge(uuid,uuid,uuid,timestamptz,date,text,bigint,text,date,uuid)')
+        and lang.lanname = 'plpgsql' and rpc.prokind = 'f' and rpc.provolatile = 'v'
+        and rpc.prosecdef and not rpc.proretset and not rpc.proisstrict
+        and rpc.prorettype = 'uuid'::regtype
+        and rpc.proargnames = array['p_household_id','p_request_id','p_subscription_id','p_plan_revision','p_cancellation_date',
+          'p_name','p_amount_cents','p_currency','p_due_date','p_account_id']
+        and rpc.proargmodes is null and rpc.pronargdefaults = 0 and rpc.provariadic = 0
+        and rpc.proconfig = array['search_path=""']
+        and has_function_privilege('authenticated', rpc.oid, 'EXECUTE')
+        and not has_function_privilege('anon', rpc.oid, 'EXECUTE')
+        and not has_function_privilege('service_role', rpc.oid, 'EXECUTE')
+        and not exists (select 1 from pg_catalog.pg_proc other where other.pronamespace = rpc.pronamespace
+          and other.proname = rpc.proname and other.oid <> rpc.oid)
+        and encode(sha256(convert_to(replace(rpc.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = '${finalChargeDigest}'
+    ) and exists (
+      select 1 from pg_catalog.pg_class receipt
+      where receipt.oid = to_regclass('public.reviewed_final_bill_charge_requests')
+        and receipt.relkind = 'r' and receipt.relrowsecurity
+        and exists (
+          select 1 from pg_catalog.pg_policy gate
+          where gate.polrelid = receipt.oid and gate.polname = 'financial_mfa_gate'
+            and gate.polcmd = '*' and not gate.polpermissive and gate.polroles = array['authenticated'::regrole::oid]
+            and regexp_replace(replace(pg_get_expr(gate.polqual, gate.polrelid),
+              ' AS financial_mfa_authorized', ''), '[[:space:]]', '', 'g')
+              in ('(SELECTfinancial_mfa_authorized())', '(SELECTpublic.financial_mfa_authorized())')
+            and regexp_replace(replace(pg_get_expr(gate.polwithcheck, gate.polrelid),
+              ' AS financial_mfa_authorized', ''), '[[:space:]]', '', 'g')
+              in ('(SELECTfinancial_mfa_authorized())', '(SELECTpublic.financial_mfa_authorized())')
+        )
+        and not exists (select 1 from pg_catalog.pg_policy policy
+          where policy.polrelid = receipt.oid and policy.polname <> 'financial_mfa_gate')
+        and not exists (
+          select 1 from (values ('anon'), ('authenticated'), ('service_role')) as api(role_name)
+          where pg_has_role(api.role_name, receipt.relowner, 'USAGE')
+            or has_table_privilege(api.role_name, receipt.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')
+            or has_any_column_privilege(api.role_name, receipt.oid, 'SELECT, INSERT, UPDATE, REFERENCES')
+        )
+        and exists (
+          select 1 from pg_catalog.pg_index idx
+          where idx.indrelid = receipt.oid and idx.indisunique and idx.indisvalid and idx.indisready
+            and idx.indnkeyatts = 2 and idx.indnatts = 2
+            and pg_get_indexdef(idx.indexrelid, 1, true) = 'subscription_id'
+            and pg_get_indexdef(idx.indexrelid, 2, true) = 'cancellation_date'
+            and regexp_replace(pg_get_expr(idx.indpred, idx.indrelid), '[[:space:]()]', '', 'g') = 'bill_idISNOTNULL'
+        )
+    ) as final_bill_charge_guard,
     (${plaidExchangeGuard}) as plaid_exchange_guard,
     exists (
       select 1 from supabase_migrations.schema_migrations where version = '20261225081500'
@@ -808,7 +956,124 @@ export const releasedSchemaSql = `
         and stamp.tgfoid = to_regprocedure('public.stamp_balance_currency()') and stamp.tgenabled in ('O', 'A')
     ) as balance_history_export_guard,
     (${balanceCoverageGuard(migrationDigest)}) as balance_coverage_guard,
-    (${transactionMoveGuard(migrationDigest)}) as transaction_move_check_guard
+    (${transactionMoveGuard(migrationDigest)}) as transaction_move_check_guard,
+    exists (select 1 from supabase_migrations.schema_migrations where version = '20261226011000')
+    and not exists (
+      select 1 from (values
+        ('public.automated_savings_review_queue()', 'sql', 'record'::regtype, true,
+          array['occurrence_id','due_on','status','verified_provider_id','operator_review_required','next_check_at'],
+          array['t','t','t','t','t','t']::"char"[],
+          array['uuid','date','text','boolean','boolean','timestamptz']::regtype[], '${savingsReviewQueueDigest}'),
+        ('public.automated_savings_review_queue_page(uuid,text)', 'plpgsql', 'jsonb'::regtype, false,
+          array['p_after_id','p_snapshot'], null, null, '${savingsReviewPageDigest}')
+      ) as expected(signature, language, result_type, returns_rows, names, modes, output_types, digest)
+      where not exists (
+        select 1 from pg_catalog.pg_proc rpc
+        join pg_catalog.pg_language lang on lang.oid = rpc.prolang
+        where rpc.oid = to_regprocedure(expected.signature) and rpc.prokind = 'f'
+          and rpc.proargnames = expected.names and rpc.proargmodes is not distinct from expected.modes
+          and rpc.proallargtypes[rpc.pronargs + 1:]::regtype[] is not distinct from expected.output_types
+          and rpc.pronargdefaults = 0 and rpc.provariadic = 0
+          and rpc.prorettype = expected.result_type and rpc.proretset = expected.returns_rows
+          and rpc.prosecdef and not rpc.proisstrict and not rpc.proleakproof
+          and rpc.provolatile = 's' and rpc.proparallel = 'u'
+          and rpc.proconfig = array['search_path=""'] and lang.lanname = expected.language
+          and encode(sha256(convert_to(replace(rpc.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = expected.digest
+          and has_function_privilege('service_role', rpc.oid, 'EXECUTE')
+          and not has_function_privilege('anon', rpc.oid, 'EXECUTE')
+          and not has_function_privilege('authenticated', rpc.oid, 'EXECUTE')
+          and not exists (
+            select 1 from pg_catalog.aclexplode(coalesce(rpc.proacl, pg_catalog.acldefault('f', rpc.proowner))) acl
+            where acl.privilege_type = 'EXECUTE' and acl.grantee <> rpc.proowner
+              and (acl.grantee <> 'service_role'::regrole::oid or acl.is_grantable)
+          )
+          and not exists (select 1 from pg_catalog.pg_proc other where other.pronamespace = rpc.pronamespace
+            and other.proname = rpc.proname and other.oid <> rpc.oid)
+      )
+    ) as savings_recovery_queue_guard,
+    exists (select 1 from supabase_migrations.schema_migrations where version = '20261226013500')
+    and not exists (
+      select 1 from (values
+        ('public.get_visible_bank_connections_with_environment()', 'sql',
+          array[]::text[],
+          array['id','household_id','owner_user_id','plaid_institution_id','institution_name','institution_logo','plaid_phone_number',
+            'status','error_code','error_message','last_synced_at','last_balance_refreshed_at','consent_expires_at','plaid_environment'],
+          array['uuid','uuid','uuid','text','text','text','text','public.plaid_item_status','text','text','timestamptz','timestamptz','timestamptz','text']::regtype[],
+          '${connectionEnvironmentDigest}'),
+        ('public.account_merge_preview(uuid,uuid)', 'plpgsql',
+          array['p_source_account_id','p_destination_account_id'],
+          array['source_transaction_count','overlapping_transaction_count','transaction_count_to_move',
+            'source_balance_count','balance_dates_to_copy','source_item_will_be_empty'],
+          array['bigint','bigint','bigint','bigint','bigint','boolean']::regtype[], '${accountMergePreviewDigest}')
+      ) as expected(signature, language, inputs, outputs, output_types, digest)
+      where not exists (
+        select 1 from pg_catalog.pg_proc rpc join pg_catalog.pg_language lang on lang.oid = rpc.prolang
+        where rpc.oid = to_regprocedure(expected.signature) and rpc.prokind = 'f'
+          and rpc.proargnames = expected.inputs || expected.outputs
+          and rpc.proargmodes = array_fill('i'::"char", array[cardinality(expected.inputs)])
+            || array_fill('t'::"char", array[cardinality(expected.outputs)])
+          and rpc.proallargtypes[rpc.pronargs + 1:]::regtype[] = expected.output_types
+          and rpc.pronargdefaults = 0 and rpc.provariadic = 0
+          and rpc.proretset and rpc.prorettype = 'record'::regtype
+          and rpc.prosecdef and not rpc.proisstrict and not rpc.proleakproof
+          and rpc.provolatile = 's' and rpc.proparallel = 'u'
+          and rpc.proconfig = array['search_path=""'] and lang.lanname = expected.language
+          and encode(sha256(convert_to(replace(rpc.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = expected.digest
+          and has_function_privilege('authenticated', rpc.oid, 'EXECUTE')
+          and not has_function_privilege('anon', rpc.oid, 'EXECUTE')
+          and not has_function_privilege('service_role', rpc.oid, 'EXECUTE')
+          and not exists (
+            select 1 from pg_catalog.aclexplode(coalesce(rpc.proacl, pg_catalog.acldefault('f', rpc.proowner))) acl
+            where acl.privilege_type = 'EXECUTE' and acl.grantee <> rpc.proowner
+              and (acl.grantee <> 'authenticated'::regrole::oid or acl.is_grantable)
+          )
+          and not exists (select 1 from pg_catalog.pg_proc other where other.pronamespace = rpc.pronamespace
+            and other.proname = rpc.proname and other.oid <> rpc.oid)
+      )
+    ) as plaid_merge_environment_guard,
+    (${serviceConsentGuard(migrationDigest)}) as service_consent_guard,
+    exists (
+      select 1 from supabase_migrations.schema_migrations where version = '20261221012610'
+    ) and exists (
+      select 1 from supabase_migrations.schema_migrations where version = '20261225165000'
+    ) and exists (
+      select 1 from pg_catalog.pg_proc rpc
+      join pg_catalog.pg_language lang on lang.oid = rpc.prolang
+      where rpc.oid = to_regprocedure('public.reserve_transaction_receipt_upload_v2(uuid,uuid,uuid,text,integer,uuid,text)')
+        and lang.lanname = 'plpgsql' and rpc.prokind = 'f' and rpc.prosecdef and rpc.proretset
+        and rpc.prorettype = 'record'::regtype and rpc.provolatile = 'v' and rpc.proparallel = 'u'
+        and not rpc.proisstrict and not rpc.proleakproof and rpc.pronargdefaults = 0 and rpc.provariadic = 0
+        and rpc.proargnames = array['p_user_id','p_household_id','p_transaction_id','p_content_type',
+          'p_size_bytes','p_upload_request_id','p_sha256','receipt_id','phase']
+        and rpc.proallargtypes::regtype[] = array['uuid','uuid','uuid','text','integer','uuid','text','uuid','text']::regtype[]
+        and rpc.proargmodes = array['i','i','i','i','i','i','i','t','t']::pg_catalog."char"[]
+        and rpc.proconfig = array['search_path=""']
+        and encode(sha256(convert_to(replace(rpc.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = '${receiptUploadDigest}'
+        and has_function_privilege('service_role', rpc.oid, 'EXECUTE')
+        and not has_function_privilege('anon', rpc.oid, 'EXECUTE')
+        and not has_function_privilege('authenticated', rpc.oid, 'EXECUTE')
+        and not exists (
+          select 1 from pg_catalog.aclexplode(coalesce(rpc.proacl, pg_catalog.acldefault('f', rpc.proowner))) acl
+          where acl.privilege_type = 'EXECUTE' and acl.grantee <> rpc.proowner
+            and (acl.grantee <> 'service_role'::regrole::oid or acl.is_grantable)
+        )
+        and not exists (select 1 from pg_catalog.pg_proc other where other.pronamespace = rpc.pronamespace
+          and other.proname = rpc.proname and other.oid <> rpc.oid)
+    ) and exists (
+      select 1 from pg_catalog.pg_trigger retirement
+      join pg_catalog.pg_proc fn on fn.oid = retirement.tgfoid
+      join pg_catalog.pg_language lang on lang.oid = fn.prolang
+      where retirement.tgrelid = to_regclass('public.transaction_receipts')
+        and retirement.tgname = 'transaction_receipts_retire_upload_request'
+        and retirement.tgenabled in ('O', 'A') and not retirement.tgisinternal
+        and retirement.tgtype = 9 and retirement.tgnargs = 0
+        and split_part(pg_get_triggerdef(retirement.oid, true), ' EXECUTE FUNCTION ', 1)
+          ~ ' WHEN [(]old[.]upload_request_id IS NOT NULL[)]$'
+        and fn.oid = to_regprocedure('public.retire_receipt_upload_request()')
+        and fn.prokind = 'f' and fn.prosecdef and fn.prorettype = 'trigger'::regtype and not fn.proretset
+        and lang.lanname = 'plpgsql' and fn.proconfig = array['search_path=""']
+        and encode(sha256(convert_to(replace(fn.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = '${receiptRetirementDigest}'
+    ) as receipt_upload_guard
   from (values ('public.capture_manual_transaction(uuid,text,text,uuid,text,date,bigint,text,text,uuid,uuid[],uuid,text,text)')) as capture(rpc)
 `;
 
@@ -880,6 +1145,9 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
   if (schema[0].statement_import_guard !== true) {
     throw new Error('Could not verify the reviewed bank statement RPC and receipts. Keep the current workers in place.');
   }
+  if (schema[0].final_bill_charge_guard !== true) {
+    throw new Error('Could not verify the final bill charge RPC and private receipts. Keep the current workers in place.');
+  }
   if (schema[0].plaid_exchange_guard !== true) {
     throw new Error('Could not verify the bank authorization migration, worker access and cleanup controls. Keep maintenance in place.');
   }
@@ -891,6 +1159,18 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
   }
   if (schema[0].transaction_move_check_guard !== true) {
     throw new Error('Could not verify the transaction move recovery migrations and RPCs. Keep the current workers in place.');
+  }
+  if (schema[0].savings_recovery_queue_guard !== true) {
+    throw new Error('Could not verify the service-only Sandbox savings recovery queue. Keep the current workers in place.');
+  }
+  if (schema[0].plaid_merge_environment_guard !== true) {
+    throw new Error('Could not verify the Plaid duplicate account environment guard. Keep the current workers in place.');
+  }
+  if (schema[0].service_consent_guard !== true) {
+    throw new Error('Could not verify concierge and savings authorization checks. Keep the current workers in place.');
+  }
+  if (schema[0].receipt_upload_guard !== true) {
+    throw new Error('Could not verify the receipt upload reservation and retirement. Keep the current workers in place.');
   }
   deployWorkers(run, deploy, expected);
   await waitForRelease(() => check(clientFunctions, expected), 9, wait);

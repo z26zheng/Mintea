@@ -112,12 +112,11 @@ export function LinkAccountButton({
   const message = phase === 'restart' ? PLAID_RESTART_REQUIRED : failure;
   const needsConnectionReview = !itemId && Boolean(message && reviewConnections);
   const savingConnection = !itemId && exchangePending;
-  const offerSimplefin = Boolean(failure && recommendStatementImport && !savingConnection && !needsConnectionReview);
-  const preferImport = offerSimplefin && Boolean(itemId || alternatives?.importCsv);
+  const preferImport = Boolean(failure && recommendStatementImport && !savingConnection && !needsConnectionReview);
   const showSetupActions = Boolean(beforeLink) && !savingConnection && !needsConnectionReview && !preferImport;
   const failurePanel = message && (!itemId || preferImport) ? <PlaidLinkFailure message={message} alternatives={savingConnection ? undefined : alternatives}
     reviewConnections={reviewConnections} differentBank={differentBank} showAlternativeActions={!showSetupActions}
-    preferImport={preferImport} offerSimplefin={offerSimplefin} /> : null;
+    preferImport={preferImport} /> : null;
   const link = (
     <View className={beforeLink ? 'gap-1.5 border-t border-ink-100 pt-3 dark:border-ink-800' : undefined}>
       {preferImport ? failurePanel : null}

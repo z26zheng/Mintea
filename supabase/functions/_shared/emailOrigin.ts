@@ -1,10 +1,11 @@
-const originalSite = 'https://mintea-seven.vercel.app';
+const canonicalMinteaOrigin = 'https://mintea-ai.app';
+export const legacyMinteaOrigin = 'https://mintea-seven.vercel.app';
 const reservedSuffixes = new Set(['example', 'home', 'internal', 'invalid', 'lan', 'local', 'localhost', 'onion', 'test']);
 
-// Keep the origin format in sync with the client in apps/mintea/lib/siteUrl.js.
+// Keep the default and origin format in sync with apps/mintea/lib/siteUrl.js.
 // Validate the input before URL parsing could discard a port or path.
 export function emailOrigin(value?: string): string {
-  if (value === undefined || value === '') return originalSite;
+  if (value === undefined || value === '') return canonicalMinteaOrigin;
   const invalid = 'Set MINTEA_APP_URL to an HTTPS DNS origin without a port, path, query or fragment.';
   if (value.length > 262 || /[^\x21-\x7e]/.test(value)) throw new Error(invalid);
   const host = /^https:\/\/([a-z0-9.-]+)\/?$/i.exec(value)?.[1]?.toLowerCase();

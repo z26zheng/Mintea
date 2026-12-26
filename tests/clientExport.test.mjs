@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { checkClientExport, checkProductionClientTarget, checkWebStyles } from '../scripts/check-client-export.mjs';
+import { copyPublicVerifier, reviewedIdentity } from './publicIdentityFixture.mjs';
 import { styleLink, utilities, writeWebStyles } from './webStylesFixture.mjs';
 
 const local = { EXPO_PUBLIC_SUPABASE_URL: 'http://127.0.0.1:54321', EXPO_PUBLIC_SUPABASE_ANON_KEY: 'sb_publishable_fixture-key-one' };
@@ -24,11 +25,22 @@ const storeSite = { EXPO_PUBLIC_MINTEA_SITE_URL: 'https://budget.example.com' };
 const storePublicConfig = { ...storeContact, ...storeSite };
 const require = createRequire(import.meta.url);
 
+function fixturePublicClient() {
+  const file = new URL('../scripts/public-client.cjs', import.meta.url);
+  const load = createRequire(file);
+  const module = {};
+  new Function('module', 'require', readFileSync(file, 'utf8'))(module, (path) =>
+    path === './production-identity.json' ? reviewedIdentity(storePublicConfig) : load(path));
+  return module.exports;
+}
+
+const reviewedPublicClient = fixturePublicClient();
+
 function cacheVersion(env, root = '.') {
   const source = readFileSync(new URL('../apps/mintea/metro.config.js', import.meta.url), 'utf8');
   const config = {};
   const load = (lib) => {
-    if (lib === '../../scripts/public-client.cjs') return require('../scripts/public-client.cjs');
+    if (lib === '../../scripts/public-client.cjs') return reviewedPublicClient;
     if (lib === 'expo/metro-config') return { getDefaultConfig: () => ({ cacheVersion: '1.0' }) };
     if (lib === 'nativewind/metro') return { withNativeWind: (cfg) => cfg };
     return require(lib);
@@ -156,12 +168,15 @@ test('iOS and Android store bundling requires the approved site, publisher and s
   assert.doesNotThrow(() => cacheVersion({ ...production, EAS_BUILD_PLATFORM: 'web' }));
 });
 
-test('the store-target preflight validates the explicit site and contact with type stripping disabled', () => {
-  const script = fileURLToPath(new URL('../scripts/check-client-export.mjs', import.meta.url));
+test('the store-target preflight validates the explicit site and contact with type stripping disabled', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'mintea-store-target-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const script = copyPublicVerifier(root, storePublicConfig);
   const check = (env) => spawnSync(process.execPath, ['--no-experimental-strip-types', script, 'store-target'], { encoding: 'utf8', env });
   const env = { ...production, ...storePublicConfig };
   const valid = check(env);
   assert.equal(valid.status, 0, valid.stderr);
+  assert.equal(check({ ...env, EXPO_PUBLIC_MINTEA_SITE_URL: env.EXPO_PUBLIC_MINTEA_SITE_URL + '/' }).status, 0);
   for (const value of Object.values(env)) assert.ok(!(valid.stderr + valid.stdout).includes(value));
   const rejectedAddress = 'support@example.test?subject=private-fixture';
   const rejected = check({ ...env, EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL: rejectedAddress });
@@ -170,7 +185,7 @@ test('the store-target preflight validates the explicit site and contact with ty
   assert.ok(!(rejected.stderr + rejected.stdout).includes(rejectedAddress));
   assert.equal(check({ ...production, ...storeContact }).status, 1);
   for (const site of ['https://mintea-seven.vercel.app/', 'http://budget.example.com',
-    'https://budget.example.com:443', 'https://budget.example.com/private-fixture']) {
+    'https://budget.example.com:443', 'https://budget.example.com/private-fixture', 'https://budget.example.com//']) {
     const result = check({ ...env, EXPO_PUBLIC_MINTEA_SITE_URL: site });
     assert.equal(result.status, 1);
     assert.match(result.stderr, /EXPO_PUBLIC_MINTEA_SITE_URL/);
@@ -178,9 +193,42 @@ test('the store-target preflight validates the explicit site and contact with ty
   }
 });
 
+test('the approved identity is exact and every store entry point requires it', () => {
+  const env = { ...production, ...storePublicConfig };
+  const check = reviewedPublicClient.checkProductionClientTarget;
+  assert.equal(reviewedPublicClient.checkReleaseIdentity(env).origin, storeSite.EXPO_PUBLIC_MINTEA_SITE_URL);
+  assert.doesNotThrow(() => check(env, { store: true }));
+  for (const [name, value] of [
+    ['EXPO_PUBLIC_MINTEA_PUBLISHER_NAME', storeContact.EXPO_PUBLIC_MINTEA_PUBLISHER_NAME.toUpperCase()],
+    ['EXPO_PUBLIC_MINTEA_PUBLISHER_NAME', storeContact.EXPO_PUBLIC_MINTEA_PUBLISHER_NAME + ' '],
+    ['EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL', 'different@example.test'],
+    ['EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL', storeContact.EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL + ' '],
+    ['EXPO_PUBLIC_MINTEA_SITE_URL', 'https://other.example.com'],
+    ['EXPO_PUBLIC_MINTEA_SITE_URL', storeSite.EXPO_PUBLIC_MINTEA_SITE_URL.toUpperCase()],
+  ]) {
+    const changed = { ...env, [name]: value };
+    const rejected = (error) => /approved Mintea release identity/.test(error.message) && !error.message.includes(value);
+    assert.throws(() => check(changed, { store: true }), rejected);
+    assert.throws(() => check({ ...changed, MINTEA_STORE_BUILD: '1' }, { store: false }), rejected);
+    assert.throws(() => cacheVersion({ ...changed, EAS_BUILD_PROFILE: 'production' }), rejected);
+  }
+});
+
 test('the production Metro configuration loads with type stripping disabled', () => {
   const cwd = fileURLToPath(new URL('../apps/mintea/', import.meta.url));
-  const result = spawnSync(process.execPath, ['--no-experimental-strip-types', '-e', "require('./metro.config.js')"], {
+  const fixture = `
+    const Module = require('node:module');
+    const load = Module._load;
+    const clientModule = require.resolve('../../scripts/public-client.cjs');
+    Module._load = function(request, parent, isMain) {
+      if (request === './production-identity.json' && parent?.filename === clientModule) {
+        return ${JSON.stringify(reviewedIdentity(storePublicConfig))};
+      }
+      return load.call(this, request, parent, isMain);
+    };
+    require('./metro.config.js');
+  `;
+  const result = spawnSync(process.execPath, ['--no-experimental-strip-types', '-e', fixture], {
     cwd, encoding: 'utf8', env: { ...production, ...storePublicConfig, EAS_BUILD_PROFILE: 'production' },
   });
   assert.equal(result.status, 0, result.stderr);
@@ -438,7 +486,6 @@ test('the outer Vercel verification uses only allowlisted production settings an
   const temporaryExport = join(cwd, 'dist');
   const entry = '_expo/static/js/web/entry.js';
   const file = join(cwd, '.vercel/.env.production.local');
-  const script = fileURLToPath(new URL('../scripts/check-client-export.mjs', import.meta.url));
   const injector = fileURLToPath(new URL('../scripts/inject-web-metadata.mjs', import.meta.url));
   const supported = {
     ...production, ...storePublicConfig,
@@ -446,6 +493,8 @@ test('the outer Vercel verification uses only allowlisted production settings an
     EXPO_PUBLIC_MINTEA_WEB_ORIGIN: 'https://separate.example.com/',
     MINTEA_PLAID_IOS_TEAM_ID: 'AB12CD34EF',
   };
+  const canonical = { ...production, EXPO_PUBLIC_MINTEA_SITE_URL: 'https://official.example.com' };
+  const script = copyPublicVerifier(cwd, { ...supported, ...canonical });
   const privateValue = 'unrelated-private-fixture';
   const writePulled = (env) => writeFileSync(file, [
     '# Pulled from Vercel Production',
@@ -454,11 +503,14 @@ test('the outer Vercel verification uses only allowlisted production settings an
     'SERVER_COMMAND="$(touch sourced-marker)"',
     'NODE_OPTIONS="--require=./missing-module.cjs"',
   ].join('\n'));
-  const prepareArtifact = (env) => {
+  const prepareArtifact = (env, { personal = false } = {}) => {
     mkdirSync(join(temporaryExport, dirname(entry)), { recursive: true });
     writeFileSync(join(temporaryExport, 'index.html'),
       `<html><head>${writeWebStyles(temporaryExport)}</head><body><div id="root"></div><script src="/${entry}"></script></body></html>`);
-    writeFileSync(join(temporaryExport, entry), JSON.stringify(Object.values(env)));
+    const values = Object.values(env);
+    if (personal) values.push('mintea-personal-site-v1');
+    else if (env.EXPO_PUBLIC_MINTEA_PUBLISHER_NAME) values.push('mintea-publisher-site-v1');
+    writeFileSync(join(temporaryExport, entry), JSON.stringify(values));
     const inject = spawnSync(process.execPath, ['--experimental-strip-types', injector], {
       cwd, encoding: 'utf8', env: { EXPO_NO_DOTENV: '1', ...env },
     });
@@ -470,7 +522,7 @@ test('the outer Vercel verification uses only allowlisted production settings an
     const result = spawnSync(process.execPath, [script, 'production-web', '.vercel/output/static', '--vercel-env'], {
       cwd, encoding: 'utf8', env: { ...production, ...overrides },
     });
-    for (const value of [...Object.values(supported), privateValue]) {
+    for (const value of [...Object.values(supported), canonical.EXPO_PUBLIC_MINTEA_SITE_URL, privateValue]) {
       assert.ok(!(result.stdout + result.stderr).includes(value), 'The verifier must not print environment values');
     }
     assert.ok(!existsSync(join(cwd, 'sourced-marker')));
@@ -537,6 +589,63 @@ test('the outer Vercel verification uses only allowlisted production settings an
   prepareArtifact(personal);
   writePulled(personal);
   assert.equal(check().status, 0);
+
+  const deployed = { GITHUB_REPOSITORY: 'z26zheng/Mintea', VERCEL_ENV: 'production' };
+  assert.match(check(deployed).stderr, /approved Mintea domain/);
+  writePulled({ ...production, GITHUB_REPOSITORY: 'unrelated/fork' });
+  assert.match(check(deployed).stderr, /approved Mintea domain/);
+  prepareArtifact(canonical);
+  writePulled(canonical);
+  assert.equal(check(deployed).status, 1);
+  prepareArtifact(canonical, { personal: true });
+  const verifiedPersonal = check(deployed);
+  assert.equal(verifiedPersonal.status, 0, verifiedPersonal.stderr);
+  assert.match(verifiedPersonal.stdout, /Personal site only/);
+  const staleContact = join(artifact, 'static/resources/privacy.html');
+  const personalHtml = readFileSync(staleContact, 'utf8');
+  for (const stale of [
+    '<section data-mintea-publisher-contact>Old publisher</section>',
+    '<p>Published by Old publisher</p>',
+    '<a href="mailto:old@example.test">Contact</a>',
+  ]) {
+    writeFileSync(staleContact, personalHtml.replace('</noscript>', stale + '</noscript>'));
+    const result = check(deployed);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /still contains a publisher/);
+    assert.doesNotMatch(result.stderr, /Old publisher|old@example/);
+  }
+  writeFileSync(staleContact, personalHtml);
+  const liveBundle = join(artifact, entry);
+  const originalEntry = readFileSync(liveBundle, 'utf8');
+  writeFileSync(liveBundle, originalEntry + '\n"mintea-publisher-site-v1"');
+  assert.equal(check(deployed).status, 1);
+  writeFileSync(liveBundle, originalEntry);
+  writePulled({ ...canonical, MINTEA_STORE_BUILD: 'true' });
+  assert.match(check(deployed).stderr, /Use 1 for MINTEA_STORE_BUILD/);
+  writePulled({ ...canonical, MINTEA_STORE_BUILD: '1' });
+  assert.match(check(deployed).stderr, /store builds require/i);
+  // A consistent typo in both the build settings and HTML must still fail.
+  const wrong = { ...canonical, ...storeContact };
+  prepareArtifact(wrong);
+  writePulled(wrong);
+  assert.match(check(deployed).stderr, /approved Mintea release identity/);
+  assert.match(check().stderr, /approved Mintea release identity/);
+
+  const approved = { ...supported, ...canonical, MINTEA_STORE_BUILD: '1' };
+  prepareArtifact(approved);
+  writePulled(approved);
+  const verifiedStore = check(deployed);
+  assert.equal(verifiedStore.status, 0, verifiedStore.stderr);
+  const publisherEntry = readFileSync(liveBundle, 'utf8');
+  // A route split from the executing app may also be left over from an old export.
+  writeFileSync(join(dirname(liveBundle), 'unreferenced.js'), publisherEntry);
+  for (const wrongMode of ['', 'mintea-personal-site-v1']) {
+    writeFileSync(liveBundle, publisherEntry.replace('mintea-publisher-site-v1', wrongMode));
+    assert.match(check(deployed).stderr, /personal or publisher site/);
+  }
+  writeFileSync(liveBundle, publisherEntry);
+  writePulled(canonical);
+  assert.equal(check(deployed).status, 1);
 });
 
 test('Vercel checks production and builds previews offline even with production settings', () => {
@@ -544,12 +653,9 @@ test('Vercel checks production and builds previews offline even with production 
   try {
     const scripts = join(cwd, 'scripts');
     const bin = join(cwd, 'bin');
-    mkdirSync(scripts);
-    mkdirSync(join(cwd, 'node_modules'));
-    symlinkSync(fileURLToPath(new URL('../node_modules/parse5', import.meta.url)), join(cwd, 'node_modules/parse5'), 'junction');
+    copyPublicVerifier(cwd, storePublicConfig);
     mkdirSync(bin);
-    for (const filename of ['build-vercel.sh', 'build-web-demo.sh', 'check-client-export.mjs', 'web-html.mjs',
-      'plaid-ios-association.mjs', 'plaid-ios-link.cjs', 'public-client.cjs', 'production-supabase.json']) {
+    for (const filename of ['build-vercel.sh', 'build-web-demo.sh']) {
       copyFileSync(new URL(`../scripts/${filename}`, import.meta.url), join(scripts, filename));
     }
     writeFileSync(join(scripts, 'verify-production-readiness.mjs'), `
@@ -558,10 +664,6 @@ test('Vercel checks production and builds previews offline even with production 
       if (process.env.FIXTURE_UNREADY) process.exit(1);
     `);
     writeFileSync(join(bin, 'npm'), '#!/bin/sh\nnode scripts/fake-web-build.mjs "$@"\n', { mode: 0o755 });
-    mkdirSync(join(cwd, 'apps/mintea/lib'), { recursive: true });
-    copyFileSync(new URL('../apps/mintea/app.json', import.meta.url), join(cwd, 'apps/mintea/app.json'));
-    copyFileSync(new URL('../apps/mintea/lib/siteUrl.js', import.meta.url), join(cwd, 'apps/mintea/lib/siteUrl.js'));
-    copyFileSync(new URL('../apps/mintea/lib/publicSupportContact.js', import.meta.url), join(cwd, 'apps/mintea/lib/publicSupportContact.js'));
     writeFileSync(join(cwd, 'apps/mintea/.env.local'), Object.entries(production).map(([key, value]) => `${key}=${value}`).join('\n'));
     writeFileSync(join(scripts, 'fake-web-build.mjs'), `
       import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
@@ -588,7 +690,8 @@ test('Vercel checks production and builds previews offline even with production 
       writeFileSync(root + '/' + js, process.env.FIXTURE_DEMO_EXPORT ? '' :
         JSON.stringify([process.env.EXPO_PUBLIC_SUPABASE_URL, process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY,
           process.env.EXPO_PUBLIC_MINTEA_PUBLISHER_NAME, process.env.EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL,
-          process.env.EXPO_PUBLIC_MINTEA_SITE_URL]));
+          process.env.EXPO_PUBLIC_MINTEA_SITE_URL,
+          process.env.EXPO_PUBLIC_MINTEA_PUBLISHER_NAME ? 'mintea-publisher-site-v1' : 'mintea-personal-site-v1']));
       if (process.env.FIXTURE_STORE_PAGES) {
         const dir = root + '/static/resources';
         mkdirSync(dir, { recursive: true });
@@ -642,6 +745,26 @@ test('Vercel checks production and builds previews offline even with production 
     assert.deepEqual(run({ ...store, ...storeContact }), [1, '']);
     assert.deepEqual(run({ ...store, ...storePublicConfig }), [1, 'build\n']);
     assert.deepEqual(run({ ...store, ...storePublicConfig, FIXTURE_STORE_PAGES: '1' }), [0, 'build\nreadiness\n']);
+
+    const git = { VERCEL_GIT_REPO_OWNER: 'Z26Zheng', VERCEL_GIT_REPO_SLUG: 'Mintea' };
+    assert.deepEqual(run({ ...git, VERCEL_ENV: 'production', ...production }), [1, 'build\n']);
+    assert.deepEqual(run({ VERCEL_ENV: 'production', VERCEL_PROJECT_PRODUCTION_URL: 'mintea-seven.vercel.app', ...production }), [1, 'build\n']);
+    assert.deepEqual(run({ ...git, VERCEL_ENV: 'production', VERCEL_PROJECT_PRODUCTION_URL: 'independent.example.com',
+      ...production }), [0, 'build\nreadiness\n']);
+    assert.deepEqual(run({ ...git, VERCEL_ENV: 'production', VERCEL_PROJECT_PRODUCTION_URL: 'independent.example.com',
+      GITHUB_REPOSITORY: 'z26zheng/Mintea', ...production }), [1, 'build\n']);
+    const approved = { ...git, ...store, ...storePublicConfig, FIXTURE_STORE_PAGES: '1' };
+    assert.deepEqual(run(approved), [0, 'build\nreadiness\n']);
+    assert.deepEqual(run({ ...approved, EXPO_PUBLIC_MINTEA_SITE_URL: storeSite.EXPO_PUBLIC_MINTEA_SITE_URL + '/' }), [0, 'build\nreadiness\n']);
+    const publisher = storeContact.EXPO_PUBLIC_MINTEA_PUBLISHER_NAME;
+    for (const edit of [
+      { EXPO_PUBLIC_MINTEA_PUBLISHER_NAME: publisher.toUpperCase() },
+      { EXPO_PUBLIC_MINTEA_PUBLISHER_NAME: publisher + ' ' },
+      { EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL: 'another@example.test' },
+      { EXPO_PUBLIC_MINTEA_SITE_URL: 'https://other.example.com' },
+    ]) {
+      assert.deepEqual(run({ ...approved, ...edit }), [1, '']);
+    }
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }

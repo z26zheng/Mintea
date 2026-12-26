@@ -7,6 +7,8 @@ type OperatorDependencies = { env: Environment; request: Requester };
 type OperatorResult = { output: string; exitCode: 0 | 2 };
 
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
+const reviewPageSize = 50;
+const snapshotId = /^[a-f0-9]{64}$/;
 const loopback = new Set(['127.0.0.1', 'localhost', '[::1]']);
 
 class OperatorError extends Error {}
@@ -166,21 +168,42 @@ export async function runSavingsOperator(args: string[], { env, request }: Opera
   }
 
   if (options.command === 'review') {
-    const failure = 'Could not load the Sandbox savings recovery queue.';
-    const data = await call('/rest/v1/rpc/automated_savings_review_queue', {}, failure);
-    if (!Array.isArray(data) || data.length > 50) throw new OperatorError(failure);
-    const rows = data.map((row) => {
-      if (!row || typeof row !== 'object' || typeof row.occurrence_id !== 'string' || !uuid.test(row.occurrence_id) ||
-          typeof row.due_on !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(row.due_on) || !['submitting', 'pending', 'unknown'].includes(row.status) ||
-          typeof row.verified_provider_id !== 'boolean' || typeof row.operator_review_required !== 'boolean' ||
-          (row.next_check_at !== null && (typeof row.next_check_at !== 'string' || !Number.isFinite(Date.parse(row.next_check_at))))) {
+    const failure = 'Could not read the complete Sandbox savings recovery queue. Check the backend version and run review again.';
+    const rows = [];
+    const seen = new Set<string>();
+    let after: string | null = null;
+    let snapshot: string | null = null;
+    let total: number | null = null;
+    do {
+      const page = await call('/rest/v1/rpc/automated_savings_review_queue_page',
+        { p_after_id: after, p_snapshot: snapshot }, failure);
+      if (!page || typeof page !== 'object' || !Array.isArray(page.rows) ||
+          typeof page.snapshot !== 'string' || !snapshotId.test(page.snapshot) ||
+          !Number.isSafeInteger(page.total) || page.total < 0 ||
+          (snapshot !== null && (page.snapshot !== snapshot || page.total !== total)) ||
+          page.rows.length !== Math.min(reviewPageSize, page.total - rows.length)) {
         throw new OperatorError(failure);
       }
-      return {
-        occurrence: row.occurrence_id, scheduledOn: row.due_on, status: row.status,
-        providerIdVerified: row.verified_provider_id, requiresReview: row.operator_review_required, nextCheck: row.next_check_at,
-      };
-    });
+      snapshot = page.snapshot;
+      total = page.total;
+      for (const row of page.rows) {
+        if (!row || typeof row !== 'object' || typeof row.occurrence_id !== 'string' || !uuid.test(row.occurrence_id) ||
+            typeof row.due_on !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(row.due_on) || !['submitting', 'pending', 'unknown'].includes(row.status) ||
+            typeof row.verified_provider_id !== 'boolean' || typeof row.operator_review_required !== 'boolean' ||
+            (row.next_check_at !== null && (typeof row.next_check_at !== 'string' || !Number.isFinite(Date.parse(row.next_check_at))))) {
+          throw new OperatorError(failure);
+        }
+        const occurrence = row.occurrence_id.toLowerCase();
+        if (seen.has(occurrence)) throw new OperatorError(failure);
+        seen.add(occurrence);
+        rows.push({
+          occurrence, scheduledOn: row.due_on, status: row.status,
+          providerIdVerified: row.verified_provider_id, requiresReview: row.operator_review_required, nextCheck: row.next_check_at,
+        });
+      }
+      after = rows.length === total ? null : rows.at(-1)?.occurrence ?? null;
+      if (page.next !== after || (after === null && rows.length !== total)) throw new OperatorError(failure);
+    } while (after !== null);
     return { output: JSON.stringify(rows), exitCode: 0 };
   }
 

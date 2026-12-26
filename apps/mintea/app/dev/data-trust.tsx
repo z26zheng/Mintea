@@ -48,6 +48,7 @@ const account = (
   updated_at: '2026-07-28T15:00:00.000Z',
   institution: {
     id: 'ins_demo',
+    environment: 'sandbox',
     name: 'First Community Bank',
     logo: null,
     phoneNumber: '+14155550108',

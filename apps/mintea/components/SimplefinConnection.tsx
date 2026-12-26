@@ -17,6 +17,7 @@ import { Button, ErrorNotice, Field } from './ui';
 
 type SimplefinConnectionProps = {
   disabled: boolean;
+  headingRef?: RefObject<Text | null>;
   openOnArrival?: RefObject<boolean>;
   onChoose: (account: SimplefinPreviewAccount, snapshot: SimplefinSnapshot) => boolean;
   onBusyChange?: (busy: boolean) => void;
@@ -25,7 +26,7 @@ type SimplefinConnectionProps = {
   onAddDestination?: (opener: unknown, preview?: SimplefinDestinationPreview) => boolean;
 };
 
-export type SimplefinDestinationPreview = { account: SimplefinPreviewAccount; snapshot: SimplefinSnapshot };
+export type SimplefinDestinationPreview = { account: SimplefinPreviewAccount; snapshot: SimplefinSnapshot; getOpener?: () => View | undefined };
 export type SimplefinDestinations = { state: 'loading' | 'refreshing' } | { state: 'unavailable'; retry: () => void } |
   { state: 'ready'; currencies: readonly string[] };
 
@@ -80,7 +81,7 @@ export function SimplefinStatementActions({ snapshot, account, currencies, disab
   );
 }
 
-export function SimplefinConnection({ disabled, onChoose, onBusyChange, destinations, isAccessCurrent, onAddDestination, openOnArrival }: SimplefinConnectionProps) {
+export function SimplefinConnection({ disabled, headingRef, onChoose, onBusyChange, destinations, isAccessCurrent, onAddDestination, openOnArrival }: SimplefinConnectionProps) {
   const { client, session, sessionScope, queryViewer, mfaStatus, isSigningOut, retainingSession, isCurrentSession } = useAuth();
   const focused = useIsFocused();
   const navigation = useNavigation();
@@ -165,9 +166,10 @@ export function SimplefinConnection({ disabled, onChoose, onBusyChange, destinat
         : !AppState.currentState || AppState.currentState === 'active'));
   }
 
+  const focusHeading = focus.target('heading');
   return (
     <View className="gap-2 border-t border-ink-200 pt-4 dark:border-ink-800">
-      <Text ref={focus.target('heading')} tabIndex={-1} accessibilityRole="header" aria-level={3} className={balanceHeading}>SimpleFIN Bridge</Text>
+      <Text ref={(node) => { if (headingRef) headingRef.current = node; focusHeading(node); }} tabIndex={-1} accessibilityRole="header" aria-level={3} className={balanceHeading}>SimpleFIN Bridge</Text>
       {activityAllowed || !visible ? <Text className={detail}>{activityAllowed ? 'For existing subscribers to this separate paid service. File imports are free.'
         : 'Check or forget existing access. File imports are free.'}</Text> : null}
       {!visible || householdChanged ? <Button ref={focus.target('trigger')} label={activityAllowed ? 'Open SimpleFIN' : 'Manage SimpleFIN connection'}
@@ -179,7 +181,6 @@ export function SimplefinConnection({ disabled, onChoose, onBusyChange, destinat
             destinations={destinations}
             onAddDestination={onAddDestination && ((opener, preview) => {
               if (disabled || !canStartActivity() || !isPanelCurrent() || !onAddDestination(opener, preview)) return false;
-              if (preview) close();
               return true;
             })}
             onChoose={(account, snapshot) => {
@@ -197,7 +198,7 @@ export function SimplefinConnection({ disabled, onChoose, onBusyChange, destinat
 }
 
 function ConnectionPanel({ client, scope, signal, isCurrent, disabled, onBusyChange, onChoose, destinations, onAddDestination }:
-  Omit<SimplefinConnectionProps, 'isAccessCurrent' | 'openOnArrival'> & {
+  Omit<SimplefinConnectionProps, 'headingRef' | 'isAccessCurrent' | 'openOnArrival'> & {
   client: MinteaClient;
   scope: SimplefinScope;
   signal: AbortSignal;
@@ -211,6 +212,7 @@ function ConnectionPanel({ client, scope, signal, isCurrent, disabled, onBusyCha
   const [clock, setClock] = useState(Date.now);
   const working = useRef(false);
   const addDestination = useRef<View>(null);
+  const previewOpeners = useRef(new WeakMap<SimplefinPreviewAccount, View>());
   const activeActivity = useRef<AbortController | null>(null);
   const activeForget = useRef<ForgetReview | null>(null);
   const current = useRef({ isCurrent, disabled, onBusyChange, result, destinations });
@@ -339,7 +341,7 @@ function ConnectionPanel({ client, scope, signal, isCurrent, disabled, onBusyCha
   const stopped = disabled || busy !== null;
   const connectionId = result?.connectionId;
   const snapshot = activityAllowed && hasDestination ? result?.snapshot : null;
-  const canAddFromPreview = Boolean(onAddDestination && snapshot?.accounts.some((account) =>
+  const showMissingDestinationHelp = Boolean(onAddDestination && snapshot?.accounts.some((account) =>
     account.transactions.length > 0 && account.transactions.length <= CSV_IMPORT_ROW_LIMIT &&
     !destinationCurrencies.includes(account.currency)));
   const visibleNotice = notice?.action && startsSimplefinActivity(notice.action) && !activityAllowed ? null : notice;
@@ -428,11 +430,12 @@ function ConnectionPanel({ client, scope, signal, isCurrent, disabled, onBusyCha
         </Text> : null}
         {snapshot.accounts.length === 0 ? <Text className={detail}>{snapshot.warnings.includes('unsupported_currency')
           ? 'This preview has no accounts in currencies Mintea can import.' : 'SimpleFIN returned no accounts for this preview.'}</Text> : null}
-        {canAddFromPreview ? <Text className={detail}>
-          Opening the account editor clears this preview for privacy. When you return, request a new preview once the hourly refresh is available.
+        {showMissingDestinationHelp ? <Text className={detail}>
+          Add a matching account here, then review the transactions in this preview.
         </Text> : null}
         {snapshot.accounts.map((account, index) => {
           const label = simplefinAccountLabel(account, snapshot);
+          const hasMatchingCurrency = destinationCurrencies.includes(account.currency);
           return (
             <View key={index} className="gap-2 rounded-lg border border-ink-200 p-3 dark:border-ink-700">
               <Text className={balanceHeading}>{label}</Text>
@@ -442,28 +445,32 @@ function ConnectionPanel({ client, scope, signal, isCurrent, disabled, onBusyCha
               </Text> : null}
               {account.transactions.length > CSV_IMPORT_ROW_LIMIT
                 ? <Text className={detail}>This account has too many transactions for one preview. Import a statement file for a shorter date range.</Text>
-                : !destinationCurrencies.includes(account.currency)
-                ? <View className="gap-2">
-                  <Text className={detail}>No eligible manual bank or card account in {account.currency}.</Text>
+                : <View className="gap-2">
+                  {hasMatchingCurrency
+                    ? <Button label="Review this account" accessibilityLabel={`Review ${label}`} variant="secondary"
+                      disabled={stopped || !!forgetReview || !account.transactions.length}
+                      onPress={() => {
+                        const liveDestinations = current.current.destinations;
+                        if (canUseSnapshot(snapshot) && liveDestinations.state === 'ready' &&
+                            liveDestinations.currencies.includes(account.currency)) onChoose(account, snapshot);
+                      }} />
+                    : <Text className={detail}>No eligible manual bank or card account in {account.currency}.</Text>}
                   {onAddDestination && account.transactions.length > 0 ? <Button label={`Add a ${account.currency} manual account`}
-                    accessibilityLabel={`Add a ${account.currency} manual account for ${label}`}
-                    accessibilityHint="Clears this preview. You can request another after the hourly refresh."
+                    ref={(node) => {
+                      if (node) previewOpeners.current.set(account, node);
+                      else previewOpeners.current.delete(account);
+                    }} accessibilityLabel={`Add a ${account.currency} manual account for ${label}`}
+                    accessibilityHint="Opens account setup in Import."
                     variant="secondary" disabled={stopped || !!forgetReview}
                     onPress={(event) => {
                       const liveDestinations = current.current.destinations;
                       if (canUseSnapshot(snapshot) && liveDestinations.state === 'ready' &&
-                          !liveDestinations.currencies.includes(account.currency)) {
-                        onAddDestination(event.currentTarget, { account, snapshot });
+                          liveDestinations.currencies.length > 0) {
+                        onAddDestination(event.currentTarget, { account, snapshot,
+                          getOpener: () => previewOpeners.current.get(account) });
                       }
                     }} /> : null}
-                </View>
-                : <Button label="Review this account" accessibilityLabel={`Review ${label}`} variant="secondary"
-                  disabled={stopped || !!forgetReview || !account.transactions.length}
-                  onPress={() => {
-                    const liveDestinations = current.current.destinations;
-                    if (canUseSnapshot(snapshot) && liveDestinations.state === 'ready' &&
-                        liveDestinations.currencies.includes(account.currency)) onChoose(account, snapshot);
-                  }} />}
+                </View>}
             </View>
           );
         })}

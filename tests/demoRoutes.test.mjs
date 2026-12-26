@@ -440,7 +440,11 @@ function invitationScreen({ token = 'a'.repeat(64), fetchProfile = async () => (
   let index = 0;
   const authTask = authFlow.createAuthTask();
   authTask.setUser('reader');
-  const auth = { session: { user: { id: 'reader', email: 'reader@example.test' } }, sessionScope: {}, authTask, mfaStatus: 'ready' };
+  let currentSession = true;
+  const auth = {
+    session: { user: { id: 'reader', email: 'reader@example.test' } }, sessionScope: {}, authTask, mfaStatus: 'ready',
+    isCurrentSession: () => currentSession,
+  };
   function useState(initial) {
     const state = slots;
     const slot = index++;
@@ -520,6 +524,7 @@ function invitationScreen({ token = 'a'.repeat(64), fetchProfile = async () => (
   return {
     token, previews, switches, joins, auth, dismissals, destinations, checks, renderGate,
     setFocused(value) { focused = value; },
+    retireCredential() { currentSession = false; },
     render() {
       slots = reviewSlots;
       index = 0;
@@ -771,6 +776,24 @@ test('a dispatched Family join refreshes only its original login and never redir
   }
 });
 
+test('a committed Family join cannot redirect after credentials change before the auth event', async () => {
+  const screen = invitationScreen();
+  screen.render().button('Check invitation').onPress();
+  await settleInvitation();
+  screen.previews[0].resolve(joinableInvitation);
+  await settleInvitation();
+  screen.render().button('Join family').onPress();
+  await settleInvitation();
+  assert.equal(screen.joins.length, 1);
+
+  // Shared storage can change before this screen receives an auth event or rerenders.
+  screen.retireCredential();
+  screen.joins[0].resolve();
+  await settleInvitation();
+  assert.deepEqual(screen.checks, []);
+  assert.deepEqual(screen.destinations, []);
+});
+
 test('an offline Family join settles without queuing and reconnecting requires a fresh review', async () => {
   const wasOnline = onlineManager.isOnline();
   for (const offlineAt of ['confirmation', 'profile response']) {
@@ -1008,8 +1031,8 @@ test('deletion information renders with accessible headings and routes only into
     assert.match(html, /<h1>Delete your Mintea account<\/h1>.*<h2>What Mintea removes<\/h2>/);
     assert.match(html, /href="\/help\?topic=sign-in">Sign-in help/);
     assert.match(html, /href="\/privacy">Privacy policy/);
-    assert.match(html, /Forgot your password\?.*same provider and account where that option is available/);
-    assert.match(html, /mobile app only offers email sign-in, choose Used Google on the web\?.*same verified email address.*enrolled authenticator/);
+    assert.match(html, /Forgot your password\?.*Continue with Google or Sign in with Apple.*select the same account/);
+    assert.match(html, /Previously used Google\? on the web or Used Google on the web\? in the iOS or Android app.*verified email address you used with Google.*Send reset link.*enrolled authenticator/);
     assert.doesNotMatch(html, /<form|<input|confirm=true|mailto:/);
     const review = links.find(({ href }) => href === '/security/delete-account');
     assert.equal(Boolean(review), configured);
@@ -1027,6 +1050,7 @@ test('the signed-out public guides show the configured contact on web and native
     publisherName: 'Fixture & Company', email: 'help+mintea@example.test',
   });
   for (const platform of ['web', 'ios', 'android']) for (const support of [null, contact]) {
+    let topic;
     const native = {
       Platform: { OS: platform }, ScrollView: pass, View: pass, KeyboardAvoidingView: pass, TextInput: empty,
       Text: ({ accessibilityRole, 'aria-level': level, children }) =>
@@ -1035,7 +1059,7 @@ test('the signed-out public guides show the configured contact on web and native
       useWindowDimensions: () => ({ width: 320, fontScale: 2 }),
     };
     const router = {
-      useFocusEffect: empty, useLocalSearchParams: () => ({}),
+      useFocusEffect: empty, useLocalSearchParams: () => ({ topic }),
       Link: ({ href, asChild, children }) => {
         const url = typeof href === 'string' ? href : href.pathname;
         return asChild ? createElement(children.type, { ...children.props, href: url }) : createElement('a', { href: url }, children);
@@ -1073,6 +1097,10 @@ test('the signed-out public guides show the configured contact on web and native
       if (platform === 'web') assert.match(html, /href="mailto:help%2Bmintea@example\.test"/);
       else assert.match(html, /Open email app/);
     }
+    topic = 'sign-in';
+    const help = renderToStaticMarkup(createElement(Guide, { kind: 'help' }));
+    assert.match(help, /Previously used Google\? on the web or Used Google on the web\? in the iOS or Android app/);
+    assert.match(help, /Send reset link.*newest link in the browser or on the device that requested it.*existing account/);
   }
 });
 
@@ -2318,13 +2346,120 @@ test('narrow Welcome balances text scaling with reachable account and demo contr
   const css = readFileSync(new URL('../apps/mintea/landing.css', import.meta.url), 'utf8');
   const phone = css.split('@media (max-width: 700px)')[1].split('@media (max-width: 580px)')[0];
   const smallPhone = css.split('@media (max-width: 375px)')[1].split('@media (max-height: 498px)')[0];
-  assert.match(phone, /\.mt-account \.mt-pill \{ min-height: 44px; font-size: calc\([^}]+rem\)/);
-  assert.match(phone, /\.mintea-landing \.mt-green \{ min-height: 50px; font-size: calc\([^}]+rem\)/);
-  assert.match(phone, /\.mt-intro p \{ font-size: max\([^}]+rem\)/);
-  assert.match(smallPhone, /\.mt-hero h1 \{ font-size: max\(clamp\([^)]*vw[^)]*\), calc\([^)]*rem\)\)/);
+  const landscape = css.split('@media (max-height: 498px) and (min-width: 620px)')[1];
+  assert.match(landscape, /\.mt-hero \{[^}]*align-items: start;/);
+  assert.match(css, /container: landing \/ inline-size;/);
+  assert.match(css, /@container landing \(max-width: 52\.5rem\) \{[\s\S]*?\.mt-topbar > nav \{ display: none; \}/);
+  assert.match(landscape, /@container landing \(max-width: 30rem\) \{\s*\.mt-hero \{ grid-template-columns: minmax\(0, 1fr\); \}/);
+  assert.match(landscape, /\.mt-hero h1 \{ font-size: 1\.875rem; \}/);
+  assert.match(css, /@container landing \(max-width: 20rem\) \{[^}]*\.mintea-landing \.mt-header-signup \{ display: none; \}/);
+  assert.match(css, /@container landing \(max-width: 13rem\) \{\s*\.mt-hero h1 \{ font-size: 1\.75rem; \}\s*\.mt-balance \{ width: calc\(100% - 8px\);/);
+  // An aspect ratio on the clipping parent hid the period buttons on
+  // short screens. The artwork supplies the minimum height in the same row.
+  const art = css.match(/\.mt-art \{([^}]*)\}/)?.[1] ?? '';
+  assert.doesNotMatch(art, /aspect-ratio:/);
+  assert.match(css, /\.mt-art::before \{[^}]*grid-area: 1 \/ 1;[^}]*aspect-ratio:/);
+  assert.match(css, /\.mt-balance \{[^}]*grid-area: 1 \/ 1;/);
+  assert.match(phone, /\.mt-account \.mt-pill \{ min-height: 44px; font-size: \.875rem;/);
+  assert.match(phone, /\.mintea-landing \.mt-green \{ min-height: 50px;/);
+  assert.match(css, /\.mintea-landing \.mt-green \{ font-size: \.9375rem;/);
+  assert.match(css, /\.mt-intro p \{ font-size: 1\.0625rem;/);
+  assert.match(smallPhone, /\.mt-hero h1 \{ font-size: clamp\(2\.5rem, 14\.4vw, 3\.375rem\);/);
   const welcome = renderToStaticMarkup(createElement(loadLanding()));
-  assert.match(welcome, /<header[^>]*>.*?href="\/sign-in"[^>]*>Sign in.*?href="\/sign-in\?mode=sign-up"[^>]*>Start free/);
+  assert.match(welcome, /<header[^>]*>.*?href="\/sign-in"[^>]*>Sign in.*?href="\/sign-in\?mode=sign-up"[^>]*class="mt-pill mt-header-signup"[^>]*>Start free/);
   assert.match(welcome, /<h1 id="headline">.*?<\/h1>.*?href="\/preview"[^>]*>Try the demo/);
+  assert.match(welcome, /<main[^>]*>.*?href="\/sign-in\?mode=sign-up"[^>]*>Create account/);
+});
+
+test('Welcome describes the demo separately from signup and uses the resolved theme for chart inspection', () => {
+  const Landing = loadLanding();
+  for (const configured of [true, false]) {
+    const page = renderToStaticMarkup(createElement(Landing, { configured }));
+    assert.match(page, /href="\/preview"[^>]*aria-describedby="demo-note"[^>]*>Try the demo/);
+    assert.match(page, /id="demo-note"[^>]*>No sign-up or bank login needed for the demo\./);
+    assert.match(page, /stroke="var\(--spark-line\)"/);
+    assert.match(page, /fill="var\(--spark-line\)" stroke="var\(--surface\)"/);
+    if (configured) assert.match(page, /href="\/sign-in\?mode=sign-up"[^>]*>Create account/);
+    else assert.doesNotMatch(page, /Create account/);
+  }
+  for (const interruptedSignOut of [true, false]) {
+    const page = renderToStaticMarkup(createElement(Landing, { isAuthenticated: true, interruptedSignOut }));
+    assert.doesNotMatch(page, /demo-note|Create account|mt-header-signup/);
+  }
+});
+
+test('compact Welcome navigation opens its section links and dismisses with focus in the right place', () => {
+  const listeners = new Map();
+  const effects = [];
+  const focus = [];
+  const buttonNode = { focus: () => focus.push('Menu') };
+  const linkNode = {};
+  const menuElement = { contains: (target) => target === buttonNode || target === linkNode };
+  let open = false;
+  const LandingPage = loadLanding({ react: {
+    useState: () => [open, (next) => { open = next; }],
+    useRef: (current) => ({ current }),
+    useCallback: (fn) => fn,
+    useId: () => 'compact-menu',
+    useEffect: (effect) => effects.push(effect),
+  } }, { document: {
+    addEventListener: (event, callback) => listeners.set(event, callback),
+    removeEventListener: (event) => listeners.delete(event),
+    getElementById: (id) => ({ focus: (options) => focus.push([id, options]) }),
+  } });
+  const header = findElement(LandingPage({}), 'header');
+  const navigation = Children.toArray(header.props.children).at(-1).type;
+  effects.length = 0;
+  let cleanup;
+  function render(showAbout = true) {
+    cleanup?.();
+    const menu = navigation({ showAbout });
+    menu.props.ref.current = menuElement;
+    const button = findElement(menu, 'button');
+    const panel = findElement(menu, 'nav');
+    button.props.ref.current = buttonNode;
+    cleanup = effects.splice(0).map((effect) => effect()).find(Boolean);
+    return { menu: menu.props, button: button.props, panel: panel.props };
+  }
+
+  let view = render();
+  assert.equal(view.button['aria-controls'], view.panel.id);
+  assert.equal(view.button['aria-expanded'], false);
+  assert.equal(view.panel.hidden, true);
+  view.button.onClick();
+  view = render();
+  assert.equal(view.button['aria-expanded'], true);
+  assert.equal(view.panel.hidden, false);
+  const links = (panel) => {
+    const { type, props } = panel.children;
+    return Children.toArray(type(props).props.children);
+  };
+  assert.deepEqual(links(view.panel).map(({ props }) => props.href), ['#features', '#how', '#questions', '#about']);
+  assert.deepEqual(links(render(false).panel).map(({ props }) => props.href), ['#features', '#how', '#questions']);
+
+  view.menu.onBlur({ currentTarget: menuElement, relatedTarget: linkNode });
+  assert.equal(open, true);
+  const faq = links(view.panel)[2];
+  faq.props.onClick({ metaKey: true });
+  assert.deepEqual(focus, []);
+  assert.equal(open, true);
+  faq.props.onClick({ currentTarget: { hash: '#questions' } });
+  assert.deepEqual(focus, [['questions', { preventScroll: true }]]);
+  assert.equal(render().panel.hidden, true);
+  assert.equal(listeners.size, 0);
+
+  render().button.onClick();
+  let handled = false;
+  render().menu.onKeyDown({ key: 'Escape', preventDefault: () => { handled = true; } });
+  assert.ok(handled);
+  assert.equal(focus.at(-1), 'Menu');
+  assert.equal(render().panel.hidden, true);
+  render().button.onClick();
+  render();
+  listeners.get('pointerdown')({ target: buttonNode });
+  assert.equal(open, true);
+  listeners.get('pointerdown')({ target: {} });
+  assert.equal(render().panel.hidden, true);
 });
 
 test('the signed-out marketing page publishes About and its public routes only with a validated publisher and mailbox', () => {
@@ -2345,7 +2480,6 @@ test('the signed-out marketing page publishes About and its public routes only w
   assert.match(about, /href="\/privacy">Privacy policy/);
   assert.doesNotMatch(about, /href="\/sign-in|href="\/dashboard/);
   const header = visible.match(/<header[\s\S]*?<\/header>/)?.[0];
-  assert.match(header, /data-about-navigation=""/);
   assert.match(header, /<nav aria-label="Main navigation">.*href="#features".*href="#how".*href="#questions".*<a class="mt-about-link" href="#about" aria-label="About Mintea">About<\/a><\/nav>/);
   assert.match(header, /<div class="mt-account">.*href="\/sign-in"[^>]*>Sign in.*href="\/sign-in\?mode=sign-up"[^>]*>Start free/);
   assert.match(visible, /<main[\s\S]*?href="\/preview"[^>]*>Try the demo/);
@@ -2356,7 +2490,7 @@ test('the signed-out marketing page publishes About and its public routes only w
     ['<invalid>', 'help@example.test'], ['Fixture & Company LLC', 'mailto:help@example.test'],
   ]) {
     const hidden = page(publisher, email);
-    assert.doesNotMatch(hidden, /id="about"|href="#about"|data-about-navigation|mailto:|Fixture &amp; Company LLC/);
+    assert.doesNotMatch(hidden, /id="about"|href="#about"|mailto:|Fixture &amp; Company LLC/);
     for (const route of ['/help', '/privacy', '/delete-account']) assert.ok(hidden.includes(`href="${route}"`));
   }
 });
@@ -2396,7 +2530,7 @@ test('release previews show the entire welcome page without offering unavailable
   });
   const offline = renderToStaticMarkup(createElement(Home));
   assert.match(offline, /fictional household/);
-  assert.match(offline, /\$76,502\.68.*interactive examples.*tour.*closing scene/s);
+  assert.match(offline, /\$76,<wbr\/>502\.68.*interactive examples.*tour.*closing scene/s);
   assert.match(offline, /href="\/preview"[^>]*>Try the demo/);
   assert.match(offline, /href="#how">Take a tour/);
   assert.match(offline, /Personal accounts, bank connections and imports are unavailable/);
@@ -2421,7 +2555,7 @@ test('the signed-in web welcome header links directly to Profile and keeps the d
   assert.match(header, /href="\/dashboard"[^>]*>Open app/);
   assert.match(signedIn, /<main[\s\S]*?href="\/preview"[^>]*>Try the demo/);
   const interrupted = renderToStaticMarkup(createElement(LandingPage, { isAuthenticated: true, interruptedSignOut: true }));
-  assert.match(interrupted, /<header[\s\S]*?href="#about"[\s\S]*?href="\/dashboard"[^>]*>Finish signing out<\/a><\/div><\/header>/);
+  assert.match(interrupted, /<header[\s\S]*?href="#about"[\s\S]*?href="\/dashboard"[^>]*>Finish signing out<\/a><\/div>.*aria-label="Menu"/);
   for (const props of [{}, { isAuthenticated: true, configured: false }]) {
     assert.doesNotMatch(renderToStaticMarkup(createElement(LandingPage, props)), /task=identity/);
   }
@@ -2586,6 +2720,7 @@ test('landing sample net worth reveals the plotted date, amount and change for m
   const effects = [];
   const listeners = new Map();
   const chartElement = { contains: (target) => target === chartElement };
+  const rangeElement = { contains: (target) => target === rangeElement };
   let hook = 0;
   const LandingPage = loadLanding({ react: {
     useId: () => 'sample-plot',
@@ -2629,15 +2764,21 @@ test('landing sample net worth reveals the plotted date, amount and change for m
     const children = Children.toArray(card.props.children);
     const plot = children.find(({ props }) => props.className === 'mt-spark-control');
     plot.props.ref.current = chartElement;
-    const input = findElement(plot, 'input').props;
+    const inspector = children.find(({ props }) => props.className === 'mt-spark-inspector');
+    inspector.props.ref.current = rangeElement;
+    const input = findElement(inspector, 'input').props;
+    const label = findElement(inspector, 'label').props;
+    assert.equal(label.htmlFor, input.id);
+    assert.equal(label.children, 'Inspect');
     const svg = findElement(plot, 'svg');
     const marker = Children.toArray(svg.props.children).find(({ props }) => props.className === 'mt-spark-point');
     const titleDate = findElement(card, 'time').props.dateTime;
-    const amount = findElement(card, 'strong').props.children;
+    const amountParts = Children.toArray(findElement(card, 'strong').props.children);
+    const amount = amountParts.filter((part) => typeof part === 'string').join('');
     const change = findElement(card, 'b').props.children;
     const choices = children.find(({ props }) => props.className === 'mt-periods');
     cleanup = effects.splice(0).map((run) => run()).find(Boolean);
-    return { amount, change, input, marker, plot: plot.props, titleDate, choices };
+    return { amount, amountParts, change, input, marker, plot: plot.props, titleDate, choices };
   }
   const bounds = { left: 12, width: 200, right: 212, top: 20, bottom: 94 };
   const pointer = (point, { type = 'mouse', y = 55, primary = true, id = 3 } = {}) => ({
@@ -2661,8 +2802,14 @@ test('landing sample net worth reveals the plotted date, amount and change for m
   const [first, interior, keyboard] = [sampleGraph.points[0], sampleGraph.points[16], sampleGraph.points[28]];
   const latest = sampleGraph.points.at(-1);
   const summary = expectPoint(latest, false);
+  assert.deepEqual(summary.amountParts.map((part) => typeof part === 'string' ? part : part.type),
+    ['$76', ',', 'wbr', '502.68']);
   assert.equal(summary.input.type, 'range');
   assert.equal(summary.input['aria-label'], 'Inspect sample net worth');
+  const css = readFileSync(new URL('../apps/mintea/landing.css', import.meta.url), 'utf8');
+  const rangeStyles = css.match(/\.mt-spark-range \{([^}]*)\}/)?.[1];
+  assert.match(rangeStyles, /min-height: 44px;/);
+  assert.doesNotMatch(rangeStyles, /opacity|position: absolute|pointer-events: none/);
   summary.plot.onPointerMove(pointer(interior));
   const hover = expectPoint(interior);
   assert.equal(hover.input['aria-valuetext'], summary.input['aria-valuetext']);
@@ -2682,6 +2829,8 @@ test('landing sample net worth reveals the plotted date, amount and change for m
   assert.ok(keyValue.includes(dates.formatFullDate(first.date)));
   render().plot.onPointerMove(pointer(interior));
   expectPoint(keyboard).plot.onPointerLeave(pointer(interior));
+  listeners.get('pointerdown')({ target: rangeElement });
+  expectPoint(keyboard);
   let handled = false;
   expectPoint(keyboard).input.onKeyDown({ key: 'Escape', preventDefault: () => { handled = true; } });
   assert.ok(handled);

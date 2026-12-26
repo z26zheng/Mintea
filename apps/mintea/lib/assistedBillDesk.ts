@@ -41,9 +41,16 @@ export const deskReasons: Record<UnavailableReason, string> = {
   terms_unverified: 'The full terms could not be verified',
 };
 
+export const quoteContactRequired = 'Record actual provider contact for this assignment before publishing an offer.';
+
 export function deskDeadline(timestamp: string | null, now: number) {
   if (!timestamp) return false;
   return Date.parse(timestamp) > now;
+}
+
+export function deskCanClaim(item: Pick<DeskCase, 'id' | 'revision' | 'expires_at'>, snapshot: DeskSnapshot, now: number) {
+  return snapshot.intake_enabled && deskDeadline(snapshot.available_until, now) && deskDeadline(item.expires_at, now)
+    && snapshot.queue.some((queued) => queued.id === item.id && queued.revision === item.revision);
 }
 
 export function deskCanWork(item: DeskCase, snapshot: DeskSnapshot, now: number) {
@@ -55,37 +62,67 @@ export function deskCanContact(check: ContactCheck, item: DeskCase, snapshot: De
     check.case_id === item.id && check.revision === item.revision && check.reference === item.reference;
 }
 
+export function deskCanPublishQuote(item: DeskCase) {
+  return item.kind === 'negotiate' && item.contacted;
+}
+
 export function deskError(code?: string) {
   if (code === '42501') return 'Your staff access, assignment, or the owner’s permission changed. Refresh the desk.';
   if (code === '40001') return 'This request changed. Review the latest assignment.';
   if (code === '55000') return 'The desk is paused, your shift ended, or assignment capacity was reached.';
   if (code === '22023') return 'Review and correct the structured response before publishing.';
-  return 'Could not confirm this change. Refresh or retry the same action.';
+  if (code === 'PT409') return quoteContactRequired;
+  return 'Could not confirm this change.';
 }
 
 export async function readBillDesk(client: MinteaClient, signal: AbortSignal) {
-  const { data, error } = await client.rpc('assisted_bill_staff_queue').abortSignal(signal);
-  if (error || !data) throw new Error(error?.code === '42501' ? 'Staff access requires a verified authenticator session.' : 'Could not load the service desk.');
+  const { data, error, status } = await client.rpc('assisted_bill_staff_queue').abortSignal(signal);
+  if (error && (error.code === '42501' || status === 401 || status === 403)) {
+    throw new DeskActionRejected('42501', 'Staff access requires a verified authenticator session.');
+  }
+  if (error || !data) throw new Error('Could not load the service desk.');
   return data as DeskSnapshot;
 }
 
-export async function setBillDeskShift(client: MinteaClient, onDuty: boolean) {
-  const { error } = await client.rpc('assisted_bill_staff_shift', { p_on_duty: onDuty });
-  if (error) throw new Error(deskError(error.code));
+export class DeskActionRejected extends Error {
+  readonly code: string;
+
+  constructor(code: string, message: string) {
+    super(message);
+    this.code = code;
+  }
 }
 
-export async function prepareBillDeskContact(client: MinteaClient, item: DeskCase) {
+function deskActionFailure(code: string, message = deskError(code)) {
+  return ['42501', '40001', '55000', '22023', 'PT409'].includes(code)
+    ? new DeskActionRejected(code, message) : new Error(message);
+}
+
+export async function setBillDeskShift(client: MinteaClient, onDuty: boolean, signal: AbortSignal) {
+  const { data, error } = await client.rpc('assisted_bill_staff_shift', { p_on_duty: onDuty }).abortSignal(signal);
+  if (error) throw deskActionFailure(error.code, error.code === '40001' ? 'This sign-in no longer owns the shift. Refresh the desk.' : deskError(error.code));
+  if (onDuty ? (typeof data !== 'string' || !Number.isFinite(Date.parse(data))) : data !== null) throw new Error(deskError());
+}
+
+export async function prepareBillDeskContact(client: MinteaClient, item: DeskCase, signal: AbortSignal) {
   const { data, error } = await client.rpc('assisted_bill_staff_prepare_contact', {
     p_case_id: item.id, p_revision: item.revision, p_reference: item.reference,
-  });
-  if (error || !data) throw new Error(deskError(error?.code));
+  }).abortSignal(signal);
+  const unavailable = 'Could not check contact permission. Check again.';
+  if (error) {
+    const failure = deskActionFailure(error.code);
+    throw failure instanceof DeskActionRejected ? failure : new Error(unavailable);
+  }
+  if (!data) throw new Error(unavailable);
   return data as ContactCheck;
 }
 
-export async function updateBillDeskCase(client: MinteaClient, item: DeskCase, requestId: string, command: DeskAction) {
-  const { error } = await client.rpc('assisted_bill_staff_case', {
+export async function updateBillDeskCase(client: MinteaClient, item: Pick<DeskCase, 'id' | 'revision'>,
+  requestId: string, command: DeskAction, signal: AbortSignal) {
+  const { data, error } = await client.rpc('assisted_bill_staff_case', {
     p_case_id: item.id, p_revision: item.revision, p_request_id: requestId, p_action: command.action,
     p_result: command.result ?? null,
-  });
-  if (error) throw new Error(deskError(error.code));
+  }).abortSignal(signal);
+  if (error) throw deskActionFailure(error.code);
+  if (data !== item.id) throw new Error(deskError());
 }

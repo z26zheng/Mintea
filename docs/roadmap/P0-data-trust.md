@@ -79,6 +79,12 @@ Enrolled Sandbox testers can authorize one fictional report with MFA. Resolved
 test consent expires 30 days after provider cleanup. Older unresolved sessions
 retain the minimum needed for cleanup. Live bureau access remains pending. [Credit center](../CREDIT_CENTER.md)
 
+Each included card has a [payment estimate](../CREDIT_CENTER.md#estimate-a-card-payment).
+Check that a card outside the verified percentage has no estimate using
+its balance. Users can still type their own amounts in Credit center,
+including when private score history fails to load. A direct Credit center
+link returns there after sign-in and drops query data.
+
 The owner can open a manual card to set a positive **Credit limit**, update
 it or clear it with an empty field. The [reviewed edit](../../supabase/migrations/20261221049000_review_manual_card_credit_limits.sql)
 checks the saved revision and currency and can save the balance and limit
@@ -93,7 +99,16 @@ amount, currency and limit. It also leaves activity intact.
 ### During an upgrade
 
 Apply the ordered migrations through backend contract
-`20261225164000`. Check that a [reviewed bill match](P4-recurring-bills.md#confirm-a-posted-payment)
+`20261225171000`. Recheck the savings approval and both account
+verification deadlines after concurrent changes. Verify that a second
+staff session cannot end another session’s shift and that an expired
+assignment cannot publish a quote.
+
+Verify a lost receipt upload reply leaves one attachment
+after a retry. A removed upload must stay removed until the user explicitly
+chooses to save again. [Receipt checks](../ANDROID_RECEIPTS.md)
+
+Check that a [reviewed bill match](P4-recurring-bills.md#confirm-a-posted-payment)
 uses one eligible debit once. Change the charge or share the account from
 a second session. The old review must lose its authority, and the account
 balance and transaction must stay unchanged. For a detected subscription,

@@ -1,6 +1,7 @@
 import type {
   AccountRow,
   AccountType,
+  BankConnection,
   PlaidItemStatus,
 } from '../types/database';
 import type { Cents } from './money';
@@ -13,6 +14,7 @@ import type { Cents } from './money';
 export type AccountWithInstitution = AccountRow & {
   institution: {
     id: string | null;
+    environment?: BankConnection['plaid_environment'];
     name: string | null;
     logo: string | null;
     phoneNumber: string | null;

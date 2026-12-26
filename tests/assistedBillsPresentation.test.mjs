@@ -6,10 +6,21 @@ import * as calendar from '../apps/mintea/lib/creditCheckInCalendar.ts';
 import { deviceLockCoversSession } from '../apps/mintea/lib/deviceLockState.ts';
 import { withQueryDeadline, withRequestDeadline } from '../apps/mintea/lib/requestDeadline.ts';
 import * as concierge from '../packages/core/src/domain/assistedBills.ts';
-import { formatFullDate, isValidIsoDate } from '../packages/core/src/domain/dates.ts';
+import { formatFullDate, isValidIsoDate, tryToIsoDateInTimeZone } from '../packages/core/src/domain/dates.ts';
+import { addBillDays, canRecordBillCancellation } from '../packages/core/src/domain/recurring.ts';
 
 const ui = Object.fromEntries(['Button', 'DecorativeIcon', 'ErrorNotice', 'Field', 'Loading'].map((name) => [name, name]));
 const directory = new URL('../apps/mintea/components/', import.meta.url);
+const assistedBillDb = {};
+const { outputText: assistedBillDbJs } = ts.transpileModule(
+  readFileSync(new URL('../packages/core/src/db/assistedBills.ts', import.meta.url), 'utf8'),
+  { compilerOptions: { module: ts.ModuleKind.CommonJS } },
+);
+new Function('require', 'exports', assistedBillDbJs)((name) => {
+  assert.equal(name, '../domain/assistedBills');
+  return concierge;
+}, assistedBillDb);
+
 const calendarUid = '2996c72c-9e5a-4d18-804f-1640a97876ee';
 const provider = { id: 'home-internet', name: 'Example internet', market: 'Canada', url: 'https://support.example.test/billing', channel: 'support' };
 const time = new Date().toISOString();
@@ -22,10 +33,16 @@ const ready = {
   baseline_monthly_cents: 4500, authorized: true, reference: 'MT-1234', created_at: time, expires_at: '2099-01-01T14:30:00Z',
   result: quote, resolution: null, history: [{ revision: 4, action: 'quote', occurred_at: time }],
 };
+const closedCancellation = {
+  ...ready, id: 'closed-cancellation', kind: 'cancel', status: 'closed', revision: 5, authorized: false,
+  result: { type: 'cancellation_steps', next_step: 'contact_support' },
+  resolution: { action: 'confirmed_cancelled', date: '2026-12-24' },
+  history: [{ revision: 5, action: 'confirmed_cancelled', occurred_at: time }],
+};
 
 function harness(file, { platform = 'web', providers = [provider], cases = [ready], openRequestId = null, detailCase = null,
   resolveOutcome, readRequest, prepareSave, openShare, configured = true, readHistory, historyState = {}, followUpState = {},
-  olderHistoryState = {} } = {}) {
+  olderHistoryState = {}, submitOutcome, readOptions, intakeDeadline, now, timeZone = 'UTC' } = {}) {
   const state = [];
   const refs = [];
   const effects = [];
@@ -51,7 +68,11 @@ function harness(file, { platform = 'web', providers = [provider], cases = [read
   const device = {
     userId: viewer.id, appState: 'active', preference: 'on', locked: false, privacyReady: true, nativeResumeGeneration: 1,
   };
-  const clock = { day: '2026-12-24' };
+  const clock = { day: '2026-12-24', instant: now, timeZone };
+  const DeviceDate = now ? class extends Date {
+    constructor(...args) { super(...(args.length ? args : [clock.instant])); }
+    static now() { return Date.parse(clock.instant); }
+  } : Date;
   const navigation = {
     isFocused: () => viewer.focused,
     addListener(event, listener) {
@@ -66,7 +87,7 @@ function harness(file, { platform = 'web', providers = [provider], cases = [read
   let layoutIndex = 0;
   let callbackIndex = 0;
   let commitEffects = [];
-  const calls = { submits: [], writes: [], reads: [], copies: [], saves: [], links: [], view: [], queryOptions: [], invalidations: [], focus: [] };
+  const calls = { submits: [], writes: [], reads: [], copies: [], saves: [], links: [], view: [], queryOptions: [], invalidations: [], focus: [], uuids: [] };
   const inlineFocus = { request: key => calls.focus.push(key), cancel: () => {}, target: () => undefined };
   const detailCache = new Map();
   const node = (type, props) => ({ type, props });
@@ -139,16 +160,30 @@ function harness(file, { platform = 'web', providers = [provider], cases = [read
         invalidateQueries: (options) => { calls.invalidations.push(options); },
       }),
     },
-    'expo-crypto': { randomUUID: () => file === 'BillFollowUpCalendar' ? calendarUid : 'fixture-request-id' },
+    'expo-crypto': { randomUUID: () => {
+      if (file !== 'AssistedBillIntake') return file === 'BillFollowUpCalendar' ? calendarUid : 'fixture-request-id';
+      const id = calls.uuids.length ? `fixture-request-id-${calls.uuids.length + 1}` : 'fixture-request-id';
+      calls.uuids.push(id);
+      return id;
+    } },
     'expo-router': { useNavigation: () => navigation },
     '@mintea/core': {
       ...concierge,
-      addBillDays: () => '2099-01-01',
+      ...assistedBillDb,
+      addBillDays,
+      canRecordBillCancellation,
       formatExactMoney: (amount) => `$${(amount / 100).toFixed(2)}`,
       formatFullDate,
+      getDeviceTimeZone: () => clock.timeZone,
       isValidIsoDate,
       todayIso: () => clock.day,
-      submitAssistedBill: async (_client, ...args) => { calls.submits.push(args); return 'new-case'; },
+      tryToIsoDateInTimeZone,
+      assistedBillOptions: async (_client, billTarget, signal) => readOptions?.(billTarget, signal) ?? { providers, openRequestId },
+      submitAssistedBill: async (_client, billTarget, selected, id, signal) => {
+        calls.submits.push([billTarget, selected, id]);
+        assert.ok(signal instanceof AbortSignal);
+        return submitOutcome ? submitOutcome(id, signal) : id;
+      },
       resolveAssistedBill: async (_client, ...args) => {
         assert.ok(args.at(-1) instanceof AbortSignal);
         calls.writes.push(args.slice(0, -1));
@@ -171,7 +206,8 @@ function harness(file, { platform = 'web', providers = [provider], cases = [read
     '../lib/deviceLockState': { deviceLockCoversSession },
     '../lib/useInlineFocus': { useInlineFocus: () => inlineFocus, inlineEscape: () => ({}) },
     '../lib/supabase': { isSupabaseConfigured: configured },
-    '../lib/requestDeadline': { withQueryDeadline, withRequestDeadline },
+    '../lib/requestDeadline': { withQueryDeadline, withRequestDeadline: (run, message, time, controller) =>
+      withRequestDeadline(run, message, intakeDeadline ?? time, controller) },
     '../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../lib/copyBillRequest': { copyBillRequest: async (value) => { calls.copies.push(value); } },
     '../lib/saveFile': { canSaveFiles: true, saveTextFile: async (name, contents, mime, current, _verify, handoff) => {
@@ -187,6 +223,8 @@ function harness(file, { platform = 'web', providers = [provider], cases = [read
     './DateInput': { DateInput: 'DateInput' },
     './BillProviderDirectory': { BillProviderDirectory: 'BillProviderDirectory' },
     './BillDateInput': { BillDateInput: 'BillDateInput' },
+    './AssistedBillHistory': { AssistedBillOffer: 'AssistedBillOffer' },
+    './RecurringBills': { BILL_CADENCE_LABELS: { monthly: 'Monthly', quarterly: 'Quarterly', annual: 'Annual' } },
     './budget/BudgetDialog': { BudgetDialog: 'BudgetDialog' },
     './ui': ui,
   };
@@ -194,10 +232,10 @@ function harness(file, { platform = 'web', providers = [provider], cases = [read
     compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
   });
   const exports = {};
-  new Function('require', 'exports', 'setInterval', 'document', outputText)((name) => {
+  new Function('require', 'exports', 'setInterval', 'document', 'Date', outputText)((name) => {
     assert.ok(Object.hasOwn(modules, name), name);
     return modules[name];
-  }, exports, (...args) => setInterval(...args).unref(), browserDocument);
+  }, exports, (...args) => setInterval(...args).unref(), browserDocument, DeviceDate);
 
   function render(component, props) {
     index = 0;
@@ -226,7 +264,8 @@ function harness(file, { platform = 'web', providers = [provider], cases = [read
     };
   }
 
-  return { render, calls, viewer, device, clock, followUp: exports.useAssistedBillFollowUp, blur: () => {
+  return { render, calls, viewer, device, clock, followUp: exports.useAssistedBillFollowUp,
+    canReviewAssistedCancellation: exports.canReviewAssistedCancellation, blur: () => {
     viewer.focused = false;
     blur.forEach(listener => listener());
   }, browserBlur() { browserWindow.dispatchEvent(new Event('blur')); }, changeVisibility(state) {
@@ -236,7 +275,10 @@ function harness(file, { platform = 'web', providers = [provider], cases = [read
     appState.currentState = state;
     device.appState = state;
     appChanges.forEach(listener => listener(state));
-  }, unmount() { [...effects, ...layouts].forEach(effect => effect.clean?.()); } };
+  }, unmount() { [...effects, ...layouts].forEach(effect => effect.clean?.()); }, remount() {
+    [...effects, ...layouts].forEach(effect => effect.clean?.());
+    for (const slots of [state, refs, effects, layouts, callbacks]) slots.length = 0;
+  } };
 }
 
 const target = { billId: 'own-plan', revision: 'current', kind: 'negotiate' };
@@ -331,6 +373,163 @@ test('the Bills cue finds older actionable cases and stops on a repeated cursor'
   cursors.length = 0;
   await assert.rejects(queryFn({ signal: new AbortController().signal }), /Could not check your private bill requests/);
   assert.deepEqual(cursors, [undefined, 'closed-19']);
+});
+
+test('an older provider-confirmed cancellation contributes to the Bills cue only with a verified renewable schedule', async () => {
+  const closed = Array.from({ length: 20 }, (_, index) => ({ ...ready, id: `closed-${index}`, status: 'closed' }));
+  let candidates = [closedCancellation];
+  const fixture = harness('AssistedBillHistory', { readHistory: (cursor) => cursor ? candidates : closed });
+  const current = { scope: 'private-user.home', renewableBillIds: new Set([closedCancellation.bill_id]) };
+  const read = (schedules) => {
+    fixture.followUp(true, schedules);
+    return fixture.calls.queryOptions.at(-1);
+  };
+  const signal = new AbortController().signal;
+  const eligible = read(current);
+  assert.equal(await eligible.queryFn({ signal }), true);
+  const finished = read({ ...current, renewableBillIds: new Set() });
+  const otherHousehold = read({ scope: 'private-user.other', renewableBillIds: new Set() });
+  assert.notDeepEqual(eligible.queryKey, finished.queryKey);
+  assert.notDeepEqual(finished.queryKey, otherHousehold.queryKey);
+  for (const unavailable of [finished, otherHousehold, read(undefined)]) {
+    assert.equal(await unavailable.queryFn({ signal }), false);
+  }
+  for (const item of [
+    { ...closedCancellation, bill_id: null },
+    { ...closedCancellation, status: 'withdrawn' },
+    { ...closedCancellation, status: 'working', authorized: true },
+    { ...closedCancellation, resolution: { ...closedCancellation.resolution, date: '2026-02-30' } },
+    { ...closedCancellation, resolution: { action: 'closed_without_change', date: null } },
+  ]) {
+    candidates = [item];
+    assert.equal(await eligible.queryFn({ signal }), false);
+  }
+});
+
+test('only an active subscription with a verified renewal in the current household can follow a cancellation', () => {
+  const { canReviewAssistedCancellation: canReview } = harness('AssistedBillHistory');
+  const scope = { userId: 'private-user', householdId: 'home' };
+  const plan = { user_id: scope.userId, household_id: scope.householdId, state: 'tracked',
+    cadence: 'monthly', classification: 'subscription', account_id: 'checking', cancellation_effective_date: null };
+  const bill = { plan, accountName: 'Checking', nextTrackedDue: '2026-12-29' };
+  assert.equal(canReview(bill, scope), true);
+  assert.equal(canReview({ ...bill, nextTrackedDue: undefined, scheduledStartBeyondWindow: '2030-12-29' }, scope), true);
+  assert.equal(canReview({ ...bill, nextTrackedDue: undefined }, scope), false);
+  assert.equal(canReview({ ...bill, accountName: '' }, scope), false);
+  for (const changes of [
+    { state: 'hidden' }, { classification: 'bill' }, { cadence: 'once' }, { card_account_id: 'card' },
+    { cancellation_effective_date: '2026-12-24' }, { user_id: 'different-reader' }, { household_id: 'other' },
+  ]) assert.equal(canReview({ ...bill, plan: { ...plan, ...changes } }, scope), false);
+});
+
+test('request history keeps a closed cancellation actionable without recording a schedule outcome', () => {
+  const historyState = { isFetching: false };
+  const fixture = harness('AssistedBillHistory', { cases: [closedCancellation], historyState });
+  const scope = 'private-user.home';
+  let schedules = { scope, renewableBillIds: new Set([closedCancellation.bill_id]) };
+  let refreshes = 0;
+  const render = () => fixture.render('AssistedBillHistory', {
+    initialFollowUp: true, close() {}, titleFor() {}, canReviewSchedule: () => true,
+    reviewSchedule: (item) => fixture.calls.view.push(item),
+    cancellationSchedules: schedules, refreshSchedules: () => refreshes++,
+  });
+  const row = render().get('Pressable', 'button');
+  assert.match(row.accessibilityLabel, /Closed.*Provider cancellation recorded. Review the Mintea schedule./);
+  row.onPress();
+  const request = render();
+  assert.match(request.text, /The provider outcome is recorded. Review the effective date/);
+  assert.match(request.text, /You recorded provider-confirmed cancellation/);
+  assert.equal(request.get('Button', 'I have cancellation confirmation'), undefined);
+  const review = request.get('Button', 'Review Mintea subscription schedule');
+  review.onPress();
+  assert.deepEqual(fixture.calls.view, [closedCancellation]);
+  assert.deepEqual(fixture.calls.writes, []);
+  historyState.isFetching = true;
+  assert.equal(render().get('Button', 'Review Mintea subscription schedule'), undefined);
+  review.onPress();
+  assert.equal(fixture.calls.view.length, 1);
+  historyState.isFetching = false;
+  schedules = undefined;
+  assert.equal(render().get('Button', 'Review Mintea subscription schedule'), undefined);
+  render().get('Button', 'Check tracked schedules').onPress();
+  assert.equal(refreshes, 1);
+  render().get('Button', 'Back to requests needing review').onPress();
+  assert.doesNotMatch(render().text, /No requests currently need review/);
+  schedules = { scope, renewableBillIds: new Set() };
+  assert.match(render().text, /No requests currently need review/);
+  assert.equal(render().get('Pressable', 'button'), undefined);
+});
+
+test('a verified closed negotiation enters accepted-offer review and stops exposing a stale handoff', () => {
+  const historyState = { isFetching: false };
+  const closed = { ...ready, status: 'closed', authorized: false, revision: 5,
+    resolution: { action: 'confirmed_offer', date: '2026-12-24' } };
+  const fixture = harness('AssistedBillHistory', { cases: [closed], historyState });
+  const render = () => fixture.render('AssistedBillHistory', { initialId: closed.id, close() {}, titleFor() {},
+    canReviewSchedule: () => true, reviewSchedule: (item) => fixture.calls.view.push(item) });
+  const review = render().get('Button', 'Review accepted offer');
+  review.onPress();
+  assert.deepEqual(fixture.calls.view, [closed]);
+  historyState.isFetching = true;
+  assert.equal(render().get('Button', 'Review accepted offer'), undefined);
+  review.onPress();
+  assert.equal(fixture.calls.view.length, 1);
+  assert.deepEqual(fixture.calls.writes, []);
+});
+
+test('accepted-offer review separates quote and schedule terms and requires a checked current revision', () => {
+  const fixture = harness('AcceptedBillOfferReview');
+  let edits = 0;
+  let comparisons = 0;
+  const props = { quote, provider: 'Lake Internet', acceptedOn: '2026-12-24', currency: 'USD',
+    plan: { name: 'Internet', currency: 'USD', amount_cents: 12000, cadence: 'quarterly', updated_at: 'reviewed' },
+    nextDue: '2027-01-15', today: '2026-12-26', visible: true, onEdit: () => edits++, onCompare: () => comparisons++, canCompare: true };
+  const render = () => fixture.render('AcceptedBillOfferReview', props);
+  const initial = render();
+  assert.match(initial.text, /Current Mintea schedule.*USD.*Quarterly.*Next scheduled charge.*January 15, 2027/);
+  assert.match(initial.text, /Accepted with\s+Lake Internet\s+on\s+December 24, 2026.*first billing date separately/);
+  assert.match(initial.text, /A schedule repeats one amount.*one-time fees separately/);
+  assert.deepEqual(initial.get('AssistedBillOffer'), { quote, currency: 'USD', baseline: null, today: props.today, accepted: true });
+  assert.equal(initial.get('Button', 'Edit Mintea schedule').disabled, true);
+  initial.get('Button', 'Edit Mintea schedule').onPress();
+  assert.equal(edits, 0);
+  initial.get('Button', 'Compare first-year costs').onPress();
+  assert.equal(comparisons, 1);
+  initial.get('Pressable', 'checkbox').onPress();
+  assert.equal(render().get('Pressable', 'checkbox')['aria-checked'], true);
+  render().get('Button', 'Edit Mintea schedule').onPress();
+  assert.equal(edits, 1);
+  props.plan = { ...props.plan, updated_at: 'new' };
+  assert.equal(render().get('Button', 'Edit Mintea schedule').disabled, true);
+  props.plan = { ...props.plan, currency: 'CAD' };
+  const mismatch = render();
+  assert.match(mismatch.get('ErrorNotice').message, /quote is in USD and the current schedule uses CAD/);
+  assert.equal(mismatch.get('Button', 'Edit Mintea schedule'), undefined);
+  assert.equal(mismatch.get('Button', 'Compare first-year costs'), undefined);
+});
+
+test('the filtered request history finds an older closed cancellation with a current renewal', async () => {
+  const first = Array.from({ length: 20 }, (_, index) => ({ ...ready, id: `closed-${index}`, status: 'closed' }));
+  const historyState = { data: { pages: [first], pageParams: [null] }, hasNextPage: true };
+  const olderHistoryState = {};
+  const cursors = [];
+  const fixture = harness('AssistedBillHistory', { historyState, olderHistoryState, readHistory(cursor, signal) {
+    assert.ok(signal instanceof AbortSignal);
+    cursors.push(cursor);
+    return [closedCancellation];
+  } });
+  const render = () => fixture.render('AssistedBillHistory', {
+    initialFollowUp: true, close() {}, titleFor() {}, canReviewSchedule: () => true, reviewSchedule() {},
+    cancellationSchedules: { scope: 'private-user.home', renewableBillIds: new Set([closedCancellation.bill_id]) },
+  });
+  assert.equal(render().get('Pressable', 'button'), undefined);
+  const lookup = fixture.calls.queryOptions.at(-1);
+  assert.equal(lookup.enabled, true);
+  olderHistoryState.data = await lookup.queryFn({ signal: new AbortController().signal });
+  olderHistoryState.isSuccess = true;
+  render();
+  assert.deepEqual(cursors, [first.at(-1).id]);
+  assert.match(render().get('Pressable', 'button').accessibilityLabel, /Provider cancellation recorded/);
 });
 
 test('follow-up history filters loaded pages in server order and retains the original cursor', () => {
@@ -575,7 +774,7 @@ test('intake requires explicit action-specific consent and keeps the self-servic
   submit.onPress();
   await flush();
   assert.deepEqual(available.calls.submits, [[target, provider, 'fixture-request-id']]);
-  assert.deepEqual(available.calls.view, ['new-case']);
+  assert.deepEqual(available.calls.view, ['fixture-request-id']);
 });
 
 test('review Back targets the provider or request row that opened the detail', () => {
@@ -669,8 +868,8 @@ test('closing a private bill request confirms that no provider outcome was recor
   screen().get('Button', 'Close without a provider outcome').onPress();
   screen().get('Button', 'Confirm close request').onPress();
   await flush();
-  assert.deepEqual(fixture.calls.writes, [[ready, 'fixture-request-id', 'closed_without_change', null]]);
-  assert.deepEqual(fixture.calls.invalidations, [{ queryKey: ['assisted-bill-history', 'private-user', 'follow-up'], exact: true }]);
+  assert.deepEqual(fixture.calls.writes, [[ready, 'fixture-request-id', 'closed_without_change', null, 'UTC']]);
+  assert.deepEqual(fixture.calls.invalidations, [{ queryKey: ['assisted-bill-history', 'private-user', 'follow-up'] }]);
   assert.match(screen().text, /Request closed without recording a provider outcome\./);
   assert.match(screen().text, /Your change is saved/);
   assert.doesNotMatch(screen().text, /permission ends at|Could not confirm/);
@@ -1037,6 +1236,179 @@ test('offer review includes total cost and material terms without accepting or s
   }
 });
 
+function historyScreen(fixture, item) {
+  return () => fixture.render('AssistedBillHistory', {
+    initialId: item.id, close() {}, titleFor() {}, canReviewSchedule: () => false, reviewSchedule() {},
+  });
+}
+
+test('a Pacific cancellation uses the local day and allows the inclusive 730-day range', async () => {
+  const timeZone = 'America/Los_Angeles';
+  const item = { ...ready, kind: 'cancel', result: null, history: [] };
+  for (const date of ['1900-01-01', '2026-12-24', '2028-12-23']) {
+    const fixture = harness('AssistedBillHistory', { cases: [item], now: '2026-12-25T01:30:00Z', timeZone });
+    const screen = historyScreen(fixture, item);
+    screen().get('Button', 'I have cancellation confirmation').onPress();
+    const input = screen().get('BillDateInput');
+    assert.deepEqual([input.value, input.today, input.min, input.max], ['', '2026-12-24', '1900-01-01', '2028-12-23']);
+    assert.match(screen().text, /calendar uses America\/Los Angeles/);
+    for (const invalid of ['1899-12-31', '2028-12-24']) {
+      screen().get('BillDateInput').onChange(invalid);
+      assert.equal(screen().get('Button', 'Record confirmed cancellation').disabled, true);
+    }
+    screen().get('BillDateInput').onChange(date);
+    screen().get('Pressable', 'checkbox').onPress();
+    screen().get('Button', 'Record confirmed cancellation').onPress();
+    await flush();
+    assert.deepEqual(fixture.calls.writes.map(([, , action, value, zone]) => [action, value, zone]),
+      [['confirmed_cancelled', date, timeZone]]);
+    fixture.unmount();
+  }
+});
+
+test('offer acceptance uses local publication, today, and the end of the inclusive UTC expiration day', async () => {
+  for (const { timeZone, now, publication, deadline, today, expected } of [
+    { timeZone: 'America/Los_Angeles', now: '2026-12-25T01:30:00Z', publication: '2026-12-25T00:30:00Z',
+      deadline: '2026-12-25', today: '2026-12-24', expected: '2026-12-24' },
+    { timeZone: 'Asia/Tokyo', now: '2026-12-24T18:00:00Z', publication: '2026-12-24T16:00:00Z',
+      deadline: '2026-12-24', today: '2026-12-25', expected: '2026-12-25' },
+    { timeZone: 'Asia/Tokyo', now: '2026-12-25T18:00:00Z', publication: '2026-12-24T16:00:00Z',
+      deadline: '2026-12-24', today: '2026-12-26', expected: '2026-12-25' },
+  ]) {
+    const item = { ...ready, created_at: publication, result: { ...quote, expires_on: deadline },
+      history: [{ revision: ready.revision, action: 'quote', occurred_at: publication }] };
+    const fixture = harness('AssistedBillHistory', { cases: [item], now, timeZone });
+    const screen = historyScreen(fixture, item);
+    const before = screen();
+    const deadlineLabel = now.slice(0, 10) > deadline ? 'Offer expired' : 'Offer available through';
+    assert.ok(before.text.replace(/\s+/g, ' ').includes(`${deadlineLabel} ${formatFullDate(deadline)} UTC.`));
+    assert.match(before.text, /Request events are dated in UTC/);
+    before.get('Button', 'I accepted with the provider').onPress();
+    const input = screen().get('BillDateInput');
+    assert.deepEqual([input.today, input.min, input.max], [today, expected, expected]);
+    for (const invalid of [addBillDays(expected, -1), addBillDays(expected, 1)]) {
+      screen().get('BillDateInput').onChange(invalid);
+      assert.equal(screen().get('Button', 'Record offer acceptance').disabled, true);
+    }
+    screen().get('BillDateInput').onChange(expected);
+    screen().get('Pressable', 'checkbox').onPress();
+    screen().get('Button', 'Record offer acceptance').onPress();
+    await flush();
+    assert.deepEqual(fixture.calls.writes.map(([, , action, date, zone]) => [action, date, zone]),
+      [['confirmed_offer', expected, timeZone]]);
+    fixture.unmount();
+  }
+});
+
+test('the provider confirmation form stays locked without one verifiable publication', () => {
+  const publication = { revision: ready.revision, action: 'quote', occurred_at: '2026-12-24T17:30:00Z' };
+  for (const history of [[], [publication, publication], [{ ...publication, revision: ready.revision - 1 }],
+    [{ ...publication, occurred_at: '2026-12-23T17:30:00Z' }], [{ ...publication, occurred_at: '2026-02-30T17:30:00Z' }]]) {
+    const item = { ...ready, created_at: '2026-12-24T16:00:00Z', history, result: { ...quote, expires_on: '2026-12-25' } };
+    const fixture = harness('AssistedBillHistory', { cases: [item], now: '2026-12-25T00:30:00Z' });
+    const screen = historyScreen(fixture, item);
+    screen().get('Button', 'I accepted with the provider').onPress();
+    assert.equal(screen().get('BillDateInput').editable, false);
+    assert.equal(screen().get('Button', 'Record offer acceptance').disabled, true);
+    assert.deepEqual(fixture.calls.writes, []);
+    fixture.unmount();
+  }
+});
+
+test('an invalid date never becomes a usable offer, permission, or receipt', () => {
+  const item = { ...ready, created_at: '2026-02-30T17:30:00Z', expires_at: '2099-02-30T17:30:00Z',
+    result: { ...quote, expires_on: '2099-02-30' },
+    history: [{ revision: ready.revision, action: 'quote', occurred_at: '2026-12-22T24:00:00Z' }] };
+  const fixture = harness('AssistedBillHistory', { cases: [item], now: '2026-12-25T00:30:00Z' });
+  const screen = historyScreen(fixture, item);
+  const detail = screen();
+  assert.match(detail.text, /Date unavailable/);
+  assert.match(detail.text, /Offer expiration unavailable/);
+  assert.match(detail.text, /Could not verify when permission ends/);
+  assert.doesNotMatch(detail.text, /Open official provider site/);
+  detail.get('Button', 'I accepted with the provider').onPress();
+  assert.equal(screen().get('BillDateInput').editable, false);
+  assert.equal(screen().get('Button', 'Record offer acceptance').disabled, true);
+  assert.deepEqual(fixture.calls.writes, []);
+  fixture.unmount();
+});
+
+test('a rejected outcome preserves the date, rechecks consent, and locks a stale revision', async () => {
+  for (const code of ['22023', '40001']) {
+    const item = { ...ready, kind: 'cancel', result: null, history: [] };
+    const client = { rpc() { return { data: null, error: { code, message: 'raw server details' } }; } };
+    const fixture = harness('AssistedBillHistory', {
+      cases: [item], now: '2026-12-25T01:30:00Z', timeZone: 'America/Los_Angeles',
+      resolveOutcome: (...args) => assistedBillDb.resolveAssistedBill(client, ...args.slice(0, -1)),
+    });
+    const screen = historyScreen(fixture, item);
+    screen().get('Button', 'I have cancellation confirmation').onPress();
+    screen().get('BillDateInput').onChange('2026-12-24');
+    screen().get('Pressable', 'checkbox').onPress();
+    const save = screen().get('Button', 'Record confirmed cancellation');
+    save.onPress();
+    await flush();
+    const rejected = screen();
+    assert.match(rejected.get('ErrorNotice').message, code === '40001' ? /request changed/ : /date was not saved/);
+    assert.doesNotMatch(rejected.get('ErrorNotice').message, /raw server/);
+    assert.equal(rejected.get('BillDateInput').value, '2026-12-24');
+    assert.equal(rejected.get('Pressable', 'checkbox')['aria-checked'], false);
+    assert.equal(rejected.get('Button', 'Record confirmed cancellation').disabled, true);
+    assert.equal(rejected.get('BillDateInput').editable, code === '22023');
+    save.onPress();
+    rejected.get('BillDateInput').onChange('2026-12-23');
+    if (code === '40001') {
+      assert.equal(screen().get('BillDateInput').value, '2026-12-24');
+      assert.equal(screen().get('Pressable', 'checkbox').disabled, true);
+    } else {
+      assert.equal(screen().get('BillDateInput').value, '2026-12-23');
+      assert.equal(screen().get('ErrorNotice'), undefined);
+      screen().get('Pressable', 'checkbox').onPress();
+      assert.equal(screen().get('Button', 'Record confirmed cancellation').disabled, false);
+    }
+    assert.equal(fixture.calls.writes.length, 1);
+    assert.deepEqual(fixture.calls.reads, []);
+    fixture.unmount();
+  }
+});
+
+test('a device zone change preserves the draft and requires fresh acknowledgment before writing', async () => {
+  const item = { ...ready, kind: 'cancel', result: null, history: [] };
+  const fixture = harness('AssistedBillHistory', {
+    cases: [item], now: '2026-12-25T01:30:00Z', timeZone: 'America/Los_Angeles',
+  });
+  const screen = historyScreen(fixture, item);
+  screen().get('Button', 'I have cancellation confirmation').onPress();
+  screen().get('BillDateInput').onChange('2026-12-24');
+  screen().get('Pressable', 'checkbox').onPress();
+  const prior = screen().get('Button', 'Record confirmed cancellation');
+  assert.equal(prior.disabled, false);
+  fixture.clock.timeZone = 'Asia/Tokyo';
+  prior.onPress();
+  assert.deepEqual(fixture.calls.writes, []);
+  const changed = screen();
+  assert.match(changed.text, /Your device time zone changed/);
+  assert.equal(changed.get('BillDateInput').value, '2026-12-24');
+  assert.equal(changed.get('BillDateInput').today, '2026-12-24');
+  assert.equal(changed.get('Button', 'Record confirmed cancellation').disabled, true);
+  changed.get('Button', 'Review with current time zone').onPress();
+  assert.equal(screen().get('BillDateInput').value, '2026-12-24');
+  assert.equal(screen().get('BillDateInput').today, '2026-12-25');
+  assert.match(screen().text, /calendar uses Asia\/Tokyo/);
+  assert.equal(screen().get('Button', 'Record confirmed cancellation').disabled, true);
+  screen().get('Pressable', 'checkbox').onPress();
+  const captured = screen().get('Button', 'Record confirmed cancellation');
+  screen().get('BillDateInput').onChange('2026-12-25');
+  captured.onPress();
+  assert.deepEqual(fixture.calls.writes, []);
+  screen().get('Pressable', 'checkbox').onPress();
+  screen().get('Button', 'Record confirmed cancellation').onPress();
+  await flush();
+  assert.deepEqual(fixture.calls.writes.map(([, , action, date, zone]) => [action, date, zone]),
+    [['confirmed_cancelled', '2026-12-25', 'Asia/Tokyo']]);
+  fixture.unmount();
+});
+
 const resolutionCases = [
   ['confirmed_cancelled', 'cancel', 'I have cancellation confirmation', 'Record confirmed cancellation', time.slice(0, 10), 'Request outcome recorded.'],
   ['confirmed_offer', 'negotiate', 'I accepted with the provider', 'Record offer acceptance', time.slice(0, 10), 'Request outcome recorded.'],
@@ -1179,4 +1551,288 @@ test('an expired cached case preserves the historical offer and disables its sco
   assert.match(item.text, /Concierge permission has ended/);
   assert.match(item.text, /Provider offer/);
   assert.equal(item.get('Pressable', 'link'), undefined);
+});
+
+function renderIntake(fixture, overrides = {}) {
+  return fixture.render('AssistedBillIntake', {
+    target, name: 'Private bill', currency: 'CAD', current: true,
+    close() {}, history: (id) => fixture.calls.view.push(id), ...overrides,
+  });
+}
+
+function authorizeIntake(screen) {
+  screen().get('Button', 'Example internet · Canada').onPress();
+  screen().get('Pressable', 'checkbox').onPress();
+}
+
+function submittedCase(id) {
+  return { ...ready, bill_id: target.billId, id };
+}
+
+test('the case RPCs attach the abort signal and require the exact case ID in replies', async () => {
+  const caseId = 'fixture-request-id';
+  const signal = new AbortController().signal;
+  const calls = [];
+  let reply = { data: caseId, error: null };
+  const client = { rpc(name, input) {
+    calls.push({ name, input });
+    return { abortSignal(observed) { assert.equal(observed, signal); return Promise.resolve(reply); } };
+  } };
+  const submit = () => assistedBillDb.submitAssistedBill(client, target, provider, caseId, signal);
+  const read = () => assistedBillDb.assistedBillRequestDetail(client, caseId, signal);
+  assert.equal(await submit(), caseId);
+  assert.deepEqual(calls[0], { name: 'assisted_bill_submit', input: {
+    p_case_id: caseId, p_bill_id: target.billId, p_plan_revision: target.revision, p_kind: target.kind,
+    p_provider: provider, p_consent_version: concierge.ASSISTED_BILL_CONSENT_VERSION,
+  } });
+  reply = { data: 'different-case', error: null };
+  await assert.rejects(submit(), { message: 'Could not confirm your request.' });
+  reply = { data: null, error: { code: '40001' } };
+  await assert.rejects(submit(), assistedBillDb.AssistedBillSubmissionRejected);
+  reply = { data: submittedCase(caseId), error: null };
+  assert.equal(await read(), reply.data);
+  assert.deepEqual(calls.at(-1), { name: 'assisted_bill_request', input: { p_case_id: caseId } });
+  for (const [action, date, zone] of [
+    ['confirmed_cancelled', '2026-12-24', 'America/Los_Angeles'],
+    ['withdrawn', null, 'UTC'],
+  ]) {
+    reply = { data: caseId, error: null };
+    assert.equal(await assistedBillDb.resolveAssistedBill(client, { id: caseId, revision: 4 }, 'request-key', action, date, zone, signal), caseId);
+    assert.deepEqual(calls.at(-1), { name: 'assisted_bill_resolve_local', input: {
+      p_case_id: caseId, p_revision: 4, p_request_id: 'request-key', p_action: action,
+      p_confirmation_date: date, p_time_zone: zone,
+    } });
+  }
+  reply = { data: null, error: null };
+  assert.equal(await read(), null);
+  for (const unexpected of [undefined, submittedCase('different-case')]) {
+    reply = { data: unexpected, error: null };
+    await assert.rejects(read(), { message: 'Could not load this private request.' });
+  }
+});
+
+test('a stalled send releases the dialog and can recover its exact case after reopening', async () => {
+  const expired = Promise.withResolvers();
+  const lostReply = Promise.withResolvers();
+  const fixture = harness('AssistedBillIntake', {
+    intakeDeadline: 15,
+    submitOutcome: (_id, signal) => {
+      signal.addEventListener('abort', expired.resolve, { once: true });
+      return lostReply.promise;
+    },
+    readRequest: (id, signal) => {
+      assert.ok(signal instanceof AbortSignal);
+      return submittedCase(id);
+    },
+  });
+  let closed = 0;
+  const screen = () => renderIntake(fixture, { backLabel: 'Back to bill', close: () => { closed++; } });
+  authorizeIntake(screen);
+  const send = screen().get('Button', 'Send private request');
+  send.onPress();
+  send.onPress();
+  assert.equal(screen().get('Button', 'Send private request').loading, true);
+  await expired.promise;
+  await flush();
+  assert.match(screen().get('ErrorNotice').message, /Could not confirm whether your request was sent/);
+  assert.equal(screen().get('Button', 'Back to providers').disabled, false);
+  assert.ok(screen().get('Button', 'View my bill requests'));
+  screen().get('Button', 'Back to bill').onPress();
+  assert.equal(closed, 1);
+  fixture.remount();
+
+  assert.ok(screen().get('Button', 'Check request status'));
+  screen().get('Button', 'View my bill requests').onPress();
+  assert.deepEqual(fixture.calls.view, [undefined]);
+  screen().get('Button', 'Check request status').onPress();
+  await flush();
+  lostReply.resolve('fixture-request-id');
+  await flush();
+  assert.deepEqual(fixture.calls.view, [undefined, 'fixture-request-id']);
+  assert.deepEqual(fixture.calls.reads, ['fixture-request-id']);
+  assert.deepEqual(fixture.calls.submits, [[target, provider, 'fixture-request-id']]);
+  assert.deepEqual(fixture.calls.uuids, ['fixture-request-id']);
+});
+
+test('retry requires an exact successful absent read and reads again before repeating the same write', async () => {
+  const steps = [];
+  const fixture = harness('AssistedBillIntake', {
+    submitOutcome: (id) => {
+      steps.push('write');
+      if (steps.length === 1) throw new Error('Connection lost');
+      return id;
+    },
+    readRequest: (id) => {
+      steps.push('detail');
+      if (steps.length === 2 || steps.length === 5) throw new Error('Read failed');
+      return steps.length === 3 ? submittedCase('different-case') : null;
+    },
+    readOptions: (billTarget, signal) => {
+      assert.deepEqual(billTarget, target);
+      assert.ok(signal instanceof AbortSignal);
+      steps.push('availability');
+      return { providers: [provider], openRequestId: null };
+    },
+  });
+  const screen = () => renderIntake(fixture);
+  const check = async () => {
+    screen().get('Button', 'Check request status').onPress();
+    await flush();
+  };
+  authorizeIntake(screen);
+  screen().get('Button', 'Send private request').onPress();
+  await flush();
+  for (let failure = 0; failure < 2; failure++) {
+    await check();
+    assert.match(screen().get('ErrorNotice').message, /Could not verify this request/);
+    assert.equal(screen().get('Button', 'Retry same request'), undefined);
+    assert.deepEqual(fixture.calls.view, []);
+  }
+  await check();
+  assert.match(screen().text, /No request confirmation appeared/);
+  screen().get('Button', 'Retry same request').onPress();
+  await flush();
+  assert.match(screen().get('ErrorNotice').message, /Could not verify this request/);
+  assert.equal(fixture.calls.submits.length, 1);
+
+  await check();
+  screen().get('Button', 'Retry same request').onPress();
+  await flush();
+  assert.deepEqual(steps, ['write', 'detail', 'detail', 'detail', 'detail', 'detail', 'detail', 'availability', 'write']);
+  assert.deepEqual(fixture.calls.submits, [[target, provider, 'fixture-request-id'], [target, provider, 'fixture-request-id']]);
+  assert.deepEqual(fixture.calls.view, ['fixture-request-id']);
+});
+
+test('a replacement provider or stale schedule blocks retry while the owner can still check or withdraw', async () => {
+  const fixture = harness('AssistedBillIntake', {
+    submitOutcome: () => { throw new Error('Connection lost'); },
+    readRequest: () => null,
+    readOptions: () => ({ providers: [{ ...provider, url: 'https://example.test/new-support' }], openRequestId: null }),
+  });
+  const screen = (overrides) => renderIntake(fixture, overrides);
+  authorizeIntake(screen);
+  screen().get('Button', 'Send private request').onPress();
+  await flush();
+  screen().get('Button', 'Check request status').onPress();
+  await flush();
+  assert.equal(screen({ current: false }).get('Button', 'Retry same request').disabled, true);
+  screen({ current: false }).get('Button', 'Retry same request').onPress();
+  assert.equal(fixture.calls.reads.length, 1);
+  screen().get('Button', 'Retry same request').onPress();
+  await flush();
+  assert.match(screen().get('ErrorNotice').message, /provider or schedule changed/);
+  assert.equal(screen().get('Button', 'Retry same request'), undefined);
+  assert.equal(fixture.calls.submits.length, 1);
+  screen().get('Button', 'View my bill requests').onPress();
+  assert.deepEqual(fixture.calls.view, [undefined]);
+});
+
+for (const originalWon of [false, true]) {
+  test(`an obsolete provider needs fresh consent on the same request ID${originalWon ? ' when the first write wins the race' : ''}`, async () => {
+    const updated = { ...provider, url: 'https://support.example.test/new-billing' };
+    const available = [provider];
+    const label = `${provider.name} · ${provider.market}`;
+    let writes = 0;
+    let saved = null;
+    const fixture = harness('AssistedBillIntake', {
+      providers: available,
+      readRequest: () => saved,
+      submitOutcome: (id) => {
+        writes++;
+        if (writes === 1) throw new Error('Connection lost');
+        if (originalWon) {
+          saved = submittedCase(id);
+          throw new Error('This request ID was already used.');
+        }
+        return id;
+      },
+    });
+    const screen = () => renderIntake(fixture);
+    authorizeIntake(screen);
+    screen().get('Button', 'Send private request').onPress();
+    await flush();
+
+    available.splice(0, 1, updated);
+    screen().get('Button', 'Back to providers').onPress();
+    assert.equal(screen().get('Button', label).disabled, true);
+    screen().get('Button', 'Check request status').onPress();
+    await flush();
+    assert.equal(screen().get('Button', label).disabled, false);
+    screen().get('Button', label).onPress();
+    assert.equal(screen().get('Pressable', 'checkbox').accessibilityState.checked, false);
+    const replacement = () => screen().get('Button', 'Send with this provider');
+    assert.equal(replacement().disabled, true);
+    replacement().onPress();
+    assert.equal(writes, 1);
+    screen().get('Pressable', 'checkbox').onPress();
+    assert.equal(replacement().disabled, false);
+    replacement().onPress();
+    await flush();
+
+    if (originalWon) {
+      assert.deepEqual(fixture.calls.view, []);
+      screen().get('Button', 'Check request status').onPress();
+      await flush();
+    }
+    const caseId = 'fixture-request-id';
+    assert.deepEqual(fixture.calls.submits, [[target, provider, caseId], [target, updated, caseId]]);
+    assert.deepEqual(fixture.calls.uuids, [caseId]);
+    assert.deepEqual(fixture.calls.reads, originalWon ? [caseId, caseId, caseId] : [caseId, caseId]);
+    assert.deepEqual(fixture.calls.view, [caseId]);
+  });
+}
+
+test('a late absent read after the retry deadline cannot start a new write', async () => {
+  const expired = Promise.withResolvers();
+  const stalled = Promise.withResolvers();
+  const fixture = harness('AssistedBillIntake', {
+    intakeDeadline: 15,
+    submitOutcome: () => { throw new Error('Connection lost'); },
+    readRequest: (_id, signal) => {
+      if (fixture.calls.reads.length === 1) return null;
+      signal.addEventListener('abort', expired.resolve, { once: true });
+      return stalled.promise;
+    },
+    readOptions: () => { assert.fail('A late read must not start another request'); },
+  });
+  const screen = () => renderIntake(fixture);
+  authorizeIntake(screen);
+  screen().get('Button', 'Send private request').onPress();
+  await flush();
+  screen().get('Button', 'Check request status').onPress();
+  await flush();
+  screen().get('Button', 'Retry same request').onPress();
+  await expired.promise;
+  await flush();
+  assert.match(screen().get('ErrorNotice').message, /Could not verify this request/);
+  stalled.resolve(null);
+  await flush();
+  assert.equal(fixture.calls.submits.length, 1);
+  assert.deepEqual(fixture.calls.view, []);
+  assert.equal(screen().get('Button', 'Check request status').disabled, false);
+});
+
+test('a late send acknowledgement never opens a case after leaving its target or losing verification', async () => {
+  for (const changed of ['target', 'login', 'verification', 'unreported exit']) {
+    const response = Promise.withResolvers();
+    const fixture = harness('AssistedBillIntake', { submitOutcome: () => response.promise });
+    const screen = (overrides) => renderIntake(fixture, overrides);
+    authorizeIntake(screen);
+    screen().get('Button', 'Send private request').onPress();
+    if (changed === 'target') {
+      assert.equal(screen({ target: { ...target, revision: 'updated' } }).get('Button', 'Check request status'), undefined);
+    } else if (changed === 'login') {
+      fixture.viewer.scope = {};
+      assert.equal(screen().get('Button', 'Check request status'), undefined);
+    } else if (changed === 'verification') {
+      fixture.viewer.mfaStatus = 'checking';
+      assert.equal(screen().get('Button', 'Send private request'), undefined);
+    } else {
+      fixture.viewer.current = false;
+    }
+    response.resolve('fixture-request-id');
+    await flush();
+    assert.deepEqual(fixture.calls.view, [], changed);
+    assert.equal(fixture.calls.submits.length, 1, changed);
+  }
 });

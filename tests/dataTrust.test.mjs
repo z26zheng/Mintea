@@ -34,6 +34,7 @@ const linkedAccount = (overrides = {}) => ({
   updated_at: '2026-07-01T00:00:00.000Z',
   institution: {
     id: 'ins_1',
+    environment: 'production',
     name: 'Example Bank',
     logo: null,
     phoneNumber: '+14155550100',
@@ -176,4 +177,20 @@ test('uses exact normalized institution name only when a provider id is absent',
     1,
   );
   assert.equal(findDuplicateAccountCandidates([first, partialName]).length, 0);
+});
+
+test('duplicate suggestions require the same recognized environment on both Items', () => {
+  const first = linkedAccount({ owner_user_id: 'owner' });
+  const second = linkedAccount({ id: 'account-b', plaid_item_id: 'item-b', owner_user_id: 'owner' });
+  const inEnvironment = (account, environment) => ({ ...account, institution: { ...account.institution, environment } });
+
+  for (const environment of ['sandbox', 'production']) {
+    assert.equal(findOwnedDuplicateAccountCandidates([inEnvironment(first, environment), inEnvironment(second, environment)], 'owner').length, 1);
+  }
+  for (const environment of ['sandbox', null, undefined, 'unknown']) {
+    assert.deepEqual(findOwnedDuplicateAccountCandidates([first, inEnvironment(second, environment)], 'owner'), []);
+  }
+  for (const environment of [null, undefined, 'unknown']) {
+    assert.deepEqual(findOwnedDuplicateAccountCandidates([inEnvironment(first, environment), inEnvironment(second, environment)], 'owner'), []);
+  }
 });

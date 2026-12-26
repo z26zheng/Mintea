@@ -31,6 +31,28 @@ test('help finds common tasks, including privacy questions, using only published
   assert.equal(guideResults('privacy', '  '), guides.privacy);
 });
 
+test('Wallet statement help explains Apple Card file review and where payments belong', () => {
+  for (const query of ['Apple Card', 'Wallet monthly statement']) {
+    assert.equal(guideResults('help', query)[0]?.id, 'import', query);
+    for (const native of [false, true]) {
+      assert.equal(searchWorkspaceCommands(query, native)[0]?.href, '/import', query);
+      assert.equal(searchSettings(query, native)[0]?.path, '/import', query);
+    }
+  }
+  const details = guideTopic('help', 'import').paragraphs.join(' ');
+  assert.match(details, /Card Balance.*Export Transactions.*USD credit card you own.*Purchased By.*each month/);
+  assert.match(details, /payments count as transfers.*link each card payment.*Refunds and credits reduce spending.*does not update your balance/);
+});
+
+test('duplicate card payment help explains the review and reversible hide', () => {
+  for (const query of ['pending refund', 'refund pending']) assert.equal(guideResults('help', query)[0].id, 'totals');
+  for (const query of ['duplicate card payment', 'duplicate refund', 'bank posted twice']) {
+    assert.equal(guideResults('help', query)[0].id, 'import');
+  }
+  const guide = guideResults('help', 'duplicate card payment')[0];
+  assert.match(guide.paragraphs.join(' '), /Review overlaps.*refunds and card payments.*bank entry stays visible.*undo a hide/);
+});
+
 test('interrupted bank help points to the saved connections and distinguishes importing a statement', () => {
   const topic = guideTopic('help', 'bank-return');
   for (const query of ['bank connection interrupted', 'expired bank sign in', 'different bank', 'lost bank connection',
@@ -98,6 +120,23 @@ test('Help explains how to end both the other sessions and the current sign-in',
   assert.match(help, /Sign out here too after Mintea confirms the other-device sign-out.*opens the usual sign-out review for this device.*Check your email and confirm/);
   assert.match(help, /Other sessions cannot renew.*current access expires/);
   assert.equal(result.command, 'other-sessions');
+});
+
+test('sign-in recovery guidance names both Google recovery controls and keeps the existing account', () => {
+  const signIn = guideTopic('help', 'sign-in');
+  for (const query of ['Continue with Google', 'Previously used Google?', 'Used Google on the web?']) {
+    assert.equal(guideResults('help', query)[0], signIn, query);
+  }
+  const help = signIn.paragraphs.join(' ');
+  const deletion = deletionSections.find(({ title }) => title === 'If you can’t sign in or finish').paragraphs.join(' ');
+  for (const copy of [help, deletion]) {
+    assert.match(copy, /If you use a Mintea password, choose Forgot your password\?/);
+    assert.match(copy, /Continue with Google or Sign in with Apple when available, then select the same account/);
+    assert.match(copy, /If Continue with Google is unavailable, choose Previously used Google\? on the web or Used Google on the web\? in the iOS or Android app/);
+    assert.match(copy, /Enter the verified email address you used with Google and choose Send reset link.*newest link in the browser or on the device that requested it.*Mintea password for your existing account/);
+    assert.match(copy, /If you enabled two-factor sign-in, use an enrolled authenticator/);
+  }
+  assert.match(guideTopic('help', 'session').paragraphs.join(' '), /When you see Choose a Google account, use it to select the other account/);
 });
 
 test('Help finds balance privacy and opens the existing Overview control', () => {
@@ -238,7 +277,8 @@ test('saved receipts can be scanned again without confusing a split with an uplo
   assert.equal(guideResults('help', 'scan saved receipt')[0]?.id, 'receipt-prices');
   const help = guideTopic('help', 'receipt-prices').paragraphs.join(' ');
   assert.match(help, /open a saved JPEG or PNG.*Read item prices on this device/);
-  assert.match(help, /Review allocation.*one category.*Details.*Save split.*Save receipt/);
+  assert.match(help, /Show more prices.*Save receipt during review.*without saving clears the selection/);
+  assert.match(help, /Review allocation.*one category.*Details.*Save split/);
   assert.match(guideTopic('privacy', 'receipt-storage').paragraphs.join(' '), /downloads a copy after an access check.*does not upload another copy/);
 });
 

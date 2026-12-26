@@ -34,6 +34,12 @@ binding for a different account requires a new authorization. Changes to the
 goal's account link pause the schedule. If the review expires, return to the
 editable draft and review it again before authorizing.
 
+Activation rechecks the review deadline and both account verifications
+after waiting for any concurrent changes. If a deadline passes during the
+wait, Mintea creates no schedule or activation event. Renew any expired
+account verification and start a fresh review. A previously successful
+activation still returns its original receipt when retried.
+
 A schedule request stops waiting after 15 seconds. If activation, pause,
 resume or revocation is unconfirmed, choose **Check current schedule**.
 Review the result before taking another action. A timeout does not cancel
@@ -196,6 +202,12 @@ continue through reconciliation. It requires the current attestation UUID.
 Use `savings_operator review` to list the oldest outstanding Sandbox outcomes
 and cases requiring operator review. The list includes the opaque occurrence ID,
 which is also the Dwolla correlation key, scheduled date, and next check.
+Cases requiring review appear first. Within each group the oldest authorizations
+appear first. The command reads 50 cases per request and checks that every page
+comes from the same queue state. On success it prints the complete JSON array.
+Use the array length for the total. If the queue changes or a page fails, the
+command exits 1 with an incomplete-queue message and no partial list. Run
+`review` again to start over. A successful list describes one point in time.
 Recent or temporary provider delays can resolve through normal worker ticks.
 
 If the provider confirms the definitive disposition, retain the provider's

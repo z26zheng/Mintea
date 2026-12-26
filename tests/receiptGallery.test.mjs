@@ -2,9 +2,11 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
+import { FunctionsFetchError, FunctionsHttpError } from '@supabase/supabase-js';
 import { formKeyboardDismissMode } from '../apps/mintea/lib/formKeyboard.ts';
-import { withQueryDeadline } from '../apps/mintea/lib/requestDeadline.ts';
+import { withQueryDeadline, withRequestDeadline } from '../apps/mintea/lib/requestDeadline.ts';
 import { ReceiptCameraPermissionError } from '../apps/mintea/lib/receiptCameraAccess.ts';
+import { EdgeFunctionResponseError, invokeFunction } from '../packages/core/src/db/client.ts';
 import * as receiptCalculations from '../packages/core/src/domain/splits.ts';
 
 function loadComponent(name, modules, exportName = name) {
@@ -48,12 +50,15 @@ function entryControl(elements) {
 }
 
 function gallery({ initiallyAdding = false, read, chooseFile, prepare = async () => ({}), download, remove, list,
-  ownsReceipt = true, platform = 'ios', items = [], openSettings = async () => {}, protection } = {}) {
+  ownsReceipt = true, platform = 'ios', items = [], openSettings = async () => {}, protection, uploadFile } = {}) {
   const state = [];
   const mutations = [];
   const calls = [];
   const pending = new Map();
+  const mutationErrors = new Map();
+  const mutationVariables = new Map();
   const requests = [];
+  const uploadRequests = [];
   const refreshes = [];
   const removalReads = [];
   const bytes = new Uint8Array([1, 2, 3]).buffer;
@@ -70,6 +75,7 @@ function gallery({ initiallyAdding = false, read, chooseFile, prepare = async ()
   let closed = 0;
   let sessionScope = {};
   let transactionId = 'fixture';
+  let uploadIds = 0;
   let index;
   let effects;
   const listeners = new Set();
@@ -126,7 +132,7 @@ function gallery({ initiallyAdding = false, read, chooseFile, prepare = async ()
       Image: 'Image', Platform: { OS: platform }, Text: 'Text', View: 'View' },
     '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Icon' },
     'expo-router': { useNavigation: () => navigation, useIsFocused: () => focused },
-    'expo-crypto': { randomUUID: () => 'synthetic-request' },
+    'expo-crypto': { randomUUID: () => ++uploadIds === 1 ? 'synthetic-request' : `synthetic-request-${uploadIds}` },
     '@tanstack/react-query': {
       onlineManager: { isOnline: () => online, subscribe: () => () => {} },
       useQuery: () => query,
@@ -141,17 +147,41 @@ function gallery({ initiallyAdding = false, read, chooseFile, prepare = async ()
         const run = async (value) => {
           const action = { value };
           pending.set(slot, action);
-          try { return await options.mutationFn(value); }
-          finally { if (pending.get(slot) === action) pending.delete(slot); }
+          mutationVariables.set(slot, value);
+          let result;
+          let failure = null;
+          try {
+            result = await options.mutationFn(value);
+            options.onSuccess?.(result, value);
+            return result;
+          } catch (error) {
+            failure = error;
+            throw error;
+          } finally {
+            options.onSettled?.(result, failure, value);
+            if (pending.get(slot) === action) pending.delete(slot);
+          }
         };
-        return { isPending: pending.has(slot), variables: pending.get(slot)?.value, reset: () => pending.delete(slot),
+        return { isPending: pending.has(slot), variables: mutationVariables.get(slot), error: mutationErrors.get(slot),
+          reset: () => { pending.delete(slot); mutationErrors.delete(slot); mutationVariables.delete(slot); },
           mutate: (value) => { void run(value).catch(() => {}); },
-          mutateAsync(value) { calls.push(value); return run(value); } };
+          mutateAsync(value) {
+            calls.push(value);
+            return run(value).catch((error) => {
+              if (mutationVariables.get(slot) === value) mutationErrors.set(slot, error);
+              throw error;
+            });
+          } };
       },
     },
     '@mintea/core': {
+      EdgeFunctionResponseError,
       receiptFileTypes: { 'image/jpeg': { label: 'JPEG' }, 'image/png': { label: 'PNG' }, 'application/pdf': { label: 'PDF' } },
-      uploadGalleryReceipt: async (...args) => { calls.push(args.slice(1)); },
+      uploadGalleryReceipt: async (_client, transaction, request, file, contentType, signal) => {
+        calls.push([transaction, request, file, contentType]);
+        uploadRequests.push(signal);
+        return uploadFile?.();
+      },
       downloadTransactionReceipt: (_client, id, signal) => {
         calls.push(['download', id]);
         requests.push(signal);
@@ -168,12 +198,15 @@ function gallery({ initiallyAdding = false, read, chooseFile, prepare = async ()
       const expected = sessionScope;
       return { client, session: { user: { id: 'reader' } }, sessionScope, isCurrentSession: () => expected === sessionScope };
     } },
-    '../lib/requestDeadline': { withQueryDeadline },
+    '../lib/requestDeadline': { withQueryDeadline, withRequestDeadline },
     '../lib/deviceLock': { ProtectOlderAndroid: 'ProtectOlderAndroid' },
     '../lib/accountAccessBoundary': { useAccountAccess: () => ({ ...access, monitor }) },
     '../lib/receiptFile': { canCaptureReceipt: true, pickReceiptFile: chooseFile ?? (async () => chosen), prepareReceiptView: prepare,
       saveReceiptFile: async (name, _file, type, isCurrent) => { if (isCurrent()) calls.push(['save', name, type]); } },
-    '../lib/receiptScan': { canReadReceiptImage: () => true, receiptTextReader: { available: Boolean(read), read } },
+    '../lib/receiptScan': {
+      canReadReceiptImage: ({ contentType }) => contentType === 'image/jpeg' || contentType === 'image/png',
+      receiptTextReader: { available: Boolean(read), read },
+    },
     '../lib/receiptCameraAccess': { ReceiptCameraPermissionError },
     '../lib/theme': { useTheme: () => ({ colors: {} }) },
     './LedgerActionDialog': { LedgerActionDialog: 'LedgerActionDialog' },
@@ -186,7 +219,7 @@ function gallery({ initiallyAdding = false, read, chooseFile, prepare = async ()
   const TransactionReceipt = (props) => renderReceipt({ ...props, transactionId });
 
   return {
-    mutations, calls, requests, refreshes, removalReads, chosen, access,
+    mutations, calls, requests, uploadRequests, refreshes, removalReads, chosen, access,
     get closed() { return closed; },
     replaceSession() { sessionScope = {}; },
     replaceTransaction() { transactionId = 'other-transaction'; },
@@ -204,15 +237,17 @@ function gallery({ initiallyAdding = false, read, chooseFile, prepare = async ()
         delete state[slot];
       }
     },
-    render(scanTarget) {
+    render(scanTarget, scanCategoryStatus) {
       index = 0;
       effects = [];
       mutations.length = 0;
-      const scene = TransactionReceipt({ initiallyAdding, transactionId: 'fixture', scanTarget, onClose: () => { closed++; } });
+      const scene = TransactionReceipt({ initiallyAdding, transactionId: 'fixture', scanTarget, scanCategoryStatus, onClose: () => { closed++; } });
       const dialog = !protection || protection.ready ? scene.props.children : scene.props.fallback(protection.retry);
       const elements = renderedElements(dialog);
       const preview = elements.find(({ type }) => type.name === 'Preview');
       if (preview) elements.push(...renderedElements(preview.type(preview.props)));
+      const review = elements.find(({ type }) => type === 'ReceiptPasteReview');
+      if (review) elements.push(...renderedElements(review.props.attachmentAction));
       effects.forEach((effect) => effect());
       const get = (type, label, occurrence = 0) => elements.filter((element) => element.type === type &&
         (label === undefined || element.props.label === label))[occurrence]?.props;
@@ -985,6 +1020,32 @@ test('saved image recognition errors keep the preview available to retry', async
   assert.deepEqual(view.calls, [['download', savedReceipt.id]]);
 });
 
+test('a category check can retry for a staged or saved image without choosing it again', async () => {
+  const target = { ...purchase, onApply: () => {} };
+  const image = { file: new ArrayBuffer(5), contentType: 'image/jpeg' };
+  const local = gallery({ platform: 'android', initiallyAdding: true, read: async () => teaScan });
+  local.connect();
+  await local.render()('Button', 'Choose a photo').onPress();
+  const saved = gallery({ platform: 'android', items: [savedReceipt],
+    prepare: async () => ({ loadScanImage: async () => image }), read: async () => teaScan });
+  await openSavedPreview(saved, undefined);
+  for (const view of [local, saved]) {
+    let retries = 0;
+    const issue = { message: 'Could not check categories for receipt items.', onRetry: () => { retries++; } };
+    const paused = view.render(undefined, issue);
+    assert.equal(paused('Button', 'Read item prices on this device'), undefined);
+    paused('ErrorNotice').onRetry();
+    assert.equal(retries, 1);
+    const ready = view.render(target);
+    assert.equal(ready('ErrorNotice'), undefined);
+    ready('Button', 'Read item prices on this device').onPress();
+    await flush();
+    assert.equal(view.render(target)('ReceiptPasteReview').initialScannedText, teaScan.text);
+  }
+  assert.deepEqual(local.calls, []);
+  assert.deepEqual(saved.calls, [['download', savedReceipt.id]]);
+});
+
 test('a saved receipt removed during recognition cannot open item review', async () => {
   const target = { ...purchase, onApply: () => assert.fail('removed receipt applied') };
   const items = [savedReceipt];
@@ -1127,7 +1188,10 @@ test('reading prices is an explicit offline action and only the reviewed draft i
   assert.equal(view.render()('Button', 'Read item prices on this device'), undefined);
   view.render(target)('Button', 'Read item prices on this device').onPress();
   await Promise.resolve();
-  const review = view.render(target)('ReceiptPasteReview');
+  const reviewing = view.render(target);
+  assert.equal(reviewing('Button', 'Save receipt').disabled, true);
+  assert.match(reviewing('Text').children, /Adding items clears the selected file/);
+  const review = reviewing('ReceiptPasteReview');
   assert.equal(review.initialScannedText, 'Tea 8.00');
   assert.equal(review.sourcePicture, sourcePicture);
   assert.equal(reads[0].file, view.chosen.file);
@@ -1137,6 +1201,316 @@ test('reading prices is an explicit offline action and only the reviewed draft i
   assert.deepEqual(applied, [edits]);
   assert.deepEqual(view.calls, []);
   assert.equal(view.render(target)('ReceiptPasteReview'), undefined);
+});
+
+function failedReceiptUpload(error) {
+  return invokeFunction({ functions: { invoke: async () => ({ data: null, error }) } }, 'transaction-receipt');
+}
+
+test('saving and retrying the selected file are explicit and keep the current OCR review', async () => {
+  const saving = Promise.withResolvers();
+  const applied = [];
+  let attempts = 0;
+  const target = { ...purchase, onApply: (items) => applied.push(items) };
+  const view = gallery({ platform: 'android', initiallyAdding: true, read: async () => teaScan, uploadFile: async () => {
+    if (attempts++ === 0) return failedReceiptUpload(new FunctionsHttpError(Response.json({}, { status: 500 })));
+    return saving.promise;
+  } });
+  view.connect();
+  await view.render(target)('Button', 'Choose a photo').onPress();
+  view.render(target)('Button', 'Read item prices on this device').onPress();
+  await flush();
+  const reviewing = view.render(target);
+  const edited = [{ name: 'Iced tea', price: '7.25' }];
+  assert.deepEqual(view.calls, []);
+  const save = reviewing('Button', 'Save receipt');
+  assert.equal(save.disabled, false);
+  save.onPress();
+  save.onPress();
+  reviewing('ReceiptPasteReview').onApply(edited);
+  assert.deepEqual(applied, []);
+  await flush();
+  const failed = view.render(target);
+  assert.equal(failed('ErrorNotice').message,
+    'We couldn’t confirm the upload. Choose Save receipt to try again. Your selected file and item edits are still here.');
+  assert.equal(failed('ReceiptPasteReview').initialScannedText, teaScan.text);
+  const retry = failed('Button', 'Save receipt');
+  assert.equal(retry.disabled, false);
+  retry.onPress();
+
+  const uploading = view.render(target);
+  assert.equal(uploading('ReceiptPasteReview').disabled, true);
+  reviewing('ReceiptPasteReview').onCancel();
+  assert.ok(view.render(target)('ReceiptPasteReview'), 'cannot discard edits during an upload');
+  assert.deepEqual(applied, []);
+  assert.deepEqual(view.calls[1], ['fixture', 'synthetic-request', view.chosen.file, 'image/jpeg']);
+  assert.deepEqual(view.calls[3], view.calls[1]);
+  assert.equal(view.calls.length, 4);
+
+  saving.resolve();
+  await flush();
+  const saved = view.render(target);
+  assert.equal(saved('Button', 'Save receipt'), undefined);
+  assert.equal(saved('ReceiptPasteReview').initialScannedText, teaScan.text);
+  retry.onPress();
+  await flush();
+  assert.equal(view.calls.length, 4, 'a retired upload button cannot resend the file');
+  saved('ReceiptPasteReview').onCancel();
+  const confirm = view.render(target);
+  assert.match(confirm('Text').children, /read the saved receipt again/);
+  confirm('Button', 'Keep reviewing').onPress();
+  view.render(target)('ReceiptPasteReview').onApply(edited);
+  assert.deepEqual(applied, [edited]);
+  assert.equal(view.calls.length, 4);
+});
+
+test('a stalled Save releases the review and an explicit retry reuses the request while the first transport finishes', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const first = Promise.withResolvers();
+  const second = Promise.withResolvers();
+  const replies = [first, second];
+  const view = gallery({ platform: 'android', initiallyAdding: true, read: async () => teaScan,
+    uploadFile: () => replies.shift().promise });
+  view.connect();
+  await view.render(purchase)('Button', 'Choose a photo').onPress();
+  view.render(purchase)('Button', 'Read item prices on this device').onPress();
+  await flush();
+  view.render(purchase)('Button', 'Save receipt').onPress();
+
+  t.mock.timers.tick(59_999);
+  assert.equal(view.uploadRequests[0].aborted, false);
+  assert.equal(view.render(purchase)('ReceiptPasteReview').disabled, true);
+
+  t.mock.timers.tick(1);
+  await flush();
+  const timedOut = view.render(purchase);
+  assert.equal(view.uploadRequests[0].aborted, true);
+  assert.equal(view.calls.length, 2, 'timeout never sends a new upload');
+  assert.equal(timedOut('ErrorNotice').message,
+    'We couldn’t confirm the upload. Choose Save receipt to try again. Your selected file and item edits are still here.');
+  assert.equal(timedOut('ReceiptPasteReview').sourcePicture, sourcePicture);
+  assert.equal(timedOut('ReceiptPasteReview').disabled, false);
+  timedOut('LedgerActionDialog').onClose();
+  view.render(purchase)('Button', 'Keep reviewing').onPress();
+  const retry = view.render(purchase)('Button', 'Save receipt');
+  assert.equal(retry.disabled, false);
+  retry.onPress();
+  assert.deepEqual(view.calls[3], view.calls[1]);
+  assert.equal(view.uploadRequests[1].aborted, false);
+
+  first.resolve({ receiptId: 'late-fixture' });
+  await flush();
+  assert.equal(view.render(purchase)('Button', 'Save receipt').loading, true);
+  assert.deepEqual(view.refreshes, []);
+
+  second.resolve({ receiptId: 'confirmed-fixture' });
+  await flush();
+  const saved = view.render(purchase);
+  assert.equal(saved('Button', 'Save receipt'), undefined);
+  assert.equal(saved('ReceiptPasteReview').sourcePicture, sourcePicture);
+  assert.deepEqual(view.refreshes, ['refresh']);
+});
+
+test('switching readers aborts the old upload and its late reply cannot clear the new selection', async () => {
+  const first = Promise.withResolvers();
+  const second = Promise.withResolvers();
+  const replies = [first, second];
+  const view = gallery({ platform: 'android', initiallyAdding: true, uploadFile: () => replies.shift().promise });
+  view.connect();
+  await view.render()('Button', 'Choose a photo').onPress();
+  const oldSave = view.render()('Button', 'Save receipt');
+  oldSave.onPress();
+
+  view.replaceSession();
+  const switched = view.render();
+  assert.equal(switched('Button', 'Save receipt'), undefined);
+  assert.equal(view.uploadRequests[0].aborted, true);
+  oldSave.onPress();
+  assert.equal(view.calls.length, 2);
+  await switched('Button', 'Choose a photo').onPress();
+  view.render()('Button', 'Save receipt').onPress();
+  assert.equal(view.uploadRequests[1].aborted, false);
+  assert.notEqual(view.calls[3][1], view.calls[1][1]);
+
+  first.resolve({ receiptId: 'old-receipt' });
+  await flush();
+  assert.equal(view.render()('Button', 'Save receipt').loading, true);
+  assert.deepEqual(view.refreshes, []);
+
+  second.resolve({ receiptId: 'new-receipt' });
+  await flush();
+  assert.equal(view.render()('Button', 'Save receipt'), undefined);
+  assert.deepEqual(view.refreshes, ['refresh']);
+});
+
+test('an upload reply before the reader switch renders cannot publish success', async () => {
+  const first = Promise.withResolvers();
+  const view = gallery({ platform: 'android', initiallyAdding: true, uploadFile: () => first.promise });
+  view.connect();
+  await view.render()('Button', 'Choose a photo').onPress();
+  view.render()('Button', 'Save receipt').onPress();
+
+  view.replaceSession();
+  first.resolve({ receiptId: 'late-fixture' });
+  await flush();
+  const switched = view.render();
+  assert.ok(switched('Button', 'Choose a photo'));
+  assert.equal(switched('Text')?.children === 'Receipt added.', false);
+  assert.deepEqual(view.refreshes, []);
+});
+
+const retiredUploadResponse = () => Response.json({
+  code: 'receipt_upload_retired',
+  error: 'The upload was cleared. Choose Save receipt to start a new upload.',
+}, { status: 409 });
+
+test('a confirmed retired request starts a fresh upload only on Save and keeps the price review', async () => {
+  const applied = [];
+  const target = { ...purchase, onApply: (items) => applied.push(items) };
+  const queued = [
+    new FunctionsHttpError(retiredUploadResponse()),
+    new FunctionsFetchError(new Error('Synthetic connection failure after retry')),
+    null,
+  ];
+  const view = gallery({ platform: 'android', initiallyAdding: true, read: async () => teaScan, uploadFile: async () => {
+    const error = queued.shift();
+    return error ? failedReceiptUpload(error) : { receiptId: 'receipt-fixture' };
+  } });
+  view.connect();
+  await view.render(target)('Button', 'Choose a photo').onPress();
+  view.render(target)('Button', 'Read item prices on this device').onPress();
+  await flush();
+  const reviewing = view.render(target);
+  const previousSave = reviewing('Button', 'Save receipt');
+  const edited = [{ name: 'Iced tea', price: '7.25' }];
+  previousSave.onPress();
+  await flush();
+
+  const retired = view.render(target);
+  assert.equal(retired('ErrorNotice').message,
+    'The upload was cleared. Choose Save receipt to start a new upload. Your selected file and item edits are still here.');
+  assert.equal(retired('ReceiptPasteReview').sourcePicture, sourcePicture);
+  previousSave.onPress();
+  assert.equal(view.calls.length, 2, 'only the current Save action can start the fresh upload');
+  const retry = retired('Button', 'Save receipt');
+  retry.onPress();
+  retry.onPress();
+  await flush();
+  assert.deepEqual(view.calls[1], ['fixture', 'synthetic-request', view.chosen.file, 'image/jpeg']);
+  assert.deepEqual(view.calls[3], ['fixture', 'synthetic-request-2', view.chosen.file, 'image/jpeg']);
+
+  view.render(target)('Button', 'Save receipt').onPress();
+  await flush();
+  assert.deepEqual(view.calls[5], view.calls[3], 'a subsequent ambiguous failure keeps the new request ID');
+  const saved = view.render(target);
+  assert.equal(saved('Button', 'Save receipt'), undefined);
+  assert.equal(saved('ReceiptPasteReview').sourcePicture, sourcePicture);
+  saved('ReceiptPasteReview').onApply(edited);
+  assert.deepEqual(applied, [edited]);
+});
+
+test('starting a price review after retirement still lets Save use a fresh request', async () => {
+  let attempts = 0;
+  const view = gallery({ platform: 'android', initiallyAdding: true, read: async () => teaScan, uploadFile: () =>
+    attempts++ === 0 ? failedReceiptUpload(new FunctionsHttpError(retiredUploadResponse())) :
+      Promise.resolve({ receiptId: 'receipt-fixture' }) });
+  view.connect();
+  await view.render(purchase)('Button', 'Choose a photo').onPress();
+  view.render(purchase)('Button', 'Save receipt').onPress();
+  await flush();
+  view.render(purchase)('Button', 'Read item prices on this device').onPress();
+  await flush();
+  const reviewing = view.render(purchase);
+  assert.equal(reviewing('ReceiptPasteReview').sourcePicture, sourcePicture);
+  reviewing('Button', 'Save receipt').onPress();
+  await flush();
+  assert.deepEqual(view.calls[3], ['fixture', 'synthetic-request-2', view.chosen.file, 'image/jpeg']);
+  assert.equal(view.render(purchase)('ReceiptPasteReview').sourcePicture, sourcePicture);
+});
+
+test('a retired upload retry cannot restart from a stale transaction, session, or access revision', async () => {
+  for (const changeScope of [
+    (view) => view.replaceTransaction(),
+    (view) => view.replaceSession(),
+    (view) => view.changeAccess({ revision: 1 }),
+  ]) {
+    const view = gallery({ platform: 'android', initiallyAdding: true,
+      uploadFile: () => failedReceiptUpload(new FunctionsHttpError(retiredUploadResponse())) });
+    view.connect();
+    await view.render()('Button', 'Choose a photo').onPress();
+    view.render()('Button', 'Save receipt').onPress();
+    await flush();
+    const retry = view.render()('Button', 'Save receipt');
+    changeScope(view);
+    view.render();
+    retry.onPress();
+    assert.equal(view.calls.length, 2);
+  }
+});
+
+test('receipt review shows known recovery instructions and replaces private or unreadable error bodies', async () => {
+  const fallback = 'We couldn’t confirm the upload. Choose Save receipt to try again.';
+  const conflict = 'This upload is still unfinished. Refresh or remove the unfinished receipt before retrying.';
+  const responses = [
+    [new Response('Private fixture path /account/photos/123', { status: 500 }), fallback],
+    [Response.json({ error: 'Private fixture account name and row details' }, { status: 500 }), fallback],
+    [Response.json({ error: conflict }, { status: 409 }), conflict],
+
+    [Response.json({ error: 'Choose the receipt again before uploading.' }, { status: 409 }),
+      'Choose the receipt again before uploading.'],
+
+    [Response.json({ code: 'receipt_upload_retired', error: 'Private fixture detail' }, { status: 403 }), fallback],
+    [Response.json({ error: 'Receipt files can be up to 5 MB.' }, { status: 413 }), 'Receipt files can be up to 5 MB.'],
+  ];
+  for (const [response, message] of responses) {
+    const view = gallery({ platform: 'android', initiallyAdding: true, read: async () => teaScan,
+      uploadFile: () => failedReceiptUpload(new FunctionsHttpError(response.clone())) });
+    view.connect();
+    await view.render(purchase)('Button', 'Choose a photo').onPress();
+    view.render(purchase)('Button', 'Read item prices on this device').onPress();
+    await flush();
+    view.render(purchase)('Button', 'Save receipt').onPress();
+    await flush();
+    const failed = view.render(purchase);
+    assert.equal(failed('ErrorNotice').message, `${message} Your selected file and item edits are still here.`);
+    assert.equal(failed('ReceiptPasteReview').sourcePicture, sourcePicture);
+    const retry = failed('Button', 'Save receipt');
+    assert.equal(retry.disabled, false);
+    retry.onPress();
+    await flush();
+    assert.deepEqual(view.calls[3], view.calls[1]);
+  }
+});
+
+test('a receipt upload interrupted by a network failure can be retried with the same file after reconnecting', async () => {
+  let attempts = 0;
+  const view = gallery({ platform: 'android', initiallyAdding: true, read: async () => teaScan, uploadFile: async () => {
+    if (attempts++ === 0) return failedReceiptUpload(new FunctionsFetchError(new Error('Private fixture request details')));
+    return { receiptId: 'receipt-fixture' };
+  } });
+  view.connect();
+  await view.render(purchase)('Button', 'Choose a photo').onPress();
+  view.render(purchase)('Button', 'Read item prices on this device').onPress();
+  await flush();
+  view.render(purchase)('Button', 'Save receipt').onPress();
+  view.disconnect();
+  await flush();
+
+  const offline = view.render(purchase);
+  assert.equal(offline('ErrorNotice').message,
+    'We couldn’t confirm the upload. Reconnect and choose Save receipt again. Your selected file and item edits are still here.');
+  assert.equal(offline('ReceiptPasteReview').sourcePicture, sourcePicture);
+  assert.equal(offline('Button', 'Save receipt').disabled, true);
+
+  view.connect();
+  const connected = view.render(purchase);
+  assert.equal(connected('ErrorNotice').message,
+    'We couldn’t reach Mintea. Check your connection and choose Save receipt again. Your selected file and item edits are still here.');
+  assert.equal(connected('Button', 'Save receipt').disabled, false);
+  connected('Button', 'Save receipt').onPress();
+  await flush();
+  assert.deepEqual(view.calls[3], view.calls[1]);
+  assert.equal(view.render(purchase)('Button', 'Save receipt'), undefined);
 });
 
 test('finishing a receipt scan during suspension keeps the picked file and allows a new scan', async () => {
@@ -1295,7 +1669,7 @@ test('a cancelled scan cannot replace a newer result, and Back protects the revi
   assert.ok(view.render(target)('Button', 'Save receipt'));
 });
 
-test('showing and zooming the source picture preserves edited prices and selections', () => {
+function scannedPriceReview(initialScannedText) {
   const screens = { review: [], picture: [], viewport: [] };
   let state;
   let index = 0;
@@ -1332,7 +1706,7 @@ test('showing and zooming the source picture preserves edited prices and selecti
     index = 0;
     state = screens.review;
     const elements = renderedElements(ReceiptPasteReview({
-      currency: 'USD', postedCents: -900, initialScannedText: 'Tea 4.00\nCookie 5.00\nTOTAL 9.00',
+      currency: 'USD', postedCents: -900, initialScannedText,
       sourcePicture,
       existingCount: 0, existingSubtotal: 0n, incompleteDraft: false, onApply: (items) => applied.push(items),
       layout: (children, primaryAction, phase) => node('ReceiptDialogContent', { children, primaryAction, phase }),
@@ -1355,6 +1729,42 @@ test('showing and zooming the source picture preserves edited prices and selecti
     return get;
   }
 
+  return { render, applied, setWindowHeight: (height) => { windowHeight = height; } };
+}
+
+test('adding scanned prices waits until every included result has been revealed', () => {
+  const text = Array.from({ length: 10 }, (_, index) => `Product ${String.fromCharCode(65 + index)} 1.00`).join('\n');
+  const { render, applied } = scannedPriceReview(text);
+  let get = render();
+  let add = get('ReceiptDialogContent').primaryAction.props;
+  assert.equal(add.label, 'Add 10 items to draft');
+  assert.equal(add.disabled, true);
+  assert.equal(get('Pressable', 'Include line 9, Product I, 100'), undefined);
+  add.onPress();
+  assert.deepEqual(applied, []);
+
+  get('Button', 'Show more prices').onPress();
+  get = render();
+  assert.ok(get('Pressable', 'Include line 9, Product I, 100'));
+  get('Pressable', 'Include line 10, Product J, 100').onPress();
+  add = render()('ReceiptDialogContent').primaryAction.props;
+  assert.equal(add.label, 'Add 9 items to draft');
+  assert.equal(add.disabled, false);
+  add.onPress();
+  assert.equal(applied[0].length, 9);
+  assert.equal(applied[0].at(-1).name, 'Product I');
+
+  const fresh = scannedPriceReview(text);
+  fresh.render()('Button', 'Clear price selection').onPress();
+  fresh.render()('Pressable', 'Include line 1, Product A, 100').onPress();
+  const onlyOne = fresh.render()('ReceiptDialogContent').primaryAction.props;
+  assert.equal(onlyOne.disabled, false);
+  onlyOne.onPress();
+  assert.deepEqual(fresh.applied, [[{ name: 'Product A', price: '1.00' }]]);
+});
+
+test('showing and zooming the source picture preserves edited prices and selections', () => {
+  const { render, applied, setWindowHeight } = scannedPriceReview('Tea 4.00\nCookie 5.00\nTOTAL 9.00');
   let get = render();
   assert.ok(get('Text', 'Review scanned prices'));
   assert.equal(get.entryControl(), 'Show source picture');
@@ -1386,7 +1796,7 @@ test('showing and zooming the source picture preserves edited prices and selecti
   get('Button', 'Zoom in').onPress();
   get = render();
   assert.deepEqual(get('Image').style, { width: 560, height: 1120 });
-  windowHeight = 400;
+  setWindowHeight(400);
   get.measurePicture(390);
   get = render();
   assert.equal(get('ScrollView').style.height, 152);

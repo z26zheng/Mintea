@@ -7,18 +7,24 @@ type Storage = {
 
 const lifetime = 24 * 60 * 60 * 1000;
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
+export type BillCreationKind = 'manual' | 'final-charge';
+type BillCreationAttempt = { id: string; kind: BillCreationKind };
 
 function keyFor(scope: string) {
   if (!/^[\w-]+\.[\w-]+$/.test(scope) || scope.length > 100) throw new Error('Verify your Bills workspace.');
   return `mintea.bill-create-v1.${scope}`;
 }
 
-function liveId(raw: string | null, now: number): string | null {
+function liveAttempt(raw: string | null, now: number): BillCreationAttempt | null {
   if (!raw || raw.length > 100) return null;
   try {
     const value = JSON.parse(raw);
     if (typeof value?.id === 'string' && uuid.test(value.id) && Number.isSafeInteger(value.expiresAt) &&
-        value.expiresAt > now && value.expiresAt <= now + lifetime && Object.keys(value).length === 2) return value.id;
+        value.expiresAt > now && value.expiresAt <= now + lifetime) {
+      const fields = Object.keys(value).length;
+      if (fields === 2 && value.kind === undefined) return { id: value.id, kind: 'manual' };
+      if (fields === 3 && value.kind === 'final-charge') return { id: value.id, kind: value.kind };
+    }
   } catch {
     // Corrupt or unsupported values are not pending attempts.
   }
@@ -30,30 +36,33 @@ export function createBillCreationStore(storage: Storage, clock = Date.now) {
     async latest(scope: string, signal: AbortSignal) {
       const key = keyFor(scope);
       const raw = await storage.getItem(key);
-      const id = liveId(raw, clock());
-      if (!id && raw !== null && !signal.aborted) {
+      const attempt = liveAttempt(raw, clock());
+      if (!attempt && raw !== null && !signal.aborted) {
         void storage.updateIfCurrent(key, (current) => !signal.aborted && current === raw, [[key, null]]).catch(() => {});
       }
-      return id;
+      return attempt;
     },
     // Persist before sending the insert. Another tab may already own the
     // current attempt, in which case the caller must check that exact ID.
-    async reserve(scope: string, id: string, signal: AbortSignal) {
+    async reserve(scope: string, id: string, kind: BillCreationKind, signal: AbortSignal) {
       if (!uuid.test(id)) throw new Error('A bill save ID is required.');
       const key = keyFor(scope);
       const now = clock();
-      let prior: string | null = null;
+      const reservation: { previous: BillCreationAttempt | null } = { previous: null };
+      const stored = JSON.stringify({ id, expiresAt: now + lifetime, ...(kind === 'final-charge' ? { kind } : {}) });
       const saved = await storage.updateIfCurrent(key, (raw) => {
-        prior = liveId(raw, now);
-        return !signal.aborted && (!prior || prior === id);
-      }, () => prior === id ? [] : [[key, JSON.stringify({ id, expiresAt: now + lifetime })]]);
-      if (!signal.aborted && prior && prior !== id) return prior;
+        const previous = liveAttempt(raw, now);
+        reservation.previous = previous;
+        return !signal.aborted && (!previous || (previous.id === id && previous.kind === kind));
+      }, () => reservation.previous ? [] : [[key, stored]]);
+      const { previous } = reservation;
+      if (!signal.aborted && previous && (previous.id !== id || previous.kind !== kind)) return previous;
       if (signal.aborted || !saved) throw new Error('Could not remember the bill save.');
-      return id;
+      return { id, kind };
     },
     async forget(scope: string, id: string) {
       const key = keyFor(scope);
-      await storage.updateIfCurrent(key, (raw) => liveId(raw, clock()) === id, [[key, null]]);
+      await storage.updateIfCurrent(key, (raw) => liveAttempt(raw, clock())?.id === id, [[key, null]]);
     },
   };
 }

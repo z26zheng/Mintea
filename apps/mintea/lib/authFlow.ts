@@ -1,7 +1,6 @@
 import type { MinteaClient } from '@mintea/core';
 import type { SocialProvider } from './nativeAuth';
-import { loopbackSiteOrigin, publishedMinteaOrigin, trustedMinteaWebOrigin } from './siteUrl.js';
-import productionSupabase from '../../../scripts/production-supabase.json' with { type: 'json' };
+import { isProductionMinteaAuth, loopbackSiteOrigin, publishedMinteaOrigin, trustedMinteaWebOrigin } from './siteUrl.js';
 
 export type SignInStatus = 'signed-out' | 'switch-account';
 export type AuthMode = 'sign-in' | 'sign-up';
@@ -158,9 +157,8 @@ export function familyInviteDestination<Path extends '/family/accept' | '/(auth)
 }
 
 export function productionFamilyInviteUrl(token: string, supabaseUrl: string | undefined, siteUrl?: string): string | null {
-  const backend = `https://${productionSupabase.projectRef}.supabase.co`;
   const invite = normalizeInviteToken(token);
-  if (!invite || (supabaseUrl !== backend && supabaseUrl !== `${backend}/`)) return null;
+  if (!invite || !isProductionMinteaAuth(supabaseUrl)) return null;
   // The browser can read the invitation without including it in HTTP request URLs.
   return `${publishedMinteaOrigin(siteUrl)}/family/accept#token=${invite}`;
 }
@@ -184,6 +182,7 @@ const accountDestinations = {
   '/reports': { href: '/(tabs)/reports', label: 'Reports' },
   '/more': { href: '/(tabs)/more', label: 'More' },
   '/settings': { href: '/(tabs)/settings', label: 'Settings' },
+  '/credit': { href: '/credit', label: 'Credit center' },
   '/holdings': { href: '/holdings', label: 'Investments' },
   '/family': { href: '/family', label: 'Family' },
   '/security/delete-account': { href: '/security/delete-account', label: 'your account deletion review' },
@@ -492,7 +491,7 @@ export function authReturnPath(flow: AuthFlow, attempt?: string): string {
 export function browserAuthReturnUrl(flow: AuthFlow, attempt: string, webOrigin: string, settings: WebOriginSettings): string | null {
   const origin = trustedMinteaWebOrigin(webOrigin, settings);
   // PKCE and local continuation data belong to the browser that initiated
-  // the request. Both the previous and configured hosted site can finish it.
+  // the request. Each approved hosted origin finishes its own attempts.
   return origin ? `${origin}${authReturnPath(flow, attempt)}` : null;
 }
 

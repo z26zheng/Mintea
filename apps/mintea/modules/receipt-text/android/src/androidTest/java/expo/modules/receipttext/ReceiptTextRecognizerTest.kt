@@ -39,6 +39,28 @@ class ReceiptTextRecognizerTest {
   }
 
   @Test
+  fun preservesPriceDetailAcrossPowerOfTwoSamplingBoundaries() {
+    for ((width, height) in listOf(1000 to 2400, 1000 to 2401, 2000 to 4801)) {
+      val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+      val receipt = receiptBitmap(transparent = true)
+      val bytes = try {
+        Canvas(bitmap).apply {
+          scale(width / 1000f, width / 1000f)
+          drawBitmap(receipt, 0f, 0f, null)
+        }
+        ByteArrayOutputStream().use {
+          assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
+          it.toByteArray()
+        }
+      } finally {
+        receipt.recycle()
+        bitmap.recycle()
+      }
+      assertPricesAndPicture(bytes, 1000, 2400)
+    }
+  }
+
+  @Test
   fun readsPricesFromJpegWithExifRotation() {
     val bitmap = receiptBitmap(transparent = false)
     val rotated = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height,

@@ -1,3 +1,5 @@
+import type { ScrollView, View } from 'react-native';
+
 // Only presentation preferences are persisted. An account, balance, name,
 // currency, or transaction never belongs in this device setting.
 export const OVERVIEW_CARDS = ['trend', 'activity', 'budget', 'cash', 'bills', 'goal', 'spending', 'balances'] as const;
@@ -10,6 +12,38 @@ const wideWorkspace = 880;
 // The web grid reserves 352px for each card plus a 20px gap. It still
 // fits when the navigation rail expands into the full sidebar.
 const gridWidth = 352 * 2 + 20;
+
+export function isShortOverviewPhone(width: number, height: number, textScale: number) {
+  return width <= 340 && height >= width && height <= 620 && textScale <= 1.25;
+}
+
+export function isShortOverviewLandscape(width: number, height: number, textScale: number) {
+  return height < width && height / Math.max(1, textScale) <= 420;
+}
+
+/** Reveal the expanded plot without scrolling past its keyboard control.
+ * The ScrollView excludes the tab bar and safe areas on both web and native. */
+export function revealOverviewChart(
+  toggle: View, plot: View, panel: ScrollView, content: View, current: () => boolean,
+) {
+  const viewport = panel.getNativeScrollRef();
+  if (!viewport || !current()) return;
+  toggle.measureLayout(content, (_x, top) => {
+    if (!current()) return;
+    plot.measureLayout(content, (_x, y, _width, height) => {
+      if (!current() || !(height > 0)) return;
+      viewport.measureInWindow((_x, viewportTop, _width, available) => {
+        if (!current() || !(available > 0)) return;
+        content.measureInWindow((_x, contentTop) => {
+          if (!current() || panel.getNativeScrollRef() !== viewport) return;
+          const offset = viewportTop - contentTop;
+          const target = Math.min(top - 8, y + height + 8 - available);
+          if (target > offset + 1 && target > 0) panel.scrollTo({ y: target, animated: false });
+        });
+      });
+    });
+  });
+}
 
 /** The two-column grid uses the default reading order. Customized and
  * partial workspaces keep the reader's row layout at every width. */

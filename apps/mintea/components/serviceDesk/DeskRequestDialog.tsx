@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Text, View } from 'react-native';
 
 import {
-  deskCanContact, deskReasons, handoffSteps,
+  deskCanContact, deskCanPublishQuote, deskReasons, handoffSteps, quoteContactRequired,
   type ContactCheck, type DeskAction, type DeskCase, type DeskSnapshot, type UnavailableReason,
 } from '../../lib/assistedBillDesk';
 import { BudgetDialog } from '../budget/BudgetDialog';
@@ -68,7 +68,7 @@ export function DeskRequestDialog({ task, item, snapshot, now, busy, error, clos
       {task === 'record-contact' ? (
         <>
           <Text className={detail}>The owner will see that the concierge contacted the provider. Record this after actual contact.</Text>
-          <DeskCheck label="I contacted the approved provider channel about this authorized request." checked={attested} disabled={busy} onChange={setAttested} />
+          <DeskCheck label="I contacted the provider through the approved channel on this assignment." checked={attested} disabled={busy} onChange={setAttested} />
           <Button label="Record provider contact" disabled={!attested || item.contacted} loading={busy}
             onPress={() => { if (attested && !item.contacted) save({ action: 'provider_contacted' }); }} />
         </>
@@ -84,8 +84,10 @@ export function DeskRequestDialog({ task, item, snapshot, now, busy, error, clos
         </>
       ) : null}
       {task === 'quote' ? (
-        <DeskQuoteForm currency={item.currency} today={new Date(now).toISOString().slice(0, 10)} busy={busy}
-          onReview={setQuoteReview} publish={(quote) => save({ action: 'quote', result: quote })} />
+        deskCanPublishQuote(item)
+          ? <DeskQuoteForm currency={item.currency} today={new Date(now).toISOString().slice(0, 10)} busy={busy}
+            onReview={setQuoteReview} publish={(quote) => save({ action: 'quote', result: quote })} />
+          : <Text className={detail}>{quoteContactRequired}</Text>
       ) : null}
       {task === 'unavailable' ? (
         <>

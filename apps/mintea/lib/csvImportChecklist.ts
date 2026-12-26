@@ -1,5 +1,5 @@
 import type {
-  AmountSign, ColumnMapping, CsvAmountFormat, CsvImportApproval, DateOrder, ImportPlan, parseTransactionCsvFile,
+  AmountSign, ColumnMapping, CsvAmountFormat, CsvImportApproval, DateOrder, ImportPlan, parseAppleCardStatement, parseTransactionCsvFile,
 } from '@mintea/core';
 import type { BankStatementFileFormat } from './filePolicy';
 
@@ -33,11 +33,18 @@ export type CsvImportOutcome = {
 export type CsvSourceProgress = { destination: CsvImportDestination; outcome?: CsvImportOutcome };
 
 export type CsvStatementFormat = { dateOrder?: DateOrder; amountSign?: AmountSign; amountFormat?: CsvAmountFormat };
+export type AppleCardReview = Omit<NonNullable<ReturnType<typeof parseAppleCardStatement>>,
+  'grid' | 'paymentRows' | 'refundRows' | 'transactionDates'> & {
+  format: 'apple-card'; accountType: 'credit-card'; currency: 'USD';
+  paymentLines: ReadonlySet<number>; refundLines: ReadonlySet<number>;
+  transactionDates: ReadonlyMap<number, string>;
+};
+
 export type StatementSource = ReturnType<typeof parseTransactionCsvFile> & {
   name: string;
   revision: number;
   bankStatement?: { format: BankStatementFileFormat; accountType: 'bank' | 'credit-card'; currency: string } |
-    { format: 'simplefin'; accountType: 'unspecified'; currency: string };
+    { format: 'simplefin'; accountType: 'unspecified'; currency: string } | AppleCardReview;
 };
 
 // The Bridge does not reliably identify the type of every account. Never

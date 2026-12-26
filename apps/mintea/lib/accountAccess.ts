@@ -2,6 +2,7 @@ import type { CategoryRow, ManualCaptureKind, MinteaClient, ReviewedManualTransa
 import type { QueryClient } from '@tanstack/react-query';
 import type { SignInStatus } from './authFlow';
 import type { CsvAccountSetup } from './csvImportChecklist';
+import type { SimplefinPreviewAccount, SimplefinSnapshot } from './simplefin';
 
 type MemberAccess = { household_id: string; user_id: string; role: string };
 type AccountAccess = { household_id: string; id: string; owner_user_id: string; plaid_item_id: string | null; visibility: string };
@@ -347,6 +348,10 @@ export function createAccountAccessMonitor<Cache>({ initialCache, read, replaceC
     },
     verifiedScope: () => state.status === 'ready' ? lastFingerprint : undefined,
     lastVerifiedHousehold: () => lastFingerprint === undefined ? undefined : (JSON.parse(lastFingerprint) as [string])[0],
+    possibleOwnAccountAddition({ revision, viewer, householdId }: Pick<AccountRecordingReceipt, 'viewer' | 'householdId' | 'revision'>) {
+      return state.status === 'ready' && state.revision === revision + 1 && Boolean(previousFingerprint && lastFingerprint &&
+        addedOwnAccount(previousFingerprint, lastFingerprint, viewer, householdId));
+    },
     verifiedAccountAdded({ revision, accountId, viewer, householdId }: AccountRecordingReceipt) {
       return state.revision === revision + 1 && Boolean(accountId && previousFingerprint && lastFingerprint &&
         addedOwnAccount(previousFingerprint, lastFingerprint, viewer, householdId, accountId));
@@ -456,6 +461,9 @@ export function verifiedTransactionMoveRecovery(store: ReturnType<typeof createT
 
 type StatementSetupScope = Omit<AccountAccessReceipt, 'accountId'> & { originatingRoute: string };
 export type StatementDestinationSuggestion = StatementSetupScope & { accountId: string; destinationIdentity: string };
+type SimplefinAccountContinuation = StatementSetupScope & {
+  account: SimplefinPreviewAccount; snapshot: SimplefinSnapshot; accountId: string; release: () => void;
+};
 export type StatementAccountSuggestion = StatementSetupScope & { type?: 'depository' | 'credit'; currency: string };
 
 function createStatementSuggestion<T extends StatementSetupScope>() {
@@ -508,6 +516,13 @@ export function createAccountFormReceipt() {
   let statement: {
     viewer: string; household: string; revision: number; scope: string; draft: CsvAccountSetup;
   } | null = null;
+  let simplefin: SimplefinAccountContinuation | null = null;
+  function clearSimplefin(continuation = simplefin) {
+    if (!continuation || simplefin !== continuation) return;
+    simplefin = null;
+    continuation.release();
+    if (!continuation.accountId) for (const listener of listeners) listener();
+  }
   let handled = false;
   const listeners = new Set<() => void>();
   return {
@@ -536,6 +551,28 @@ export function createAccountFormReceipt() {
       if (statement === draft) statement = null;
     },
     clearStatement() { statement = null; },
+    rememberSimplefin(continuation: SimplefinAccountContinuation) {
+      clearSimplefin();
+      simplefin = continuation;
+    },
+    checkingSimplefin(viewer: string | undefined, householdId: string | undefined, sessionScope: object,
+      route: string, revision: number) {
+      return !!simplefin && !simplefin.accountId && simplefin.viewer === viewer && simplefin.householdId === householdId &&
+        simplefin.sessionScope === sessionScope && simplefin.originatingRoute === route && simplefin.revision + 1 === revision;
+    },
+    confirmSimplefin(continuation: SimplefinAccountContinuation, accountId: string) {
+      if (!accountId || continuation !== simplefin || continuation.accountId) return;
+      continuation.accountId = accountId;
+      for (const listener of listeners) listener();
+    },
+    simplefinAfterSetup(viewer: string, householdId: string, sessionScope: object, route: string,
+      monitor: Pick<ReturnType<typeof createAccountAccessMonitor<unknown>>, 'verifiedScope' | 'verifiedAccountAdded'>) {
+      if (!simplefin?.accountId || simplefin.viewer !== viewer || simplefin.householdId !== householdId ||
+          simplefin.sessionScope !== sessionScope || simplefin.originatingRoute !== route ||
+          !monitor.verifiedScope() || !monitor.verifiedAccountAdded(simplefin)) return;
+      return simplefin;
+    },
+    clearSimplefin,
     getOutcome: () => outcome,
     report(next: AccountOutcome | null) {
       if (next === outcome) return;

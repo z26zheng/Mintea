@@ -126,6 +126,25 @@ Deno.test('normalizes signed exact cents, timezone, pending, duplicate records a
     warnings: ['connection_authentication', 'account_incomplete', 'account', 'rate_limited'], skippedPendingCount: 1 });
 });
 
+Deno.test('masks long transaction references and preserves distinct partial references', async () => {
+  const raw = sample();
+  const descriptions = [
+    'Cedar Utility\u200BAUTOPAY 12345678',
+    'Cedar Utility AUTOPAY ١٢٣-٤٥٦-٧٨٩',
+    'Cedar Utility AUTOPAY 123456',
+    'Cedar Utility AUTOPAY 123457',
+  ];
+  const transactions = descriptions.map((description, index) => ({ ...raw.transactions[0], id: 'posted-' + index, description }));
+  const result = await readSimplefinAccounts(access, { timeZone: 'UTC', now,
+    fetch: () => Promise.resolve(response([{ ...raw, transactions }])) });
+  equal(result.accounts[0].transactions.map(({ description }) => description), [
+    'Cedar Utility AUTOPAY ••••',
+    'Cedar Utility AUTOPAY ••••',
+    'Cedar Utility AUTOPAY 123456',
+    'Cedar Utility AUTOPAY 123457',
+  ]);
+});
+
 Deno.test('omits unsupported currencies before reading their amounts and still returns supported accounts', async () => {
   const raw = sample();
   const unsupported = [

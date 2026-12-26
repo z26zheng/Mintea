@@ -2,6 +2,7 @@
 
 import argparse
 import plistlib
+import re
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -35,24 +36,32 @@ def check_ios_display_name(info):
     )
 
 
-def check_ios():
-    project = APP / "ios" / "Mintea"
-    with (project / "Info.plist").open("rb") as source:
-        info = plistlib.load(source)
-    check_ios_display_name(info)
+def check_ios_application_scene(info, delegate):
     scenes = info.get("UIApplicationSceneManifest", {}).get("UISceneConfigurations", {})
     sessions = scenes.get("UIWindowSceneSessionRoleApplication", [])
     require(
         any(item.get("UISceneDelegateClassName") == "EXExpoAppSceneDelegate" for item in sessions)
-        and "ExpoReactNativeFactoryProvider" in (project / "AppDelegate.swift").read_text(),
+        and "ExpoReactNativeFactoryProvider" in delegate,
         "iOS 27 requires a scene delegate and a React Native factory. Check Expo scene support.",
     )
+    require(
+        re.search(r"\.\s*startReactNative\s*\(", delegate) is None,
+        "Start React Native through the Expo scene delegate.",
+    )
+
+
+def check_ios():
+    project = APP / "ios" / "Mintea"
+    with (project / "Info.plist").open("rb") as source:
+        info = plistlib.load(source)
+    delegate = (project / "AppDelegate.swift").read_text()
+    check_ios_display_name(info)
+    check_ios_application_scene(info, delegate)
     require(
         any("mintea" in item.get("CFBundleURLSchemes", []) for item in info.get("CFBundleURLTypes", [])),
         "The mintea URL scheme is missing on iOS.",
     )
     shortcuts = info.get("UIApplicationShortcutItems", [])
-    delegate = (project / "AppDelegate.swift").read_text()
     expected = {"mintea.home." + key: title for key, title in SHORTCUTS.items()}
     require(
         len(shortcuts) == len(expected) and {

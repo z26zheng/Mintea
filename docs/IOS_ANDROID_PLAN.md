@@ -1,6 +1,6 @@
 # Mintea on iOS and Android
 
-Updated December 25, 2026 · [Product roadmap](PRODUCT_ROADMAP.md) · [Verification record](PRODUCT_REVIEW.md) · [August build notes](https://github.com/z26zheng/Mintea/blob/f19c439/docs/IOS_ANDROID_PLAN.md)
+Updated December 26, 2026 · [Product roadmap](PRODUCT_ROADMAP.md) · [Verification record](PRODUCT_REVIEW.md) · [August build notes](https://github.com/z26zheng/Mintea/blob/f19c439/docs/IOS_ANDROID_PLAN.md)
 
 ## Current state
 
@@ -10,14 +10,24 @@ reports and account access checks with web. Mintea is free. A visitor
 can use a fictional household before signing in. The demo has a reset
 action and never requests a bank login.
 
-The development candidate includes CSV, OFX, QFX, QBO and CAMT.053 statement pickers, private
-Credit center scores and review dates, and updated phone navigation. Earlier
-iOS simulator and Android emulator observations cover the workflows recorded
-below. Verify the exact candidate through physical-device and signed-build
-testing before distribution. [Candidate verification](PRODUCT_REVIEW.md#current-release-candidate)
+The development candidate includes Apple Card and other CSV files, OFX,
+QFX, QBO and CAMT.053 statement pickers, private Credit center scores and review dates, and
+updated phone navigation. At `1448b110`, local Release builds on the iOS
+simulator and Android API 36 emulator passed cancellation, switching
+between fictional households, sign-out and cold restarts. Verify the
+exact candidate on physical devices and in store-signed builds before
+distribution. [Candidate verification](PRODUCT_REVIEW.md#current-release-candidate)
 
-At `aea1251c` all 21 Expo Doctor checks, generated project checks and
-both offline bundle validations passed with synthetic configuration.
+Both builds opened the same fictional receipt, through Photos on iOS
+and the system file picker on Android. Both readers returned three
+prices totaling $10.49 and showed the $0.83 difference. The local fixture
+returned an HTTP 503 after saving the receipt. Retrying kept one
+attachment. All three items reached the unsaved split draft and the
+purchase stayed at $11.32.
+
+At the earlier `aea1251c` checkpoint, all 21 Expo Doctor checks, generated
+project checks and both offline bundle validations passed with synthetic
+configuration.
 The iOS Release simulator app also passed local signature verification.
 Its loopback test covered canceling sign-out, switching between fictional
 households, restarting and signing out. The signed-out state survived
@@ -208,10 +218,15 @@ different example clears unfinished text and keeps saved sample changes.
 | Local native verification | Xcode 27.0 built and installed Debug and Release on an arm64 iPhone 17e simulator running iOS 27.0. A locally signed Hermes test build verified Keychain, local sign-in, ledger totals and Apple Vision receipt text. | An ARM64 Release test APK built locally, passed signature and packaged permission checks, and ran on an Android 16 Pixel 8 emulator. Checked the fictional sample, local sign-in, posted and pending activity, the launcher icon and a home screen widget. |
 | Distribution | TestFlight, physical hardware and App Store review outstanding | Play internal testing, physical hardware and Play review outstanding |
 
-Ten Android receipt instrumentation tests passed on the API 36 emulator in
-a test host without Internet permission. Four cover image recognition and
-recovery. Six cover PDF rendering, cleanup, cross-reference validation and
-retry. [Android receipts](ANDROID_RECEIPTS.md)
+At `1448b110`, eleven Android receipt instrumentation tests passed on the
+API 36 emulator in a host without Internet permission. Five covered image
+recognition and recovery, and six covered PDF rendering, cleanup,
+cross-reference validation and retry. The separate purchase receipt
+flow used a local storage metadata adapter. After a simulated HTTP 503,
+an explicit retry returned the existing attachment. The test verified
+three correct prices in the unsaved split draft. Physical capture
+and hosted receipt storage need separate checks.
+[Android receipts](ANDROID_RECEIPTS.md) · [Candidate verification](PRODUCT_REVIEW.md#current-release-candidate)
 
 The [shared-device checks](PRODUCT_REVIEW.md#shared-device-checks-december-23)
 include a compact WebKit viewport and native component tests. Repeat the
@@ -569,8 +584,9 @@ navigation and real hosted returns for the device review.
   Apple Vision on the simulator read two items from both formats, excluded
   the tax, heading and total, and rejected invalid bytes. Check skewed and
   low-light photos on hardware. Review the text before applying the draft.
-  Applying items closes the file selection. To attach a new receipt, select
-  it again and choose **Save receipt**. Reading a saved picture reuses the
+  Reveal every selected price before adding items. To attach a new receipt,
+  choose **Save receipt** during review. Adding items alone clears the
+  selection without uploading it. Reading a saved picture reuses the
   downloaded file. Android uses bundled offline English recognition. The
   emulator split one $11.32 purchase from a saved PNG and retained one
   attachment. Repeat on iOS. Check the Play artifact for the model, libraries,
@@ -710,13 +726,19 @@ when changing SDK dependencies.
 | Activity and navigation | Open account Activity from Accounts and keep its search separate from the main Activity filters. Return from Settings to the prior tab. Record two same-day purchases, split the older one and check that it stays below the newer one. |
 | Credit center | Add a manual score and confirm a bureau review date. Check score age, edit and clear the date, compare the separate JSON export and switch accounts. Return from an official resource link to the same workspace. Review a future check-in and dismiss the share sheet. Open a saved file in a test calendar and verify a single all-day Personal check-in with no credit or account details. |
 | Bill request files | Review both request templates. Confirm each plain-text file opens in a receiving app, then test cancellation and account switching during preparation. Check that Mintea made no provider contact or schedule changes. |
+| Apple Card file | Use a fictional Wallet CSV with a purchase, refund and payment. Check the clearing dates, totals and privacy message. Confirm the payment stays out of income without a linked withdrawal and the refund reduces spending. Only an owned USD credit card should appear. Review a repeat file and verify that unchanged rows do not post again without a fresh decision. |
 | SimpleFIN test | With the default build, check saved status and Forget without setup or preview. With `MINTEA_NATIVE_SIMPLEFIN=true` and approved server access, check the hourly preview, an interrupted setup and provider revocation. Background the app during review and verify the preview clears. A statement row needs explicit approval to reach Activity. |
 | Bank corrections | On a private posted purchase, restore the amount and date separately. Verify that Cancel keeps both edits and restoring preserves the note. A concurrent bank update must require a fresh review. |
 
 ## Release gates
 
-1. **Backend.** The local populated rehearsal reached all 244 migrations and
-   contract `20261225164000`. Repeat the checks on the release environment.
+1. **Backend.** The local populated rehearsal at `663448b1` reached
+   257 migrations through `20261226013500`. All 61 API scenarios
+   and 29 ledger checks passed with synthetic data. A separate merge
+   check confirmed that the older connection reader still worked and a
+   mixed Sandbox and Production pair could not be merged. This candidate requires
+   258 migrations. Recheck the release environment, including receipt
+   retries after a lost reply or confirmed removal.
    Verify the authorization cutover, row access,
    authentication assurance, private storage and the matching Edge revision.
    Verify email delivery and suppression in staging before enabling hosted
@@ -735,7 +757,9 @@ when changing SDK dependencies.
 4. **Builds.** Run EAS from `apps/mintea`. The [profiles](../apps/mintea/eas.json)
    cover Metro development, internal preview, a standalone iOS simulator and
    store builds. Verify the intended Expo project, environments, public
-   backend settings, signing credentials and versioning. Run TestFlight and
+   backend settings, signing credentials and versioning. Verify the app name
+   **Mintea** and the independently verified legal publisher with the
+   [store submission check](STORE_SUBMISSION.md). Run TestFlight and
    Play internal testing before a public release.
 5. **Distribution.** Verify live support, privacy and account deletion URLs,
    publisher contact, permissions, screenshots and accessibility. Complete

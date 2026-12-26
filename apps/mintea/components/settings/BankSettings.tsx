@@ -1,5 +1,5 @@
 import { Fragment, useLayoutEffect, useRef, useState, type Ref } from 'react';
-import { Platform, Text, View } from 'react-native';
+import { Platform, Pressable, Text, View } from 'react-native';
 import { useIsFocused, useNavigation, type Href } from 'expo-router';
 import { DisconnectBank } from './DisconnectBank';
 import { PlaidActivityReviews } from './PlaidActivityReviews';
@@ -7,20 +7,21 @@ import { bankConnectionSnapshot, SavedBankAuthorization, type CheckedSavedAuthor
 import { onlineManager, useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   assessConnection, formatFullDate, formatPlaidPhoneNumber, normalizePlaidPhoneNumber,
-  plaidItemsQuery, profileQuery, queryKeys, disconnectPlaidItem, fetchPlaidDisconnectProgress, fetchPlaidItems, type PlaidDisconnectMode,
+  profileQuery, queryKeys, disconnectPlaidItem, fetchAccounts, fetchPlaidDisconnectProgress, fetchPlaidItems, type PlaidDisconnectMode,
   tryToIsoDateInTimeZone, updatePlaidItemPhone, type BankConnection, type PlaidExchangeStatus,
 } from '@mintea/core';
 
+import { accountTypeLabels } from '../../lib/accountDisambiguation';
 import { useAuth } from '../../lib/auth';
 import { bankConnectionLabels } from '../../lib/bankConnectionLabels';
-import { bankConnectionIntent, simplefinAccessLabel, simplefinImportHref } from '../../lib/bankConnectionNavigation';
+import { bankConnectionIntent, simplefinImportHref } from '../../lib/bankConnectionNavigation';
 import { useRouteModal } from '../../lib/routeModal';
 import { withQueryDeadline, withRequestDeadline } from '../../lib/requestDeadline';
 import { plaidExchangeReviewBusy, usePlaidExchangeReview, type PlaidExchangeReview } from '../../lib/usePlaidConnect';
 import { Button, Card, Divider, ErrorNotice, Field, Skeleton } from '../ui';
 import { PlaidConnectOptions, PlaidConnectionFeedback } from '../PlaidConnectOptions';
 import { LinkAccountButton } from '../PlaidLink';
-import { statementAccountGuidance } from '../PlaidLinkFailure';
+import { SimplefinBankOption, statementAccountGuidance } from '../PlaidLinkFailure';
 import { ConnectionDetail } from '../ConnectionHealth';
 import { RefreshFeedback, useAccountRefresh } from '../AccountRefresh';
 import { SettingsDisclosure, SettingsHeading, type SettingsPanelProps } from './SettingsLinks';
@@ -31,8 +32,77 @@ import { settingsBankDisconnectKey } from './settingsMutations';
 const offlineDisconnect = new Error('Connect to the internet before disconnecting your bank.');
 const unconfirmedDisconnect = 'Could not confirm this disconnection. Check its current status before trying again.';
 
+function LinkedBankAccounts({ item, fallback }: { item: BankConnection; fallback?: () => Text | null }) {
+  const { client, sessionScope, isCurrentSession } = useAuth();
+  const cache = useQueryClient();
+  const navigation = useNavigation();
+  const openModal = useRouteModal();
+  const heading = useRef<Text>(null);
+  const live = useRef(false);
+  useLayoutEffect(() => {
+    live.current = true;
+    return () => { live.current = false; };
+  }, []);
+
+  const key = [...queryKeys.accounts, 'bank-identification', item.household_id, item.owner_user_id, item.id] as const;
+  const accounts = useQuery({
+    queryKey: key,
+    queryFn: async ({ signal }) => {
+      const rows = await withQueryDeadline(signal, (current) => fetchAccounts(client, current), 'Could not check the linked accounts.');
+      if (!isCurrentSession()) throw new Error('Your sign-in changed.');
+      return {
+        sessionScope,
+        rows: rows.filter((account) => account.plaid_item_id === item.id && account.owner_user_id === item.owner_user_id &&
+          account.household_id === item.household_id && !account.deleted_at && !account.merged_into_account_id && !account.is_manual)
+          .map(({ id, name, type, mask }) => ({ id, name, type, lastFour: mask?.match(/[0-9]{4}$/)?.[0] })),
+      };
+    },
+    gcTime: 0,
+    staleTime: 0,
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: 'always',
+    retry: false,
+    // The result belongs to the exact sign-in that read it.
+    structuralSharing: false,
+  });
+  const current = accounts.isSuccess && accounts.isFetchedAfterMount && !accounts.isFetching && !accounts.isPaused &&
+    !accounts.isPlaceholderData && isCurrentSession() && accounts.data.sessionScope === sessionScope ? accounts.data : undefined;
+
+  return (
+    <View className="gap-1">
+      <Text ref={heading} tabIndex={-1} accessibilityRole="header" aria-level={4}
+        className="text-sm font-medium text-ink-700 dark:text-ink-200">Linked accounts</Text>
+      {current?.rows.length ? current.rows.map((account) => {
+        const type = accountTypeLabels[account.type];
+        const detail = account.lastFour ? `${type} ending in ${account.lastFour}` : type;
+        return (
+          <Pressable key={account.id} accessibilityRole="link" accessibilityLabel={`Open ${account.name}, ${detail}`}
+            className="min-h-11 max-w-full self-start justify-center rounded-md px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600"
+            onPress={(event) => {
+              const latest = cache.getQueryState(key);
+              if (!live.current || !navigation.isFocused() || !isCurrentSession() || latest?.data !== current ||
+                  latest.fetchStatus !== 'idle' || latest.isInvalidated || latest.status !== 'success') return;
+              openModal({ pathname: '/account/[id]', params: { id: account.id } }, event.currentTarget, () => heading.current ?? fallback?.());
+            }}>
+            <Text className="text-sm font-semibold text-mint-800 dark:text-mint-200 web:[overflow-wrap:anywhere]">{account.name}</Text>
+            <Text className="text-sm text-ink-600 dark:text-ink-400">{detail}</Text>
+          </Pressable>
+        );
+      }) : (
+        <Text accessibilityLiveRegion="polite" aria-live="polite" className="text-sm text-ink-600 dark:text-ink-400">
+          {current ? 'No linked accounts to show.' : accounts.isPaused ? 'Reconnect to check the linked accounts.'
+            : accounts.isError ? 'Could not check the linked accounts.' : 'Checking linked accounts…'}
+        </Text>
+      )}
+      {accounts.isError && !accounts.isFetching ? (
+        <Button label="Check linked accounts again" variant="ghost" onPress={() => void accounts.refetch()} />
+      ) : null}
+    </View>
+  );
+}
+
 function Bank({ item, label, timeZone, onDisconnected, expanded, onToggle, busy, pendingMode, phoneDraft, onPhoneDraft, targetRef,
-  refreshing, verifiedStatus, refreshStatus, onImport }: {
+  refreshing, verifiedStatus, refreshStatus, onImport, showOwnerDetails, linkedAccountsFallback }: {
   expanded: boolean;
   onToggle: () => void;
   busy: boolean;
@@ -48,6 +118,8 @@ function Bank({ item, label, timeZone, onDisconnected, expanded, onToggle, busy,
   verifiedStatus: boolean;
   refreshStatus: () => Promise<void>;
   onImport?: (opener: unknown) => void;
+  showOwnerDetails?: boolean;
+  linkedAccountsFallback?: () => Text | null;
 }) {
   const { client, session, sessionScope } = useAuth();
   const queries = useQueryClient();
@@ -65,6 +137,8 @@ function Bank({ item, label, timeZone, onDisconnected, expanded, onToggle, busy,
   const { data: needsCheck } = useQuery({ queryKey: uncertaintyKey, queryFn: () => false, enabled: false, gcTime: Infinity });
   const owner = session?.user.id === item.owner_user_id;
   const health = assessConnection(item, new Date(), owner);
+  const environment = owner && showOwnerDetails ? item.plaid_environment : null;
+  const source = environment === 'sandbox' ? 'Plaid Sandbox' : environment === 'production' ? 'Plaid live' : null;
   const snapshot = {
     id: item.id, household_id: item.household_id, owner_user_id: item.owner_user_id, plaid_phone_number: item.plaid_phone_number,
   };
@@ -161,9 +235,10 @@ function Bank({ item, label, timeZone, onDisconnected, expanded, onToggle, busy,
   const date = item.last_balance_refreshed_at && new Date(item.last_balance_refreshed_at);
   const refreshedOn = date && timeZone ? tryToIsoDateInTimeZone(date, timeZone) : null;
 
+  const detail = pendingMode ? 'Disconnect pending' : draft ? `${health.label} · Unsaved phone draft` : health.label;
   return (
     <SettingsDisclosure targetRef={targetRef} label={label} icon="business-outline"
-      detail={pendingMode ? 'Disconnect pending' : draft ? `${health.label} · Unsaved phone draft` : health.label}
+      detail={source ? `${source} · ${detail}` : detail}
       expanded={expanded} disabled={busy} onToggle={() => { close(); onToggle(); }}>
       <View className="gap-1">
         {pendingMode ? (
@@ -176,6 +251,7 @@ function Bank({ item, label, timeZone, onDisconnected, expanded, onToggle, busy,
             : date ? 'Balance refresh date unavailable.' : 'No balances have been updated in real time yet.'}
         </Text>
       </View>
+      {expanded && owner && showOwnerDetails ? <LinkedBankAccounts item={item} fallback={linkedAccountsFallback} /> : null}
       {!owner ? <Text className="text-sm text-ink-500 dark:text-ink-400">Managed by the family member who connected this bank.</Text>
         : needsCheck ? <View className="gap-2">
           <ErrorNotice message={checkError ?? unconfirmedDisconnect} />
@@ -224,7 +300,8 @@ function Bank({ item, label, timeZone, onDisconnected, expanded, onToggle, busy,
             </View>
           </View>
         ) : action === 'disconnect' ? (
-          <DisconnectBank connectionLabel={label} headingLevel={4} busy={disconnectBusy} submitting={mutation.isPending} onCancel={close}
+          <DisconnectBank connectionLabel={source ? `${label} (${source})` : label}
+            headingLevel={4} busy={disconnectBusy} submitting={mutation.isPending} onCancel={close}
             onConfirm={disconnect} />
         ) : (
           <View className="gap-2">
@@ -279,9 +356,13 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
   const importButton = useRef<View>(null);
   const simplefinButton = useRef<View>(null);
   const openModal = useRouteModal();
-  const items = useQuery({ ...plaidItemsQuery(client), refetchOnMount: 'always',
-    queryFn: ({ signal }) => withQueryDeadline(signal, (current) => fetchPlaidItems(client, current), 'Could not load bank connections.'),
-    networkMode: 'always', retry: false,
+  const items = useQuery({
+    refetchOnMount: 'always',
+    // Keep the owner-only projection separate from the basic connection list.
+    queryKey: [...queryKeys.plaidItems, 'settings', session?.user.id],
+    queryFn: ({ signal }) => withQueryDeadline(signal, (current) =>
+      fetchPlaidItems(client, current, { includeEnvironment: true }), 'Could not load bank connections.'),
+    networkMode: 'always', retry: false, gcTime: 0,
   });
   const { refetch: refetchItems } = items;
   const progress = useQuery({
@@ -389,6 +470,8 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
     setExpandedBank(incomingBank ?? null);
   }, [focused, incoming, incomingBank, settled, topic, unavailable]);
 
+  const showOwnerDetails = focused && settled && items.isFetchedAfterMount && !profile.isFetching &&
+    !profile.isPlaceholderData && isCurrentSession();
   const canSync = verifiedStatus && !!visibleItems?.some((item) => item.owner_user_id === userId && !pendingModes.has(item.id));
   const listUnavailable = items.isError || items.isPaused;
   const verifiedHousehold = householdId && !profile.isPaused && !profile.isPlaceholderData;
@@ -442,10 +525,12 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
         : visibleItems.length ? (
           <Card className="overflow-hidden">
             {visibleItems.map((item, index) => (
-              <Fragment key={item.id}>
+              <Fragment key={`${item.id}:${item.plaid_environment ?? ''}`}>
                 {index ? <Divider /> : null}
                 <Bank item={item} label={connectionLabels.get(item.id) ?? 'Bank connection'}
                   pendingMode={pendingModes.get(item.id)} expanded={displayedBank === item.id && topic !== 'connect'} busy={busy}
+                  showOwnerDetails={showOwnerDetails && item.owner_user_id === userId}
+                  linkedAccountsFallback={() => connectionsHeading.current}
                   refreshing={items.isFetching || progress.isFetching}
                   verifiedStatus={verifiedStatus}
                   refreshStatus={refreshStatus}
@@ -498,7 +583,7 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
         <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">{statementAccountGuidance}</Text>
         <Button ref={importButton} label="Import statements" variant="secondary" disabled={!canImport}
           onPress={() => importStatement(importButton.current)} />
-        <Button ref={simplefinButton} label={simplefinAccessLabel} variant="ghost" disabled={!canImport || !!exchangeReview || !!checkingExchange}
+        <SimplefinBankOption ref={simplefinButton} allowManagement disabled={!canImport || !!exchangeReview || !!checkingExchange}
           onPress={() => importStatement(simplefinButton.current, simplefinImportHref)} />
       </Card>
     </View>

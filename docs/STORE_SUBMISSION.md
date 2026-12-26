@@ -21,6 +21,12 @@ Run `node scripts/check-store-listings.mjs` after editing the paste-ready
 English fields. It matches both names to the Mintea app configuration
 and checks each character or UTF-8 byte budget and Apple keyword formatting.
 
+The [local checks](PRODUCT_REVIEW.md#current-release-candidate) at
+`1448b110` covered both app labels, switching households, sign-out after
+restart and recovery of an interrupted receipt upload. Repeat these
+checks on the exact store-signed files. The local builds used a simulator
+and emulator with fictional data and test services.
+
 ## Verify the upload file
 
 Confirm the release owner's EAS project UUID and set `MINTEA_EAS_PROJECT_ID`
@@ -45,11 +51,12 @@ local comparison. The embedded Expo app name remains **Mintea** on both
 platforms. Legal authority and the organization record are verified through
 the store’s enrollment process.
 
-The signed upload check also compares the publisher, approved support
-address and site with the independent checksum in
-[the submission checker](../scripts/check-store-submission.py). A typo
-copied to both publisher settings still blocks the upload check. The
-checksum covers the exact legal name, the public role address and the
+The [release identity](../scripts/production-identity.json) contains the
+public origin and a checksum of the approved publisher, support address
+and site. The website release, Metro store builds, package checks and
+[signed upload check](../scripts/check-store-submission.py) all use that
+record. A typo copied to both publisher settings still blocks submission.
+The checksum covers the exact legal name, the public role address and the
 HTTPS origin without a trailing slash, in that order. Join the values
 with one line feed each, leave off the final newline, and calculate the
 SHA-256 of the UTF-8 bytes. Update the checksum in a reviewed change
@@ -285,6 +292,8 @@ and confirm the response uses that role address for both From and Reply-To.
 
 Independently confirm the exact legal name, including its entity suffix, against
 the current formation record and each store’s verified organization record.
+An email giving a number for a similarly named company cannot establish
+the match. Stop enrollment for that record and verify the correct entity.
 Use the confirmed name for the Apple seller, Google Play public developer
 and public web publisher. Use **Mintea** for both app listings. The stores
 verify the entity and its representative’s authority.

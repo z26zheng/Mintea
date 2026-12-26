@@ -1143,13 +1143,30 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
   }, [bankRequestIsCurrent, dialog, focused, loadError, pending]);
   const receiptCategory = categories.data?.find(({ id }) => id === candidate?.category_id);
   const receiptCategoryGroup = categoryTree.data?.find((group) => group.id === receiptCategory?.group_id);
-  const receiptScanScope = receiptTextReader.available && receiptEligible && suggestionAccount && session && candidate &&
-    accounts.isSuccess && transaction.isSuccess && categories.isSuccess && categoryTree.isSuccess &&
+  const canScanReceipt = receiptTextReader.available && receiptEligible && suggestionAccount && session && candidate &&
+    accounts.isSuccess && transaction.isSuccess &&
     suggestionAccount.household_id === candidate.household_id && !suggestionAccount.deleted_at &&
     !pending && review && !review.dirty && !staleSnapshot &&
-    (!candidate.category_id || receiptCategoryGroup) && canCalculateReceiptItems(candidate, receiptCategoryGroup?.type ?? null)
+    canCalculateReceiptItems(candidate, receiptCategoryGroup?.type ?? null);
+  const receiptCategoriesReady = categories.isSuccess && categoryTree.isSuccess &&
+    !categories.isPlaceholderData && !categoryTree.isPlaceholderData && (!candidate?.category_id || receiptCategoryGroup);
+  const receiptScanScope = canScanReceipt && receiptCategoriesReady
     ? JSON.stringify([session.user.id, suggestionAccount.household_id, suggestionAccount.id, suggestionAccount.visibility,
       suggestionAccount.updated_at, candidate.id, candidate.updated_at, candidate.currency])
+    : undefined;
+  const scanCategoryStatus = canScanReceipt && focused && !splitOpen && !receiptCategoriesReady
+    ? categories.isPaused || categoryTree.isPaused
+      ? { message: 'Reconnect to check categories before reading item prices.' }
+      : categories.isFetching || categoryTree.isFetching
+        ? { message: 'Checking categories for receipt items…' }
+        : {
+          message: 'Could not check categories for receipt items.',
+          onRetry: () => {
+            if (!readOnline() || !editorAccessIsCurrent({ reader: sessionScope, accessRevision: access?.revision ?? 0 })) return;
+            void categories.refetch({ cancelRefetch: false });
+            void categoryTree.refetch({ cancelRefetch: false });
+          },
+        }
     : undefined;
   useEffect(() => {
     if (receiptSeed && receiptSeed.scope !== receiptScanScope) {
@@ -2533,6 +2550,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
           <DialogFocusReturn fallback={receiptsTrigger} />
           <TransactionReceipt key={record.id} transactionId={record.id} initiallyAdding={addReceiptOnOpen}
             canAttach={receiptEligible}
+            scanCategoryStatus={scanCategoryStatus}
             scanTarget={receiptScanScope && focused && !splitOpen ? {
               key: receiptScanScope, currency: record.currency, postedCents: record.amount_cents,
               onApply: (items) => {

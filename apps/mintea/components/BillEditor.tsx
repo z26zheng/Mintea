@@ -58,6 +58,9 @@ export function BillEditor({
   saveBlocked = false,
   creating = false,
   reviewingEstimate = false,
+  reviewingAcceptedOffer = false,
+  finalChargeOnOrAfter,
+  backLabel,
   creationCheck,
   creationRecoveryTemporary = false,
   onCheckCreation,
@@ -77,6 +80,9 @@ export function BillEditor({
   saveBlocked?: boolean;
   creating?: boolean;
   reviewingEstimate?: boolean;
+  reviewingAcceptedOffer?: boolean;
+  finalChargeOnOrAfter?: string | undefined;
+  backLabel?: string | undefined;
   creationCheck?: BillCreationCheck;
   creationRecoveryTemporary?: boolean | undefined;
   onCheckCreation?: () => void;
@@ -107,7 +113,8 @@ export function BillEditor({
   const parsedAmount = parseMoney(decimalFormAmount(amount) ?? '');
   const validAmount = parsedAmount !== null && parsedAmount > 0 && parsedAmount <= 1_000_000_000_000;
   const validCurrency = /^[A-Z]{3}$/.test(currency);
-  const validDate = isValidIsoDate(draft.anchor_date) && draft.anchor_date >= '1900-01-01';
+  const earliestDate = finalChargeOnOrAfter ?? '1900-01-01';
+  const validDate = isValidIsoDate(draft.anchor_date) && draft.anchor_date >= earliestDate;
   const preview = creating && !stale && validDate && validCurrency && validAmount
     ? previewBillSchedule({ ...draft, amount_cents: parsedAmount }, today) : null;
   const optIn = creating && subscription && draft.cadence !== 'once' && flagRenewals;
@@ -125,6 +132,11 @@ export function BillEditor({
   const canSubmit = !stale && !saveBlocked && !mustCheckCreation && !savedPlan;
   const saveLabel = draft.classification === 'subscription' ? 'Save subscription' : 'Save bill';
   useWebDraftReloadGuard(visible && (dirty || mustCheckCreation));
+
+  function close() {
+    if (dirty) setDiscardAsked(true);
+    else onClose();
+  }
 
   function submit() {
     if (saving || !canSubmit || !visible) return;
@@ -151,8 +163,18 @@ export function BillEditor({
   );
 
   return (
-    <BillDialog title={title} onClose={() => { if (dirty) setDiscardAsked(true); else onClose(); }} visible={visible} busy={saving || checkingCreation}
+    <BillDialog title={title} onClose={close} visible={visible} busy={saving || checkingCreation}
       focusKey={creationCheck?.status}>
+      {finalChargeOnOrAfter ? (
+        <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
+          Enter the confirmed amount and due date for this one-time bill.
+        </Text>
+      ) : null}
+      {reviewingAcceptedOffer ? (
+        <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
+          These fields start with your current Mintea schedule. Verify the first charge date, amount per charge and frequency before saving.
+        </Text>
+      ) : null}
       {mustCheckCreation ? (
         <View className="gap-2">
           <ErrorNotice message={creationCheck.status === 'unconfirmed' && creationCheck.error
@@ -252,13 +274,14 @@ export function BillEditor({
         label={draft.cadence === 'once' ? 'Due date' : 'First due date'}
         value={draft.anchor_date}
         today={today}
-        min="1900-01-01"
+        min={earliestDate}
         editable={!saving}
         onChange={(anchor_date) => setDraft((state) => ({ ...state, anchor_date }))}
-        error={attempted && !validDate ? 'Enter a valid due date.' : undefined}
+        error={attempted && !validDate ? finalChargeOnOrAfter
+          ? `Enter the confirmed due date on or after ${formatFullDate(finalChargeOnOrAfter)}.` : 'Enter a valid due date.' : undefined}
       />
 
-      <View className="gap-2">
+      {!finalChargeOnOrAfter ? <View className="gap-2">
         <Text className="text-sm font-medium text-ink-800 dark:text-ink-200">Frequency</Text>
         <View accessibilityRole="radiogroup" accessibilityLabel="Frequency" className="flex-row flex-wrap gap-2">
           {(Object.entries(BILL_CADENCE_LABELS) as [BillCadence, string][]).map(([value, label]) => (
@@ -283,7 +306,7 @@ export function BillEditor({
             </Pressable>
           ))}
         </View>
-      </View>
+      </View> : null}
 
       {isCalendarBillCadence(draft.cadence) ? (
         <View className="gap-2">
@@ -379,6 +402,7 @@ export function BillEditor({
       {error && !stale && !mustCheckCreation && !savedPlan ? <ErrorNotice message={error} /> : null}
       {!mustCheckCreation && !savedPlan ? <Button label={creationCheck?.status === 'missing' ? `${saveLabel} again` : saveLabel}
         onPress={submit} loading={saving} disabled={!canSubmit} /> : null}
+      {backLabel ? <Button label={backLabel} variant="secondary" disabled={saving || checkingCreation} onPress={close} /> : null}
 
       <AccountPicker
         visible={visible && selectAccount}

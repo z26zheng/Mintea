@@ -1,4 +1,4 @@
-import { type ReactNode, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, type RefObject, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, Animated, Easing, type LayoutChangeEvent, Platform, Pressable, Text, useWindowDimensions, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import Svg, {
@@ -73,6 +73,7 @@ export function FinancialChart({
   featured = false,
   webTextScale = 1,
   overviewPreview = false,
+  overviewDisclosure,
   onExplorePreview,
   takeTransition,
   comparison,
@@ -93,6 +94,7 @@ export function FinancialChart({
   featured?: boolean;
   webTextScale?: number;
   overviewPreview?: boolean;
+  overviewDisclosure?: { id: string; view: string; trigger: ReactNode; ranges: ReactNode; dateAxis?: RefObject<View | null> };
   onExplorePreview?: () => void;
   takeTransition?: () => boolean;
   comparison?: ReactNode;
@@ -104,7 +106,7 @@ export function FinancialChart({
   const [width, setWidth] = useState(0);
   const { fontScale } = useWindowDimensions();
   // Keep a cursor on its date if a refresh adds or removes earlier rows.
-  const scope = JSON.stringify([label, currency, chartType, granularity]);
+  const scope = JSON.stringify([label, currency, chartType, granularity, overviewDisclosure?.view]);
   const [selection, setSelection] = useState<{ date: string; scope: string; pinned: boolean } | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
   const separatePreview = featured && !pointControl;
@@ -135,14 +137,15 @@ export function FinancialChart({
       : null);
   }
 
-  const [values, setValues] = useState<{ date: string | undefined; offset: number | undefined } | null>(null);
+  const valuesView = overviewDisclosure?.view;
+  const [values, setValues] = useState<{ view?: string; date: string | undefined; offset: number | undefined } | null>(null);
   const plotControl = useRef<View>(null);
   const valueHeading = useRef<Text>(null);
   const pinned = selection?.scope === scope && selection.pinned && selectedIndex !== null;
   if (selection && selectedIndex === null) setSelection(null);
   if (preview !== null && (!canInspect || !dateIndices.has(preview))) setPreview(null);
-  if (values !== null && !canInspect) setValues(null);
-  const expanded = canInspect && values !== null;
+  if (values !== null && (!canInspect || values.view !== valuesView)) setValues(null);
+  const expanded = canInspect && values !== null && values.view === valuesView;
   const [comparisonHeight, setComparisonHeight] = useState(0);
   const compact = featured && width < 500;
   // Reports and Overview remain mounted together. Every SVG reference must
@@ -463,7 +466,7 @@ export function FinancialChart({
   const inspected = listed.findIndex(({ point }) => point.date === values?.date);
   const page = chartValueWindow(listed.length, values?.offset ?? chartValueOffset(listed.length, inspected));
   function showValues(offset?: number) {
-    setValues({ date: offset === undefined ? announcedPoint?.date : values?.date, offset });
+    setValues({ view: valuesView, date: offset === undefined ? announcedPoint?.date : values?.date, offset });
     requestAnimationFrame(() => {
       if (!valueHeading.current) return;
       if (Platform.OS === 'web') valueHeading.current.focus();
@@ -653,9 +656,19 @@ export function FinancialChart({
     </Svg>
   ) : null, [chartType, colors, dimmedBarIndex, featured, forecast, height, id, includeZero, plot, recordedIndices, recordedOnly, series, width]);
 
+  const status = activeStatus ? (
+    <View className="min-w-0 max-w-full flex-row items-center gap-2">
+      {balanceEvidence ? <View aria-hidden accessible={false} className={carried
+        ? 'w-[10px] shrink-0 border-t-2 border-dashed border-ink-500 dark:border-ink-400'
+        : 'h-[6px] w-[6px] shrink-0 rounded-full bg-mint-600 dark:bg-mint-400'} /> : null}
+      <Text className="min-w-0 shrink text-sm leading-5 font-medium text-ink-700 dark:text-ink-200">
+        {partialUpdate ? 'Partly updated' : activeStatus}
+      </Text>
+    </View>
+  ) : null;
   const headline = (
     <View className={compact ? "px-4" : "px-4 pb-1"}>
-      {headlineLabel && !overviewPreview ? (
+      {headlineLabel && !overviewPreview && !overviewDisclosure ? (
         <Text accessibilityLabel={visibleTitle !== spokenTitle ? spokenTitle : undefined}
           className={`text-sm leading-5 text-ink-500 dark:text-ink-400 ${featured ? 'font-medium' : ''} ${titleSpace}`}
           style={Platform.OS !== 'web' && titleLines > 1 ? { minHeight: 20 * titleLines * Math.max(1, fontScale) } : undefined}>
@@ -663,33 +676,32 @@ export function FinancialChart({
         </Text>
       ) : null}
       {amount}
-      {overviewPreview ? comparison : featured ? (
+      {overviewDisclosure ? active ? (
+        <View className="flex-row flex-wrap items-center gap-x-2" style={{ minHeight: comparisonHeight }}>
+          <Text accessibilityLabel={visibleTitle !== spokenTitle ? spokenTitle : undefined}
+            className="max-w-full text-sm leading-5 text-ink-600 dark:text-ink-300">{visibleTitle}</Text>
+          {status}
+        </View>
+      ) : (
+        <View onLayout={(event) => setComparisonHeight(event.nativeEvent.layout.height)}>{comparison}</View>
+      ) : overviewPreview ? comparison : featured ? (
         <View className="mt-1 justify-center" style={{ minHeight: Math.max(comparisonHeight, comparisonMinimum * labelScale) }}>
           {!active ? (
             <View onLayout={(event) => setComparisonHeight(Math.max(24, event.nativeEvent.layout.height))}>{comparison}</View>
-          ) : activeStatus ? (
-            <View className="flex-row items-center gap-2">
-              {balanceEvidence ? <View aria-hidden accessible={false} className={carried
-                ? 'w-[10px] shrink-0 border-t-2 border-dashed border-ink-500 dark:border-ink-400'
-                : 'h-[6px] w-[6px] shrink-0 rounded-full bg-mint-600 dark:bg-mint-400'} /> : null}
-              <Text className="min-w-0 shrink text-sm leading-5 font-medium text-ink-700 dark:text-ink-200">{partialUpdate ? 'Partly updated' : activeStatus}</Text>
-            </View>
-          ) : null}
+          ) : status}
         </View>
       ) : null}
     </View>
   );
   const carryLegend = hasCarry ? (
     <View className="flex-row items-center gap-1.5">
-      <View className={chartType === 'line' ? 'w-4 border-t-2 border-dashed border-ink-400 dark:border-ink-500'
-        : 'h-2 w-2 rounded-sm bg-mint-500/40'} />
+      <View className={chartType === 'line' ? 'w-4 border-t-2 border-dashed' : 'h-2 w-2 rounded-sm bg-mint-500/40'}
+        style={chartType === 'line' ? { borderColor: colors.textMuted } : undefined} />
       <Text className="shrink text-xs text-ink-500 dark:text-ink-400">Carried forward</Text>
     </View>
   ) : null;
-  if (overviewPreview) {
-    return (
-      <View onLayout={onLayout}>
-        {headline}
+  const previewPlot = overviewPreview ? (
+      <>
         <View aria-hidden accessible={false} importantForAccessibility="no-hide-descendants"
           className={onExplorePreview ? 'web:cursor-pointer' : undefined}
           style={{ height, pointerEvents: onExplorePreview ? 'auto' : 'none', ...(Platform.OS === 'web' ? { touchAction: 'pan-y pinch-zoom' as const } : {}) }}
@@ -726,12 +738,10 @@ export function FinancialChart({
           {marks}
         </View>
         {carryLegend ? <View className="px-4 pb-2">{carryLegend}</View> : null}
-      </View>
-    );
-  }
-  return (
-    <View onLayout={onLayout}>
-      {headline}
+      </>
+  ) : null;
+  const fullPlot = !overviewPreview ? (
+    <>
       {tooShortForLine && cursor ? (
         <View className="mx-4 mb-3 mt-2 justify-center gap-1 rounded-2xl bg-mint-50 p-4 dark:bg-mint-950"
           style={featured && !singleBalance ? { minHeight: height } : undefined}>
@@ -863,7 +873,7 @@ export function FinancialChart({
           only make sense once there's a range to describe. */}
       {plot && !tooShortForLine && (!balanceLine || series.length > 1) ? (
         <>
-          <View className="flex-row justify-between px-4">
+          <View ref={overviewDisclosure?.dateAxis} collapsable={false} className="flex-row justify-between px-4">
             {tickIndices.map((index) => {
               const point = series[index];
               return point ? (
@@ -898,6 +908,7 @@ export function FinancialChart({
                 </Pressable>
               ) : null}
               <Pressable accessibilityRole="button" accessibilityLabel={expanded ? 'Hide values' : 'View values'} accessibilityState={{ expanded }}
+                accessibilityHint={`${expanded ? 'Close' : 'Open'} the list of ${label.toLowerCase()} values by date.`}
                 aria-expanded={expanded} onPress={() => expanded ? setValues(null) : showValues()}
                 className={`${evidenceTarget} max-w-full flex-row items-center gap-1.5 rounded-lg px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-500`}>
                 {!compactEvidence || axisWidth >= 155 ? <Ionicons name="list-outline" size={15} color={colors.accent} aria-hidden accessible={false} /> : null}
@@ -947,6 +958,18 @@ export function FinancialChart({
           ) : null}
         </>
       ) : null}
+    </>
+  ) : null;
+  return (
+    <View onLayout={onLayout}>
+      {headline}
+      {overviewDisclosure?.trigger}
+      {previewPlot}
+      {overviewDisclosure ? (
+        <View nativeID={overviewDisclosure.id} className={overviewPreview ? undefined : 'pt-2'}>
+          {overviewPreview ? null : <>{overviewDisclosure.ranges}{fullPlot}</>}
+        </View>
+      ) : fullPlot}
     </View>
   );
 }

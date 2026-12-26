@@ -322,8 +322,8 @@ export function CreditReportSession({ viewer, reveal }: { viewer: string; reveal
     if (status || (!error && busy !== 'status')) return null;
     return (
       <View className="items-start gap-2">
-        {error ? <Text accessibilityRole="alert" className={detail}>Couldn’t check all Credit center options.</Text> : null}
-        <Button variant="ghost" label="Retry Credit center check" loading={busy === 'status'}
+        {error ? <Text accessibilityRole="alert" className={detail}>Couldn’t check optional test report access. Your private score history is separate.</Text> : null}
+        <Button variant="ghost" label="Retry test report access" loading={busy === 'status'}
           disabled={!!busy} onPress={() => void perform('status')} />
       </View>
     );

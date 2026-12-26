@@ -98,7 +98,7 @@ function BillsExample({ edits, onChange }: ExampleProps) {
               onClick={() => onChange((current) => ({ ...current, paid: toggleSampleBill(current.paid, bill.id) }))}>
               <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                 <circle cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="1.6" />
-                <path d="m7.5 12 3 3 6-6" pathLength="1" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+                <path d="m7.5 12 3 3 6-6" pathLength="1" stroke="var(--on-accent)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
               </svg>
               <b>{bill.name}<time dateTime={date}>{formatShortDate(date)}{paid && ' · Paid'}</time></b>
               <span>{formatMoney(amountCents)}</span>

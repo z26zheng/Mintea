@@ -31,6 +31,10 @@ function sameInstitution(
   first: AccountWithInstitution,
   second: AccountWithInstitution,
 ): boolean {
+  const environment = first.institution?.environment;
+  if ((environment !== 'sandbox' && environment !== 'production') ||
+    environment !== second.institution?.environment) return false;
+
   const firstProviderId = first.institution?.id;
   const secondProviderId = second.institution?.id;
 

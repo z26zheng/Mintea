@@ -652,6 +652,8 @@ export type ParsedRow = {
   /** 1-based line number in the file, for error messages. */
   line: number;
   date: string;
+  /** Original Apple Card transaction date used as matching evidence. */
+  transactionDate?: string;
   description: string;
   amountCents: number;
   hidden?: boolean;

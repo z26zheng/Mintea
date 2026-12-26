@@ -10,6 +10,10 @@ test('email change requires a verified hosted build or explicit loopback QA', ()
   assert.equal(signInEmailChangeRedirect({ ...hosted, hostedVerified: true }), 'https://mintea-seven.vercel.app/auth/email-change');
   const siteUrl = 'https://mintea.example.com';
   assert.equal(signInEmailChangeRedirect({ ...hosted, hostedVerified: true, siteUrl, webOrigin: siteUrl }), `${siteUrl}/auth/email-change`);
+  const canonical = 'https://mintea-ai.app';
+  assert.equal(signInEmailChangeRedirect({ ...hosted, webOrigin: canonical, siteUrl: canonical }), null);
+  assert.equal(signInEmailChangeRedirect({ ...hosted, hostedVerified: true, webOrigin: canonical, siteUrl: '' }), null);
+  assert.equal(signInEmailChangeRedirect({ ...hosted, hostedVerified: true, webOrigin: canonical, siteUrl: canonical }), `${canonical}/auth/email-change`);
   assert.equal(signInEmailChangeRedirect({ ...hosted, hostedVerified: true, siteUrl, webOrigin: 'https://preview.example.com' }), null);
   assert.equal(signInEmailChangeRedirect({ ...hosted, hostedVerified: true, siteUrl, webOrigin: `${siteUrl}/private` }), null);
   assert.equal(signInEmailChangeRedirect({ ...hosted, hostedVerified: true, siteUrl, webOrigin: undefined }), 'mintea://auth/email-change');

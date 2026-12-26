@@ -25,9 +25,13 @@ const help: readonly GuideTopic[] = [
   },
   {
     id: 'import', group: 'Getting started', title: 'How do I bring in a statement?',
-    aliases: 'upload csv ofx qfx qbo quickbooks quick books web connect camt camt053 iso 20022 xml excel monarch money rocket rocketmoney mint apple card file duplicates switch',
+    aliases: 'upload csv ofx qfx qbo quickbooks quick books web connect camt camt053 iso 20022 xml excel monarch money rocket rocketmoney mint apple card wallet monthly statement file duplicates switch duplicate payment overlap',
+    exactAliases: ['duplicate refund', 'duplicate card payment', 'double counted refund', 'bank posted twice'],
     paragraphs: [
       'In Activity, choose Import or open Actions → Import transactions. You can also choose Import statements from an account. Use a CSV from your bank or finance app, or a single bank or card statement in OFX, QFX or QuickBooks Web Connect (.qbo) format. Mintea also reads CAMT.053 XML for one bank account (camt.053.001.08 and camt.053.001.10).',
+      'For Apple Card, open the card in Wallet on iPhone. Tap Card Balance, select a monthly statement, then choose Export Transactions and CSV. Choose a USD credit card you own in Mintea. Refresh linked cards first and skip entries your bank can still send. Check transaction and clearing dates, purchases, refunds, payments and who can see the account. The Purchased By column stays out of Mintea. This is a file import. Repeat it for each month you want to add.',
+      'Imported card payments count as transfers even if you have no checking account in Mintea. You can link each card payment to its bank withdrawal in Activity. Refunds and credits reduce spending. Choose the original purchase category in Activity to reduce spending in that category. The import does not update your balance.',
+      'If a bank posts a second copy, choose Review overlaps in Import transactions. On linked credit cards, compare purchases, refunds and card payments. Check both entries before hiding the extra copy. The bank entry stays visible. You can undo a hide.',
       'Choose the original account in the statement’s currency. You can add a manual account while your file is open. For CSV, match the columns and check the dates and amount signs. Review possible duplicates and charges that may still be pending before importing.',
     ], command: 'import',
   },
@@ -97,6 +101,7 @@ const help: readonly GuideTopic[] = [
   },
   {
     id: 'totals', group: 'Accounts and activity', title: 'Why do spending totals differ?',
+    exactAliases: ['pending refund', 'refund pending'],
     aliases: 'reports budget net income credit refund pending split categories transfer balance savings rate uncategorized inflows',
     paragraphs: [
       'First match the dates, currency and accounts. Posted spending excludes pending charges and transfers. Splits count once, across their categories.',
@@ -158,8 +163,9 @@ const help: readonly GuideTopic[] = [
     paragraphs: [
       'On Android or iPhone, open an eligible posted purchase in your own account before splitting it. In Receipts, open a saved JPEG or PNG, or choose a picture under Add a receipt. Select Read item prices on this device. Android reads English receipts.',
       'To stop a scan, choose Cancel reading. If a scan is interrupted, return to the picture and choose Read item prices on this device again.',
-      'Check each price against the picture. Edit or deselect items, add them to the draft and assign categories. Review allocation shows how tax or any difference is shared across the items. If everything belongs in one category, set it under Details instead.',
-      'You can also enter prices or paste receipt text in the split calculator. Save split stores the category amounts. To attach a new image after scanning it, select it again and choose Save receipt.',
+      'Check the prices against the picture. Use Show more prices to see the rest. Edit or deselect items before adding them to the draft. To keep a new picture on this purchase, choose Save receipt during review. Adding the items without saving clears the selection and leaves the picture on your device.',
+      'Assign categories to the items. Review allocation shows how tax or any difference is shared across the items. If everything belongs in one category, set it under Details instead.',
+      'You can also enter prices or paste receipt text in the split calculator. Save split stores the category amounts.',
     ], command: 'transactions',
   },
   {
@@ -261,9 +267,10 @@ const help: readonly GuideTopic[] = [
     id: 'sign-in', group: 'Sign-in and access', title: 'How do I get back into my account?',
     aliases: 'login forgot password reset locked out confirmation email recovery link verify 2fa mfa two factor code',
     paragraphs: [
-      'Choose Forgot your password? on the sign-in screen. To change your password while signed in, open Settings → Access → Password and sign-in and choose Email me a reset link. Stay signed in and open the newest link in the browser or app that requested it. Check spam if the email is missing.',
-      'If your confirmation email never arrived, choose Resend confirmation on the sign-in screen. Open the newest email on the device that sent the request.',
-      'For Google or Apple, use the same provider and account when available. If the app offers only email sign-in, choose Used Google on the web? and enter the email you used with Google. Open the reset link on that phone to set a separate Mintea password. Your Google password stays the same.',
+      'If you use a Mintea password, choose Forgot your password? on the sign-in screen. To change your Mintea password while signed in, open Settings → Access → Password and sign-in and choose Email me a reset link. Stay signed in and open the newest link in the browser or on the device that requested it.',
+      'If you used Google or Apple, choose Continue with Google or Sign in with Apple when available, then select the same account you used before.',
+      'If Continue with Google is unavailable, choose Previously used Google? on the web or Used Google on the web? in the iOS or Android app. Enter the verified email address you used with Google and choose Send reset link. Open the newest link in the browser or on the device that requested it to set a Mintea password for your existing account.',
+      'If your confirmation email never arrived, choose Resend confirmation on the sign-in screen. Open the newest link in the browser or on the device that requested it. Check spam if the email is missing.',
       'If you enabled two-factor sign-in, use an enrolled authenticator. A password reset still requires that second step.',
     ],
   },
@@ -309,7 +316,7 @@ const help: readonly GuideTopic[] = [
       'If Mintea is locked on your phone, choose Switch account or Sign out on the lock screen. You can leave without unlocking the previous account.',
       'If Mintea takes a while to check account access, you can choose Switch account or Sign out on that screen. You can sign out offline. Sign in again when you have a connection.',
       'On a shared computer, sign out of this browser before you leave. This signs you out in every Mintea tab in this browser. If you no longer have access to that computer, use Sign out other devices from a device you trust.',
-      'Switch account signs you out here and opens sign-in. Enter the other account’s email and password, or use a sign-in provider shown on that screen. Other devices stay signed in and your bank connections stay in place.',
+      'Switch account signs you out here and opens sign-in. Enter the other account’s email and password or use a sign-in provider shown on that screen. When you see Choose a Google account, use it to select the other account. Other devices stay signed in and your bank connections stay in place.',
     ], command: 'session',
   },
   {

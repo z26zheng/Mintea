@@ -159,13 +159,21 @@ test('native provider exits expose fixed recovery copy for verified callbacks', 
   await flush();
   assert.match(failures[1], /Plaid can’t sync this bank.*import a statement/);
 
+  for (const code of ['PRODUCTS_NOT_SUPPORTED', 'NO_ACCOUNTS']) {
+    run(code);
+    await flush();
+    emit('Exit', { error: { errorCode: code }, metadata: { linkSessionId: code } });
+    await flush();
+    assert.match(failures.at(-1), /couldn’t find an eligible account.*import a statement/);
+  }
+
   run('canceled');
   await flush();
   emit('Exit', { metadata: { linkSessionId: 'canceled', status: 'requires_credentials' } });
   await flush();
   assert.deepEqual(calls.slice(-2), [['reset', 'canceled'], ['settled', 'canceled']]);
-  assert.equal(failures.length, 2);
-  assert.deepEqual(recommendations, [false, true]);
+  assert.equal(failures.length, 4);
+  assert.deepEqual(recommendations, [false, true, true, true]);
   assert.doesNotMatch(failures.join(' '), /private|INVALID_MFA|INSTITUTION_NO_LONGER_SUPPORTED/);
 });
 

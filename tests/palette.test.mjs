@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import colors from 'tailwindcss/colors.js';
 import palette from '../apps/mintea/lib/palette.json' with { type: 'json' };
@@ -29,6 +30,26 @@ test('semantic colors for regular text reach WCAG AA on their surfaces', () => {
       const ratio = contrast(surface, text);
       assert.ok(ratio >= 4.5, `${text} on ${surface} has contrast ${ratio}`);
     }
+  }
+});
+
+test('Welcome uses legible text, selected controls and a distinct chart line with either app theme', () => {
+  const css = readFileSync(new URL('../apps/mintea/landing.css', import.meta.url), 'utf8');
+  for (const selector of ['.mintea-landing', '.dark .mintea-landing']) {
+    const declarations = css.split(selector + ' {')[1]?.split('}')[0] ?? '';
+    const colors = Object.fromEntries([...declarations.matchAll(/--([\w-]+): (#[0-9a-f]{6});/gi)]
+      .map(([, name, hex]) => [name, hex]));
+    const check = (front, back, minimum = 4.5) => {
+      assert.ok(colors[front] && colors[back], selector + ' must define ' + front + ' and ' + back);
+      const ratio = contrast(colors[front], colors[back]);
+      assert.ok(ratio >= minimum, selector + ' ' + front + ' on ' + back + ' has contrast ' + ratio);
+    };
+    for (const surface of ['page', 'surface', 'tint', 'hover']) {
+      for (const text of ['ink', 'muted', 'green']) check(text, surface);
+    }
+    check('on-accent', 'ink');
+    check('on-accent', 'green');
+    check('spark-line', 'surface', 3);
   }
 });
 

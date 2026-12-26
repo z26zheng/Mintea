@@ -47,6 +47,11 @@ export function bankConnectionLabelParts(items: readonly Connection[], viewerId?
 }
 
 export function bankConnectionLabels(items: readonly Connection[], viewerId?: string) {
-  return new Map<string, string>(Array.from(bankConnectionLabelParts(items, viewerId), ([id, { name, qualifier }]) =>
-    [id, qualifier ? `${name} · ${qualifier}` : name]));
+  const parts = bankConnectionLabelParts(items, viewerId);
+  const names = new Set(Array.from(parts.values(), ({ name }) => name.toLowerCase()));
+  return new Map<string, string>(Array.from(parts, ([id, { name, qualifier }]) => {
+    const ordinal = name === 'Bank connection' && qualifier?.match(/^Connection (\d+)$/)?.[1];
+    if (ordinal && !names.has(`bank connection ${ordinal}`)) return [id, `${name} ${ordinal}`];
+    return [id, qualifier ? `${name} · ${qualifier}` : name];
+  }));
 }

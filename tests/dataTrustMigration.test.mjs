@@ -1160,3 +1160,51 @@ test('transfer matching is symmetric, guarded, and reversible', async () => {
     await db.close();
   }
 });
+
+test('a household environment change preserves its older same-environment merge but cannot authorize a mixed merge', async () => {
+  const db = new PGlite();
+  try {
+    await applyMigrations(db);
+    await seedMergeScenario(db);
+    await db.query('insert into profiles (id, household_id) values ($1,$2)', [ids.user, ids.household]);
+    await db.query('update accounts set plaid_item_id=$1 where id=$2', [ids.itemA, ids.savings]);
+    const reviewBefore = await reviewMerge(db);
+    await db.query("update households set plaid_environment='sandbox' where id=$1", [ids.household]);
+    assert.deepEqual(await reviewMerge(db), reviewBefore);
+    assert.deepEqual((await db.query('select distinct plaid_environment from plaid_items')).rows, [{ plaid_environment: 'production' }]);
+
+    const sandboxItem = crypto.randomUUID();
+    const sandboxAccount = crypto.randomUUID();
+    await db.query(`insert into plaid_items (id,household_id,owner_user_id,plaid_item_id,plaid_institution_id,institution_name,plaid_environment)
+      select $1,id,$2,'new-sandbox-item','ins_1','Example Bank',plaid_environment from households where id=$3`,
+    [sandboxItem, ids.user, ids.household]);
+    await db.query(`insert into accounts (id,household_id,owner_user_id,plaid_item_id,plaid_account_id,name,mask,type,subtype,currency,visibility)
+      values ($1,$2,$3,$4,'new-sandbox-account','Checking A','1234','depository','checking','USD','private')`,
+    [sandboxAccount, ids.household, ids.user, sandboxItem]);
+
+    const mixed = { code: '22023', message: 'Choose bank connections that use the same Plaid environment.' };
+    await db.exec('set role authenticated');
+    await assert.rejects(db.query('select review_duplicate_account_merge($1,$2)', [ids.source, sandboxAccount]), mixed);
+    await assert.rejects(db.query('select * from account_merge_preview($1,$2)', [sandboxAccount, ids.destination]), mixed);
+    await db.exec('reset role');
+
+    // A stored review must also fail if a privileged update changes an Item's
+    // environment before confirmation, even though both accounts stay visible.
+    await db.query("update plaid_items set plaid_environment='sandbox' where id=$1", [ids.itemA]);
+    await db.exec('set role authenticated');
+    const merge = (review) => db.query('select * from merge_duplicate_accounts($1,$2,$3)',
+      [ids.source, ids.destination, JSON.stringify(review)]);
+    await assert.rejects(merge(reviewBefore), mixed);
+    await db.exec('reset role');
+    const { rows: [unchanged] } = await db.query(`select account.deleted_at, entry.account_id
+      from accounts account join transactions entry on entry.id=$2 where account.id=$1`, [ids.source, ids.sourceUnique]);
+    assert.deepEqual(unchanged, { deleted_at: null, account_id: ids.source });
+
+    await db.query("update plaid_items set plaid_environment='production' where id=$1", [ids.itemA]);
+    await db.exec('set role authenticated');
+    const { rows: [merged] } = await merge(await reviewMerge(db));
+    assert.equal(Number(merged.transaction_count_to_move), reviewBefore.transaction_count_to_move);
+  } finally {
+    await db.close();
+  }
+});

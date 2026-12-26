@@ -20,8 +20,8 @@ and JSON exports are included in the development branch.
 
 ## What the development candidate includes
 
-The current development candidate requires schema contract `20261225164000`
-after 247 migrations and the matching Edge revision before publication.
+The current development candidate requires schema contract `20261225213500`
+after 251 migrations and the matching Edge revision before publication.
 The [Activity search migration](supabase/migrations/20261225060000_find_activity_by_words.sql)
 uses PostgreSQL 17's built-in Unicode support. Hosted verification,
 physical-device checks and signed store distribution are pending.
@@ -186,7 +186,9 @@ built-in Supabase sender is only suitable for local testing.
 1. Verify Mintea's sending domain in Resend (SPF and DKIM; add DMARC too).
 2. In **Supabase → Authentication → SMTP Settings**, enable custom SMTP and use
    Resend's SMTP credentials (`smtp.resend.com`, port `465`, username `resend`,
-   and a Resend API key as the password).
+   and a Resend API key as the password). Set the sender name to **Mintea**
+   and use a verified address on the sending domain. Template sync leaves
+   these settings unchanged.
 3. Publish the version-controlled templates to hosted Supabase. The paths in
    `supabase/config.toml` apply the same templates to local Supabase/Inbucket:
 
@@ -201,7 +203,12 @@ flags through the Supabase Management API. Published security notices use
 `EXPO_PUBLIC_MINTEA_SITE_URL` to its public HTTPS origin when running the command.
 Local and self-hosted Auth instances that load the HTML directly use their
 configured Site URL.
-4. Keep local development and mock E2E in log-only mode:
+
+4. Use a controlled delivery to check that the inbox shows **Mintea**, the
+   sender address is verified and the action opens the approved origin.
+   Check support replies separately. Inbound forwarding alone cannot send a
+   reply from the public address. [Release checks](docs/STORE_SUBMISSION.md#sign-in-and-email-display-names)
+5. Keep local development and mock E2E in log-only mode:
 
 ```bash
 EMAIL_DELIVERY_MODE=log
@@ -488,8 +495,10 @@ variants. Open the email link in the same browser profile or app
 installation where the request started, since Supabase stores the PKCE
 verifier there.
 
-For an approved custom domain, set `EXPO_PUBLIC_MINTEA_SITE_URL` in the web
-build and `MINTEA_APP_URL` in Edge Functions to the same HTTPS origin.
+Public metadata, production Family invitations and product email links default
+to `https://mintea-ai.app`. Pin `EXPO_PUBLIC_MINTEA_SITE_URL` in Vercel and EAS
+and `MINTEA_APP_URL` in Edge Functions to the same approved HTTPS origin. For
+an independent deployment, set these values to that deployment's origin.
 Check sign-in, password recovery, email change, Family invitations and
 email links on that domain before promotion. [Release procedure](docs/RELEASE.md)
 

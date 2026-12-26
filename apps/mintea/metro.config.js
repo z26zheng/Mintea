@@ -23,6 +23,13 @@ if (isStoreBuild(process.env)) {
 } else {
   assertPublicClient(process.env);
 }
+// Derive the label during every transform so a cached company build cannot
+// be mistaken for a personal site after both contact settings are cleared.
+if (!/^(1|true)$/i.test(process.env.EXPO_NO_CLIENT_ENV_VARS ?? '')) {
+  process.env.EXPO_PUBLIC_MINTEA_SITE_MODE =
+    process.env.EXPO_PUBLIC_MINTEA_PUBLISHER_NAME || process.env.EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL
+      ? 'mintea-publisher-site-v1' : 'mintea-personal-site-v1';
+}
 const config = getDefaultConfig(__dirname);
 
 // Expo inlines the public client values during transformation. Switching

@@ -3,9 +3,10 @@ import { AccessibilityInfo, AppState, Platform, ScrollView, Text, View } from 'r
 import { onlineManager, useQuery } from '@tanstack/react-query';
 import { useIsFocused, useNavigation } from 'expo-router';
 import {
-  changeCreditJournal, CreditJournalError, creditJournalExport, getCreditJournal, profileQuery, tryToIsoDateInTimeZone, type CreditBureau,
+  changeCreditJournal, CreditJournalError, creditJournalExport, fetchProfile, getCreditJournal, profileQuery, tryToIsoDateInTimeZone, type CreditBureau,
   type CreditJournal, type JournalChange,
 } from '@mintea/core';
+import { CardPaymentWhatIf } from '../components/accounts/CardPaymentWhatIf';
 import { CreditReportSession } from '../components/credit/CreditReportSession';
 import { CreditReports } from '../components/credit/CreditReports';
 import { CreditScoreHelp, CreditScores } from '../components/credit/CreditScores';
@@ -18,11 +19,20 @@ import { useBreakpoint } from '../lib/breakpoints';
 import { useDeviceLock } from '../lib/deviceLock';
 import { deviceLockCoversSession } from '../lib/deviceLockState';
 import { watchBrowserFileHandoff } from '../lib/fileHandoff';
-import { withRequestDeadline } from '../lib/requestDeadline';
+import { withQueryDeadline, withRequestDeadline } from '../lib/requestDeadline';
 import { saveTextFile } from '../lib/saveFile';
 import { useDismiss } from '../lib/useDismiss';
+import { reportingProfileRefresh } from '../lib/useReportingDate';
 
 type CreditNavigation = { y: number; expanded: CreditBureau | null; choice: string; limit: number };
+type ReportingDayCheck = { zone: string; day: string; startedAt: number };
+
+const REPORTING_DAY_RETRY_MS = 5 * 60_000;
+
+function needsReportingDayCheck(last: ReportingDayCheck | null, zone: string, day: string, serverDay: string) {
+  return day !== serverDay && (last?.zone !== zone || last.day !== day ||
+    performance.now() - last.startedAt >= REPORTING_DAY_RETRY_MS);
+}
 
 function creditScene(scope: object, generation = 0) {
   const navigation: CreditNavigation = { y: 0, expanded: null, choice: '', limit: 8 };
@@ -54,6 +64,9 @@ function CreditWorkspace({ viewer, navigation, helpTarget, draft }: {
   const active = useRef(false);
   const ready = useRef(false);
   const pendingRead = useRef<AbortController>(null);
+  const lastDayCheck = useRef<ReportingDayCheck | null>(null);
+  const reportingCalendar = useRef<{ zone: string; profileUpdatedAt: number } | null>(null);
+  const refreshAfterProfile = useRef(false);
   const pendingWrite = useRef<AbortController>(null);
   const handedOffExport = useRef<AbortController>(null);
   const currentSession = useRef(isCurrentSession);
@@ -61,8 +74,25 @@ function CreditWorkspace({ viewer, navigation, helpTarget, draft }: {
   const content = useRef<View>(null);
   const reportHeading = useRef<Text>(null);
   const restoreY = useRef(navigation.y);
-  const profile = useQuery(profileQuery(client));
+  // This workspace is mounted only while focused and visible.
+  const profile = useQuery({ ...profileQuery(client), ...reportingProfileRefresh(true), refetchOnMount: 'always', retry: false,
+    queryFn: ({ signal }) => withQueryDeadline(signal, (current) => fetchProfile(client, current), 'Couldn’t verify your reporting time zone.'),
+  });
   const zone = profile.data?.id === viewer ? profile.data.timezone : null;
+  const deviceDay = zone && tryToIsoDateInTimeZone(new Date(), zone);
+  const verifiedZone = zone && deviceDay && profile.isSuccess && !profile.isFetching &&
+    !profile.isPaused && !profile.isStale && !profile.isPlaceholderData ? zone : null;
+  const profileUpdatedAt = profile.dataUpdatedAt;
+  useLayoutEffect(() => {
+    reportingCalendar.current = verifiedZone ? { zone: verifiedZone, profileUpdatedAt } : null;
+    const obsolete = pendingRead.current;
+    if (obsolete) {
+      pendingRead.current = null;
+      obsolete.abort();
+      lastDayCheck.current = null;
+      setReading(false);
+    }
+  }, [profileUpdatedAt, verifiedZone]);
   useLayoutEffect(() => { currentSession.current = isCurrentSession; }, [isCurrentSession]);
   const isCurrent = useCallback(() => active.current && currentSession.current(), []);
   const reveal = useCallback((element: Text | null, focus = false) => {
@@ -101,7 +131,10 @@ function CreditWorkspace({ viewer, navigation, helpTarget, draft }: {
   }, [draft]);
 
   const reload = useCallback(async (rechecking = false) => {
-    if (!isCurrent() || pendingRead.current) return null;
+    const calendar = reportingCalendar.current;
+    if (!isCurrent() || !calendar || pendingRead.current) return null;
+    const day = tryToIsoDateInTimeZone(new Date(), calendar.zone);
+    if (day) lastDayCheck.current = { zone: calendar.zone, day, startedAt: performance.now() };
     const controller = new AbortController();
     const restore = draft.prepareRestore();
     pendingRead.current = controller;
@@ -111,7 +144,7 @@ function CreditWorkspace({ viewer, navigation, helpTarget, draft }: {
       if (!onlineManager.isOnline()) throw new CreditJournalError('transient', 'Reconnect to check your credit history.');
       const data = await withRequestDeadline((signal) => getCreditJournal(client, viewer, signal),
         'Couldn’t check your latest history. Try again.', 12_000, controller);
-      if (!isCurrent() || pendingRead.current !== controller) return null;
+      if (!isCurrent() || pendingRead.current !== controller || reportingCalendar.current !== calendar) return null;
       const resumed = restore?.(data);
       if (resumed) setRestored(resumed);
       acceptJournal(data);
@@ -151,16 +184,25 @@ function CreditWorkspace({ viewer, navigation, helpTarget, draft }: {
   }, [reload]);
 
   useEffect(() => {
-    if (!zone || !journal) return;
-    // The server is authoritative. Ask again at a reporting-zone day change,
-    // without polling the database or clobbering the date in an open editor.
-    let day = tryToIsoDateInTimeZone(new Date(), zone);
-    const timer = setInterval(() => {
-      const next = tryToIsoDateInTimeZone(new Date(), zone);
-      if (!pendingWrite.current && !pendingRead.current && next && day !== next) { day = next; void reload(); }
-    }, 30000);
+    if (!verifiedZone || reading || busy) return;
+    if (refreshAfterProfile.current || readState === 'loading' || (readState === 'ready' && !ready.current)) {
+      refreshAfterProfile.current = false;
+      void reload();
+      return;
+    }
+    if (!journal || readState !== 'ready') return;
+    // A changed profile can cross midnight without the local clock moving.
+    // The server can also cross midnight later than the device. Recheck a
+    // persistent difference at a bounded rate while keeping the editor open.
+    function checkDay() {
+      if (!verifiedZone || !journal || !isCurrent() || pendingWrite.current || pendingRead.current) return;
+      const day = tryToIsoDateInTimeZone(new Date(), verifiedZone);
+      if (day && needsReportingDayCheck(lastDayCheck.current, verifiedZone, day, journal.today)) void reload();
+    }
+    checkDay();
+    const timer = setInterval(checkDay, 30_000);
     return () => clearInterval(timer);
-  }, [journal, zone, reload]);
+  }, [busy, isCurrent, journal, reading, readState, reload, verifiedZone]);
 
   useLayoutEffect(() => {
     if (!journal || restoreY.current <= 0) return;
@@ -173,6 +215,10 @@ function CreditWorkspace({ viewer, navigation, helpTarget, draft }: {
 
   async function checkLatest() {
     if (!isCurrent() || pendingWrite.current || pendingRead.current) return null;
+    if (!reportingCalendar.current) {
+      void profile.refetch();
+      throw new Error('Couldn’t verify your reporting time zone. Try checking again.');
+    }
     const controller = new AbortController();
     pendingWrite.current = controller;
     setBusy(true);
@@ -187,7 +233,8 @@ function CreditWorkspace({ viewer, navigation, helpTarget, draft }: {
   }
 
   async function run(change: JournalChange | null) {
-    if (!journal || !isCurrent() || !isCurrentSession() || !ready.current || pendingWrite.current || pendingRead.current) {
+    const calendar = reportingCalendar.current;
+    if (!journal || !calendar || !isCurrent() || !isCurrentSession() || !ready.current || pendingWrite.current || pendingRead.current) {
       throw new Error('Check your latest credit history before continuing.');
     }
     draft.clear();
@@ -214,6 +261,7 @@ function CreditWorkspace({ viewer, navigation, helpTarget, draft }: {
           throw problem instanceof CreditJournalError ? problem : new Error('Couldn’t confirm the change. Check your latest history before trying again.');
         }
         if (stillWorking()) {
+          ready.current = false;
           setNotice(change.action === 'remove' ? 'Score removed.' : change.action === 'save' ? 'Score saved.' :
             change.date === null ? 'Review date cleared.' : 'Review date saved.');
           await reload();
@@ -228,12 +276,12 @@ function CreditWorkspace({ viewer, navigation, helpTarget, draft }: {
         const canExport = () => {
           if (retired || controller.signal.aborted) return false;
           const lock = device?.getSnapshot();
-          retired = !stillWorking() || !isCreditForeground() || !route.isFocused() || Boolean(lock &&
+          retired = reportingCalendar.current !== calendar || !stillWorking() || !isCreditForeground() || !route.isFocused() || Boolean(lock &&
             (lock.appState !== 'active' || lock.nativeResumeGeneration !== resumeGeneration ||
               deviceLockCoversSession(lock, viewer)));
           return !retired;
         };
-        await saveTextFile('mintea-credit-history.json', contents, 'application/json', canExport, async (signal) => {
+        const exported = await saveTextFile('mintea-credit-history.json', contents, 'application/json', canExport, async (signal) => {
           if (signal.aborted || !canExport()) return;
           let current: CreditJournal;
           try {
@@ -251,6 +299,9 @@ function CreditWorkspace({ viewer, navigation, helpTarget, draft }: {
           stopWatchingBrowser?.();
           handedOffExport.current = controller;
         } });
+        if (!exported && stillWorking() && reportingCalendar.current !== calendar) {
+          throw new Error('Your reporting time zone was rechecked during export. Try again.');
+        }
       }
     } finally {
       stopWatchingBrowser?.();
@@ -265,6 +316,11 @@ function CreditWorkspace({ viewer, navigation, helpTarget, draft }: {
   function refresh() {
     if (!isCurrent() || pendingWrite.current || pendingRead.current) return;
     setNotice('');
+    if (!reportingCalendar.current) {
+      refreshAfterProfile.current = true;
+      void profile.refetch();
+      return;
+    }
     void reload();
   }
 
@@ -279,11 +335,14 @@ function CreditWorkspace({ viewer, navigation, helpTarget, draft }: {
     } else draft.clear();
   }
 
-  const refreshNeeded = reading || readState === 'stale' ? { pending: reading, retry: refresh } : null;
+  const dayNeedsCheck = !!(journal && verifiedZone && deviceDay &&
+    needsReportingDayCheck(lastDayCheck.current, verifiedZone, deviceDay, journal.today));
+  const refreshNeeded = !verifiedZone || dayNeedsCheck || reading || readState === 'stale'
+    ? { pending: reading || profile.isFetching, retry: refresh } : null;
   return (
     <Screen maxWidth="5xl">
       <ModalHeader title="Credit center" subtitle="Private to you" onClose={dismiss} closeDisabled={busy}
-        action={{ label: 'Refresh saved history', disabled: busy || reading, onPress: refresh }} />
+        action={{ label: 'Refresh saved history', disabled: busy || reading || profile.isFetching, onPress: refresh }} />
       <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" scrollEventThrottle={48}
         onScroll={event => { if (!restoreY.current && active.current) navigation.y = Math.max(0, event.nativeEvent.contentOffset.y); }}
         contentContainerClassName="gap-4 p-4 pb-20 sm:p-6">
@@ -295,6 +354,8 @@ function CreditWorkspace({ viewer, navigation, helpTarget, draft }: {
         </View>
         {journal && readState === 'stale' ? <ErrorNotice message="Showing your last checked history. Refresh before making changes or exporting."
           onRetry={!busy && !reading ? refresh : undefined} /> : null}
+        {!verifiedZone && !profile.isFetching && !profile.isPending ? <ErrorNotice message="Couldn’t verify your reporting time zone. Refresh before making changes or exporting."
+          onRetry={!busy && !reading ? refresh : undefined} /> : null}
         <View ref={content} collapsable={false} className={twoColumns ? 'flex-row items-start gap-5' : 'gap-4'}>
           <View className={twoColumns ? 'min-w-0 flex-[1.35] gap-4' : 'gap-4'}>
             {journal ? <CreditScores journal={journal} navigation={navigation} busy={busy} commit={run} download={() => run(null)} checkLatest={checkLatest}
@@ -302,7 +363,8 @@ function CreditWorkspace({ viewer, navigation, helpTarget, draft }: {
                 refreshNeeded={refreshNeeded} />
               : readState !== 'loading' && !reading
                 ? <ErrorNotice message="Your score history couldn’t load. The score guide and official report links are still available." onRetry={refresh} />
-                : <Loading label="Opening your credit history…" />}
+                : verifiedZone || profile.isFetching || profile.isPending ? <Loading label="Opening your credit history…" /> : null}
+            <CardPaymentWhatIf key={viewer} />
           </View>
           <View className={twoColumns ? 'min-w-0 flex-1 gap-4' : 'gap-4'}>
             <CreditReports key={journal ? 'private' : 'public'} journal={journal} navigation={navigation} commit={run} checkLatest={checkLatest} busy={busy}

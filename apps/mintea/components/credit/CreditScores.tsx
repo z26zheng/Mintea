@@ -20,12 +20,12 @@ type History = ReturnType<typeof creditHistories>[number];
 const bureauChoices = creditBureaus.map(id => ({ id, name: id }));
 const modelChoices = (Object.keys(creditModels) as CreditModel[]).map(id => ({ id, name: creditModels[id] }));
 
-function ScoreForm({ journal, original, initial, change, save, busy, close, recovery, recoveryText, recoveryKind, blocked, finished }: {
+function ScoreForm({ journal, original, initial, change, save, busy, close, recovery, recoveryText, recoveryKind, blocked, finished, today }: {
   journal: CreditJournal; original: ScoreEntry | null;
   initial?: ScoreFields; change: (fields: ScoreFields) => void;
   save: (value: ScoreInput) => void; busy: boolean; close: () => void;
   recovery: ReactNode; recoveryText: RefObject<Text | null>; recoveryKind: ScoreRecovery['kind'] | undefined;
-  blocked: boolean; finished: boolean;
+  blocked: boolean; finished: boolean; today?: string;
 }) {
   const [fields, setFields] = useState<ScoreFields>(initial ?? {
     bureau: original?.bureau ?? null, model: original?.model ?? null, date: original?.asOf ?? '', score: original ? String(original.score) : '',
@@ -73,7 +73,7 @@ function ScoreForm({ journal, original, initial, change, save, busy, close, reco
       <CreditOptions label="Credit bureau" options={bureauChoices} current={bureau} disabled={readOnly} change={(bureau) => edit({ bureau })} />
       <CreditOptions label="Scoring model" options={modelChoices} current={model} disabled={readOnly} change={(model) => edit({ model })} />
       <Text className={detail}>If the model is missing, check with the source before adding the score.</Text>
-      <DateInput label="Score date" today={journal.today} min="2000-01-01" max={journal.today}
+      <DateInput label="Score date" today={today} min="2000-01-01" max={journal.today}
         value={date} onChange={(date) => edit({ date })} editable={!readOnly} />
       {issue ? <Text accessibilityRole="alert" className="text-sm text-negative dark:text-red-300">{issue}</Text> : null}
       {recovery}
@@ -324,7 +324,7 @@ export function CreditScores({ journal, busy, commit, download, checkLatest, nav
       )}
       {dialog ? <DialogFocusReturn fallback={heading} /> : null}
       {dialog?.action === 'edit' ? (
-        <ScoreForm journal={journal} original={dialog.original} initial={dialog.fields} busy={busy} close={close}
+        <ScoreForm journal={journal} original={dialog.original} initial={dialog.fields} busy={busy} close={close} today={refreshNeeded ? undefined : journal.today}
           change={(fields) => rememberDraft?.({ kind: 'score', fields, original: dialog.original && {
             id: dialog.original.id, revision: dialog.original.revision,
           } })}

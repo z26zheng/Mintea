@@ -42,7 +42,7 @@ function inlineLayout(body: ReactNode, primaryAction: ReactNode, phase: 'text' |
 }
 
 export function ReceiptPasteReview({ currency, postedCents, existingCount, existingSubtotal, incompleteDraft, disabled, onCancel, onApply,
-  initialScannedText, sourcePicture, layout = inlineLayout,
+  initialScannedText, sourcePicture, attachmentAction, layout = inlineLayout,
 }: {
   currency: string;
   postedCents: number;
@@ -54,6 +54,7 @@ export function ReceiptPasteReview({ currency, postedCents, existingCount, exist
   onApply: (items: PastedReceiptItem[]) => void;
   initialScannedText?: string;
   sourcePicture?: ReceiptScanPicture;
+  attachmentAction?: ReactNode;
   layout?: (body: ReactNode, primaryAction: ReactNode, phase: 'text' | 'prices') => ReactNode;
 }) {
   const { colors } = useTheme();
@@ -125,6 +126,7 @@ export function ReceiptPasteReview({ currency, postedCents, existingCount, exist
         <ReceiptEntryControl first={!sourcePicture && disabled}>
           <Button label={initialScannedText ? 'Back to receipt' : 'Back to items'} className="self-start" variant="ghost" onPress={onCancel} />
         </ReceiptEntryControl>
+        {attachmentAction}
       </View>,
       <Button label={initialScannedText ? 'Review receipt lines' : 'Review pasted lines'} disabled={disabled || !raw.trim()} onPress={reviewText} />,
       'text',
@@ -134,6 +136,8 @@ export function ReceiptPasteReview({ currency, postedCents, existingCount, exist
   const { excluded, printedTotal } = parsed.result;
   const hasSymbols = items.some(({ confirmSymbol }) => confirmSymbol) || Boolean(printedTotal?.confirmSymbol);
   const selected = items.filter(({ included, confirmSymbol }) => included && (!confirmSymbol || symbolConfirmed));
+  const hiddenSelected = items.slice(itemLimit)
+    .filter(({ included, confirmSymbol }) => included && (!confirmSymbol || symbolConfirmed)).length;
   const prices = selected.map(({ price }) => parseReceiptItemAmount(price));
   const invalid = prices.some((price) => price === null) || selected.some(({ name }) => !name.trim());
   const subtotal = prices.reduce<bigint>((total, price) => total + BigInt(price ?? 0), 0n);
@@ -144,7 +148,7 @@ export function ReceiptPasteReview({ currency, postedCents, existingCount, exist
   const tooLarge = draftSubtotal > BigInt(Number.MAX_SAFE_INTEGER);
   const usableTotal = printedTotal && (!printedTotal.confirmSymbol || symbolConfirmed) ? printedTotal.cents : null;
   const money = (amount: number | bigint, signed = false) => formatTransactionAmount(amount, currency, signed);
-  const canApply = !disabled && selected.length > 0 && !invalid && !tooLarge && !overLimit;
+  const canApply = !disabled && selected.length > 0 && hiddenSelected === 0 && !invalid && !tooLarge && !overLimit;
 
   return layout(
     <View className="gap-3">
@@ -158,6 +162,7 @@ export function ReceiptPasteReview({ currency, postedCents, existingCount, exist
         <Button label={initialScannedText ? 'Edit scanned text' : 'Edit pasted text'} variant="secondary"
           onPress={() => setReviewing(false)} disabled={disabled} />
       </View>
+      {attachmentAction}
       {hasSymbols ? (
         <Pressable accessibilityRole="checkbox" aria-checked={symbolConfirmed} accessibilityState={{ checked: symbolConfirmed, disabled }} disabled={disabled}
           className={`min-h-12 flex-row items-center gap-2 rounded-lg border border-ink-300 px-3 py-2 dark:border-ink-700 ${focus}`}
@@ -172,6 +177,9 @@ export function ReceiptPasteReview({ currency, postedCents, existingCount, exist
       ) : null}
       <View className="gap-1 rounded-xl bg-ink-50 p-3 dark:bg-ink-800">
         <Text role="status" accessibilityLiveRegion="polite" className={heading}>{selected.length} of {items.length} prices selected</Text>
+        {hiddenSelected ? (
+          <Text accessibilityLiveRegion="polite" className={detail}>Choose Show more prices below to review {hiddenSelected === 1 ? 'the remaining selected price' : `the remaining ${hiddenSelected} selected prices`} before adding items.</Text>
+        ) : null}
         {existingCount ? <Text className={detail}>{existingCount} existing {existingCount === 1 ? 'item stays' : 'items stay'} in your draft.</Text> : null}
         {!items.length ? <Text className={detail}>Enter one final price per item or return to manual entry.</Text>
           : invalid ? <Text className={detail}>Review each selected item’s name and positive price.</Text> : (

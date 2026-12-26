@@ -468,16 +468,22 @@ export async function fetchSavingsTransferReceipts(
   }).abortSignal(signal));
 }
 
-export async function recordSavingsTransferReceipt(client: MinteaClient, scope: SavingsTransferScope, candidate: SavingsTransferCandidateRow) {
-  return unwrap(await client.rpc('record_savings_transfer_receipt', {
+export async function recordSavingsTransferReceipt(
+  client: MinteaClient, scope: SavingsTransferScope, candidate: SavingsTransferCandidateRow, signal?: RequestSignal,
+) {
+  const request = client.rpc('record_savings_transfer_receipt', {
     ...transferScope(scope), p_incoming_id: candidate.incoming_id, p_outgoing_id: candidate.outgoing_id,
     p_incoming_updated_at: candidate.incoming_updated_at, p_outgoing_updated_at: candidate.outgoing_updated_at,
     p_posted_on: candidate.posted_on, p_amount_cents: candidate.amount_cents,
-  }));
+  });
+  return unwrap(await (signal ? request.abortSignal(signal) : request));
 }
 
-export async function removeSavingsTransferReceipt(client: MinteaClient, scope: SavingsTransferScope, receiptId: string) {
-  const { error } = await client.rpc('remove_savings_transfer_receipt', { ...transferScope(scope), p_receipt_id: receiptId });
+export async function removeSavingsTransferReceipt(
+  client: MinteaClient, scope: SavingsTransferScope, receiptId: string, signal?: RequestSignal,
+) {
+  const request = client.rpc('remove_savings_transfer_receipt', { ...transferScope(scope), p_receipt_id: receiptId });
+  const { error } = await (signal ? request.abortSignal(signal) : request);
   if (error) unwrap({ data: null, error });
 }
 

@@ -25,7 +25,7 @@ import { FinancialChart, balancePointStatus } from '../FinancialChart';
 import { TrendControls, type TrendDisplay } from './TrendControls';
 import { LeafContours } from './MonthlyCards';
 import { moveInlineRadio } from '../../lib/choiceKeyboard';
-import { overviewBalanceFooter } from '../../lib/overviewLayout';
+import { isShortOverviewLandscape, isShortOverviewPhone, overviewBalanceFooter } from '../../lib/overviewLayout';
 import type { overviewHistoryScope } from './overviewReadScope';
 
 const ring = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset';
@@ -46,7 +46,7 @@ function groupedAmount(amount: string) {
 export function TrendPanel({
   data, summary, currency, currencies, onCurrency, preset, onPreset, error, retry, openAccounts, earlierBalances,
   openCashFlow, openCombined, balanceDetails, display, onDisplay, historyScope, balancesStale = false,
-  noBalanceHistory = false, todayBalance, updateBalance, allowPreview = false, summaryLayout = false, wideLayout = false,
+  noBalanceHistory = false, todayBalance, updateBalance, allowPreview = false, revealChart, summaryLayout = false, wideLayout = false,
 }: {
   data?: FinancialSeriesPoint[];
   summary: NetWorthSummary | null;
@@ -70,6 +70,7 @@ export function TrendPanel({
   historyScope?: ReturnType<typeof overviewHistoryScope>;
   balancesStale?: boolean;
   allowPreview?: boolean;
+  revealChart?: (toggle: View, plot: View, current: () => boolean) => void;
   summaryLayout?: boolean;
   wideLayout?: boolean;
 }) {
@@ -168,6 +169,9 @@ export function TrendPanel({
   const motionAllowed = useMotionAllowed(historyScope !== undefined);
   const scope = useMemo(() => JSON.stringify([historyScope, currency]), [currency, historyScope]);
   const [expandedScope, setExpandedScope] = useState<string | null>(null);
+  const toggle = useRef<View>(null);
+  const dateAxis = useRef<View>(null);
+  const revealRequested = useRef<string | null>(null);
   const chartId = useId();
   // Keep the full explanation when history and current balances disagree,
   // or when a change in coverage would make a short comparison misleading.
@@ -175,11 +179,32 @@ export function TrendPanel({
     !error && !balancesStale && !outOfRange && total !== null && summary?.netCents === total &&
     Boolean(latestCoverage && recordedDate && !partialCoverage && balance.change && !balanceEndpoints?.hasUnverified);
   const preview = canPreview && expandedScope !== scope;
-  const openPreview = () => setExpandedScope(scope);
+  const shortPortrait = isShortOverviewPhone(windowWidth, windowHeight, fontScale);
+  const shortPhoneChart = canPreview && (shortPortrait || isShortOverviewLandscape(windowWidth, windowHeight, fontScale));
+  // Make room for the first activity row above bottom navigation on short portraits.
+  const previewHeight = shortPortrait && windowHeight <= 520 ? 40 : shortPhoneChart ? 50 : 76;
   const view = `${metric}-${chart}-${preset}`;
   const pendingTransition = useRef<{ scope: string; view: string } | null>(null);
   const canRequestTransition = motionAllowed && !error && !balancesStale;
   const canTransition = canRequestTransition && !preview && !noBalanceScope && !outOfRange && !singleBalance && !partialSingleBalance;
+  const openPreview = () => {
+    if (canRequestTransition) pendingTransition.current = { scope, view };
+    revealRequested.current = revealChart ? scope : null;
+    setExpandedScope(scope);
+  };
+  useLayoutEffect(() => {
+    const requested = revealRequested.current;
+    revealRequested.current = null;
+    if (!revealChart || !canPreview || preview || requested !== scope) return;
+    let live = true;
+    const frame = requestAnimationFrame(() => {
+      const control = toggle.current;
+      const plot = dateAxis.current;
+      if (control && plot) revealChart(control, plot, () =>
+        live && toggle.current === control && dateAxis.current === plot);
+    });
+    return () => { live = false; cancelAnimationFrame(frame); };
+  }, [canPreview, preview, revealChart, scope, view]);
   function changeView(next: TrendDisplay, nextPreset: RangePreset) {
     if (allowPreview) setExpandedScope(scope);
     const target = `${next.metric}-${next.chart}-${nextPreset}`;
@@ -204,9 +229,12 @@ export function TrendPanel({
     ? formatShortDate(day) : `${formatShortDate(day)}, ${day.slice(0, 4)}`;
   const through = latest && (small && start?.slice(0, 4) === latest.date.slice(0, 4)
     ? formatShortDate(latest.date) : `${formatShortDate(latest.date)}, ${latest.date.slice(0, 4)}`);
+  const carriedReading = preview && latestCoverage?.recordedAccounts === 0 ? recordedDate : undefined;
+  const compactThrough = preview && latest
+    ? `${carriedReading ? 'last recorded' : 'as of'} ${showDate(carriedReading ?? latest.date)}` : null;
   const latestStatus = latest ? balancePointStatus(latest, recordedDate ? `Latest reading ${showDate(recordedDate)}` : undefined, false) : null;
   const context = [balance.scopeChanged ? 'Accounts in this trend changed' : null,
-    latestStatus !== 'Recorded' ? latestStatus : null].filter(Boolean).join(' · ');
+    !carriedReading && latestStatus !== 'Recorded' ? latestStatus : null].filter(Boolean).join(' · ');
   const unverifiedNotice = balanceEndpoints?.hasUnverified
     ? balanceEndpoints.last.valueCents === null
       ? `No verified ${currency} balance for ${formatFullDate(balanceEndpoints.last.date)}. Only verified amounts appear in the chart.`
@@ -228,10 +256,12 @@ export function TrendPanel({
           <Text className={`max-w-full text-sm font-semibold tabular-nums web:[overflow-wrap:anywhere] ${!change.changeCents
             ? 'text-ink-600 dark:text-ink-300' : favorable ? 'text-positive dark:text-mint-300' : 'text-negative dark:text-red-300'}`}>
             {formatMoney(change.changeCents, { currency, signDisplay: 'exceptZero' })}
-            {change.changeRatio !== null && Math.abs(change.changeRatio) >= 0.0005
+            {!compactThrough && change.changeRatio !== null && Math.abs(change.changeRatio) >= 0.0005
               ? ` (${Math.abs(change.changeRatio * 100).toFixed(1)}%)` : ''}
           </Text>
-          <Text className="max-w-full text-sm text-ink-600 dark:text-ink-300">{showDate(start)} – {through}</Text>
+          <Text className={`max-w-full ${compactThrough ? 'text-xs' : 'text-sm'} text-ink-600 dark:text-ink-300`}>
+            {compactThrough ? `since ${showDate(start)} · ${compactThrough}` : `${showDate(start)} – ${through}`}
+          </Text>
         </View>
       ) : through ? <Text className="text-sm text-ink-600 dark:text-ink-300">Through {through}</Text> : null}
       {context ? <Text className="text-xs leading-5 text-ink-600 dark:text-ink-300">{context}</Text> : null}
@@ -309,21 +339,48 @@ export function TrendPanel({
       </Text>
     </Pressable>
   ) : null;
+  // Keep the headline and disclosure together while the plot and its controls change.
+  const disclosure = canPreview ? {
+    id: chartId,
+    dateAxis,
+    view,
+    ranges: selector,
+    trigger: (
+      <View className="mx-3 flex-row flex-wrap items-center justify-between gap-x-2 border-b border-ink-100 dark:border-ink-800">
+        <Pressable ref={toggle} accessibilityRole="button" accessibilityState={{ expanded: !preview }} aria-expanded={!preview}
+          aria-controls={chartId} onPress={preview ? openPreview : () => setExpandedScope(null)}
+          className={`min-h-[44px] min-w-[44px] android:min-h-[48px] android:min-w-[48px] max-w-full flex-row items-center gap-1 rounded-lg px-1 py-2 hover:bg-ink-50 dark:hover:bg-ink-800 ${focus}`}>
+          <Text className="min-w-0 shrink text-sm font-semibold text-mint-800 dark:text-mint-200">
+            {preview ? 'Explore chart' : 'Collapse chart'}
+          </Text>
+          <Ionicons name={preview ? 'chevron-down' : 'chevron-up'} color={colors.accent} size={15} aria-hidden accessible={false} />
+        </Pressable>
+        {preview ? (
+          <Pressable accessibilityRole="button" onPress={openAccounts} accessibilityHint={`Open account balances in ${currency}.`}
+            className={`min-h-[44px] min-w-[44px] android:min-h-[48px] android:min-w-[48px] max-w-full flex-row items-center gap-1 rounded-lg px-1 py-2 hover:bg-ink-50 dark:hover:bg-ink-800 ${focus}`}>
+            <Text className="min-w-0 shrink text-sm font-semibold text-mint-800 dark:text-mint-200">{accountLabel}</Text>
+            <Ionicons name="arrow-forward" color={colors.accent} size={16} aria-hidden accessible={false} />
+          </Pressable>
+        ) : null}
+      </View>
+    ),
+  } : undefined;
   const plot = total === null ? null : (
-    <FinancialChart key={`${scope}-${view}-${preview ? 'preview' : 'full'}`}
+    <FinancialChart key={canPreview ? scope : `${scope}-${view}`}
       series={series} label={definition.label} headlineCents={total} headlineLabel={latest
         ? `${unverifiedNotice ? `Verified ${definition.label.toLowerCase()}` : definition.periodLabel}, ${formatFullDate(latest.date)}` : definition.periodLabel}
       chartType={chart} granularity={granularity} currency={currency} featured webTextScale={webTextScale} comparison={comparison}
-      overviewPreview={preview} onExplorePreview={preview ? openPreview : undefined} height={preview ? 76 : plotHeight}
+      overviewPreview={preview} overviewDisclosure={disclosure}
+      onExplorePreview={preview ? openPreview : undefined} height={preview ? previewHeight : canPreview && isShortOverviewLandscape(windowWidth, windowHeight, fontScale)
+        ? Math.min(plotHeight, 120) : plotHeight}
       takeTransition={canTransition && series.length > 1 ? takeTransition : undefined} includeZero={metric === 'cashFlow'} />
   );
 
-  const controlledPlot = canPreview ? <View nativeID={chartId}>{plot}</View> : plot;
   const tintedBalance = startingHistory || (canPreview && Platform.OS !== 'web');
   const balanceGradient = Platform.OS === 'web' && !startingHistory && (leadBalance || canPreview);
 
   return (
-    <Card className={`grow overflow-hidden px-1 sm:px-2 ${conciseStart ? 'pt-[4px]' : 'pt-2 sm:pt-3'} ${
+    <Card className={`grow overflow-hidden px-1 sm:px-2 ${conciseStart || shortPhoneChart ? 'pt-[4px]' : 'pt-2 sm:pt-3'} ${
       tintedBalance ? '!bg-[#F1FBF5] dark:!bg-[#102D25]'
         : balanceGradient ? 'relative !border-mint-200/70 dark:!border-mint-800/70' : ''
     }`}>
@@ -344,27 +401,7 @@ export function TrendPanel({
           if (currency !== next) pendingTransition.current = null;
           onCurrency(next);
         }} onCombined={openCombined} />
-      {preview ? controlledPlot : null}
-      {canPreview ? (
-        <View className={`mx-3 flex-row flex-wrap items-center justify-between gap-x-2 ${preview ? 'border-t border-ink-100 dark:border-ink-800' : ''}`}>
-          <Pressable accessibilityRole="button" accessibilityState={{ expanded: !preview }} aria-expanded={!preview}
-            aria-controls={chartId} onPress={preview ? openPreview : () => setExpandedScope(null)}
-            className={`min-h-[44px] android:min-h-[48px] max-w-full flex-row items-center gap-1 rounded-lg px-1 py-2 hover:bg-ink-50 dark:hover:bg-ink-800 ${focus}`}>
-            <Text className="min-w-0 shrink text-sm font-semibold text-mint-800 dark:text-mint-200">
-              {preview ? 'Explore chart' : 'Collapse chart'}
-            </Text>
-            <Ionicons name={preview ? 'chevron-down' : 'chevron-up'} color={colors.accent} size={15} aria-hidden accessible={false} />
-          </Pressable>
-          {preview ? (
-            <Pressable accessibilityRole="button" onPress={openAccounts} accessibilityHint={`Open account balances in ${currency}.`}
-              className={`min-h-[44px] android:min-h-[48px] max-w-full flex-row items-center gap-1 rounded-lg px-1 py-2 hover:bg-ink-50 dark:hover:bg-ink-800 ${focus}`}>
-              <Text className="min-w-0 shrink text-sm font-semibold text-mint-800 dark:text-mint-200">{accountLabel}</Text>
-              <Ionicons name="arrow-forward" color={colors.accent} size={16} aria-hidden accessible={false} />
-            </Pressable>
-          ) : null}
-        </View>
-      ) : null}
-      {!inlineRanges && !preview ? selector : null}
+      {!canPreview && !inlineRanges ? selector : null}
       {error && !balancesStale && !noBalanceScope ? <ErrorNotice message={data ? 'History couldn’t refresh. Showing the last loaded values.' : 'History couldn’t load.'} onRetry={retry} /> : null}
       {balancesStale ? (
         <View accessibilityLiveRegion="polite" className="gap-2 px-4 py-4">
@@ -408,7 +445,7 @@ export function TrendPanel({
           {metric === 'netWorth' && summary && !unverifiedNotice ? <FittedAccountBalance cents={summary.netCents} currency={currency} /> : null}
           <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">{unverifiedNotice ?? definition.emptyMessage}</Text>
         </View>
-      ) : preview ? null : controlledPlot}
+      ) : plot}
       {!balancesStale && total !== null && unverifiedNotice ? (
         <Text className="px-4 pb-2 text-xs leading-5 text-ink-600 dark:text-ink-300">{unverifiedNotice}</Text>
       ) : null}

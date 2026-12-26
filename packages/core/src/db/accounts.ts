@@ -41,12 +41,21 @@ export async function fetchAccounts(
 export async function fetchPlaidItems(
   client: MinteaClient,
   signal?: RequestSignal,
+  { includeEnvironment = false }: { includeEnvironment?: boolean } = {},
 ): Promise<BankConnection[]> {
+  let useLegacyReader = !includeEnvironment;
   return readExportPages(async (cursor, size) => {
-    let request = client.rpc('get_visible_bank_connections', {}).order('id').limit(size);
-    if (cursor) request = request.gt('id', cursor);
-    if (signal) request = request.abortSignal(signal);
-    return unwrap(await request);
+    const read = (rpc: 'get_visible_bank_connections' | 'get_visible_bank_connections_with_environment') => {
+      let request = client.rpc(rpc, {}).order('id').limit(size);
+      if (cursor) request = request.gt('id', cursor);
+      return signal ? request.abortSignal(signal) : request;
+    };
+    const result = await read(useLegacyReader ? 'get_visible_bank_connections' : 'get_visible_bank_connections_with_environment');
+    if (!cursor && !useLegacyReader && result.error && ['PGRST202', '42883'].includes(result.error.code)) {
+      useLegacyReader = true;
+      return unwrap(await read('get_visible_bank_connections'));
+    }
+    return unwrap(result);
   }, undefined, { signal });
 }
 
@@ -89,6 +98,7 @@ export function attachInstitutions(
       institution: item
         ? {
             id: item.plaid_institution_id,
+            environment: item.plaid_environment ?? null,
             name: item.institution_name,
             logo: item.institution_logo,
             phoneNumber: item.plaid_phone_number,

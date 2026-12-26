@@ -136,6 +136,29 @@ test('Activity searches are private, revalidate every page, and preserve complet
     await db.query(`insert into transaction_tags (household_id,transaction_id,tag_id)
       select $1, entry.id, $2 from transactions entry where entry.household_id = $1 and entry.id <> $3`, [home, marked, id(22)]);
 
+    await t.test('direct and saved searches recognize the same accented reference without widening the reader scope', async () => {
+      await db.exec('begin');
+      try {
+        await db.query("update transactions set description='Cafe\u0301-43_%' where id=any($1::uuid[])", [[first, id(21)]]);
+        const query = 'CAFÉ-43_%';
+        const revision = await save(bob, 'Accented reference', { ...empty, query });
+        const search = (await list(bob)).find((item) => item.revision === revision);
+        assert.ok(search);
+        assert.deepEqual(await open(bob, search), { ...empty, query });
+        const result = await authenticate(db, bob, async () => {
+          const direct = await db.query(
+            'select id from read_ledger_transaction_page_v3(p_limit=>100,p_currency=>null,p_search=>$1)', [query]);
+          const saved = await db.query('select id from read_saved_activity_transaction_page_v2($1,$2,$3,100)',
+            [home, search.id, revision]);
+          return { direct: direct.rows, saved: saved.rows };
+        });
+        assert.deepEqual(result.direct, [{ id: first }]);
+        assert.deepEqual(result.saved, result.direct);
+      } finally {
+        await db.exec('rollback');
+      }
+    });
+
     await t.test('currency searches keep the exact server scope and remain safe for older clients', async () => {
       for (const currency of ['cad', 'CAD%', 3, { code: 'CAD' }]) {
         await assert.rejects(save(bob, 'Invalid currency', { ...empty, currency }), { code: '22023' });

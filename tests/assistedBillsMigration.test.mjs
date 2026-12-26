@@ -8,16 +8,23 @@ async function call(db, actor, expression, args = []) {
 }
 
 const providerId = 'counter-example';
+const deskGuardMigration = '20261225170000_guard_assisted_bill_desk_actions.sql';
+const confirmationDaysMigration = '20261225213500_assisted_bill_confirmation_days.sql';
+const feeQuote = (expiry) => ({ monthly_cents: 3500, intro_cents: 2800, intro_months: 3, setup_cents: 1500, exit_cents: 5500,
+  commitment_months: 12, expires_on: expiry, renewal: 'month_to_month', service: 'same', verified_terms: true });
 const plan = (db, user = owner, account = null, classification = 'subscription') => rows(db, `
   insert into recurring_bill_plans(household_id,user_id,account_id,name,amount_cents,currency,cadence,anchor_date,classification)
     values ($1,$2,$3,'Synthetic plan',5000,'CAD','monthly','2026-12-22',$4)
     returning id,updated_at::text as revision`, [home, user, account, classification]).then(([bill]) => bill);
 
+const useDeskSession = (db, session) =>
+  db.query("select set_config('request.jwt.claims', $1, false)", [JSON.stringify({ aal: 'aal2', session_id: session })]);
+
 async function authorizeDesk(db, staffId, { fresh = false } = {}) {
   const [shift] = fresh ? [] : await rows(db, 'select shift_session_id from bill_concierge.staff where user_id = $1', [staffId]);
   const session = shift?.shift_session_id ?? randomUUID();
   if (!shift?.shift_session_id) await db.query("insert into auth.sessions(id,user_id,aal) values ($1,$2,'aal2')", [session, staffId]);
-  await db.query("select set_config('request.jwt.claims', $1, false)", [JSON.stringify({ aal: 'aal2', session_id: session })]);
+  await useDeskSession(db, session);
   return session;
 }
 
@@ -30,6 +37,8 @@ const staff = (db, { id, revision }, action, result = null, key = randomUUID(), 
   call(db, actor, 'assisted_bill_staff_case($1,$2,$3,$4,$5)', [id, revision, key, action, result ? JSON.stringify(result) : null]);
 const resolve = (db, { id, revision }, action, date = null, key = randomUUID(), actor = owner) =>
   call(db, actor, 'assisted_bill_resolve($1,$2,$3,$4,$5)', [id, revision, key, action, date]);
+const resolveLocal = (db, { id, revision }, action, date, zone, key = randomUUID(), actor = owner) =>
+  call(db, actor, 'assisted_bill_resolve_local($1,$2,$3,$4,$5,$6)', [id, revision, key, action, date, zone]);
 
 async function registerProvider(db) {
   await db.query(`insert into bill_concierge.providers
@@ -42,6 +51,23 @@ async function startShift(db, actor = outsider) {
   const session = await authorizeDesk(db, actor);
   await call(db, actor, 'assisted_bill_staff_shift(true)');
   return session;
+}
+
+async function historicalOffer(db, bill, publishedAt, expirationDay) {
+  const [provider] = await options(db, owner, bill, 'negotiate');
+  const id = await submit(db, owner, bill, 'negotiate', provider);
+  const quote = JSON.stringify(feeQuote(expirationDay));
+  // Install a previously published quote at a fixed instant independently of
+  // the database clock. The live desk path is exercised by the quote tests.
+  await db.query(`update bill_concierge.cases
+    set created_at = $2::timestamptz - interval '1 hour', expires_at = $2::timestamptz + interval '14 days',
+      status = 'ready', result = $3::jsonb || '{"type":"quote"}'::jsonb, revision = 2
+    where id = $1`, [id, publishedAt, quote]);
+  await db.query(`update bill_concierge.events set occurred_at = $2::timestamptz - interval '1 hour'
+    where case_id = $1 and action = 'submitted'`, [id, publishedAt]);
+  await db.query(`insert into bill_concierge.events (case_id, revision, actor_id, request_id, action, details, occurred_at)
+    values ($1,2,$2,$3,'quote',$4,$5)`, [id, outsider, randomUUID(), quote, publishedAt]);
+  return { id, revision: 2 };
 }
 
 test('intake is disabled until staffed, consent binds to the plan and provider, and cases remain owner only', () => scenario(async (db) => {
@@ -101,7 +127,7 @@ test('intake is disabled until staffed, consent binds to the plan and provider, 
   assert.equal(tracked.cancellation_effective_date, null);
 }));
 
-test('quotes require a bounded all-in price and withdrawal revokes work without accepting an offer', () => scenario(async (db) => {
+test('quotes require contact on the current assignment and a bounded all-in price', () => scenario(async (db) => {
   await registerProvider(db);
   await db.exec('update bill_concierge.settings set enabled = true');
   await startShift(db);
@@ -113,15 +139,34 @@ test('quotes require a bounded all-in price and withdrawal revokes work without 
   await staff(db, queued, 'claim');
   const [inProgress] = (await queue(db)).assigned;
   const [dates] = await rows(db, "select (now() at time zone 'UTC')::date::text as today, ((now() at time zone 'UTC')::date + 15)::text as expiry");
-  const quote = { monthly_cents: 3500, intro_cents: 2800, intro_months: 3, setup_cents: 1500, exit_cents: 5500,
-    commitment_months: 12, expires_on: dates.expiry, renewal: 'month_to_month', service: 'same', verified_terms: true };
+  const quote = feeQuote(dates.expiry);
+  await call(db, outsider, 'assisted_bill_staff_prepare_contact($1,$2,$3)', [id, inProgress.revision, inProgress.reference]);
+  await assert.rejects(staff(db, inProgress, 'quote', quote), { code: 'PT409' });
+  assert.deepEqual((await history(db, owner))[0].history.map(({ action }) => action), ['submitted', 'claim']);
+  await staff(db, inProgress, 'provider_contacted');
+  const [contacted] = (await queue(db)).assigned;
+  assert.equal(contacted.contacted, true);
+  await staff(db, contacted, 'release');
+  const [released] = (await queue(db)).queue;
+  await staff(db, released, 'claim');
+  const [reclaimed] = (await queue(db)).assigned;
+  assert.equal(reclaimed.contacted, false);
+  await assert.rejects(staff(db, reclaimed, 'quote', quote), { code: 'PT409' });
+  await staff(db, reclaimed, 'provider_contacted');
+  const [contactedAgain] = (await queue(db)).assigned;
+  assert.equal(contactedAgain.contacted, true);
   for (const invalid of [{ ...quote, verified_terms: false }, { ...quote, monthly_cents: '3500' }, { ...quote, expires_on: '2026-02-31' },
     { ...quote, service: 'Call 555-0101' }, { ...quote, provider_url: 'https://example.test' }, { ...quote, intro_cents: 4000 },
     { ...quote, commitment_months: 0 }, { ...quote, intro_months: 99 }, { ...quote, setup_cents: null }]) {
-    await assert.rejects(staff(db, inProgress, 'quote', invalid), { code: '22023' });
+    await assert.rejects(staff(db, contactedAgain, 'quote', invalid), { code: '22023' });
   }
-  await staff(db, inProgress, 'quote', quote);
+  const publish = randomUUID();
+  assert.equal(await staff(db, contactedAgain, 'quote', quote, publish), id);
+  assert.equal(await staff(db, contactedAgain, 'quote', quote, publish), id);
   const [ready] = await history(db, owner);
+  assert.deepEqual(ready.history.map(({ action }) => action), [
+    'submitted', 'claim', 'provider_contacted', 'release', 'claim', 'provider_contacted', 'quote',
+  ]);
   assert.deepEqual(ready.result, { ...quote, type: 'quote' });
   assert.equal(ready.baseline_monthly_cents, 5000);
   assert.equal(ready.status, 'ready');
@@ -132,6 +177,167 @@ test('quotes require a bounded all-in price and withdrawal revokes work without 
   await assert.rejects(resolve(db, ready, 'confirmed_offer', dates.today), { code: '40001' });
   assert.equal((await history(db, owner))[0].authorized, false);
   assert.equal((await rows(db, 'select amount_cents from recurring_bill_plans where id=$1', [bill.id]))[0].amount_cents, 5000);
+}));
+
+test('local offer dates follow quote publication and the inclusive UTC expiry across midnight in both directions', () => scenario(async (db) => {
+  await registerProvider(db);
+  await db.exec('update bill_concierge.settings set enabled = true');
+  await startShift(db);
+  const bill = await plan(db, owner, cash, 'bill');
+
+  const west = await historicalOffer(db, bill, '2001-04-05T00:30:00Z', '2001-04-06');
+  const westZone = 'America/Los_Angeles';
+  await assert.rejects(resolve(db, west, 'confirmed_offer', '2001-04-04'), { code: '22023' });
+  await assert.rejects(resolveLocal(db, west, 'confirmed_offer', '2001-04-03', westZone), { code: '22023' });
+  for (const actor of [member, outsider]) {
+    await assert.rejects(resolveLocal(db, west, 'confirmed_offer', '2001-04-04', westZone, randomUUID(), actor), { code: '42501' });
+  }
+  await assert.rejects(resolveLocal(db, { ...west, revision: 1 }, 'confirmed_offer', '2001-04-04', westZone), { code: '40001' });
+  const key = randomUUID();
+  assert.equal(await resolveLocal(db, west, 'confirmed_offer', '2001-04-04', westZone, key), west.id);
+  assert.equal(await resolve(db, west, 'confirmed_offer', '2001-04-04', key), west.id);
+  await assert.rejects(resolveLocal(db, west, 'confirmed_offer', '2001-04-05', westZone, key), { code: '22023' });
+
+  const east = await historicalOffer(db, bill, '2001-04-05T23:30:00Z', '2001-04-05');
+  const eastZone = 'Pacific/Kiritimati';
+  await assert.rejects(resolve(db, east, 'confirmed_offer', '2001-04-06'), { code: '22023' });
+  await assert.rejects(resolveLocal(db, east, 'confirmed_offer', '2001-04-05', eastZone), { code: '22023' });
+  await assert.rejects(resolveLocal(db, east, 'confirmed_offer', '2001-04-07', eastZone), { code: '22023' });
+  assert.equal(await resolveLocal(db, east, 'confirmed_offer', '2001-04-06', eastZone), east.id);
+
+  const resolutions = await rows(db, `select c.resolution, e.details, b.amount_cents
+    from bill_concierge.cases c join bill_concierge.events e on e.case_id = c.id and e.action = 'confirmed_offer'
+    join recurring_bill_plans b on b.id = c.bill_id order by c.resolution->>'date'`);
+  assert.deepEqual(resolutions, ['2001-04-04', '2001-04-06'].map(date => ({
+    resolution: { action: 'confirmed_offer', date }, details: { date }, amount_cents: 5000,
+  })));
+}));
+
+test('offer acceptance requires one well-formed quote event and expiration date', () => scenario(async (db) => {
+  await registerProvider(db);
+  await db.exec('update bill_concierge.settings set enabled = true');
+  await startShift(db);
+  const bill = await plan(db, owner, cash, 'bill');
+  const ready = await historicalOffer(db, bill, '2001-04-05T23:30:00Z', '2001-04-05');
+  const attempt = () => resolveLocal(db, ready, 'confirmed_offer', '2001-04-06', 'Pacific/Kiritimati');
+
+  await db.query("delete from bill_concierge.events where case_id = $1 and action = 'quote'", [ready.id]);
+  await assert.rejects(attempt(), { code: '22023' });
+  await db.query(`insert into bill_concierge.events (case_id, revision, actor_id, request_id, action, details, occurred_at)
+    select id, revision, $2, $3, 'quote', result - 'type', 'infinity'
+    from bill_concierge.cases where id = $1`, [ready.id, outsider, randomUUID()]);
+  await assert.rejects(attempt(), { code: '22023' });
+  await db.query(`update bill_concierge.events set occurred_at = '2001-04-05T23:30:00Z',
+      details = jsonb_set(details, '{expires_on}', '"2001-02-31"') where case_id = $1 and action = 'quote'`, [ready.id]);
+  await db.query(`update bill_concierge.cases set result = jsonb_set(result, '{expires_on}', '"2001-02-31"') where id = $1`, [ready.id]);
+  await assert.rejects(attempt(), { code: '22023' });
+  const [current] = await rows(db, 'select status, revision, resolution from bill_concierge.cases where id = $1', [ready.id]);
+  assert.deepEqual(current, { status: 'ready', revision: 2, resolution: null });
+}));
+
+test('the new cancellation RPC keeps old receipts and grants and bounds dates by local today', () => scenario(async (db, installDeferred) => {
+  await registerProvider(db);
+  await db.exec('update bill_concierge.settings set enabled = true');
+  await startShift(db);
+  const bill = await plan(db);
+  const [provider] = await options(db, owner, bill, 'cancel');
+  const prior = { id: await submit(db, owner, bill, 'cancel', provider), revision: 1 };
+  const priorKey = randomUUID();
+  assert.equal(await resolve(db, prior, 'confirmed_cancelled', '2026-12-22', priorKey), prior.id);
+  await installDeferred();
+  assert.equal(await resolveLocal(db, prior, 'confirmed_cancelled', '2026-12-22', 'America/Los_Angeles', priorKey), prior.id);
+
+  const [grants] = await rows(db, `select
+      has_function_privilege('authenticated', local_function, 'execute') as authenticated,
+      has_function_privilege('anon', local_function, 'execute') as anon,
+      has_function_privilege('service_role', local_function, 'execute') as service_role,
+      (select count(*) from pg_catalog.aclexplode((select proacl from pg_catalog.pg_proc where oid = local_function))
+        where grantee = 0 and privilege_type = 'EXECUTE')::int as public
+    from (values ('public.assisted_bill_resolve_local(uuid,integer,uuid,text,date,text)'::regprocedure)) f(local_function)`);
+  assert.deepEqual(grants, { authenticated: true, anon: false, service_role: false, public: 0 });
+
+  const [boundary] = await rows(db, `select zone, (day + 730)::text as allowed, (day + 731)::text as too_late
+    from (values ('Etc/GMT+12'), ('Pacific/Kiritimati')) zones(zone)
+    cross join lateral (select (statement_timestamp() at time zone zone)::date as day) calendar
+    where day <> (statement_timestamp() at time zone 'UTC')::date
+    order by abs(extract(hour from statement_timestamp() at time zone zone) - 12) limit 1`);
+  const fresh = { id: await submit(db, owner, bill, 'cancel', provider), revision: 1 };
+  for (const zone of [null, '+05:30', 'Not/AZone']) {
+    await assert.rejects(resolveLocal(db, fresh, 'confirmed_cancelled', boundary.allowed, zone), { code: '22023' });
+  }
+  await assert.rejects(resolveLocal(db, fresh, 'confirmed_cancelled', '1899-12-31', boundary.zone), { code: '22023' });
+  await assert.rejects(resolveLocal(db, fresh, 'confirmed_cancelled', boundary.too_late, boundary.zone), { code: '22023' });
+  assert.equal(await resolveLocal(db, fresh, 'confirmed_cancelled', boundary.allowed, boundary.zone), fresh.id);
+  const [{ cancellation_effective_date }] = await rows(db, 'select cancellation_effective_date from recurring_bill_plans where id = $1', [bill.id]);
+  assert.equal(cancellation_effective_date, null);
+
+  const withdraw = { id: await submit(db, owner, bill, 'cancel', provider), revision: 1 };
+  assert.equal(await call(db, owner, 'assisted_bill_resolve($1,$2,$3,$4)',
+    [withdraw.id, withdraw.revision, randomUUID(), 'withdrawn']), withdraw.id);
+}, { deferFrom: confirmationDaysMigration }));
+
+test('publication rechecks the offer day after a wait and records actual event time', () => scenario(async (db) => {
+  await registerProvider(db);
+  await db.exec('update bill_concierge.settings set enabled = true');
+  await startShift(db);
+  const bill = await plan(db, owner, cash, 'bill');
+  const [provider] = await options(db, owner, bill, 'negotiate');
+  await submit(db, owner, bill, 'negotiate', provider);
+  await staff(db, (await queue(db)).queue[0], 'claim');
+  await staff(db, (await queue(db)).assigned[0], 'provider_contacted');
+  const [contacted] = (await queue(db)).assigned;
+  const [{ yesterday, today }] = await rows(db, `select ((clock_timestamp() at time zone 'UTC')::date - 1)::text as yesterday,
+    (clock_timestamp() at time zone 'UTC')::date::text as today`);
+  // Simulate the prior statement day accepting a quote that expired while waiting.
+  await db.exec(`create or replace function bill_concierge.valid_quote(quote jsonb)
+    returns boolean language sql stable set search_path = '' as $$ select true $$`);
+  await assert.rejects(staff(db, contacted, 'quote', feeQuote(yesterday)), { code: '22023', message: /quote expired/ });
+  assert.equal((await queue(db)).assigned[0].revision, contacted.revision);
+  await staff(db, contacted, 'quote', feeQuote(today));
+  const [event] = await rows(db, `select pg_get_expr(d.adbin, d.adrelid) as expression
+    from pg_attrdef d join pg_attribute a on a.attrelid=d.adrelid and a.attnum=d.adnum
+    where a.attrelid='bill_concierge.events'::regclass and a.attname='occurred_at'`);
+  assert.equal(event.expression, 'clock_timestamp()');
+}));
+
+test('published legacy quotes retain their history and exact replay across the desk upgrade', () => scenario(async (db, migrate) => {
+  await registerProvider(db);
+  await db.exec('update bill_concierge.settings set enabled = true');
+  await startShift(db);
+  const bill = await plan(db);
+  const [provider] = await options(db, owner, bill, 'negotiate');
+  const id = await submit(db, owner, bill, 'negotiate', provider);
+  await staff(db, { id, revision: 1 }, 'claim');
+  const [assigned] = (await queue(db)).assigned;
+  const [{ expiry }] = await rows(db, "select ((now() at time zone 'UTC')::date + 15)::text as expiry");
+  const quote = feeQuote(expiry);
+  const publish = randomUUID();
+  await staff(db, assigned, 'quote', quote, publish);
+  const [legacy] = await history(db, owner);
+  assert.deepEqual(legacy.history.map(({ action }) => action), ['submitted', 'claim', 'quote']);
+
+  await migrate();
+
+  assert.equal(await staff(db, assigned, 'quote', quote, publish), id);
+  assert.deepEqual(await history(db, owner), [legacy]);
+}, { deferFrom: deskGuardMigration }));
+
+test('a stale sign-in cannot end the active shift of a newer sign-in for the same staff member', () => scenario(async (db) => {
+  const firstSession = await startShift(db);
+  const secondSession = await authorizeDesk(db, outsider, { fresh: true });
+  assert.equal((await queue(db)).available_until, null);
+  await call(db, outsider, 'assisted_bill_staff_shift(true)');
+  const activeShift = (await queue(db)).available_until;
+  assert.ok(activeShift);
+
+  await useDeskSession(db, firstSession);
+  await assert.rejects(call(db, outsider, 'assisted_bill_staff_shift(false)'), { code: '40001' });
+  assert.equal((await queue(db)).available_until, null);
+  await useDeskSession(db, secondSession);
+  assert.equal((await queue(db)).available_until, activeShift);
+  assert.equal(await call(db, outsider, 'assisted_bill_staff_shift(false)'), null);
+  assert.equal(await call(db, outsider, 'assisted_bill_staff_shift(false)'), null);
+  assert.equal((await queue(db)).available_until, null);
 }));
 
 test('off-shift, expired, moved, or withdrawn work is withheld and an older assignment cannot make changes', () => scenario(async (db) => {

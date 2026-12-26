@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { useFocusEffect, type Href } from 'expo-router';
 import { sampleGraph, samplePlotWidth } from './sampleGraph';
 import { formatFullDate, formatMoney, formatShortDate, resolveRange } from '@mintea/core';
@@ -7,7 +7,7 @@ import '../../landing.css';
 import { MinteaMark } from '../BrandMark';
 import { profileIdentityHref } from '../../lib/appDestinations';
 import { focusReturnedControl } from '../../lib/modalRouteFocus';
-import { getPublicSupportContact } from '../../lib/publicResources';
+import { getPublicSupportContact, publicSiteMode } from '../../lib/publicResources';
 import { sampleDate, sampleHistory, sampleStart } from '../../lib/sample';
 import { Arrow, MoneyStories } from './MoneyStories.web';
 import { HowItWorks } from './HowItWorks.web';
@@ -24,6 +24,63 @@ function Brand() {
   );
 }
 
+const landingSections = [
+  { href: '#features', label: 'Features' },
+  { href: '#how', label: 'How it works' },
+  { href: '#questions', label: 'FAQ' },
+] as const;
+
+function LandingSectionLinks({ showAbout, onChoose }: { showAbout: boolean; onChoose?: (event: MouseEvent<HTMLAnchorElement>) => void }) {
+  return (
+    <>
+      {landingSections.map(({ href, label }) => <a key={href} href={href} onClick={onChoose}>{label}</a>)}
+      {showAbout ? <a className="mt-about-link" href="#about" aria-label="About Mintea" onClick={onChoose}>About</a> : null}
+    </>
+  );
+}
+
+function CompactNavigation({ showAbout }: { showAbout: boolean }) {
+  const [open, setOpen] = useState(false);
+  const menu = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const panelId = useId();
+
+  useEffect(() => {
+    if (!open) return;
+    function closeOutside(event: PointerEvent) {
+      if (!menu.current?.contains(event.target as Node)) setOpen(false);
+    }
+    document.addEventListener('pointerdown', closeOutside);
+    return () => document.removeEventListener('pointerdown', closeOutside);
+  }, [open]);
+
+  function chooseSection(event: MouseEvent<HTMLAnchorElement>) {
+    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    document.getElementById(event.currentTarget.hash.slice(1))?.focus({ preventScroll: true });
+    setOpen(false);
+  }
+
+  return (
+    <div className="mt-compact-nav" ref={menu} onBlur={(event) => {
+      if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+    }} onKeyDown={(event) => {
+      if (!open || event.key !== 'Escape') return;
+      event.preventDefault();
+      trigger.current?.focus();
+      setOpen(false);
+    }}>
+      <button ref={trigger} className="mt-nav-trigger" type="button" aria-label="Menu" aria-expanded={open}
+        aria-controls={panelId} onClick={() => setOpen(!open)}>
+        <span aria-hidden="true" className="mt-nav-icon" />
+        <span aria-hidden="true" className="mt-nav-label">Menu</span>
+      </button>
+      <nav aria-label="Main navigation" className="mt-nav-panel" id={panelId} hidden={!open}>
+        <LandingSectionLinks showAbout={showAbout} onChoose={chooseSection} />
+      </nav>
+    </div>
+  );
+}
+
 const periods = [
   { key: '1M', label: '1 month' },
   { key: '6M', label: '6 months' },
@@ -34,7 +91,7 @@ const plotHeight = 140;
 const viewBoxWidth = samplePlotWidth + 2 * plotPadding;
 const dateLabel = (date: string) => `${formatShortDate(date)}, ${date.slice(0, 4)}`;
 const signedAmount = (cents: number) => formatMoney(cents, { signDisplay: 'exceptZero' });
-type InspectionSource = 'mouse' | 'touch' | 'keyboard';
+type InspectionSource = 'mouse' | 'touch' | 'range';
 
 /** The same fictional household powers the hero and the hands-on preview. */
 function BalanceStory() {
@@ -42,6 +99,7 @@ function BalanceStory() {
   const [inspection, setInspection] = useState<{ index: number; source: InspectionSource } | null>(null);
   const gradient = useId().replace(/[^a-zA-Z0-9]/g, '');
   const plot = useRef<HTMLDivElement>(null);
+  const inspector = useRef<HTMLDivElement>(null);
   const gesture = useRef<{ id: number; x: number; y: number; scrubbing: boolean } | null>(null);
   const graphs = useMemo(() => {
     const history = sampleHistory();
@@ -58,6 +116,7 @@ function BalanceStory() {
   // The range follows a committed interaction so a hovering mouse does not
   // change where keyboard or assistive technology navigation starts.
   const rangeIndex = inspection && inspection.source !== 'mouse' ? inspection.index : lastIndex;
+  const amountGroups = formatMoney(active.cents).split(',');
   const describePoint = (point: typeof active) =>
     `${formatFullDate(point.date)}, ${formatMoney(point.cents)}, ${signedAmount(point.delta)} since ${formatFullDate(graph.firstDate)}`;
   const clearInspection = useCallback(() => {
@@ -71,7 +130,8 @@ function BalanceStory() {
       if (event.key === 'Escape' && !event.defaultPrevented) clearInspection();
     };
     const outside = (event: PointerEvent) => {
-      if (!plot.current?.contains(event.target as Node)) clearInspection();
+      const target = event.target as Node;
+      if (!plot.current?.contains(target) && !inspector.current?.contains(target)) clearInspection();
     };
     document.addEventListener('keydown', escape);
     document.addEventListener('pointerdown', outside);
@@ -87,7 +147,7 @@ function BalanceStory() {
     const x = (event.clientX - left) / width * viewBoxWidth - plotPadding;
     const index = Math.max(0, Math.min(lastIndex, Math.round(x / samplePlotWidth * lastIndex)));
     setInspection((previous) => {
-      if (source === 'mouse' && previous?.source === 'keyboard') return previous;
+      if (source === 'mouse' && previous?.source === 'range') return previous;
       return previous?.source === source && previous.index === index ? previous : { index, source };
     });
   }
@@ -104,7 +164,7 @@ function BalanceStory() {
           <span>Net worth</span>
           <small>Sample · <time dateTime={active.date}>{dateLabel(active.date)}</time></small>
         </div>
-        <strong>{formatMoney(active.cents)}</strong>
+        <strong>{amountGroups.flatMap((group, index) => index ? [',', <wbr key={index} />, group] : [group])}</strong>
         <div className="mt-change">
           <span key={period} className="mt-value"><b data-negative={active.delta < 0}>{signedAmount(active.delta)}</b> since {graph.from}</span>
         </div>
@@ -147,42 +207,45 @@ function BalanceStory() {
           <svg viewBox={`${-plotPadding} 0 ${viewBoxWidth} ${plotHeight}`} className="mt-spark" aria-hidden="true">
             <defs>
               <linearGradient id={`fill-${gradient}`} x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#15BB77" stopOpacity=".31" />
-                <stop offset="100%" stopColor="#15BB77" stopOpacity="0" />
+                <stop offset="0%" stopColor="var(--spark-fill)" stopOpacity=".31" />
+                <stop offset="100%" stopColor="var(--spark-fill)" stopOpacity="0" />
               </linearGradient>
             </defs>
-            {[20, 65, 110].map((y) => <path key={y} d={`M0 ${y}H${samplePlotWidth}`} stroke="#e7eeea" strokeDasharray="4 5" fill="none" />)}
+            {[20, 65, 110].map((y) => <path key={y} d={`M0 ${y}H${samplePlotWidth}`} stroke="var(--spark-grid)" strokeDasharray="4 5" fill="none" />)}
             {graphs.map(({ key, path, y }) => (
               <g key={key} className="mt-trend-series" data-current={key === period}>
                 <path d={`${path} L${samplePlotWidth} ${plotHeight}H0Z`} fill={`url(#fill-${gradient})`} />
-                <path d={path} fill="none" stroke="#00895A" strokeWidth="3.75" strokeLinecap="round" />
+                <path d={path} fill="none" stroke="var(--spark-line)" strokeWidth="3.75" strokeLinecap="round" />
                 {!inspecting ? <>
-                  <circle cx={samplePlotWidth} cy={y} r="9" fill="#3FC881" fillOpacity=".22" />
-                  <circle cx={samplePlotWidth} cy={y} r="5.5" fill="#00895A" stroke="white" strokeWidth="2" />
+                  <circle cx={samplePlotWidth} cy={y} r="9" fill="var(--spark-fill)" fillOpacity=".22" />
+                  <circle cx={samplePlotWidth} cy={y} r="5.5" fill="var(--spark-line)" stroke="var(--surface)" strokeWidth="2" />
                 </> : null}
               </g>
             ))}
             {inspecting ? (
               <g className="mt-spark-point">
-                <path d={`M${active.x} 5V${plotHeight - 5}`} stroke="#4a8b73" strokeOpacity=".7" strokeWidth="1"
+                <path d={`M${active.x} 5V${plotHeight - 5}`} stroke="var(--green)" strokeOpacity=".85" strokeWidth="1"
                   vectorEffect="non-scaling-stroke" strokeDasharray="2 3" fill="none" />
-                <circle cx={active.x} cy={active.y} r="8.5" fill="#3FC881" fillOpacity=".22" />
-                <circle cx={active.x} cy={active.y} r="5.5" fill="#00895A" stroke="white" strokeWidth="2" />
+                <circle cx={active.x} cy={active.y} r="8.5" fill="var(--spark-fill)" fillOpacity=".22" />
+                <circle cx={active.x} cy={active.y} r="5.5" fill="var(--spark-line)" stroke="var(--surface)" strokeWidth="2" />
               </g>
             ) : null}
           </svg>
-          <input type="range" className="mt-spark-range" min={0} max={lastIndex} step={1} value={rangeIndex}
+        </div>
+        <div ref={inspector} className="mt-spark-inspector">
+          <label htmlFor={`chart-${gradient}-range`}>Inspect</label>
+          <input type="range" className="mt-spark-range" id={`chart-${gradient}-range`} min={0} max={lastIndex} step={1} value={rangeIndex}
             aria-label="Inspect sample net worth" aria-describedby={`chart-${gradient}-help`}
             aria-valuetext={describePoint(graph.points[rangeIndex]!)}
-            onFocus={() => setInspection({ index: rangeIndex, source: 'keyboard' })}
+            onFocus={() => setInspection({ index: rangeIndex, source: 'range' })}
             onChange={(event) => {
               gesture.current = null;
-              setInspection({ index: event.currentTarget.valueAsNumber, source: 'keyboard' });
+              setInspection({ index: event.currentTarget.valueAsNumber, source: 'range' });
             }}
             onKeyDown={(event) => {
               if (event.key === 'Escape' && inspecting) { event.preventDefault(); clearInspection(); }
             }}
-            onBlur={() => setInspection((previous) => previous?.source === 'keyboard' ? null : previous)} />
+            onBlur={() => setInspection((previous) => previous?.source === 'range' ? null : previous)} />
           <span id={`chart-${gradient}-help`} className="mt-chart-a11y">Use arrow keys to inspect balances. Press Escape to return to the latest balance.</span>
         </div>
         <div className="mt-periods" role="group" aria-label="Sample net worth period">
@@ -269,7 +332,7 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
   const primary = !configured ? '/preview' : signedIn ? '/dashboard' : '/sign-in?mode=sign-up';
   const label = !configured ? 'Open demo' : resumeExit ? 'Finish signing out' : signedIn ? 'Open app' : 'Start free';
   return (
-    <div className="mintea-landing" ref={page} onClickCapture={() => {
+    <div className="mintea-landing" ref={page} data-mintea-site={publicSiteMode} onClickCapture={() => {
       // Expo may push the next history entry before the click bubbles.
       const id: unknown = window.history.state?.id;
       originEntry.current = typeof id === 'string' && id ? id : null;
@@ -287,13 +350,10 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
       }
     }}>
       <a className="mt-skip" href="#main-content">Skip to content</a>
-      <header id="top" tabIndex={-1} className="mt-shell mt-topbar" data-about-navigation={publicContact ? '' : undefined}>
+      <header id="top" tabIndex={-1} className="mt-shell mt-topbar">
         <Brand />
         <nav aria-label="Main navigation">
-          <a href="#features">Features</a>
-          <a href="#how">How it works</a>
-          <a href="#questions">FAQ</a>
-          {publicContact ? <a className="mt-about-link" href="#about" aria-label="About Mintea">About</a> : null}
+          <LandingSectionLinks showAbout={Boolean(publicContact)} />
         </nav>
         <div className="mt-account">
           {resumeExit ? null : signedIn ? (
@@ -305,8 +365,11 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
               {configured ? 'Sign in' : 'Help'}
             </LandingLink>
           )}
-          <LandingLink href={primary} className="mt-pill">{label}<Arrow /></LandingLink>
+          <LandingLink href={primary} className={configured && !signedIn ? 'mt-pill mt-header-signup' : 'mt-pill'}>
+            {label}<Arrow />
+          </LandingLink>
         </div>
+        <CompactNavigation showAbout={Boolean(publicContact)} />
       </header>
       <main id="main-content" tabIndex={-1}>
         {resumeExit ? (
@@ -316,20 +379,22 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
         ) : null}
         <section className="mt-shell mt-hero" aria-labelledby="headline">
           <div className="mt-intro">
-            <h1 id="headline">Your money,<br /><em>in focus.</em></h1>
+            <h1 id="headline">Your money,<br />{' '}<em>in focus.</em></h1>
             <p>{configured
-              ? 'See what you own, what you owe, and what’s left to spend. Track it all for free with Mintea.'
-              : 'See what’s left to spend, plan for bills, and save for a trip. This preview uses a fictional household.'}</p>
+              ? 'See what you own, owe and have left to spend. Track it all for free.'
+              : 'Explore spending, bills and savings with a fictional household.'}</p>
             <div className="mt-actions">
-              <LandingLink href={signedIn ? primary : '/preview'} className="mt-pill mt-green">
+              <LandingLink href={signedIn ? primary : '/preview'} className="mt-pill mt-green"
+                aria-describedby={signedIn ? undefined : 'demo-note'}>
                 {signedIn ? label : 'Try the demo'}<Arrow />
               </LandingLink>
               {configured ? (
                 <LandingLink href={signedIn ? '/preview' : primary} className="mt-plain">
-                  {signedIn ? 'Try the demo' : 'Start free'}<Arrow />
+                  {signedIn ? 'Try the demo' : 'Create account'}<Arrow />
                 </LandingLink>
               ) : <a className="mt-plain" href="#how">Take a tour<Arrow /></a>}
             </div>
+            {!signedIn && <small id="demo-note" className="mt-demo-note">No sign-up or bank login needed for the demo.</small>}
           </div>
           <BalanceStory />
         </section>

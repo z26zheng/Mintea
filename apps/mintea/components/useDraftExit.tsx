@@ -20,6 +20,7 @@ type Intent = {
 
 type DraftOptions = {
   dirty: boolean;
+  enabled?: boolean;
   busy?: boolean;
   dismiss: () => void;
   message: string;
@@ -34,7 +35,7 @@ type DraftOptions = {
  * form can intercept browser history or keyboard events. Never replay a browser
  * traversal while the current entry is still guarded.
  */
-export function useDraftExit({ dirty, busy = false, dismiss, message, pendingSave, onEscape, onSave }: DraftOptions) {
+export function useDraftExit({ dirty, enabled = true, busy = false, dismiss, message, pendingSave, onEscape, onSave }: DraftOptions) {
   const navigation = useNavigation();
   const route = useRoute();
   const pathname = usePathname();
@@ -49,7 +50,7 @@ export function useDraftExit({ dirty, busy = false, dismiss, message, pendingSav
     const frame = requestAnimationFrame(() => keepEditing.current?.focus());
     return () => cancelAnimationFrame(frame);
   }, [intent?.phase]);
-  const guarded = (dirty || busy) && !(intent?.phase === 'proceed' && !intent.local && !intent.nativeRemoval);
+  const guarded = enabled && (dirty || busy) && !(intent?.phase === 'proceed' && !intent.local && !intent.nativeRemoval);
 
   useLayoutEffect(() => {
     if (intent?.phase !== 'closing') return;
@@ -79,7 +80,7 @@ export function useDraftExit({ dirty, busy = false, dismiss, message, pendingSav
   const shortcuts = useRef({ close, onEscape, onSave, busy });
   shortcuts.current = { close, onEscape, onSave, busy };
   useFocusEffect(useCallback(() => {
-    if (Platform.OS !== 'web') return;
+    if (!enabled || Platform.OS !== 'web') return;
     // RN Web modals and the inline date picker consume Escape on keyup.
     const release = (event: KeyboardEvent) => {
       const current = shortcuts.current;
@@ -100,7 +101,7 @@ export function useDraftExit({ dirty, busy = false, dismiss, message, pendingSav
       window.removeEventListener('keyup', release);
       window.removeEventListener('keydown', press);
     };
-  }, []));
+  }, [enabled]));
 
   useFocusEffect(useCallback(() => {
     if (!guarded) return;
@@ -135,8 +136,8 @@ export function useDraftExit({ dirty, busy = false, dismiss, message, pendingSav
   });
 
   useEffect(() => {
-    if (Platform.OS !== 'web' && focused) return nativeTabHandoff.connectGuard(route.key);
-  }, [focused, route.key]);
+    if (enabled && Platform.OS !== 'web' && focused) return nativeTabHandoff.connectGuard(route.key);
+  }, [enabled, focused, route.key]);
 
   useEffect(() => {
     const action = deferredRemoval.current;

@@ -4,7 +4,7 @@ Production runs the public site and the Supabase project named in
 [production-supabase.json](../scripts/production-supabase.json). A pull request
 to main runs tests and builds. Merging starts the deployment. Vercel’s Git
 integration can start a production build before GitHub Actions finishes.
-The current candidate requires contract `20261225164000` after all 247
+The current candidate requires contract `20261226013500` after all 258
 migrations and the exact build revision on the schema and Edge Functions.
 
 ## Before the first upgrade
@@ -267,9 +267,86 @@ migrations and the exact build revision on the schema and Edge Functions.
    [same-day reassignment upgrade](../supabase/migrations/20261225161000_reassign_manual_statement_matches.sql).
    Verify `20261225161000`, then apply the
    [detected renewal matching upgrade](../supabase/migrations/20261225164000_review_detected_subscription_payments.sql).
-   Verify `20261225164000` and a cleared deployment revision before deploying
-   workers. The search migration uses PostgreSQL 17's built-in `pg_c_utf8`
-   collation. Check the stored matcher body and execution privileges with
+   Verify `20261225164000`, then apply the
+   [receipt upload retry upgrade](../supabase/migrations/20261225165000_signal_retired_receipt_upload.sql).
+   Verify `20261225165000`, then apply the
+   [concierge assignment and quote checks](../supabase/migrations/20261225170000_guard_assisted_bill_desk_actions.sql).
+   Verify `20261225170000`, then apply the
+   [savings activation deadline check](../supabase/migrations/20261225171000_check_savings_activation_time.sql).
+   Verify `20261225171000`, then apply the
+   [Activity search upgrade](../supabase/migrations/20261225180000_normalize_activity_search.sql).
+   Verify `20261225180000`, then apply the
+   [provider confirmation dates](../supabase/migrations/20261225213500_assisted_bill_confirmation_days.sql)
+   migration. Verify `20261225213500`, then apply the
+   [Apple Card statement migration](../supabase/migrations/20261225231000_review_apple_card_statements.sql).
+   Verify `20261225231000`, then apply the
+   [final bill charge migration](../supabase/migrations/20261225235000_review_final_bill_charge.sql).
+   Verify `20261225235000`, then apply the
+   [late card credit review](../supabase/migrations/20261226000500_review_late_card_credits.sql).
+   Verify `20261226000500`, then apply the
+   [Wallet payment classification](../supabase/migrations/20261226002000_classify_wallet_card_payments.sql).
+   Verify the default expense category on existing and new households.
+   A new household must still be able to join a Family, and a household
+   with customized categories must still see a warning.
+   Verify `20261226002000`, then apply the
+   [Sandbox savings recovery queue migration](../supabase/migrations/20261226011000_page_sandbox_savings_recovery_queue.sql).
+   Check that the operator can read a synthetic queue of more than 50 cases
+   and that a read interrupted by a queue change reports an incomplete result.
+   Verify `20261226011000`, then apply the
+   [Plaid environment check](../supabase/migrations/20261226013500_guard_cross_environment_account_merges.sql).
+   The new connection reader must return the same list as the installed
+   client’s reader. Only the owner can see a connection’s environment.
+   Check two existing Production connections after switching the household
+   default to Sandbox in a disposable fixture. The pair must still qualify.
+   A new Sandbox connection must not qualify with either Production one.
+   Verify that confirmation also rejects a previously reviewed pair after
+   an environment change, with no transaction move or account removal.
+   Require `20261226013500` and a cleared deployment revision before
+   deploying workers. Check the authenticated transaction read, hide
+   and Undo operations and the purchase-only APIs for installed clients.
+   Confirm that private receipt metadata stays inaccessible. Check that an imported refund and a
+   later bank posting can be compared, then hide the extra entry and
+   undo it. Confirm that a competing payment prevents the match. Change
+   sharing in a second session and check that the original confirmation
+   and Undo both stop.
+   In the local ledger integration check, hold a
+   cancellation update open while another client saves a reviewed final
+   charge. Confirm the stale save leaves neither a bill nor a receipt.
+   Discard a successful reply and verify the saved one-time bill from a
+   second client for the owner. Confirm the original request can be
+   replayed exactly and direct receipt access remains denied.
+   With fictional data, verify that an Apple Card file
+   needs an owned USD credit card and a fresh review after a visibility
+   change. Replay a saved request against a manual card and a linked card.
+   Each payment should appear once and balances should stay unchanged.
+   Verify that an unpaired payment contributes no income and a credit
+   reduces spending. A refund with the description PAYMENT must stay
+   separate from a bank payment for the same amount.
+   Check a purchase made on Friday that clears the following week.
+   Test a matching manual entry, a linked authorization and a pending
+   hold. A single row can explain only one occurrence. Changing the
+   original transaction date must invalidate a saved request.
+   Check that the [service consent probe](../scripts/release/service-consent.mjs)
+   rejects stale function bodies, extra grants and changes to event timing.
+   Verify that the owner can read an interrupted bill request and that
+   omitted staff action results default to null. Confirm a fictional offer
+   on either side of midnight UTC and verify that the new local-date RPC
+   retains the date chosen by the owner. Replay the same outcome through
+   the UTC compatibility function and check for one history entry.
+   Check the funding verification
+   function used by the savings approval as well as the approval itself.
+   Leave concierge intake and live transfers disabled during release checks.
+
+   With synthetic receipts, drop a successful upload reply and retry
+   the same request. Confirm a single file. Remove it and replay that request.
+   Only a confirmed removal can return `receipt_upload_retired`. An unrelated
+   file or a live legacy reservation must never authorize a new request.
+
+   The search migration uses PostgreSQL 17's built-in `pg_c_utf8`
+   collation. Confirm that a single accented word matches the same letters
+   stored with a combining accent. Test a reference containing a digit,
+   a percent sign and an underscore in Activity and in a saved search.
+   Check the stored matcher body and execution privileges with
    the [release probe](../scripts/deploy-backend.mjs). The probe also
    checks the reviewed statement function body, security settings and
    permissions. Confirm a previous OFX receipt survives the upgrade. Preview
@@ -383,6 +460,10 @@ migrations and the exact build revision on the schema and Edge Functions.
    save and reminder RPCs, including their full result shapes and
    authenticated-only execution. It also checks that row security is enabled
    and API roles lack direct access to both private bill payment tables.
+   The final charge gate verifies the definer RPC body, exact signature and
+   authenticated grant. It also checks that the receipt table has the
+   restrictive financial MFA policy for reads and writes, no other policies,
+   no direct API grants and a single live charge per cancellation.
    The triggers that protect occurrence edits and retire invalid matches
    must be enabled. The job verifies the renewal function bodies and the
    permissions on their internal helpers. It also verifies private savings
@@ -394,6 +475,8 @@ migrations and the exact build revision on the schema and Edge Functions.
    the caller-rights import RPC and its reader-scoped receipt storage.
    The authorization gate checks receipt storage, worker permissions,
    retirement fences and the guards for unresolved exchanges.
+   The Sandbox savings queue check verifies the new paged RPC and the
+   legacy queue RPC, their function bodies and service-role-only access.
    A missing or failed check stops the job before worker promotion.
    It deploys the new Edge Functions and checks the version on the
    client endpoints and Plaid webhook via regional OPTIONS requests. Email
@@ -414,8 +497,14 @@ migrations and the exact build revision on the schema and Edge Functions.
    and keeps their values and unrelated secrets out of the output. It checks
    the configured website and web return origins in the compiled client. For
    Home, Help, Privacy and Delete account, it verifies canonical URLs, linked
-   assets and any configured publisher and mailbox. It checks the exact Apple
-   association when the iOS bank return is enabled and rejects a leftover
+   assets and any configured publisher and mailbox. The official site requires
+   the approved custom domain. Any published company contact must agree with
+   the [reviewed release identity](STORE_SUBMISSION.md#verify-the-upload-file).
+   The personal site needs a freshly built client with no company contact.
+   The verifier rejects stale or duplicate contact sections. It also
+   requires the startup scripts to identify the intended site mode. A
+   leftover file or a route downloaded later cannot satisfy that check.
+   It checks the exact Apple association when the iOS bank return is enabled and rejects a leftover
    association when it is disabled. The Vercel build also runs the verifier
    with its own build environment. Hosted redirects, headers and association
    delivery require separate checks. [Export verification](../scripts/check-client-export.mjs)
@@ -423,7 +512,7 @@ migrations and the exact build revision on the schema and Edge Functions.
    The readiness probe checks the anonymous version RPC before and after
    15 Edge preflights, including
    `simplefin-connect`. Each result must equal
-   `20261225164000@<full commit SHA>` for the exact build.
+   `20261226013500@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait
@@ -433,7 +522,25 @@ migrations and the exact build revision on the schema and Edge Functions.
 
 ## Rehearsal and verification
 
-On December 25, the populated PostgreSQL 17 and PostgREST upgrade at
+The [December 25 upgrade](PRODUCT_REVIEW.md#current-release-candidate)
+at `b0ab4a33` moved a populated PostgreSQL 17 database from 19 to 252
+migrations. It reached contract `20261225231000` with seven accounts,
+303 transactions and 2,708 observations. All 61 API scenarios and 26
+ledger checks passed. The release check rejected 39 changes to statement
+imports, including lost transaction dates and payment hold evidence.
+All services used local fixtures.
+
+The earlier December 25 [combined rehearsal](PRODUCT_REVIEW.md#current-release-candidate)
+at `594b6e55` upgraded from 19 to 251 migrations and reached contract
+`20261225213500`. All 61 API scenarios and 25 ledger checks passed.
+The release probe rejected 11 changes to Activity search, 26 to statement
+imports, 86 to move recovery and 27 to concierge and savings consent.
+The 21 authenticated bank callback checks included legacy, opted-out
+and opted-in iOS requests. The rehearsal used fictional data and
+simulated providers. The hosted deployment still needs the same release
+checks before any client can be promoted.
+
+In an earlier December 25 PostgreSQL 17 and PostgREST upgrade,
 `49751662` reached contract `20261225164000` after 244 migrations. It
 preserved seven accounts, 303 transactions and 2,708 observations. All 61
 API scenarios and 17 local ledger checks passed, including rejected
@@ -877,29 +984,34 @@ signed-in requests to check access and recovery.
 
 ## Custom public domain
 
-Keep `https://mintea-seven.vercel.app` serving the existing production build
-and earlier links while the custom-domain release is pending. A working HTTPS
-alias alone leaves the canonical host, Supabase redirects, outbound mail and
-publisher content to be verified during rollout.
+Public page metadata, new production Family invitations and product email
+links default to `https://mintea-ai.app`. Keep
+`https://mintea-seven.vercel.app` serving earlier links. Verify both hosts,
+Supabase redirects, outbound mail and publisher content during rollout.
 
 1. Attach the approved domain to the existing Vercel production project and
-   verify DNS and TLS. Set `EXPO_PUBLIC_MINTEA_SITE_URL` in Vercel Production
-   to the exact HTTPS origin without a path, port or query. Set the same
-   origin in EAS for native builds that should generate invitations for the
-   new host. For a separate authorized web deployment, set
+   verify DNS and TLS. Pin `EXPO_PUBLIC_MINTEA_SITE_URL` in Vercel Production
+   and EAS to the same exact HTTPS origin without a path, port or query.
+   For an independent deployment, pin its own published HTTPS origin. For a
+   separate authorized web deployment on the same project, set
    `EXPO_PUBLIC_MINTEA_WEB_ORIGIN` to its exact HTTPS origin. This setting
    allows browser returns for that deployment. The published site setting
    still controls its canonical URLs. To publish a contact section, supply
    both `EXPO_PUBLIC_MINTEA_PUBLISHER_NAME` and
    `EXPO_PUBLIC_MINTEA_SUPPORT_EMAIL`. A personal website can leave both
-   unset, including when it uses a custom domain. [Web settings](../apps/mintea/.env.example) · [Prebuilt deploy](../.github/workflows/ci.yml)
+   unset, including when it uses a custom domain. The Mintea project must
+   use `https://mintea-ai.app` for its canonical public pages. Set
+   `MINTEA_STORE_BUILD=1` in Vercel Production for the store release so
+   both public contact fields are required on every subsequent build.
+   Verify the organization's hosting terms before public distribution.
+   [Web settings](../apps/mintea/.env.example) · [Prebuilt deploy](../.github/workflows/ci.yml)
 2. In hosted Supabase, open **Authentication → URL Configuration** and set
    **Site URL** to the new origin after confirming the new redirects work.
    Use the [Auth return allowlist](#auth-return-allowlist) for the current
    builds. Keep the required callbacks on the previous approved origin
    while its sign-in and recovery links are still in use.
-3. Set the Edge `MINTEA_APP_URL` to the same approved origin for welcome,
-   alerts and weekly review email links. Supabase Auth links use its own URL
+3. Pin the Edge `MINTEA_APP_URL` to the same approved origin for welcome,
+   alerts and weekly review email links. Supabase Auth uses its own URL
    configuration. Keep the original Vercel host serving the app during the
    transition. Browser authentication attempts use PKCE storage on the
    initiating origin, so preserve callbacks on both origins while previously

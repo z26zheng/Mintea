@@ -190,13 +190,12 @@ which supplies a hosted billing screen, invoice downloads, payment-method update
 and cancellation — a large part of [P13](P13-subscription-experience.md) at no
 build cost.
 
-Merchant of record is not needed yet. US sales tax on SaaS has economic nexus
-thresholds around $100k or 200 transactions per state, so at early revenue the
-obligation is the home state only, and Stripe Tax calculates and collects it.
-Revisit when either several states are crossed or there are real international
-customers; at that point compare Paddle and Lemon Squeezy against Stripe Managed
-Payments, and the switch is contained because the entitlement record does not
-change.
+Before launching direct web billing, confirm that the verified Mintea publisher
+is the seller and verify its legal name, public support details and card statement
+descriptor in checkout, invoices and the billing portal. Confirm tax obligations
+for the territories served and configure Stripe Tax accordingly. If the publisher
+later wants a third-party merchant of record, compare Paddle, Lemon Squeezy and
+Stripe Managed Payments. The entitlement record can support that change.
 
 Web is the right home for desktop-origin purchases — a meaningful share for this
 product, given CSV import and export are web-only — but it is not worth
@@ -290,8 +289,7 @@ from the other side; whichever package ships second implements it.
   external purchases regardless, and the conversion cost exceeds the commission
   saved — see P12.2.
 - Web billing in the first release. Deferred to P12.3, with the shape settled.
-- Merchant of record. Not needed at current scale, and Stripe Managed Payments is
-  the most expensive way to buy it.
+- A third-party merchant of record for web billing. Revisit with P12.3.
 - More than one active subscription per household.
 - Any user-facing flow. Paywalls, checkout screens, the billing screen, invoice
   downloads and cancellation are [P13](P13-subscription-experience.md).

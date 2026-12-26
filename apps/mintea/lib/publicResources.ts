@@ -1,5 +1,9 @@
 import { validatePublicSupportContact } from './publicSupportContact.js';
 
+// WebDestinationTitle imports this module at startup. Keep the mode beside
+// the contact in an entry script, even when Expo splits the landing route.
+export const publicSiteMode = process.env.EXPO_PUBLIC_MINTEA_SITE_MODE;
+
 export const landingSiteTitle = 'Mintea — Free budgeting and personal finance';
 
 export const publicResources = {
@@ -59,8 +63,9 @@ export const deletionSections = [
   {
     title: 'If you can’t sign in or finish',
     paragraphs: [
-      'If you use a Mintea password, choose Forgot your password? on the sign-in screen. If you sign in through a provider, use the same provider and account where that option is available.',
-      'If you used Google on the web and the mobile app only offers email sign-in, choose Used Google on the web? and use the same verified email address to set a Mintea password. If you enabled two-factor sign-in, use an enrolled authenticator.',
+      'If you use a Mintea password, choose Forgot your password? on the sign-in screen. If you used Google or Apple, choose Continue with Google or Sign in with Apple when available, then select the same account you used before.',
+      'If Continue with Google is unavailable, choose Previously used Google? on the web or Used Google on the web? in the iOS or Android app. Enter the verified email address you used with Google and choose Send reset link. Open the newest link in the browser or on the device that requested it to set a Mintea password for your existing account.',
+      'If you enabled two-factor sign-in, use an enrolled authenticator.',
       'If you already confirmed deletion and it was interrupted, sign in with the same account and reopen the review or choose Check account deletion status when it appears.',
     ],
   },

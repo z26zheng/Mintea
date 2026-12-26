@@ -2,11 +2,12 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Text, View } from 'react-native';
 import { useIsFocused, useRouter, type Href } from 'expo-router';
 
-import { bankConnectionIntent, bankConnectionsHref, simplefinAccessLabel, simplefinImportHref } from '../lib/bankConnectionNavigation';
+import { bankConnectionIntent, bankConnectionsHref, simplefinImportHref } from '../lib/bankConnectionNavigation';
 import { clearPlaidWebAttempt } from '../lib/plaidWebReturn';
 import { takeInitialPlaidWebReturn } from '../lib/plaidWebStartup';
 import { usePlaidExchangeReview } from '../lib/usePlaidConnect';
 import { useWebPlaidFlow } from '../lib/useWebPlaidFlow';
+import { SimplefinBankOption } from './PlaidLinkFailure';
 import { Button, Card, Screen } from './ui';
 
 const noSubscription = () => () => {};
@@ -74,7 +75,7 @@ export function PlaidBankReturn() {
   const preferImport = canImport && recommendStatementImport;
   const reviewAction = <Button label="Review bank connections" variant={preferImport ? 'secondary' : 'primary'}
     disabled={finishing || checkingReturn} onPress={connections} />;
-  function openImport(href: Href) {
+  function openRecovery(href: Href) {
     if (canImport && isCurrentSession() && getStartRevision() === attemptRevision && store?.getRevision() === reviewRevision) {
       router.replace(href);
     }
@@ -106,12 +107,15 @@ export function PlaidBankReturn() {
           {canImport ? (
             <>
               <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
-                {preferImport ? 'Choose the matching existing account and review the transactions before importing.'
+                {preferImport ? 'File imports are free. Choose the matching existing account and review the transactions before importing.'
                   : 'Check for a saved connection first. If you import a statement, choose the matching existing account and review the transactions.'}
               </Text>
-              <Button label="Import statements" variant={preferImport ? 'primary' : 'secondary'} onPress={() => openImport('/import')} />
-              {preferImport ? <Button label={simplefinAccessLabel} variant="ghost" onPress={() => openImport(simplefinImportHref)} /> : null}
-              {preferImport ? reviewAction : null}
+              <Button label="Import statements" variant={preferImport ? 'primary' : 'secondary'} onPress={() => openRecovery('/import')} />
+              {preferImport ? <>
+                <Button label="Record activity" variant="secondary" onPress={() => openRecovery('/transaction/new')} />
+                <SimplefinBankOption onPress={() => openRecovery(simplefinImportHref)} />
+                {reviewAction}
+              </> : null}
             </>
           ) : null}
         </Card>

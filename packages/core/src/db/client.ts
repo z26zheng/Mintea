@@ -1,4 +1,4 @@
-import { createClient, type SupabaseClient, type SupabaseClientOptions } from '@supabase/supabase-js';
+import { createClient, FunctionsHttpError, type SupabaseClient, type SupabaseClientOptions } from '@supabase/supabase-js';
 import type { Database } from '../types/database';
 
 export type MinteaClient = SupabaseClient<Database>;
@@ -57,6 +57,18 @@ export function createMinteaClient({
   });
 }
 
+export class EdgeFunctionResponseError extends Error {
+  readonly status: number;
+  readonly code: string;
+
+  constructor(message: string, status: number, code: string) {
+    super(message);
+    this.name = 'EdgeFunctionResponseError';
+    this.status = status;
+    this.code = code;
+  }
+}
+
 /**
  * Supabase returns `{ data, error }` everywhere. This collapses that into the
  * throw-based contract TanStack Query expects, so every hook doesn't repeat it.
@@ -84,13 +96,19 @@ export async function invokeFunction<T>(
   if (error) {
     // Typed structurally rather than as `Response` so this package needs no
     // DOM lib — it also runs under Hermes.
-    const context = (error as { context?: { json?: () => Promise<unknown> } })
+    const context = (error as { context?: { json?: () => Promise<unknown>; status?: number } })
       .context;
 
     if (context && typeof context.json === 'function') {
       try {
-        const payload = (await context.json()) as { error?: string };
-        if (payload?.error) throw new Error(payload.error);
+        const payload = (await context.json()) as { error?: string; code?: unknown };
+        if (payload?.error) {
+          if (error instanceof FunctionsHttpError && typeof context.status === 'number' &&
+              typeof payload.error === 'string' && typeof payload.code === 'string') {
+            throw new EdgeFunctionResponseError(payload.error, context.status, payload.code);
+          }
+          throw new Error(payload.error);
+        }
       } catch (parsed) {
         // Re-throw the function's own message; only fall through when the body
         // genuinely wasn't parseable JSON.

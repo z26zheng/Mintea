@@ -4,13 +4,16 @@ import { setImmediate as flush } from 'node:timers/promises';
 import test from 'node:test';
 import { MutationObserver, onlineManager, QueryClient } from '@tanstack/react-query';
 import ts from 'typescript';
+import { accountTypeLabels } from '../apps/mintea/lib/accountDisambiguation.ts';
+import { simplefinAccessLabel, simplefinImportHref } from '../apps/mintea/lib/bankConnectionNavigation.ts';
+import { allowsSimplefinActivity } from '../apps/mintea/lib/simplefin.ts';
 import { bankReviewStatus } from '../apps/mintea/components/settings/bankReviewState.ts';
 import { sameSettingsConnection } from '../apps/mintea/components/settings/settingsDrafts.ts';
 import * as mutations from '../apps/mintea/components/settings/settingsMutations.ts';
 import * as deadlines from '../apps/mintea/lib/requestDeadline.ts';
 import { assessConnection } from '../packages/core/src/domain/connectionHealth.ts';
 
-function bankAction(file, component) {
+function bankAction(file, component, platform = 'web') {
   const source = readFileSync(new URL(`../apps/mintea/components/settings/${file}.tsx`, import.meta.url), 'utf8');
   const { outputText } = ts.transpileModule(`${source}\nexport { ${component} };`, {
     compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
@@ -20,10 +23,12 @@ function bankAction(file, component) {
   const routes = [];
   const signals = [];
   const reads = new Map();
+  const queries = new Map();
   const slots = [];
   let cursor = 0;
   let operation;
   let reply;
+  let accountReply;
   let focused = true;
   let sessionScope = {};
   let exchangeReview = null;
@@ -60,7 +65,8 @@ function bankAction(file, component) {
       },
     },
     'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
-    'react-native': { Platform: { OS: 'web' }, Pressable: 'Pressable', Text: 'Text', View: 'View' },
+    'react-native': { Platform: { OS: platform }, Pressable: 'Pressable', Text: 'Text', View: 'View' },
+    'expo-constants': { default: {} },
     'expo-router': { useIsFocused: () => focused, useNavigation: () => ({ isFocused: () => focused }),
       useRouter: () => ({ push: (href) => routes.push(href) }) },
     '@expo/vector-icons/Ionicons': {},
@@ -68,7 +74,11 @@ function bankAction(file, component) {
       onlineManager,
       useQueryClient: () => queryClient,
       useIsMutating: () => 0,
-      useQuery: ({ queryKey }) => reads.get(queryKey[0]) ?? { data: queryClient.getQueryData(queryKey) },
+      useQuery: (options) => {
+        const { queryKey } = options;
+        queries.set(queryKey[0], options);
+        return reads.get(queryKey[0]) ?? { data: queryClient.getQueryData(queryKey) };
+      },
       useMutation: (options) => {
         const observer = slots[cursor++] ??= new MutationObserver(queryClient, options);
         observer.setOptions(options);
@@ -76,10 +86,11 @@ function bankAction(file, component) {
       },
     },
     '@mintea/core': {
-      queryKeys: { plaidItems: ['plaid-items'] },
-      plaidItemsQuery: () => ({ queryKey: ['plaid-items'] }),
+      queryKeys: { accounts: ['accounts'], plaidItems: ['plaid-items'] },
       profileQuery: () => ({ queryKey: ['profile'] }),
       assessConnection,
+      fetchPlaidItems: (_client, signal, options) => { requests.push(options); signals.push(signal); return Promise.resolve([]); },
+      fetchAccounts: (_client, signal) => accountReply(signal),
       formatFullDate: (date) => date,
       tryToIsoDateInTimeZone: (date, timeZone) => date.toLocaleDateString('sv-SE', { timeZone }),
       normalizePlaidPhoneNumber: (phone) => phone,
@@ -95,6 +106,7 @@ function bankAction(file, component) {
       const scope = sessionScope;
       return { client, sessionScope, session: { user: { id: 'reader' } }, isCurrentSession: () => scope === sessionScope };
     } },
+    '../../lib/accountDisambiguation': { accountTypeLabels },
     '../../lib/requestDeadline': deadlines,
     '../../lib/usePlaidConnect': { plaidExchangeReviewBusy: (review) => review?.phase === 'exchanging' || review?.phase === 'recovering',
       usePlaidExchangeReview: () => ({ review: exchangeReview, checkStatus: statusReply, store: exchangeStore }) },
@@ -114,11 +126,22 @@ function bankAction(file, component) {
     './settingsMutations': mutations,
     './settingsCatalog': { settingsTopics: { connect: { label: 'Connect a bank' } } },
     '../../lib/bankConnectionLabels': { bankConnectionLabels: () => new Map() },
-    '../../lib/bankConnectionNavigation': { bankConnectionIntent: { read: () => undefined } },
+    '../../lib/bankConnectionNavigation': { bankConnectionIntent: { read: () => undefined }, simplefinImportHref },
   };
+  const { outputText: failureSource } = ts.transpileModule(readFileSync(new URL('../apps/mintea/components/PlaidLinkFailure.tsx', import.meta.url), 'utf8'), {
+    compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
+  });
+  const failure = {};
+  new Function('exports', 'require', failureSource)(failure, (name) => ({
+    './ui': modules['../ui'],
+    '../lib/bankConnectionNavigation': { simplefinAccessLabel, simplefinImportHref },
+    '../lib/simplefin': { allowsSimplefinActivity },
+  })[name] ?? modules[name] ?? {});
+  modules['../PlaidLinkFailure'] = failure;
   const loaded = {};
   new Function('exports', 'require', outputText)(loaded, (name) => modules[name] ?? {});
   function find(tree, type, label) {
+    if (tree?.type === failure.SimplefinBankOption) return find(failure.SimplefinBankOption(tree.props), type, label);
     if (tree?.type === type && (!label || tree.props.label === label || tree.props.accessibilityLabel === label ||
       tree.props.children === label)) return tree.props;
     for (const child of [tree?.props?.children ?? []].flat(Infinity)) {
@@ -126,7 +149,8 @@ function bankAction(file, component) {
       if (found) return found;
     }
   }
-  return { queryClient, reads, requests, routes, signals, operation: () => operation, setReply: (next) => { reply = next; },
+  return { queryClient, reads, queries, requests, routes, signals,
+    setAccountReply: (next) => { accountReply = next; }, operation: () => operation, setReply: (next) => { reply = next; },
     exchangeReview: () => exchangeReview,
     setExchangeReview(value) { exchangeReview = value; },
     setStatusReply(value) { statusReply = value; },
@@ -161,6 +185,36 @@ test('a pending bank phone save allows local exit and can only clear its submitt
 });
 
 const item = { id: 'bank-item', owner_user_id: 'reader', household_id: 'household', status: 'good' };
+
+test('bank settings reads the saved environments in a separate viewer cache under the connections prefix', async (t) => {
+  const bank = bankAction('BankSettings', 'BankSettings');
+  t.after(() => bank.queryClient.clear());
+  bank.reads.set('plaid-items', { refetch() {} });
+  bank.find({ topic: 'connections', phoneDrafts: {} }, 'SettingsHeading');
+  const read = bank.queries.get('plaid-items');
+  assert.deepEqual(read.queryKey, ['plaid-items', 'settings', 'reader']);
+  await read.queryFn({ signal: new AbortController().signal });
+  assert.deepEqual(bank.requests, [{ includeEnvironment: true }]);
+  assert.equal(bank.signals[0].aborted, false);
+});
+
+test('only an owner with a verified list sees the saved Plaid source before disconnecting', (t) => {
+  for (const [environment, source] of [['sandbox', 'Plaid Sandbox'], ['production', 'Plaid live']]) {
+    const bank = bankAction('BankSettings', 'Bank');
+    t.after(() => bank.queryClient.clear());
+    const props = { item: { ...item, plaid_environment: environment }, label: 'Bank connection 1',
+      showOwnerDetails: true, expanded: true, verifiedStatus: true };
+    const detail = (view) => bank.find(view, 'SettingsDisclosure').detail;
+    assert.ok(detail(props).startsWith(source + ' · '));
+    for (const unverified of [{ ...props, showOwnerDetails: false },
+      { ...props, item: { ...props.item, owner_user_id: 'someone else' } },
+      { ...props, item }, { ...props, item: { ...item, plaid_environment: 'unknown' } }]) {
+      assert.doesNotMatch(detail(unverified), /Plaid live|Plaid Sandbox/);
+    }
+    bank.find(props, 'Button', 'Disconnect').onPress();
+    assert.equal(bank.find(props, 'DisconnectBank').connectionLabel, 'Bank connection 1 (' + source + ')');
+  }
+});
 
 test('the connection timestamp describes at least one observed balance in the household time zone', () => {
   const bank = bankAction('BankSettings', 'Bank');
@@ -262,6 +316,28 @@ test('a saving exchange also blocks statement import from Settings and stale pre
   reviewed.onPress();
   assert.deepEqual(bank.routes, []);
   bank.queryClient.clear();
+});
+
+test('Bank Settings keeps saved SimpleFIN management on native and identifies paid access on web', () => {
+  for (const platform of ['ios', 'android', 'web']) {
+    const bank = bankAction('BankSettings', 'BankSettings', platform);
+    bank.reads.set('profile', { isSuccess: true, data: { id: 'reader', household_id: 'household' } });
+    bank.reads.set('plaid-items', { isSuccess: true, isFetchedAfterMount: true, data: [], refetch() {} });
+    const props = { topic: 'connect', phoneDrafts: {} };
+    const label = platform === 'web' ? simplefinAccessLabel : 'Manage SimpleFIN connection';
+    const guidance = platform === 'web' ? /existing paid SimpleFIN Bridge subscription.*depends on your Mintea account/ : /check or forget a saved/i;
+    assert.equal(bank.find(props, 'Button', 'Import statements').disabled, false);
+    const button = bank.find(props, 'Button', label);
+    assert.match(button.accessibilityHint, guidance);
+    assert.equal(button.disabled, false);
+    button.onPress();
+    assert.deepEqual(bank.routes.map(([href]) => href), [simplefinImportHref]);
+    bank.setExchangeReview({ phase: 'unconfirmed' });
+    assert.equal(bank.find(props, 'Button', label).disabled, true);
+    button.onPress();
+    assert.deepEqual(bank.routes.map(([href]) => href), [simplefinImportHref]);
+    bank.queryClient.clear();
+  }
 });
 
 test('an unconfirmed exchange needs a fresh in-scope read and explicit acknowledgment', async () => {
@@ -539,5 +615,82 @@ test('a pending approval readback cannot keep sign-out blocked after the review 
   assert.equal(bank.queryClient.isMutating(mutations.sessionExitBlockingMutations), 0);
   reply.resolve();
   await new Promise((resolve) => setImmediate(resolve));
+  bank.queryClient.clear();
+});
+
+test('unnamed bank details identify only the accounts verified for that specific connection', async () => {
+  const bank = bankAction('BankSettings', 'LinkedBankAccounts');
+  const firstItem = { ...item, institution_name: null };
+  const secondItem = { ...firstItem, id: 'item-two' };
+  const first = { id: 'checking', plaid_item_id: firstItem.id, owner_user_id: item.owner_user_id,
+    household_id: item.household_id, name: 'Checking', type: 'depository', mask: 'masked-1111' };
+  const second = { ...first, id: 'card', plaid_item_id: secondItem.id, name: 'Rewards', type: 'credit', mask: '2222' };
+  bank.setAccountReply(async () => [
+    first, second,
+    { ...first, id: 'family', owner_user_id: 'other', name: 'Other reader' },
+    { ...first, id: 'other-home', household_id: 'other', name: 'Other household' },
+    { ...first, id: 'closed', deleted_at: '2026-12-24', name: 'Deleted' },
+    { ...first, id: 'merged', merged_into_account_id: second.id, name: 'Merged' },
+    { ...first, id: 'manual', is_manual: true, name: 'Manual' },
+  ]);
+  for (const [connection, account, label] of [
+    [firstItem, first, 'Open Checking, Cash account ending in 1111'],
+    [secondItem, second, 'Open Rewards, Credit card ending in 2222'],
+  ]) {
+    const props = { item: connection };
+    bank.reads.delete('accounts');
+    assert.equal(bank.find(props, 'Pressable'), undefined);
+    const options = bank.queries.get('accounts');
+    const snapshot = await bank.queryClient.fetchQuery(options);
+    assert.deepEqual(snapshot.rows.map(({ id }) => id), [account.id]);
+
+    bank.reads.set('accounts', { isSuccess: true, data: snapshot });
+    assert.equal(bank.find(props, 'Pressable'), undefined);
+    bank.reads.set('accounts', { isSuccess: true, isFetchedAfterMount: true, data: snapshot });
+    const link = bank.find(props, 'Pressable', label);
+    assert.equal(link.accessibilityRole, 'link');
+    link.onPress({ currentTarget: 'linked-account' });
+    assert.deepEqual(bank.routes.pop().slice(0, 2), [{ pathname: '/account/[id]', params: { id: account.id } }, 'linked-account']);
+  }
+  bank.queryClient.clear();
+});
+
+test('stale account reads and lost access clear the names and prevent navigation', async () => {
+  const bank = bankAction('BankSettings', 'LinkedBankAccounts');
+  const props = { item: { ...item, institution_name: null } };
+  const saved = { id: 'account', plaid_item_id: item.id, owner_user_id: item.owner_user_id,
+    household_id: item.household_id, name: 'Checking', type: 'depository' };
+  bank.setAccountReply(async () => [saved]);
+  bank.find(props, 'Pressable');
+  const options = bank.queries.get('accounts');
+  const data = await bank.queryClient.fetchQuery(options);
+  const verified = { isSuccess: true, isFetchedAfterMount: true, data };
+  bank.reads.set('accounts', verified);
+  const link = bank.find(props, 'Pressable', 'Open Checking, Cash account');
+
+  for (const property of ['isFetching', 'isPaused', 'isPlaceholderData']) {
+    bank.reads.set('accounts', { ...verified, [property]: true });
+    assert.equal(bank.find(props, 'Pressable'), undefined);
+  }
+  await bank.queryClient.invalidateQueries({ queryKey: options.queryKey, refetchType: 'none' });
+  link.onPress({ currentTarget: {} });
+  assert.deepEqual(bank.routes, []);
+
+  const pending = Promise.withResolvers();
+  bank.setAccountReply(() => pending.promise);
+  const oldRead = bank.queryClient.fetchQuery(options);
+  bank.changeSession();
+  pending.resolve([saved]);
+  await assert.rejects(oldRead, /sign-in changed/);
+  bank.reads.set('accounts', verified);
+  assert.equal(bank.find(props, 'Pressable'), undefined);
+  link.onPress({ currentTarget: {} });
+  assert.deepEqual(bank.routes, []);
+
+  bank.setAccountReply(async () => [{ ...saved, plaid_item_id: null }]);
+  const current = await bank.queryClient.fetchQuery(bank.queries.get('accounts'));
+  bank.reads.set('accounts', { ...verified, data: current });
+  assert.equal(bank.find(props, 'Pressable'), undefined);
+  assert.ok(bank.find(props, 'Text', 'No linked accounts to show.'));
   bank.queryClient.clear();
 });

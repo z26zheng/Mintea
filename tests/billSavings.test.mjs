@@ -27,6 +27,7 @@ test('the first year includes introductory and regular charges plus the fee, mea
   assert.deepEqual(result, {
     start: '2027-01-31', end: '2028-01-30',
     currentCents: 24_000, currentCharges: 12,
+    transitionCharges: 0, transitionCents: 0,
     offerCents: 26_006, introductoryCharges: 3, regularCharges: 9, introductionEnd: '2027-04-30',
     savingsCents: -2_006, breakEven: { kind: 'outside-window' },
   });
@@ -49,24 +50,57 @@ test('an earlier offer does not invent a charge for the current plan', () => {
   assert.equal(result.end, '2027-12-31');
   assert.equal(result.currentCents, 72_000);
   assert.equal(result.offerCents, 72_000);
+  assert.equal(result.transitionCharges, 0);
   assert.equal(result.savingsCents, 0);
   assert.deepEqual(result.breakEven, { kind: 'reached', date: '2027-12-15' });
+});
+
+test('a delayed offer uses confirmed transition charges for both the comparison and the target', () => {
+  const terms = {
+    start: '2027-01-01', current: { cents: 10_000, cadence: 'monthly' },
+    offer: { cents: 10_000, cadence: 'monthly', firstChargeOn: '2027-07-01' }, feeCents: 0,
+  };
+  assert.equal(compareBillCosts(terms), null);
+  assert.equal(billOfferPriceTarget(terms), null);
+  const kept = { ...terms, transition: 'kept' };
+  const keptCosts = compareBillCosts(kept);
+  assert.equal(keptCosts.transitionCharges, 6);
+  assert.equal(keptCosts.transitionCents, 60_000);
+  assert.equal(keptCosts.offerCents, 120_000);
+  assert.equal(keptCosts.savingsCents, 0);
+  assert.deepEqual(keptCosts.breakEven, { kind: 'never-behind' });
+  const keptTarget = billOfferPriceTarget(kept);
+  assert.equal(keptTarget.fixedCosts, 60_000);
+  assert.equal(keptTarget.maximumCents, 10_000);
+
+  const waived = { ...terms, transition: 'waived' };
+  const waivedCosts = compareBillCosts(waived);
+  assert.equal(waivedCosts.transitionCharges, 0);
+  assert.equal(waivedCosts.offerCents, 60_000);
+  assert.equal(waivedCosts.savingsCents, 60_000);
+  assert.equal(billOfferPriceTarget(waived).maximumCents, 20_000);
+
+  const overlap = { ...kept, feeCents: 10_000 };
+  assert.equal(compareBillCosts(overlap).savingsCents, -10_000);
+  assert.equal(billOfferPriceTarget(overlap).maximumCents, 8_333);
+  assert.equal(billOfferPriceTarget(overlap).matchesExactly, false);
 });
 
 test('the first offer charge anchors both the fee and the promotional cutoff', () => {
   const terms = {
     start: '2027-01-01', current: { cents: 10_000, cadence: 'monthly' },
     offer: { cents: 6_075, cadence: 'monthly', firstChargeOn: '2027-03-15' },
-    feeCents: 32_000, introduction: { cents: 0, months: 1 },
+    feeCents: 32_000, introduction: { cents: 0, months: 1 }, transition: 'kept',
   };
   const result = costs(terms);
   assert.equal(result.currentCents, 120_000);
-  assert.equal(result.offerCents, 86_675);
+  assert.equal(result.offerCents, 116_675);
+  assert.equal(result.transitionCharges, 3);
   assert.equal(result.introductionEnd, '2027-04-15');
   assert.equal(result.introductoryCharges, 1);
   assert.equal(result.regularCharges, 9);
-  assert.deepEqual(result.breakEven, { kind: 'reached', date: '2027-04-01' });
-  assert.equal(billOfferPriceTarget(terms).maximumCents, 9_777);
+  assert.deepEqual(result.breakEven, { kind: 'reached', date: '2027-12-01' });
+  assert.equal(billOfferPriceTarget(terms).maximumCents, 6_444);
 });
 
 test('a clipped first charge keeps the current plan’s saved month-end timing in the comparison', () => {
@@ -126,6 +160,16 @@ test('a weekly comparison preserves later moves and removes skipped, paid and ma
   assert.deepEqual(dates.slice(0, 4), [start, '2027-04-09', '2027-05-08', '2027-05-14']);
   assert.equal(trackedBillComparisonDates(plan, marks, paymentDates, start, '2027-04-06'), null);
   assert.equal(trackedBillComparisonDates(plan, marks, { ...paymentDates, uncertain: new Set(['2027-04-09']) }, start, start), null);
+
+  const terms = { start, current: { cents: 1_001, cadence: 'weekly' }, currentDates: dates,
+    offer: { cents: 1_500, cadence: 'biweekly', firstChargeOn: '2027-05-08' }, feeCents: 401, transition: 'kept' };
+  const comparison = compareBillCosts(terms);
+  assert.equal(comparison.transitionCharges, 2);
+  assert.equal(comparison.transitionCents, 2_002);
+  const target = billOfferPriceTarget(terms);
+  assert.equal(target.fixedCosts, 2_403);
+  assert.equal(target.maximumCents, 1_985);
+  assert.equal(target.matchesExactly, false);
 });
 
 test('an annual charge moved past a clipped February date preserves the next leap-day renewal', () => {
@@ -214,7 +258,7 @@ test('the first-year maximum uses offer cadence, introductory charges and fees, 
   };
   const target = billOfferPriceTarget(terms);
   assert.deepEqual(target, {
-    kind: 'price', currentCents: 36_012, fixedCosts: 3_001, regularCharges: 2,
+    kind: 'price', currentCents: 36_012, fixedCosts: 3_001, transitionCents: 0, regularCharges: 2,
     start: '2027-01-31', end: '2028-01-30', maximumCents: 16_505, matchesExactly: false,
   });
   assert.equal(compareBillCosts({ ...terms, offer: { ...terms.offer, cents: target.maximumCents } }).savingsCents, 1);

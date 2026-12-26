@@ -1,6 +1,6 @@
 # Mintea Landing Page Evolution Plan
 
-Updated December 22, 2026 · [Product review](PRODUCT_REVIEW.md)
+Updated December 26, 2026 · [Product review](PRODUCT_REVIEW.md)
 
 ## Current implementation
 
@@ -10,7 +10,10 @@ The hosted site still served the August build at the December review. The demo a
 dated June 20, 2026. It has no bank or data-writing actions. Changes are held in
 memory until the preview is closed or reset.
 
-- The hero uses a light background, a short headline and an interactive chart.
+- The opening section follows the appearance saved in Mintea. With **System**
+  selected, the page uses the device theme. **Try the demo** opens a fictional
+  household without a login. **Create account** and **Sign in** are separate.
+  The chart, feature examples and frequently asked questions use the same theme.
   Its period control and the demo read the same [sample household](../apps/mintea/lib/sample.ts).
   Move across the line or use arrow keys to inspect a dated balance and
   its change from the first plotted day. Home and End reach the endpoints.
@@ -33,7 +36,16 @@ memory until the preview is closed or reset.
 
 ### Verification and next steps
 
-The development build was reviewed in Chrome using synthetic data on desktop
+On December 26, local WebKit at `fe9c4e46` checked 21 viewport sizes at
+normal and double text size. The chart grew to fit its period buttons. At
+620 × 360 and 667 × 375, **Try the demo** stayed on screen even with
+double text size. Keyboard checks covered menu focus, inspecting a chart
+date, changing periods, expanding a question, returning from sign-in and
+opening the demo.
+The saved light and dark settings each overrode the opposite device theme.
+These checks used reduced motion and blocked external requests.
+
+An earlier development build was reviewed in Chrome using synthetic data on desktop
 and phone layouts. The 320px signup link opened account creation. Assigning the
 $86.42 sample purchase reduced planned room by $86.42 while net cash flow stayed
 the same. Editing the limit, changing savings dates, recording a bill paid and

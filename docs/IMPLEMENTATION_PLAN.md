@@ -139,7 +139,35 @@ strong evidence to cover an adjacent-day charge. One posted purchase
 can explain only one line. A changed preview requires a fresh review.
 Saved receipts still replay.
 
-The release gate requires schema contract `20261225164000` after 247
+The [Apple Card statement migration](../supabase/migrations/20261225231000_review_apple_card_statements.sql)
+restricts the reviewed file to a USD credit card owned by the reader.
+It applies the existing duplicate checks, including repeated manual
+purchases and same-request recovery. [Statement review](roadmap/P8-connectivity.md#apple-card-monthly-csv)
+
+[Late card credits](../supabase/migrations/20261226000500_review_late_card_credits.sql)
+extend overlap review to a refund or card payment that a bank posts after
+an import. Only the owner can review a pair and choose to hide the extra
+nonbank entry. The action supports Undo.
+
+[Wallet payment handling](../supabase/migrations/20261226002000_classify_wallet_card_payments.sql)
+classifies explicit card payments as transfers. Other positive Wallet
+rows use the Refunds & credits expense category until the reader
+recategorizes them. Reports exclude an unpaired payment from income.
+Receipt recovery checks the original row types before returning a result.
+
+The [Sandbox savings queue](../supabase/migrations/20261226011000_page_sandbox_savings_recovery_queue.sql)
+returns up to 50 cases at a time to operators. The command checks the
+total, order and snapshot before returning the complete list. If a
+pending item changes during review, the operator starts again.
+[Operator procedure](AUTOMATED_SAVINGS.md)
+
+The [bank connection check](../supabase/migrations/20261226013500_guard_cross_environment_account_merges.sql)
+keeps Sandbox and Production separate. The duplicate review and confirmation
+use the saved environment on each connection. The household setting chooses
+the environment for future connections. Family access to a shared account
+does not reveal the owner’s environment.
+
+The release gate requires schema contract `20261226013500` after 258
 migrations and the matching Edge revision. The service-only
 [balance receipt](../supabase/migrations/20261225084000_record_plaid_balance_refresh_coverage.sql)
 counts the eligible accounts and saved balances in the same transaction.
@@ -150,12 +178,36 @@ records the two balance endpoints separately. Each needs a current,
 complete result to clear its warning. Transaction webhooks keep using the
 cached balance endpoint.
 
+The [Activity search upgrade](../supabase/migrations/20261225180000_normalize_activity_search.sql)
+uses the same Unicode normalization for literal fragments, references and
+plain phrases. Verify direct and saved searches against decomposed bank
+descriptions and notes with accents. Preserve punctuation, reader scope
+and page boundaries.
+
 The [detected renewal migration](../supabase/migrations/20261225164000_review_detected_subscription_payments.sql)
 checks the owner’s current private account, a single exact debit and the
 saved payee evidence under the same locks as confirmation. The original
 due date selects the historical price. A moved date shifts the posting
 window. Renaming a detected plan keeps its payment receipts. A current
 receipt can be replayed with the same request after confirmation.
+
+The [receipt upload retry migration](../supabase/migrations/20261225165000_signal_retired_receipt_upload.sql)
+separates a removed upload from a lost reply. Retry an uncertain save with
+its original request ID. Only an explicit save after confirmed removal uses
+a new ID. A different file or an older reservation that still has a receipt
+cannot trigger this recovery.
+
+The [desk upgrade](../supabase/migrations/20261225170000_guard_assisted_bill_desk_actions.sql)
+keeps shift controls with the verified session and requires provider
+contact on the current assignment before publishing a quote. The
+[savings upgrade](../supabase/migrations/20261225171000_check_savings_activation_time.sql)
+checks the current time after locking the reviewed schedule and its
+funding records. The [provider confirmation upgrade](../supabase/migrations/20261225213500_assisted_bill_confirmation_days.sql)
+validates each calendar date in the time zone the owner reviewed. Older
+clients retain their UTC calendar. The [release probe](../scripts/release/service-consent.mjs)
+checks the migration history, callable signatures, execution grants,
+function bodies, time zone validation and event timing. It never creates a
+case or activates a rule.
 
 At `74314a17`, 61 API scenarios
 passed after the populated upgrade. Manual plan edits preserve dates due

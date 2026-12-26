@@ -2,9 +2,53 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createOverviewPrivacy } from '../apps/mintea/lib/overviewPrivacy.ts';
 import {
-  DEFAULT_OVERVIEW, OVERVIEW_CARDS, moveOverviewCard, overviewBalanceFooter, overviewCardsForActivity, overviewRowLayout, overviewRows,
-  overviewStorageKey, parseOverviewLayout, toggleOverviewCard, fitOverviewCards, fitsDefaultOverviewGrid, visibleOverviewCards,
+  DEFAULT_OVERVIEW, OVERVIEW_CARDS, isShortOverviewPhone, isShortOverviewLandscape, moveOverviewCard, overviewBalanceFooter, overviewCardsForActivity, overviewRowLayout, overviewRows,
+  overviewStorageKey, parseOverviewLayout, toggleOverviewCard, fitOverviewCards, fitsDefaultOverviewGrid, revealOverviewChart, visibleOverviewCards,
 } from '../apps/mintea/lib/overviewLayout.ts';
+
+test('the short Overview spacing is reserved for narrow portrait phones at ordinary text sizes', () => {
+  assert.equal(isShortOverviewPhone(320, 568, 1), true);
+  assert.equal(isShortOverviewPhone(340, 620, 1.25), true);
+  assert.equal(isShortOverviewPhone(320, 621, 1), false);
+  assert.equal(isShortOverviewPhone(390, 568, 1), false);
+  assert.equal(isShortOverviewPhone(390, 844, 1), false);
+  assert.equal(isShortOverviewPhone(340, 300, 1), false);
+  assert.equal(isShortOverviewPhone(320, 568, 1.5), false);
+});
+
+test('short landscape can use a shallower chart at ordinary and enlarged text sizes', () => {
+  assert.equal(isShortOverviewLandscape(667, 375, 1), true);
+  assert.equal(isShortOverviewLandscape(740, 360, 2), true);
+  assert.equal(isShortOverviewLandscape(740, 440, 1), false);
+  assert.equal(isShortOverviewLandscape(390, 844, 2), false);
+});
+
+test('expanding a landscape chart reveals the plot and keeps the toggle in the actual scroll viewport', () => {
+  function open({ offset = 0, available = 310, retire = false, replace = false } = {}) {
+    const moves = [];
+    let active = true;
+    const viewport = { measureInWindow: (done) => done(0, 37, 667, available) };
+    let current = viewport;
+    const panel = { getNativeScrollRef: () => current, scrollTo: (action) => moves.push(action) };
+    const content = { measureInWindow(done) {
+      if (retire) active = false;
+      if (replace) current = {};
+      done(0, 37 - offset, 667, 1200);
+    } };
+    const row = (y, height) => ({ measureLayout(parent, done) {
+      assert.equal(parent, content);
+      done(0, y, 600, height);
+    } });
+    revealOverviewChart(row(255, 44), row(376, 183), panel, content, () => active);
+    return moves;
+  }
+  assert.deepEqual(open(), [{ y: 247, animated: false }]);
+  assert.deepEqual(open({ available: 390, offset: 50 }), [{ y: 177, animated: false }]);
+  assert.deepEqual(open({ available: 390, offset: 185 }), []);
+  assert.deepEqual(open({ available: 0 }), []);
+  assert.deepEqual(open({ retire: true }), []);
+  assert.deepEqual(open({ replace: true }), []);
+});
 
 test('Overview gives account figures room before bringing the footer actions inline', () => {
   const actionWidth = 264;

@@ -292,6 +292,17 @@ reader’s other bank and credit card accounts. The local ledger suite checks
 per-account counts, posted rows, and reader and household boundaries through
 PostgREST. It uses fictional ledger entries and never connects to a bank.
 
+The disposable ledger must pass the same schema checks as the deployment
+before any test data is loaded. In the backend release tests, change the
+desk action default or replace the savings verification function and confirm
+both the release check and local startup reject the change.
+
+For [test savings schedules](docs/AUTOMATED_SAVINGS.md), hold an activation
+on the preview row until either the review or source account verification
+expires. Confirm both attempts leave the rule and event tables unchanged.
+Renew verification, issue a fresh review and check exact replay. The local
+ledger case observes PostgreSQL lock waits and uses synthetic accounts.
+
 ### E2E testing
 
 There is no automated E2E harness yet (Playwright for web is the likely first

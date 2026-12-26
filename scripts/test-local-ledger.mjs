@@ -52,6 +52,37 @@ const fixtureSql = `
   revoke all on function public.qa_pause_capture_visibility_change(), public.qa_capture_visibility_lock_state()
     from public, anon, authenticated;
   grant execute on function public.qa_capture_visibility_lock_state() to service_role;
+
+  create trigger qa_pause_final_bill_cancellation after update of cancellation_effective_date on public.recurring_bill_plans
+    for each row when (old.cancellation_effective_date is distinct from new.cancellation_effective_date)
+    execute function public.qa_pause_capture_visibility_change();
+
+  create table public.qa_final_bill_charge_failures (request_id uuid primary key);
+  revoke all on public.qa_final_bill_charge_failures from public, anon, authenticated;
+  create function public.qa_reject_final_bill_charge_receipt() returns trigger
+  language plpgsql set search_path = '' as $$
+  begin
+    if exists (select from public.qa_final_bill_charge_failures where request_id = new.request_id) then
+      raise exception 'Fixture rejected the receipt insert' using errcode = '23514';
+    end if;
+    return new;
+  end;
+  $$;
+  create trigger qa_reject_final_bill_charge_receipt before insert on public.reviewed_final_bill_charge_requests
+    for each row execute function public.qa_reject_final_bill_charge_receipt();
+
+  create function public.qa_final_bill_charge_counts(p_request_id uuid) returns jsonb
+  language sql stable security definer set search_path = '' as $$
+    select jsonb_build_object(
+      'bills', (select count(*) from public.recurring_bill_plans where id = p_request_id),
+      'receipts', (select count(*) from public.reviewed_final_bill_charge_requests where request_id = p_request_id))
+  $$;
+  revoke all on function public.qa_reject_final_bill_charge_receipt(), public.qa_final_bill_charge_counts(uuid)
+    from public, anon, authenticated, service_role;
+  grant execute on function public.qa_final_bill_charge_counts(uuid) to service_role;
+
+  ${assistedBillConfirmationFixtureSql()}
+  ${savingsActivationFixtureSql()}
 `;
 
 function resultData(result) {
@@ -194,6 +225,119 @@ async function checkContributionReceipts({ client, readers, householdId, signal 
   console.log('Passed private contribution Undo after lost replies, concurrent Undo, journal retention and same-amount replacement.');
 }
 
+async function checkFinalBillCharge({ client, readers, memberAgain, service, householdId, setGate, waitForLock, signal }) {
+  const { fetchBillPlan, saveBillPlan, saveReviewedFinalBillCharge, updateSubscriptionReview } =
+    await import(new URL('db/recurring.ts', core));
+  const owner = client(readers.owner);
+  const freshOwner = client(readers.owner);
+  const member = client(memberAgain);
+  const outsider = client(readers.outsider);
+  const anon = client(null);
+  const scope = { householdId, userId: readers.owner.id };
+  const billId = randomUUID();
+  const input = {
+    name: 'Fictional final service charge', amount_cents: 1875, currency: 'USD', cadence: 'once',
+    anchor_date: '2026-03-15', state: 'tracked', classification: 'bill', account_id: null,
+    source_payment_id: null, evidence_ids: [],
+  };
+  const read = (reader, id = billId) => fetchBillPlan(reader, scope, id, signal);
+  const counts = (id) => service.rpc('qa_final_bill_charge_counts', { p_request_id: id }).abortSignal(signal).then(resultData);
+  const review = (plan) => ({ billId, revision: plan.updated_at, cancellationDate: plan.cancellation_effective_date });
+  const setCancellation = async (plan, date) => updateSubscriptionReview(owner, scope, billId, plan.updated_at, {
+    cancellation_effective_date: date, cancellation_payee_key: null,
+  });
+  const rpc = (reader, request, id, changes = {}) => reader.rpc('save_reviewed_final_bill_charge', {
+    p_household_id: householdId, p_request_id: id, p_subscription_id: request.billId,
+    p_plan_revision: request.revision, p_cancellation_date: request.cancellationDate, p_name: input.name,
+    p_amount_cents: input.amount_cents, p_currency: input.currency, p_due_date: input.anchor_date,
+    p_account_id: input.account_id, ...changes,
+  }).abortSignal(signal);
+  const cancellationDate = '2026-03-10';
+  await saveBillPlan(owner, scope, {
+    ...input, name: 'Fictional subscription', cadence: 'monthly', classification: 'subscription', anchor_date: '2026-01-15',
+  }, undefined, undefined, billId, signal);
+  await setCancellation(await read(owner), cancellationDate);
+  const confirmed = await read(owner);
+  const originalReview = review(confirmed);
+  const staleId = randomUUID();
+
+  await setGate(true);
+  const clearing = setCancellation(confirmed, null).then(() => null, (error) => error);
+  let writing;
+  try {
+    await waitForLock('held', 'The fixture did not hold the cancellation change');
+    writing = rpc(freshOwner, originalReview, staleId).then((result) => result);
+    await waitForLock('blocked', 'The final bill save did not wait for the subscription row');
+  } finally {
+    if (!signal.aborted) await setGate(false);
+  }
+  assert.ifError(await clearing);
+  assert.equal((await writing).error?.code, '40001');
+  assert.equal(await read(freshOwner, staleId), null);
+  assert.deepEqual(await counts(staleId), { bills: 0, receipts: 0 });
+
+  // Restoring the same date does not restore the old reviewed revision.
+  const cleared = await read(owner);
+  assert.equal(cleared.cancellation_effective_date, null);
+  await setCancellation(cleared, cancellationDate);
+  const current = await read(owner);
+  const freshReview = review(current);
+  assert.equal(freshReview.cancellationDate, originalReview.cancellationDate);
+  assert.notEqual(freshReview.revision, originalReview.revision);
+  assert.equal((await rpc(freshOwner, originalReview, staleId)).error?.code, '40001');
+  assert.deepEqual(await counts(staleId), { bills: 0, receipts: 0 });
+  assert.equal((await rpc(owner, freshReview, staleId, { p_due_date: '2026-03-09' })).error?.code, '22023');
+  assert.equal((await rpc(member, freshReview, staleId)).error?.code, '40001');
+  assert.equal((await rpc(outsider, freshReview, staleId)).error?.code, '42501');
+  for (const denied of [anon, service]) assert.ok((await rpc(denied, freshReview, staleId)).error);
+  assert.deepEqual(await counts(staleId), { bills: 0, receipts: 0 });
+
+  // Force the second insert to fail. The one-time bill must roll back too.
+  const id = randomUUID();
+  const failures = () => service.from('qa_final_bill_charge_failures');
+  resultData(await failures().insert({ request_id: id }).abortSignal(signal));
+  try {
+    const rejected = await rpc(owner, freshReview, id);
+    assert.equal(rejected.error?.code, '23514');
+    assert.match(rejected.error.message, /Fixture rejected the receipt insert/);
+    assert.equal(await read(owner, id), null);
+    assert.deepEqual(await counts(id), { bills: 0, receipts: 0 });
+  } finally {
+    resultData(await failures().delete().eq('request_id', id).abortSignal(signal));
+  }
+
+  const lost = loseReply('save_reviewed_final_bill_charge');
+  await assert.rejects(saveReviewedFinalBillCharge(client(readers.owner, lost.adapt), scope, freshReview, input, id, signal),
+    /Could not confirm the final charge/);
+  assert.equal(lost.committed, true);
+  const saved = await read(freshOwner, id);
+  assert.deepEqual({
+    id: saved.id, name: saved.name, amount: saved.amount_cents, currency: saved.currency,
+    cadence: saved.cadence, date: saved.anchor_date, classification: saved.classification, state: saved.state,
+  }, { id, name: input.name, amount: 1875, currency: 'USD', cadence: 'once', date: input.anchor_date,
+    classification: 'bill', state: 'tracked' });
+  assert.deepEqual(await counts(id), { bills: 1, receipts: 1 });
+  assert.deepEqual(await read(freshOwner), current);
+  for (const denied of [owner, member, outsider, anon, service]) {
+    const receipt = await denied.from('reviewed_final_bill_charge_requests').select('request_id').eq('request_id', id).abortSignal(signal);
+    assert.ok(receipt.error, 'Direct receipt access must fail even for the owner and service role.');
+    assert.equal(receipt.data, null);
+  }
+  assert.equal(await read(member, id), null);
+  assert.equal(await read(outsider, id), null);
+  assert.equal(resultData(await rpc(freshOwner, freshReview, id)), id);
+  assert.equal((await rpc(owner, freshReview, id, { p_amount_cents: 1876 })).error?.code, '40001');
+  const duplicateId = randomUUID();
+  assert.equal((await rpc(owner, freshReview, duplicateId, { p_amount_cents: 1876 })).error?.code, '23505');
+  assert.deepEqual(await counts(duplicateId), { bills: 0, receipts: 0 });
+
+  resultData(await owner.from('recurring_bill_plans').delete().eq('id', id).abortSignal(signal));
+  assert.equal((await rpc(freshOwner, freshReview, id)).error?.code, '40001');
+  assert.equal(await read(freshOwner, id), null);
+  assert.deepEqual(await counts(id), { bills: 0, receipts: 1 });
+  console.log('Passed the final bill charge race, rollback, exact recovery, private receipts and deletion replay protection.');
+}
+
 async function checkReviewedBillPayments({ client, readers, householdId, account, expense, shareAccount, signal }) {
   const { fetchBillTracking, fetchReviewedBillPaymentCandidates, fetchReviewedBillPaymentMatches,
     saveBillPlan, saveReviewedBillPaymentMatch } = await import(new URL('db/recurring.ts', core));
@@ -330,6 +474,79 @@ async function checkReviewedBillPayments({ client, readers, householdId, account
   console.log('Passed detected subscription renewal ambiguity, private confirmation, and exact replay without ledger or balance changes.');
 }
 
+async function checkAssistedBillConfirmationDays({ client, readers, service, householdId, signal }) {
+  const { assistedBillRequestDetail, resolveAssistedBill } = await import(new URL('db/assistedBills.ts', core));
+  const { saveBillPlan } = await import(new URL('db/recurring.ts', core));
+  const owner = client(readers.owner);
+  const freshOwner = client(readers.owner);
+  const scope = { householdId, userId: readers.owner.id };
+  const details = (reader, caseId) => assistedBillRequestDetail(reader, caseId, signal);
+  const rpc = (reader, name, args) => reader.rpc(name, args).abortSignal(signal);
+  const schedule = async (id) => resultData(await owner.from('recurring_bill_plans').select('*')
+    .eq('id', id).single().abortSignal(signal));
+  const cases = [
+    { name: 'Fixture Pacific offer', zone: 'America/Los_Angeles', publication: '2001-04-05T00:30:00Z',
+      expiry: '2001-04-06', date: '2001-04-04', rejected: ['2001-04-03', '2001-04-07'] },
+    { name: 'Fixture UTC plus fourteen offer', zone: 'Pacific/Kiritimati', publication: '2001-04-05T23:30:00Z',
+      expiry: '2001-04-05', date: '2001-04-06', rejected: ['2001-04-05', '2001-04-07'] },
+    { name: 'Fixture legacy cancellation', zone: 'America/Los_Angeles', publication: null,
+      expiry: null, date: '2001-04-04', rejected: ['1899-12-31'] },
+  ];
+
+  for (const { name, zone, publication, expiry, date, rejected } of cases) {
+    const billId = randomUUID();
+    const action = publication ? 'confirmed_offer' : 'confirmed_cancelled';
+    await saveBillPlan(owner, scope, {
+      name, amount_cents: 5000, currency: 'USD', cadence: 'monthly', anchor_date: '2001-04-01',
+      state: 'tracked', classification: publication ? 'bill' : 'subscription',
+      account_id: null, source_payment_id: null, evidence_ids: [],
+    }, undefined, undefined, billId, signal);
+    const before = await schedule(billId);
+    const caseId = resultData(await rpc(service, 'qa_seed_assisted_confirmation_case', {
+      p_bill_id: billId, p_published_at: publication, p_expiration_day: expiry,
+    }));
+    const pending = await details(owner, caseId);
+    assert.equal(pending.bill_id, billId);
+    assert.equal(pending.resolution, null);
+    const requestId = randomUUID();
+    const request = { p_case_id: caseId, p_revision: pending.revision, p_request_id: requestId,
+      p_action: action, p_confirmation_date: date };
+    const localRequest = { ...request, p_time_zone: zone };
+    for (const reader of [readers.member, readers.outsider]) {
+      const other = client(reader);
+      assert.equal(await details(other, caseId), null);
+      assert.equal((await rpc(other, 'assisted_bill_resolve_local', localRequest)).error?.code, '42501');
+    }
+    for (const invalidDate of rejected) {
+      assert.equal((await rpc(owner, 'assisted_bill_resolve_local', {
+        ...localRequest, p_confirmation_date: invalidDate,
+      })).error?.code, '22023');
+    }
+    const confirm = (reader) => resolveAssistedBill(reader, pending, requestId, action, date, zone, signal);
+    if (publication) {
+      assert.equal((await rpc(owner, 'assisted_bill_resolve', request)).error?.code, '22023');
+      const lost = loseReply('assisted_bill_resolve_local');
+      await assert.rejects(confirm(client(readers.owner, lost.adapt)), /Could not confirm this update/);
+      assert.equal(lost.committed, true);
+    } else {
+      assert.equal(resultData(await rpc(owner, 'assisted_bill_resolve', request)), caseId);
+    }
+    const closed = await details(freshOwner, caseId);
+    assert.deepEqual(closed.resolution, { action, date });
+    assert.equal(closed.status, 'closed');
+    assert.equal(closed.revision, pending.revision + 1);
+    assert.deepEqual(closed.history.map(({ action }) => action), [...pending.history.map(({ action }) => action), action]);
+    assert.equal(await confirm(freshOwner), caseId);
+    assert.equal(resultData(await rpc(freshOwner, 'assisted_bill_resolve', request)), caseId);
+    assert.equal((await rpc(freshOwner, 'assisted_bill_resolve_local', {
+      ...localRequest, p_confirmation_date: rejected[0],
+    })).error?.code, '22023');
+    assert.deepEqual(await details(owner, caseId), closed);
+    assert.deepEqual(await schedule(billId), before);
+  }
+  console.log('Passed concierge confirmation dates across both UTC midnight boundaries, private outcomes, legacy and exact retries, and unchanged schedules.');
+}
+
 async function checkActivityPaging({ client, owner, member, outsider, service, account, category, householdId, otherHousehold, signal }) {
   const { fetchTransaction, fetchTransactionsPage } = await import(new URL('db/transactions.ts', core));
   const { fetchActivitySavedSearches, saveActivitySavedSearch } = await import(new URL('db/activitySavedSearch.ts', core));
@@ -403,6 +620,10 @@ async function checkActivityPaging({ client, owner, member, outsider, service, a
     'Multiple words across fields use the same authorized row and cursor');
   await checkPages(request(member, { ...filtered, search: '東京 CAFÉ' }), sharedRows,
     'Reordered words with composed and decomposed Unicode');
+  await checkPages(request(member, { ...filtered, search: 'CAFÉ' }), sharedRows,
+    'A single word finds decomposed text within the reader’s own scope');
+  await checkPages(request(member, { ...filtered, search: 'Café · 東京' }), sharedRows,
+    'An accented reference keeps its punctuation and whitespace');
   await checkPages(request(member, { ...filtered, search: 'Coffee #123' }), [],
     'A reference with a number and punctuation stays literal');
   await checkPages(request(member, { ...filtered, search: 'Coffee unrelated' }), [],
@@ -522,6 +743,184 @@ async function checkActivityPaging({ client, owner, member, outsider, service, a
     assert.deepEqual((await readPage({ pageSize: 1, after: next.nextCursor })).transactions, []);
   }
   console.log('Passed filtered and saved Activity continuations when a Family member splits a purchase tied with the page boundary.');
+}
+
+async function checkAppleCardImport({ client, readers, service, householdId, signal, writeWhileChangingSharing }) {
+  const { parseAppleCardStatement } = await import(new URL('domain/appleCardStatement.ts', core));
+  const { buildGroupTypeByCategoryId, reportableTransactions, summarizePeriod } = await import(new URL('domain/reports.ts', core));
+  const { parseTransactionCsvFile, buildImportRows, detectColumns } = await import(new URL('domain/csvImport.ts', core));
+  const { prepareCsvImport } = await import(new URL('db/import.ts', core));
+  const owner = client(readers.owner);
+  const item = resultData(await service.from('plaid_items').insert({
+    household_id: householdId, owner_user_id: readers.owner.id, plaid_environment: 'sandbox',
+    plaid_item_id: 'fictional-card-statement-item', institution_name: 'Fictional statement bank',
+  }).select('id').single().abortSignal(signal));
+  const destination = resultData(await service.from('accounts').insert({
+    household_id: householdId, owner_user_id: readers.owner.id, name: 'Fictional USD card',
+    currency: 'USD', type: 'credit', is_asset: false, is_manual: false, visibility: 'private',
+    current_balance_cents: -12000, plaid_item_id: item.id, plaid_account_id: 'fictional-statement-card',
+  }).select().single().abortSignal(signal));
+  const scope = { household_id: householdId, account_id: destination.id, currency: 'USD' };
+  resultData(await service.from('transactions').insert([
+    { ...scope, date: '2026-03-06', authorized_date: '2026-03-02',
+      description: 'Coffee cart', amount_cents: -1570, plaid_transaction_id: 'fictional-card-purchase' },
+    { ...scope, date: '2026-03-04', authorized_date: '2026-03-03',
+      description: 'Garden shop', amount_cents: -4025, plaid_transaction_id: 'fictional-card-authorization' },
+    { ...scope, date: '2026-03-06', description: 'Friday bookstore', amount_cents: -2020 },
+  ]).abortSignal(signal));
+
+  const csv = parseTransactionCsvFile([
+    'Transaction Date,Clearing Date,Description,Merchant,Category,Type,Amount (USD),Purchased By',
+    '03/03/2026,03/05/2026,Coffee cart,Fictional merchant,Food,Sale,15.70,Fixture purchaser',
+    '03/04/2026,03/06/2026,Coffee refund,Fictional merchant,Food,Refund,-1.25,Fixture purchaser',
+    '03/06/2026,03/07/2026,PAYMENT,Fictional bank,Transfer,Payment,-25,Fixture purchaser',
+    '03/03/2026,03/08/2026,Garden shop,Fictional merchant,Home,Sale,40.25,Fixture purchaser',
+    '03/06/2026,03/09/2026,Friday bookstore,Fictional merchant,Books,Sale,20.20,Fixture purchaser',
+  ].join('\r\n'));
+  const { grid, transactionDates, paymentRows } = parseAppleCardStatement(csv.grid, 100);
+  const { rows: entries, problems } = buildImportRows(grid, detectColumns(grid[0]), {
+    lines: csv.lines, currency: 'USD', dateOrder: 'iso', amountSign: 'positive-inflow', amountFormat: 'decimal-point',
+  });
+  assert.deepEqual(problems, []);
+  const rows = entries.map((row, index) => ({
+    ...row, transactionDate: transactionDates[index], transferCandidate: paymentRows.includes(index + 1),
+  }));
+  assert.deepEqual(rows.map(row => row.transactionDate), ['2026-03-03', '2026-03-04', '2026-03-06', '2026-03-03', '2026-03-06']);
+  assert.doesNotMatch(JSON.stringify(rows), /Fixture purchaser|Fictional merchant|Fictional bank|Food|Transfer|Home|Books/);
+  const input = {
+    accountId: destination.id, currency: 'USD', rows,
+    bankStatement: { format: 'apple-card', readerId: readers.owner.id, requestId: randomUUID(), destination },
+  };
+  const preview = await prepareCsvImport(owner, input, undefined, signal);
+  assert.deepEqual(preview.plan.possibleMatches.map(({ line }) => line), [2, 5, 6]);
+  assert.deepEqual(preview.plan.toImport.map(({ line }) => line), [3, 4]);
+  const approval = { approved: [3, 4], reviewedPossible: [2, 5, 6], reviewedPending: [], overrides: [] };
+  const loss = loseReply('import_reviewed_apple_card');
+  await assert.rejects(prepareCsvImport(client(readers.owner, loss.adapt), input, approval, signal));
+  assert.equal(loss.committed, true);
+  const recovery = await prepareCsvImport(client(readers.owner), input, undefined, signal);
+  assert.equal(recovery.statementSaved, true);
+  assert.equal(recovery.imported, 0);
+  assert.deepEqual(recovery.plan.duplicates.map(({ line }) => line), [3, 4]);
+  const replay = await prepareCsvImport(owner, input, approval, signal);
+  assert.equal(replay.imported, 2);
+  assert.equal(replay.statementSaved, true);
+  const savedPayment = resultData(await owner.from('transactions').select('category_id, transfer_pair_id, category_overridden')
+    .eq('account_id', destination.id).eq('amount_cents', 2500).single().abortSignal(signal));
+  const transfer = resultData(await owner.from('categories').select('id').eq('household_id', householdId)
+    .eq('system_key', 'credit_card_payment').single().abortSignal(signal));
+  assert.deepEqual(savedPayment, { category_id: transfer.id, transfer_pair_id: null, category_overridden: true });
+  const types = buildGroupTypeByCategoryId(
+    resultData(await owner.from('categories').select('id, group_id').eq('household_id', householdId).abortSignal(signal)),
+    resultData(await owner.from('category_groups').select('id, type').eq('household_id', householdId).abortSignal(signal)));
+  const posted = resultData(await owner.from('transactions')
+    .select('id, amount_cents, category_id, transfer_pair_id, is_hidden, is_pending, deleted_at, parent_id, has_splits')
+    .eq('account_id', destination.id).order('amount_cents').abortSignal(signal));
+  assert.deepEqual(reportableTransactions(posted, types).map(row => row.amount_cents), [-4025, -2020, -1570, 125]);
+  assert.deepEqual(summarizePeriod(posted, types), {
+    incomeCents: 0, spendingCents: 7490, netCents: -7490, savingsRate: null, countedTransactions: 4,
+  });
+  console.log('Passed Wallet report totals with an unpaired payment, an expense credit and three purchases.');
+  await assert.rejects(prepareCsvImport(owner, {
+    ...input, rows: rows.map(row => ({ ...row, transferCandidate: false })),
+  }, approval, signal));
+  await assert.rejects(prepareCsvImport(owner, {
+    ...input, rows: rows.map(row => row.line === 6 ? { ...row, transactionDate: '2026-03-05' } : row),
+  }, approval, signal));
+  const postings = (reader) => reader.from('transactions').select('date, amount_cents').eq('account_id', destination.id)
+    .order('amount_cents').abortSignal(signal);
+  assert.deepEqual(resultData(await postings(owner)), [
+    { date: '2026-03-04', amount_cents: -4025 }, { date: '2026-03-06', amount_cents: -2020 },
+    { date: '2026-03-06', amount_cents: -1570 }, { date: '2026-03-06', amount_cents: 125 },
+    { date: '2026-03-07', amount_cents: 2500 },
+  ]);
+  for (const reader of [readers.member, readers.outsider]) {
+    assert.deepEqual(resultData(await postings(client(reader))), []);
+    await assert.rejects(prepareCsvImport(client(reader), {
+      ...input, bankStatement: { ...input.bankStatement, readerId: reader.id },
+    }, undefined, signal));
+  }
+  assert.equal(resultData(await owner.from('accounts').select('current_balance_cents').eq('id', destination.id)
+    .single().abortSignal(signal)).current_balance_cents, -12000);
+  console.log('Passed Apple Card clearing, authorization and original purchase dates, receipt recovery, replay and reader isolation.');
+  await checkLateCardCredits({ client, readers, service, signal, scope, accountId: destination.id, writeWhileChangingSharing });
+}
+
+async function checkLateCardCredits({ client, readers, service, signal, scope, accountId, writeWhileChangingSharing }) {
+  const { fetchCsvPurchaseOverlaps, hideCsvPurchaseOverlap } = await import(new URL('db/import.ts', core));
+  const owner = client(readers.owner);
+  const secondSession = client(readers.owner);
+  const range = { start: '2026-03-01', end: '2026-03-31' };
+  const lookup = (reader) => fetchCsvPurchaseOverlaps(reader, accountId, range, signal);
+  const ledger = async () => resultData(await service.from('transactions')
+    .select('id, date, amount_cents, description, is_hidden, is_pending, transfer_pair_id')
+    .eq('account_id', accountId).order('id').abortSignal(signal));
+  assert.deepEqual((await lookup(owner)).pairs, []);
+  // These bank entries arrive after the owner has saved the Wallet file.
+  // The sync procedure is exercised separately by the migration tests.
+  resultData(await service.from('transactions').insert([
+    { ...scope, date: '2026-03-09', description: 'Coffee refund', amount_cents: 125,
+      plaid_transaction_id: 'fictional-late-refund' },
+    { ...scope, date: '2026-03-08', description: 'Card payment', amount_cents: 2500,
+      plaid_transaction_id: 'fictional-late-payment',
+      plaid_category: { primary: 'LOAN_PAYMENTS', detailed: 'LOAN_PAYMENTS_CREDIT_CARD_PAYMENT', confidence_level: 'HIGH' } },
+  ]).abortSignal(signal));
+  const before = await ledger();
+  assert.equal(before.length, 7);
+  const { pairs, limited } = await lookup(owner);
+  assert.equal(limited, false);
+  assert.deepEqual(pairs.map(pair => pair.evidence).sort(), ['card-payment', 'nearby-bank-posting']);
+  assert.ok(pairs.every(pair => pair.accountVisibility === 'private'));
+  // An already-installed app must never receive credit or payment rows.
+  assert.deepEqual(resultData(await owner.rpc('read_csv_purchase_overlaps', {
+    p_account_id: accountId, p_start: range.start, p_end: range.end,
+  }).abortSignal(signal)), []);
+  for (const reader of [readers.member, readers.outsider]) {
+    await assert.rejects(lookup(client(reader)), { code: '42501' });
+  }
+  assert.deepEqual(await ledger(), before);
+  for (const pair of pairs) {
+    const bank = pair.entries.find(entry => entry.source === 'bank');
+    const imported = pair.entries.find(entry => entry.source === 'other');
+    assert.ok(bank && imported && bank.amount_cents > 0);
+    const hide = reader => hideCsvPurchaseOverlap(reader, accountId, range, bank, imported, pair.accountVisibility);
+    const attempts = await Promise.allSettled([hide(owner), hide(secondSession)]);
+    const accepted = attempts.filter(result => result.status === 'fulfilled');
+    const rejected = attempts.filter(result => result.status === 'rejected');
+    assert.equal(accepted.length, 1);
+    assert.equal(rejected.length, 1);
+    assert.equal(rejected[0].reason.code, '40001');
+    assert.deepEqual(await ledger(), before.map(row => row.id === imported.id ? { ...row, is_hidden: true } : row));
+    assert.equal((await lookup(owner)).pairs.length, 1);
+    const undo = reader => reader.rpc('undo_ledger_bulk_change', { p_undo_id: accepted[0].value }).abortSignal(signal);
+    const restored = resultData(await undo(owner));
+    assert.deepEqual(resultData(await undo(secondSession)), restored);
+    assert.deepEqual(await ledger(), before);
+    assert.equal((await lookup(secondSession)).pairs.length, 2);
+  }
+  assert.equal(resultData(await owner.from('accounts').select('current_balance_cents').eq('id', accountId)
+    .single().abortSignal(signal)).current_balance_cents, -12000);
+  const hidePayment = (pair) => hideCsvPurchaseOverlap(secondSession, accountId, range,
+    pair.entries.find(entry => entry.source === 'bank'), pair.entries.find(entry => entry.source === 'other'), pair.accountVisibility);
+  const payment = async () => (await lookup(owner)).pairs.find(pair => pair.evidence === 'card-payment');
+  const privateReview = await payment();
+  const racedHide = await writeWhileChangingSharing(accountId, 'family', () => hidePayment(privateReview));
+  assert.equal(racedHide.error?.code, stale.code);
+  assert.deepEqual(await ledger(), before);
+  const sharedReview = await payment();
+  assert.equal(sharedReview.accountVisibility, 'family');
+  const undoId = await hidePayment(sharedReview);
+  const hidden = await ledger();
+  assert.equal(hidden.filter(row => row.is_hidden).length, 1);
+  const racedUndo = await writeWhileChangingSharing(accountId, 'private', async () => {
+    const result = await secondSession.rpc('undo_ledger_bulk_change', { p_undo_id: undoId }).abortSignal(signal);
+    if (result.error) throw result.error;
+    return result.data;
+  });
+  assert.equal(racedUndo.error?.code, stale.code);
+  assert.deepEqual(await ledger(), hidden);
+  assert.deepEqual(resultData(await client(readers.member).from('transactions').select('id').eq('account_id', accountId)), []);
+  console.log('Passed late credits, Wallet payments, installed-client reads, competing confirmations, Undo replay and visibility changes under lock.');
 }
 
 async function checkSimplefinDestinationMatches({ client, readers, service, householdId, outsiderHome, signal }) {
@@ -1135,8 +1534,210 @@ async function checkLedger({ client, readers, memberAgain, service }, signal) {
     assert.deepEqual(changed.map(({ account_id, visibility }) => [account_id, visibility]), [[accountId, 'family']]);
   };
   await checkReviewedBillPayments({ client, readers, householdId, account, expense, shareAccount, signal });
+  await checkFinalBillCharge({ client, readers, memberAgain, service, householdId, signal,
+    setGate: setVisibilityGate, waitForLock: waitForVisibilityLock });
   await checkActivityPaging({ client, owner, member, outsider, service, account, category, householdId, otherHousehold, signal });
   await checkSimplefinDestinationMatches({ client, readers, service, householdId, outsiderHome, signal });
+  await checkAppleCardImport({ client, readers, service, householdId, signal, writeWhileChangingSharing });
+  await checkAssistedBillConfirmationDays({ client, readers, service, householdId, signal });
+}
+
+function assistedBillConfirmationFixtureSql() {
+  return `
+    insert into bill_concierge.providers (id, name, market, url, channel, currencies, cancellation, negotiation)
+    values ('local-qa-confirmation', 'Fictional fixture provider', 'Fixture market',
+      'https://support.example.test/billing', 'support', '{USD}', true, true);
+
+    create function public.qa_seed_assisted_confirmation_case(p_bill_id uuid, p_published_at timestamptz, p_expiration_day date)
+    returns uuid language plpgsql security definer set search_path = '' as $$
+    declare
+      plan public.recurring_bill_plans;
+      provider bill_concierge.providers;
+      member_token uuid;
+      case_id uuid := gen_random_uuid();
+      posted_quote boolean := p_published_at is not null;
+      created_at timestamptz := coalesce(p_published_at - interval '1 hour', statement_timestamp());
+      quote jsonb;
+    begin
+      select b.* into strict plan from public.recurring_bill_plans b where b.id = p_bill_id;
+      select p.* into strict provider from bill_concierge.providers p where p.id = 'local-qa-confirmation';
+      select m.membership_token into strict member_token from public.household_members m
+        where m.user_id = plan.user_id and m.household_id = plan.household_id;
+      if posted_quote then
+        quote := jsonb_build_object('monthly_cents',3500,'intro_cents',null,'intro_months',0,
+          'setup_cents',0,'exit_cents',0,'commitment_months',12,'expires_on',p_expiration_day,
+          'renewal','month_to_month','service','same','verified_terms',true);
+      end if;
+      -- Fixed historic instants cover both directions of the date boundary
+      -- without changing the clock or starting a concierge shift.
+      insert into bill_concierge.cases (id,user_id,household_id,bill_id,reviewed_bill_id,bill_revision,
+        membership_token,provider_id,provider,kind,currency,baseline_monthly_cents,consent_version,
+        created_at,expires_at,status,result,revision)
+      values (case_id,plan.user_id,plan.household_id,plan.id,plan.id,plan.updated_at,member_token,
+        provider.id,bill_concierge.provider_view(provider),case when posted_quote then 'negotiate' else 'cancel' end,
+        plan.currency,case when posted_quote then plan.amount_cents end,1,created_at,created_at + interval '14 days',
+        case when posted_quote then 'ready' else 'queued' end,quote || '{"type":"quote"}'::jsonb,
+        case when posted_quote then 2 else 1 end);
+      insert into bill_concierge.events (case_id,revision,actor_id,request_id,action,occurred_at)
+        values (case_id,1,plan.user_id,case_id,'submitted',created_at);
+      if posted_quote then
+        insert into bill_concierge.events (case_id,revision,request_id,action,details,occurred_at)
+          values (case_id,2,gen_random_uuid(),'quote',quote,p_published_at);
+      end if;
+      return case_id;
+    end;
+    $$;
+    revoke all on function public.qa_seed_assisted_confirmation_case(uuid,timestamptz,date) from public, anon, authenticated;
+    grant execute on function public.qa_seed_assisted_confirmation_case(uuid,timestamptz,date) to service_role;
+  `;
+}
+
+function savingsActivationFixtureSql() {
+  return `
+    create table public.qa_savings_activation_gate (paused boolean not null);
+    insert into public.qa_savings_activation_gate values (false);
+    revoke all on public.qa_savings_activation_gate from public, anon, authenticated;
+
+    create function public.qa_seed_savings_activation(p_household_id uuid, p_owner_id uuid)
+    returns jsonb language plpgsql security definer set search_path = '' as $$
+    declare
+      checking_id uuid := gen_random_uuid();
+      savings_id uuid := gen_random_uuid();
+    begin
+      insert into public.accounts (id, household_id, owner_user_id, name, type, subtype,
+        is_manual, visibility, currency, is_asset, current_balance_cents)
+      values
+        (checking_id, p_household_id, p_owner_id, 'Fictional test checking', 'depository', 'checking', true, 'private', 'USD', true, 0),
+        (savings_id, p_household_id, p_owner_id, 'Fictional test savings', 'depository', 'savings', true, 'private', 'USD', true, 0);
+      insert into public.automated_savings_programs values (p_household_id, 'simulator', true);
+      insert into public.automated_savings_worker_health values ('simulator', clock_timestamp());
+      insert into public.automated_savings_bindings
+        (account_id, household_id, owner_user_id, provider, customer_reference, funding_reference, verified_until)
+      select id, p_household_id, p_owner_id, 'simulator', 'fixture-savings-' || p_owner_id::text,
+        id::text, clock_timestamp() + interval '1 day' from unnest(array[checking_id, savings_id]) as account(id);
+      return jsonb_build_object('source_id', checking_id, 'destination_id', savings_id);
+    end;
+    $$;
+
+    create function public.qa_hold_savings_activation(p_preview_id uuid, p_expire_binding boolean)
+    returns void language plpgsql security definer set search_path = '' as $$
+    declare
+      review public.automated_savings_previews%rowtype;
+    begin
+      select * into strict review from public.automated_savings_previews where id = p_preview_id for update;
+      perform pg_advisory_xact_lock(98212);
+      while (select paused from public.qa_savings_activation_gate) loop
+        perform pg_sleep(0.025);
+      end loop;
+      -- Advance the deadline to the current time after the client starts
+      -- waiting, then commit the new deadline with the row lock still held.
+      if p_expire_binding then
+        update public.automated_savings_bindings set verified_until = clock_timestamp() where account_id = review.source_id;
+      else
+        update public.automated_savings_previews set expires_at = clock_timestamp() where id = review.id;
+      end if;
+    end;
+    $$;
+
+    create function public.qa_savings_activation_lock_state() returns jsonb
+    language sql security definer set search_path = '' as $$
+      select coalesce((select jsonb_build_object('held', true, 'blocked', exists (
+        select from pg_catalog.pg_stat_activity activity
+        where holder.pid = any(pg_blocking_pids(activity.pid)) and activity.query like '%activate_automated_savings%'
+      )) from pg_catalog.pg_locks holder where locktype = 'advisory' and classid = 0 and objid = 98212 and granted),
+      jsonb_build_object('held', false, 'blocked', false));
+    $$;
+
+    create function public.qa_renew_savings_activation_source(p_account_id uuid) returns boolean
+    language sql security definer set search_path = '' as $$
+      with renewed as (
+        update public.automated_savings_bindings set verification_id = gen_random_uuid(),
+          verified_until = clock_timestamp() + interval '1 day'
+        where account_id = p_account_id and provider = 'simulator' returning account_id
+      ) select exists (select from renewed);
+    $$;
+
+    revoke all on function public.qa_seed_savings_activation(uuid, uuid), public.qa_hold_savings_activation(uuid, boolean),
+      public.qa_savings_activation_lock_state(), public.qa_renew_savings_activation_source(uuid) from public, anon, authenticated;
+    grant execute on function public.qa_seed_savings_activation(uuid, uuid), public.qa_hold_savings_activation(uuid, boolean),
+      public.qa_savings_activation_lock_state(), public.qa_renew_savings_activation_source(uuid) to service_role;
+  `;
+}
+
+async function checkSavingsActivation({ client, readers, service }, signal) {
+  const { activateAutomatedSavings, previewAutomatedSavings, readAutomatedSavings } = await import(new URL('db/automatedSavings.ts', core));
+  const { saveSyncedSavingsGoal, setSavingsGoalFunding } = await import(new URL('db/savingsGoals.ts', core));
+  const { addBillDays } = await import(new URL('domain/recurring.ts', core));
+  const owner = client(readers.owner);
+  const { household_id: householdId } = resultData(await owner.from('profiles')
+    .select('household_id').eq('id', readers.owner.id).single().abortSignal(signal));
+  const fixture = (name, args) => service.rpc(name, args).abortSignal(signal);
+  const { source_id: sourceId, destination_id: destinationId } = resultData(await fixture('qa_seed_savings_activation', {
+    p_household_id: householdId, p_owner_id: readers.owner.id,
+  }));
+  const goal = await saveSyncedSavingsGoal(owner, {
+    id: randomUUID(), name: 'Fictional transfer schedule', targetCents: 20_000, savedCents: 0, monthlyCents: 0, targetDate: null,
+  }, signal);
+  await setSavingsGoalFunding(owner, goal, destinationId);
+  const { revision: goalRevision } = resultData(await owner.from('savings_goals')
+    .select('revision').eq('id', goal.id).single().abortSignal(signal));
+  const scope = { householdId, goalId: goal.id };
+  const read = () => readAutomatedSavings(owner, scope, undefined, signal);
+  const confirm = (review) => activateAutomatedSavings(client(readers.owner), scope, review, true, signal);
+  async function preview() {
+    const { setup } = await read();
+    assert.equal(setup?.provider, 'simulator');
+    return previewAutomatedSavings(owner, scope, { sourceId, goalRevision, amountCents: 1000,
+      reserveCents: 2500, capCents: 3000, cadence: 'weekly', startOn: addBillDays(setup.today, 2),
+      endOn: addBillDays(setup.today, 16) }, signal);
+  }
+  async function waitForLock(field, message) {
+    const deadline = Date.now() + 2500;
+    while (Date.now() < deadline) {
+      if (resultData(await fixture('qa_savings_activation_lock_state'))[field]) return;
+      await sleep(25, undefined, { signal });
+    }
+    assert.fail(message);
+  }
+  async function setGate(paused) {
+    const result = await service.from('qa_savings_activation_gate').update({ paused })
+      .eq('paused', !paused).select('paused').abortSignal(signal);
+    assert.deepEqual(resultData(result), [{ paused }]);
+  }
+
+  for (const [expireBinding, message] of [[false, /This review expired/], [true, /Transfer account verification changed/]]) {
+    const review = await preview();
+    await setGate(true);
+    const holding = fixture('qa_hold_savings_activation', { p_preview_id: review.id, p_expire_binding: expireBinding })
+      .then((result) => result);
+    let queued;
+    try {
+      await waitForLock('held', 'The fixture did not hold the savings review row');
+      queued = confirm(review).then(() => null, (error) => error);
+      await waitForLock('blocked', 'Savings activation did not wait for the locked review');
+    } finally {
+      if (!signal.aborted) await setGate(false);
+    }
+    resultData(await holding);
+    const rejected = await queued;
+    assert.equal(rejected?.code, '40001');
+    assert.match(rejected.message, message);
+    const state = await read();
+    assert.equal(state.rule, null);
+    assert.deepEqual(state.events, []);
+  }
+
+  assert.equal(resultData(await fixture('qa_renew_savings_activation_source', { p_account_id: sourceId })), true);
+  const fresh = await preview();
+  const active = await confirm(fresh);
+  assert.equal(active.id, fresh.id);
+  assert.equal(active.status, 'active');
+  assert.deepEqual(await confirm(fresh), active);
+  const state = await read();
+  assert.deepEqual(state.rule, active);
+  assert.deepEqual(state.events.map(({ action }) => action), ['activated']);
+  assert.deepEqual(state.history, []);
+  console.log('Passed savings review and binding expiration during a confirmed row lock, followed by a fresh activation and exact replay.');
 }
 
 if (process.env.MINTEA_LOCAL_LEDGER_QA !== '1') {
@@ -1157,7 +1758,10 @@ if (process.env.MINTEA_LOCAL_LEDGER_QA !== '1') {
   } });
   try {
     const { withLedgerFixture } = await import('./local-ledger-fixture.mjs');
-    await withLedgerFixture((fixture) => checkLedger(fixture, stop.signal), stop.signal, { fixtureSql, serviceAccess: true });
+    await withLedgerFixture(async (fixture) => {
+      await checkLedger(fixture, stop.signal);
+      await checkSavingsActivation(fixture, stop.signal);
+    }, stop.signal, { fixtureSql, serviceAccess: true });
   } catch (error) {
     console.error(stop.signal.aborted ? 'Local ledger integration check interrupted.' : `Local ledger integration check failed. ${error.message}`);
     process.exitCode = 1;

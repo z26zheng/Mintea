@@ -186,16 +186,19 @@ const fallbackStyle = `<style>
     </style>`;
 
 function homeFallback() {
-  if (!contact) return '';
+  const intro = contact ? `<section id="about" tabindex="-1" aria-labelledby="about-title">
+        <h1 id="about-title">About Mintea</h1>
+        <p data-mintea-publisher-contact>Mintea is operated by ${escapeHtml(contact.publisher)}.</p>`
+    : '<section><h1>Mintea</h1>';
+  const support = contact ? `<p><a href="${escapeHtml(contact.href)}">${escapeHtml(contact.email)}</a></p>
+        <p>${escapeHtml(publicContactSafety)}</p>` : '';
   return `<noscript>${fallbackStyle}
     <main class="mintea-resource">
-      <section id="about" tabindex="-1" aria-labelledby="about-title">
-        <h1 id="about-title">About Mintea</h1>
-        <p data-mintea-publisher-contact>Mintea is operated by ${escapeHtml(contact.publisher)}.</p>
+      ${intro}
         <p>Mintea is a free personal finance app for tracking balances and spending, creating budgets, and planning for bills and savings. You can enter balances and transactions yourself. Connecting a bank is optional.</p>
+        <p>Enable JavaScript to ${offlinePreview ? 'try the demo with sample data' : 'sign in or try the demo'}. You can read the pages below without it.</p>
         <h2>Support and account information</h2>
-        <p><a href="${escapeHtml(contact.href)}">${escapeHtml(contact.email)}</a></p>
-        <p>${escapeHtml(publicContactSafety)}</p>
+        ${support}
         <nav aria-label="Mintea resources">
           <a href="/help">Help center</a><a href="/privacy">Privacy policy</a><a href="/delete-account">Delete your Mintea account</a>
         </nav>
@@ -226,9 +229,8 @@ const resourceDir = path.join(path.dirname(indexPath), 'static/resources');
 await mkdir(resourceDir, { recursive: true });
 // Leave Expo's script warning on routes without standalone content.
 const publicHtml = html.replace(/<noscript>\s*You need to enable JavaScript to run this app\.\s*<\/noscript>/, '');
-const about = homeFallback();
-const home = normalizeMetadata(about ? publicHtml : html, pageMetadata(landingSiteTitle, description, siteUrl));
-await writeFile(path.join(resourceDir, 'home.html'), about ? home.replace('<div id="root">', (root) => `${about}\n    ${root}`) : home);
+const home = normalizeMetadata(publicHtml, pageMetadata(landingSiteTitle, description, siteUrl));
+await writeFile(path.join(resourceDir, 'home.html'), home.replace('<div id="root">', (root) => `${homeFallback()}\n    ${root}`));
 await Promise.all(Object.entries(publicResources).map(([route, page]) => {
   const metadata = pageMetadata(`${page.title} · Mintea`, page.description, new URL(route, siteUrl).href);
   const resource = normalizeMetadata(publicHtml, metadata).replace('<div id="root">', `${resourceFallback(route, page)}\n    <div id="root">`);

@@ -246,6 +246,8 @@ export type BillPlanInput = Pick<BillPlanRow,
   | 'state' | 'account_id' | 'source_payment_id' | 'evidence_ids'
 > & Partial<Pick<BillPlanRow, 'classification' | 'month_anchor_day' | 'review_renewal'>>;
 
+export type FinalBillReview = { billId: string; cancellationDate: string; revision: string };
+
 type SubscriptionReviewFields = Pick<BillPlanRow,
   'review_renewal' | 'reviewed_renewal_date' | 'cancellation_effective_date' | 'cancellation_payee_key'
 >;
@@ -513,6 +515,26 @@ export async function saveBillPlan(
   if (error) throw new Error('Could not save the bill. Refresh and try again.');
 }
 
+export async function saveReviewedFinalBillCharge(
+  client: MinteaClient, scope: PlanScope, reviewed: FinalBillReview, input: BillPlanInput, requestId: string, signal?: RequestSignal,
+): Promise<void> {
+  if (signal?.aborted) throw new Error('The bill request was canceled before it started.');
+  if (input.cadence !== 'once' || input.classification !== 'bill' || input.state !== 'tracked' || input.source_payment_id ||
+    input.evidence_ids.length || input.month_anchor_day != null || input.review_renewal) {
+    throw new Error('Review this final charge as a one-time bill before saving.');
+  }
+  const request = client.rpc('save_reviewed_final_bill_charge', {
+    p_household_id: scope.householdId, p_request_id: requestId, p_subscription_id: reviewed.billId,
+    p_plan_revision: reviewed.revision, p_cancellation_date: reviewed.cancellationDate,
+    p_name: input.name, p_amount_cents: input.amount_cents, p_currency: input.currency,
+    p_due_date: input.anchor_date, p_account_id: input.account_id,
+  });
+  const { data, error } = await (signal ? request.abortSignal(signal) : request);
+  if (error?.code === '40001') throw new Error('The cancellation or final charge changed. Check the latest schedule.');
+  if (error?.code === '23505') throw new Error('A matching bill already exists. Check the saved schedules in Manage.');
+  if (error || data !== requestId) throw new Error('Could not confirm the final charge. Check the latest schedule before trying again.');
+}
+
 export async function updateBillPlan(
   client: MinteaClient,
   plan: Pick<BillPlanRow, 'id' | 'updated_at'>,
@@ -530,11 +552,14 @@ export async function updateSubscriptionReview(
   id: string,
   revision: string,
   patch: SubscriptionReviewPatch,
+  signal?: RequestSignal,
 ) {
-  const { data, error } = await client.from('recurring_bill_plans').update(patch)
+  let write = client.from('recurring_bill_plans').update(patch)
     .eq('id', id).eq('user_id', scope.userId).eq('household_id', scope.householdId)
     .eq('classification', 'subscription').eq('state', 'tracked').eq('updated_at', revision)
-    .select('id').maybeSingle();
+    .select('id');
+  if (signal) write = write.abortSignal(signal);
+  const { data, error } = await write.maybeSingle();
   if (error) throw new Error('Could not save the subscription update. Try again.');
   if (!data) throw new Error('This subscription changed. Refresh and review the latest schedule.');
 }

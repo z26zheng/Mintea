@@ -23,7 +23,9 @@ export async function assistedBillOptions(client: MinteaClient, target: Assisted
 export async function assistedBillRequestDetail(client: MinteaClient, caseId: string, signal?: RequestSignal) {
   const request = client.rpc('assisted_bill_request', { p_case_id: caseId });
   const { data, error } = await (signal ? request.abortSignal(signal) : request);
-  if (error) throw new Error('Could not load this private request.');
+  if (error || (data !== null && (typeof data !== 'object' || !('id' in data) || data.id !== caseId))) {
+    throw new Error('Could not load this private request.');
+  }
   return data as AssistedBillCase | null;
 }
 
@@ -34,26 +36,43 @@ export async function assistedBillHistory(client: MinteaClient, cursor?: string,
   return data as AssistedBillCase[];
 }
 
-export async function submitAssistedBill(client: MinteaClient, target: AssistedBillTarget, provider: AssistedBillProvider, caseId: string) {
-  const { data, error } = await client.rpc('assisted_bill_submit', {
+export class AssistedBillSubmissionRejected extends Error {}
+
+export async function submitAssistedBill(client: MinteaClient, target: AssistedBillTarget, provider: AssistedBillProvider,
+  caseId: string, signal?: RequestSignal) {
+  const request = client.rpc('assisted_bill_submit', {
     p_case_id: caseId, p_bill_id: target.billId, p_plan_revision: target.revision, p_kind: target.kind,
     p_provider: provider, p_consent_version: ASSISTED_BILL_CONSENT_VERSION,
   });
-  if (error?.code === '40001') throw new Error('This bill changed. Reopen the current schedule before requesting help.');
-  if (error?.code === '23505') throw new Error('Manage your open requests before starting another one for this bill.');
-  if (error?.code === '55000') throw new Error('Concierge intake is unavailable. Use the provider steps or try again later.');
-  if (error || !data) throw new Error('Could not confirm your request. Try again to safely check the same request.');
+  const { data, error } = await (signal ? request.abortSignal(signal) : request);
+  if (error?.code === '40001') throw new AssistedBillSubmissionRejected('This bill changed. Reopen the current schedule before requesting help.');
+  if (error?.code === '23505') throw new AssistedBillSubmissionRejected('Manage your open requests before starting another one for this bill.');
+  if (error?.code === '55000') throw new AssistedBillSubmissionRejected('Concierge intake is unavailable. Use the provider steps or try again later.');
+  if (error || data !== caseId) throw new Error('Could not confirm your request.');
   return data;
 }
 
+/** The server rejected this attempt. A network failure cannot make that guarantee. */
+export class AssistedBillOutcomeRejected extends Error {
+  readonly changed: boolean;
+
+  constructor(changed: boolean) {
+    super(changed
+      ? 'This request changed. Go back to the request and refresh its status before trying again.'
+      : 'The date was not saved. Check your device time zone and the date on the provider’s confirmation.');
+    this.changed = changed;
+  }
+}
+
 export async function resolveAssistedBill(client: MinteaClient, item: Pick<AssistedBillCase, 'id' | 'revision'>,
-  requestId: string, action: AssistedBillResolution, date: string | null, signal?: RequestSignal) {
-  const request = client.rpc('assisted_bill_resolve', {
-    p_case_id: item.id, p_revision: item.revision, p_request_id: requestId, p_action: action, p_confirmation_date: date,
+  requestId: string, action: AssistedBillResolution, date: string | null, timeZone: string, signal?: RequestSignal) {
+  const request = client.rpc('assisted_bill_resolve_local', {
+    p_case_id: item.id, p_revision: item.revision, p_request_id: requestId, p_action: action,
+    p_confirmation_date: date, p_time_zone: timeZone,
   });
   const { data, error } = await (signal ? request.abortSignal(signal) : request);
-  if (error?.code === '40001') throw new Error('This request changed. Review the latest status and try again.');
-  if (error?.code === '22023') throw new Error('Check the provider-confirmed date and the request status.');
+  if (error?.code === '40001') throw new AssistedBillOutcomeRejected(true);
+  if (error?.code === '22023' && date !== null) throw new AssistedBillOutcomeRejected(false);
   if (error || data !== item.id) throw new Error('Could not confirm this update. Check the request status.');
   return data;
 }

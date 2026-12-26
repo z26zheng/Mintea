@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import {
   assessConnection,
+  recommendPlaidStatementImport,
   summarizeConnections,
   CONSENT_WARNING_DAYS,
   STALE_AFTER_DAYS,
@@ -51,6 +52,15 @@ test('an unsupported bank connection offers statement import', () => {
   }
   const temporary = assessConnection(item({ status: 'error', error_code: 'INSTITUTION_NOT_AVAILABLE' }), NOW);
   assert.equal(temporary.label, 'Error');
+});
+
+test('a Link exit without an eligible account recommends import without declaring a saved bank unsupported', () => {
+  for (const error_code of ['PRODUCTS_NOT_SUPPORTED', 'NO_ACCOUNTS']) {
+    assert.equal(recommendPlaidStatementImport(error_code), true);
+    const health = assessConnection(item({ status: 'error', error_code }), NOW);
+    assert.equal(health.label, 'Error');
+    assert.notEqual(health.action, 'import-statement');
+  }
 });
 
 test('a balance-only warning keeps consent renewal available when access is expiring or expired', () => {

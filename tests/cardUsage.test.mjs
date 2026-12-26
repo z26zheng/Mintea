@@ -10,6 +10,7 @@ import ts from 'typescript';
 import * as usage from '../packages/core/src/domain/cardUsage.ts';
 import * as accountDisambiguation from '../apps/mintea/lib/accountDisambiguation.ts';
 import { formatFullDate } from '../packages/core/src/domain/dates.ts';
+import { isManualAccountCurrency, parseManualAccountAmount } from '../packages/core/src/domain/manualAccounts.ts';
 import { formatExactMoney } from '../packages/core/src/domain/money.ts';
 
 const scope = { readerId: 'member', householdId: 'household', timezone: 'America/Los_Angeles' };
@@ -110,14 +111,33 @@ test('aggregate cents remain exact beyond a safe JS integer and the percentage d
   assert.equal(usage.formatCardUsage(12_000n, 10_000n), '120%');
 });
 
+test('a payment estimate reaches the chosen percentage using the minimum whole cents', () => {
+  const estimate = usage.estimateCardUsagePayment;
+  assert.deepEqual(estimate(14_001n, 10_003n, 30), { paymentCents: 11_001n, remainingCents: 3_000n });
+  assert.deepEqual(estimate(14_001n, 10_003n, 100), { paymentCents: 3_998n, remainingCents: 10_003n });
+  assert.deepEqual(estimate(3_000n, 10_003n, 30), { paymentCents: 0n, remainingCents: 3_000n });
+  assert.deepEqual(estimate(2_900n, 10_003n, 30), { paymentCents: 0n, remainingCents: 2_900n });
+  assert.deepEqual(estimate(1n, 10_003n, 0), { paymentCents: 1n, remainingCents: 0n });
+  assert.deepEqual(estimate(0n, 10_003n, 0), { paymentCents: 0n, remainingCents: 0n });
+
+  const limit = BigInt(Number.MAX_SAFE_INTEGER);
+  const { paymentCents, remainingCents } = estimate(limit, limit, 17);
+  assert.equal(paymentCents + remainingCents, limit);
+  assert.ok(remainingCents * 100n <= limit * 17n);
+  assert.ok((remainingCents + 1n) * 100n > limit * 17n);
+  for (const target of [-1, 31.2, 101, Infinity, NaN]) assert.equal(estimate(1n, 1n, target), null);
+  assert.equal(estimate(1n, 0n, 30), null);
+  assert.equal(estimate(-1n, 1n, 30), null);
+});
+
 const require = createRequire(import.meta.url);
-function load(relative, modules) {
+function load(relative, modules, browserDocument, browserWindow) {
   const src = readFileSync(new URL(relative, import.meta.url), 'utf8');
   const { outputText } = ts.transpileModule(src, {
     compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
   });
   const exports = {};
-  new Function('require', 'exports', outputText)((name) => modules[name] ?? require(name), exports);
+  new Function('require', 'exports', 'document', 'window', outputText)((name) => modules[name] ?? require(name), exports, browserDocument, browserWindow);
   return exports;
 }
 
@@ -196,23 +216,54 @@ test('account rows show the recorded credit balance without an unverified usage 
 });
 
 function usageDisclosure(observations, connections = [connection]) {
-  let expanded = false;
   let queryOptions;
   let queryState = {};
   let onPress;
+  let focused = true;
+  let device = null;
+  let renderScope = scope;
   const links = [];
   const detailActions = [];
   const cardRefs = [];
   const controls = [];
   const returns = [];
+  const payments = new Map();
+  const effects = [];
+  const layout = [];
+  const routeEvents = new EventTarget();
+  const browserDocument = Object.assign(new EventTarget(), { visibilityState: 'visible' });
+  const browserWindow = new EventTarget();
   let hook = 0;
   const icon = ({ name }) => createElement('i', { 'data-icon': name, 'aria-hidden': true });
-  const { CardUsageSummary } = load('../apps/mintea/components/accounts/CardUsageSummary.tsx', {
+  const route = { addListener(name, listener) {
+    routeEvents.addEventListener(name, listener);
+    return () => routeEvents.removeEventListener(name, listener);
+  } };
+  const modules = {
     react: {
       useId: () => 'usage', useRef: (initial) => controls[hook++] ??= { current: initial },
-      useState: () => [expanded, (update) => { expanded = update(expanded); }],
+      useState(initial) {
+        const index = hook++;
+        if (!(index in controls)) controls[index] = initial;
+        return [controls[index], value => { controls[index] = typeof value === 'function' ? value(controls[index]) : value; }];
+      },
+      useCallback(callback) {
+        const index = hook++;
+        return controls[index] ??= callback;
+      },
+      useLayoutEffect(effect, deps) {
+        const index = hook++;
+        const previous = layout[index];
+        if (deps && previous?.deps && deps.every((value, index) => Object.is(value, previous.deps[index]))) return;
+        effects.push(() => {
+          previous?.cleanup?.();
+          layout[index] = { deps, cleanup: effect() };
+        });
+      },
     },
+    'expo-router': { useIsFocused: () => focused, useNavigation: () => route },
     'react-native': {
+      Platform: { OS: 'web' },
       Pressable: ({ children, ref, onPress: invoke, 'aria-expanded': expanded, 'aria-controls': controls }) => {
         ref.current = 'Card usage';
         onPress = invoke;
@@ -230,6 +281,8 @@ function usageDisclosure(observations, connections = [connection]) {
     '../../lib/accountDisambiguation': accountDisambiguation,
     '../../lib/useReportingDate': { useReportingDate: () => today },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../../lib/deviceLock': { useDeviceLock: () => device },
+    '../../lib/deviceLockState': { deviceLockCoversSession: (state) => state.locked },
     '../ui': {
       Card: ({ children }) => children,
       DecorativeIcon: icon, IconBadge: icon,
@@ -241,20 +294,39 @@ function usageDisclosure(observations, connections = [connection]) {
       Loading: ({ label }) => label,
       ErrorNotice: ({ message }) => message,
     },
+  };
+  const { useCardPaymentAccess } = load('../apps/mintea/components/accounts/CardPaymentWhatIf.tsx', modules, browserDocument, browserWindow);
+  const { CardUsageSummary } = load('../apps/mintea/components/accounts/CardUsageSummary.tsx', {
+    ...modules, './CardPaymentWhatIf': { useCardPaymentAccess, CardPaymentWhatIf: ({ card: data, draft }) => {
+      payments.set(data.label, draft);
+      return createElement('button', null, `Payment estimate for ${data.label}`);
+    } },
   });
   return {
     render(cards, ready = true) {
       hook = 0;
-      return renderToStaticMarkup(createElement(CardUsageSummary, {
-        client: {}, scope, cards, ready, onOpenCard: (id, _event, target) => {
+      payments.clear();
+      const markup = renderToStaticMarkup(createElement(CardUsageSummary, {
+        client: {}, scope: renderScope, cards, ready, onOpenCard: (id, _event, target) => {
           links.push(id);
           returns.push(target);
         }, onRetry() {},
       }));
+      effects.splice(0).forEach(effect => effect());
+      return markup;
     },
     toggle: () => onPress(),
     enabled: () => queryOptions.enabled,
     setQueryState: (state) => { queryState = state; },
+    setScope: (next) => { renderScope = next; },
+    setDevice: (next) => { device = { userId: scope.readerId, appState: 'active', ...next }; },
+    blur() { focused = false; routeEvents.dispatchEvent(new Event('blur')); },
+    focus() { focused = true; },
+    visibility(visible) {
+      browserDocument.visibilityState = visible ? 'visible' : 'hidden';
+      browserDocument.dispatchEvent(new Event('visibilitychange'));
+    },
+    payment: (name) => payments.get(name),
     links, detailActions, cardRefs, returns,
   };
 }
@@ -301,13 +373,15 @@ test('the disclosure opens on demand, links cards and only meters verified usage
   assert.deepEqual(shown.match(/\$12,500\.00/g), ['$12,500.00']);
   assert.deepEqual(shown.match(/December 20, 2026/g), ['December 20, 2026']);
   assert.match(shown, /No limit on file/);
+  assert.match(shown, /Payment estimate for Travel rewards/);
+  assert.doesNotMatch(shown, /Payment estimate for Manual card/);
   detailActions[0]({});
   assert.deepEqual(links, [linked.id]);
   assert.doesNotMatch(render(accounts, false), /Travel rewards|14\.9% used|width:/);
   assert.equal(enabled(), false);
   for (const state of [{ isPaused: true }, { isPlaceholderData: true }, { isFetching: true }]) {
     setQueryState(state);
-    assert.doesNotMatch(render(accounts), /Travel rewards|14\.9% used|width:/);
+    assert.doesNotMatch(render(accounts), /Travel rewards|14\.9% used|width:|Payment estimate/);
   }
   setQueryState({});
   assert.match(render([manual]), /No verified usage/);
@@ -334,6 +408,221 @@ test('the disclosure caps over-limit fill and shows credit and older balance dat
   assert.match(shown, /Balance dates vary by card/);
   assert.deepEqual(shown.match(/December \d+, 2026/g), ['December 20, 2026', 'December 18, 2026', 'December 12, 2026']);
   assert.match(shown, /Balance out of date · December 12, 2026/);
+  assert.match(shown, /Payment estimate for (?:Over|Credit)/);
+  assert.doesNotMatch(shown, /Payment estimate for Stale/);
   assert.match(render([credit]), /0% used/);
   assert.match(render([credit]), /width:0%/);
+});
+
+test('a card estimate holds its target through a refresh and waits for matching evidence before reopening', () => {
+  const travel = card('Travel card', { current_balance_cents: -18_000 });
+  const household = card('Household card');
+  const cards = [travel, household];
+  const observations = cards.map(item => observation(item));
+  const panel = usageDisclosure(observations);
+  panel.render(cards);
+  panel.toggle();
+  panel.render(cards);
+  panel.payment(travel.name).changeTarget('30');
+  panel.payment(household.name).changeTarget('0');
+  for (const queryState of [{ isFetching: true }, { isPlaceholderData: true }]) {
+    panel.setQueryState(queryState);
+    const pending = panel.render(cards, false);
+    assert.doesNotMatch(pending, /Travel card|Household card|Payment estimate|December|\$|% used/);
+    assert.equal(panel.payment(travel.name), undefined);
+    assert.doesNotMatch(panel.render(cards), /Travel card|Household card|Payment estimate/);
+  }
+  panel.setQueryState({});
+  panel.render(cards);
+  assert.equal(panel.payment(travel.name).target, '30');
+  assert.equal(panel.payment(household.name).target, '0');
+
+  panel.setQueryState({ data: { observations: [observation(travel, '2026-12-19'), observations[1]], connections: [connection] } });
+  panel.render(cards);
+  assert.equal(panel.payment(travel.name).target, undefined);
+  assert.equal(panel.payment(household.name).target, '0');
+  panel.setQueryState({});
+  panel.render(cards);
+  assert.equal(panel.payment(travel.name).target, undefined);
+  panel.payment(travel.name).changeTarget('20');
+  panel.render([{ ...travel, limit_cents: 30_000 }, household], false);
+  panel.render(cards);
+  assert.equal(panel.payment(travel.name).target, undefined);
+  assert.equal(panel.payment(household.name).target, '0');
+});
+
+test('retained card targets retire on lost verification, scope changes, dismissal and UI access changes during a refresh', () => {
+  const travel = card('Travel card');
+  const cards = [travel];
+  const panel = usageDisclosure([observation(travel)]);
+  panel.render(cards);
+  panel.toggle();
+  for (const [loseAccess, restoreAccess] of [
+    [() => { panel.setQueryState({ isError: true }); panel.render(cards); }, () => panel.setQueryState({})],
+    [() => { panel.setQueryState({ data: { observations: [observation(travel)], connections: [] } }); panel.render(cards); }, () => panel.setQueryState({})],
+    [() => { panel.setScope({ ...scope, householdId: 'new-home' }); panel.render(cards, false); }, () => panel.setScope(scope)],
+    [() => { panel.toggle(); panel.render(cards); }, () => panel.toggle()],
+    [() => panel.blur(), () => panel.focus()],
+    [() => panel.visibility(false), () => panel.visibility(true)],
+    [() => { panel.setDevice({ locked: true }); panel.render(cards, false); }, () => panel.setDevice({ locked: false })],
+    [() => { panel.setDevice({ nativeResumeGeneration: 1 }); panel.render(cards, false); }, () => {}],
+  ]) {
+    panel.render(cards);
+    panel.payment(travel.name).changeTarget('30');
+    panel.render(cards, false);
+    loseAccess();
+    restoreAccess();
+    panel.render(cards);
+    assert.equal(panel.payment(travel.name).target, undefined);
+  }
+});
+
+function paymentControls({ card, platform = 'web' } = {}) {
+  const values = [];
+  const fields = new Map();
+  const routeEvents = new EventTarget();
+  const browserDocument = Object.assign(new EventTarget(), { visibilityState: 'visible' });
+  const browserWindow = new EventTarget();
+  let focused = true;
+  let device = null;
+  let index;
+  let effect;
+  let effectDependencies;
+  let activeDependencies;
+  let cleanup;
+  let trigger;
+  const route = { addListener(name, listener) {
+    routeEvents.addEventListener(name, listener);
+    return () => routeEvents.removeEventListener(name, listener);
+  } };
+  const { CardPaymentWhatIf } = load('../apps/mintea/components/accounts/CardPaymentWhatIf.tsx', {
+    'expo-router': { useIsFocused: () => focused, useNavigation: () => route },
+    react: {
+      useCallback(callback) { return values[index++] ??= callback; },
+      useLayoutEffect: (next, deps) => { effect = next; effectDependencies = deps; },
+      useState(initial) {
+        const slot = index++;
+        if (!(slot in values)) values[slot] = initial;
+        return [values[slot], value => { values[slot] = value; }];
+      },
+    },
+    'react-native': {
+      AppState: { addEventListener: () => ({ remove() {} }) }, Platform: { OS: platform },
+      Text: 'span', View: ({ children, 'aria-live': live }) => createElement('div', { 'aria-live': live }, children),
+    },
+    '@mintea/core': { ...usage, formatExactMoney, formatFullDate, isManualAccountCurrency, parseManualAccountAmount },
+    '../../lib/deviceLock': { useDeviceLock: () => device },
+    '../../lib/deviceLockState': { deviceLockCoversSession: (state) => state.locked },
+    '../ui': {
+      Button: ({ label, accessibilityLabel, onPress, expanded }) => {
+        trigger = onPress;
+        return createElement('button', { 'aria-label': accessibilityLabel, 'aria-expanded': expanded }, label);
+      },
+      Field: (props) => {
+        fields.set(props.label, props);
+        return createElement('input', { value: props.value, readOnly: true, 'aria-label': props.accessibilityLabel ?? props.label });
+      },
+    },
+  }, browserDocument, browserWindow);
+  return {
+    render() {
+      index = 0;
+      fields.clear();
+      const markup = renderToStaticMarkup(createElement(CardPaymentWhatIf, { card }));
+      values.length = index;
+      if (!activeDependencies || effectDependencies.some((value, slot) => !Object.is(value, activeDependencies[slot]))) {
+        cleanup?.();
+        cleanup = effect?.();
+        activeDependencies = effectDependencies;
+      }
+      return markup;
+    },
+    toggle: () => trigger(),
+    enter: (label, value) => fields.get(label).onChangeText(value),
+    field: label => fields.get(label),
+    disconnect() { cleanup?.(); cleanup = undefined; activeDependencies = undefined; },
+    blur() { focused = false; routeEvents.dispatchEvent(new Event('blur')); },
+    focus() { focused = true; },
+    visibility(visible) {
+      browserDocument.visibilityState = visible ? 'visible' : 'hidden';
+      browserDocument.dispatchEvent(new Event('visibilitychange'));
+    },
+    setDevice: next => { device = { userId: scope.readerId, appState: 'active', ...next }; },
+  };
+}
+
+test('the estimate shows the dated card’s local results and clears the target on close or route blur', () => {
+  const panel = paymentControls({ card: { label: 'Travel card', currency: 'USD', date: today, owedCents: 14_001n, limitCents: 10_003n } });
+  assert.match(panel.render(), /aria-label="Payment estimate for Travel card" aria-expanded="false"/);
+  panel.toggle();
+  assert.match(panel.render(), /December 20, 2026 · USD/);
+  panel.enter('Target usage (%)', '101');
+  assert.doesNotMatch(panel.render(), /Remaining owed/);
+  assert.match(panel.field('Target usage (%)').error, /0 to 100/);
+  panel.enter('Target usage (%)', '30');
+  const calculated = panel.render();
+  assert.match(calculated, /aria-live="polite"/);
+  assert.match(calculated, /Current usage · 140% of \$100\.03/);
+  assert.match(calculated, /sends no payment/);
+  assert.match(calculated, /Check your statement for the minimum due/);
+  assert.match(calculated, /Payment to reach your target<\/span><span[^>]*>\$110\.01/);
+  assert.match(calculated, /Remaining owed<\/span><span[^>]*>\$30\.00/);
+  assert.match(calculated, /New usage<\/span><span[^>]*>30%/);
+  panel.toggle();
+  assert.doesNotMatch(panel.render(), /110\.01|Target usage/);
+  panel.toggle();
+  panel.render();
+  assert.equal(panel.field('Target usage (%)').value, '');
+  panel.enter('Target usage (%)', '20');
+  panel.blur();
+  assert.equal(panel.render(), '');
+  panel.focus();
+  assert.match(panel.render(), /aria-expanded="false"/);
+});
+
+test('the independent estimate uses entered amounts and clears them when the web tab hides', () => {
+  const panel = paymentControls();
+  panel.render();
+  panel.toggle();
+  panel.render();
+  panel.enter('Amount owed', '80.01');
+  panel.enter('Credit limit', '100.01');
+  panel.enter('Currency code', 'cad');
+  panel.enter('Target usage (%)', '30');
+  assert.match(panel.render(), /CA\$50\.01/);
+  panel.enter('Credit limit', '0');
+  assert.doesNotMatch(panel.render(), /Remaining owed/);
+  assert.match(panel.field('Credit limit').error, /positive/);
+  panel.visibility(false);
+  assert.doesNotMatch(panel.render(), /Amount owed|80\.01/);
+  panel.visibility(true);
+  panel.toggle();
+  panel.render();
+  for (const label of ['Amount owed', 'Credit limit', 'Currency code', 'Target usage (%)']) assert.equal(panel.field(label).value, '');
+});
+
+test('the estimate closes when native access locks or the device starts a new foreground generation', () => {
+  const panel = paymentControls({ platform: 'ios', card: { label: 'Credit balance', currency: 'USD', date: today, owedCents: 0n, limitCents: 10_000n } });
+  panel.setDevice({ nativeResumeGeneration: 1, locked: false });
+  panel.render();
+  panel.toggle();
+  panel.render();
+  panel.enter('Target usage (%)', '0');
+  assert.match(panel.render(), /New usage<\/span><span[^>]*>0%/);
+  assert.match(panel.render(), /already at or below your target/);
+  panel.setDevice({ nativeResumeGeneration: 1, locked: true });
+  assert.equal(panel.render(), '');
+  panel.setDevice({ nativeResumeGeneration: 1, locked: false });
+  assert.doesNotMatch(panel.render(), /Target usage/);
+  panel.toggle();
+  panel.render();
+  panel.enter('Target usage (%)', '40');
+  panel.setDevice({ nativeResumeGeneration: 2, locked: false });
+  assert.doesNotMatch(panel.render(), /Target usage/);
+  panel.toggle();
+  panel.render();
+  assert.equal(panel.field('Target usage (%)').value, '');
+  panel.enter('Target usage (%)', '50');
+  panel.disconnect();
+  assert.doesNotMatch(panel.render(), /Target usage/);
 });

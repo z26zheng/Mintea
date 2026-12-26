@@ -607,7 +607,8 @@ function GoalCard({
           } : undefined}
           linked={Boolean(funding)} active={active} visible={visible} expanded={historyOpen} onToggle={setHistoryOpen} /> : null}
         {goal.revision != null && funding ? <SavingsTransferEvidence id={goal.id} name={goal.name} revision={goal.revision}
-          canFindTransfers={!!funding.accountId} active={active} visible={visible} /> : null}
+          canFindTransfers={!!funding.accountId} linkedAccountId={funding.status === 'account-unavailable' ? undefined : funding.accountId ?? undefined}
+          active={active} visible={visible} /> : null}
         <View className={showOptions ? 'w-full min-w-0' : 'max-w-full'}>
           <Pressable accessibilityRole="button" accessibilityLabel={`Goal options for ${goal.name}`} aria-expanded={showOptions}
             aria-controls={showOptions ? optionsId : undefined} accessibilityState={{ expanded: showOptions }} onPress={() => setShowOptions(!showOptions)}

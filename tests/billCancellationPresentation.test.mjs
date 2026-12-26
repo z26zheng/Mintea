@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
 
-import { formatCompactDate, isValidIsoDate } from '../packages/core/src/domain/dates.ts';
+import { formatCompactDate, formatFullDate, isValidIsoDate } from '../packages/core/src/domain/dates.ts';
 
 const { outputText } = ts.transpileModule(
   readFileSync(new URL('../apps/mintea/components/BillCancellationDialog.tsx', import.meta.url), 'utf8'),
@@ -30,7 +30,7 @@ function cancellation(width = 360, fontScale = 1, platform = 'web') {
     'react-native': { Platform: { OS: platform }, Text: 'Text', View: 'View', Pressable: 'Pressable',
       useWindowDimensions: () => ({ width, fontScale }) },
     '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Icon' },
-    '@mintea/core': { formatCompactDate, isValidIsoDate },
+    '@mintea/core': { formatCompactDate, formatFullDate, isValidIsoDate },
     '../lib/choiceKeyboard': { moveInlineRadio() {} },
     '../lib/theme': { useTheme: () => ({ colors: {} }) },
     './BillDateInput': { BillDateInput: 'BillDateInput' },
@@ -149,4 +149,40 @@ test('a cancellation record binds to the entered date and the current schedule w
   ui.dialog(refreshed)('Pressable', 'checkbox').onPress();
   ui.dialog(refreshed)('Button', 'Record cancellation').onPress();
   assert.deepEqual(ui.record, ['2027-01-02']);
+});
+
+test('recorded cancellation explains the final charge and leaves the bill review optional', () => {
+  const ui = cancellation();
+  let reviews = 0;
+  let closed = 0;
+  const view = ui.dialog({ recordedDate: '2027-01-15', onReviewFinalCharge: () => reviews++, onClose: () => closed++ });
+  assert.equal(view('BillDialog').title, 'Cancellation recorded');
+  assert.match(view.text, /schedule shows a cancellation date of\s+January 15, 2027.*a final charge due on or after that date.*one-time bill/);
+  assert.equal(view('Button', 'Record cancellation'), undefined);
+  assert.equal(view('BillProviderDirectory'), undefined);
+  assert.equal(reviews, 0);
+  view('Button', 'Review final charge').onPress();
+  view('Button', 'Done').onPress();
+  assert.equal(reviews, 1);
+  assert.equal(closed, 1);
+  assert.deepEqual(ui.record, []);
+});
+
+test('an uncertain cancellation shows a read-only check and explains a different saved date', () => {
+  const ui = cancellation();
+  let checks = 0;
+  const check = () => checks++;
+  const pending = ui.dialog({ recovery: 'unconfirmed', showSummary: false, onCheckStatus: check });
+  assert.equal(pending('BillDialog').title, 'Check cancellation status');
+  assert.equal(pending('BillDateInput'), undefined);
+  assert.equal(pending('Button', 'Record cancellation'), undefined);
+  assert.equal(pending('Money'), undefined);
+  assert.match(pending.text, /cancellation date is unconfirmed/);
+  pending('Button', 'Check cancellation status').onPress();
+  assert.equal(checks, 1);
+  assert.deepEqual(ui.record, []);
+
+  const checked = ui.dialog({ recordedDate: '2027-01-21', checkedAgainst: '2027-01-15' });
+  assert.match(checked.text, /schedule shows a cancellation date of\s+January 21, 2027/);
+  assert.match(checked.text, /You entered\s+January 15, 2027.*Check the date on the schedule against the provider’s confirmation/);
 });

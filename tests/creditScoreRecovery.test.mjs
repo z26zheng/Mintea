@@ -5,19 +5,20 @@ import test from 'node:test';
 import ts from 'typescript';
 import * as creditAccess from '../apps/mintea/lib/creditAccess.ts';
 import * as journalDomain from '../packages/core/src/domain/creditJournal.ts';
+import { tryToIsoDateInTimeZone } from '../packages/core/src/domain/dates.ts';
 import { createCreditDraft } from '../apps/mintea/components/credit/creditDraft.ts';
 
 const original = { id: 'score-1', revision: 1, score: 700, asOf: '2026-12-01', bureau: 'Experian', model: 'FICO_SCORE_8' };
 const initial = { userId: 'reader', today: '2026-12-24', entries: [original], reviewed: {}, reviewRevisions: {} };
 
-function load(path, modules, browserDocument, browserWindow) {
+function load(path, modules, browserDocument, browserWindow, clock = Date) {
   const source = readFileSync(new URL(path, import.meta.url), 'utf8');
   const { outputText } = ts.transpileModule(source, { compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS } });
   const exports = {};
-  new Function('require', 'exports', 'document', 'window', outputText)((name) => {
+  new Function('require', 'exports', 'document', 'window', 'Date', outputText)((name) => {
     assert.ok(Object.hasOwn(modules, name), name);
     return modules[name];
-  }, exports, browserDocument, browserWindow);
+  }, exports, browserDocument, browserWindow, clock);
   return exports;
 }
 
@@ -393,8 +394,8 @@ test('an unavailable initial status offers a neutral retry without exposing test
     reportStatus({ mode: 'simulator' }), reportStatus({ phase: 'close', mode: 'simulator' }),
   ]) {
     const screen = await testReportWorkspace([initialStatus]);
-    assert.ok(screen.query('Text', 'Couldn’t check all Credit center options.'));
-    assert.ok(screen.query('Button', 'Retry Credit center check'));
+    assert.ok(screen.query('Text', 'Couldn’t check optional test report access. Your private score history is separate.'));
+    assert.ok(screen.query('Button', 'Retry test report access'));
     assert.equal(screen.query('Section', 'Credit report testing'), undefined);
     assert.equal(screen.query('Section', 'Local report simulation'), undefined);
     assert.equal(screen.query('Button', 'Review test access'), undefined);
@@ -409,18 +410,18 @@ test('a failed initial status can recover an existing test session using only st
     bureau: 'Equifax', expiresAt: '2099-01-01T00:15:00Z' };
   const screen = await testReportWorkspace([lostReply, pending.promise, reportStatus(running)]);
 
-  await screen.press('Button', 'Retry Credit center check');
-  const retry = screen.query('Button', 'Retry Credit center check');
+  await screen.press('Button', 'Retry test report access');
+  const retry = screen.query('Button', 'Retry test report access');
   assert.equal(retry.disabled, true);
   assert.equal(retry.loading, true);
   retry.onPress();
   assert.equal(screen.requests.length, 2);
   pending.resolve(lostReply);
   await new Promise(setImmediate);
-  assert.ok(screen.query('Text', 'Couldn’t check all Credit center options.'));
+  assert.ok(screen.query('Text', 'Couldn’t check optional test report access. Your private score history is separate.'));
 
-  await screen.press('Button', 'Retry Credit center check');
-  assert.equal(screen.query('Button', 'Retry Credit center check'), undefined);
+  await screen.press('Button', 'Retry test report access');
+  assert.equal(screen.query('Button', 'Retry test report access'), undefined);
   assert.ok(screen.query('Button', 'Read existing test report'));
   assert.ok(screen.query('Button', 'Revoke and close test access'));
   assert.deepEqual(screen.requests, Array.from({ length: 3 }, () => ({ viewer: 'test-reader', action: 'status' })));
@@ -428,7 +429,7 @@ test('a failed initial status can recover an existing test session using only st
 
 test('the neutral retry disappears when status confirms there is no test access', async () => {
   const screen = await testReportWorkspace([lostReply, reportStatus({ phase: 'off', mode: null })]);
-  await screen.press('Button', 'Retry Credit center check');
+  await screen.press('Button', 'Retry test report access');
   assert.equal(screen.render(), null);
   assert.deepEqual(screen.requests, [
     { viewer: 'test-reader', action: 'status' }, { viewer: 'test-reader', action: 'status' },
@@ -612,17 +613,25 @@ test('a user can revoke during PDF preparation even when its download ignores ca
   assert.ok(screen.query('Text', 'Report access revoked and the temporary connection removed.'));
 });
 
-async function creditRoute({ platform = 'ios' } = {}) {
+async function creditRoute({ platform = 'ios', timezone, initialRead } = {}) {
   const state = [];
   const refs = [];
-  const mount = [];
+  const layouts = [];
+  const callbacks = [];
+  const nextLayouts = [];
+  const profileOptions = [];
+  let dayEffect;
+  let stopDayEffect;
   const reads = [];
   const writes = [];
   const files = [];
   const handoffs = [];
   const focus = [];
-  const reader = { journal: initial, availability: Promise.resolve(), current: true, online: true,
+  const reader = { timezone: timezone ?? 'UTC', read: initialRead, journal: initial, availability: Promise.resolve(), current: true, online: true,
     focused: true, visible: true, appState: 'active', locked: false, scope: {}, resume: 0 };
+  const clock = timezone ? Date : class extends Date {
+    constructor(...args) { super(...(args.length ? args : [initial.today + 'T20:00:00Z'])); }
+  };
   const browserDocument = Object.defineProperty(Object.assign(new EventTarget(), {
     body: { appendChild() {} },
     createElement(tag) {
@@ -643,12 +652,13 @@ async function creditRoute({ platform = 'ios' } = {}) {
     getSnapshot: () => ({ appState: reader.appState, locked: reader.locked, nativeResumeGeneration: reader.resume }) };
   let stateIndex;
   let refIndex;
+  let layoutIndex;
+  let callbackIndex;
   let renderingAccess = false;
   let updateAccess = false;
   let accessLayout;
   let nextAccessLayout;
   let scene;
-  let cleanups = [];
   const node = (type, props, key) => ({ type, props, key });
   const journalApi = load('../packages/core/src/db/creditJournal.ts', { '../domain/creditJournal': journalDomain });
   const client = { rpc(name, input) {
@@ -673,6 +683,7 @@ async function creditRoute({ platform = 'ios' } = {}) {
     return () => accessEvents.removeEventListener('change', listener);
   } };
   const requestDeadline = load('../apps/mintea/lib/requestDeadline.ts', {});
+  const reportingDate = load('../apps/mintea/lib/useReportingDate.ts', { react: {}, 'react-native': {}, '@mintea/core': {} });
   const fileHandoff = load('../apps/mintea/lib/fileHandoff.ts', { './requestDeadline': requestDeadline }, browserDocument, browserWindow);
   const { prepareFileHandoff } = fileHandoff;
   const webDownload = load('../apps/mintea/lib/webDownload.ts', {
@@ -713,21 +724,42 @@ async function creditRoute({ platform = 'ios' } = {}) {
           if (renderingAccess) updateAccess = true;
         }];
       },
-      useCallback: callback => callback,
+      useCallback(callback, deps) {
+        const index = callbackIndex++;
+        const previous = callbacks[index];
+        if (previous?.deps.every((value, i) => Object.is(value, deps[i]))) return previous.callback;
+        callbacks[index] = { callback, deps };
+        return callback;
+      },
       useLayoutEffect(effect, deps) {
         if (renderingAccess) nextAccessLayout = { effect, deps };
-        else mount.push(effect);
+        else {
+          const index = layoutIndex++;
+          if (!layouts[index]?.deps.every((value, i) => Object.is(value, deps[i]))) nextLayouts.push({ index, effect, deps });
+        }
       },
-      useEffect() {},
+      useEffect(effect) {
+        if (!renderingAccess) dayEffect = effect;
+      },
     },
     'react/jsx-runtime': { jsx: node, jsxs: node },
     'react-native': {
       AccessibilityInfo: { sendAccessibilityEvent: (target, event) => focus.push([target, event]) },
       AppState: { get currentState() { return reader.appState; } }, Platform: { OS: platform }, ScrollView: 'ScrollView', Text: 'Text', View: 'View',
     },
-    '@tanstack/react-query': { useQuery: () => ({}), onlineManager: { isOnline: () => reader.online } },
+    '@tanstack/react-query': {
+      useQuery: (options) => {
+        profileOptions.push(options);
+        return { data: { id: reader.profileId ?? initial.userId, timezone: reader.timezone },
+          dataUpdatedAt: reader.profileUpdatedAt ?? 1,
+          isSuccess: !reader.profileError, isFetching: !!reader.profileFetching, isStale: !!reader.profileStale,
+          refetch: () => reader.refetchProfile?.() };
+      },
+      onlineManager: { isOnline: () => reader.online },
+    },
     'expo-router': { useIsFocused: () => reader.focused, useNavigation: () => route },
-    '@mintea/core': { ...journalDomain, ...journalApi, profileQuery() {} },
+    '@mintea/core': { ...journalDomain, ...journalApi, profileQuery() {}, tryToIsoDateInTimeZone },
+    '../components/accounts/CardPaymentWhatIf': { CardPaymentWhatIf: 'CardPaymentWhatIf' },
     '../components/credit/CreditReportSession': { CreditReportSession: 'CreditReportSession' },
     '../components/credit/CreditReports': { CreditReports: 'CreditReports' },
     '../components/credit/CreditScores': { CreditScores: 'CreditScores', CreditScoreHelp: 'CreditScoreHelp' },
@@ -750,10 +782,13 @@ async function creditRoute({ platform = 'ios' } = {}) {
       return saveTextFile(...args);
     } },
     '../lib/useDismiss': { useDismiss: () => () => {} },
-  }, browserDocument, browserWindow);
+    '../lib/useReportingDate': reportingDate,
+  }, browserDocument, browserWindow, clock);
 
   function close() {
-    cleanups.splice(0).forEach(cleanup => cleanup());
+    stopDayEffect?.();
+    stopDayEffect = undefined;
+    layouts.splice(0).forEach(({ cleanup }) => cleanup?.());
   }
 
   function render() {
@@ -778,12 +813,19 @@ async function creditRoute({ platform = 'ios' } = {}) {
       close();
       state.length = stateIndex;
       refs.length = refIndex;
+      callbacks.length = 0;
     }
     scene = next;
     if (!scene) return null;
-    mount.length = 0;
+    layoutIndex = callbackIndex = 0;
+    nextLayouts.length = 0;
     const body = scene.type(scene.props);
-    if (replaced) cleanups = mount.map(effect => effect()).filter(Boolean);
+    for (const { index, effect, deps } of nextLayouts) {
+      layouts[index]?.cleanup?.();
+      layouts[index] = { deps, cleanup: effect() };
+    }
+    stopDayEffect?.();
+    stopDayEffect = dayEffect?.();
     return body;
   }
   const find = (type) => findProps(render(), element => element.type === type);
@@ -794,7 +836,7 @@ async function creditRoute({ platform = 'ios' } = {}) {
   };
   render();
   await new Promise(setImmediate);
-  return { reader, reads, writes, files, handoffs, focus, scores, find, refresh, render, close, scene: () => scene,
+  return { reader, reads, writes, files, handoffs, focus, scores, find, refresh, render, close, profileOptions, scene: () => scene,
     browserBlur: () => browserWindow.dispatchEvent(new Event('blur')),
     pageHide: () => browserWindow.dispatchEvent(new Event('pagehide')),
     routeBlur: () => routeEvents.dispatchEvent(new Event('blur')),
@@ -811,6 +853,158 @@ async function creditRoute({ platform = 'ios' } = {}) {
 
 const manualDraft = { kind: 'score', original: { id: original.id, revision: original.revision },
   fields: { bureau: original.bureau, model: original.model, date: original.asOf, score: '735' } };
+
+test('a reporting zone change updates both date limits and keeps the dates the user entered', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: Date.parse('2026-12-24T20:00:00Z') });
+  const route = await creditRoute({ platform: 'web', timezone: 'America/Los_Angeles' });
+  t.after(route.close);
+  const { refetchOnMount, refetchOnWindowFocus, refetchOnReconnect, refetchInterval } = route.profileOptions.at(-1);
+  assert.deepEqual([refetchOnMount, refetchOnWindowFocus, refetchOnReconnect, refetchInterval], ['always', 'always', 'always', 300_000]);
+  const scores = workspace(route.scores().journal);
+  await scores.press('Pressable', 'Add a score');
+  scores.query('DateInput', 'Score date').onChange('2026-12-22');
+  scores.query('Field', 'Credit score').onChangeText('732');
+  const reports = reportWorkspace();
+  await reports.press('Edit Equifax review date');
+  reports.query('DateInput', 'Report review date').onChange('2026-12-23');
+  route.reader.timezone = 'America/New_York';
+  route.render();
+  assert.deepEqual(route.reads, ['reader']);
+  route.reader.timezone = 'Pacific/Kiritimati';
+  route.reader.journal = { ...initial, today: '2026-12-25' };
+  route.render();
+  await new Promise(setImmediate);
+  assert.deepEqual(route.reads, ['reader', 'reader']);
+  scores.props.journal = route.scores().journal;
+  reports.props.journal = route.find('CreditReports').journal;
+  for (const [screen, label, date] of [[scores, 'Score date', '2026-12-22'], [reports, 'Report review date', '2026-12-23']]) {
+    const field = screen.query('DateInput', label);
+    assert.equal(field.max, '2026-12-25');
+    assert.equal(field.today, '2026-12-25');
+    assert.equal(field.value, date);
+  }
+  assert.equal(scores.query('Field', 'Credit score').value, '732');
+  route.reader.timezone = 'America/Los_Angeles';
+  route.reader.journal = initial;
+  route.render();
+  await new Promise(setImmediate);
+  assert.equal(route.scores().journal.today, '2026-12-24');
+  assert.equal(route.reads.length, 3);
+  assert.deepEqual(route.writes, []);
+});
+
+test('a stale reporting profile retires a pending journal read before a new zone can enable writes', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: Date.parse('2026-12-24T20:00:00Z') });
+  const route = await creditRoute({ timezone: 'America/Los_Angeles' });
+  t.after(route.close);
+  const previous = Promise.withResolvers();
+  let previousSignal;
+  route.reader.read = (signal) => { previousSignal = signal; return previous.promise; };
+  const commit = route.scores().commit;
+  await route.refresh();
+  assert.equal(route.reads.length, 2);
+
+  route.reader.profileStale = true;
+  route.reader.profileFetching = true;
+  route.render();
+  assert.equal(previousSignal.aborted, true);
+  assert.equal(route.scores().refreshNeeded.pending, true);
+  await assert.rejects(commit({ action: 'remove', original }), /Check your latest credit history/);
+
+  const next = Promise.withResolvers();
+  route.reader.read = () => next.promise;
+  route.reader.timezone = 'Pacific/Kiritimati';
+  route.reader.profileStale = false;
+  route.reader.profileFetching = false;
+  route.render();
+  assert.equal(route.reads.length, 3);
+  previous.resolve({ status: 200, error: null, data: { ...initial, entries: [{ ...original, score: 800 }] } });
+  await new Promise(setImmediate);
+  assert.equal(route.scores().journal.entries[0].score, original.score);
+  assert.equal(route.scores().refreshNeeded.pending, true);
+  next.resolve({ status: 200, error: null, data: { ...initial, today: '2026-12-25' } });
+  await new Promise(setImmediate);
+  assert.equal(route.scores().journal.today, '2026-12-25');
+  assert.equal(route.scores().refreshNeeded, null);
+  assert.deepEqual(route.writes, []);
+});
+
+test('an unchanged device day retries after clock skew until the server date catches up', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: Date.parse('2026-12-24T23:59:50Z') });
+  t.mock.method(performance, 'now', () => Date.now());
+  const route = await creditRoute({ timezone: 'UTC' });
+  t.after(route.close);
+  route.render();
+  assert.equal(route.reads.length, 1);
+  t.mock.timers.tick(30_000);
+  await new Promise(setImmediate);
+  assert.equal(route.scores().journal.today, '2026-12-24');
+  assert.equal(route.reads.length, 2);
+  t.mock.timers.tick(270_000);
+  assert.equal(route.reads.length, 2);
+  t.mock.timers.tick(30_000);
+  await new Promise(setImmediate);
+  assert.equal(route.scores().journal.today, '2026-12-24');
+  assert.equal(route.reads.length, 3);
+
+  route.reader.journal = { ...initial, today: '2026-12-25' };
+  t.mock.timers.tick(270_000);
+  assert.equal(route.reads.length, 3);
+  t.mock.timers.tick(30_000);
+  await new Promise(setImmediate);
+  assert.equal(route.scores().journal.today, '2026-12-25');
+  assert.equal(route.scores().refreshNeeded, null);
+  assert.equal(route.reads.length, 4);
+  t.mock.timers.tick(300_000);
+  assert.equal(route.reads.length, 4);
+
+  route.reader.timezone = 'Invalid/Zone';
+  route.render();
+  route.reader.profileId = 'another reader';
+  route.reader.timezone = 'Pacific/Kiritimati';
+  route.render();
+  t.mock.timers.tick(60_000);
+  assert.equal(route.reads.length, 4);
+  assert.deepEqual(route.writes, []);
+});
+
+test('a skew retry cannot replace a journal read under a newer check of the same reporting zone', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: Date.parse('2026-12-24T23:59:50Z') });
+  t.mock.method(performance, 'now', () => Date.now());
+  const route = await creditRoute({ timezone: 'UTC' });
+  t.after(route.close);
+  route.render();
+  t.mock.timers.tick(30_000);
+  await new Promise(setImmediate);
+  assert.equal(route.scores().journal.today, '2026-12-24');
+  assert.equal(route.reads.length, 2);
+
+  const obsolete = Promise.withResolvers();
+  let obsoleteSignal;
+  route.reader.read = (signal) => { obsoleteSignal = signal; return obsolete.promise; };
+  t.mock.timers.tick(300_000);
+  assert.equal(route.reads.length, 3);
+  assert.equal(obsoleteSignal.aborted, false);
+
+  // A fast profile check can finish before the workspace renders its fetching state.
+  route.reader.journal = { ...initial, today: '2026-12-25' };
+  route.reader.read = undefined;
+  route.reader.profileUpdatedAt = 2;
+  route.render();
+  assert.equal(obsoleteSignal.aborted, true);
+  route.render();
+  await new Promise(setImmediate);
+  assert.equal(route.reads.length, 4);
+  assert.equal(route.scores().journal.today, '2026-12-25');
+
+  obsolete.resolve({ status: 200, error: null, data: initial });
+  await new Promise(setImmediate);
+  assert.equal(route.scores().journal.today, '2026-12-25');
+  assert.equal(route.scores().refreshNeeded, null);
+  t.mock.timers.tick(300_000);
+  assert.deepEqual(route.reads, ['reader', 'reader', 'reader', 'reader']);
+  assert.deepEqual(route.writes, []);
+});
 
 test('a brief web tab switch restores only manual fields after a fresh journal read', async () => {
   const screen = await creditRoute({ platform: 'web' });
@@ -1214,6 +1408,7 @@ test('a permission failure or invalid journal clears private history and disable
     assert.equal(screen.scores(), undefined);
     assert.equal(screen.find('CreditReports').journal, null);
     assert.match(screen.find('ErrorNotice').message, /official report links/);
+    assert.deepEqual(screen.find('CardPaymentWhatIf'), {});
     assert.ok(screen.find('CreditScoreHelp'));
     assert.doesNotMatch(screen.find('ErrorNotice').message, /private response|different-reader/);
     screen.close();
@@ -1258,13 +1453,27 @@ test('a private workspace stops displaying both histories when the session is no
   screen.close();
 });
 
+test('the manual estimate opens without reading account data when the first journal request fails', async () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const screen = await creditRoute({ platform, initialRead: () => ({ status: 503, data: null, error: { message: 'offline' } }) });
+    assert.equal(screen.scores(), undefined);
+    assert.deepEqual(screen.find('CardPaymentWhatIf'), {});
+    assert.deepEqual(screen.writes, []);
+    screen.reader.current = false;
+    assert.equal(screen.render(), null);
+    screen.close();
+  }
+});
+
 test('the phone route offers a report review jump and groups scores ahead of the reports section', async () => {
   const screen = await creditRoute();
   const tree = screen.render();
   const jump = findProps(tree, element => element.type === 'Button' && element.props.label === 'Report review dates');
   const content = findProps(tree, element => element.type === 'View' && element.props.collapsable === false);
   const [scoreColumn, reportColumn] = content.children;
-  const scoreSection = scoreColumn.props.children;
+  const [scoreSection, calculator] = scoreColumn.props.children;
+  assert.equal(calculator.type, 'CardPaymentWhatIf');
+  assert.deepEqual(calculator.props, {});
   const [reportSection] = reportColumn.props.children;
   assert.equal(scoreSection.type, 'CreditScores');
   assert.equal(reportSection.type, 'CreditReports');
@@ -1468,16 +1677,22 @@ test('a stale foreground snapshot keeps an edited score and review date in their
   scores.query('Field', 'Credit score').onChangeText('740');
   scores.props.refreshNeeded = { pending: false, retry() {} };
   assert.equal(scores.query('Field', 'Credit score').value, '740');
+  assert.equal(scores.query('DateInput', 'Score date').today, undefined);
   assert.equal(scores.query('Button', 'Save changes').disabled, true);
   await scores.press('Button', 'Save changes');
   assert.deepEqual(scores.writes, []);
   scores.props.refreshNeeded = null;
   assert.equal(scores.query('Field', 'Credit score').value, '740');
+  assert.equal(scores.query('DateInput', 'Score date').today, initial.today);
   assert.equal(scores.query('Button', 'Save changes').disabled, false);
 
   const reports = reportWorkspace();
   await reports.press('Edit Equifax review date');
   reports.query('DateInput', 'Report review date').onChange('2026-12-12');
+  reports.props.refreshNeeded = { pending: true, retry() {} };
+  assert.equal(reports.query('DateInput', 'Report review date').value, '2026-12-12');
+  assert.equal(reports.query('DateInput', 'Report review date').today, undefined);
+  reports.props.refreshNeeded = null;
   await reports.press('Review date change');
   reports.props.refreshNeeded = { pending: false, retry() {} };
   assert.ok(reports.query('Text', 'Save 2026-12-12 as your review date?'));

@@ -107,6 +107,7 @@ function reviewer({ initialExpanded, browseActive, compact = false } = {}) {
         onUseAmount: (item, amount) => log.push(['amount', item.plan.updated_at, amount]),
         onShowRenewalDate: (item, date) => log.push(['calendar', item.id, date]),
         onOpenPayment: (id) => log.push(['charge', id]),
+        onRecordCancellation: (item) => log.push(['review cancellation', item.id, item.plan.updated_at]),
         onUndoCancellation: (item) => log.push(['clear', item.id]),
         onKeepPrice: (key) => { reviewed.add(key); log.push(['keep', key]); },
         onRestorePrices: () => { reviewed.clear(); log.push(['restore']); },
@@ -427,16 +428,18 @@ test('an ended subscription shows dated charge evidence and requires confirmatio
   assert.equal(ui.render(input).find('Button', 'View due date on calendar'), undefined);
   assert.match(ui.render(input).text, /Possible charges after cancellation.*\$139\.99 charge from December 21, 2026.*\$129\.99 charge from November 21, 2026.*Checking/);
   assert.doesNotMatch(ui.render({ ...input, complete: false }).text, /Open \$139/);
+  ui.render(input).find('Button', 'Review recorded cancellation').onPress();
   ui.render(input).find('Button', 'Open $139.99 charge from December 21, 2026').onPress();
   ui.render(input).find('Button', 'Open $129.99 charge from November 21, 2026').onPress();
   ui.render(input).find('Button', 'Clear cancellation record').onPress();
-  assert.deepEqual(ui.log, [['charge', 'later-payment'], ['charge', 'earlier-payment']]);
+  const reviewed = [['review cancellation', 'annual', 'first'], ['charge', 'later-payment'], ['charge', 'earlier-payment']];
+  assert.deepEqual(ui.log, reviewed);
   assert.match(ui.render(input).text, /resume projecting charges/);
   const refreshed = { ...input, value: { ...input.value, plan: { ...input.value.plan, updated_at: 'changed' } } };
   assert.equal(ui.render(refreshed).find('Button', 'Confirm clear record'), undefined);
   ui.render(refreshed).find('Button', 'Clear cancellation record').onPress();
   ui.render(refreshed).find('Button', 'Confirm clear record').onPress();
-  assert.deepEqual(ui.log, [['charge', 'later-payment'], ['charge', 'earlier-payment'], ['clear', 'annual']]);
+  assert.deepEqual(ui.log, [...reviewed, ['clear', 'annual']]);
 });
 
 test('same-date and same-amount post-cancellation charges can each be opened', () => {

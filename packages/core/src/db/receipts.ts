@@ -41,10 +41,11 @@ export async function fetchTransactionReceipts(client: MinteaClient, transaction
 
 export function uploadGalleryReceipt(
   client: MinteaClient, transactionId: string, requestId: string, file: Blob | ArrayBuffer, contentType: ReceiptContentType,
+  signal?: RequestSignal,
 ) {
   return invokeFunction<{ receiptId: string }>(client,
-    `transaction-receipt?transaction=${encodeURIComponent(transactionId)}&request=${encodeURIComponent(requestId)}`, file,
-    { 'Content-Type': contentType });
+    `transaction-receipt?transaction=${encodeURIComponent(transactionId)}&request=${encodeURIComponent(requestId)}`,
+    file, { 'Content-Type': contentType }, signal);
 }
 
 export async function setReceiptDescription(client: MinteaClient, receipt: TransactionReceiptRow, description: string) {

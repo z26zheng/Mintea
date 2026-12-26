@@ -12,7 +12,7 @@ const hooks = registerHooks({ resolve(specifier, context, next) {
   }
   return next(specifier, context);
 } });
-const { fetchBillPlan, saveBillPlan } = await import(`${core}db/recurring.ts`);
+const { fetchBillPlan, saveBillPlan, saveReviewedFinalBillCharge, updateSubscriptionReview } = await import(`${core}db/recurring.ts`);
 hooks.deregister();
 
 const directory = new URL('../supabase/migrations/', import.meta.url);
@@ -847,6 +847,152 @@ test('a committed manual bill survives a lost insert response without duplicatin
   const retried = await check(missing);
   assert.equal(retried.amount_cents, changed.amount_cents);
   assert.match(retried.anchor_date, /^2026-12-27/);
+}));
+
+test('a lost cancellation PATCH leaves one stored date readable only in its owner scope', () => fixture(async (db) => {
+  const original = await matchingPlan(db, '2026-12-26', 'Fixture subscription', null, 'monthly', 'subscription');
+  await asUser(db, a);
+  const { revision } = (await db.query('select updated_at::text as revision from recurring_bill_plans where id = $1', [original.id])).rows[0];
+  const scope = { userId: a, householdId: household };
+  const date = '2027-01-15';
+  const methods = [];
+  const signal = new AbortController().signal;
+  const client = createClient('https://mintea.example.test', 'local-fixture', {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    global: { fetch: async (address, init) => {
+      const url = new URL(address);
+      assert.equal(url.pathname, '/rest/v1/recurring_bill_plans');
+      const filter = (column) => url.searchParams.get(column).slice(3);
+      assert.equal(filter('id'), original.id);
+      assert.equal(filter('user_id'), a);
+      assert.equal(filter('household_id'), household);
+      const keys = [filter('id'), filter('user_id'), filter('household_id')];
+      const filterSql = 'id = $1 and user_id = $2 and household_id = $3';
+      methods.push(init.method);
+      if (init.method === 'PATCH') {
+        assert.equal(filter('state'), 'tracked');
+        assert.equal(filter('classification'), 'subscription');
+        const { cancellation_effective_date } = JSON.parse(init.body);
+        const row = await db.query(`update recurring_bill_plans set cancellation_effective_date = $4 where ${filterSql}
+          and updated_at = $5 and state = 'tracked' and classification = 'subscription' returning id`,
+        [...keys, cancellation_effective_date, filter('updated_at')]);
+        assert.deepEqual(row.rows, [{ id: original.id }]);
+        throw new TypeError('Synthetic response lost after commit');
+      }
+      assert.equal(init.method, 'GET');
+      const result = await db.query(`select id, cancellation_effective_date::text from recurring_bill_plans where ${filterSql}`, keys);
+      return Response.json(result.rows);
+    } },
+  });
+
+  await assert.rejects(updateSubscriptionReview(client, scope, original.id, revision, { cancellation_effective_date: date }, signal),
+    /Could not save the subscription update/);
+  assert.deepEqual(await fetchBillPlan(client, scope, original.id, signal), { id: original.id, cancellation_effective_date: date });
+  await asUser(db, b);
+  assert.equal(await fetchBillPlan(client, scope, original.id, signal), null);
+  assert.deepEqual(methods, ['PATCH', 'GET', 'GET']);
+}));
+
+test('a reviewed final charge checks the live cancellation and replays only the exact saved request', () => fixture(async (db) => {
+  await reviewedFixture(db);
+  const original = await matchingPlan(db, '2026-12-26', 'Fixture subscription', null, 'monthly', 'subscription');
+  const cancellationDate = '2027-01-15';
+  const setCancellation = async (date) => (await db.query(`update recurring_bill_plans set cancellation_effective_date = $2
+    where id = $1 returning updated_at::text as revision`, [original.id, date])).rows[0].revision;
+  await asUser(db, a);
+  const revision = await setCancellation(cancellationDate);
+  const review = { billId: original.id, cancellationDate, revision };
+  const input = { name: 'Fixture final charge', amount_cents: 1400, currency: 'USD', cadence: 'once', anchor_date: '2027-01-21',
+    state: 'tracked', classification: 'bill', account_id: shared, source_payment_id: null, evidence_ids: [] };
+  const requestId = uuid(2201);
+  const read = () => db.query('select id, amount_cents, cadence, anchor_date::text from recurring_bill_plans where id <> $1', [original.id]);
+  const rpc = 'public.save_reviewed_final_bill_charge';
+  const request = (target = review, draft = input, id = requestId, home = household) => db.query(
+    `select ${rpc}($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) as id`,
+    [home, id, target.billId, target.revision, target.cancellationDate, draft.name, draft.amount_cents,
+      draft.currency, draft.anchor_date, draft.account_id]);
+  const originalTransactions = (await db.query('select id, amount_cents from transactions order by id')).rows;
+
+  await asUser(db, b);
+  await assert.rejects(request(), { code: '40001' });
+  await asUser(db, a);
+  await assert.rejects(request(review, input, requestId, outsiderHouse), { code: '42501' });
+  await assert.rejects(request(review, { ...input, anchor_date: '2027-01-14' }), { code: '22023' });
+  await assert.rejects(db.query('select * from public.reviewed_final_bill_charge_requests'), { code: '42501' });
+  await setCancellation(null);
+  await assert.rejects(request(), { code: '40001' });
+  await setCancellation('2027-01-16');
+  await assert.rejects(request(), { code: '40001' });
+  const verified = { ...review, revision: await setCancellation(cancellationDate) };
+  await assert.rejects(request(), { code: '40001' });
+  assert.deepEqual((await read()).rows, []);
+
+  let dropReply = true;
+  const client = createClient('https://mintea.example.test', 'local-fixture', {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    global: { fetch: async (url, init) => {
+      assert.equal(new URL(url).pathname, '/rest/v1/rpc/save_reviewed_final_bill_charge');
+      assert.equal(init.method, 'POST');
+      const body = JSON.parse(init.body);
+      const boundReview = { billId: body.p_subscription_id, cancellationDate: body.p_cancellation_date, revision: body.p_plan_revision };
+      const draft = { name: body.p_name, amount_cents: body.p_amount_cents, currency: body.p_currency,
+        anchor_date: body.p_due_date, account_id: body.p_account_id };
+      try {
+        const result = await request(boundReview, draft, body.p_request_id, body.p_household_id);
+        if (dropReply) {
+          dropReply = false;
+          throw new TypeError('Response lost after commit');
+        }
+        return Response.json(result.rows[0].id);
+      } catch (error) {
+        if (error instanceof TypeError) throw error;
+        return Response.json({ code: error.code, message: error.message }, { status: 409 });
+      }
+    } },
+  });
+  const save = (draft = input, target = verified, id = requestId) => saveReviewedFinalBillCharge(client,
+    { userId: a, householdId: household }, target, draft, id);
+  await assert.rejects(save(), /Could not confirm the final charge/);
+  assert.deepEqual((await read()).rows, [{ id: requestId, amount_cents: 1400, cadence: 'once', anchor_date: input.anchor_date }]);
+  await save();
+  await assert.rejects(save({ ...input, amount_cents: 1600 }), /cancellation or final charge changed/);
+  await assert.rejects(save({ ...input, anchor_date: '2027-01-22' }, verified, uuid(2202)), /matching bill already exists/);
+  await setCancellation(null);
+  await save();
+  await assert.rejects(save(input, review), /cancellation or final charge changed/);
+  assert.equal((await read()).rows.length, 1);
+  assert.deepEqual((await db.query('select id, amount_cents from transactions order by id')).rows, originalTransactions);
+  assert.deepEqual((await db.query('select * from recurring_bill_occurrences')).rows, []);
+}));
+
+test('one cancellation has one final bill at a time and removing it retires the original request', () => fixture(async (db) => {
+  await reviewedFixture(db);
+  const source = await matchingPlan(db, '2026-12-26', 'Fictional service', privateAccount, 'monthly', 'subscription');
+  const cancellationDate = '2027-01-10';
+  await asUser(db, a);
+  const revise = async (date) => (await db.query(`update recurring_bill_plans set cancellation_effective_date = $2
+    where id = $1 returning updated_at::text`, [source.id, date])).rows[0].updated_at;
+  const revision = await revise(cancellationDate);
+  const request = (id) => db.query('select public.save_reviewed_final_bill_charge($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) as id',
+    [household, id, source.id, revision, cancellationDate, 'Confirmed final charge', 1200, 'USD', '2027-01-12', null]);
+  const first = uuid(2210);
+  const second = uuid(2211);
+  const results = await Promise.allSettled([request(first), request(second)]);
+  assert.deepEqual(results.map(({ status }) => status), ['fulfilled', 'rejected']);
+  assert.equal(results[1].reason.code, '23505');
+  await db.query('delete from recurring_bill_plans where id = $1', [first]);
+  await assert.rejects(request(first), { code: '40001' });
+  assert.equal((await request(second)).rows[0].id, second);
+
+  await db.exec('reset role');
+  await db.query("insert into auth.mfa_factors (user_id, status) values ($1, 'verified')", [a]);
+  await asUser(db, a);
+  await assert.rejects(request(second), { code: '42501' });
+  await db.exec('reset role');
+  const [grants] = (await db.query(`select has_function_privilege('authenticated', $1, 'execute') as reader,
+    has_function_privilege('anon', $1, 'execute') as anon, has_function_privilege('service_role', $1, 'execute') as worker`,
+  ['public.save_reviewed_final_bill_charge(uuid,uuid,uuid,timestamptz,date,text,bigint,text,date,uuid)'])).rows;
+  assert.deepEqual(grants, { reader: true, anon: false, worker: false });
 }));
 
 test('month anchors remain explicit across corrections and the reminders server uses the saved date rule', () => fixture(async (db) => {

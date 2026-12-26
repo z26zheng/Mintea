@@ -401,6 +401,10 @@ Deno.test('the iOS return probe is public, read-only and omits invalid configura
 });
 
 Deno.test('requires an explicit approved iOS app origin and exact callback path', () => {
+  const canonical = 'https://mintea-ai.app';
+  const canonicalRedirect = `${canonical}/link/ios`;
+  assert.equal(approvedIosRedirect(canonicalRedirect, canonical), canonicalRedirect);
+  assert.equal(approvedIosRedirect(canonicalRedirect), null);
   for (
     const appUrl of [
       undefined,
@@ -413,7 +417,7 @@ Deno.test('requires an explicit approved iOS app origin and exact callback path'
       'https://127.0.0.1',
     ]
   ) {
-    assert.equal(selectLinkCallback({ ...iosRequest, appUrl }), null, appUrl);
+    assert.equal(selectLinkCallback({ ...iosRequest, appUrl }), null, String(appUrl));
   }
   const legacyOrigin = 'https://mintea-seven.vercel.app';
   assert.equal(
