@@ -3879,7 +3879,8 @@ test('chart choices stay keyboard reachable, close after selection and return fo
 
 test('chart choices reveal the updated plot on short screens while the opener still has focus', () => {
   const opener = {};
-  const plot = {};
+  const dateAxis = {};
+  let axisReady;
   const document = { activeElement: opener };
   const viewport = { width: 320, height: 568, fontScale: 1 };
   const states = [];
@@ -3903,7 +3904,7 @@ test('chart choices reveal the updated plot on short screens while the opener st
     '../../lib/useMotionAllowed': { useMotionAllowed: () => false },
     '../../lib/choiceKeyboard': { moveInlineRadio: empty },
     '../ui': { Card: pass, ErrorNotice: empty, Money: empty },
-    '../FinancialChart': { FinancialChart: (props) => { props.overviewPlotRef.current = plot; return null; }, balancePointStatus: empty },
+    '../FinancialChart': { FinancialChart: (props) => { axisReady = props.onOverviewAxisReady; return null; }, balancePointStatus: empty },
     './TrendControls': { TrendControls: (props) => { options = props; return null; } },
   }, { document, requestAnimationFrame: (callback) => frames.push(callback), cancelAnimationFrame: empty });
   const render = () => {
@@ -3921,10 +3922,14 @@ test('chart choices reveal the updated plot on short screens while the opener st
   render();
   options.onDisplay({ metric: 'netWorth', chart: 'bar' }, opener);
   render();
+  assert.equal(frames.length, 0, 'a new chart can still be waiting for its width');
+  axisReady(dateAxis);
+  axisReady(dateAxis);
   frames.splice(0).forEach((frame) => frame());
-  assert.deepEqual(reveals, [[opener, plot, true]]);
+  assert.deepEqual(reveals, [[opener, dateAxis, true]]);
   options.onDisplay({ metric: 'netWorth', chart: 'line' }, opener);
   render();
+  axisReady(dateAxis);
   document.activeElement = {};
   frames.splice(0).forEach((frame) => frame());
   assert.equal(reveals.length, 1);
@@ -3932,6 +3937,7 @@ test('chart choices reveal the updated plot on short screens while the opener st
   document.hidden = true;
   options.onDisplay({ metric: 'netWorth', chart: 'bar' }, opener);
   render();
+  axisReady(dateAxis);
   frames.splice(0).forEach((frame) => frame());
   assert.equal(reveals.length, 1);
   document.hidden = false;
@@ -3939,6 +3945,7 @@ test('chart choices reveal the updated plot on short screens while the opener st
   render();
   options.onDisplay({ metric: 'netWorth', chart: 'line' }, opener);
   render();
+  axisReady(dateAxis);
   assert.equal(frames.length, 0);
 });
 
@@ -4050,7 +4057,8 @@ test('a phone trend preview keeps verified dates and amounts and expands in the 
   Object.assign(window, { width: 667, height: 375 });
   render();
   assert.equal(chart.height, 120);
-  assert.ok(chart.overviewDisclosure.dateAxis);
+  render({ revealChart: empty });
+  assert.equal(typeof chart.onOverviewAxisReady, 'function');
   Object.assign(window, { width: 320, height: 568 });
   assert.match(render({ historyScope: ['second', 'home', [['bank']]] }), /Explore chart/);
   assert.match(render({ currency: 'CAD' }), /Explore chart.*View accounts in CAD/);
@@ -4077,6 +4085,7 @@ function renderBalanceChart(platform, options = {}, fontScale = 1) {
   const states = [];
   const refs = [];
   const frames = [];
+  const effects = [];
   let stateSlot;
   let refSlot;
   let views;
@@ -4110,13 +4119,17 @@ function renderBalanceChart(platform, options = {}, fontScale = 1) {
       const index = stateSlot++;
       if (!(index in states)) states[index] = typeof initial === 'function' ? initial() : initial;
       return [states[index], (next) => { states[index] = typeof next === 'function' ? next(states[index]) : next; }];
-    }, useRef(initial) { return refs[refSlot++] ??= { current: initial }; } },
+    }, useRef(initial) { return refs[refSlot++] ??= { current: initial }; },
+    useLayoutEffect: options.onOverviewAxisReady ? (effect) => effects.push(effect) : React.useLayoutEffect },
     'react-native': {
       Platform: { OS: platform }, useWindowDimensions: () => ({ fontScale }),
       Animated: { View: pass, Value: class {} },
       AccessibilityInfo: { sendAccessibilityEvent: focus },
       View: (props) => {
         views.push(props);
+        if (props.ref && props.collapsable === false && props.className === 'flex-row justify-between px-4') {
+          props.ref.current = new Control('date labels');
+        }
         if (props.role === 'group' && props.tabIndex === -1 && props.ref) {
           props.ref.current = reading;
           readingProps = props;
@@ -4152,6 +4165,7 @@ function renderBalanceChart(platform, options = {}, fontScale = 1) {
       series, label: 'Net worth', headlineLabel: 'Latest net worth', headlineCents: 15010,
       chartType: 'line', granularity: 'daily', featured: true, ...options,
     }));
+    effects.splice(0).forEach((effect) => effect());
     frames.splice(0).forEach((callback) => callback());
     return { html, buttons, texts, focusMoves, readingProps, moves: [...moves], focusRow: () => { doc.activeElement = row; },
       focusNext: () => { doc.activeElement = nextControl; }, layout: views[0].onLayout, chart: views.find(({ onPointerDown }) => onPointerDown),
@@ -4160,6 +4174,18 @@ function renderBalanceChart(platform, options = {}, fontScale = 1) {
       title: views[0].children[0].props.children[0] };
   };
 }
+
+test('a remounted overview waits for the measured axis, including without an expandable preview', () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const targets = [];
+    const render = renderBalanceChart(platform, { onOverviewAxisReady: (target) => { targets.push(target.name); } });
+    const initial = render();
+    assert.deepEqual(targets, []);
+    initial.layout({ nativeEvent: { layout: { width: 278 } } });
+    render();
+    assert.deepEqual(targets, ['date labels']);
+  }
+});
 
 test('an enlarged web balance keeps its exact cents and reserves the widest chart amount before interaction', () => {
   const valueCents = Number.MAX_SAFE_INTEGER;

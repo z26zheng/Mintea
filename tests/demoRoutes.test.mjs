@@ -3740,11 +3740,11 @@ function webPreview(section, width = 320, { configured = true, signedIn = false,
     '../../lib/useMotionAllowed': { useMotionAllowed: () => false },
     './MonthlyCards': { LeafContours: empty }, '../accounts/FittedAccountBalance': { FittedAccountBalance: empty },
     './TrendControls': loadRoute('components/overview/TrendControls.tsx', chartModules, { Node: Control, HTMLElement: Control }),
-    '../FinancialChart': { FinancialChart: ({ overviewPlotRef, chartType, height: plotHeight }) => {
-      if (overviewPlotRef) overviewPlotRef.current = { measureLayout(parent, done) {
+    '../FinancialChart': { FinancialChart: ({ onOverviewAxisReady, chartType, height: plotHeight }) => {
+      onOverviewAxisReady?.({ measureLayout(parent, done) {
         assert.equal(parent, scrollContent);
-        done(0, 460, width - 32, plotHeight);
-      } };
+        done(0, 460 + plotHeight, width - 32, 16);
+      } });
       return `Financial plot ${chartType}`;
     }, balancePointStatus: empty },
   }, { document, requestAnimationFrame: (callback) => frames.push(callback), cancelAnimationFrame: empty }) : { TrendPanel: empty };
@@ -3839,7 +3839,7 @@ function webPreview(section, width = 320, { configured = true, signedIn = false,
 
 test('chart options in the demo reveal the changed plot at 320 × 568 and keep keyboard focus', () => {
   const trigger = 'Chart options, Net worth';
-  for (const [width, height, expectedScrolls] of [[320, 568, [{ y: 64, animated: false }]], [1280, 900, []]]) {
+  for (const [width, height, expectedScrolls] of [[320, 568, [{ y: 80, animated: false }]], [1280, 900, []]]) {
     const screen = webPreview('overview', width, { chart: true, height });
     assert.match(screen.render(), /Financial plot line/);
     screen.press(trigger);
