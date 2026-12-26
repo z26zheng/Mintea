@@ -89,7 +89,7 @@ function reviewer({ initialExpanded, entry, compact = false } = {}) {
   return {
     log, focusRequests,
     render({ value = bill(), complete = true, ended = false, overlap = false, annual = true, savings = {}, firstVisit = false, spending,
-      duplicates = [], extra = [], savedAgenda, paymentReview, ambiguousRenewalReview, initialAmbiguousRenewal, renewalTrigger } = {}) {
+      duplicates = [], extra = [], savedAgenda, paymentReview, ambiguousRenewalReview, initialAmbiguousRenewal, renewalTrigger, postedPaymentFocus } = {}) {
       position = 0;
       const elements = [];
       function visit(element) {
@@ -105,8 +105,9 @@ function reviewer({ initialExpanded, entry, compact = false } = {}) {
       current.possibleDuplicates = duplicates;
       for (const item of extra) current.rows.push(...agenda(item, { complete, reviewed,
         ended: Boolean(item.plan.cancellation_effective_date && item.plan.cancellation_effective_date <= TODAY) }).rows);
-      if (spending) visit(exports.SubscriptionSpendingReview({
-        history: spending, busy: false, onOpenPayment: (id) => log.push(['charge', id]), paymentReview,
+      if (spending || postedPaymentFocus) visit(exports.SubscriptionSpendingReview({
+        history: spending, busy: false, onOpenPayment: ({ paymentId }) => log.push(['charge', paymentId]), paymentReview,
+        paymentFocus: postedPaymentFocus,
         onReviewRate: (id) => log.push(['rate', id]), ambiguousRenewalReview, initialAmbiguousRenewal, renewalTrigger,
       }));
       else visit(exports.SubscriptionReview({
@@ -317,6 +318,38 @@ test('posted spending labels a first charge at the confirmed rate and opens an u
   displayed.find('Pressable', 'Show posted payments for Video').onPress();
   view.render({ spending }).find('Pressable', 'Open Video payment, March 4, 2026 · $9.01 USD · First charge at confirmed rate').onPress();
   assert.deepEqual(view.log, [['rate', 'music'], ['charge', 'first-charge']]);
+});
+
+test('posted payment details reopen for the same month and subscription after the panel remounts', () => {
+  const month = (value, subscriptions) => ({ month: value, currencies: [{ currency: 'USD', amountCents: 901n, subscriptions }] });
+  const subscription = { id: 'audio', name: 'Dew Audio', ended: false, amountCents: 901n, payments: [
+    { id: 'first-charge', date: '2026-11-29', amountCents: 901, firstChargeAtConfirmedRate: true },
+  ] };
+  const newer = { ...subscription, id: 'coffee', name: 'Coffee', payments: [] };
+  const spending = { incomplete: false, ambiguous: false, months: [month('2026-11', [subscription])] };
+  const visited = reviewer();
+  visited.render({ spending }).find('Pressable').onPress();
+  visited.render({ spending }).find('Pressable', 'Show posted payments for Dew Audio').onPress();
+  const actionLabel = 'Open Dew Audio payment, November 29, 2026 · $9.01 USD · First charge at confirmed rate';
+  visited.render({ spending }).find('Pressable', actionLabel).onPress();
+  assert.deepEqual(visited.log, [['charge', 'first-charge']]);
+
+  const updated = { ...spending, months: [month('2026-12', [newer]), ...spending.months] };
+  assert.match(visited.render({ spending: updated }).text, /Nov 2026.*Dew Audio/);
+  const postedPaymentFocus = { month: '2026-11', billId: 'audio', paymentId: 'first-charge',
+    section: { current: null }, row: { current: null }, action: { current: null } };
+  const remounted = reviewer();
+  assert.equal(remounted.render({ postedPaymentFocus }).text, '');
+  const restored = remounted.render({ spending: updated, postedPaymentFocus });
+  assert.match(restored.text, /Nov 2026.*Dew Audio/);
+  assert.doesNotMatch(restored.text, /Coffee/);
+  assert.equal(restored.find('Pressable', 'Hide posted payments for Dew Audio').ref, postedPaymentFocus.row);
+  assert.equal(restored.find('Pressable', actionLabel).ref, postedPaymentFocus.action);
+  const otherPayment = { ...subscription.payments[0], id: 'different-charge' };
+  const missing = { ...spending, months: [month('2026-11', [{ ...subscription, payments: [otherPayment] }])] };
+  const changed = remounted.render({ spending: missing, postedPaymentFocus });
+  assert.equal(changed.find('Pressable', 'Hide posted payments for Dew Audio').ref, postedPaymentFocus.row);
+  assert.equal(changed.find('Pressable', actionLabel).ref, undefined);
 });
 
 test('posted spending offers a separate review for detected renewals before they are confirmed', () => {

@@ -911,6 +911,88 @@ test('a disappeared estimate falls back to the repeating payment list on return'
   assert.deepEqual(ui.focusEvents, [[list, 'focus']]);
 });
 
+function postedPaymentVisit(platform = 'web') {
+  const ui = workspace({ platform, width: 320, historyStatus: 'ready' });
+  const target = { month: '2026-11', billId: 'audio', paymentId: 'first-lower-charge' };
+  const spending = { incomplete: false, ambiguous: false, months: [{ month: target.month, currencies: [
+    { currency: 'USD', amountCents: 901n, subscriptions: [{ id: target.billId, name: 'Dew Audio', ended: false,
+      amountCents: 901n, payments: [{ id: target.paymentId, date: '2026-11-29', amountCents: 901, firstChargeAtConfirmedRate: true }] }] },
+  ] }] };
+  ui.result.subscriptionHistory = spending;
+  ui.render().find('Pressable', 'Subscriptions').onPress();
+  const review = ui.render().find('SubscriptionReview');
+  review.onOpenPostedPayment({ ...target, month: '2026-10' });
+  assert.deepEqual(ui.destinations, []);
+  review.onOpenPostedPayment(target);
+  assert.deepEqual(ui.destinations, [{ pathname: '/transaction/[id]', params: { id: target.paymentId } }]);
+  ui.focus(false);
+  ui.result.subscriptionHistory = undefined;
+  ui.render();
+  ui.result.historyStatus = 'checking';
+  ui.focus(true);
+  ui.render();
+  ui.flushFrames();
+  assert.deepEqual(ui.focusEvents, []);
+  return { ui, spending, target };
+}
+
+test('returning from posted spending waits for the rate read and focuses the exact remounted payment', () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const { ui, spending, target } = postedPaymentVisit(platform);
+    ui.result.historyStatus = 'ready';
+    ui.result.subscriptionRates.isFetching = true;
+    ui.result.subscriptionHistory = { ...spending, months: [] };
+    const waiting = ui.render().find('SubscriptionReview').postedPaymentFocus;
+    waiting.section.current = ui.control();
+    ui.flushFrames();
+    assert.deepEqual(ui.focusEvents, [], platform);
+    if (platform === 'web') ui.setActive(ui.document.body);
+    ui.result.subscriptionRates.isFetching = false;
+    ui.result.subscriptionHistory = spending;
+    const current = ui.render().find('SubscriptionReview').postedPaymentFocus;
+    assert.equal(current, waiting);
+    assert.equal(current.month, target.month);
+    assert.equal(current.billId, target.billId);
+    assert.equal(current.paymentId, target.paymentId);
+    const exact = ui.control();
+    current.action.current = exact;
+    ui.flushFrames();
+    assert.deepEqual(ui.focusEvents, [[exact, 'focus']], platform);
+    assert.equal(ui.render().find('SubscriptionReview').postedPaymentFocus, undefined);
+  }
+});
+
+test('posted spending restores the nearest visible disclosure when a verified payment disappears', () => {
+  for (const fallback of ['row', 'section']) {
+    const { ui, spending } = postedPaymentVisit();
+    ui.result.historyStatus = 'ready';
+    ui.result.subscriptionHistory = fallback === 'row' ? spending : { ...spending, months: [] };
+    const current = ui.render().find('SubscriptionReview').postedPaymentFocus;
+    const disclosure = ui.control();
+    current[fallback].current = disclosure;
+    ui.flushFrames();
+    assert.deepEqual(ui.focusEvents, [[disclosure, 'focus']], fallback);
+  }
+});
+
+test('posted spending abandons pending focus after an interaction or a different workspace', () => {
+  for (const [platform, interrupt] of [
+    ['web', (ui) => ui.browserEvent('pointerdown', ui.control())],
+    ['web', (ui) => ui.setActive(ui.control())],
+    ['web', (ui) => { ui.result.reviewScope = 'reader.other'; }],
+    ['android', (ui) => ui.render().find('ScrollView').onTouchStart()],
+    ['ios', (ui) => ui.replaceSession()],
+  ]) {
+    const { ui, spending } = postedPaymentVisit(platform);
+    interrupt(ui);
+    ui.result.historyStatus = 'ready';
+    ui.result.subscriptionHistory = spending;
+    assert.equal(ui.render().find('SubscriptionReview').postedPaymentFocus, undefined);
+    ui.flushFrames();
+    assert.deepEqual(ui.focusEvents, [], platform);
+  }
+});
+
 test('standalone bill guides open public Help with an empty or unavailable workspace and restore the opener', () => {
   for (const [intent, label, topic] of [
     ['cancel', 'Open cancellation guide', 'subscriptions'],
