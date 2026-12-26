@@ -462,8 +462,14 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   const openBills = () => router.navigate({ pathname: '/(tabs)/bills', params: { fromOverview: 'upcoming' } });
   const entryAccounts = manualActivityAccounts(accounts, household, profile.id);
   const setup = verified ? entryAccounts.setup : null;
-  const add = () => open(setup ? { pathname: '/account/new', params: { recordActivity: '1' } } : '/transaction/new',
-    addAction.current, () => addAction.current);
+  const add = () => {
+    if (setup === 'hidden') {
+      router.navigate({ pathname: '/(tabs)/accounts', params: { currency: 'combined', reviewHidden: '1' } });
+      return;
+    }
+    open(setup ? { pathname: '/account/new', params: { recordActivity: '1' } } : '/transaction/new',
+      addAction.current, () => addAction.current);
+  };
   const openHistory = useCallback((id: string) => open({ pathname: '/account/history', params: { id, add: '1' } },
     historyTrigger.current, () => historyTrigger.current ?? addAction.current), [addAction, open]);
   const openBalance = useCallback((id: string, purpose: 'today' | 'update') => {
@@ -699,6 +705,7 @@ function Overview({ accounts, profile, unavailable, retry, addAction, verified, 
   );
   const actions = (
     <OverviewActions width={phoneToolbar ? phoneActionWidth : actionWidth} fontScale={textScale} add={add} addRef={addAction} firstTransaction={firstTransaction} needsAccount={!!setup}
+      reviewHiddenAccounts={setup === 'hidden'}
       controls={shortcuts ? controls : undefined} phoneToolbar={phoneToolbar} weeklyInToolbar={weeklyInToolbar} billsShortcut={billsShortcut}
       weeklyRef={weeklyRef} queueRef={queueRef}
       weekly={(event) => open({ pathname: '/review', params: { currency } }, event.currentTarget,

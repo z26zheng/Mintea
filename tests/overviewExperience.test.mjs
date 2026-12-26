@@ -1740,8 +1740,23 @@ test('the empty Overview shows the monthly budget, lets the reader skip and reop
   assert.doesNotMatch(paused, /Add your first account|Review removed accounts|December budget/);
   assert.match(paused, /Search<\/button>.*Reconnect to load your overview/);
 
-  reads.accounts = successful([account('cash', { household_id: 'home', owner_user_id: 'reader',
-    visibility: 'private', is_manual: true, current_balance_cents: 0 })]);
+  const hiddenLedger = account('hidden-cash', { household_id: 'home', owner_user_id: 'reader',
+    visibility: 'private', is_manual: true, is_hidden: true, currency: 'CAD' });
+  reads.accounts = successful([hiddenLedger]);
+  assert.match(render(), /Review accounts/);
+  assert.equal(actions.has('Add manual account'), false);
+  actions.get('Review accounts')();
+  assert.deepEqual(routes.pop(), { pathname: '/(tabs)/accounts', params: { currency: 'combined', reviewHidden: '1' } });
+  hideDetails = true;
+  assert.doesNotMatch(render(), /Review accounts|hidden-cash/);
+  hideDetails = false;
+
+  const cash = account('cash', { household_id: 'home', owner_user_id: 'reader',
+    visibility: 'private', is_manual: true, current_balance_cents: 0 });
+  reads.accounts = successful([cash, hiddenLedger]);
+  assert.match(render(), /Add your first transaction/);
+  assert.equal(actions.has('Review accounts'), false);
+  reads.accounts = successful([cash]);
   const opened = render();
   assert.match(opened, /Search<\/button>.*Add your first transaction/);
   assert.match(opened, /Add your first transaction.*Balance chart.*Recent activity.*No activity yet.*Opening balances are tracked separately.*Import statement/);

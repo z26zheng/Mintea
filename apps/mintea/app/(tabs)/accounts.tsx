@@ -23,7 +23,7 @@ import { useAccountDisambiguation } from '../../lib/useAccountDisambiguation';
 import { verifiedOutcomeAccount, type AccountOutcome } from '../../lib/accountAccess';
 import { useAccountOutcome } from '../../lib/accountAccessBoundary';
 import { useRouteModal } from '../../lib/routeModal';
-import { accountCurrencies, activeCurrency } from '../../lib/overview';
+import { accountCurrencies, activeCurrency, overviewAccountsMatch } from '../../lib/overview';
 import { Badge, Button, Card, Divider, ErrorNotice, IconBadge, IconButton, Loading, Money, PageHeader, Row, Screen } from '../../components/ui';
 import { AccountRow } from '../../components/AccountRow';
 import { AccountOutcomeNotice } from '../../components/accounts/AccountOutcomeNotice';
@@ -149,14 +149,14 @@ export default function Accounts() {
   const { client, session, mfaStatus } = useAuth();
   const focused = useIsFocused();
   const online = useSyncExternalStore(subscribeOnline, readOnline, readOnline);
-  const navigation = useNavigation<{ setParams(next: { fromOverview?: string; reviewRemoved?: string }): void }>();
+  const navigation = useNavigation<{ setParams(next: { fromOverview?: string; reviewRemoved?: string; reviewHidden?: string }): void }>();
   const router = useRouter();
   const openModal = useRouteModal();
   const heading = useRef<Text>(null);
   const scroll = useRef<ScrollView>(null);
   const accountRows = useRef(new Map<string, View>());
-  const { currency: choice, fromOverview, reviewRemoved } = useLocalSearchParams<{
-    currency?: string; fromOverview?: string; reviewRemoved?: string;
+  const { currency: choice, fromOverview, reviewRemoved, reviewHidden } = useLocalSearchParams<{
+    currency?: string; fromOverview?: string; reviewRemoved?: string; reviewHidden?: string;
   }>();
   const { colors } = useTheme();
   const { width, isCompact } = useBreakpoint();
@@ -198,19 +198,23 @@ export default function Accounts() {
   } : undefined;
   const consumeReviewRoute = useCallback(() => navigation.setParams({ reviewRemoved: undefined }), [navigation]);
   const onOpenFromSearch = focused && reviewRemoved === '1' ? consumeReviewRoute : undefined;
+  const reviewHiddenAccounts = reviewHidden === '1';
+  const hiddenAccountsReady = reviewHiddenAccounts && Boolean(verifiedAccounts && !accounts.isFetching && householdId && profile.data &&
+    !profile.isFetching && mfaStatus === 'ready' && overviewAccountsMatch(readerId ?? null, profile.data, verifiedAccounts));
   const recentRemovals = !waitingForRecovery && readerId && householdId ? (
     <RecentManualAccountRecovery key={`${readerId}:${householdId}`} client={client} readerId={readerId} householdId={householdId}
       returnFocusRef={heading} onOpenFromSearch={onOpenFromSearch} />
   ) : null;
 
   useLayoutEffect(() => {
-    if (!focused || fromOverview !== '1') return;
+    if (!focused || (fromOverview !== '1' && !reviewHiddenAccounts) || (reviewHiddenAccounts && !hiddenAccountsReady)) return;
     // A retained search can show results in other currencies. Start the
     // requested balance view at its summary and consume the one-time shortcut.
     setSearch('');
+    if (reviewHiddenAccounts) setShowHidden(true);
     scroll.current?.scrollTo({ y: 0, animated: false });
-    navigation.setParams({ fromOverview: undefined });
-  }, [focused, fromOverview, navigation]);
+    navigation.setParams(reviewHiddenAccounts ? { fromOverview: undefined, reviewHidden: undefined } : { fromOverview: undefined });
+  }, [focused, fromOverview, hiddenAccountsReady, navigation, reviewHiddenAccounts]);
 
   const profileLink = isCompact ? <ProfileShortcut placement="header" current="accounts" /> : null;
   const pendingAccounts = (contents: React.ReactNode) => (
@@ -287,7 +291,7 @@ export default function Accounts() {
   const searchRows = acrossCurrencies ? allAccounts.filter(canRead) : selected;
   const listed = filterAccountsForList(searchRows);
   const zeros = listed.filter((account) => account.current_balance_cents === 0).length;
-  const hidden = searchRows.filter((account) => account.is_hidden);
+  const hidden = searchRows.filter((account) => account.is_hidden && canRead(account));
   const matches = (account: AccountWithInstitution) => searchTerms.every((term) =>
     matchesAccountSearch(account, term, addresses.get(account.id)) ||
     accountQualifiers.get(account.id)?.toLocaleLowerCase('en-US').includes(term));

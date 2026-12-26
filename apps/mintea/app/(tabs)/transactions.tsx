@@ -19,7 +19,7 @@ import {
   type GestureResponderEvent,
   type View as NativeView,
 } from 'react-native';
-import { useIsFocused, useLocalSearchParams, useNavigation, useRoute } from 'expo-router';
+import { useIsFocused, useLocalSearchParams, useNavigation, useRoute, useRouter } from 'expo-router';
 import { randomUUID } from 'expo-crypto';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@expo/vector-icons/Ionicons';
@@ -324,6 +324,7 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
   const { key: routeKey } = useRoute();
   const consumeActivitySearch = useWorkspaceActivitySearch();
   const navigation = useNavigation<{ setParams(next: Partial<LinkedFilters>): void }>();
+  const router = useRouter();
   const openModal = useRouteModal();
   const heading = useRef<Text>(null);
   const controls = useRef<ScrollView>(null);
@@ -623,7 +624,7 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
   // transactions. Removed accounts alone are not proof of an empty household.
   const canImport = !accountActivity && (Boolean(entryAccounts?.eligible.length) ||
     Boolean(setup && (setup !== 'empty' || accounts.data?.length === 0)));
-  const addLabel = setup ? 'Add manual account' : 'Add transaction';
+  const addLabel = setup === 'hidden' ? 'Review accounts' : setup ? 'Add manual account' : 'Add transaction';
   const filteredAccount = accountActivity?.id ?? (state.accounts.length === 1 ? state.accounts[0] : undefined);
   const filteredAccountId = entryAccounts?.eligible.find(({ id }) => id === filteredAccount)?.id;
   const filteredAccountUnavailable = Boolean(filteredAccount && !filteredAccountId);
@@ -778,6 +779,10 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
     if (entryBlocked || !entryAccessIsCurrent()) return;
     const fallback = () => heading.current;
     if (!activityScope || (accountActivity && !filteredAccountId)) return;
+    if (setup === 'hidden') {
+      router.navigate({ pathname: '/(tabs)/accounts', params: { currency: 'combined', reviewHidden: '1' } });
+      return;
+    }
     const activityReturn = globalThis.crypto?.randomUUID?.() ?? `entry-${Date.now()}-${Math.random().toString(36).slice(2)}`;
     if (setup) {
       const monitor = access?.monitor;
@@ -1864,9 +1869,9 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
       className={`min-h-11 min-w-11 max-w-full flex-row items-center justify-center gap-1 rounded-xl bg-[#0A4937] hover:bg-mint-800 disabled:opacity-60 ${FOCUS} ${compactEntryActions || phoneToolbar
         ? 'flex-1 px-2 py-1' : layout.compactRows ? 'px-2 py-2' : 'px-2.5 py-2'} ${phoneMinimumTarget} ${compactTarget}`}>
       {!layout.compactRows || ((compactEntryActions || phoneToolbar) && !layout.shortPhoneActions) ? (
-        <Ionicons name="add" size={18} color="#fff" accessible={false} aria-hidden />
+        <Ionicons name={setup === 'hidden' ? 'eye-outline' : 'add'} size={18} color="#fff" accessible={false} aria-hidden />
       ) : null}
-      <Text className="min-w-0 shrink text-center text-sm font-semibold text-white">{compactEntryActions && (layout.shortPhoneActions || selectionMode)
+      <Text className="min-w-0 shrink text-center text-sm font-semibold text-white">{setup === 'hidden' ? addLabel : compactEntryActions && (layout.shortPhoneActions || selectionMode)
         ? setup ? 'Add account' : 'Add' : isCompact || layout.showAddLabel ? addLabel : setup ? 'Account' : 'Add'}</Text>
     </Pressable>
   ) : null;

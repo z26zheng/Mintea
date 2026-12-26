@@ -226,6 +226,7 @@ function activityScreen({ locale, params = {}, fontScale = 1, online = true, wid
     '../../lib/useIosDismissalRecovery': dismissal.hook,
     '../../lib/segmentStyles': segmentStyles,
     'expo-router': { useIsFocused: () => focused, useLocalSearchParams: () => params, useNavigation: () => navigation,
+      useRouter: () => ({ navigate: (route) => opened.push(route) }),
       useRoute: () => ({ key: routeKey }) },
     '../../components/transactionPresentation': presentation,
     '../../components/LedgerFilters': {
@@ -825,7 +826,7 @@ test('Activity offers account setup only for a verified household without a tran
   const [bank] = screen.accountCatalog.data;
   screen.page.data.pages[0].transactions = [];
   for (const [data, help] of [[[], /cash, checking/], [[{ ...bank, type: 'real_estate' }], /Properties track/],
-    [[{ ...bank, is_hidden: true }], /Hidden/], [[{ ...bank, currency: 'JPY' }], /two decimal places/]]) {
+    [[{ ...bank, currency: 'JPY' }], /two decimal places/]]) {
     screen.accountCatalog.data = data;
     screen.render();
     screen.action('Import transactions').props.onPress({ currentTarget: {} });
@@ -848,6 +849,25 @@ test('Activity offers account setup only for a verified household without a tran
       assert.equal(screen.opened.length, previousCount);
     }
   }
+});
+
+test('Activity directs readers with only hidden eligible accounts to Accounts', () => {
+  const screen = activityScreen({ width: 320, wide: false, effects: true });
+  const [bank] = screen.accountCatalog.data;
+  const hidden = { ...bank, id: 'hidden-ledger', name: 'Private account', is_hidden: true };
+  screen.page.data.pages[0].transactions = [];
+  screen.accountCatalog.data = [hidden];
+  screen.render();
+  assert.match(renderedText(screen.list().props.ListEmptyComponent), /Hidden/);
+  assert.equal(screen.action('Add manual account'), undefined);
+  screen.action('Review accounts').props.onPress({ currentTarget: {} });
+  assert.deepEqual(screen.opened, [{ pathname: '/(tabs)/accounts', params: { currency: 'combined', reviewHidden: '1' } }]);
+
+  screen.accountCatalog.data = [hidden, bank];
+  screen.render();
+  assert.equal(screen.action('Review accounts'), undefined);
+  screen.action('Add transaction').props.onPress({ currentTarget: {} });
+  assertAddRoute(screen.opened.at(-1));
 });
 
 test('adding from a single account view calls for an explicit choice when that account is unavailable', () => {
@@ -1201,7 +1221,7 @@ test('a first statement can open on every platform before an eligible ledger exi
       if (!rows.length) assert.match(renderedText(screen.list().props.ListEmptyComponent), /create one during import/);
       button.props.onPress({ currentTarget: {} });
       assert.equal(screen.opened.at(-1), '/import');
-      assert.ok(screen.action('Add manual account'));
+      assert.ok(screen.action(rows[0]?.is_hidden ? 'Review accounts' : 'Add manual account'));
       screen.profile.isFetching = true;
       screen.render();
       assert.equal(emptyLedgerImport(screen), undefined);
