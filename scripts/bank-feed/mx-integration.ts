@@ -1,4 +1,4 @@
-import { withFeedReader, type FeedTransport } from './read.ts';
+import { withFeedReader, type FeedTransport, type ReadJson } from './read.ts';
 
 export const mxIntegrationOrigin = 'https://int-api.mx.com';
 export const mxPlatformVersion = 'v20260929';
@@ -6,6 +6,8 @@ export const mxPlatformVersion = 'v20260929';
 const pageSize = 25;
 const maxPages = 4;
 const maxTimeoutMs = 10_000;
+const dayMs = 86_400_000;
+const maxTransactionDays = 31;
 const products = ['account_verification', 'identity_verification', 'transactions', 'transaction_history',
   'statements', 'investments', 'rewards'] as const;
 const statuses = ['OPERATIONAL', 'MAINTENANCE', 'DEGRADED', 'UNAVAILABLE'] as const;
@@ -18,6 +20,9 @@ const messages = {
   fixture_mismatch: 'Could not verify the same fictional MX Integration member and institution.',
   fixture_not_ready: 'The fictional MX Integration member must already be connected and finished aggregating.',
   fixture_not_found: 'MX Integration returned 404. Check the Integration credentials, fixture identifiers and read access.',
+  invalid_activity: 'Check the reviewed fictional account and date range for the MX Integration transaction read.',
+  account_not_verified: 'Could not verify the reviewed nonmanual USD checking account in MX Integration.',
+  account_changed: 'The verified MX Integration fixture changed during the transaction read.',
   access_denied: 'MX Integration did not grant the requested read access.',
   not_found: 'MX Integration returned 404. Check the Integration credentials and the project’s catalog access. MX may return 404 for an authentication failure.',
   rate_limited: 'MX Integration asked to slow down.',
@@ -49,7 +54,7 @@ function isInstitutionGuid(value: unknown): value is string {
   return typeof value === 'string' && /^INS-[A-Za-z0-9_-]{1,124}$/.test(value);
 }
 
-function isResourceGuid(value: unknown, prefix: 'USR' | 'MBR' | 'ACT'): value is string {
+function isResourceGuid(value: unknown, prefix: 'USR' | 'MBR' | 'ACT' | 'TRN'): value is string {
   return typeof value === 'string' && value.startsWith(`${prefix}-`) &&
     /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(value.slice(4));
 }
@@ -70,13 +75,16 @@ function fixturePaths(userGuid: string, memberGuid: string) {
   return { user, member, accounts: `${member}/accounts` };
 }
 
+function boundedPage(url: URL) {
+  const page = url.searchParams.get('page') ?? '';
+  return /^[1-9]\d*$/.test(page) && Number(page) <= maxPages && url.searchParams.get('records_per_page') === String(pageSize);
+}
+
 export function isMxIntegrationFixtureUrl(url: URL, userGuid: string, memberGuid: string) {
   if (!isIntegrationUrl(url) || !isResourceGuid(userGuid, 'USR') || !isResourceGuid(memberGuid, 'MBR')) return false;
   const paths = fixturePaths(userGuid, memberGuid);
   if (url.pathname === paths.member) return !url.search;
-  const page = url.searchParams.get('page') ?? '';
-  return url.pathname === paths.accounts && url.searchParams.size === 2 && /^[1-9]\d*$/.test(page) &&
-    Number(page) <= maxPages && url.searchParams.get('records_per_page') === String(pageSize);
+  return url.pathname === paths.accounts && url.searchParams.size === 2 && boundedPage(url);
 }
 
 function catalogName(name: string) {
@@ -176,30 +184,58 @@ function verifyInstitutionReference(value: unknown, guid: string, code: string) 
   if (verifyReference(value, guid, `/institutions/${guid}`).code !== code) fail('fixture_mismatch');
 }
 
-/** Count account types observed on an existing, connected MX test fixture only. */
-export async function readMxIntegrationFixture({ userGuid, memberGuid, institutionCode, expectedGuid, transport, signal,
-  timeoutMs = maxTimeoutMs }: {
-  userGuid: string; memberGuid: string; institutionCode: string; expectedGuid?: string;
-  transport: FeedTransport; signal?: AbortSignal; timeoutMs?: number;
-}) {
-  if (!isResourceGuid(userGuid, 'USR') || !isResourceGuid(memberGuid, 'MBR') || !fixtureInstitutionCodes.has(institutionCode) ||
-      (expectedGuid !== undefined && !isInstitutionGuid(expectedGuid)) ||
-      !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > maxTimeoutMs) fail('invalid_fixture');
+type FixtureScope = { userGuid: string; memberGuid: string; institutionCode: string; expectedGuid?: string };
+type FixtureRead = FixtureScope & { transport: FeedTransport; signal?: AbortSignal; timeoutMs?: number };
+
+function validFixture(scope: FixtureScope, timeoutMs: number) {
+  const { userGuid, memberGuid, institutionCode, expectedGuid } = scope;
+  return isResourceGuid(userGuid, 'USR') && isResourceGuid(memberGuid, 'MBR') && fixtureInstitutionCodes.has(institutionCode) &&
+    (expectedGuid === undefined || isInstitutionGuid(expectedGuid)) &&
+    Number.isSafeInteger(timeoutMs) && timeoutMs >= 1 && timeoutMs <= maxTimeoutMs;
+}
+
+async function verifyMember(read: ReadJson, scope: FixtureScope) {
+  const { userGuid, memberGuid, institutionCode, expectedGuid } = scope;
   const paths = fixturePaths(userGuid, memberGuid);
+  const memberReply = record(await read(new URL(paths.member, mxIntegrationOrigin)));
+  const member = verifyReference(memberReply.member, memberGuid, paths.member);
+  if (member.user !== undefined) verifyReference(member.user, userGuid, paths.user);
+  const { guid } = record(member.institution);
+  if (!isInstitutionGuid(guid) || (expectedGuid !== undefined && guid !== expectedGuid)) fail('fixture_mismatch');
+  verifyInstitutionReference(member.institution, guid, institutionCode);
+  const { status, is_being_aggregated, error, self } = record(member.member_status);
+  if (self !== `${paths.member}/status`) fail('fixture_mismatch');
+  if (record(member.details).is_manual !== false || status !== 'CONNECTED' || is_being_aggregated !== false || error !== null) {
+    fail('fixture_not_ready');
+  }
+  return guid;
+}
+
+function verifyMemberReference(value: unknown, scope: FixtureScope, institutionGuid: string) {
+  const paths = fixturePaths(scope.userGuid, scope.memberGuid);
+  const member = verifyReference(value, scope.memberGuid, paths.member);
+  if (member.institution !== undefined) verifyInstitutionReference(member.institution, institutionGuid, scope.institutionCode);
+}
+
+function verifyAccountReference(account: ReturnType<typeof record>, accountGuid: string, scope: FixtureScope, institutionGuid: string) {
+  const paths = fixturePaths(scope.userGuid, scope.memberGuid);
+  const accountSegment = `/accounts/${accountGuid}`;
+  if (account.guid !== accountGuid || (account.self !== paths.user + accountSegment && account.self !== paths.member + accountSegment)) {
+    fail('fixture_mismatch');
+  }
+  if (account.user !== undefined) verifyReference(account.user, scope.userGuid, paths.user);
+  if (account.member !== undefined) verifyMemberReference(account.member, scope, institutionGuid);
+  if (account.institution !== undefined) verifyInstitutionReference(account.institution, institutionGuid, scope.institutionCode);
+}
+
+/** Count account types observed on an existing, connected MX test fixture only. */
+export async function readMxIntegrationFixture({ transport, signal, timeoutMs = maxTimeoutMs, ...scope }: FixtureRead) {
+  if (!validFixture(scope, timeoutMs)) fail('invalid_fixture');
+  const paths = fixturePaths(scope.userGuid, scope.memberGuid);
 
   return withFeedReader({ transport, signal, timeoutMs, fail, knownError: error => error instanceof MxIntegrationReadError,
     onNotFound: () => fail('fixture_not_found') }, async read => {
-    const memberReply = record(await read(new URL(paths.member, mxIntegrationOrigin)));
-    const member = verifyReference(memberReply.member, memberGuid, paths.member);
-    if (member.user !== undefined) verifyReference(member.user, userGuid, paths.user);
-    const { guid } = record(member.institution);
-    if (!isInstitutionGuid(guid) || (expectedGuid !== undefined && guid !== expectedGuid)) fail('fixture_mismatch');
-    verifyInstitutionReference(member.institution, guid, institutionCode);
-    const { status, is_being_aggregated, error, self } = record(member.member_status);
-    if (self !== `${paths.member}/status`) fail('fixture_mismatch');
-    if (record(member.details).is_manual !== false || status !== 'CONNECTED' || is_being_aggregated !== false || error !== null) {
-      fail('fixture_not_ready');
-    }
+    const institutionGuid = await verifyMember(read, scope);
 
     const seen = new Set<string>();
     const counts = new Map<typeof accountTypes[number], number>();
@@ -221,14 +257,7 @@ export async function readMxIntegrationFixture({ userGuid, memberGuid, instituti
         if (!isResourceGuid(account.guid, 'ACT')) fail('invalid_response');
         const dedupeGuid = account.guid.toLowerCase();
         if (seen.has(dedupeGuid)) fail('invalid_response');
-        const accountSegment = `/accounts/${account.guid}`;
-        if (account.self !== paths.user + accountSegment && account.self !== paths.member + accountSegment) fail('fixture_mismatch');
-        if (account.user !== undefined) verifyReference(account.user, userGuid, paths.user);
-        if (account.member !== undefined) {
-          const linkedMember = verifyReference(account.member, memberGuid, paths.member);
-          if (linkedMember.institution !== undefined) verifyInstitutionReference(linkedMember.institution, guid, institutionCode);
-        }
-        if (account.institution !== undefined) verifyInstitutionReference(account.institution, guid, institutionCode);
+        verifyAccountReference(account, account.guid, scope, institutionGuid);
         if (record(account.details).is_manual !== false) fail('fixture_mismatch');
 
         seen.add(dedupeGuid);
@@ -242,5 +271,159 @@ export async function readMxIntegrationFixture({ userGuid, memberGuid, instituti
 
     return { result: 'observed' as const, environment: 'integration' as const, scope: 'fictional_fixture' as const,
       accounts: seen.size, accountTypes: Object.fromEntries(counts), unclassifiedAccounts, unrecognizedAccounts };
+  });
+}
+
+type TransactionWindow = { firstDate: string; throughDate: string };
+type TransactionScope = FixtureScope & TransactionWindow & { accountGuid: string };
+
+function calendarDay(value: unknown) {
+  if (typeof value !== 'string' || !/^\d{4}-\d\d-\d\d$/.test(value)) return NaN;
+  const time = Date.parse(value + 'T00:00:00Z');
+  return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === value ? time : NaN;
+}
+
+function datedWindow(firstDate: string, throughDate: string, now = Date.now()) {
+  const from = calendarDay(firstDate);
+  const lastDay = calendarDay(throughDate);
+  const until = lastDay + dayMs;
+  if (!Number.isFinite(from) || !Number.isFinite(lastDay) || firstDate < '2000-01-01' || lastDay > now || lastDay < from ||
+      until - from > maxTransactionDays * dayMs) return;
+  // MX's upper filter is at midnight; advance a day to include throughDate,
+  // then exclude any rows on that next day regardless of inclusivity.
+  return { from, until, beforeDate: new Date(until).toISOString().slice(0, 10) };
+}
+
+export function isMxIntegrationTransactionsUrl(url: URL, scope: TransactionScope) {
+  const { userGuid, memberGuid, accountGuid, firstDate, throughDate } = scope;
+  const window = datedWindow(firstDate, throughDate);
+  if (!isIntegrationUrl(url) || !isResourceGuid(userGuid, 'USR') || !isResourceGuid(memberGuid, 'MBR') ||
+      !isResourceGuid(accountGuid, 'ACT') || !window) return false;
+  const paths = fixturePaths(userGuid, memberGuid);
+  const account = `${paths.accounts}/${accountGuid}`;
+  if (url.pathname === paths.member) return !url.search;
+  if (url.pathname === account) return url.searchParams.size === 1 && url.searchParams.get('includes[]') === 'feed';
+  return url.pathname === `${account}/transactions` && url.searchParams.size === 4 && boundedPage(url) &&
+    url.searchParams.get('from_date') === firstDate && url.searchParams.get('to_date') === window.beforeDate;
+}
+
+function timestamp(value: unknown) {
+  if (typeof value !== 'string' || !/^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.test(value) ||
+      !Number.isFinite(calendarDay(value.slice(0, 10)))) return NaN;
+  return Date.parse(value);
+}
+
+const exactZero = Symbol('exact zero USD amount');
+const exactNonzero = Symbol('exact nonzero USD amount');
+
+function parseActivity(text: string): unknown {
+  // Node 22 provides the original JSON token. Do not let rounding turn a
+  // fractional cent into an eligible amount or underflow turn it into zero.
+  return JSON.parse(text, (key, value: unknown, context?: { source?: string }) => {
+    if (key !== 'amount' || typeof value !== 'number') return value;
+    const source = context?.source;
+    if (!source || source.length > 32 || !/^-?(?:0|[1-9]\d{0,12})(?:\.\d{1,2}0*)?$/.test(source)) return value;
+    return /^-?0(?:\.0+)?$/.test(source) ? exactZero : exactNonzero;
+  });
+}
+
+async function verifyCheckingAccount(read: ReadJson, scope: TransactionScope, institutionGuid: string, now: number) {
+  const paths = fixturePaths(scope.userGuid, scope.memberGuid);
+  const url = new URL(`${paths.accounts}/${scope.accountGuid}`, mxIntegrationOrigin);
+  // The v20260929 base account removed currency_code. Only the documented
+  // feed companion provides positive account-level currency evidence.
+  url.search = new URLSearchParams({ 'includes[]': 'feed' }).toString();
+  const account = record(record(await read(url)).account);
+  verifyAccountReference(account, scope.accountGuid, scope, institutionGuid);
+  const details = record(account.details);
+  const feed = record(account.feed);
+  const importedAt = timestamp(details.imported_at);
+  if (account.type !== 'CHECKING' || details.is_manual !== false || feed.currency_code !== 'USD' ||
+      (feed.account_type != null && feed.account_type !== 'CHECKING') ||
+      (details.imported_at !== null && (!Number.isFinite(importedAt) || importedAt > now))) fail('account_not_verified');
+  return details.imported_at;
+}
+
+/** Count observed postings for one fictional checking account's transaction-date window. */
+export async function readMxIntegrationTransactions({ transport, signal, timeoutMs = maxTimeoutMs, ...scope }:
+  TransactionScope & Pick<FixtureRead, 'transport' | 'signal' | 'timeoutMs'>) {
+  const now = Date.now();
+  const window = datedWindow(scope.firstDate, scope.throughDate, now);
+  if (!validFixture(scope, timeoutMs) || !isResourceGuid(scope.accountGuid, 'ACT') || !window) fail('invalid_activity');
+  const paths = fixturePaths(scope.userGuid, scope.memberGuid);
+  const accountPath = `/accounts/${scope.accountGuid}`;
+
+  return withFeedReader({ transport, signal, timeoutMs, fail, parse: parseActivity,
+    knownError: error => error instanceof MxIntegrationReadError, onNotFound: () => fail('fixture_not_found') }, async read => {
+    const institutionGuid = await verifyMember(read, scope);
+    const importedAt = await verifyCheckingAccount(read, scope, institutionGuid, now);
+    const seen = new Set<string>();
+    let total: number | undefined;
+    let pages = 1;
+    let credits = 0;
+    let debits = 0;
+    let zeroAmounts = 0;
+    let postedOutsideWindow = 0;
+    let pending = 0;
+    let unsupported = 0;
+    let endBoundaryRows = 0;
+
+    for (let page = 1; page <= pages; page++) {
+      const url = new URL(`${paths.member}${accountPath}/transactions`, mxIntegrationOrigin);
+      url.search = new URLSearchParams({ page: String(page), records_per_page: String(pageSize),
+        from_date: scope.firstDate, to_date: window.beforeDate }).toString();
+      const { transactions, pagination } = record(await read(url));
+      const bounded = pageWindow(pagination, page, total);
+      total = bounded.total;
+      pages = bounded.pages;
+      if (!Array.isArray(transactions) || transactions.length !== bounded.entries) fail('invalid_response');
+
+      for (const value of transactions) {
+        const transaction = record(value);
+        if (!isResourceGuid(transaction.guid, 'TRN')) fail('invalid_response');
+        const guid = transaction.guid.toLowerCase();
+        if (seen.has(guid)) fail('invalid_response');
+        seen.add(guid);
+        const transactionPath = `/transactions/${transaction.guid}`;
+        if (transaction.self !== paths.user + transactionPath && transaction.self !== paths.user + accountPath + transactionPath) {
+          fail('fixture_mismatch');
+        }
+        if (transaction.user !== undefined) verifyReference(transaction.user, scope.userGuid, paths.user);
+        if (transaction.member !== undefined) verifyMemberReference(transaction.member, scope, institutionGuid);
+        if (transaction.account !== undefined) {
+          const account = record(transaction.account);
+          verifyAccountReference(account, scope.accountGuid, scope, institutionGuid);
+          if (account.type != null && account.type !== 'CHECKING') fail('account_changed');
+        }
+        if (transaction.institution !== undefined) verifyInstitutionReference(transaction.institution, institutionGuid, scope.institutionCode);
+
+        const day = calendarDay(transaction.date);
+        if (day < window.from || day > window.until) fail('invalid_response');
+        if (day === window.until) { endBoundaryRows++; continue; }
+        const details = record(transaction.details);
+        if (!Number.isFinite(day) || transaction.currency_code !== 'USD' || details.is_manual !== false || details.has_been_split !== false) {
+          unsupported++;
+          continue;
+        }
+        if (transaction.status === 'PENDING') { pending++; continue; }
+        const postedAt = timestamp(details.posted_at);
+        if (transaction.status !== 'POSTED' || !Number.isFinite(postedAt) || postedAt > now ||
+            (transaction.type !== 'CREDIT' && transaction.type !== 'DEBIT' && !(transaction.type === null && transaction.amount === exactZero))) {
+          unsupported++;
+          continue;
+        }
+        if (transaction.amount === exactZero) zeroAmounts++;
+        else if (transaction.amount === exactNonzero && transaction.type === 'CREDIT') credits++;
+        else if (transaction.amount === exactNonzero && transaction.type === 'DEBIT') debits++;
+        else { unsupported++; continue; }
+        if (postedAt < window.from || postedAt >= window.until) postedOutsideWindow++;
+      }
+    }
+
+    await verifyMember(read, { ...scope, expectedGuid: institutionGuid });
+    if (await verifyCheckingAccount(read, scope, institutionGuid, now) !== importedAt) fail('account_changed');
+    return { result: 'observed' as const, environment: 'integration' as const, scope: 'fictional_checking_history' as const,
+      observedRows: seen.size, posted: credits + debits + zeroAmounts, credits, debits, zeroAmounts, pending,
+      unsupported, endBoundaryRows, postedOutsideWindow };
   });
 }
