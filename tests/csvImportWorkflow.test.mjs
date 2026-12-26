@@ -2838,6 +2838,20 @@ test('a rejected preamble never becomes a manually mappable CSV header', async (
   }
 });
 
+test('a later table after a dated row blocks the preview before any mapping or write', async () => {
+  for (const start of ['Datum,Text,Betrag\n2026-12-19,Tea,-4.50',
+    'Date,Description,Amount\n2026-12-19,Tea,-4.50',
+    'Opening balance,100.00,\nStatus,Pending,2026-12-21,1234']) {
+    const view = workflow([account], start + '\nDate,Description,Amount (EUR)\n2026-12-22,Rail,-10.00');
+    await view.show().button('Choose statement file').onPress();
+    const file = view.show();
+    assert.match(file.error?.message ?? '', /statement header on line 3.*Keep currency and pending status/);
+    assert.equal(file.columnMapping, undefined);
+    assert.equal(file.button('Preview import'), undefined);
+    assert.deepEqual(view.requests, []);
+  }
+});
+
 test('status and currency notices with unfamiliar headings stop before column mapping', async () => {
   for (const notice of ['Statement,Pending only,December', 'Account: Pending only,December,Checking', 'Account currency code,EUR,Checking']) {
     const view = workflow([account], notice + '\nDatum,Text,Betrag\n2026-12-19,Train ticket,-12.80');

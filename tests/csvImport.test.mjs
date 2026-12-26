@@ -1100,6 +1100,59 @@ test('CSV intake blocks a recognizable table after a rejected preamble instead o
   }
 });
 
+test('dated rows cannot hide a later statement header or change the currency of earlier purchases', () => {
+  for (const first of ['Datum,Text,Betrag', 'Date,Description,Amount', 'Posting Date,Merchant,Amount (USD)']) {
+    for (const delimiter of [',', ';', '\t']) {
+      const source = [
+        first,
+        '2026-12-19,Tea,-4.50',
+        '',
+        ['Date', 'Description', 'Amount (EUR)'].join(delimiter),
+        ['2026-12-20', 'Rail', '-10.00'].join(delimiter),
+      ].join('\r\n');
+      assert.throws(() => parseTransactionCsvForReview(source), /statement header on line 4.*Keep currency/);
+    }
+  }
+  const tabular = [
+    'Opening balance,100.00,,',
+    'Status,Pending,2026-12-21,1234',
+    'Date,Description,Amount,Reference',
+    '2026-12-22,Rail,-10.00,4321',
+  ];
+  assert.throws(() => parseTransactionCsvForReview(tabular.join('\n')), /statement header on line 3/);
+});
+
+test('a later section is detected beyond the recovery limit and outside a multiline purchase', () => {
+  const rows = [
+    'Datum;Text;Betrag',
+    '2026-12-19;"Train ticket',
+    'Date;Description;Amount',
+    'Zone 1";-12,80',
+    ...Array(20).fill('2026-12-20;Books;-5,40'),
+    'Date;Description;Amount (EUR)',
+    '2026-12-21;Tea;-1,80',
+  ];
+  assert.throws(() => parseTransactionCsvForReview(rows.join('\n')), /statement header on line 25/);
+});
+
+test('column labels and section notices remain visible across quoted lines and intervening activity', () => {
+  for (const header of ['Date,Description,Amount', 'Datum,Text,Betrag']) {
+    for (const notice of ['Date,Description,"Amount\n(EUR)"', 'Currency: EUR', 'Status,Pending', 'Pending transactions only']) {
+      assert.throws(() => parseTransactionCsvForReview([
+        header, '2026-12-19,Tea,-4.50', notice, '2026-12-20,Rail,-10.00',
+      ].join('\n')), /on line 3.*Keep currency and pending status/);
+    }
+  }
+  assert.throws(() => parseTransactionCsvForReview([
+    'Opening balance,100.00,,', 'Status,Pending,2026-12-21,1234',
+    'Datum,Text,Betrag,Reference', '2026-12-22,Rail,-10.00,4321',
+  ].join('\n')), /Keep currency and pending status/);
+  const table = parseTransactionCsvForReview([
+    'Date,Description,Amount', '2026-12-19,Status: Pending,-4.50', '2026-12-20,Currency: EUR,-10.00',
+  ].join('\n'));
+  assert.deepEqual(table.lines, [1, 2, 3]);
+});
+
 test('manual mapping never interprets a dated purchase or its memo as a displaced header', () => {
   const csv = parseTransactionCsvForReview([
     'Datum,Text,Betrag,Notiz,Kategorie',
