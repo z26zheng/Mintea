@@ -7,9 +7,10 @@ candidate is 0.1.0. Use the actual reviewed artifact's version at submission.
 
 ## Seller, copyright and contacts
 
-- Apple uses the enrolled organization's verified legal name as the seller
-  name. Verify the exact name before enrollment. Use **Mintea** in the App
-  name field.
+- Use **Mintea** in the App name field. Verify the legal entity before
+  enrollment. Check the seller name and the developer name shown in the
+  store preview against the verified organization before creating the
+  first listing. Keep any personal verification contact out of those fields.
 - For **Copyright**, confirm who owns the exclusive app rights and the year
   the rights were obtained. Verify the publisher’s authority to distribute
   the app and use that copyright notice separately from the seller identity.
