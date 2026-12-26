@@ -151,7 +151,7 @@ test('a Family incompatibility stops the initial deployment before the migration
     log: message => output.push(message), run,
   }), error);
   await assert.rejects(deployBackend({
-    run, check: assert.fail, wait: assert.fail, env: { GITHUB_SHA: 'a'.repeat(40) },
+    run, check: assert.fail, checkMain: assert.fail, wait: assert.fail, env: { GITHUB_SHA: 'a'.repeat(40) },
   }), error);
   assert.equal(calls.length, 8);
   assert.deepEqual(calls.slice(0, 4), calls.slice(4));

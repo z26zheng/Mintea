@@ -281,8 +281,9 @@ test('maintenance handles CORS without acknowledging an unprocessed webhook', as
   }
 });
 
-function harness({ populated = true, upgraded = false, fenced = upgraded, fail, compatible = true,
-  hook = true, postgres17 = true, activityCollation = true, agentEnvelope = false, recoveryRevision = revision } = {}) {
+function harness({ populated = true, upgraded = false, fenced = upgraded, published = upgraded, fail, compatible = true,
+  hook = true, postgres17 = true, activityCollation = true, agentEnvelope = false, recoveryRevision = revision,
+  mainMovesAfter } = {}) {
   const order = [];
   const temps = [];
   const stdout = (rows) => JSON.stringify(agentEnvelope ? { rows } : rows);
@@ -291,6 +292,10 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, fail, 
     if (capture && args.at(-1) === historyCatalogSql) return stdout([{ ...standard, ledger: populated || upgraded }]);
     if (capture && args.at(-1).includes('json_agg(version')) {
       return stdout([{ versions: upgraded ? canonicalVersions : initial }]);
+    }
+    if (capture && args.at(-1).includes('revision is not null')) {
+      order.push('check-publication');
+      return stdout([{ published }]);
     }
     if (capture && args.at(-1).includes('set revision = null')) {
       order.push('invalidate-revision');
@@ -422,8 +427,11 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, fail, 
     order.push(paused ? 'verify-pause' : 'verify-release');
     return !(fail === 'drain' && order.includes(420000)) && (paused || fail !== 'verify-release');
   };
+  const checkMain = () => {
+    if (order.includes(mainMovesAfter)) throw new Error('The deployment checkout is no longer the current main revision.');
+  };
   const deployment = { ...env, MINTEA_RECOVERY_REVISION: recoveryRevision };
-  return { order, run: () => deployBackend({ env: deployment, run, check, wait: async (ms) => { order.push(ms); } }),
+  return { order, run: () => deployBackend({ env: deployment, run, check, checkMain, wait: async (ms) => { order.push(ms); } }),
     clean: () => temps.every((dir) => !existsSync(dir)) };
 }
 
@@ -443,6 +451,23 @@ test('a merge preflights an original installation without maintenance until reco
   }
 });
 
+test('a populated unpublished deployment needs approval even after its deployment marker or bank fence exists', async () => {
+  for (const fenced of [false, true]) {
+    const options = { upgraded: true, fenced, published: false };
+    const merged = harness({ ...options, recoveryRevision: '' });
+    assert.equal(await merged.run(), false);
+    assert.deepEqual(merged.order, ['link', 'dry-run', 'check-publication']);
+
+    const approved = harness(options);
+    assert.equal(await approved.run(), true);
+    assert.equal(approved.order.includes('pause-banks'), !fenced);
+    assert.equal(approved.order.at(-1), 'confirm-revision');
+  }
+  const unclear = harness({ upgraded: true, published: null, recoveryRevision: '' });
+  await assert.rejects(unclear.run(), /Could not verify whether the populated backend has a published revision/);
+  assert.deepEqual(unclear.order, ['link', 'dry-run', 'check-publication']);
+});
+
 test('initial populated rollout verifies maintenance before and after the drain, then releases the schema and handlers', async () => {
   const rehearsal = harness();
   assert.equal(await rehearsal.run(), true);
@@ -457,6 +482,27 @@ test('initial populated rollout verifies maintenance before and after the drain,
     await routine.run();
     assert.deepEqual(routine.order, ['link', 'dry-run', 'invalidate-revision', 'db push', 'verify-schema', 'functions deploy', 'verify-release', 'confirm-revision']);
   }
+});
+
+test('a stale main checkout stops before maintenance, after the drain or before publication', async () => {
+  const preflight = ['link', 'dry-run'];
+  const drain = ['pause', 'verify-pause', 420000, 'verify-pause'];
+  const cases = [
+    ['dry-run', preflight],
+    [420000, [...preflight, ...drain]],
+    ['verify-schema', [...preflight, ...drain, 'hold', 'db push', 'verify-schema']],
+    ['verify-release', [...preflight, ...drain, 'hold', 'db push', 'verify-schema', 'functions deploy', 'verify-release']],
+  ];
+  for (const [mainMovesAfter, order] of cases) {
+    const attempt = harness({ mainMovesAfter });
+    await assert.rejects(attempt.run(), /no longer the current main revision/);
+    assert.deepEqual(attempt.order, order);
+    assert.equal(attempt.clean(), true);
+  }
+  const exchange = harness({ upgraded: true, fenced: false, mainMovesAfter: 420000 });
+  await assert.rejects(exchange.run(), /no longer the current main revision/);
+  assert.deepEqual(exchange.order, [...preflight, 'invalidate-revision', 'pause-banks', ...drain.slice(1)]);
+  assert.equal(exchange.clean(), true);
 });
 
 test('a populated upgrade from the old exchange protocol drains bank writers once and resumes safely', async () => {
@@ -2193,7 +2239,7 @@ test('promotion uses one full commit and accepts only the matching deployment re
     { VERCEL_GIT_COMMIT_SHA: 'a'.repeat(40), ...env }, { GITHUB_SHA: revision + "'" }]) {
     let started = false;
     assert.throws(() => confirmRevision(() => { started = true; }, invalid), /full Git commit/);
-    await assert.rejects(deployBackend({ env: invalid, run() { started = true; } }), /full Git commit/);
+    await assert.rejects(deployBackend({ env: invalid, checkMain: assert.fail, run() { started = true; } }), /full Git commit/);
     assert.equal(started, false);
   }
   for (const rows of [[], [{}], [{ revision: 'old' }], [{ revision }, { revision }]]) {

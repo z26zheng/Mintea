@@ -2,10 +2,11 @@
 
 Production runs the public site and the Supabase project named in
 [production-supabase.json](../scripts/production-supabase.json). A pull request
-to main runs tests and builds. On the original populated installation, a
-merge runs a read-only preflight and leaves production in place until the
-[initial upgrade](#before-the-first-upgrade) is authorized. Once the
-installation is upgraded, normal main deployments resume automatically.
+to main runs tests and builds. On a populated installation without a
+published backend revision, a merge runs preflight and leaves production in
+its current state. The owner authorizes the [upgrade or retry](#start-the-initial-upgrade)
+after checking recovery. Normal main deployments resume automatically while
+the backend records a published revision.
 Vercel’s Git build can start before GitHub Actions finishes.
 The current candidate requires contract `20261226013500` and the exact build
 revision on the schema and Edge Functions. A clean database has 259 migration
@@ -62,10 +63,13 @@ restore test. [Preflight](../scripts/check-hosted-backend.mjs)
 
 ### Start the initial upgrade
 
-The **Initial upgrade deferred** notice on main means the CLI verified the
-plan and stopped before maintenance. A successful job can have this outcome.
-Keep the scheduled backup, private export and restore evidence under operator
-control. Never put records, secrets or export links in a PR or workflow input.
+The **Initial upgrade deferred** and **Unpublished deployment deferred**
+notices mean the CLI verified the plan and this run stopped before making
+changes. An interrupted rollout may already have put workers in maintenance.
+The deployment table can exist before worker verification. With a missing or
+`NULL` revision, a populated database still requires owner approval.
+Keep the scheduled backup, private export and restore evidence under
+operator control. Never put records, secrets or export links in a PR or workflow input.
 On a free project without a managed backup, verify an encrypted operator copy
 by restoring it into an isolated environment. Check the migration ledger,
 roles, grants and access boundaries, the rows needed for recovery and any
@@ -77,8 +81,11 @@ on protected `main`. Leave **Check the hosted database** off and supply the
 current full main commit as `recovery_revision`. This records the operator’s
 decision for one revision. It does not inspect a backup. Both the original
 and rerunning actors must be the owner. A different revision fails before
-linking. The job checks the remote main tip and repeats preflight before it
-can pause the original workers. If interrupted, follow [Recovery](#recovery).
+linking. The job repeats preflight and checks the remote main tip before
+maintenance, after the drain before any write hold or migration push, and
+before deploying workers and recording their verified revision. If main
+advances during the run, review any changes already applied and follow
+[Recovery](#recovery) from the new main revision.
 
 [The Vercel Git check](../scripts/ignore-legacy-production.mjs) skips a
 production build on main when PostgREST returns the specific missing-function
@@ -1379,8 +1386,12 @@ consent. Follow the [delivery checklist](roadmap/P11-notifications.md).
 
 - **Before maintenance**, fix the failed preflight. No cutover has begun.
 - **After maintenance starts**, check which functions report the maintenance
-  header and which migrations have run. Fix the cause and rerun the main
-  deployment on the reviewed commit. A populated installation without
+  header and which migrations have run. Fix the cause and review whether the
+  verified recovery point still covers the deployment. If the populated
+  database has no published revision, the repository owner starts
+  [CI on the reviewed main commit](#start-the-initial-upgrade) with its exact
+  `recovery_revision`. This also applies after a later rollout clears its revision
+  and stops before publishing the next one. A populated installation without
   `mintea_deploy.backend` repeats the eleven-worker drain and reapplies the
   guard. An upgraded installation without the authorization fence clears
   the revision and repeats the four-worker drain. A fresh installation or

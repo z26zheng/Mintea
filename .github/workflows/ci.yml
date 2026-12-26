@@ -12,7 +12,7 @@ on:
         type: boolean
         default: false
       recovery_revision:
-        description: After a private restore test, enter the full current main SHA for the initial upgrade
+        description: After verifying recovery, enter the full current main SHA to authorize an unpublished backend rollout
         type: string
         required: false
 

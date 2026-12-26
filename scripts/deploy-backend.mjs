@@ -65,6 +65,19 @@ function cli(args, capture = false) {
   }
 }
 
+function checkCurrentMain() {
+  const stale = 'The deployment checkout is no longer the current main revision.';
+  try {
+    execFileSync('/bin/sh', ['scripts/check-current-main.sh'], {
+      encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 30_000,
+    });
+  } catch (error) {
+    throw new DeploymentError(error.stderr?.trim() === stale
+      ? stale
+      : 'Could not verify the current main revision. Check GitHub access before retrying.');
+  }
+}
+
 function deploymentErrorMessage(error) {
   if (error instanceof DeploymentError) return error.message;
   if (error instanceof SyntaxError) return 'Supabase returned invalid JSON for a linked database query. Check the CLI and project status.';
@@ -177,6 +190,18 @@ export async function checkRegions(names, expected, request = fetch) {
     }
   }
   return true;
+}
+
+function hasPublishedRevision(run) {
+  const rows = linkedQueryRows(run, `
+    select exists (
+      select from mintea_deploy.backend where singleton and revision is not null
+    ) as published
+  `);
+  if (rows.length !== 1 || typeof rows[0]?.published !== 'boolean') {
+    throw new DeploymentError('Could not verify whether the populated backend has a published revision.');
+  }
+  return rows[0].published;
 }
 
 function invalidateRevision(run) {
@@ -1137,7 +1162,7 @@ export function checkBackendTarget(run, log) {
   return { ...state, plan };
 }
 
-export async function deployBackend({ run = cli, check = checkRegions, wait = delay, env = process.env } = {}) {
+export async function deployBackend({ run = cli, check = checkRegions, wait = delay, checkMain = checkCurrentMain, env = process.env } = {}) {
   const revision = releaseRevision(env);
   if (env.MINTEA_RECOVERY_REVISION && env.MINTEA_RECOVERY_REVISION !== revision) {
     throw new DeploymentError('The recovery check must refer to this exact main revision.');
@@ -1145,18 +1170,24 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
   const expected = release + '@' + revision;
   const deploy = ['functions', 'deploy', '--project-ref', project.projectRef, '--use-api'];
   const state = checkBackendTarget(run);
-  // The first upgrade of a populated installation retires legacy APIs and
-  // archives Family history. A dry run cannot establish recoverability.
+  // A migration creates the deployment table before worker verification.
+  // Only a recorded publication permits an unattended rollout on populated data.
   const initial = state.populated && !state.upgraded;
-  if (initial && env.MINTEA_RECOVERY_REVISION !== revision) {
-    console.log('::notice title=Initial upgrade deferred::Preflight passed. Verify a private restore and run CI on the current main revision. No maintenance or deployment started.');
+  if (state.populated && env.MINTEA_RECOVERY_REVISION !== revision &&
+      (!state.upgraded || !hasPublishedRevision(run))) {
+    const title = initial ? 'Initial upgrade deferred' : 'Unpublished deployment deferred';
+    console.log(`::notice title=${title}::Preflight passed. Verify recovery and run CI with the current main revision. This run completed read-only checks.`);
     return false;
   }
   // Invalidate the public deployment before maintenance. Retrying an
   // interrupted drain pauses the same workers for a full lifetime again.
-  if (state.upgraded) invalidateRevision(run);
+  if (state.upgraded) {
+    await checkMain();
+    invalidateRevision(run);
+  }
   const exchange = state.upgraded && !state.exchange_fenced;
   if (initial || exchange) {
+    await checkMain();
     const names = initial ? legacyFunctions : bankCutoverFunctions;
     console.log(initial ? 'Pausing legacy Edge handlers for the one-time account migration.'
       : 'Pausing bank connection and removal handlers before replacing the authorization protocol.');
@@ -1166,7 +1197,10 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
     console.log('Waiting for old Edge requests to finish.');
     await wait(drainMs);
     if (!await paused()) throw new DeploymentError('A legacy Edge handler changed during the drain. This attempt did not apply any migrations.');
-    if (initial) run(['db', 'query', '--linked', '--file', 'scripts/release/hold-writes.sql']);
+    if (initial) {
+      await checkMain();
+      run(['db', 'query', '--linked', '--file', 'scripts/release/hold-writes.sql']);
+    }
   }
   // The first worker drain takes several minutes. Refuse to apply a different
   // plan than the one that passed the dry run, including on a partial retry.
@@ -1174,6 +1208,7 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
   if (current.legacy !== state.plan.legacy || current.count !== state.plan.count) {
     throw new DeploymentError('The migration history changed after the dry run. Recheck the deployment.');
   }
+  await checkMain();
   pushMigrations(run, current, false);
   const applied = checkMigrationHistory(run);
   if (!applied.complete || applied.legacy !== current.legacy) {
@@ -1249,8 +1284,10 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
   if (schema[0].receipt_upload_guard !== true) {
     throw new DeploymentError('Could not verify the receipt upload reservation and retirement. Keep the current workers in place.');
   }
+  await checkMain();
   deployWorkers(run, deploy, expected);
   await waitForRelease(() => check(clientFunctions, expected), 9, wait);
+  await checkMain();
   confirmRevision(run, env);
   console.log('Verified the deployed Mintea client endpoints.');
   return true;
