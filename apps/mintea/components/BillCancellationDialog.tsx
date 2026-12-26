@@ -32,7 +32,7 @@ export function CancellationChannelInstructions({ channel }: { channel: Cancella
 
 export function BillCancellationDialog({
   bill, today, visible, busy, stale, error, confirmedDate, recordedDate, checkedAgainst, showSummary = true, recovery, request,
-  onGetHelp, onClose, onReload, onRecord, onCheckStatus, onReviewAgain, onReviewFinalCharge, finalChargeStatus, finalChargeDuplicate,
+  onGetHelp, onClose, onReload, onRecord, onCheckStatus, onReviewAgain, onReviewFinalCharge, onRefreshBills, finalChargeStatus, finalChargeDuplicate,
 }: {
   bill: VisibleBill;
   today: string;
@@ -53,7 +53,8 @@ export function BillCancellationDialog({
   onCheckStatus?: (() => void) | undefined;
   onReviewAgain?: (() => void) | undefined;
   onReviewFinalCharge?: (() => void) | undefined;
-  finalChargeStatus?: 'checking' | 'failed' | 'missing' | undefined;
+  onRefreshBills?: (() => void) | undefined;
+  finalChargeStatus?: 'checking' | 'failed' | 'missing' | 'unavailable' | undefined;
   finalChargeDuplicate?: boolean | undefined;
 }) {
   const { colors } = useTheme();
@@ -73,6 +74,7 @@ export function BillCancellationDialog({
   const canRecord = valid && confirmed && !stale && !busy;
   const checking = recovery === 'checking';
   const checkingFinalCharge = finalChargeStatus === 'checking';
+  const finalChargeUnavailable = finalChargeStatus === 'unavailable';
   const finalChargeAction = checkingFinalCharge ? 'Checking final charge…' : finalChargeStatus === 'failed' ? 'Retry final charge check'
     : finalChargeDuplicate ? 'Find saved final charge' : 'Review final charge';
 
@@ -98,16 +100,20 @@ export function BillCancellationDialog({
             <Text className={detail}>You entered {formatFullDate(checkedAgainst)}. Check the date on the schedule against the provider’s confirmation.</Text>
           ) : null}
           {error ? <ErrorNotice message={error} /> : null}
-          {finalChargeDuplicate ? <Text accessibilityLiveRegion="polite" aria-live="polite" className={detail}>
-            A final charge was already saved for this cancellation.
+          {finalChargeDuplicate && !finalChargeUnavailable ? <Text accessibilityLiveRegion="polite" aria-live="polite" className={detail}>
+            This bill couldn’t be saved. Check whether a final charge was recorded.
           </Text> : null}
           {checkingFinalCharge ? <Text accessibilityLiveRegion="polite" aria-live="polite" className={detail}>Looking for a saved final charge…</Text> : null}
           {finalChargeStatus === 'failed' ? <ErrorNotice message="Could not check for a saved final charge. Try again." /> : null}
+          {finalChargeUnavailable ? <ErrorNotice message="The cancellation or its linked account could not be verified. Refresh Bills and reopen the current cancellation." /> : null}
           {finalChargeStatus === 'missing' ? <Text accessibilityLiveRegion="polite" aria-live="polite" className={detail}>
-            The saved final charge is no longer available. You can review a new charge.
+            No saved final charge was found for this cancellation. You can review a new charge.
           </Text> : null}
           <View className={actionRow}>
-            {onReviewFinalCharge ? (
+            {finalChargeUnavailable && onRefreshBills ? (
+              <Button label="Refresh Bills" className={actionWidth} disabled={busy} onPress={onRefreshBills} />
+            ) : null}
+            {onReviewFinalCharge && !finalChargeUnavailable ? (
               <Button label={finalChargeAction} className={actionWidth} loading={checkingFinalCharge} disabled={busy} onPress={onReviewFinalCharge} />
             ) : null}
             <Button label="Done" className={actionWidth} variant="secondary" disabled={busy} onPress={onClose} />

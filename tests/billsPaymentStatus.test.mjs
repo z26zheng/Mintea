@@ -2777,6 +2777,49 @@ test('a late final charge lookup cannot open a bill after dismissal, a reader sw
   }
 });
 
+test('a rejected cancellation review offers a fresh Bills read instead of retrying the obsolete review', async () => {
+  for (const code of ['40001', '42501']) {
+    const { ui, cancellation } = recordedCancellationWorkspace();
+    let checks = 0;
+    ui.result.checkFinalCharge = async () => {
+      checks++;
+      throw Object.assign(new Error('Could not check the final charge.'), { code });
+    };
+    await cancellation().onReviewFinalCharge();
+    assert.equal(cancellation().finalChargeStatus, 'unavailable');
+    assert.equal(cancellation().onReviewFinalCharge, undefined);
+    assert.equal(ui.render().find('BillEditor'), undefined);
+    assert.equal(ui.retries, 0);
+    cancellation().onRefreshBills();
+    assert.equal(cancellation(), undefined);
+    assert.equal(ui.retries, 1);
+    assert.equal(checks, 1);
+  }
+});
+
+test('a final charge found on another device waits for confirmation in tracking before opening its editor', async () => {
+  const { ui, subscription, saved, cancellation } = recordedCancellationWorkspace();
+  ui.data.bills = [subscription];
+  ui.data.tracked = [subscription];
+  ui.result.checkFinalCharge = async () => saved;
+  ui.result.refetchTracking = () => { ui.result.isRefreshing = true; };
+  await cancellation().onReviewFinalCharge();
+  assert.equal(ui.render().find('BillEditor'), undefined);
+  assert.match(ui.render().text, /Checking the saved final charge in Bills/);
+
+  ui.result.isRefreshing = false;
+  const waiting = ui.render();
+  assert.match(waiting.find('ErrorNotice').message, /Refresh to open the current schedule/);
+  waiting.find('ErrorNotice').onRetry();
+  assert.equal(ui.retries, 1);
+
+  ui.data.bills.push({ id: saved.id, plan: saved });
+  const editor = ui.render().find('BillEditor');
+  assert.equal(editor.title, 'Edit saved final charge');
+  assert.equal(editor.initial.name, saved.name);
+  assert.equal(editor.stale, false);
+});
+
 test('a definitive duplicate returns to the cancellation and lets the reader open the saved bill', async () => {
   const storage = billDevice();
   const { ui, saved, cancellation } = recordedCancellationWorkspace({ storage });
@@ -2784,7 +2827,7 @@ test('a definitive duplicate returns to the cancellation and lets the reader ope
   ui.result.change = () => {
     writes++;
     assert.equal(storage.values.size, 1);
-    throw Object.assign(new Error('Already saved on another device'), { code: '23505' });
+    throw Object.assign(new Error('Already saved on another device'), { code: 'final-charge-conflict' });
   };
   await cancellation().onReviewFinalCharge();
   const draft = ui.render().find('BillEditor');
@@ -2799,6 +2842,51 @@ test('a definitive duplicate returns to the cancellation and lets the reader ope
   assert.equal(existing.initial.amount_cents, saved.amount_cents);
   assert.equal(existing.creationCheck, undefined);
   assert.equal(writes, 1);
+});
+
+test('a general duplicate bill error keeps the reviewed charge draft and retires only its failed write', async () => {
+  const storage = billDevice();
+  const { ui, cancellation } = recordedCancellationWorkspace({ storage });
+  const attempts = [];
+  ui.result.change = ({ creationId, input }) => {
+    attempts.push(creationId);
+    if (input.amount_cents === 700) throw Object.assign(new Error('Matching manual bill'), { code: '23505' });
+  };
+  await cancellation().onReviewFinalCharge();
+  const preview = ui.render();
+  const draft = preview.find('BillEditor');
+  const input = { ...draft.initial, anchor_date: '2027-01-25', amount_cents: 700 };
+  draft.onSave(input);
+  await new Promise(setImmediate);
+  const blocked = ui.render();
+  assert.equal(blocked.key('BillEditor'), preview.key('BillEditor'));
+  assert.match(blocked.find('BillEditor').error, /Check Manage or update this draft/);
+  assert.equal(blocked.find('BillEditor').creationCheck, undefined);
+  assert.equal(cancellation().finalChargeDuplicate, undefined);
+  assert.equal(storage.values.size, 0);
+
+  blocked.find('BillEditor').onSave({ ...input, amount_cents: 800 });
+  await new Promise(setImmediate);
+  assert.equal(attempts.length, 2);
+  assert.notEqual(attempts[1], attempts[0]);
+});
+
+test('the charge transport distinguishes the linked conflict and preserves a stale read code without exposing its details', async () => {
+  const source = new URL('../packages/core/src/db/recurring.ts', import.meta.url);
+  const { outputText } = ts.transpileModule(readFileSync(source, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } });
+  const api = {};
+  new Function('require', 'exports', outputText)(() => ({}), api);
+  const scope = { householdId: 'home', userId: 'reader' };
+  const review = { billId: 'phone', cancellationDate: '2027-01-15', revision: 'revision' };
+  const client = (code, message) => ({ rpc: () => Promise.resolve({ error: { code, message } }) });
+  const input = { ...plan, anchor_date: '2027-01-25' };
+
+  await assert.rejects(api.saveReviewedFinalBillCharge(client('23505', 'A final charge already exists for this cancellation. Find it in Manage.'),
+    scope, review, input, 'request'), { code: 'final-charge-conflict' });
+  await assert.rejects(api.saveReviewedFinalBillCharge(client('23505', 'duplicate key value violates unique constraint'),
+    scope, review, input, 'request'), { code: '23505' });
+  await assert.rejects(api.readReviewedFinalBillCharge(client('40001', 'Sensitive server detail'), scope, review),
+    { code: '40001', message: 'Could not check the final charge. Refresh Bills and try again.' });
 });
 
 test('an unconfirmed final charge save still checks the original request before recovery', async () => {

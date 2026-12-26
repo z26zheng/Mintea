@@ -186,8 +186,14 @@ test('a narrow recorded cancellation can retry or dismiss a final charge lookup'
     assert.match(failed('ErrorNotice').message, /Could not check for a saved final charge/);
     failed('Button', 'Retry final charge check').onPress();
     const duplicate = ui.dialog({ ...props, finalChargeDuplicate: true });
-    assert.match(duplicate.text, /final charge was already saved/);
+    assert.match(duplicate.text, /Check whether a final charge was recorded/);
     duplicate('Button', 'Find saved final charge').onPress();
+    let refreshed = 0;
+    const unavailable = ui.dialog({ ...props, finalChargeStatus: 'unavailable', onRefreshBills: () => refreshed++ });
+    assert.match(unavailable('ErrorNotice').message, /Refresh Bills and reopen the current cancellation/);
+    assert.equal(unavailable('Button', 'Review final charge'), undefined);
+    unavailable('Button', 'Refresh Bills').onPress();
+    assert.equal(refreshed, 1);
     assert.equal(reviews, 2);
     assert.equal(closed, 1);
   }

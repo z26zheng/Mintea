@@ -525,7 +525,8 @@ export async function readReviewedFinalBillCharge(
     p_plan_revision: reviewed.revision, p_cancellation_date: reviewed.cancellationDate,
   });
   const { data, error } = await (signal ? request.abortSignal(signal) : request);
-  if (error || signal?.aborted) throw new Error(unavailable);
+  if (signal?.aborted) throw new Error(unavailable);
+  if (error) throw Object.assign(new Error(unavailable), { code: error.code });
   return data;
 }
 
@@ -546,7 +547,9 @@ export async function saveReviewedFinalBillCharge(
   const { data, error } = await (signal ? request.abortSignal(signal) : request);
   if (error?.code === '40001') throw new Error('The cancellation or final charge changed. Check the latest schedule.');
   if (error?.code === '23505') {
-    throw Object.assign(new Error('A matching bill already exists. Check the saved schedules in Manage.'), { code: error.code });
+    const code = error.message === 'A final charge already exists for this cancellation. Find it in Manage.'
+      ? 'final-charge-conflict' : error.code;
+    throw Object.assign(new Error('A matching bill already exists. Check the saved schedules in Manage.'), { code });
   }
   if (error || data !== requestId) throw new Error('Could not confirm the final charge. Check the latest schedule before trying again.');
 }
