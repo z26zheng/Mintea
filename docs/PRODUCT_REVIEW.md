@@ -58,7 +58,18 @@ day and the latest day. The Overview shortcut for a December 29 bill
 moved focus to that date in the agenda. A failed sign-in link offered
 sign-in and an expired recovery link reached the reset form.
 
-The development build passed 32 PostgreSQL and PostgREST ledger checks and
+The candidate at `20261226113000` passed 33 local PostgreSQL and PostgREST
+ledger checks and six account-deletion checks. The clean database applied
+267 migrations. A separate cluster restored the encrypted 22-record Family
+fixture and upgraded it to 270 records. When two clients saved the same
+SimpleFIN posting to different accounts, only one save succeeded. The
+original request recovered the result after a lost response. A later
+preview skipped the same posting after edits and deletion, and held
+changed bank details for manual review. A concurrent sharing change
+invalidated the original destination. These tests used synthetic bank data.
+[Import checks](RELEASE.md#simplefin-operator-checks)
+
+The previous build passed 32 PostgreSQL and PostgREST ledger checks and
 six account-deletion checks at contract `20261226102500`. A separate local
 cluster restored a fictional encrypted 22-record Family database and upgraded
 it to 269 records. The final charge
