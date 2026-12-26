@@ -17,8 +17,10 @@ correction previously projected $5 a day. The corrected estimate uses $3.
 - **Try the sample.** The web homepage lets you categorize a purchase,
   mark sample bills paid, and change a savings contribution. The full
   preview carries those choices. Web and native show the updated category
-  spending and room under the budget after a change. Reset restores the
-  fictional household and clears the choices from the URL on web. The
+  spending and room under the budget after a change. Reopen a transaction
+  and choose **Restore original category** to undo that category change
+  while keeping your other demo edits. Reset restores the fictional
+  household and clears the choices from the URL on web. The
   native sample uses a fixed calendar. Exiting discards edits and returns
   to the welcome or authentication screen you came from. In a configured
   build, **Start free** opens account setup. An offline release keeps the

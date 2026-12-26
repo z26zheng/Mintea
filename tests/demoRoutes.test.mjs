@@ -3694,6 +3694,45 @@ test('the sample report can review its unplanned purchase and return to the upda
   assert.deepEqual(screen.summaries.get('report').report, before);
 });
 
+test('web demo restores one category and returns to the activity it came from', () => {
+  const screen = webPreview('report', 320, { fontScale: 2 });
+  const restoreLabel = 'Restore original category (Uncategorized)';
+  const pressRow = (prefix) => screen.press([...screen.actions.keys()].find((label) => label?.startsWith(prefix)));
+  screen.render();
+  const before = screen.summaries.get('report').report;
+  screen.press('Review unplanned purchase');
+  assert.doesNotMatch(screen.render(), /Restore original category/);
+  screen.press('Groceries');
+  screen.render();
+  screen.press('View all activity');
+  screen.render();
+  screen.press('Field Supply, June 10, 2026, Shopping, +$26.00');
+  screen.render();
+  screen.press('Subscriptions');
+  screen.render();
+  pressRow('Cove Market, June 20, 2026, Groceries,');
+  assert.match(screen.render(), /Current category · Groceries.*Restore original category \(Uncategorized\)/);
+  assert.equal(screen.actions.get(restoreLabel).variant, 'secondary');
+  screen.press(restoreLabel);
+  const restored = screen.render();
+  assert.match(restored, /<h1>June activity<\/h1>.*aria-live="polite">Cove Market restored to its original category, Uncategorized\. \$868\.32 left in planned categories\./);
+  assert.equal(restored.match(/restored to its original category/g).length, 1);
+  assert.ok(screen.actions.has('Field Supply, June 10, 2026, Subscriptions, +$26.00'));
+  pressRow('Cove Market, June 20, 2026, Uncategorized,');
+  assert.doesNotMatch(screen.render(), /Restore original category/);
+  screen.press('Back to June activity');
+  screen.render();
+  pressRow('Northstar Studio, June 18, 2026, Paycheck,');
+  assert.match(screen.render(), /This paycheck counts toward June income/);
+  assert.doesNotMatch(screen.render(), /Restore original category/);
+  assert.equal(screen.actions.has('Groceries'), false);
+  screen.press('Back to June activity');
+  screen.render();
+  screen.press('Back to June cash flow');
+  assert.match(screen.render(), /Groceries\$343\.16.*Subscriptions\$15\.01 net credit.*Uncategorized\$86\.42/);
+  assert.deepEqual(screen.summaries.get('report').report, before);
+});
+
 test('web overview describes the scheduled sample bills and acknowledges when all are paid', () => {
   const screen = webPreview('overview');
   const overview = screen.render();

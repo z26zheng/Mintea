@@ -12,10 +12,12 @@ export function sampleLimitProjection(spentCents: number, plannedCents: number) 
   return `${formatMoney(Math.abs(remainingCents))} ${remainingCents < 0 ? 'over the new limit' : 'left with the new limit'}`;
 }
 
-export function sampleCategoryNotice(name: string, category: string, plans: ReturnType<typeof sampleSpending>) {
-  const { spentCents, plannedCents } = plans.find((plan) => plan.category === category)!;
+export function sampleCategoryNotice(name: string, category: string, plans: ReturnType<typeof sampleSpending>, restored = false) {
+  const plan = plans.find((plan) => plan.category === category);
   const { remainingCents } = budgetTotal(plans);
   const balance = remainingCents < 0 ? `${formatMoney(-remainingCents)} over planned limits`
     : `${formatMoney(remainingCents)} left in planned categories`;
-  return `${name} categorized as ${category}. ${sampleSpentAgainstLimit(spentCents, plannedCents)} in ${category}. ${balance}.`;
+  const change = restored ? `${name} restored to its original category, ${category}.` : `${name} categorized as ${category}.`;
+  const categoryBalance = plan ? ` ${sampleSpentAgainstLimit(plan.spentCents, plan.plannedCents)} in ${category}.` : '';
+  return `${change}${categoryBalance} ${balance}.`;
 }

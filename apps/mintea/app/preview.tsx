@@ -15,7 +15,7 @@ import { isSupabaseConfigured } from '../lib/supabase';
 import { useTheme } from '../lib/theme';
 import { inlineEscape } from '../lib/useInlineFocus';
 import {
-  createSampleEdits, sampleAccounts, sampleBills, sampleBillSummary, sampleCashFlow, sampleDate, sampleGoal, sampleHistory,
+  changeSampleCategory, createSampleEdits, sampleAccounts, sampleBills, sampleBillSummary, sampleCashFlow, sampleDate, sampleGoal, sampleHistory,
   sampleLimits, sampleRows, sampleSpending, sampleStart, sampleStoryEdits, sampleSummary, toggleSampleBill,
   type SampleEdits,
 } from '../lib/sample';
@@ -271,9 +271,10 @@ function Preview({ signedIn, authPending = false }: { signedIn: boolean; authPen
   const showAccountActions = isSupabaseConfigured && !authPending;
   const showAccountSetup = showAccountActions && !signedIn;
   const categorize = (category: string) => {
-    const updated = { ...assignments, [row.id]: category };
-    updateSample((current) => ({ ...current, assignments: { ...current.assignments, [row.id]: category } }));
-    returnTo(previous, sampleCategoryNotice(row.name, category, sampleSpending(sampleRows(updated), limits)));
+    const updated = changeSampleCategory(assignments, row, category);
+    if (updated === assignments) return;
+    updateSample((current) => ({ ...current, assignments: changeSampleCategory(current.assignments, row, category) }));
+    returnTo(previous, sampleCategoryNotice(row.name, category, sampleSpending(sampleRows(updated), limits), category === row.originalCategory));
   };
   const primaryExit = (
     <Pressable accessibilityRole={isSupabaseConfigured ? 'link' : 'button'}
@@ -436,6 +437,10 @@ function Preview({ signedIn, authPending = false }: { signedIn: boolean; authPen
                 <Text className="text-center text-sm text-ink-500 dark:text-ink-400">{formatFullDate(row.date)} · {row.account}</Text>
                 <Text className="text-center text-sm font-medium text-ink-700 dark:text-ink-300">Current category · {row.category}</Text>
               </View>
+              {row.category !== row.originalCategory ? (
+                <Button label={`Restore original category (${row.originalCategory})`} variant="secondary" className="self-start"
+                  onPress={() => categorize(row.originalCategory)} />
+              ) : null}
               <Text className="text-base leading-6 text-ink-700 dark:text-ink-300">
                 {row.category === 'Paycheck' ? 'This paycheck counts toward June income.' : 'Each option shows its June spending if you choose it.'}
               </Text>
