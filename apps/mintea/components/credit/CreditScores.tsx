@@ -1,6 +1,6 @@
 import { Link } from 'expo-router';
 import { useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { Pressable, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { Platform, Pressable, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import {
   creditBureaus, creditHistories, creditModels, creditScoreAgeDays, formatFullDate, recheckScoreChange, scoreIssue, type CreditBureau, type CreditJournal,
   type CreditModel, type ScoreChange, type ScoreEntry, type ScoreInput, type ScoreRecheck,
@@ -185,7 +185,10 @@ function ScoreHero({ history, today, open, disabled }: { history: History | unde
           {width / Math.max(1, fontScale) >= 550 ? <ReportIllustration /> : null}
         </View>
       )}
-      <View className="mt-4 flex-row flex-wrap items-center gap-x-3 gap-y-1">
+      <View className="mt-4 flex-row flex-wrap items-center gap-x-3 gap-y-2">
+        {Platform.OS !== 'web' ? <Text className="w-full text-sm leading-5 text-mint-100">
+          Have the score, bureau, model and date ready. Switching apps clears unsaved score entries.
+        </Text> : null}
         <Pressable accessibilityRole="button" accessibilityLabel="Add a score" accessibilityState={{ disabled }} onPress={open} disabled={disabled}
           className="min-h-[48px] max-w-full flex-row items-center justify-center gap-2 rounded-full bg-mint-200 px-5 py-2.5 hover:bg-mint-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white disabled:opacity-60">
           <DecorativeIcon name="add" color="#0C2E24" size={19} />

@@ -32,7 +32,9 @@ appear only when the server confirms access.
 
 **Add a score** starts with an empty date, bureau and model. Use the date on
 the source, even when you received it later. Choose **Today** only for a score
-dated today. Editing an entry keeps its existing source and date.
+dated today. Editing an entry keeps its existing source and date. On iOS and
+Android, gather the score, bureau, model and date first. Switching apps
+clears unsaved score entries.
 
 ## Private score history and review dates
 

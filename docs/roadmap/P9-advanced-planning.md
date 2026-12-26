@@ -228,7 +228,8 @@ closing cash. A same-day bill can clear before the deposit arrives.
   deposit. Income and spending share a chart scale, with signed credits
   and reversals labeled. Budget separates posted spending, reserves, and
   room left. Upcoming bills shows the next three charges and the full
-  30-day total by currency. **See all** opens that window in Bills.
+  30-day total by currency. **See all** opens that window in Bills. Choosing a
+  charge opens its date and brings the agenda into view.
   See [Bills & subscriptions](P4-recurring-bills.md#bills--subscriptions)
   and [Budget](P3-budgeting.md).
 - **Return to the opener.** Add transaction, Weekly review, and the

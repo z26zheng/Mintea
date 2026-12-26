@@ -30,7 +30,7 @@ function findProps(element, matches) {
   return findProps(element.props.children, matches) ?? findProps(element.props.footer, matches);
 }
 
-function workspace(journal = initial, continuity = {}) {
+function workspace(journal = initial, continuity = {}, platform = 'web') {
   const states = [];
   const refs = [];
   const layoutDependencies = [];
@@ -59,7 +59,8 @@ function workspace(journal = initial, continuity = {}) {
       },
     },
     'react/jsx-runtime': { jsx: node, jsxs: node },
-    'react-native': { View: 'View', Text: 'Text', Pressable: 'Pressable', useWindowDimensions: () => ({ width: 390, fontScale: 1 }) },
+    'react-native': { View: 'View', Text: 'Text', Pressable: 'Pressable', Platform: { OS: platform },
+      useWindowDimensions: () => ({ width: 390, fontScale: 1 }) },
     '@mintea/core': { ...journalDomain, formatFullDate: (value) => value },
     'expo-router': { Link: 'Link' },
     '../../lib/routeModal': { useRememberRouteModal: () => assert.fail('Only the Help control should register a route') },
@@ -740,7 +741,7 @@ async function creditRoute({ platform = 'ios', timezone, initialRead } = {}) {
       cleanup();
     },
   });
-  const device = { appState: 'active', get nativeResumeGeneration() { return reader.resume; },
+  const device = { get appState() { return reader.appState; }, get nativeResumeGeneration() { return reader.resume; },
     getSnapshot: () => ({ appState: reader.appState, locked: reader.locked, nativeResumeGeneration: reader.resume }) };
   let stateIndex;
   let refIndex;
@@ -1167,6 +1168,32 @@ test('a skew retry cannot replace a journal read under a newer check of the same
   t.mock.timers.tick(300_000);
   assert.deepEqual(route.reads, ['reader', 'reader', 'reader', 'reader']);
   assert.deepEqual(route.writes, []);
+});
+
+test('native score entry explains app switching and clears unsaved fields while away', async () => {
+  const notice = 'Have the score, bureau, model and date ready. Switching apps clears unsaved score entries.';
+  assert.equal(workspace().query('Text', notice), undefined);
+  for (const platform of ['ios', 'android']) {
+    const screen = await creditRoute({ platform });
+    const scores = workspace(screen.scores().journal, { rememberDraft: screen.scores().rememberDraft }, platform);
+    assert.ok(scores.query('Text', notice));
+    assert.equal(scores.query('Field', 'Credit score'), undefined);
+    await scores.press('Pressable', 'Add a score');
+    scores.query('Field', 'Credit score').onChangeText('735');
+    assert.equal(scores.query('Field', 'Credit score').value, '735');
+
+    screen.reader.appState = 'background';
+    assert.equal(screen.render(), null);
+    screen.reader.appState = 'active';
+    screen.reader.resume++;
+    await screen.refresh();
+    assert.equal(screen.scores().restored, undefined);
+    const reopened = workspace(screen.scores().journal, {}, platform);
+    await reopened.press('Pressable', 'Add a score');
+    assert.equal(reopened.query('Field', 'Credit score').value, '');
+    assert.deepEqual(screen.writes, []);
+    screen.close();
+  }
 });
 
 test('a brief web tab switch restores only manual fields after a fresh journal read', async () => {
