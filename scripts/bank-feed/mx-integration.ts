@@ -12,6 +12,7 @@ const statuses = ['OPERATIONAL', 'MAINTENANCE', 'DEGRADED', 'UNAVAILABLE'] as co
 const messages = {
   invalid_request: 'Check the reviewed institution name and optional institution GUID.',
   access_denied: 'MX Integration did not grant access to the institution catalog.',
+  not_found: 'MX Integration returned 404. Check the Integration credentials and the project’s catalog access. MX may return 404 for an authentication failure.',
   rate_limited: 'MX Integration asked to slow down.',
   unavailable: 'Could not finish the MX Integration catalog read.',
   invalid_response: 'The MX Integration catalog response could not be verified.',
@@ -54,7 +55,7 @@ function catalogName(name: string) {
 function institution(value: unknown) {
   const { guid, code, name, iso_country_code, self, status, products: reportedProducts } = record(value);
   if (!isInstitutionGuid(guid) || self !== `/institutions/${guid}` || iso_country_code !== 'US' ||
-      typeof name !== 'string' || !name.trim() || name.length > 256 || /[\p{Cc}\p{Cf}\p{Cs}]/u.test(name) ||
+      (name !== null && (typeof name !== 'string' || !name.trim() || name.length > 256 || /[\p{Cc}\p{Cf}\p{Cs}]/u.test(name))) ||
       (code !== null && (typeof code !== 'string' || !code.length || code.length > 128)) ||
       !statuses.some((candidate) => candidate === status) || !Array.isArray(reportedProducts) || reportedProducts.length > 25 ||
       reportedProducts.some((product) => typeof product !== 'string' || !/^[a-z][a-z0-9_]{0,47}$/.test(product)) ||
@@ -72,11 +73,13 @@ export async function readMxIntegrationCoverage({ name, expectedGuid, transport,
       !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > maxTimeoutMs) fail('invalid_request');
   const needle = catalogName(name);
 
-  return withFeedReader({ transport, signal, timeoutMs, fail, knownError: error => error instanceof MxIntegrationReadError }, async read => {
+  return withFeedReader({ transport, signal, timeoutMs, fail, knownError: error => error instanceof MxIntegrationReadError,
+    onNotFound: () => fail('not_found') }, async read => {
     const seen = new Set<string>();
     const exact: ReturnType<typeof institution>[] = [];
     let total: number | undefined;
     let pages = 1;
+    let unnamedEntries = 0;
 
     for (let page = 1; page <= pages; page++) {
       const url = new URL('/institutions', mxIntegrationOrigin);
@@ -94,14 +97,16 @@ export async function readMxIntegrationCoverage({ name, expectedGuid, transport,
 
       for (const value of institutions) {
         const item = institution(value);
-        const foundName = catalogName(item.name);
-        if (seen.has(item.guid) || !foundName.includes(needle)) fail('invalid_response');
+        if (seen.has(item.guid)) fail('invalid_response');
         seen.add(item.guid);
+        if (item.name === null) { unnamedEntries++; continue; }
+        const foundName = catalogName(item.name);
+        if (!foundName.includes(needle)) fail('invalid_response');
         if (foundName === needle) exact.push(item);
       }
     }
 
-    const summary = { environment: 'integration' as const, matchedEntries: seen.size, exactMatches: exact.length,
+    const summary = { environment: 'integration' as const, matchedEntries: seen.size - unnamedEntries, exactMatches: exact.length, unnamedEntries,
       accountTypeCoverage: 'not_reported' as const };
     const selected = expectedGuid === undefined ? exact.length === 1 ? exact[0] : undefined
       : exact.find((item) => item.guid === expectedGuid);
@@ -109,7 +114,9 @@ export async function readMxIntegrationCoverage({ name, expectedGuid, transport,
 
     const { institution: value } = record(await read(new URL(selected.self, mxIntegrationOrigin)));
     const detail = institution(value);
-    if (detail.guid !== selected.guid || detail.code !== selected.code || detail.name !== selected.name) fail('invalid_response');
+    if (detail.guid !== selected.guid || detail.code !== selected.code || detail.name === null || detail.name !== selected.name) {
+      fail('invalid_response');
+    }
     const { is_hidden, is_disabled_by_client, supports_oauth } = record(record(value).details);
     if (typeof is_hidden !== 'boolean' || typeof is_disabled_by_client !== 'boolean' || typeof supports_oauth !== 'boolean') {
       fail('invalid_response');

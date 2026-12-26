@@ -44,7 +44,7 @@ test('opted-in operator check uses only the documented Integration catalog reque
   assert.deepEqual(Object.fromEntries(requests[0].searchParams), { name, iso_country_code: 'US', include_blocked_institutions: 'true',
     page: '1', records_per_page: '25' });
   assert.equal(requests[1].href, origin + record.self);
-  assert.deepEqual(result, { result: 'observed', environment: 'integration', matchedEntries: 1, exactMatches: 1,
+  assert.deepEqual(result, { result: 'observed', environment: 'integration', matchedEntries: 1, exactMatches: 1, unnamedEntries: 0,
     status: 'OPERATIONAL', products: ['account_verification', 'transactions'], unrecognizedProducts: 1,
     accountTypeCoverage: 'not_reported', hidden: false, disabledByClient: true, supportsOAuth: false });
 });
@@ -61,7 +61,7 @@ test('keeps similar names distinct, completes bounded pages and requires a revie
       : response(page([second], { current_page: 2, total_entries: 26, total_pages: 2 }), url);
   };
   const ambiguous = await readMxIntegrationCoverage({ name, transport });
-  assert.deepEqual(ambiguous, { result: 'ambiguous', environment: 'integration', matchedEntries: 26, exactMatches: 2,
+  assert.deepEqual(ambiguous, { result: 'ambiguous', environment: 'integration', matchedEntries: 26, exactMatches: 2, unnamedEntries: 0,
     accountTypeCoverage: 'not_reported' });
   assert.deepEqual(visited, ['/institutions1', '/institutions2']);
   const reviewed = await readMxIntegrationCoverage({ name, expectedGuid: second.guid, transport });
@@ -82,24 +82,61 @@ test('reports no verified match for absent or similar names without inferring a 
   assert.equal(unmatchedGuid.exactMatches, 1);
 });
 
+test('counts nullable names as nonmatches and requires an exact name even for an independently reviewed GUID', async () => {
+  const unnamed = { ...record, guid: 'INS-unnamed', self: '/institutions/INS-unnamed', code: null, name: null };
+  const visited = [];
+  const transport = async (url) => {
+    visited.push(url.pathname);
+    return url.pathname === '/institutions' ? response(page([unnamed, record]), url) : response({ institution: { ...record, details } }, url);
+  };
+  const observed = await readMxIntegrationCoverage({ name, transport });
+  assert.equal(observed.result, 'observed');
+  assert.equal(observed.matchedEntries, 1);
+  assert.equal(observed.unnamedEntries, 1);
+  assert.equal(observed.exactMatches, 1);
+  const rejected = await readMxIntegrationCoverage({ name, expectedGuid: unnamed.guid, transport });
+  assert.equal(rejected.result, 'no_verified_match');
+  assert.deepEqual(visited, ['/institutions', record.self, '/institutions']);
+
+  const nameUnavailable = await readMxIntegrationCoverage({ name, transport: async () => response(page([unnamed])) });
+  assert.equal(nameUnavailable.result, 'no_verified_match');
+  assert.equal(nameUnavailable.matchedEntries, 0);
+  assert.equal(nameUnavailable.unnamedEntries, 1);
+});
+
 test('rejects mismatched pages, regions, institution records and self links before reporting coverage', async () => {
   const invalidResults = [
     page([record], { current_page: 2 }), page([record], { per_page: 50 }), page([record], { total_entries: 2 }),
     page([record], { total_pages: 2 }), page([record, record]), page([{ ...record, iso_country_code: 'CA' }]),
     page([{ ...record, self: `https://other.example${record.self}` }]), page([{ ...record, self: '/users' }]),
-    page([{ ...record, name: 'A different institution' }]), page([{ ...record, products: ['arbitrary output'] }]),
+    page([{ ...record, name: 'A different institution' }]), page([{ ...record, name: undefined }]), page([{ ...record, products: ['arbitrary output'] }]),
   ];
-  for (const value of invalidResults) {
+  for (const value of [...invalidResults, page([{ ...record, name: null }, record])]) {
     let requests = 0;
     await assert.rejects(readMxIntegrationCoverage({ name, transport: async () => { requests++; return response(value); } }),
       { code: 'invalid_response' });
     assert.equal(requests, 1);
   }
   for (const mismatch of [{ guid: 'INS-other', self: '/institutions/INS-other' }, { code: 'wrong_code' },
-    { name: `${name} Other Division` }, { details: { ...details, supports_oauth: 'yes' } }]) {
+    { name: `${name} Other Division` }, { name: null }, { details: { ...details, supports_oauth: 'yes' } }]) {
     await assert.rejects(readMxIntegrationCoverage({ name, transport: async (url) => url.pathname === '/institutions'
       ? response(page([record]), url) : response({ institution: { ...record, details, ...mismatch } }, url) }), { code: 'invalid_response' });
   }
+});
+
+test('gives safe guidance for ambiguous MX 404 responses from the catalog or reviewed detail', async () => {
+  for (const step of ['/institutions', record.self]) {
+    const request = async (href) => {
+      const url = new URL(href);
+      if (url.pathname === step) return new Response('fictional private body', { status: 404 });
+      return response(page([record]), url);
+    };
+    await assert.rejects(summarizeMxIntegration(env, request), (error) => error.code === 'not_found' &&
+      /404/.test(error.message) && /credentials/.test(error.message) && /catalog access/.test(error.message) && !error.message.includes('fictional'));
+  }
+  const wrongOrigin = new Response('fictional private body', { status: 404 });
+  Object.defineProperty(wrongOrigin, 'url', { value: 'https://other.example/institutions' });
+  await assert.rejects(readMxIntegrationCoverage({ name, transport: async () => wrongOrigin }), { code: 'invalid_response' });
 });
 
 test('enforces the page, byte, timeout and redirect bounds without leaking response details', async () => {

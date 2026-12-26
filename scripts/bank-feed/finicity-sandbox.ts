@@ -29,6 +29,12 @@ export class FinicityReadError extends Error {
     this.code = code;
   }
 }
+
+export function finicityReadErrorCode(error: unknown): ErrorCode {
+  const code = error instanceof FinicityReadError ? error.code : undefined;
+  return typeof code === 'string' && Object.hasOwn(messages, code) ? code : 'unavailable';
+}
+
 function fail(code: ErrorCode): never { throw new FinicityReadError(code); }
 
 type Review = {
@@ -122,6 +128,7 @@ export async function readFinicitySandboxTransactions(options: Options) {
     const postings: Posting[] = [];
     const seen = new Set<number>();
     let shadows = 0;
+    let zeroAmounts = 0;
     let outsideWindow = 0;
     let previous = to;
     let expected: number | undefined;
@@ -149,9 +156,10 @@ export async function readFinicitySandboxTransactions(options: Options) {
         if (entry.status === 'shadow') { shadows++; continue; }
         if (entry.status !== 'active' || !integer(entry.postedDate) || entry.postedDate > Date.now() / 1000 ||
             typeof entry.description !== 'string' || entry.description.length > 512 || /[\p{Cc}\p{Cs}]/u.test(entry.description) ||
-            typeof entry.amount !== 'number' || !Number.isSafeInteger(entry.amount) || !entry.amount) fail('invalid_response');
+            typeof entry.amount !== 'number' || !Number.isSafeInteger(entry.amount)) fail('invalid_response');
         const description = maskFeedDescription(entry.description);
         if (!description) fail('invalid_response');
+        if (entry.amount === 0) { zeroAmounts++; continue; }
         // Filtering by the posting day a second time would lose a purchase
         // made in February but settled in March from both monthly reads.
         if (entry.postedDate < from || entry.postedDate > to) outsideWindow++;
@@ -162,7 +170,7 @@ export async function readFinicitySandboxTransactions(options: Options) {
         const after = await accountVersion(read, request);
         if (after.refreshed !== version.refreshed || after.start !== version.start || after.end !== version.end) fail('account_changed');
         return { coverage: 'observed' as const, externalAccountId: accountId, currency: 'USD' as const,
-          transactionStart: firstDate, transactionThrough: throughDate, postings, shadows, outsideWindow };
+          transactionStart: firstDate, transactionThrough: throughDate, postings, shadows, zeroAmounts, outsideWindow };
       }
     }
     return fail('incomplete');

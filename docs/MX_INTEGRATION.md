@@ -25,7 +25,10 @@ The script uses HTTPS on `int-api.mx.com` with `Accept-Version: v20260929`. Its 
 - `observed` means the detail response matched the selected Integration catalog record. Its `products` describe features such as transaction aggregation, transaction history, statements, verification, and investments.
 - `ambiguous` means several MX records share the exact name. Compare their GUIDs in an approved institution catalog before selecting one.
 - `no_verified_match` means the check found no exact match for the supplied name and optional GUID in the Integration results. MX Integration has a narrower catalog than Production, and MX excludes unregistered OAuth institutions from institution responses. Treat an absent entry as missing evidence for production coverage.
+- `unnamedEntries` counts results that MX returned with a null name. They count toward catalog pagination, while `matchedEntries` counts rows whose names match the search. Confirming a match requires the exact name in both the list and detail responses.
 - `accountTypeCoverage: "not_reported"` applies to every result. The institution schema defines products and operational metadata. MX documents account types on account objects associated with a user or member. Confirming institution-specific checking, savings, card, or other type coverage requires MX to provide an approved institution-to-account-type mapping or an authorized fictional test fixture with representative accounts.
+
+If MX returns HTTP 404, verify the Integration credentials and the project’s catalog access. MX can return 404 for authentication failures as well as missing resources. [Authentication and IP allowlisting](https://docs.mx.com/api-reference/platform-api/v20260929/overview/authentication-and-security)
 
 ## MX references
 
