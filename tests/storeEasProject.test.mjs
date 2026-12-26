@@ -143,6 +143,33 @@ test('only store builds with Android push off block the SDK notification permiss
   assert.equal(blocked.includes(permission), false);
 });
 
+test('Android manifest keeps camera hardware optional without changing permissions or unrelated features', async () => {
+  const withAndroidBundle = require('./plugins/withAndroidBundle.cjs');
+  const config = withAndroidBundle({});
+  const names = ['android.hardware.camera', 'android.hardware.camera.autofocus', 'android.hardware.camera.any'];
+  const declaration = (name, required) => ({ $: { 'android:name': name, 'android:required': required } });
+  const unrelated = declaration('android.hardware.usb.host', 'true');
+  const permissions = [{ $: { 'android:name': 'android.permission.CAMERA' } }];
+  const expectedPermissions = structuredClone(permissions);
+  const evaluate = (manifest) => config.mods.android.manifest({ ...config, modRequest: {}, modResults: { manifest } });
+  const expected = names.map((name) => ({ $: { 'android:name': name, 'android:required': 'false', 'tools:node': 'replace' } }));
+
+  const empty = (await evaluate({ $: {} })).modResults.manifest;
+  assert.deepEqual(empty['uses-feature'], expected);
+  assert.equal(empty['uses-permission'], undefined);
+
+  const existing = {
+    $: { 'xmlns:android': 'http://schemas.android.com/apk/res/android' },
+    'uses-feature': [declaration(names[0], 'true'), declaration(names[0], 'false'), declaration(names[1], 'true'), unrelated],
+    'uses-permission': permissions,
+  };
+  const result = (await evaluate(existing)).modResults.manifest;
+  assert.equal(result.$['xmlns:tools'], 'http://schemas.android.com/tools');
+  assert.deepEqual(result['uses-feature'], [unrelated, ...expected]);
+  assert.deepEqual(result['uses-permission'], expectedPermissions);
+  assert.deepEqual((await evaluate(result)).modResults.manifest['uses-feature'], [unrelated, ...expected]);
+});
+
 test('Android store push requires a readable Firebase file with the Mintea package and matching project', async (t) => {
   const directory = mkdtempSync(join(tmpdir(), 'mintea-firebase-test-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));

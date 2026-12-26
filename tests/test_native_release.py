@@ -10,13 +10,20 @@ script = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts" / "c
 check_release = script["check_android_release"]
 
 
-def manifest(extra="", flags="", camera=True, network=True, backup="false"):
+OPTIONAL_CAMERA = "".join(
+    f'<uses-feature android:name="android.hardware.camera{suffix}" android:required="false"/>'
+    for suffix in ("", ".autofocus", ".any")
+)
+
+
+def manifest(extra="", flags="", camera=True, network=True, backup="false", features=OPTIONAL_CAMERA):
     capture = '<uses-permission android:name="android.permission.CAMERA"/>' if camera else ""
     connectivity = '<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>' if network else ""
     return StringIO(
-        '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.mintea.app">'
+        '<manifest xmlns:android="http://schemas.android.com/apk/res/android" '
+        'xmlns:tools="http://schemas.android.com/tools" package="com.mintea.app">'
         f'<application android:allowBackup="{backup}" {flags}/>'
-        f'{capture}{connectivity}{extra}</manifest>'
+        f'{capture}{connectivity}{features}{extra}</manifest>'
     )
 
 
@@ -114,6 +121,41 @@ class TestNativeDisplayNames(unittest.TestCase):
 
 
 class TestAndroidRelease(unittest.TestCase):
+    def test_generated_manifest_requires_explicitly_optional_camera_features(self):
+        check = script["check_android_camera_features"]
+        names = ("android.hardware.camera", "android.hardware.camera.autofocus", "android.hardware.camera.any")
+        declarations = [f'<uses-feature android:name="{name}" android:required="false" tools:node="replace"/>' for name in names]
+
+        def check_features(features):
+            check(ElementTree.parse(manifest(features="".join(features))).getroot())
+
+        check_features(declarations + ['<uses-feature android:name="android.hardware.usb.host"/>'])
+        for index, name in enumerate(names):
+            entry = declarations[index]
+            others = declarations[:index] + declarations[index + 1:]
+            with self.subTest(name=name):
+                for broken in (
+                    others,
+                    [*declarations, entry],
+                    [*others, entry.replace('required="false"', 'required="true"')],
+                    [*others, entry.replace('tools:node="replace"', '')],
+                ):
+                    with self.assertRaisesRegex(SystemExit, name):
+                        check_features(broken)
+        with self.assertRaisesRegex(SystemExit, "android.hardware.camera.front"):
+            check_features(declarations + ['<uses-feature android:name="android.hardware.camera.front"/>'])
+
+    def test_packaged_camera_support_does_not_restrict_installation(self):
+        check_release(manifest())
+        for features in (
+            "",
+            OPTIONAL_CAMERA.replace('required="false"', 'required="true"', 1),
+            OPTIONAL_CAMERA + '<uses-feature android:name="android.hardware.camera.front"/>',
+            OPTIONAL_CAMERA + '<uses-feature android:name="android.hardware.camera.any" android:required="true"/>',
+        ):
+            with self.subTest(features=features), self.assertRaisesRegex(SystemExit, "android.hardware.camera"):
+                check_release(manifest(features=features))
+
     def test_camera_and_lock_can_work_without_gallery_access(self):
         check_release(manifest('<uses-permission android:name="android.permission.DETECT_SCREEN_CAPTURE"/>'))
         with self.assertRaisesRegex(SystemExit, "receipt capture"):

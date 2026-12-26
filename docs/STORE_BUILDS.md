@@ -221,7 +221,10 @@ backup and transport settings, the AAB's 16 KiB ZIP alignment setting, and
 16 KiB ELF load segment alignment for all bundled 64-bit native libraries.
 Verify the Play-delivered build on a 16 KiB Android device. The checker
 also verifies that the exported launcher can receive Mintea's browser
-callbacks through the packaged `mintea` scheme.
+callbacks through the packaged `mintea` scheme. The merged manifest must
+allow receipt capture while keeping camera hardware and autofocus
+optional. In the Play device catalog, check that these features do not
+exclude devices that support manual entry and the system file picker.
 The iOS check validates the signed app and widget, approved team, App Store
 provisioning profiles, entitlements, versions, and permission descriptions.
 The main app must use the default `EXExpoAppSceneDelegate` application scene.
