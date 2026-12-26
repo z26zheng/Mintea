@@ -25,6 +25,7 @@ import { billScheduleStatus, type BillHistoryStatus } from './billCalendarView';
 import { Button, Money } from './ui';
 
 export type BillCancellationFocus = { action: RefObject<View | null>; row: RefObject<View | null> };
+export type EstimatePaymentFocus = { billId: string; paymentId: string; action: RefObject<View | null>; row: RefObject<View | null> };
 type BillPaymentStatus = 'expected' | 'paid' | 'skipped';
 type CalendarStatusChange = (event: BillEvent, status: BillPaymentStatus, opener: unknown) => void;
 
@@ -51,6 +52,7 @@ export type BillActions = {
   onMatch: (event: BillEvent, rejected: boolean) => void;
   onStatus: (event: BillEvent, status: BillPaymentStatus) => void;
   onOpenTransaction: (id: string) => void;
+  onOpenEstimatePayment?: (bill: VisibleBill, paymentId: string) => void;
 };
 
 export function canOpenBillSavings(bill: VisibleBill) {
@@ -202,12 +204,14 @@ function BillDetails({
   onStatus,
   onCalendarStatus,
   onOpenTransaction,
+  onOpenEstimatePayment,
   onDismiss,
   rowTrigger,
   recentlyDue,
+  estimatePaymentFocus,
 }: { bill: VisibleBill; event?: BillEvent; compact: boolean; priceReview?: SubscriptionPriceChange; onDismiss?: (event: BillEvent) => void;
   onCalendarStatus?: CalendarStatusChange | undefined;
-  rowTrigger: RefObject<View | null>; recentlyDue: boolean } & BillActions) {
+  rowTrigger: RefObject<View | null>; recentlyDue: boolean; estimatePaymentFocus?: EstimatePaymentFocus | undefined } & BillActions) {
   const { colors } = useTheme();
   const paymentActionsDisabled = isSaving || Boolean(paymentStatusPending);
   const change = bill.plan?.classification === 'subscription' ? null : bill.amountChange;
@@ -309,7 +313,11 @@ function BillDetails({
             {payments.slice(0, 4).map(({ id, date, amountCents }, index) => (
               <Pressable
                 key={id}
-                onPress={() => onOpenTransaction(id)}
+                ref={estimatePaymentFocus?.paymentId === id ? estimatePaymentFocus.action : undefined}
+                onPress={() => {
+                  if (!bill.plan && onOpenEstimatePayment) onOpenEstimatePayment(bill, id);
+                  else onOpenTransaction(id);
+                }}
                 accessibilityRole="button"
                 accessibilityLabel={`Open ${heading ? 'possible match' : 'payment'} from ${formatFullDate(date)}, ${formatMoney(amountCents, { currency: bill.currency })}`}
                 className={`min-h-11 flex-row items-center justify-between gap-2 px-3 hover:bg-ink-50 dark:hover:bg-ink-800 ${BUTTON_FOCUS} ${index ? 'border-t border-ink-100 dark:border-ink-800' : ''}`}
@@ -471,6 +479,7 @@ function BillRow({
   onDismiss,
   onCalendarStatus,
   focusRef,
+  estimatePaymentFocus,
   ...actions
 }: {
   bill: VisibleBill;
@@ -484,6 +493,7 @@ function BillRow({
   onDismiss?: (event: BillEvent) => void;
   onCalendarStatus?: CalendarStatusChange | undefined;
   focusRef?: RefObject<View | null> | undefined;
+  estimatePaymentFocus?: EstimatePaymentFocus | undefined;
 } & BillActions) {
   const { colors } = useTheme();
   const rowTrigger = useRef<View>(null);
@@ -565,7 +575,8 @@ function BillRow({
         <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={14} color={colors.textMuted} accessible={false} aria-hidden />
       </Pressable>
       {expanded ? <BillDetails bill={bill} event={event} compact={compact} priceReview={priceReview} onDismiss={onDismiss}
-        onCalendarStatus={onCalendarStatus} rowTrigger={rowTrigger} recentlyDue={recentlyDue} {...actions} /> : null}
+        onCalendarStatus={onCalendarStatus} rowTrigger={rowTrigger} recentlyDue={recentlyDue}
+        estimatePaymentFocus={estimatePaymentFocus} {...actions} /> : null}
     </View>
   );
 }
@@ -628,11 +639,15 @@ export function BillEvents({ events, today, agenda = false, hideDateHeading = fa
   );
 }
 
-export function BillScheduleRows({ bills, today, completeHistory = true, ...actions }: {
+export function BillScheduleRows({ bills, today, completeHistory = true, expansion, estimatePaymentFocus, ...actions }: {
   bills: VisibleBill[]; today?: IsoDate; completeHistory?: boolean;
+  expansion?: { id: string | null; set: (id: string | null) => void } | undefined;
+  estimatePaymentFocus?: EstimatePaymentFocus | undefined;
 } & BillActions) {
   const compact = useCompactBillRows();
-  const [expanded, setExpanded] = useState<string | null>(actions.initialPayment?.billId ?? null);
+  const [localExpanded, setLocalExpanded] = useState<string | null>(actions.initialPayment?.billId ?? null);
+  const expanded = expansion ? expansion.id : localExpanded;
+  const setExpanded = expansion?.set ?? setLocalExpanded;
   return (
     <View>
       {bills.map((bill, index) => (
@@ -644,6 +659,8 @@ export function BillScheduleRows({ bills, today, completeHistory = true, ...acti
             compact={compact}
             expanded={expanded === bill.id}
             onExpand={() => setExpanded(expanded === bill.id ? null : bill.id)}
+            focusRef={estimatePaymentFocus?.billId === bill.id ? estimatePaymentFocus.row : undefined}
+            estimatePaymentFocus={estimatePaymentFocus?.billId === bill.id ? estimatePaymentFocus : undefined}
             {...actions}
           />
         </View>

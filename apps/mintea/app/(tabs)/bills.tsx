@@ -2,7 +2,7 @@ import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 
 import { AccessibilityInfo, Platform, Pressable, RefreshControl, ScrollView, Text, View, useWindowDimensions, type TextInput, type ViewProps } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { getRandomValues, randomUUID } from 'expo-crypto';
-import { useIsFocused, useLocalSearchParams, useRouter, type Href } from 'expo-router';
+import { useIsFocused, useLocalSearchParams, useNavigation, useRouter, type Href } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   BILL_IGNORED_PAYMENT_LIMIT,
@@ -57,6 +57,7 @@ import {
   canOpenBillSavings,
   type BillActions,
   type BillCancellationFocus,
+  type EstimatePaymentFocus,
 } from '../../components/RecurringBills';
 import { BillDateInput } from '../../components/BillDateInput';
 import { BillPaymentDialog } from '../../components/BillPaymentDialog';
@@ -197,9 +198,14 @@ function EmptyMessage({ children }: Pick<ViewProps, 'children'>) {
   return <Text className="border-t border-ink-100 px-4 py-5 text-sm leading-5 text-ink-600 dark:border-ink-800 dark:text-ink-400">{children}</Text>;
 }
 
+type EstimatePaymentReturn = EstimatePaymentFocus & {
+  scope: string; sessionScope: object; phase: 'opening' | 'away' | 'returning';
+};
+
 export default function Bills() {
-  const { isCurrentSession } = useAuth();
+  const { isCurrentSession, sessionScope } = useAuth();
   const router = useRouter();
+  const navigation = useNavigation();
   const openRouteModal = useRouteModal();
   const focused = useIsFocused();
   const { fromOverview, billDay, billPlanId, billNominalDate, billAlert, forecastDay, forecastBillId, fromStatement } = useLocalSearchParams<{
@@ -244,11 +250,14 @@ export default function Bills() {
   const cancellationGuideTrigger = useRef<View>(null);
   const negotiationGuideTrigger = useRef<View>(null);
   const nativeGuideReturn = useRef<{ scope: string; kind: 'cancel' | 'negotiate'; departed: boolean } | null>(null);
-  const nativeCancellationReturn = useRef<{ scope: string; target: BillCancellationFocus } | null>(null);
+  const nativeCancellationReturn = useRef<{ scope: string; target: BillCancellationFocus; estimate: boolean } | null>(null);
   const savedNotice = useRef<Text>(null);
   const checkPaymentButton = useRef<View>(null);
   const agendaHeading = useRef<Text>(null);
   const subscriptionsHeading = useRef<Text>(null);
+  const estimateListTrigger = useRef<View>(null);
+  const estimatePaymentReturn = useRef<EstimatePaymentReturn | null>(null);
+  const [estimateExpansion, setEstimateExpansion] = useState<{ id: string; scope: string; sessionScope: object } | null>(null);
   const lastCancellationEntry = useRef<SubscriptionVisit | null>(null);
   const cancelEntryFocus = useRef<(() => void) | null>(null);
   const upcomingHeading = useRef<Text>(null);
@@ -356,7 +365,7 @@ export default function Bills() {
   const dialogFallback = useMemo(() => ({
     get current() {
       return cancellationFocus?.action.current ?? cancellationFocus?.row.current
-        ?? (rootDialog?.kind === 'cancel-estimate' ? subscriptionsHeading.current : null)
+        ?? (rootDialog?.kind === 'cancel-estimate' ? estimateListTrigger.current ?? subscriptionsHeading.current : null)
         ?? (rootDialog?.kind === 'assisted-history' ? requestsTrigger.current : addTrigger.current);
     },
   }), [cancellationFocus, rootDialog?.kind]);
@@ -368,10 +377,16 @@ export default function Bills() {
   const completeHistory = recurring.historyStatus === 'ready';
   const review = completeHistory ? recurring.reviewData : undefined;
   const overdueEstimates = completeHistory ? data?.overdueEstimates ?? [] : [];
-  const subscriptionEstimates = mode === 'subscriptions' && focused && completeHistory && recurring.subscriptionSavingsReady && !recurring.isError && data
-    ? [...data.suggestions, ...overdueEstimates] : undefined;
+  const subscriptionEstimates = useMemo(() => mode === 'subscriptions' && focused && completeHistory &&
+    recurring.subscriptionSavingsReady && !recurring.isError && data ? [...data.suggestions, ...data.overdueEstimates] : undefined,
+  [completeHistory, data, focused, mode, recurring.isError, recurring.subscriptionSavingsReady]);
   const estimateGuideCandidates = useRef<VisibleBill[] | undefined>(undefined);
   estimateGuideCandidates.current = dialog ? undefined : subscriptionEstimates;
+  const expandedEstimateId = estimateExpansion?.scope === reviewScope && estimateExpansion.sessionScope === sessionScope &&
+    subscriptionEstimates?.some(({ id }) => id === estimateExpansion.id) ? estimateExpansion.id : null;
+  const pendingEstimate = estimatePaymentReturn.current;
+  const estimatePaymentFocus = pendingEstimate?.scope === reviewScope && pendingEstimate.sessionScope === sessionScope
+    ? pendingEstimate : undefined;
   const reviewedAnnual = annualReviews?.scope === reviewScope ? annualReviews.keys : undefined;
   const reviewedPrices = priceReviews?.scope === reviewScope ? priceReviews.keys : undefined;
   const subscriptionAgenda = useMemo(() => data && (mode === 'upcoming' || mode === 'subscriptions')
@@ -463,6 +478,9 @@ export default function Bills() {
     setFeedback((previous) => typeof previous === 'string' || previous?.target.scope === reviewScope ? previous : null);
   }, [reviewScope]);
   useEffect(() => {
+    setEstimateExpansion((previous) => previous?.scope === reviewScope && previous.sessionScope === sessionScope ? previous : null);
+  }, [reviewScope, sessionScope]);
+  useEffect(() => {
     if (!staleCalendarReview) return;
     setCalendarPayment(null);
     setMonthChoice(null);
@@ -476,7 +494,7 @@ export default function Bills() {
   useEffect(() => {
     if (!focused || Platform.OS === 'web') return;
     if (cancellationFocus) {
-      nativeCancellationReturn.current = { scope: reviewScope, target: cancellationFocus };
+      nativeCancellationReturn.current = { scope: reviewScope, target: cancellationFocus, estimate: rootDialog?.kind === 'cancel-estimate' };
       return;
     }
     const pending = nativeCancellationReturn.current;
@@ -484,11 +502,12 @@ export default function Bills() {
     nativeCancellationReturn.current = null;
     if (pending.scope !== reviewScope) return;
     const frame = requestAnimationFrame(() => {
-      const control = pending.target.action.current ?? pending.target.row.current ?? subscriptionsHeading.current ?? addTrigger.current;
+      const control = pending.target.action.current ?? pending.target.row.current ??
+        (pending.estimate ? estimateListTrigger.current : null) ?? subscriptionsHeading.current ?? addTrigger.current;
       if (control) AccessibilityInfo.sendAccessibilityEvent(control, 'focus');
     });
     return () => cancelAnimationFrame(frame);
-  }, [focused, dialog, cancellationFocus, reviewScope]);
+  }, [focused, dialog, cancellationFocus, reviewScope, rootDialog?.kind]);
   useEffect(() => {
     const pending = nativeGuideReturn.current;
     if (!pending) return;
@@ -504,6 +523,66 @@ export default function Bills() {
     });
     return () => cancelAnimationFrame(frame);
   }, [focused, fromOverview, reviewScope]);
+  useLayoutEffect(() => navigation.addListener('blur', () => {
+    const pending = estimatePaymentReturn.current;
+    if (!pending) return;
+    if (pending.phase === 'returning') estimatePaymentReturn.current = null;
+    else pending.phase = 'away';
+  }), [navigation]);
+  useLayoutEffect(() => {
+    const pending = estimatePaymentReturn.current;
+    if (!pending) return;
+    const cancel = () => {
+      if (estimatePaymentReturn.current === pending) estimatePaymentReturn.current = null;
+    };
+    if (pending.scope !== reviewScope || pending.sessionScope !== sessionScope || mode !== 'subscriptions' || dialog ||
+        fromOverview !== undefined || !isCurrentSession()) { cancel(); return; }
+    if (!focused || !navigation.isFocused()) {
+      if (pending.phase === 'returning') cancel();
+      else pending.phase = 'away';
+      return;
+    }
+    if (pending.phase === 'opening') return;
+    pending.phase = 'returning';
+
+    const doc = Platform.OS === 'web' ? document : null;
+    const interrupts = ['keydown', 'pointerdown', 'wheel', 'focusin', 'visibilitychange'] as const;
+    for (const event of interrupts) doc?.addEventListener(event, cancel, true);
+    let disposed = false;
+    const target = () => pending.action.current ?? pending.row.current ?? estimateListTrigger.current ??
+      subscriptionsHeading.current ?? billsHeading.current;
+    const current = () => !disposed && estimatePaymentReturn.current === pending && navigation.isFocused() && isCurrentSession();
+    let frame: number | undefined;
+    let attempts = 0;
+    function restore() {
+      if (!current()) return;
+      const control = target();
+      if (doc) {
+        const result = focusReturnedControl({ opener: control, fallback: () => null }, doc);
+        if (result === 'wait' && ++attempts < 12) frame = requestAnimationFrame(restore);
+        else cancel();
+        return;
+      }
+      if (!control) { cancel(); return; }
+      const arrive = (y?: number) => {
+        if (!current() || target() !== control) return;
+        cancel();
+        if (y !== undefined) scroll.current?.scrollTo({ y: Math.max(0, y - 12), animated: false });
+        AccessibilityInfo.sendAccessibilityEvent(control, 'focus');
+      };
+      if (scrollContent.current) control.measureLayout(scrollContent.current, (_x, y) => arrive(y), () => arrive());
+      else arrive();
+    }
+    if (subscriptionEstimates || (recurring.historyStatus !== 'checking' && !recurring.isRefreshing)) {
+      frame = requestAnimationFrame(restore);
+    }
+    return () => {
+      disposed = true;
+      if (frame !== undefined) cancelAnimationFrame(frame);
+      for (const event of interrupts) doc?.removeEventListener(event, cancel, true);
+    };
+  }, [dialog, focused, fromOverview, isCurrentSession, mode, navigation, recurring.historyStatus, recurring.isRefreshing,
+    reviewScope, sessionScope, subscriptionEstimates]);
   useEffect(() => {
     if (!alertRequest && !(mode === 'calendar' && agendaEntry?.scope === reviewScope)) {
       scroll.current?.scrollTo({ y: 0, animated: false });
@@ -1080,6 +1159,16 @@ export default function Bills() {
     if (recurring.isSaving || billReader.current !== reviewScope || !isCurrentSession()) return;
     const current = currentSubscriptionEstimate(bill, estimateGuideCandidates.current);
     if (current) openDialog({ kind: 'cancel-estimate', bill: current, focus });
+  }
+
+  function openEstimatePayment(bill: VisibleBill, paymentId: string) {
+    if (recurring.isSaving || billReader.current !== reviewScope || !isCurrentSession()) return;
+    const current = currentSubscriptionEstimate(bill, estimateGuideCandidates.current);
+    if (!current?.payments.some(({ id }) => id === paymentId)) return;
+    setEstimateExpansion({ id: current.id, scope: reviewScope, sessionScope });
+    estimatePaymentReturn.current = { scope: reviewScope, sessionScope, billId: current.id, paymentId, phase: 'opening',
+      action: { current: null }, row: { current: null } };
+    router.push({ pathname: '/transaction/[id]', params: { id: paymentId } });
   }
 
   function closeDialog() {
@@ -1661,11 +1750,13 @@ export default function Bills() {
       <ScrollView
         ref={scroll}
         onTouchStart={Platform.OS === 'web' ? undefined : () => {
+          estimatePaymentReturn.current = null;
           calendarStatusFocus.current?.cancel();
           cancelEntryFocus.current?.();
           alertArrival.current?.cancel();
         }}
         onScrollBeginDrag={Platform.OS === 'web' ? undefined : () => {
+          estimatePaymentReturn.current = null;
           cancelEntryFocus.current?.();
           alertArrival.current?.cancel();
         }}
@@ -1813,7 +1904,13 @@ export default function Bills() {
                     setFeedback('Annual renewal reviewed for this session.');
                   }}
                   estimates={subscriptionEstimates ? {
-                    bills: subscriptionEstimates, actions, onCancelEstimate: openEstimateCancellation,
+                    bills: subscriptionEstimates, actions: { ...actions, onOpenEstimatePayment: openEstimatePayment },
+                    listTrigger: estimateListTrigger, paymentFocus: estimatePaymentFocus,
+                    expansion: { id: expandedEstimateId, set: (id) => {
+                      estimatePaymentReturn.current = null;
+                      setEstimateExpansion(id ? { id, scope: reviewScope, sessionScope } : null);
+                    } },
+                    onCancelEstimate: openEstimateCancellation,
                     onTrackSubscription: (bill) => openDialog(estimateDialog(bill, 'subscription')),
                   } : undefined}
                   onExplore={() => { setGroup('tracked'); setMode('manage'); }}

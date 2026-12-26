@@ -111,6 +111,7 @@ function workspace({ historyStatus = 'checking', bills = [], events = [], initia
   let effects;
   let focused = initialFocus;
   let currentSession = true;
+  let sessionScope = {};
   let retries = 0;
   let followUpRefreshes = 0;
   const trackingRefreshes = [];
@@ -146,7 +147,14 @@ function workspace({ historyStatus = 'checking', bills = [], events = [], initia
   const searchParams = {};
   const destinations = [];
   const guideOpens = [];
-  const router = { setParams(values) { Object.assign(searchParams, values); }, navigate(href) { destinations.push(href); } };
+  const router = { setParams(values) { Object.assign(searchParams, values); }, navigate(href) { destinations.push(href); },
+    push(href) { destinations.push(href); } };
+  const blurListeners = new Set();
+  const navigation = { isFocused: () => focused, addListener(event, listener) {
+    assert.equal(event, 'blur');
+    blurListeners.add(listener);
+    return () => blurListeners.delete(listener);
+  } };
   const frames = new Map();
   let frameId = 0;
   let creationId = 0;
@@ -185,12 +193,13 @@ function workspace({ historyStatus = 'checking', bills = [], events = [], initia
       Platform: { OS: platform }, useWindowDimensions: () => ({ fontScale }) },
     '@expo/vector-icons/Ionicons': { default: 'Ionicons' },
     'expo-crypto': random ?? { randomUUID: () => `b1111111-0000-4000-8000-${String(++creationId).padStart(12, '0')}` },
-    'expo-router': { useIsFocused: () => focused, useLocalSearchParams: () => searchParams, useRouter: () => router },
+    'expo-router': { useIsFocused: () => focused, useNavigation: () => navigation,
+      useLocalSearchParams: () => searchParams, useRouter: () => router },
     'react-native-safe-area-context': elements('SafeAreaView'),
     '@mintea/core': { ...dates, ...recurringBills, isCardStatementPlan: () => false, upcomingBillReminderEvents,
       canCompareBill: (plan) => plan?.state === 'tracked' && plan.cadence !== 'once',
       billCalendarFile: () => 'BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n' },
-    '../../lib/auth': { useAuth: () => ({ isCurrentSession: () => currentSession }) },
+    '../../lib/auth': { useAuth: () => ({ isCurrentSession: () => currentSession, sessionScope }) },
     '../../lib/breakpoints': { useBreakpoint: () => ({ width }) },
     '../../lib/billAlertHandoff': billAlertHandoff,
     '../../lib/billCreationStore': billCreationStore,
@@ -248,10 +257,15 @@ function workspace({ historyStatus = 'checking', bills = [], events = [], initia
     guideOpens,
     searchParams,
     flushFrames() { for (const callback of frames.values()) callback(); frames.clear(); },
-    focus(value) { focused = value; },
+    focus(value) {
+      const departed = focused && !value;
+      focused = value;
+      if (departed) for (const listener of blurListeners) listener();
+    },
     unmount() { for (const slot of slots) slot?.cleanup?.(); },
     endSession() { currentSession = false; },
     resumeSession() { currentSession = true; },
+    replaceSession() { sessionScope = {}; },
     get retries() { return retries; },
     get followUpRefreshes() { return followUpRefreshes; },
     render() {
@@ -781,6 +795,76 @@ test('the cancellation shortcut finds a recently due estimate and keeps its guid
   ui.endSession();
   current.find('SubscriptionReview').estimates.onCancelEstimate(late, focus);
   assert.equal(ui.render().find('BillCancellationDialog'), undefined);
+});
+
+function estimatePaymentVisit(platform) {
+  const ui = workspace({ platform, historyStatus: 'ready' });
+  const payment = { id: 'last-charge', date: '2026-11-20', amountCents: 1299 };
+  const estimate = { id: 'estimate', name: 'Fictional Streaming', nextDate: '2026-12-20', accountId: 'checking',
+    currency: 'USD', cadence: 'monthly', estimatedAmountCents: 1299, payments: [payment] };
+  ui.data.accounts = [{ id: 'checking', name: 'Checking' }];
+  ui.data.overdueEstimates = [estimate];
+  ui.result.subscriptionSavingsReady = true;
+  ui.searchParams.fromOverview = 'cancel';
+  ui.render();
+  ui.flushFrames();
+  const estimates = ui.render().find('SubscriptionReview').estimates;
+  estimates.expansion.set(estimate.id);
+  estimates.actions.onOpenEstimatePayment(estimate, payment.id);
+  assert.deepEqual(ui.destinations, [{ pathname: '/transaction/[id]', params: { id: payment.id } }]);
+  ui.focus(false);
+  assert.equal(ui.render().find('SubscriptionReview').estimates, undefined);
+  ui.result.historyStatus = 'checking';
+  ui.focus(true);
+  ui.render();
+  ui.flushFrames();
+  assert.deepEqual(ui.focusEvents, []);
+  return { ui, estimate, payment };
+}
+
+test('returning from an estimate payment preserves expansion and restores focus after fresh history loads', () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const { ui, estimate, payment } = estimatePaymentVisit(platform);
+    ui.result.historyStatus = 'ready';
+    const restored = ui.render().find('SubscriptionReview').estimates;
+    assert.equal(restored.expansion.id, estimate.id, platform);
+    assert.equal(restored.paymentFocus.paymentId, payment.id, platform);
+    const replacement = ui.control();
+    restored.paymentFocus.action.current = replacement;
+    ui.flushFrames();
+    assert.deepEqual(ui.focusEvents, [[replacement, 'focus']], platform);
+  }
+});
+
+test('returning from an estimate payment respects a newer action or a different sign-in', () => {
+  for (const [platform, interrupt] of [
+    ['web', (ui) => ui.browserEvent('keydown', ui.control())],
+    ['web', (ui) => ui.setActive(ui.control())],
+    ['ios', (ui) => ui.render().find('ScrollView').onTouchStart()],
+    ['android', (ui) => ui.replaceSession()],
+  ]) {
+    const { ui } = estimatePaymentVisit(platform);
+    interrupt(ui);
+    ui.result.historyStatus = 'ready';
+    const restored = ui.render().find('SubscriptionReview').estimates;
+    restored.listTrigger.current = ui.control();
+    assert.equal(restored.paymentFocus, undefined);
+    if (platform === 'android') assert.equal(restored.expansion.id, null);
+    ui.flushFrames();
+    assert.deepEqual(ui.focusEvents, [], platform);
+  }
+});
+
+test('a disappeared estimate falls back to the repeating payment list on return', () => {
+  const { ui, estimate } = estimatePaymentVisit('ios');
+  ui.data.overdueEstimates = [{ ...estimate, id: 'different-estimate' }];
+  ui.result.historyStatus = 'ready';
+  const restored = ui.render().find('SubscriptionReview').estimates;
+  const list = ui.control();
+  restored.listTrigger.current = list;
+  assert.equal(restored.expansion.id, null);
+  ui.flushFrames();
+  assert.deepEqual(ui.focusEvents, [[list, 'focus']]);
 });
 
 test('standalone bill guides open public Help with an empty or unavailable workspace and restore the opener', () => {

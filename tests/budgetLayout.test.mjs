@@ -3016,6 +3016,11 @@ test('opening repeating payments allows transaction inspection, cancellation gui
   view.render({ ...props, onTrackSubscription: undefined });
   assert.ok(view.buttons.has('Hide estimate'));
   assert.ok(view.buttons.has('Track bill'));
+  view.render({ ...props, expansion: { id: bill.id, set: (id) => actions.push(['expand', id]) },
+    onOpenEstimatePayment: (estimate, paymentId) => actions.push(['estimate-payment', estimate.id, paymentId]) });
+  [...view.buttons].find(([label]) => label?.startsWith('Open payment'))[1].onPress();
+  [...view.buttons].find(([label]) => label?.startsWith('Books,'))[1].onPress();
+  assert.deepEqual(actions.slice(-2), [['estimate-payment', bill.id, 'latest'], ['expand', null]]);
 });
 
 test('the first paid date sets the estimate and renewal review is opt-in on new subscriptions only', () => {
