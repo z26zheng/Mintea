@@ -13,6 +13,47 @@ The baseline passed both workspace typechecks and 297 tests. A local staging ins
 Unless stated otherwise, these results came from synthetic fixtures in a local
 development environment. Hosted release checks remain separate.
 
+### Switching accounts and recovering a budget
+
+In a 320-pixel browser, saving the first monthly cap during an outage in
+the spending query hid the cap and showed a technical error. After the
+fix, the saved $1,750 limit remained visible at 320, 390 and 667 pixels.
+Reopening the editor showed $1,750.00. Closing it returned keyboard
+focus to **Edit monthly cap**. Spending stayed unavailable until retry.
+
+The public walkthrough reduced the budget amount from $868.32 to
+$781.90 and bills from $1,935.98 to $1,920.99. Undo restored each
+starting value. At 390 pixels and twice the usual text size, the
+recovery and confirmation links stayed separate. Opening recovery
+focused the heading.
+
+On a phone, Overview now spells out **Add transaction** instead of
+**Add**. In Chrome at 320 and 390 pixels, it remained readable at
+default and doubled text size. More kept **Profile & sign out**,
+**Alerts** and Search above Bills and Plan. Signing out in a narrow
+window cleared the previous reader at all three widths. The second
+reader could sign in and out independently.
+
+In Weekly review, expanding the bill list focused the first newly
+visible bill. On the month picker, Left Arrow moved from December
+to November without changing the selected month. In Settings, the
+tag color changed from Slate through Mint to Blue, and closing the
+editor restored focus to Tags.
+
+### Statement files and credit Help
+
+Before the fix, a file with a $500 transfer and a $25 purchase offered
+both for import. The importer now lists explicit OFX, QFX and QBO
+transfers under **Skipped**. The focused checks cover files containing
+only transfers, a mix of credits and debits, and switching between
+manual, owned and shared linked destinations. The duplicate review
+leaves the bank posting visible.
+
+Searching for the exact Help title **Where can I get a free U.S. credit
+report?** previously returned no result. That title and **Get a free US
+credit report** now find the report guide first. These checks concern
+navigation to a public resource. They do not pull a report or a score.
+
 ### First-account and bill review
 
 In Chrome at 320 pixels, two checked consent boxes and a selected charge

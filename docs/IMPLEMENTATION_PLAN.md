@@ -193,12 +193,16 @@ The [ledger review](../supabase/migrations/20261226160000_serialize_simplefin_le
 waits for edits to existing transactions before comparing an approved import.
 It checks the session and preview expiration again after the wait.
 
-The release gate requires schema contract `20261226193000` with the matching
-Edge revision. Expect 275 migrations on a clean database or 278 records after
+The release gate requires schema contract `20261226212000` with the matching
+Edge revision. Expect 276 migrations on a clean database or 279 records after
 [upgrading the Family preview](RELEASE.md#family-preview-history).
 The [category suggestion check](../supabase/migrations/20261226193000_review_private_purchase_suggestions.sql)
 rechecks the private account and the exact purchases behind the suggested
 category before saving the edit.
+The [checking and savings review](../supabase/migrations/20261226212000_review_late_depository_credits.sql)
+compares a single posted bank credit with an earlier nonbank entry on
+the same account. It withholds ambiguous pairs. The owner must review
+the evidence before hiding an extra copy.
 
 The service-only [balance receipt](../supabase/migrations/20261225084000_record_plaid_balance_refresh_coverage.sql)
 counts the eligible accounts and saved balances in the same transaction.

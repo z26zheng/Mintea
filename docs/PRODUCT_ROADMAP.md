@@ -121,8 +121,14 @@ on the device. It keeps credits and debits separate. The picker stays off
 in ordinary builds pending signed device checks. Automatic Wallet sync
 and a second live bank feed remain open.
 
-**Do I have to connect a bank?** You can use **Skip for now** at the
-top of the setup card on a phone. **Show account setup** stays above
+**What if a deposit appears twice?** First compare the transactions in
+Activity. If the bank posted a second copy, the account owner can use
+[Review overlaps](roadmap/P8-connectivity.md#review-late-bank-postings) to
+compare eligible entries and hide the extra one. Undo restores it.
+
+**Do I have to connect a bank?** Choose **Skip for now** in account
+setup. On phones with larger text, look below the setup card.
+**Show account setup** stays above
 Budget so you can come back. Manual balances and file imports remain available. With a linked
 account and no activity, Home offers **Import transactions**. Check the
 last sync before importing the same dates. When the only account was
@@ -470,7 +476,7 @@ before importing again.
 The [Teller rehearsal](roadmap/P8-connectivity.md) now separates preview,
 confirmation and read-only recovery. It uses fictional responses.
 
-The release contains 275 migrations plus three earlier records on a Family
+The release contains 276 migrations plus three earlier records on a Family
 preview installation. In an earlier rehearsal, a local database restored an encrypted
 22-record Family fixture and upgraded it to 272 records. The local checks
 passed 35 ledger and six account-deletion scenarios. Both preview and

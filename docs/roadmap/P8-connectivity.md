@@ -768,6 +768,10 @@ categories and possible matches again before approving a new import.
 
 ### Review late bank postings
 
+Refresh a linked account before importing a statement. Mintea flags the
+risk of a later bank posting when you choose a linked destination. Check
+Activity after the next sync even if the review finds no matches.
+
 If a bank posts an entry after you import a file, open **Import
 transactions → Review transaction overlaps** and select **Review
 overlaps**. Choose an account you own and a date range of up to 93
@@ -789,6 +793,14 @@ leaves linked transfers, pending transactions and split entries alone.
 Two plausible matches can prevent a suggestion even when one lies
 outside the chosen dates.
 
+For linked checking and savings accounts, Mintea can flag a deposit
+or refund when the file entry and bank posting have the same amount,
+currency and specific original description. The dates must match, or the
+bank must report an authorization date equal to the other entry’s date
+within seven days of posting. A generic label such as **ACH DEPOSIT**,
+a transfer, a payment or a competing posting can rule out a match.
+The review leaves the ledger unchanged until the owner confirms a hide.
+
 Compare the source, dates and details before choosing an extra entry to hide.
 A bank posting stays visible. The hidden entry keeps its edits and
 attachments and can be restored from Activity → Hidden. Undo is also
@@ -797,9 +809,10 @@ entries, the candidate pair and who can see the account at confirmation.
 If sharing or Family membership changes, review the entries again.
 Both Hide and Undo check who can see the account. Apply migrations
 `20261221026000`, `20261221026010` and `20261221038010` for debit review.
-Apply the [credit extension](../../supabase/migrations/20261226000500_review_late_card_credits.sql)
-in migration order before testing refunds and payments. Older versions
-keep their original purchase-only review.
+Apply the [card review](../../supabase/migrations/20261226000500_review_late_card_credits.sql)
+and [checking and savings review](../../supabase/migrations/20261226212000_review_late_depository_credits.sql)
+in migration order before testing credits. Installed clients that use
+the purchase-only review keep their original behavior.
 
 A local database test found a December 3 authorization from a December 18–21
 posting review. Hiding and undoing the extra entry preserved the bank posting
