@@ -1,4 +1,4 @@
-import { isCashFlowDate, type SavingsGoal } from '../domain/planning';
+import { isCashFlowDate, RECENT_SAVINGS_CONTRIBUTION_MS, type SavingsGoal } from '../domain/planning';
 import type { SavingsAccountFunding, SavingsFundingChoice } from '../domain/savingsFunding';
 import type { SavingsContributionActivityRow, SavingsContributionCadence, SavingsContributionRow, SavingsGoalRow, SavingsTransferCandidateRow } from '../types/database';
 import type { MinteaClient } from './client';
@@ -303,6 +303,30 @@ export async function fetchSavingsContributions(
 }
 
 export class SavingsContributionReviewChanged extends Error {}
+
+/** Read one active amount match and the reviewed goal revision in one database snapshot. */
+export async function findRecentSavingsContribution(
+  client: MinteaClient,
+  scope: GoalEditorScope & Pick<SyncedSavingsGoal, 'id' | 'revision'>,
+  amountCents: number,
+  signal: RequestSignal,
+): Promise<Pick<SavingsContributionRow, 'id' | 'created_at'> | null> {
+  const cutoff = Date.now() - RECENT_SAVINGS_CONTRIBUTION_MS;
+  const result = await client.rpc('find_recent_savings_contribution', {
+    p_reader_id: scope.userId, p_household_id: scope.householdId, p_goal_id: scope.id, p_revision: scope.revision,
+    p_amount_cents: amountCents, p_cutoff: new Date(cutoff).toISOString(),
+  }).abortSignal(signal).maybeSingle();
+  if (result.error?.code === '40001') {
+    throw new SavingsContributionReviewChanged('The goal changed while checking its recent contribution. Review the latest goal.');
+  }
+  if (!result.error && result.data === null) return null;
+  const entry = unwrap(result);
+  const createdAt = Date.parse(entry.created_at);
+  if (typeof entry.id !== 'string' || !entry.id.trim() || !Number.isFinite(createdAt) || createdAt < cutoff) {
+    throw new Error('Couldn’t verify the recent contribution.');
+  }
+  return entry;
+}
 
 /** The goal and its independently paged journal must describe the same revision. */
 export async function fetchReviewedSavingsContributions(

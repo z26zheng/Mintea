@@ -774,6 +774,69 @@ test('contribution history is cursor-paged, owner-only, and independent of priva
   });
 });
 
+test('scheduled savings matches look past old journal pages and respect revision, cutoff, reversal and owner scope', async () => {
+  await withDatabase(async (db, households) => {
+    const household = households[alice];
+    const [goal, another] = await asUser(db, alice, async () => [
+      await saveGoal(db), await saveGoal(db, { ref: 'second-goal-for-matching' }),
+    ]);
+    await db.query(`
+      insert into savings_goal_contributions (id, goal_id, request_id, amount_cents, created_at)
+      select ('00000000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid,
+        $1, 'older-contribution-' || n, 500, now() - interval '2 days'
+      from generate_series(1, 501) n
+    `, [goal.id]);
+    const matchId = 'ffffffff-ffff-4fff-8fff-fffffffffff2';
+    const boundaryId = 'ffffffff-ffff-4fff-8fff-fffffffffff8';
+    const { rows: [calendar] } = await db.query(`select now() as instant, now() - interval '1 hour' as cutoff`);
+    await db.query(`
+      insert into savings_goal_contributions (id, goal_id, request_id, amount_cents, created_at, reviewed_revision, reversed_at)
+      values
+        ('ffffffff-ffff-4fff-8fff-fffffffffff1', $1, 'equally-recent-match-one', 500, $3::timestamptz - interval '20 minutes', null, null),
+        ($4, $1, 'equally-recent-match-two', 500, $3::timestamptz - interval '20 minutes', null, null),
+        ('ffffffff-ffff-4fff-8fff-fffffffffff3', $1, 'reversed-exact-match', 500, $3::timestamptz - interval '10 minutes',
+          2, $3::timestamptz - interval '5 minutes'),
+        ('ffffffff-ffff-4fff-8fff-fffffffffff4', $1, 'wrong-amount-newest', 501, $3::timestamptz - interval '5 minutes', null, null),
+        ('ffffffff-ffff-4fff-8fff-fffffffffff5', $2, 'other-goal-later-match', 500, $3::timestamptz - interval '1 minute', null, null),
+        ('ffffffff-ffff-4fff-8fff-fffffffffff6', $1, 'older-different-amount', 700, $3::timestamptz - interval '25 hours', null, null),
+        ('ffffffff-ffff-4fff-8fff-fffffffffff7', $1, 'future-contribution-entry', 500, $3::timestamptz + interval '30 minutes', null, null),
+        ($5, $1, 'exact-contribution-boundary', 800, $6, null, null)
+    `, [goal.id, another.id, calendar.instant, matchId, boundaryId, calendar.cutoff]);
+
+    async function find({ reader = alice, home = household, revision = goal.revision, cents = 500, cutoff = calendar.cutoff } = {}) {
+      return (await db.query('select * from find_recent_savings_contribution($1,$2,$3,$4,$5,$6)',
+        [reader, home, goal.id, revision, cents, cutoff])).rows;
+    }
+
+    await asUser(db, alice, async () => {
+      const { rows: legacy } = await db.query('select * from list_savings_contributions($1, null, 500, $2)', [household, goal.id]);
+      assert.ok(legacy.every(({ created_at }) => new Date(created_at) < new Date(calendar.cutoff)));
+      const [latest] = await find();
+      assert.deepEqual(Object.keys(latest).sort(), ['created_at', 'id']);
+      assert.equal(latest.id, matchId);
+      assert.deepEqual(await find({ cents: 700, cutoff: new Date(0) }), []);
+      assert.equal((await find({ cents: 800 }))[0].id, boundaryId);
+      assert.deepEqual(await find({ cents: 800, cutoff: new Date(new Date(calendar.cutoff).getTime() + 5) }), []);
+      await assert.rejects(find({ revision: goal.revision + 1 }), { code: '40001' });
+      await assert.rejects(find({ home: households[carol] }), { code: '42501' });
+    });
+
+    await asUser(db, bob, async () => {
+      await assert.rejects(find(), { code: '42501' });
+      await assert.rejects(find({ reader: bob }), { code: '40001' });
+    });
+    await asUser(db, carol, () => assert.rejects(find({ reader: carol }), { code: '42501' }));
+    await db.query("insert into auth.mfa_factors values ($1, 'verified')", [alice]);
+    await asUser(db, alice, () => assert.rejects(find(), { code: '42501' }));
+    const { rows: [roles] } = await db.query(`select
+      has_function_privilege('authenticated', signature, 'execute') as reader,
+      has_function_privilege('anon', signature, 'execute') as visitor,
+      has_function_privilege('service_role', signature, 'execute') as service
+      from (values ('public.find_recent_savings_contribution(uuid,uuid,uuid,integer,bigint,timestamptz)')) f(signature)`);
+    assert.deepEqual(roles, { reader: true, visitor: false, service: false });
+  });
+});
+
 test('scoped private goal writes lock and verify the reader and household without changing legacy replay rules', async () => {
   await withDatabase(async (db, households) => {
     const home = { reader: alice, household: households[alice] };

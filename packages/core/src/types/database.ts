@@ -1902,6 +1902,10 @@ export type Database = {
         Args: { p_household_id: string; p_after_id: string | null; p_limit: number; p_goal_id: string | null };
         Returns: SavingsContributionRow[];
       };
+      find_recent_savings_contribution: {
+        Args: { p_reader_id: string; p_household_id: string; p_goal_id: string; p_revision: number; p_amount_cents: number; p_cutoff: string };
+        Returns: Pick<SavingsContributionRow, 'id' | 'created_at'>[];
+      };
       list_savings_contribution_activity: {
         Args: { p_household_id: string; p_after_id: string | null; p_limit: number; p_goal_id: string | null };
         Returns: SavingsContributionActivityRow[];
