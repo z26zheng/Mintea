@@ -272,6 +272,10 @@ a save is unclear, choose **Check saved rate** before trying again.
 
 For a regular $12 monthly subscription reduced to $9, the review shows
 $3 less for that charge only after you confirm the matching $9 debit.
+A reviewed charge with a different amount stays in **Subscriptions → Review**.
+Open **Review confirmed rate** to compare the amounts before checking with your
+provider. Confirming a matching replacement or removing the saved rate clears
+the follow-up.
 A partial month, promotion, fee, amount mismatch or changed payment
 does not establish savings. Marking an ordinary bill occurrence paid
 preserves the review. If the terms change, remove the old review and

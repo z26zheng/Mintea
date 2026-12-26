@@ -129,13 +129,89 @@ function reviewer({ initialExpanded, entry, compact = false } = {}) {
 test('a due confirmed rate reopens from the subscription Review list even without a changed amount', () => {
   const ui = reviewer();
   const value = { ...bill(), possiblePriceChange: undefined };
-  const rate = { current: true, plan_revision: 'first', payment_id: null, first_charge_on: TODAY };
+  const rate = { bill_id: value.id, current: true, plan_revision: 'first', payment_id: null, first_charge_on: TODAY };
   const input = { value, annual: false, savings: { rateReviews: new Map([[value.id, rate]]),
     onReviewRate: ({ id }) => ui.log.push(['rate', id]) } };
   assert.match(ui.render(input).text, /Check the first charge at your confirmed rate/);
   ui.render(input).find('Pressable').onPress();
   ui.render(input).find('Button', 'Review confirmed rate').onPress();
   assert.deepEqual(ui.log, [['rate', value.id]]);
+});
+
+function mismatchedRate(billId) {
+  return { bill_id: billId, current: true, plan_revision: 'first', first_charge_on: TODAY,
+    baseline_cents: 1200, confirmed_cents: 900, payment_id: 'posted-twelve', payment_date: TODAY, payment_cents: 1200,
+    evidence_needs_review: false };
+}
+
+test('a first charge equal to the old price stays in Review until the confirmed amount is reviewed or the rate is removed', () => {
+  const ui = reviewer();
+  const value = { ...bill({ amount: 1200, changed: 1200 }), name: 'Monthly music', cadence: 'monthly' };
+  value.plan = { ...value.plan, cadence: 'monthly' };
+  const rateReviews = new Map([[value.id, mismatchedRate(value.id)]]);
+  const input = { value, annual: false, savings: { rateReviews, onReviewRate: ({ id }) => ui.log.push(['rate', id]) } };
+  const mismatch = /Posted charge differs from the confirmed rate/;
+  const page = ui.render(input);
+  assert.equal(page.find('SegmentedControl').value, 'review');
+  assert.equal(page.find('SegmentedControl').options[0].label, 'Review · 1');
+  assert.match(page.text, mismatch);
+  assert.doesNotMatch(page.text, /Check the first charge at your confirmed rate/);
+  page.find('Pressable').onPress();
+  const opened = ui.render(input);
+  assert.equal(opened.find('Button', 'Review new amount'), undefined);
+  opened.find('Button', 'Review confirmed rate').onPress();
+  assert.deepEqual(ui.log, [['rate', value.id]]);
+
+  rateReviews.set(value.id, { ...mismatchedRate(value.id), payment_id: 'posted-nine', payment_cents: 900 });
+  const matched = ui.render(input);
+  assert.doesNotMatch(matched.text, mismatch);
+  assert.equal(matched.find('SegmentedControl').options[0].label, 'Review · 0');
+  assert.ok(matched.find('Button', 'Review confirmed rate'));
+  rateReviews.set(value.id, mismatchedRate(value.id));
+  assert.match(ui.render(input).text, mismatch);
+  rateReviews.delete(value.id);
+  const removed = ui.render(input);
+  assert.equal(removed.find('SegmentedControl').options[0].label, 'Review · 0');
+  assert.equal(removed.find('Button', 'Review confirmed rate'), undefined);
+});
+
+test('a mismatched charge queues only against its current schedule and verified posted evidence', () => {
+  const ui = reviewer();
+  const value = { ...bill(), possiblePriceChange: undefined };
+  const rate = mismatchedRate(value.id);
+  const rateReviews = new Map();
+  const input = { value, annual: false, savings: { rateReviews } };
+  for (const change of [{ current: false }, { plan_revision: 'prior' }, { bill_id: 'other' }, { evidence_needs_review: true },
+    { payment_date: null }, { payment_date: DUE }, { payment_cents: null }]) {
+    rateReviews.set(value.id, { ...rate, ...change });
+    const result = ui.render(input);
+    assert.doesNotMatch(result.text, /Posted charge differs from the confirmed rate/);
+    assert.equal(result.find('SegmentedControl').options[0].label, 'Review · 0');
+  }
+  rateReviews.set(value.id, { ...rate, payment_id: null, payment_date: null, payment_cents: null, evidence_needs_review: true });
+  assert.match(ui.render(input).text, /Check the first charge at your confirmed rate/);
+});
+
+test('a mismatched charge counts its schedule once alongside renewal and duplicate reviews', () => {
+  const ui = reviewer();
+  const value = { ...bill(), name: 'Music', accountId: 'bank', possiblePriceChange: undefined };
+  const other = { ...value, id: 'other', accountName: 'Card', accountId: 'card', plan: { ...value.plan, id: 'other' } };
+  const duplicates = [{ key: 'music', name: 'Music', currency: 'USD', schedules: [value, other].map((bill, index) => ({
+    bill, latest: { id: `payment-${index}`, amountCents: 1200, date: TODAY },
+  })) }];
+  const savings = { savingsScope: { userId: 'reader', householdId: 'home' }, savingsReady: true, savingsFocused: true,
+    rateReviews: new Map([[value.id, mismatchedRate(value.id)]]) };
+  for (const annual of [false, true]) {
+    const input = { value, annual, extra: [other], duplicates, savings };
+    const page = ui.render(input);
+    assert.equal(page.find('SegmentedControl').options[0].label, 'Review · 2');
+    assert.equal(page.text.match(/Posted charge differs from the confirmed rate/g)?.length, 1);
+  }
+  const input = { value, annual: false, extra: [other], duplicates, savings };
+  ui.render(input).find('Button', 'Dismiss for this session').onPress();
+  const afterDismissal = ui.render(input);
+  assert.equal(afterDismissal.find('SegmentedControl').options[0].label, 'Review · 1');
+  assert.match(afterDismissal.text, /Posted charge differs from the confirmed rate/);
 });
 
 test('posted spending opens by month, labels incomplete evidence and links to the verified charge', () => {

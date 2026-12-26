@@ -296,10 +296,17 @@ export function SubscriptionReview({
   const ending = active.filter(({ bill }) => bill.plan?.cancellation_effective_date).length;
   const savedFilter = active.length ? 'active' : 'ended';
   const { duplicates } = queue;
-  const rateFollowUps = new Set(active.flatMap(({ bill }) => {
+  const rateFollowUps = new Map<string, string>();
+  for (const { bill } of active) {
     const rate = rateReviews?.get(bill.id);
-    return rate?.current && rate.plan_revision === bill.plan?.updated_at && !rate.payment_id && rate.first_charge_on <= today ? [bill.id] : [];
-  }));
+    if (!rate?.current || rate.bill_id !== bill.id || rate.plan_revision !== bill.plan?.updated_at) continue;
+    if (!rate.payment_id && rate.first_charge_on <= today) {
+      rateFollowUps.set(bill.id, 'Check the first charge at your confirmed rate');
+    } else if (rate.payment_id && !rate.evidence_needs_review && rate.payment_date && rate.payment_date <= today &&
+        rate.payment_cents !== null && rate.payment_cents !== rate.confirmed_cents) {
+      rateFollowUps.set(bill.id, 'Posted charge differs from the confirmed rate');
+    }
+  }
   const reviewedRows = new Set(agenda.review.map(({ bill }) => bill.id));
   const rateReviewRows = active.filter(({ bill }) => rateFollowUps.has(bill.id) && !reviewedRows.has(bill.id));
   const duplicateIds = new Set(duplicates.flatMap(({ schedules }) => schedules.map(({ bill }) => bill.id)));
@@ -577,6 +584,7 @@ export function SubscriptionReview({
         ) : null}
         {visible.map(({ bill, next, reasons, sharedPayment, overlap, unambiguousUpcoming, priceChange, priceReviewed }, index) => {
           const savedRate = rateReviews?.get(bill.id);
+          const rateFollowUp = rateFollowUps.get(bill.id);
           const plan = bill.plan!;
           const effectiveDate = plan.cancellation_effective_date;
           const scheduledDate = next?.date ?? bill.scheduledStartBeyondWindow;
@@ -654,7 +662,7 @@ export function SubscriptionReview({
                       {reason === 'price-change' ? priceLabel : reasonLabels[reason]}
                     </Text>
                   ))}
-                  {rateFollowUps.has(bill.id) ? <Text className="mt-1 text-xs font-semibold text-[#4E5DB0] dark:text-[#B3BEFF]">Check the first charge at your confirmed rate</Text> : null}
+                  {rateFollowUp ? <Text className="mt-1 text-xs font-semibold text-[#4E5DB0] dark:text-[#B3BEFF]">{rateFollowUp}</Text> : null}
                   {compact ? amountDetails : null}
                 </View>
                 {compact ? null : amountDetails}
