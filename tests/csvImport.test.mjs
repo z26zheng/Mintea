@@ -1768,6 +1768,60 @@ test('mapped descriptions and per-row fields survive missing amounts without cha
   }
 });
 
+test('scoped pending declarations cannot inherit a dated row’s status or disappear as missing amounts', () => {
+  for (const delimiter of [',', ';', '\t']) {
+    for (const [header, notice, purchase] of [
+      [['Description', 'Date', 'Amount', 'Status'], ['Posting status', '2026-12-20', '', 'Pending'], ['Rail', '2026-12-21', '-8.00', '']],
+      [['Status', 'Date', 'Description', 'Amount'], ['Unposted', '2026-12-20', 'Transaction status', ''], ['Posted', '2026-12-21', 'Rail', '-8.00']],
+      ...['Account: Pending only', 'ACCOUNT NAME = Unposted transactions only', 'Statement: Unposted transactions only'].map(label => [
+        ['Description', 'Date', 'Amount'], [label, '2026-12-20', ''], ['Rail', '2026-12-21', '-8.00'],
+      ]),
+    ]) {
+      const text = [header, notice, purchase].map(row => row.join(delimiter)).join('\r\n');
+      assert.throws(() => parseTransactionCsvForReview(text), /details on line 2.*Keep currency and pending status/, text);
+      assert.equal(recoverTransactionCsvHeader('Account statement\r\n' + text), null);
+    }
+    const ordinary = [
+      ['Description', 'Date', 'Amount'], ['Status: Pending', '2026-12-20', ''], ['Rail', '2026-12-21', '-8.00'],
+    ].map(row => row.join(delimiter)).join('\n');
+    const csv = parseTransactionCsvForReview(ordinary);
+    const result = buildImportRows(csv.grid, detectColumns(csv.grid[0]), { lines: csv.lines });
+    assert.deepEqual(result.rows.map(({ line, description }) => [line, description]), [[3, 'Rail']]);
+    assert.deepEqual(result.problems.map(({ line }) => line), [2]);
+  }
+});
+
+test('dated first records with split notices cannot be manually mapped as a custom header', () => {
+  for (const delimiter of [',', ';', '\t']) {
+    const header = ['Datum', 'Text', 'Betrag', 'Reference', 'Notiz'];
+    const purchase = ['2026-12-22', 'Rail', '-8.00', 'ABC', ''];
+    for (const notice of [
+      ['2026-12-21', 'Posting status', 'Pending', '1234', 'Notiz'],
+      ['1234', 'Transaction status', '2026-12-21', '', 'Unposted'],
+    ]) {
+      const text = [notice, header, purchase].map(row => row.join(delimiter)).join('\n');
+      assert.throws(() => parseTransactionCsvForReview(text), /details on line 1.*Keep currency and pending status/, text);
+    }
+    const customHeader = ['Posting status', 'Pending', ...header];
+    const custom = [customHeader, ['Posted', 'No', ...purchase]].map(row => row.join(delimiter)).join('\n');
+    const csv = parseTransactionCsvForReview(custom);
+    assert.equal(csv.headerLine, undefined);
+    assert.deepEqual(csv.grid[0], customHeader);
+  }
+});
+
+test('wide records preserve ordinary references and still detect a distant scoped status', () => {
+  const references = Array(1024).fill('Posting status');
+  const header = ['Date', 'Description', 'Amount', ...references.map(() => 'Reference'), 'Notes'].join(',');
+  const purchase = ['2026-12-21', 'Rail', '-8.00', ...references, 'Posted'].join(',');
+  const csv = parseTransactionCsvForReview([header, purchase].join('\n'));
+  const reviewed = buildImportRows(csv.grid, detectColumns(csv.grid[0]), { lines: csv.lines });
+  assert.deepEqual(reviewed.rows.map(({ description, amountCents }) => [description, amountCents]), [['Rail', -800]]);
+  const notice = ['2026-12-21', 'Posting status', '', ...references, 'Pending'].join(',');
+  assert.throws(() => parseTransactionCsvForReview([header, purchase, notice].join('\n')),
+    /details on line 3.*Keep currency and pending status/);
+});
+
 test('an omitted amount does not turn a dated memo into a header in a different delimiter', () => {
   for (const delimiter of [';', '\t']) {
     for (const header of [['Date', 'Description', 'Amount'], ['Datum', 'Text', 'Betrag']]) {
