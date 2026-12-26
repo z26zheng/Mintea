@@ -50,10 +50,11 @@ project and continue upgrade and restore rehearsals on isolated fixtures.
 Leave `recovery_revision` empty until the recovery checklist is complete.
 
 The same preflight checks the linked SQL role's table privileges and effective
-RLS, the presence of expected roles, and whether the Storage catalogs contain
-entries. It reports those results as status messages. Incomplete or unreadable
-inventory stops the preflight. Verify the actual export role, restored grants
-and RLS, and the Storage object files separately.
+RLS in `public`, `auth`, `storage`, `supabase_migrations`, `bill_concierge` and
+the `mintea_` schemas. It reports gaps in read access and missing roles.
+An incomplete or unreadable Storage inventory stops the preflight.
+Verify the actual export role, restored grants and RLS, and the Storage
+object files separately.
 
 - Use an isolated populated database to rehearse from the 19 original
   migrations. Follow the [upgrade checks](PRODUCT_ROADMAP.md#upgrade-checks).
@@ -708,8 +709,9 @@ restore a hosted project or prove a production recovery point exists.
 
 ### Verify the published web revision
 
-Before upload, CI records the verified entry paths and integrity values for
-Home, sign-in, Help, Privacy and Delete account. It also records a digest of
+Before upload, CI records the executing scripts, baseline stylesheets and
+SHA-256 digests for the public pages, sign-in and recovery routes, Family
+invitation, bank callbacks and deletion review. It also records a digest of
 each public page’s metadata, links and content available without JavaScript,
 including any configured publisher contact. After the promotion attempt, a
 separate step compares both production hosts with that manifest. It allows
@@ -725,12 +727,13 @@ Set `APPROVED_REVISION` to the full Git SHA shared by the backend and both web h
 node scripts/check-client-export.mjs production-web-revision "$APPROVED_REVISION"
 ```
 
-The check anonymously reads `/`, `/sign-in`, `/help`, `/privacy` and
-`/delete-account` on `mintea-ai.app` and `mintea-seven.vercel.app`.
-Each page must serve the selected revision directly. The verifier downloads each executing Expo entry from that host
-and checks the bytes against its integrity attribute. The standalone command
-uses the integrity values declared by the served pages. The CI check also
-compares those values, paths and public page content with the verified build. If
+The check reads the pages anonymously on `mintea-ai.app` and
+`mintea-seven.vercel.app`. Each page must serve the selected revision directly.
+Sign-in, recovery, Family and bank return paths require `Cache-Control: no-store`
+and `Referrer-Policy: no-referrer`. The standalone command checks the scripts
+against their declared integrity values and confirms the stylesheets load.
+CI also compares the script and stylesheet paths, full file digests and
+public page content with the verified build. If
 either host fails the check, inspect both aliases and the live backend
 revision before retrying. User sessions, email delivery and bank connections
 require separate verification.

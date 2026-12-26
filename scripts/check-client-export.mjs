@@ -74,7 +74,9 @@ const entryIntegrity = /^sha256-[a-zA-Z0-9+/]{43}=$/;
 const storeSiteUsage = 'store-site [--revision <full-git-sha>] [--ios-bank-return]';
 const publishedRevisionPages = [
   ...publicPageRoutes.map((route) => ({ path: publicPagePath(route), route, file: `static/resources/${route}.html` })),
-  { path: '/sign-in', file: 'index.html' },
+  ...['/sign-in', '/verify-mfa', '/auth/callback', '/reset-password', '/auth/email-change',
+    '/family/accept', '/link/oauth', PLAID_IOS_CALLBACK_PATH].map((path) => ({ path, file: 'index.html', privateReturn: true })),
+  { path: deletionReviewPath, file: 'index.html' },
 ];
 const publishedAssetTypes = {
   script: { label: 'JavaScript', file: /^\/_expo\/static\/js\/web\/[\w.+-]+\.js$/, accept: 'text/javascript, application/javascript',
@@ -506,9 +508,9 @@ async function readPublishedBody(response, limit, prefixOnly = false, budget, ha
       const { done, value } = await reader.read();
       if (done) break;
       // Count bytes after transport decompression. Share a ceiling among
-      // all executed scripts, including parallel and chunked responses.
+      // active assets of the same type, including parallel and chunked responses.
       if (budget) {
-        if (value.byteLength > budget.remaining) throw new Error('Entry scripts exceed the combined size limit.');
+        if (value.byteLength > budget.remaining) throw new Error('App assets exceed the combined size limit.');
         budget.remaining -= value.byteLength;
       }
       if (value.length > remaining && !prefixOnly) throw new Error('Response exceeds the size limit.');
@@ -552,7 +554,7 @@ async function checkPublishedAsset({ url, kind, label, active, integrity }, requ
   const hash = integrity ? createHash('sha256') : undefined;
   let source;
   try {
-    source = executed ? await readPublishedBody(response, maximumEntryBytes, false, budget, hash)
+    source = executed || hash ? await readPublishedBody(response, maximumEntryBytes, false, budget, hash)
       : await readPublishedBody(response, 1024, true);
   } catch {
     throw new Error(`${label} could not be read on the approved website.`);
@@ -563,6 +565,7 @@ async function checkPublishedAsset({ url, kind, label, active, integrity }, requ
   }
   if (!source.trim()) throw new Error(`${label} returned an empty response.`);
   if (hash && integrity !== 'sha256-' + hash.digest('base64')) {
+    if (kind === 'style') throw new Error(`${label} does not match the verified prebuilt stylesheet.`);
     throw new Error(`${label} does not match the entry integrity in the served page.`);
   }
   return executed ? source : undefined;
@@ -583,17 +586,18 @@ function webBuildRevision(env) {
   return revision;
 }
 
-function activeWebRevisionEntries(html, pageUrl, page, withLocations = false) {
+function activeWebRevisionAssets(html, pageUrl, page, withLocations = false) {
   const document = parsePage(html, true, withLocations);
   const { entries } = publishedAppEntries(document, pageUrl, page);
   const scripts = entries.filter(({ kind, active }) => kind === 'script' && active);
   if (!scripts.length || scripts.length > maximumPublicAssets || !hasUsableAppRoot(document)) {
     throw new Error(`The ${page} page must have a usable app root and a linked Expo web entry.`);
   }
-  return scripts;
+  const styles = entries.filter(({ kind, active }) => kind === 'style' && active);
+  return { scripts, styles };
 }
 
-function builtWebEntryIntegrity(directory, { url }) {
+function builtWebAssetIntegrity(directory, { url }) {
   const file = new URL(url).pathname.slice(1);
   return 'sha256-' + createHash('sha256').update(readFileSync(join(directory, file))).digest('base64');
 }
@@ -602,13 +606,13 @@ function builtWebEntryIntegrity(directory, { url }) {
 // The generated public pages inherit these tags from the same Expo index.
 export function stampWebRelease(html, directory, env) {
   const revision = webBuildRevision(env);
-  const scripts = activeWebRevisionEntries(html, new URL(canonicalMinteaOrigin), 'production index', true);
+  const { scripts } = activeWebRevisionAssets(html, new URL(canonicalMinteaOrigin), 'production index', true);
   for (const entry of scripts.toSorted((left, right) => right.startTag?.startOffset - left.startTag?.startOffset)) {
     if (!entry.startTag || entry.attributes.has(releaseAttribute) || entry.attributes.has('integrity')) {
       throw new Error('The production index already sets script integrity or revision. Rebuild the Expo export.');
     }
     const offset = entry.startTag.startOffset + '<script'.length;
-    const integrity = builtWebEntryIntegrity(directory, entry);
+    const integrity = builtWebAssetIntegrity(directory, entry);
     html = html.slice(0, offset) + ` ${releaseAttribute}="${revision}" integrity="${integrity}"` + html.slice(offset);
   }
   return html;
@@ -624,8 +628,10 @@ function checkWebEntryRevision(entry, revision) {
   return { ...entry, integrity };
 }
 
-function checkedWebRevisionEntries(html, pageUrl, page, revision) {
-  return activeWebRevisionEntries(html, pageUrl, page).map((entry) => checkWebEntryRevision(entry, revision));
+function checkedWebRevisionAssets(html, pageUrl, page, revision) {
+  const { scripts, styles } = activeWebRevisionAssets(html, pageUrl, page);
+  if (!styles.length) throw new Error(`The ${page} page must link a baseline Expo stylesheet.`);
+  return { scripts: scripts.map((entry) => checkWebEntryRevision(entry, revision)), styles };
 }
 
 function webEntryManifest(entries) {
@@ -654,19 +660,23 @@ function publicPageFingerprint(html, route, page) {
 export function checkBuiltWebRevision(directory, env) {
   const revision = webBuildRevision(env);
   const pages = {};
+  const stylesheets = {};
   const publicPages = {};
   for (const { path, route, file } of publishedRevisionPages) {
     const html = readFileSync(join(directory, file), 'utf8');
-    const entries = checkedWebRevisionEntries(html, new URL(canonicalMinteaOrigin), file, revision);
-    for (const entry of entries) {
-      if (entry.integrity !== builtWebEntryIntegrity(directory, entry)) {
+    const { scripts, styles } = checkedWebRevisionAssets(html, new URL(canonicalMinteaOrigin), file, revision);
+    for (const entry of scripts) {
+      if (entry.integrity !== builtWebAssetIntegrity(directory, entry)) {
         throw new Error(`${entry.label} does not match the built web entry. Rebuild before deploying.`);
       }
     }
-    pages[path] = webEntryManifest(entries);
+    pages[path] = webEntryManifest(scripts);
+    stylesheets[path] = webEntryManifest(styles.map((entry) => ({
+      ...entry, integrity: builtWebAssetIntegrity(directory, entry),
+    })));
     if (route) publicPages[path] = publicPageFingerprint(html, route, file);
   }
-  return { revision, pages, publicPages };
+  return { revision, pages, stylesheets, publicPages };
 }
 
 export async function checkPublishedWebRevision(revision, request = fetch, { manifest } = {}) {
@@ -676,12 +686,15 @@ export async function checkPublishedWebRevision(revision, request = fetch, { man
   }
   const signal = AbortSignal.timeout(20_000);
   await Promise.all([canonicalMinteaOrigin, legacyMinteaOrigin].map(async (origin) => {
-    const byPage = await Promise.all(publishedRevisionPages.map(async ({ path, route }) => {
+    const byPage = await Promise.all(publishedRevisionPages.map(async ({ path, route, privateReturn }) => {
       const pageUrl = new URL(path, origin);
       const page = pageUrl.host + path;
-      const { html } = await readPublishedPage(pageUrl, page, request, signal);
-      const entries = checkedWebRevisionEntries(html, pageUrl, page, revision);
-      if (manifest && JSON.stringify(webEntryManifest(entries)) !== JSON.stringify(manifest.pages?.[path])) {
+      const { html, headers } = await readPublishedPage(pageUrl, page, request, signal);
+      if (privateReturn && !privateReturnHeaders(headers)) {
+        throw new Error(`The published ${page} return page must set Cache-Control no-store and Referrer-Policy no-referrer.`);
+      }
+      const { scripts, styles } = checkedWebRevisionAssets(html, pageUrl, page, revision);
+      if (manifest && JSON.stringify(webEntryManifest(scripts)) !== JSON.stringify(manifest.pages?.[path])) {
         throw new Error(`The published ${page} page does not match the verified prebuilt entry manifest.`);
       }
       if (route) {
@@ -690,11 +703,23 @@ export async function checkPublishedWebRevision(revision, request = fetch, { man
           throw new Error(`The published ${page} page does not match the verified public page content.`);
         }
       }
-      return entries;
+      if (!manifest) return [...scripts, ...styles];
+      const expectedStyles = manifest.stylesheets?.[path];
+      const stylesheetMismatch = `The published ${page} page does not match the verified prebuilt stylesheet manifest.`;
+      if (!Array.isArray(expectedStyles) || expectedStyles.length !== styles.length) throw new Error(stylesheetMismatch);
+      const verifiedStyles = styles.map((entry, index) => {
+        const expected = expectedStyles[index];
+        if (!Array.isArray(expected) || expected[0] !== new URL(entry.url).pathname ||
+            typeof expected[1] !== 'string' || !entryIntegrity.test(expected[1])) {
+          throw new Error(stylesheetMismatch);
+        }
+        return { ...entry, integrity: expected[1] };
+      });
+      return [...scripts, ...verifiedStyles];
     }));
     const entries = distinctPublishedAssets(byPage.flat(), new URL(origin).host + ' web client');
-    const budget = { remaining: maximumEntryBytes };
-    await Promise.all(entries.map((entry) => checkPublishedAsset(entry, request, signal, budget)));
+    const budgets = { script: { remaining: maximumEntryBytes }, style: { remaining: maximumEntryBytes } };
+    await Promise.all(entries.map((entry) => checkPublishedAsset(entry, request, signal, budgets[entry.kind])));
   }));
 }
 
