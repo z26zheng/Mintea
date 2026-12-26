@@ -13,7 +13,7 @@ import {
   inverseTransactionEdit, isValidIsoDate, manualAccountAmountInput,
   moveManualTransaction, parseManualAccountAmount, prepareManualTransactionMove, profileQuery, removeManualTransactionWithUndo, removeReviewedManualTransfer, replaceManualDescription, restorePlaidField, sameTransactionEditorSnapshot, sameTransactionTags,
   saveTransactionEdit, tagsQuery, transactionQuery, transferCandidatesQuery, undoManualTransactionRemoval,
-  type AccountRow, type ManualDescriptionReview, type PlaidRestoreField, type PlaidRestorePreview, type ReviewedManualTransactionMove, type ReviewedTransactionAction, type TagRow, type TransactionEditPatch, type TransactionEditorSnapshot,
+  type AccountRow, type CategoryRow, type ManualDescriptionReview, type PlaidRestoreField, type PlaidRestorePreview, type ReviewedCategorySuggestion, type ReviewedManualTransactionMove, type ReviewedTransactionAction, type TagRow, type TransactionEditPatch, type TransactionEditorSnapshot,
 } from '@mintea/core';
 
 import { useAuth } from '../../lib/auth';
@@ -103,7 +103,7 @@ function matchesMoveTarget(target: MoveTarget, reviewed: MoveTarget, phase: Move
 
 type Draft = {
   description: string; date: string; amount: string; direction: Direction; notes: string;
-  categoryId: string | null; categorySuggestionCount: number | null; refund: boolean; merchantId: string | null; merchantName: string;
+  categoryId: string | null; categorySuggestion: CategorySuggestionChoice | null; refund: boolean; merchantId: string | null; merchantName: string;
   tags: string[]; hidden: boolean; needsReview: boolean; automation: boolean; updateRule: boolean;
 };
 type BankRequest = EditorAccess & {
@@ -119,6 +119,7 @@ type DescriptionReplacement = Pick<DescriptionReview, 'reader' | 'accessRevision
 };
 type EditorForm = { baseline: Baseline; draft: Draft };
 type EditorAccess = { reader: object; accessRevision: number };
+type CategorySuggestionChoice = EditorAccess & { evidence: ReviewedCategorySuggestion; accountRevision: string };
 type SavedAccountRoute = EditorAccess & { baseline: Baseline };
 type ResetReview = EditorAccess & { form: EditorForm };
 type SaveRequest = EditorAccess & { baseline: Baseline; patch: TransactionEditPatch; allowUnlink?: boolean; reverse?: boolean };
@@ -141,6 +142,7 @@ type RemovalOutcome =
   | { status: 'restored' | 'expired' | 'unconfirmed' };
 const REMOVAL_UNDO_MS = 10 * 60 * 1000;
 const REPLACEMENT_DESCRIPTION_LIMIT = 200;
+const CATEGORY_SUGGESTION_CHANGED = 'The category suggestion changed. Choose a category again. Your other edits are still here.';
 const DEFINITIVE_SAVE_FAILURES = new Set(['40001', '42501', '22023', 'P0002', '23503', '23505', '23514', 'PGRST202', '42883']);
 const subscribeOnline = (listener: () => void) => onlineManager.subscribe(listener);
 const subscribeWithoutMoveRecovery = () => () => {};
@@ -159,7 +161,7 @@ function draftFrom({ transaction, context }: Baseline): Draft {
     direction: transaction.amount_cents < 0 ? 'out' : 'in',
     notes: transaction.notes ?? '',
     categoryId: transaction.category_id,
-    categorySuggestionCount: null,
+    categorySuggestion: null,
     refund: false,
     merchantId: transaction.merchant_id,
     merchantName: '',
@@ -181,6 +183,17 @@ function canRestoreEditorText(value: string | null, limit: number) {
   return value === null || (value.length > 0 && !value.startsWith(' ') && !value.endsWith(' ') && Array.from(value).length <= limit);
 }
 
+function isReviewedSuggestionCategory(suggestion: ReviewedCategorySuggestion, category: CategoryRow, householdId: string) {
+  return category.id === suggestion.category_id && category.household_id === householdId &&
+    category.name === suggestion.category_name && category.updated_at === suggestion.category_updated_at;
+}
+
+function sameCategorySuggestion(expected: ReviewedCategorySuggestion, current: ReviewedCategorySuggestion | null | undefined) {
+  return current?.source === 'plaid' && current.review_stamp === expected.review_stamp && current.category_id === expected.category_id &&
+    current.correction_count === expected.correction_count && current.category_name === expected.category_name &&
+    current.category_updated_at === expected.category_updated_at;
+}
+
 function reviewDraft({ baseline, draft }: EditorForm, newTags: TagRow[]) {
   const { transaction: current, context: original } = baseline;
   const lockedAmount = Boolean(current.has_splits || current.parent_id || (current.transfer_pair_id && !original.counterpart_updated_at));
@@ -200,7 +213,10 @@ function reviewDraft({ baseline, draft }: EditorForm, newTags: TagRow[]) {
   if (draft.notes !== (current.notes ?? '')) patch.notes = draft.notes.trim() || null;
   if (draft.categoryId !== current.category_id) {
     patch.category_id = draft.categoryId;
-    if (draft.categorySuggestionCount !== null) patch.category_suggestion_count = draft.categorySuggestionCount;
+    if (draft.categorySuggestion) {
+      patch.category_suggestion_count = draft.categorySuggestion.evidence.correction_count;
+      patch.category_suggestion_stamp = draft.categorySuggestion.evidence.review_stamp;
+    }
   }
   if (draft.merchantName) patch.merchant_name = draft.merchantName;
   else if (draft.merchantId !== current.merchant_id) patch.merchant_id = draft.merchantId;
@@ -297,8 +313,8 @@ function mergeDraft(form: EditorForm, latest: Baseline, newTags: TagRow[]) {
     amountValid && signedAmount === saved.amount_cents && mine.date === saved.date);
   reviewField('Visibility', ['hidden'], visibilityChanged, financialContextChanged);
   // Refund and suggested-category choices need fresh evidence from the new revision.
-  reviewField('Category', ['categoryId', 'categorySuggestionCount', 'refund'], categoryChanged,
-    financialContextChanged || bankDescriptionChanged || merchantChanged || ruleChanged || mine.refund || mine.categorySuggestionCount !== null);
+  reviewField('Category', ['categoryId', 'categorySuggestion', 'refund'], categoryChanged,
+    financialContextChanged || bankDescriptionChanged || merchantChanged || ruleChanged || mine.refund || mine.categorySuggestion !== null);
   reviewField('Merchant', ['merchantId', 'merchantName'], merchantChanged, structureChanged || postingChanged ||
     bankDescriptionChanged || ruleChanged);
   reviewField('Tags', ['tags'], !sameTransactionTags(baseline.context.tag_ids, latest.context.tag_ids));
@@ -455,7 +471,8 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
     refetchOnWindowFocus: 'always',
   });
   const candidate = transaction.data?.transaction;
-  const categories = useQuery(categoriesQuery(client));
+  const categoryQuery = categoriesQuery(client);
+  const categories = useQuery(categoryQuery);
   const tags = useQuery(tagsQuery(client));
   const merchants = useQuery({
     queryKey: ['transactions', 'merchant-options', session?.user.id, id, candidate?.account_id],
@@ -757,9 +774,10 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
     onError: (error, request) => {
       const code = (error as { code?: string } | null)?.code ?? '';
       if (!editorScopeIsCurrent(request)) return;
-      if (code === '40001') rejectedSave.current = {
+      const failedSuggestion = request.patch.category_suggestion_stamp !== undefined && ['40001', '22023', 'PGRST202', '42883'].includes(code);
+      if (code === '40001' || failedSuggestion) rejectedSave.current = {
         reader: request.reader, accessRevision: request.accessRevision,
-        suggestion: request.patch.category_suggestion_count !== undefined,
+        suggestion: failedSuggestion,
       };
       if (DEFINITIVE_SAVE_FAILURES.has(code)) return;
       uncheckedSave.current = request;
@@ -1030,21 +1048,64 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
   }, [dialog, focused, form, picker, review?.unsaved, splitOpen, staleSnapshot,
     transaction.data, transaction.isFetchedAfterMount, transaction.isFetching, transaction.isPaused, transaction.isSuccess]);
   const suggestionAccount = accounts.data?.find((account) => account.id === candidate?.account_id);
-  const canSuggest = Boolean(focused && session && baseline && candidate && !staleSnapshot
+  const suggestionAccountRevision = suggestionAccount?.updated_at;
+  const suggestionAccess = { reader: sessionScope, accessRevision: access?.revision ?? 0 };
+  const acceptedCategory = form?.draft.categorySuggestion;
+  const canReadSuggestion = Boolean(online && focused && session && isCurrentSession() && editorAccessIsCurrent(suggestionAccess) &&
+    baseline && candidate && !staleSnapshot && transaction.isSuccess && !transaction.isFetching && !transaction.isPaused && !transaction.isPlaceholderData
     && candidate.plaid_transaction_id && candidate.merchant_id && candidate.original_description?.trim()
-    && candidate.amount_cents < 0 && !candidate.is_pending && !candidate.is_hidden && !candidate.parent_id
-    && !candidate.has_splits && !candidate.transfer_pair_id && !candidate.category_overridden
-    && (candidate.needs_review || !candidate.category_id) && suggestionAccount?.owner_user_id === session?.user.id
-    && suggestionAccount?.visibility === 'private' && !suggestionAccount.is_hidden && !accounts.isError
-    && !transaction.isError && !categories.isError && !splitOpen && !review?.dirty);
+    && candidate.amount_cents < 0 && !candidate.is_pending && !candidate.is_hidden && !candidate.deleted_at && !candidate.parent_id
+    && !candidate.has_splits && !candidate.transfer_pair_id && !candidate.plaid_split_adjustment && !isProviderTransfer(candidate) && !candidate.category_overridden
+    && (candidate.needs_review || !candidate.category_id) && accounts.isSuccess && !accounts.isFetching && !accounts.isPaused && !accounts.isPlaceholderData
+    && suggestionAccount?.owner_user_id === session.user.id && suggestionAccount.household_id === candidate.household_id
+    && suggestionAccount.visibility === 'private' && !suggestionAccount.is_hidden && !suggestionAccount.deleted_at && !suggestionAccount.merged_into_account_id
+    && !splitOpen && (!review?.dirty || acceptedCategory));
+  const suggestionKey = ['transactions', 'category-suggestion', session?.user.id, id, candidate?.household_id, baseline?.updated_at,
+    suggestionAccountRevision, suggestionAccess.accessRevision, form?.baseline.context.audience_stamp] as const;
   const categorySuggestion = useQuery({
-    queryKey: ['transactions', 'category-suggestion', session?.user.id, id, baseline?.updated_at],
-    queryFn: ({ signal }) => fetchTransactionCategorySuggestion(client, baseline!, signal),
-    enabled: canSuggest,
+    queryKey: suggestionKey,
+    queryFn: ({ signal }) => withQueryDeadline(signal, (request) => fetchTransactionCategorySuggestion(client, baseline!, request),
+      'Could not check the category suggestion.'),
+    enabled: canReadSuggestion,
+    retry: false,
+    staleTime: 0,
     gcTime: 0,
     refetchOnMount: 'always',
+    refetchOnReconnect: 'always',
+    refetchOnWindowFocus: 'always',
   });
+  const suggestionData = categorySuggestion.data;
+  const suggestion = canReadSuggestion && suggestionData?.source === 'plaid' && categorySuggestion.isSuccess &&
+    !categorySuggestion.isFetching && !categorySuggestion.isPaused && !categorySuggestion.isPlaceholderData &&
+    categories.isSuccess && !categories.isFetching && !categories.isPaused && !categories.isPlaceholderData &&
+    categories.data?.some((entry) => isReviewedSuggestionCategory(suggestionData, entry, baseline!.household_id)) ? suggestionData : undefined;
+  const suggestionNeedsReview = Boolean(acceptedCategory && (!editorAccessIsCurrent(acceptedCategory) ||
+    acceptedCategory.accountRevision !== suggestionAccountRevision || !sameCategorySuggestion(acceptedCategory.evidence, suggestion)));
+  const checkingSuggestion = suggestionNeedsReview && online && (transaction.isFetching || accounts.isFetching || categories.isFetching ||
+    categorySuggestion.isFetching || (canReadSuggestion && categorySuggestion.isPending));
   const pending = save.isPending || action.isPending || undoRemoval.isPending || move.isPending || restore.isPending || replaceDescription.isPending || reloading || moveCheck?.status === 'checking';
+  useEffect(() => {
+    if (!form || !focused || !online || !suggestionNeedsReview || checkingSuggestion || pending || pendingOperation.current ||
+        uncheckedSave.current || rejectedSave.current || liveDraftReview.current) return;
+    setForm((current) => current === form ? { ...form, draft: { ...form.draft,
+      categoryId: form.baseline.transaction.category_id, categorySuggestion: null } } : current);
+    setStatus(CATEGORY_SUGGESTION_CHANGED);
+  }, [form, focused, online, suggestionNeedsReview, checkingSuggestion, pending]);
+
+  function suggestionIsCurrent(choice: CategorySuggestionChoice, reviewedForm: EditorForm) {
+    if (!isCurrentSession() || !editorAccessIsCurrent(choice) || !onlineManager.isOnline() || latestForm.current !== reviewedForm ||
+        !sameCategorySuggestion(choice.evidence, suggestion) || !sameTransactionEditorSnapshot(reviewedForm.baseline, queryClient.getQueryData(editorKey))) return false;
+    function settledData<T>(key: readonly unknown[]) {
+      const query = queryClient.getQueryState<T>(key);
+      return query?.status === 'success' && query.fetchStatus === 'idle' && !query.isInvalidated ? query.data : undefined;
+    }
+    const account = settledData<AccountRow[]>(accountQuery.queryKey)?.find(({ id }) => id === reviewedForm.baseline.transaction.account_id);
+    return account?.updated_at === choice.accountRevision && account.owner_user_id === session?.user.id && account.visibility === 'private' &&
+      !account.is_hidden && !account.deleted_at && !account.merged_into_account_id && account.household_id === reviewedForm.baseline.transaction.household_id &&
+      sameCategorySuggestion(choice.evidence, settledData<ReviewedCategorySuggestion | null>(suggestionKey)) &&
+      Boolean(settledData<CategoryRow[]>(categoryQuery.queryKey)?.some((entry) =>
+        isReviewedSuggestionCategory(choice.evidence, entry, reviewedForm.baseline.transaction.household_id)));
+  }
   const loadError = transaction.isError;
   const busy = pending || (splitOpen && !loadError);
   const restoreAccount = accounts.data?.find((entry) => entry.id === baseline?.account_id);
@@ -1596,14 +1657,14 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
     } else {
       // A category suggestion depends on other purchases. Its evidence
       // can change even when this transaction's own revision is unchanged.
-      const staleSuggestion = rejectedSave.current?.suggestion && request.form.draft.categorySuggestionCount !== null;
+      const staleSuggestion = rejectedSave.current?.suggestion && request.form.draft.categorySuggestion !== null;
       updateDraftReview(null);
       rejectedSave.current = null;
       setDialog(null);
       if (staleSuggestion) {
         setForm({ baseline: latest, draft: { ...request.form.draft,
-          categoryId: latest.transaction.category_id, categorySuggestionCount: null } });
-        setStatus('The category suggestion changed. Choose a category again. Your other edits are still here.');
+          categoryId: latest.transaction.category_id, categorySuggestion: null } });
+        setStatus(CATEGORY_SUGGESTION_CHANGED);
       } else {
         setStatus('The saved transaction is unchanged. Review your edits before trying again.');
       }
@@ -1906,11 +1967,12 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
   const bankHelpDisabled = blocksExit || Boolean(activeDialog) || !focused;
   const pairedRecord = paired.data?.id === record.transfer_pair_id ? paired.data : undefined;
   const categoryById = new Map((categories.data ?? []).map((entry) => [entry.id, entry]));
+  const visibleCategoryId = suggestionNeedsReview ? current.category_id : draft.categoryId;
   const editingCategoryImpact = !record.transfer_pair_id && !record.has_splits
     ? categoryImpactContext([{ amount_cents: signedAmount, currency: record.currency }], BUDGET_CURRENCY) : undefined;
   const reviewedGroup = categoryTree.isSuccess && !categoryTree.isPaused && !categoryTree.isPlaceholderData
-    ? categoryTree.data?.find(({ categories }) => categories.some(({ id }) => id === draft.categoryId)) : undefined;
-  const reviewedCategory = reviewedGroup?.categories.find(({ id }) => id === draft.categoryId);
+    ? categoryTree.data?.find(({ categories }) => categories.some(({ id }) => id === visibleCategoryId)) : undefined;
+  const reviewedCategory = reviewedGroup?.categories.find(({ id }) => id === visibleCategoryId);
   const categoryNote = editingCategoryImpact && !draft.refund && reviewedGroup && reviewedCategory
     ? categoryImpact(reviewedCategory, reviewedGroup.type, editingCategoryImpact) : null;
   const refundCategories = reviewingRefund ? categoryTree.data?.flatMap(({ type, categories }) =>
@@ -1922,9 +1984,6 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
     (draft.refund || draft.categoryId === current.category_id);
   const refundNeedsReview = draft.refund && (!refundAvailable || !refundDetailsMatch || !refundCategory ||
     !categoryTree.isSuccess || categoryTree.isPaused || categoryTree.isPlaceholderData || categoryTree.isFetching);
-  const suggestion = canSuggest && !categorySuggestion.isFetching && !categorySuggestion.isError && !categories.isFetching
-    ? categorySuggestion.data : undefined;
-  const suggestedCategory = suggestion ? categoryById.get(suggestion.category_id) : undefined;
   const allTags = [...(tags.data ?? []), ...newTags];
   const selectedTags = allTags.filter((tag) => draft.tags.includes(tag.id));
   const tagLabel = draft.tags.length !== selectedTags.length
@@ -1945,6 +2004,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
       setInvalidAttempts((attempts) => attempts + 1);
       return;
     }
+    if (acceptedCategory && !suggestionIsCurrent(acceptedCategory, form)) return;
     if (!canCommit(form.baseline)) return;
     if (disposition === 'confirm-unlink' && !allowUnlink) {
       setDialog('unlink');
@@ -2195,7 +2255,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
   const editor = (
     <>
       <TransactionFormHeader title="Edit transaction" subtitle={record.is_pending ? 'Pending activity' : 'Posted activity'}
-        label={save.isPending ? 'Saving…' : reloading ? 'Reloading…' : 'Save'} disabled={!dirty || staleSnapshot || stale || refundNeedsReview || waitingOnAccountMove}
+        label={save.isPending ? 'Saving…' : reloading ? 'Reloading…' : 'Save'} disabled={!dirty || staleSnapshot || stale || refundNeedsReview || suggestionNeedsReview || waitingOnAccountMove}
         busy={pending} locked={splitOpen} onClose={() => { if (!busy && !pendingOperation.current && !reloadingRef.current) dismiss(); }}
         onSave={() => submit()} shortcutEnabled={!picker && !activeDialog && !splitOpen} />
       <ScrollView ref={scroll} innerViewRef={scrollContent as RefObject<View>} keyboardShouldPersistTaps="handled"
@@ -2316,7 +2376,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
                   setPicker('refund');
                 }} />
               {draft.refund ? <Button label="Cancel refund" variant="ghost" disabled={busy} onPress={() => {
-                change({ categoryId: current.category_id, categorySuggestionCount: null, refund: false });
+                change({ categoryId: current.category_id, categorySuggestion: null, refund: false });
                 requestAnimationFrame(() => {
                   const target = refundTrigger.current ?? categoryTrigger.current;
                   if (!target || !navigation.isFocused()) return;
@@ -2416,27 +2476,32 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
                     }} /> : null}
                 </View>
               ) : null}
-              <EditorChoice label="Category" value={transactionCategoryLabel(draft.categoryId, categoryById.get(draft.categoryId ?? '')?.name, categories.isLoading)}
+              <EditorChoice label="Category" value={transactionCategoryLabel(visibleCategoryId, categoryById.get(visibleCategoryId ?? '')?.name, categories.isLoading)}
                 compact={compactForm} onPress={() => setPicker('category')} buttonRef={categoryTrigger} disabled={busy} />
               {categoryNote ? <Text accessibilityLiveRegion="polite" className="text-sm leading-5 text-ink-600 dark:text-ink-300">{categoryNote}</Text> : null}
-              {suggestion && suggestedCategory ? (
+              {suggestion && suggestionAccountRevision && !dirty ? (
                 <View className="gap-1 rounded-xl bg-ink-50 px-3 py-2 dark:bg-ink-800">
-                  <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">Suggested category · {suggestedCategory.name}</Text>
+                  <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">Suggested category · {suggestion.category_name}</Text>
                   <Text className="text-sm text-ink-600 dark:text-ink-400">
                     You chose this category for {suggestion.correction_count} matching purchases on this account in the past 120 days.
                   </Text>
                   <View className="self-start">
                     <Button label="Use suggested category" variant="secondary" disabled={busy}
                       onPress={() => {
-                        change({ categoryId: suggestedCategory.id, categorySuggestionCount: suggestion.correction_count });
+                        const choice = { ...suggestionAccess, evidence: suggestion, accountRevision: suggestionAccountRevision };
+                        if (!suggestionIsCurrent(choice, form)) return;
+                        change({ categoryId: suggestion.category_id, categorySuggestion: choice });
                         if (Platform.OS === 'web') requestAnimationFrame(() => categoryTrigger.current?.focus());
                       }} />
                   </View>
                 </View>
               ) : null}
+              {suggestionNeedsReview && !pending ? <Text accessibilityLiveRegion="polite" className="text-sm text-ink-600 dark:text-ink-400">
+                {checkingSuggestion ? 'Checking the suggested category…' : CATEGORY_SUGGESTION_CHANGED}
+              </Text> : null}
               {reviewCategory ? <ErrorNotice message="Choose the category again after changing the transaction details." /> : null}
-              {draft.categoryId ? <View className="self-start"><Button label="Clear category" variant="ghost" disabled={busy}
-                onPress={() => change({ categoryId: null, categorySuggestionCount: null, refund: false })} /></View> : null}
+              {visibleCategoryId ? <View className="self-start"><Button label="Clear category" variant="ghost" disabled={busy}
+                onPress={() => change({ categoryId: null, categorySuggestion: null, refund: false })} /></View> : null}
               <EditorChoice label="Tags" value={tagLabel} compact={compactForm}
                 onPress={() => setPicker('tags')} disabled={busy}>
                 {selectedTags.length && selectedTags.length === draft.tags.length ? <TagList tags={selectedTags} size="base" /> : null}
@@ -2838,7 +2903,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
           return tag.id;
         }} />
       <CategoryPicker visible={picker === 'category'} onClose={() => setPicker(null)} impact={editingCategoryImpact} categoryTree={categoryTree}
-        selectedId={draft.categoryId ?? undefined} onSelect={(entry) => change({ categoryId: entry.id, categorySuggestionCount: null, refund: false })} returnFocusRef={categoryTrigger} />
+        selectedId={visibleCategoryId ?? undefined} onSelect={(entry) => change({ categoryId: entry.id, categorySuggestion: null, refund: false })} returnFocusRef={categoryTrigger} />
       <CategoryPicker visible={picker === 'refund' && refundAvailable} onClose={() => setPicker(null)}
         title="Choose a refund category" description={`Apply the ${refundAmount} credit to the original purchase category.`}
         expenseOnly categoryTree={categoryTree} selectedId={draft.categoryId ?? undefined} returnFocusRef={refundTrigger}
@@ -2846,7 +2911,7 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
           if (picker !== 'refund' || !canChooseRefund || !categoryTree.isSuccess || categoryTree.isFetching ||
             categoryTree.isPaused || categoryTree.isPlaceholderData ||
             !refundCategories?.some(({ id }) => id === entry.id)) return false;
-          change({ categoryId: entry.id, categorySuggestionCount: null, refund: true });
+          change({ categoryId: entry.id, categorySuggestion: null, refund: true });
         }} />
       <MerchantPicker visible={picker === 'merchant'} merchants={merchants.data ?? []} selectedId={draft.merchantId}
         selectedName={draft.merchantName} loading={!merchants.isSuccess && (merchants.isPending || merchants.isFetching)}

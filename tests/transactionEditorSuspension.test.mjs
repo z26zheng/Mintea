@@ -182,7 +182,10 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
     '@tanstack/react-query': {
       onlineManager: { isOnline: () => !bank.offline },
       useQuery: (options) => { const { queryKey } = options;
-        if (queryKey[1] === 'category-suggestion') return { data: saveCheck.suggestion, isSuccess: true };
+        if (queryKey[1] === 'category-suggestion') {
+          saveCheck.suggestionEnabled = options.enabled;
+          return { data: saveCheck.suggestion, isSuccess: true, ...saveCheck.suggestionRead };
+        }
         if (queryKey[1] === 'editor') {
           editorQuery = options.queryFn;
           return editorResult();
@@ -214,10 +217,13 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
       useQueryClient: () => ({
         getQueryState: (key) => {
           const editor = key[1] === 'editor';
-          const state = moveRead[editor ? 'editor' : key[0]];
-          const data = key[0] === 'accounts' ? accountRows : key[0] === 'transaction-move-preview' ? targets : latest;
+          const suggestion = key[1] === 'category-suggestion';
+          const category = key[0] === 'categories';
+          const state = suggestion ? saveCheck.suggestionRead : category ? categoryStatus : moveRead[editor ? 'editor' : key[0]];
+          const data = suggestion ? saveCheck.suggestion : category ? categoryGroups.flatMap(({ categories }) => categories)
+            : key[0] === 'accounts' ? accountRows : key[0] === 'transaction-move-preview' ? targets : latest;
           return { status: state?.isError || (editor && unavailable) ? 'error' : 'success',
-            fetchStatus: state?.isPaused ? 'paused' : state?.isFetching ? 'fetching' : 'idle', data };
+            fetchStatus: state?.isPaused ? 'paused' : state?.isFetching ? 'fetching' : 'idle', data, isInvalidated: state?.isInvalidated };
         },
         getQueryData: (key) => key[0] === 'accounts' ? accountRows : latest, cancelQueries: async ({ queryKey }) => {
           saveCheck.canceled = (saveCheck.canceled ?? 0) + 1;
@@ -384,7 +390,7 @@ function transactionScreen({ record = {}, focus, accountOwner = 'reader', unavai
     '../../lib/webSignInRecovery': webRecovery,
     '../../lib/nativeTabIntent': nativeTabIntent,
     '../../lib/formKeyboard': formKeyboard,
-    '../../components/transactionPresentation': { transactionCategoryLabel: () => 'Uncategorized' },
+    '../../components/transactionPresentation': { transactionCategoryLabel: (id, name) => id ? name ?? 'Category unavailable' : 'Uncategorized' },
   };
   const components = new Proxy({}, { get: (_, name) => name });
   const readerFocus = new URL('../apps/mintea/lib/useEvidenceFocus.ts', import.meta.url);
@@ -997,17 +1003,103 @@ test('stopping a read after an uncertain write preserves the check without enabl
   assert.equal(screen.saves.length, 1);
 });
 
+const reviewCategory = { id: 'food', name: 'Food', household_id: 'home', updated_at: '2026-12-21T00:00:00Z' };
+const plaidSuggestion = { category_id: reviewCategory.id, category_name: reviewCategory.name, category_updated_at: reviewCategory.updated_at,
+  correction_count: 3, source: 'plaid', review_stamp: 'b'.repeat(64) };
+const eligibleForSuggestion = { household_id: 'home', plaid_transaction_id: 'purchase', merchant_id: 'market',
+  original_description: 'Card charge', needs_review: true };
+
+function suggestionScreen(overrides = {}) {
+  return transactionScreen({ record: eligibleForSuggestion, categoryGroups: [{ categories: [reviewCategory] }],
+    bank: { account: { household_id: 'home' } }, saveCheck: { suggestion: plaidSuggestion }, ...overrides });
+}
+
+test('a reviewed suggestion remains an explicit category-only save and Undo discards the proof', async () => {
+  const screen = suggestionScreen();
+  screen.render();
+  screen.render()('Button', 'Use suggested category').onPress();
+  assert.equal(screen.saves.length, 0);
+  const draft = screen.render();
+  assert.equal(draft('EditorChoice', 'Category').value, 'Food');
+  draft('TransactionFormHeader').onSave();
+  assert.deepEqual(screen.saves[0].patch, { category_id: 'food', category_suggestion_count: 3,
+    category_suggestion_stamp: plaidSuggestion.review_stamp });
+  await screen.finishSave();
+  screen.render()('Button', 'Undo last save').onPress();
+  assert.deepEqual(screen.saves[1].patch, { category_id: null, category_overridden: undefined });
+  assert.equal(screen.saves[1].reverse, true);
+});
+
+test('suggestions stay out of manual, stale, conflicting, and unverified views', () => {
+  for (const overrides of [
+    { record: { ...eligibleForSuggestion, plaid_transaction_id: null } },
+    { visibility: 'family' },
+    { saveCheck: { suggestion: null } },
+    { saveCheck: { suggestion: { ...plaidSuggestion, source: 'apple-card' } } },
+    { categoryGroups: [{ categories: [{ ...reviewCategory, updated_at: 'different revision' }] }] },
+    { categoryGroups: [{ categories: [{ ...reviewCategory, name: 'Renamed' }] }] },
+    { categoryStatus: { isFetching: true } },
+    { moveRead: { accounts: { isFetching: true } } },
+  ]) {
+    const saveCheck = overrides.saveCheck ?? { suggestion: plaidSuggestion };
+    const screen = suggestionScreen({ ...overrides, saveCheck });
+    screen.render();
+    assert.equal(screen.render()('Button', 'Use suggested category'), undefined);
+    if (overrides.record || overrides.visibility) assert.equal(saveCheck.suggestionEnabled, false);
+  }
+  const account = suggestionScreen();
+  account.render();
+  const stale = account.render()('Button', 'Use suggested category');
+  account.accountRows[0].updated_at = 'different account revision';
+  stale.onPress();
+  assert.equal(account.render()('EditorChoice', 'Category').value, 'Uncategorized');
+  const draft = suggestionScreen();
+  draft.render();
+  const before = draft.render();
+  before('Field', 'Memo').onChangeText('Keep my draft');
+  assert.equal(draft.render()('Button', 'Use suggested category'), undefined);
+  before('Button', 'Use suggested category').onPress();
+  assert.equal(draft.render()('EditorChoice', 'Category').value, 'Uncategorized');
+  const changedAccess = suggestionScreen();
+  changedAccess.render();
+  changedAccess.render()('Button', 'Use suggested category').onPress();
+  const oldSave = changedAccess.render()('TransactionFormHeader');
+  changedAccess.setEditAccess({ status: 'unavailable', revision: 4 });
+  oldSave.onSave();
+  assert.equal(changedAccess.saves.length, 0);
+});
+
+test('a pending evidence refresh cannot submit the old suggestion and a changed stamp preserves the memo', () => {
+  const saveCheck = { suggestion: plaidSuggestion, suggestionRead: {} };
+  const screen = suggestionScreen({ saveCheck });
+  screen.render();
+  screen.render()('Button', 'Use suggested category').onPress();
+  screen.render()('Field', 'Memo').onChangeText('Keep my draft');
+  const staleSave = screen.render()('TransactionFormHeader');
+  saveCheck.suggestionRead.isFetching = true;
+  staleSave.onSave();
+  assert.equal(screen.saves.length, 0);
+  let view = screen.render();
+  assert.equal(view('TransactionFormHeader').disabled, true);
+  assert.equal(view('EditorChoice', 'Category').value, 'Uncategorized');
+  saveCheck.suggestion = { ...plaidSuggestion, review_stamp: 'c'.repeat(64) };
+  saveCheck.suggestionRead.isFetching = false;
+  screen.render();
+  view = screen.render();
+  assert.equal(view('Field', 'Memo').value, 'Keep my draft');
+  assert.equal(view('EditorChoice', 'Category').value, 'Uncategorized');
+  view('TransactionFormHeader').onSave();
+  assert.deepEqual(screen.saves[0].patch, { notes: 'Keep my draft' });
+});
+
 test('a stale category suggestion retires even when the edited row did not change', async () => {
-  const screen = transactionScreen({
-    record: { plaid_transaction_id: 'purchase', merchant_id: 'market', original_description: 'Card charge', needs_review: true },
-    categoryGroups: [{ categories: [{ id: 'food', name: 'Food' }] }],
-    saveCheck: { suggestion: { category_id: 'food', correction_count: 3 } },
-  });
+  const screen = suggestionScreen();
   screen.render();
   screen.render()('Button', 'Use suggested category').onPress();
   screen.render()('Field', 'Memo').onChangeText('Travel receipt');
   screen.render()('TransactionFormHeader').onSave();
   assert.equal(screen.saves[0].patch.category_suggestion_count, 3);
+  assert.equal(screen.saves[0].patch.category_suggestion_stamp, plaidSuggestion.review_stamp);
   await screen.finishSave({ error: Object.assign(new Error('Category evidence changed'), { code: '40001' }) });
   const view = await reviewLatestDraft(screen);
   assert.equal(view('Field', 'Memo').value, 'Travel receipt');

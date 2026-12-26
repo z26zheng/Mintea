@@ -17,6 +17,7 @@ export type TransactionEditPatch = {
   notes?: string | null;
   category_id?: string | null;
   category_suggestion_count?: number;
+  category_suggestion_stamp?: string;
   merchant_id?: string | null;
   merchant_name?: string;
   date?: string;

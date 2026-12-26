@@ -2726,6 +2726,11 @@ export type Database = {
         Args: { p_transaction_id: string; p_expected_updated_at: string };
         Returns: { category_id: string; correction_count: number }[];
       };
+      read_reviewed_category_suggestion: {
+        Args: { p_transaction_id: string; p_expected_updated_at: string };
+        Returns: { category_id: string; correction_count: number; review_stamp: string; source: 'plaid' | 'apple-card';
+          category_name: string; category_updated_at: string }[];
+      };
       save_transaction_edit: {
         Args: {
           p_transaction_id: string;
