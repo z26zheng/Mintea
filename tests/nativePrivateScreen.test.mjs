@@ -15,6 +15,12 @@ function privateScreen(version) {
   const effects = new Map();
   const protections = [];
   const released = [];
+  const destinations = [];
+  let sessionScope = {};
+  let isSigningOut = false;
+  let verificationExit = null;
+  let focused = true;
+  let currentSession = true;
   let slot = 0;
   let scheduled = [];
   const prevent = (key) => {
@@ -45,8 +51,10 @@ function privateScreen(version) {
       },
     },
     'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' },
-    'react-native': { Platform: { OS: 'android', Version: version }, View: 'View' },
+    'react-native': { Platform: { OS: 'android', Version: version }, AppState: { currentState: 'active' }, View: 'View', ScrollView: 'ScrollView' },
     'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' },
+    'expo-router': { useRouter: () => ({ replace: (destination) => destinations.push(destination) }),
+      useNavigation: () => ({ isFocused: () => focused }) },
     'expo-secure-store': { WHEN_UNLOCKED_THIS_DEVICE_ONLY: 'device-only' },
     'expo-screen-capture': {
       preventScreenCaptureAsync: prevent,
@@ -56,12 +64,19 @@ function privateScreen(version) {
         return () => { void allow(key); };
       }, [key]),
     },
-    '../components/ui': { ErrorNotice: 'ErrorNotice', Loading: 'Loading' },
+    '../components/ui': { Button: 'Button', ErrorNotice: 'ErrorNotice', Loading: 'Loading' },
+    './auth': { useAuth: () => ({ sessionScope, isSigningOut, verificationExit, queryViewer: 'fixture-viewer',
+      isCurrentSession: () => currentSession }) },
   };
   const exports = {};
   new Function('require', 'exports', outputText)((id) => modules[id] ?? {}, exports);
   return {
-    protections, released,
+    protections, released, destinations,
+    replaceSession() { sessionScope = {}; },
+    setSigningOut(value) { isSigningOut = value; },
+    setVerificationExit(value) { verificationExit = value; },
+    setFocused(value) { focused = value; },
+    setCurrentSession(value) { currentSession = value; },
     render(sensitive = true, dialog = false) {
       slot = 0;
       scheduled = [];
@@ -106,6 +121,75 @@ test('older Android keeps the private form covered until screen protection succe
   assert.ok(screen.render()('PrivateForm'));
   screen.unmount();
   assert.deepEqual(screen.released, screen.protections.map(({ key }) => key));
+});
+
+test('the older Android capture failure can leave a cold route for public Help', async () => {
+  const screen = privateScreen(32);
+  screen.render();
+  screen.protections[0].reject(new Error('Protection unavailable'));
+  await Promise.resolve();
+  const unavailable = screen.render();
+  assert.equal(unavailable('PrivateForm'), undefined);
+  assert.equal(unavailable('Button').label, 'Open Mintea Help');
+  assert.ok(unavailable('ErrorNotice').onRetry);
+  unavailable('Button').onPress();
+  unavailable('Button').onPress();
+  const leaving = screen.render();
+  assert.deepEqual(screen.destinations, ['/help']);
+  assert.equal(leaving('PrivateForm'), undefined);
+  assert.equal(leaving('Button').disabled, true);
+  assert.deepEqual(screen.released, []);
+  screen.unmount();
+  assert.deepEqual(screen.released, [screen.protections[0].key]);
+});
+
+test('leaving during a capture check ignores late success and releases only the departed capture tag', async () => {
+  for (const unmountFirst of [false, true]) {
+    const screen = privateScreen(32);
+    const checking = screen.render();
+    assert.equal(checking('PrivateForm'), undefined);
+    checking('Button').onPress();
+    assert.deepEqual(screen.destinations, ['/help']);
+    if (unmountFirst) screen.unmount();
+    assert.deepEqual(screen.released, []);
+    screen.protections[0].resolve();
+    await Promise.resolve();
+    if (!unmountFirst) {
+      assert.equal(screen.render()('PrivateForm'), undefined);
+      assert.deepEqual(screen.released, []);
+      screen.unmount();
+    }
+    assert.deepEqual(screen.released, [screen.protections[0].key]);
+  }
+});
+
+test('a stale legacy capture escape cannot reroute a replacement account or an active sign-out', async () => {
+  const screen = privateScreen(32);
+  const previous = screen.render()('Button');
+  screen.replaceSession();
+  const current = screen.render()('Button');
+  previous.onPress();
+  screen.setFocused(false);
+  current.onPress();
+  screen.setFocused(true);
+  screen.setCurrentSession(false);
+  current.onPress();
+  screen.setCurrentSession(true);
+  screen.setSigningOut(true);
+  const busy = screen.render()('Button');
+  assert.equal(busy.disabled, true);
+  busy.onPress();
+  current.onPress();
+  screen.setSigningOut(false);
+  screen.setVerificationExit('pending');
+  assert.equal(screen.render()('Button').disabled, true);
+  assert.deepEqual(screen.destinations, []);
+  screen.setVerificationExit(null);
+  screen.render()('Button').onPress();
+  assert.deepEqual(screen.destinations, ['/help']);
+  screen.protections[0].resolve();
+  await Promise.resolve();
+  screen.unmount();
 });
 
 test('modern Android and ordinary older Android routes do not acquire private-form screenshot protection', () => {
