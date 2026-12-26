@@ -52,7 +52,8 @@ export function RequestConfirmationLink({ linkError, initialEmail = '', nativeHo
 
   const emailError = touched ? validateAuthEmail(email) : undefined;
   const noticeError = error ?? (sent ? null : linkError);
-  const success = `If this address still needs confirmation, a new link is on its way. Open it ${Platform.OS === 'web' ? 'in this browser' : 'in Mintea on this device'}.`;
+  const linkLocation = Platform.OS === 'web' ? 'in this browser' : 'in Mintea on this device';
+  const success = `If this address still needs confirmation, look for a Mintea email. Open the newest link ${linkLocation}.`;
   const headingNotice = sent && Platform.OS === 'ios' ? success : null;
   const sendLabel = cooldown.seconds > 0 ? `Resend in ${cooldown.seconds}s`
     : sent ? 'Resend confirmation email' : 'Send confirmation email';
@@ -89,8 +90,11 @@ export function RequestConfirmationLink({ linkError, initialEmail = '', nativeHo
   return (
     <AuthFrame title={sent ? 'Check your inbox' : linkError ? 'Confirmation link unavailable' : 'Send a new confirmation email'}
       glyph="mail-outline" headingNotice={headingNotice} nativeHome={nativeHome ? { ...nativeHome, disabled: nativeHome.disabled || busy } : undefined}
-      description="Enter the email address you used to create your account.">
+      description={sent ? undefined : 'Enter the email address you used to create your account.'}>
       {noticeError ? <AuthNotice error>{noticeError}</AuthNotice> : null}
+      {linkError && !sent ? <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
+        Already confirmed your address? Go to sign in. If you still need to confirm, request a new link here and open it {linkLocation}.
+      </Text> : null}
       <Field
         ref={input}
         label="Email address"

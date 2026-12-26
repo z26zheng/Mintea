@@ -52,15 +52,17 @@ export default function AuthCallback() {
   }
 
   const googleIncomplete = authReturn?.flow === 'oauth' && authReturn.outcome === 'failed';
+  const googleLabel = authReturn?.retryAccountSwitch || authReturn?.reviewFamily ? 'Choose a Google account' : 'Continue with Google';
   const title = googleIncomplete ? 'Google sign-in didn’t finish'
     : isSignup ? 'Confirm your email' : 'Continue to Mintea';
   return (
     <AuthFrame
       title={title}
-      description={googleIncomplete ? undefined : 'Sign in to open your account.'}
+      description={googleIncomplete ? `On the sign-in screen, select “${googleLabel}” to try again, or sign in with email.`
+        : 'Sign in to open your account.'}
       glyph={isSignup ? 'mail-outline' : 'person-outline'}
     >
-      {linkError ? <AuthNotice error={!googleIncomplete}>{linkError}</AuthNotice> : null}
+      {linkError && !googleIncomplete ? <AuthNotice error>{linkError}</AuthNotice> : null}
       <AuthButton label="Go to sign in" onPress={goToSignIn} />
       <AuthResourceLinks />
     </AuthFrame>
