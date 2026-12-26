@@ -239,3 +239,106 @@ test('archives predating the runtime checks fail before connecting to a rehearsa
   assert.match(result.stderr, /archive lacks required gateway or default-privilege coverage/);
   assert.equal(result.stderr.includes(project.projectRef), false);
 });
+
+function inventoryArchive() {
+  return {
+    version: 2,
+    project: project.projectRef,
+    captured: '2026-12-26T15:00:00.000Z',
+    manifest: { version: 1, schemas: ['public', 'auth', 'storage', 'supabase_migrations'],
+      roles: ['private-inventory-role'], digest: 'a'.repeat(64), storageObjectsPresent: false },
+    runtime: {
+      major: 17, locale: ['C', 'C', 'c', null, null, null, null],
+      public_owner: 'private-inventory-role', no_large_objects: true, mfa_function_present: true, gateway_hook: 'mintea_mfa',
+      extensions: [['pgcrypto', '1.3', 'extensions']],
+      roles: [['private-inventory-role', true, false, false], ['local-fixture-admin', true, true, true]],
+      memberships: [['private-inventory-role', 'local-fixture-admin', true, true, true]],
+      global_default_acl: [['private-inventory-role', 'r', [['private-inventory-role', null, 'SELECT', false]]]],
+      code: 'private-routine-fingerprint',
+      unexpected: { password: 'fictional-do-not-export' },
+    },
+  };
+}
+
+test('prerequisite export writes only the allowlisted catalog fields and needs no database connection', unix, t => {
+  const { paths, files } = fixture(t);
+  const file = join(files, 'inventory.json');
+  const archive = inventoryArchive();
+  saveRecoveryCopy(paths, archive, dump);
+  const result = spawnSync(process.execPath, [cli, 'export-prerequisites'], {
+    env: {
+      MINTEA_RECOVERY_ARCHIVE: paths.file, MINTEA_RECOVERY_KEY_FILE: paths.keyPath,
+      MINTEA_RECOVERY_PREREQUISITES_FILE: file,
+    },
+    encoding: 'utf8', timeout: 15_000,
+  });
+  assert.equal(result.status, 0);
+  assert.equal(result.stdout, 'Saved the private restore prerequisites.\n');
+  assert.equal(result.stderr, '');
+  assert.equal(statSync(file).mode & 0o777, 0o600);
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), {
+    version: 1,
+    postgresqlMajor: 17,
+    encoding: 'UTF8',
+    collation: { collate: 'C', ctype: 'C', provider: 'c', locale: null, icuRules: null, version: null, actualVersion: null },
+    publicSchemaOwner: 'private-inventory-role',
+    postgrestPreRequest: 'mintea_mfa',
+    extensions: [{ name: 'pgcrypto', version: '1.3', schema: 'extensions' }],
+    roles: [
+      { name: 'private-inventory-role', inherit: true, bypassRls: false, superuser: false },
+      { name: 'local-fixture-admin', inherit: true, bypassRls: true, superuser: true },
+    ],
+    memberships: [{ role: 'private-inventory-role', member: 'local-fixture-admin', admin: true, inherit: true, set: true }],
+    globalDefaultPrivileges: [{ role: 'private-inventory-role', objectType: 'r',
+      grants: [{ grantor: 'private-inventory-role', grantee: null, privilege: 'SELECT', grantable: false }] }],
+  });
+});
+
+test('prerequisite export refuses unsafe destinations without replacing any file', unix, async t => {
+  const { env, root, paths } = fixture(t);
+  saveRecoveryCopy(paths, inventoryArchive(), dump);
+  const directory = join(root, 'inventory');
+  mkdirSync(directory, { mode: 0o700 });
+  const output = join(directory, 'inventory.json');
+  const other = join(root, 'linked-directory');
+  symlinkSync(directory, other);
+  const exportTo = file => runRecovery('export-prerequisites', { ...env, MINTEA_RECOVERY_PREREQUISITES_FILE: file });
+  for (const file of [undefined, 'relative.json', paths.file, paths.keyPath, join(other, 'inventory.json')]) {
+    await assert.rejects(exportTo(file));
+  }
+  chmodSync(directory, 0o755);
+  await assert.rejects(exportTo(output));
+  chmodSync(directory, 0o700);
+  writeFileSync(join(directory, '.git'), 'fixture', opt);
+  await assert.rejects(exportTo(output));
+  unlinkSync(join(directory, '.git'));
+  assert.equal(existsSync(output), false);
+  symlinkSync(paths.file, output);
+  await assert.rejects(exportTo(output));
+  unlinkSync(output);
+  writeFileSync(output, 'previous file', opt);
+  await assert.rejects(exportTo(output));
+  assert.equal(readFileSync(output, 'utf8'), 'previous file');
+  assert.deepEqual(openRecoveryCopy(paths).metadata, inventoryArchive());
+});
+
+test('prerequisite export refuses tampered, incompatible or malformed archives before creating output', unix, async t => {
+  const { env, paths, files } = fixture(t);
+  const output = join(files, 'inventory.json');
+  const run = () => runRecovery('export-prerequisites', { ...env, MINTEA_RECOVERY_PREREQUISITES_FILE: output });
+  const unsupported = { ...inventoryArchive(), version: 1 };
+  const invalid = inventoryArchive();
+  invalid.runtime.roles[0][0] = { private: 'unexpected-nested-data' };
+  for (const archive of [unsupported, invalid, { ...inventoryArchive(), project: 'other-project' }]) {
+    saveRecoveryCopy(paths, archive, dump);
+    await assert.rejects(run());
+    assert.equal(existsSync(output), false);
+    unlinkSync(paths.file);
+  }
+  saveRecoveryCopy(paths, inventoryArchive(), dump);
+  const damaged = readFileSync(paths.file);
+  damaged[damaged.length - 1] ^= 1;
+  writeFileSync(paths.file, damaged);
+  await assert.rejects(run(), /authenticated/);
+  assert.equal(existsSync(output), false);
+});

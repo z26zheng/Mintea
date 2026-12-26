@@ -85,6 +85,25 @@ encrypted temporary storage for the restored database and its logs.
 Copy in the archive and provide the separate key through the agreed
 private channel. Configure the three local binary and file paths again.
 
+To prepare the fresh database, choose a new absolute
+`MINTEA_RECOVERY_PREREQUISITES_FILE` path in a canonical, owner-only directory
+outside every repository. Use the same private storage and ACL checks as for the
+archive. Run this on the offline rehearsal machine with the archive and key
+paths configured.
+
+```sh
+MINTEA_RECOVERY_PREREQUISITES_FILE=/absolute/private/restore-prerequisites.json \
+  node scripts/recovery-archive.mjs export-prerequisites
+```
+
+The command authenticates the archive and saves an owner-only JSON file without
+connecting to PostgreSQL. It contains the PostgreSQL version and collation,
+schema owner, roles and memberships, extension versions and schemas, global
+default grants, and the recognized PostgREST hook status. In the grants list,
+a null grantee represents PostgreSQL's `PUBLIC` role. Use the JSON as a
+reference when setting up local roles and configuration. Keep it off shared
+storage, CI and PRs. Remove it with the other disposable rehearsal files.
+
 - Match PostgreSQL 17, UTF-8, the database collation provider and version,
   all role names, inheritance, superuser and RLS bypass flags, role
   memberships, extension versions and schemas, the `public` owner, and
@@ -153,3 +172,26 @@ pause or a final capture or delta for [all relevant writers](RECOVERY_INVENTORY.
 through cutover. Confirm the acceptable data-loss window separately.
 Revoke temporary access, remove disposable data and keep recovery materials
 according to the approved retention plan.
+
+## Fence a later hosted restore before rollout
+
+Before restoring a previously published database, pause and drain Edge workers,
+webhooks, scheduled jobs and other writers. Hold application and provider
+ingress, and suspend automatic deployment paths, including CI and production
+promotion. Use the [writer inventory](RECOVERY_INVENTORY.md) to identify the
+controls to check. Verify each hold and drain at the service that controls it.
+Keep the restored target isolated while verifying data, privileges, Auth,
+Storage coverage and the final write window.
+
+A later archive can contain a published revision in `mintea_deploy.backend`.
+With workers, ingress and automatic deployments still fenced, use the approved
+administrative path to clear the singleton row’s `revision` and verify that it is
+`NULL`. Keep the contract, schema and migration ledger intact. The restored
+revision records what shipped before capture. Fresh recovery approval is
+required before release.
+
+After those checks, the owner can authorize a new deployment through the
+[release recovery checklist](RELEASE.md#start-the-initial-upgrade). Keep ingress
+held until the expected worker versions and restored access are verified. Record
+the recovery point, fence checks, and authorized revision in the private
+operator record.

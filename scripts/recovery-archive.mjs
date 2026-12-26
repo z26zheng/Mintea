@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import project from './production-supabase.json' with { type: 'json' };
 import { assertRecoveryManifestsMatch, captureRecoveryManifest } from './release/recovery-manifest.mjs';
-import { assertCapturePaths, openRecoveryCopy, saveRecoveryCopy } from './release/recovery-archive.mjs';
+import { assertCapturePaths, openRecoveryCopy, saveRecoveryCopy, saveRecoveryPrerequisites } from './release/recovery-archive.mjs';
 import {
   assertIsolated, dumpSnapshot, isolatedDatabase, readSnapshot, restoreIsolated, sourceDatabase,
 } from './release/recovery-postgres.mjs';
@@ -128,6 +128,53 @@ export function assertRuntimeReady(expected, actual) {
   }
 }
 
+const text = value => typeof value === 'string';
+const nullableText = value => value === null || text(value);
+const flag = value => typeof value === 'boolean';
+
+// Project the authenticated catalog values into a data-only file. Validate
+// each tuple so unexpected archive fields cannot become part of the export.
+function inventoryRows(rows, shape) {
+  if (!Array.isArray(rows)) throw new Error('Invalid recovery prerequisites.');
+  const fields = Object.entries(shape);
+  return rows.map(row => {
+    if (!Array.isArray(row) || row.length !== fields.length || !fields.every(([, valid], i) => valid(row[i]))) {
+      throw new Error('Invalid recovery prerequisite entry.');
+    }
+    return Object.fromEntries(fields.map(([field], i) => [field, row[i]]));
+  });
+}
+
+function describePrerequisites(runtime) {
+  if (runtime?.major !== 17 || !text(runtime.public_owner) || runtime.no_large_objects !== true
+    || !flag(runtime.mfa_function_present)
+    || runtime.gateway_hook !== (runtime.mfa_function_present ? 'mintea_mfa' : 'absent')) {
+    throw new Error('Unverified recovery prerequisites.');
+  }
+  const [collation] = inventoryRows([runtime.locale], {
+    collate: text, ctype: text, provider: text, locale: nullableText, icuRules: nullableText,
+    version: nullableText, actualVersion: nullableText,
+  });
+  if (collation.version !== collation.actualVersion) throw new Error('Unverified database collation.');
+  return {
+    version: 1,
+    postgresqlMajor: runtime.major,
+    encoding: 'UTF8',
+    collation,
+    publicSchemaOwner: runtime.public_owner,
+    postgrestPreRequest: runtime.gateway_hook,
+    extensions: inventoryRows(runtime.extensions, { name: text, version: text, schema: text }),
+    roles: inventoryRows(runtime.roles, { name: text, inherit: flag, bypassRls: flag, superuser: flag }),
+    memberships: inventoryRows(runtime.memberships, { role: text, member: text, admin: flag, inherit: flag, set: flag }),
+    globalDefaultPrivileges: inventoryRows(runtime.global_default_acl,
+      { role: text, objectType: text, grants: Array.isArray }).map(({ role, objectType, grants }) => ({
+      role,
+      objectType,
+      grants: inventoryRows(grants, { grantor: text, grantee: nullableText, privilege: text, grantable: flag }),
+    })),
+  };
+}
+
 export function compareRecoveryState(expected, actual) {
   assertRuntimeReady(expected.runtime, actual.runtime);
   if (!isDeepStrictEqual(expected.runtime, actual.runtime)) {
@@ -182,7 +229,9 @@ export async function runRecovery(operation, env, signal) {
     const captured = await captureDatabase(sourceDatabase(env, signal), paths);
     return 'Encrypted copy checked at ' + captured + '. Verify an isolated restore and final writes separately.';
   }
-  if (!['check-local', 'restore-local', 'verify-local', 'compare-source'].includes(operation)) throw new Error('Unknown operation.');
+  if (!['export-prerequisites', 'check-local', 'restore-local', 'verify-local', 'compare-source'].includes(operation)) {
+    throw new Error('Unknown operation.');
+  }
   const { metadata, dump } = openRecoveryCopy(paths);
   try {
     if (metadata?.project !== project.projectRef || metadata.manifest?.storageObjectsPresent !== false) {
@@ -192,6 +241,11 @@ export async function runRecovery(operation, env, signal) {
       throw new RecoveryDiagnostic('This archive lacks required gateway or default-privilege coverage. Use a verified copy with the current recovery checks.');
     }
     assertRecoveryManifestsMatch(metadata.manifest, metadata.manifest);
+    if (operation === 'export-prerequisites') {
+      signal?.throwIfAborted();
+      saveRecoveryPrerequisites(env.MINTEA_RECOVERY_PREREQUISITES_FILE, describePrerequisites(metadata.runtime));
+      return 'Saved the private restore prerequisites.';
+    }
     const local = operation !== 'compare-source';
     const target = local ? isolatedDatabase(env, signal) : sourceDatabase(env, signal);
     const checkRuntime = async query => assertRuntimeReady(metadata.runtime, await readRecoveryRuntime(query));
