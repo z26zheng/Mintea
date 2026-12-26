@@ -12,6 +12,26 @@ The current candidate requires contract `20261226062000` and the exact build
 revision on the schema and Edge Functions. A clean database has 261 migration
 records. A project with the [Family preview](#family-preview-history) has 264.
 
+## Backend deployment credentials
+
+Use the GitHub Actions environment `mintea-backend` for both hosted database
+checks and backend deployments. Under **Deployment branches and tags**, choose
+**Selected branches and tags**. Allow the **branch** `main` only. Do not add
+tags, wildcard rules or preview branches. Keep branch protection on `main`.
+
+Store `SUPABASE_ACCESS_TOKEN` as an **environment secret**. GitHub also
+makes repository secrets available to eligible jobs outside the environment.
+A workflow condition alone cannot limit a repository secret to one branch.
+
+When moving an existing installation, create a replacement token with the
+minimum required project access and store it directly in the restricted
+environment. Check the new token with a read-only preflight on protected
+`main`. Remove the repository copy, revoke the superseded token at Supabase
+and repeat the preflight. Check that no organization secret supplies the same
+name. Do not print, export or copy the earlier token through a workflow.
+Until the repository copy is removed and the old token revoked, the move is
+incomplete. Verify the configured scope in GitHub as well as the job result.
+
 ## Before the first upgrade
 
 The repository owner can select **Check the hosted database and recovery
@@ -1102,9 +1122,13 @@ signed-in requests to check access and recovery.
   readers and confirm their saved connections are independent. Use a separate
   saved connection to check and forget access as its owner while disabled.
   Verify that checking and forgetting call no provider endpoint.
-- In **Import → Open SimpleFIN**, verify that setup and preview wait for
-  verified destination accounts. An eligible destination is a visible, active
-  manual bank or credit card account the reader owns in the current household.
+- In **Import → Open SimpleFIN**, verify that setup and preview wait for a
+  successful account lookup. A verified empty list allows a read-only preview.
+  Add the first account from the source card in its currency. Refresh the list
+  during setup and drop the save reply. Verify that the same preview returns
+  without another hourly read. A failed lookup must keep setup unavailable.
+  To import, select a visible, active manual bank or credit card account the
+  reader owns in the current household.
   The selected source and destination must share a supported currency. Try a
   linked account, another member’s shared account, and a currency mismatch.
   The reader can use **Choose statement file** for a compatible existing
