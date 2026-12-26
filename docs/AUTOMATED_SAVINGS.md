@@ -73,8 +73,11 @@ dates have filled the first page. A transfer with conflicting records takes
 priority. Mintea displays the original checking account when you still have
 access, even if you’ve set up a replacement schedule. While the goal is
 visible and online, Mintea checks active schedules and unresolved transfers
-every 30 seconds. A failed refresh hides stale details and the next check
-can recover without another transfer. If provider review is needed,
+every 30 seconds, including while the transfer worker is unavailable. A failed
+refresh hides the current status and next attempt until a fresh check succeeds.
+You can still open transfer activity or retry the schedule check from **Manage
+transfers**. Verified schedules can be paused or revoked while the worker is
+unavailable. If provider review is needed,
 contact support with the date and amount. Goal progress comes from its linked account, and transfer history is
 separate from recorded contribution history.
 
