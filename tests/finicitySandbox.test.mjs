@@ -51,11 +51,12 @@ test('FinBank binds one testing account, traverses one-based pages, and keeps ce
   const { transport, calls } = scripted([customer, account, first, last, account]);
   const observed = await readFinicitySandboxTransactions({ ...options, pageSize: 1, transport });
   assert.deepEqual(observed, {
-    coverage: 'observed', externalAccountId: '456', currency: 'USD', transactionStart: '2024-02-01', transactionThrough: '2024-02-29',
+    coverage: 'observed', source: { provider: 'finicity', environment: 'sandbox', ownerId: '123', connectionId: '551',
+      accountId: '456', institutionId: '789', currency: 'USD' }, transactionStart: '2024-02-01', transactionThrough: '2024-02-29',
     postings: [
-      { id: '11', date: '2024-02-29', amountCents: -1203, currency: 'USD', description: 'Cafe ••••', posted: true },
-      { id: '12', date: '2024-02-01', amountCents: 29, currency: 'USD', description: 'Refund', posted: true },
-    ], shadows: 0, zeroAmounts: 0, outsideWindow: 0,
+      { id: '11', transactionDate: '2024-02-28', date: '2024-02-29', amountCents: -1203, currency: 'USD', description: 'Cafe ••••', posted: true },
+      { id: '12', transactionDate: null, date: '2024-02-01', amountCents: 29, currency: 'USD', description: 'Refund', posted: true },
+    ], pending: null, shadows: 0, unsupported: 0, zeroAmounts: 0, outsideWindow: 0,
   });
   assert.deepEqual(calls.map(call => call.url.pathname), [
     '/aggregation/v1/customers', '/aggregation/v2/customers/123/accounts/456',

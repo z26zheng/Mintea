@@ -1000,6 +1000,18 @@ can shift between pages, even when totals stay the same.
 Verify known purchases, credits and a page boundary before relying on this
 result. The check writes no data and starts no automatic feed.
 
+The internal reader keeps exact signed cents, a masked description and the
+UTC posting day. It also keeps the transaction day when Mastercard supplies
+it. When that day is absent, the posting day still determines whether the
+row belongs in the requested cohort. The command prints counts only.
+
+The [fictional replay test](../../tests/observedBankFeedReplay.test.mjs)
+uses mock MX and Finicity responses and separately specified expected
+postings. It requires matching provider, account, date and amount evidence
+before opening the private ledger preview. The tested fixture checkpoint
+comes from the expected posting window. The provider's transaction window,
+including an apparently complete offset read, supplies no checkpoint.
+
 ### Teller access
 
 [Teller](https://teller.io/) advertises a developer tier. On December 26
