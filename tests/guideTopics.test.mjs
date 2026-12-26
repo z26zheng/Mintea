@@ -234,7 +234,9 @@ test('credit report protections and card disputes lead to different instructions
   const protection = guideTopic('help', 'credit-protection');
   assert.equal(protection.command, 'credit');
   assert.match(protection.paragraphs.join(' '), /You do not need a Mintea account.*Dispute an error.*Freeze or unfreeze.*Fraud alert/);
-  for (const query of ['dispute a debit card charge', 'dispute credit card payment', 'dispute a transaction']) {
+  for (const query of ['dispute a debit card charge', 'dispute credit card payment', 'dispute a transaction',
+    'credit card dispute', 'debit card charge dispute', 'dispute a charge on my credit card',
+    'how do I dispute a payment on my debit card?', 'card transaction dispute']) {
     assert.equal(guideResults('help', query)[0]?.id, 'wrong-charge', query);
     assert.deepEqual(searchWorkspaceCommands(query)[0]?.href, { pathname: '/help', params: { topic: 'wrong-charge' } }, query);
   }
