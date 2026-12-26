@@ -13,6 +13,27 @@ The baseline passed both workspace typechecks and 297 tests. A local staging ins
 Unless stated otherwise, these results came from synthetic fixtures in a local
 development environment. Hosted release checks remain separate.
 
+### First-account and bill review
+
+The fictional Bills screen showed $1,935.98 due across 30 days while
+its initial list accounted for only $74.99. The agenda now shows the
+June and July groups together. The 320-pixel and desktop tests mark
+rent paid, check the July subtotal and undo the change. Both native
+and web fixtures exercise the calendar filter and return to all dates.
+
+An April 30 offer with a May 31 promotion cutoff exposed a $10 error.
+For a $20 monthly service discounted to $10 before that date, the tests
+now distinguish $220 on the 30th from $230 at month-end. The review
+requests the missing billing rule before displaying a target. Keyboard
+focus returns to the unanswered choice.
+
+The first-bank tests exercise the alternate Plaid profile form and
+suppress it during connection recovery. Empty phone ledgers expose
+one import control after access is verified. Search tests distinguish
+help with a named subscription or credit score from a request history
+or a private journal entry. These checks use fixtures. Verify Plaid
+profile selection in Sandbox before relying on provider behavior.
+
 ### Current release candidate
 
 The development build passed 31 PostgreSQL and PostgREST ledger checks and
