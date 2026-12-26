@@ -260,6 +260,7 @@ test('credit report protections and card disputes lead to different instructions
 
 test('bill status searches lead to history while starting a cancellation still opens provider steps', () => {
   for (const query of ['check my cancellation request', 'cancel subscription status', 'subscription cancellation history',
+    'check the status of my cancellation request', 'check the status of my negotiation request',
     'negotiation request status', 'what is the status of my bill negotiation request?', 'cancellation status',
     'cancellation request history', 'negotiation request history', 'my subscription cancellation requests']) {
     const help = guideResults('help', query)[0];

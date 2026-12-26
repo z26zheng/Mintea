@@ -261,7 +261,8 @@ test('bill searches identify provider actions and preserve access to private req
     }
     for (const phrase of ['negotiation request status', 'check my cancellation request', 'bill request status',
       'cancellation request history', 'negotiation request history', 'bill negotiation requests',
-      'subscription cancellation history', 'status of my negotiation request']) {
+      'subscription cancellation history', 'status of my negotiation request', 'check the status of my cancellation request',
+      'check the status of my negotiation request', 'what’s the status of my bill request?']) {
       assert.deepEqual(searchWorkspaceCommands(phrase, native)[0]?.href,
         { pathname: '/(tabs)/bills', params: { fromOverview: 'requests' } }, phrase);
     }
