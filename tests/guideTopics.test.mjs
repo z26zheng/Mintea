@@ -339,6 +339,7 @@ test('public Help explains where to get free credit reports without a Mintea acc
   const topic = guideTopic('help', 'free-credit-reports');
   assert.equal(guideResults('help', 'get my credit report')[0], topic);
   assert.equal(guideResults('help', 'AnnualCreditReport.com')[0], topic);
+  assert.equal(guideResults('help', 'Get a free US credit report')[0], topic);
   assert.equal(topic.creditReportLinkLabel, 'Open AnnualCreditReport.com');
   assert.equal(topic.command, undefined);
   assert.match(topic.paragraphs.join(' '), /free U\.S\. credit reports.*Equifax, Experian, and TransUnion each week.*Credit scores are separate.*do not need a Mintea account.*directly on AnnualCreditReport\.com/);

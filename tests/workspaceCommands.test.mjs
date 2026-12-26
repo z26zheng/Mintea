@@ -131,7 +131,8 @@ test('official credit report searches open the public guide before any external 
   const help = { pathname: '/help', params: { topic: 'free-credit-reports' } };
   for (const native of [false, true]) {
     for (const phrase of ['get credit report', 'How do I get my credit report?', 'free credit reports',
-      'request my credit report', 'download my credit report', 'AnnualCreditReport.com', 'get a copy of my credit report']) {
+      'request my credit report', 'download my credit report', 'AnnualCreditReport.com', 'get a copy of my credit report',
+      'Where can I get a free U.S. credit report?', 'Get a free US credit report', 'Free U.S. credit reports']) {
       assert.deepEqual(searchWorkspaceCommands(phrase, native)[0]?.href, help, phrase);
     }
     assert.equal(searchWorkspaceCommands('test credit report', native)[0]?.href, '/credit');
