@@ -269,6 +269,29 @@ test('the saved estimate rolls from today and shows a future schedule start beyo
   assert.doesNotMatch(ui.render({ savedAgenda: moved, savings }).text, /Schedule starts/);
 });
 
+test('Next due orders displayed future start dates and puts unavailable dates last', () => {
+  const original = { ...bill().plan, amount_cents: 1000, cadence: 'monthly', source_payment_id: null, evidence_ids: [] };
+  const plans = [
+    { ...original, id: 'next', name: 'Upcoming video', anchor_date: '2027-01-02' },
+    { ...original, id: 'far-later', name: 'Alpha news', anchor_date: '2028-06-04' },
+    { ...original, id: 'far-earlier', name: 'Zebra fitness', anchor_date: '2028-01-04' },
+    { ...original, id: 'unknown', name: 'Aardvark radio', anchor_date: '2028-01-03' },
+  ];
+  const overrides = [{ bill_id: 'unknown', nominal_date: '2028-01-03', moved_date: null, status: 'skipped' }];
+  const workspace = buildRecurringWorkspace({ plans, overrides, ledger: [], accounts: [], detected: [], today: TODAY });
+  const view = reviewer({ entry: 'subscriptions', compact: true });
+  const savings = { savingsFocused: true, savingsReady: true };
+  const ready = subscriptionReviewAgenda(workspace.bills, workspace.events, TODAY, true);
+  const page = view.render({ savedAgenda: ready, savings });
+  assert.match(page.text, /Upcoming video.*Zebra fitness.*Schedule starts Jan 4, 2028.*Alpha news.*Schedule starts Jun 4, 2028.*Aardvark radio/);
+  assert.equal(page.all('SegmentedControl').find(({ options }) => options.some(({ label }) => label === 'Next due')).value, 'due');
+
+  const partial = subscriptionReviewAgenda(workspace.bills, workspace.events, TODAY, false);
+  const checking = view.render({ savedAgenda: partial, complete: false, savings });
+  assert.match(checking.text, /Upcoming video.*Aardvark radio.*Alpha news.*Zebra fitness/);
+  assert.doesNotMatch(checking.text, /Schedule starts/);
+});
+
 test('a first visit surfaces payment evidence, while tracked subscriptions keep estimates collapsed', () => {
   const first = reviewer();
   const existing = reviewer();

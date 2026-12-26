@@ -430,6 +430,8 @@ export type BillEvent = RecurringOccurrence<VisibleBill> & {
   reviewableDetectedPayment?: BillPayment;
   hasAmbiguousDetectedPayments?: boolean;
   hasPossibleMatch?: boolean;
+  /** A nearby debit merits review without settling the occurrence. */
+  hasPossibleUnusualCharge?: boolean;
   hasPossibleScheduleOverlap?: boolean;
   possiblePayments?: BillPayment[];
 };
@@ -599,6 +601,8 @@ export function subscriptionReviewAgenda(
     'later-charge', 'possible-overlap', 'unusual-charge', 'price-change', 'possible-payment', 'flagged', 'annual-renewal',
   ];
   const annualThrough = addBillDays(today, ANNUAL_RENEWAL_REVIEW_DAYS - 1);
+  const scheduledDateForSort = (bill: VisibleBill, next: BillEvent | undefined) =>
+    next?.date ?? (completeHistory ? bill.scheduledStartBeyondWindow : undefined) ?? '9999-12-31';
   const rows = subscriptions.map((bill) => {
     const cancellation = bill.plan?.cancellation_effective_date;
     const dates = upcomingByBill.get(bill.id) ?? [];
@@ -631,7 +635,7 @@ export function subscriptionReviewAgenda(
     };
   }).sort((a, b) =>
     Number(a.ended) - Number(b.ended) ||
-    (a.next?.date ?? '9999-12-31').localeCompare(b.next?.date ?? '9999-12-31') ||
+    scheduledDateForSort(a.bill, a.next).localeCompare(scheduledDateForSort(b.bill, b.next)) ||
     a.bill.name.localeCompare(b.bill.name) || a.bill.id.localeCompare(b.bill.id));
   const review = rows.filter(({ reasons }) => reasons.length).sort((a, b) =>
     priorities.indexOf(a.reasons[0]!) - priorities.indexOf(b.reasons[0]!));
@@ -1585,8 +1589,9 @@ export function buildRecurringWorkspace({
     const recordedOwners = recordedPaymentOwners.get(id);
     if (recordedOwners && !(postedForBill && recordedOwners.size === 1 && recordedOwners.has(event.bill.id))) continue;
     if ((activeClaims.get(id) ?? 0) > Number(postedForBill) || cancellationClaims.has(id) || unusualClaims.get(id) !== 1 ||
-        event.bill.payments.some((payment) => payment.date >= date && !(postedForBill && payment.id === id)) ||
-        date <= (event.bill.possibleUnusualCharge?.date ?? '')) continue;
+        event.bill.payments.some((payment) => payment.date >= date && !(postedForBill && payment.id === id))) continue;
+    if (event.status === 'expected') event.hasPossibleUnusualCharge = true;
+    if (date <= (event.bill.possibleUnusualCharge?.date ?? '')) continue;
     const scheduledAmountCents = occurrenceMatchAmount(event.bill.plan!, event.nominalDate);
     event.bill.possibleUnusualCharge = { id, date, amountCents, scheduledAmountCents };
   }
