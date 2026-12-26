@@ -50,7 +50,7 @@ function billMutation({ saveBillOccurrence, saveBillPlan, readReviewedFinalBillC
   });
   const modules = {
     './useReportingDate': { useReportingDate: () => today },
-    react: { useEffect() {}, useMemo: (fn) => fn(), useCallback: (fn) => fn,
+    react: { useEffect() {}, useLayoutEffect: (fn) => fn(), useMemo: (fn) => fn(), useCallback: (fn) => fn,
       useRef: (current) => ({ current }), useState: (value) => [value, () => {}] },
     '@tanstack/react-query': {
       useQueryClient: () => queryClient,

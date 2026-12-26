@@ -443,6 +443,8 @@ test('tracking a subscription checks current scope and payments before every sav
     const upcoming = hooks.useRecurringBills(true, undefined, false, true, 'rates');
     assert.deepEqual(upcoming.subscriptionRateEvidence.rates, [rate]);
     assert.deepEqual(upcoming.subscriptionRateEvidence.ledger, [payment]);
+    assert.deepEqual(upcoming.subscriptionRateEvidence.plans, [plan]);
+    assert.deepEqual(upcoming.subscriptionRateEvidence.reviewedPaymentMatches, reviewedPaymentMatches);
     assert.equal(upcoming.subscriptionHistory, undefined);
     assert.equal(hooks.useRecurringBills(false, undefined, false, false, 'history').subscriptionRateEvidence, undefined);
     assert.equal(hooks.useRecurringBills(false, undefined, false, true).subscriptionRateEvidence, undefined);

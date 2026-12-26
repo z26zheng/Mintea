@@ -490,11 +490,12 @@ export function useRecurringBills(
     !subscriptionRates.isPlaceholderData && queryClient.getQueryState(subscriptionRateReviewsKey(scope))?.isInvalidated === false;
   const spendingRates = ratesReady && history.isSuccess && history.fetchStatus === 'idle' && !history.isPlaceholderData &&
     queryClient.getQueryState(historyQuery.queryKey)?.isInvalidated === false ? subscriptionRates.data : undefined;
-  const subscriptionRateEvidence = useMemo(() => spendingRates && trackingReady && data?.reviewedPaymentMatches &&
+  const subscriptionRateEvidence = useMemo(() => spendingRates && trackingReady && tracking.data && data?.reviewedPaymentMatches &&
     currentHistory && !currentHistory.truncated
     ? { rates: spendingRates, scope, accounts: currentHistory.accounts, ledger: currentHistory.payments,
+      plans: tracking.data.plans, reviewedPaymentMatches: data.reviewedPaymentMatches,
       paymentRevisions: currentHistory.paymentRevisions } : undefined,
-  [spendingRates, trackingReady, data?.reviewedPaymentMatches, currentHistory, scope]);
+  [spendingRates, trackingReady, tracking.data, data?.reviewedPaymentMatches, currentHistory, scope]);
   const subscriptionHistory = useMemo(() => includeSubscriptionHistory && focused && hasScope && isCurrentSession() &&
     trackingReady && tracking.data && currentHistory
     ? subscriptionSpendingHistory({ ...tracking.data, reviewedPaymentMatches: data?.reviewedPaymentMatches, scope: { userId, householdId }, today,
