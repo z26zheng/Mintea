@@ -99,6 +99,42 @@ function webp(body, headers = {}) {
   return new Response(body, { headers: { 'content-type': 'image/webp', ...headers } });
 }
 
+// RIFF lengths and padding are correct. These are malformed image frames,
+// including a container that has valid VP8X dimensions but no usable pixels.
+function invalidLandingImages() {
+  function container(...chunks) {
+    const body = Buffer.concat(chunks.map(([tag, payload]) => {
+      const bytes = Buffer.from(payload);
+      const chunk = Buffer.alloc(8 + bytes.length + bytes.length % 2);
+      chunk.write(tag, 0, 'latin1');
+      chunk.writeUInt32LE(bytes.length, 4);
+      bytes.copy(chunk, 8);
+      return chunk;
+    }));
+    const header = Buffer.from('RIFF....WEBP', 'latin1');
+    header.writeUInt32LE(4 + body.length, 4);
+    return Buffer.concat([header, body]);
+  }
+  const vp8 = landingImages.get(heroImage).subarray(20);
+  const corruptFrame = (start, values) => {
+    const frame = Buffer.from(vp8);
+    frame.set(values, start);
+    return container(['VP8 ', frame]);
+  };
+  return [
+    container(['VP8L', [0x2f]]),
+    container(['VP8L', [0x2f, 0, 0, 0, 0]]),
+    container(['VP8L', [0x2f, 0, 0, 0, 0x20, 1]]),
+    container(['VP8 ', vp8.subarray(0, 11)]),
+    corruptFrame(3, [0, 0, 0]),
+    corruptFrame(6, [0, 0]),
+    corruptFrame(0, [vp8[0] | 1]),
+    container(['VP8X', Buffer.alloc(10)], ['VP8 ', vp8]),
+    container(['VP8 ', vp8], ['VP8 ', vp8]),
+    container(['ANIM', Buffer.alloc(6)], ['VP8 ', vp8]),
+  ];
+}
+
 function checkPublishedWebRevision(expected, request, options) {
   return checkPublishedRelease(expected, (url, init) => {
     const { origin, pathname } = new URL(url);
@@ -227,6 +263,10 @@ test('the prebuilt manifest hashes both required WebPs and rejects missing, inva
   rejected();
   writeFileSync(file, Buffer.alloc(512 * 1024 + 1));
   rejected();
+  for (const bytes of invalidLandingImages()) {
+    writeFileSync(file, bytes);
+    rejected();
+  }
 });
 
 test('promotion rejects stale, redirected, mislabeled, and unbounded landing image responses', async (t) => {
@@ -253,6 +293,13 @@ test('promotion rejects stale, redirected, mislabeled, and unbounded landing ima
   ];
   for (const [response, expected] of cases) {
     await assert.rejects(checkPublishedRelease(revision, get(response), { manifest }), expected);
+  }
+  for (const bytes of invalidLandingImages()) {
+    const hash = 'sha256-' + createHash('sha256').update(bytes).digest('base64');
+    const matching = { ...manifest, landingImages: [manifest.landingImages[0], [teaImage, hash]] };
+    const fetchImage = (url) => new URL(url).pathname === teaImage ? webp(bytes) : get(assert.fail)(url);
+    await assert.rejects(checkPublishedRelease(revision, fetchImage, { manifest: matching }),
+      /landing image.*complete static WebP/);
   }
   await assert.rejects(checkPublishedRelease(revision, get(cases[3][0])), /landing image.*complete static WebP/);
   await assert.rejects(checkPublishedRelease(revision, assert.fail, { manifest: {
