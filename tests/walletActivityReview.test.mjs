@@ -13,7 +13,7 @@ const { outputText } = ts.transpileModule(readFileSync(file, 'utf8'), {
 });
 
 function walletView({ available = true, ...initial } = {}) {
-  const props = { scope: 'reader-a:household-a:session-1', timeZone: 'America/Los_Angeles', disabled: false, ...initial };
+  const props = { scope: 'reader-a:household-a:session-1', timeZone: 'America/Los_Angeles', disabled: false, isAccessCurrent: () => true, ...initial };
   const calls = [];
   const requests = [];
   const focusEvents = [];
@@ -170,6 +170,22 @@ test('Wallet review offers no action without the native picker or a verified ena
   view.changeFocus(false);
   assert.deepEqual(view.render({ disabled: false }).tree, []);
   assert.deepEqual(view.calls, []);
+});
+
+test('access changes between renders prevent opening the picker and discard a late result', async () => {
+  let ready = true;
+  const view = walletView({ isAccessCurrent: () => ready });
+  const open = view.render().button('Choose Wallet transactions');
+  ready = false;
+  open.onPress();
+  assert.deepEqual(view.calls, []);
+  ready = true;
+  open.onPress();
+  ready = false;
+  view.requests[0].resolve(selection(['Private transaction']));
+  await Promise.resolve();
+  ready = true;
+  assert.doesNotMatch(view.render().text, /Private transaction|Wallet selection/);
 });
 
 test('the local review shows posted USD amounts, both dates, skipped counts, pages and a way to clear', async () => {

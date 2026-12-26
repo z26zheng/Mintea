@@ -7,7 +7,7 @@ import { chooseWalletTransactions, dismissWalletPicker, walletPickerAvailable } 
 import type { WalletSelection } from '../lib/walletSelection';
 import { Button, Card } from './ui';
 
-type WalletActivityProps = { scope: string; timeZone: string; disabled: boolean };
+type WalletActivityProps = { scope: string; timeZone: string; disabled: boolean; isAccessCurrent: () => boolean };
 type Attempt = { result?: WalletSelection };
 
 const pageSize = 10;
@@ -20,13 +20,13 @@ const errors: Record<Exclude<WalletSelection['status'], 'selected' | 'cancelled'
   failed: 'Couldn’t review the Wallet selection. Try choosing transactions again.',
 };
 
-export function WalletActivityReview({ scope, timeZone, disabled }: WalletActivityProps) {
+export function WalletActivityReview({ scope, timeZone, disabled, isAccessCurrent }: WalletActivityProps) {
   return walletPickerAvailable() ? (
-    <WalletReview key={JSON.stringify([scope, timeZone])} timeZone={timeZone} disabled={disabled} />
+    <WalletReview key={JSON.stringify([scope, timeZone])} timeZone={timeZone} disabled={disabled} isAccessCurrent={isAccessCurrent} />
   ) : null;
 }
 
-function WalletReview({ timeZone, disabled }: Omit<WalletActivityProps, 'scope'>) {
+function WalletReview({ timeZone, disabled, isAccessCurrent }: Omit<WalletActivityProps, 'scope'>) {
   const navigation = useNavigation();
   const focused = useIsFocused();
   const [foreground, setForeground] = useState(AppState.currentState === 'active');
@@ -34,6 +34,8 @@ function WalletReview({ timeZone, disabled }: Omit<WalletActivityProps, 'scope'>
   const [page, setPage] = useState(0);
   const attempt = useRef<Attempt | null>(null);
   const connected = useRef(false);
+  const access = useRef(isAccessCurrent);
+  useLayoutEffect(() => { access.current = isAccessCurrent; }, [isAccessCurrent]);
   const requestedFocus = useRef<'choose' | 'error' | 'selection' | 'page' | null>(null);
   const chooseButton = useRef<View>(null);
   const errorText = useRef<Text>(null);
@@ -54,11 +56,15 @@ function WalletReview({ timeZone, disabled }: Omit<WalletActivityProps, 'scope'>
   const publish = useCallback((current: Attempt) => {
     if (attempt.current !== current || !current.result || !connected.current || !navigation.isFocused() ||
         AppState.currentState !== 'active') return;
+    if (!access.current()) {
+      retire();
+      return;
+    }
     attempt.current = null;
     const result = current.result;
     requestedFocus.current = result.status === 'selected' ? 'selection' : result.status === 'cancelled' ? 'choose' : 'error';
     setSelection(result.status === 'cancelled' ? null : result);
-  }, [navigation]);
+  }, [navigation, retire]);
 
   useLayoutEffect(() => {
     if (!focused || disabled) return;
@@ -98,7 +104,7 @@ function WalletReview({ timeZone, disabled }: Omit<WalletActivityProps, 'scope'>
   }, [disabled, focused, foreground, navigation, page, selection]);
 
   async function choose() {
-    if (!connected.current || !navigation.isFocused() || AppState.currentState !== 'active' || attempt.current) return;
+    if (!connected.current || !navigation.isFocused() || !access.current() || AppState.currentState !== 'active' || attempt.current) return;
     const current: Attempt = {};
     attempt.current = current;
     requestedFocus.current = null;
@@ -121,7 +127,7 @@ function WalletReview({ timeZone, disabled }: Omit<WalletActivityProps, 'scope'>
     requestedFocus.current = 'choose';
   }
 
-  if (!focused || !foreground || AppState.currentState !== 'active') return null;
+  if (!focused || !foreground || AppState.currentState !== 'active' || !isAccessCurrent()) return null;
   const choosing = !disabled && selection === 'choosing';
   const result = disabled || selection === 'choosing' ? null : selection;
   const review = result?.status === 'selected' ? result : null;
@@ -141,7 +147,7 @@ function WalletReview({ timeZone, disabled }: Omit<WalletActivityProps, 'scope'>
     <Card className="min-w-0 gap-3 p-4">
       <View className="gap-1">
         <Text accessibilityRole="header" aria-level={2} className={heading}>Review Wallet activity</Text>
-        <Text className={body}>Choose up to 100 transactions from one account in Apple Wallet. Your review stays on this screen.</Text>
+        <Text className={body}>Choose up to 100 transactions from one Apple Wallet account. This review stays on your iPhone. Nothing is added to Mintea.</Text>
       </View>
       {error ? <Text ref={errorText} accessibilityRole="alert" accessibilityLiveRegion="polite"
         className="rounded-xl bg-red-50 p-3 text-sm leading-5 text-red-800 dark:bg-red-950/40 dark:text-red-200">{error}</Text> : null}
