@@ -505,10 +505,10 @@ async function run() {
       await untilState(request, rejected, 'A used link must not reopen the signed-out native session.');
       check(!request.render().session && codeExchanges === beforeRejected + 1, 'Replaying a used link must not contact the SDK exchange.');
       await request.render().signIn(reader.email, newPassword);
-      const signedIn = await untilState(request, (state) => state.queryViewer === readerId,
+      const signedInReader = await untilState(request, (state) => state.queryViewer === readerId,
         'The new password should sign in to the same native account.');
       await sleep(1100);
-      await signedIn.requestPasswordReset(reader.email);
+      await signedInReader.requestPasswordReset(reader.email);
       await pendingAttempt(device, request);
       const signedInReset = await callback('recovery', null, authFlow.SIGNED_IN_RESET_PREFIX);
       request.receiveUrl(signedInReset.url);
