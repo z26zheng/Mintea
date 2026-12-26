@@ -80,6 +80,8 @@ const depositoryCreditEvidenceRelease = '20261226225000';
 const depositoryCreditEvidenceMigration = 'supabase/migrations/20261226225000_review_depository_transfer_evidence.sql';
 const deletionRecoveryRelease = '20261226231500';
 const deletionRecoveryMigration = 'supabase/migrations/20261226231500_fence_interrupted_native_account_deletion.sql';
+const subscriptionTransferEvidenceRelease = '20261226233000';
+const subscriptionTransferEvidenceMigration = 'supabase/migrations/20261226233000_exclude_transfers_from_subscription_evidence.sql';
 const deletionRecoveryRpc = 'public.recover_native_account_deletion(uuid)';
 const depositoryOverlapRpc = 'mintea_statement_import.depository_credit_overlap_candidates(uuid,uuid,text,date,date)';
 const simplefinReceiptMigration = 'supabase/migrations/20261226130500_check_simplefin_import_receipt.sql';
@@ -220,7 +222,7 @@ const activityTimestamp = 'public.activity_recorded_at(public.transactions)';
 const activityPurchase = 'public.activity_purchase_id(public.transactions)';
 
 test('web promotion verifies the exact schema and all client endpoints without sending a user session', async () => {
-  assert.equal(release, deletionRecoveryRelease);
+  assert.equal(release, subscriptionTransferEvidenceRelease);
   const observed = [];
   const request = async (url, options) => {
     assert.equal(options.redirect, 'error');
@@ -265,7 +267,7 @@ test('web promotion verifies the exact schema and all client endpoints without s
     renewalRelease + '@' + revision, receiptUploadRelease + '@' + revision, deskRelease + '@' + revision, activationRelease + '@' + revision,
     literalSearchRelease + '@' + revision, confirmationRelease + '@' + revision, appleCardRelease + '@' + revision,
     finalChargeRelease + '@' + revision, lateCardRelease + '@' + revision, walletPaymentRelease + '@' + revision, savingsQueueRelease + '@' + revision,
-    suggestionRelease + '@' + revision,
+    suggestionRelease + '@' + revision, deletionRecoveryRelease + '@' + revision,
     environmentMergeRelease + '@' + revision, playbookRelease + '@' + revision, returnChecksRelease + '@' + revision,
     recentMatchRelease + '@' + revision, plannedUndoRelease + '@' + revision,
     chargeReadRelease + '@' + revision, savingsAttentionRelease + '@' + revision, publicationRelease + '@' + revision,
@@ -428,6 +430,7 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
       assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${depositoryOverlapRelease}'`));
       assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${depositoryCreditEvidenceRelease}'`));
       assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${deletionRecoveryRelease}'`));
+      assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${subscriptionTransferEvidenceRelease}'`));
       assert.ok(args.at(-1).includes(deletionRecoveryRpc));
       assert.ok(args.at(-1).includes(depositoryOverlapRpc));
       assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${walletPaymentRelease}'`));
@@ -956,7 +959,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         // New RPCs keep the prior contract until their release step confirms
         // the complete set and required permissions.
-        const expected = step >= deletionRecoveryRelease ? deletionRecoveryRelease
+        const expected = step >= subscriptionTransferEvidenceRelease ? subscriptionTransferEvidenceRelease
+          : step >= deletionRecoveryRelease ? deletionRecoveryRelease
           : step >= depositoryCreditEvidenceRelease ? depositoryCreditEvidenceRelease
           : step >= depositoryOverlapRelease ? depositoryOverlapRelease
           : step >= suggestionRelease ? suggestionRelease
@@ -1124,6 +1128,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           [suggestionRelease, depositoryOverlapMigration, rateRelease],
           [depositoryOverlapRelease, depositoryCreditEvidenceMigration, suggestionRelease],
           [depositoryCreditEvidenceRelease, deletionRecoveryMigration, depositoryOverlapRelease],
+          [deletionRecoveryRelease, subscriptionTransferEvidenceMigration, depositoryCreditEvidenceRelease],
         ];
         const upgrade = upgrades.find(([current]) => current === step);
         if (upgrade) {
@@ -1137,11 +1142,11 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           assert.equal(previous.statement_import_guard, step >= depositoryCreditEvidenceRelease);
           assert.equal(previous.final_bill_charge_guard, step >= chargeReadRelease);
           assert.equal(previous.savings_attention_guard, step >= savingsAttentionRelease);
-          assert.equal(previous.private_bill_payment_guard, step >= renewalRelease);
+          assert.equal(previous.private_bill_payment_guard, step >= subscriptionTransferEvidenceRelease);
           assert.equal(previous.service_consent_guard, step >= scheduleReviewRelease);
           assert.equal(previous.savings_goal_scope_guard, step >= recentMatchRelease);
           assert.equal(previous.private_goal_correction_guard, step >= plannedOutcomeRelease);
-          assert.equal(previous.subscription_rate_review_guard, step >= rateRelease);
+          assert.equal(previous.subscription_rate_review_guard, step >= subscriptionTransferEvidenceRelease);
           assert.equal(previous.transaction_edit_guard, step >= suggestionRelease);
           assert.equal(previous.simplefin_posting_guard, step >= simplefinLedgerLockRelease);
           assert.equal(previous.savings_recovery_queue_guard, step >= savingsQueueRelease);
@@ -1484,7 +1489,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
       end; $drift$`,
       `do $drift$ begin
         execute replace(pg_get_functiondef('${ratePaymentEligibility}'::regprocedure),
-          '''LOAN_PAYMENTS_CREDIT_CARD_PAYMENT''', '''disabled''');
+          'coalesce(evidence.plaid_category->>''primary'', '''')', 'coalesce(payment.plaid_category->>''primary'', '''')');
       end; $drift$`,
       `do $drift$ begin
         execute replace(pg_get_functiondef('${adoptManualPrice}'::regprocedure),

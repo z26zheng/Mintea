@@ -757,6 +757,19 @@ test('estimates follow distinct streams at the same merchant, across accounts an
   ]);
 });
 
+test('provider-marked transfers cannot seed recurring estimates or change a known price', () => {
+  const dates = ['2026-01-05', '2026-02-05', '2026-03-05'];
+  for (const plaid_category of [
+    { primary: 'TRANSFER_IN' }, { primary: 'TRANSFER_OUT' }, { detailed: 'LOAN_PAYMENTS_CREDIT_CARD_PAYMENT' },
+  ]) {
+    assert.deepEqual(detect(series(dates, { plaid_category }), '2026-04-06'), []);
+    const charge = transaction('2026-04-05', { amount_cents: -1899, plaid_category });
+    const [bill] = detect([...series(dates), charge], '2026-04-06');
+    assert.equal(bill.amountChange, null);
+    assert.equal(bill.payments.length, 3);
+  }
+});
+
 test('legacy CAD casing preserves the next expected charge and its currency subtotal', () => {
   const today = '2026-03-31';
   const dates = ['2026-01-05', '2026-02-05', '2026-03-05'];

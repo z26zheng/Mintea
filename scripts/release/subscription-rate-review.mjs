@@ -1,6 +1,7 @@
 // Inspect the catalog only. Release checks must never record a price or select
 // a reader's private payment on their behalf.
 const migration = '20261226182000_review_self_service_subscription_rate.sql';
+const evidenceMigration = '20261226233000_exclude_transfers_from_subscription_evidence.sql';
 const functions = [
   ['read_subscription_rate_reviews', 'p_household_id uuid', 'read',
     'id uuid,bill_id uuid,plan_revision timestamptz,baseline_cents bigint,confirmed_cents bigint,first_charge_on date,' +
@@ -59,8 +60,9 @@ export function subscriptionRateReviewGuard(migrationDigest) {
     const types = table
       ? `array[${columns.map(([, type]) => `'${type}'::regtype`).join(',')}]::oid[]`
       : 'null::oid[]';
+    const source = name === 'subscription_rate_payment_is_eligible' ? evidenceMigration : migration;
     return `('public.${name}(${signature})', '${names}', ${callable}, ${callable || kind === 'trigger'}, '${sql ? 'sql' : 'plpgsql'}',
-        '${sql ? 's' : 'v'}', '${result}'::regtype, ${table}, ${modes}, ${types}, '${migrationDigest(migration, name)}')`;
+        '${sql ? 's' : 'v'}', '${result}'::regtype, ${table}, ${modes}, ${types}, '${migrationDigest(source, name)}')`;
   }).join(',\n      ');
   const triggersSql = triggers.map(([table, name, columns, fn = name, kind = 17]) => {
     const condition = columns.map(column => `old.${column}ISDISTINCTFROMnew.${column}`).join('OR');

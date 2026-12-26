@@ -1035,6 +1035,15 @@ test('provider-marked transfers cannot suggest or obscure a subscription price c
   assert.equal(paid.events[0].paymentId, loan.id);
 });
 
+test('a provider transfer nearby does not suppress an overdue subscription', () => {
+  const subscription = plan({ classification: 'subscription', anchor_date: '2026-12-10' });
+  const { events } = workspace({ plans: [subscription] });
+  const nearby = payment({ date: '2026-12-11' });
+  const review = (debit) => reviewOverdueBills(events, TODAY, new Set(['checking']), '2026-11-01', [debit]);
+  assert.deepEqual(review(nearby), []);
+  assert.deepEqual(review({ ...nearby, providerTransfer: true }).map(({ date }) => date), [subscription.anchor_date]);
+});
+
 test('an exact charge settles its own subscription before another can claim it as a price change', () => {
   const first = plan({ classification: 'subscription' });
   const second = { ...first, id: 'second', amount_cents: 2999 };

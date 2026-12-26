@@ -256,11 +256,12 @@ function migrationDigest(filename, name, schema = 'public', transform = (body) =
 }
 const searchDigest = migrationDigest('20261225180000_normalize_activity_search.sql', 'ledger_matches_literal');
 const renewalMigration = '20261225164000_review_detected_subscription_payments.sql';
+const subscriptionTransferEvidenceMigration = '20261226233000_exclude_transfers_from_subscription_evidence.sql';
 const paymentAmountDigest = migrationDigest(renewalMigration, 'reviewed_bill_payment_amount');
-const paymentClaimDigest = migrationDigest(renewalMigration, 'reviewed_bill_payment_other_claim');
+const paymentClaimDigest = migrationDigest(subscriptionTransferEvidenceMigration, 'reviewed_bill_payment_other_claim');
 const paymentCandidatesDigest = migrationDigest('20261224070000_review_private_bill_payments.sql', 'list_reviewed_bill_payment_candidates');
 const paymentSaveDigest = migrationDigest(renewalMigration, 'save_reviewed_bill_payment_match');
-const paymentEvidenceDigest = migrationDigest(renewalMigration, 'reviewed_bill_payment_evidence');
+const paymentEvidenceDigest = migrationDigest(subscriptionTransferEvidenceMigration, 'reviewed_bill_payment_evidence');
 const paymentRetirementDigest = migrationDigest(renewalMigration, 'retire_reviewed_bill_payment_matches');
 const subscriptionPriceDigest = migrationDigest(renewalMigration, 'record_manual_subscription_price');
 const receiptUploadDigest = migrationDigest('20261225165000_signal_retired_receipt_upload.sql', 'reserve_transaction_receipt_upload_v2');
@@ -808,6 +809,8 @@ export const releasedSchemaSql = `
       select 1 from supabase_migrations.schema_migrations where version = '20261224070000'
     ) and exists (
       select 1 from supabase_migrations.schema_migrations where version = '20261225164000'
+    ) and exists (
+      select 1 from supabase_migrations.schema_migrations where version = '20261226233000'
     ) and not exists (
       select 1 from (values
         ('public.reviewed_bill_payment_amount(public.recurring_bill_plans,date)',

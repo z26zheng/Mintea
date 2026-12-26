@@ -271,6 +271,37 @@ test('self-service rates exclude unpaired bank transfers and can verify a purcha
   assert.equal(recovered.payment_id, replacement.payment_id);
 }));
 
+test('a provider transfer cannot establish the payee for a rate review or an exact renewal', () => fixture(async db => {
+  const { today } = await reviewedFixture(db);
+  await db.query('update transactions set date = $2::date - 30 where id = $1', [privatePayment, today]);
+  const renewal = uuid(1080);
+  const newRate = uuid(1081);
+  const review = uuid(1082);
+  await db.query(`insert into transactions (id,household_id,account_id,date,amount_cents,description) values
+    ($1,$3,$4,$5,-1500,'Private sample'),($2,$3,$4,$5,-1000,'Private sample')`,
+  [renewal, newRate, household, privateAccount, today]);
+  await asUser(db, a);
+  const { rows: [subscription] } = await db.query(`insert into recurring_bill_plans
+    (user_id,household_id,account_id,name,amount_cents,currency,cadence,anchor_date,classification,source_payment_id,evidence_ids)
+    values ($1,$2,$3,'Renamed subscription',1500,'USD','monthly',$4,'subscription',$5,array[$5]::uuid[]) returning id,updated_at::text`,
+  [a, household, privateAccount, today, privatePayment]);
+  await db.query("select create_subscription_rate_review($1,$2,$3,'USD',$4,1000,$5,true)",
+    [household, subscription.id, subscription.updated_at, review, today]);
+  const rateIds = async () => (await db.query('select payment_id from list_subscription_rate_review_payments($1,$2,1)',
+    [household, review])).rows.map(({ payment_id }) => payment_id);
+  const renewalIds = async () => (await matchCandidates(db, subscription.id, today)).map(({ payment_id }) => payment_id);
+  assert.deepEqual(await renewalIds(), [renewal]);
+  assert.ok((await rateIds()).includes(newRate));
+
+  await db.exec('reset role');
+  await db.query('update transactions set plaid_category = $1 where id = $2', [{ primary: 'TRANSFER_OUT' }, privatePayment]);
+  await asUser(db, a);
+  const ordinary = await matchingPlan(db, today, 'Private sample', privateAccount, 'monthly', 'bill');
+  assert.deepEqual({ rates: await rateIds(), renewals: await renewalIds(),
+    ordinary: (await matchCandidates(db, ordinary.id, today)).map(({ payment_id }) => payment_id) },
+  { rates: [], renewals: [], ordinary: [renewal] });
+}));
+
 test('self-service rate evidence survives due-date marks and releases its debit after a material schedule change', () => fixture(async (db) => {
   const { today, next_due: movedDate } = await reviewedFixture(db);
   const debit = uuid(975);

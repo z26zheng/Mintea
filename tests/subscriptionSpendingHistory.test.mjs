@@ -124,6 +124,20 @@ test('a shared bank label alone cannot make a different merchant a duplicate rat
   assert.ok(fromLedger({ plans: [alternate], ledger: [earlier, first, other] }).rateReviewsToCheck);
 });
 
+test('a prior transfer cannot make an unrelated debit a duplicate rate charge or count as posted subscription spending', () => {
+  const { recorded, first, inputs } = rateFixture();
+  const transfer = charge('original', '2026-05-01', 1200, { payee: 'other-merchant', providerTransfer: true });
+  const detected = { ...recorded, source_payment_id: transfer.id, evidence_ids: [transfer.id], cancellation_payee_key: first.payee };
+  const duplicate = { ...first, id: 'second', payee: transfer.payee };
+  const result = run({ ...inputs, plans: [detected], ledger: [first, duplicate, transfer] });
+  assert.deepEqual(result.months.flatMap(({ currencies }) => currencies.map(({ amountCents }) => amountCents)), [901n]);
+  assert.equal(result.rateReviewsToCheck, undefined);
+  const reviewedTransfer = proof({ payment_id: transfer.id, payment_date: transfer.date, nominal_date: '2026-05-05', amount_cents: 1200 });
+  const reviewedPlan = { ...detected, anchor_date: reviewedTransfer.nominal_date };
+  assert.ok(run({ plans: [reviewedPlan], ledger: [{ ...transfer, providerTransfer: undefined }], reviewedPaymentMatches: [reviewedTransfer] }).months.length);
+  assert.deepEqual(run({ plans: [reviewedPlan], ledger: [transfer], reviewedPaymentMatches: [reviewedTransfer] }).months, []);
+});
+
 test('a matching debit with another current review is not a second unclaimed rate charge', () => {
   const { first, recorded, rate, inputs } = rateFixture();
   const other = { ...first, id: 'other-copy', updatedAt: 'other-payment' };
@@ -267,6 +281,7 @@ test('a current confirmed payee enables exact renewal review beyond the automati
     due([prior, { ...late, currency: 'CAD' }]),
     due([prior, { ...late, payee: 'another-merchant' }]),
     due([{ ...prior, updatedAt: 'changed' }, late]),
+    due([{ ...prior, providerTransfer: true }, late]),
     due([late]),
     due([prior, late], { reviewedPaymentMatches: [] }),
     due([prior, late], { reviewedPaymentMatches: [{ ...confirmation, bill_id: 'other' }] }),
