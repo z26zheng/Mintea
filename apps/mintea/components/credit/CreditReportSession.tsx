@@ -340,7 +340,7 @@ export function CreditReportSession({ viewer, reveal }: { viewer: string; reveal
     if (status || (!error && busy !== 'status')) return null;
     return (
       <View className="items-start gap-2">
-        {error ? <Text accessibilityLiveRegion="polite" className={detail}>Optional test reports are unavailable right now.</Text> : null}
+        {error ? <Text accessibilityRole="alert" className={detail}>Optional test reports are unavailable right now.</Text> : null}
         <Button variant="ghost" label="Retry test report access" loading={busy === 'status'}
           disabled={!!busy} onPress={() => void perform('status')} />
       </View>

@@ -23,12 +23,12 @@ type History = ReturnType<typeof creditHistories>[number];
 const bureauChoices = creditBureaus.map(id => ({ id, name: id }));
 const modelChoices = (Object.keys(creditModels) as CreditModel[]).map(id => ({ id, name: creditModels[id] }));
 
-function ScoreForm({ journal, original, initial, change, save, busy, close, recovery, recoveryText, recoveryKind, focusDraft, blocked, finished, today }: {
+function ScoreForm({ journal, original, initial, change, save, busy, close, recovery, recoveryText, recoveryKind, focusKey, focusDraft, blocked, finished, today }: {
   journal: CreditJournal; original: ScoreEntry | null;
   initial?: ScoreFields; change: (fields: ScoreFields) => void;
   save: (value: ScoreInput) => void; busy: boolean; close: () => void;
   recovery: ReactNode; recoveryText: RefObject<Text | null>; recoveryKind: ScoreRecovery['kind'] | undefined;
-  focusDraft: boolean; blocked: boolean; finished: boolean; today?: string;
+  focusKey: string | undefined; focusDraft: boolean; blocked: boolean; finished: boolean; today?: string;
 }) {
   const [fields, setFields] = useState<ScoreFields>(initial ?? {
     bureau: original?.bureau ?? null, model: original?.model ?? null, date: original?.asOf ?? '', score: original ? String(original.score) : '',
@@ -67,7 +67,7 @@ function ScoreForm({ journal, original, initial, change, save, busy, close, reco
   };
   return (
     <BudgetDialog title={comparing ? 'Review saved score' : original ? 'Edit score' : 'Add a score'} close={close} busy={busy}
-      focusKey={recoveryKind} focusTarget={!recoveryKind || focusDraft ? value : recoveryText}>
+      focusKey={focusKey} focusTarget={!recoveryKind || focusDraft ? value : recoveryText}>
       {!comparing ? <>
         <Text className={detail}>Copy a score you already have from a lender or bureau. Use the model and date shown with it. Only you can see this history.</Text>
         <Field label="Credit score" ref={value} value={score} onChangeText={(score) => edit({ score })} editable={!readOnly} inputMode="numeric"
@@ -142,6 +142,16 @@ function scoreDateLabel(asOf: string, today: string) {
   return `${date} · ${age} ${age === 1 ? 'day' : 'days'} old`;
 }
 
+function datedScore(entry: ScoreEntry) {
+  return `${entry.score} on ${formatFullDate(entry.asOf)}`;
+}
+
+function scoreChangeLabel(delta: number) {
+  if (delta === 0) return 'No change';
+  const points = Math.abs(delta);
+  return `${delta > 0 ? 'Up' : 'Down'} ${points} ${points === 1 ? 'point' : 'points'}`;
+}
+
 const scoreHelp = { pathname: '/help', params: { topic: 'credit-score' } } as const;
 
 export function CreditScoreHelp({ target }: { target: RefObject<View | null> }) {
@@ -178,10 +188,8 @@ function ScoreHero({ history, today, open, disabled }: { history: History | unde
             <Text className="max-w-full text-[58px] font-semibold leading-[64px] tracking-[-2px] text-white tabular-nums">{latest.score}</Text>
             {history.prior && delta != null ? (
               <View className="mb-1 max-w-full shrink gap-1">
-                <Text className="text-base font-semibold text-mint-100">
-                  {delta === 0 ? 'No change' : (delta > 0 ? 'Up ' : 'Down ') + Math.abs(delta) + (Math.abs(delta) === 1 ? ' point' : ' points')}
-                </Text>
-                <Text className="text-xs text-mint-100">Since {formatFullDate(history.prior.asOf)}</Text>
+                <Text className="text-base font-semibold text-mint-100">{scoreChangeLabel(delta)}</Text>
+                <Text className="text-xs text-mint-100">{`From ${datedScore(history.prior)}`}</Text>
               </View>
             ) : null}
           </View>
@@ -244,6 +252,8 @@ export function CreditScores({ journal, busy, commit, download, checkLatest, nav
   const recoveryText = useRef<Text>(null);
   const working = useRef(false);
   const duplicateMatches = recovery?.kind === 'duplicate' && recovery.entry.score === recovery.input.score;
+  const recoveryFocusKey = recovery?.kind === 'duplicate'
+    ? `duplicate:${recovery.entry.id}:${recovery.entry.revision}` : recovery?.kind;
   const finished = recovery?.kind === 'matches' || recovery?.kind === 'missing' || duplicateMatches;
   const blocked = finished || recovery?.kind === 'check' || recovery?.kind === 'changed' || recovery?.kind === 'duplicate';
   const actionsPaused = busy || !!refreshNeeded;
@@ -334,7 +344,7 @@ export function CreditScores({ journal, busy, commit, download, checkLatest, nav
       <ScoreHero history={history} today={journal.today} disabled={actionsPaused} open={() => open({ action: 'edit', original: null })} />
       {histories.length > 1 && history ? (
         <Card className="gap-3 p-4 sm:p-5">
-          <Text className={detail}>Each bureau and model has its own history.</Text>
+          <Text className={detail}>Scores can differ by bureau or model, even on the same date. Point changes use scores from the same history.</Text>
           <CreditOptions label="Score history by bureau and model" current={history.key}
             options={histories.map(({ key, latest }) => ({
               id: key, name: latest.bureau + ' · ' + creditModels[latest.model],
@@ -349,13 +359,19 @@ export function CreditScores({ journal, busy, commit, download, checkLatest, nav
             <Text accessibilityRole="header" aria-level={2} ref={heading} tabIndex={-1} className="text-lg font-semibold tracking-tight text-ink-900 dark:text-ink-50">Your scores</Text>
             <Button label="Export" variant="ghost" accessibilityLabel="Export private credit history" disabled={actionsPaused} onPress={() => open({ action: 'export' })} />
           </View>
-          {history.rows.slice(0, limit).map(row => {
-            const label = row.score + ' on ' + formatFullDate(row.asOf);
+          {history.rows.slice(0, limit).map((row, index) => {
+            const label = datedScore(row);
+            const prior = history.rows[index + 1];
+            const change = prior ? `${scoreChangeLabel(row.score - prior.score)} from ${datedScore(prior)}`
+              : history.rows.length > 1 ? 'Earliest saved score' : null;
             return (
               <View key={row.id} className="min-h-16 flex-row flex-wrap items-center justify-between gap-x-3 gap-y-0.5 border-t border-ink-200 pt-2.5 dark:border-ink-800">
-                <View className="min-w-0 max-w-full flex-row flex-wrap items-center gap-x-3 gap-y-1">
-                  <Text className="text-xl font-semibold text-ink-900 tabular-nums dark:text-ink-50">{row.score}</Text>
-                  <Text className={detail}>{formatFullDate(row.asOf)}</Text>
+                <View className="min-w-0 max-w-full grow basis-40 gap-0.5">
+                  <View className="flex-row flex-wrap items-center gap-x-3 gap-y-1">
+                    <Text className="text-xl font-semibold text-ink-900 tabular-nums dark:text-ink-50">{row.score}</Text>
+                    <Text className={detail}>{formatFullDate(row.asOf)}</Text>
+                  </View>
+                  {change ? <Text className={detail}>{change}</Text> : null}
                 </View>
                 <View className="flex-row flex-wrap gap-1">
                   {(['edit','remove'] as const).map(action => {
@@ -386,7 +402,7 @@ export function CreditScores({ journal, busy, commit, download, checkLatest, nav
           change={(fields) => rememberDraft?.({ kind: 'score', fields, original: dialog.original && {
             id: dialog.original.id, revision: dialog.original.revision,
           } })}
-          recovery={recoveryNotice} recoveryText={recoveryText} recoveryKind={recovery?.kind}
+          recovery={recoveryNotice} recoveryText={recoveryText} recoveryKind={recovery?.kind} focusKey={recoveryFocusKey}
           focusDraft={recovery?.kind === 'ready' && 'focusDraft' in recovery} blocked={blocked || !!refreshNeeded} finished={finished}
           save={input => void apply({ action: 'save', input, original: dialog.original })} />
       ) : dialog ? (
