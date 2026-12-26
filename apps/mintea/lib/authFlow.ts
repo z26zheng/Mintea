@@ -527,6 +527,17 @@ export function browserAuthReturnUrl(flow: AuthFlow, attempt: string, webOrigin:
   return origin ? `${origin}${authReturnPath(flow, attempt)}` : null;
 }
 
+export function nativeAuthReturnUrl(
+  flow: AuthFlow, attempt: string, createURL: typeof import('expo-linking').createURL, usesDevelopmentHost: boolean,
+): string {
+  const [route = '', search] = authReturnPath(flow, attempt).split('?');
+  // Keep the separator for Expo's development host. For a standalone app,
+  // omitting it produces mintea://auth/callback or mintea://reset-password.
+  return createURL(usesDevelopmentHost ? route : route.slice(1), {
+    queryParams: Object.fromEntries(new URLSearchParams(search)),
+  });
+}
+
 const authResponseParameters = [
   'code',
   'error',

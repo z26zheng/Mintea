@@ -36,10 +36,10 @@ import {
   SIGNED_IN_RESET_PREFIX,
   WEB_TASK_TTL_MS,
   authReturnFailureMessage,
-  authReturnPath,
   browserAuthReturnUrl,
   createAuthTask,
   matchesSignedInReset,
+  nativeAuthReturnUrl,
   normalizeInviteToken,
   readAuthIntent,
   readAuthReturn,
@@ -371,8 +371,6 @@ function prepareAuthRedirect(flow: AuthFlow, invite: string | null, task: Return
     : null;
   const inviteRecord = intent && JSON.stringify(intent);
   const emailRecord = JSON.stringify({ flow, attempt, sessionId: resetSessionId, expiresAt: Date.now() + AUTH_INTENT_TTL_MS });
-  const path = authReturnPath(flow, attempt);
-  const [route = '', search] = path.split('?');
   const redirectTo = Platform.OS === 'web'
     ? typeof window !== 'undefined'
       ? browserAuthReturnUrl(flow, attempt, window.location.origin, {
@@ -381,7 +379,8 @@ function prepareAuthRedirect(flow: AuthFlow, invite: string | null, task: Return
         previewOrigin: process.env.EXPO_PUBLIC_MINTEA_WEB_ORIGIN,
       })
       : null
-    : Linking.createURL(route, { queryParams: Object.fromEntries(new URLSearchParams(search)) });
+    : nativeAuthReturnUrl(flow, attempt, Linking.createURL,
+      Constants.executionEnvironment === 'storeClient' || Boolean(Constants.expoConfig?.hostUri));
   if (!redirectTo) throw new AuthActionError('Open the published Mintea site to continue signing in.');
   return { redirectTo, inviteRecord, emailRecord, taskIntent };
 }

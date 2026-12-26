@@ -45,10 +45,12 @@ Check the merged manifest and Play device catalog before publication.
 Keep the system picker and manual entry available on devices without
 a camera. [Store build checks](STORE_BUILDS.md#verify-before-upload)
 
-On December 26, the three native signup and recovery rules were prepared
-for Supabase. Saving them and checking the returns from a signed client
-remain open. Keep provider sign-in and verified email changes off on
-native until their separate return paths are ready.
+Signed Android and iOS builds send two-slash redirects for signup,
+confirmation resend and both password reset flows. Save the three
+[native Supabase rules](RELEASE.md#auth-return-allowlist) and verify the
+returns from a signed client before distribution. Keep provider sign-in
+and verified email changes off on native until their separate return paths
+are ready.
 
 The development candidate includes Apple Card and other CSV files, OFX,
 QFX, QBO and CAMT.053 statement pickers, private Credit center scores and review dates, and

@@ -6,30 +6,37 @@ import { pathToFileURL } from 'node:url';
 import ts from 'typescript';
 
 import app from '../apps/mintea/app.json' with { type: 'json' };
-import { authReturnPath, browserAuthReturnUrl, SIGNED_IN_RESET_PREFIX } from '../apps/mintea/lib/authFlow.ts';
+import { authReturnPath, browserAuthReturnUrl, nativeAuthReturnUrl, readAuthReturn, SIGNED_IN_RESET_PREFIX } from '../apps/mintea/lib/authFlow.ts';
 import { NATIVE_OAUTH_CALLBACK } from '../apps/mintea/lib/nativeAuth.ts';
 import { signInEmailChangeRedirect } from '../apps/mintea/lib/signInEmailChange.ts';
+import { parseAuthLink } from '../packages/core/src/domain/authLink.ts';
 
 const origin = 'https://mintea.example.com';
 const attempt = '00112233-4455-4677-8899-aabbccddeeff';
+const require = createRequire(import.meta.url);
+const { extractExpoPathFromURL } = require('expo-router/build/fork/extractPathFromURL');
 
-function nativeLinking() {
-  const require = createRequire(import.meta.url);
-  const linkage = new URL('src/createURL.ts', pathToFileURL(require.resolve('expo-linking/package.json')));
-  const { outputText } = ts.transpileModule(readFileSync(linkage, 'utf8'), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS },
-  });
-  const exports = {};
+function nativeLinking(platform, { executionEnvironment = 'bare', hostUri, expoGoConfig } = {}) {
+  const linkage = pathToFileURL(require.resolve('expo-linking/package.json'));
+  const constants = { expoConfig: { ...app.expo, hostUri }, executionEnvironment, expoGoConfig };
   const modules = {
-    'expo-constants': { default: { expoConfig: { scheme: app.expo.scheme } } },
-    './Schemes': { hasCustomScheme: () => true, resolveScheme: () => app.expo.scheme },
+    'expo-constants': { __esModule: true, default: constants, ExecutionEnvironment: { Bare: 'bare', Standalone: 'standalone', StoreClient: 'storeClient' } },
+    'expo-modules-core': { Platform: { select: (options) => options[platform] } },
     './validateURL': {},
   };
-  new Function('require', 'exports', outputText)((name) => {
-    assert.ok(Object.hasOwn(modules, name), name);
-    return modules[name];
-  }, exports);
-  return exports;
+  function load(file) {
+    const { outputText } = ts.transpileModule(readFileSync(new URL(`src/${file}.ts`, linkage), 'utf8'), {
+      compilerOptions: { module: ts.ModuleKind.CommonJS },
+    });
+    const exports = {};
+    new Function('require', 'exports', '__DEV__', outputText)((name) => {
+      assert.ok(Object.hasOwn(modules, name), name);
+      return modules[name];
+    }, exports, false);
+    return exports;
+  }
+  modules['./Schemes'] = load('Schemes');
+  return load('createURL').createURL;
 }
 
 // Compile just the Supabase glob syntax used in the release guide.
@@ -57,24 +64,28 @@ test('the release rules cover generated web and signed native Auth return URLs',
     ['oauth', attempt],
   ];
   const emailChange = { authUrl: 'https://fictional.supabase.co', hostedVerified: true, localTest: false, siteUrl: origin };
-  const { createURL } = nativeLinking();
   const web = flows.map(([flow, id]) => browserAuthReturnUrl(flow, id, origin, { siteUrl: origin }));
   web.push(signInEmailChangeRedirect({ ...emailChange, webOrigin: origin }));
-  const native = flows.slice(0, 3).map(([flow, id]) => {
-    const [route, search] = authReturnPath(flow, id).split('?');
-    return createURL(route, { queryParams: Object.fromEntries(new URLSearchParams(search)) });
-  });
+  const emailFlows = flows.slice(0, 3);
+  const expectedNative = [
+    `mintea://auth/callback?flow=signup&attempt=mail.${attempt}`,
+    `mintea://reset-password?flow=recovery&attempt=mail.${attempt}`,
+    `mintea://reset-password?flow=recovery&attempt=signed-in.${attempt}`,
+  ];
+  for (const platform of ['ios', 'android']) {
+    const createURL = nativeLinking(platform);
+    const native = emailFlows.map(([flow, id]) => nativeAuthReturnUrl(flow, id, createURL, false));
+    assert.deepEqual(native, expectedNative, platform);
+    assert.equal(createURL('/auth/callback', { queryParams: { flow: 'signup' } }), 'mintea:///auth/callback?flow=signup');
+    assert.equal(createURL('/reset-password'), 'mintea:///reset-password');
+    assert.equal(createURL('/'), 'mintea:///');
+  }
+  const native = [...expectedNative];
   native.push(`${NATIVE_OAUTH_CALLBACK}?flow=oauth&attempt=${attempt}`, signInEmailChangeRedirect(emailChange));
-  assert.deepEqual(native, [
-    `mintea:///auth/callback?flow=signup&attempt=mail.${attempt}`,
-    `mintea:///reset-password?flow=recovery&attempt=mail.${attempt}`,
-    `mintea:///reset-password?flow=recovery&attempt=signed-in.${attempt}`,
+  assert.deepEqual(native.slice(3), [
     `mintea://auth/native-callback?flow=oauth&attempt=${attempt}`,
     'mintea://auth/email-change',
   ]);
-  assert.equal(createURL('/auth/callback', { queryParams: { flow: 'signup' } }), 'mintea:///auth/callback?flow=signup');
-  assert.equal(createURL('/reset-password'), 'mintea:///reset-password');
-  assert.equal(createURL('/'), 'mintea:///');
   assert.equal(rules.length, web.length + native.length);
   const patterns = rules.map(documentedPattern);
   for (const [index, url] of [...web, ...native].entries()) {
@@ -85,5 +96,33 @@ test('the release rules cover generated web and signed native Auth return URLs',
       rejected.push(url.replace(attempt, ''), url.replace(attempt, attempt.replace('-4677-', '-3677-')));
     }
     for (const candidate of rejected) assert.ok(!patterns.some((pattern) => pattern.test(candidate)), candidate);
+  }
+  for (const [index, url] of expectedNative.entries()) {
+    const [flow, id] = emailFlows[index];
+    const legacy = url.replace('mintea://', 'mintea:///');
+    assert.ok(!patterns.some((pattern) => pattern.test(legacy)), legacy);
+    const returnedPath = `${authReturnPath(flow, id).slice(1)}&code=fixture-code`;
+    for (const redirect of [url, legacy]) {
+      const returned = `${redirect}&code=fixture-code`;
+      assert.equal(extractExpoPathFromURL([], returned), returnedPath);
+      assert.deepEqual(parseAuthLink(returned, { scheme: app.expo.scheme }), {
+        kind: 'code', code: 'fixture-code', isRecovery: flow === 'recovery',
+      });
+      assert.deepEqual(readAuthReturn(returned), {
+        flow, attempt: id, hasCode: true, hasTokens: false, hasError: false,
+      });
+    }
+  }
+});
+
+test('the native email returns preserve Expo Go and development host paths', () => {
+  const hostUri = '192.0.2.1:8081';
+  for (const [settings, base] of [
+    [{ executionEnvironment: 'storeClient', hostUri, expoGoConfig: { developer: {} } }, `exp://${hostUri}/--`],
+    [{ hostUri }, `mintea://${hostUri}`],
+  ]) {
+    const createURL = nativeLinking('ios', settings);
+    assert.equal(nativeAuthReturnUrl('signup', `mail.${attempt}`, createURL, true),
+      `${base}/auth/callback?flow=signup&attempt=mail.${attempt}`);
   }
 });

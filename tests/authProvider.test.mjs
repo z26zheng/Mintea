@@ -232,7 +232,7 @@ function authProvider(path, first, callback, {
     'expo-constants': { __esModule: true, default: { expoConfig: { scheme: 'mintea', extra: { nativeSignIn: flags } } } },
     'expo-linking': {
       getLinkingURL: () => cachedUrl, getInitialURL,
-      createURL: (route, { queryParams }) => `mintea:///${route}?${new URLSearchParams(queryParams)}`,
+      createURL: (route, { queryParams }) => `mintea://${route}?${new URLSearchParams(queryParams)}`,
       addEventListener(_event, listener) { linkingListener = listener; return { remove() {} }; },
     },
     'expo-crypto': { randomUUID, CryptoDigestAlgorithm: { SHA256: 'sha256' },
@@ -4858,7 +4858,7 @@ test('a native recovery return accepts a refreshed reader and rejects a differen
     view.items.set(`${view.key}-code-verifier`, 'fixture-verifier/recovery');
     view.render();
     await tick();
-    view.link(`mintea:///reset-password?flow=recovery&attempt=${attempt}&code=fixture-code`);
+    view.link(`mintea://reset-password?flow=recovery&attempt=${attempt}&code=fixture-code`);
     await tick();
     assert.deepEqual(view.storedCodeExchanges, [['fixture-code', 'fixture-verifier/recovery']]);
     view.receive('TOKEN_REFRESHED', refreshed);

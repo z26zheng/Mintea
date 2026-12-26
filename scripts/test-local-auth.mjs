@@ -62,7 +62,7 @@ function loadModule(code, dependencies, browser, env, webFetch = fetch) {
 function nativeHarnessModules() {
   const app = JSON.parse(readFileSync(new URL('../apps/mintea/app.json', import.meta.url), 'utf8'));
   const scheme = app.expo.scheme;
-  const constants = { __esModule: true, default: { expoConfig: { scheme } } };
+  const constants = { __esModule: true, default: { expoConfig: app.expo, executionEnvironment: 'bare' } };
   // Load Expo's actual URL builder with the standalone application's scheme.
   // The OS launch cache and live URL events are the only Linking substitutes.
   const source = new URL('src/createURL.ts', import.meta.resolve('expo-linking/package.json'));
@@ -234,7 +234,9 @@ async function checkHarnessBindings() {
   });
   view.dispose();
   const native = nativeHarnessModules();
-  check(native.createURL('/reset-password') === `${native.scheme}:///reset-password`, 'Expo should build a standalone app return URL.');
+  const redirect = authFlow.nativeAuthReturnUrl('signup', `mail.${randomUUID()}`, native.createURL, false);
+  check(redirect.startsWith(`${native.scheme}://auth/callback?flow=signup&attempt=mail.`),
+    'Expo should build a two-slash standalone app return URL.');
   const makeSdk = (url, key, options = {}) => createClient(url, key, {
     ...options, global: { ...options.global, fetch: offline },
   });
@@ -245,9 +247,7 @@ async function checkHarnessBindings() {
     authFetch: offline, platform: 'ios', native });
   try {
     await untilState(nativeView, (state) => !state.isLoading, 'The offline native provider should finish starting.');
-    nativeView.receiveUrl(native.createURL('/auth/callback', {
-      queryParams: { flow: 'signup', attempt: `mail.${randomUUID()}`, code: 'offline-fixture' },
-    }));
+    nativeView.receiveUrl(`${redirect}&code=offline-fixture`);
     // A misbound Expo Constants mock leaves the provider's scheme unset and
     // silently drops the event. A recognized but unbound link must be rejected.
     const rejected = await untilState(nativeView, (state) => !state.isLoading && state.authReturn?.outcome === 'failed',
@@ -301,9 +301,14 @@ async function run() {
     check(url.origin === base || url.href === mail.href, 'Fixture request left the configured loopback endpoints.');
     if (nativeMode && url.origin === base && ['/auth/v1/signup', '/auth/v1/resend', '/auth/v1/recover'].includes(url.pathname)) {
       const body = JSON.parse(init?.body ?? 'null');
+      const recovery = url.pathname === '/auth/v1/recover';
+      const redirect = url.searchParams.get('redirect_to') ?? '';
+      const prefix = recovery ? 'mintea://reset-password?flow=recovery&attempt=' : 'mintea://auth/callback?flow=signup&attempt=';
+      const attempt = redirect.slice(prefix.length);
       check(body?.code_challenge_method === 's256' && /^[\w-]{43}$/.test(body.code_challenge) &&
-        /^mintea:\/\/\/(?:auth\/callback|reset-password)\?flow=(?:signup|recovery)&attempt=mail\.[\da-f-]+$/i.test(url.searchParams.get('redirect_to') ?? ''),
-      'The native provider must submit a standalone Mintea URL and an S256 PKCE challenge.');
+        redirect.startsWith(prefix) && /^(?:mail|signed-in)\.[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(attempt) &&
+        (recovery || attempt.startsWith('mail.')),
+      'The native provider must submit a scoped two-slash return URL and an S256 PKCE challenge.');
     }
     if (url.origin === base && url.pathname === '/auth/v1/recover') resetRequests++;
     if (url.origin === base && url.pathname === '/auth/v1/token' && url.searchParams.get('grant_type') === 'pkce') codeExchanges++;
@@ -431,13 +436,13 @@ async function run() {
       };
     }
 
-    async function callback(flow, verification = null) {
+    async function callback(flow, verification = null, attemptPrefix = 'mail.') {
       // Follow only the loopback verification URL. Deliver the returned custom
       // URL to the harness without asking the network or the OS to open it.
       const url = await verificationLocation(verification ?? await captureEmail());
       const info = authFlow.readAuthReturn(url ?? '');
       check(parseAuthLink(url, { scheme: native.scheme }).kind === 'code' && info.flow === flow &&
-        info.attempt?.startsWith('mail.') && !info.hasError && !info.hasTokens,
+        info.attempt?.startsWith(attemptPrefix) && !info.hasError && !info.hasTokens,
       'The local mail link must return a scoped native authorization code. Check the GoTrue redirect allowlist.');
       return { url, attempt: info.attempt };
     }
@@ -500,7 +505,20 @@ async function run() {
       await untilState(request, rejected, 'A used link must not reopen the signed-out native session.');
       check(!request.render().session && codeExchanges === beforeRejected + 1, 'Replaying a used link must not contact the SDK exchange.');
       await request.render().signIn(reader.email, newPassword);
-      await untilState(request, (state) => state.queryViewer === readerId, 'The new password should sign in to the same native account.');
+      const signedIn = await untilState(request, (state) => state.queryViewer === readerId,
+        'The new password should sign in to the same native account.');
+      await sleep(1100);
+      await signedIn.requestPasswordReset(reader.email);
+      await pendingAttempt(device, request);
+      const signedInReset = await callback('recovery', null, authFlow.SIGNED_IN_RESET_PREFIX);
+      request.receiveUrl(signedInReset.url);
+      const settingsRecovery = await untilState(request, (state) => state.isRecoveringPassword && state.mfaStatus === 'ready',
+        'The signed-in native reset link should enter password recovery.');
+      check(!settingsRecovery.queryViewer && settingsRecovery.session?.user.id === readerId && codeExchanges === beforeRejected + 2,
+        'The signed-in reset should guard only the reader who initiated it.');
+      await settingsRecovery.updatePassword(password());
+      await untilState(request, (state) => state.queryViewer === readerId && !state.isRecoveringPassword,
+        'Completing the signed-in reset should restore only the original reader.');
 
       const resendUser = fixtureUser();
       const source = createNativeDevice().open();
@@ -729,7 +747,7 @@ async function run() {
     const native = nativeHarnessModules();
     await verifyNativeReturns('ios', native);
     await verifyNativeReturns('android', native);
-    process.stdout.write('Passed local GoTrue native iOS and Android signup, resend, recovery, stale and used link rejection, and review continuation.\n');
+    process.stdout.write('Passed local GoTrue native iOS and Android signup, resend, signed-out and signed-in recovery, stale and used link rejection, and review continuation.\n');
     return;
   }
 
