@@ -1570,6 +1570,22 @@ test('reviewed manual prices keep private nominal boundaries and reject stale or
   assert.equal(await adopt(reviewed.revision), false);
   await db.query("select set_config('request.jwt.claims', $1, false)", [JSON.stringify({ session_id: session, aal: 'aal2' })]);
 
+  for (const plaidCategory of [
+    { primary: 'TRANSFER_IN' },
+    { primary: 'TRANSFER_OUT' },
+    { primary: 'LOAN_PAYMENTS', detailed: 'LOAN_PAYMENTS_CREDIT_CARD_PAYMENT' },
+  ]) {
+    await db.exec('reset role');
+    await db.query('update transactions set plaid_category = $2 where id = $1', [first, JSON.stringify(plaidCategory)]);
+    await asUser(db, a);
+    assert.equal(await adopt(reviewed.revision), false, JSON.stringify(plaidCategory));
+    assert.deepEqual(await read(), reviewed);
+  }
+  await db.exec('reset role');
+  await db.query('update transactions set plaid_category = $2 where id = $1',
+    [first, JSON.stringify({ primary: 'LOAN_PAYMENTS', detailed: 'LOAN_PAYMENTS_CAR_PAYMENT' })]);
+  await asUser(db, a);
+
   assert.equal(await adopt(reviewed.revision), true);
   const adopted = await read();
   assert.notEqual(adopted.revision, reviewed.revision);

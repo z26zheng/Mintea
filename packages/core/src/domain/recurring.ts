@@ -1349,6 +1349,8 @@ export function buildRecurringWorkspace({
     }
   }
   const activeLedger = availableLedger.filter(({ accountId }) => activeAccounts.has(accountId));
+  // Detected estimates carry payment IDs without their provider categories.
+  const providerTransferIds = new Set(activeLedger.filter(({ providerTransfer }) => providerTransfer).map(({ id }) => id));
   // A reviewed debit can identify its own schedule's payee. Only unassigned
   // debits may settle another date or be used for price review or estimates.
   const ledger = activeLedger.filter(({ id }) => !reviewedPlanByPayment.has(id));
@@ -1418,6 +1420,7 @@ export function buildRecurringWorkspace({
       currency: plan.currency,
       cadence: plan.cadence,
       payments: observedPayments.filter(({ id, amountCents }) => !ignored.has(id) && !reviewedPlanByPayment.has(id) &&
+        (plan.classification !== 'subscription' || !providerTransferIds.has(id)) &&
         (!isManualSubscription(plan) || (!plan.subscription_price_history?.length && amountCents === plan.amount_cents))
       ).sort((a, b) => b.date.localeCompare(a.date)),
       estimatedAmountCents: plan.amount_cents,
@@ -1482,7 +1485,8 @@ export function buildRecurringWorkspace({
         ? closeAmount(payment.amountCents, plan.amount_cents)
         : payment.amountCents === plan.amount_cents;
     const accountPayments = plan.account_id && !plan.card_account_id ? ledger.filter((payment) =>
-      payment.accountId === plan.account_id && isInBillCurrency(payment, plan.currency),
+      payment.accountId === plan.account_id && isInBillCurrency(payment, plan.currency) &&
+      (plan.classification !== 'subscription' || !payment.providerTransfer),
     ) : [];
     const relatedPayments = accountPayments.filter((payment) =>
       linkedIds.has(payment.id) || ((canReviewCharge || matchesAmount(payment)) && samePayee(payment)),

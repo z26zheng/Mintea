@@ -15,6 +15,9 @@ const functions = [
     'p_household_id uuid,p_review_id uuid,p_revision integer,p_payment_id uuid,p_payment_revision timestamptz', 'write'],
   ['remove_subscription_rate_review', 'p_household_id uuid,p_review_id uuid,p_revision integer', 'write'],
   ['finish_subscription_rate_review_create', 'p_household_id uuid,p_review_id uuid', 'write'],
+  ['adopt_manual_subscription_price',
+    'p_household_id uuid,p_bill_id uuid,p_plan_revision timestamptz,p_nominal_date date,p_due_date date,p_reporting_date date,' +
+    'p_payment_id uuid,p_payment_date date,p_amount_cents bigint', 'write', null, 'boolean'],
   ['subscription_rate_plan_is_private', 'plan public.recurring_bill_plans,funding public.accounts', 'helper'],
   ['subscription_rate_payment_is_eligible',
     'review public.subscription_rate_reviews,plan public.recurring_bill_plans,payment public.transactions,reporting_day date', 'helper'],
@@ -41,7 +44,7 @@ const triggers = [
 
 export function subscriptionRateReviewGuard(migrationDigest) {
   const args = (spec) => spec ? spec.split(',').map((column) => column.split(' ')) : [];
-  const functionsSql = functions.map(([name, inputs, kind, outputs]) => {
+  const functionsSql = functions.map(([name, inputs, kind, outputs, resultType]) => {
     const parameters = args(inputs);
     const columns = [...parameters, ...args(outputs)];
     const signature = parameters.map(([, type]) => type).join(',');
@@ -49,7 +52,7 @@ export function subscriptionRateReviewGuard(migrationDigest) {
     const table = Boolean(outputs);
     const callable = kind === 'read' || kind === 'write';
     const sql = kind === 'read' || kind === 'helper';
-    const result = { read: 'record', write: 'void', helper: 'boolean', trigger: 'trigger', lock: 'record' }[kind];
+    const result = resultType ?? { read: 'record', write: 'void', helper: 'boolean', trigger: 'trigger', lock: 'record' }[kind];
     const modes = table
       ? `array[${columns.map((_, index) => index < parameters.length ? "'i'" : "'t'").join(',')}]::"char"[]`
       : 'null::"char"[]';

@@ -43,7 +43,7 @@ export async function checkSubscriptionRates({ client, readers, service, househo
   const { changeSubscriptionRateReview, finishSubscriptionRateReviewCreate, listSubscriptionRateReviewPayments,
     readSubscriptionRateReviews } = await import(new URL('db/subscriptionRates.ts', core));
   const { applyReversibleLedgerBulkAction, fetchTransaction, undoLedgerBulkChange } = await import(new URL('db/transactions.ts', core));
-  const { addBillDays, subscriptionSpendingHistory } = await import(new URL('domain/recurring.ts', core));
+  const { addBillDays, buildRecurringWorkspace, subscriptionSpendingHistory } = await import(new URL('domain/recurring.ts', core));
   const owner = client(readers.owner);
   const member = client(readers.member);
   const freshOwner = client(readers.owner);
@@ -103,8 +103,9 @@ export async function checkSubscriptionRates({ client, readers, service, househo
   assert.equal(lostCreate.committed, true);
   await finishSubscriptionRateReviewCreate(freshOwner, householdId, create.id, signal);
   const read = async () => (await reviews(freshOwner)).find(({ id }) => id === create.id);
-  const readPostedHistory = async () => {
-    const { accounts, payments, paymentRevisions, truncated } = await fetchRecurringHistory(freshOwner, { householdId, today: date }, [funding.id], signal);
+  const readHistory = () => fetchRecurringHistory(freshOwner, { householdId, today: date }, [funding.id], signal);
+  const readPostedHistory = async (history) => {
+    const { accounts, payments, paymentRevisions, truncated } = history ?? await readHistory();
     const review = await read();
     return subscriptionSpendingHistory({ plans: [plan], overrides: [], reviewedPaymentMatches: [], rateReviews: [review],
       accounts, ledger: payments, paymentRevisions, truncated, scope: { userId: readers.owner.id, householdId }, today: date });
@@ -145,7 +146,11 @@ export async function checkSubscriptionRates({ client, readers, service, househo
     plaid_category: { primary: 'TRANSFER_OUT' } }).abortSignal(signal));
   assert.deepEqual((await list(verified)).map(({ payment_id }) => payment_id), [debitId]);
   assert.deepEqual(await read(), verified);
-  const [month] = (await readPostedHistory()).months;
+  const history = await readHistory();
+  const workspace = buildRecurringWorkspace({ detected: history.bills, plans: [plan], overrides: [],
+    accounts: history.accounts, ledger: history.payments, today: date });
+  assert.equal(workspace.tracked[0].possiblePriceChange?.id, debitId);
+  const [month] = (await readPostedHistory(history)).months;
   assert.equal(month.month, date.slice(0, 7));
   assert.equal(month.currencies[0].amountCents, BigInt(confirmedCents));
   assert.deepEqual(month.currencies[0].subscriptions[0].payments, [{ id: debitId, date, amountCents: confirmedCents, firstChargeAtConfirmedRate: true }]);
