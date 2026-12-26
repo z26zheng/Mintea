@@ -47,9 +47,8 @@ Neither check connects to Supabase or verifies a provider restore.
    `postgres` and username. Use the direct database host by default.
    For an approved session pooler, set `MINTEA_RECOVERY_SESSION_POOLER` to
    its exact hostname and append the project reference to the username
-   in the password file, separated by a dot. Verify support for the
-   startup parameters and exported snapshots through the pooler before
-   relying on that route. Transaction pooling is unsupported.
+   in the password file, separated by a dot. Use the session pooler on
+   port 5432. Transaction pooling is unsupported.
    TLS uses `verify-full` and the system roots. An approved CA file may
    be selected with `MINTEA_RECOVERY_SSLROOTCERT`.
 5. Allow space for the archive and decrypted buffers in private memory.
@@ -57,6 +56,22 @@ Neither check connects to Supabase or verifies a provider restore.
    512 KiB, a required permission is missing, an unsupported relation or
    large object exists, or Storage requires a separate object backup.
    Use a verified alternative recovery procedure in those cases.
+
+Before capture, run the read-only source check with the same PostgreSQL
+client, role, password file, and TLS settings. It verifies that a second
+connection can import the original session's snapshot and checks the source
+runtime and unfiltered table and sequence access, including Auth. It checks
+whether the Storage object catalog is empty. It requires no archive or key
+path and writes no dump, inventory, or local files.
+
+```sh
+MINTEA_RECOVERY_READ_HOSTED=1 node scripts/recovery-archive.mjs check-source
+```
+
+Passing this check verifies the connection and catalog prerequisites. Capture,
+backing object bytes, restore, and the final write window require separate
+verification. Resolve failures with the approved operator before attempting
+capture.
 
 For an authorized capture, run the command once. A failed or interrupted
 attempt may leave an incomplete file. Keep it private, select a new
