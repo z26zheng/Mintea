@@ -50,6 +50,10 @@ const startedAtFreshWelcome = typeof window !== 'undefined' && Boolean(window.lo
 let initialWebReturn = typeof window !== 'undefined' && window.location && window.history
   ? captureWebAuthReturn(window) : null;
 
+// The router sees a clean Home address even when it was originally a
+// callback. Keep only the entry type once Auth consumes the exchange.
+export const startedWithHomeAuthReturn = Boolean(initialWebReturn && window.location.pathname === '/');
+
 export function canShowWelcomeWhileOpening() {
   return startedAtFreshWelcome && !initialWebReturn && isFreshWelcome(window, true);
 }

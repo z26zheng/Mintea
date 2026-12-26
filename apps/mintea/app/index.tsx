@@ -4,7 +4,7 @@ import { Platform, Text, View } from 'react-native';
 
 import { isSupabaseConfigured } from '../lib/supabase';
 import { useAuth } from '../lib/auth';
-import { canShowWelcomeWhileOpening } from '../lib/webAuthStartup';
+import { canShowWelcomeWhileOpening, startedWithHomeAuthReturn } from '../lib/webAuthStartup';
 import { MinteaMark } from '../components/BrandMark';
 import { PendingVerification } from '../components/auth/VerificationExit';
 import { Loading } from '../components/ui';
@@ -72,5 +72,9 @@ function AuthGate() {
     }
   }
 
-  return <LandingPage isAuthenticated={Boolean(session)} interruptedSignOut={verificationExit === 'failed'} />;
+  const failedHomeLink = Platform.OS === 'web' && startedWithHomeAuthReturn && linkError
+    ? authReturn?.flow === 'recovery' ? 'recovery' : 'sign-in'
+    : null;
+  return <LandingPage isAuthenticated={Boolean(session)} interruptedSignOut={verificationExit === 'failed'}
+    failedHomeLink={failedHomeLink} />;
 }

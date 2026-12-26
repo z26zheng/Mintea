@@ -2960,6 +2960,36 @@ test('web startup cleans auth returns before navigation and hands off each callb
   }
 });
 
+test('legacy Home failures retain a safe retry after scrubbing the original address', async () => {
+  for (const path of ['/?code=private-fixture', '/?error=private-fixture', '/?error_code=private-fixture',
+    '/?error_description=private-fixture', '/#type=recovery&error=private-fixture', '/#access_token=private-fixture']) {
+    const location = new URL('https://example.test' + path);
+    const startup = loadWebAuthStartup({ location, history: {
+      replaceState(_state, _title, clean) { location.href = location.origin + clean; },
+    } });
+    assert.equal(location.href, 'https://example.test/', path);
+    assert.equal(startup.startedWithHomeAuthReturn, true, path);
+    assert.ok(startup.takeInitialWebAuthReturn());
+    assert.equal(startup.startedWithHomeAuthReturn, true);
+    const view = authProvider(path, null, null);
+    view.render();
+    await tick();
+    const current = view.render();
+    assert.equal(view.browser.location.href, view.browser.location.origin + '/');
+    assert.equal(current.isLoading, false, path);
+    assert.equal(current.session, null);
+    assert.match(current.linkError, /expired/);
+    assert.doesNotMatch(current.linkError, /private-fixture/);
+    assert.equal(current.authReturn?.flow, path.includes('recovery') ? 'recovery' : undefined);
+    current.clearLinkError();
+    assert.equal(view.render().linkError, null);
+  }
+  for (const path of ['/', '/#features', '/auth/callback?error=fixture', '/reset-password?error=fixture']) {
+    const startup = loadWebAuthStartup({ location: new URL('https://example.test' + path), history: { replaceState() {} } });
+    assert.equal(startup.startedWithHomeAuthReturn, false, path);
+  }
+});
+
 test('early web Welcome requires a bare original root and readable empty sign-in storage', () => {
   const origin = 'https://example.test';
   function start(path = '/', localKeys = [], tabKeys = []) {

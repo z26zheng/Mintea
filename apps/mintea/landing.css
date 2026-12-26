@@ -136,6 +136,28 @@
 .mt-account-slot > * { grid-area: 1 / 1; min-inline-size: 0; }
 .mt-account-placeholder { visibility: hidden; pointer-events: none; }
 .mt-compact-nav { display: none; }
+.mt-link-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0 18px;
+  padding: 12px 18px;
+  border: 1px solid var(--rule);
+  border-radius: 16px;
+  background: var(--tint);
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+.mt-link-notice a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--green);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: .22em;
+}
 .mt-exit-notice {
   padding: 14px 18px;
   border-radius: 16px;

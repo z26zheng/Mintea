@@ -2760,6 +2760,41 @@ test('the signed-in web welcome header links directly to Profile and keeps the d
   }
 });
 
+test('a failed legacy Home link shows a safe retry only for the matching browser entry', () => {
+  const auth = { session: null, linkError: 'untrusted fixture-code and private@example.test' };
+  const startup = { canShowWelcomeWhileOpening: unexpected, startedWithHomeAuthReturn: true };
+  const { default: Home } = loadRoute('app/index.tsx', {
+    '../lib/webAuthStartup': startup, '../components/BrandMark': { MinteaMark: unexpected },
+    '../components/auth/VerificationExit': { PendingVerification: unexpected },
+    'expo-router': { Redirect: unexpected, useFocusEffect: empty },
+    'react-native': { Platform: { OS: 'web' } },
+    '../lib/supabase': { isSupabaseConfigured: true },
+    '../lib/auth': { useAuth: () => auth }, '../components/ui': { Loading: ({ label }) => label },
+    '../components/auth/FinishSignIn': { FinishSignIn: unexpected },
+    '../components/SetupScreen': { SetupScreen: unexpected },
+    '../components/landing/LandingPage': { LandingPage: loadLanding() },
+  });
+  const page = () => renderToStaticMarkup(createElement(Home));
+  assert.match(page(), /role="alert".*This link didn’t work.*href="\/sign-in"[^>]*>Try signing in/);
+  assert.doesNotMatch(page(), /fixture-code|private@|\?code=|attempt=/);
+  auth.authReturn = { flow: 'recovery', outcome: 'failed' };
+  assert.match(page(), /href="\/forgot-password"[^>]*data-landing-auth[^>]*>Request a new reset link/);
+  auth.session = { user: { id: 'fixture-user' } };
+  assert.match(page(), /role="alert".*This link didn’t work.*href="\/reset-password"[^>]*>Review reset options/);
+  assert.doesNotMatch(page(), /href="\/sign-in|fixture-user/);
+  auth.authReturn = null;
+  assert.match(page(), /role="alert".*This link didn’t work.*still signed in.*href="\/help"/);
+  auth.verificationExit = 'failed';
+  assert.doesNotMatch(page(), /This link didn’t work/);
+  auth.verificationExit = null;
+  auth.session = null;
+  startup.startedWithHomeAuthReturn = false;
+  assert.doesNotMatch(page(), /This link didn’t work/);
+  startup.startedWithHomeAuthReturn = true;
+  auth.linkError = null;
+  assert.doesNotMatch(page(), /This link didn’t work/);
+});
+
 test('Home keeps an interrupted browser sign-out visible and sends the reader back to the gated app', () => {
   const LandingPage = loadLanding();
   const auth = { session: {}, verificationExit: 'failed', isSigningOut: false };

@@ -323,8 +323,9 @@ type ReturnLink = { href: string; action: string | null; position: number };
 // Browser Back can remount Welcome. Store the link details for that entry.
 let pendingReturn: { entry: string; link: ReturnLink } | undefined;
 
-export function LandingPage({ configured = true, isAuthenticated = false, interruptedSignOut = false, authPending = false }: {
+export function LandingPage({ configured = true, isAuthenticated = false, interruptedSignOut = false, authPending = false, failedHomeLink }: {
   configured?: boolean; isAuthenticated?: boolean; interruptedSignOut?: boolean; authPending?: boolean;
+  failedHomeLink?: 'sign-in' | 'recovery' | null;
 }) {
   const page = useRef<HTMLDivElement>(null);
   const headline = useRef<HTMLHeadingElement>(null);
@@ -458,6 +459,19 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
           <p className="mt-shell mt-exit-notice" role="alert">
             <strong>You’re still signed in.</strong> Finish signing out before sharing this browser.
           </p>
+        ) : showAccountActions && failedHomeLink ? (
+          <div className="mt-shell mt-link-notice" role="alert">
+            <p><strong>This link didn’t work.</strong>{signedIn ? ' You’re still signed in on this browser.' : ' It may have expired or already been used.'}</p>
+            {failedHomeLink === 'recovery' ? (
+              signedIn
+                ? <LandingLink href="/reset-password">Review reset options</LandingLink>
+                : <LandingLink href="/forgot-password">Request a new reset link</LandingLink>
+            ) : signedIn ? (
+              <LandingLink href="/help">Get sign-in help</LandingLink>
+            ) : (
+              <LandingLink href="/sign-in">Try signing in</LandingLink>
+            )}
+          </div>
         ) : null}
         <section className={resumeExit ? 'mt-shell mt-hero mt-hero-recovery' : 'mt-shell mt-hero'} aria-labelledby="headline">
           <div className="mt-intro">
