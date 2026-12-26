@@ -88,6 +88,15 @@ test('new cancellation and billing guides are available under their own provider
     ['cancel', 'Office 365', 'other', 'microsoft-365'],
     ['cancel', 'GoogleOne', 'other', 'google-one'],
     ['cancel', 'NYT', 'other', 'nytimes'],
+    ['cancel', 'Hulu Live TV', 'streaming', 'hulu'],
+    ['cancel', 'Hulu + Live TV', 'streaming', 'hulu'],
+    ['cancel', 'Disney+', 'streaming', 'disney-plus'],
+    ['cancel', 'Disney Plus', 'streaming', 'disney-plus'],
+    ['cancel', 'DisneyPlus', 'streaming', 'disney-plus'],
+    ['cancel', 'Paramount+', 'streaming', 'paramount-plus'],
+    ['cancel', 'Paramount Plus', 'streaming', 'paramount-plus'],
+    ['cancel', 'Creative Cloud', 'other', 'adobe'],
+    ['cancel', 'Adobe Acrobat', 'other', 'adobe'],
   ]) {
     const matches = searchBillProviderGuides(kind, query, group);
     assert.deepEqual(matches.map((match) => match.id), [id], query);
@@ -119,6 +128,7 @@ test('every directory result points to a static public help URL without account 
     'frontier.com', 'www.optimum.net', 'www.t-mobile.com', 'www.cricketwireless.com',
     'help.openai.com', 'support.patreon.com', 'help.dropbox.com', 'www.playstation.com',
     'support.fubo.tv', 'www.siriusxm.com', 'www.centurylink.com', 'www.astound.com', 'support.microsoft.com', 'help.nytimes.com',
+    'help.disneyplus.com', 'help.hulu.com', 'help.paramountplus.com', 'helpx.adobe.com',
   ]);
   for (const kind of ['cancel', 'negotiate']) for (const { guide } of searchBillProviderGuides(kind)) {
     const url = new URL(guide.url);
@@ -155,6 +165,20 @@ test('a web search exposes the official guide link only after choosing the match
   screen().get('Field', 'Search billers').onChangeText('Unknown');
   assert.equal(screen().get('Pressable', 'link'), undefined);
   assert.match(screen().text, /No verified guide found/);
+});
+
+test('a Disney Bundle leaves the choice of billing service to the reader', () => {
+  const { render, opens } = directory('web');
+  const screen = () => render('cancel');
+  screen().get('Pressable', 'Find official cancellation guides').onPress();
+  screen().get('Field', 'Search billers').onChangeText('Disney Bundle');
+  assert.match(screen().text, /2\s+billers\s+found/);
+  assert.equal(screen().get('Pressable', 'link'), undefined);
+  screen().get('Pressable', 'Hulu').onPress();
+  assert.equal(screen().get('Pressable', 'link').href, 'https://help.hulu.com/article/hulu-cancel-hulu-subscription');
+  screen().get('Pressable', 'Disney+').onPress();
+  assert.equal(screen().get('Pressable', 'link').href, 'https://help.disneyplus.com/article/disneyplus-cancel');
+  assert.deepEqual(opens, []);
 });
 
 test('a shared YouTube merchant name leaves the two cancellation guides as separate choices', () => {

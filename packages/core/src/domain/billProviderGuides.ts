@@ -19,7 +19,8 @@ type BillProvider = {
   negotiate?: Guide;
 };
 
-// Verified public US help articles. Keep links independent of any bill or account.
+// Public help articles. Some providers localize their instructions by region.
+// Keep links independent of any bill or account.
 const providers: readonly BillProvider[] = [
   {
     id: 'apple', name: 'Apple App Store', group: 'stores', aliases: ['iTunes', 'Apple Account', 'apple.com/bill', 'iPhone', 'iPad'],
@@ -47,6 +48,27 @@ const providers: readonly BillProvider[] = [
     cancel: {
       title: 'How to cancel Netflix', url: 'https://help.netflix.com/en/node/407',
       detail: 'Netflix explains cancellation for a direct subscription and what to do when a billing partner handles the charge.',
+    },
+  },
+  {
+    id: 'hulu', name: 'Hulu', group: 'streaming', aliases: ['Hulu Live TV', 'Disney Bundle'],
+    cancel: {
+      title: 'How to cancel Hulu', url: 'https://help.hulu.com/article/hulu-cancel-hulu-subscription',
+      detail: 'Check who bills you for Hulu. The guide covers Hulu billing, bundles and subscriptions managed by a third party.',
+    },
+  },
+  {
+    id: 'disney-plus', name: 'Disney+', group: 'streaming', aliases: ['Disney Plus', 'DisneyPlus', 'Disney Bundle'],
+    cancel: {
+      title: 'How to cancel Disney+', url: 'https://help.disneyplus.com/article/disneyplus-cancel',
+      detail: 'Follow the Disney+ steps for a direct subscription. If a partner bills you, contact that partner. Cancelling leaves your Disney+ account open.',
+    },
+  },
+  {
+    id: 'paramount-plus', name: 'Paramount+', group: 'streaming', aliases: ['Paramount Plus', 'ParamountPlus'],
+    cancel: {
+      title: 'How can I cancel my Paramount+ subscription?', url: 'https://help.paramountplus.com/s/article/PD-How-can-I-cancel-my-Paramount-subscription',
+      detail: 'Choose where you signed up. Paramount+ lists separate steps for direct billing, app stores, Roku and Prime Video Channels.',
     },
   },
   {
@@ -253,6 +275,13 @@ const providers: readonly BillProvider[] = [
     },
   },
   {
+    id: 'adobe', name: 'Adobe', group: 'other', aliases: ['Creative Cloud', 'Acrobat', 'Photoshop', 'Lightroom'],
+    cancel: {
+      title: 'Cancel your Adobe trial or subscription', url: 'https://helpx.adobe.com/account/individual/subscriptions-and-plans/renewals-and-cancellations/cancel-adobe-subscription.html',
+      detail: 'For a plan purchased from Adobe, choose Manage plan and check any fee before confirming. Each plan has its own cancellation. Use the original biller for third-party plans.',
+    },
+  },
+  {
     id: 'nytimes', name: 'The New York Times', group: 'other', aliases: ['NYTimes'],
     cancel: {
       title: 'Cancel your New York Times subscription', url: 'https://help.nytimes.com/115003007668-Manage-Account/360003499613-Cancel-Your-Subscription',
@@ -266,7 +295,8 @@ export function billProviderGuide(providerId: string, kind: AssistedBillKind): G
 }
 
 function searchText(value: string) {
-  return value.toLowerCase().replace(/([a-z0-9])[-&]([a-z0-9])/g, '$1$2')
+  return value.toLowerCase().replace(/\b(disney|paramount)\+/g, '$1 plus ')
+    .replace(/([a-z0-9])[-&]([a-z0-9])/g, '$1$2')
     .replace(/[^a-z0-9]+/g, ' ').trim();
 }
 
