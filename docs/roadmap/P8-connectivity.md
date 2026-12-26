@@ -899,6 +899,28 @@ the same date and amount may both be recorded. Missing pages leave the
 checkpoint unchanged. Existing ledger edits and removals stay in effect,
 and the manual balance never changes as a result of this feed.
 
+The [server-side Teller reader](../../scripts/bank-feed/teller.ts) verifies
+the reviewed enrollment, institution and open USD checking account before
+reading transactions. Each refresh re-reads the full explicitly approved
+window of up to 31 inclusive calendar dates, so a delayed or backdated
+posting inside that window can still be recorded. The reader follows
+Teller's exclusive `from_id` after every nonempty page, including a short
+one, and requires an empty page within the 20-page limit before returning
+the window. A failed or inconsistent page stops the read. Only `posted`
+entries with valid dates, well-formed descriptions and exact integer
+cents reach the caller. The caller verifies the amount direction against
+a known debit and credit.
+
+The [Teller rehearsal](../../tests/tellerBankFeedMigration.test.mjs) feeds
+mocked responses through the disposable fixture to exercise overlap,
+late postings, pending-to-posted changes, failed continuation and
+revocation before commit. The reader
+uses an injected server transport and returns a posting window in memory.
+Before using Sandbox, verify the enrollment's environment independently
+of the API host. Live use requires an approved tenant, production KYB
+and a server transport configured for Teller mutual TLS. The local test
+uses fictional data and mocked transport.
+
 A live pilot needs an approved provider tenant, verified account-type
 coverage and consent, a reviewed account binding and history overlap check,
 and a provider-specific authorization, correction and remote-revocation
