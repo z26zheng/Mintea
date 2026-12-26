@@ -262,6 +262,13 @@ test('Settings returns to the previous tab and scopes retained drafts to the ver
   let bankWritePending = false;
   let exitPending = false;
   let routeEffects;
+  let focused = true;
+  const focusEvents = [];
+  const identityAction = {
+    focus: () => focusEvents.push('focus'),
+    querySelector: () => null, closest: () => null,
+    scrollIntoView: () => focusEvents.push('reveal'),
+  };
   let tabState;
   let tabs;
   const tabNavigation = {
@@ -286,13 +293,20 @@ test('Settings returns to the previous tab and scopes retained drafts to the ver
     'react-native': {
       Platform: { OS: 'web' }, useWindowDimensions: () => dimensions,
       Keyboard: { dismiss: empty },
-      Text: pass, ScrollView: ({ children }) => createElement('section', null, children), View: pass,
+      AccessibilityInfo: { sendAccessibilityEvent: (node, action) => {
+        assert.equal(node, identityAction);
+        focusEvents.push(action);
+      } },
+      Text: pass, ScrollView: ({ children, ref }) => {
+        if (ref) ref.current = { scrollTo: () => focusEvents.push('scroll'), getScrollableNode: empty };
+        return createElement('section', null, children);
+      }, View: pass,
       TextInput: (props) => { fields.set(props.accessibilityLabel, props); return props.accessibilityLabel; },
       Pressable: (props) => { buttons.set(props.accessibilityLabel, props); return props.children; },
     },
     'expo-router': {
       Tabs: Object.assign(({ children }) => children, { Screen: empty }),
-      useIsFocused: () => true, useLocalSearchParams: () => params,
+      useIsFocused: () => focused, useLocalSearchParams: () => params,
       useNavigation: () => tabNavigation,
       useRouter: () => ({ setParams: (next) => Object.assign(params, next), navigate: (path) => visits.push(path) }),
     },
@@ -314,13 +328,18 @@ test('Settings returns to the previous tab and scopes retained drafts to the ver
     '../../components/settings/settingsMutations': mutations,
     '../../components/settings/nativeSettingsFocus': nativeFocus,
     '../../components/settings/webSettingsFocus': webFocus,
-    '../../components/settings/ProfileSettings': { ProfileSettings: (props) => { panels.profile = props; return null; } },
+    '../../components/settings/ProfileSettings': { ProfileSettings: (props) => {
+      panels.profile = props;
+      if (props.topic === 'identity') props.targetRef(identityAction);
+      return null;
+    } },
     '../../components/settings/BankSettings': { BankSettings: (props) => { panels.banks = props; return null; } },
     '../../components/settings/AccessSettings': { AccessSettings: (props) => { panels.access = props; return 'Account controls'; } },
     '../../components/settings/SettingsLinks': { SettingsRow: (props) => { results.set(props.label, props); return props.detail; } },
   };
   const resolve = (id) => modules[id] ?? require(id);
-  modules['../../lib/useUnobscuredWindowHeight'] = load('../apps/mintea/lib/useUnobscuredWindowHeight.ts', resolve);
+  // Keyboard resize effects have a separate Android harness below.
+  modules['../../lib/useUnobscuredWindowHeight'] = { useUnobscuredWindowHeight: (_width, height) => height };
   const { default: Settings } = load('../apps/mintea/app/(tabs)/settings.tsx', resolve);
   const { default: TabsLayout } = load('../apps/mintea/app/(tabs)/_layout.tsx', (id) => ({
     'react/jsx-runtime': require('react/jsx-runtime'),
@@ -333,6 +352,12 @@ test('Settings returns to the previous tab and scopes retained drafts to the ver
     buttons.clear();
     results.clear();
     return renderToStaticMarkup(workspace);
+  };
+  const renderWithEffects = () => {
+    routeEffects = [];
+    render();
+    for (const effect of routeEffects) effect();
+    routeEffects = undefined;
   };
   render();
   assert.equal(buttons.has('Review 1 draft'), false);
@@ -350,6 +375,24 @@ test('Settings returns to the previous tab and scopes retained drafts to the ver
     const priorDepth = tabState.history.length;
     open('settings', profileIdentityHref.params);
     assert.match(render(), /^Back to Reports<section>Settings/);
+    // An explicit Profile shortcut reveals the account once. A subpage
+    // taking focus, then returning with Back, must leave the panel alone.
+    for (let visit = 0; visit < 2; visit++) {
+      focusEvents.length = 0;
+      Object.assign(params, profileIdentityHref.params);
+      renderWithEffects();
+      renderWithEffects();
+      assert.equal(params.task, undefined);
+      assert.equal(params.section, 'profile');
+      assert.deepEqual(focusEvents, platform === 'web' ? ['focus', 'reveal'] : ['focus']);
+      focusEvents.length = 0;
+      focused = false;
+      renderWithEffects();
+      focused = true;
+      renderWithEffects();
+      renderWithEffects();
+      assert.deepEqual(focusEvents, []);
+    }
     const back = buttons.get('Back to Reports');
     assert.equal(back.disabled, false);
     if (platform === 'web') assert.equal(tabState.history.length, priorDepth + 1);
@@ -431,10 +474,7 @@ test('Settings returns to the previous tab and scopes retained drafts to the ver
     fields.get('Search settings').onChangeText('unrelated search');
     assert.match(render(), /No settings found/);
     if (typeof settingsLink !== 'string') Object.assign(params, settingsLink.params);
-    routeEffects = [];
-    render();
-    for (const effect of routeEffects) effect();
-    routeEffects = undefined;
+    renderWithEffects();
     render();
     assert.equal(fields.get('Search settings').value, '');
     assert.equal(buttons.get('Profile').accessibilityState.selected, true);
@@ -468,10 +508,7 @@ test('Settings returns to the previous tab and scopes retained drafts to the ver
   // A workspace command also works with a retained Settings search.
   fields.get('Search settings').onChangeText('unrelated search');
   params.task = 'session';
-  routeEffects = [];
-  render();
-  for (const effect of routeEffects) effect();
-  routeEffects = undefined;
+  renderWithEffects();
   render();
   assert.equal(fields.get('Search settings').value, '');
   assert.equal(panels.access.topic, 'session');
