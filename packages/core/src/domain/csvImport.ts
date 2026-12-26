@@ -373,6 +373,33 @@ function hasTransactionColumns(columns: ColumnMapping) {
     [amount, debit, credit].some((column) => column !== undefined && column !== date && column !== description);
 }
 
+// Look for declarations even when the table uses unfamiliar column names.
+// A label such as "Pending" is a valid column. "Pending only" changes the
+// meaning of every row and must never be mapped as a column.
+function hasStatementDeclaration(cells: string[], tableHeader: boolean) {
+  const fields = cells.map((cell) => cell.trim().replace(/\s+/g, ' '));
+  for (const field of fields) {
+    if (/^(?:transaction )?status\s*[:=]\s*(?:pending|unposted|uncleared|processing|authori[sz]ed)\b/i.test(field) ||
+        /^(?:(?:account|statement|base|reporting|transaction) )?currency\s*[:=]\s*\S/i.test(field)) return true;
+    const title = field.replace(/^(?:statement|transactions?|export|report) (?:for )?/i, '').replace(/[-_]/g, ' ');
+    if (/^(?:only )?(?:pending|unposted|uncleared)(?: only)?(?: transactions?)?(?: only)?$/i.test(title) &&
+        (field !== title || /\b(?:only|transactions?)\b/i.test(title))) return true;
+  }
+
+  const [first = ''] = fields;
+  if (/^(?:account |bank )?statement for\b/i.test(first)) return !isStatementMetadata(fields);
+  if (tableHeader || isStatementMetadata(fields)) return false;
+  // A label followed by a value above the actual table can use a currency
+  // name in any language. Do not rely on a list of English names or symbols.
+  return /^(?:(?:(?:account|statement|base|reporting|transaction) )?currency|account|(?:bank |account )?statement|transactions?|(?:transaction )?status)$/i.test(first)
+    && fields.slice(1).some(Boolean);
+}
+
+function looksLikeTransaction(cells: string[] | undefined) {
+  return !!cells && cells.length >= 3 && cells.some(cell => csvDatePattern.test(cell.trim())) &&
+    cells.some(cell => !csvDatePattern.test(cell.trim()) && /\d/.test(cell));
+}
+
 type CsvHeaderReview = ReturnType<typeof parseTransactionCsvFile> & { headerLine: number };
 
 function inspectTransactionCsvHeader(text: string, rowStarts?: ReadonlySet<number>): CsvHeaderReview | { blockedLine: number } | null {
@@ -402,14 +429,17 @@ function inspectTransactionCsvHeader(text: string, rowStarts?: ReadonlySet<numbe
       }
     });
     const headers = interpretations.flatMap(({ delimiter, cells }) => {
-      if (cells.length < 3) return [];
+      // The mapper tolerates partial header words. A purchase like "Date
+      // night" can otherwise turn an ordinary transaction into a heading.
+      if (cells.length < 3 || cells.some(cell => csvDatePattern.test(cell.trim()))) return [];
       const columns = detectColumns(cells);
       return hasTransactionColumns(columns) ? [{ delimiter, cells, columns }] : [];
     });
     if (headers.length) {
       const [header] = headers;
       if (!metadataRows && safePreamble) return null;
-      if (!safePreamble || headers.length !== 1 || !header || importColumnProblem(header.columns, header.cells)) return { blockedLine: headerLine };
+      if (!safePreamble || headers.length !== 1 || !header || hasStatementDeclaration(header.cells, true) ||
+          importColumnProblem(header.columns, header.cells)) return { blockedLine: headerLine };
       selected = { delimiter: header.delimiter, dateColumn: header.columns.date! };
       break;
     }
@@ -456,13 +486,24 @@ export function parseTransactionCsvForReview(text: string): ReturnType<typeof pa
     failure = error;
   }
   const firstHeader = csv?.grid[0];
-  if (csv && firstHeader && !importColumnProblem(detectColumns(firstHeader), firstHeader)) return csv;
+  if (csv && firstHeader && !hasStatementDeclaration(firstHeader, true) &&
+      !importColumnProblem(detectColumns(firstHeader), firstHeader)) return csv;
   const result = inspectTransactionCsvHeader(text, csv && new Set(csv.lines));
   if (result && 'blockedLine' in result) {
     throw new Error(`Mintea couldn’t safely use the statement header on line ${result.blockedLine}. Export one table with column names first. Keep currency and pending status in the table.`);
   }
   if (result) return result;
-  if (csv) return csv;
+  if (csv) {
+    for (const [index, row] of csv.grid.entries()) {
+      // Nothing after the first dated transaction is part of the preamble.
+      if (index > 0 && looksLikeTransaction(row) && !isStatementMetadata(row)) break;
+      const customHeader = index === 0 && looksLikeTransaction(csv.grid[1]);
+      if (hasStatementDeclaration(row, customHeader)) {
+        throw new Error(`Check the statement details on line ${csv.lines[index]}. Export one table with column names first. Keep currency and pending status in the table.`);
+      }
+    }
+    return csv;
+  }
   throw failure;
 }
 

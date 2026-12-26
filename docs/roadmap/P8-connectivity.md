@@ -459,8 +459,9 @@ This option looks for a single header in the first 16 lines and 16,384
 characters. It requires a consistent number of fields and a date on each
 transaction. Mintea recognizes simple titles, date ranges, standard account
 labels, masked account numbers and plain opening or closing balances.
-When a recognizable header follows a pending or currency warning, Mintea
-stops before column mapping. Export posted activity for one account at a time
+Mintea stops before column mapping when it detects a statement-wide
+pending or currency warning, even above unfamiliar column names.
+Export posted activity for one account at a time
 and include the currency and other identifying fields in the table. A file
 with custom column names on the first line can still use manual mapping.
 If you go back while replacing a draft, choose whether to keep or discard
