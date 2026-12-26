@@ -131,7 +131,7 @@ function returnFixture({ support = {}, openMail = async () => {} } = {}) {
     './ui': { Button: 'Button', Card: 'Card', Screen: 'Screen' },
   };
   const { BankCoverageRequest, PlaidStatementHelp, SimplefinBankOption } = failureModule(modules, {}, {});
-  const { PlaidBankReturn } = returnModule({ ...modules, './PlaidLinkFailure': { SimplefinBankOption } }, {}, {});
+  const { PlaidBankReturn } = returnModule({ ...modules, './PlaidLinkFailure': { BankCoverageRequest, SimplefinBankOption } }, {}, {});
   function render(component = PlaidBankReturn) {
     hookIndex = 0;
     const actions = new Map();
@@ -253,7 +253,9 @@ test('an expired browser return offers generic import only after its scoped chec
 
 test('a known unsupported bank return offers statement and SimpleFIN import only after checking for a saved connection', async () => {
   for (const outcome of ['none', 'uncertain']) {
-    const { expire, flow, checks, render, routes, beginAttempt } = returnFixture();
+    const { expire, flow, checks, render, routes, beginAttempt } = returnFixture({
+      support: { publisherName: 'Fixture Publisher', email: 'support@example.test' },
+    });
     expire();
     flow.error = 'Plaid can’t sync this bank. You can import a statement from your bank.';
     flow.recommendStatementImport = true;
@@ -262,7 +264,7 @@ test('a known unsupported bank return offers statement and SimpleFIN import only
     await flush();
     const { actions, copy } = render();
     if (outcome === 'none') {
-      assert.deepEqual([...actions.keys()], [importLabel, 'Record activity', simplefinAccessLabel, reviewLabel]);
+      assert.deepEqual([...actions.keys()], [importLabel, 'Record activity', simplefinAccessLabel, reviewLabel, coverageLabel]);
       assert.equal(actions.get(importLabel).variant, 'primary');
       assert.match(copy, /File imports are free.*existing paid SimpleFIN Bridge subscription/);
       actions.get(importLabel).onPress();

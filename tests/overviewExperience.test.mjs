@@ -883,7 +883,7 @@ test('Plaid offers a free statement route and gates setup while an exchange save
       '../lib/deviceLockState': { deviceLockCoversSession: empty },
       '../lib/routeModal': { useRouteModal: () => (...args) => modals.push(args) },
       '../lib/simplefin': { allowsSimplefinActivity },
-      '../lib/publicResources': { getPublicSupportContact: () => null },
+      '../lib/publicResources': { getPublicSupportContact: () => ({ email: 'support@example.test', href: 'mailto:support@example.test' }) },
       '../lib/nativePlaidLink': {
         createNativePlaidLauncher: () => ({ getSnapshot: () => phase }),
         PLAID_RESTART_REQUIRED: 'Restart Mintea to connect a bank.',
@@ -944,7 +944,7 @@ test('Plaid offers a free statement route and gates setup while an exchange save
     assert.ok(!failed.includes(description));
     assert.equal(actions.get('Connect an account').describedBy, undefined);
     assert.equal(actions.get('Connect an account').accessibilityLabel, undefined);
-    assert.doesNotMatch(failed, /Review bank connections/);
+    assert.doesNotMatch(failed, /Review bank connections|Prepare bank coverage email/);
     assert.equal(failed.match(/Add manual account/g)?.length, 1);
     assert.equal(failed.match(/Import statements/g)?.length, 1);
     for (const [label] of setupActions) actions.get(label).onPress();
@@ -966,6 +966,8 @@ test('Plaid offers a free statement route and gates setup while an exchange save
     const unsupported = render({ beforeLink, statementHelp: true });
     assert.match(unsupported, /Plaid couldn’t find an eligible account.*File imports are free.*existing account that matches the statement.*Import statements.*Add manual account.*Connect an account/);
     assert.equal(unsupported.match(/Import statements/g)?.length, 1);
+    assert.match(unsupported, /Import statements.*Prepare bank coverage email.*support@example\.test/);
+    assert.equal(unsupported.match(/Prepare bank coverage email/g)?.length, 1);
     assert.equal(actions.get('Import statements').variant, 'primary');
     assert.equal(actions.get('Connect an account').variant, 'secondary');
     const importOpener = {};
@@ -1023,7 +1025,7 @@ test('Plaid offers a free statement route and gates setup while an exchange save
       assert.equal(actions.get('Connect an account').describedBy, undefined);
       assert.equal(actions.get('Connect an account').accessibilityLabel, undefined);
       if (remount) assert.equal(actions.get('Connect an account').loading, false);
-      assert.doesNotMatch(saving, /Add manual account|Import statements|Import a statement|Can’t find your bank/);
+      assert.doesNotMatch(saving, /Add manual account|Import statements|Import a statement|Can’t find your bank|Prepare bank coverage email/);
       assert.equal(actions.has(simplefinAccessLabel), false);
     }
     if (platform !== 'web') {

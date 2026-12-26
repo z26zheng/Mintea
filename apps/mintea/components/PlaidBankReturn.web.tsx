@@ -7,7 +7,7 @@ import { clearPlaidWebAttempt } from '../lib/plaidWebReturn';
 import { takeInitialPlaidWebReturn } from '../lib/plaidWebStartup';
 import { usePlaidExchangeReview } from '../lib/usePlaidConnect';
 import { useWebPlaidFlow } from '../lib/useWebPlaidFlow';
-import { SimplefinBankOption } from './PlaidLinkFailure';
+import { BankCoverageRequest, SimplefinBankOption } from './PlaidLinkFailure';
 import { Button, Card, Screen } from './ui';
 
 const noSubscription = () => () => {};
@@ -115,6 +115,7 @@ export function PlaidBankReturn() {
                 <Button label="Record activity" variant="secondary" onPress={() => openRecovery('/transaction/new')} />
                 <SimplefinBankOption onPress={() => openRecovery(simplefinImportHref)} />
                 {reviewAction}
+                <BankCoverageRequest />
               </> : null}
             </>
           ) : null}

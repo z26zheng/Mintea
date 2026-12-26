@@ -137,8 +137,12 @@ export function PlaidLinkFailure({ message, alternatives, reviewConnections, dif
           {preferImport && !alternatives ? <Button label="Record activity" variant="secondary"
             onPress={(event) => open('/transaction/new', event.currentTarget, () => heading.current)} /> : null}
           {!preferImport ? importAction : null}
-          {preferImport ? <SimplefinBankOption
-            onPress={(event) => open(simplefinImportHref, event.currentTarget, () => heading.current)} /> : null}
+          {preferImport ? (
+            <>
+              <SimplefinBankOption onPress={(event) => open(simplefinImportHref, event.currentTarget, () => heading.current)} />
+              <BankCoverageRequest />
+            </>
+          ) : null}
         </>
       ) : null}
     </View>
