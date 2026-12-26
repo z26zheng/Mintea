@@ -1104,12 +1104,15 @@ test('Plaid offers a free statement route and gates setup while an exchange save
     assert.deepEqual(modals.pop().slice(0, 2), ['/import', statementOpener]);
     if (canStartSimplefin) {
       assert.match(expanded, /existing paid SimpleFIN Bridge subscription.*Availability depends on your Mintea account/);
-      actions.get(simplefinAccessLabel).onPress({ currentTarget: statementOpener });
-      assert.deepEqual(modals.pop().slice(0, 2), [simplefinImportHref, statementOpener]);
+      assert.equal(actions.has('Manage SimpleFIN connection'), false);
     } else {
-      assert.doesNotMatch(expanded, /SimpleFIN/);
+      assert.match(expanded, /Check SimpleFIN availability for browser setup or manage a saved connection/);
+      assert.doesNotMatch(expanded, /existing paid SimpleFIN Bridge subscription/);
       assert.equal(actions.has(simplefinAccessLabel), false);
     }
+    const bridgeAction = canStartSimplefin ? simplefinAccessLabel : 'Manage SimpleFIN connection';
+    actions.get(bridgeAction).onPress({ currentTarget: statementOpener });
+    assert.deepEqual(modals.pop().slice(0, 2), [simplefinImportHref, statementOpener]);
     actions.get('Can’t find your bank?').onPress();
     hook.failToOpen();
     const failed = render({ beforeLink, description });
@@ -1130,6 +1133,7 @@ test('Plaid offers a free statement route and gates setup while an exchange save
     assert.equal(actions.has('Can’t find your bank?'), false);
     assert.equal(actions.get(recoveryLabel).expanded, false);
     assert.equal(actions.has(simplefinAccessLabel), false);
+    assert.equal(actions.has('Manage SimpleFIN connection'), false);
     actions.get(recoveryLabel).onPress();
     assert.match(render({ beforeLink, statementHelp: true }), /Other ways to add activity.*Use Import statements/);
     assert.equal(actions.has('Import a statement'), false);
@@ -1137,10 +1141,8 @@ test('Plaid offers a free statement route and gates setup while an exchange save
     render({ statementHelp: true });
     assert.equal(actions.has('Import statements'), true, 'the failure panel offers import without first setup');
     assert.equal(actions.has('Import a statement'), false);
-    if (canStartSimplefin) {
-      actions.get(simplefinAccessLabel).onPress({ currentTarget: statementOpener });
-      assert.deepEqual(modals.pop().slice(0, 2), [simplefinImportHref, statementOpener]);
-    }
+    actions.get(bridgeAction).onPress({ currentTarget: statementOpener });
+    assert.deepEqual(modals.pop().slice(0, 2), [simplefinImportHref, statementOpener]);
 
     assert.match(render({}), /Plaid Link could not open.*You can continue without a bank connection.*Add manual account.*Import statements/);
     for (const [label, href] of setupActions) {
