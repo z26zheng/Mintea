@@ -242,6 +242,29 @@ test('OCR joins aligned labels and prices while leaving ambiguous amounts to rec
   }
 });
 
+test('native receipt regions retain exact amounts with nonbreaking thousands separators', () => {
+  const text = receiptTextFromRegions([
+    region(' Monitor\t1\u202f234,56 EUR '),
+    region('2\u00a0345,67 EUR', 0.8, 0.2),
+    region('Printer', 0.1, 0.2),
+    region('Cable 12\u00a034,56 EUR', 0.1, 0.3),
+    region('Paper 1\u202f\u202f234,56 EUR', 0.1, 0.4),
+    region('Supplies 1', 0.1, 0.5),
+    region('234,56 EUR', 0.8, 0.5),
+  ]);
+  const review = readReceiptPaste(text, 'EUR');
+
+  assert.deepEqual(review.items, [
+    { line: 1, name: 'Monitor', price: '1234.56', confirmSymbol: false },
+    { line: 2, name: 'Printer', price: '2345.67', confirmSymbol: false },
+  ]);
+  assert.deepEqual(review.excluded, [
+    { line: 3, text: 'Cable 12\u00a034,56 EUR', reason: 'unclear' },
+    { line: 4, text: 'Paper 1\u202f\u202f234,56 EUR', reason: 'unclear' },
+    { line: 5, text: 'Supplies 1 234,56 EUR', reason: 'unclear' },
+  ]);
+});
+
 test('receipt recognition receives only bounded JPEG or PNG bytes on the native bridge', async () => {
   const calls = [];
   const reader = createReceiptTextReader({ available: true, async recognize(bytes) {

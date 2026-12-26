@@ -898,7 +898,9 @@ and draft stay in memory. Choose **Show more prices** until all selected
 prices are visible. Choose **Save receipt** before adding items if you
 want to attach a new picture. Adding items alone clears the file
 selection without uploading it. Retry a failed category check from the
-same picture.
+same picture. Scans preserve nonbreaking thousands separators in recognized
+prices, including when the name and price arrive in separate regions.
+Ambiguous prices stay in the excluded lines for review.
 
 iOS uses Apple Vision. Android includes a bundled English Tesseract scanner.
 At `f643d794`, eleven Android instrumentation tests passed offline on an

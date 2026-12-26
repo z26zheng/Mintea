@@ -31,7 +31,8 @@ function readLine(region: unknown): Line {
   const { text, x, y, width, height } = region as Record<string, unknown>;
   if (typeof text !== 'string' || text.length > MAX_RECEIPT_PASTE_CHARS || !position(x) || !position(y) ||
     !length(width) || !length(height)) throw new Error(scanFailed);
-  return { text: text.replace(/\s+/gu, ' ').trim(), x, y, width, height };
+  // The price parser recognizes these two nonbreaking spaces as thousands separators.
+  return { text: text.replace(/[^\S\u00a0\u202f]+/gu, ' ').trim(), x, y, width, height };
 }
 
 function overlapsRow(line: Line, anchor: Line) {
