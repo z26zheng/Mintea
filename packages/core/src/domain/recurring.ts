@@ -397,6 +397,14 @@ export function annualizedSubscriptionCents(bill: Pick<RecurringBill, 'cadence' 
   return bill.estimatedAmountCents * ANNUAL_PAYMENTS[bill.cadence];
 }
 
+export function estimatedAnnualSubscriptionCost({ plan, cadence, estimatedAmountCents }:
+  Pick<VisibleBill, 'plan' | 'cadence' | 'estimatedAmountCents'>) {
+  const charges = ANNUAL_PAYMENTS[cadence];
+  if (plan?.classification !== 'subscription' || plan.state !== 'tracked' || plan.cancellation_effective_date ||
+      !charges || !Number.isSafeInteger(estimatedAmountCents) || estimatedAmountCents <= 0) return null;
+  return { charges, amountCents: BigInt(estimatedAmountCents) * BigInt(charges) };
+}
+
 export function annualSubscriptionTotals(bills: VisibleBill[]) {
   const totals = new Map<string, number>();
   for (const bill of bills) {
