@@ -9,9 +9,9 @@ import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { accessSync, constants, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { delimiter, dirname, join, resolve } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -254,6 +254,51 @@ function readStorageFiles(directory, objects) {
 
 function storageDigests(files) {
   return files.map(({ id, bytes }) => ({ id, digest: createHash('sha256').update(bytes).digest('hex') }));
+}
+
+async function rehearseOperatorCopy({ psql, source, target, temporary, env, signal }) {
+  const { captureDatabase, runRecovery, verifyDatabase } = await import('./recovery-archive.mjs');
+  const { isolatedDatabase } = await import('./release/recovery-postgres.mjs');
+  const { openRecoveryCopy } = await import('./release/recovery-archive.mjs');
+  const keyDirectory = join(temporary, 'keys');
+  mkdirSync(keyDirectory, { mode: 0o700 });
+  const paths = { keyPath: join(keyDirectory, 'operator.key'), file: join(temporary, 'operator-copy') };
+  writeFileSync(paths.keyPath, randomBytes(32), { mode: 0o600, flag: 'wx' });
+  const rehearsal = {
+    ...env, MINTEA_RECOVERY_PG_BIN: dirname(psql), MINTEA_RECOVERY_LOCAL_SOCKET: target.directory,
+    MINTEA_RECOVERY_LOCAL_ROLE: 'fixture_admin', MINTEA_RECOVERY_KEY_FILE: paths.keyPath,
+    MINTEA_RECOVERY_ARCHIVE: paths.file, MINTEA_RECOVERY_RESTORE_LOCAL: '1', MINTEA_RECOVERY_NO_EGRESS: '1',
+  };
+  const execute = (cluster, database, sql) => run(psql, [...cluster.psqlArgs, '--dbname=' + database, '--command=' + sql],
+    { env, signal, timeout: 30_000 });
+  // A large compressed payload exercises pg_restore --list closing the
+  // input pipe before all data has been written, as a real copy can.
+  await execute(source, 'postgres', `create table public.fixture_padding as
+    select n, gen_random_bytes(1024) as padding from generate_series(1, 1280) as n;`);
+  const reader = isolatedDatabase({ ...rehearsal, MINTEA_RECOVERY_LOCAL_SOCKET: source.directory }, signal);
+  reader.env.PGDATABASE = 'postgres';
+  await captureDatabase(reader, paths);
+  const { metadata, dump } = openRecoveryCopy(paths);
+  assert.ok(dump.length > 1024 * 1024);
+  dump.fill(0);
+  await verifyDatabase(reader, metadata, false);
+  await execute(target, 'postgres', 'create database mintea_rehearsal template template0');
+  await assert.rejects(runRecovery('restore-local', rehearsal, signal), /prerequisites differ/);
+  await execute(target, 'mintea_rehearsal', 'create extension pgcrypto; create extension pg_trgm;');
+  await runRecovery('check-local', rehearsal, signal);
+  await assert.rejects(runRecovery('restore-local', { ...rehearsal, MINTEA_RECOVERY_NO_EGRESS: '' }, signal), /external services/);
+  await runRecovery('restore-local', rehearsal, signal);
+  await runRecovery('verify-local', rehearsal, signal);
+  await assert.rejects(runRecovery('restore-local', rehearsal, signal), /dedicated offline/);
+  await execute(target, 'mintea_rehearsal', 'update public.transactions set amount_cents = amount_cents - 1');
+  await assert.rejects(runRecovery('verify-local', rehearsal, signal), /does not match/);
+  await execute(source, 'postgres', 'drop table public.fixture_padding');
+  await assert.rejects(verifyDatabase(reader, metadata, false), /does not match/);
+  await execute(source, 'postgres', `insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types, owner_id)
+      values ('${storageBucket}', '${storageBucket}', false, 1024, array['text/plain'], '${owner}');`);
+  await execute(source, 'postgres', insertStorageObject(originalObject));
+  await assert.rejects(verifyDatabase(reader, metadata, false), /Nonempty Storage/);
+  console.log('PASS private operator archive: isolated restore, occupied target, changed data and external Storage checks.');
 }
 
 async function rehearseSnapshot({ psql, source, target, temporary, env, signal }) {
@@ -559,8 +604,13 @@ async function verify(signal) {
     .filter((name) => process.env[name] !== undefined).map((name) => [name, process.env[name]]));
   const pgBin = process.env.MINTEA_LOCAL_LEDGER_PG_BIN;
   const executable = (name) => pgBin ? join(pgBin, name) : name;
-  const psql = process.env.MINTEA_LOCAL_LEDGER_PSQL ?? executable('psql');
-  const temporary = mkdtempSync(join(tmpdir(), 'mt-family-'));
+  const psqlCommand = process.env.MINTEA_LOCAL_LEDGER_PSQL ?? executable('psql');
+  const psql = psqlCommand.includes('/') ? resolve(psqlCommand)
+    : env.PATH?.split(delimiter).filter(Boolean).map(dir => resolve(dir, psqlCommand)).find(file => {
+      try { accessSync(file, constants.X_OK); return true; } catch { return false; }
+    });
+  if (!psql) throw new Error('PostgreSQL psql is required.');
+  const temporary = mkdtempSync(join(realpathSync(tmpdir()), 'mt-family-'));
   const clusters = [];
 
   async function startCluster(name) {
@@ -608,11 +658,9 @@ async function verify(signal) {
     writeFileSync(env.PGPASSFILE, '', { mode: 0o600, flag: 'wx' });
     const source = await startCluster('source');
     if (process.env.MINTEA_LOCAL_LEGACY_FAMILY_SNAPSHOT_QA === '1') {
-      await runStages(source, 'postgres', [...baseline, `
-        insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types, owner_id)
-        values ('${storageBucket}', '${storageBucket}', false, 1024, array['text/plain'], '${owner}');
-        ${insertStorageObject(originalObject)}`]);
+      await runStages(source, 'postgres', baseline);
       const target = await startCluster('restore');
+      await rehearseOperatorCopy({ psql, source, target, temporary, env, signal });
       const restored = await rehearseSnapshot({ psql, source, target, temporary, env, signal });
       await assert.rejects(run(psql, [...target.psqlArgs, `--dbname=${restored}`, `--command=
         begin;

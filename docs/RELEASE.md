@@ -110,7 +110,9 @@ The deployment table can exist before worker verification. With a missing or
 Keep the scheduled backup, private export and restore evidence under
 operator control. Never put records, secrets or export links in a PR or workflow input.
 On a free project without a managed backup, use this recovery checklist before
-authorizing the upgrade.
+authorizing the upgrade. For PostgreSQL 17 with an empty Storage object
+catalog, the [private archive procedure](RECOVERY_ARCHIVE.md) includes
+an offline rehearsal and comparison against the source.
 
 - Capture an encrypted operator copy through existing authorized access with
   full read coverage. Include the full migration ledger, the application
