@@ -65,6 +65,16 @@ to the proposed 724. **Back to draft** restored 724, the date, bureau
 and model, with focus in the score field. Profile offered both account
 actions. Signing out returned to an empty form. All data was fictional.
 
+On the Vercel preview of [#167](https://github.com/z26zheng/Mintea/pull/167),
+moving the fictional $86.42 Cove Market purchase to Groceries reduced the
+remaining budget from $868.32 to $781.90. Lowering the Groceries limit to
+$400 left $631.90 overall. Focus returned to **Edit Groceries limit**.
+Reopening Budget showed $429.58 of $400 and a colored meter. The $29.58
+overage was missing from the text. The new tests check the exact warning
+after returning, a zero limit, a limit equal to spending and the
+category count on both phones. The signed-in Overview tests cover a
+refund, an excluded category and an incomplete report.
+
 The candidate at `20261226130500` passed 34 local PostgreSQL and PostgREST
 ledger checks and six account-deletion checks. The clean database applied
 268 migrations. A separate cluster restored the encrypted 22-record Family

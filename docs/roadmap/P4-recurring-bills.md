@@ -17,6 +17,15 @@ text sizes the controls wrap so each label remains visible.
   open `/bills?section=subscriptions`. Sign in if prompted. The selection
   opens once and moves focus to the section heading. A link with conflicting
   section choices opens Bills with its usual selection.
+- **Find a subscription.** In **Active** or **Ended**, search by name or
+  account. The same search follows you between those two lists. Clearing
+  the search returns focus to the field. The review queue and totals
+  stay independent of the search.
+- **Compare charges.** With multiple active schedules, choose **Highest
+  charge** to rank each scheduled payment within its currency. A yearly
+  renewal uses the full payment amount. Switch back to **Next due** for
+  date order. While payment history is incomplete the date option reads
+  **Scheduled date**.
 - **Find a bill.** Use **Search bills** in the management view. The counts
   filter with the search. When a different list has a match, choose
   **Show matches** to open that list with the same search. Clearing the

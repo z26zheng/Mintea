@@ -37,9 +37,26 @@ Enter the phone number for that profile. Your Mintea sign-in stays the same.
 
 **Where are my subscriptions?** Choose **Subscriptions** in Search.
 The link opens that section in Bills, even when you need to sign in first.
-Use the search field and its separate Clear button by keyboard. When
-you load another page in Activity, focus follows the new transactions
-unless you have already moved elsewhere.
+Search **Active** or **Ended** by name or account. With two or more
+active schedules, **Highest charge** sorts the next charges within each
+currency. To follow up on a cancellation or negotiation, search for
+“check the status of my cancellation request” and open **Bill requests**.
+[Subscription review](roadmap/P4-recurring-bills.md)
+
+**What changed in my spending?** In a personal report with two complete
+periods, choose **Explain spending change**. Check which categories
+contributed to the difference and open the posted entries from either
+period. [Comparing periods](roadmap/P2-reports.md#coverage-and-comparisons)
+
+**Can I be over budget with money left this month?** A category can be
+over its limit while the monthly cap still has room. Overview now counts
+the categories over their limits. Open Budget to check each one. In the
+sample household, the overage stays beside the category after you finish
+editing. [Monthly budgeting](roadmap/P3-budgeting.md)
+
+**Can I use the keyboard?** The search field and Clear button show
+focus independently. When you load another page in Activity, focus
+follows the new transactions unless you have already moved elsewhere.
 
 **How do I find help quickly?** Try “cancel my Netflix subscription,”
 “negotiate my internet bill” or “what’s my credit score” in Search or
@@ -77,7 +94,9 @@ even when the history is long. If it’s the same deposit, skip that due date.
 
 **Can I check my statement while entering a credit score?** On the web,
 switch tabs briefly and come back within two minutes. Mintea checks
-your access and history before showing unfinished fields again. Reloading
+your access and history before showing unfinished fields again. Each
+score with a prior entry shows the point change and the earlier score
+and date for that bureau and model. Reloading
 or switching accounts clears them. **Today** updates with the reporting
 time zone while the editor keeps your chosen date. [Credit center](CREDIT_CENTER.md)
 

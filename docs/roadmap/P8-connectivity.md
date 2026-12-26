@@ -515,8 +515,12 @@ Mintea stops before column mapping when it detects a statement-wide
 pending or currency warning, even above unfamiliar column names or
 between purchases. This includes a currency written out in words, such
 as “Statement currency: Swiss francs”, even beside a date or a numeric
-reference.
-A second recognized table after a purchase also stops the import. Export
+reference. A pending or authorized section can split its status
+across fields with a reference in between. A numeric reference beside
+an account currency declaration can look like a charge. Mintea stops
+the import in both cases.
+A second recognized table after a purchase also stops the import, even
+when its header includes an extra date. Export
 each table separately so purchases keep their own currency and status.
 A purchase memo can contain header words and commas in a semicolon-delimited
 file. With column names on the first line, a missing amount stays in
