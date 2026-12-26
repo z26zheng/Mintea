@@ -4075,6 +4075,24 @@ test('configured web demos visibly offer Exit demo to return home on small and w
   }
 });
 
+test('the short web demo header leaves room for the first activity without hiding account actions', () => {
+  const narrow = webPreview('overview', 320);
+  const [header, content] = narrow.render().split('<main>');
+  assert.match(header, /Exit demo.*Reset.*Sign in/);
+  assert.doesNotMatch(header, /Create account/);
+  assert.match(content, /Choose a category.*Create account/);
+  assert.equal(narrow.actions.get('Create account').accessibilityRole, 'link');
+
+  const [zoomHeader, zoomContent] = webPreview('overview', 320, { fontScale: 2 }).render().split('<main>');
+  assert.match(zoomHeader, /Exit demo.*Reset/);
+  assert.doesNotMatch(zoomHeader, /Sign in|Create account/);
+  assert.match(zoomContent, /Create account.*Sign in/);
+
+  const [desktopHeader, desktopContent] = webPreview('overview', 1080).render().split('<main>');
+  assert.match(desktopHeader, /Exit demo.*Reset.*Sign in.*Create account/);
+  assert.doesNotMatch(desktopContent, /Create account/);
+});
+
 test('Exit demo returns to the landing entry and Back does not reopen a prior sample panel', () => {
   const screen = webPreview('overview', 320, { fromLanding: true });
   screen.render();
