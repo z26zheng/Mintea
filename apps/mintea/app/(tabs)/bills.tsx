@@ -363,7 +363,7 @@ export default function Bills() {
       setOpened((previous) => closeBillDialog(previous, reviewScope, activeDialog?.id));
     }
   }, [activeDialog?.id, dialog, reviewScope, sessionScope]);
-  const rates = useSubscriptionRateReviews(recurring.verifiedScope, focused && (mode === 'subscriptions' || dialog?.kind === 'subscription-rate-review'));
+  const rates = useSubscriptionRateReviews(recurring.verifiedScope, focused && mode === 'subscriptions');
   const rateReviews = focused && recurring.verifiedScope && isCurrentSession() && rates.isSuccess ? rates.data : [];
   const ratesByBill = new Map(rateReviews.map((rate) => [rate.bill_id, rate]));
   useLayoutEffect(() => {
@@ -2510,11 +2510,10 @@ export default function Bills() {
                   onClose={closeDialog} />
               ) : null}
               {dialog.kind === 'subscription-rate-review' && dialog.sessionScope === sessionScope && recurring.verifiedScope && today ? (
-                <SubscriptionRateReviewDialog billId={dialog.billId} plan={privateRatePlan(dialog.billId)} review={ratesByBill.get(dialog.billId)}
+                <SubscriptionRateReviewDialog billId={dialog.billId} plan={privateRatePlan(dialog.billId)}
                   householdId={recurring.verifiedScope.householdId} userId={recurring.verifiedScope.userId}
                   today={today} nextDue={ownedTrackedBill(dialog.billId)?.nextTrackedDue} visible={active && focused}
-                  checking={rates.isPending || rates.isFetching} loadError={rates.isError} paused={rates.isPaused}
-                  refresh={async () => (await rates.refetch({ throwOnError: true })).data ?? []} close={closeDialog} />
+                  close={closeDialog} />
               ) : null}
               {dialog.kind === 'remove' ? (
                 <BillDialog title="Stop tracking this bill?" onClose={closeDialog} visible={visible} busy={recurring.isSaving}>

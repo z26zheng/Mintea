@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import ts from 'typescript';
 
 import * as budget from '../packages/core/src/domain/budget.ts';
@@ -16,6 +17,8 @@ import * as evidence from '../apps/mintea/components/subscriptionRateEvidence.ts
 
 const source = readFileSync(new URL('../apps/mintea/components/SubscriptionRateReviewDialog.tsx', import.meta.url), 'utf8');
 const { outputText } = ts.transpileModule(source, { compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS } });
+const rateQuerySource = readFileSync(new URL('../apps/mintea/lib/subscriptionRates.ts', import.meta.url), 'utf8');
+const { outputText: rateQueryModule } = ts.transpileModule(rateQuerySource, { compilerOptions: { module: ts.ModuleKind.CommonJS } });
 
 const today = '2026-12-26';
 const userId = '12345678-1234-4234-8234-000000000001';
@@ -28,6 +31,13 @@ const scope = { userId, householdId, billId };
 const providerTerms = 'My provider confirmed this amount';
 const comparableTerms = 'The first charge covers a full period';
 const tick = () => new Promise((resolve) => setImmediate(resolve));
+const posted = { payment_id: randomUUID(), payment_date: today, payment_cents: 999, payment_revision: 'payment-one',
+  description: 'First charge' };
+const rate = { id: randomUUID(), bill_id: billId, plan_revision: plan.updated_at, current: true, comparable: true,
+  baseline_cents: 1500, confirmed_cents: 999, currency: 'EUR', first_charge_on: today, cadence: plan.cadence,
+  revision: 1, payment_id: null, payment_date: null, payment_cents: null };
+const reviewedRate = { ...rate, revision: 2, payment_id: posted.payment_id, payment_date: posted.payment_date,
+  payment_cents: posted.payment_cents };
 
 function device() {
   const values = new Map();
@@ -45,13 +55,14 @@ function device() {
   };
 }
 
-function dialog({ storage = device(), change = async () => {}, finish = async () => {}, refresh = async () => [] } = {}) {
+function dialog({ storage = device(), change = async () => {}, finish = async () => {}, refresh = async () => [],
+  candidates, verifyPayments = async () => [], useRateQuery, readRates } = {}) {
   const slots = [];
   let effects;
   let cursor = 0;
   const auth = { client: {}, sessionScope: {}, isCurrentSession: () => true };
   const requests = [];
-  const props = { ...scope, plan, today, nextDue: today, visible: true, checking: false, loadError: false, refresh,
+  const props = { ...scope, plan, today, nextDue: today, visible: true,
     close: () => { props.visible = false; } };
   const react = {
     useState(initial) {
@@ -72,11 +83,22 @@ function dialog({ storage = device(), change = async () => {}, finish = async ()
   };
   const element = (type, props) => ({ type, props });
   const exports = {};
+  const rateQueries = {};
+  const rateModules = {
+    '@tanstack/react-query': { useQuery: useRateQuery ?? (() => ({
+      data: props.review ? [props.review] : [], isSuccess: true, isFetchedAfterMount: true,
+      refetch: async () => ({ data: await refresh() }),
+    })) },
+    '@mintea/core': { readSubscriptionRateReviews: readRates },
+    './auth': { useAuth: () => auth },
+    './requestDeadline': deadlines,
+  };
+  new Function('require', 'exports', rateQueryModule)((name) => rateModules[name], rateQueries);
   const modules = {
     react,
     'react/jsx-runtime': { jsx: element, jsxs: element, Fragment: 'Fragment' },
     'react-native': { Pressable: 'Pressable', Text: 'Text', View: 'View' },
-    '@tanstack/react-query': { useQuery: () => ({}) },
+    '@tanstack/react-query': { useQuery: () => ({ data: candidates }) },
     'expo-crypto': { randomUUID },
     '@mintea/core': {
       ...budget, ...dates, formatExactMoney, addBillDays,
@@ -86,6 +108,7 @@ function dialog({ storage = device(), change = async () => {}, finish = async ()
         return change(input, signal);
       },
       finishSubscriptionRateReviewCreate: (_client, household, id, signal) => finish(household, id, signal),
+      listSubscriptionRateReviewPayments: (_client, household, review, signal) => verifyPayments(household, review, signal),
     },
     '../lib/auth': { useAuth: () => auth },
     '../lib/billCreationStore': creationIds,
@@ -93,6 +116,7 @@ function dialog({ storage = device(), change = async () => {}, finish = async ()
     '../lib/requestDeadline': deadlines,
     '../lib/sessionStorage': { sessionStorage: storage },
     '../lib/subscriptionRateCreationStore': recovery,
+    '../lib/subscriptionRates': rateQueries,
     './subscriptionRateEvidence': evidence,
     './BillDateInput': { BillDateInput: 'BillDateInput' },
     './BillEditor': { BillDialog: 'BillDialog' },
@@ -127,6 +151,8 @@ function dialog({ storage = device(), change = async () => {}, finish = async ()
       date: find('BillDateInput'),
       modal: root.props,
       notice: find('ErrorNotice'),
+      radio: (description) => nodes.find(({ type, props }) => type === 'Pressable' && props.accessibilityRole === 'radio' &&
+        props.accessibilityLabel.includes(description))?.props,
       text: nodes.filter(({ type }) => type === 'Text').flatMap(({ props }) => props.children).join(' '),
       consent: (label) => nodes.find(({ type, props }) => type === 'Pressable' &&
         props.accessibilityRole === 'checkbox' && props.children.some(({ props }) => props.children?.startsWith?.(label)))?.props,
@@ -328,4 +354,88 @@ test('a late create reply cannot refresh or erase pending data after the login c
   assert.equal(signedIn.button('Check saved rate'), undefined);
   assert.equal(signedIn.field.value, '');
   assert.equal(signedIn.consent(providerTerms).accessibilityState.checked, false);
+});
+
+test('reopening while Subscriptions stays mounted reads the shared cache before showing savings', async (t) => {
+  const cache = new QueryClient({ defaultOptions: { queries: { staleTime: 30_000 } } });
+  const key = ['transactions', 'subscription-rate-reviews', userId, householdId];
+  cache.setQueryData(key, [reviewedRate]);
+  const returned = Promise.withResolvers();
+  let reads = 0;
+  const read = () => ++reads === 1 ? Promise.resolve([reviewedRate]) : returned.promise;
+  const list = new QueryObserver(cache, { queryKey: key, queryFn: read });
+  t.after(list.subscribe(() => {}));
+  t.after(() => cache.clear());
+  function openRateDialog() {
+    let observer;
+    let unsubscribe;
+    const view = dialog({ readRates: read, useRateQuery(options) {
+      if (!observer) {
+        observer = new QueryObserver(cache, options);
+        unsubscribe = observer.subscribe(() => {});
+      }
+      return observer.getCurrentResult();
+    } });
+    return { view, close() { view.unmount(); unsubscribe(); } };
+  }
+
+  const first = openRateDialog();
+  assert.match((await first.view.open()).text, /€5\.01\s+less/);
+  first.close();
+  assert.equal(reads, 1);
+  const reopened = openRateDialog();
+  t.after(reopened.close);
+  assert.doesNotMatch((await reopened.view.open()).text, /€5\.01\s+less|Reviewed charge/);
+  assert.equal(reads, 2);
+  returned.resolve([{ ...rate, revision: 3, evidence_needs_review: true }]);
+  await tick();
+  const current = reopened.view.render();
+  assert.doesNotMatch(current.text, /€5\.01\s+less|Reviewed charge/);
+  assert.match(current.text, /reviewed charge changed/);
+  assert.ok(current.button('Check posted charges'));
+});
+
+test('the picker keeps the current charge visible and prevents confirming it again', async () => {
+  const view = dialog({ candidates: [posted] });
+  view.props.review = reviewedRate;
+  (await view.open()).button('Change reviewed charge').onPress();
+  const picker = view.render();
+  assert.match(picker.text, /Currently reviewed charge/);
+  assert.deepEqual(picker.radio(posted.description).accessibilityState, { checked: true, disabled: true });
+  assert.equal(picker.button('Replace reviewed charge').disabled, true);
+  assert.deepEqual(view.requests, []);
+});
+
+test('checking an interrupted confirmation requires the next review revision and exact posted debit revision', async (t) => {
+  const cases = [
+    { name: 'unchanged review', saved: rate, verified: false, list: false },
+    { name: 'later review revision', saved: { ...reviewedRate, revision: 3 }, verified: false, list: false },
+    { name: 'edited debit confirmed elsewhere', saved: reviewedRate, payments: [{ ...posted, payment_revision: 'payment-two' }], verified: false, list: true },
+    { name: 'indistinguishable debit found', saved: reviewedRate, payments: [posted, { ...posted, payment_id: randomUUID() }], verified: false, list: true },
+    { name: 'same debit at the selected revision', saved: reviewedRate, payments: [posted], verified: true, list: true },
+  ];
+  for (const { name, saved, payments, verified, list } of cases) {
+    await t.test(name, async () => {
+      const checks = [];
+      const view = dialog({
+        candidates: [posted],
+        change: async () => { throw new Error('Lost confirmation reply'); },
+        refresh: async () => { view.props.review = saved; return [saved]; },
+        verifyPayments: async (household, review) => {
+          checks.push([household, review.revision]);
+          return payments;
+        },
+      });
+      view.props.review = rate;
+      (await view.open()).button('Check posted charges').onPress();
+      view.render().radio(posted.description).onPress();
+      view.render().button('Confirm first charge').onPress();
+      await tick();
+      view.render().button('Check saved rate').onPress();
+      await tick();
+      assert.match(view.render().text, verified ? /Posted charge reviewed\./ : /change could not be verified/);
+      assert.deepEqual(checks, list ? [[householdId, 2]] : []);
+      assert.equal(view.requests.length, 1);
+    });
+  }
 });

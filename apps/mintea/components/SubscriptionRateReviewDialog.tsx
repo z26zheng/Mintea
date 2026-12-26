@@ -5,7 +5,7 @@ import { getRandomValues, randomUUID } from 'expo-crypto';
 import {
   addBillDays, changeSubscriptionRateReview, finishSubscriptionRateReviewCreate, formatExactMoney, formatFullDate, isBillSavingsAmount, isValidIsoDate,
   listSubscriptionRateReviewPayments, parseBudgetAmount,
-  type BillPlanRow, type SubscriptionRateChange, type SubscriptionRatePayment, type SubscriptionRateReview,
+  type BillPlanRow, type SubscriptionRateChange, type SubscriptionRatePayment,
 } from '@mintea/core';
 
 import { useAuth } from '../lib/auth';
@@ -14,6 +14,7 @@ import { decimalFormAmount } from '../lib/formKeyboard';
 import { withQueryDeadline, withRequestDeadline } from '../lib/requestDeadline';
 import { sessionStorage } from '../lib/sessionStorage';
 import { createSubscriptionRateCreationStore } from '../lib/subscriptionRateCreationStore';
+import { useSubscriptionRateReviews } from '../lib/subscriptionRates';
 import { BillDateInput } from './BillDateInput';
 import { BillDialog } from './BillEditor';
 import { BILL_CADENCE_LABELS } from './RecurringBills';
@@ -24,6 +25,7 @@ const detail = 'text-sm leading-5 text-ink-700 dark:text-ink-200';
 const creationStore = createSubscriptionRateCreationStore(sessionStorage);
 const storageWait = 5_000;
 const requestWait = 10_000;
+const candidateLimit = 25;
 type PendingChange = { action: 'create'; id: string } | Exclude<SubscriptionRateChange, { action: 'create' }>;
 type Command = SubscriptionRateChange | { action: 'check'; pending: PendingChange };
 
@@ -44,11 +46,14 @@ function sameRatePlan(draft: BillPlanRow | undefined, current: BillPlanRow | und
     draft.account_id === current.account_id;
 }
 
-export function SubscriptionRateReviewDialog({ billId, plan, review, householdId, userId, today, nextDue, visible,
-  checking, loadError, paused, refresh, close }: {
-  billId: string; plan?: BillPlanRow | undefined; review?: SubscriptionRateReview | undefined; householdId: string; userId: string;
-  today: string; nextDue?: string | undefined; visible: boolean; checking: boolean; loadError: boolean;
-  paused?: boolean; refresh: () => Promise<SubscriptionRateReview[]>; close: () => void;
+function hasIndistinguishablePayment(payments: SubscriptionRatePayment[], payment: SubscriptionRatePayment) {
+  return payments.some((other) => other.payment_id !== payment.payment_id && other.payment_date === payment.payment_date &&
+    other.payment_cents === payment.payment_cents && other.description === payment.description);
+}
+
+export function SubscriptionRateReviewDialog({ billId, plan, householdId, userId, today, nextDue, visible, close }: {
+  billId: string; plan?: BillPlanRow | undefined; householdId: string; userId: string;
+  today: string; nextDue?: string | undefined; visible: boolean; close: () => void;
 }) {
   const { client, isCurrentSession, sessionScope } = useAuth();
   const [amount, setAmount] = useState('');
@@ -68,6 +73,11 @@ export function SubscriptionRateReviewDialog({ billId, plan, review, householdId
   const operation = useRef<AbortController | null>(null);
   const canUse = visible && isCurrentSession();
   const scope = { userId, householdId, billId };
+  // The subscriptions list can stay mounted when this dialog closes. Read the
+  // shared query again on opening before showing a charge or any savings.
+  const rates = useSubscriptionRateReviews(scope, canUse, true);
+  const review = rates.data?.find(({ bill_id }) => bill_id === billId);
+  const ratesReady = rates.isSuccess && rates.isFetchedAfterMount && !rates.isFetching && !rates.isPaused;
   const scopeKey = `${userId}.${householdId}.${billId}`;
   const recoveryStatus = recovery?.scope === scopeKey && recovery.session === sessionScope ? recovery.status : null;
   const latest = useRef({ canUse, scopeKey, sessionScope, plan, startingDay, isCurrentSession });
@@ -75,7 +85,7 @@ export function SubscriptionRateReviewDialog({ billId, plan, review, householdId
   const current = canUse && review?.current && review.plan_revision === plan?.updated_at;
   const candidates = useQuery({
     queryKey: ['transactions', 'subscription-rate-payments', userId, householdId, review?.id, review?.revision],
-    enabled: Boolean(current && review && choosing && !pending), retry: false,
+    enabled: Boolean(ratesReady && current && review && choosing && !pending), retry: false, staleTime: 0,
     queryFn: ({ signal }) => withQueryDeadline(signal, async (request) => {
       if (!review || !isCurrentSession()) throw new Error('Your sign-in changed. Reopen Bills.');
       const payments = await listSubscriptionRateReviewPayments(client, householdId, review, request);
@@ -139,12 +149,11 @@ export function SubscriptionRateReviewDialog({ billId, plan, review, householdId
   const validDay = isValidIsoDate(day) && day >= min && day <= max;
   const draftCurrent = sameRatePlan(draftPlan, plan);
   const savings = review ? observedSubscriptionRateSavings(review, plan?.updated_at) : null;
-  const canChoose = !!candidates.data?.length && candidates.data.length <= 25 && !candidates.isError && !candidates.isFetching;
-  const distinct = (payment: SubscriptionRatePayment) => !candidates.data?.some((other) =>
-    other.payment_id !== payment.payment_id && other.payment_date === payment.payment_date &&
-    other.payment_cents === payment.payment_cents && other.description === payment.description);
-  const confirmedCandidate = canChoose && candidates.data?.some(({ payment_id, payment_revision }) =>
-    payment_id === selected?.payment_id && payment_revision === selected.payment_revision) && selected && distinct(selected);
+  const candidatePayments = candidates.data ?? [];
+  const canChoose = candidatePayments.length > 0 && candidatePayments.length <= candidateLimit && !candidates.isError && !candidates.isFetching;
+  const confirmedCandidate = canChoose && candidatePayments.some(({ payment_id, payment_revision }) =>
+    payment_id === selected?.payment_id && payment_revision === selected.payment_revision) && selected &&
+    selected.payment_id !== review?.payment_id && !hasIndistinguishablePayment(candidatePayments, selected);
 
   function resetConsent() {
     setAttested(false);
@@ -152,7 +161,7 @@ export function SubscriptionRateReviewDialog({ billId, plan, review, householdId
   }
 
   async function run(command: Command) {
-    if (!canUse || operation.current || recoveryStatus !== 'ready' || !isCurrentSession()) return;
+    if (!canUse || operation.current || recoveryStatus !== 'ready' || !isCurrentSession() || (command.action !== 'check' && !ratesReady)) return;
     if (command.action === 'create' && !sameRatePlan(draftPlan, latest.current.plan)) return;
     const controller = new AbortController();
     operation.current = controller;
@@ -193,8 +202,10 @@ export function SubscriptionRateReviewDialog({ billId, plan, review, householdId
           'Could not check the saved rate.', requestWait, controller);
       }
       if (!stillHere()) return;
-      const reviews = await withRequestDeadline(() => refresh(), 'Could not refresh saved rates.', requestWait, controller);
+      const { data: reviews } = await withRequestDeadline(() => rates.refetch({ throwOnError: true }),
+        'Could not refresh saved rates.', requestWait, controller);
       if (!stillHere()) return;
+      if (!reviews) throw new Error('Could not refresh saved rates.');
       const saved = reviews.find(({ id, bill_id }) => id === attempt.id && bill_id === billId);
       if (attempt.action === 'create') {
         if (!saved && command.action !== 'check') throw new Error('The rate save could not be verified.');
@@ -202,10 +213,21 @@ export function SubscriptionRateReviewDialog({ billId, plan, review, householdId
           'Could not clear the rate save.', storageWait, controller);
         if (!stillHere()) return;
         setFeedback(saved ? 'Confirmed rate saved.' : 'No confirmed rate is saved for that request. Review the schedule before trying again.');
+      } else if (attempt.action === 'remove' && !saved) {
+        setFeedback('Saved rate removed.');
       } else {
-        const confirmed = attempt.action === 'remove' ? !saved : saved?.payment_id === attempt.payment.payment_id;
-        setFeedback(confirmed ? attempt.action === 'remove' ? 'Saved rate removed.' : 'Posted charge reviewed.'
-          : 'That change could not be verified. Review the current record before trying again.');
+        let confirmed = false;
+        if (attempt.action === 'confirm' && saved?.current && saved.revision === attempt.revision + 1 &&
+            saved.payment_id === attempt.payment.payment_id) {
+          const payment = attempt.payment;
+          const payments = await withRequestDeadline((signal) => listSubscriptionRateReviewPayments(client, householdId, saved, signal),
+            'Could not verify the reviewed charge.', requestWait, controller);
+          if (!stillHere()) return;
+          confirmed = payments.length <= candidateLimit && payments.some(({ payment_id, payment_revision }) =>
+            payment_id === payment.payment_id && payment_revision === payment.payment_revision) &&
+            !hasIndistinguishablePayment(payments, payment);
+        }
+        setFeedback(confirmed ? 'Posted charge reviewed.' : 'That change could not be verified. Review the current record before trying again.');
       }
       setPending(undefined);
       setChoosing(false);
@@ -233,9 +255,9 @@ export function SubscriptionRateReviewDialog({ billId, plan, review, householdId
       : recoveryStatus === 'error' ? <ErrorNotice message="Could not check for an earlier rate save on this device."
         onRetry={() => retryRecovery((read) => read + 1)} />
       : pending ? <Button label="Check saved rate" disabled={working} loading={working} onPress={() => void run({ action: 'check', pending })} />
-      : paused ? <Text className={detail}>Reconnect to check saved rates.</Text>
-      : loadError || checking ? loadError ? <ErrorNotice message="Could not check the saved rate." onRetry={() => { void refresh().catch(() => {}); }} />
-        : <Loading label="Checking the saved rate…" />
+      : rates.isPaused ? <Text className={detail}>Reconnect to check saved rates.</Text>
+      : rates.isError ? <ErrorNotice message="Could not check the saved rate." onRetry={() => { void rates.refetch(); }} />
+      : !ratesReady ? <Loading label="Checking the saved rate…" />
         : review ? <>
           <Text className={detail}>{formatExactMoney(review.baseline_cents, review.currency)} scheduled · {formatExactMoney(review.confirmed_cents, review.currency)} confirmed · {BILL_CADENCE_LABELS[review.cadence]}</Text>
           <Text className={detail}>First charge expected {formatFullDate(review.first_charge_on)}</Text>
@@ -265,9 +287,11 @@ export function SubscriptionRateReviewDialog({ billId, plan, review, householdId
                   : !canChoose ? <Text className={detail}>There are too many possible charges to review here.</Text> : <>
                     <Text className={detail}>Check your provider’s bill and select the first charge under the confirmed rate.</Text>
                     <View accessibilityRole="radiogroup" accessibilityLabel="Posted charges" className="gap-2">
-                      {candidates.data?.map((payment, index) => {
-                        const checked = payment.payment_id === selected?.payment_id;
-                        const disabled = !distinct(payment);
+                      {candidatePayments.map((payment, index) => {
+                        const reviewed = payment.payment_id === review.payment_id;
+                        const ambiguous = hasIndistinguishablePayment(candidatePayments, payment);
+                        const checked = payment.payment_id === (selected?.payment_id ?? review.payment_id);
+                        const disabled = reviewed || ambiguous;
                         return <Pressable key={payment.payment_id} accessibilityRole="radio" accessibilityState={{ checked, disabled }} disabled={disabled}
                           accessibilityLabel={`${index + 1}. ${payment.description}, ${formatExactMoney(payment.payment_cents, review.currency)}, ${formatFullDate(payment.payment_date)}`}
                           onPress={() => setSelected(payment)} className={choice}>
@@ -275,7 +299,8 @@ export function SubscriptionRateReviewDialog({ billId, plan, review, householdId
                           <View className="min-w-0 flex-1">
                             <Text className={detail}>{payment.description}</Text>
                             <Text className={detail}>{formatExactMoney(payment.payment_cents, review.currency)} · {formatFullDate(payment.payment_date)}</Text>
-                            {disabled ? <Text className={detail}>Another charge has the same date, amount and description.</Text> : null}
+                            {reviewed ? <Text className={detail}>Currently reviewed charge</Text> : null}
+                            {ambiguous ? <Text className={detail}>Another charge has the same date, amount and description.</Text> : null}
                           </View>
                         </Pressable>;
                       })}
