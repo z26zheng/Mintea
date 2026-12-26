@@ -443,10 +443,12 @@ test('published legacy quotes retain owner history while the upgrade closes prev
   await staff(db, assigned, 'quote', quote, publish);
   const [legacy] = await history(db, owner);
   assert.deepEqual(legacy.history.map(({ action }) => action), ['submitted', 'claim', 'quote']);
+  assert.equal(Object.hasOwn(legacy, 'schedule_review_revision'), false);
 
   await migrate();
 
-  assert.deepEqual(await history(db, owner), [{ ...legacy, authorized: false }]);
+  // Publishing a quote does not authorize applying it to the household's schedule.
+  assert.deepEqual(await history(db, owner), [{ ...legacy, authorized: false, schedule_review_revision: null }]);
   assert.equal(await submit(db, owner, bill, 'negotiate', provider, id), id);
   await approveProvider(db);
   await assert.rejects(staff(db, assigned, 'quote', quote, publish), { code: '42501' });
