@@ -274,9 +274,10 @@ export function spinwheelSandbox({ apiKey, phone, request = fetch, now = Date.no
       return {};
     }
     if (action === 'pdf') {
-      // Reconfirm the profile binding before asking for a binary file.
+      // The PDF endpoint does not accept a report or bureau selector. The
+      // profile must identify exactly one file before asking for its PDF.
       const data = await json(byExternalId);
-      requireData(data);
+      requireData(data && Array.isArray(data.creditReports) && data.creditReports.length === 1);
       summarizeReport(data, task, now());
       const response = await send(user + '/creditReport', 'GET', undefined, true);
       requireData(
