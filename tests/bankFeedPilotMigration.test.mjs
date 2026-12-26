@@ -92,10 +92,12 @@ test('only the fixture service can stage previews, and an exact current review i
   assert.equal(await store.check(first.reviewId), null);
   assert.equal((await store.open()).checkpoint, null);
   assert.deepEqual(await saved(db), []);
-  const second = await stage('first', [posted('one', { description: 'Transfer from １２３４\u200b\u00a0٥٦٧٨\u202f९०१२' })]);
+  const second = await stage('first', [posted('one', {
+    description: 'Transfer 42 from １２３４\u200b\u00a0٥٦٧٨\u202f९०१२ ref １２３４－５６７８－９０１２',
+  })]);
   assert.notEqual(second.reviewId, first.reviewId);
   assert.deepEqual(second.rows, [{
-    date: '2024-02-29', amountCents: amount, currency: 'CAD', description: 'Transfer from ••••', status: 'new',
+    date: '2024-02-29', amountCents: amount, currency: 'CAD', description: 'Transfer 42 from •••• ref ••••', status: 'new',
   }]);
   assert.deepEqual(second.destination, { id: destination, name: 'Fictional deposit account', currency: 'CAD' });
   await assert.rejects(store.confirm(first.reviewId), { code: '40001' });

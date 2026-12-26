@@ -61,7 +61,8 @@ test('Teller reads the reviewed USD checking account and advances only exclusive
 test('Teller rejects unreviewed account data and capability links without contacting their targets', async () => {
   for (const change of [
     { id: 'acc_other' }, { enrollment_id: 'enr_other' }, { institution: { id: 'other_bank' } }, { currency: 'CAD' },
-    { status: 'closed' }, { type: 'credit' }, { subtype: 'savings' }, { links: {} },
+    { status: 'closed' }, { type: 'credit' }, { subtype: 'savings' }, { links: undefined }, { links: {} },
+    { links: { transactions: 'not a URL' } },
     { links: { transactions: 'https://attacker.example/account' } },
     { links: { transactions: `${origin}${transactions}?from_id=unreviewed` } },
   ]) {
@@ -130,16 +131,16 @@ test('Teller returns observed coverage when a newer posting arrives before the a
 
 test('Teller masks account references and drops format controls before returning observed postings', async () => {
   const result = await mock([[posting('txn_transfer', '2024-02-29', '-2.00', {
-    description: 'Transfer 42 from １２３４\u200b\u00a0٥٦٧٨\u202f९०१२\u2011𝟛𝟜',
+    description: 'Transfer 42 from １２３４\u200b\u00a0٥٦٧٨\u202f९०१२\u2011𝟛𝟜 ref １２３４－５６７８－９０１２',
   })], []]).read();
-  assert.equal(result.postings[0].description, 'Transfer 42 from ••••');
+  assert.equal(result.postings[0].description, 'Transfer 42 from •••• ref ••••');
 });
 
 test('the account-only verification shares the Teller response budget, deadline and cancellation', async () => {
   const verify = (transport, options = {}) => verifyTellerAccount({ accountId, institutionId, enrollmentId, transport, ...options });
   assert.equal(await verify(async (url) => {
     assert.equal(url.href, `${origin}${base}`);
-    return Response.json(account);
+    return Response.json({ ...account, links: undefined });
   }), undefined);
   await assert.rejects(verify(async () => Response.json({ ...account, status: 'closed' })), code('account_changed'));
   await assert.rejects(verify(async () => new Response('x'.repeat(1_048_577))), code('too_large'));
