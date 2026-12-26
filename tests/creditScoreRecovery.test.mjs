@@ -620,6 +620,65 @@ test('a verified test file is hidden after a failed status refresh while withdra
 const testPdfGrant = { phase: 'available', mode: 'spinwheel-sandbox', id: 'fictional-session',
   bureau: 'Equifax', expiresAt: '2099-01-01T00:15:00Z' };
 
+test('an available grant can return provider guidance and later open a report without a score', async () => {
+  const ready = reportStatus(testPdfGrant);
+  const noScore = { bureau: 'Equifax', model: 'VANTAGE_SCORE_4_0', reportedOn: '2026-12-24',
+    score: null, asOf: null, secured: 0, unsecured: null, inquiries: 0, bankruptcies: null, factors: [] };
+  const screen = await testReportWorkspace([ready,
+    { data: { reportState: 'pending' } }, ready,
+    { data: { reportState: 'frozen' } }, ready,
+    { data: { reportState: 'unavailable' } }, ready,
+    { data: { report: noScore } }, ready]);
+
+  for (const progress of ['pending', 'frozen', 'unavailable']) {
+    await screen.press('Button', 'Read existing test report');
+    const message = screen.query('Text', creditAccess.progressMessage(progress));
+    assert.equal(message.role, 'status');
+    assert.equal(message.accessibilityLiveRegion, 'polite');
+    assert.equal(screen.query('Button', 'Save full test report'), undefined);
+    assert.equal(screen.query('Button', 'Request one Equifax test report'), undefined);
+  }
+
+  await screen.press('Button', 'Read existing test report');
+  assert.equal(screen.query('Text', creditAccess.progressMessage('unavailable')), undefined);
+  assert.ok(screen.query('Text', 'This report has no score.'));
+  assert.ok(screen.query('Text', 'Unavailable'));
+  assert.ok(screen.query('Button', 'Save full test report'));
+  assert.deepEqual(screen.requests.map(({ action, id }) => [action, id ?? null]), [
+    ['status', null], ...Array.from({ length: 4 }, () => [['read', testPdfGrant.id], ['status', null]]).flat(),
+  ]);
+});
+
+test('a provider outcome is withheld when its grant is replaced, changes bureau, or closes', async () => {
+  for (const change of [{ id: 'replacement' }, { bureau: 'TransUnion' }, { phase: 'close' }]) {
+    const screen = await testReportWorkspace([reportStatus(testPdfGrant), { data: { reportState: 'frozen' } },
+      reportStatus({ ...testPdfGrant, ...change })]);
+    await screen.press('Button', 'Read existing test report');
+    assert.equal(screen.query('Text', creditAccess.progressMessage('frozen')), undefined);
+    assert.equal(screen.query('Button', 'Save full test report'), undefined);
+    assert.deepEqual(screen.requests.map(({ action }) => action), ['status', 'read', 'status']);
+  }
+});
+
+test('a lost pull reply recovers the existing request without offering or issuing another pull', async () => {
+  const verified = { ...testPdfGrant, phase: 'verified' };
+  const requested = { ...testPdfGrant, phase: 'requested' };
+  const screen = await testReportWorkspace([reportStatus(verified), lostReply, reportStatus(requested),
+    lostReply, reportStatus(requested), { data: { reportState: 'pending' } }, reportStatus(requested)]);
+
+  await screen.press('Button', 'Request one Equifax test report');
+  assert.equal(screen.query('Text', 'Your test report was already requested. Read the existing test report to check its result.').role, 'status');
+  assert.equal(screen.query('Button', 'Request one Equifax test report'), undefined);
+  await screen.press('Button', 'Read existing test report');
+  assert.equal(screen.query('Text', 'Couldn’t read this test report. Try reading the existing test report again.').accessibilityRole, 'alert');
+  await screen.press('Button', 'Read existing test report');
+  assert.equal(screen.query('Text', creditAccess.progressMessage('pending')).role, 'status');
+  assert.deepEqual(screen.requests.map(({ action, id }) => [action, id ?? null]), [
+    ['status', null], ['pull', verified.id], ['status', null],
+    ['read', verified.id], ['status', null], ['read', verified.id], ['status', null],
+  ]);
+});
+
 async function openTestPdf(platform, ...responses) {
   const ready = reportStatus(testPdfGrant);
   const report = { bureau: 'Equifax', model: 'VANTAGE_SCORE_4_0', reportedOn: '2026-12-24', factors: [] };

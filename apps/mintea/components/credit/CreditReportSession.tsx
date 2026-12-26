@@ -5,7 +5,8 @@ import { formatFullDate } from '@mintea/core';
 import { useAccountAccess } from '../../lib/accountAccessBoundary';
 import { useAuth } from '../../lib/auth';
 import {
-  accessDeadline, creditOperations, progressMessage, sameReport, type CreditSource, type CreditStatus, type ReportProgress,
+  accessDeadline, creditOperations, progressMessage, sameReport, sameReportRequest,
+  type CreditSource, type CreditStatus, type ReportProgress,
 } from '../../lib/creditAccess';
 import { useDeviceLock } from '../../lib/deviceLock';
 import { deviceLockCoversSession } from '../../lib/deviceLockState';
@@ -45,7 +46,7 @@ function Summary({ report }: { report: Report }) {
           <Text className={detail}>{label}</Text><Text className={emphasis}>{value ?? 'Unavailable'}</Text>
         </View>
       ))}
-      <Text className={detail}>This fictional score stays separate from your personal history.</Text>
+      <Text className={detail}>This fictional report stays separate from your personal history.</Text>
     </View>
   );
 }
@@ -302,12 +303,15 @@ export function CreditReportSession({ viewer, reveal }: { viewer: string; reveal
       }
       const next = await read(signal);
       if (!current()) return;
-      setNow(Date.now());
+      const checkedAt = Date.now();
+      setNow(checkedAt);
       setStatus(next);
       if (action === 'pdf') fetched = report;
-      if (fetched && sameReport(status, next, Date.now()) && fetched.bureau === next.bureau &&
+      if (fetched && sameReport(status, next, checkedAt) && fetched.bureau === next.bureau &&
           fetched.model === 'VANTAGE_SCORE_4_0') setReport(fetched);
-      if (progress && next.id === status?.id && next.phase === 'requested') setNotice(progressMessage(progress));
+      // The server preserves an already available grant even when a later
+      // provider read cannot return its file. Use the result of this read.
+      if (progress && sameReportRequest(status, next, checkedAt)) setNotice(progressMessage(progress));
       confirmRemoval(next);
     } catch {
       if (!current()) return;
@@ -315,9 +319,15 @@ export function CreditReportSession({ viewer, reveal }: { viewer: string; reveal
       const next = await read(signal).catch(() => null);
       if (!current()) return;
       if (!next) { lostAccess(); return; }
+      const checkedAt = Date.now();
       setStatus(next);
-      setNow(Date.now());
+      setNow(checkedAt);
       if (confirmRemoval(next)) return;
+      if ((action === 'pull' || action === 'read') && sameReportRequest(status, next, checkedAt)) {
+        if (action === 'pull') setNotice('Your test report was already requested. Read the existing test report to check its result.');
+        else setError('Couldn’t read this test report. Try reading the existing test report again.');
+        return;
+      }
       if (connectionReview && next.mode !== connectionReview.mode) {
         setExpanded(false);
         setSource(null);

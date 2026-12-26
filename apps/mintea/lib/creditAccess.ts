@@ -16,13 +16,16 @@ export function accessDeadline(status: CreditStatus) {
   return Number.isFinite(deadline) ? deadline : 0;
 }
 
-/** Check both identities and deadlines. Reusing a button after a second
- * tab starts a new session must never open the new report. */
-export function sameReport(before: CreditStatus | null, after: CreditStatus, now: number) {
+/** A response only describes the requested file for the same active grant. */
+export function sameReportRequest(before: CreditStatus | null, after: CreditStatus, now: number) {
   return !!before?.id && before.id === after.id && before.mode !== null && before.mode === after.mode &&
     (before.bureau === 'Equifax' || before.bureau === 'TransUnion') && before.bureau === after.bureau &&
     (before.phase === 'verified' || before.phase === 'requested' || before.phase === 'available') &&
-    after.phase === 'available' && accessDeadline(before) > now && accessDeadline(after) > now;
+    (after.phase === 'requested' || after.phase === 'available') && accessDeadline(before) > now && accessDeadline(after) > now;
+}
+
+export function sameReport(before: CreditStatus | null, after: CreditStatus, now: number) {
+  return after.phase === 'available' && sameReportRequest(before, after, now);
 }
 
 export function progressMessage(state: ReportProgress) {
