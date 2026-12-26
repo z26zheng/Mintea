@@ -24,8 +24,12 @@ once in December. Closing its editor returned focus to the same payment.
 Editing the debit to $9.50 removed it from verified spending and moved
 focus to the spending section on return. Reviewing that amount flagged
 the mismatch with the confirmed $9 rate. The $12 schedule stayed intact.
-The Upcoming list also needed to use the same evidence before suggesting
-a second price review.
+On a repeat check, Upcoming and Manage both kept the scheduled $12 and
+stopped prompting for a second price review of the verified debit. A
+possible match still required a separate decision about the due date.
+In Compare prices, selecting the $9 rate preserved a $7.50 offer.
+The comparison withheld projected savings until the dates could be
+verified.
 
 The fictional Bills screen showed $1,935.98 due across 30 days while
 its initial list accounted for only $74.99. The agenda now shows the
