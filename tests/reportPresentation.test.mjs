@@ -9,6 +9,7 @@ import { dismissalHarness } from './support/iosDismissal.mjs';
 import { formatCompactDate } from '../packages/core/src/domain/dates.ts';
 import { formatMoney, formatSignedChange } from '../packages/core/src/domain/money.ts';
 import * as savingsRates from '../apps/mintea/components/reports/savingsRatePresentation.ts';
+import { focusReturnedControl } from '../apps/mintea/lib/modalRouteFocus.ts';
 
 function cashFlowPresentation(initialScale = 1, { platform = 'web', dark = false, motion = false, onRevealEvidence } = {}) {
   const fileName = 'ReportCashFlow.tsx';
@@ -314,6 +315,8 @@ function reportComponent(file, exportName, provided = {}, options = {}) {
   const sameDeps = (previous, next) => previous && next && previous.length === next.length &&
     previous.every((dep, index) => Object.is(dep, next[index]));
   const react = {
+    createContext: (value) => ({ value }),
+    useContext: ({ value }) => value,
     useCallback: (callback) => callback,
     useSyncExternalStore: (_subscribe, read) => read(),
     useState(initial) {
@@ -366,8 +369,8 @@ function reportComponent(file, exportName, provided = {}, options = {}) {
       fileName: filename.pathname, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
     });
     const exports = {};
-    new Function('require', 'exports', 'requestAnimationFrame', outputText)(
-      (specifier) => imports[specifier] ?? require(specifier), exports, (callback) => frames.push(callback),
+    new Function('require', 'exports', 'requestAnimationFrame', 'document', outputText)(
+      (specifier) => imports[specifier] ?? require(specifier), exports, (callback) => frames.push(callback), options.document ?? globalThis.document,
     );
     return exports;
   }
@@ -471,7 +474,7 @@ test('an interrupted iOS Ask evidence handoff keeps the question without opening
   const ask = reportComponent('../apps/mintea/components/reports/AskMintea.tsx', 'AskMintea', {
     '@expo/vector-icons/Ionicons': { default: 'Ionicons' }, '@mintea/core': {},
     '@tanstack/react-query': { useQueryClient: () => ({ getQueryData: () => data, getQueryState: () => ({}) }) },
-    'expo-router': { useRouter: () => ({ push: (route) => routes.push(route) }) },
+    '../../lib/routeModal': { useRouteModal: () => (route) => routes.push(route) },
     '../../lib/breakpoints': { useBreakpoint: () => ({ width: 390 }) },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
     './askMinteaEngine': { askSourceState: () => 'current' },
@@ -524,6 +527,8 @@ test('Ask discovers purchase comparisons and opens scoped evidence for both peri
   ]);
   const previous = period(previousRange, 'previous', [entry('earlier-a', '2026-11-07')]);
   const snapshots = new Map([['current', current.data], ['previous', previous.data]]);
+  const routes = [];
+  const controls = new Map();
   const { render } = reportComponent('../apps/mintea/components/reports/AskMintea.tsx', 'AskMintea', {
     '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' },
     '@mintea/core': { ...core, formatMoney, formatSignedChange },
@@ -531,7 +536,7 @@ test('Ask discovers purchase comparisons and opens scoped evidence for both peri
       getQueryState: () => ({ status: 'success', fetchStatus: 'idle', isInvalidated: false }),
       getQueryData: ([key]) => snapshots.get(key),
     }) },
-    'expo-router': { useRouter: () => ({}) },
+    '../../lib/routeModal': { useRouteModal: () => (route, opener, fallback) => routes.push({ route, opener, fallback }) },
     '../../lib/breakpoints': { useBreakpoint: () => ({ width: 390 }) },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
     './askMinteaEngine': engine,
@@ -540,11 +545,13 @@ test('Ask discovers purchase comparisons and opens scoped evidence for both peri
     '../SpendingTransactions': { SpendingTransactions: function Evidence({ transactions }) {
       return { type: 'Text', props: { children: transactions.map(({ id }) => id).join(', ') } };
     } },
-  }, { expand: ['AskEntry', 'AskPanel', 'Answer', 'PurchasePatterns', 'ComparisonEvidence', 'Evidence'] });
+  }, { document: { getElementById: (id) => controls.get(id) },
+    expand: ['AskEntry', 'AskPanel', 'Answer', 'PurchasePatterns', 'ComparisonEvidence', 'Evidence'] });
   const props = { accessSources: [], period: 'thisMonth', today: currentRange.end, currency: 'USD', availableCurrencies: ['USD'],
     householdId: 'home', filters: core.EMPTY_REPORT_FILTERS, visibleIds: new Set(['visible']), filterCount: 0, current, previous };
 
-  render(props).find('Pressable', 'Ask Mintea').onPress();
+  const askAction = render(props).find('Pressable', 'Ask Mintea');
+  askAction.onPress();
   const prompt = render(props).find('Field', 'Your question');
   assert.equal(prompt.placeholder, 'Money in?');
   prompt.onChangeText(prompt.placeholder);
@@ -561,6 +568,14 @@ test('Ask discovers purchase comparisons and opens scoped evidence for both peri
   assert.equal(expanded.find('Pressable', 'Corner Market')['aria-expanded'], true);
   assert.match(expanded.text, /First period · 2026-12-01 to 2026-12-15 recent-a, recent-b Earlier period · 2026-11-01 to 2026-11-15 earlier-a/);
   assert.doesNotMatch(expanded.text, /hidden|other-account/);
+  const opener = {};
+  const earlier = expanded.find('Evidence', undefined, ({ transactions }) => transactions.some(({ id }) => id === 'earlier-a'));
+  earlier.openTransaction('earlier-a', undefined, opener);
+  assert.deepEqual(routes[0].route, { pathname: '/transaction/[id]', params: { id: 'earlier-a' } });
+  assert.equal(routes[0].opener, opener);
+  const mountedAsk = {};
+  controls.set(askAction.nativeID, mountedAsk);
+  assert.equal(routes[0].fallback(), mountedAsk);
 
   prompt.onChangeText('How many no-spend days did I have?');
   render(props).find('Field', 'Your question').accessory.props.onPress();
@@ -582,7 +597,7 @@ test('Reports explains the spending change inline and verifies both periods befo
   try { engine = await import(askUrl); } finally { hook.deregister(); }
 
   const groceries = { id: 'food', name: 'Groceries' };
-  const entry = (id, date, amount, extra = {}) => ({ id, date, amount_cents: amount,
+  const entry = (id, date, amount, extra = {}) => ({ id, date, description: id, amount_cents: amount,
     category_id: groceries.id, category: groceries, account_id: 'visible', household_id: 'home', currency: 'USD', tags: [], ...extra });
   const period = (month, transactions) => ({ range: { start: `2026-${month}-01`, end: `2026-${month}-20` },
     queryKey: [month], data: { categories: [], groups: [], transactions } });
@@ -599,6 +614,17 @@ test('Reports explains the spending change inline and verifies both periods befo
 
   for (const platform of ['web', 'ios', 'android']) {
     const routes = [];
+    const controls = new Map();
+    const document = { body: {}, visibilityState: 'visible', getElementById: (id) => controls.get(id) ?? null, querySelectorAll: () => [] };
+    class Control {
+      isConnected = true;
+      ownerDocument = document;
+      closest() { return null; }
+      getClientRects() { return [{}]; }
+      focus() { document.activeElement = this; }
+      scrollIntoView() {}
+    }
+    document.defaultView = { HTMLElement: Control, getComputedStyle: () => ({ visibility: 'visible' }) };
     const { render } = reportComponent('../apps/mintea/components/reports/AskMintea.tsx', 'AskMintea', {
       '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' },
       '@mintea/core': { ...core, formatMoney, formatSignedChange },
@@ -606,11 +632,18 @@ test('Reports explains the spending change inline and verifies both periods befo
         getQueryState: () => ({ status: 'success', fetchStatus: 'idle', isInvalidated: false }),
         getQueryData: ([key]) => snapshots.get(key),
       }) },
-      'expo-router': { useRouter: () => ({ push: (route) => routes.push(route.params.id) }) },
+      '../../lib/routeModal': { useRouteModal: () => (route, opener, fallback) => routes.push({ route, opener, fallback }) },
       '../../lib/breakpoints': { useBreakpoint: () => ({ width: 360 }) },
       '../../lib/theme': { useTheme: () => ({ colors: {} }) },
       './askMinteaEngine': engine,
-    }, { platform, fontScale: 1.7, expand: ['SpendingChangeExplanation', 'Answer', 'SpendingDriverSection', 'ComparisonEvidence'] });
+    }, { platform, document, fontScale: 1.7, expand: ['SpendingChangeExplanation', 'Answer', 'SpendingDriverSection', 'ComparisonEvidence'] });
+    const spendingList = reportComponent('../apps/mintea/components/SpendingTransactions.tsx', 'SpendingTransactions', {
+      '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' },
+      '@mintea/core': { formatMoney, formatFullDate: String, formatShortDate: String },
+      '../lib/accountDisambiguation': {}, '../lib/theme': { useTheme: () => ({ colors: {} }) },
+      '../lib/routeModal': { useRouteModal: () => () => assert.fail('Ask must guard evidence navigation') },
+      './ui': { Money: 'Money' },
+    }, { platform });
     snapshots.set('11', previous.data);
     const explanation = () => render(props).find('Pressable', 'Explain spending change');
     assert.equal(explanation()?.['aria-expanded'], false, platform);
@@ -625,12 +658,40 @@ test('Reports explains the spending change inline and verifies both periods befo
     const earlier = render(props).find('SpendingTransactions', undefined, ({ transactions }) => transactions.some(({ id }) => id === 'earlier-purchase'));
     assert.deepEqual(new Set(evidence.transactions.map(({ id }) => id)), new Set(['purchase', 'refund']));
     assert.equal(earlier.currency, 'USD');
-    earlier.openTransaction('earlier-purchase');
-    assert.deepEqual(routes, ['earlier-purchase']);
+    const action = spendingList.render(earlier).find('Pressable', 'View earlier-purchase');
+    const evidenceRow = new Control();
+    action.onPress({ currentTarget: evidenceRow });
+    assert.equal(routes.length, 1);
+    const { route, opener, fallback } = routes[0];
+    assert.deepEqual(route, { pathname: '/transaction/[id]', params: { id: 'earlier-purchase' } });
+    assert.equal(opener, evidenceRow);
+
+    if (platform === 'web') {
+      document.activeElement = document.body;
+      assert.equal(focusReturnedControl({ opener, fallback }, document), 'focused');
+      assert.equal(document.activeElement, evidenceRow);
+
+      const triggerId = explanation().nativeID;
+      assert.ok(triggerId);
+      evidenceRow.isConnected = false;
+      assert.equal(render({ ...props, previous: null }).find('Pressable', 'Explain spending change'), undefined);
+      const reports = new Control();
+      controls.set('mintea-content', reports);
+      document.activeElement = document.body;
+      assert.equal(focusReturnedControl({ opener, fallback }, document), 'focused');
+      assert.equal(document.activeElement, reports);
+
+      assert.equal(explanation().nativeID, triggerId);
+      const remountedTrigger = new Control();
+      controls.set(triggerId, remountedTrigger);
+      document.activeElement = document.body;
+      assert.equal(focusReturnedControl({ opener, fallback }, document), 'focused');
+      assert.equal(document.activeElement, remountedTrigger);
+    }
 
     snapshots.set('11', { ...previous.data });
-    earlier.openTransaction('earlier-purchase');
-    assert.deepEqual(routes, ['earlier-purchase']);
+    action.onPress({ currentTarget: evidenceRow });
+    assert.equal(routes.length, 1);
     assert.doesNotMatch(render(props).text, /Net spending change by category|Groceries/);
     assert.equal(render({ ...props, previous: null }).find('Pressable', 'Explain spending change'), undefined);
 
