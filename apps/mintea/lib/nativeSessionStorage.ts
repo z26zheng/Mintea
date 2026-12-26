@@ -100,6 +100,11 @@ export function createNativeSessionStorage(secure: SecureSessionStorage, legacy:
     return result;
   }
 
+  async function legacyRetirementConfirmed(key: string) {
+    const marker = await legacy.getItem(retirementKey(key)).catch(() => null);
+    return marker !== null || (await legacy.getItem(key).catch(() => undefined)) === null;
+  }
+
   async function retireLegacy(key: string, retry = false): Promise<boolean> {
     if (!retry && retiredLegacy.has(key)) return true;
     // The marker lives with the old value. A future keystore reset must not
@@ -109,7 +114,12 @@ export function createNativeSessionStorage(secure: SecureSessionStorage, legacy:
       legacy.removeItem(key),
     ]);
     if (marker.status === 'fulfilled' && removal.status === 'fulfilled') retiredLegacy.add(key);
-    return marker.status === 'fulfilled' || removal.status === 'fulfilled';
+    return marker.status === 'fulfilled' || removal.status === 'fulfilled' ||
+      (retry && await legacyRetirementConfirmed(key));
+  }
+
+  async function verifyLegacyRemoval(key: string) {
+    if (!await retireLegacy(key, true)) throw new Error('Could not remove the legacy sign-in. Try again.');
   }
 
   async function readChunks(prefix: string, count: number): Promise<string | null> {
@@ -256,13 +266,12 @@ export function createNativeSessionStorage(secure: SecureSessionStorage, legacy:
       if (!await retired) throw error;
       await secure.removeItem(key);
     }
-    // Leave the committed chunks intact when both removal paths fail so a
-    // retry can still identify the session behind the in-memory fence.
-    await Promise.all([retired, cleanRemoved(key, previous)]);
+    if (!await retired) throw new Error('Could not remove the legacy sign-in. Try again.');
+    await cleanRemoved(key, previous);
   }
 
   async function commitRemoval(key: string, previousPointer: string | null, marker: string, canCommit: () => boolean,
-    onUnconfirmed: () => void, onCommit: () => void) {
+    onUnconfirmed: () => void, onCommit: () => boolean | Promise<boolean>) {
     return publishStagedPointer(key, previousPointer, marker, canCommit, async () => {
       let unconfirmed = false;
       try {
@@ -277,8 +286,7 @@ export function createNativeSessionStorage(secure: SecureSessionStorage, legacy:
         if (!unconfirmed && !canCommit()) return false;
         throw error;
       }
-      onCommit();
-      return true;
+      return onCommit();
     });
   }
 
@@ -300,10 +308,10 @@ export function createNativeSessionStorage(secure: SecureSessionStorage, legacy:
     });
   }
 
-  function finishRemoval(key: string, previous: Manifest, related: readonly RelatedRemoval[]) {
+  function finishRemoval(key: string, previous: Manifest, related: readonly RelatedRemoval[], tryLegacyCleanup = false) {
     // Cleanup cannot undo the committed removal.
     return Promise.allSettled([
-      retireLegacy(key, true), cleanRemoved(key, previous), ...related.map(removeRelated),
+      tryLegacyCleanup && retireLegacy(key, true), cleanRemoved(key, previous), ...related.map(removeRelated),
     ]);
   }
 
@@ -311,20 +319,29 @@ export function createNativeSessionStorage(secure: SecureSessionStorage, legacy:
     related: readonly RelatedRemoval[] = [], onCommit?: () => void) {
     const fence = removalFences.get(key);
     const marker = `${REMOVED}:${++stageSequence}`;
+    const legacyConfirmed = await legacyRetirementConfirmed(key);
+    const retryFence = { receipt: { marker, previous, raw, related: [...related] } };
     const stopReads = () => removalFences.set(key, {});
     const remember = () => {
       // The write was already issued. A retry still has to find this exact
       // marker and prove it owns the original session.
-      if (removalFences.get(key) === fence) {
-        removalFences.set(key, { receipt: { marker, previous, raw, related: [...related] } });
-      }
+      if (removalFences.get(key) === fence) removalFences.set(key, retryFence);
+    };
+    const complete = () => {
+      stopReads();
+      onCommit?.();
+      return true;
     };
     try {
       if (!await commitRemoval(key, pointer, marker, canCommit, remember, () => {
-        stopReads();
-        // Losing the last readable pointer ends the session. Cleanup of the
-        // staged marker, private chunks and related keys may take much longer.
-        onCommit?.();
+        // Only leave once neither the secure pointer nor the legacy fallback
+        // can restore the session. Keep the reader covered while retrying.
+        if (legacyConfirmed) return complete();
+        remember();
+        return verifyLegacyRemoval(key).then(async () => {
+          if (await secure.getItem(key) !== marker || removalFences.get(key) !== retryFence) return false;
+          return complete();
+        });
       })) return false;
     } catch (error) {
       // Keep failed sign-outs out of SDK reads, retaining any receipt.
@@ -332,7 +349,7 @@ export function createNativeSessionStorage(secure: SecureSessionStorage, legacy:
       throw error;
     }
 
-    await finishRemoval(key, previous, related);
+    await finishRemoval(key, previous, related, legacyConfirmed);
     return true;
   }
 
@@ -418,6 +435,8 @@ export function createNativeSessionStorage(secure: SecureSessionStorage, legacy:
             names.every((name, index) => name === receipt.related[index][0]);
           // Use the original session for the caller's session and scope checks.
           if (!sameCleanup || !matches(receipt.raw) || removalFences.get(key) !== fence) return false;
+          await verifyLegacyRemoval(key);
+          if (await secure.getItem(key) !== receipt.marker || removalFences.get(key) !== fence) return false;
           removalFences.set(key, {});
           onCommit?.();
           await finishRemoval(key, receipt.previous, receipt.related);
@@ -441,7 +460,8 @@ export function createNativeSessionStorage(secure: SecureSessionStorage, legacy:
       return inOrder(key, async () => {
         const active = parseManifest(await secure.getItem(key));
         const raw = await readDurable(key, active);
-        if (active.kind === 'invalid' || (raw === null && (active.kind === 'bank' || active.kind === 'legacy'))) {
+        if (active.kind === 'invalid' || (raw === null && (active.kind === 'bank' || active.kind === 'legacy')) ||
+            (active.kind === 'removed' && !await legacyRetirementConfirmed(key))) {
           throw new Error('Saved sign-in storage is unavailable.');
         }
         return raw;

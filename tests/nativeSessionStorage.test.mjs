@@ -587,6 +587,28 @@ test('failed tombstone write falls back to deleting the pointer after retiring l
   assert.equal(legacy.data.has(key), false);
 });
 
+test('unconditional removal requires retirement or confirmed absence of plaintext', async () => {
+  for (const recoverable of [true, false]) {
+    const { secure, legacy, storage, open } = fixture();
+    await storage.setItem(key, newValue);
+    legacy.data.delete(retiredKey);
+    if (recoverable) legacy.data.set(key, oldValue);
+    legacy.before = async (action) => {
+      if (action !== 'get') throw new Error('legacy store is read-only');
+    };
+
+    if (recoverable) {
+      await assert.rejects(storage.removeItem(key), /legacy sign-in/i);
+      assert.equal(await storage.getItem(key), null);
+      assert.equal(legacy.data.get(key), oldValue);
+      legacy.before = async () => {};
+    }
+    await storage.removeItem(key);
+    secure.data.clear();
+    assert.equal(await open().getItem(key), null);
+  }
+});
+
 test('an unavailable keystore makes removal reject and suppresses reads until a later write', async () => {
   const { secure, storage } = fixture();
   await storage.setItem(key, oldValue);
@@ -1031,6 +1053,82 @@ test('a retry can finish the original removal after the keystore wrote the marke
   assert.equal(await open().getItem(related[0]), null);
   assert.ok(!secure.data.has(bankPrefix('a')));
   assert.equal(legacy.data.has(key), false);
+});
+
+test('a checked exit keeps its receipt and delays the exit callback until plaintext cannot return', async () => {
+  for (const primary of ['secure', 'plaintext']) {
+    const { secure, legacy, storage, open } = fixture();
+    const original = session('reader', 'original');
+    const raw = JSON.stringify(original);
+    const verifier = `${key}-code-verifier`;
+    if (primary === 'secure') await storage.setItem(key, raw);
+    await storage.setItem(verifier, 'original verifier');
+    legacy.data.delete(retiredKey);
+    legacy.data.set(key, raw);
+    let canWriteMarker = false;
+    legacy.before = async (action, name) => {
+      if ((!canWriteMarker && action === 'set' && name === retiredKey) ||
+          (action === 'remove' && name === key)) throw new Error('legacy store is read-only');
+    };
+
+    let commits = 0;
+    const remove = (expected = original, related = []) => forgetLocalSession(storage, key, expected, related, () => true,
+      () => { commits++; });
+    await assert.rejects(remove(), /legacy sign-in/i);
+    assert.match(secure.data.get(key), /^session-v2:removed:/);
+    assert.equal(await storage.getItem(key), null);
+    assert.equal(await storage.getItem(verifier), 'original verifier');
+    assert.equal(legacy.data.get(key), raw);
+    assert.equal(commits, 0);
+    assert.equal(await remove(session('reader', 'other')), null);
+    assert.equal(await remove(original, ['different return']), null);
+    await assert.rejects(remove(), /legacy sign-in/i);
+    assert.equal(commits, 0);
+
+    await storage.setItem(verifier, 'replacement verifier');
+    canWriteMarker = true;
+    assert.deepEqual(await remove(), { accessToken: original.access_token });
+    assert.equal(commits, 1);
+    assert.equal(await open().getItem(verifier), 'replacement verifier');
+    assert.equal(legacy.data.get(key), raw);
+    assert.equal(legacy.data.get(retiredKey), '1');
+    secure.data.clear();
+    assert.equal(await open().getItem(key), null);
+  }
+});
+
+test('a newer sign-in survives an exit waiting to verify legacy cleanup', { timeout: 5000 }, async () => {
+  for (const retry of [false, true]) {
+    const { legacy, storage, open } = fixture();
+    const original = session('reader', 'original');
+    const next = JSON.stringify(session('reader', 'replacement'));
+    await storage.setItem(key, JSON.stringify(original));
+    legacy.data.delete(retiredKey);
+    legacy.data.set(key, JSON.stringify(original));
+    if (retry) {
+      legacy.before = async (action) => {
+        if (action !== 'get') throw new Error('legacy store is read-only');
+      };
+      await assert.rejects(forgetLocalSession(storage, key, original), /legacy sign-in/i);
+    }
+
+    const entered = deferred();
+    const resume = deferred();
+    let pause = true;
+    legacy.before = async (action, name) => {
+      if (action !== 'set' || name !== retiredKey || !pause) return;
+      pause = false;
+      entered.resolve();
+      await resume.promise;
+    };
+    const remove = forgetLocalSession(storage, key, original, [], () => true,
+      () => assert.fail('An earlier exit cannot complete over a replacement'));
+    await entered.promise;
+    await open().setItem(key, next);
+    resume.resolve();
+    assert.equal(await remove, null);
+    assert.equal(await open().getItem(key), next);
+  }
 });
 
 test('sign-out retry leaves a recovery verifier saved after the original removal began', async () => {

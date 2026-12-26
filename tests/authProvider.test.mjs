@@ -3820,6 +3820,71 @@ test('native sign-out reports an unwritten deletion and retries the durable sess
   assert.equal(await legacy.getItem(key + '.session-v2.exit'), null);
 });
 
+test('native sign-out keeps its retry warning when the keystore retires a login but plaintext cleanup fails', async () => {
+  const key = 'sb-project-auth-token';
+  const retirement = key + '.session-v2.legacy-retired';
+  const warning = key + '.session-v2.exit';
+  const original = knownSession('reader', 1, randomUUID());
+  const secureValues = new Map();
+  const legacyValues = new Map();
+  let legacyReadOnly = false;
+  function memory(values) {
+    return {
+      getItem: async (name) => values.get(name) ?? null,
+      async setItem(name, value) {
+        if (legacyReadOnly && values === legacyValues && name === retirement) throw new Error('Legacy marker blocked');
+        values.set(name, value);
+      },
+      async removeItem(name) {
+        if (legacyReadOnly && values === legacyValues && name === key) throw new Error('Legacy deletion blocked');
+        values.delete(name);
+      },
+    };
+  }
+  const secure = memory(secureValues);
+  const legacy = memory(legacyValues);
+  const nativeStorage = createNativeSessionStorage(secure, legacy);
+  await nativeStorage.setItem(key, JSON.stringify(original));
+  const view = authProvider('/settings', null, null, {
+    platform: 'ios', nativeStorage, nativeExitWarning: createNativeExitWarning(legacy, key),
+  });
+  view.render();
+  await tick();
+  view.render();
+  await tick();
+  assert.equal(view.render().queryViewer, 'reader');
+
+  legacyValues.delete(retirement);
+  legacyValues.set(key, JSON.stringify(original));
+  legacyReadOnly = true;
+  await assert.rejects(view.render().signOut(), /legacy sign-in/i);
+  const failed = view.render();
+  assert.equal(failed.verificationExit, 'failed');
+  assert.equal(failed.queryViewer, null);
+  assert.equal(await nativeStorage.getItem(key), null);
+  assert.equal(legacyValues.get(warning), boundaries.localSessionId(original));
+  assert.deepEqual(view.revocations, []);
+
+  const restarted = authProvider('/dashboard', null, null, {
+    platform: 'ios', nativeStorage: createNativeSessionStorage(secure, legacy),
+    nativeExitWarning: createNativeExitWarning(legacy, key),
+  });
+  restarted.render();
+  await tick();
+  assert.equal(restarted.render().queryViewer, null);
+  assert.ok(restarted.render().signInRestore);
+
+  legacyReadOnly = false;
+  await failed.signOut();
+  assert.equal(view.render().session, null);
+  assert.equal(legacyValues.has(warning), false);
+  assert.deepEqual(view.revocations, [[original.access_token, 'local']]);
+  await restarted.render().signInRestore.retry();
+  assert.equal(restarted.render().signInRestore, null);
+  secureValues.clear();
+  assert.equal(await createNativeSessionStorage(secure, legacy).getItem(key), null);
+});
+
 test('a failed native account switch keeps its chooser through a cold restart, then clears it', async () => {
   const key = 'sb-project-auth-token';
   let locked = false;
