@@ -476,14 +476,17 @@ transaction. Mintea recognizes simple titles, date ranges, standard account
 labels, masked account numbers and plain opening or closing balances.
 Mintea stops before column mapping when it detects a statement-wide
 pending or currency warning, even above unfamiliar column names or
-between purchases. A date or reference number in the notice does not
-turn it into a purchase.
+between purchases. This includes a currency written out in words, such
+as “Statement currency: Swiss francs”, even beside a date or a numeric
+reference.
 A second recognized table after a purchase also stops the import. Export
 each table separately so purchases keep their own currency and status.
 A purchase memo can contain header words and commas in a semicolon-delimited
-file. A missing amount stays in row review. Export posted activity for
-one account at a time and include the currency and other identifying fields in the table. A file
-with custom column names on the first line can still use manual mapping.
+file. With column names on the first line, a missing amount stays in
+row review even when the description mentions a status or currency.
+Export posted activity for one account at a time and include the currency
+and other identifying fields in the table. You can map custom column
+names on the first line by hand.
 If you go back while replacing a draft, choose whether to keep or discard
 the earlier edits.
 

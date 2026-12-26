@@ -1264,6 +1264,10 @@ test('date-first section notices are blocked with ordinary, custom, and recovere
       ['2026-12-21', 'Posting status', 'Pending'], ['2026-12-21', 'Statement currency', 'EUR'],
       ['2026-12-21', 'Pending transactions only', '1234'], ['2026-12-21', 'Posting status: Pending', '1234'],
       ['2026-12-21', 'Statement currency: EUR', '1234'],
+      ['2026-12-21', 'Statement currency: Swiss francs', '1234'],
+      ['2026-12-21', 'ACCOUNT currency code = 日本円', '1234'],
+      ['2026-12-21', 'Reporting currency: pesos mexicanos', '1234'],
+      ['2026-12-21', 'Base currency: ₽ (roubles)', '1234'],
     ]) {
       const statement = (headings) => [headings, ['2026-12-19', 'Tea', '-4.50'], notice, ['2026-12-22', 'Rail', '-10.00']]
         .map(row => row.join(delimiter)).join('\n');
@@ -1302,6 +1306,37 @@ test('a dated purchase can use a statement word as its description with ordinary
   const referenced = parseTransactionCsvForReview('Description,Reference,Date,Amount\nCurrency,Invoice 123,2026-12-21,-7.60');
   assert.deepEqual(buildImportRows(referenced.grid, detectColumns(referenced.grid[0]),
     { lines: referenced.lines, currency: 'USD', amountSign: 'positive-inflow' }).rows.map(row => row.description), ['Currency']);
+});
+
+test('explicit statement currency names in separate fields remain declarations even beside a reference number', () => {
+  const table = 'Description,Reference,Date,Amount\nTea,Receipt 1,2026-12-18,-8.00\n';
+  for (const title of ['', 'Account statement\n']) {
+    for (const notice of ['Statement currency,Swiss francs', 'Account currency,krónur', 'Reporting currency code,人民幣']) {
+      const text = title + table + notice + ',2026-12-19,1234\nTrain,Receipt 2,2026-12-20,-10.00';
+      assert.throws(() => parseTransactionCsvForReview(text), /Keep currency and pending status/);
+      assert.equal(recoverTransactionCsvHeader(text), null);
+    }
+  }
+});
+
+test('mapped descriptions and per-row fields survive missing amounts without changing the rest of the file', () => {
+  for (const [header, bad, valid] of [
+    ['Description,Date,Amount', 'Status: Pending,2026-12-20', 'Rail,2026-12-21,-8.00'],
+    ['Description,Date,Amount', 'Currency: EUR,2026-12-20,', 'Rail,2026-12-21,-8.00'],
+    ['Description,Status,Date,Amount', 'Status,Pending,2026-12-20,', 'Rail,Posted,2026-12-21,-8.00'],
+    ['Description,Date,Pending,Amount', 'Status,2026-12-20,Pending,', 'Rail,2026-12-21,No,-8.00'],
+    ['Description,Date,Currency,Amount', 'Currency,2026-12-20,EUR,', 'Rail,2026-12-21,USD,-8.00'],
+    ['Date,Description,Currency,Amount', '2026-12-20,Currency,USD,oops', '2026-12-21,Rail,USD,-8.00'],
+    ['Description,Date,Debit,Credit', 'Status: Pending,2026-12-20,,', 'Rail,2026-12-21,8.00,'],
+  ]) {
+    for (const title of ['', ...(header.split(',').length === bad.split(',').length ? ['Account statement\n'] : [])]) {
+      const file = parseTransactionCsvForReview(title + [header, bad, valid].join('\n'));
+      const result = buildImportRows(file.grid, detectColumns(file.grid[0]),
+        { lines: file.lines, currency: 'USD', amountSign: 'positive-inflow' });
+      assert.deepEqual(result.rows.map(row => [row.line, row.amountCents]), [[title ? 4 : 3, -800]], bad);
+      assert.deepEqual(result.problems.map(problem => problem.line), [title ? 3 : 2], bad);
+    }
+  }
 });
 
 test('an omitted amount does not turn a dated memo into a header in a different delimiter', () => {
