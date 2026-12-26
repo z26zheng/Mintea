@@ -15,6 +15,15 @@ const sharingChanged = { code: 'MT409' };
 // Hold the reviewed visibility write after it updates the account and before
 // it commits, so competing ledger writes must wait for the real lock.
 const fixtureSql = `
+  -- This fixture seeds fictional bank rows directly after the real release
+  -- permission check. Unlike the bank sync RPC, these inserts maintain the
+  -- transaction match index as service_role, including on a fresh connection.
+  grant execute on function public.normalize_transaction_match(text) to service_role;
+  do $$ begin
+    if has_function_privilege('anon', 'public.normalize_transaction_match(text)', 'EXECUTE') then
+      raise exception 'The transaction match helper must stay private';
+    end if;
+  end $$;
   create table public.qa_capture_visibility_gate (paused boolean not null);
   insert into public.qa_capture_visibility_gate values (false);
   revoke all on public.qa_capture_visibility_gate from public, anon, authenticated;
