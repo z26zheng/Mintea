@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { checkHostedBackend } from '../scripts/check-hosted-backend.mjs';
+import { checkHostedBackend, checkMigrationHistory } from '../scripts/check-hosted-backend.mjs';
 import project from '../scripts/production-supabase.json' with { type: 'json' };
 
 const token = 'test-only';
@@ -25,16 +25,33 @@ test('the owner can inspect a migration plan without holding writes, changing re
   };
   await checkHostedBackend({
     token, request, log: row => output.push(row),
-    run: args => { calls.push(args); return JSON.stringify([state]); },
+    run: args => {
+      calls.push(args);
+      return JSON.stringify([args.at(-1).includes('json_agg') ? { versions: [], notification_states: true } : state]);
+    },
   });
-  assert.equal(calls.length, 3);
+  assert.equal(calls.length, 5);
   assert.deepEqual(calls[0], ['link', '--project-ref', project.projectRef, '--yes']);
-  assert.deepEqual(calls[1], ['db', 'push', '--linked', '--dry-run', '--yes']);
-  assert.deepEqual(calls[2].slice(0, -1), ['db', 'query', '--linked', '--output', 'json', '--agent', 'no']);
+  assert.deepEqual(calls[3], ['db', 'push', '--linked', '--dry-run', '--yes']);
+  for (const index of [1, 2, 4]) {
+    assert.deepEqual(calls[index].slice(0, -1), ['db', 'query', '--linked', '--output', 'json', '--agent', 'no']);
+    assert.doesNotMatch(calls[index].at(-1), /\b(insert|update|delete|create|drop|alter|grant|revoke|truncate)\b/i);
+  }
+  assert.match(calls[1].at(-1), /from supabase_migrations.schema_migrations/);
   assert.match(calls[2].at(-1), /pg_catalog\.pg_c_utf8/);
-  assert.doesNotMatch(calls[2].at(-1), /\b(insert|update|delete|create|drop|alter|grant|revoke|truncate)\b/i);
+  assert.equal(calls[2].at(-1), calls[4].at(-1));
   assert.match(output.join(' '), /2026-11-01.*initial worker drain/);
   assert.doesNotMatch(output.join(' '), /private|test-only|2026-11-11/);
+});
+
+test('history distinguishes remote versions, missing earlier files and known objects without printing unknown fields', () => {
+  const output = [];
+  const row = { versions: ['20260727000100', '20260809000300'], family_views: true, unrelated: 'private' };
+  checkMigrationHistory(() => JSON.stringify({ rows: [row] }), message => output.push(message));
+  assert.equal(output[1], 'Hosted-only versions 20260809000300');
+  assert.match(output[2], /^Gaps in hosted history 20260727000200/);
+  assert.equal(output[3], 'Detected legacy objects family_views');
+  assert.throws(() => checkMigrationHistory(() => JSON.stringify([{ versions: ['private'] }]), assert.fail), /Unexpected migration/);
 });
 
 test('preflight distinguishes missing backup access from a rejected credential and suppresses CLI output', async () => {
