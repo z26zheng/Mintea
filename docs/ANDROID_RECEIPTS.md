@@ -15,6 +15,8 @@ another upload. A PDF can be attached but cannot be scanned.
    the category under **Details**.
 3. Choose **Review allocation** and check the category amounts. **Show item
    adjustments** shows how tax or any remainder changes each item’s price.
+   If tax or another shared charge explains the difference, select
+   **Apply proportional adjustment**. Otherwise correct the items.
    **Save split** stores the category totals.
 
 While a file is being prepared, **Cancel selection** returns to the picker

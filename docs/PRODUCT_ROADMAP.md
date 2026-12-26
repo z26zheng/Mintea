@@ -131,6 +131,14 @@ name the account and enter its opening balance. Back in Import, select
 the new account and confirm the destination. Changing files requires
 a new confirmation. [Statement guide](roadmap/P8-connectivity.md#review-a-bank-statement)
 
+**Why does a hidden entry count on my statement?** A hidden fee still
+affects your bank balance. When comparing a manual account, open
+**Hidden** and check the posted entry against the statement. If you
+find a duplicate, choose **Review as duplicate** and then **Exclude this
+duplicate**. **Undo duplicate exclusion** counts it again. This only
+changes the current comparison. Refreshing drops an exclusion if the
+entry changed or disappeared. The ledger and saved balance stay intact.
+
 **Have I recorded this deposit already?** Review the due contribution.
 Mintea checks the last 24 hours for an active deposit of the same amount,
 even when the history is long. If it’s the same deposit, skip that due date.
