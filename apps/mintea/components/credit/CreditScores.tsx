@@ -16,7 +16,8 @@ import { Button, Card, DecorativeIcon, Field } from '../ui';
 import { CreditOptions, CreditRefreshNotice, detail, emphasis, ReportIllustration, ring, ScoreLine, Section, type CreditRefresh } from './CreditParts';
 import type { CreditManualDraft, ScoreFields } from './creditDraft';
 
-type Dialog = { action: 'edit'; original: ScoreEntry | null; fields?: ScoreFields } | { action: 'remove'; original: ScoreEntry }
+type Dialog = { action: 'edit'; original: ScoreEntry | null; fields?: ScoreFields | undefined; opener?: RefObject<View | null> }
+  | { action: 'remove'; original: ScoreEntry }
   | { action: 'export' } | { action: 'compare'; reader: string; historyKey: string; monitor?: object; revision?: number };
 type ScoreRecovery = ScoreRecheck
   | { kind: 'check'; change: ScoreChange; error: string; usesToday?: true | undefined }
@@ -289,16 +290,22 @@ export function CreditScoreHelp({ target }: { target: RefObject<View | null> }) 
   );
 }
 
-function ScoreHero({ history, today, open, disabled }: { history: History | undefined; today: string; open: () => void; disabled: boolean }) {
+function ScoreHero({ history, today, add, addOther, addRef, otherRef, disabled }: {
+  history: History | undefined; today: string; add: () => void; addOther: () => void;
+  addRef: RefObject<View | null>; otherRef: RefObject<View | null>; disabled: boolean;
+}) {
   const { width, fontScale } = useWindowDimensions();
   const latest = history?.latest;
   const delta = history?.delta;
   const first = history?.rows[history.rows.length - 1];
+  const source = latest ? `${latest.bureau} · ${creditModels[latest.model]}` : null;
+  const addLabel = source ? 'Add another score' : 'Add a score';
+  const action = 'min-h-[48px] min-w-[48px] max-w-full flex-row items-center justify-center gap-2 rounded-full px-5 py-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white disabled:opacity-60';
   return (
     <View className="overflow-hidden rounded-[26px] bg-mint-950 p-5 sm:p-6">
       <View className="flex-row items-center justify-between gap-2">
         <Text accessibilityRole="header" aria-level={2} className="min-w-0 shrink text-base font-semibold tracking-tight text-mint-50">
-          {latest ? latest.bureau + ' · ' + creditModels[latest.model] : 'Score history'}
+          {source ?? 'Score history'}
         </Text>
         <DecorativeIcon name="lock-closed-outline" size={18} color="#BAF7D7" />
       </View>
@@ -338,11 +345,19 @@ function ScoreHero({ history, today, open, disabled }: { history: History | unde
         {Platform.OS !== 'web' ? <Text className="w-full text-sm leading-5 text-mint-100">
           Have the score, bureau, model and date ready. Switching apps clears unsaved score entries.
         </Text> : null}
-        <Pressable accessibilityRole="button" accessibilityLabel="Add a score" accessibilityState={{ disabled }} onPress={open} disabled={disabled}
-          className="min-h-[48px] max-w-full flex-row items-center justify-center gap-2 rounded-full bg-mint-200 px-5 py-2.5 hover:bg-mint-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white disabled:opacity-60">
+        <Pressable ref={addRef} accessibilityRole="button" accessibilityLabel={source ? `${addLabel} for ${source}` : addLabel}
+          accessibilityState={{ disabled }} onPress={add} disabled={disabled}
+          className={`${action} bg-mint-200 hover:bg-mint-100`}>
           <DecorativeIcon name="add" color="#0C2E24" size={19} />
-          <Text className="min-w-0 shrink text-sm font-semibold text-mint-950">Add a score</Text>
+          <Text className="min-w-0 shrink text-sm font-semibold text-mint-950 web:[overflow-wrap:anywhere]">{addLabel}</Text>
         </Pressable>
+        {source ? (
+          <Pressable ref={otherRef} accessibilityRole="button" accessibilityLabel="Add from another source"
+            accessibilityState={{ disabled }} onPress={addOther} disabled={disabled}
+            className={`${action} border border-mint-700 hover:bg-mint-900`}>
+            <Text className="min-w-0 shrink text-sm font-semibold text-mint-100 web:[overflow-wrap:anywhere]">Add from another source</Text>
+          </Pressable>
+        ) : null}
       </View>
     </View>
   );
@@ -384,6 +399,8 @@ export function CreditScores({ journal, busy, commit, download, checkLatest, nav
     if (savedRecovery !== recovery) setRecovery(recovery);
   }, [recovery, savedRecovery]);
   const heading = useRef<Text>(null);
+  const addTrigger = useRef<View>(null);
+  const otherSourceTrigger = useRef<View>(null);
   const compareTrigger = useRef<View>(null);
   const recoveryText = useRef<Text>(null);
   const working = useRef(false);
@@ -405,6 +422,12 @@ export function CreditScores({ journal, busy, commit, download, checkLatest, nav
   }, [comparing, comparisonCurrent]);
   const open = (value: Dialog | null) => { rememberDraft?.(null); setDialog(value); setError(''); setRecovery(null); };
   const close = () => { if (!busy && shownRecovery.current === recovery) open(null); };
+  function addScore(source?: Pick<ScoreInput, 'bureau' | 'model'>, opener = addTrigger) {
+    if (actionsPaused || working.current) return;
+    const fields = source ? { bureau: source.bureau, model: source.model, score: '', date: '' } : undefined;
+    open({ action: 'edit', original: null, fields, opener });
+  }
+
   function openComparison() {
     if (!history?.prior || !canCompare) return;
     const current = comparisonAccess?.monitor.getSnapshot();
@@ -491,7 +514,9 @@ export function CreditScores({ journal, busy, commit, download, checkLatest, nav
   </>;
   return (
     <View className="gap-4">
-      <ScoreHero history={history} today={journal.today} disabled={actionsPaused} open={() => open({ action: 'edit', original: null })} />
+      <ScoreHero history={history} today={journal.today} disabled={actionsPaused}
+        addRef={addTrigger} otherRef={otherSourceTrigger}
+        add={() => addScore(history?.latest)} addOther={() => addScore(undefined, otherSourceTrigger)} />
       {histories.length > 1 && history ? (
         <Card className="gap-3 p-4 sm:p-5">
           <Text className={detail}>Scores can differ by bureau or model, even on the same date. Point changes use scores from the same history.</Text>
@@ -560,7 +585,7 @@ export function CreditScores({ journal, busy, commit, download, checkLatest, nav
           <ScoreComparison history={comparisonHistory} refreshNeeded={refreshNeeded} close={() => setDialog(null)} />
         </>
       ) : null}
-      {dialog && !comparing ? <DialogFocusReturn fallback={heading} /> : null}
+      {dialog && !comparing ? <DialogFocusReturn fallback={dialog.action === 'edit' ? dialog.opener ?? heading : heading} section={heading} /> : null}
       {dialog?.action === 'edit' ? (
         <ScoreForm journal={journal} original={dialog.original} initial={dialog.fields} busy={busy} close={close} today={refreshNeeded ? undefined : journal.today}
           change={(fields) => rememberDraft?.({ kind: 'score', fields, original: dialog.original && {

@@ -37,8 +37,11 @@ report access**. The check reads test eligibility and any pending cleanup.
 Your private scores and review dates use a separate service. Test controls
 appear only when the server confirms access.
 
-**Add a score** starts with an empty date, bureau and model. Use the date on
-the source, even when you received it later. Choose **Today** only for a score
+**Add a score** starts with an empty date, bureau and model. Once you have a
+history, **Add another score** starts with the bureau and model shown above
+the chart. Both are editable, and the score and date start blank. Choose
+**Add from another source** to start with a blank form. Use the date on the
+source, even when you received it later. Choose **Today** only for a score
 dated today. Editing starts with that entry’s saved source and date. On iOS
 and Android, gather the score, bureau, model and date first. Switching apps
 clears unsaved score entries.
