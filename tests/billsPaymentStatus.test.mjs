@@ -1334,6 +1334,108 @@ test('a Plan review leaves the Bills tab switch in Bills and retires a different
   assert.deepEqual(ui.destinations, []);
 });
 
+test('an Overview bill date reveals its agenda once per visit on web and native', () => {
+  const date = plan.anchor_date;
+  const nextDate = '2026-12-29';
+  const event = { bill, date, nominalDate: date, status: 'expected', amountCents: 3200 };
+  const sameDay = { ...event, bill: { ...bill, id: 'rent', name: 'Rent' } };
+  const next = { ...event, date: nextDate, nominalDate: nextDate };
+  for (const platform of ['web', 'ios', 'android']) {
+    const ui = workspace({ platform, width: 320, bills: [bill], events: [event, sameDay, next] });
+    Object.assign(ui.searchParams, { fromOverview: 'calendar', billDay: date });
+    ui.render();
+    assert.equal(ui.searchParams.billDay, date);
+    ui.flushFrames();
+    assert.deepEqual(ui.focusEvents, []);
+    ui.result.historyStatus = 'ready';
+
+    for (const [index, day] of [date, date, nextDate].entries()) {
+      Object.assign(ui.searchParams, { fromOverview: 'calendar', billDay: day });
+      ui.render();
+      const view = ui.render();
+      assert.equal(ui.searchParams.billDay, undefined);
+      assert.equal(view.find('BillCalendar').selected, day);
+      assert.deepEqual(view.find('BillEvents').events, day === date ? [event, sameDay] : [next]);
+
+      const scrolls = [];
+      const heading = ui.control();
+      heading.scrollIntoView = (options) => scrolls.push(options);
+      const content = ui.control();
+      heading.measureLayout = (parent, measure) => {
+        assert.equal(parent, content);
+        measure(0, 480);
+      };
+      view.find('Text', dates.formatFullDate(day)).ref.current = heading;
+      view.find('ScrollView').ref.current = { scrollTo: (options) => scrolls.push(options) };
+      view.all('View').find(({ testID }) => testID === 'bills-workspace').ref.current = content;
+      ui.flushFrames();
+      assert.deepEqual(scrolls, platform === 'web'
+        ? [{ block: 'start', inline: 'nearest', behavior: 'instant' }]
+        : [{ y: 468, animated: false }]);
+      assert.deepEqual(ui.focusEvents.at(-1), [heading, 'focus']);
+      ui.focus(false);
+      ui.render();
+      ui.focus(true);
+      ui.render();
+      ui.flushFrames();
+      assert.equal(ui.focusEvents.length, index + 1);
+      assert.equal(scrolls.length, 1);
+    }
+  }
+});
+
+test('an Overview bill date respects new interactions and supersedes a pending native measurement', () => {
+  const date = plan.anchor_date;
+  const later = '2026-12-29';
+  const event = { bill, date, nominalDate: date, status: 'expected', amountCents: 3200 };
+  const next = { ...event, date: later, nominalDate: later };
+  for (const scenario of ['web interaction', 'native drag', 'account change', 'another date']) {
+    const platform = scenario === 'web interaction' ? 'web' : 'android';
+    const ui = workspace({ platform, width: 320, historyStatus: 'ready', bills: [bill], events: [event, next] });
+    Object.assign(ui.searchParams, { fromOverview: 'calendar', billDay: date });
+    ui.render();
+    const view = ui.render();
+    const heading = ui.control();
+    let measure;
+    heading.measureLayout = (_parent, success) => { measure = success; };
+    heading.scrollIntoView = () => assert.fail(scenario);
+    view.find('Text', dates.formatFullDate(date)).ref.current = heading;
+    view.all('View').find(({ testID }) => testID === 'bills-workspace').ref.current = ui.control();
+    const scrolls = [];
+    const scroll = view.find('ScrollView');
+    scroll.ref.current = { scrollTo: (options) => scrolls.push(options) };
+
+    if (platform === 'web') ui.browserEvent('keydown', ui.document.body);
+    ui.flushFrames();
+    if (scenario === 'native drag') scroll.onScrollBeginDrag();
+    if (scenario === 'account change') ui.endSession();
+    if (scenario === 'another date') {
+      Object.assign(ui.searchParams, { fromOverview: 'calendar', billDay: later });
+      ui.render();
+    }
+    measure?.(0, 480);
+    assert.deepEqual(scrolls, [], scenario);
+    assert.deepEqual(ui.focusEvents, [], scenario);
+    if (scenario === 'another date') {
+      const reopened = ui.render();
+      assert.equal(reopened.find('BillCalendar').selected, later);
+      heading.measureLayout = (_parent, success) => success(0, 515);
+      ui.flushFrames();
+      assert.deepEqual(scrolls, [{ y: 503, animated: false }]);
+      assert.deepEqual(ui.focusEvents, [[heading, 'focus']]);
+    }
+  }
+
+  const stale = workspace({ historyStatus: 'ready', bills: [bill], events: [event] });
+  Object.assign(stale.searchParams, { fromOverview: 'calendar', billDay: later });
+  stale.render();
+  const view = stale.render();
+  assert.equal(view.find('BillCalendar').selected, null);
+  assert.match(view.text, /This date is no longer in your upcoming bills/);
+  stale.flushFrames();
+  assert.deepEqual(stale.focusEvents, []);
+});
+
 test('a forecast review opens only the named occurrence on a shared date and returns to the prior Bills view', () => {
   const date = '2027-01-25';
   const nominalDate = '2027-01-26';
