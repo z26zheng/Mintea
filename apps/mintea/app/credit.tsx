@@ -237,6 +237,21 @@ function CreditWorkspace({ viewer, navigation, helpTarget, draft }: {
     if (!journal || !calendar || !isCurrent() || !isCurrentSession() || !ready.current || pendingWrite.current || pendingRead.current) {
       throw new Error('Check your latest credit history before continuing.');
     }
+    const selectedDate = change?.action === 'save' ? change.input.asOf : change?.action === 'review' ? change.date : null;
+    if (selectedDate === journal.today) {
+      // Today can still show the previous date between midnight and the next check.
+      const day = tryToIsoDateInTimeZone(new Date(), calendar.zone);
+      if (day && needsReportingDayCheck(lastDayCheck.current, calendar.zone, day, journal.today)) {
+        if (change?.action === 'save') {
+          const { bureau, model, score } = change.input;
+          const original = change.original && { id: change.original.id, revision: change.original.revision };
+          rememberDraft({ kind: 'score', original, fields: { bureau, model, score: String(score), date: selectedDate } });
+        } else if (change?.action === 'review') {
+          rememberDraft({ kind: 'review', bureau: change.bureau, date: selectedDate, revision: change.expectedRevision });
+        }
+        throw new Error('The reporting day may have changed. Check the latest history and review the date before saving.');
+      }
+    }
     draft.clear();
     setRestored(null);
     if (!onlineManager.isOnline()) {
