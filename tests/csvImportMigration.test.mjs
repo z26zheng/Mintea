@@ -2117,6 +2117,7 @@ test('competing savings deposits on either side block stale hide and generic inf
   const genericDescriptions = [
     'MOBILE CHECK DEPOSIT', 'REMOTE DEPOSIT CAPTURE #1234', 'BANK INTEREST', 'SAVINGS INTEREST CREDITED',
     'ATM CASH DEPOSIT', 'RDC DEPOSIT', 'MOBILE_CHECK_DEPOSIT_8732', 'INTEREST PAID ON SAVINGS', 'DIRECT DEPOSIT POSTED 5512',
+    'ONLINE_TRANSFER_SAVINGS_1234', 'PAYMENT_RECEIVED_1234', 'XFER_9981', 'ACH DEPOSIT [removed]', 'ACH DEPOSIT ACCT XXXX1234',
   ];
   await insertCreditEvidence(db, target, [
     ...pair('Fictional Mill Payroll', 8000),
@@ -2173,6 +2174,27 @@ test('competing savings deposits on either side block stale hide and generic inf
   assert.equal((await db.query('select count(*)::int as count from transactions where account_id = $1 and is_hidden', [target])).rows[0].count, 0);
   await assert.rejects(db.query('select * from mintea_statement_import.depository_credit_overlap_candidates($1,$2,$3,$4,$5)',
     [target, household, 'USD', ...range]), { code: '42501' });
+}));
+
+test('a pending bank credit can block hiding an otherwise matching depository credit', () => withDb(async db => {
+  const target = id(3490);
+  await insertAppleCardFixtureAccount(db, target, { ...lateCreditAccount, type: 'depository', subtype: 'checking',
+    visibility: 'private', plaid_account_id: 'fixture-pending-credit' });
+  const credit = { date, description: 'Fictional Mill Payroll', original_description: 'Fictional Mill Payroll', amount_cents: 8000 };
+  await insertCreditEvidence(db, target, [
+    { ...credit, id: id(3491) }, { ...credit, id: id(3492), plaid_transaction_id: 'fictional-posted-credit' },
+  ]);
+  await asOwner(db);
+  const [review] = await readTransactionOverlaps(db, target);
+  const keep = review.entries.find(({ source }) => source === 'bank');
+  const extra = review.entries.find(({ source }) => source === 'other');
+  await db.exec('reset role');
+  await insertCreditEvidence(db, target, [{ ...credit, id: id(3493), date: '2026-12-26', authorized_date: date,
+    plaid_transaction_id: 'fictional-pending-credit', is_pending: true }]);
+  await asOwner(db);
+  assert.deepEqual(await readTransactionOverlaps(db, target, [date, date]), []);
+  await assert.rejects(hideTransactionOverlap(db, keep, extra, target, 'private', [date, date]), { code: '40001' });
+  assert.equal((await db.query('select is_hidden from public.transactions where id = $1', [extra.id])).rows[0].is_hidden, false);
 }));
 
 test('card credit overlaps exclude weaker, ineligible, and out-of-scope evidence', () => withDb(async (db) => {

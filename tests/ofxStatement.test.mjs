@@ -61,6 +61,19 @@ test('explicit OFX transfers stay out of the import grid without changing other 
   assert.throws(() => parseOfxStatement(onlyTransfers.replace('120.50', '120.501'), 2), /malformed/);
 });
 
+test('explicit OFX counteraccounts identify transfers even when the type says credit or payment', () => {
+  const deposit = '<STMTTRN><TRNTYPE>CREDIT</TRNTYPE><DTPOSTED>20260303</DTPOSTED><TRNAMT>50.00</TRNAMT><FITID>deposit</FITID><NAME>Fictional deposit</NAME></STMTTRN>';
+  const fromBank = deposit.replace('</STMTTRN>', '<BANKACCTTO><ACCTID>other-bank</ACCTID><ACCTTYPE>SAVINGS</ACCTTYPE></BANKACCTTO></STMTTRN>');
+  const cardPayment = deposit.replace('>CREDIT<', '>PAYMENT<').replace('>deposit<', '>payment<')
+    .replace('</STMTTRN>', '<CCACCTTO><ACCTID>other-card</ACCTID></CCACCTTO></STMTTRN>');
+  const text = credit.replace('  </BANKTRANLIST>', `    ${fromBank}\n    ${cardPayment}\n  </BANKTRANLIST>`);
+  const result = parseOfxStatement(text, 4);
+  assert.deepEqual(result.transferLines, [7, 8]);
+  assert.deepEqual(result.grid, parseOfxStatement(credit, 2).grid);
+  assert.doesNotMatch(JSON.stringify(result), /other-bank|other-card|Fictional deposit/);
+  assert.equal(parseOfxStatement(text.replace(/<BANKACCTTO>.*?<\/BANKACCTTO>/, ''), 4).grid.at(-1)?.[2], '50.00');
+});
+
 test('XML comments preserve the statement, leaf whitespace and physical posting lines', () => {
   const text = credit
     .replace('\n<?OFX', '\r\n<!-- Fake <OFX> and <STMTTRN> -->\r\n<?OFX')

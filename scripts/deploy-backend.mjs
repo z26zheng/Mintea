@@ -307,9 +307,10 @@ const walletPaymentDigest = migrationDigest('20261226002000_classify_wallet_card
 const walletSeedDigest = migrationDigest('20261226002000_classify_wallet_card_payments.sql', 'seed_card_credits', 'mintea_statement_import');
 const creditOverlapMigration = '20261226000500_review_late_card_credits.sql';
 const depositoryOverlapMigration = '20261226212000_review_late_depository_credits.sql';
+const depositoryCreditEvidenceMigration = '20261226225000_review_depository_transfer_evidence.sql';
 const overlapApiMigration = '20261221026010_review_posted_purchase_overlaps.sql';
 const creditOverlapDigest = migrationDigest(creditOverlapMigration, 'card_credit_overlap_candidates', 'mintea_statement_import');
-const depositoryOverlapDigest = migrationDigest(depositoryOverlapMigration, 'depository_credit_overlap_candidates', 'mintea_statement_import');
+const depositoryOverlapDigest = migrationDigest(depositoryCreditEvidenceMigration, 'depository_credit_overlap_candidates', 'mintea_statement_import');
 const transactionOverlapDigest = migrationDigest(depositoryOverlapMigration, 'transaction_overlap_candidates', 'mintea_statement_import');
 const transactionReadDigest = migrationDigest(creditOverlapMigration, 'read_csv_transaction_overlaps');
 const transactionHideDigest = migrationDigest(creditOverlapMigration, 'hide_reviewed_csv_transaction_overlap');
@@ -1113,6 +1114,8 @@ export const releasedSchemaSql = `
       select 1 from supabase_migrations.schema_migrations where version = '20261226002000'
     ) and exists (
       select 1 from supabase_migrations.schema_migrations where version = '20261226212000'
+    ) and exists (
+      select 1 from supabase_migrations.schema_migrations where version = '20261226225000'
     ) and exists (
       select 1 from pg_catalog.pg_trigger
       where tgrelid = 'public.categories'::regclass and tgname = 'seed_card_credits'

@@ -286,7 +286,7 @@ export function parseOfxStatement(text: string, rowLimit: number) {
     lastLine = Math.max(transaction.line, lastLine + 1);
     // A statement describes this account's side of the transfer. It cannot
     // establish the other Mintea account or whether its entry already exists.
-    if (type === 'XFER') {
+    if (type === 'XFER' || child(transaction, 'BANKACCTTO') || child(transaction, 'CCACCTTO')) {
       transferLines.push(lastLine);
       continue;
     }
