@@ -70,8 +70,9 @@ flow. Remove the worktree after the branch is no longer needed.
    Supabase values, the exact loopback `EXPO_PUBLIC_MINTEA_WEB_ORIGIN`, and
    the matching callback and recovery rules on the hosted project. On an
    additional origin, the rule must match the submitted query as well as
-   the path. Use the literal `\?` and the `flow` and `attempt` patterns in the
-   [Auth return allowlist](docs/RELEASE.md#auth-return-allowlist). Restart Expo
+   the path. Copy the [Auth return rules](docs/RELEASE.md#auth-return-allowlist)
+   for your origin. Keep `[?]` before `flow` and the full `attempt` pattern.
+   Supabase URL Configuration rejects backslashes. Restart Expo
    after changing `apps/mintea/.env.local`.
 
 ## Test accounts
