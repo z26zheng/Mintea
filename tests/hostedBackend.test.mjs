@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
+import { PGlite } from '@electric-sql/pglite';
 import { checkHostedBackend, recoveryCatalogSql, storageInventorySql } from '../scripts/check-hosted-backend.mjs';
 import { deployBackend } from '../scripts/deploy-backend.mjs';
 import { canonicalVersions, checkMigrationHistory, historyCatalogSql, legacyBridgeCatalogSql, legacyFiles, pushMigrations } from '../scripts/release/migration-history.mjs';
@@ -63,6 +64,36 @@ test('the owner can inspect a migration plan without holding writes, changing re
   assert.match(output.join(' '), /Storage catalogs contain entries.*backing objects separately/);
   assert.match(output.join(' '), /unfiltered SELECT access.*grants and RLS on the restored database/);
   assert.doesNotMatch(output.join(' '), /private|test-only|2026-11-11/);
+});
+
+test('recovery inventory includes private concierge records and checks the effective RLS of the export role', async () => {
+  const db = new PGlite();
+  try {
+    await db.exec(`
+      create role export_reader;
+      create schema bill_concierge;
+      create table bill_concierge.events (id integer);
+      create table bill_concierge.cases (id integer);
+      grant usage on schema bill_concierge to export_reader;
+      grant select on bill_concierge.cases to export_reader;
+    `);
+    async function coverage() {
+      await db.exec('set role export_reader');
+      try {
+        const { rows: [catalog] } = await db.query(recoveryCatalogSql);
+        return catalog.source_tables_readable;
+      } finally {
+        await db.exec('reset role');
+      }
+    }
+    assert.equal(await coverage(), false, 'an unreadable event table invalidates the inventory');
+    await db.exec('grant select on bill_concierge.events to export_reader');
+    assert.equal(await coverage(), true);
+    await db.exec('alter table bill_concierge.cases enable row level security');
+    assert.equal(await coverage(), false, 'table grants do not guarantee unfiltered recovery');
+  } finally {
+    await db.close();
+  }
 });
 
 test('history distinguishes remote versions, missing earlier files and known objects without printing unknown fields', () => {

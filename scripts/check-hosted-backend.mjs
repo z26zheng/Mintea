@@ -14,7 +14,7 @@ export const recoveryCatalogSql = `
     from pg_catalog.pg_class relation
     join pg_catalog.pg_namespace namespace on namespace.oid = relation.relnamespace
     where relation.relkind in ('r', 'p')
-      and (namespace.nspname in ('public', 'auth', 'storage', 'supabase_migrations')
+      and (namespace.nspname in ('public', 'auth', 'storage', 'supabase_migrations', 'bill_concierge')
         or pg_catalog.starts_with(namespace.nspname::text, 'mintea_'))
   )
   select pg_catalog.to_regclass('auth.users') is not null as auth_present,

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import test from 'node:test';
+import { canonicalVersions } from '../scripts/release/migration-history.mjs';
 import { initial, standard } from './support/hostedHistory.mjs';
 
 const fakeCli = `#!${process.execPath}
@@ -25,7 +26,8 @@ if (args[0] === 'link') {
     if (scenario === 'malformed') console.log('PRIVATE_MALFORMED_JSON');
     else console.log(JSON.stringify([{ ...${JSON.stringify(standard)}, ledger: populated }]));
   } else if (sql.includes('json_agg')) {
-    console.log(JSON.stringify([{ versions: ${JSON.stringify(initial)} }]));
+    const versions = upgraded ? ${JSON.stringify(canonicalVersions.filter(v => v <= '20261221047000'))} : ${JSON.stringify(initial)};
+    console.log(JSON.stringify([{ versions }]));
   } else if (sql.includes('revision is not null')) {
     console.log(JSON.stringify([{ published: false }]));
   } else if (sql.includes('as exchange_fenced')) {
