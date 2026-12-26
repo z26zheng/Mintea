@@ -23,8 +23,16 @@ Session**. In the development build, the compact shortcut reads **Profile
 then choose **Switch account** or **Sign out**. Wait for sign-in to appear
 before handing over the device. A browser signs out all Mintea tabs at
 that web address. If you also signed in at another address, sign out there
-separately. On a phone, review device-only plans before deleting your
-account. The review offers a link to remove those plans on that phone.
+separately. If the browser stalls at **Opening Google…**, choose
+**Cancel sign-in** to return to the sign-in form.
+
+**What happens to plans on my phone when I delete my account?** The
+default is to clear saved copies on this phone after Mintea confirms
+account deletion. If the reply is lost, those copies can remain. Turn on
+**Remove device copies first** to clear them before sending the request.
+They stay removed even if account deletion fails. Changing this choice
+clears the typed confirmation. After a lost reply, use **Check deletion
+status**. Signing out alone does not prove deletion.
 
 **Did my scheduled deposit go through?** If the answer to Record or Skip
 didn’t arrive, choose **Check current plan** before leaving the goal.
