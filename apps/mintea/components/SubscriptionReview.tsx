@@ -55,9 +55,10 @@ function scheduledChargeForSort({ bill, next }: Agenda['rows'][number]) {
   return bill.estimatedAmountCents;
 }
 
-export function SubscriptionSpendingReview({ history, busy, onOpenPayment, paymentReview,
+export function SubscriptionSpendingReview({ history, busy, onOpenPayment, onReviewRate, paymentReview,
   ambiguousRenewalReview, initialAmbiguousRenewal, spendingTrigger, renewalTrigger }: {
   history?: SubscriptionSpendingHistory | undefined; busy: boolean; onOpenPayment: (id: string) => void;
+  onReviewRate?: ((billId: string) => void) | undefined;
   paymentReview?: BillActions['paymentReview'];
   ambiguousRenewalReview?: AmbiguousRenewalReview | undefined;
   initialAmbiguousRenewal?: AmbiguousRenewalTarget | undefined;
@@ -111,6 +112,12 @@ export function SubscriptionSpendingReview({ history, busy, onOpenPayment, payme
         <Text className={subdued}>Totals use posted payments linked to your saved subscriptions.</Text>
         {history.incomplete ? <Text className={subdued}>Some saved payment evidence is unavailable. The totals may be incomplete.</Text> : null}
         {history.ambiguous ? <Text className={subdued}>Payments with conflicting subscription links were left out.</Text> : null}
+        {history.rateReviewsToCheck?.length ? <View className="items-start gap-2">
+          <Text className={subdued}>Check the saved rate and posted charge before including these first charges.</Text>
+          {onReviewRate ? history.rateReviewsToCheck.map(({ billId, name }) =>
+            <Button key={billId} label={`Review confirmed rate for ${name}`} variant="secondary" disabled={busy}
+              onPress={() => onReviewRate(billId)} />) : null}
+        </View> : null}
         {pending.length && paymentReview ? <View className="gap-2 rounded-lg border border-ink-200 p-3 dark:border-ink-700">
           <Pressable accessibilityRole="button" accessibilityState={{ expanded: showReview }} aria-expanded={showReview}
             accessibilityLabel={reviewLabel}
@@ -183,13 +190,14 @@ export function SubscriptionSpendingReview({ history, busy, onOpenPayment, payme
                   className={`min-h-11 justify-center rounded-lg ${focus}`}>
                   <Text className="font-semibold text-mint-800 dark:text-mint-300">{showPayments ? 'Hide payments' : 'Show payments'}</Text>
                 </Pressable>
-                {showPayments ? subscription.payments.map(({ id, date, amountCents: cents }) => {
+                {showPayments ? subscription.payments.map(({ id, date, amountCents: cents, firstChargeAtConfirmedRate }) => {
                   const label = `${formatFullDate(date)} · ${formatExactMoney(cents, currency)}`;
+                  const rateLabel = firstChargeAtConfirmedRate ? ' · First charge at confirmed rate' : '';
                   return <Pressable key={id} accessibilityRole="button" disabled={busy} accessibilityState={{ disabled: busy }}
-                    accessibilityLabel={`Open ${subscription.name} payment, ${label} ${currency}`}
+                    accessibilityLabel={`Open ${subscription.name} payment, ${label} ${currency}${rateLabel}`}
                     onPress={() => { if (!busy) onOpenPayment(id); }}
                     className={`min-h-11 justify-center rounded-lg pl-2 ${focus}`}>
-                    <Text className="text-sm font-medium text-mint-800 dark:text-mint-300">{label}</Text>
+                    <Text className="text-sm font-medium text-mint-800 dark:text-mint-300">{label}{rateLabel}</Text>
                   </Pressable>;
                 }) : null}
               </View>;
@@ -216,7 +224,7 @@ export function SubscriptionReview({
   cancellationGuide?: ReactNode;
   rateReviews?: ReadonlyMap<string, SubscriptionRateReview>;
   canTrackRate?: (bill: VisibleBill) => boolean;
-  onReviewRate?: (bill: VisibleBill) => void;
+  onReviewRate?: (billId: string) => void;
   estimates?: { bills: VisibleBill[]; actions: BillActions; onTrackSubscription: (bill: VisibleBill) => void;
     onCancelEstimate: NonNullable<BillActions['onCancelEstimate']>;
     expansion?: { id: string | null; set: (id: string | null) => void };
@@ -440,7 +448,7 @@ export function SubscriptionReview({
         </View>
       ) : null}
 
-      <SubscriptionSpendingReview history={spendingHistory} busy={busy} onOpenPayment={actions.onOpenPayment}
+      <SubscriptionSpendingReview history={spendingHistory} busy={busy} onOpenPayment={actions.onOpenPayment} onReviewRate={onReviewRate}
         paymentReview={paymentReview} ambiguousRenewalReview={ambiguousRenewalReview} initialAmbiguousRenewal={initialAmbiguousRenewal}
         spendingTrigger={spendingTrigger} renewalTrigger={renewalTrigger} />
       {repeats}
@@ -677,7 +685,7 @@ export function SubscriptionReview({
                   </Text> : null}
                   {effectiveDate ? <Text className={subdued}>Cancellation recorded for {formatFullDate(effectiveDate)}.</Text> : null}
                   {savedRate && onReviewRate ? <Button label="Review confirmed rate" variant="secondary" className="self-start"
-                    disabled={busy} onPress={() => onReviewRate(bill)} /> : null}
+                    disabled={busy} onPress={() => onReviewRate(bill.id)} /> : null}
                   {laterCharges ? (
                     <View className="items-start gap-2 rounded-xl border border-ink-200 bg-white p-3 dark:border-ink-800 dark:bg-ink-900">
                       <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">
@@ -776,7 +784,7 @@ export function SubscriptionReview({
                           disabled={busy} onPress={() => onShowRenewalDate(bill, next.date)} /> : null}
                         {canOpenBillSavings(bill) ? <Button label="Compare prices" variant="secondary" disabled={busy} onPress={() => actions.onComparePrices(bill)} /> : null}
                         {!savedRate && canTrackRate?.(bill) && onReviewRate ? <Button label="Track a confirmed rate" variant="ghost"
-                          disabled={busy} onPress={() => onReviewRate(bill)} /> : null}
+                          disabled={busy} onPress={() => onReviewRate(bill.id)} /> : null}
                         {!effectiveDate ? <Button label="Edit schedule" variant="ghost" disabled={busy} onPress={() => actions.onEdit(bill)} /> : null}
                         {choosingCancellation ? null : cancellation}
                       </View>

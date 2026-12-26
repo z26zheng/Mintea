@@ -50,7 +50,6 @@ import { withRequestDeadline } from '../../lib/requestDeadline';
 import { useRouteModal } from '../../lib/routeModal';
 import { canSaveFiles, saveTextFile } from '../../lib/saveFile';
 import { sessionStorage } from '../../lib/sessionStorage';
-import { useSubscriptionRateReviews } from '../../lib/subscriptionRates';
 import { useTheme } from '../../lib/theme';
 import {
   BillEvents,
@@ -363,7 +362,7 @@ export default function Bills() {
       setOpened((previous) => closeBillDialog(previous, reviewScope, activeDialog?.id));
     }
   }, [activeDialog?.id, dialog, reviewScope, sessionScope]);
-  const rates = useSubscriptionRateReviews(recurring.verifiedScope, focused && mode === 'subscriptions');
+  const rates = recurring.subscriptionRates;
   const rateReviews = focused && recurring.verifiedScope && isCurrentSession() && rates.isSuccess ? rates.data : [];
   const ratesByBill = new Map(rateReviews.map((rate) => [rate.bill_id, rate]));
   useLayoutEffect(() => {
@@ -1966,7 +1965,7 @@ export default function Bills() {
                     onTrackSubscription: (bill) => openDialog(estimateDialog(bill, 'subscription')),
                   } : undefined}
                   onExplore={() => { setGroup('tracked'); setMode('manage'); }}
-                  rateReviews={ratesByBill} canTrackRate={(bill) => !!privateRatePlan(bill.id)} onReviewRate={(bill) => openSubscriptionRate(bill.id)}
+                  rateReviews={ratesByBill} canTrackRate={(bill) => !!privateRatePlan(bill.id)} onReviewRate={openSubscriptionRate}
                   onEdit={actions.onEdit}
                   onComparePrices={actions.onComparePrices}
                   onOpenPayment={(id) => { if (focused && isCurrentSession()) actions.onOpenTransaction(id); }}

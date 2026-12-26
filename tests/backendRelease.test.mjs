@@ -1436,6 +1436,10 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         drop function ${rateReviewRead};
         execute replace(definition, 'payment_cents bigint', 'other_amount bigint');
       end; $drift$`,
+      `do $drift$ begin
+        execute replace(pg_get_functiondef('${rateReviewRead}'::regprocedure),
+          '-evidence.amount_cents, evidence.updated_at', '-evidence.amount_cents, review.payment_revision');
+      end; $drift$`,
     ]) {
       await db.exec('begin');
       try {

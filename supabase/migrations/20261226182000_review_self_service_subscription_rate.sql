@@ -199,14 +199,14 @@ create function public.read_subscription_rate_reviews(p_household_id uuid)
 returns table (
   id uuid, bill_id uuid, plan_revision timestamptz, baseline_cents bigint, confirmed_cents bigint, first_charge_on date,
   currency text, cadence text, comparable boolean, revision integer, current boolean, evidence_needs_review boolean,
-  payment_id uuid, payment_date date, payment_cents bigint
+  payment_id uuid, payment_date date, payment_cents bigint, payment_revision timestamptz
 )
 language sql stable security definer set search_path = '' as $$
   select review.id, review.bill_id, case when verified.current then plan.updated_at else review.plan_revision end,
     review.baseline_cents, review.confirmed_cents, review.first_charge_on,
     review.currency, review.cadence, review.comparable, review.revision, verified.current,
     review.evidence_invalidated or (review.payment_id is not null and evidence.id is null),
-    evidence.id, evidence.date, -evidence.amount_cents
+    evidence.id, evidence.date, -evidence.amount_cents, evidence.updated_at
   from public.family_bill_member(p_household_id) viewer
   join public.subscription_rate_reviews review on review.household_id = p_household_id and review.reader_id = viewer.user_id
   join public.recurring_bill_plans plan on plan.id = review.bill_id and plan.user_id = viewer.user_id and plan.household_id = p_household_id

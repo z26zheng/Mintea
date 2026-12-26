@@ -39,11 +39,11 @@ async function checkRateMembershipLock({ owner, member, memberId, service, setGa
 
 export async function checkSubscriptionRates({ client, readers, service, householdId, account, expense, shareAccount,
   setGate, waitForLock, loseReply, signal }) {
-  const { fetchBillPlan, saveBillOccurrence, saveBillPlan } = await import(new URL('db/recurring.ts', core));
+  const { fetchBillPlan, fetchRecurringHistory, saveBillOccurrence, saveBillPlan } = await import(new URL('db/recurring.ts', core));
   const { changeSubscriptionRateReview, finishSubscriptionRateReviewCreate, listSubscriptionRateReviewPayments,
     readSubscriptionRateReviews } = await import(new URL('db/subscriptionRates.ts', core));
   const { applyReversibleLedgerBulkAction, fetchTransaction, undoLedgerBulkChange } = await import(new URL('db/transactions.ts', core));
-  const { addBillDays } = await import(new URL('domain/recurring.ts', core));
+  const { addBillDays, subscriptionSpendingHistory } = await import(new URL('domain/recurring.ts', core));
   const owner = client(readers.owner);
   const member = client(readers.member);
   const freshOwner = client(readers.owner);
@@ -103,6 +103,12 @@ export async function checkSubscriptionRates({ client, readers, service, househo
   assert.equal(lostCreate.committed, true);
   await finishSubscriptionRateReviewCreate(freshOwner, householdId, create.id, signal);
   const read = async () => (await reviews(freshOwner)).find(({ id }) => id === create.id);
+  const readPostedHistory = async () => {
+    const { accounts, payments, paymentRevisions, truncated } = await fetchRecurringHistory(freshOwner, { householdId, today: date }, [funding.id], signal);
+    const review = await read();
+    return subscriptionSpendingHistory({ plans: [plan], overrides: [], reviewedPaymentMatches: [], rateReviews: [review],
+      accounts, ledger: payments, paymentRevisions, truncated, scope: { userId: readers.owner.id, householdId }, today: date });
+  };
   const started = await read();
   assert.equal(started.bill_id, plan.id);
   assert.equal(started.baseline_cents, baselineCents);
@@ -128,6 +134,7 @@ export async function checkSubscriptionRates({ client, readers, service, househo
   const verified = await read();
   assert.equal(verified.payment_id, debitId);
   assert.equal(verified.payment_cents, confirmedCents);
+  assert.equal(verified.payment_revision, eligible.payment_revision);
   assert.equal(verified.revision, started.revision + 1);
   await assert.rejects(confirm(started, eligible), stale);
   assert.deepEqual(await debit(), originalDebit);
@@ -138,6 +145,10 @@ export async function checkSubscriptionRates({ client, readers, service, househo
     plaid_category: { primary: 'TRANSFER_OUT' } }).abortSignal(signal));
   assert.deepEqual((await list(verified)).map(({ payment_id }) => payment_id), [debitId]);
   assert.deepEqual(await read(), verified);
+  const [month] = (await readPostedHistory()).months;
+  assert.equal(month.month, date.slice(0, 7));
+  assert.equal(month.currencies[0].amountCents, BigInt(confirmedCents));
+  assert.deepEqual(month.currencies[0].subscriptions[0].payments, [{ id: debitId, date, amountCents: confirmedCents, firstChargeAtConfirmedRate: true }]);
 
   const lateDuplicate = await post();
   const ambiguous = await read();
@@ -146,6 +157,8 @@ export async function checkSubscriptionRates({ client, readers, service, househo
   assert.equal(ambiguous.payment_id, null);
   assert.equal(ambiguous.payment_date, null);
   assert.equal(ambiguous.payment_cents, null);
+  assert.equal(ambiguous.payment_revision, null);
+  assert.deepEqual((await readPostedHistory()).months, []);
   assert.deepEqual(await reviews(member), []);
   assert.deepEqual(await list(ambiguous, member), []);
   await hide(lateDuplicate);
@@ -178,6 +191,7 @@ export async function checkSubscriptionRates({ client, readers, service, househo
   assert.equal(revoked.payment_id, null);
   assert.equal(revoked.payment_date, null);
   assert.equal(revoked.payment_cents, null);
+  assert.equal(revoked.payment_revision, null);
   assert.deepEqual(data(await member.from('transactions').select('id').eq('id', debitId).abortSignal(signal)), [{ id: debitId }]);
   assert.deepEqual(await reviews(member), []);
   assert.deepEqual(await list(revoked), []);

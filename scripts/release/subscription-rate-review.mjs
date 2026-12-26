@@ -5,7 +5,7 @@ const functions = [
   ['read_subscription_rate_reviews', 'p_household_id uuid', 'read',
     'id uuid,bill_id uuid,plan_revision timestamptz,baseline_cents bigint,confirmed_cents bigint,first_charge_on date,' +
     'currency text,cadence text,comparable boolean,revision integer,current boolean,evidence_needs_review boolean,' +
-    'payment_id uuid,payment_date date,payment_cents bigint'],
+    'payment_id uuid,payment_date date,payment_cents bigint,payment_revision timestamptz'],
   ['list_subscription_rate_review_payments', 'p_household_id uuid,p_review_id uuid,p_revision integer', 'read',
     'payment_id uuid,payment_revision timestamptz,payment_date date,payment_cents bigint,description text'],
   ['create_subscription_rate_review',

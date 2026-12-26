@@ -55,7 +55,7 @@ import { verifyBillCalendar } from './billCalendarExport';
 import type { BillCreationKind } from './billCreationStore';
 import { reviewedBillSource, sameBillEstimate } from './billEstimateReview';
 import { withQueryDeadline, withRequestDeadline } from './requestDeadline';
-import { subscriptionRateReviewsKey } from './subscriptionRates';
+import { subscriptionRateReviewsKey, useSubscriptionRateReviews } from './subscriptionRates';
 
 type BillChange =
   | { change: 'save'; id?: string; editedAt?: string; creationId?: string; input: BillPlanInput; estimate?: VisibleBill;
@@ -101,7 +101,7 @@ export type BillSavingsTarget = { scope: string; billId: string; revision: strin
 export function useRecurringBills(
   review = false, savings?: BillSavingsTarget, verifyHistoryOnFocus = false, focused = false, includeSubscriptionHistory = false,
 ) {
-  const { client, session } = useAuth();
+  const { client, session, isCurrentSession } = useAuth();
   const queryClient = useQueryClient();
   const profile = useQuery({ ...profileQuery(client), ...(focused ? reportingProfileRefresh(true) : {}) });
   const userId = session?.user.id ?? '';
@@ -111,6 +111,7 @@ export function useRecurringBills(
   const today = useReportingDate(timezone);
   const enabled = Boolean(userId && householdId);
   const hasScope = !billWorkspaceNeedsProfile(enabled, profile.isError, profile.isPaused);
+  const subscriptionRates = useSubscriptionRateReviews(hasScope ? scope : undefined, focused && includeSubscriptionHistory, true);
   const historyQuery = recurringBillsQuery(client, { ...scope, today });
   const history = useQuery({ ...historyQuery, enabled: hasScope });
   const reviewKey = ['transactions', 'bill-review', userId, householdId, timezone, today] as const;
@@ -477,10 +478,18 @@ export function useRecurringBills(
 
   const trackingReady = tracking.isSuccess && tracking.fetchStatus === 'idle' &&
     queryClient.getQueryState(query.queryKey)?.isInvalidated === false && !profile.isFetching && !update.isPending;
-  const subscriptionHistory = useMemo(() => includeSubscriptionHistory && focused && hasScope && trackingReady && tracking.data && currentHistory
+  const ratesReady = focused && includeSubscriptionHistory && hasScope && isCurrentSession() &&
+    subscriptionRates.isSuccess && subscriptionRates.isFetchedAfterMount && subscriptionRates.fetchStatus === 'idle' &&
+    !subscriptionRates.isPlaceholderData && queryClient.getQueryState(subscriptionRateReviewsKey(scope))?.isInvalidated === false;
+  const spendingRates = ratesReady && history.isSuccess && history.fetchStatus === 'idle' && !history.isPlaceholderData &&
+    queryClient.getQueryState(historyQuery.queryKey)?.isInvalidated === false ? subscriptionRates.data : undefined;
+  const subscriptionHistory = useMemo(() => includeSubscriptionHistory && focused && hasScope && isCurrentSession() &&
+    trackingReady && tracking.data && currentHistory
     ? subscriptionSpendingHistory({ ...tracking.data, reviewedPaymentMatches: data?.reviewedPaymentMatches, scope: { userId, householdId }, today,
-      ledger: currentHistory.payments, accounts: currentHistory.accounts, truncated: currentHistory.truncated })
-    : undefined, [includeSubscriptionHistory, focused, hasScope, trackingReady, tracking.data, data, currentHistory, userId, householdId, today]);
+      ledger: currentHistory.payments, paymentRevisions: currentHistory.paymentRevisions, accounts: currentHistory.accounts,
+      truncated: currentHistory.truncated, rateReviews: spendingRates })
+    : undefined, [includeSubscriptionHistory, focused, hasScope, isCurrentSession, trackingReady, tracking.data, data, currentHistory,
+      userId, householdId, today, spendingRates]);
 
   function prepareCalendar(signal: AbortSignal) {
     if (!hasScope) throw new Error('Your household could not load. Refresh and try again.');
@@ -532,6 +541,7 @@ export function useRecurringBills(
       ? tracking.data.plans.some(({ state }) => state === 'tracked' || state === 'hidden') : undefined,
     subscriptionSavingsReady: historyStatus === 'ready' && trackingReady,
     subscriptionHistory,
+    subscriptionRates,
     isRefreshing: profile.isRefetching || history.isRefetching || tracking.isRefetching || reviewQuery.isRefetching,
     refetch: hasScope ? () => Promise.all([
       refreshHistory(true), tracking.refetch(), ...(review ? [reviewQuery.refetch()] : []),

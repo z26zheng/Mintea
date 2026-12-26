@@ -1063,6 +1063,7 @@ export type SubscriptionRateReview = {
   payment_id: string | null;
   payment_date: string | null;
   payment_cents: number | null;
+  payment_revision?: string | null;
 };
 
 export type SubscriptionRatePayment = {

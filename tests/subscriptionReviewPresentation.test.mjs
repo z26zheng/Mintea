@@ -98,7 +98,7 @@ function reviewer({ initialExpanded, entry, compact = false } = {}) {
         ended: Boolean(item.plan.cancellation_effective_date && item.plan.cancellation_effective_date <= TODAY) }).rows);
       if (spending) visit(exports.SubscriptionSpendingReview({
         history: spending, busy: false, onOpenPayment: (id) => log.push(['charge', id]), paymentReview,
-        ambiguousRenewalReview, initialAmbiguousRenewal, renewalTrigger,
+        onReviewRate: (id) => log.push(['rate', id]), ambiguousRenewalReview, initialAmbiguousRenewal, renewalTrigger,
       }));
       else visit(exports.SubscriptionReview({
         agenda: current, today: TODAY, busy: false,
@@ -131,7 +131,7 @@ test('a due confirmed rate reopens from the subscription Review list even withou
   const value = { ...bill(), possiblePriceChange: undefined };
   const rate = { bill_id: value.id, current: true, plan_revision: 'first', payment_id: null, first_charge_on: TODAY };
   const input = { value, annual: false, savings: { rateReviews: new Map([[value.id, rate]]),
-    onReviewRate: ({ id }) => ui.log.push(['rate', id]) } };
+    onReviewRate: (id) => ui.log.push(['rate', id]) } };
   assert.match(ui.render(input).text, /Check the first charge at your confirmed rate/);
   ui.render(input).find('Pressable').onPress();
   ui.render(input).find('Button', 'Review confirmed rate').onPress();
@@ -237,6 +237,23 @@ test('posted spending opens by month, labels incomplete evidence and links to th
   page = view.render({ spending });
   page.find('Pressable', 'Open Music payment, February 4, 2026 · $9.00 USD').onPress();
   assert.deepEqual(view.log, [['charge', 'posted-1']]);
+});
+
+test('posted spending labels a first charge at the confirmed rate and opens an unverified rate for review', () => {
+  const view = reviewer();
+  const spending = { incomplete: false, ambiguous: false, rateReviewsToCheck: [{ billId: 'music', name: 'Music' }], months: [
+    { month: '2026-03', currencies: [{ currency: 'USD', amountCents: 901n, subscriptions: [
+      { id: 'video', name: 'Video', ended: false, amountCents: 901n, payments: [
+        { id: 'first-charge', date: '2026-03-04', amountCents: 901, firstChargeAtConfirmedRate: true },
+      ] },
+    ] }] },
+  ] };
+  view.render({ spending }).find('Pressable').onPress();
+  const displayed = view.render({ spending });
+  displayed.find('Button', 'Review confirmed rate for Music').onPress();
+  displayed.find('Pressable', 'Show posted payments for Video').onPress();
+  view.render({ spending }).find('Pressable', 'Open Video payment, March 4, 2026 · $9.01 USD · First charge at confirmed rate').onPress();
+  assert.deepEqual(view.log, [['rate', 'music'], ['charge', 'first-charge']]);
 });
 
 test('posted spending offers a separate review for detected renewals before they are confirmed', () => {

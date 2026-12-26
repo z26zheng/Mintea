@@ -170,6 +170,7 @@ test('a self-service subscription rate is private, confirms a specific posted de
   const [confirmed] = await read();
   assert.equal(confirmed.payment_id, first);
   assert.equal(confirmed.payment_cents, 1000);
+  assert.deepEqual(confirmed.payment_revision, candidates[0].payment_revision);
   assert.equal(confirmed.payment_date.toISOString().slice(0, 10), today);
   assert.equal((await db.query('select amount_cents, updated_at::text from recurring_bill_plans where id = $1', [bill.id])).rows[0].updated_at,
     bill.updated_at);
@@ -183,6 +184,7 @@ test('a self-service subscription rate is private, confirms a specific posted de
   assert.equal(ambiguous.payment_id, null);
   assert.equal(ambiguous.payment_date, null);
   assert.equal(ambiguous.payment_cents, null);
+  assert.equal(ambiguous.payment_revision, null);
   await asUser(db, b);
   assert.deepEqual(await read(), []);
   assert.deepEqual(await list(2), []);

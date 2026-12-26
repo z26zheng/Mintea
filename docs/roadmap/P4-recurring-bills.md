@@ -178,6 +178,12 @@ subscriptions. Pending charges, manual marks without a linked posting and
 payments claimed by conflicting subscriptions do not count. Missing
 evidence can leave the totals incomplete.
 
+The first charge at a lower confirmed rate can also appear in its posting
+month when the current review and complete ledger history verify that exact
+charge. It counts once when it also has an ordinary verified payment link.
+If the evidence changes, reopen the saved rate from posted spending to
+check the charge. The rate review leaves the calendar and schedule as saved.
+
 For a subscription saved from an estimate on your private account, open
 the payment review list and compare the due date with the posting date.
 The original saved payments already count when available. A later exact

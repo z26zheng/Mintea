@@ -204,6 +204,8 @@ test('tracking a subscription checks current scope and payments before every sav
   let plans = [];
   let overrides = [];
   let reviewedPaymentMatches;
+  let currentRateSession = true;
+  let rateQuery = { isSuccess: false };
   let afterTrackingRead;
   let afterPlanRead;
   let manualDeadline;
@@ -265,10 +267,11 @@ test('tracking a subscription checks current scope and payments before every sav
     },
     './useReportingDate': { useReportingDate: (timezone) => timezone === 'UTC' ? '2027-01-02' : today,
       reportingProfileRefresh: () => ({}) },
-    './auth': { useAuth: () => ({ session: { user: { id: 'reader' } }, client: {} }) },
+    './auth': { useAuth: () => ({ session: { user: { id: 'reader' } }, client: {}, isCurrentSession: () => currentRateSession }) },
     './requestDeadline': { withRequestDeadline: (run, message, ms) => withRequestDeadline(run, message, manualDeadline ?? ms) },
     '../components/billCalendarView': calendarView, './billCalendarExport': {}, './billEstimateReview': estimateReview,
-    './subscriptionRates': { subscriptionRateReviewsKey: ({ userId, householdId }) => ['transactions', 'subscription-rate-reviews', userId, householdId] },
+    './subscriptionRates': { useSubscriptionRateReviews: () => rateQuery,
+      subscriptionRateReviewsKey: ({ userId, householdId }) => ['transactions', 'subscription-rate-reviews', userId, householdId] },
   };
   new Function('require', 'exports', outputText)((key) => {
     assert.ok(Object.hasOwn(dependencies, key), key);
@@ -341,6 +344,42 @@ test('tracking a subscription checks current scope and payments before every sav
     displayedHistory = initial;
     reviewedPaymentMatches = undefined;
     plans = [];
+  });
+  await context.test('monthly totals require a settled current-session rate read and preserve earlier payment links', () => {
+    const account = { ...REFERENCE.accounts[0], household_id: 'family', owner_user_id: 'reader', currency: 'USD', visibility: 'private' };
+    const plan = { id: 'video', name: 'Video', account_id: account.id, user_id: 'reader', household_id: 'family',
+      updated_at: 'schedule', state: 'tracked', currency: 'USD', classification: 'subscription', cadence: 'monthly',
+      anchor_date: '2026-11-14', amount_cents: 1299, source_payment_id: null, evidence_ids: [] };
+    const date = '2026-12-14';
+    const payment = { id: 'new-rate-debit', accountId: account.id, currency: 'USD', date, amountCents: 949,
+      updatedAt: 'exact-revision', payee: 'Video', normalizedName: 'video', description: 'Video' };
+    const rate = { bill_id: plan.id, plan_revision: plan.updated_at, baseline_cents: 1299, confirmed_cents: 949,
+      cadence: plan.cadence, currency: plan.currency, first_charge_on: date, comparable: true, current: true,
+      evidence_needs_review: false, payment_id: payment.id, payment_date: date, payment_cents: 949, payment_revision: payment.updatedAt };
+    const read = () => hooks.useRecurringBills(false, undefined, false, true, true).subscriptionHistory;
+    plans = [plan];
+    reviewedPaymentMatches = [{ bill_id: plan.id, nominal_date: plan.anchor_date, payment_id: 'earlier', payment_date: plan.anchor_date,
+      amount_cents: 1299, plan_revision: plan.updated_at, occurrence_revision: null, payment_revision: 'earlier-revision' }];
+    displayedHistory = { accounts: [account], bills: [], payments: [payment], truncated: false };
+    const settled = { isSuccess: true, isFetchedAfterMount: true, fetchStatus: 'idle', data: [rate] };
+    for (const state of [
+      { isSuccess: false, isError: true, error: { code: 'PGRST202' } },
+      { isFetchedAfterMount: false }, { fetchStatus: 'fetching' }, { fetchStatus: 'paused' }, { isPlaceholderData: true },
+      { data: [{ ...rate, payment_revision: undefined }] },
+    ]) {
+      rateQuery = { ...settled, ...state };
+      assert.deepEqual(read().months.map(({ month }) => month), ['2026-11']);
+      assert.equal(read().months[0].currencies[0].amountCents, 1299n);
+    }
+    rateQuery = settled;
+    assert.equal(read().months[0].currencies[0].amountCents, 949n);
+    currentRateSession = false;
+    assert.equal(read(), undefined);
+    currentRateSession = true;
+    displayedHistory = initial;
+    reviewedPaymentMatches = undefined;
+    plans = [];
+    rateQuery = { isSuccess: false };
   });
   const input = { ...hooks.billInputFromEstimate(estimate), classification: 'subscription', name: 'TV', amount_cents: 1300,
     anchor_date: '2027-01-30' };
@@ -538,6 +577,7 @@ test('Bills rechecks a revealed tab and ignores work from previous focuses, hous
     './auth': { useAuth: () => ({ session: { user: { id: 'reader' } }, client: {} }) },
     './useReportingDate': { useReportingDate: () => today, reportingProfileRefresh: () => ({}) },
     './requestDeadline': { withRequestDeadline },
+    './subscriptionRates': { useSubscriptionRateReviews: () => ({ isSuccess: false }) },
     '../components/billCalendarView': calendarView, './billCalendarExport': {}, './billEstimateReview': estimateReview,
   };
   const source = new URL('../apps/mintea/lib/recurringBills.ts', import.meta.url);

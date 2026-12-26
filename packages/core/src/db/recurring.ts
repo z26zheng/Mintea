@@ -199,7 +199,7 @@ async function fetchCandidateRows(
   for (;;) {
     let query = client
       .from('transactions')
-      .select('id,date,account_id,merchant_id,category_id,description,original_description,amount_cents,currency,is_hidden,is_pending,deleted_at,parent_id,has_splits,transfer_pair_id,updated_at')
+      .select('id,date,account_id,merchant_id,category_id,description,original_description,amount_cents,currency,is_hidden,is_pending,deleted_at,parent_id,has_splits,transfer_pair_id,updated_at,plaid_category')
       .eq('household_id', householdId)
       .gte('date', start)
       .lte('date', today)

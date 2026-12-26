@@ -75,7 +75,8 @@ function billMutation({ saveBillOccurrence, saveBillPlan, readReviewedFinalBillC
     './billCalendarExport': {},
     './billEstimateReview': {},
     './requestDeadline': { withQueryDeadline, withRequestDeadline: (run, message) => withRequestDeadline(run, message, 10) },
-    './subscriptionRates': { subscriptionRateReviewsKey: ({ userId, householdId }) => ['transactions', 'subscription-rate-reviews', userId, householdId] },
+    './subscriptionRates': { useSubscriptionRateReviews: () => ({ isSuccess: false }),
+      subscriptionRateReviewsKey: ({ userId, householdId }) => ['transactions', 'subscription-rate-reviews', userId, householdId] },
   };
   const exports = {};
   new Function('require', 'exports', moduleText)((name) => {
@@ -162,6 +163,7 @@ function workspace({ historyStatus = 'checking', bills = [], events = [], initia
   const result = {
     data, historyStatus, reviewScope: 'reader.home', hasScope: true, savingsCheck: {}, hasSavedBillSchedules: false,
     verifiedScope: { userId: 'reader', householdId: 'home' },
+    subscriptionRates: { isPending: false },
     resetSave() {}, refetch() { retries++; },
     refetchTracking(options) { trackingRefreshes.push(options); },
     async checkFinalCharge() { return null; },
@@ -237,7 +239,6 @@ function workspace({ historyStatus = 'checking', bills = [], events = [], initia
     '../../components/DialogFocusReturn': elements('DialogFocusReturn'),
     '../../components/BillSavingsDialog': elements('BillSavingsDialog'),
     '../../components/SubscriptionRateReviewDialog': elements('SubscriptionRateReviewDialog'),
-    '../../lib/subscriptionRates': { useSubscriptionRateReviews: () => ({ isPending: false }) },
     '../../components/billCalendarView': calendar,
     '../../components/MissedBillReview': { ...elements('MissedBillReview'), billReviewKey: (event) => event.bill.id },
     '../../components/SubscriptionReview': elements('SubscriptionReview'),
