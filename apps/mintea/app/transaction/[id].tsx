@@ -422,9 +422,12 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
           latest.transaction.id === check.request.id && latest.transaction.household_id === check.householdId &&
           (check.status === 'retired' || latest.transaction.updated_at !== check.request.revision)) {
         const { source_id: source, destination_id: destination } = check.request.target;
-        if (!moveRecoveryStore?.replace(id, check, null)) return latest;
         const moveAccess = { reader: check.reader, accessRevision };
-        if (check.status !== 'confirmed' && isCurrentSession() && editorAccessIsCurrent(moveAccess)) {
+        // A background observer can refresh its cache, but the editor that
+        // can show the outcome must be the one to consume this receipt.
+        if (check.status !== 'confirmed' && !editorAccessIsCurrent(moveAccess)) return latest;
+        if (!moveRecoveryStore?.replace(id, check, null)) return latest;
+        if (check.status !== 'confirmed') {
           const message = check.status === 'retired' ? 'This move didn’t go through.'
             : latest.transaction.account_id === destination ? 'Transaction moved.'
               : 'The move completed. Review the current account.';
@@ -1281,12 +1284,26 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
     }
   }
 
-  const retryMoveReady = moveCheck?.status === 'unconfirmed' && editorAccessIsCurrent(accountAccess) &&
-    online && !pending && transaction.isSuccess && !transaction.isPaused && !transaction.isFetching &&
-    accounts.isSuccess && accounts.isFetchedAfterMount && !accounts.isPaused && !accounts.isFetching &&
-    !accounts.isPlaceholderData && !staleSnapshot && !review?.dirty &&
-    form?.baseline.transaction.updated_at === moveCheck.request.revision &&
-    moveAccountsMatch(accounts.data, form.baseline.transaction, moveCheck.request.target, session?.user.id);
+  const moveAccessReady = focused && isCurrentSession() && editorAccessIsCurrent(accountAccess);
+  const previouslyReady = useRef(moveAccessReady);
+  useEffect(() => {
+    const resumed = moveAccessReady && !previouslyReady.current;
+    previouslyReady.current = moveAccessReady;
+    if (resumed && (moveCheck?.status === 'recovered' || moveCheck?.status === 'retired') &&
+        currentMoveRecovery() === moveCheck && readOnline()) {
+      // The result is already known. Read the current row without sending
+      // the move or checking its outcome a second time.
+      void transaction.refetch({ cancelRefetch: false });
+    }
+  }, [moveAccessReady, moveCheck, transaction.refetch]);
+
+  const reviewedAccountsReady = moveCheck && moveAccessReady && accounts.isSuccess && accounts.isFetchedAfterMount &&
+    !accounts.isPaused && !accounts.isPlaceholderData && transaction.isSuccess && !transaction.isPlaceholderData &&
+    baseline && baseline.household_id === moveCheck.householdId && !staleSnapshot &&
+    moveAccountsMatch(accounts.data, baseline, moveCheck.request.target, session?.user.id);
+  const retryMoveReady = moveCheck?.status === 'unconfirmed' && reviewedAccountsReady &&
+    online && !pending && !transaction.isPaused && !transaction.isFetching && !accounts.isFetching &&
+    !review?.dirty && baseline.updated_at === moveCheck.request.revision;
 
   function retryMove(check: TransactionMoveRecovery) {
     if (currentMoveRecovery() !== check || !retryMoveReady || !editorAccessIsCurrent(accountAccess) || !readOnline() ||
@@ -1708,9 +1725,9 @@ function TransactionDetail({ id, focus, activityEdit }: { id: string; focus?: st
     </LedgerActionDialog>
   ) : null;
 
-  const retrySource = moveCheck && retryMoveReady
+  const retrySource = moveCheck && reviewedAccountsReady
     ? accounts.data?.find(({ id }) => id === moveCheck.request.target.source_id) : undefined;
-  const retryDestination = moveCheck && retryMoveReady
+  const retryDestination = moveCheck && reviewedAccountsReady
     ? accounts.data?.find(({ id }) => id === moveCheck.request.target.destination_id) : undefined;
   const moveRecovery = moveCheck ? (
     <View role="group" accessibilityLabel="Transaction move" className="min-w-0 gap-3 rounded-2xl border border-ink-200 bg-white p-4 dark:border-ink-700 dark:bg-ink-900">
