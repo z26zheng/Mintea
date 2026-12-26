@@ -4,7 +4,7 @@ import { Link, Redirect, useFocusEffect, useLocalSearchParams, useNavigation, us
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import {
-  budgetProgress, budgetTotal, estimateSavingsGoal, formatBudgetAmount, formatFullDate, formatMoney,
+  budgetProgress, budgetTotal, estimateSavingsGoal, formatBudgetAmount, formatFullDate, formatMoney, formatShortDate,
   parseBudgetAmount, resolveRange, type RangePreset,
 } from '@mintea/core';
 import { useAuth } from '../lib/auth';
@@ -109,6 +109,7 @@ function Preview({ signedIn, authPending = false }: { signedIn: boolean; authPen
   const pairedCards = !wide && readableWidth > 720;
   const showReviewLabel = readableWidth > 620;
   const billsSideBySide = Math.min(width - 64, 756) / textScale >= 690;
+  const compactBills = readableWidth < 380;
   const [localPage, setPage] = useState(panel.page);
   const page = isWeb ? panel.page : localPage;
   const [localSample, setLocalSample] = useState(() => sampleStoryEdits(params));
@@ -580,23 +581,25 @@ function Preview({ signedIn, authPending = false }: { signedIn: boolean; authPen
                     </View>
                   </View>
                 </View>
-                <Text className="px-1 text-sm leading-5 text-ink-600 dark:text-ink-300">Mark a bill paid to update the sample calendar and total. No money moves.</Text>
+                <Text className="px-1 text-sm leading-5 text-ink-600 dark:text-ink-300">Check off a bill to update the total. No money moves.</Text>
               </View>
               <SampleBillCalendar key={revision} paid={paid}
                 sideBySide={billsSideBySide}
                 renderBills={(bills) => bills.map(({ bill, date, amountCents }) => {
                   const complete = paid.includes(bill.id);
                   return (
-                    <View key={bill.id} className="flex-row flex-wrap items-center gap-3 border-t border-ink-100 pt-4 dark:border-ink-800">
-                      <View className="min-w-[116px] flex-1 gap-1">
-                        <Text className="text-base font-semibold text-ink-900 dark:text-ink-50">{bill.name}</Text>
-                        <Text className="text-sm text-ink-500 dark:text-ink-400">{formatFullDate(date)}</Text>
+                    <View key={bill.id} className={`flex-row flex-wrap items-center border-t border-ink-100 dark:border-ink-800 ${compactBills ? 'gap-2 pt-2' : 'gap-3 pt-4'}`}>
+                      <View className={`max-w-full flex-1 gap-1 ${compactBills ? 'min-w-[92px]' : 'min-w-[116px]'}`}>
+                        <Text className="text-base font-semibold text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">{bill.name}</Text>
+                        <Text className="text-sm text-ink-500 dark:text-ink-400" accessibilityLabel={formatFullDate(date)}>
+                          {compactBills ? formatShortDate(date) : formatFullDate(date)}
+                        </Text>
                       </View>
                       <Money size="sm" cents={amountCents} />
                       <Pressable accessibilityRole="checkbox" accessibilityLabel={`Paid, ${bill.name}`}
                         accessibilityState={{ checked: complete }} aria-checked={complete}
                         {...sampleMotion.control}
-                        className={`${touchSize} flex-row items-center gap-1.5 rounded-xl border px-3 py-2 ${focus} ${complete
+                        className={`${touchSize} flex-row items-center justify-center gap-1.5 rounded-xl border py-2 ${compactBills ? 'min-w-[44px] px-1' : 'px-3'} ${focus} ${complete
                           ? 'border-mint-600 bg-mint-50 dark:border-mint-500 dark:bg-mint-950'
                           : 'border-ink-300 hover:bg-ink-50 dark:border-ink-700 dark:hover:bg-ink-800'}`}
                         onPress={() => updateSample((current) => ({
@@ -604,8 +607,8 @@ function Preview({ signedIn, authPending = false }: { signedIn: boolean; authPen
                           paid: toggleSampleBill(current.paid, bill.id),
                         }))}>
                         <Ionicons name={complete ? 'checkmark-circle' : 'ellipse-outline'} color={complete ? colors.accent : colors.textMuted}
-                          size={17} accessible={false} aria-hidden />
-                        <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">Paid</Text>
+                          size={compactBills ? 22 : 17} accessible={false} aria-hidden />
+                        {compactBills ? null : <Text className="text-sm font-semibold text-ink-900 dark:text-ink-50">Paid</Text>}
                       </Pressable>
                     </View>
                   );

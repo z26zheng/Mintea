@@ -1373,6 +1373,41 @@ test('an Apple sign-in retry uses account switch mode only when the route restor
   }
 });
 
+test('native Home dismisses a failed account switch and its previous destination without dropping Family invitations', () => {
+  for (const [platform, provider] of [['ios', 'Apple'], ['android', 'Google']]) {
+    const authTask = authFlow.createAuthTask();
+    authTask.receiveNative('mintea://bills', true);
+    const failure = `Could not finish ${provider} sign-in. Try again.`;
+    const auth = {
+      authTask, linkError: failure,
+      authReturn: { flow: 'oauth', outcome: 'failed', invite: null, retryAccountSwitch: true },
+      clearLinkError: () => { auth.linkError = null; },
+    };
+    const options = { platform, auth, width: 320, height: 568, fontScale: 2 };
+    const welcome = view('app/index.tsx', options);
+    welcome.render();
+    const retry = { pathname: '/(auth)/sign-in', params: { status: 'switch-account' } };
+    assert.deepEqual(welcome.calls, [['redirect', retry]]);
+    const signIn = view('app/(auth)/sign-in.tsx', { ...options, params: retry.params });
+    assert.ok(signIn.render().includes(failure));
+    assert.deepEqual(signIn.links.find(({ href }) => href === '/'), { href: '/', dismissTo: true, asChild: true });
+    signIn.actions.get('Home').onPress();
+    assert.equal(auth.linkError, null);
+    assert.equal(authTask.peek(), null);
+    assert.match(welcome.render(), /Welcome to Mintea/);
+    assert.deepEqual(welcome.calls, [['redirect', retry]]);
+
+    auth.linkError = failure;
+    auth.authReturn.invite = 'a'.repeat(64);
+    welcome.render();
+    const invitation = { ...retry, params: { resume: 'family', status: 'switch-account' } };
+    assert.deepEqual(welcome.calls.at(-1), ['redirect', invitation]);
+    const familySignIn = view('app/(auth)/sign-in.tsx', { ...options, params: invitation.params });
+    assert.match(familySignIn.render(), /Use the email address your family invitation was sent to/);
+    assert.equal(familySignIn.actions.has('Home'), false);
+  }
+});
+
 test('the web sign-in form keeps its retry marker for password corrections and retires it on an email edit', async () => {
   const attempts = [];
   const screen = view('app/(auth)/sign-in.tsx', { platform: 'web',

@@ -2589,6 +2589,7 @@ test('the signed-in web welcome header links directly to Profile and keeps the d
   const header = signedIn.match(/<header[\s\S]*?<\/header>/)?.[0];
   assert.match(header, /class="mt-about-link" href="#about"/);
   assert.match(header, /href="\/settings\?section=profile&amp;task=identity"[^>]*aria-label="Profile\. Switch account or sign out\."[^>]*>Profile<\/a>/);
+  assert.match(header, /data-landing-account="profile"[^>]*>Profile<\/a>/);
   assert.match(header, /href="\/dashboard"[^>]*>Open app/);
   assert.match(signedIn, /<main[\s\S]*?href="\/preview"[^>]*>Try the demo/);
   const interrupted = renderToStaticMarkup(createElement(LandingPage, { isAuthenticated: true, interruptedSignOut: true }));
@@ -2634,6 +2635,7 @@ test('returning from preview or an account form restores the exact homepage link
   class Element {
     constructor(opener, kind) { this.opener = opener; this.kind = kind; }
     closest(selector) { return selector.includes(`a[data-landing-${this.kind}]`) ? this.opener : null; }
+    getAttribute(name) { return name === 'href' ? '/route' : null; }
   }
   const tour = new Element();
   const child = new Element(tour, 'preview');
@@ -2646,6 +2648,7 @@ test('returning from preview or an account form restores the exact homepage link
   }, { Element, document, requestAnimationFrame: (run) => { frames.set(++frame, run); return frame; },
     cancelAnimationFrame: (id) => frames.delete(id) });
   const page = LandingPage({});
+  const currentTarget = { querySelectorAll: () => [tour, signup] };
   function flush() {
     for (const run of frames.values()) run();
     frames.clear();
@@ -2655,7 +2658,7 @@ test('returning from preview or an account form restores the exact homepage link
   assert.equal(onFocus(), undefined);
   page.props.onClick({ target: new Element(), defaultPrevented: true });
   assert.equal(onFocus(), undefined);
-  page.props.onClick({ target: child, defaultPrevented: true });
+  page.props.onClick({ target: child, defaultPrevented: true, currentTarget });
   onFocus();
   assert.deepEqual(restored, []);
   flush();
@@ -2663,11 +2666,11 @@ test('returning from preview or an account form restores the exact homepage link
   onFocus();
   flush();
   assert.deepEqual(restored, [tour]);
-  page.props.onClick({ target: new Element(signup, 'auth'), defaultPrevented: true });
+  page.props.onClick({ target: new Element(signup, 'auth'), defaultPrevented: true, currentTarget });
   onFocus();
   flush();
   assert.deepEqual(restored, [tour, signup]);
-  page.props.onClick({ target: child, defaultPrevented: true });
+  page.props.onClick({ target: child, defaultPrevented: true, currentTarget });
   onFocus()();
   flush();
   assert.deepEqual(restored, [tour, signup]);
@@ -2716,6 +2719,66 @@ test('a remounted welcome page only restores the initiating link on the same bro
   navigate('welcome', '/dashboard');
   navigate('welcome', '/sign-in', false);
   assert.equal(restored.length, 1);
+});
+
+test('Welcome returns focus to Profile or a visible link for the same account action', () => {
+  const frames = [];
+  const document = { visibilityState: 'visible', body: {}, querySelectorAll: () => [] };
+  const window = { history: { state: { id: 'welcome' } } };
+  let onFocus;
+  class Anchor {
+    constructor(href, { kind = 'account', action = null, hidden = false } = {}) {
+      Object.assign(this, { href, kind, action, hidden, isConnected: true, ownerDocument: document });
+    }
+    getAttribute(name) { return name === 'href' ? this.href : name === 'data-landing-account' ? this.action : null; }
+    getClientRects() { return this.hidden ? [] : [{}]; }
+    closest(selector) { return selector.includes(`a[data-landing-${this.kind}]`) ? this : null; }
+    focus() { document.activeElement = this; }
+    scrollIntoView() { this.revealed = true; }
+  }
+  document.defaultView = { HTMLElement: Anchor, getComputedStyle: () => ({ visibility: 'visible' }) };
+  const LandingPage = loadLanding({
+    react: { ...require('react'), useCallback: (fn) => fn, useEffect: empty, useRef: (current) => ({ current }) },
+    'expo-router': { useFocusEffect: (effect) => { onFocus = effect; } },
+  }, { Element: Anchor, document, window, requestAnimationFrame: (run) => frames.push(run), cancelAnimationFrame: empty });
+
+  function returnToWelcome(opener, returnedLinks, { remount = true, signedIn = true } = {}) {
+    document.activeElement = document.body;
+    const currentTarget = { querySelectorAll: () => [opener] };
+    const page = LandingPage({ isAuthenticated: signedIn });
+    page.props.onClickCapture();
+    page.props.onClick({ target: opener, defaultPrevented: true, currentTarget });
+    const landing = remount ? LandingPage({ isAuthenticated: signedIn }) : page;
+    landing.props.ref.current = { querySelectorAll: returnedLinks };
+    onFocus();
+    for (const run of frames.splice(0)) run();
+  }
+
+  const profileUrl = '/settings?section=profile&task=identity';
+  const originalProfile = new Anchor(profileUrl, { action: 'profile' });
+  const restoredProfile = new Anchor(profileUrl, { action: 'profile' });
+  returnToWelcome(originalProfile, () => [restoredProfile]);
+  assert.equal(document.activeElement, restoredProfile);
+  assert.equal(restoredProfile.revealed, true);
+
+  for (const remount of [false, true]) {
+    const signup = '/sign-in?mode=sign-up';
+    const startFree = new Anchor(signup, { kind: 'auth' });
+    const createAccount = new Anchor(signup, { kind: 'auth' });
+    returnToWelcome(startFree, () => {
+      const hiddenStartFree = remount ? new Anchor(signup, { kind: 'auth' }) : startFree;
+      hiddenStartFree.hidden = true;
+      return [hiddenStartFree, new Anchor('/sign-in', { kind: 'auth' }), createAccount];
+    }, { remount, signedIn: false });
+    assert.equal(document.activeElement, createAccount);
+    assert.equal(createAccount.revealed, true);
+  }
+
+  const dashboard = '/dashboard';
+  const openApp = new Anchor(dashboard, { action: 'open-app' });
+  const interrupt = new Anchor(dashboard, { action: 'finish-sign-out' });
+  returnToWelcome(interrupt, () => [openApp]);
+  assert.equal(document.activeElement, document.body);
 });
 
 test('native cold provider failures restore the switch form alongside any family invitation', () => {
@@ -3625,8 +3688,15 @@ test('web sample calendar filters the agenda and synchronizes bill markers and t
     const june = screen.render();
     assert.match(june, /aria-live="polite">Still expected in the next 30 days<div>\$1,935\.98<\/div>/);
     assert.match(june, /0 of 4 bills marked paid\$0\.00/);
-    assert.match(june, /<h2>Next 30 days<\/h2>/);
-    assert.match(june, /Jun 20 – Jul 19/);
+    if (width === 320) {
+      assert.match(june, /<h2>Jun 20 – Jul 19<\/h2>/);
+      assert.doesNotMatch(june, /<h2>Next 30 days<\/h2>/);
+      assert.match(screen.actions.get('Paid, Apartment rent').className, /min-w-\[44px\]/);
+      assert.match(june, /Apartment rentJul 1<\/div>\$1,850\.00/);
+    } else {
+      assert.match(june, /<h2>Next 30 days<\/h2>/);
+      assert.match(june, /Jun 20 – Jul 19/);
+    }
     assert.match(june, /<h3>Jun 2026<\/h3>.*\$74\.99 left.*Radio Wave.*Beacon Internet/);
     assert.match(june, /<h3>Jul 2026<\/h3>.*\$1,860\.99 left.*Apartment rent.*Clover Cinema/);
     assert.doesNotMatch(june, /Paid or posted|Skipped/);

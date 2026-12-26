@@ -58,8 +58,9 @@ export function SampleBillCalendar({ paid, sideBySide, renderBills }: {
       <View className={sideBySide ? 'min-w-0 flex-1 self-stretch border-l border-ink-100 dark:border-ink-800' : 'w-full'}>
         {sideBySide && !filter ? null : (
           <View className="flex-row flex-wrap items-center justify-between gap-x-2 px-4 pt-2">
-            <Text className="text-sm font-semibold tabular-nums text-ink-700 dark:text-ink-200">{dateRange}</Text>
-            <Button variant="ghost" label={filter ? 'Show 30 days' : 'View calendar'}
+            <Text accessibilityRole={filter ? undefined : 'header'} aria-level={filter ? undefined : 2}
+              className="max-w-full text-sm font-semibold tabular-nums text-ink-700 dark:text-ink-200 web:[overflow-wrap:anywhere]">{dateRange}</Text>
+            <Button variant="ghost" className="!px-1.5" label={filter ? 'Show 30 days' : 'View calendar'}
               expanded={sideBySide ? undefined : !!filter} onPress={() => {
                 showMonth(filter ? null : firstMonth);
                 if (sideBySide) focusAgenda();
@@ -68,14 +69,16 @@ export function SampleBillCalendar({ paid, sideBySide, renderBills }: {
         )}
         {!sideBySide && filter ? calendar : null}
         <View className="gap-4 px-4 pb-4 pt-3">
-          <View className="flex-row flex-wrap items-center justify-between gap-2">
-            <Text ref={agendaHeading} tabIndex={-1} accessibilityRole="header" aria-level={2}
-              accessibilityLiveRegion="polite" aria-live="polite" className="text-base font-semibold text-ink-900 dark:text-ink-100">
-              {day ? formatFullDate(day) : filter ? 'Bills this month' : 'Next 30 days'}
-            </Text>
-            {day ? <Button label="Show full month" variant="ghost" onPress={() => { setDay(null); focusAgenda(); }} />
-              : sideBySide && !filter ? <Text className="text-sm tabular-nums text-ink-600 dark:text-ink-300">{dateRange}</Text> : null}
-          </View>
+          {sideBySide || filter ? (
+            <View className="flex-row flex-wrap items-center justify-between gap-2">
+              <Text ref={agendaHeading} tabIndex={-1} accessibilityRole="header" aria-level={2}
+                accessibilityLiveRegion="polite" aria-live="polite" className="max-w-full text-base font-semibold text-ink-900 dark:text-ink-100">
+                {day ? formatFullDate(day) : filter ? 'Bills this month' : 'Next 30 days'}
+              </Text>
+              {day ? <Button label="Show full month" variant="ghost" onPress={() => { setDay(null); focusAgenda(); }} />
+                : !filter ? <Text className="text-sm tabular-nums text-ink-600 dark:text-ink-300">{dateRange}</Text> : null}
+            </View>
+          ) : null}
           {!filter ? months.map(({ start, entries }) => {
             const remaining = entries.reduce((sum, entry) => paid.includes(entry.bill.id) ? sum : sum + entry.amountCents, 0);
             return (

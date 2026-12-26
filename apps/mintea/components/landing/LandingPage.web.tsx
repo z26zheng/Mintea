@@ -271,7 +271,9 @@ const demoQuestions = [
   ['Can I use my own data?', 'This preview only uses sample data. Personal accounts, bank connections and imports are unavailable here.'],
 ] as const;
 
-function ClosingScene({ primary, label }: { primary: Href; label: string }) {
+type AccountAction = 'open-app' | 'finish-sign-out';
+
+function ClosingScene({ primary, label, accountAction }: { primary: Href; label: string; accountAction?: AccountAction | undefined }) {
   const section = useRef<HTMLElement>(null);
   const getProgress = useCallback(() => {
     const target = section.current;
@@ -285,24 +287,24 @@ function ClosingScene({ primary, label }: { primary: Href; label: string }) {
     <section className="landing-final-cta landing-leaf-journey mt-shell" ref={section}>
       <div className="mt-last-copy">
         <h2>Ready for your first check-in?</h2>
-        <LandingLink href={primary} className="mt-pill mt-bright">{label}<Arrow /></LandingLink>
+        <LandingLink href={primary} data-landing-account={accountAction} className="mt-pill mt-bright">{label}<Arrow /></LandingLink>
       </div>
       <FinalTeaScene className="landing-final-tea-scene" getProgress={getProgress} />
     </section>
   );
 }
 
-const returnLinks = 'a[data-landing-preview], a[data-landing-auth]';
-// Browser Back can remount Welcome. Keep only a position and the public
-// route in memory for that browser entry, never a detached DOM tree.
-let pendingReturn: { entry: string; href: string; position: number } | undefined;
+const returnLinks = 'a[data-landing-preview], a[data-landing-auth], a[data-landing-account]';
+type ReturnLink = { href: string; action: string | null; position: number };
+// Browser Back can remount Welcome. Store the link details for that entry.
+let pendingReturn: { entry: string; link: ReturnLink } | undefined;
 
 export function LandingPage({ configured = true, isAuthenticated = false, interruptedSignOut = false }: {
   configured?: boolean; isAuthenticated?: boolean; interruptedSignOut?: boolean;
 }) {
   const page = useRef<HTMLDivElement>(null);
   const originEntry = useRef<string | null>(null);
-  const routeOpener = useRef<HTMLAnchorElement | null>(null);
+  const routeOpener = useRef<{ node: HTMLAnchorElement; link: ReturnLink } | null>(null);
   useFocusEffect(useCallback(() => {
     const target = routeOpener.current;
     routeOpener.current = null;
@@ -310,10 +312,17 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
     pendingReturn = undefined;
     if (!target && !previous) return;
     const frame = requestAnimationFrame(() => {
-      const replacement = previous && window.history.state?.id === previous.entry
-        ? page.current?.querySelectorAll<HTMLAnchorElement>(returnLinks)[previous.position] : null;
-      const fallback = () => replacement && replacement.getAttribute('href') === previous?.href ? replacement : null;
-      focusReturnedControl({ opener: target ?? fallback(), fallback }, document);
+      const link = target?.link ?? (previous && window.history.state?.id === previous.entry ? previous.link : null);
+      if (!link) return;
+      const links = Array.from(page.current?.querySelectorAll<HTMLAnchorElement>(returnLinks) ?? []);
+      const matches = (node: HTMLAnchorElement | undefined): node is HTMLAnchorElement =>
+        node !== undefined && node.getAttribute('href') === link.href &&
+        node.getAttribute('data-landing-account') === link.action;
+      const exact = target?.node ?? links[link.position];
+      // A narrower layout can hide the header link. Find a visible link for
+      // the same action, including when two account actions share a URL.
+      const fallback = () => links.find((node) => matches(node) && node.getClientRects().length > 0) ?? null;
+      focusReturnedControl({ opener: matches(exact) ? exact : null, fallback }, document);
     });
     return () => cancelAnimationFrame(frame);
   }, []));
@@ -329,6 +338,7 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
   const signedIn = configured && isAuthenticated;
   const publicContact = getPublicSupportContact();
   const resumeExit = signedIn && interruptedSignOut;
+  const accountAction = resumeExit ? 'finish-sign-out' : signedIn ? 'open-app' : undefined;
   const primary = !configured ? '/preview' : signedIn ? '/dashboard' : '/sign-in?mode=sign-up';
   const label = !configured ? 'Open demo' : resumeExit ? 'Finish signing out' : signedIn ? 'Open app' : 'Start free';
   return (
@@ -340,13 +350,16 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
       const entry = originEntry.current;
       originEntry.current = null;
       if (event.defaultPrevented && event.target instanceof Element) {
-        const link = event.target.closest<HTMLAnchorElement>(returnLinks);
-        routeOpener.current = link;
+        const node = event.target.closest<HTMLAnchorElement>(returnLinks);
+        routeOpener.current = null;
         pendingReturn = undefined;
-        if (!link || !entry) return;
-        const href = link.getAttribute('href');
-        const position = Array.from(event.currentTarget.querySelectorAll<HTMLAnchorElement>(returnLinks)).indexOf(link);
-        if (href && position >= 0) pendingReturn = { entry, href, position };
+        if (!node) return;
+        const href = node.getAttribute('href');
+        const position = Array.from(event.currentTarget.querySelectorAll<HTMLAnchorElement>(returnLinks)).indexOf(node);
+        if (!href || position < 0) return;
+        const link = { href, action: node.getAttribute('data-landing-account'), position };
+        routeOpener.current = { node, link };
+        if (entry) pendingReturn = { entry, link };
       }
     }}>
       <a className="mt-skip" href="#main-content">Skip to content</a>
@@ -357,7 +370,7 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
         </nav>
         <div className="mt-account">
           {resumeExit ? null : signedIn ? (
-            <LandingLink href={profileIdentityHref} aria-label="Profile. Switch account or sign out." className="mt-plain">
+            <LandingLink href={profileIdentityHref} data-landing-account="profile" aria-label="Profile. Switch account or sign out." className="mt-plain">
               Profile
             </LandingLink>
           ) : (
@@ -365,7 +378,7 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
               {configured ? 'Sign in' : 'Help'}
             </LandingLink>
           )}
-          <LandingLink href={primary} className="mt-pill">
+          <LandingLink href={primary} data-landing-account={accountAction} className="mt-pill">
             {label}<Arrow />
           </LandingLink>
         </div>
@@ -384,7 +397,7 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
               ? 'See what you own, owe and have left to spend. Track it all for free.'
               : 'Explore spending, bills and savings with a fictional household.'}</p>
             <div className="mt-actions">
-              <LandingLink href={signedIn ? primary : '/preview'} className="mt-pill mt-green"
+              <LandingLink href={signedIn ? primary : '/preview'} data-landing-account={accountAction} className="mt-pill mt-green"
                 aria-describedby={signedIn ? undefined : 'demo-note'}>
                 {signedIn ? label : 'Try the demo'}<Arrow />
               </LandingLink>
@@ -411,7 +424,7 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
             ))}
           </div>
         </section>
-        <ClosingScene primary={primary} label={label} />
+        <ClosingScene primary={primary} label={label} accountAction={accountAction} />
         {publicContact ? <PublicCompany contact={publicContact} /> : null}
       </main>
       <footer className="mt-shell mt-foot">
@@ -423,7 +436,9 @@ export function LandingPage({ configured = true, isAuthenticated = false, interr
           <LandingLink href="/privacy">Privacy policy</LandingLink>
           <LandingLink href="/delete-account">Delete account</LandingLink>
           {configured ? (
-            <LandingLink href={signedIn ? primary : '/sign-in'}>{resumeExit ? label : signedIn ? 'Overview' : 'Sign in'}</LandingLink>
+            <LandingLink href={signedIn ? primary : '/sign-in'} data-landing-account={accountAction}>
+              {resumeExit ? label : signedIn ? 'Overview' : 'Sign in'}
+            </LandingLink>
           ) : null}
         </nav>
       </footer>
