@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { readTellerPostedTransactions, TellerReadError } from '../scripts/bank-feed/teller.ts';
+import { readTellerPostedTransactions, TellerReadError, verifyTellerAccount } from '../scripts/bank-feed/teller.ts';
 
 const origin = 'https://api.teller.io';
 const accountId = 'acc_fixture';
@@ -130,9 +130,25 @@ test('Teller returns observed coverage when a newer posting arrives before the a
 
 test('Teller masks account references and drops format controls before returning observed postings', async () => {
   const result = await mock([[posting('txn_transfer', '2024-02-29', '-2.00', {
-    description: 'Transfer from 1234\u200b 5678-9012',
+    description: 'Transfer 42 from １２３４\u200b\u00a0٥٦٧٨\u202f९०१२\u2011𝟛𝟜',
   })], []]).read();
-  assert.equal(result.postings[0].description, 'Transfer from ••••');
+  assert.equal(result.postings[0].description, 'Transfer 42 from ••••');
+});
+
+test('the account-only verification shares the Teller response budget, deadline and cancellation', async () => {
+  const verify = (transport, options = {}) => verifyTellerAccount({ accountId, institutionId, enrollmentId, transport, ...options });
+  assert.equal(await verify(async (url) => {
+    assert.equal(url.href, `${origin}${base}`);
+    return Response.json(account);
+  }), undefined);
+  await assert.rejects(verify(async () => Response.json({ ...account, status: 'closed' })), code('account_changed'));
+  await assert.rejects(verify(async () => new Response('x'.repeat(1_048_577))), code('too_large'));
+  await assert.rejects(verify(() => new Promise(() => {}), { timeoutMs: 15 }), code('timeout'));
+  const controller = new AbortController();
+  await assert.rejects(verify(async () => {
+    controller.abort(new Error('private cancellation reason'));
+    return Response.json(account);
+  }, { signal: controller.signal }), (error) => code('cancelled')(error) && !error.message.includes('private'));
 });
 
 test('Teller discards redirects, provider diagnostics, stalled requests and oversized responses', async () => {
