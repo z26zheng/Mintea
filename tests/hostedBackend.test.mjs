@@ -93,6 +93,23 @@ test('manual database checks cannot run deployment jobs or displace a pending ma
   }
 });
 
+test('only protected main backend jobs select the dedicated GitHub environment and deployment credential', () => {
+  const workflow = readFileSync('.github/workflows/ci.yml', 'utf8');
+  const jobs = workflow.split('\njobs:\n')[1].split(/\n(?=  [a-z][a-z-]+:\n)/).filter(Boolean);
+  const access = jobs.filter(job => job.includes('secrets.SUPABASE_ACCESS_TOKEN'));
+  assert.deepEqual(access.map(job => job.trimStart().split(':')[0]), ['backend-preflight', 'deploy-functions']);
+  assert.deepEqual(jobs.filter(job => job.includes('environment: mintea-backend')), access);
+  for (const job of access) {
+    assert.match(job, /^    environment: mintea-backend$/m);
+    const condition = job.split('    if:')[1].split('    runs-on:')[0];
+    assert.match(condition, /github\.ref_protected/);
+    assert.match(condition, /github\.ref == 'refs\/heads\/main'/);
+    assert.doesNotMatch(condition, /\|\|/);
+    assert.match(job, /uses: actions\/checkout@[^\n]+\n        with:\n          persist-credentials: false/);
+    assert.equal(job.match(/secrets\.SUPABASE_ACCESS_TOKEN/g)?.length, 1);
+  }
+});
+
 test('only an owner dispatch on protected main can supply the recovery revision and permit web publication', () => {
   const workflow = readFileSync('.github/workflows/ci.yml', 'utf8');
   const deployment = workflow.split('\n  deploy-functions:\n')[1];

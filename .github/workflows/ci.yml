@@ -35,6 +35,7 @@ env:
 jobs:
   backend-preflight:
     name: Check hosted database without deploying
+    environment: mintea-backend
     if: >-
       github.event_name == 'workflow_dispatch' && inputs.backend_preflight &&
       github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
@@ -264,14 +265,17 @@ jobs:
 
   deploy-functions:
     name: Deploy Supabase backend
+    environment: mintea-backend
     # Never push a schema whose history has diverged from what already ran.
     needs: [build, migrations]
     outputs:
       deployed: ${{ steps.rollout.outputs.deployed }}
-    if: inputs.backend_preflight != true && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    if: inputs.backend_preflight != true && github.ref == 'refs/heads/main' && github.ref_protected && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
