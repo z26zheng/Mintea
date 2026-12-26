@@ -11,6 +11,7 @@ import {
   isPlanningAmount,
   MAX_PAYOFF_MONTHS,
   isCashFlowDate,
+  RECENT_SAVINGS_CONTRIBUTION_MS,
   reportingTimestampFormatter,
   reviewSavingsDeadline,
   savingsGoalForProjection,
@@ -173,7 +174,7 @@ function GoalCard({
   const waitingForHistory = reviewRecent && (!recent.isSuccess || recent.isFetching || recent.isPaused);
   const enteredCents = readPlanMoney(amount);
   const match = reviewRecent && !waitingForHistory ? recent.data?.find((entry) =>
-    entry.amount_cents === enteredCents && Date.parse(entry.created_at) >= Date.now() - 24 * 60 * 60 * 1000) : undefined;
+    entry.amount_cents === enteredCents && Date.parse(entry.created_at) >= Date.now() - RECENT_SAVINGS_CONTRIBUTION_MS) : undefined;
   const reviewingRepeat = match && repeatId === match.id;
   const recordedAt = reviewingRepeat && contributionReview
     ? reportingTimestampFormatter(contributionReview.timeZone)(new Date(match.created_at)) : null;

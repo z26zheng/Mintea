@@ -1424,10 +1424,12 @@ const contributionSchedule = {
   id: 'plan', cadence: 'weekly', amountCents: 500, recordedCount: 1, firstDueOn: '2026-12-15',
 };
 
+class SavingsContributionReviewChanged extends Error {}
+
 function recurringContributionPlanner() {
   const initial = { plan: null, reportingDate: contributionToday, lastResolvedOn: null, linked: false };
   const data = { status: initial, serverStatus: initial, user: 'owner', household: 'household', sessionScope: {}, timeZone: 'UTC',
-    today: contributionToday, wallDate: contributionToday, revision: privateGoal.revision, active: true,
+    today: contributionToday, wallDate: contributionToday, revision: privateGoal.revision, active: true, visible: true,
     recent: [], history: { isSuccess: true, data: null } };
   const writes = [];
   const inputs = new Map();
@@ -1441,8 +1443,8 @@ function recurringContributionPlanner() {
     try {
       const match = await historyQuery.queryFn({ signal: new AbortController().signal });
       data.history = { isSuccess: true, data: match };
-    } catch {
-      data.history = { isError: true };
+    } catch (error) {
+      data.history = { isError: true, error };
     }
   }
   const queryClient = {
@@ -1459,7 +1461,7 @@ function recurringContributionPlanner() {
     '@mintea/core': {
       ...planning, formatBudgetAmount: budget.formatBudgetAmount, formatFullDate, formatMoney, reportingTimestampFormatter,
       isSavingsSyncUnavailable: () => false, profileQuery: () => ({ queryKey: ['profile'] }), syncedSavingsGoalsKey: () => ['goals'],
-      tryToIsoDateInTimeZone: () => data.wallDate,
+      tryToIsoDateInTimeZone: () => data.wallDate, SavingsContributionReviewChanged,
       async readSavingsContributionPlan(_client, _scope, signal) {
         planReads++;
         return await data.read?.(signal) ?? data.serverStatus;
@@ -1509,7 +1511,7 @@ function recurringContributionPlanner() {
       inputs.clear();
       return view.render({
         goal: { ...privateGoal, savedCents: 5000 },
-        revision: data.revision, today: data.today, active: data.active, disabled: false,
+        revision: data.revision, today: data.today, active: data.active, visible: data.visible, disabled: false,
         readRecent: async (id, revision, signal) => await data.readRecent?.(id, revision, signal) ?? data.recent,
         renderActions: (separate, setup) => createElement('section', null, separate ? 'Separate manual entry' : 'Goal actions', setup),
       });
@@ -1526,7 +1528,8 @@ const upcomingContribution = { ...contributionSchedule, nextDueOn: '2026-12-29',
 const overdueContribution = { ...contributionSchedule, nextDueOn: '2026-12-15', dueCount: 2 };
 const manageContribution = 'Manage plan for Emergency savings';
 const reviewContribution = 'Review due contribution for Emergency savings';
-const recentContribution = { id: 'recent-deposit', goal_id: privateGoal.id, amount_cents: 500, created_at: '2026-12-22T18:30:00Z' };
+const recentContribution = { id: 'recent-deposit', goal_id: privateGoal.id, amount_cents: 500, created_at: '2026-12-20T18:30:00Z' };
+const nearContributionCutoff = new Date(contributionToday + 'T18:29:59Z');
 
 function openDueContribution(view) {
   view.setPlan(overdueContribution);
@@ -1613,7 +1616,8 @@ test('resolving existing due contributions unlocks recurring schedule edits at t
   assert.ok(view.buttons.has('Weekly'));
 });
 
-test('a recent matching contribution offers a separate deposit and a skip with distinct ledger outcomes', async () => {
+test('a recent matching contribution offers a separate deposit and a skip with distinct ledger outcomes', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: nearContributionCutoff });
   for (const record of [false, true]) {
     const view = recurringContributionPlanner();
     view.data.readRecent = (id, revision, signal) => {
@@ -1624,7 +1628,7 @@ test('a recent matching contribution offers a separate deposit and a skip with d
     };
     openDueContribution(view);
     await view.readHistory();
-    assert.match(view.render(), /You already recorded \$5\.00 on Dec 22, 2026.*6:30 PM UTC.*Skip this due date if it was the same deposit/);
+    assert.match(view.render(), /You already recorded \$5\.00 on Dec 20, 2026.*6:30 PM UTC.*Skip this due date if it was the same deposit/);
     assert.equal(view.buttons.has('Record this contribution'), false);
     assert.equal(view.buttons.get('Skip this due date').variant, 'primary');
     view.press(record ? 'Record a separate $5.00 deposit' : 'Skip this due date');
@@ -1635,7 +1639,8 @@ test('a recent matching contribution offers a separate deposit and a skip with d
   }
 });
 
-test('a due contribution waits for history and stale confirmation cannot record after a reversal changes the goal', async () => {
+test('a due contribution waits for history and stale confirmation cannot record after a reversal changes the goal', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: nearContributionCutoff });
   const view = recurringContributionPlanner();
   view.data.history = { isFetching: true };
   openDueContribution(view);
@@ -1670,6 +1675,91 @@ test('a due contribution waits for history and stale confirmation cannot record 
   assert.equal(view.writes.length, 1);
   assert.equal(view.writes[0].scope.revision, view.data.revision);
   assert.equal(view.writes[0].occurrence.record, true);
+});
+
+test('the scheduled contribution match expires in the visible review and after resuming the same day', async (t) => {
+  const expiresAt = Number(nearContributionCutoff) + 1001;
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: nearContributionCutoff });
+  const timers = t.mock.method(globalThis, 'setTimeout');
+  const cancelTimers = t.mock.method(globalThis, 'clearTimeout');
+
+  for (const suspend of [false, true]) {
+    t.mock.timers.setTime(Number(nearContributionCutoff));
+    const view = recurringContributionPlanner();
+    view.data.recent = [recentContribution];
+    openDueContribution(view);
+    await view.readHistory();
+    const priorTimers = timers.mock.callCount();
+    assert.match(view.render(), /You already recorded/);
+    assert.equal(timers.mock.calls[priorTimers].arguments[1], 1001);
+    const timer = timers.mock.calls[priorTimers].result;
+    if (suspend) {
+      view.data.visible = false;
+      view.render();
+      assert.equal(cancelTimers.mock.calls.at(-1).arguments[0], timer);
+      t.mock.timers.setTime(expiresAt);
+      view.data.visible = true;
+    } else {
+      t.mock.timers.tick(1000);
+      assert.match(view.render(), /You already recorded/);
+      t.mock.timers.tick(1);
+    }
+    assert.doesNotMatch(view.render(), /You already recorded|Record a separate/);
+    assert.equal(view.buttons.get('Record this contribution').disabled, false);
+    view.unmount();
+  }
+});
+
+test('an expired separate-deposit action cannot write before the scheduled contribution UI updates', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: nearContributionCutoff });
+  const view = recurringContributionPlanner();
+  view.data.recent = [recentContribution];
+  openDueContribution(view);
+  await view.readHistory();
+  assert.match(view.render(), /You already recorded/);
+  const staleRecord = view.buttons.get('Record a separate $5.00 deposit').onPress;
+  t.mock.timers.setTime(Number(nearContributionCutoff) + 1001);
+  staleRecord();
+  await setImmediate();
+  assert.deepEqual(view.writes, []);
+  assert.match(view.render(), /Check current plan/);
+  view.unmount();
+});
+
+test('a verified scheduled contribution history mismatch refreshes the goal and requires a new due review', async () => {
+  const view = recurringContributionPlanner();
+  view.data.history = { isFetching: true };
+  const readRevisions = [];
+  view.data.readRecent = (_id, revision) => {
+    readRevisions.push(revision);
+    if (revision === privateGoal.revision) throw new SavingsContributionReviewChanged('Goal changed');
+    return [];
+  };
+  openDueContribution(view);
+  await view.readHistory();
+  let refreshed = 0;
+  view.data.invalidate = () => {
+    refreshed++;
+    view.data.revision++;
+  };
+  assert.match(view.render(), /This goal or due date changed/);
+  assert.equal(view.buttons.get('Record this contribution').disabled, true);
+  assert.equal(view.buttons.get('Skip this due date').disabled, true);
+
+  view.press('Check current plan');
+  await setImmediate();
+  assert.equal(refreshed, 1);
+  assert.equal(view.planReads(), 1);
+  assert.deepEqual(view.writes, []);
+  assert.doesNotMatch(view.render(), /Record this contribution/);
+  openDueContribution(view);
+  await view.readHistory();
+  view.render();
+  view.press('Record this contribution');
+  await setImmediate();
+  assert.deepEqual(readRevisions, [privateGoal.revision, privateGoal.revision + 1]);
+  assert.equal(view.writes.length, 1);
+  assert.equal(view.writes[0].scope.revision, privateGoal.revision + 1);
 });
 
 test('stopping during arrears requires explicit confirmation and explains which dates it clears', async () => {

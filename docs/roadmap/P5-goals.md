@@ -167,7 +167,9 @@ reviewed amount to add it to the contribution history and saved total. If the
 same amount was recorded on this goal in the last 24 hours, check the earlier
 entry before choosing **Record a separate deposit**. Skip the due date if it
 was the same deposit or you missed the contribution. An undone contribution
-does not count as a match. If the history check fails, retry it before recording.
+does not count as a match. If the history check is unavailable, retry it
+before recording. If the goal changed, check the current plan and reopen the
+due review.
 History shows the original planned date alongside the time the addition was
 recorded. Skipped dates stay in the plan’s decisions.
 Each confirmation resolves one date. Use **Review oldest due date** to

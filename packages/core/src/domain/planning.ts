@@ -2,6 +2,7 @@ import type { MonthlyTrendPoint } from './reports';
 
 export const PLAN_CURRENCY = 'USD';
 export const MAX_PLAN_CENTS = 10_000_000_000;
+export const RECENT_SAVINGS_CONTRIBUTION_MS = 24 * 60 * 60 * 1000;
 export const MAX_PAYOFF_MONTHS = 600;
 export const MAX_DEBT_APR_BASIS_POINTS = 100_000;
 
