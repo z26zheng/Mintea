@@ -27,6 +27,7 @@ import * as exitHistory from '../apps/mintea/lib/transactionEditorExit.ts';
 import * as modalRouteFocus from '../apps/mintea/lib/modalRouteFocus.ts';
 import { keyboardFocus } from './support/keyboardFocus.mjs';
 import { budgetFundingLabel } from '../apps/mintea/components/budget/budgetFundingLabel.ts';
+import { showBudgetStarter } from '../apps/mintea/components/budget/budgetStarter.ts';
 import * as budgetCopyReview from '../apps/mintea/components/budget/budgetCopyReview.ts';
 import { compareCompletedPayoffs } from '../apps/mintea/components/planning/debtComparison.ts';
 
@@ -155,6 +156,7 @@ function budgetView(name, overrides = {}, exportName = name, directory = budgetC
   };
   // Receipt updates arrive outside the edit event, as a query refresh.
   if (name === 'SavingsGoals') modules.react.useEffect = modules.react.useLayoutEffect;
+  if (name === 'budget') modules.react.useEffect = modules.react.useLayoutEffect;
   const local = new Map();
   function resolve(module) {
     if (Object.hasOwn(modules, module) && modules[module] !== undefined) return modules[module];
@@ -3831,8 +3833,7 @@ test('compact weekly pace starts closed and opens the original target for the se
   assert.equal(desktop.buttons.has('Previous week'), true);
 });
 
-test('the Budget starter puts setup before posted spending only for the current, settled month with no limits', async () => {
-  const { showBudgetStarter } = await import('../apps/mintea/components/budget/budgetStarter.ts');
+test('the Budget starter puts setup before posted spending only for the current, settled month with no limits', () => {
   const view = budgetView('BudgetSummary');
   view.dimensions.width = 320;
   const complete = { isSuccess: true, isPaused: false, isFetching: false };
@@ -4372,7 +4373,7 @@ test('Budget plan controls keep their visible actions on compact screens and ada
   assert.equal(buttons.get('Tag plans')['aria-pressed'], true);
 });
 
-function categoryPlanView({ compact = false, deleteBudgetPlan = () => assert.fail('unexpected budget limit removal') } = {}) {
+function categoryPlanView({ compact = false, params = {}, deleteBudgetPlan = () => assert.fail('unexpected budget limit removal') } = {}) {
   const grocery = { id: 'groceries', name: 'Groceries' };
   const excluded = { id: 'excluded', name: 'Excluded', exclude_from_budget: true };
   const group = { id: 'group', household_id: 'home', type: 'expense', name: 'Everyday' };
@@ -4383,13 +4384,19 @@ function categoryPlanView({ compact = false, deleteBudgetPlan = () => assert.fai
     spending: { data: { rows: [], truncated: false } },
   };
   let online = true;
+  let calendarReady = true;
+  let currentSession = true;
+  let verifiedDate = '2026-12-21';
   const query = (name) => () => ({ queryKey: [name] });
+  const navigation = { setParams(next) { Object.assign(params, next); } };
   const editors = ['BudgetCategoryPicker', 'BudgetIrregularEditor', 'BudgetIrregularTargets', 'BudgetTargetTimeline',
     'BudgetRepeatEditor', 'BudgetCapEditor', 'BudgetCopyPreview', 'BudgetHistoryReset',
     'BudgetWeeklyTarget', 'BudgetTagPlans', 'BudgetSavingsPreview'];
   let toolbar;
   let tools;
   let summary;
+  let capEditor;
+  let categoryPicker;
   const scrolls = [];
   const focus = [];
   const view = budgetView('budget', {
@@ -4398,7 +4405,7 @@ function categoryPlanView({ compact = false, deleteBudgetPlan = () => assert.fai
       ...budget, BUDGET_CURRENCY: 'USD', formatMoney, formatShortDate,
       profileQuery: query('profile'), categoryTreeQuery: query('categories'), budgetMonthCapQuery: query('cap'),
       budgetIrregularTargetsQuery: query('targets'), budgetPlansQuery: query('plans'), queryKeys: { budgetSpending: () => ['spending'] },
-      deleteBudgetPlan,
+      tryToIsoDateInTimeZone: () => verifiedDate, deleteBudgetPlan, saveBudgetPlan: () => assert.fail('unexpected category limit save'),
     },
     '@tanstack/react-query': {
       onlineManager: { isOnline: () => online },
@@ -4428,18 +4435,21 @@ function categoryPlanView({ compact = false, deleteBudgetPlan = () => assert.fai
     },
     'react-native-safe-area-context': { SafeAreaView: pass },
     'expo-router': {
-      useIsFocused: () => true, usePathname: () => '/budget', useLocalSearchParams: () => ({}), useRouter: () => ({}), useNavigation: () => ({}),
+      useIsFocused: () => true, usePathname: () => '/budget', useLocalSearchParams: () => params,
+      useRouter: () => ({}), useNavigation: () => navigation,
     },
-    '../../lib/auth': { useAuth: () => ({ session: { user: { id: 'reader' } }, mfaStatus: 'ready' }) },
+    '../../lib/auth': { useAuth: () => ({ session: { user: { id: 'reader' } }, mfaStatus: 'ready', isCurrentSession: () => currentSession }) },
     '../../lib/authFlow': { budgetMonthFromLink: () => undefined },
     '../../lib/breakpoints': { useBreakpoint: () => ({ isCompact: compact, isLarge: !compact }) },
     '../../lib/budgetPurchaseHandoff': {},
     '../../lib/choiceKeyboard': {},
     '../../lib/requestDeadline': { withRequestDeadline },
     '../../lib/householdCalendar': {
-      HouseholdCalendar: ({ profile, children }) => children({ profile, ready: true }),
-      useHouseholdCalendarReady: () => true, useRequireHouseholdCalendar: () => () => {},
+      HouseholdCalendar: ({ profile, children }) => children({ profile, ready: calendarReady }),
+      useHouseholdCalendarReady: () => calendarReady,
+      useRequireHouseholdCalendar: () => () => { if (!calendarReady) throw new Error('Calendar changed'); },
     },
+    '../../lib/useInlineFocus': { useInlineFocus: () => ({ target: empty, request: empty, cancel: empty }) },
     '../../lib/useReportingDate': { reportingProfileRefresh: () => ({}), useReportingDate: () => '2026-12-21' },
     '../../components/RequireAuth': { RequireAuth: pass },
     '../../components/Switch': {},
@@ -4447,6 +4457,8 @@ function categoryPlanView({ compact = false, deleteBudgetPlan = () => assert.fai
     '../../components/budget/BudgetDialog': { BudgetDialog: pass },
     '../../components/budget/BudgetMonthNavigation': { BudgetMonthNavigation: empty, budgetMonthLabel: (month) => month },
     '../../components/budget/BudgetPlanToolbar': { BudgetPlanToolbar: (props) => { toolbar = props; return 'Category plan controls'; } },
+    '../../components/budget/BudgetCapEditor': { BudgetCapEditor: (props) => { capEditor = props; return 'Monthly cap editor'; } },
+    '../../components/budget/BudgetCategoryPicker': { BudgetCategoryPicker: (props) => { categoryPicker = props; return props.title; } },
     '../../components/budget/BudgetSummary': { BudgetSummary: (props) => {
       summary = props;
       return `Net posted ${formatMoney(props.cap.spentCents)}`;
@@ -4463,20 +4475,114 @@ function categoryPlanView({ compact = false, deleteBudgetPlan = () => assert.fai
     } },
     '../../components/budget/BudgetTargetTimeline': { BudgetTargetTimeline: empty },
     '../../components/budget/BudgetWeeklyPace': { BudgetWeeklyPace: empty },
-    '../../components/budget/budgetStarter': { showBudgetStarter: () => false },
-    '../../components/budget/useBudgetDialogHandoff': { useBudgetDialogHandoff: () => ({}) },
+    '../../components/budget/budgetStarter': { showBudgetStarter },
+    '../../components/budget/useBudgetDialogHandoff': { useBudgetDialogHandoff: () => ({ handoff: (_from, open) => open() }) },
     '../../components/budget/useBudgetReminderHandoff': { useBudgetReminderHandoff() {} },
     '../../components/AppNavigation': { ProfileShortcut: empty },
     '../../components/ui': {
-      Button: ({ label, accessibilityLabel, onPress }) => { view.buttons.set(accessibilityLabel ?? label, { onPress }); return label; }, Card: pass,
+      Button: ({ label, accessibilityLabel, onPress, disabled, ref }) => {
+        view.buttons.set(accessibilityLabel ?? label, { onPress, disabled, ref }); return label;
+      }, Card: pass,
       ErrorNotice: ({ message }) => message,
       EmptyState: ({ title, message, action }) => createElement(Fragment, null, title, message, action),
       Money: ({ cents }) => formatMoney(cents), PageHeader: empty, SegmentedControl: empty, Skeleton: empty,
+      Field: (props) => { view.fields.set(props.label, props); return props.label; },
     },
   }, 'default', '../apps/mintea/app/(tabs)/');
   return { ...view, group, excluded, queries, scrolls, focus, toolbar: () => toolbar, tools: () => tools,
-    summary: () => summary, setOffline: () => { online = false; } };
+    summary: () => summary, capEditor: () => capEditor, categoryPicker: () => categoryPicker,
+    setOffline: () => { online = false; },
+    setCalendarReady: (value) => { calendarReady = value; },
+    setCurrentSession: (value) => { currentSession = value; },
+    setVerifiedDate: (value) => { verifiedDate = value; } };
 }
+
+test('first Budget limits remain available when only posted spending fails', () => {
+  for (const [compact, fromOverview] of [[false, undefined], [true, 'starter']]) {
+    const params = { fromOverview };
+    const view = categoryPlanView({ compact, params });
+    const { spending } = view.queries;
+    let spendingRetries = 0;
+    for (const query of Object.values(view.queries)) Object.assign(query, { dataUpdatedAt: 1, isFetchedAfterMount: true });
+    Object.assign(spending, { isSuccess: false, isError: true, error: new Error('Activity failed'),
+      data: { rows: [categoryActivity('groceries', 'Groceries', [3200])], truncated: false },
+      refetch: () => { spendingRetries++; } });
+    const unavailable = view.render();
+    assert.match(unavailable, /Posted spending couldn’t load\. You can still set a limit for this month\..*Set monthly cap.*Add a category limit.*Retry spending/);
+    assert.doesNotMatch(unavailable, /Net posted|\$32\.00|Calculation/);
+
+    if (!fromOverview) view.buttons.get('Set monthly cap').onPress();
+    else assert.equal(params.fromOverview, undefined);
+    assert.match(view.render(), /Monthly cap editor/);
+    const { month, householdId, cap, close } = view.capEditor();
+    assert.deepEqual({ month, householdId, cap }, { month: '2026-12-01', householdId: 'home', cap: null });
+    close();
+    assert.doesNotMatch(view.render(), /Monthly cap editor/);
+
+    view.buttons.get('Add a category limit').onPress();
+    assert.match(view.render(), /Choose a category for your limit/);
+    const picker = view.categoryPicker();
+    assert.deepEqual(picker.groups.flatMap(({ choices }) => choices.map(({ category }) => category.name)), ['Groceries']);
+    picker.select(picker.groups[0].choices[0].category);
+    view.render();
+    assert.equal(view.getDialog().title, 'Groceries limit');
+    view.fields.get('Monthly limit (USD)').onChangeText('75');
+    view.render();
+    view.getDialog().close();
+    assert.match(view.render(), /unsaved budget changes/);
+    view.buttons.get('Discard changes').onPress();
+    assert.doesNotMatch(view.render(), /Monthly limit \(USD\)/);
+
+    view.buttons.get('Retry spending').onPress();
+    assert.equal(spendingRetries, 1);
+    Object.assign(spending, { isError: false, isSuccess: true, error: null });
+    assert.match(view.render(), /Net posted \$32\.00/);
+    assert.equal(view.summary().starter, true);
+    assert.equal(view.buttons.has('Retry spending'), false);
+  }
+});
+
+test('the spending-only Budget fallback requires a verified empty plan and a current calendar and reader', () => {
+  const view = categoryPlanView();
+  for (const query of Object.values(view.queries)) Object.assign(query, { dataUpdatedAt: 1, isFetchedAfterMount: true });
+  Object.assign(view.queries.spending, { isSuccess: false, isError: true, error: new Error('Activity failed') });
+  const fallback = /Posted spending couldn’t load\. You can still set a limit/;
+  assert.match(view.render(), fallback);
+  for (const [name, patch] of [
+    ['profile', { isPlaceholderData: true }],
+    ['profile', { data: { id: 'another-reader', household_id: 'home', timezone: 'UTC' } }],
+    ['categories', { isSuccess: false }],
+    ['plans', { isFetching: true }],
+    ['plans', { data: [{ category_id: 'groceries', month: '2026-12-01', planned_cents: 5000, bucket_type: 'flexible' }] }],
+    ['cap', { data: { cap_cents: 50_000 } }],
+    ['targets', { isPaused: true }],
+    ['targets', { data: [{ category_id: 'groceries', start_month: '2026-12-01', due_month: '2027-02-01', target_cents: 5000, opening_cents: 0 }] }],
+    ['spending', { isFetching: true }],
+    ['spending', { error: Object.assign(new Error('Permission denied'), { code: '42501' }) }],
+  ]) {
+    const original = view.queries[name];
+    view.queries[name] = { ...original, ...patch };
+    assert.doesNotMatch(view.render(), fallback);
+    view.queries[name] = original;
+  }
+
+  view.queries.categories.data = [{ ...view.group, categories: [view.excluded] }];
+  assert.match(view.render(), fallback);
+  assert.equal(view.buttons.has('Set monthly cap'), true);
+  assert.equal(view.buttons.has('Add a category limit'), false);
+  const open = view.buttons.get('Set monthly cap').onPress;
+  view.setCurrentSession(false);
+  open();
+  assert.doesNotMatch(view.render(), /Monthly cap editor|Posted spending couldn’t load/);
+  view.setCurrentSession(true);
+  view.setVerifiedDate('2027-01-01');
+  open();
+  assert.doesNotMatch(view.render(), /Monthly cap editor/);
+  view.setVerifiedDate('2026-12-21');
+  view.setCalendarReady(false);
+  open();
+  assert.doesNotMatch(view.render(), /Monthly cap editor|Posted spending couldn’t load/);
+});
 
 test('the Budget tools follow categories on phones and both section shortcuts scroll and focus their headings', () => {
   const phone = categoryPlanView({ compact: true });

@@ -587,10 +587,12 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
   const incomplete = !loadingRoom && (!flex || (!headline && (plannedRows.length > 0 || !!monthCap.data)));
   const budgetReads = [profile, categories, plans, spending, monthCap, targets];
   const checkingPurchaseBudget = budgetReads.some((query) => query.isFetching || query.isPending);
+  const budgetReadSettled = (query: typeof budgetReads[number]) =>
+    query.isSuccess && !query.isPlaceholderData && !query.isPaused && !query.isFetching &&
+    query.dataUpdatedAt > 0 && (query.isFetchedAfterMount || !query.isStale);
   // The room explanation and purchase preview require an observed, settled read.
   const verifiedBudgetActivity = targetAccessReady && spending.data?.truncated === false &&
-    budgetReads.every((query) => query.isSuccess && !query.isPlaceholderData && !query.isPaused && !query.isFetching &&
-      query.dataUpdatedAt > 0 && (query.isFetchedAfterMount || !query.isStale))
+    budgetReads.every(budgetReadSettled)
     ? spending.data.rows : null;
   const purchaseBudget = month === currentMonth && summary?.room && verifiedBudgetActivity
     ? { ...monthlyPlan, activity: verifiedBudgetActivity } : null;
@@ -627,6 +629,18 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
     partialActivity: partial,
     hasLimits: Boolean(monthCap.data || plans.data?.length || summary?.active.size),
   });
+  // Creating a first limit uses the verified plan. It does not need posted activity.
+  const spendingErrorCode = (spending.error as (Error & { code?: string }) | null)?.code;
+  const spendingAccessFailed = spendingErrorCode !== undefined &&
+    ['42501', 'insufficient_aal', 'PGRST301', 'PGRST302', 'PGRST303', 'PT401', 'PT403'].includes(spendingErrorCode);
+  const canPlanWithoutSpending = targetAccessReady && month === currentMonth &&
+    spending.isError && spending.isFetchedAfterMount && !spending.isFetching && !spending.isPaused && !spendingAccessFailed &&
+    isCurrentSession() && [profile, categories, plans, monthCap, targets].every(budgetReadSettled) &&
+    monthCap.data === null && plans.data?.length === 0 && activeTargets.size === 0;
+  const canOpenPlanWithoutSpending = useCallback(() => {
+    if (!canPlanWithoutSpending || !isCurrentSession() || tryToIsoDateInTimeZone(new Date(), profile.data.timezone) !== today) return false;
+    try { requireCalendar(); return true; } catch { return false; }
+  }, [canPlanWithoutSpending, isCurrentSession, profile.data.timezone, requireCalendar, today]);
   const checkingStarter = openingStarter && online && budgetReads.some((read) => !read.isPaused && (read.isPending || read.isFetching));
   useEffect(() => {
     if (!openingOverview || !focused || !calendarReady || budgetBusy || checkingStarter) return;
@@ -634,8 +648,9 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
     setSelectedTarget(undefined);
     resetMonthView();
     navigation.setParams({ fromOverview: undefined, month: undefined });
-    if (openingStarter && starter) setCapEditor({ month: currentMonth, cap: null });
-  }, [openingOverview, openingStarter, focused, calendarReady, budgetBusy, checkingStarter, starter, currentMonth, navigation, resetMonthView]);
+    if (openingStarter && (starter || canOpenPlanWithoutSpending())) setCapEditor({ month: currentMonth, cap: null });
+  }, [openingOverview, openingStarter, focused, calendarReady, budgetBusy, checkingStarter, starter, canOpenPlanWithoutSpending,
+    currentMonth, navigation, resetMonthView]);
   const currencyScope = targetAccessReady && spending.isSuccess && !spending.isFetching && !spending.isPaused
     ? spending.data : undefined;
   const reportCurrencies = [...new Set([...(currencyScope?.accountCurrencies ?? []), ...(currencyScope?.otherCurrencies ?? [])])]
@@ -740,9 +755,26 @@ function Budget({ calendar: { profile, ready: calendarReady } }: { calendar: Cal
 
           {waitingForConnection ? <ErrorNotice message="Waiting for a connection to load this month’s budget." />
             : loading ? <Skeleton className="h-52" rounded="2xl" /> : null}
-          {error ? <ErrorNotice message={error.message} onRetry={() => {
+          {error && !canPlanWithoutSpending ? <ErrorNotice message={error.message} onRetry={() => {
             void Promise.all([profile.refetch(), categories.refetch(), plans.refetch(), spending.refetch()]);
           }} /> : null}
+          {canPlanWithoutSpending ? (
+            <Card className="gap-3 p-4 sm:p-5">
+              <Text accessibilityRole="header" aria-level={2} className="text-xl font-semibold text-ink-900 dark:text-ink-50">
+                Start with one limit
+              </Text>
+              <Text accessibilityLiveRegion="polite" className={muted}>
+                Posted spending couldn’t load. You can still set a limit for this month.
+              </Text>
+              <View className="flex-row flex-wrap gap-2">
+                <Button ref={capTrigger} label="Set monthly cap" disabled={budgetBusy}
+                  onPress={() => { if (canOpenPlanWithoutSpending()) capAction(); }} />
+                {eligibleIds.size > 0 ? <Button ref={categoryLimitTrigger} label="Add a category limit" variant="secondary" disabled={budgetBusy}
+                  onPress={() => { if (canOpenPlanWithoutSpending()) addLimit(); }} /> : null}
+                <Button label="Retry spending" variant="ghost" onPress={() => { void spending.refetch(); }} />
+              </View>
+            </Card>
+          ) : null}
           {ready && !summary ? (
             <Card className="items-start gap-3 p-4 sm:p-5">
               <ErrorNotice message="This month’s amounts exceed the supported budget range." />
