@@ -102,7 +102,13 @@ function Export() {
       const pending = activeRead.current;
       if (pending && fileHandoff.current !== pending.signal) pending.abort();
     };
-    const stop = navigation.addListener('blur', retire);
+    const stop = navigation.addListener('blur', () => {
+      const pending = activeRead.current;
+      if (!pending || fileHandoff.current === pending.signal) return;
+      // Detach both observers now. An offline or abort-ignoring read may
+      // outlive this visit and must never block or repopulate the next one.
+      resetPreview();
+    });
     const appState = Platform.OS === 'web' ? null : AppState.addEventListener('change', (state) => {
       if (state !== 'active') retire();
     });
@@ -139,6 +145,7 @@ function Export() {
   const prepare = useMutation({
     meta: { shareChanges: false },
     mutationFn: async (signal: AbortSignal): Promise<PreparedExport> => {
+      if (signal.aborted || activeRead.current?.signal !== signal) throw new Error('CSV preparation canceled.');
       const preparingReader = reader.current;
       const accountFilter = accountId ?? undefined;
       const today = timeZone ? toIsoDateInTimeZone(new Date(), timeZone) : undefined;

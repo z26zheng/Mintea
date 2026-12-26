@@ -83,6 +83,7 @@ function exportScreen(platform) {
       fetchActiveAccountsForExport: async (_, id) => { accountAccessReads.push(id); return accountRows(id); },
       fetchTransactionsForExport: async (_, options) => {
         transactionRead = options;
+        if (beforeRead) await beforeRead;
         return [{ id: 'payment', account_id: 'card', account: { ...rows[0] }, description: 'Purchase',
           date: '2026-12-20', currency: 'USD', amount_cents: -1234, tags: [] }];
       },
@@ -155,6 +156,56 @@ function exportScreen(platform) {
     waitForShare: (promise) => { shareSheet = promise; },
   };
 }
+
+test('a new visit can prepare a CSV while a previous fetch ignores its abort', async () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const view = exportScreen(platform);
+    const original = Promise.withResolvers();
+    view.waitForRead(original.promise);
+    const abandoned = view.press('Preview CSV');
+    const read = view.transactionRead();
+    read.onProgress({ loaded: 600 });
+    assert.equal(view.button('Preview CSV').disabled, true);
+    view.routeBlur();
+    assert.equal(read.signal.aborted, true);
+    assert.equal(view.button('Preview CSV').disabled, false);
+
+    const current = Promise.withResolvers();
+    view.waitForRead(current.promise);
+    const next = view.press('Preview CSV');
+    read.onProgress({ loaded: 700 });
+    const progress = () => view.render()('Text', node => String(node.props.children).startsWith('Read '));
+    assert.equal(progress(), undefined);
+    original.resolve();
+    await abandoned;
+    assert.equal(view.button('Preview CSV').loading, true);
+    assert.equal(view.transactionRead().signal.aborted, false);
+    current.resolve();
+    await next;
+    assert.equal(view.button('Refresh preview').disabled, false);
+    assert.deepEqual(view.copies, []);
+  }
+});
+
+test('leaving during the final CSV check lets a fresh preview complete before the old reply', async () => {
+  const view = exportScreen('web');
+  view.exportAccounts();
+  await view.press('Preview CSV');
+  const check = Promise.withResolvers();
+  view.waitForRead(check.promise);
+  const abandoned = view.press('Download CSV');
+  view.routeBlur();
+  assert.equal(view.handoffs[0].signal.aborted, true);
+  assert.equal(view.button('Preview CSV').disabled, false);
+  view.waitForRead(undefined);
+  await view.press('Preview CSV');
+  await view.press('Download CSV');
+  check.resolve();
+  await abandoned;
+  assert.equal(view.copies.length, 1);
+  assert.equal(view.error(), undefined);
+  assert.equal(view.button('Download CSV').disabled, false);
+});
 
 test('stacked export controls keep their own height until each group actually becomes a row', () => {
   for (const platform of ['web', 'ios', 'android']) {
