@@ -1240,6 +1240,17 @@ async function checkLateDepositoryCredit({ client, readers, service, householdId
   assert.ok(bank && extra);
   for (const reader of [readers.member, readers.outsider]) await assert.rejects(lookup(client(reader)), { code: '42501' });
   const hide = () => hideCsvPurchaseOverlap(secondSession, destination.id, range, bank, extra, accountVisibility);
+  const pending = resultData(await service.from('transactions').insert({
+    ...posting, date: '2026-03-21', is_pending: true, plaid_transaction_id: 'fictional-pending-paycheck',
+  }).select('id').single().abortSignal(signal));
+  assert.deepEqual((await lookup(owner)).pairs, []);
+  await assert.rejects(hide(), { code: '40001' });
+  const waiting = resultData(await owner.from('transactions').select('is_hidden')
+    .eq('account_id', destination.id).abortSignal(signal));
+  assert.equal(waiting.length, 3);
+  assert.ok(waiting.every(row => !row.is_hidden));
+  resultData(await service.from('transactions').delete().eq('id', pending.id).abortSignal(signal));
+  assert.equal((await lookup(owner)).pairs.length, 1);
   const receipt = await hide();
   assert.deepEqual((await lookup(owner)).pairs, []);
   resultData(await owner.rpc('undo_ledger_bulk_change', { p_undo_id: receipt }).abortSignal(signal));
@@ -1255,7 +1266,14 @@ async function checkLateDepositoryCredit({ client, readers, service, householdId
   assert.ok(kept.every(row => row.amount_cents === amountCents && !row.is_hidden));
   const balance = resultData(await owner.from('accounts').select('current_balance_cents').eq('id', destination.id).single().abortSignal(signal));
   assert.equal(balance.current_balance_cents, 185000);
-  console.log('Passed checking deposit overlap review, Hide, Undo and rejection of a competing authorization-date deposit.');
+  for (const [i, memo] of ['ONLINE_TRANSFER_SAVINGS_1234', 'PAYMENT_RECEIVED_1234', 'ACH_DEPOSIT_XXXX'].entries()) {
+    const row = { ...posting, amount_cents: 4700 + i, description: memo, original_description: memo };
+    resultData(await service.from('transactions').insert([
+      row, { ...row, plaid_transaction_id: 'fictional-transfer-credit-' + i },
+    ], { defaultToNull: false }).abortSignal(signal));
+  }
+  assert.deepEqual((await lookup(owner)).pairs, []);
+  console.log('Passed checking deposit overlap, Hide, Undo, competing pending and authorization-date deposits, and transfer and masked memo exclusions.');
 }
 
 async function checkSimplefinDestinationMatches({ client, readers, service, householdId, outsiderHome, signal }) {
