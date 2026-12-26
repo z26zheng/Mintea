@@ -99,7 +99,8 @@ export function billInputFromEstimate(bill: VisibleBill, state: 'tracked' | 'dis
 export type BillSavingsTarget = { scope: string; billId: string; revision: string };
 
 export function useRecurringBills(
-  review = false, savings?: BillSavingsTarget, verifyHistoryOnFocus = false, focused = false, includeSubscriptionHistory = false,
+  review = false, savings?: BillSavingsTarget, verifyHistoryOnFocus = false, focused = false,
+  subscriptions: 'off' | 'rates' | 'history' = 'off',
 ) {
   const { client, session, isCurrentSession } = useAuth();
   const queryClient = useQueryClient();
@@ -111,7 +112,8 @@ export function useRecurringBills(
   const today = useReportingDate(timezone);
   const enabled = Boolean(userId && householdId);
   const hasScope = !billWorkspaceNeedsProfile(enabled, profile.isError, profile.isPaused);
-  const readRates = focused && (includeSubscriptionHistory || review);
+  const includeSubscriptionHistory = subscriptions === 'history';
+  const readRates = focused && subscriptions !== 'off';
   const subscriptionRates = useSubscriptionRateReviews(hasScope ? scope : undefined, readRates, true);
   const historyQuery = recurringBillsQuery(client, { ...scope, today });
   const history = useQuery({ ...historyQuery, enabled: hasScope });

@@ -20,7 +20,6 @@ import {
   isValidIsoDate,
   matchesMovedBillDate,
   subscriptionReviewAgenda,
-  subscriptionPriceChange,
   subscriptionAmountEvidence,
   upcomingBillReminderEvents,
   upcomingBillWindow,
@@ -270,7 +269,8 @@ export default function Bills() {
   const overdueEstimatesHeading = useRef<Text>(null);
   const changing = useRef(false);
   const comparison = opened?.layers.map(({ dialog }) => dialog).find((entry) => entry.kind === 'compare-prices');
-  const recurring = useRecurringBills(mode === 'upcoming' && focused, focused ? comparison : undefined, true, focused, mode === 'subscriptions');
+  const recurring = useRecurringBills(mode === 'upcoming' && focused, focused ? comparison : undefined, true, focused,
+    mode === 'subscriptions' ? 'history' : 'rates');
   const refetchTracking = recurring.refetchTracking;
   const [group, setGroup] = useState<BillGroup>('tracked');
   const [manageSearch, setManageSearch] = useState<{ scope: string; value: string } | null>(null);
@@ -409,10 +409,12 @@ export default function Bills() {
   const checkingPostedPayment = recurring.historyStatus === 'checking' || recurring.isRefreshing || recurring.isSaving || rates.isFetching;
   const reviewedAnnual = annualReviews?.scope === reviewScope ? annualReviews.keys : undefined;
   const reviewedPrices = priceReviews?.scope === reviewScope ? priceReviews.keys : undefined;
-  const subscriptionAgenda = useMemo(() => data && (mode === 'upcoming' || mode === 'subscriptions')
+  const subscriptionAgenda = useMemo(() => data
     ? subscriptionReviewAgenda(data.bills, data.events, data.today, completeHistory, reviewedAnnual, reviewedPrices,
       recurring.subscriptionRateEvidence) : null,
-  [data, mode, completeHistory, reviewedAnnual, reviewedPrices, recurring.subscriptionRateEvidence]);
+  [data, completeHistory, reviewedAnnual, reviewedPrices, recurring.subscriptionRateEvidence]);
+  const subscriptionRows = useMemo(() => new Map(subscriptionAgenda?.rows.map((row) => [row.bill.id, row])),
+    [subscriptionAgenda]);
   const verified = focused && completeHistory && recurring.subscriptionSavingsReady ? recurring.verifiedScope : undefined;
   const ambiguousRenewals = useMemo(() => verified && data?.reviewedPaymentMatches
     ? data.events.filter(({ bill, hasAmbiguousDetectedPayments, reviewedPaymentMatch, status }) =>
@@ -475,8 +477,12 @@ export default function Bills() {
         (savingsTarget.acceptedOffer && latestSavingsBill.plan.currency !== savingsTarget.acceptedOffer.currency)) return undefined;
     const { id, plan, nextTrackedDue, payments } = latestSavingsBill;
     const events = data.events.filter(({ bill }) => bill.id === id);
+    const reviewed = subscriptionRows.get(id);
+    const comparableRate = !savingsTarget.acceptedOffer && reviewed?.bill.plan?.updated_at === plan.updated_at &&
+      recurring.currentSubscriptionRates?.some((rate) => rate.bill_id === id && rate.comparable);
     return {
       plan, nextTrackedDue, latestPayment: payments[0],
+      reviewedRatePayment: comparableRate ? reviewed?.reviewedRatePayment : undefined,
       marks: data.occurrenceMarks.filter(({ bill_id }) => bill_id === id),
       calendarReady: !plan.account_id || completeHistory,
       paymentDates: {
@@ -484,7 +490,7 @@ export default function Bills() {
         uncertain: new Set(events.filter(({ status, hasPossibleMatch }) => status === 'expected' && hasPossibleMatch).map(({ nominalDate }) => nominalDate)),
       },
     };
-  }, [completeHistory, data, latestSavingsBill, recurring.savingsCheck.data, savingsTarget]);
+  }, [completeHistory, data, latestSavingsBill, recurring.currentSubscriptionRates, recurring.savingsCheck.data, savingsTarget, subscriptionRows]);
   const savingsIssue = recurring.savingsCheck.isError || recurring.savingsCheck.isPaused || recurring.isError || recurring.historyError ? 'retry'
     : recurring.savingsCheck.isFetching || recurring.savingsCheck.isPending || !historyChecked ? 'checking'
       : !savingsBill ? 'changed' : undefined;
@@ -1641,8 +1647,8 @@ export default function Bills() {
       void change({ change: 'amount', plan: bill.plan, amountCents: amount }, 'Future due dates use the latest amount.');
     },
     priceReviewFor: (bill) => {
-      const candidate = completeHistory ? subscriptionPriceChange(bill) : undefined;
-      return candidate && !reviewedPrices?.has(candidate.key) ? candidate : undefined;
+      const row = subscriptionRows.get(bill.id);
+      return row && !row.priceReviewed && row.bill.plan?.updated_at === bill.plan?.updated_at ? row.priceChange : undefined;
     },
     onShowSubscription: (bill) => {
       setRequestedSubscription({ id: bill.id, scope: reviewScope });
@@ -1994,7 +2000,8 @@ export default function Bills() {
                     onTrackSubscription: (bill) => openDialog(estimateDialog(bill, 'subscription')),
                   } : undefined}
                   onExplore={() => { setGroup('tracked'); setMode('manage'); }}
-                  rateReviews={ratesByBill} canTrackRate={(bill) => !!privateRatePlan(bill.id)} onReviewRate={openSubscriptionRate}
+                  rateReviews={ratesByBill} canTrackRate={(bill) => !!recurring.currentSubscriptionRates && !!privateRatePlan(bill.id)}
+                  onReviewRate={openSubscriptionRate}
                   onEdit={actions.onEdit}
                   onComparePrices={actions.onComparePrices}
                   onOpenPayment={(id) => { if (focused && isCurrentSession()) actions.onOpenTransaction(id); }}

@@ -752,7 +752,8 @@ export function SubscriptionReview({
                             {priceChange.possible ? 'Possible charge' : 'Latest matched charge'} of {formatMoney(proposed.amountCents, { currency: bill.currency })}
                             {' on '}{formatFullDate(proposed.date)}. Scheduled payment {formatMoney(bill.estimatedAmountCents, { currency: bill.currency })}.
                           </Text>
-                          {!overlap && perChargeChange !== 0 && Number.isSafeInteger(perChargeChange) ? (
+                          {!overlap && !reasons.includes('check-rate') && !reasons.includes('rate-mismatch') &&
+                            perChargeChange !== 0 && Number.isSafeInteger(perChargeChange) ? (
                             <Text className={subdued}>
                               {formatMoney(Math.abs(perChargeChange), { currency: bill.currency })} {direction} per charge.
                               {unambiguousUpcoming > 1 && Number.isSafeInteger(projectedChange)

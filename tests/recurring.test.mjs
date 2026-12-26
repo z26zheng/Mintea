@@ -327,7 +327,7 @@ test('tracking a subscription checks current scope and payments before every sav
       updated_at: match.plan_revision, state: 'tracked', currency: 'USD', classification: 'subscription', cadence: 'monthly',
       anchor_date: match.nominal_date, amount_cents: match.amount_cents, source_payment_id: null, evidence_ids: [] }];
     reviewedPaymentMatches = [match];
-    const read = () => hooks.useRecurringBills(false, undefined, false, true, true).subscriptionHistory;
+    const read = () => hooks.useRecurringBills(false, undefined, false, true, 'history').subscriptionHistory;
     displayedHistory = { accounts: [account], bills: [], payments: [], truncated: true, paymentRevisions: new Map() };
     assert.equal(read().months[0].currencies[0].amountCents, 1299n);
     // Recategorizing the payment can remove it from the debit projection.
@@ -356,7 +356,7 @@ test('tracking a subscription checks current scope and payments before every sav
     const rate = { bill_id: plan.id, plan_revision: plan.updated_at, baseline_cents: 1299, confirmed_cents: 949,
       cadence: plan.cadence, currency: plan.currency, first_charge_on: date, comparable: true, current: true,
       evidence_needs_review: false, payment_id: payment.id, payment_date: date, payment_cents: 949, payment_revision: payment.updatedAt };
-    const read = () => hooks.useRecurringBills(false, undefined, false, true, true).subscriptionHistory;
+    const read = () => hooks.useRecurringBills(false, undefined, false, true, 'history').subscriptionHistory;
     plans = [plan];
     reviewedPaymentMatches = [{ bill_id: plan.id, nominal_date: plan.anchor_date, payment_id: 'earlier', payment_date: plan.anchor_date,
       amount_cents: 1299, plan_revision: plan.updated_at, occurrence_revision: null, payment_revision: 'earlier-revision' }];
@@ -371,21 +371,22 @@ test('tracking a subscription checks current scope and payments before every sav
       assert.deepEqual(read().months.map(({ month }) => month), ['2026-11']);
       assert.equal(read().months[0].currencies[0].amountCents, 1299n);
       if (!state.data) {
-        const subscription = hooks.useRecurringBills(false, undefined, false, true, true);
+        const subscription = hooks.useRecurringBills(false, undefined, false, true, 'history');
         assert.equal(subscription.currentSubscriptionRates, undefined);
         assert.equal(subscription.subscriptionRateEvidence, undefined);
       }
     }
     rateQuery = settled;
     assert.equal(read().months[0].currencies[0].amountCents, 949n);
-    const upcoming = hooks.useRecurringBills(true, undefined, false, true, false);
+    const upcoming = hooks.useRecurringBills(true, undefined, false, true, 'rates');
     assert.deepEqual(upcoming.subscriptionRateEvidence.rates, [rate]);
     assert.deepEqual(upcoming.subscriptionRateEvidence.ledger, [payment]);
     assert.equal(upcoming.subscriptionHistory, undefined);
-    assert.equal(hooks.useRecurringBills(false, undefined, false, false, true).subscriptionRateEvidence, undefined);
+    assert.equal(hooks.useRecurringBills(false, undefined, false, false, 'history').subscriptionRateEvidence, undefined);
+    assert.equal(hooks.useRecurringBills(false, undefined, false, true).subscriptionRateEvidence, undefined);
     currentRateSession = false;
     assert.equal(read(), undefined);
-    assert.equal(hooks.useRecurringBills(true, undefined, false, true, false).subscriptionRateEvidence, undefined);
+    assert.equal(hooks.useRecurringBills(true, undefined, false, true, 'rates').subscriptionRateEvidence, undefined);
     currentRateSession = true;
     displayedHistory = initial;
     reviewedPaymentMatches = undefined;

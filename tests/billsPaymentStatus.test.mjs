@@ -499,6 +499,43 @@ test('a lost concierge cancellation save cannot be retried on a different schedu
   assert.equal(writes, 1);
 });
 
+test('all bill views share a reviewed first-charge decision without clearing the calendar occurrence', () => {
+  const account = { id: 'private', name: 'Everyday', owner_user_id: 'reader', household_id: 'home', visibility: 'private', currency: 'USD' };
+  const monthly = { ...plan, classification: 'subscription', cadence: 'monthly', account_id: account.id, user_id: 'reader',
+    household_id: 'home', anchor_date: today, amount_cents: 1200, source_payment_id: null };
+  const payment = { id: 'first', date: today, amountCents: 900, updatedAt: 'debit-revision', accountId: account.id, currency: 'USD' };
+  const tracked = { ...bill, accountId: account.id, plan: monthly, estimatedAmountCents: 1200, nextTrackedDue: today,
+    payments: [], cadence: monthly.cadence, possiblePriceChange: payment };
+  const due = { bill: tracked, date: today, nominalDate: today, status: 'expected', hasPossibleMatch: true,
+    possiblePayments: [payment], amountCents: 1200 };
+  const ui = workspace({ historyStatus: 'ready', bills: [tracked], events: [due] });
+  ui.data.accounts = [account];
+  ui.result.savingsCheck.data = true;
+  ui.result.subscriptionSavingsReady = true;
+  const rate = { bill_id: tracked.id, comparable: true, current: true, plan_revision: monthly.updated_at, baseline_cents: 1200,
+    confirmed_cents: 900, first_charge_on: today, currency: 'USD', cadence: 'monthly', payment_id: payment.id,
+    payment_date: today, payment_revision: payment.updatedAt, payment_cents: 900 };
+  assert.equal(ui.render().find('BillEvents').priceReviewFor(tracked).payment.id, payment.id);
+  ui.result.currentSubscriptionRates = [rate];
+  ui.result.subscriptionRateEvidence = { rates: [rate], accounts: [account], scope: ui.result.verifiedScope, ledger: [payment] };
+  assert.equal(ui.render().find('BillEvents').priceReviewFor(tracked), undefined);
+  ui.render().find('Pressable', 'Manage').onPress();
+  assert.equal(ui.render().find('BillScheduleRows').priceReviewFor(tracked), undefined);
+  ui.render().find('Pressable', 'Subscriptions').onPress();
+  const review = ui.render().find('SubscriptionReview');
+  assert.equal(review.queue.count, 0);
+  assert.equal(review.agenda.upcoming[0], due);
+  review.onComparePrices(tracked);
+  const comparison = () => ui.render().find('BillSavingsDialog').bill;
+  assert.equal(comparison().reviewedRatePayment.id, payment.id);
+  assert.equal(comparison().plan.amount_cents, 1200);
+  rate.comparable = false;
+  assert.equal(comparison().reviewedRatePayment, undefined);
+  rate.comparable = true;
+  ui.result.subscriptionRateEvidence = undefined;
+  assert.equal(comparison().reviewedRatePayment, undefined);
+});
+
 test('a private posted-payment review is available from Upcoming and Manage and never outlives its scope', () => {
   const account = { id: 'debit', name: 'Everyday', owner_user_id: 'reader', household_id: 'home', visibility: 'private', currency: 'USD' };
   const item = { ...bill, accountId: account.id, plan: { ...plan, account_id: account.id, user_id: 'reader', household_id: 'home' } };
