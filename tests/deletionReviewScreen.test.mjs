@@ -42,6 +42,7 @@ function deletionScreen({ resume, initial = preview, platform = 'web', profile =
   const cleanupMarkers = [];
   const deviceRemovals = [];
   const clearedGenerations = [];
+  const finishedDevicePauses = [];
   let unconfirmed;
   const destinations = [];
   const routeOpeners = [];
@@ -58,6 +59,9 @@ function deletionScreen({ resume, initial = preview, platform = 'web', profile =
   let profileReply = () => ({ data: profile, error: null });
   let cleanupMarkerReply = () => Promise.resolve();
   let rememberedCleanup = () => undefined;
+  let prepareDispatch = async () => {};
+  let restorePause = async () => {};
+  let clearPause = async () => {};
   let beforeDeleteCleanup = (verify) => verify();
   let refresh;
   let read;
@@ -113,7 +117,8 @@ function deletionScreen({ resume, initial = preview, platform = 'web', profile =
       onlineManager,
       useQueryClient: () => cache,
       useQuery(options) {
-        const refetch = () => { read = cache.fetchQuery(options).catch(() => {}); return read; };
+        // The screen harness stands in for a mounted query observer.
+        const refetch = () => { read = cache.fetchQuery({ ...options, gcTime: Infinity }).catch(() => {}); return read; };
         refresh = refetch;
         if (options.enabled && !cache.getQueryState(options.queryKey)) refetch();
         const state = cache.getQueryState(options.queryKey);
@@ -149,6 +154,7 @@ function deletionScreen({ resume, initial = preview, platform = 'web', profile =
         deviceRemovals.push(['begin', user, household]);
         return {
           cleared: Promise.resolve().then(() => beforeDeleteCleanup(verify)),
+          prepareDispatch: (verify) => prepareDispatch(verify),
           release: (confirmed) => {
             deviceRemovals.push(['release', confirmed]);
             if (confirmed === 'unconfirmed') unconfirmed = Symbol();
@@ -158,11 +164,14 @@ function deletionScreen({ resume, initial = preview, platform = 'web', profile =
       },
       hasUnconfirmedDeviceRemoval: () => Boolean(unconfirmed),
       getUnconfirmedDeviceRemovalGeneration: () => unconfirmed,
-      clearUnconfirmedDeviceRemoval: (user, generation) => {
-        if (!generation || generation !== unconfirmed) return;
+      clearUnconfirmedDeviceRemoval: async (user, generation, isCurrent) => {
+        if (!generation || generation !== unconfirmed || !isCurrent()) return;
+        await clearPause();
         clearedGenerations.push(user);
         unconfirmed = undefined;
       },
+      finishDevicePlanRemoval: async (user) => { finishedDevicePauses.push(user); },
+      restoreDevicePlanPause: async () => restorePause((flag) => { if (flag && !unconfirmed) unconfirmed = Symbol(); }),
       readDevicePlanCleanup: async (user) => {
         cleanupMarkerReads.push(user);
         return rememberedCleanup();
@@ -205,7 +214,10 @@ function deletionScreen({ resume, initial = preview, platform = 'web', profile =
   }
   return {
     cache, requests, finishes, replies, destinations, routeOpeners, profileReads, cleanupMarkers, cleanupMarkerReads, deviceRemovals,
-    render, clearedGenerations, setPreview(next) { currentPreview = next; },
+    render, clearedGenerations, finishedDevicePauses, setPreview(next) { currentPreview = next; },
+    setPrepareDispatch(next) { prepareDispatch = next; },
+    setRestorePause(next) { restorePause = next; },
+    setClearPause(next) { clearPause = next; },
     replaceGeneration() { unconfirmed = Symbol(); },
     setFocused(next) { focused = next; },
     setDeleteReply(next) { deleteReply = next; },
@@ -820,6 +832,22 @@ test('server confirmation after pre-cleanup finishes without repeating storage r
   ]);
 });
 
+test('confirmed device cleanup clears only the original pause after a reader switch', async () => {
+  const screen = await nativePlanReview();
+  const dispatched = Promise.withResolvers();
+  const response = Promise.withResolvers();
+  screen.setDeleteReply(() => { dispatched.resolve(); return response.promise; });
+  screen.render()('Button', beforeDelete).onPress();
+  await dispatched.promise;
+  screen.replaceStorage();
+  screen.publishReplacement();
+
+  response.resolve({ deleted: true });
+  await screen.mutation();
+  assert.deepEqual(screen.finishedDevicePauses, ['reader']);
+  assert.deepEqual(screen.finishes, []);
+});
+
 test('native deletion offers one destructive choice and a changed choice always clears typed consent', async () => {
   const screen = await nativePlanReview();
   const earlier = screen.render();
@@ -899,6 +927,44 @@ test('only an explicit fresh, verified nonpending status can unblock saving for 
     assert.equal(screen.writes.length, 1);
     if (step === 'confirmed') assert.equal(screen.render()('Button', 'Check deletion status'), undefined);
   }
+});
+
+test('a cold native deletion review restores a pause and surfaces failed durable recovery', async () => {
+  const screen = deletionScreen({ platform: 'android', profile: { id: 'reader', household_id: planHousehold } });
+  screen.setRestorePause(async (publish) => publish(true));
+  screen.render();
+  await screen.read();
+
+  assert.ok(screen.render()('Button', 'Check deletion status'));
+  screen.setClearPause(async () => { throw new Error('Device locked'); });
+  screen.render()('Button', 'Check deletion status').onPress();
+  await screen.read();
+  await new Promise(setImmediate);
+  assert.deepEqual(screen.clearedGenerations, []);
+  assert.ok(screen.render()('Button', 'Check deletion status'));
+  assert.equal(screen.render()('ErrorNotice').message, 'Device plan saving is still paused. Check deletion status again.');
+
+  screen.setClearPause(async () => {});
+  const retry = screen.render()('Button', 'Check deletion status');
+  assert.equal(retry.disabled, false);
+  const previousReads = screen.requests.length;
+  retry.onPress();
+  await screen.read();
+  await new Promise(setImmediate);
+  assert.equal(screen.requests.length, previousReads + 1);
+  assert.deepEqual(screen.clearedGenerations, ['reader']);
+  assert.equal(screen.render()('Button', 'Check deletion status'), undefined);
+  assert.equal(screen.writes.length, 0);
+});
+
+test('a native pause must be saved before sending account deletion', async () => {
+  const screen = await nativePlanReview();
+  screen.setPrepareDispatch(async () => { throw new Error('Could not save the deletion status on this device.'); });
+  screen.render()('Button', beforeDelete).onPress();
+  await screen.mutation();
+  assert.equal(screen.writes.length, 0);
+  assert.deepEqual(screen.deviceRemovals, [['begin', 'reader', planHousehold], ['release', false]]);
+  assert.match(screen.render()('ErrorNotice').message, /Could not save the deletion status/);
 });
 
 test('a signed-out response without consent to remove first does not claim local plans or account were deleted', async () => {
