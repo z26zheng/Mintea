@@ -472,11 +472,11 @@ export function CreditScores({ journal, busy, commit, download, checkLatest, nav
     try {
       const latest = await checkLatest();
       if (!latest) return;
-      if (usesToday && change.action === 'save' && latest.today !== change.input.asOf) {
+      const result = recheckScoreChange(latest, change);
+      if (result.kind === 'ready' && usesToday && change.action === 'save' && latest.today !== change.input.asOf) {
         setRecovery({ kind: 'ready', focusDraft: true });
         return;
       }
-      const result = recheckScoreChange(latest, change);
       if ((result.kind === 'occupied' || result.kind === 'matches') && change.action === 'save' && !change.original) {
         const entry = otherScoreForDate(latest, change.input, null);
         if (entry) {

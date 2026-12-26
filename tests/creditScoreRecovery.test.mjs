@@ -1311,6 +1311,108 @@ test('a score selected with Today just before the first midnight check stays in 
   assert.deepEqual(route.writes, []);
 });
 
+async function enterTodayFollowUp(screen, score) {
+  await screen.press('Pressable', 'Add another score for Experian · FICO Score 8');
+  screen.query('Field', 'Credit score').onChangeText(String(score));
+  const date = screen.query('DateInput', 'Score date');
+  date.onChooseToday(date.today);
+  await screen.press('Button', 'Save score');
+}
+
+test('a lost Today score reply is recognized after midnight without another write', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: Date.parse('2026-12-24T23:59:50Z') });
+  const route = await creditRoute({ platform: 'web', timezone: 'UTC' });
+  t.after(route.close);
+  const saved = { ...original, id: 'saved-follow-up', score: 735, asOf: initial.today };
+  route.reader.write = async () => {
+    route.reader.journal = { ...initial, entries: [...initial.entries, saved] };
+    throw new Error('The score save reply was lost');
+  };
+
+  const form = workspace();
+  Object.assign(form.props, route.scores());
+  await enterTodayFollowUp(form, saved.score);
+  assert.ok(form.query('Button', 'Check latest'));
+  assert.deepEqual(route.writes, [['save_credit_entry', { p_viewer: 'reader', p_bureau: 'Experian', p_model: 'FICO_SCORE_8',
+    p_score: saved.score, p_as_of: saved.asOf, p_id: null, p_revision: null }]]);
+
+  t.mock.timers.tick(11_000);
+  route.reader.journal = { ...route.reader.journal, today: '2026-12-25' };
+  await form.press('Button', 'Check latest');
+  Object.assign(form.props, route.scores());
+  assert.equal(form.query('BudgetDialog', undefined).title, 'Review saved score');
+  assert.ok(form.query('Text', 'You already recorded this score for the selected bureau, model and date.'));
+  assert.ok(form.query('Text', 'Experian · FICO Score 8 · 2026-12-24'));
+  assert.ok(form.query('Text', 'Saved score 735'));
+  assert.equal(form.query('Button', 'Save score'), undefined);
+  await form.press('Button', 'Done');
+  assert.equal(form.query('BudgetDialog', undefined), undefined);
+  assert.deepEqual(route.reads, ['reader', 'reader', 'reader']);
+  assert.equal(route.writes.length, 1);
+});
+
+test('a delayed midnight score check cannot restore a result into another sign-in', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: Date.parse('2026-12-24T23:59:50Z') });
+  const route = await creditRoute({ platform: 'web', timezone: 'UTC' });
+  t.after(route.close);
+  const saved = { ...original, id: 'saved-follow-up', score: 735, asOf: initial.today };
+  route.reader.write = async () => { throw new Error('The score save reply was lost'); };
+  const form = workspace();
+  Object.assign(form.props, route.scores());
+  await enterTodayFollowUp(form, saved.score);
+  t.mock.timers.tick(11_000);
+  const reply = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  route.reader.read = (signal) => { started.resolve(signal); return reply.promise; };
+  const checking = form.press('Button', 'Check latest');
+  const signal = await started.promise;
+
+  const oldScene = route.scene().key;
+  const replacementJournal = { ...initial, today: '2026-12-25' };
+  route.reader.read = undefined;
+  route.reader.journal = replacementJournal;
+  route.reader.scope = {};
+  assert.equal(route.scores(), undefined);
+  assert.notEqual(route.scene().key, oldScene);
+  assert.equal(signal.aborted, true);
+  reply.resolve({ status: 200, error: null, data: { ...replacementJournal, entries: [...initial.entries, saved] } });
+  await checking;
+
+  assert.equal(route.scores().restored, undefined);
+  assert.deepEqual(route.scores().journal, replacementJournal);
+  assert.ok(form.query('Button', 'Check latest'));
+  assert.equal(form.query('Button', 'Done'), undefined);
+  assert.equal(route.writes.length, 1);
+});
+
+test('midnight recovery keeps a conflicting Today entry and a changed original in review', async () => {
+  const conflict = { ...original, id: 'occupied-follow-up', asOf: initial.today, score: 710 };
+  const added = workspace();
+  await enterTodayFollowUp(added, 735);
+  added.fresh.data = { ...initial, today: '2026-12-25', entries: [original, conflict] };
+  await added.press('Button', 'Check latest');
+
+  assert.equal(added.query('BudgetDialog', undefined).title, 'Review saved score');
+  assert.ok(added.query('Text', 'Saved score 710'));
+  assert.ok(added.query('Text', 'Entered score 735'));
+  assert.equal(added.query('Button', 'Save score'), undefined);
+  assert.equal(added.writes.length, 1);
+
+  const edited = workspace();
+  await edited.press('Pressable', 'Edit score 700 on 2026-12-01');
+  edited.query('Field', 'Credit score').onChangeText('735');
+  const date = edited.query('DateInput', 'Score date');
+  date.onChooseToday(date.today);
+  await edited.press('Button', 'Save changes');
+  edited.fresh.data = { ...initial, today: '2026-12-25', entries: [{ ...original, revision: 2, score: 715 }] };
+  await edited.press('Button', 'Check latest');
+  assert.ok(edited.query('Button', 'Keep my score draft'));
+  assert.equal(edited.query('Button', 'Save changes').disabled, true);
+  assert.equal(edited.query('Field', 'Credit score').value, '735');
+  assert.equal(edited.query('DateInput', 'Score date').value, initial.today);
+  assert.equal(edited.writes.length, 1);
+});
+
 test('a historical score saves the selected date when the reporting day rolls over', async (t) => {
   t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: Date.parse('2026-12-24T23:59:50Z') });
   const route = await creditRoute({ timezone: 'UTC' });
