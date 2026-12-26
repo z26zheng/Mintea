@@ -38,6 +38,12 @@ export function readPooledCashDraft(drafts: ForecastCashDrafts['pooled'], curren
   return draft?.accountKey === accountKey ? draft.value : '';
 }
 
+export function pooledForecastCurrencies(preferred: string, accounts: readonly CashAccount[], extraCurrencies: readonly string[], chosen?: string) {
+  const accountCurrencies = [...new Set(accounts.map(({ currency }) => currency))].sort();
+  const selection = chosen ?? (accountCurrencies.includes(preferred) ? preferred : accountCurrencies[0] ?? preferred);
+  return { selection, options: [...new Set([preferred, selection, ...accountCurrencies, ...extraCurrencies])].sort() };
+}
+
 export function forecastScope<T extends CashAccount>(accounts: readonly T[], accountId: string | null, pooledCurrency: string) {
   const account = accounts.find(({ id }) => id === accountId);
   const currency = account?.currency ?? pooledCurrency;
