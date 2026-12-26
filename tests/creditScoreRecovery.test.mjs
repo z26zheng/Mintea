@@ -1803,6 +1803,113 @@ test('historical score rows show changes against the previous dated score in the
   assert.deepEqual(screen.writes, []);
 });
 
+test('saved-score comparisons page through earlier entries and focus the result at large text sizes', async () => {
+  const entries = Array.from({ length: 21 }, (_, index) => ({
+    ...original, id: `entry-${index}`, score: 750 - index, asOf: `2026-12-${String(24 - index).padStart(2, '0')}`,
+  }));
+  const other = { ...original, id: 'other', score: 800, bureau: 'Equifax' };
+  const otherModel = { ...original, id: 'vantage', score: 789, model: 'VANTAGE_SCORE_4_0' };
+  for (const platform of ['web', 'ios', 'android']) {
+    const screen = workspace({ ...initial, entries: [other, otherModel, ...entries] }, {}, platform, 2);
+    assert.equal(screen.query('BudgetDialog', undefined), undefined);
+    assert.ok(screen.query('Text', 'From 749 on 2026-12-23'));
+    await screen.press('Button', 'Compare scores');
+    const firstPage = screen.query('BudgetDialog', undefined);
+    assert.equal(firstPage.title, 'Compare saved scores');
+    assert.equal(firstPage.subtitle, 'Experian · FICO Score 8');
+    const prompt = 'Choose an earlier score.\nLatest saved score 750 on 2026-12-24';
+    assert.equal(firstPage.focusTarget, screen.query('Text', `${prompt}\nPage 1 of 3`).ref);
+    assert.equal(screen.query('Button', 'Newer scores').disabled, true);
+    for (const label of ['750 on 2026-12-24', '800 on 2026-12-01', '789 on 2026-12-01', '730 on 2026-12-04']) {
+      assert.equal(screen.query('Button', `Compare with ${label}`), undefined);
+    }
+
+    await screen.press('Button', 'Older scores');
+    assert.ok(screen.query('Text', `${prompt}\nPage 2 of 3`));
+    assert.notEqual(screen.query('BudgetDialog', undefined).focusKey, firstPage.focusKey);
+    await screen.press('Button', 'Older scores');
+    const lastPage = screen.query('BudgetDialog', undefined);
+    assert.ok(screen.query('Text', `${prompt}\nPage 3 of 3`));
+    assert.equal(screen.query('Button', 'Older scores').disabled, true);
+    await screen.press('Button', 'Compare with 730 on 2026-12-04');
+    const result = screen.query('Text', 'Up 20 points\nEarlier saved score 730 on 2026-12-04\nLatest saved score 750 on 2026-12-24');
+    const dialog = screen.query('BudgetDialog', undefined);
+    assert.equal(dialog.focusTarget, result.ref);
+    assert.notEqual(dialog.focusKey, lastPage.focusKey);
+    assert.equal(result.tabIndex, -1);
+    assert.equal(result['aria-live'], 'polite');
+    assert.equal(result['aria-atomic'], true);
+    assert.equal(result.accessibilityLiveRegion, 'polite');
+    assert.ok(screen.query('Text', 'From 749 on 2026-12-23'));
+    assert.ok(screen.query('Button', 'Show older scores'));
+    await screen.press('Button', 'Choose another score');
+    assert.ok(screen.query('Text', `${prompt}\nPage 3 of 3`));
+    await screen.press('Button', 'Newer scores');
+    assert.ok(screen.query('Text', `${prompt}\nPage 2 of 3`));
+    await screen.press('Button', 'Done');
+    assert.equal(screen.query('BudgetDialog', undefined), undefined);
+    assert.deepEqual(screen.requests, []);
+    assert.deepEqual(screen.writes, []);
+    assert.equal(screen.props.navigation.limit, 8);
+  }
+});
+
+test('comparison follows saved edits and retires a baseline that disappears or becomes the latest score', async () => {
+  const latest = { ...original, id: 'latest', score: 742, asOf: '2026-12-24' };
+  const older = { ...original, id: 'older', score: 730, asOf: '2026-11-11' };
+  for (const invalidate of ['removed', 'became latest']) {
+    const screen = workspace({ ...initial, entries: [original, latest, older] });
+    await screen.press('Button', 'Compare scores');
+    await screen.press('Button', 'Compare with 730 on 2026-11-11');
+    const focusBefore = screen.query('BudgetDialog', undefined).focusKey;
+    const revised = { ...older, revision: 2, score: 745, asOf: '2026-11-12' };
+    screen.props.journal = { ...initial, entries: [original, latest, revised] };
+    assert.ok(screen.query('Text', 'Down 3 points\nEarlier saved score 745 on 2026-11-12\nLatest saved score 742 on 2026-12-24'));
+    assert.equal(screen.query('BudgetDialog', undefined).focusKey, focusBefore);
+    screen.props.journal = { ...initial, entries: [original, revised] };
+    assert.ok(screen.query('Text', 'Down 45 points\nEarlier saved score 745 on 2026-11-12\nLatest saved score 700 on 2026-12-01'));
+
+    const isRemoved = invalidate === 'removed';
+    const nowLatest = { ...revised, revision: 3, asOf: '2026-12-22' };
+    screen.props.journal = { ...initial, entries: isRemoved ? [original] : [original, nowLatest] };
+    const summary = screen.query('Text', `That score is no longer an earlier entry in this history.\nLatest saved score ${isRemoved ? '700 on 2026-12-01' : '745 on 2026-12-22'}`);
+    const dialog = screen.query('BudgetDialog', undefined);
+    assert.equal(dialog.focusTarget, summary.ref);
+    assert.notEqual(dialog.focusKey, focusBefore);
+    assert.equal(Boolean(screen.query('Button', 'Choose another score')), !isRemoved);
+    screen.props.journal = { ...initial, entries: [original, latest, revised] };
+    assert.ok(screen.query('Text', 'That score is no longer an earlier entry in this history.\nLatest saved score 742 on 2026-12-24'));
+    assert.equal(screen.query('Text', 'Down 3 points\nEarlier saved score 745 on 2026-11-12\nLatest saved score 742 on 2026-12-24'), undefined);
+  }
+});
+
+test('only one saved history can be compared and changing bureau or reader closes its comparison', async () => {
+  const older = { ...original, id: 'older', asOf: '2026-11-01' };
+  const other = { ...original, id: 'other', bureau: 'Equifax', asOf: '2026-11-15' };
+  const comparison = 'No change\nEarlier saved score 700 on 2026-11-01\nLatest saved score 700 on 2026-12-01';
+  assert.equal(workspace().query('Button', 'Compare scores'), undefined);
+  for (const change of ['bureau', 'reader']) {
+    const screen = workspace({ ...initial, entries: [original, older, other] }, {
+      refreshNeeded: { pending: false, retry() {} }, rememberDraft() { assert.fail('A comparison has no saved draft'); },
+    });
+    await screen.press('Button', 'Compare scores');
+    assert.ok(screen.query('Text', 'Showing your last checked scores.'));
+    await screen.press('Button', 'Compare with 700 on 2026-11-01');
+    assert.ok(screen.query('Text', comparison));
+    if (change === 'bureau') {
+      screen.query('CreditOptions', 'Score history by bureau and model').change('Equifax/FICO_SCORE_8');
+      assert.equal(screen.query('Button', 'Compare scores'), undefined);
+      screen.query('CreditOptions', 'Score history by bureau and model').change('Experian/FICO_SCORE_8');
+    } else {
+      screen.props.journal = { ...screen.props.journal, userId: 'another-reader' };
+      assert.equal(screen.query('Text', comparison), undefined);
+      screen.props.journal = { ...screen.props.journal, userId: initial.userId };
+    }
+    assert.equal(screen.query('BudgetDialog', undefined), undefined);
+    assert.equal(screen.query('Text', comparison), undefined);
+  }
+});
+
 test('showing older scores focuses the first newly visible comparison, including on the last page', async () => {
   const entries = Array.from({ length: 21 }, (_, index) => ({
     ...original, id: `entry-${index}`, score: 750 - index, asOf: `2026-12-${String(24 - index).padStart(2, '0')}`,

@@ -15,7 +15,8 @@ import { Button, Card, DecorativeIcon, Field } from '../ui';
 import { CreditOptions, CreditRefreshNotice, detail, emphasis, ReportIllustration, ring, ScoreLine, Section, type CreditRefresh } from './CreditParts';
 import type { CreditManualDraft, ScoreFields } from './creditDraft';
 
-type Dialog = { action: 'edit'; original: ScoreEntry | null; fields?: ScoreFields } | { action: 'remove'; original: ScoreEntry } | { action: 'export' };
+type Dialog = { action: 'edit'; original: ScoreEntry | null; fields?: ScoreFields } | { action: 'remove'; original: ScoreEntry }
+  | { action: 'export' } | { action: 'compare'; reader: string; historyKey: string };
 type ScoreRecovery = ScoreRecheck
   | { kind: 'check'; change: ScoreChange; error: string }
   | { kind: 'duplicate'; entry: ScoreEntry; input: ScoreInput; refreshed?: boolean }
@@ -153,6 +154,63 @@ function scoreChangeLabel(delta: number) {
   return `${delta > 0 ? 'Up' : 'Down'} ${points} ${points === 1 ? 'point' : 'points'}`;
 }
 
+const comparisonPageSize = 8;
+
+function ScoreComparison({ history, refreshNeeded, close }: { history: History; refreshNeeded: CreditRefresh | null; close: () => void }) {
+  const [page, setPage] = useState(0);
+  const [step, setStep] = useState<{ kind: 'choose' | 'unavailable' } | { kind: 'result'; earlierId: string }>({ kind: 'choose' });
+  const focus = useRef<Text>(null);
+  const latest = history.latest;
+  const earlierRows = history.rows.slice(1);
+  const earlier = step.kind === 'result' ? earlierRows.find(({ id }) => id === step.earlierId) : undefined;
+  const unavailable = step.kind === 'unavailable' || (step.kind === 'result' && !earlier);
+  const pages = Math.max(1, Math.ceil(earlierRows.length / comparisonPageSize));
+  const pageIndex = Math.min(page, pages - 1);
+  const start = pageIndex * comparisonPageSize;
+  const latestLabel = `Latest saved score ${datedScore(latest)}`;
+  let summary: string;
+  if (earlier) {
+    summary = `${scoreChangeLabel(latest.score - earlier.score)}\nEarlier saved score ${datedScore(earlier)}\n${latestLabel}`;
+  } else if (unavailable) {
+    summary = `That score is no longer an earlier entry in this history.\n${latestLabel}`;
+  } else if (earlierRows.length) {
+    summary = `Choose an earlier score.\n${latestLabel}${pages > 1 ? `\nPage ${pageIndex + 1} of ${pages}` : ''}`;
+  } else {
+    summary = `Add another score from this bureau and model to compare.\n${latestLabel}`;
+  }
+
+  useLayoutEffect(() => {
+    if (step.kind === 'result' && !earlier) setStep({ kind: 'unavailable' });
+    if (page !== pageIndex) setPage(pageIndex);
+  }, [step, earlier, page, pageIndex]);
+
+  return (
+    <BudgetDialog title="Compare saved scores" subtitle={`${latest.bureau} · ${creditModels[latest.model]}`} close={close}
+      focusKey={earlier ? 'result' : unavailable ? 'unavailable' : `choose:${pageIndex}`} focusTarget={focus}
+      footer={<Button label="Done" variant="ghost" onPress={close} />}>
+      {refreshNeeded ? <Text className={detail}>Showing your last checked scores.</Text> : null}
+      <Text ref={focus} tabIndex={-1} accessibilityLiveRegion="polite" aria-live="polite" aria-atomic={true}
+        className={`rounded-sm text-base leading-6 text-ink-900 dark:text-ink-50 ${ring}`}>{summary}</Text>
+      {step.kind === 'choose' && earlierRows.length > 0 ? (
+        <View className="gap-2">
+          {earlierRows.slice(start, start + comparisonPageSize).map((row) => (
+            <Button key={row.id} label={datedScore(row)} accessibilityLabel={`Compare with ${datedScore(row)}`} variant="secondary"
+              onPress={() => setStep({ kind: 'result', earlierId: row.id })} />
+          ))}
+          {pages > 1 ? (
+            <View className="flex-row flex-wrap items-center justify-between gap-2">
+              <Button label="Newer scores" variant="ghost" disabled={pageIndex === 0} onPress={() => setPage(pageIndex - 1)} />
+              <Button label="Older scores" variant="ghost" disabled={pageIndex + 1 === pages} onPress={() => setPage(pageIndex + 1)} />
+            </View>
+          ) : null}
+        </View>
+      ) : earlierRows.length > 0 ? (
+        <Button label="Choose another score" variant="secondary" onPress={() => setStep({ kind: 'choose' })} />
+      ) : null}
+    </BudgetDialog>
+  );
+}
+
 const scoreHelp = { pathname: '/help', params: { topic: 'credit-score' } } as const;
 
 export function CreditScoreHelp({ target }: { target: RefObject<View | null> }) {
@@ -255,6 +313,7 @@ export function CreditScores({ journal, busy, commit, download, checkLatest, nav
   const [error, setError] = useState('');
   const [recovery, setRecovery] = useState<ScoreRecovery | null>(null);
   const heading = useRef<Text>(null);
+  const compareTrigger = useRef<View>(null);
   const recoveryText = useRef<Text>(null);
   const working = useRef(false);
   const duplicateMatches = recovery?.kind === 'duplicate' && recovery.entry.score === recovery.input.score;
@@ -263,6 +322,12 @@ export function CreditScores({ journal, busy, commit, download, checkLatest, nav
   const finished = recovery?.kind === 'matches' || recovery?.kind === 'missing' || duplicateMatches;
   const blocked = finished || recovery?.kind === 'check' || recovery?.kind === 'changed' || recovery?.kind === 'duplicate';
   const actionsPaused = busy || !!refreshNeeded;
+  const comparing = dialog?.action === 'compare';
+  const comparisonHistory = comparing && dialog.reader === journal.userId && dialog.historyKey === history?.key ? history : undefined;
+  const comparisonCurrent = !!comparisonHistory;
+  useLayoutEffect(() => {
+    if (comparing && !comparisonCurrent) setDialog(null);
+  }, [comparing, comparisonCurrent]);
   const open = (value: Dialog | null) => { rememberDraft?.(null); setDialog(value); setError(''); setRecovery(null); };
   const close = () => { if (!busy) open(null); };
   const apply = async (change: ScoreChange | null) => {
@@ -318,7 +383,7 @@ export function CreditScores({ journal, busy, commit, download, checkLatest, nav
   }
 
   function review(entry: ScoreEntry) {
-    if (!dialog || dialog.action === 'export' || dialog.original?.id !== entry.id || recovery?.kind !== 'changed' || busy) return;
+    if ((dialog?.action !== 'edit' && dialog?.action !== 'remove') || dialog.original?.id !== entry.id || recovery?.kind !== 'changed' || busy) return;
     setDialog({ ...dialog, original: entry });
     setRecovery({ kind: 'ready' });
   }
@@ -363,7 +428,11 @@ export function CreditScores({ journal, busy, commit, download, checkLatest, nav
         <Card className="gap-3 p-4 sm:p-5">
           <View className="flex-row flex-wrap items-center justify-between gap-2">
             <Text accessibilityRole="header" aria-level={2} ref={heading} tabIndex={-1} className="text-lg font-semibold tracking-tight text-ink-900 dark:text-ink-50">Your scores</Text>
-            <Button label="Export" variant="ghost" accessibilityLabel="Export private credit history" disabled={actionsPaused} onPress={() => open({ action: 'export' })} />
+            <View className="min-w-0 max-w-full flex-row flex-wrap gap-1">
+              {history.prior ? <Button ref={compareTrigger} label="Compare scores" variant="secondary" disabled={busy}
+                onPress={() => setDialog({ action: 'compare', reader: journal.userId, historyKey: history.key })} /> : null}
+              <Button label="Export" variant="ghost" accessibilityLabel="Export private credit history" disabled={actionsPaused} onPress={() => open({ action: 'export' })} />
+            </View>
           </View>
           {history.rows.slice(0, limit).map((row, index) => {
             const label = datedScore(row);
@@ -406,7 +475,13 @@ export function CreditScores({ journal, busy, commit, download, checkLatest, nav
           {Object.keys(journal.reviewed).length ? <Button label="Export review dates" variant="secondary" disabled={actionsPaused} onPress={() => open({ action: 'export' })} /> : null}
         </Card>
       )}
-      {dialog ? <DialogFocusReturn fallback={heading} /> : null}
+      {comparisonHistory ? (
+        <>
+          <DialogFocusReturn fallback={compareTrigger} section={heading} />
+          <ScoreComparison history={comparisonHistory} refreshNeeded={refreshNeeded} close={() => setDialog(null)} />
+        </>
+      ) : null}
+      {dialog && !comparing ? <DialogFocusReturn fallback={heading} /> : null}
       {dialog?.action === 'edit' ? (
         <ScoreForm journal={journal} original={dialog.original} initial={dialog.fields} busy={busy} close={close} today={refreshNeeded ? undefined : journal.today}
           change={(fields) => rememberDraft?.({ kind: 'score', fields, original: dialog.original && {
@@ -415,7 +490,7 @@ export function CreditScores({ journal, busy, commit, download, checkLatest, nav
           recovery={recoveryNotice} recoveryText={recoveryText} recoveryKind={recovery?.kind} focusKey={recoveryFocusKey}
           focusDraft={recovery?.kind === 'ready' && 'focusDraft' in recovery} blocked={blocked || !!refreshNeeded} finished={finished}
           save={input => void apply({ action: 'save', input, original: dialog.original })} />
-      ) : dialog ? (
+      ) : dialog && dialog.action !== 'compare' ? (
         <BudgetDialog title={dialog.action === 'remove' ? finished ? 'Score removal status' : 'Remove this score?' : 'Export a private copy?'} close={close} busy={busy}
           focusKey={recovery?.kind} focusTarget={recovery ? recoveryText : undefined}>
           {!finished ? <Text className={detail}>{dialog.action === 'remove'
