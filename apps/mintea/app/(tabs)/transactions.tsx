@@ -567,8 +567,6 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
   // transactions. Removed accounts alone are not proof of an empty household.
   const canImport = !accountActivity && (Boolean(entryAccounts?.eligible.length) ||
     Boolean(setup && (setup !== 'empty' || accounts.data?.length === 0)));
-  const importAvailable = useRef(false);
-  importAvailable.current = canImport && !entryBlocked;
   const addLabel = setup ? 'Add manual account' : 'Add transaction';
   const filteredAccount = accountActivity?.id ?? (state.accounts.length === 1 ? state.accounts[0] : undefined);
   const filteredAccountId = entryAccounts?.eligible.find(({ id }) => id === filteredAccount)?.id;
@@ -720,17 +718,9 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
     else searchField.current?.blur();
   }
 
-  function openEntry(action: 'add' | 'import', opener: unknown) {
-    if (entryBlocked || !entryAccessIsCurrent() || (action === 'import' && !canImport)) return;
+  function openAddEntry(opener: unknown) {
+    if (entryBlocked || !entryAccessIsCurrent()) return;
     const fallback = () => heading.current;
-    if (action === 'import') {
-      // The compact menu is transient. Return to its visible trigger, even
-      // if the underlying screen is frozen during the modal transition.
-      if (compactEntryActions) setEntryActionsOpen(false);
-      openModal('/import', compactEntryActions ? entryActionsTrigger.current : opener,
-        () => entryActionsTrigger.current ?? (importAvailable.current ? importTrigger.current : null) ?? heading.current);
-      return;
-    }
     if (!activityScope || (accountActivity && !filteredAccountId)) return;
     const activityReturn = globalThis.crypto?.randomUUID?.() ?? `entry-${Date.now()}-${Math.random().toString(36).slice(2)}`;
     if (setup) {
@@ -1430,6 +1420,26 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
     [summarizeResults, transactions]);
   const resultsIncomplete = page.hasNextPage || page.isFetchNextPageError;
   const loadingLedger = (linkPending || waitsForCalendar || page.isPending) && !calendarFailed && !offline && !invalidLink;
+  const showEmptyImport = compactEntryActions && canImport && !entryBlocked && !hasResultContext &&
+    !searchPending && !savedAssociation && !selectionMode && !transactions.length && !!queryResult &&
+    !offline && !loadingLedger && page.isSuccess && !page.isError && !page.isFetching && !page.isPlaceholderData &&
+    !unverifiedCache && !resultsIncomplete;
+  const importPlacement = showEmptyImport ? 'empty' : compactEntryActions ? 'menu' : 'header';
+  const availableImport = useRef<typeof importPlacement | null>(null);
+  availableImport.current = focused && canImport && !entryBlocked ? importPlacement : null;
+
+  function openImport(opener: unknown) {
+    if (entryBlocked || !canImport || availableImport.current !== importPlacement || !sceneConnected.current ||
+        !isCurrentSession() || !entryAccessIsCurrent() ||
+        (showEmptyImport && latestSearchInput.current.trim() !== search)) return;
+    if (compactEntryActions) setEntryActionsOpen(false);
+    // The menu closes when its control opens the modal. Keep its trigger as
+    // the opener and use the current layout to recover from reflow on return.
+    openModal('/import', importPlacement === 'menu' ? entryActionsTrigger.current : opener,
+      () => (availableImport.current && availableImport.current !== 'menu' ? importTrigger.current : null) ??
+        entryActionsTrigger.current ?? heading.current);
+  }
+
   const updatingLedger = !offline && !invalidLink && (loadingLedger || searchPending ||
     (page.isFetching && !page.isFetchingNextPage));
   const keepSummarySpace = updatingLedger && (searchPending || hasResultContext) && summaryHeight > 0;
@@ -1723,7 +1733,7 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
     </Pressable>
   );
   const entryAddAction = !accountActivity || filteredAccountId ? (
-    <Pressable key="add" onPress={(event) => openEntry('add', event.currentTarget)}
+    <Pressable key="add" onPress={(event) => openAddEntry(event.currentTarget)}
       accessibilityRole="button" accessibilityLabel={addLabel}
       disabled={entryBlocked} accessibilityState={{ disabled: entryBlocked }}
       className={`min-h-11 min-w-11 max-w-full flex-row items-center justify-center gap-1 rounded-xl bg-[#0A4937] hover:bg-mint-800 disabled:opacity-60 ${FOCUS} ${compactEntryActions || phoneToolbar
@@ -1751,9 +1761,12 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
   const importAction = !accountActivity && (canImport || entryBlocked) ? (
     <Pressable ref={importTrigger} accessibilityRole="button" accessibilityLabel="Import transactions"
       disabled={entryBlocked} accessibilityState={{ disabled: entryBlocked }}
-      onPress={(event) => openEntry('import', event.currentTarget)} className={entryControl}>
-      {compactEntryActions || showEntryLabels ? <Ionicons name="cloud-upload-outline" size={18} color={colors.textMuted} accessible={false} aria-hidden /> : null}
-      <Text className="min-w-0 shrink text-sm font-semibold text-ink-800 dark:text-ink-100">
+      onPress={(event) => openImport(event.currentTarget)} className={showEmptyImport
+        ? `min-h-11 min-w-11 max-w-full flex-row items-center justify-center gap-2 rounded-xl border border-mint-300 bg-mint-50 px-3 py-2 hover:bg-mint-100 active:bg-mint-200 dark:border-mint-800 dark:bg-mint-950 dark:hover:bg-mint-900 dark:active:bg-mint-800 ${phoneMinimumTarget} ${compactTarget} ${FOCUS}`
+        : entryControl}>
+      {(compactEntryActions || showEntryLabels) && (!showEmptyImport || !narrowText) ? <Ionicons name="cloud-upload-outline"
+        size={18} color={showEmptyImport ? colors.accent : colors.textMuted} accessible={false} aria-hidden /> : null}
+      <Text className="min-w-0 shrink text-center text-sm font-semibold text-ink-800 dark:text-ink-100 web:[overflow-wrap:anywhere]">
         {compactEntryActions || showEntryLabels ? 'Import transactions' : 'Import'}
       </Text>
     </Pressable>
@@ -1792,7 +1805,7 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
           <View nativeID="activity-entry-tools" accessibilityLabel="Activity actions" role="group" {...inlineEscape(closeEntryActions)}
             className="mx-4 mb-2 flex-row flex-wrap gap-1.5 rounded-2xl border border-ink-200 bg-ink-100/60 p-1.5 dark:border-ink-800 dark:bg-ink-900 web:!mx-[16px]">
             {refreshAction}
-            {importAction}
+            {showEmptyImport ? null : importAction}
             {!selectionMode ? selectionAction : null}
           </View>
         ) : null}
@@ -2293,12 +2306,13 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
                 </Text>
               )) : (
                 <View className={clearInLedger ? 'items-center gap-1 px-4 py-2'
-                  : filteredEmpty ? 'items-center gap-1 px-4 py-5 sm:py-8' : 'items-center gap-2 p-6 pt-12'}>
+                  : filteredEmpty ? 'items-center gap-1 px-4 py-5 sm:py-8'
+                    : showEmptyImport ? 'items-center gap-2 px-3 py-5' : 'items-center gap-2 p-6 pt-12'}>
                   {filteredEmpty ? null : <View className="h-11 w-11 items-center justify-center rounded-xl bg-mint-100 dark:bg-mint-950">
                     <Ionicons aria-hidden accessible={false} name={state.scope === 'assigned' ? 'person-circle-outline'
                       : state.scope === 'review' ? 'checkmark-done' : state.scope === 'hidden' ? 'eye-off-outline' : 'receipt-outline'} size={21} color={colors.accent} />
                   </View>}
-                  <Text accessibilityRole="header" aria-level={2} className="text-center text-lg font-semibold text-ink-900 dark:text-ink-50">
+                  <Text accessibilityRole="header" aria-level={2} className="max-w-full text-center text-lg font-semibold text-ink-900 dark:text-ink-50 web:[overflow-wrap:anywhere]">
                     {narrowed || search ? 'No matching transactions'
                       : state.scope === 'assigned' ? 'No reviews assigned to you'
                       : state.scope === 'review' ? 'Nothing to review'
@@ -2307,7 +2321,7 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
                   {clearInLedger ? (
                     <BulkButton label="Clear filters" disabled={false} onPress={() => removeRefinement(clearFilters)} {...keepSearchFocus} />
                   ) : (
-                    <Text className="max-w-72 text-center text-sm leading-5 text-ink-600 dark:text-ink-400">
+                    <Text className="w-full max-w-72 text-center text-sm leading-5 text-ink-600 dark:text-ink-400 web:[overflow-wrap:anywhere]">
                       {staleFilters.length ? 'Some selected filters are unavailable.'
                         : narrowed && search ? 'Try a different search or clear the filters.'
                         : narrowed ? 'Change a filter or choose Clear filters.'
@@ -2316,11 +2330,19 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
                         : state.scope === 'review' ? 'New transactions marked for review will appear here.'
                           : state.scope === 'hidden' ? 'Transactions you hide will appear here and can be restored.'
                             : accountActivity ? (filteredAccountId ? 'Add a transaction to this account.' : null)
-                            : setup === 'empty' && canImport ? 'Add a cash, checking or card account here or create one while importing a CSV.'
+                            : setup === 'empty' && canImport ? 'Add a cash, checking or card account here, or create one during import.'
                               : setup ? ACTIVITY_SETUP_HELP[setup]
                               : entryBlocked ? null : canImport ? 'Import a statement or add a transaction by hand.' : 'Connect an account or add a transaction by hand.'}
                     </Text>
                   )}
+                  {showEmptyImport ? (
+                    <>
+                      <Text className="max-w-full text-center text-xs text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere]">
+                        CSV, OFX, QFX, QBO and CAMT.053
+                      </Text>
+                      {importAction}
+                    </>
+                  ) : null}
                   {state.scope !== 'activity' || search || staleFilters.length ? (
                     <View className="flex-row flex-wrap justify-center gap-2">
                       {state.scope !== 'activity' ? <BulkButton label="View Activity" disabled={false} onPress={() => {

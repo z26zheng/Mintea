@@ -57,6 +57,11 @@ function renderedText(node) {
   return node?.props ? renderedText(node.props.children) : '';
 }
 
+function emptyLedgerImport(screen) {
+  return [...elements(screen.list()?.props.ListEmptyComponent)]
+    .find(({ props }) => props.accessibilityLabel === 'Import transactions');
+}
+
 function activityScreen({ locale, params = {}, fontScale = 1, online = true, wide = true, width = 390, height = 768,
   effects = false, platform = 'web', motionAllowed = true, document, consumeActivitySearch,
   accountActivity,
@@ -865,7 +870,6 @@ test('Transactions offers a named import path and keeps Add one click away on de
     ['ios', 320, 2, 'Import transactions'], ['android', 360, 2, 'Import transactions'],
   ]) {
     const screen = activityScreen({ platform, width, fontScale, wide: width >= 768 });
-    screen.page.data.pages[0].transactions = [];
     screen.render();
     screen.measure(width);
     screen.render();
@@ -879,7 +883,6 @@ test('Transactions offers a named import path and keeps Add one click away on de
     const importAction = screen.action('Import transactions');
     const addAction = screen.action('Add transaction');
     const refreshAction = screen.action('Refresh transactions');
-    assert.match(renderedText(screen.list().props.ListEmptyComponent), /Import a statement or add a transaction by hand\./);
     assert.equal(importAction.props.accessibilityRole, 'button');
     assert.equal(renderedText(importAction), label);
     assert.match(importAction.props.className, /min-h-11 min-w-11/);
@@ -918,6 +921,160 @@ test('Transactions offers a named import path and keeps Add one click away on de
     }
     assert.deepEqual(screen.filters(), filters);
   }
+});
+
+test('a narrow empty Activity gives statement import one visible entry across text sizes', () => {
+  for (const [platform, width, fontScale] of [['web', 375, 1], ['ios', 390, 2], ['android', 320, 2]]) {
+    const screen = activityScreen({ platform, width, fontScale, wide: false });
+    screen.page.data.pages[0].transactions = [];
+    screen.render();
+    const empty = screen.list().props.ListEmptyComponent;
+    assert.match(renderedText(empty), /No transactions yet.*Import a statement or add a transaction by hand\..*CSV, OFX, QFX, QBO and CAMT\.053/);
+    const button = emptyLedgerImport(screen);
+    assert.equal(button.props.accessibilityRole, 'button');
+    assert.equal(button.props.disabled, false);
+    assert.equal(renderedText(button), 'Import transactions');
+    assert.match(button.props.className, /min-h-11 min-w-11 max-w-full.*dark:bg-mint-950.*ios:min-h-\[44px\].*android:min-h-\[48px\].*web:!min-h-\[44px\].*focus-visible:ring-2/);
+    assert.equal(screen.action('Import transactions'), undefined);
+    const opener = {};
+    const filters = screen.filters();
+    screen.revealActivityActions();
+    assert.ok(screen.action('Refresh transactions'));
+    assert.equal(screen.action('Import transactions'), undefined);
+    emptyLedgerImport(screen).props.onPress({ currentTarget: opener });
+    screen.render();
+    assert.deepEqual(screen.opened, ['/import']);
+    assert.equal(screen.openDetails[0].opener, opener);
+    assert.deepEqual(screen.filters(), filters);
+    assert.equal(screen.action('Activity actions').props['aria-expanded'], false);
+  }
+
+  const web = activityScreen({ width: 376, wide: false });
+  web.page.data.pages[0].transactions = [];
+  web.render();
+  assert.ok(web.action('Import transactions'));
+  assert.equal(emptyLedgerImport(web), undefined);
+  web.measure(375);
+  web.render();
+  assert.ok(emptyLedgerImport(web));
+  assert.equal(web.action('Import transactions'), undefined);
+  web.measure(480);
+  web.find(({ props }) => props.testID === 'activity-text-scale').props.onLayout({ nativeEvent: { layout: { width: 32 } } });
+  web.render();
+  assert.ok(emptyLedgerImport(web));
+  assert.equal(web.action('Import transactions'), undefined);
+});
+
+test('Activity only promotes import for a verified empty household ledger', () => {
+  const cases = [
+    ['account filter', { params: { accountId } }],
+    ['invalid link', { params: { accountId: 'invalid' } }],
+    ['review', { params: { review: '1' } }],
+    ['hidden', { params: { visibility: 'hidden' } }],
+    ['one account', { accountActivity: { id: accountId } }, (screen) => {
+      screen.profile.isFetchedAfterMount = true;
+      screen.accountCatalog.isFetchedAfterMount = true;
+    }],
+    ['offline', { online: false }],
+    ['verifying access', { access: { status: 'checking', revision: 1 } }],
+    ['unverified page', {}, (screen) => Object.assign(screen.page, { isStale: true, isFetchedAfterMount: false })],
+    ['page placeholder', {}, (screen) => { screen.page.isPlaceholderData = true; }],
+    ['page refresh', {}, (screen) => { screen.page.isFetching = true; }],
+    ['failed page', {}, (screen) => Object.assign(screen.page, { isSuccess: false, isError: true })],
+    ['more pages', {}, (screen) => { screen.page.hasNextPage = true; }],
+    ['accounts refresh', {}, (screen) => { screen.accountCatalog.isFetching = true; }],
+    ['previous household', {}, (screen) => { screen.accountCatalog.data[0].household_id = 'previous'; }],
+    ['removed accounts', {}, (screen) => { screen.accountCatalog.data[0].deleted_at = day; }],
+  ];
+  for (const [label, options, configure] of cases) {
+    const screen = activityScreen({ width: 320, wide: false, ...options });
+    screen.page.data.pages[0].transactions = [];
+    configure?.(screen);
+    screen.render();
+    if (label === 'one account') assert.ok(screen.list());
+    assert.equal(emptyLedgerImport(screen), undefined, label);
+  }
+
+  const search = activityScreen({ width: 320, wide: false });
+  search.page.data.pages[0].transactions = [];
+  search.render();
+  assert.ok(emptyLedgerImport(search));
+  const field = search.action('Search transactions');
+  field.props.onChangeText('Cove Coffee');
+  search.render();
+  assert.equal(emptyLedgerImport(search), undefined);
+  field.props.onSubmitEditing({ nativeEvent: { text: 'Cove Coffee' } });
+  search.render();
+  assert.match(renderedText(search.list().props.ListEmptyComponent), /No matching transactions/);
+  assert.equal(emptyLedgerImport(search), undefined);
+  search.revealActivityActions();
+  assert.equal(search.action('Import transactions').props.disabled, false);
+});
+
+test('the empty ledger import rejects an obsolete press', () => {
+  for (const change of [
+    (screen) => screen.revokeSession(),
+    (screen) => screen.setAccess({ revision: 1 }),
+    (screen) => screen.setAccess({ status: 'checking' }),
+    (screen) => screen.setOnline(false),
+    (screen) => screen.suspend(),
+    (screen) => screen.action('Search transactions').props.onChangeText('New search'),
+    (screen) => { screen.changeSession(); screen.render(); },
+    (screen) => { screen.page.data.pages[0].transactions = [transaction]; screen.render(); },
+    (screen) => { screen.accountCatalog.isPaused = true; screen.render(); },
+  ]) {
+    const screen = activityScreen({ width: 320, wide: false });
+    screen.page.data.pages[0].transactions = [];
+    screen.render();
+    const button = emptyLedgerImport(screen);
+    change(screen);
+    button.props.onPress({ currentTarget: {} });
+    assert.deepEqual(screen.opened, []);
+  }
+});
+
+test('closing import from an empty Activity restores focus through the current layout', () => {
+  class Control {
+    ownerDocument = document;
+    isConnected = true;
+    closest() { return null; }
+    getClientRects() { return [{}]; }
+    focus() { document.activeElement = this; }
+    scrollIntoView() {}
+  }
+  const document = { visibilityState: 'visible', body: {}, querySelectorAll: () => [],
+    defaultView: { HTMLElement: Control, getComputedStyle: () => ({ visibility: 'visible' }) } };
+  const screen = activityScreen({ width: 320, wide: false, document });
+  screen.page.data.pages[0].transactions = [];
+  screen.render();
+  const button = emptyLedgerImport(screen);
+  const opener = new Control();
+  button.props.ref.current = opener;
+  const menu = new Control();
+  const menuRef = screen.action('Activity actions').props.ref;
+  menuRef.current = menu;
+  button.props.onPress({ currentTarget: opener });
+  const [returnFocus] = screen.openDetails;
+  assert.equal(modalRouteFocus.focusReturnedControl(returnFocus, document), 'focused');
+  assert.equal(document.activeElement, opener);
+
+  // A saved statement makes the ledger nonempty and its old opener disappears.
+  screen.page.data.pages[0].transactions = [transaction];
+  screen.render();
+  opener.isConnected = false;
+  document.activeElement = document.body;
+  assert.equal(modalRouteFocus.focusReturnedControl(returnFocus, document), 'focused');
+  assert.equal(document.activeElement, menu);
+
+  screen.measure(390);
+  screen.render();
+  menu.isConnected = false;
+  menuRef.current = null;
+  const headerImport = new Control();
+  screen.action('Import transactions').props.ref.current = headerImport;
+  document.activeElement = document.body;
+  assert.equal(modalRouteFocus.focusReturnedControl(returnFocus, document), 'focused');
+  assert.equal(document.activeElement, headerImport);
 });
 
 test('Transactions refreshes the current saved search from its header or a native pull', () => {
@@ -1023,17 +1180,21 @@ test('Transactions refresh does not reuse a stale search, an offline result or a
 test('a first statement can open on every platform before an eligible ledger exists', () => {
   for (const platform of ['web', 'ios', 'android']) {
     const screen = activityScreen({ platform, width: 320, wide: false, fontScale: 2 });
+    screen.page.data.pages[0].transactions = [];
     const [bank] = screen.accountCatalog.data;
     for (const rows of [[], [{ ...bank, type: 'real_estate' }], [{ ...bank, currency: 'JPY' }], [{ ...bank, is_hidden: true }]]) {
       screen.accountCatalog.data = rows;
       screen.profile.isFetching = false;
       screen.render();
-      screen.revealActivityActions();
-      screen.action('Import transactions').props.onPress({ currentTarget: {} });
+      const button = emptyLedgerImport(screen);
+      assert.match(renderedText(screen.list().props.ListEmptyComponent), /CSV, OFX, QFX, QBO and CAMT\.053/);
+      if (!rows.length) assert.match(renderedText(screen.list().props.ListEmptyComponent), /create one during import/);
+      button.props.onPress({ currentTarget: {} });
       assert.equal(screen.opened.at(-1), '/import');
       assert.ok(screen.action('Add manual account'));
       screen.profile.isFetching = true;
       screen.render();
+      assert.equal(emptyLedgerImport(screen), undefined);
       screen.revealActivityActions();
       assert.equal(screen.action('Import transactions').props.disabled, true);
       assert.match(screen.entryStatus(), /Checking accounts/);
