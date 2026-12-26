@@ -350,7 +350,7 @@ and who can see the account before importing. A CSV with a pending or
 currency warning above a recognizable header requires a fresh export.
 [Statement import](roadmap/P8-connectivity.md#review-a-bank-statement)
 
-The release contains 265 migrations plus three earlier records on a Family
+The release contains 266 migrations plus three earlier records on a Family
 preview installation. A local encrypted restore and upgrade reached 267
 records from 22. The previous PostgreSQL 17.12 rehearsal reached 262 records. It preserved balances, transactions, property
 details, household membership and Family history. The earlier 258-migration

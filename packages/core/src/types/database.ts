@@ -1448,6 +1448,10 @@ export type Database = {
         Args: Record<string, never>;
         Returns: Json;
       };
+      assisted_bill_staff_published: {
+        Args: { p_case_id: string; p_revision: number; p_request_id: string; p_action: string; p_result: Json };
+        Returns: boolean;
+      };
       assisted_bill_staff_case: {
         Args: { p_case_id: string; p_revision: number; p_request_id: string; p_action: string; p_result?: Json };
         Returns: string;

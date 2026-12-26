@@ -47,6 +47,9 @@ const savingsQueueRelease = '20261226011000';
 const savingsQueueMigration = 'supabase/migrations/20261226011000_page_sandbox_savings_recovery_queue.sql';
 const savingsQueueRpc = 'public.automated_savings_review_queue_page(uuid,text)';
 const chargeReadRelease = '20261226083000';
+const publicationRelease = '20261226102500';
+const publicationMigration = 'supabase/migrations/20261226102500_check_assisted_bill_publication.sql';
+const publicationRead = 'public.assisted_bill_staff_published(uuid,integer,uuid,text,jsonb)';
 const savingsAttentionRelease = '20261226101000';
 const savingsAttentionMigration = 'supabase/migrations/20261226101000_automated_savings_attention.sql';
 const savingsReadRpc = 'public.read_automated_savings(uuid,uuid,date,uuid)';
@@ -181,7 +184,7 @@ const activityTimestamp = 'public.activity_recorded_at(public.transactions)';
 const activityPurchase = 'public.activity_purchase_id(public.transactions)';
 
 test('web promotion verifies the exact schema and all client endpoints without sending a user session', async () => {
-  assert.equal(release, savingsAttentionRelease);
+  assert.equal(release, publicationRelease);
   const observed = [];
   const request = async (url, options) => {
     assert.equal(options.redirect, 'error');
@@ -366,6 +369,7 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
       assert.ok(args.at(-1).includes(chargeReadRpc));
       assert.ok(args.at(-1).includes(chargeRequestRpc));
       assert.ok(args.at(-1).includes(savingsReadRpc));
+      assert.ok(args.at(-1).includes(publicationRead));
       assert.ok(args.at(-1).includes(finalChargeReceipt));
       assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${lateCardRelease}'`));
       assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${walletPaymentRelease}'`));
@@ -375,11 +379,11 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
       assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${environmentMergeRelease}'`));
       assert.ok(args.at(-1).includes(environmentReader));
       assert.ok(args.at(-1).includes(mergeEnvironmentPreview));
-      for (const marker of [playbookRelease, returnChecksRelease, recentMatchRelease, plannedUndoRelease, chargeReadRelease, savingsAttentionRelease]) {
+      for (const marker of [playbookRelease, returnChecksRelease, recentMatchRelease, plannedUndoRelease, chargeReadRelease, savingsAttentionRelease, publicationRelease]) {
         assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${marker}'`));
       }
       assert.ok(args.at(-1).includes('bill_concierge.revise_provider_scope()'));
-      return stdout([{ contract: fail === 'incomplete' ? '20261221047000' : fail === 'previous-contract' ? chargeReadRelease : release,
+      return stdout([{ contract: fail === 'incomplete' ? '20261221047000' : fail === 'previous-contract' ? savingsAttentionRelease : release,
         released: fail !== 'held', bill_guard: fail !== 'missing-bill-guard', deletion_guard: fail !== 'missing-deletion-guard',
         capture_guard: fail !== 'missing-capture-guard',
         csv_guard: fail === 'missing-csv-result' ? undefined : fail !== 'missing-csv-guard',
@@ -865,7 +869,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         // New RPCs keep the prior contract until their release step confirms
         // the complete set and required permissions.
-        const expected = step >= chargeReadRelease ? chargeReadRelease
+        const expected = step >= savingsAttentionRelease ? savingsAttentionRelease
+          : step >= chargeReadRelease ? chargeReadRelease
           : step >= plannedUndoRelease ? plannedUndoRelease
           : step >= recentMatchRelease ? recentMatchRelease
           : step >= returnChecksRelease ? returnChecksRelease
@@ -1007,6 +1012,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           [plannedUndoRelease, chargeReadMigration, recentMatchRelease],
 
           [chargeReadRelease, savingsAttentionMigration, plannedUndoRelease],
+          [savingsAttentionRelease, publicationMigration, chargeReadRelease],
         ];
         const upgrade = upgrades.find(([current]) => current === step);
         if (upgrade) {
@@ -1019,9 +1025,9 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           assert.equal(previous.transaction_move_check_guard, step >= versionedMovePatch);
           assert.equal(previous.statement_import_guard, step >= walletPaymentRelease);
           assert.equal(previous.final_bill_charge_guard, step >= chargeReadRelease);
-          assert.equal(previous.savings_attention_guard, false);
+          assert.equal(previous.savings_attention_guard, step >= savingsAttentionRelease);
           assert.equal(previous.private_bill_payment_guard, step >= renewalRelease);
-          assert.equal(previous.service_consent_guard, step >= playbookRelease);
+          assert.equal(previous.service_consent_guard, false);
           assert.equal(previous.savings_goal_scope_guard, step >= recentMatchRelease);
           assert.equal(previous.private_goal_correction_guard, step >= plannedUndoRelease);
           assert.equal(previous.savings_recovery_queue_guard, step >= savingsQueueRelease);
@@ -2336,6 +2342,14 @@ $$;
       "delete from supabase_migrations.schema_migrations where version = '20261225171000'",
       `delete from supabase_migrations.schema_migrations where version = '${confirmationRelease}'`,
       `delete from supabase_migrations.schema_migrations where version = '${playbookRelease}'`,
+      `delete from supabase_migrations.schema_migrations where version = '${publicationRelease}'`,
+      `revoke execute on function ${publicationRead} from authenticated`,
+      `grant execute on function ${publicationRead} to service_role`,
+      `grant execute on function ${publicationRead} to anon`,
+      `alter function ${publicationRead} volatile`,
+      `alter function ${publicationRead} security invoker`,
+      readFileSync(publicationMigration, 'utf8').split('revoke all')[0]
+        .replace('create function', 'create or replace function').replace('e.actor_id = actor', 'true'),
       'alter table bill_concierge.providers disable trigger bill_concierge_revise_provider_scope',
       'grant update(playbook_review_through) on bill_concierge.providers to authenticated',
       'grant execute on function bill_concierge.approve_provider_playbook(text,jsonb,date,date) to service_role',

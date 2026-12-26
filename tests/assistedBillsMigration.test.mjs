@@ -35,6 +35,8 @@ const history = (db, user, cursor = null) => call(db, user, 'assisted_bill_histo
 const queue = (db, actor = outsider) => call(db, actor, 'assisted_bill_staff_queue()');
 const staff = (db, { id, revision }, action, result = null, key = randomUUID(), actor = outsider) =>
   call(db, actor, 'assisted_bill_staff_case($1,$2,$3,$4,$5)', [id, revision, key, action, result ? JSON.stringify(result) : null]);
+const publication = (db, actor, { id, revision, request, action, result }) =>
+  call(db, actor, 'assisted_bill_staff_published($1,$2,$3,$4,$5)', [id, revision, request, action, JSON.stringify(result)]);
 const resolve = (db, { id, revision }, action, date = null, key = randomUUID(), actor = owner) =>
   call(db, actor, 'assisted_bill_resolve($1,$2,$3,$4,$5)', [id, revision, key, action, date]);
 const resolveLocal = (db, { id, revision }, action, date, zone, key = randomUUID(), actor = owner) =>
@@ -139,6 +141,73 @@ test('intake is disabled until staffed, consent binds to the plan and provider, 
   assert.equal(tracked.cancellation_effective_date, null);
 }));
 
+test('only the publishing staff member can confirm an exact, still-authorized result after losing the assignment', () => scenario(async (db) => {
+  await registerProvider(db);
+  await db.exec('update bill_concierge.settings set enabled = true');
+  const session = await startShift(db);
+  const bill = await plan(db);
+  const [provider] = await options(db, owner, bill, 'cancel');
+  const id = await submit(db, owner, bill, 'cancel', provider);
+  await staff(db, (await queue(db)).queue[0], 'claim');
+  const [assignment] = (await queue(db)).assigned;
+  const { revision } = assignment;
+  const request = randomUUID();
+  const action = 'cancellation_steps';
+  const result = { next_step: 'contact_support' };
+  const check = (changes = {}, actor = outsider) => publication(db, actor, {
+    id, revision, request, action, result, ...changes,
+  });
+
+  assert.equal(await check(), false);
+  // Lose the write response. A new queue read no longer includes this request.
+  await staff(db, assignment, action, result, request);
+  assert.deepEqual((await queue(db)).assigned, []);
+  const before = await rows(db, 'select * from bill_concierge.events where case_id = $1 order by revision', [id]);
+  assert.equal(await check(), true);
+  for (const changes of [
+    { id: randomUUID() }, { request: randomUUID() }, { revision: revision - 1 },
+    { revision: revision + 1 }, { revision: 2147483647 }, { action: 'unavailable' },
+    { action: 'claim' }, { result: { next_step: 'cancel_online' } }, { result: null },
+  ]) assert.equal(await check(changes), false);
+  assert.deepEqual(await rows(db, 'select * from bill_concierge.events where case_id = $1 order by revision', [id]), before);
+
+  await assert.rejects(check({}, owner), { code: '42501' });
+  await startShift(db, member);
+  assert.equal(await check({}, member), false);
+  await authorizeDesk(db, outsider, { fresh: true });
+  await assert.rejects(check(), { code: '55000' });
+  await useDeskSession(db, session);
+  await db.exec('update bill_concierge.settings set enabled = false');
+  await assert.rejects(check(), { code: '55000' });
+  await db.exec('update bill_concierge.settings set enabled = true');
+  await db.query('update bill_concierge.staff set enabled = false where user_id = $1', [outsider]);
+  await assert.rejects(check(), { code: '42501' });
+  await db.query('update bill_concierge.staff set enabled = true where user_id = $1', [outsider]);
+  assert.equal(await check(), true);
+
+  // A permission change removes even the one-bit confirmation.
+  await db.query('update recurring_bill_plans set amount_cents = amount_cents + 1 where id = $1', [bill.id]);
+  assert.equal(await check(), false);
+}));
+
+test('a limitation receipt ends with the approved playbook', () => scenario(async (db) => {
+  await registerProvider(db);
+  await db.exec('update bill_concierge.settings set enabled = true');
+  await startShift(db);
+  const bill = await plan(db);
+  const [provider] = await options(db, owner, bill, 'cancel');
+  const id = await submit(db, owner, bill, 'cancel', provider);
+  await staff(db, (await queue(db)).queue[0], 'claim');
+  const [assignment] = (await queue(db)).assigned;
+  const key = randomUUID();
+  const result = { reason: 'owner_required' };
+  await staff(db, assignment, 'unavailable', result, key);
+  const receipt = { id, revision: assignment.revision, request: key, action: 'unavailable', result };
+  assert.equal(await publication(db, outsider, receipt), true);
+  await db.query('update bill_concierge.providers set enabled = false where id = $1', [providerId]);
+  assert.equal(await publication(db, outsider, receipt), false);
+}));
+
 test('quotes require contact on the current assignment and a bounded all-in price', () => scenario(async (db) => {
   await registerProvider(db);
   await db.exec('update bill_concierge.settings set enabled = true');
@@ -182,10 +251,14 @@ test('quotes require contact on the current assignment and a bounded all-in pric
   assert.deepEqual(ready.result, { ...quote, type: 'quote' });
   assert.equal(ready.baseline_monthly_cents, 5000);
   assert.equal(ready.status, 'ready');
+  const published = { id, revision: contactedAgain.revision, request: publish, action: 'quote', result: quote };
+  assert.equal(await publication(db, outsider, published), true);
+  assert.equal(await publication(db, outsider, { ...published, result: { ...quote, monthly_cents: 3200 } }), false);
   await assert.rejects(resolve(db, ready, 'confirmed_offer', '2000-01-01'), { code: '22023' });
   const withdrawal = randomUUID();
   await resolve(db, ready, 'withdrawn', null, withdrawal);
   assert.equal(await resolve(db, ready, 'withdrawn', null, withdrawal), id);
+  assert.equal(await publication(db, outsider, published), false);
   await assert.rejects(resolve(db, ready, 'confirmed_offer', dates.today), { code: '40001' });
   assert.equal((await history(db, owner))[0].authorized, false);
   assert.equal((await rows(db, 'select amount_cents from recurring_bill_plans where id=$1', [bill.id]))[0].amount_cents, 5000);

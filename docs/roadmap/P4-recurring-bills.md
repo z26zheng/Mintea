@@ -520,6 +520,9 @@ An interrupted submission can be checked and retried under the same
 request ID. Changing an unavailable provider requires a fresh review and
 permission. Staff record provider contact on the current assignment before
 sharing a quote. An expired assignment or offer blocks publication.
+If a reply is lost and the assignment is gone, the desk can check an exact
+publication without resending the result. The check returns a confirmation
+only to the on-duty author while the owner’s permission is still valid.
 [Assisted bills](../ASSISTED_BILLS.md)
 
 ## Planned

@@ -242,6 +242,16 @@ If a shift or case update may have reached the server, check the fresh
 queue. **Check desk status** reads the queue without repeating the action.
 Confirm which sign-in holds the shift before starting another one.
 
+A published offer, limitation or cancellation guide leaves your assignments.
+If the reply is lost, Mintea checks the original publication against the
+current result. **Check publication** repeats only this read. A connection
+error keeps the check available while your verified session is active.
+The desk never restores a draft once its assignment has changed.
+Only the exact publication under current permission confirms success.
+If the owner closed the request, staff access ended or the authorization
+changed, leave the result unconfirmed. Avoid calling the provider again
+based on a missing reply.
+
 **Retry same action** appears only while the same case revision is still
 eligible. Review the provider, action and any offer terms first. A retry
 uses the original request ID and details. **Continue without retrying**
@@ -259,6 +269,7 @@ Use the signed-in Supabase client from a session with a current `aal2` JWT and m
 | `assisted_bill_staff_prepare_contact(p_case_id uuid, p_revision integer, p_reference text)` | Rechecks the current assigned concierge, active shift, exact case revision, scope, lease and reference. Returns a contact review bound to the earliest scope deadline or five minutes. |
 | `assisted_bill_staff_shift(p_on_duty boolean)` | Starts or renews a shift from the current verified session. Only that session can end the active shift. Returns the UTC shift end, or null when off duty. A stale attempt to end another session’s active shift returns `40001`. |
 | `assisted_bill_staff_queue()` | Returns `{available_until, intake_enabled, queue, assigned}`. Off-shift or paused desk sessions have empty case lists. |
+| `assisted_bill_staff_published(p_case_id uuid, p_revision integer, p_request_id uuid, p_action text, p_result jsonb)` | Returns only whether this on-duty operator published the exact result on the reviewed assignment. The case must still be ready under current consent. |
 | `assisted_bill_staff_case(p_case_id uuid, p_revision integer, p_request_id uuid, p_action text, p_result jsonb default null)` | Makes a revision-checked transition and returns the case ID. Reuse the request ID and exact arguments after an uncertain response. Refresh the desk after stale, reassigned, or revoked responses. |
 
 Case rows expose case ID, revision, kind, provider public name/market/channel/URL, the separate handoff reference, currency, queue status, creation and expiry timestamps, assignment expiry, and whether the current assignee has recorded provider contact on this assignment. The queue may contain a case in `working` state if its prior assignment can be reclaimed. Earlier contact records stay in owner history. Case records are projected explicitly. Owner names, ledger and account identifiers, schedule names, personal contact information, and the owner’s comparison baseline are outside the desk response.

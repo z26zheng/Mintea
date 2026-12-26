@@ -27,6 +27,11 @@ export type DeskAction =
   | { action: 'unavailable'; result: { reason: UnavailableReason } }
   | { action: 'cancellation_steps'; result: { next_step: HandoffStep } }
   | { action: 'quote'; result: Omit<AssistedBillQuote, 'type'> };
+type DeskPublication = Extract<DeskAction, { action: 'quote' | 'cancellation_steps' | 'unavailable' }>;
+
+export function isDeskPublication(command: DeskAction): command is DeskPublication {
+  return command.action === 'quote' || command.action === 'cancellation_steps' || command.action === 'unavailable';
+}
 
 export const handoffSteps: Record<AssistedBillProvider['channel'], { key: HandoffStep; label: string }> = {
   online: { key: 'cancel_online', label: 'Cancel in the provider’s billing portal' },
@@ -117,12 +122,27 @@ export async function prepareBillDeskContact(client: MinteaClient, item: DeskCas
   return data as ContactCheck;
 }
 
-export async function updateBillDeskCase(client: MinteaClient, item: Pick<DeskCase, 'id' | 'revision'>,
-  requestId: string, command: DeskAction, signal: AbortSignal) {
-  const { data, error } = await client.rpc('assisted_bill_staff_case', {
+function deskCaseArgs(item: Pick<DeskCase, 'id' | 'revision'>, requestId: string, command: DeskAction) {
+  return {
     p_case_id: item.id, p_revision: item.revision, p_request_id: requestId, p_action: command.action,
     p_result: command.result ?? null,
-  }).abortSignal(signal);
+  };
+}
+
+export async function updateBillDeskCase(client: MinteaClient, item: Pick<DeskCase, 'id' | 'revision'>,
+  requestId: string, command: DeskAction, signal: AbortSignal) {
+  const { data, error } = await client.rpc('assisted_bill_staff_case', deskCaseArgs(item, requestId, command)).abortSignal(signal);
   if (error) throw deskActionFailure(error.code);
   if (data !== item.id) throw new Error(deskError());
+}
+
+export async function readBillDeskPublication(client: MinteaClient, item: Pick<DeskCase, 'id' | 'revision'>,
+  requestId: string, command: DeskPublication, signal: AbortSignal) {
+  const { data, error, status } = await client.rpc('assisted_bill_staff_published', deskCaseArgs(item, requestId, command)).abortSignal(signal);
+  if (error && (error.code === '42501' || status === 401 || status === 403)) {
+    throw new DeskActionRejected('42501', 'Staff access requires a verified authenticator session.');
+  }
+  if (error?.code === '55000') throw new DeskActionRejected('55000', deskError('55000'));
+  if (error || typeof data !== 'boolean') throw new Error('Could not check whether the result was published. Check again.');
+  return data;
 }
