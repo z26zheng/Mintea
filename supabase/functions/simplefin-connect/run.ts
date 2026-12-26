@@ -12,7 +12,7 @@ export type Operation = { action: 'status' | 'begin' } |
   { action: 'stage'; connectionId: string; calendar: string; accounts: (PostingReview | null)[] };
 
 type PostingReview = { currency: string; source_digest: string; postings: {
-  posting_digest: string; date: string; amount_cents: number; description: string;
+  posting_digest: string; posted: number; date: string; amount_cents: number; description: string;
 }[] };
 type RecordValue = Record<string, unknown>;
 export type Store = (operation: Operation) => Promise<RecordValue>;
@@ -116,11 +116,11 @@ async function stage(data: SimplefinSnapshot, signal?: AbortSignal) {
     }
     const source = await reference([connectionId, id]);
     const postings: PostingReview['postings'] = [];
-    // Keep only derived references and the facts already visible in this preview.
+    // Stage the provider timestamp separately from the date shown in the preview.
     for (let offset = 0; offset < transactions.length; offset += 128) {
       if (signal?.aborted) changed();
-      const batch = await Promise.all(transactions.slice(offset, offset + 128).map(async ({ id, date, amountCents, description }) =>
-        ({ posting_digest: await reference([source, id]), date, amount_cents: amountCents, description })));
+      const batch = await Promise.all(transactions.slice(offset, offset + 128).map(async ({ id, posted, date, amountCents, description }) =>
+        ({ posting_digest: await reference([source, id]), posted, date, amount_cents: amountCents, description })));
       postings.push(...batch);
     }
     accounts.push({ currency, source_digest: source, postings });

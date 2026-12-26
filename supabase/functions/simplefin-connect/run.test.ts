@@ -218,6 +218,40 @@ Deno.test('Bridge stages stable private identities and rejects an unbound previe
   await rejects(() => execute(scope, read, store, key, { fetch, now }), 409);
 });
 
+Deno.test('Bridge stages the same provider posting time in each reporting zone and returns only the local date', async () => {
+  const key = await requestKey();
+  const envelope = await seal(key, scope, connectionId, grant);
+  const posted = Date.parse('2026-11-05T01:15:00Z') / 1000;
+  const fetch = () => Promise.resolve(Response.json({ errlist: [], accounts: [{
+    id: 'private-account', conn_id: 'private-connection', currency: 'USD', name: 'Fictional checking',
+    'balance-date': +now / 1000, balance: '50.00', transactions: [
+      { id: 'private-posting', posted, amount: '-4.00', description: 'Fictional bakery' },
+    ],
+  }] }));
+  for (const [calendar, date] of [['America/Los_Angeles', '2026-11-04'], ['UTC', '2026-11-05']]) {
+    const reviewId = crypto.randomUUID();
+    const staged: Extract<Operation, { action: 'stage' }>[] = [];
+    const store: Store = (operation) => {
+      if (operation.action === 'read') return Promise.resolve({ envelope, calendar });
+      if (operation.action !== 'stage') throw new Error('Unexpected operation');
+      staged.push(operation);
+      return Promise.resolve({ eligible: true, connectionId, refreshAfter, reviewIds: [reviewId] });
+    };
+
+    const result = await execute(scope, read, store, key, { fetch, now });
+    check(staged.length === 1 && staged[0].calendar === calendar);
+    const account = staged[0].accounts[0];
+    check(account && account.postings.length === 1);
+    check(account.postings[0].posted === posted && account.postings[0].date === date);
+    check('snapshot' in result && result.snapshot.accounts[0].reviewId === reviewId);
+    check(JSON.stringify(result.snapshot.accounts[0].transactions) === JSON.stringify([
+      { date, amountCents: -400, description: 'Fictional bakery' },
+    ]));
+    const publicData = JSON.stringify(result);
+    check(!publicData.includes(String(posted)) && !/private-|posting_digest|source_digest/.test(publicData));
+  }
+});
+
 Deno.test('A forgotten connection or expired session suppresses an in-flight preview', async () => {
   const key = await requestKey();
   const envelope = await seal(key, scope, connectionId, grant);
