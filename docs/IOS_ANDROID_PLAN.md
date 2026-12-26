@@ -757,8 +757,9 @@ when changing SDK dependencies.
    257 migrations through `20261226013500`. All 61 API scenarios
    and 29 ledger checks passed with synthetic data. A separate merge
    check confirmed that the older connection reader still worked and a
-   mixed Sandbox and Production pair could not be merged. Verify 261 migrations
-   or 264 records on the [Family preview upgrade](RELEASE.md#family-preview-history).
+   mixed Sandbox and Production pair could not be merged. Verify the
+   [current contract and migration counts](RELEASE.md) against the
+   installation, including the [Family preview history](RELEASE.md#family-preview-history).
    Recheck the release environment, including receipt
    retries after a lost reply or confirmed removal.
    Verify the authorization cutover, row access,
