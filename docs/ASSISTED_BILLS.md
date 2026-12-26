@@ -160,6 +160,65 @@ After signing in with MFA, open **Settings → Tools → Service desk** and star
 
 Update `settings.enabled` to pause intake and desk work. Existing owners can always read and close their requests while signed in. Deactivate a provider to cancel operator access to that provider’s cases. Changing its public support channel or market also invalidates prior provider scope. Removing a staff member from the allowlist blocks their desk reads and writes.
 
+### Operator readiness review
+
+An authorized database maintainer can run an aggregate snapshot through an
+existing local PostgreSQL Unix socket. Use an existing maintainer connection
+authorized to inspect the private concierge schema and its scope checks. The
+report fails if row-level security would filter its results. Keep the report
+in the private operations workspace. The script opens a read-only
+transaction, skips credential files, and prints only counts, the service
+switch and the UTC snapshot time.
+
+```sh
+node scripts/check-assisted-bills-readiness.mjs \
+  --socket /path/to/private/pg-socket --database mintea --user operator \
+  --playbooks /path/to/approved-provider-scopes.json
+```
+
+The playbook file records the provider scope approved by the maintainer.
+Keep the actual runbook and approval evidence in the private operations
+workspace. Each entry must match the current provider name, market, public
+URL, channel, currencies and supported actions. Both review dates are
+inclusive UTC dates. Omitting the file leaves enabled providers without
+recorded playbook coverage. Here is a fictional entry.
+
+```json
+[
+  {
+    "id": "example-ca",
+    "name": "Example ISP",
+    "market": "Canada",
+    "url": "https://support.example.test/billing",
+    "channel": "support",
+    "currencies": ["CAD"],
+    "cancellation": true,
+    "negotiation": true,
+    "reviewedOn": "2026-12-22",
+    "reviewThrough": "2027-01-22"
+  }
+]
+```
+
+Review the service switch first. On-duty counts require a live verified
+shift. Check the current queue against its 50-request intake limit and the
+counts of work with no eligible staff, assignment capacity or matching
+playbook. Open assignment slots follow the desk’s 12-assignment cap per
+on-duty staff member. Aged requests have been open at least 24 hours.
+Expiring requests have current consent
+ending within 24 hours. Use the existing desk to verify permission before
+working a case. Expired, withdrawn and invalid cases require the applicable
+owner or provider review. Reclaimable assignments require a fresh claim.
+
+Review audit gaps against the case history. A missing submission, a
+revision discrepancy or an owner-ready case without a publication event
+needs investigation before acting on the case. Contact counts show desk
+records on the current assignment. Verify the provider’s evidence
+separately. Record the snapshot, playbook revision and the reviewer’s
+decision in the private operations log, then use the existing verified
+desk and owner workflows for any case action. The readiness command
+neither changes case state nor starts provider contact.
+
 ## Concierge procedure
 
 1. Check the desk in a verified MFA session, start a shift, and claim an available case. Use **Check contact permission** immediately before any provider contact. A fresh scoped check shows the approved provider channel and separate reference as text. Use your organization’s approved contact channel outside the desk. An assignment can expire or be withdrawn while a human is working outside Mintea.

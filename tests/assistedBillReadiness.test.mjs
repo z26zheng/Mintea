@@ -1,0 +1,131 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import test from 'node:test';
+import { assistedBillReadinessSql } from '../scripts/check-assisted-bills-readiness.mjs';
+import { asUser, home, member, outsider, owner, rows, scenario } from './support/household.mjs';
+
+const verifiedProvider = {
+  id: 'fictional-support', name: 'Fictional provider', market: 'Synthetic region',
+  url: 'https://support.example.test/billing', channel: 'support', currencies: ['USD', 'CAD'],
+  cancellation: true, negotiation: true,
+};
+const review = {
+  ...verifiedProvider, reviewedOn: '2020-01-01', reviewThrough: '2099-12-31',
+};
+
+test('playbook input rejects repeated providers, invalid review dates and non-public URLs', () => {
+  for (const playbooks of [
+    [review, review],
+    [{ ...review, reviewedOn: '2026-02-31' }],
+    [{ ...review, url: review.url + '?case=private' }],
+    [{ ...review, caseId: randomUUID() }],
+  ]) assert.throws(() => assistedBillReadinessSql(playbooks), /playbook review is invalid/i);
+});
+
+test('readiness exposes aggregate operational counts while keeping assisted-bills data private', () => scenario(async (db) => {
+  const report = async (playbooks) => {
+    await db.exec('begin read only');
+    try {
+      await db.exec("set local search_path = pg_catalog; set local row_security = off");
+      return (await rows(db, assistedBillReadinessSql(playbooks)))[0].readiness;
+    } finally {
+      await db.exec('rollback');
+    }
+  };
+  const empty = await report();
+  assert.equal(empty.serviceEnabled, false);
+  assert.equal(empty.staff.onDuty, 0);
+  assert.equal(empty.cases.open, 0);
+
+  const validSession = randomUUID();
+  const unverifiedSession = randomUUID();
+  const disabledSession = randomUUID();
+  await db.query("insert into auth.sessions(id,user_id,aal) values ($1,$2,'aal2'),($3,$4,'aal1'),($5,$6,'aal2')",
+    [validSession, owner, unverifiedSession, member, disabledSession, outsider]);
+  await db.query(`
+    insert into bill_concierge.staff(user_id,enabled,available_until,shift_session_id)
+    values ($1,true,now()+interval '2 hours',$2),($3,true,now()+interval '2 hours',$4),
+      ($5,false,now()+interval '2 hours',$6)
+  `, [owner, validSession, member, unverifiedSession, outsider, disabledSession]);
+
+  for (const provider of [
+    { ...verifiedProvider, enabled: true },
+    { ...verifiedProvider, id: 'changed-scope', url: 'https://current.example.test/billing', enabled: true },
+    { ...verifiedProvider, id: 'old-review', enabled: true },
+    { ...verifiedProvider, id: 'no-work', cancellation: false, negotiation: false, enabled: true },
+    { ...verifiedProvider, id: 'disabled-provider', enabled: false },
+  ]) {
+    await db.query(`
+      insert into bill_concierge.providers(id,name,market,url,channel,currencies,cancellation,negotiation,enabled)
+      values ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+    `, Object.values(provider));
+  }
+
+  async function seedCase({ user = owner, status = 'queued', provider = verifiedProvider.id, age = 1, remaining = 72,
+      outdatedScope = false, submit = true, assignee = null, contacted = false, revision = 1 } = {}) {
+    const id = randomUUID();
+    const [plan] = await rows(db, `
+      insert into recurring_bill_plans(household_id,user_id,name,amount_cents,currency,cadence,anchor_date,classification)
+      values ($1,$2,$3,5000,'CAD','monthly','2026-12-22','subscription')
+      returning id,updated_at::text as revision
+    `, [home, user, `Synthetic sensitive schedule ${id}`]);
+    await db.query(`
+      insert into bill_concierge.cases(id,user_id,household_id,bill_id,reviewed_bill_id,bill_revision,membership_token,
+        provider_id,provider,kind,currency,consent_version,created_at,expires_at,status,assigned_to,assigned_until,revision)
+      select $1,$2,$3,$4,$4,$5,member.membership_token,p.id,
+        bill_concierge.provider_view(p) || case when $6 then '{"channel":"online"}'::jsonb else '{}'::jsonb end,
+        'cancel','CAD',1,now()-($7*interval '1 hour'),now()+($8*interval '1 hour'),$9,$10,
+        case when $10::uuid is not null then now()+interval '1 hour' end,$11
+      from household_members member cross join bill_concierge.providers p
+      where member.user_id=$2 and member.household_id=$3 and p.id=$12
+    `, [id, user, home, plan.id, plan.revision, outdatedScope, age, remaining, status, assignee, revision, provider]);
+    if (submit) await db.query(`insert into bill_concierge.events(case_id,revision,actor_id,request_id,action)
+      values ($1,1,$2,$1,'submitted')`, [id, user]);
+    if (contacted) await db.query(`insert into bill_concierge.events(case_id,revision,actor_id,request_id,action)
+      values ($1,2,$2,$3,'claim'),($1,3,$2,$4,'provider_contacted')`, [id, assignee, randomUUID(), randomUUID()]);
+    return id;
+  }
+
+  const aged = await seedCase({ age: 30, remaining: 4 });
+  await seedCase({ user: member, status: 'working', assignee: owner, contacted: true, revision: 3 });
+  await seedCase({ outdatedScope: true, submit: false });
+  await seedCase({ age: 40, remaining: -1 });
+  await seedCase({ status: 'withdrawn' });
+  await seedCase({ user: member, status: 'ready', revision: 2 });
+  await seedCase({ user: member, provider: 'changed-scope' });
+  await seedCase({ status: 'working', assignee: member });
+
+  const playbooks = [review, { ...review, id: 'changed-scope' },
+    { ...review, id: 'old-review', reviewThrough: '2020-01-02' }, { ...review, id: 'unknown-provider' }];
+  const paused = await report(playbooks);
+  assert.equal(paused.serviceEnabled, false);
+  await db.exec('update bill_concierge.settings set enabled=true');
+  const active = await report(playbooks);
+  assert.equal(active.serviceEnabled, true);
+  assert.deepEqual(active.staff, { roster: 3, enabled: 2, onDuty: 1, openAssignmentSlots: 11 });
+  assert.deepEqual(active.providers, {
+    configured: 5, enabled: 4, enabledWithoutSupportedWork: 1, covered: 1,
+    coveredCancellation: 1, coveredNegotiation: 1, missingPlaybook: 1,
+    changedScope: 1, outOfDatePlaybook: 1, unmatchedPlaybooks: 1,
+  });
+  assert.deepEqual(active.cases, {
+    open: 7, agedOpen: 2, readyForOwner: 1, withdrawn: 1, expiredOpen: 1, invalidUnexpired: 1,
+    expiringCurrent: 1, currentDeskWork: 4, queueAtIntakeLimit: false, agedCurrentDeskWork: 1,
+    currentDeskWorkWithoutStaff: 2, unassignedCurrentWorkWithoutCapacity: 2,
+    currentDeskWorkWithoutPlaybook: 1, reclaimableCurrentAssignments: 1,
+  });
+  assert.deepEqual(active.audit, {
+    openCasesWithoutSubmission: 1, openCasesWithRevisionMismatch: 2,
+    readyCasesWithoutPublication: 1, currentAssignmentsWithContact: 1, currentAssignmentsWithoutContact: 0,
+  });
+  assert.deepEqual(paused.cases, active.cases);
+  const output = JSON.stringify(active);
+  for (const value of [aged, owner, member, outsider, home, validSession, verifiedProvider.id, verifiedProvider.name,
+    verifiedProvider.url, 'Synthetic sensitive schedule', 'reference', 'user_id', 'case_id', 'provider_id']) {
+    assert.ok(!output.includes(value), 'Report must not expose individual identifiers or case details.');
+  }
+  const sql = assistedBillReadinessSql(playbooks);
+  await asUser(db, owner, () => assert.rejects(rows(db, sql), { code: '42501' }));
+  await db.exec('set role service_role');
+  try { await assert.rejects(rows(db, sql), { code: '42501' }); } finally { await db.exec('reset role'); }
+}));
