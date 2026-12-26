@@ -499,6 +499,11 @@ also records the destination’s visibility. A receipt check requires the same
 session and membership, a currently accessible destination and unchanged
 visibility. The [replay and preview checks](../../supabase/migrations/20261226145500_reverify_simplefin_after_lock.sql)
 verify the original session again after waiting for the destination lock.
+When you approve a new import, the [ledger check](../../supabase/migrations/20261226160000_serialize_simplefin_ledger_review.sql)
+also waits for edits to the destination’s existing transactions. A changed
+amount or date can turn an apparently new purchase into a possible match.
+Mintea asks you to review that match before importing. Switching readers,
+households, sessions or Import screens clears the pending receipt check.
 
 Choose **Forget SimpleFIN connection**, then **Forget connection**, to remove
 Mintea’s saved credential and server preview references. This is available to
@@ -883,9 +888,12 @@ of access to an approved Mintea tenant.
 The [MX Integration check](../MX_INTEGRATION.md) verifies an exact
 institution against its catalog detail and reports available products,
 OAuth support and operational status. An unnamed entry cannot confirm a
-match. Verify individual account types and coverage separately before
-recommending a route. The Integration catalog can omit institutions
-that appear in production.
+match. A separate [fictional member check](../MX_INTEGRATION.md#check-an-authorized-fictional-member)
+counts the account types returned by one connected MX test institution.
+It requires a second opt-in and reports no names, balances or identifiers.
+Both checks have used simulated responses only. Verify individual account
+types and coverage separately before recommending a route. The Integration
+catalog can omit institutions that appear in production.
 
 ### Mastercard Open Finance US
 

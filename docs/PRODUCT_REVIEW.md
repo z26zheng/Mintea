@@ -55,6 +55,18 @@ The linked role could read the checked schemas, tables and sequences.
 The Storage catalogs were empty. Keep the hosted upgrade separate until
 the operator has verified backup coverage, a restore and the final writes.
 
+At `3b77f822` in Chrome, **Highest charge** put $120 a year ahead of
+$42.50 a month, $12 a month and $3 a week. **Annual cost** ranked them
+at $510, $156, $144 and $120. At 320 pixels, a simulated bank startup
+failure kept one free statement import action and disclosed the SimpleFIN
+fee. Opening Import worked. In the score comparison, changing the later
+date from December 24 to December 19 kept December 11 as the starting
+date and changed the difference from 13 points down to 8 points down.
+The earlier design emphasized individual payments under **Annual cost**
+and wrapped each score and date across multiple lines. The revised layout
+gives priority to yearly totals and separates the point change from the
+dated readings.
+
 At `7c6da51e` all 4,847 Node tests, 69 Python tests and 113 Edge tests
 passed. Web, iOS and Android exports passed. The local database passed
 35 ledger, 6 deletion and 3 Family checks including the encrypted

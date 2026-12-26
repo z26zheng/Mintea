@@ -39,8 +39,9 @@ Enter the phone number for that profile. Your Mintea sign-in stays the same.
 The link opens that section in Bills, even when you need to sign in first.
 Search **Active** or **Ended** by name or account. With two or more
 active schedules, **Highest charge** sorts the next charges within each
-currency. **Annual cost** compares weekly, monthly and yearly prices at
-the current rate. To follow up on a cancellation or negotiation, search for
+currency. **Annual cost** highlights the estimated yearly total in the
+original currency. Each row shows how many payments make up that amount,
+the charge and its due date when available. To follow up on a cancellation or negotiation, search for
 “check the status of my cancellation request” and open **Bill requests**.
 [Subscription review](roadmap/P4-recurring-bills.md)
 
@@ -193,7 +194,7 @@ New users can add a manual account and returning users can record activity.
 After a retryable connection failure, **Other ways to add activity**
 keeps the alternatives available. Where available, SimpleFIN Bridge
 requires its own paid subscription. Plaid remains the automatic feed.
-The [MX catalog check](MX_INTEGRATION.md) and [Finicity Sandbox check](roadmap/P8-connectivity.md#mastercard-open-finance-us)
+The [MX catalog and fictional member checks](MX_INTEGRATION.md) and [Finicity Sandbox check](roadmap/P8-connectivity.md#mastercard-open-finance-us)
 need approved test access to verify additional institutions and account types.
 [Connection alternatives](roadmap/P8-connectivity.md#preview-through-simplefin-bridge)
 
@@ -410,8 +411,8 @@ before importing again.
 The [Teller rehearsal](roadmap/P8-connectivity.md) now separates preview,
 confirmation and read-only recovery. It uses fictional responses.
 
-The release contains 269 migrations plus three earlier records on a Family
-preview installation. A separate local database restored an encrypted
+The release contains 270 migrations plus three earlier records on a Family
+preview installation. At the previous contract, a local database restored an encrypted
 22-record Family fixture and upgraded it to 272 records. The local checks
 passed 35 ledger and six account-deletion scenarios. Both preview and
 replay withheld SimpleFIN details after the test session expired under lock. The previous PostgreSQL

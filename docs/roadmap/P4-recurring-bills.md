@@ -24,8 +24,9 @@ text sizes the controls wrap so each label remains visible.
 - **Compare charges.** With multiple active schedules, **Highest charge**
   ranks individual payments within each currency. **Annual cost** compares
   prices at the current rate for a full year. For example, $12 a month ranks
-  above $120 a year because 12 monthly payments total $144. Each estimate
-  shows the assumed number of payments. One-time and ending schedules stay
+  above $120 a year because 12 monthly payments total $144. The annual
+  total appears above the number and amount of the payments. Check the due
+  date for the next charge. One-time and ending schedules stay
   visible below the estimates in their currency. Use **Next 12 months** for
   a forecast based on actual scheduled dates.
 - **Check the next renewal.** Choose **Next due** for date order, including
