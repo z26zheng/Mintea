@@ -87,19 +87,29 @@ private channel. Configure the three local binary and file paths again.
 
 - Match PostgreSQL 17, UTF-8, the database collation provider and version,
   all role names, inheritance, superuser and RLS bypass flags, role
-  memberships, extension versions and schemas, and the `public` owner.
+  memberships, extension versions and schemas, the `public` owner, and
+  global default privileges. Recreate global default grants and revocations
+  before restoring. The archive records them privately for comparison.
   Recreate the necessary roles from the private operator inventory without
   copying production passwords. Managed dependencies outside the selected
   schemas must be provisioned independently. A stock local database can
   lack required Supabase extensions, roles or functions.
+- Match the effective PostgreSQL pre-request hook for the `authenticator`
+  role. An archive with Mintea's MFA gate requires the known hook setting
+  on the rehearsal database before restore, even while its routine is absent.
+  Check both database-level and role-level overrides. The tool reports only
+  whether the hook matches, and archives with unrecognized settings or a
+  missing installed gate cannot pass. Earlier archives lack these checks
+  and need a newly verified copy for release recovery.
 - Provide a fresh database named `mintea_rehearsal` with only the expected
   prerequisites. Use a single private Unix socket directory on port 5432
   and an empty `listen_addresses`. Set `MINTEA_RECOVERY_LOCAL_SOCKET` to the
   canonical directory and `MINTEA_RECOVERY_LOCAL_ROLE` to the local restore
   role (default `postgres`). Grant only the local access needed to restore
   ownership and verify all rows. Exclude other writers during rehearsal.
-- Run the read-only prerequisite check. Investigate discrepancies before
-  continuing. The isolation check verifies the database, socket and inbound
+- Run the read-only prerequisite check. Use its mismatch categories to
+  check the local prerequisites privately before continuing. The isolation
+  check verifies the database, socket and inbound
   settings. The operator must independently block **outbound** traffic
   before setting `MINTEA_RECOVERY_NO_EGRESS=1`.
 
@@ -122,6 +132,8 @@ table definitions, indexes, constraints, enum labels, domains, collations,
 ownership, grants, RLS policies, functions and triggers. Separately
 exercise application and service-role access, Family visibility, private
 account denial, Auth ownership and the provider’s actual restoration path.
+On an isolated PostgREST instance, verify that a reader with an enrolled
+authenticator is denied at AAL1 and allowed at AAL2 for an authorized read.
 Check any Storage bytes and dependencies outside the selected schemas
 with their own recovery procedures.
 

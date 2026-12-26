@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
+import { assertRuntimeReady, readRecoveryRuntime } from '../scripts/recovery-archive.mjs';
 import {
   assertRecoveryManifestsMatch, captureRecoveryManifest, recoverySnapshotSettingsSql,
 } from '../scripts/release/recovery-manifest.mjs';
@@ -15,6 +16,56 @@ const requiredSql = `
   create table storage.objects (id text);
   create table supabase_migrations.schema_migrations (version text, statements text[]);
 `;
+
+test('runtime inventory verifies the effective gateway hook and global defaults without reading gateway values into JS', async () => {
+  const db = new PGlite();
+  try {
+    await db.exec('create role authenticator; create role fixture_reader;');
+    const [{ database, owner }] = (await db.query('select quote_ident(current_database()) as database, quote_ident(current_user) as owner')).rows;
+    const readRuntime = () => readRecoveryRuntime(async sql => {
+      // The manifest fixture uses a newer PostgreSQL build than the operator tool allows.
+      const syntheticSql = sql.replace("current_setting('server_version_num')::integer / 10000", '17');
+      const { rows } = await db.query(syntheticSql);
+      return rows;
+    });
+    const baseline = await readRuntime();
+    assert.equal(baseline.gateway_hook, 'absent');
+    assert.equal(baseline.mfa_function_present, false);
+    assert.deepEqual(baseline.global_default_acl, []);
+
+    await db.exec(`alter database ${database} set pgrst.db_pre_request = '';
+      alter role authenticator set pgrst.db_pre_request = 'public.enforce_financial_mfa';`);
+    const configured = await readRuntime();
+    assert.equal(configured.gateway_hook, 'mintea_mfa');
+    assert.equal(configured.mfa_function_present, false);
+    await db.exec('create function public.enforce_financial_mfa() returns void language sql as $$ select null::void $$;');
+    assert.equal((await readRuntime()).mfa_function_present, true);
+
+    await db.exec(`alter role authenticator in database ${database} set pgrst.db_pre_request = '';`);
+    const overridden = await readRuntime();
+    assert.equal(overridden.gateway_hook, 'absent');
+    assert.throws(() => assertRuntimeReady(configured, overridden), /PostgREST MFA pre-request hook/);
+    await db.exec(`alter role authenticator in database ${database} reset pgrst.db_pre_request;
+      alter database ${database} set pgrst.db_pre_request = 'private_fixture_setting';`);
+    const unsupported = await readRuntime();
+    assert.equal(unsupported.gateway_hook, 'unsupported');
+    assert.equal(JSON.stringify(unsupported).includes('private_fixture_setting'), false);
+
+    await db.exec(`alter database ${database} reset pgrst.db_pre_request;
+      alter default privileges in schema public grant insert on tables to fixture_reader;`);
+    assert.deepEqual((await readRuntime()).global_default_acl, []);
+    await db.exec(`alter default privileges grant select on tables to fixture_reader with grant option;
+      alter default privileges revoke execute on functions from public, ${owner};`);
+    const changed = await readRuntime();
+    assert.deepEqual(changed.global_default_acl.find(([, type]) => type === 'f')?.[2], []);
+    const tableGrants = changed.global_default_acl.find(([, type]) => type === 'r')?.[2];
+    assert.ok(tableGrants?.some(([, grantee, privilege, grantable]) =>
+      grantee === 'fixture_reader' && privilege === 'SELECT' && grantable === true));
+    assert.throws(() => assertRuntimeReady(configured, changed), /global default privileges/);
+  } finally {
+    await db.close();
+  }
+});
 
 async function capture(db, options) {
   await db.exec('begin isolation level repeatable read read only');

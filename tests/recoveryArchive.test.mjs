@@ -192,13 +192,18 @@ test('restore selects archive IDs in order, excluding only CREATE SCHEMA public'
   assert.throws(() => restoreEntries(list + 'unrecognized entry'));
 });
 
-test('preflight compares role memberships, public owner, extensions, version and locale before restore', () => {
+test('preflight compares PostgreSQL and gateway prerequisites without displaying their values', () => {
   const preflight = { major: 17, locale: ['C'], public_owner: 'postgres', extensions: [['pgcrypto', '1.3', 'public']],
-    roles: [['reader', true, false, false]], memberships: [], no_large_objects: true };
-  assertRuntimeReady({ ...preflight, code: 'source' }, { ...preflight, code: 'empty' });
+    roles: [['reader', true, false, false]], memberships: [], no_large_objects: true, gateway_hook: 'mintea_mfa',
+    global_default_acl: [['private-fixture-owner', 'r', [['private-fixture-owner', 'reader', 'SELECT', false]]]] };
+  assertRuntimeReady({ ...preflight, mfa_function_present: true, code: 'source' },
+    { ...preflight, mfa_function_present: false, code: 'empty' });
   for (const key of Object.keys(preflight)) {
     assert.throws(() => assertRuntimeReady(preflight, { ...preflight, [key]: null }), /prerequisites/);
   }
+  assert.throws(() => assertRuntimeReady(preflight, { ...preflight, gateway_hook: 'private-fixture-setting', global_default_acl: [] }), {
+    message: 'Rehearsal prerequisites differ. Check the PostgREST MFA pre-request hook, global default privileges.',
+  });
 });
 
 test('CLI omits configuration, diagnostics and all secrets on error and refuses unknown commands', unix, async t => {
@@ -223,4 +228,14 @@ test('CLI omits configuration, diagnostics and all secrets on error and refuses 
   assert.equal(existsSync(paths.file), false);
   saveRecoveryCopy(paths, info, dump);
   await assert.rejects(runRecovery('restore-local', env), /Wrong recovery target/);
+});
+
+test('archives predating the runtime checks fail before connecting to a rehearsal database', unix, async t => {
+  const { env, paths } = fixture(t);
+  saveRecoveryCopy(paths, { version: 1, project: project.projectRef, manifest: { storageObjectsPresent: false } }, dump);
+  const result = spawnSync(process.execPath, [cli, 'check-local'], { env, encoding: 'utf8', timeout: 15_000 });
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout, '');
+  assert.match(result.stderr, /archive lacks required gateway or default-privilege coverage/);
+  assert.equal(result.stderr.includes(project.projectRef), false);
 });

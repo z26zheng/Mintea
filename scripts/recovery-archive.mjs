@@ -8,11 +8,29 @@ import {
   assertIsolated, dumpSnapshot, isolatedDatabase, readSnapshot, restoreIsolated, sourceDatabase,
 } from './release/recovery-postgres.mjs';
 
-// Keep the runtime inventory inside the encrypted copy. Role passwords and
-// connection configuration do not belong here. Recreate roles independently
-// with logins disabled on the offline rehearsal cluster.
+const archiveMetadataVersion = 2;
+
+// Keep the runtime inventory inside the encrypted copy. Record only the
+// recognized gateway setting outcome, never the value of an arbitrary setting.
 const inventorySql = `
-  with covered as (
+  with gateway_settings as (
+    select setting, c.setrole, c.setdatabase
+    from pg_db_role_setting c cross join unnest(c.setconfig) settings(setting)
+    where c.setrole in (0, (select oid from pg_roles where rolname = 'authenticator'))
+      and c.setdatabase in (0, (select oid from pg_database where datname = current_database()))
+      and split_part(setting, '=', 1) = 'pgrst.db_pre_request'
+  ), global_defaults as (
+    select jsonb_build_array(pg_get_userbyid(d.defaclrole), d.defaclobjtype, coalesce((
+      select jsonb_agg(grant_item order by grant_item::text collate "C")
+      from (
+        select jsonb_build_array(pg_get_userbyid(g.grantor),
+          case when g.grantee <> 0 then pg_get_userbyid(g.grantee) end,
+          g.privilege_type, g.is_grantable) as grant_item
+        from aclexplode(d.defaclacl) as g
+      ) as grants
+    ), '[]'::jsonb)) as item
+    from pg_default_acl d where d.defaclnamespace = 0
+  ), covered as (
     select oid, nspname from pg_namespace
     where nspname in ('public', 'auth', 'storage', 'supabase_migrations', 'bill_concierge')
       or starts_with(nspname::text, 'mintea_')
@@ -43,39 +61,79 @@ const inventorySql = `
     (select coalesce(jsonb_agg(pair order by pair::text collate "C"), '[]'::jsonb) from (
       select jsonb_build_array(pg_get_userbyid(roleid), pg_get_userbyid(member),
         admin_option, inherit_option, set_option) as pair from pg_auth_members) as grants) as memberships,
+    case when exists (select from gateway_settings where setting not in (
+      'pgrst.db_pre_request=public.enforce_financial_mfa', 'pgrst.db_pre_request=')) then 'unsupported'
+    else coalesce((select case setting
+      when 'pgrst.db_pre_request=public.enforce_financial_mfa' then 'mintea_mfa'
+      else 'absent'
+    end from gateway_settings
+    order by (setrole <> 0) desc, (setdatabase <> 0) desc limit 1), 'absent') end as gateway_hook,
+    to_regprocedure('public.enforce_financial_mfa()') is not null as mfa_function_present,
+    (select coalesce(jsonb_agg(item order by item::text collate "C"), '[]'::jsonb)
+      from global_defaults) as global_default_acl,
     (select encode(sha256(convert_to(coalesce(jsonb_agg(item order by item::text collate "C"), '[]'::jsonb)::text,
       'UTF8')), 'hex') from definitions) as code,
     not exists (select from pg_largeobject_metadata) as no_large_objects
 `;
 
-async function runtimeInventory(query) {
+// Messages constructed here use only fixed labels. Child processes and driver
+// errors continue to receive the generic CLI diagnostic.
+class RecoveryDiagnostic extends Error {}
+
+export async function readRecoveryRuntime(query) {
   const [runtime] = await query(inventorySql);
   if (runtime?.major !== 17 || runtime.no_large_objects !== true || !Array.isArray(runtime.roles)
     || !Array.isArray(runtime.memberships) || !Array.isArray(runtime.locale)
     || runtime.locale.length !== 7 || runtime.locale[5] !== runtime.locale[6] || !runtime.public_owner
-    || !Array.isArray(runtime.extensions) || !/^[a-f0-9]{64}$/.test(runtime.code ?? '')) {
-    throw new Error('Unverified PostgreSQL runtime or out-of-scope large objects.');
+    || !Array.isArray(runtime.extensions) || !/^[a-f0-9]{64}$/.test(runtime.code ?? '')
+    || !['absent', 'mintea_mfa', 'unsupported'].includes(runtime.gateway_hook)
+    || typeof runtime.mfa_function_present !== 'boolean' || !Array.isArray(runtime.global_default_acl)) {
+    throw new RecoveryDiagnostic('Unverified PostgreSQL runtime. Check the server version, database collation and large-object coverage.');
   }
   return runtime;
 }
 
 async function snapshotDetails(query) {
+  const runtime = await readRecoveryRuntime(query);
+  if (runtime.gateway_hook !== (runtime.mfa_function_present ? 'mintea_mfa' : 'absent')) {
+    throw gatewayMismatch();
+  }
   const manifest = await captureRecoveryManifest(query);
-  return { manifest, runtime: await runtimeInventory(query) };
+  if (!runtime.mfa_function_present) {
+    const [state] = await query(`select exists (select from supabase_migrations.schema_migrations
+      where version = '20261221002900') as mfa_migration_applied`);
+    if (state?.mfa_migration_applied !== false) throw gatewayMismatch();
+  }
+  return { manifest, runtime };
 }
 
+function gatewayMismatch() {
+  return new RecoveryDiagnostic('The source or restore has an unsupported or missing PostgREST MFA pre-request hook. Verify gateway configuration privately.');
+}
+
+const prerequisiteLabels = {
+  major: 'PostgreSQL version', locale: 'database collation', public_owner: 'public schema ownership',
+  extensions: 'installed extensions', roles: 'database roles', memberships: 'role memberships',
+  no_large_objects: 'large-object coverage', gateway_hook: 'the PostgREST MFA pre-request hook',
+  global_default_acl: 'global default privileges',
+};
+
 export function assertRuntimeReady(expected, actual) {
-  // The empty rehearsal database will not yet have the archived routines or triggers.
-  for (const key of ['major', 'locale', 'public_owner', 'extensions', 'roles', 'memberships', 'no_large_objects']) {
-    if (!Object.hasOwn(expected, key) || !isDeepStrictEqual(expected[key], actual[key])) {
-      throw new Error('Rehearsal role, extension or database prerequisites differ.');
-    }
+  // The hook can be configured on an empty rehearsal target before its routine
+  // exists. Archived routine and trigger definitions are checked after restore.
+  const differences = Object.entries(prerequisiteLabels).filter(([key]) => !expected || !actual ||
+    !Object.hasOwn(expected, key) || !isDeepStrictEqual(expected[key], actual[key])).map(([, label]) => label);
+  if (differences.length) {
+    throw new RecoveryDiagnostic('Rehearsal prerequisites differ. Check ' + differences.join(', ') + '.');
   }
 }
 
 export function compareRecoveryState(expected, actual) {
+  assertRuntimeReady(expected.runtime, actual.runtime);
+  if (!isDeepStrictEqual(expected.runtime, actual.runtime)) {
+    throw new RecoveryDiagnostic('Recovery runtime differs. Check routine and trigger definitions.');
+  }
   assertRecoveryManifestsMatch(expected.manifest, actual.manifest);
-  if (!isDeepStrictEqual(expected.runtime, actual.runtime)) throw new Error('Recovery runtime drift.');
 }
 
 export async function captureDatabase(source, paths) {
@@ -90,7 +148,7 @@ export async function captureDatabase(source, paths) {
       dump = await dumpSnapshot(source, snapshot.id, details.manifest.schemas);
       // Sequences do not participate in snapshot isolation. Read them again after the copy.
       compareRecoveryState(details, await snapshotDetails(query));
-      return { version: 1, project: project.projectRef, captured: snapshot.captured, ...details };
+      return { version: archiveMetadataVersion, project: project.projectRef, captured: snapshot.captured, ...details };
     });
     source.signal?.throwIfAborted();
     saveRecoveryCopy(paths, metadata, dump);
@@ -127,13 +185,16 @@ export async function runRecovery(operation, env, signal) {
   if (!['check-local', 'restore-local', 'verify-local', 'compare-source'].includes(operation)) throw new Error('Unknown operation.');
   const { metadata, dump } = openRecoveryCopy(paths);
   try {
-    if (metadata?.project !== project.projectRef || metadata.version !== 1 || metadata.manifest?.storageObjectsPresent !== false) {
+    if (metadata?.project !== project.projectRef || metadata.manifest?.storageObjectsPresent !== false) {
       throw new Error('Wrong recovery target.');
+    }
+    if (metadata.version !== archiveMetadataVersion) {
+      throw new RecoveryDiagnostic('This archive lacks required gateway or default-privilege coverage. Use a verified copy with the current recovery checks.');
     }
     assertRecoveryManifestsMatch(metadata.manifest, metadata.manifest);
     const local = operation !== 'compare-source';
     const target = local ? isolatedDatabase(env, signal) : sourceDatabase(env, signal);
-    const checkRuntime = async query => assertRuntimeReady(metadata.runtime, await runtimeInventory(query));
+    const checkRuntime = async query => assertRuntimeReady(metadata.runtime, await readRecoveryRuntime(query));
     if (operation === 'check-local') {
       await readSnapshot(target, async query => {
         await assertIsolated(query, target, true);
@@ -156,9 +217,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   try {
     if (process.argv.length !== 3) throw new Error('Expected one operation.');
     console.log(await runRecovery(process.argv[2], process.env, controller.signal));
-  } catch {
+  } catch (error) {
     // Filesystem errors, SQL diagnostics and pg_dump output may all contain private information.
-    console.error('Recovery check incomplete. Review private configuration, permissions, tool versions and snapshot coverage locally.');
+    console.error(error instanceof RecoveryDiagnostic ? error.message
+      : 'Recovery check incomplete. Review private configuration, permissions, tool versions and snapshot coverage locally.');
     process.exitCode = 1;
   }
 }
