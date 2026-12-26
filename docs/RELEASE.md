@@ -1097,6 +1097,11 @@ scheduled operations and enabled services separately.
   on a real account. Check the package and declarations against
   [store build verification](STORE_BUILDS.md) and the
   [submission checklist](STORE_SUBMISSION.md).
+  On a signed native build, also rehearse deletion with a cold profile cache
+  and a legacy device plan. A new deletion records the household in secure
+  device storage before confirmation so an Auth-only retry can clear that
+  legacy plan. An older interrupted request whose profile is already gone
+  may lack the identifier needed to locate its legacy plan on that device.
 
 ### Reviewed statements and SimpleFIN
 

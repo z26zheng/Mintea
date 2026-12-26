@@ -8,7 +8,7 @@ export const deletionBlocked = {
   'last-owner': 'Make another family member an owner before you delete this account.',
   'shared-owned-history': 'You own accounts shared with your Family. Review each account’s Family visibility, including hidden accounts. Making an account Private removes your Family’s access to its history. Check again when you’re ready.',
   'another-deletion': 'Someone in your household is already deleting their account. Try again when they finish.',
-  'inconsistent-ownership': 'Mintea couldn’t confirm which records belong to you. Deletion is paused to protect the household.',
+  'inconsistent-ownership': 'Mintea couldn’t confirm which records belong to you. Deletion is paused. Ask Mintea support for a private ownership review.',
 } satisfies Record<NonNullable<DeleteAccountPreview['blockedReason']>, string>;
 
 export function canConfirmDeletion(

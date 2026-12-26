@@ -509,7 +509,7 @@ const privacy: readonly GuideTopic[] = [
     id: 'delete', group: 'Your records', title: 'How do I delete my Mintea account?',
     aliases: 'deletion erase remove sign in close permanently data recovery locked out',
     paragraphs: [
-      'Sign in and open Settings → Access → Review account deletion. Save any exports and receipt files you want to keep first. Check the list of accounts and bank connections. You can cancel before confirming.',
+      'Sign in and open Settings → Access → Review account deletion. Save any exports and receipt files you want to keep first. The review shows account and bank connection totals. Open Accounts or Bank connections to see individual records, then return to the review. You can cancel before confirming.',
       'In a solo household, deletion removes your sign-in and household records. If others remain, the Family keeps its shared history and other members’ data. Mintea removes your own private records, including private credit history, bill requests and uploaded receipts, and disconnects your bank connections.',
       'If others remain in the household, the review may ask you to resolve shared accounts or make another member an owner first. It also shows any provider cleanup that must finish before deletion can continue.',
       'To proceed, type DELETE and choose Delete permanently. This cannot be undone. If interrupted, sign back in with the same account and use Check account deletion status when shown.',

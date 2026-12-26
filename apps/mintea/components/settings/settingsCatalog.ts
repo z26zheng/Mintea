@@ -103,7 +103,7 @@ export const securityLinks = [
 ] as const satisfies readonly SettingsDestination[];
 export const exitLinks = [
   { ...exportLink, label: 'Export your data', detail: 'Download accounts and activity before you leave.' },
-  { id: 'delete', label: 'Review account deletion', detail: 'See which records and connections will be removed before you confirm.', path: '/security/delete-account', icon: 'trash-outline', keywords: 'delete close remove permanently erase privacy' },
+  { id: 'delete', label: 'Review account deletion', detail: 'Review the types of records and the number of accounts and bank connections before you confirm.', path: '/security/delete-account', icon: 'trash-outline', keywords: 'delete close remove permanently erase privacy' },
 ] as const satisfies readonly SettingsDestination[];
 
 export type SettingsResult = {
