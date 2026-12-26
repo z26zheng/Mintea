@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { parseEnv } from 'node:util';
+import { parseArgs, parseEnv } from 'node:util';
 import { assertPublicClient, checkProductionClientTarget, checkReleaseIdentity, checkStorePublicConfig, checkStoreSupportContact, isStoreBuild } from './public-client.cjs';
 import { createRequire } from 'node:module';
 import { checkIosAssociation } from './plaid-ios-association.mjs';
@@ -71,6 +71,7 @@ const maximumPublicAssets = 24;
 const releaseAttribute = 'data-mintea-revision';
 const fullRevision = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 const entryIntegrity = /^sha256-[a-zA-Z0-9+/]{43}=$/;
+const storeSiteUsage = 'store-site [--revision <full-git-sha>] [--ios-bank-return]';
 const publishedAssetTypes = {
   script: { label: 'JavaScript', file: /^\/_expo\/static\/js\/web\/[\w.+-]+\.js$/, accept: 'text/javascript, application/javascript',
     mime: /^(?:(?:text|application)\/(?:x-)?(?:java|ecma)script|text\/(?:javascript1\.[0-5]|jscript|livescript))$/ },
@@ -198,7 +199,7 @@ export function checkWebStyles(directory, html = readFileSync(join(directory, 'i
 
 export function checkClientExport(platform, directory, env, { productionWeb = false, storeWeb = false } = {}) {
   if (!directory || !['web', 'ios', 'android'].includes(platform)) {
-    throw new Error('Usage: node scripts/check-client-export.mjs <web|web-styles|ios|android|production-web|built-web-revision|store-web> <export-directory> [--vercel-env], production-web-revision <full-git-sha>, production-target, store-target, store-contact, or store-site [--ios-bank-return]');
+    throw new Error(`Usage: node scripts/check-client-export.mjs <web|web-styles|ios|android|production-web|built-web-revision|store-web> <export-directory> [--vercel-env], production-web-revision <full-git-sha>, production-target, store-target, store-contact, or ${storeSiteUsage}`);
   }
   const url = env.EXPO_PUBLIC_SUPABASE_URL;
   const key = env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
@@ -609,16 +610,18 @@ export function stampWebRelease(html, directory, env) {
   return html;
 }
 
+function checkWebEntryRevision(entry, revision) {
+  const { attributes, label } = entry;
+  if (attributes.get(releaseAttribute) !== revision) {
+    throw new Error(`${label} does not declare the approved revision ${revision}. Confirm the production alias targets that build.`);
+  }
+  const integrity = attributes.get('integrity') ?? '';
+  if (!entryIntegrity.test(integrity)) throw new Error(`${label} is missing its release entry integrity.`);
+  return { ...entry, integrity };
+}
+
 function checkedWebRevisionEntries(html, pageUrl, page, revision) {
-  return activeWebRevisionEntries(html, pageUrl, page).map((entry) => {
-    const { attributes, label } = entry;
-    if (attributes.get(releaseAttribute) !== revision) {
-      throw new Error(`${label} does not declare the approved revision ${revision}. Confirm the production alias targets that build.`);
-    }
-    const integrity = attributes.get('integrity') ?? '';
-    if (!entryIntegrity.test(integrity)) throw new Error(`${label} is missing its release entry integrity.`);
-    return { ...entry, integrity };
-  });
+  return activeWebRevisionEntries(html, pageUrl, page).map((entry) => checkWebEntryRevision(entry, revision));
 }
 
 export function checkBuiltWebRevision(directory, env) {
@@ -721,14 +724,35 @@ function verifyPublishedClient(env, scripts) {
 function distinctPublishedAssets(entries, label) {
   const assets = new Map();
   for (const entry of entries) {
+    const existing = assets.get(entry.url);
+    if (existing?.active && entry.active && existing.integrity !== entry.integrity) {
+      throw new Error(`${entry.label} declares conflicting entry integrity for the same asset.`);
+    }
     // A link preload may occur before the tag that executes the same URL.
-    if (!assets.has(entry.url) || (entry.active && !assets.get(entry.url).active)) assets.set(entry.url, entry);
+    if (!existing || (entry.active && !existing.active)) assets.set(entry.url, entry);
   }
   if (assets.size > maximumPublicAssets) throw new Error(`The published ${label} references too many distinct app assets.`);
   return [...assets.values()];
 }
 
-export async function checkPublishedStorePages(env, request = fetch, { iosBankReturn = false } = {}) {
+export function parseStoreSiteOptions(args) {
+  let parsed;
+  try {
+    parsed = parseArgs({
+      args, tokens: true, options: { 'ios-bank-return': { type: 'boolean' }, revision: { type: 'string' } },
+    });
+  } catch {
+    throw new Error(`Usage: node scripts/check-client-export.mjs ${storeSiteUsage}`);
+  }
+  // A repeated revision must not silently override the approved one.
+  if (parsed.tokens.length !== Object.keys(parsed.values).length) {
+    throw new Error(`Pass each option once. Usage: node scripts/check-client-export.mjs ${storeSiteUsage}`);
+  }
+  return { iosBankReturn: parsed.values['ios-bank-return'] ?? false, revision: parsed.values.revision };
+}
+
+export async function checkPublishedStorePages(env, request = fetch, { iosBankReturn = false, revision } = {}) {
+  if (revision !== undefined) requireFullWebRevision(revision);
   const config = checkStorePublicConfig(env);
   checkProductionClientTarget(env, { store: true });
   if (iosBankReturn && !configuredPlaidIosLink(env)) {
@@ -756,7 +780,10 @@ export async function checkPublishedStorePages(env, request = fetch, { iosBankRe
       }
     }
     const document = parsePage(html);
-    return { origin, page, hasAppRoot: hasUsableAppRoot(document), ...publishedAppEntries(document, pageUrl, page) };
+    const { entries, hasScript, hasStylesheet } = publishedAppEntries(document, pageUrl, page);
+    const checkedEntries = revision === undefined ? entries : entries.map((entry) =>
+      entry.kind === 'script' && entry.active ? checkWebEntryRevision(entry, revision) : entry);
+    return { origin, page, hasAppRoot: hasUsableAppRoot(document), entries: checkedEntries, hasScript, hasStylesheet };
   }));
 
   const [home] = pages;
@@ -774,7 +801,10 @@ export async function checkPublishedStorePages(env, request = fetch, { iosBankRe
       throw new Error(`The published ${page} page must have one usable web app root.`);
     }
   }
-  const assets = distinctPublishedAssets(home.entries, 'web client');
+  const assets = distinctPublishedAssets(
+    pages.filter(({ origin }) => origin === config.origin).flatMap(({ entries }) => entries),
+    'web client',
+  );
   const legacyAssets = distinctPublishedAssets(
     pages.filter(({ origin }) => origin === legacyMinteaOrigin).flatMap(({ entries }) => entries),
     new URL(legacyMinteaOrigin).host + ' web client',
@@ -800,12 +830,13 @@ export async function checkPublishedStorePages(env, request = fetch, { iosBankRe
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const [, , mode, directory, option, ...extra] = process.argv;
+  const [, , mode, ...args] = process.argv;
+  const [directory, option, ...extra] = args;
   try {
-    if (option !== undefined && (mode !== 'production-web' || option !== '--vercel-env' || extra.length)) {
+    if (mode !== 'store-site' && option !== undefined && (mode !== 'production-web' || option !== '--vercel-env' || extra.length)) {
       throw new Error('Pass --vercel-env only after production-web and its export directory.');
     }
-    const env = option === '--vercel-env' ? readPulledEnv(process.env) : process.env;
+    const env = mode === 'production-web' && option === '--vercel-env' ? readPulledEnv(process.env) : process.env;
     const productionWeb = mode === 'production-web' || mode === 'store-web';
     if (mode === 'web-styles' && directory) {
       checkWebStyles(directory);
@@ -825,10 +856,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     } else if (mode === 'store-contact') {
       checkStoreSupportContact(env);
       console.log('Publisher and support email formats are valid. Run store-target to verify the approved identity.');
-    } else if (mode === 'store-site' && (directory === undefined || directory === '--ios-bank-return')) {
-      const iosBankReturn = directory === '--ios-bank-return';
-      await checkPublishedStorePages(env, fetch, { iosBankReturn });
+    } else if (mode === 'store-site') {
+      const { iosBankReturn, revision } = parseStoreSiteOptions(args);
+      await checkPublishedStorePages(env, fetch, { iosBankReturn, revision });
       console.log('Verified public page titles, app names and sharing metadata, deletion review, sign-in and recovery returns, privacy headers and the published client settings.');
+      if (revision !== undefined) console.log('Verified the approved web revision and entry integrity on every checked page.');
       if (iosBankReturn) console.log('Verified the iOS bank browser return.');
     } else {
       if (productionWeb) checkProductionClientTarget(env);

@@ -113,7 +113,8 @@ def check_submission(args, env, run=run_check):
     run(["node", "scripts/check-store-listings.mjs"], env,
         "Store listing validation failed. Run scripts/check-store-listings.mjs for details.", 30)
     verify_artifact_digest(artifact, digest)
-    site_command = ["node", "scripts/check-client-export.mjs", "store-site"]
+    # The production website and backend are promoted from the same revision.
+    site_command = ["node", "scripts/check-client-export.mjs", "store-site", "--revision", args.backend_revision]
     if ios_bank_return:
         site_command.append("--ios-bank-return")
     run(site_command, env,
@@ -139,21 +140,34 @@ def check_submission(args, env, run=run_check):
     return digest
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+class SingleValue(argparse.Action):
+    """Reject ambiguous approval inputs before checking a package or making requests."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        if getattr(namespace, self.dest) is not None:
+            raise argparse.ArgumentError(self, "supply this option only once")
+        setattr(namespace, self.dest, values)
+
+
+def parse_arguments(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("platform", choices=("android", "ios"))
     parser.add_argument("artifact", type=Path, help="Exact signed AAB or IPA to submit")
-    parser.add_argument("--build-number", required=True, help="Expected EAS build number or Android versionCode")
-    parser.add_argument("--backend-revision", required=True, help="Approved full production backend Git revision")
-    parser.add_argument("--bundletool", type=Path, help="Android bundletool all-in-one JAR")
-    args = parser.parse_args()
+    parser.add_argument("--build-number", action=SingleValue, required=True, help="Expected EAS build number or Android versionCode")
+    parser.add_argument("--backend-revision", action=SingleValue, required=True, help="Approved full Git revision of the production backend and website")
+    parser.add_argument("--bundletool", action=SingleValue, type=Path, help="Android bundletool all-in-one JAR")
+    return parser.parse_args(argv)
+
+
+def main():
+    args = parse_arguments()
     try:
         digest = check_submission(args, os.environ)
     except OSError:
         raise SystemExit("Could not read the upload file.") from None
     except ValueError as error:
         raise SystemExit(str(error)) from None
-    print(f"Verified {args.platform} build {args.build_number}, the approved EAS project, the published store pages, and the production backend.")
+    print(f"Verified {args.platform} build {args.build_number}, the approved EAS project, and the approved website and backend revision.")
     print(f"Upload file SHA-256: {digest}")
 
 

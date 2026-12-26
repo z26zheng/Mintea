@@ -1,4 +1,6 @@
 import argparse
+import contextlib
+import io
 import hashlib
 import json
 import os
@@ -35,7 +37,7 @@ ENTRIES = {
     "android": "base/assets/app.config",
     "ios": "Payload/Mintea.app/EXConstants.bundle/app.config",
 }
-STORE_SITE_CHECK = ["node", "scripts/check-client-export.mjs", "store-site"]
+STORE_SITE_CHECK = ["node", "scripts/check-client-export.mjs", "store-site", "--revision", REVISION]
 IOS_STORE_SITE_CHECK = [*STORE_SITE_CHECK, "--ios-bank-return"]
 
 
@@ -68,6 +70,22 @@ class StoreSubmissionTest(unittest.TestCase):
         if verified_publisher is not None:
             settings["MINTEA_VERIFIED_PUBLISHER_NAME"] = verified_publisher
         return SCRIPT["check_submission"](args, settings, run=run or record)
+
+    def test_submission_cli_rejects_ambiguous_approval_inputs(self):
+        parse = SCRIPT["parse_arguments"]
+        args = ["android", "mintea.aab", "--build-number", "17", "--backend-revision", REVISION,
+                "--bundletool", "bundletool.jar"]
+        self.assertEqual(parse(args).backend_revision, REVISION)
+        for invalid in (
+            [*args, "--backend-revision=" + "f" * 40],
+            [*args, "--build-number", "18"],
+            [*args, "--bundletool", "other.jar"],
+            [*args[:4], "--backend", *args[5:]],
+        ):
+            with self.subTest(arguments=invalid), contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as error:
+                    parse(invalid)
+                self.assertEqual(error.exception.code, 2)
 
     def test_exact_project_and_file_for_both_platforms(self):
         for platform in ENTRIES:
@@ -211,7 +229,7 @@ class StoreSubmissionTest(unittest.TestCase):
                 raise ValueError(failure)
 
         artifact = self.package("ios", extra=IOS_PLAID_EXTRA)
-        with self.assertRaisesRegex(ValueError, "published store pages could not be verified"):
+        with self.assertRaisesRegex(ValueError, f"published store pages could not be verified.*--revision {REVISION}"):
             self.verify("ios", artifact, env=IOS_PLAID_ENV, run=fail_site)
         self.assertEqual(len(self.calls), 3)
         self.assertEqual(self.calls[-1], IOS_STORE_SITE_CHECK)
