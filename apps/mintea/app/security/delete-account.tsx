@@ -11,6 +11,7 @@ import { Button, Card, ErrorNotice, Field, ModalHeader, Screen } from '../../com
 import { useAuth } from '../../lib/auth';
 import { canConfirmDeletion, deletionBlocked, deletionScopeMatches } from '../../lib/deletionReview';
 import { withRequestDeadline } from '../../lib/requestDeadline';
+import { useRouteModal } from '../../lib/routeModal';
 import { useDismiss } from '../../lib/useDismiss';
 import { rememberDevicePlanCleanup, removeDevicePlans } from '../../lib/usePlanningWorkspace';
 
@@ -39,6 +40,12 @@ function DeletionReview({ resumeOnly, currentAuth }: { resumeOnly: boolean; curr
   const { client, session, sessionScope, signOut } = useAuth();
   const focused = useIsFocused();
   const router = useRouter();
+  const openRouteModal = useRouteModal();
+  const titleRef = useRef<Text>(null);
+  const deletionHelpOpener = useRef<View>(null);
+  const creditOpener = useRef<View>(null);
+  const familyOpener = useRef<View>(null);
+  const exportOpener = useRef<View>(null);
   const dismiss = useDismiss('/(tabs)/settings?section=access');
   const queries = useQueryClient();
   const user = session?.user.id;
@@ -203,21 +210,22 @@ function DeletionReview({ resumeOnly, currentAuth }: { resumeOnly: boolean; curr
     void review.refetch();
   }
 
-  function openReviewDestination(destination: Href) {
+  function openReviewDestination(destination: Href, opener?: View | null) {
     if (!active.current || !sameSessionScope() || submitting.current) return;
     active.current = false;
     setConfirmation(null);
-    router.push(destination);
+    if (opener === undefined) router.push(destination);
+    else openRouteModal(destination, opener, () => titleRef.current);
   }
 
   const busy = remove.isPending || finishing;
   const title = completed ? 'Account deleted' : preview?.inProgress ? 'Finish deleting your account' : 'Review account deletion';
-  const deletionHelp = <Button label="Get help with deletion" variant="secondary"
-    onPress={() => openReviewDestination('/delete-account')} />;
+  const deletionHelp = <Button ref={deletionHelpOpener} label="Get help with deletion" variant="secondary"
+    onPress={() => openReviewDestination('/delete-account', deletionHelpOpener.current)} />;
 
   return (
     <Screen>
-      <ModalHeader title={title} onClose={() => { if (!busy) dismiss(); }} />
+      <ModalHeader title={title} titleRef={titleRef} onClose={() => { if (!busy) dismiss(); }} />
       <ScrollView contentContainerClassName="gap-3 p-5 sm:p-7" keyboardShouldPersistTaps="handled">
         <Card className="gap-4 p-5">
           {completed ? (
@@ -251,7 +259,8 @@ function DeletionReview({ resumeOnly, currentAuth }: { resumeOnly: boolean; curr
                   <Text accessibilityRole="alert" className="text-sm leading-5 text-ink-700 dark:text-ink-200">
                     {deletionBlocked[preview.blockedReason] ?? 'Deletion is paused until your account details can be verified.'}
                   </Text>
-                  {preview.blockedReason === 'credit-session' ? <Button label="Open Credit center" variant="secondary" onPress={() => openReviewDestination('/credit')} /> : null}
+                  {preview.blockedReason === 'credit-session' ? <Button ref={creditOpener} label="Open Credit center" variant="secondary"
+                    onPress={() => openReviewDestination('/credit', creditOpener.current)} /> : null}
                   {preview.blockedReason === 'savings-pending' ? <Button label="View savings goals" variant="secondary"
                     onPress={() => router.navigate({ pathname: '/(tabs)/plan', params: { section: 'goals', goalLocation: 'synced' } })} /> : null}
                   {preview.blockedReason === 'bank-review' ? <Button label="Open Bank connections" variant="secondary"
@@ -259,7 +268,8 @@ function DeletionReview({ resumeOnly, currentAuth }: { resumeOnly: boolean; curr
                   {preview.blockedReason === 'bank-review' || preview.blockedReason === 'household-review' ||
                     preview.blockedReason === 'inconsistent-ownership' ? deletionHelp : null}
                   <Button label="Check again" variant="ghost" loading={review.isFetching} onPress={refreshReview} />
-                  {preview.blockedReason === 'last-owner' ? <Button label="Manage family" variant="secondary" onPress={() => openReviewDestination('/family')} /> : null}
+                  {preview.blockedReason === 'last-owner' ? <Button ref={familyOpener} label="Manage family" variant="secondary"
+                    onPress={() => openReviewDestination('/family', familyOpener.current)} /> : null}
                   {preview.blockedReason === 'shared-owned-history' ? <Button label="View accounts" variant="secondary"
                     onPress={() => openReviewDestination('/(tabs)/accounts')} /> : null}
                 </View>
@@ -296,8 +306,10 @@ function DeletionReview({ resumeOnly, currentAuth }: { resumeOnly: boolean; curr
                       </View>
                     ) : null}
                     <Text className="text-sm text-ink-600 dark:text-ink-300">Download your archive and save any receipts from Activity. Export private scores and report review dates separately from Credit center. Your bill requests and transfer schedules will also be removed.</Text>
-                    <Button label="Open Credit center" variant="ghost" disabled={busy} className="self-start" onPress={() => openReviewDestination('/credit')} />
-                    <Button label="Export first" variant="ghost" disabled={busy} className="self-start" onPress={() => openReviewDestination('/export')} />
+                    <Button ref={creditOpener} label="Open Credit center" variant="ghost" disabled={busy} className="self-start"
+                      onPress={() => openReviewDestination('/credit', creditOpener.current)} />
+                    <Button ref={exportOpener} label="Export first" variant="ghost" disabled={busy} className="self-start"
+                      onPress={() => openReviewDestination('/export', exportOpener.current)} />
                   </> : null}
                   <Field label="Type DELETE to confirm" autoCapitalize="characters" autoCorrect={false}
                     autoComplete="off" value={confirmationText} editable={!busy} onChangeText={(text) => {
