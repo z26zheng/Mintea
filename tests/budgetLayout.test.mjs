@@ -2979,13 +2979,14 @@ test('upcoming, posted and managed subscription amount changes open review witho
   assert.deepEqual(actions, [['review', 'music'], ['review', 'music'], ['review', 'music']]);
 });
 
-test('opening repeating payments allows transaction inspection and a subscription draft without changing other bills', () => {
+test('opening repeating payments allows transaction inspection, cancellation guidance and an explicit subscription draft', () => {
   const bill = { id: 'first', name: 'Books', accountName: 'Checking', currency: 'USD', cadence: 'monthly',
     estimatedAmountCents: 1499, nextDate: '2027-01-12', plan: null, payments: ['2026-12-12', '2026-11-12', '2026-10-12']
       .map((date, index) => ({ id: index ? String(index) : 'latest', date, amountCents: 1499 })) };
   const actions = [];
   const props = {
     bills: [bill], isSaving: false, priceReviewFor: () => undefined, onTrackSubscription: (value) => actions.push(['draft', value]),
+    onCancelEstimate: (value, focus) => actions.push(['guide', value, Boolean(focus.action && focus.row)]),
     onOpenTransaction: (id) => actions.push(['evidence', id]), onHide: () => actions.push(['hide']), onEdit: () => actions.push(['edit']),
   };
   const view = budgetView('RecurringBills', {
@@ -3003,8 +3004,13 @@ test('opening repeating payments allows transaction inspection and a subscriptio
   assert.equal(view.buttons.has('Track bill'), false);
   assert.deepEqual(actions, []);
   [...view.buttons].find(([label]) => label?.startsWith('Open payment'))[1].onPress();
+  view.buttons.get('Find cancellation steps').onPress();
   view.buttons.get('Track as subscription').onPress();
-  assert.deepEqual(actions, [['evidence', 'latest'], ['draft', bill]]);
+  assert.deepEqual(actions, [['evidence', 'latest'], ['guide', bill, true], ['draft', bill]]);
+  const late = view.render({ ...props, today: '2027-01-13' });
+  assert.match(late, /Renewal unconfirmed.*No payment was confirmed for the estimated date of January 12, 2027/);
+  assert.doesNotMatch(late, /Past due|Amount due/);
+  assert.ok(view.buttons.has('Find cancellation steps'));
   view.render({ ...props, isSaving: true });
   assert.equal(view.buttons.get('Track as subscription').disabled, true);
   view.render({ ...props, onTrackSubscription: undefined });

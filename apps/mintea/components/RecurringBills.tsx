@@ -37,6 +37,7 @@ export type BillActions = {
     open: (event: BillEvent) => void;
   } | undefined;
   onTrackSubscription?: (bill: VisibleBill) => void;
+  onCancelEstimate?: (bill: VisibleBill, focus: BillCancellationFocus) => void;
   onEdit: (bill: VisibleBill) => void;
   onComparePrices: (bill: VisibleBill) => void;
   onRecordCancellation: (bill: VisibleBill, focus?: BillCancellationFocus) => void;
@@ -187,6 +188,7 @@ function BillDetails({
   paymentReview,
   initialPayment,
   onTrackSubscription,
+  onCancelEstimate,
   onEdit,
   onComparePrices,
   onRecordCancellation,
@@ -202,9 +204,10 @@ function BillDetails({
   onOpenTransaction,
   onDismiss,
   rowTrigger,
+  recentlyDue,
 }: { bill: VisibleBill; event?: BillEvent; compact: boolean; priceReview?: SubscriptionPriceChange; onDismiss?: (event: BillEvent) => void;
   onCalendarStatus?: CalendarStatusChange | undefined;
-  rowTrigger: RefObject<View | null> } & BillActions) {
+  rowTrigger: RefObject<View | null>; recentlyDue: boolean } & BillActions) {
   const { colors } = useTheme();
   const paymentActionsDisabled = isSaving || Boolean(paymentStatusPending);
   const change = bill.plan?.classification === 'subscription' ? null : bill.amountChange;
@@ -294,7 +297,8 @@ function BillDetails({
       {!bill.plan ? (
         <Text className={SUBTLE_TEXT}>
           {BILL_CADENCE_LABELS[bill.cadence]} pattern from {bill.payments.length} posted payments.
-          {onTrackSubscription ? ` Estimated date ${formatFullDate(bill.nextDate)}.` : ' Track it to adjust the schedule or manage due dates.'}
+          {recentlyDue ? ` No payment was confirmed for the estimated date of ${formatFullDate(bill.nextDate)}.`
+            : onTrackSubscription ? ` Estimated date ${formatFullDate(bill.nextDate)}.` : ' Track it to adjust the schedule or manage due dates.'}
         </Text>
       ) : null}
 
@@ -404,7 +408,9 @@ function BillDetails({
           {cancellation}
         </View>
       ) : !bill.plan && onTrackSubscription ? (
-        <View className="items-start">
+        <View className="flex-row flex-wrap gap-2">
+          {onCancelEstimate ? <BillActionButton ref={cancellationTrigger} label="Find cancellation steps" disabled={isSaving}
+            onPress={() => onCancelEstimate(bill, { action: cancellationTrigger, row: rowTrigger })} /> : null}
           <BillActionButton label="Track as subscription" onPress={() => onTrackSubscription(bill)} disabled={isSaving} />
         </View>
       ) : compactOptions && !optionsOpen ? null : <View nativeID={compactOptions ? optionsId : undefined}
@@ -489,12 +495,13 @@ function BillRow({
     ? priceReview.possible ? 'Possible price increase' : 'Higher charge posted'
     : 'Review amount change' : null;
   const amountChanged = bill.plan?.classification !== 'subscription' && Boolean(bill.amountChange);
+  const recentlyDue = Boolean(!event && !bill.plan && actions.onTrackSubscription && today && bill.nextDate < today);
   const status = event?.reviewedPaymentMatch ? 'Payment confirmed' : event ? event.status === 'expected' && event.hasPossibleMatch ? 'Check possible match'
     : event.hasPossibleScheduleOverlap ? 'Possible schedule overlap'
       : billScheduleStatus(event.status, Boolean(bill.plan), event.date, today ?? event.date, completeHistory)
     : bill.plan?.cancellation_effective_date ? 'Cancellation recorded'
       : bill.nextTrackedDue ? `${completeHistory ? 'Due' : 'Scheduled'} ${formatShortDate(bill.nextTrackedDue)}`
-        : !bill.plan ? `Est. ${formatShortDate(bill.nextDate)}` : undefined;
+        : recentlyDue ? 'Renewal unconfirmed' : !bill.plan ? `Est. ${formatShortDate(bill.nextDate)}` : undefined;
   const statusClass = status === 'Past due' || status === 'Check possible match' || event?.hasPossibleScheduleOverlap ? 'text-amber-800 dark:text-amber-200'
     : status === 'Estimate' ? 'text-[#4E5DB0] dark:text-[#B3BEFF]'
       : 'text-ink-600 dark:text-ink-400';
@@ -558,7 +565,7 @@ function BillRow({
         <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={14} color={colors.textMuted} accessible={false} aria-hidden />
       </Pressable>
       {expanded ? <BillDetails bill={bill} event={event} compact={compact} priceReview={priceReview} onDismiss={onDismiss}
-        onCalendarStatus={onCalendarStatus} rowTrigger={rowTrigger} {...actions} /> : null}
+        onCalendarStatus={onCalendarStatus} rowTrigger={rowTrigger} recentlyDue={recentlyDue} {...actions} /> : null}
     </View>
   );
 }
@@ -621,7 +628,9 @@ export function BillEvents({ events, today, agenda = false, hideDateHeading = fa
   );
 }
 
-export function BillScheduleRows({ bills, completeHistory = true, ...actions }: { bills: VisibleBill[]; completeHistory?: boolean } & BillActions) {
+export function BillScheduleRows({ bills, today, completeHistory = true, ...actions }: {
+  bills: VisibleBill[]; today?: IsoDate; completeHistory?: boolean;
+} & BillActions) {
   const compact = useCompactBillRows();
   const [expanded, setExpanded] = useState<string | null>(actions.initialPayment?.billId ?? null);
   return (
@@ -630,6 +639,7 @@ export function BillScheduleRows({ bills, completeHistory = true, ...actions }: 
         <View key={bill.id} className={index ? 'border-t border-ink-100 dark:border-ink-800' : ''}>
           <BillRow
             bill={bill}
+            today={today}
             completeHistory={completeHistory}
             compact={compact}
             expanded={expanded === bill.id}

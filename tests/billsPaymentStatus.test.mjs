@@ -9,6 +9,7 @@ import { upcomingBillReminderEvents } from '../packages/core/src/domain/notifica
 import * as recurringBills from '../packages/core/src/domain/recurring.ts';
 import * as billAlertHandoff from '../apps/mintea/lib/billAlertHandoff.ts';
 import * as billCreationStore from '../apps/mintea/lib/billCreationStore.ts';
+import { sameBillEstimate } from '../apps/mintea/lib/billEstimateReview.ts';
 import * as dialogStack from '../apps/mintea/lib/billDialogStack.ts';
 import * as calendar from '../apps/mintea/components/billCalendarView.ts';
 import * as segmentStyles from '../apps/mintea/lib/segmentStyles.ts';
@@ -194,7 +195,7 @@ function workspace({ historyStatus = 'checking', bills = [], events = [], initia
     '../../lib/billAlertHandoff': billAlertHandoff,
     '../../lib/billCreationStore': billCreationStore,
     '../../lib/segmentStyles': segmentStyles,
-    '../../lib/billEstimateReview': {},
+    '../../lib/billEstimateReview': { sameBillEstimate },
     '../../lib/billDialogStack': dialogStack,
     '../../lib/modalRouteFocus': { focusReturnedControl, routePressOpener },
     '../../lib/recurringBills': { useRecurringBills: () => result },
@@ -710,6 +711,76 @@ test('each cancellation shortcut opens a fresh Active subscriptions list without
   assert.equal(secondVisit.find('SubscriptionReview').browseActive, true);
   assert.notEqual(secondVisit.key('SubscriptionReview'), firstVisit.key('SubscriptionReview'));
   assert.equal(ui.searchParams.fromOverview, undefined);
+});
+
+test('the cancellation shortcut finds a recently due estimate and keeps its guidance read-only', () => {
+  const accounts = [{ id: 'checking', name: 'Personal checking' }];
+  const reference = { accounts, merchants: [], categories: [], groups: [] };
+  const payments = ['2026-09-20', '2026-10-20', '2026-11-20'].map((date) => ({
+    id: date, date, account_id: 'checking', description: 'Fictional Streaming', amount_cents: -1299, currency: 'USD',
+  }));
+  const detected = recurringBills.detectRecurringBills(payments, reference, today);
+  const estimates = recurringBills.buildRecurringWorkspace({
+    accounts, today, detected, overdueEstimates: recurringBills.detectOverdueEstimates(payments, reference, today, detected),
+    plans: [], overrides: [], ledger: recurringBills.collectBillPayments(payments, reference, today),
+  });
+  assert.deepEqual(estimates.suggestions, []);
+  assert.deepEqual(estimates.overdueEstimates.map(({ nextDate }) => nextDate), ['2026-12-20']);
+  const [late] = estimates.overdueEstimates;
+  const ui = workspace({ historyStatus: 'ready' });
+  Object.assign(ui.data, estimates, { accounts });
+  ui.result.subscriptionSavingsReady = true;
+  ui.result.change = () => assert.fail('Guidance must not write a bill or cancellation');
+  ui.searchParams.fromOverview = 'cancel';
+  ui.render();
+  const browser = ui.render().find('SubscriptionReview');
+  assert.equal(browser.browseActive, true);
+  assert.deepEqual(browser.agenda.upcoming, []);
+  assert.deepEqual(browser.agenda.totals, []);
+  assert.deepEqual(browser.estimates.bills, [late]);
+
+  const action = ui.control();
+  const row = ui.control();
+  const focus = { action: { current: action }, row: { current: row } };
+  browser.estimates.onCancelEstimate(late, focus);
+  const opened = ui.render();
+  const guide = opened.find('BillCancellationDialog');
+  assert.equal(guide.bill, late);
+  assert.equal(guide.request.type, 'BillPrivateRequest');
+  assert.equal(guide.onRecord, undefined);
+  assert.equal(guide.onGetHelp, undefined);
+  assert.equal(opened.find('AssistedBillIntake'), undefined);
+  assert.equal(opened.find('BillEditor'), undefined);
+  assert.equal(opened.find('DialogFocusReturn').fallback.current, action);
+  guide.onClose();
+  ui.render();
+  ui.flushFrames();
+  assert.deepEqual(ui.focusEvents.at(-1), [action, 'focus']);
+  assert.equal(ui.render().find('BillCancellationDialog'), undefined);
+
+  browser.estimates.onCancelEstimate(late, focus);
+  ui.render();
+  ui.data.overdueEstimates = [{ ...late, estimatedAmountCents: 1499 }];
+  const changed = ui.render();
+  assert.equal(changed.find('BillCancellationDialog'), undefined);
+  assert.match(changed.find('ErrorNotice').message, /review the current estimates/);
+  changed.find('Button', 'Done').onPress();
+  ui.render();
+  browser.estimates.onCancelEstimate(late, focus);
+  assert.equal(ui.render().find('BillDialog'), undefined);
+
+  ui.data.overdueEstimates = [late];
+  ui.render().find('SubscriptionReview').estimates.onCancelEstimate(late, focus);
+  assert.equal(ui.render().find('BillCancellationDialog').bill, late);
+  ui.data.accounts = [];
+  assert.equal(ui.render().find('BillCancellationDialog'), undefined);
+  assert.match(ui.render().text, /The linked account is no longer available in Bills/);
+
+  ui.data.accounts = accounts;
+  const current = ui.render();
+  ui.endSession();
+  current.find('SubscriptionReview').estimates.onCancelEstimate(late, focus);
+  assert.equal(ui.render().find('BillCancellationDialog'), undefined);
 });
 
 test('standalone bill guides open public Help with an empty or unavailable workspace and restore the opener', () => {

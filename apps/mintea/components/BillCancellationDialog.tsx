@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { Platform, Pressable, Text, View, useWindowDimensions } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { formatFullDate, isValidIsoDate, type VisibleBill } from '@mintea/core';
+import { formatFullDate, formatMoney, isValidIsoDate, type VisibleBill } from '@mintea/core';
 import { moveInlineRadio } from '../lib/choiceKeyboard';
 import { useTheme } from '../lib/theme';
 import { BillDateInput } from './BillDateInput';
@@ -49,7 +49,7 @@ export function BillCancellationDialog({
   onGetHelp?: () => void;
   onClose: () => void;
   onReload?: () => void;
-  onRecord: (date: string) => void;
+  onRecord?: (date: string) => void;
   onCheckStatus?: (() => void) | undefined;
   onReviewAgain?: (() => void) | undefined;
   onReviewFinalCharge?: (() => void) | undefined;
@@ -64,24 +64,37 @@ export function BillCancellationDialog({
   const stackActions = readableWidth < 560;
   const actionWidth = `${stackActions ? 'w-full' : 'min-w-0 flex-1'} ${colorMotion}`;
   const actionRow = `gap-2 ${stackActions ? '' : 'flex-row'}`;
+  const guidanceOnly = !onRecord;
   const [channel, setChannel] = useState<CancellationChannel>('Provider');
-  const [recording, setRecording] = useState(Boolean(confirmedDate));
+  const [recording, setRecording] = useState(Boolean(onRecord && confirmedDate));
   const [date, setDate] = useState(confirmedDate ?? '');
   const [confirmation, setConfirmation] = useState<string | null>(null);
   const valid = isValidIsoDate(date) && date >= '1900-01-01';
   const confirmationKey = JSON.stringify([bill.id, bill.plan?.updated_at, bill.payeeKey, channel, date]);
   const confirmed = confirmation === confirmationKey;
-  const canRecord = valid && confirmed && !stale && !busy;
+  const canRecord = Boolean(onRecord && valid && confirmed && !stale && !busy);
   const checking = recovery === 'checking';
   const checkingFinalCharge = finalChargeStatus === 'checking';
   const finalChargeUnavailable = finalChargeStatus === 'unavailable';
   const finalChargeAction = checkingFinalCharge ? 'Checking final charge…' : finalChargeStatus === 'failed' ? 'Retry final charge check'
     : finalChargeDuplicate ? 'Find saved final charge' : 'Review final charge';
+  const lastCharge = guidanceOnly ? bill.payments[0] : undefined;
 
   return (
-    <BillDialog title={recordedDate ? 'Cancellation recorded' : recovery ? 'Check cancellation status' : recording ? 'Record cancellation' : 'Cancellation options'}
+    <BillDialog title={guidanceOnly ? 'Find cancellation steps' : recordedDate ? 'Cancellation recorded'
+      : recovery ? 'Check cancellation status' : recording ? 'Record cancellation' : 'Cancellation options'}
       onClose={onClose} visible={visible} busy={busy || checking} focusKey={recordedDate ?? recovery}>
-      {showSummary ? <BillSheetSummary name={bill.name} amountCents={bill.plan?.amount_cents ?? bill.estimatedAmountCents}
+      {showSummary ? guidanceOnly ? (
+        <View className="gap-1.5 rounded-2xl bg-ink-50 p-4 dark:bg-ink-800">
+          <Text accessibilityRole="header" aria-level={3}
+            className="text-lg font-semibold text-ink-950 dark:text-ink-50 web:[overflow-wrap:anywhere]">{bill.name}</Text>
+          {lastCharge ? <Text className={detail}>
+            Last posted charge {formatMoney(lastCharge.amountCents, { currency: bill.currency })} · {formatFullDate(lastCharge.date)}
+          </Text> : null}
+          {bill.accountName ? <Text className={`${detail} web:[overflow-wrap:anywhere]`}>{bill.accountName}</Text> : null}
+          <Text className={detail}>Check your receipt to verify that this repeating payment is for a subscription.</Text>
+        </View>
+      ) : <BillSheetSummary name={bill.name} amountCents={bill.plan?.amount_cents ?? bill.estimatedAmountCents}
         currency={bill.currency} cadence={bill.cadence} nextDue={bill.nextTrackedDue} /> : null}
       {stale ? (
         <View className="items-start gap-2">
@@ -155,7 +168,7 @@ export function BillCancellationDialog({
           {error ? <Text accessibilityRole="alert" className="text-sm text-red-700 dark:text-red-300">{error}</Text> : null}
           <View className={actionRow}>
             <Button label="Record cancellation" className={actionWidth} loading={busy} disabled={!canRecord} onPress={() => {
-              if (canRecord) onRecord(date);
+              if (canRecord) onRecord?.(date);
             }} />
             <Button label="Back to options" className={actionWidth} variant="secondary" disabled={busy} onPress={() => setRecording(false)} />
           </View>
@@ -187,10 +200,14 @@ export function BillCancellationDialog({
             {request}
           </View>
           <View className="gap-2 border-t border-ink-100 pt-3 dark:border-ink-800">
-            <Text className={detail}>Ask for the last charge, when access ends, and written confirmation of the effective date. Record that date here once the biller confirms.</Text>
+            <Text className={detail}>Ask for the last charge, when access ends, and written confirmation of the effective date.
+              {guidanceOnly ? null : ' Record that date here once the biller confirms.'}
+            </Text>
             <View className={actionRow}>
-              <Button label="I have confirmation" className={actionWidth} disabled={stale} onPress={() => setRecording(true)} />
-              {onGetHelp ? <Button label="Optional concierge help" className={actionWidth} variant="ghost" disabled={stale} onPress={onGetHelp} /> : null}
+              {guidanceOnly ? <Button label="Done" className={actionWidth} variant="secondary" onPress={onClose} /> : <>
+                <Button label="I have confirmation" className={actionWidth} disabled={stale} onPress={() => setRecording(true)} />
+                {onGetHelp ? <Button label="Optional concierge help" className={actionWidth} variant="ghost" disabled={stale} onPress={onGetHelp} /> : null}
+              </>}
             </View>
           </View>
         </>

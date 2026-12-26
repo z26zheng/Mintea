@@ -119,8 +119,11 @@ add it. [Guide calendar follow-up](../ASSISTED_BILLS.md#choose-a-calendar-follow
   of the window, even if that date can already be opened in the calendar.
 - **Find subscriptions.** Estimates open automatically while you have
   no subscriptions. After the first save, expand the estimate count to
-  see the remaining candidates in date order. Open recent charges before
-  choosing **Track as subscription**. Mintea rechecks the dates, account,
+  see the remaining candidates. A recently due estimate stays in this list for
+  up to 14 days as **Renewal unconfirmed** when Mintea has no confirmed matching payment.
+  Check the last posted charge and verify the renewal with your biller. The
+  subscription outlook uses saved schedules. Open recent charges before
+  choosing **Track as subscription**, which rechecks the dates, account,
   household, and supporting evidence before saving.
 - **Review the next 12 months.** The total uses scheduled dates, including
   moves and dates before a planned cancellation. It omits paid, skipped,
@@ -256,6 +259,11 @@ Choose **Open cancellation guide** under Bills → Subscriptions for the
 provider directory and a private request template. You can also open it
 in Help while signed out. Use the biller or app store on your receipt and
 ask for written confirmation of when access ends and any final charge.
+
+From a repeating payment estimate in **Subscriptions**, choose **Find
+cancellation steps** to see the last posted charge, choose the biller, and
+open its public guide or copy the request template. Tracking is optional
+when using these steps. The biller handles the cancellation.
 
 Expand an eligible tracked subscription in Upcoming, Calendar or Manage and
 open **Cancellation options**. Subscription Review offers the same flow.

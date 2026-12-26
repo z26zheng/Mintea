@@ -202,7 +202,8 @@ export function SubscriptionReview({
   initialAmbiguousRenewal?: AmbiguousRenewalTarget | undefined;
   headingRef?: RefObject<Text | null>;
   cancellationGuide?: ReactNode;
-  estimates?: { bills: VisibleBill[]; actions: BillActions; onTrackSubscription: (bill: VisibleBill) => void };
+  estimates?: { bills: VisibleBill[]; actions: BillActions; onTrackSubscription: (bill: VisibleBill) => void;
+    onCancelEstimate: NonNullable<BillActions['onCancelEstimate']> };
   initialCharge?: { date: string; nominalDate: string };
   canRestoreAnnual: boolean; onRestoreAnnual: () => void; onReviewAnnual: (bill: VisibleBill, event: BillEvent) => void;
   accounts?: readonly Pick<AccountRow, 'id' | 'mask'>[];
@@ -289,10 +290,13 @@ export function SubscriptionReview({
   const firstVisit = !agenda.rows.length;
   const exploring = showEstimates ?? firstVisit;
   const count = completeHistory && savingsReady && savingsFocused ? estimates?.bills.length ?? 0 : 0;
+  const unconfirmed = count ? estimates?.bills.filter(({ nextDate }) => nextDate < today).length ?? 0 : 0;
+  const unconfirmedSummary = unconfirmed
+    ? `${unconfirmed.toLocaleString()} ${unconfirmed === 1 ? 'renewal has' : 'renewals have'} no confirmed payment.` : '';
   const repeats = count && estimates ? (
     <Card className="overflow-hidden">
       <Pressable accessibilityRole="button" accessibilityState={{ expanded: exploring }} aria-expanded={exploring}
-        accessibilityLabel={`Review ${count.toLocaleString()} repeating ${count === 1 ? 'payment' : 'payments'}`}
+        accessibilityLabel={`Review ${count.toLocaleString()} repeating ${count === 1 ? 'payment' : 'payments'}${unconfirmedSummary ? `. ${unconfirmedSummary}` : ''}`}
         onPress={() => setShowEstimates(!exploring)}
         className={`min-h-14 flex-row items-center gap-3 px-4 py-3 hover:bg-ink-50 dark:hover:bg-ink-800 sm:px-5 ${focus}`}>
         <IconBadge name="repeat-outline" size={38} />
@@ -300,15 +304,16 @@ export function SubscriptionReview({
           <Text className="text-base font-semibold text-ink-900 dark:text-ink-50">
             {count.toLocaleString()} repeating {count === 1 ? 'payment' : 'payments'}
           </Text>
-          <Text className={subdued}>{exploring
+          <Text className={subdued}>{unconfirmedSummary || (exploring
             ? count === 1 ? 'Check whether this is a subscription.' : 'Choose which to track as subscriptions.'
-            : 'Review estimates from posted charges.'}</Text>
+            : 'Review estimates from posted charges.')}</Text>
         </View>
         <DecorativeIcon name={exploring ? 'chevron-up' : 'chevron-down'} size={17} color={colors.textMuted} />
       </Pressable>
       {exploring ? (
         <View className="border-t border-ink-100 dark:border-ink-800">
-          <BillScheduleRows bills={estimates.bills} {...estimates.actions} onTrackSubscription={estimates.onTrackSubscription} />
+          <BillScheduleRows bills={estimates.bills} today={today} {...estimates.actions}
+            onTrackSubscription={estimates.onTrackSubscription} onCancelEstimate={estimates.onCancelEstimate} />
         </View>
       ) : null}
     </Card>
@@ -322,7 +327,9 @@ export function SubscriptionReview({
           className="web:scroll-mt-3 text-xl font-semibold tracking-tight text-ink-900 dark:text-ink-50">
           {completeHistory && savingsReady ? 'No subscriptions tracked' : 'Subscriptions'}
         </Text>
-        {completeHistory && savingsReady ? <Text className={subdued}>Add a subscription to review renewal dates and scheduled charges.</Text> : null}
+        {completeHistory && savingsReady ? <Text className={subdued}>{count
+          ? 'Open a repeating payment below to review cancellation steps.'
+          : 'Add a subscription to review renewal dates and scheduled charges.'}</Text> : null}
         {cancellationGuide}
         <Button label="Manage existing bills" variant="secondary" onPress={onExplore} />
       </Card>
