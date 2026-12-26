@@ -23,6 +23,7 @@ const CHECK_FIRST = 'Couldn’t confirm this change. Check goal status before tr
 const CHECK_FAILED = 'Couldn’t check this goal. Check its status again before retrying.';
 const CHANGED = 'Your savings workspace changed. Reopen your goals before continuing.';
 const DECLINED = 'The server declined this goal change. Check the goal details or refresh before trying again.';
+const RETURN_CHECKS = 'This goal still has test transfer return checks. Revoke any active schedule to stop future transfers, and try removing the goal again after the checks finish.';
 
 function editorStore() {
   let state: EditorState = {};
@@ -149,13 +150,14 @@ export function useSyncedGoalEditor({
       const code = cause && typeof cause === 'object' && 'code' in cause ? cause.code : undefined;
       // A server rejection from the first request cannot have committed. If
       // this was a retry, its earlier outcome may still need verification.
-      const rejected = dispatched && !retry && typeof code === 'string' &&
-        ['22023', '23514', '42501', '55000', 'PGRST202'].includes(code);
+      const returnChecks = captured.kind === 'remove' && code === 'MT423';
+      const rejected = dispatched && !retry && (returnChecks || typeof code === 'string' &&
+        ['22023', '23514', '42501', '55000', 'PGRST202'].includes(code));
       if (read() === writing) {
         if (dispatched && !rejected) store({ attempt: { change: captured, phase: 'uncertain', message: CHECK_FIRST } });
         else store({ attempt: retry });
       }
-      if (rejected) throw new Error(DECLINED);
+      if (rejected) throw new Error(returnChecks ? RETURN_CHECKS : DECLINED);
       throw new Error(dispatched ? CHECK_FIRST : 'Couldn’t verify your savings workspace. Try again.');
     }
   }

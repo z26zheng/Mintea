@@ -73,9 +73,16 @@ transfer history is separate from recorded contribution history.
 Deleting a goal or the Mintea user is blocked while a transfer is submitting,
 processing or has an uncertain outcome. Pause, rule revocation and enrollment
 revocation leave that work eligible for read-only reconciliation. Keep the
-worker running while confirming the outcome in Sandbox. The goal can be
-deleted after the submission reaches a definitive state. Return monitoring
-continues for settled Sandbox records while the goal exists.
+worker running while confirming the outcome in Sandbox.
+
+Removing a goal also waits for any scheduled or in-progress return check on
+a settled Dwolla Sandbox transfer. Revoke the schedule in **Plan → Savings**
+if you want to stop future transfers while the worker finishes the read-only
+checks. Dwolla Sandbox monitoring runs through the final check at the end of
+the 65-day window. A delayed worker can finish after that day. A reported
+conflict still requires operator review before removal. Simulator schedules
+have no settled return checks. Full Mintea account deletion retains its
+unresolved-transfer protection and removes settled records with the account.
 
 ## Execution and recovery
 
