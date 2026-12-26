@@ -64,6 +64,7 @@ function emptyLedgerImport(screen) {
 
 function activityScreen({ locale, params = {}, fontScale = 1, online = true, wide = true, width = 390, height = 768,
   effects = false, platform = 'web', motionAllowed = true, document, consumeActivitySearch,
+  keyboardVisible = false, webViewport,
   accountActivity,
   routeKey = 'activity', initialScope = {}, access = { status: 'ready', revision: 0 },
   monitor = { getSnapshot: () => access }, } = {}) {
@@ -170,6 +171,7 @@ function activityScreen({ locale, params = {}, fontScale = 1, online = true, wid
     'react-native': {
       Pressable: 'Pressable', Text: 'Text', View: 'View', TextInput: 'TextInput', SectionList: 'SectionList',
       ScrollView: 'ScrollView', ActivityIndicator: 'ActivityIndicator', RefreshControl: 'RefreshControl', Platform: { OS: platform },
+      Keyboard: { isVisible: () => keyboardVisible }, KeyboardAvoidingView: 'KeyboardAvoidingView',
       AccessibilityInfo: { sendAccessibilityEvent: (control, event) => nativeFocus.push({ control, event }) },
       useWindowDimensions: () => ({ width, fontScale, height }),
     },
@@ -216,6 +218,7 @@ function activityScreen({ locale, params = {}, fontScale = 1, online = true, wid
     '../../lib/formKeyboard': { ...formKeyboard, decimalFormAmount: (amount) => formKeyboard.decimalFormAmount(amount, locale) },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../../lib/useMotionAllowed': { useMotionAllowed: () => motionAllowed },
+    '../../lib/useWebVisualViewport': { useWebVisualViewport: (enabled) => enabled ? webViewport : undefined },
     '../../lib/bulkPicker': bulkPicker,
     '../../lib/categoryImpact': categoryImpact,
     '../../lib/useIosDismissalRecovery': dismissal.hook,
@@ -270,7 +273,10 @@ function activityScreen({ locale, params = {}, fontScale = 1, online = true, wid
     },
     list() { return this.find(({ type }) => type === 'SectionList'); },
     summary() { return this.find(({ props }) => props.testID === 'activity-result-summary'); },
-    measure(width) { this.find(({ props }) => props.onLayout).props.onLayout({ nativeEvent: { layout: { width } } }); },
+    measure(width, height = 0) {
+      this.find(({ props }) => props.testID === 'activity-workspace').props.onLayout({ nativeEvent: { layout: { width, height } } });
+    },
+    setWebViewport(bounds) { webViewport = bounds; },
     resizeHeight(nextHeight) { height = nextHeight; },
     setViewer(id, household_id) { profile.data = viewer = { ...viewer, id, household_id }; },
     changeSession() { sessionScope = {}; },
@@ -3444,6 +3450,125 @@ test('the desktop and tablet ledgers paint only loaded rows and keep virtual pag
     assert.ok([...elements(list.ListFooterComponent)].find(({ props }) => props.label === 'Load more transactions'));
     list.onEndReached();
     assert.deepEqual(screen.reads, ['next page']);
+  }
+});
+
+test('compact Activity reserves space for the measured date and first result as the viewport changes', () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const screen = activityScreen({ platform, wide: false, width: 320, fontScale: 2, effects: true });
+    screen.render();
+    screen.measure(320, 260);
+    screen.render();
+    const list = screen.list().props;
+    const section = list.sections[0];
+    const date = list.renderSectionHeader({ section });
+    const row = list.renderItem({ section, item: section.data[0], index: 0 });
+    date.props.onLayout({ nativeEvent: { layout: { height: 75 } } });
+    row.props.onLayout({ nativeEvent: { layout: { height: 113 } } });
+    screen.render();
+    const controls = () => screen.find(({ props }) => props.testID === 'activity-controls').props;
+    assert.equal(controls().style.maxHeight, 72);
+
+    const find = (id) => screen.find(({ props }) => props.testID === id).props;
+    const scrolls = [];
+    controls().ref.current = { scrollTo: (options) => scrolls.push(options) };
+    find('transaction-refinements').onLayout({ nativeEvent: { layout: { y: 110 } } });
+    find('transaction-search-toolbar').onLayout({ nativeEvent: { layout: { y: 54 } } });
+    find('transaction-search-field').onLayout({ nativeEvent: { layout: { y: 0, height: 64 } } });
+    const search = screen.action('Search transactions').props;
+    search.onFocus();
+    screen.render();
+    assert.deepEqual(scrolls.at(-1), { y: 156, animated: false });
+
+    screen.measure(320, 88);
+    screen.render();
+    assert.equal(controls().style.maxHeight, 44);
+    assert.ok(screen.action('Show results'));
+    assert.equal(screen.action('Search transactions').props.ref, search.ref);
+    assert.equal(screen.list().props.stickySectionHeadersEnabled, true);
+  }
+
+  const desktop = activityScreen({ platform: 'web', width: 1280, wide: true });
+  desktop.render();
+  desktop.measure(1024, 260);
+  desktop.render();
+  assert.equal(desktop.find(({ props }) => props.testID === 'activity-controls').props.style.maxHeight, '78%');
+  assert.equal(desktop.action('Show results'), undefined);
+});
+
+test('mobile web lays out Activity above the panned keyboard and restores its height after dismissal', () => {
+  const screen = activityScreen({ platform: 'web', width: 390, height: 844, wide: false, effects: true });
+  screen.render();
+  const find = (id) => screen.find(({ props }) => props.testID === id).props;
+  find('activity-workspace').ref.current = { getBoundingClientRect: () => ({ top: 130 }) };
+  screen.measure(390, 742);
+  screen.render();
+  assert.equal(find('activity-workspace').style, undefined);
+  assert.equal(find('activity-controls').style.maxHeight, 742 * 0.78);
+
+  screen.setWebViewport({ top: 80, width: 390, height: 300 });
+  screen.render();
+  screen.render();
+  assert.equal(find('activity-workspace').style.maxHeight, 250);
+  assert.equal(find('activity-controls').style.maxHeight, 138);
+  screen.setWebViewport({ top: 0, width: 390, height: 844 });
+  screen.render();
+  assert.equal(find('activity-workspace').style, undefined);
+  assert.equal(find('activity-controls').style.maxHeight, 742 * 0.78);
+});
+
+test('phone Activity can commit search and reveal results without clearing filters or selection', () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const screen = activityScreen({ platform, width: 320, wide: false, effects: true, keyboardVisible: true });
+    screen.page.data.pages[0].transactions = [{ ...transaction, is_hidden: false, account_id: accountId, needs_review: true }];
+    screen.render();
+    screen.measure(320, 126);
+    screen.render();
+    const search = screen.action('Search transactions').props;
+    let blurs = 0;
+    search.ref.current = { blur: () => { blurs++; } };
+    search.onFocus();
+    search.onChangeText('coffee');
+    screen.setWebViewport({ top: 0, width: 320, height: 126 });
+    screen.render();
+    screen.render();
+    screen.action('Search transactions').props.onSubmitEditing({ nativeEvent: { text: 'coffee' } });
+    assert.equal(blurs, 1, platform);
+    screen.render();
+    assert.equal(screen.action('Search transactions').props.value, 'coffee');
+
+    screen.action('Needs review').props.onPress();
+    screen.render();
+    screen.revealActivityActions();
+    screen.action('Select transactions').props.onPress();
+    screen.render();
+    assert.ok(screen.action('Exit transaction selection'));
+    const key = screen.list().key;
+    const list = screen.list().props;
+    const section = list.sections[0];
+    const dateHeading = [...elements(list.renderSectionHeader({ section }))].find(({ props }) => props['aria-level'] === 2);
+    const resultControl = {};
+    dateHeading.props.ref.current = resultControl;
+    const firstItem = { section, item: section.data[0], index: 0 };
+    list.renderItem(firstItem).props.children.props.onToggleSelect();
+    screen.render();
+    const filters = screen.action('Transaction filters');
+    filters.props.onPress();
+    screen.render();
+    const ledger = screen.find(({ props }) => props.testID === 'transaction-ledger');
+    let webFocus = 0;
+    ledger.props.ref.current = { focus: () => { webFocus++; } };
+    screen.action('Show results').props.onPress();
+    screen.render();
+    assert.equal(blurs, 2, platform);
+    if (platform === 'web') assert.equal(webFocus, 1);
+    else assert.deepEqual(screen.nativeFocus.at(-1), { control: resultControl, event: 'focus' });
+    assert.equal(screen.action('Transaction filters').props['aria-expanded'], false);
+    assert.equal(screen.action('Needs review').props.accessibilityState.selected, true);
+    assert.ok(screen.action('Exit transaction selection'));
+    assert.equal(screen.action('Search transactions').props.value, 'coffee');
+    assert.equal(screen.list().key, key);
+    assert.equal(screen.list().props.renderItem(firstItem).props.children.props.selected, true);
   }
 });
 

@@ -119,6 +119,7 @@ const help: readonly GuideTopic[] = [
     paragraphs: [
       'Open Search on Overview or in the sidebar. On a phone, you can also open More → Find pages or transactions. Type a merchant, a description or an amount, then choose Search transactions.',
       'Try coffee seattle. Mintea can find Coffee Shop #123 with Seattle in the note, even if you type the words in reverse order. For a reference with digits or punctuation, type it as it appears on the transaction.',
+      'On a small screen, choose Show results when it appears to close the keyboard or filter controls and return to the list. Your search and filters stay in place.',
       'If you already have a search open, choose Start new search to replace it and clear the filters. Choose Keep current search to leave it as it was.',
     ], command: 'transactions',
   },
