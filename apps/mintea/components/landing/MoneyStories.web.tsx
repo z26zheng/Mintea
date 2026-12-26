@@ -178,7 +178,7 @@ export function MoneyStories({ returnHref }: { returnHref?: string | undefined }
             <Example edits={edits} onChange={change} />
           </div>
         </div>
-        <LandingLink href={sampleStoryLink(story.key, edits)} className="mt-story-link">{story.action}<Arrow /></LandingLink>
+        <LandingLink href={sampleStoryLink(story.key, edits)} className="mt-story-link" data-landing-story="">{story.action}<Arrow /></LandingLink>
       </div>
     </section>
   );
