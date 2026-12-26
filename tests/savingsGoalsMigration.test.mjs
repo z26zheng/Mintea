@@ -7,6 +7,7 @@ import { release } from '../scripts/verify-production-readiness.mjs';
 
 const migrations = new URL('../supabase/migrations/', import.meta.url);
 const reversalMigration = '20261224060000_reverse_private_goal_contribution.sql';
+const plannedReversalMigration = '20261226075000_reverse_planned_savings_contribution.sql';
 const alice = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1';
 const bob = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2';
 const carol = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3';
@@ -21,7 +22,7 @@ async function asUser(db, user, execute) {
   }
 }
 
-async function withDatabase(run, beforeReversal) {
+async function withDatabase(run, beforeMigration, migration = reversalMigration) {
   const db = new PGlite();
   try {
     await db.exec(`
@@ -43,8 +44,8 @@ async function withDatabase(run, beforeReversal) {
       alter default privileges in schema public grant all on sequences to anon, authenticated;
     `);
     const files = (await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort();
-    const cutoff = beforeReversal ? files.indexOf(reversalMigration) : files.length;
-    assert.ok(cutoff >= 0, 'The reversal migration is required.');
+    const cutoff = beforeMigration ? files.indexOf(migration) : files.length;
+    assert.ok(cutoff >= 0, `Migration ${migration} is required.`);
     for (const file of files.slice(0, cutoff)) {
       const sql = await readFile(new URL(file, migrations), 'utf8');
       await db.exec(file === '20260727000100_initial_schema.sql' ? sql
@@ -59,7 +60,7 @@ async function withDatabase(run, beforeReversal) {
     await db.query(`insert into household_members (household_id, user_id, role) values ($1, $2, 'member')`,
       [households[alice], bob]);
     await db.query('update profiles set household_id = $1 where id = $2', [households[alice], bob]);
-    const prior = beforeReversal ? await beforeReversal(db, households) : undefined;
+    const prior = beforeMigration ? await beforeMigration(db, households) : undefined;
     for (const file of files.slice(cutoff)) await db.exec(await readFile(new URL(file, migrations), 'utf8'));
     await run(db, households, prior);
   } finally {
@@ -196,8 +197,7 @@ test('goal changes, linked accounts, legacy writes, and scheduled entries preven
       assert.equal(await resolveContributionPlan(db, next, plan, true), true);
       const scheduledGoal = { ...next, revision: next.revision + 1 };
       const scheduled = (await contributionActivity(db, scheduledGoal)).find(({ amount_cents }) => amount_cents === 900);
-      assert.equal(scheduled.can_reverse, false);
-      await assert.rejects(reverseContribution(db, scheduledGoal, scheduled), { code: '40001' });
+      assert.equal(scheduled.can_reverse, true);
       await assert.rejects(reverseContribution(db, next, pending), { code: '40001' });
       assert.deepEqual(await unreadContributions(db, next.household_id), [pending]);
       await acknowledge(db, next, pending.id);
@@ -942,6 +942,111 @@ function resolveContributionPlan(db, goal, plan, record, dueOn = plan.next_due_o
   return db.query('select resolve_savings_contribution_plan_occurrence($1, $2, $3, $4, $5, $6, $7) as recorded',
     [goal.household_id, goal.id, goal.revision, plan.id, dueOn, plan.amount_cents, record]).then(({ rows: [result] }) => result.recorded);
 }
+
+test('Undo removes a reviewed plan contribution from savings and preserves its original decision', async () => {
+  await withDatabase(async (db, households, old) => {
+    const [recorded, entry] = await asUser(db, alice, async () => {
+      const latest = () => db.query('select * from savings_goals where id = $1', [old.id]).then(({ rows: [goal] }) => goal);
+      const decisions = () => db.query(`select due_on::text, amount_cents, contribution_id, resolved_at
+        from savings_contribution_plan_entries where goal_id = $1 order by due_on`, [old.id]).then(({ rows }) => rows);
+
+      assert.deepEqual(await latest(), old);
+      const [legacy] = await contributionActivity(db, old);
+      assert.equal(legacy.can_reverse, false);
+      await assert.rejects(reverseContribution(db, old, legacy), { code: '40001' });
+
+      const feb = await readContributionPlan(db, old);
+      assert.equal(feb.next_due_on, '2024-02-29');
+      assert.equal(feb.recorded_count, 1);
+      assert.equal(await resolveContributionPlan(db, old, feb, true), true);
+      assert.equal(await resolveContributionPlan(db, old, feb, true), true);
+      const recorded = await latest();
+      assert.equal(recorded.revision, old.revision + 1);
+      assert.equal(recorded.saved_cents, old.saved_cents + feb.amount_cents);
+
+      const originalDecisions = await decisions();
+      const [janDecision, febDecision] = originalDecisions;
+      assert.equal(janDecision.contribution_id, legacy.id);
+      assert.equal(febDecision.due_on, feb.next_due_on);
+      const entry = (await contributionActivity(db, recorded)).find(({ id }) => id === febDecision.contribution_id);
+      assert.equal(entry.reversed_at, null);
+      assert.equal(entry.can_reverse, true);
+      assert.deepEqual(await unreadContributions(db, old.household_id), []);
+      const march = await readContributionPlan(db, recorded);
+      assert.equal(march.next_due_on, '2024-03-31');
+      assert.equal(march.last_resolved_on, feb.next_due_on);
+      assert.equal(march.recorded_count, 2);
+
+      await assert.rejects(reverseContribution(db, old, entry), { code: '40001' });
+      await assert.rejects(reverseContribution(db, recorded, entry, entry.amount_cents + 1), { code: '40001' });
+      assert.equal(await reverseContribution(db, recorded, entry), true);
+      const undone = await latest();
+      assert.equal(undone.revision, recorded.revision + 1);
+      assert.equal(undone.saved_cents, old.saved_cents);
+      const activity = (await contributionActivity(db, undone)).find(({ id }) => id === entry.id);
+      assert.ok(activity.reversed_at instanceof Date);
+      assert.deepEqual(activity, { ...entry, reversed_at: activity.reversed_at, can_reverse: false });
+      assert.equal(await reverseContribution(db, recorded, entry), true);
+      await assert.rejects(reverseContribution(db, undone, entry), { code: '40001' });
+      assert.deepEqual(await latest(), undone);
+      assert.deepEqual(await decisions(), originalDecisions);
+      assert.deepEqual(await readContributionPlan(db, undone), { ...march, recorded_count: 1 });
+      assert.deepEqual((await contributionActivity(db, undone)).find(({ id }) => id === entry.id), activity);
+      const active = await db.query('select id from list_savings_contributions($1, null, 100, $2)', [old.household_id, old.id]);
+      assert.deepEqual(active.rows, [{ id: legacy.id }]);
+      await assert.rejects(resolveContributionPlan(db, old, feb, true), { code: 'MT410' });
+      await assert.rejects(resolveContributionPlan(db, undone, feb, false), { code: '40001' });
+      await assert.rejects(resolveContributionPlan(db, undone, { ...feb, amount_cents: feb.amount_cents + 1 }, true), { code: '40001' });
+      await assert.rejects(resolveContributionPlan(db, undone, { ...feb, id: old.id }, true), { code: '40001' });
+
+      assert.equal(await resolveContributionPlan(db, undone, march, false), false);
+      const skipped = await latest();
+      assert.equal(await resolveContributionPlan(db, undone, march, false), false);
+      const [retainedJan, retainedFeb, marchDecision] = await decisions();
+      assert.deepEqual([retainedJan, retainedFeb], originalDecisions);
+      assert.equal(marchDecision.contribution_id, null);
+      const april = await readContributionPlan(db, skipped);
+      assert.equal(april.next_due_on, '2024-04-30');
+      assert.equal(april.recorded_count, 1);
+      assert.equal(await resolveContributionPlan(db, skipped, april, true), true);
+      const next = await latest();
+      assert.equal(await reverseContribution(db, recorded, entry), true);
+      await assert.rejects(resolveContributionPlan(db, old, feb, true), { code: 'MT410' });
+      assert.deepEqual(await latest(), next);
+      assert.equal(next.saved_cents, undone.saved_cents + april.amount_cents);
+      const nextEntry = (await contributionActivity(db, next)).find(({ can_reverse }) => can_reverse);
+      assert.ok(nextEntry);
+      await saveContributionPlan(db, next, null, null, null);
+      const stopped = await latest();
+      await assert.rejects(reverseContribution(db, next, nextEntry), { code: '40001' });
+      await assert.rejects(saveContributionPlan(db, stopped, 'monthly', feb.amount_cents, feb.next_due_on), { code: '22023' });
+      await assert.rejects(resolveContributionPlan(db, old, feb, true), { code: 'MT410' });
+      assert.equal(await resolveContributionPlan(db, undone, march, false), false);
+      return [recorded, entry];
+    });
+
+    await asUser(db, bob, async () => {
+      assert.equal(recorded.household_id, households[alice]);
+      assert.deepEqual(await contributionActivity(db, recorded), []);
+      await assert.rejects(reverseContribution(db, recorded, entry), { code: '40001' });
+    });
+    await asUser(db, carol, async () => {
+      await assert.rejects(reverseContribution(db, recorded, entry), { code: '42501' });
+    });
+    await db.query("insert into auth.mfa_factors values ($1, 'verified')", [alice]);
+    await asUser(db, alice, async () => {
+      await assert.rejects(reverseContribution(db, recorded, entry), { code: '42501' });
+    });
+  }, (db) => asUser(db, alice, async () => {
+    const initial = await saveGoal(db);
+    await saveContributionPlan(db, initial, 'monthly', 2500, '2024-01-31');
+    const withPlan = { ...initial, revision: initial.revision + 1 };
+    const jan = await readContributionPlan(db, withPlan);
+    assert.equal(await resolveContributionPlan(db, withPlan, jan, true), true);
+    const { rows: [old] } = await db.query('select * from savings_goals where id = $1', [initial.id]);
+    return old;
+  }), plannedReversalMigration);
+});
 
 test('a private monthly plan rolls back to its original day number and only reviewed occurrences affect savings', async () => {
   await withDatabase(async (db, households) => {
