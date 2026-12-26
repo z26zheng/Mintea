@@ -7,6 +7,7 @@ import { plaidItemsQuery } from '@mintea/core';
 import { useAuth } from '../../lib/auth';
 import { bankConnectionIntent, bankConnectionsHref } from '../../lib/bankConnectionNavigation';
 import { plaidExchangeReviewBusy, usePlaidExchangeReview } from '../../lib/usePlaidConnect';
+import { PlaidConnectOptions } from '../PlaidConnectOptions';
 import { LinkAccountButton } from '../PlaidLink';
 import { PlaidConnectionSaving } from '../PlaidLinkFailure';
 import { Button } from '../ui';
@@ -57,7 +58,6 @@ export function FirstBankAction({ householdId, fitContent = false, setupActions 
       </View>
     );
   }
-  return <LinkAccountButton label="Connect a bank with Plaid" variant="secondary" beforeLink={setupActions} fitContent={fitContent} statementHelp
-    alternatives={{ manualHref: { pathname: '/account/new', params: { recordActivity: '1' } }, importCsv: true }}
-    description="Optional. Read-only sync of balances and transactions." />;
+  return <PlaidConnectOptions primaryLabel="Connect a bank with Plaid" primaryVariant="secondary"
+    firstSetup={{ actions: setupActions, fitContent }} />;
 }

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useRouter } from 'expo-router';
 import { Platform, Pressable, Text, View } from 'react-native';
 import { normalizePlaidPhoneNumber } from '@mintea/core';
@@ -10,6 +10,9 @@ import { usePlaidConnectionFeedback, usePlaidExchangeReview } from '../lib/usePl
 import { bankConnectionIntent, bankConnectionsHref } from '../lib/bankConnectionNavigation';
 
 const bankAlternatives: BankLinkAlternatives = { manualHref: '/account/new', importCsv: true };
+const firstBankAlternatives: BankLinkAlternatives = {
+  manualHref: { pathname: '/account/new', params: { recordActivity: '1' } }, importCsv: true,
+};
 
 /**
  * New Link sessions normally let Plaid reuse the returning-user profile it
@@ -21,18 +24,20 @@ export function PlaidConnectOptions({
   primaryVariant = 'primary',
   hasManualActions = false,
   statementHelp = true,
+  firstSetup,
 }: {
   primaryLabel?: string;
   primaryVariant?: 'primary' | 'secondary';
   /** The Accounts card already shows manual entry and CSV next to this control. */
   hasManualActions?: boolean;
   statementHelp?: boolean;
+  firstSetup?: { actions: ReactNode; fitContent: boolean };
 }) {
-  const alternatives = hasManualActions ? undefined : bankAlternatives;
+  const alternatives = firstSetup ? firstBankAlternatives : hasManualActions ? undefined : bankAlternatives;
   const [showDifferentAccount, setShowDifferentAccount] = useState(false);
   const [phoneNumber, setPhoneNumber] = useState('');
   const { review } = usePlaidExchangeReview();
-  const needsReview = review && review.phase !== 'exchanging';
+  const needsReview = !!review && (!!firstSetup || review.phase !== 'exchanging');
   const differentAccountButton = useRef<View>(null);
   const returnFocus = useRef(false);
   useEffect(() => {
@@ -59,8 +64,10 @@ export function PlaidConnectOptions({
   };
 
   return (
-    <View className="gap-3">
+    <View className={firstSetup ? 'gap-1' : 'gap-3'}>
       <LinkAccountButton label={primaryLabel} variant={primaryVariant} alternatives={alternatives}
+        beforeLink={firstSetup?.actions} fitContent={firstSetup?.fitContent}
+        description={firstSetup ? 'Optional. Read-only sync of balances and transactions.' : undefined}
         statementHelp={statementHelp && !showDifferentAccount} />
 
       {needsReview ? null : showDifferentAccount ? (
@@ -114,10 +121,10 @@ export function PlaidConnectOptions({
           accessibilityRole="button"
           aria-expanded={false}
           accessibilityState={{ expanded: false }}
-          className="min-h-11 justify-center self-center rounded-lg px-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300"
+          className={`min-h-11 justify-center rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint-600 dark:focus-visible:ring-mint-300 ${firstSetup ? 'max-w-full self-start px-2' : 'self-center px-3'}`}
         >
-          <Text className="text-sm font-semibold text-mint-600 dark:text-mint-400 text-center">
-            Connect to a different Plaid account
+          <Text className={`text-sm font-semibold text-mint-600 dark:text-mint-400 web:[overflow-wrap:anywhere] ${firstSetup ? '' : 'text-center'}`}>
+            {firstSetup ? 'Use a different Plaid profile' : 'Connect to a different Plaid account'}
           </Text>
         </Pressable>
       )}
