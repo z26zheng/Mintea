@@ -639,18 +639,39 @@ test('an available grant can return provider guidance and later open a report wi
     const message = screen.query('Text', creditAccess.progressMessage(progress));
     assert.equal(message.role, 'status');
     assert.equal(message.accessibilityLiveRegion, 'polite');
-    assert.equal(screen.query('Button', 'Save full test report'), undefined);
+    assert.equal(screen.query('Button', 'Save available test PDF'), undefined);
     assert.equal(screen.query('Button', 'Request one Equifax test report'), undefined);
   }
 
   await screen.press('Button', 'Read existing test report');
   assert.equal(screen.query('Text', creditAccess.progressMessage('unavailable')), undefined);
-  assert.ok(screen.query('Text', 'This report has no score.'));
+  assert.ok(screen.query('Text', 'A dated VantageScore 4.0 is unavailable for this file.'));
+  assert.ok(screen.query('Text', 'Provider file timestamp 2026-12-24'));
   assert.ok(screen.query('Text', 'Unavailable'));
-  assert.ok(screen.query('Button', 'Save full test report'));
+  assert.ok(screen.query('Button', 'Save available test PDF'));
   assert.deepEqual(screen.requests.map(({ action, id }) => [action, id ?? null]), [
     ['status', null], ...Array.from({ length: 4 }, () => [['read', testPdfGrant.id], ['status', null]]).flat(),
   ]);
+});
+
+test('an available provider file separates its timestamp from an older score and saves without pulling again', async () => {
+  const ready = reportStatus(testPdfGrant);
+  const report = { bureau: 'Equifax', model: 'VANTAGE_SCORE_4_0', reportedOn: '2026-12-24',
+    fileDateKind: 'updated', score: 724, asOf: '2026-11-29', factors: [] };
+  const pdf = new Blob(['%PDF-fictional\n%%EOF'], { type: 'application/pdf' });
+  const screen = await testReportWorkspace([ready, { data: { report } }, ready, { data: pdf }, ready, ready], 'web');
+
+  await screen.press('Button', 'Read existing test report');
+  assert.ok(screen.query('Text', 'Provider file updated 2026-12-24'));
+  assert.ok(screen.query('Text', 'VantageScore 4.0 · Score as of 2026-11-29'));
+  assert.ok(screen.query('Text', 'Spinwheel made this file available under your existing test request. The file may contain older credit information.'));
+  assert.ok(screen.query('Text', 'The PDF contains the full file available under this request. It may reflect a later provider update. Any saved copy remains after this session closes.'));
+  assert.equal(screen.query('Button', 'Request one Equifax test report'), undefined);
+
+  await screen.press('Button', 'Save available test PDF');
+  assert.equal(screen.files.length, 1);
+  assert.deepEqual(screen.requests.map(({ action }) => action), ['status', 'read', 'status', 'pdf', 'status', 'status']);
+  assert.ok(screen.query('Text', 'VantageScore 4.0 · Score as of 2026-11-29'));
 });
 
 test('a provider outcome is withheld when its grant is replaced, changes bureau, or closes', async () => {
@@ -659,7 +680,7 @@ test('a provider outcome is withheld when its grant is replaced, changes bureau,
       reportStatus({ ...testPdfGrant, ...change })]);
     await screen.press('Button', 'Read existing test report');
     assert.equal(screen.query('Text', creditAccess.progressMessage('frozen')), undefined);
-    assert.equal(screen.query('Button', 'Save full test report'), undefined);
+    assert.equal(screen.query('Button', 'Save available test PDF'), undefined);
     assert.deepEqual(screen.requests.map(({ action }) => action), ['status', 'read', 'status']);
   }
 });
@@ -702,7 +723,7 @@ test('a slow test PDF still has time to verify its grant before handoff', async 
   }, () => settleAfter(11_000, ready), ready);
   screen.reader.waitForDispatch = () => settleAfter(3_000);
 
-  await screen.press('Button', 'Save full test report');
+  await screen.press('Button', 'Save available test PDF');
   t.mock.timers.tick(11_000);
   await new Promise(setImmediate);
   t.mock.timers.tick(11_000);
@@ -724,7 +745,7 @@ test('a stalled test PDF stops at its fetch deadline and ignores a late file', a
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const pdf = Promise.withResolvers();
   const screen = await openTestPdf('web', pdf.promise, reportStatus(testPdfGrant));
-  await screen.press('Button', 'Save full test report');
+  await screen.press('Button', 'Save available test PDF');
   t.mock.timers.tick(29_999);
   assert.equal(screen.signals[3].aborted, false);
   t.mock.timers.tick(1);
@@ -742,7 +763,7 @@ test('losing focus during a slow test PDF cancels even a transport that ignores 
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const pdf = Promise.withResolvers();
   const screen = await openTestPdf('web', pdf.promise);
-  await screen.press('Button', 'Save full test report');
+  await screen.press('Button', 'Save available test PDF');
   t.mock.timers.tick(16_000);
   assert.equal(screen.signals[3].aborted, false);
 
@@ -766,7 +787,7 @@ test('the test PDF verifies its grant after file decoding and native share prepa
     const ready = reportStatus(testPdfGrant);
     const screen = await openTestPdf(platform, { data: pdf }, ready, ready);
     screen.reader.waitForAvailability = () => available.promise;
-    await screen.press('Button', 'Save full test report');
+    await screen.press('Button', 'Save available test PDF');
     assert.deepEqual(screen.requests.map(({ action }) => action), ['status', 'read', 'status', 'pdf']);
     decoded.resolve();
     await new Promise(setImmediate);
@@ -791,9 +812,9 @@ test('the test PDF refuses a revoked or replaced grant before sharing', async ()
     lostReply,
   ]) {
     const screen = await openTestPdf('ios', { data: new Blob(['%PDF-fictional']) }, latest, latest);
-    await screen.press('Button', 'Save full test report');
+    await screen.press('Button', 'Save available test PDF');
     assert.equal(screen.files.length, 0);
-    assert.equal(screen.query('Button', 'Save full test report'), undefined);
+    assert.equal(screen.query('Button', 'Save available test PDF'), undefined);
   }
 });
 
@@ -813,7 +834,7 @@ test('an interruption after PDF verification blocks the last browser click or na
     const queued = Promise.withResolvers();
     const screen = await openTestPdf(platform, { data: new Blob(['%PDF-fictional']) }, reportStatus(testPdfGrant));
     screen.reader.waitForDispatch = () => { queued.resolve(); return dispatch.promise; };
-    await screen.press('Button', 'Save full test report');
+    await screen.press('Button', 'Save available test PDF');
     await queued.promise;
     assert.equal(screen.requests.at(-1).action, 'status');
     interrupt(screen);
@@ -827,7 +848,7 @@ test('an interruption after PDF verification blocks the last browser click or na
 test('a user can revoke during PDF preparation even when its download ignores cancellation', async () => {
   const pdf = Promise.withResolvers();
   const screen = await openTestPdf('web', pdf.promise, { data: { done: true } }, reportStatus({ phase: 'off', mode: 'spinwheel-sandbox' }));
-  await screen.press('Button', 'Save full test report');
+  await screen.press('Button', 'Save available test PDF');
   assert.equal(screen.signals.at(-1).aborted, false);
   await screen.press('Button', 'Revoke and close test access');
   assert.equal(screen.signals[3].aborted, true);

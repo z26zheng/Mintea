@@ -53,6 +53,7 @@ const valid = {
   score: 712,
   asOf: '2026-12-21',
   reportedOn: '2026-12-22',
+  fileDateKind: 'updated',
   inquiries: 1,
   bankruptcies: 0,
   secured: 2,
@@ -117,6 +118,20 @@ Deno.test('A single explicit request pins bureau and model, cached reads never o
   );
   equal(cannotScore.score, null);
   equal(cannotScore.asOf, null);
+});
+Deno.test('An available older file preserves its provider timestamp and separate score date', async () => {
+  const earlier = { ...report, updatedOn: Date.parse('2026-12-10T00:00:00Z'), createdOn: Date.parse('2026-12-03T00:00:00Z'),
+    creditScoreDetails: [{ ...detail, reportedDate: '2026-12-01' }] };
+  const olderProfile = { ...profile, creditReports: [earlier] };
+  const availableOnCreation = { ...profile, creditReports: [{ ...earlier, updatedOn: undefined }] };
+  const pdf = '%PDF-1.7\nfixture\n%%EOF\n';
+  const { send, calls } = mock(reply(olderProfile), reply(availableOnCreation), reply(olderProfile), new Response(pdf, {
+    headers: { 'content-type': 'application/pdf' },
+  }));
+  equal(await send(task, 'read'), { report: { ...valid, reportedOn: '2026-12-10', asOf: '2026-12-01' } });
+  equal(await send(task, 'read'), { report: { ...valid, reportedOn: '2026-12-03', fileDateKind: 'created', asOf: '2026-12-01' } });
+  equal(new TextDecoder().decode((await send(task, 'pdf')).pdf), pdf);
+  equal(calls.map(({ method, url }) => [method, url]), [['GET', cache], ['GET', cache], ['GET', cache], ['GET', user + '/creditReport']]);
 });
 Deno.test('Wrong identity, ambiguous reports, expired access and malformed provider responses fail closed', async () => {
   for (

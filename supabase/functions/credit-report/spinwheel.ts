@@ -22,7 +22,9 @@ export type Report = {
   model: 'VANTAGE_SCORE_4_0';
   score: number | null;
   asOf: string | null;
+  // This date records provider file activity. The score has its own date.
   reportedOn: string;
+  fileDateKind?: 'created' | 'updated';
   inquiries: number | null;
   bankruptcies: number | null;
   secured: number | null;
@@ -112,7 +114,8 @@ export function summarizeReport(data: Fields, task: Claim, now: number): Report 
   const report = reports[0];
   requireData(!reportState(report, false));
   const summary = optionalField(report.summary);
-  const date = report.updatedOn ?? report.createdOn;
+  const fileDateKind = report.updatedOn == null ? 'created' : 'updated';
+  const date = fileDateKind === 'updated' ? report.updatedOn : report.createdOn;
   requireData(
     typeof date === 'number' && Number.isSafeInteger(date) && date >= Date.UTC(1990, 0) && date <= now + 60000,
   );
@@ -139,6 +142,7 @@ export function summarizeReport(data: Fields, task: Claim, now: number): Report 
     score,
     asOf,
     reportedOn: new Date(date).toISOString().slice(0, 10),
+    fileDateKind,
     inquiries: count(report.inquiries),
     bankruptcies: count(report.bankruptcies),
     secured: items(summary.securedDebtLiabilitiesCount),

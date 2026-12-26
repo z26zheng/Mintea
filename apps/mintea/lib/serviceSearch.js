@@ -43,7 +43,7 @@ function serviceSearch(text) {
 
   // An unqualified score or model name stays in the private journal. A
   // lookup, freshness, or pricing request asks where to obtain a score.
-  const lookup = phrase.replace(/^(?:where )?(?:check|find|get|see|show|view|where is|what is|what s|whats) /, '');
+  const lookup = phrase.replace(/^(?:where )?(?:check|find|get|request|see|show|view|where is|what is|what s|whats) /, '');
   if (/^(?:latest )?saved (?:credit )?scores?$/.test(lookup)) return journal;
   const subject = lookup.replace(/ without (?:credit card|paying(?: fees?)?)$/, '').replace(/^free | for free$/g, '');
   const wantsCurrentScore = /^(?:current|latest) credit scores?$/.test(subject);
