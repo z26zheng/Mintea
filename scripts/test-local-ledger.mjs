@@ -1235,7 +1235,7 @@ async function checkSimplefinDestinationMatches({ client, readers, service, hous
 
 async function checkSimplefinPostingReceipts({ client, readers, service, householdId, account, date, signal,
   writeWhileChangingSharing, setGate, waitForLock, readEditor, saveEditor }) {
-  const { prepareCsvImport } = await import(new URL('db/import.ts', core));
+  const { checkSimplefinImportReceipt, prepareCsvImport } = await import(new URL('db/import.ts', core));
   const { applyReviewedTransactionAction } = await import(new URL('db/transactions.ts', core));
   const owner = client(readers.owner);
   const member = client(readers.member);
@@ -1274,6 +1274,7 @@ async function checkSimplefinPostingReceipts({ client, readers, service, househo
     bankStatement: { format: 'simplefin', readerId: readers.owner.id, requestId: randomUUID(), destination, simplefinReviewId: reviewId } });
   const approval = (...lines) => ({ approved: lines, reviewedPossible: [], reviewedPending: [], overrides: [] });
   const check = (input) => prepareCsvImport(owner, input, undefined, signal);
+  const checkReceipt = (who, input) => checkSimplefinImportReceipt(who, householdId, input.bankStatement.requestId, signal);
   const entries = (who, accountId) => who.from('transactions').select('id,account_id,date,description,amount_cents,updated_at')
     .eq('account_id', accountId).is('deleted_at', null).order('id').abortSignal(signal).then(resultData);
 
@@ -1299,6 +1300,7 @@ async function checkSimplefinPostingReceipts({ client, readers, service, househo
   for (const input of [selected, competing]) assert.deepEqual((await check(input)).plan.toImport.map(({ line }) => line), [2]);
   const foreignReview = { ...selected, bankStatement: { ...selected.bankStatement, simplefinReviewId: otherSource.reviewId } };
   await assert.rejects(check(foreignReview), /SimpleFIN preview or destination changed/);
+  assert.equal(await checkReceipt(owner, selected), null);
 
   const lost = loseReply('import_reviewed_simplefin_statement');
   await setGate(true);
@@ -1315,11 +1317,14 @@ async function checkSimplefinPostingReceipts({ client, readers, service, househo
   }
   assert.ok((await firstSave).error);
   assert.equal(lost.committed, true);
+  assert.equal(await checkReceipt(owner, selected), 1);
+  assert.equal(await checkReceipt(member, selected), null);
   const concurrent = await secondSave;
   assert.ifError(concurrent.error);
   assert.equal(concurrent.value.changed, true);
   assert.equal(concurrent.value.imported, 0);
   assert.deepEqual(concurrent.value.plan.duplicates.map(({ line }) => line), [2]);
+  assert.equal(await checkReceipt(owner, competing), null);
   assert.deepEqual(await entries(owner, secondDestination.id), []);
   const savedRows = await entries(owner, firstDestination.id);
   assert.equal(savedRows.length, 1);
@@ -1416,16 +1421,35 @@ async function checkSimplefinPostingReceipts({ client, readers, service, househo
   assertOverlapLines(staleOverlap, [4, 6], [2, 3, 5]);
   assert.deepEqual(await entries(owner, overlapDestination.id), beforeOverlapApproval);
 
-  const savedOverlap = await prepareCsvImport(owner, overlap, { ...approval(2, 3, 5), reviewedPossible: [4, 6] }, signal);
+  await setGate(true);
+  const savingOverlap = prepareCsvImport(owner, overlap, { ...approval(2, 3, 5), reviewedPossible: [4, 6] }, signal)
+    .then((value) => ({ value }), (error) => ({ error }));
+  let checkingOverlap;
+  try {
+    await waitForLock('held', 'The SimpleFIN import did not hold its overlap receipt');
+    checkingOverlap = checkReceipt(client(readers.owner), overlap).then((value) => ({ value }), (error) => ({ error }));
+    await waitForLock('blocked', 'The SimpleFIN receipt check did not wait for the in-flight import');
+  } finally {
+    if (!signal.aborted) await setGate(false);
+  }
+  const overlapOutcome = await savingOverlap;
+  assert.ifError(overlapOutcome.error);
+  const savedOverlap = overlapOutcome.value;
   assert.equal(savedOverlap.changed, false);
   assert.equal(savedOverlap.statementSaved, true);
   assert.equal(savedOverlap.imported, 3);
+  const checkedOverlap = await checkingOverlap;
+  assert.ifError(checkedOverlap.error);
+  assert.equal(checkedOverlap.value, 3);
   const originalIds = new Set(beforeOverlapApproval.map(({ id }) => id));
   const added = (await entries(owner, overlapDestination.id)).filter(({ id }) => !originalIds.has(id));
   assert.deepEqual(added.map(({ date, description, amount_cents }) => [date, description, amount_cents]).sort(),
     [[earlierDay, coffee, -850], [earlierDay, coffee, -850], [laterDay, renamedCoffee, -850]]);
+  await connectionAction('forget', connectionId);
+  assert.equal(await checkReceipt(owner, selected), 1);
+  assert.equal(await checkReceipt(owner, overlap), 3);
 
-  console.log('Passed SimpleFIN source isolation, concurrent cross-destination saves, lost reply recovery, replay, protection after ledger or provider changes, and one-to-one overlaps with stale approval rejection.');
+  console.log('Passed SimpleFIN source isolation, concurrent saves and receipt checks, lost reply recovery, replay, and one-to-one overlaps with stale approval rejection.');
 }
 
 async function checkTellerPilot({ client, readers, memberAgain, service, householdId, account, expense, signal, setGate, waitForLock }) {

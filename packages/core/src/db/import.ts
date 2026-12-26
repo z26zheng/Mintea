@@ -1,5 +1,5 @@
 import type { MinteaClient } from './client';
-import type { ImportPlan, ParsedRow } from '../domain/csvImport';
+import { CSV_IMPORT_ROW_LIMIT, type ImportPlan, type ParsedRow } from '@mintea/core/domain/csvImport';
 import type { DateRange } from '../domain/dates';
 import type { AccountRow, AccountVisibility, Json } from '../types/database';
 
@@ -196,6 +196,23 @@ const simplefinMatchPageSize = 500;
 const simplefinMatchLedgerLimit = 10_000;
 const simplefinMatchUnavailable = 'Could not check for matching transactions in other accounts. Review the import again.';
 const uuidPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+
+/** Read only the outcome. A missing receipt cannot rule out an in-flight save. */
+export async function checkSimplefinImportReceipt(client: MinteaClient, householdId: string,
+  requestId: string, signal: RequestSignal): Promise<number | null> {
+  const failure = 'Could not check the SimpleFIN import.';
+  if (signal.aborted || !uuidPattern.test(householdId) || !uuidPattern.test(requestId)) throw new Error(failure);
+  try {
+    const { data, error } = await client.rpc('check_simplefin_import_receipt', {
+      p_household_id: householdId, p_request_id: requestId,
+    }).abortSignal(signal);
+    if (!error && !signal.aborted && (data === null ||
+        (typeof data === 'number' && Number.isSafeInteger(data) && data > 0 && data <= CSV_IMPORT_ROW_LIMIT))) return data;
+  } catch {
+    // Provider, database and network diagnostics can contain private values.
+  }
+  throw new Error(failure);
+}
 
 type SimplefinNearbyMatch = { line: number; ledgerDate: string };
 type SimplefinDestinationMatch = { accountId: string; lines: number[]; nearby?: SimplefinNearbyMatch[] };

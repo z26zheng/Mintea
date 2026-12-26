@@ -248,6 +248,7 @@ function workflow(accounts = [account], csvText = statement, dimensions = { widt
       fetchActiveAccountsForExport: (...args) => backend.accounts(...args),
       fetchAccounts: (...args) => backend.accountList(...args),
       fetchSimplefinDestinationMatches: (...args) => backend.simplefinMatches(...args),
+      checkSimplefinImportReceipt: (...args) => backend.checkReceipt(...args),
       prepareCsvImport: (...args) => backend.import(...args),
       profileQuery: () => ({ queryKey: ['profile'] }), categoryTreeQuery: () => ({ queryKey: ['categoryTree'] }) },
     '../../components/AccountPicker': { AccountPicker: 'AccountPicker' },
@@ -1475,6 +1476,115 @@ test('a SimpleFIN import reply arriving before the access cover cannot restore r
   assert.equal(restored.bridgeActions, undefined);
   assert.equal(restored.button('Review account in Activity'), undefined);
   assert.ok(restored.bridge);
+  const original = view.requests.at(-1).input.bankStatement;
+  const reads = [];
+  view.backend.checkReceipt = async (_client, ...input) => { reads.push(input); return 1; };
+  await restored.button('Check import receipt').onPress();
+  assert.equal(reads.length, 1);
+  assert.deepEqual(reads[0].slice(0, 2), ['home', original.requestId]);
+  assert.equal(reads[0].length, 3);
+  assert.equal(reads[0][2] instanceof AbortSignal, true);
+  const checked = view.show();
+  assert.match(checked.section('SimpleFIN saved 1 transaction').detail, /added no transactions/);
+  assert.equal(checked.bridgeActions, undefined);
+  assert.equal(checked.preview, undefined);
+  assert.doesNotMatch(checked.text, /Private posted transaction/);
+  assert.equal(view.requests.length, 2);
+});
+
+async function interruptedSimplefinImport(interruption) {
+  const view = workflow([account], statement, undefined, interruption === 'background' ? 'android' : 'web');
+  const source = bridgeAccount('Private posted transaction');
+  view.backend.import = (_client, input, approval) => {
+    if (approval) throw new Error('No reply');
+    return simplefinApprovalResult(input, approval);
+  };
+  view.show().bridge.onChoose(source, { accounts: [source] });
+  selectBridgeDestination(view, account).button('Preview import').onPress();
+  await view.runRequest();
+  view.show().button('Import 1 transaction').onPress();
+  await view.runRequest();
+  assert.equal(view.show().button('Check import receipt'), undefined);
+  view[interruption]();
+  view.show();
+  return view;
+}
+
+test('an interrupted SimpleFIN posting can be checked without its preview or another import', async () => {
+  for (const interruption of ['blurRoute', 'blurWindow', 'background', 'cover', 'rotateAccess']) {
+    const view = await interruptedSimplefinImport(interruption);
+    const reads = [];
+    view.backend.checkReceipt = async (_client, householdId, requestId) => {
+      reads.push([householdId, requestId]);
+      if (reads.length === 1) return null;
+      if (reads.length === 2) throw new Error('Private diagnostic');
+      return 2;
+    };
+    const check = () => view.show().button('Check import receipt').onPress();
+    await check();
+    assert.match(view.show().section('Check your last SimpleFIN import').detail, /may still finish.*Activity/i);
+    await check();
+    assert.match(view.show().section('Check your last SimpleFIN import').detail, /couldn’t check.*Activity/i);
+    await check();
+    const result = view.show();
+    assert.ok(result.section('SimpleFIN saved 2 transactions'), interruption);
+    assert.equal(result.bridgeActions, undefined);
+    assert.equal(result.preview, undefined);
+    assert.equal(view.requests.length, 2);
+    assert.deepEqual(reads, Array(3).fill(['home', view.requests.at(-1).input.bankStatement.requestId]));
+    view[interruption]();
+    view.show();
+    assert.equal(view.show().section('SimpleFIN saved 2 transactions'), undefined);
+  }
+});
+
+test('late receipt results stay hidden across interruptions, a household change and a new login', async () => {
+  for (const interruption of ['blurWindow', 'cover', 'reader', 'household', 'session', 'access']) {
+    const view = await interruptedSimplefinImport('blurWindow');
+    const delayed = Promise.withResolvers();
+    const reads = [];
+    view.backend.checkReceipt = (_client, _home, _id, signal) => { reads.push(signal); return delayed.promise; };
+    const check = view.show().button('Check import receipt').onPress;
+    const waiting = check();
+    await check();
+    assert.equal(reads.length, 1);
+    assert.equal(view.show().button('Check import receipt').disabled, true);
+    if (interruption === 'reader' || interruption === 'session') view.replaceReader(interruption === 'reader' ? 'other' : 'reader');
+    else if (interruption === 'household') view.profile.data.household_id = 'another';
+    else if (interruption === 'access') view.setAccessStatus('checking');
+    else view[interruption]();
+    view.show();
+    view.show();
+    assert.equal(reads[0].aborted, true, interruption);
+    delayed.resolve(1);
+    await waiting;
+    const result = view.show();
+    assert.equal(result.section('SimpleFIN saved 1 transaction'), undefined);
+    if (['reader', 'household', 'session'].includes(interruption)) {
+      assert.equal(result.button('Check import receipt'), undefined);
+      await check();
+      assert.equal(reads.length, 1);
+    }
+  }
+});
+
+test('no posting check appears before an approval can reach the server or after a confirmed save', async () => {
+  for (const outcome of ['preflight', 'saved', 'preview']) {
+    const view = workflow([account]);
+    const source = bridgeAccount('Fictional transaction');
+    view.backend.import = (_client, input, approval) => simplefinApprovalResult(input, approval);
+    view.show().bridge.onChoose(source, { accounts: [source] });
+    selectBridgeDestination(view, account).button('Preview import').onPress();
+    await view.runRequest();
+    if (outcome !== 'preview') {
+      if (outcome === 'preflight') view.backend.accounts = () => [];
+      view.show().button('Import 1 transaction').onPress();
+      await view.runRequest();
+    }
+    view.blurWindow();
+    const result = view.show();
+    assert.equal(result.button('Check import receipt'), undefined, outcome);
+  }
 });
 
 test('browser blur during the ordinary statement picker preserves the chosen file', async () => {

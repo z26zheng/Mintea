@@ -59,8 +59,11 @@ const chargeRequestRpc = 'public.check_reviewed_final_bill_charge_request(uuid,u
 const plannedUndoRelease = '20261226075000';
 const simplefinPostingRelease = '20261226113000';
 const simplefinPostingMigration = 'supabase/migrations/20261226113000_review_simplefin_posting_receipts.sql';
+const simplefinReceiptRelease = '20261226130500';
+const simplefinReceiptMigration = 'supabase/migrations/20261226130500_check_simplefin_import_receipt.sql';
 const simplefinReviewRpc = 'public.stage_simplefin_posting_reviews(uuid,uuid,uuid,text,uuid,text,jsonb)';
 const simplefinImportRpc = 'public.import_reviewed_simplefin_statement(uuid,text,jsonb,uuid,uuid,jsonb,uuid,integer[],integer[],integer[],integer[],uuid)';
+const simplefinReceiptRpc = 'public.check_simplefin_import_receipt(uuid,uuid)';
 const plannedUndoMigration = 'supabase/migrations/20261226075000_reverse_planned_savings_contribution.sql';
 const planEntries = 'public.savings_contribution_plan_entries';
 const planEntriesOwnerPolicy = 'savings_contribution_plan_entries_read_owner';
@@ -189,7 +192,7 @@ const activityTimestamp = 'public.activity_recorded_at(public.transactions)';
 const activityPurchase = 'public.activity_purchase_id(public.transactions)';
 
 test('web promotion verifies the exact schema and all client endpoints without sending a user session', async () => {
-  assert.equal(release, simplefinPostingRelease);
+  assert.equal(release, simplefinReceiptRelease);
   const observed = [];
   const request = async (url, options) => {
     assert.equal(options.redirect, 'error');
@@ -376,6 +379,7 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
       assert.ok(args.at(-1).includes(chargeRequestRpc));
       assert.ok(args.at(-1).includes(savingsReadRpc));
       assert.ok(args.at(-1).includes(publicationRead));
+      assert.ok(args.at(-1).includes(simplefinReceiptRpc));
       assert.ok(args.at(-1).includes(finalChargeReceipt));
       assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${lateCardRelease}'`));
       assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${walletPaymentRelease}'`));
@@ -385,7 +389,8 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
       assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${environmentMergeRelease}'`));
       assert.ok(args.at(-1).includes(environmentReader));
       assert.ok(args.at(-1).includes(mergeEnvironmentPreview));
-      for (const marker of [playbookRelease, returnChecksRelease, recentMatchRelease, plannedUndoRelease, chargeReadRelease, savingsAttentionRelease, publicationRelease, simplefinPostingRelease]) {
+      for (const marker of [playbookRelease, returnChecksRelease, recentMatchRelease, plannedUndoRelease, chargeReadRelease,
+        savingsAttentionRelease, publicationRelease, simplefinPostingRelease, simplefinReceiptRelease]) {
         assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${marker}'`));
       }
       assert.ok(args.at(-1).includes('bill_concierge.revise_provider_scope()'));
@@ -1026,6 +1031,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           [chargeReadRelease, savingsAttentionMigration, plannedUndoRelease],
           [savingsAttentionRelease, publicationMigration, chargeReadRelease],
           [publicationRelease, simplefinPostingMigration, savingsAttentionRelease],
+          [simplefinPostingRelease, simplefinReceiptMigration, publicationRelease],
         ];
         const upgrade = upgrades.find(([current]) => current === step);
         if (upgrade) {
@@ -1861,6 +1867,19 @@ $$;
       `alter function ${simplefinImportRpc} security invoker`,
       'grant select on mintea_bridge.posting_receipts to authenticated',
       'alter table mintea_bridge.review_postings disable row level security',
+      `delete from supabase_migrations.schema_migrations where version = '${simplefinReceiptRelease}'`,
+      `drop function ${simplefinReceiptRpc}`,
+      `grant execute on function ${simplefinReceiptRpc} to anon`,
+      `grant execute on function ${simplefinReceiptRpc} to service_role`,
+      `revoke execute on function ${simplefinReceiptRpc} from authenticated`,
+      `alter function ${simplefinReceiptRpc} stable`,
+      `alter function ${simplefinReceiptRpc} reset search_path`,
+      'alter table mintea_bridge.posting_imports drop constraint posting_imports_destination_scope',
+      'alter table mintea_bridge.posting_imports drop column destination_visibility',
+      `do $drift$ begin
+        execute replace(pg_get_functiondef('${simplefinReceiptRpc}'::regprocedure),
+          'account.visibility = saved.destination_visibility', 'true');
+      end; $drift$`,
     ]) {
       await db.exec('begin');
       try {

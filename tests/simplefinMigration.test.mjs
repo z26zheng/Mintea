@@ -7,6 +7,7 @@ const denied = (error) => error.code === '42501';
 const changed = (error) => error.code === '40001';
 const envelope = 'v1:' + 'a'.repeat(16) + ':' + 'b'.repeat(64);
 const empty = { eligible: true, connectionId: null, refreshAfter: null };
+const receiptMigration = '20261226130500_check_simplefin_import_receipt.sql';
 
 test('SimpleFIN checks a live owner, serializes provider requests, and removes access with membership', () =>
   scenario(async (db) => {
@@ -91,9 +92,11 @@ test('SimpleFIN checks a live owner, serializes provider requests, and removes a
   }));
 
 test('SimpleFIN posts each verified source identity once while preserving edits, deletions, and reviewed ambiguity', () =>
-  scenario(async (db) => {
-    const [session, secondSession, connection, firstDestination, secondDestination] = Array.from({ length: 5 }, () => randomUUID());
-    await db.query("insert into auth.sessions values ($1,$3,'aal1'),($2,$3,'aal1')", [session, secondSession, owner]);
+  scenario(async (db, installReceiptCheck) => {
+    const [session, secondSession, memberSession, connection, firstDestination, secondDestination] =
+      Array.from({ length: 6 }, () => randomUUID());
+    await db.query("insert into auth.sessions values ($1,$4,'aal1'),($2,$4,'aal1'),($3,$5,'aal1')",
+      [session, secondSession, memberSession, owner, member]);
     await db.query(`insert into mintea_bridge.connections(owner_id,household_id,connection_id,envelope,refresh_after)
       values ($1,$2,$3,$4,now() + interval '1 hour')`, [owner, home, connection, envelope]);
     await db.query(`insert into accounts(id,household_id,owner_user_id,name,type,is_manual,visibility,currency)
@@ -108,9 +111,9 @@ test('SimpleFIN posts each verified source identity once while preserving edits,
     const third = { ...first, posting_digest: digest(3) };
     const display = (postings) => postings.map(({ posting_digest: _, ...row }, index) => ({ ...row, line: index + 2 }));
 
-    async function asRole(role, work, { actor = owner, device = session } = {}) {
+    async function asRole(role, work, { actor = owner, device = session, assurance = 'aal1' } = {}) {
       await db.query(`select set_config('request.jwt.claim.sub',$1,false), set_config('request.jwt.claims',$2,false)`,
-        [actor, JSON.stringify({ session_id: device, aal: 'aal1' })]);
+        [actor, JSON.stringify({ session_id: device, aal: assurance })]);
       await db.exec('set role ' + role);
       try { return await work(); } finally { await db.exec('reset role'); }
     }
@@ -126,6 +129,9 @@ test('SimpleFIN posts each verified source identity once while preserving edits,
           JSON.stringify(destination(target)), review, options.approved ?? null, options.possible ?? null,
           options.overrides ?? null, options.approved ? [] : null, options.previous ?? null]))[0];
     }, options);
+    const checkReceipt = (id, options = {}) => asRole(options.role ?? 'authenticated', async () => (
+      await rows(db, 'select public.check_simplefin_import_receipt($1,$2) as count', [options.family ?? home, id])
+    )[0].count, options);
 
     await assert.rejects(stage([first], 'authenticated'), denied);
     const firstReview = await stage([first]);
@@ -140,6 +146,8 @@ test('SimpleFIN posts each verified source identity once while preserving edits,
     const approval = { id: randomUUID(), approved: [2], possible: [], overrides: [] };
     assert.deepEqual((await request(firstReview, [first])).new_lines, [2]);
     assert.equal((await request(firstReview, [first], approval)).inserted_count, 1);
+    await installReceiptCheck();
+    assert.equal(await checkReceipt(approval.id), null, 'an older receipt has no verified visibility stamp');
     const rekeyed = await stage([second]);
     assert.deepEqual((await request(rekeyed, [second])).possible_match_lines, [2], 'an absent old identity still supplies fuzzy evidence');
     const nextReview = await stage([first, second]);
@@ -149,7 +157,16 @@ test('SimpleFIN posts each verified source identity once while preserving edits,
     assert.deepEqual(next.exact_match_lines, [2]);
     assert.deepEqual(next.new_lines, [3]);
     assert.deepEqual(next.possible_match_lines, []);
-    assert.equal((await request(nextReview, [first, second], { approved: [3], possible: [], overrides: [] })).inserted_count, 1);
+    const newApproval = { id: randomUUID(), approved: [3], possible: [], overrides: [] };
+    assert.equal(await checkReceipt(newApproval.id), null);
+    assert.equal((await request(nextReview, [first, second], newApproval)).inserted_count, 1);
+    assert.equal(await checkReceipt(newApproval.id), 1);
+    assert.equal(await checkReceipt(newApproval.id, { family: otherHome }), null);
+    assert.equal(await checkReceipt(newApproval.id, { device: secondSession }), null);
+    assert.equal(await checkReceipt(newApproval.id, { actor: member, device: memberSession }), null);
+    assert.equal(await checkReceipt(null), null);
+    await assert.rejects(checkReceipt(newApproval.id, { role: 'anon' }), denied);
+    await assert.rejects(checkReceipt(newApproval.id, { role: 'service_role' }), denied);
     const differentDestination = await request(nextReview, [first, second], { target: secondDestination });
     assert.deepEqual(differentDestination.exact_match_lines, [2, 3]);
     assert.deepEqual(differentDestination.new_lines, []);
@@ -160,6 +177,7 @@ test('SimpleFIN posts each verified source identity once while preserving edits,
       where id in (select transaction_id from mintea_bridge.posting_receipts where posting_digest = decode($1,'hex'))`, [second.posting_digest]);
     const unchanged = await stage([first, second]);
     assert.deepEqual((await request(unchanged, [first, second])).exact_match_lines, [2, 3]);
+    assert.equal(await checkReceipt(newApproval.id), 1, 'a removed ledger row does not undo the committed outcome');
 
     await db.query(`insert into transactions (household_id,account_id,date,amount_cents,currency,description)
       values ($1,$2,'2026-12-22',-850,'CAD','Coffee')`, [home, firstDestination]);
@@ -212,4 +230,30 @@ test('SimpleFIN posts each verified source identity once while preserving edits,
     await addLedgerCoffee('Coffee', { date: '2026-12-20' });
     assert.deepEqual((await previewAtSecondDestination([after, before])).possible_match_lines, [2, 3],
       'the earliest eligible ledger date leaves the later ledger row for the next incoming date');
-  }));
+
+    await db.query('delete from mintea_bridge.connections where connection_id = $1', [connection]);
+    assert.equal(await checkReceipt(newApproval.id), 1, 'a confirmed count survives forgetting Bridge access');
+    await db.query("update accounts set name = 'Renamed manual account' where id = $1", [firstDestination]);
+    assert.equal(await checkReceipt(newApproval.id), 1);
+    await db.query("update accounts set visibility = 'family' where id = $1", [firstDestination]);
+    assert.equal(await checkReceipt(newApproval.id), null);
+    await db.query("update accounts set visibility = 'private', is_hidden = true where id = $1", [firstDestination]);
+    assert.equal(await checkReceipt(newApproval.id), null);
+    await db.query("update accounts set is_hidden = false where id = $1", [firstDestination]);
+    assert.equal(await checkReceipt(newApproval.id), 1);
+
+    await db.exec('alter table auth.sessions add column not_after timestamptz');
+    await db.query("update auth.sessions set not_after = clock_timestamp() - interval '1 second' where id = $1", [session]);
+    assert.equal(await checkReceipt(newApproval.id), null);
+    await db.query("update auth.sessions set not_after = null, aal = 'aal2' where id = $1", [session]);
+    await db.query("insert into auth.mfa_factors values ($1,'verified')", [owner]);
+    assert.equal(await checkReceipt(newApproval.id), null);
+    assert.equal(await checkReceipt(newApproval.id, { assurance: 'aal2' }), 1);
+
+    await db.query('update accounts set deleted_at = clock_timestamp() where id = $1', [firstDestination]);
+    assert.equal(await checkReceipt(newApproval.id, { assurance: 'aal2' }), null);
+    await db.query('update accounts set deleted_at = null where id = $1', [firstDestination]);
+    assert.equal(await checkReceipt(newApproval.id, { assurance: 'aal2' }), 1);
+    await db.query('update household_members set membership_token = gen_random_uuid() where household_id = $1 and user_id = $2', [home, owner]);
+    assert.equal(await checkReceipt(newApproval.id, { assurance: 'aal2' }), null);
+  }, { deferFrom: receiptMigration }));

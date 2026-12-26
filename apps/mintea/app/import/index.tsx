@@ -7,7 +7,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   accountsQuery, ACTIVITY_SETUP_HELP, buildImportRows, categoryTreeQuery, centsToCsvAmount, CSV_IMPORT_ROW_LIMIT, csvCategorySuggestions,
   csvAmountHeaderCurrency, csvCurrencySymbolsMatch, csvSourceAccountLabel, csvSourceAccounts, defaultCsvSourceAccount, detectColumns,
-  fetchAccounts, fetchActiveAccountsForExport, fetchProfile, fetchSimplefinDestinationMatches, importColumnProblem, isMinteaTransactionExport, parseTransactionCsvForReview, prepareCsvImport,
+  checkSimplefinImportReceipt, fetchAccounts, fetchActiveAccountsForExport, fetchProfile, fetchSimplefinDestinationMatches, importColumnProblem, isMinteaTransactionExport, parseTransactionCsvForReview, prepareCsvImport,
   isManualAccountCurrency, isValidIsoDate, manualActivityAccounts, maskCsvAccountText, parseAppleCardStatement, parseCamtStatement, parseCsvAmount, parseOfxStatement, profileQuery, suggestedCsvAmountSign, sumImportAmounts,
   type AccountRow, type AmountSign, type ColumnMapping, type CsvAmountFormat, type CsvImportApproval, type CsvImportInput,
   type CsvSourceAccount, type CsvSourceField, type DateOrder, type ImportPlan,
@@ -331,8 +331,11 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
   const currentReview = useRef<string | null>(null);
   const [overrides, setOverrides] = useState<number[]>([]);
   const [choices, setChoices] = useState<CategoryChoices>(() => new Map());
+  const pendingPosting = () => receipt.pendingSimplefinPosting(readerId, householdId, sessionScope, routeKey);
+  const postingId = !source && !profileUnavailable && focused ? pendingPosting() : null;
   const [error, setError] = useState<string | null>(cleared
-    ? 'Your SimpleFIN preview was cleared for privacy. If you submitted an import, check Activity before trying again.' : null);
+    ? pendingPosting() ? 'Your SimpleFIN preview was cleared for privacy.'
+      : 'Your SimpleFIN preview was cleared for privacy. If you submitted an import, check Activity before trying again.' : null);
   const [done, setDone] = useState<PostedImport | null>(null);
   const [mappings, setMappings] = useState<ReadonlyMap<string, CsvSourceProgress>>(() => {
     const restored = new Map(resumed?.mappings);
@@ -431,6 +434,52 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     const access = monitor.getSnapshot();
     return !profileUnavailable && navigation.isFocused() && isCurrentSession() &&
       access.status === 'ready' && access.revision === revision;
+  }
+  const receiptRead = useRef<AbortController | null>(null);
+  const [postingResult, setPostingResult] = useState<{
+    id: string; value: 'checking' | 'unavailable' | number | null;
+  } | null>(null);
+  const postingStatus = postingId && postingResult?.id === postingId ? postingResult.value : undefined;
+  const currentPosting = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (!postingId) return;
+    currentPosting.current = postingId;
+    const reset = () => {
+      const pending = receiptRead.current;
+      receiptRead.current = null;
+      pending?.abort();
+      setPostingResult(null);
+    };
+    const stop = watchSimplefinVisibility(navigation, reset);
+    const unsubscribe = monitor.subscribe(() => {
+      const access = monitor.getSnapshot();
+      if (access.status !== 'ready' || access.revision !== revision) reset();
+    });
+    return () => {
+      currentPosting.current = null;
+      stop();
+      unsubscribe();
+      reset();
+    };
+  }, [postingId, monitor, navigation, revision]);
+  async function checkPosting() {
+    if (!postingId || receiptRead.current || currentPosting.current !== postingId ||
+        pendingPosting() !== postingId || !bridgeAccessIsCurrent()) return;
+    const controller = new AbortController();
+    receiptRead.current = controller;
+    setPostingResult({ id: postingId, value: 'checking' });
+    const result = await withRequestDeadline(
+      (signal) => checkSimplefinImportReceipt(client, householdId, postingId, signal),
+      'Could not check this import.', 15_000, controller,
+    ).catch(() => 'unavailable' as const);
+    if (receiptRead.current !== controller) return;
+    receiptRead.current = null;
+    if (currentPosting.current !== postingId || pendingPosting() !== postingId || !bridgeAccessIsCurrent()) {
+      setPostingResult(null);
+      return;
+    }
+    setPostingResult({ id: postingId, value: result });
+    if (typeof result === 'number') void queryClient.invalidateQueries();
   }
   function bridgeIsCurrent(snapshot: SimplefinSnapshot) {
     return liveBridge.current === snapshot && bridgeAccessIsCurrent();
@@ -834,6 +883,9 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
           });
         }
       }
+      if (approval && input.bankStatement?.format === 'simplefin') {
+        receipt.rememberSimplefinPosting(readerId, householdId, sessionScope, routeKey, input.bankStatement.requestId);
+      }
       return withRequestDeadline((signal) => prepareCsvImport(client, input, approval, signal), approval
         ? 'Mintea couldn’t confirm the import. The rows may already be in Activity.'
         : 'The preview took too long. Your file and settings are still here.', 15_000, controller);
@@ -842,6 +894,9 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
       if (importController.current !== controller) return;
       if (bridge && !bridgeIsCurrent(bridge.snapshot)) { clearBridge(true); return; }
       if (isAppleCardImport(input) && (!isCurrentSession() || currentReview.current !== attempt)) return;
+      if (input.bankStatement?.format === 'simplefin' && (approval || result.statementSaved)) {
+        receipt.clearSimplefinPosting(input.bankStatement.requestId);
+      }
       const checked = unconfirmed.current?.key === scope.key ? unconfirmed.current.lines : null;
       unconfirmed.current = null;
       setChoices(new Map());
@@ -1509,6 +1564,23 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                 className="self-start" onPress={() => submit(false)} />
             ) : null}
           </View> : null}
+          {postingId ? (
+            <Card className="gap-3 p-4">
+              <View accessibilityLiveRegion="polite">
+                <SectionHeading title={typeof postingStatus === 'number'
+                  ? `SimpleFIN saved ${postingStatus.toLocaleString()} ${postingStatus === 1 ? 'transaction' : 'transactions'}`
+                  : 'Check your last SimpleFIN import'}
+                  detail={typeof postingStatus === 'number' ? 'The original import was saved. This check added no transactions.'
+                    : postingStatus === 'checking' ? 'Checking the saved receipt…'
+                    : postingStatus === null ? 'No receipt confirmed yet. The import may still finish. Check Activity before trying again.'
+                    : postingStatus === 'unavailable' ? 'Couldn’t check the receipt. Check Activity before importing again.'
+                    : 'See if Mintea saved your last submission. This check won’t import anything or contact your bank.'} />
+              </View>
+              <Button label={typeof postingStatus === 'number' ? 'Check receipt again' : 'Check import receipt'}
+                loading={postingStatus === 'checking'} disabled={postingStatus === 'checking' || busy}
+                variant="secondary" className="self-start" onPress={checkPosting} />
+            </Card>
+          ) : null}
           {multiSource && sourceAccounts ? (
             <CsvImportChecklist key={source?.revision} groups={sourceAccounts.groups} mappings={mappings} headingRef={focus.target('file')}
               qualifiers={accountQualifiers}

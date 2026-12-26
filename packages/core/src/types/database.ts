@@ -2468,6 +2468,10 @@ export type Database = {
         })[];
       };
       import_reviewed_apple_card: Database['public']['Functions']['import_reviewed_bank_statement'];
+      check_simplefin_import_receipt: {
+        Args: { p_household_id: string; p_request_id: string };
+        Returns: number | null;
+      };
       import_reviewed_simplefin_statement: {
         Args: Omit<Database['public']['Functions']['import_reviewed_bank_statement']['Args'], 'p_format'> & {
           p_simplefin_review_id: string;

@@ -256,8 +256,13 @@ const statementDigest = migrationDigest(statementMigration, 'import_reviewed_ban
 const guardedStatementDigest = migrationDigest(statementMigration, 'import_reviewed_bank_statement', 'public', (body) =>
   body.replace("p_format not in ('simplefin', 'ofx', 'qfx', 'camt', 'apple-card')", "p_format not in ('ofx', 'qfx', 'camt', 'apple-card')"));
 const simplefinPostingMigration = '20261226113000_review_simplefin_posting_receipts.sql';
+const simplefinReceiptMigration = '20261226130500_check_simplefin_import_receipt.sql';
 const simplefinReviewDigest = migrationDigest(simplefinPostingMigration, 'stage_simplefin_posting_reviews');
-const simplefinImportDigest = migrationDigest(simplefinPostingMigration, 'import_reviewed_simplefin_statement');
+const simplefinImportDigest = migrationDigest(simplefinPostingMigration, 'import_reviewed_simplefin_statement', 'public', (body) =>
+  body.replace('changed_lines, pending_lines, pending_deadlines)',
+    'changed_lines, pending_lines, pending_deadlines, destination_id, destination_visibility)')
+    .replace('changed, pending, deadlines);', 'changed, pending, deadlines, destination.id, destination.visibility);'));
+const simplefinReceiptDigest = migrationDigest(simplefinReceiptMigration, 'check_simplefin_import_receipt');
 const savingsReviewQueueDigest = migrationDigest('20261222121000_automated_savings_recovery.sql', 'automated_savings_review_queue');
 const savingsReviewPageDigest = migrationDigest('20261226011000_page_sandbox_savings_recovery_queue.sql', 'automated_savings_review_queue_page');
 const savingsReadDigests = [
@@ -934,7 +939,8 @@ export const releasedSchemaSql = `
           where other.pronamespace = f.pronamespace and other.proname = f.proname and other.oid <> f.oid)
     ) as private_bridge_guard,
     exists (select 1 from supabase_migrations.schema_migrations where version = '20261226113000')
-    and 2 = (
+    and exists (select 1 from supabase_migrations.schema_migrations where version = '20261226130500')
+    and 3 = (
       select count(*) from (values
         ('public.stage_simplefin_posting_reviews(uuid,uuid,uuid,text,uuid,text,jsonb)', 'jsonb'::regtype, false, 0, false,
           array['p_owner','p_household','p_session','p_aal','p_connection','p_calendar','p_accounts'], '${simplefinReviewDigest}'),
@@ -943,7 +949,9 @@ export const releasedSchemaSql = `
           array['p_account_id','p_currency','p_rows','p_reader_id','p_request_id','p_destination','p_simplefin_review_id',
             'p_approved_lines','p_reviewed_possible_lines','p_override_lines','p_reviewed_pending_lines','p_previous_request_id',
             'new_lines','exact_match_lines','possible_match_lines','changed_posting_lines','pending_match_lines',
-            'pending_match_deadlines','inserted_count','preview_changed','statement_saved'], '${simplefinImportDigest}')
+            'pending_match_deadlines','inserted_count','preview_changed','statement_saved'], '${simplefinImportDigest}'),
+        ('public.check_simplefin_import_receipt(uuid,uuid)', 'integer'::regtype, false, 0, true,
+          array['p_household_id','p_request_id'], '${simplefinReceiptDigest}')
       ) as expected(signature, return_type, returns_rows, defaults, reader, argument_names, digest)
       join pg_catalog.pg_proc rpc on rpc.oid = to_regprocedure(expected.signature)
       join pg_catalog.pg_language lang on lang.oid = rpc.prolang
@@ -957,6 +965,14 @@ export const releasedSchemaSql = `
         and not exists (select 1 from pg_catalog.pg_proc other where other.pronamespace = rpc.pronamespace
           and other.proname = rpc.proname and other.oid <> rpc.oid)
         and encode(sha256(convert_to(replace(rpc.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = expected.digest
+    ) and 2 = (
+      select count(*) from (values ('destination_id', 'uuid'::regtype), ('destination_visibility', 'text'::regtype)) required(name, type)
+      join pg_catalog.pg_attribute attribute on attribute.attname = required.name and attribute.atttypid = required.type
+      where attribute.attrelid = to_regclass('mintea_bridge.posting_imports') and attribute.attnum > 0 and not attribute.attisdropped
+    ) and exists (
+      select 1 from pg_catalog.pg_constraint guard
+      where guard.conrelid = to_regclass('mintea_bridge.posting_imports')
+        and guard.conname = 'posting_imports_destination_scope' and guard.contype = 'c' and guard.convalidated
     ) and not exists (
       select 1 from (values ('posting_reviews'), ('review_postings'), ('posting_receipts'), ('posting_imports')) as required(name)
       left join pg_catalog.pg_class relation on relation.oid = to_regclass('mintea_bridge.' || required.name)
