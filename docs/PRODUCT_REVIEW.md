@@ -204,7 +204,7 @@ The local runs used fictional records and simulated providers. Hosted
 rollout, live bank and service checks, physical devices and store signing
 remain open.
 
-**Hosted release is pending.** The read-only preflight at `92cde55d`
+**Hosted release is pending.** The read-only preflight at `66c08360`
 verified the 22 migration records, historical Family definitions and
 permissions, dry run and gateway configuration. The public release RPC
 still returned HTTP 404 with PostgREST code `PGRST202`. The original
@@ -212,6 +212,26 @@ project needs a private recovery check before its first upgrade.
 A previous check at `58b5574c` also found four missing Edge routes
 and eleven routes without the required release revision.
 [Hosted checks](RELEASE.md#rehearsal-and-verification)
+
+#### December 26 release and recovery checks
+
+- A partially migrated backend can have a deployment table without a
+  published revision. A simulated interrupted upgrade now stops on
+  preflight until the owner approves the current revision. The deployment
+  also stops if main moves during either worker drain.
+- Two identically named test checking accounts appeared as the same
+  choice. Tests check that distinct sources remain usable and a changed
+  source name invalidates the preview. An expired SimpleFIN setup now
+  leads to instructions to check access with the provider.
+- The hosted email settings still showed the default templates and
+  custom SMTP switched off. The real Auth SDK with a simulated server
+  returned a restricted-delivery error. Sign-up, resend and password
+  recovery now point to Help and discard the rejected request.
+- The store build checker inspected 13 packaged privacy manifests in the
+  local iOS Release simulator build at `92cde55d`. App Store privacy
+  answers, required reasons and third-party SDK signatures still need the
+  [signed build review](STORE_BUILDS.md). Android submission now checks
+  that the deployed bank worker recognizes the same package as the AAB.
 
 #### December 26 browser and sign-in checks
 

@@ -287,7 +287,20 @@ verified coverage and a working handoff.
 **First production upgrade.** A merge runs the database checks. The existing
 site and original database stay in place until the owner starts the
 [upgrade](RELEASE.md#start-the-initial-upgrade) after a verified restore.
-The free hosted project currently has no scheduled recovery copy.
+The free hosted project currently has no scheduled recovery copy. If an
+interrupted deployment leaves the backend without a published revision,
+the owner reviews recovery again before starting a retry.
+
+**Public sign-up and recovery.** The hosted project still uses the restricted
+sender. Incoming support forwarding works separately. Verify the sending
+domain, [custom SMTP and account templates](../README.md#transactional-email),
+then test sign-up, reset, address changes and support replies outside the
+project team. The client now points to Help when the sender rejects delivery.
+
+**Consent and recovery.** Test savings setup requires distinct checking
+account names. After an unconfirmed SimpleFIN setup, check the provider and
+revoke any access from the failed attempt. Enabled builds ask you to confirm
+that step before entering another token. [SimpleFIN recovery](roadmap/P8-connectivity.md#preview-through-simplefin-bridge)
 
 Signed-out Help now links directly to the three U.S. bureaus for disputes,
 freezes and fraud alerts. A simulator review cannot authorize a verification
