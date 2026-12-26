@@ -6,7 +6,7 @@ import {
   Text, TextInput, useWindowDimensions, View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { creditReportSite, creditScoreGuideSite } from '@mintea/core';
+import { creditProtectionDirectory, creditReportSite, creditScoreGuideSite } from '@mintea/core';
 
 import { useAuth } from '../lib/auth';
 import { formKeyboardDismissMode, formSubmitProps } from '../lib/formKeyboard';
@@ -161,6 +161,14 @@ function GuideBody({ kind, initial, fromVerification, simplefinActivityAllowed, 
             ))}
             {entry.id === 'credit-score' ? <OfficialLink url={creditScoreGuideSite} label="Where to get credit scores · CFPB" /> : null}
             {entry.creditReportLinkLabel ? <OfficialLink url={creditReportSite} label={entry.creditReportLinkLabel} /> : null}
+            {entry.id === 'credit-protection' ? creditProtectionDirectory.map(({ bureau, links }) => (
+              <View key={bureau} className="gap-1">
+                <Text accessibilityRole="header" aria-level={3} className="text-base font-semibold text-ink-900 dark:text-ink-50">{bureau}</Text>
+                <View className="flex-row flex-wrap gap-x-2">
+                  {links.map(({ label, url }) => <OfficialLink key={url} url={url} label={label} name={`${label} · ${bureau}`} />)}
+                </View>
+              </View>
+            )) : null}
             {entry.billGuide ? (
               <View className="gap-2">
                 {entry.billGuide === 'cancel' ? <View className="flex-row flex-wrap gap-1">

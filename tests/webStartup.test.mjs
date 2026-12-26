@@ -15,6 +15,7 @@ import { writeWebStyles } from './webStylesFixture.mjs';
 import { copyPublicVerifier } from './publicIdentityFixture.mjs';
 import * as appDestinations from '../apps/mintea/lib/appDestinations.ts';
 import * as webRecovery from '../apps/mintea/lib/webSignInRecovery.ts';
+import { creditBureaus, creditResources } from '../packages/core/src/domain/creditJournal.ts';
 
 const { workspacePages } = appDestinations;
 const read = (path) => readFileSync(new URL('../' + path, import.meta.url), 'utf8');
@@ -191,6 +192,13 @@ test('production public URLs get independent metadata and readable content witho
     assert.match(html, expected);
     if (slug === 'help') {
       assert.match(html, /<h2>Where can I get a free U\.S\. credit report\?<\/h2>.*<a href="https:\/\/www\.annualcreditreport\.com\/" target="_blank" rel="noopener noreferrer">Open AnnualCreditReport\.com<\/a>/s);
+      const protection = html.match(/<h2>How do I dispute a credit report error or freeze my credit\?<\/h2>([\s\S]*?)<\/section>/)?.[1] ?? '';
+      assert.match(protection, /You do not need a Mintea account/);
+      for (const bureau of creditBureaus) {
+        for (const url of Object.values(creditResources[bureau])) {
+          assert.ok(protection.includes(`href="${url}" target="_blank" rel="noopener noreferrer"`), url);
+        }
+      }
     }
     assert.doesNotMatch(html, /<form|mailto:|api\/delete-account|confirm=true/i);
     assert.ok(html.includes(`<div id="root"></div><script src="/${entry}" defer>`));

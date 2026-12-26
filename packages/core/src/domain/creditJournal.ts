@@ -38,6 +38,18 @@ export const creditResources = {
   },
 } as const;
 
+export const creditProtectionDirectory = creditBureaus.map((bureau) => {
+  const { dispute, freeze, fraud } = creditResources[bureau];
+  return {
+    bureau,
+    links: [
+      { url: dispute, label: 'Dispute an error' },
+      { url: freeze, label: 'Freeze or unfreeze' },
+      { url: fraud, label: 'Fraud alert' },
+    ],
+  };
+});
+
 function calendarDay(value: unknown): value is string {
   if (typeof value !== 'string' || !/^\d{4}-\d\d-\d\d$/.test(value)) return false;
   const time = Date.parse(value);

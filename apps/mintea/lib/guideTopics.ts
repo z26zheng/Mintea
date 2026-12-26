@@ -201,7 +201,7 @@ const help: readonly GuideTopic[] = [
     id: 'credit-protection', group: 'Accounts and activity', title: 'How do I dispute a credit report error or freeze my credit?',
     aliases: 'equifax experian transunion lift security unfreeze fraud alert identity theft bureau',
     paragraphs: [
-      'In Credit center, go to Free U.S. reports and choose a bureau. Select Dispute an error for each bureau listing the mistake. Contact the company that supplied the information, too.',
+      'You do not need a Mintea account. Choose Dispute an error for each bureau listing the mistake. Contact the company that supplied the information, too.',
       'Choose Freeze or unfreeze to manage a free security freeze separately at each bureau. For a Fraud alert, contact one bureau. It must tell the other two.',
       'Complete each step on the bureau’s own site. Mintea cannot file a dispute, freeze credit or place an alert. For an unfamiliar card charge, contact your card issuer promptly.',
     ], command: 'credit',

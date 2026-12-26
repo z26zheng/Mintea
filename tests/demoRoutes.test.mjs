@@ -30,7 +30,7 @@ import { reviewRemovedAccountsCommand, workspaceCommands } from '../apps/mintea/
 import { cashFlowBars } from '../apps/mintea/lib/overview.ts';
 import * as budget from '../packages/core/src/domain/budget.ts';
 import * as dates from '../packages/core/src/domain/dates.ts';
-import { creditReportSite, creditScoreGuideSite } from '../packages/core/src/domain/creditJournal.ts';
+import { creditBureaus, creditProtectionDirectory, creditReportSite, creditResources, creditScoreGuideSite } from '../packages/core/src/domain/creditJournal.ts';
 import * as money from '../packages/core/src/domain/money.ts';
 import * as planning from '../packages/core/src/domain/planning.ts';
 import { addBillDays, addBillMonths, recurringTotals } from '../packages/core/src/domain/recurring.ts';
@@ -43,7 +43,7 @@ const Wrapper = ({ children }) => children;
 const theme = { useTheme: () => ({ colors: {}, isDark: false }) };
 const recoveryResources = { PublicResourceLink: ({ href, label }) => createElement('a', { href }, label) };
 const billGuideComponents = {
-  '@mintea/core': { creditReportSite, creditScoreGuideSite },
+  '@mintea/core': { creditProtectionDirectory, creditReportSite, creditScoreGuideSite },
   'expo-constants': { __esModule: true, default: {} },
   '../lib/simplefin': { allowsSimplefinActivity },
   './BillProviderDirectory': {
@@ -1461,6 +1461,36 @@ test('score guidance is public and only offers a private journal link to a verif
     assert.match(html, /Where can I find my credit score.*bank or credit card app.*does not pull your credit file/s);
     assert.equal(links.includes('/credit'), state === 'verified', state);
     assert.ok(!links.includes(creditReportSite));
+  }
+});
+
+test('signed-out Help opens disputes, freezes and fraud alerts directly at each bureau', () => {
+  for (const OS of ['web', 'ios', 'android']) {
+    const links = [];
+    const { Guide } = loadRoute('components/Guide.tsx', {
+      'expo-router': { useFocusEffect: empty, useLocalSearchParams: () => ({ topic: 'credit-protection' }),
+        Link: ({ href, children }) => { links.push(href); return children; } },
+      'react-native': {
+        Platform: { OS }, ScrollView: pass, View: pass, KeyboardAvoidingView: pass, TextInput: empty, Text: pass,
+        Pressable: pass, useWindowDimensions: () => ({ width: 320, fontScale: 2 }),
+      },
+      'react-native-safe-area-context': { SafeAreaView: pass },
+      '../lib/auth': { useAuth: () => ({ session: null, mfaStatus: 'ready' }) },
+      '../lib/guideTopics': guideTopics, '../lib/publicResources': publicResources, '../lib/formKeyboard': formKeyboard,
+      '../lib/routeModal': { useRememberRouteModal: () => empty }, '../lib/supabase': { isSupabaseConfigured: true },
+      '../lib/theme': theme, '../lib/useDismiss': { useDismiss: () => empty }, '../lib/workspaceCommands': { workspaceCommands },
+      './ui': { DecorativeIcon: empty }, './PublicResources': { ...recoveryResources, PublicResourceHeader: empty, PublicSupportContact: empty },
+      ...billGuideComponents,
+      './credit/CreditParts': { OfficialLink: ({ url, label, name }) => createElement('a', { href: url, 'aria-label': name }, label) },
+    });
+    const html = renderToStaticMarkup(createElement(Guide, { kind: 'help' }));
+    assert.match(html, /You do not need a Mintea account/);
+    assert.ok(!links.includes('/credit'), OS);
+    for (const bureau of creditBureaus) {
+      for (const [kind, label] of [['dispute', 'Dispute an error'], ['freeze', 'Freeze or unfreeze'], ['fraud', 'Fraud alert']]) {
+        assert.ok(html.includes(`href="${creditResources[bureau][kind]}" aria-label="${label} · ${bureau}"`), `${OS} ${bureau} ${kind}`);
+      }
+    }
   }
 });
 

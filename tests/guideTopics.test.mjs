@@ -231,7 +231,7 @@ test('credit report protections and card disputes lead to different instructions
   }
   const protection = guideTopic('help', 'credit-protection');
   assert.equal(protection.command, 'credit');
-  assert.match(protection.paragraphs.join(' '), /Free U.S. reports.*Dispute an error.*Freeze or unfreeze.*Fraud alert/);
+  assert.match(protection.paragraphs.join(' '), /You do not need a Mintea account.*Dispute an error.*Freeze or unfreeze.*Fraud alert/);
   for (const query of ['dispute a debit card charge', 'dispute credit card payment', 'dispute a transaction']) {
     assert.equal(guideResults('help', query)[0]?.id, 'wrong-charge', query);
     assert.deepEqual(searchWorkspaceCommands(query)[0]?.href, { pathname: '/help', params: { topic: 'wrong-charge' } }, query);

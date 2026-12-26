@@ -2,7 +2,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import expoEnv from '@expo/env';
 import appConfig from '../apps/mintea/app.json' with { type: 'json' };
-import { creditReportSite } from '../packages/core/src/domain/creditJournal.ts';
+import { creditProtectionDirectory, creditReportSite } from '../packages/core/src/domain/creditJournal.ts';
 import { escapeHtml } from './web-html.mjs';
 import { writeIosAssociation } from './plaid-ios-association.mjs';
 import { guides } from '../apps/mintea/lib/guideTopics.ts';
@@ -150,10 +150,15 @@ if (!html.includes('id="mintea-opening"')) {
 
 await writeFile(indexPath, html);
 
-function section({ title, paragraphs, creditReportLinkLabel }) {
+function section({ id, title, paragraphs, creditReportLinkLabel }) {
   const link = creditReportLinkLabel
     ? `<p><a href="${escapeHtml(creditReportSite)}" target="_blank" rel="noopener noreferrer">${escapeHtml(creditReportLinkLabel)}</a></p>` : '';
-  return `<section><h2>${escapeHtml(title)}</h2>${paragraphs.map((paragraph) => `<p>${escapeHtml(paragraph)}</p>`).join('')}${link}</section>`;
+  const bureauLinks = id === 'credit-protection' ? creditProtectionDirectory.map(({ bureau, links }) =>
+    `<h3>${escapeHtml(bureau)}</h3><ul>${links.map(({ url, label }) =>
+      `<li><a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" aria-label="${escapeHtml(`${label} · ${bureau}`)}">${escapeHtml(label)}</a></li>`
+    ).join('')}</ul>`
+  ).join('') : '';
+  return `<section><h2>${escapeHtml(title)}</h2>${paragraphs.map((paragraph) => `<p>${escapeHtml(paragraph)}</p>`).join('')}${link}${bureauLinks}</section>`;
 }
 
 function contactSection(route) {
