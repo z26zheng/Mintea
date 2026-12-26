@@ -22,6 +22,9 @@ export const legacyFiles = [...archived.keys()];
 const legacyVersions = legacyFiles.map(name => name.slice(0, 14));
 const mixed = [...canonicalVersions, ...legacyVersions].sort();
 const digest = source => createHash('sha256').update(source).digest('hex');
+const erasureSource = readFileSync(new URL('migrations/' + bridge + '_reconcile_legacy_family_schema.sql', directory), 'utf8')
+  .replaceAll('\r\n', '\n').split('$redact$');
+if (erasureSource.length !== 3) throw new Error('Unexpected Family erasure function.');
 const signatures = [];
 for (const [file, expected] of archived) {
   const source = readFileSync(new URL('legacy-family/' + file, directory), 'utf8').replaceAll('\r\n', '\n');
@@ -64,6 +67,17 @@ export const historyCatalogSql = `
     not exists(select from historical h where not exists (
       select from bodies b where b.schema = 'public' and b.name = h.name and b.digest = h.digest
     )) as definitions_match,
+    coalesce(has_table_privilege(current_user, to_regclass('auth.users'), 'TRIGGER'), false) as can_install_erasure,
+    exists (
+      select from pg_catalog.pg_trigger t join pg_catalog.pg_proc p on p.oid = t.tgfoid
+      where t.tgrelid = to_regclass('auth.users') and t.tgname = 'auth_user_redact_legacy_family_activity'
+        and t.tgtype = 11 and t.tgenabled = 'O' and not t.tgisinternal and t.tgnargs = 0 and t.tgqual is null
+        and p.oid = to_regprocedure('mintea_legacy_family.redact_deleted_auth_user()') and p.prosecdef
+        and p.proconfig = array['search_path=""', 'row_security=off']
+        and encode(sha256(convert_to(replace(p.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = '${digest(erasureSource[1])}'
+        and not exists(select from (values ('anon'), ('authenticated'), ('service_role')) api(role_name)
+          where has_function_privilege(api.role_name, p.oid, 'EXECUTE'))
+    ) as erasure_installed,
     to_regnamespace('mintea_legacy_family') is not null as archive,
     (select count(*) = 4 and bool_and(relrowsecurity) from archived_tables)
       and not exists(select from historical h where h.retired and not exists (
@@ -84,7 +98,7 @@ function singleRow(run, sql) {
 const objects = ['notification_states', 'notifications', 'family_activity', 'contributions', 'family_views', 'owner_controls'];
 export function checkMigrationHistory(run, log = () => {}) {
   const row = singleRow(run, historyCatalogSql);
-  if (['ledger', ...objects, 'public_legacy', 'definitions_match', 'archive', 'archive_private']
+  if (['ledger', ...objects, 'public_legacy', 'definitions_match', 'archive', 'archive_private', 'can_install_erasure', 'erasure_installed']
     .some(key => typeof row[key] !== 'boolean')) throw new Error('Unexpected migration catalog flags.');
   const versions = row.ledger ? singleRow(run, `
     select coalesce(json_agg(version order by version), '[]'::json) as versions
@@ -110,7 +124,7 @@ export function checkMigrationHistory(run, log = () => {}) {
       throw new Error('Unexpected migration catalog. Family objects have no matching history.');
     }
   } else if (versions.includes(bridge)) {
-    if (!row.archive || !row.archive_private || !row.owner_controls || publicObjects.some(Boolean)) {
+    if (!row.archive || !row.archive_private || !row.erasure_installed || !row.owner_controls || publicObjects.some(Boolean)) {
       throw new Error('Unexpected migration catalog. Check the private Family archive and retired APIs.');
     }
     log('Verified the private Family archive and retired API definitions.');
@@ -118,7 +132,10 @@ export function checkMigrationHistory(run, log = () => {}) {
     if (row.archive || !row.definitions_match || !row.public_legacy || !objects.every(key => row[key])) {
       throw new Error('Unexpected migration catalog. The Family preview does not match the archived definitions.');
     }
-    log('Verified all three Family preview versions and stored definitions.');
+    if (!row.can_install_erasure) {
+      throw new Error('Unexpected migration catalog. The migration role cannot install the Family erasure trigger.');
+    }
+    log('Verified all three Family preview versions, stored definitions and erasure trigger permission.');
   }
   return { legacy: extra.length > 0, count: versions.length, complete: versions.length === expected.length };
 }

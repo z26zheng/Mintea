@@ -108,6 +108,7 @@ test('migration plans require a contiguous ledger and the matching phase of the 
     [preview, completed], [reconciled, canonicalVersions], [{ ...preview, definitions_match: false }, mixed],
     [{ ...preview, notifications: false }, mixed], [{ ...preview, owner_controls: false }, mixed],
     [{ ...reconciled, public_legacy: true }, completed], [{ ...reconciled, archive_private: false }, completed],
+    [{ ...preview, can_install_erasure: false }, mixed], [{ ...reconciled, erasure_installed: false }, completed],
     [{ ...reconciled, archive_private: undefined }, completed], [{ ...standard, contributions: true }, initial],
   ]) assert.throws(() => inspect(row, versions), /Unexpected migration/);
 });

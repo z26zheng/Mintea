@@ -16,18 +16,21 @@ const archive = new URL('../supabase/legacy-family/', import.meta.url);
 const pkg = new URL('../', import.meta.url);
 const run = promisify(execFile);
 const id = (n) => `21400000-0000-4000-8000-${String(n).padStart(12, '0')}`;
-const [owner, member, account, transaction, plan, event, contribution, property] =
-  Array.from({ length: 8 }, (_, index) => id(index + 1));
+const [owner, member, account, transaction, plan, event, contribution, property, unrelated, transfer, departure] =
+  Array.from({ length: 11 }, (_, index) => id(index + 1));
 
 const bootstrap = `
   create role anon;
   create role authenticated;
   create role service_role bypassrls;
   create role authenticator noinherit;
+  create role supabase_auth_admin;
   grant anon, authenticated, service_role to authenticator;
   create schema auth;
   grant usage on schema auth to anon, authenticated, service_role;
   create table auth.users (id uuid primary key, email text, raw_user_meta_data jsonb default '{}');
+  grant usage on schema auth to supabase_auth_admin;
+  grant select, delete on auth.users to supabase_auth_admin;
   create table auth.sessions (id uuid primary key, user_id uuid not null, aal text);
   create table auth.mfa_factors (user_id uuid not null, status text not null);
   create function auth.uid() returns uuid language sql stable as $$
@@ -45,7 +48,8 @@ const bootstrap = `
 `;
 
 const seed = `
-  insert into auth.users (id,email) values ('${owner}','owner@example.test'), ('${member}','member@example.test');
+  insert into auth.users (id,email) values
+    ('${owner}','owner@example.test'), ('${member}','member@example.test'), ('${unrelated}','unrelated@example.test');
   update public.household_members
   set household_id = (select household_id from public.profiles where id = '${owner}'), role = 'member'
   where user_id = '${member}';
@@ -68,15 +72,23 @@ const seed = `
   select '${transaction}', household_id, id, date '2026-07-29', -100, 'Synthetic ledger entry', '${member}'
   from public.accounts where id = '${account}';
   insert into public.budget_category_plans (id, household_id, category_id, month, planned_cents, created_by_user_id)
-  select '${plan}', profile.household_id, category.id, date '2026-07-01', 7800, profile.id
+  select '${plan}', profile.household_id, category.id, date '2026-07-01', 7800, '${member}'
   from public.profiles profile join public.categories category on category.household_id = profile.household_id
   where profile.id = '${owner}' order by category.id limit 1;
   insert into public.budget_plan_contributions (id, household_id, plan_id, user_id, amount_cents, note)
   select '${contribution}', household_id, id, '${member}', 500, 'Synthetic contribution'
   from public.budget_category_plans where id = '${plan}';
-  insert into public.family_activity_events (id, household_id, actor_user_id, event_type, visibility, metadata)
-  select '${event}', household_id, id, 'synthetic_archive', 'private', '{"note":"Retain this evidence"}'
-  from public.profiles where id = '${owner}';
+  insert into public.family_activity_events (id, household_id, actor_user_id, subject_user_id, event_type, visibility, metadata)
+  select history.id, profile.household_id, profile.id, '${member}', history.kind, 'private', history.metadata
+  from public.profiles profile cross join (values
+    ('${event}'::uuid, 'transaction_review_changed',
+      jsonb_build_object('assigned_to','${member}','needs_review',true)),
+    ('${transfer}'::uuid, 'account_stewardship_changed',
+      jsonb_build_object('from_user_id','${member}','to_user_id','${owner}')),
+    ('${departure}'::uuid, 'family_member_removed',
+      jsonb_build_object('from_user_id','${owner}','to_user_id','${member}',
+        'new_household_id',(select household_id from public.profiles where id = '${unrelated}'),'accounts_moved',2))
+  ) as history(id,kind,metadata) where profile.id = '${owner}';
 `;
 
 const snapshots = [
@@ -92,6 +104,71 @@ const snapshots = [
   ['properties', 'select account_id, household_id, address_line, last_valuation_cents from public.property_details'],
   ['members', 'select household_id, user_id, role, created_at from public.household_members'],
 ];
+
+const erasure = `
+  do $check$ begin
+    if not exists (
+      select from pg_catalog.pg_trigger t join pg_catalog.pg_proc p on p.oid = t.tgfoid
+      where t.tgrelid = 'auth.users'::regclass and t.tgname = 'auth_user_redact_legacy_family_activity'
+        and t.tgtype = 11 and t.tgenabled = 'O' and p.prosecdef
+        and p.oid = 'mintea_legacy_family.redact_deleted_auth_user()'::regprocedure
+        and p.proconfig = array['search_path=""', 'row_security=off']
+    ) or exists (
+      select from (values ('anon'), ('authenticated'), ('service_role'), ('supabase_auth_admin')) as reader(name)
+      where has_schema_privilege(reader.name, 'mintea_legacy_family', 'USAGE')
+        or has_function_privilege(reader.name, 'mintea_legacy_family.redact_deleted_auth_user()', 'EXECUTE')
+    ) or exists (
+      select from pg_catalog.pg_attribute
+      where not attisdropped and ((attrelid = 'public.transactions'::regclass and attname = 'review_assignee_user_id')
+        or (attrelid = 'public.budget_category_plans'::regclass and attname = 'created_by_user_id'))
+    ) then
+      raise exception 'Legacy Family erasure is callable or exposes public attribution';
+    end if;
+  end $check$;
+
+  set local role supabase_auth_admin;
+  delete from auth.users where id = '${unrelated}';
+  reset role;
+  do $check$ begin
+    if exists (
+      select id, metadata from mintea_legacy_family.family_activity_events
+      except all select id, metadata from before_family_activity
+    ) or exists (
+      select id, metadata from before_family_activity
+      except all select id, metadata from mintea_legacy_family.family_activity_events
+    ) then
+      raise exception 'Unrelated Auth deletion changed archived event metadata';
+    end if;
+  end $check$;
+
+  set local role supabase_auth_admin;
+  delete from auth.users where id = '${member}';
+  reset role;
+  do $check$ begin
+    if exists (select from auth.users where id = '${member}')
+      or not exists (
+        select from mintea_legacy_family.transaction_review_assignees
+        where transaction_id = '${transaction}' and review_assignee_user_id is null
+      ) or not exists (
+        select from mintea_legacy_family.budget_plan_authors
+        where plan_id = '${plan}' and created_by_user_id is null
+      ) or exists (select from mintea_legacy_family.budget_plan_contributions where id = '${contribution}')
+      or exists (
+        select 1 from (values
+          ('${event}'::uuid, '{"needs_review":true}'::jsonb),
+          ('${transfer}'::uuid, jsonb_build_object('to_user_id', '${owner}')),
+          ('${departure}'::uuid, jsonb_build_object('from_user_id', '${owner}', 'accounts_moved', 2))
+        ) as expected(event_id, metadata)
+        where not exists (
+          select from mintea_legacy_family.family_activity_events as event
+          where event.id = expected.event_id and event.metadata = expected.metadata
+            and event.actor_user_id = '${owner}' and event.subject_user_id is null
+        )
+      ) then
+      raise exception 'Auth deletion did not redact only the deleted Family member';
+    end if;
+  end $check$;
+`;
 
 async function verify(signal) {
   // Importing the deployment verifier never runs its CLI. Use its exact catalog assertions.
@@ -117,7 +194,7 @@ async function verify(signal) {
     `do $check$ begin
       if not exists (select from (${historyCatalogSql}) h where ledger and notification_states and notifications
         and family_activity and contributions and family_views and owner_controls and public_legacy
-        and definitions_match and not archive and not archive_private) then
+        and definitions_match and not archive and not archive_private and can_install_erasure and not erasure_installed) then
         raise exception 'The deployment check did not recognize the original Family schema';
       end if;
     end $check$;`,
@@ -127,7 +204,7 @@ async function verify(signal) {
     `do $check$ begin
       if not exists (select from (${historyCatalogSql}) h where ledger and notification_states and notifications
         and not family_activity and not contributions and not family_views and owner_controls and not public_legacy
-        and not definitions_match and archive and archive_private) then
+        and not definitions_match and archive and archive_private and erasure_installed) then
         raise exception 'The deployment check did not recognize the reconciled Family schema';
       end if;
       if (select count(*) from supabase_migrations.schema_migrations) <> ${names.length + historical.length}
@@ -159,6 +236,7 @@ async function verify(signal) {
       update public.accounts set name = 'Changed' where id = '${account}';
       if found then raise exception 'A non-owner updated a shared account'; end if;
     end $check$;`,
+    erasure,
   ];
 
   const env = Object.fromEntries(['PATH', 'DYLD_FALLBACK_LIBRARY_PATH', 'LD_LIBRARY_PATH']
@@ -197,7 +275,7 @@ async function verify(signal) {
     const sql = join(temporary, 'rehearsal.sql');
     writeFileSync(sql, stages.map((stage) => `begin;\n${stage}\ncommit;\n`).join(''), { mode: 0o600 });
     await run(psql, [...args, `--file=${sql}`], { cwd: pkg, env, signal, timeout: 90_000 });
-    console.log(`PASS legacy Family upgrade: ${versions.length} → ${names.length + historical.length} migrations; data, permissions and release guards verified.`);
+    console.log(`PASS legacy Family upgrade: ${versions.length} → ${names.length + historical.length} migrations; data, permissions, erasure and release guards verified.`);
   } finally {
     if (database) {
       database.kill('SIGTERM');

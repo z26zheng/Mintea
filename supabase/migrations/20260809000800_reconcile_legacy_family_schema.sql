@@ -71,6 +71,10 @@ begin
 
   if legacy_versions = 0 and not legacy_artifact then return; end if;
 
+  if not has_table_privilege(current_user, 'auth.users', 'TRIGGER') then
+    raise exception 'Legacy Family reconciliation requires TRIGGER on auth.users for erasure';
+  end if;
+
   if legacy_versions <> 3 or to_regnamespace('mintea_legacy_family') is not null
     or to_regclass('public.notification_states') is null or to_regclass('public.notifications') is null
     or exists (
@@ -249,6 +253,51 @@ begin
 
   alter table public.transactions drop column review_assignee_user_id;
   alter table public.budget_category_plans drop column created_by_user_id;
+
+  -- The Auth foreign keys clear typed identifiers, but cannot clear UUIDs
+  -- copied into event JSON. Capture the subject while the FK still has its
+  -- old value so the same transaction can erase the linked destination too.
+  if row_security_active('mintea_legacy_family.family_activity_events'::regclass)
+    or not has_table_privilege(current_user, 'mintea_legacy_family.family_activity_events', 'SELECT')
+    or not has_table_privilege(current_user, 'mintea_legacy_family.family_activity_events', 'UPDATE') then
+    raise exception 'Legacy Family erasure requires archive owner privileges';
+  end if;
+
+  create function mintea_legacy_family.redact_deleted_auth_user()
+  returns trigger
+  language plpgsql security definer
+  set search_path = ''
+  set row_security = off
+  as $redact$
+  declare
+    deleted_user jsonb := to_jsonb(old.id);
+  begin
+    update mintea_legacy_family.family_activity_events as event
+      set metadata = event.metadata - array_remove(array[
+        case when event.metadata -> 'assigned_to' = deleted_user then 'assigned_to' end,
+        case when event.metadata -> 'from_user_id' = deleted_user then 'from_user_id' end,
+        case when event.metadata -> 'to_user_id' = deleted_user then 'to_user_id' end,
+        case when event.subject_user_id = old.id and event.event_type in ('family_member_left', 'family_member_removed')
+          then 'new_household_id' end
+      ], null)
+    where jsonb_typeof(event.metadata) = 'object' and (
+      event.metadata -> 'assigned_to' = deleted_user
+      or event.metadata -> 'from_user_id' = deleted_user
+      or event.metadata -> 'to_user_id' = deleted_user
+      or (event.subject_user_id = old.id and event.event_type in ('family_member_left', 'family_member_removed')
+        and event.metadata ? 'new_household_id')
+    );
+    return old;
+  end;
+  $redact$;
+  revoke all on function mintea_legacy_family.redact_deleted_auth_user() from public, anon, authenticated, service_role;
+  foreach acl_role in array array['anon','authenticated','service_role'] loop
+    if has_function_privilege(acl_role, 'mintea_legacy_family.redact_deleted_auth_user()', 'EXECUTE') then
+      raise exception 'The legacy Family erasure function remains executable by an API role';
+    end if;
+  end loop;
+  create trigger auth_user_redact_legacy_family_activity before delete on auth.users
+    for each row execute function mintea_legacy_family.redact_deleted_auth_user();
 
   -- Keep the legacy owner's write boundary. The canonical read policy name and
   -- predicate let the export gate verify visibility without loosening writes.

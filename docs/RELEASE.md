@@ -80,9 +80,12 @@ preserves legacy contributions, activity, review assignments and budget
 attribution in a private schema. It retires old functions, reconciles policy
 and chart signatures, and keeps owner-only account and balance edits.
 Retries after this migration check the archive and the absence of the
-retired public functions. The original activity metadata may still include
-participant identifiers. Restrict recovery access and account for these
-records when processing erasure or retention requests.
+retired public functions. A private trigger removes matching user identifiers
+from archived event metadata on hard Auth deletion. Preflight verifies
+permission to install it, then verifies the installed trigger on retries.
+The rehearsal also checks that deleting one participant preserves another
+member’s identifiers. Review older orphaned events and any future soft
+deletion process separately.
 
 To rehearse with fictional data on PostgreSQL 17, use the same database
 tools as the [local ledger check](../CONTRIBUTING.md#optional-local-ledger-integration-check)
