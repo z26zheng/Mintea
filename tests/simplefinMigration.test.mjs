@@ -205,6 +205,14 @@ test('SimpleFIN posts each verified source identity once while preserving edits,
     const sameDay = await previewAtSecondDestination([after, same, before]);
     assert.deepEqual(sameDay.possible_match_lines, [3], 'the same-day occurrence takes priority');
     assert.deepEqual(sameDay.new_lines, [2, 4]);
+    const bakery = { ...same, description: 'Bakery' };
+    const competing = await previewAtSecondDestination([bakery, after]);
+    assert.deepEqual(competing.possible_match_lines, [3], 'the adjacent Coffee is stronger than an unrelated charge for the same amount');
+    assert.deepEqual(competing.new_lines, [2]);
+    assert.deepEqual((await previewAtSecondDestination([after, bakery])).possible_match_lines, [2],
+      'the stronger payee match does not depend on incoming order');
+    assert.deepEqual((await previewAtSecondDestination([bakery])).possible_match_lines, [2],
+      'the amount on the same day is still evidence when there is no better payee match');
     const adjacent = await previewAtSecondDestination([after, before]);
     assert.deepEqual(adjacent.possible_match_lines, [3], 'the earliest adjacent date takes priority');
     assert.deepEqual(adjacent.new_lines, [2]);
@@ -213,6 +221,9 @@ test('SimpleFIN posts each verified source identity once while preserving edits,
       [secondDestination]);
     const renamedAfter = { ...after, description: 'Cafe Patio' };
     const renamedBefore = { ...before, description: 'Cafe Patio' };
+    const sameOriginal = { ...same, description: 'Coffee!' };
+    assert.deepEqual((await previewAtSecondDestination([after, sameOriginal])).possible_match_lines, [3],
+      'punctuation on the original payee keeps same-day priority after a local rename');
     assert.deepEqual((await previewAtSecondDestination([renamedAfter, before])).possible_match_lines, [3],
       'the original payee can claim a renamed ledger row');
     assert.deepEqual((await previewAtSecondDestination([after, renamedBefore])).possible_match_lines, [3],
@@ -222,6 +233,10 @@ test('SimpleFIN posts each verified source identity once while preserving edits,
     assert.deepEqual((await previewAtSecondDestination([renamedAfter, before])).possible_match_lines, [2, 3],
       'Coffee can move to the plain ledger row so the later payee can match the renamed row');
     const repeatBefore = { ...before, posting_digest: digest(7) };
+    const bakeryRepeat = { ...bakery, posting_digest: digest(8) };
+    const withSpare = await previewAtSecondDestination([bakery, renamedAfter, bakeryRepeat]);
+    assert.deepEqual(withSpare.possible_match_lines, [2, 3], 'one adjacent payee and one remaining same-day occurrence');
+    assert.deepEqual(withSpare.new_lines, [4]);
     const multiple = await previewAtSecondDestination([renamedAfter, before, repeatBefore]);
     assert.deepEqual(multiple.possible_match_lines, [3, 4], 'two ledger occurrences can explain exactly two incoming rows');
     assert.deepEqual(multiple.new_lines, [2]);

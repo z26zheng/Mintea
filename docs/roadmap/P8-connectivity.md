@@ -416,7 +416,12 @@ manually.
 Earlier imports without a receipt still depend on transaction comparison.
 If SimpleFIN changes a posting’s identifier, a saved entry may show up as a
 possible match. Check the destination’s **Possible matches** before including
-one of those rows.
+one of those rows. Each posted entry in the destination can explain
+one incoming row. Mintea checks the same amount and payee on the same
+day, then looks one day earlier or later. It considers a same-day
+amount alone last. For example, when a coffee purchase posts a day
+late and a bakery charges the same price, the saved coffee purchase
+can match the coffee on the statement while the bakery stays new.
 
 Mintea also compares the selected rows with posted activity in your other
 active, visible bank and credit card accounts. A possible match

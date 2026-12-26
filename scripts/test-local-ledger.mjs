@@ -1394,6 +1394,19 @@ async function checkSimplefinPostingReceipts({ client, readers, service, househo
     { ...ledgerCoffee, id: '0017feed-0000-4000-8000-000000000001', description: renamedCoffee, original_description: coffee },
     { ...ledgerCoffee, id: plainId, description: coffee, original_description: null },
   ]).abortSignal(signal));
+  const [priorityReview] = await stage(source('priority',
+    { ...posting('new-bakery', 'Fictional Bakery'), date: ledgerDay },
+    { ...posting('later-coffee', coffee), date: laterDay },
+    { ...posting('later-patio', renamedCoffee), date: laterDay },
+  ));
+  const priority = statement(overlapDestination, priorityReview);
+  const preferred = await check(priority);
+  assert.deepEqual(preferred.plan.possibleMatches.map(({ line }) => line), [3, 4]);
+  assert.deepEqual(preferred.plan.toImport.map(({ line }) => line), [2]);
+  const obsoleteSelection = await prepareCsvImport(owner, priority, { ...approval(4), reviewedPossible: [2, 3] }, signal);
+  assert.equal(obsoleteSelection.changed, true);
+  assert.equal(obsoleteSelection.imported, 0);
+  assert.equal((await entries(owner, overlapDestination.id)).length, 2);
   const [overlapReview] = await stage(source('overlap',
     { ...posting('later-renamed', renamedCoffee), date: laterDay },
     { ...posting('earlier-coffee', coffee), date: earlierDay },

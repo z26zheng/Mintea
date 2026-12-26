@@ -175,6 +175,9 @@ declare
   edge_groups integer[];
   ledger_edges integer[];
   remaining_capacity integer[];
+  ledger_amount_groups integer[];
+  fallback_lines integer[];
+  fallback_groups integer[];
   free_cursors integer[];
   edge_matches integer[];
   group_visit integer[];
@@ -292,7 +295,9 @@ begin
   select result.pending_match_lines, result.pending_match_deadlines into pending, deadlines
   from public.import_reviewed_csv_transactions_v3(p_account_id, p_currency, unknown_rows) result;
 
-  -- Allocate same-day evidence once per charge. Known source identities do
+  -- Match the same payee on the statement date first. A nearby match
+  -- with that payee is stronger than an unrelated same-day amount.
+  -- Allocate every ledger occurrence once. Known source identities do
   -- not consume fuzzy matches for unseen rows, and their own ledger entries
   -- do not make another posting in the same observation ambiguous. If the
   -- original ID is absent, keep the ledger row as possible rekey evidence.
@@ -329,20 +334,29 @@ begin
     join (select *, row_number() over (partition by date, amount_cents, payee_key order by id) as occurrence
         from posted where not exists (select 1 from same_original where same_original.id = posted.id)) right_row
       using (date, amount_cents, payee_key, occurrence)
-  ), same_amount as (
+  ), same_bank_payee as materialized (
+    -- Preserve same-day priority if the user renamed a merchant and the
+    -- original bank description differs only in spacing or punctuation.
     select left_row.line, right_row.id from
-      (select *, row_number() over (partition by date, amount_cents order by line) as occurrence from incoming
-        where not exists (select 1 from same_original where same_original.line = incoming.line)
+      (select *, row_number() over (partition by date, amount_cents, payee_key order by line) as occurrence
+        from incoming where not exists (select 1 from same_original where same_original.line = incoming.line)
           and not exists (select 1 from same_payee where same_payee.line = incoming.line)) left_row
-    join (select *, row_number() over (partition by date, amount_cents order by id) as occurrence from posted
-        where not exists (select 1 from same_original where same_original.id = posted.id)
+    join (select id, date, amount_cents, original_payee as payee_key,
+        row_number() over (partition by date, amount_cents, original_payee order by id) as occurrence
+        from posted where original_payee <> payee_key
+          and not exists (select 1 from same_original where same_original.id = posted.id)
           and not exists (select 1 from same_payee where same_payee.id = posted.id)) right_row
-      using (date, amount_cents, occurrence)
+      using (date, amount_cents, payee_key, occurrence)
   ), same_day as materialized (
-    select line, id from same_original union all select line, id from same_payee union all select line, id from same_amount
+    select line, id from same_original union all select line, id from same_payee union all select line, id from same_bank_payee
   ), unmatched as materialized (
     select incoming.* from incoming
     where not exists (select 1 from same_day where same_day.line = incoming.line)
+  ), amount_groups as materialized (
+    select keys.*, row_number() over (order by date, amount_cents)::integer as amount_group
+    from (select distinct date, amount_cents from unmatched) keys
+  ), fallback as materialized (
+    select line, amount_group from unmatched join amount_groups using (date, amount_cents)
   ), input_groups as materialized (
     select keys.*, row_number() over (order by date, amount_cents, payee_key)::integer as group_index
     from (select distinct date, amount_cents, payee_key from unmatched) keys
@@ -388,8 +402,12 @@ begin
     array(select group_index from edges order by edge_index),
     (select array_agg(array[coalesce(links[1], 0), coalesce(links[2], 0), coalesce(links[3], 0), coalesce(links[4], 0)]
       order by ledger_index) from ledger_groups left join ledger_links using (ledger_index)),
-    array(select capacity from ledger_groups order by ledger_index)
-  into possible, nearby_lines, line_groups, first_edges, last_edges, edge_ledgers, edge_groups, ledger_edges, remaining_capacity
+    array(select capacity from ledger_groups order by ledger_index),
+    array(select amount_group from ledger_groups left join amount_groups using (date, amount_cents) order by ledger_index),
+    array(select line from fallback order by line),
+    array(select amount_group from fallback order by line)
+  into possible, nearby_lines, line_groups, first_edges, last_edges, edge_ledgers, edge_groups, ledger_edges, remaining_capacity,
+    ledger_amount_groups, fallback_lines, fallback_groups
   from choices;
 
   -- Review adjacent dates in chronological line order. Try the earliest
@@ -471,7 +489,26 @@ begin
       matched_nearby[line_index] := nearby_lines[line_index];
     end loop;
   end if;
-  possible := array(select line from unnest(possible || matched_nearby) entry(line) where line <> 0 order by line);
+  -- Only unmatched entries can use the weaker date-and-amount fallback.
+  -- Sum the ledger capacity left by the payee assignments, including any
+  -- reassignments, without expanding repeated charges into pairs.
+  possible := array(
+    with nearby as materialized (
+      select line from unnest(matched_nearby) entry(line) where line <> 0
+    ), slots as (
+      select bucket, sum(remaining) as spare
+      from unnest(ledger_amount_groups, remaining_capacity) ledger(bucket, remaining)
+      where bucket is not null and remaining > 0 group by bucket
+    ), candidates as (
+      select line, bucket, row_number() over (partition by bucket order by line) as occurrence
+      from unnest(fallback_lines, fallback_groups) incoming(line, bucket)
+      where not exists (select 1 from nearby where nearby.line = incoming.line)
+    )
+    select line from unnest(possible) entry(line)
+    union all select line from nearby
+    union all select line from candidates join slots using (bucket) where occurrence <= spare
+    order by line
+  );
 
   available := array(select unnest(requested_lines) as line except select unnest(exact || changed || possible || pending) order by line);
   if p_approved_lines is null then
