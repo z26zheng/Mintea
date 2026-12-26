@@ -1789,6 +1789,12 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
                   {bridge && selected?.visibility === 'family' ? (
                     <Text className={detailText}>Family members with account access will see the transactions you import.</Text>
                   ) : null}
+                  {source && !bridge && !appleCard && selected && !selected.is_manual &&
+                    !accounts.isError && !accounts.isPaused && !destinations.scopeChanged ? (
+                    <Text className={detailText}>{selected.owner_user_id === readerId
+                      ? 'Refresh this linked account before importing. If the bank adds a second copy later, open Import transactions and choose Review overlaps.'
+                      : 'This account syncs with a bank. Ask the owner to refresh it before importing and check for duplicates after the next sync.'}</Text>
+                  ) : null}
                   {accounts.isPaused ? (
                     <Text className={detailText}>Connect to verify the destination account before previewing.</Text>
                   ) : accounts.isError || destinations.scopeChanged ? (

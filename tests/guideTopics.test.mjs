@@ -45,13 +45,13 @@ test('Wallet statement help explains Apple Card file review and where payments b
   assert.match(details, /payments count as transfers.*link each card payment.*Refunds and credits reduce spending.*does not update your balance/);
 });
 
-test('duplicate card payment help explains the review and reversible hide', () => {
+test('duplicate deposit and card payment help explains the review and reversible hide', () => {
   for (const query of ['pending refund', 'refund pending']) assert.equal(guideResults('help', query)[0].id, 'totals');
-  for (const query of ['duplicate card payment', 'duplicate refund', 'bank posted twice']) {
+  for (const query of ['duplicate card payment', 'duplicate refund', 'duplicate deposit', 'double counted deposit', 'bank posted twice']) {
     assert.equal(guideResults('help', query)[0].id, 'import');
   }
   const guide = guideResults('help', 'duplicate card payment')[0];
-  assert.match(guide.paragraphs.join(' '), /Review overlaps.*refunds and card payments.*bank entry stays visible.*undo a hide/);
+  assert.match(guide.paragraphs.join(' '), /Review overlaps.*refunds and card payments.*deposits and refunds in linked checking and savings.*check Activity.*bank entry stays visible.*undo a hide/);
 });
 
 test('SimpleFIN help explains already imported and changed transactions', () => {

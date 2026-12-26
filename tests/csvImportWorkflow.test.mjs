@@ -2213,6 +2213,31 @@ test('typed bank statements guide account setup when no destination matches', as
   }
 });
 
+test('the destination flags a possible second bank posting only for a linked statement account', async () => {
+  const linked = { ...account, id: 'bank', is_manual: false, plaid_item_id: 'fixture', plaid_account_id: 'bank' };
+  const shared = { ...linked, id: 'shared', owner_user_id: 'partner', visibility: 'family' };
+  const warning = /Refresh this linked account.*Review overlaps/;
+  for (const file of [
+    { name: 'bank.qbo', format: 'qbo', text: webConnectBank().replace('<CURDEF>CAD', '<CURDEF>USD') },
+    { name: 'history.csv', text: statement },
+  ]) {
+    const view = workflow([account, linked, shared]);
+    view.show().accountPicker.onSelect(linked);
+    assert.doesNotMatch(view.show().text, warning);
+    view.choose(file);
+    await view.show().button('Choose statement file').onPress();
+    view.show().accountPicker.onSelect(linked);
+    assert.match(view.show().text, warning);
+    view.show().accountPicker.onSelect(shared);
+    const otherOwner = view.show();
+    assert.doesNotMatch(otherOwner.text, warning);
+    assert.match(otherOwner.text, /Ask the owner to refresh it/);
+    otherOwner.accountPicker.onSelect(account);
+    assert.doesNotMatch(view.show().text, /Refresh this linked account|Ask the owner to refresh it/);
+    assert.deepEqual(view.requests, []);
+  }
+});
+
 test('OFX, QFX and QBO exclude explicit transfers before matching and count them as skipped', async () => {
   const cad = { ...account, currency: 'CAD' };
   const transfer = webConnectBankRow.replace('>DEBIT<', '>XFER<')
