@@ -207,7 +207,7 @@ function PasswordResetForm() {
         description={session.user.email}>
         <View className="gap-3" onAccessibilityEscape={cancelReview}>
           <AuthNotice>
-            {Platform.OS === 'web' ? 'All Mintea tabs in this browser will sign out.' : 'You’ll sign out on this device.'}
+            {Platform.OS === 'web' ? 'You’ll sign out in all tabs at this Mintea web address.' : 'You’ll sign out on this device.'}
             {' Leaving will discard your password draft. Request a new reset link to start again.'}
             {switching ? ' You can then sign in to another Mintea account.' : ''}
           </AuthNotice>

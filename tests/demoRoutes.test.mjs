@@ -2032,7 +2032,7 @@ test('web tab checks hide the contents, badge and search while leaving the selec
     assert.doesNotMatch(html, /private/);
     assert.match(html, phase === 'unavailable' ? /Could not verify account access/ : /Checking account access/);
     if (phase === 'checking') assert.doesNotMatch(html, /Sign out|Check account deletion status/);
-    else assert.match(html, /Switch account.*Sign out of this browser.*Check account deletion status.*href="\/help">Help.*href="\/privacy">Privacy policy/);
+    else assert.match(html, /Switch account.*Sign out here.*Check account deletion status.*href="\/help">Help.*href="\/privacy">Privacy policy/);
   }
   status.status = 'ready';
   reader.mfaStatus = 'checking';
@@ -2043,7 +2043,7 @@ test('web tab checks hide the contents, badge and search while leaving the selec
   for (const phase of ['checking-slow', 'unavailable', 'retrying']) {
     status.status = phase;
     const delayed = render();
-    assert.match(delayed, /selected navigator.*Switch account.*Sign out of this browser/);
+    assert.match(delayed, /selected navigator.*Switch account.*Sign out here/);
     assert.doesNotMatch(delayed, /private|Check account deletion status|Try again/);
   }
   status.status = 'ready';
@@ -2256,7 +2256,7 @@ test('slow and failed account access offer public help and review safe exits bef
     controls.get(opener).onPress();
     const reviewed = render();
     assert.match(reviewed, /Other devices stay signed in.*You can sign out offline.*Cancel/);
-    assert.match(reviewed, platform === 'web' ? /All Mintea tabs in this browser will sign out/ : /You’ll sign out on this device/);
+    assert.match(reviewed, platform === 'web' ? /You’ll sign out in all tabs at this Mintea web address/ : /You’ll sign out on this device/);
     if (status === 'switch-account') assert.match(reviewed, /Connect to the internet to sign in with another account/);
     accessRead.reject(new Error('Still offline'));
     await inspector.verify();

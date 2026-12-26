@@ -1396,7 +1396,7 @@ function openTaskSignIn(view) {
   return pathname;
 }
 
-function passwordResetRoute() {
+function passwordResetRoute(platform = 'web') {
   const file = new URL('../apps/mintea/app/(auth)/reset-password.tsx', import.meta.url);
   const { outputText } = ts.transpileModule(readFileSync(file, 'utf8'), {
     fileName: file.pathname, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
@@ -1419,7 +1419,7 @@ function passwordResetRoute() {
       useCallback: (callback) => callback,
       useEffect() {},
     },
-    'react-native': { View: 'View' },
+    'react-native': { Platform: { OS: platform }, View: 'View' },
     'expo-router': { useFocusEffect() {}, useIsFocused: () => true, useRouter: () => ({}) },
     '../../lib/auth': { useAuth: () => auth }, '../../lib/authFlow': flow,
     '../../components/auth/AuthFrame': {
@@ -1463,9 +1463,25 @@ function passwordResetRoute() {
       type: tree?.type,
       passwords: nodes.filter(({ type }) => type === 'PasswordField').map(({ props }) => props),
       save: nodes.find(({ props }) => props.label === 'Save password')?.props.onPress,
+      switchAccount: nodes.find(({ props }) => props.label === 'Switch account')?.props.onPress,
+      notice: [nodes.find(({ type }) => type === 'Notice')?.props.children].flat().join(''),
     };
   };
 }
+
+test('the password reset exit review describes the scope of browser and device sign-out', () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const route = passwordResetRoute(platform);
+    const context = {
+      sessionScope: {}, session: knownSession('reader'), isRecoveringPassword: true, mfaStatus: 'ready',
+      authTask: flow.createAuthTask(),
+    };
+    route(context).switchAccount();
+    assert.match(route(context).notice, platform === 'web'
+      ? /You’ll sign out in all tabs at this Mintea web address/
+      : /You’ll sign out on this device/);
+  }
+});
 
 for (const platform of ['web', 'ios']) {
   test(`a replacement between recovery preflight and password submission on ${platform} never receives the draft`, async () => {

@@ -497,7 +497,7 @@ test('Access can sign out during a pending password reset without sending anothe
   ui.render({ access: true, topic: 'session' });
   assert.equal(ui.buttons.get('Sign out').disabled, false);
   ui.press('Sign out');
-  assert.match(ui.render({ access: true, topic: 'session' }), /All Mintea tabs in this browser will sign out\.\s+Unsaved drafts and scenarios will be lost\./);
+  assert.match(ui.render({ access: true, topic: 'session' }), /You’ll sign out in all tabs at this Mintea web address\.\s+Unsaved drafts and scenarios will be lost\./);
   ui.press('Sign out');
   await ui.settled();
   assert.deepEqual(ui.events, ['taylor@example.test', 'exit', 'clear']);
@@ -675,10 +675,10 @@ test('the final switch and sign-out buttons describe the local consequences befo
           const message = renderToStaticMarkup(createElement(pass, null, disclosure.children));
           const emphasized = disclosure.children.filter(isValidElement).map(({ props }) => props);
           assert.deepEqual(emphasized.map(({ children }) => children), [
-            'All Mintea tabs in this browser will sign out.', 'Unsaved drafts and scenarios will be lost.',
+            'You’ll sign out in all tabs at this Mintea web address.', 'Unsaved drafts and scenarios will be lost.',
           ]);
           assert.ok(emphasized.every(({ className }) => className.includes('font-semibold')));
-          assert.match(message, /will sign out\..*\nUnsaved drafts and scenarios will be lost\.\nOther devices stay signed in\. Banks stay connected\./);
+          assert.match(message, /You’ll sign out in all tabs at this Mintea web address\..*\nUnsaved drafts and scenarios will be lost\.\nOther devices stay signed in\. Banks stay connected\./);
           assert.equal(message.includes('Then sign in to another Mintea account.'), action === 'Switch account');
         } else {
           assert.match(confirm.accessibilityHint, /You’ll sign out on this device\..*unsaved settings drafts and scenarios.*Other devices stay signed in\. Banks stay connected\./);
@@ -738,7 +738,7 @@ test('the decision identifies the signed-in account once in Profile and Access a
             assert.doesNotMatch(decision, /another Mintea account/);
           }
           assert.match(decision, /Other devices stay signed in\. Banks stay connected\./);
-          assert.match(decision, platform === 'web' ? /All Mintea tabs in this browser will sign out\..*\nUnsaved drafts and scenarios will be lost\./
+          assert.match(decision, platform === 'web' ? /You’ll sign out in all tabs at this Mintea web address\..*\nUnsaved drafts and scenarios will be lost\./
             : hasDrafts ? /unsaved settings drafts and scenarios on this device/ : /Unsaved scenarios on this device will close/);
           for (const label of ['Cancel', action]) {
             assert.ok(ui.buttons.has(label));
@@ -864,7 +864,7 @@ test('Profile and Access share the same single-submit exit with safe retry and t
       assert.doesNotMatch(failed, /private details/);
       assert.doesNotMatch(failed, /Still signed in as/);
       assert.equal(Boolean(ui.buttons.get('Cancel').disabled), false);
-      assert.match(ui.screen.messages.get(ui.buttons.get(name).describedBy).children, /Close other Mintea tabs/);
+      assert.match(ui.screen.messages.get(ui.buttons.get(name).describedBy).children, /Close other tabs at this Mintea web address/);
       assert.equal(ui.authTask.signInStatus(), null);
       assert.deepEqual(ui.events, ['exit']);
       ui.buttons.get(name).ref({});

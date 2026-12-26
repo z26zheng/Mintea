@@ -165,7 +165,7 @@ export function SessionSettings({ hasDrafts, children, keepIdentity, targetRef, 
   }
 
   const question = switching ? 'Switch accounts?' : 'Sign out of Mintea?';
-  const exitScope = Platform.OS === 'web' ? 'All Mintea tabs in this browser will sign out.' : 'You’ll sign out on this device.';
+  const exitScope = Platform.OS === 'web' ? 'You’ll sign out in all tabs at this Mintea web address.' : 'You’ll sign out on this device.';
   const nextSignIn = switching ? ' Then sign in to another Mintea account.' : '';
   const deviceDraftWarning = hasDrafts ? 'You’ll lose unsaved settings drafts and scenarios on this device.'
     : 'Unsaved scenarios on this device will close.';
@@ -196,7 +196,7 @@ export function SessionSettings({ hasDrafts, children, keepIdentity, targetRef, 
       {webFailure ? (
         <Text nativeID={warningId} accessibilityRole="alert" accessibilityLiveRegion="polite"
           className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm leading-5 text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">
-          Sign-out hasn’t been confirmed. Close other Mintea tabs, allow site data, and try again.
+          Sign-out hasn’t been confirmed. Close other tabs at this Mintea web address, allow site data, and try again.
         </Text>
       ) : (
         <Text nativeID={Platform.OS === 'web' ? warningId : undefined}

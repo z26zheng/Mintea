@@ -12,7 +12,8 @@ test('help finds common tasks, including privacy questions, using only published
     ['CANCEL sub', 'subscriptions'], ['how do I track NET WÓRTH', 'worth'], ['csv upload', 'import'],
     ['log out', 'session'], ['switch user', 'session'], ['sign out', 'session'],
     ['sign out other devices', 'other-sessions'], ['shared computer', 'session'], ['sign out shared computer', 'session'],
-    ['sign out of this browser', 'session'], ['left shared computer', 'other-sessions'], ['logout everywhere', 'other-sessions'],
+    ['sign out of this browser', 'session'], ['sign out at this web address', 'session'],
+    ['left shared computer', 'other-sessions'], ['logout everywhere', 'other-sessions'],
     ['change sign-in email', 'sign-in-email'], ['update email address', 'sign-in-email'],
     ['lost authenticator', 'authenticator'], ['lost phone', 'authenticator'], ['leave family', 'leave-family'],
     ['find exact amount', 'find-amount'], ['record activity', 'manual'],
@@ -101,7 +102,7 @@ test('an unsupported bank leads to free statement import across Help and Search'
   }
 });
 
-test('Settings and Help distinguish one browser’s tabs from sign-out on other devices', () => {
+test('Settings and Help distinguish sign-out at one web address from sign-out on other devices', () => {
   for (const [topic, queries] of [
     ['session', [
       'log out of all tabs', 'How do I log out of all tabs in this browser?', 'log off all tabs', 'logout all browser tabs',
@@ -125,6 +126,8 @@ test('Settings and Help distinguish one browser’s tabs from sign-out on other 
       }
     }
   }
+  const help = guideTopic('help', 'session').paragraphs.join(' ');
+  assert.match(help, /all tabs at the same Mintea web address.*signed in at another Mintea web address, sign out there too/);
 });
 
 test('Help explains how to end both the other sessions and the current sign-in', () => {
@@ -188,13 +191,13 @@ test('everyday help follows current search, account and recovery controls', () =
 
 test('privacy search routes local sign-out and account switches to the session controls', () => {
   for (const query of ['sign out', 'log out', 'log off', 'logout', 'switch account', 'switch accounts',
-    'switch user', 'sign out of this browser', 'log out on my phone']) {
+    'switch user', 'sign out of this browser', 'sign out at this web address', 'log out on my phone']) {
     assert.equal(guideResults('privacy', query)[0]?.id, 'device-session', query);
   }
   const topic = guideTopic('privacy', 'device-session');
   const text = topic.paragraphs.join(' ');
   assert.match(text, /Profile or Settings → Access.*Sign out or Switch account.*check the current email address/);
-  assert.match(text, /every Mintea tab in this browser.*Mintea stays signed in elsewhere.*unsaved drafts.*Files you downloaded remain/);
+  assert.match(text, /all tabs at the same Mintea web address.*Mintea stays signed in elsewhere.*unsaved drafts.*Files you downloaded remain/);
   assert.deepEqual(workspaceCommands.find((command) => command.id === topic.command)?.href,
     { pathname: '/(tabs)/settings', params: { section: 'access', task: 'session' } });
 });
