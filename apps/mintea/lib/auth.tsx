@@ -2122,69 +2122,91 @@ export function AuthProvider({ client, children }: { client: MinteaClient; child
       if (!PROVIDERS.includes(provider)) throw new AuthActionError('This sign-in option is unavailable.');
       const queryParams = provider === 'google' ? { prompt: 'select_account' } : undefined;
       if (Platform.OS === 'web') {
+        if (signal?.aborted) return false;
         clearWebSignInRecovery();
         const id = Crypto.randomUUID();
         const location = window.location.href;
         const expectedCallback = callbackEpoch.current;
+        const controller = new AbortController();
+        const cancelPreparation = () => controller.abort();
+        signal?.addEventListener('abort', cancelPreparation, { once: true });
         launchedWebOAuth.current = id;
-        const isCurrent = () => launchedWebOAuth.current === id && window.location.href === location &&
-          callbackEpoch.current === expectedCallback;
+        const isCurrent = () => !signal?.aborted && receiveSession.current !== null && launchedWebOAuth.current === id &&
+          window.location.href === location && callbackEpoch.current === expectedCallback && boundary.snapshot().scope === dataScope;
+        const vacant = (raw: string | null) => raw === null && !boundary.snapshot().session && isCurrent();
+        const reservation: AuthStorageEntry = [WEB_EXCHANGE_KEY, id];
+        const changed = () => new AuthActionError('Your session changed. Try again.');
         let cancelTask: (() => void) | undefined;
+        let reserved = false;
         let navigating = false;
         try {
-          return await runAuthCommand(async () => {
-            if (!isCurrent()) return false;
+          const start = await runAuthCommand(async () => {
+            if (!isCurrent()) return null;
             clearWebOAuthAttempt();
             void writeAuthTaskIntent(null);
             cancelTask = authTask.beginWebSignIn(window.location);
             if (switching) authTask.discardPublicTask();
-            const stored = await sessionStorage.getItem(authSessionKey);
-            if (!isCurrent()) return false;
-            if (boundary.snapshot().session || stored !== null) throw new AuthActionError('Your session changed. Try again.');
-
+            // Reserve this exact attempt before releasing the queue. A newer
+            // sign-in or chooser can retire it even if the browser is still signed out.
+            reserved = await sessionStorage.updateIfCurrent(authSessionKey, vacant, [reservation]);
+            if (!isCurrent()) return null;
+            if (!reserved) throw changed();
             const providerInvite = reviewFamily ? null : invite;
-            const { redirectTo, taskIntent } = prepareAuthRedirect('oauth', providerInvite, authTask, { webOAuthAttempt: id });
-            const { url, verifier } = await withWebOAuthClient(null, async (auth, readVerifier) => {
-              const { data, error } = await auth.signInWithOAuth({ provider, options: {
-                redirectTo, skipBrowserRedirect: true, ...(queryParams && { queryParams }),
-              } });
-              if (error) throw friendlyAuthError(error, 'Could not reach Google. Try again.');
-              return { url: data.url, verifier: readVerifier() };
-            });
+            return { providerInvite, ...prepareAuthRedirect('oauth', providerInvite, authTask, { webOAuthAttempt: id }) };
+          }, signal);
+          if (!start || !isCurrent()) return false;
+          const { redirectTo, taskIntent, providerInvite } = start;
+          const prepared = await waitForPrivateAuth(() => withWebOAuthClient(null, async (auth, readVerifier) => {
+            const { data, error } = await auth.signInWithOAuth({ provider, options: {
+              redirectTo, skipBrowserRedirect: true, ...(queryParams && { queryParams }),
+            } });
+            if (error) throw friendlyAuthError(error, 'Could not reach Google. Try again.');
+            return { url: data.url, verifier: readVerifier() };
+          }, undefined, controller.signal), controller.signal);
+          if (!isCurrent()) return false;
+          if (!prepared) throw new AuthActionError('Google sign-in timed out. Check your connection and try again.');
+          const { url, verifier } = prepared;
+          if (!url || !verifier) throw new AuthActionError('Could not reach Google. Try again.');
 
-            // Publish the continuation and navigate in the same turn, after
-            // existing task writes have finished and the screen is still current.
+          return await runAuthCommand(async () => {
+            // Wait for earlier task writes, then recheck the exact reservation
+            // before publishing this tab’s verifier and navigating.
             await taskStorage;
             if (!isCurrent()) return false;
-            if (boundary.snapshot().session) throw new AuthActionError('Your session changed. Try again.');
-            if (!url || !verifier) throw new AuthActionError('Could not reach Google. Try again.');
-            // Sign-out from another tab must retire an open Google chooser.
-            const started = await sessionStorage.updateIfCurrent(authSessionKey,
-              (raw) => raw === null && !boundary.snapshot().session && isCurrent(), [[WEB_EXCHANGE_KEY, id]]);
+            const started = await sessionStorage.updateIfCurrent(authSessionKey, vacant, [], [reservation], () => {
+              try {
+                window.sessionStorage.setItem(WEB_OAUTH_KEY, JSON.stringify({
+                  id, verifier, expiresAt: Date.now() + WEB_OAUTH_TTL_MS, invite: normalizeInviteToken(providerInvite),
+                  ...(reviewFamily ? { reviewFamily: true } : {}),
+                  ...(switching ? { switching: true } : {}),
+                } satisfies WebOAuthAttempt));
+                writeTaskStorage(taskIntent && JSON.stringify(taskIntent));
+                window.location.assign(url);
+                navigating = true;
+              } catch {
+                clearWebOAuthAttempt(id);
+                writeTaskStorage(null);
+              }
+            });
+            if (navigating) return;
             if (!isCurrent()) return false;
-            if (!started) throw new AuthActionError('Your session changed. Try again.');
-            try {
-              window.sessionStorage.setItem(WEB_OAUTH_KEY, JSON.stringify({
-                id, verifier, expiresAt: Date.now() + WEB_OAUTH_TTL_MS, invite: normalizeInviteToken(providerInvite),
-                ...(reviewFamily ? { reviewFamily: true } : {}),
-                ...(switching ? { switching: true } : {}),
-              } satisfies WebOAuthAttempt));
-              writeTaskStorage(taskIntent && JSON.stringify(taskIntent));
-              window.location.assign(url);
-              navigating = true;
-            } catch {
-              clearWebOAuthAttempt(id);
-              writeTaskStorage(null);
-              throw new AuthActionError('Could not open Google sign-in. Allow site data for Mintea and try again.');
-            }
-          });
+            if (!started) throw changed();
+            throw new AuthActionError('Could not open Google sign-in. Allow site data for Mintea and try again.');
+          }, signal);
         } catch (error) {
           if (!isCurrent()) return false;
           throw error;
         } finally {
-          if (!navigating && launchedWebOAuth.current === id) {
-            cancelTask?.();
-            launchedWebOAuth.current = null;
+          signal?.removeEventListener('abort', cancelPreparation);
+          controller.abort();
+          if (!navigating) {
+            if (reserved) {
+              void sessionStorage.updateIfCurrent(authSessionKey, () => true, [[WEB_EXCHANGE_KEY, null]], [reservation]).catch(() => {});
+            }
+            if (launchedWebOAuth.current === id) {
+              cancelTask?.();
+              launchedWebOAuth.current = null;
+            }
           }
         }
       }

@@ -120,6 +120,10 @@ test('account switching only suggests Google when the form offers it', () => {
   const native = signInStatusCopy('switch-account', { googleAvailable: false, scope: 'device' });
   assert.equal(native.subtitle, 'Enter the email and password for the other account.');
   assert.equal(native.notice, 'You’re signed out of Mintea on this device.');
+  assert.equal(signInStatusCopy('switch-account', { appleAvailable: true, googleAvailable: true, scope: 'device' }).subtitle,
+    'Choose a Google account, sign in with Apple, or use email.');
+  assert.equal(signInStatusCopy('switch-account', { appleAvailable: true, googleAvailable: false, scope: 'device' }).subtitle,
+    'Sign in with Apple or use email.');
   assert.deepEqual(signInStatusCopy('signed-out', { googleAvailable: false, scope: 'browser' }),
     signInStatusCopy('signed-out', { googleAvailable: true, scope: 'browser' }));
   assert.equal(signInStatusCopy(null, { googleAvailable: false, scope: 'device' }), null);

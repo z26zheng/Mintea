@@ -277,7 +277,7 @@ function authProvider(path, first, callback, {
         resend: (credentials) => confirmationHttp ? sendSdkConfirmation('resend', credentials, publishVerifier, signal, beforeRequest)
           : sendConfirmation(credentials.email, credentials.options, publishVerifier, signal, beforeRequest),
         signInWithOAuth: async (credentials) => {
-          await beforeOAuthAuthorize?.();
+          await beforeOAuthAuthorize?.(signal);
           verifier = platform === 'web' ? randomUUID() : 'fixture-verifier';
           return authorize(credentials);
         },
@@ -2117,6 +2117,116 @@ test('a queued web OAuth launch is dropped when Back leaves sign-in', async () =
   assert.deepEqual(view.redirects, []);
   assert.equal(view.tabItems.has(`${view.key}-web-oauth`), false);
   assert.equal(result, false);
+});
+
+test('stalled web Google preparation leaves the auth lock free and stops on cancel or timeout', { timeout: 3000 }, async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const exit of ['cancel', 'timeout']) {
+    const started = Promise.withResolvers();
+    const oldReply = Promise.withResolvers();
+    const sharedItems = new Map();
+    const serial = boundaries.createAuthCommandQueue();
+    const locks = { request: (_key, { signal }, command) => serial(command, signal) };
+    const first = authProvider('/sign-in', null, null, {
+      sharedItems, locks, beforeOAuthAuthorize(signal) { started.resolve(signal); return oldReply.promise; },
+    });
+    const second = authProvider('/sign-in', null, null, { sharedItems, locks });
+    first.render();
+    second.render();
+    await tick();
+    const controller = new AbortController();
+    const opening = first.render().signInWithProvider('google', null, false, undefined, controller.signal);
+    const result = exit === 'cancel' ? opening : assert.rejects(opening, /Google sign-in timed out/);
+    const preparation = await started.promise;
+    assert.equal(preparation.aborted, false);
+    assert.ok(sharedItems.has(boundaries.webExchangeKey(first.key)));
+    assert.equal(first.tabItems.has(`${first.key}-web-oauth`), false);
+
+    const replacement = knownSession('replacement');
+    second.setPasswordSession(replacement);
+    await second.render().signIn('replacement@example.test', 'Fictional password');
+    assert.deepEqual(second.render().session, replacement);
+    assert.equal(preparation.aborted, false);
+    if (exit === 'cancel') {
+      controller.abort();
+      assert.equal(await result, false);
+    } else {
+      t.mock.timers.tick(20_000);
+      await result;
+    }
+    assert.equal(preparation.aborted, true);
+    oldReply.resolve();
+    await tick();
+    assert.deepEqual(first.redirects, []);
+    assert.equal(first.tabItems.has(`${first.key}-web-oauth`), false);
+    assert.deepEqual(JSON.parse(sharedItems.get(first.key)), replacement);
+    assert.equal(sharedItems.has(boundaries.webExchangeKey(first.key)), false);
+  }
+});
+
+test('canceling web Google preparation retires its reservation and lets the same tab retry', { timeout: 3000 }, async () => {
+  const started = Promise.withResolvers();
+  const oldReply = Promise.withResolvers();
+  let firstAttempt = true;
+  const view = authProvider('/sign-in', null, null, {
+    beforeOAuthAuthorize() {
+      if (!firstAttempt) return;
+      started.resolve();
+      return oldReply.promise;
+    },
+  });
+  view.render();
+  await tick();
+  const controller = new AbortController();
+  const opening = view.render().signInWithProvider('google', null, false, undefined, controller.signal);
+  await started.promise;
+  controller.abort();
+  assert.equal(await opening, false);
+  await tick();
+  assert.equal(view.items.has(boundaries.webExchangeKey(view.key)), false);
+  assert.equal(view.tabItems.has(`${view.key}-web-oauth`), false);
+
+  firstAttempt = false;
+  await view.render().signInWithProvider('google');
+  const receipt = new Map(view.items);
+  const tabReceipt = new Map(view.tabItems);
+  oldReply.resolve();
+  await tick();
+  assert.equal(view.redirects.length, 1);
+  assert.deepEqual(view.items, receipt);
+  assert.deepEqual(view.tabItems, tabReceipt);
+});
+
+test('a slow web Google preparation cannot replace a newer chooser', { timeout: 3000 }, async () => {
+  const started = Promise.withResolvers();
+  const oldReply = Promise.withResolvers();
+  const sharedItems = new Map();
+  const first = authProvider('/sign-in', null, null, {
+    sharedItems, beforeOAuthAuthorize() { started.resolve(); return oldReply.promise; },
+  });
+  const second = authProvider('/sign-in', null, null, { sharedItems });
+  first.render();
+  second.render();
+  await tick();
+  const stale = assert.rejects(first.render().signInWithProvider('google'), /session changed/);
+  await started.promise;
+  const controller = new AbortController();
+  await second.render().signInWithProvider('google', null, false, undefined, controller.signal);
+  // Page hide after the redirect can abort the source screen without retiring the published callback.
+  controller.abort();
+  const receipt = new Map(sharedItems);
+  oldReply.resolve();
+  await stale;
+  await tick();
+  assert.deepEqual(first.redirects, []);
+  assert.equal(first.tabItems.has(`${first.key}-web-oauth`), false);
+  assert.deepEqual(sharedItems, receipt);
+  const incoming = authProvider(webOAuthReturn(second), null, knownSession('new-reader'), {
+    sharedItems, tabStored: second.tabItems,
+  });
+  incoming.render();
+  await tick();
+  assert.equal(incoming.render().session?.user.id, 'new-reader');
 });
 
 test('a delayed password response cannot sign in after leaving the web form', async () => {
