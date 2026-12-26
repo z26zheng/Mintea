@@ -29,12 +29,13 @@ export type Report = {
   unsecured: number | null;
   factors: string[];
 };
+type ReportState = 'pending' | 'frozen' | 'unavailable';
 export type Result = {
   connection?: Connection;
   connectOutcome?: 'not-started';
   cleanupOutcome?: 'deleted' | 'absent' | 'confirmed-absent';
   report?: Report;
-  reportState?: 'pending' | 'frozen' | 'unavailable';
+  reportState?: ReportState;
   pdf?: Uint8Array;
 };
 export type Provider = (task: Claim, operation: Operation, code?: string) => Promise<Result>;
@@ -89,13 +90,27 @@ function requestedReports(data: Fields, task: Claim) {
   );
 }
 
+function reportState(report: Fields, partialProfile: boolean): ReportState | undefined {
+  const status = optionalField(report.reportStatus).status;
+  const connection = optionalField(report.connectionStatus);
+  // A partial profile can carry cached report data marked SUCCESS even when
+  // the connection description identifies the selected file as frozen.
+  if (status === 'FROZEN_REPORT' || connection.description === 'Frozen credit report detected.') return 'frozen';
+  if (partialProfile || (status != null && status !== 'SUCCESS') ||
+      connection.isValid === false || connection.isAuthSuccessful === false ||
+      connection.isSecurityStepPending === true) return 'unavailable';
+  const dataStatus = optionalField(connection.dataStatus).status;
+  if (dataStatus === 'IN_PROGRESS') return 'pending';
+  if (status !== 'SUCCESS' || (dataStatus != null && dataStatus !== 'COMPLETED' && dataStatus !== 'Success')) return 'unavailable';
+}
+
 export function summarizeReport(data: Fields, task: Claim, now: number): Report {
   const reports = requestedReports(data, task);
   const bureau = task.bureau;
   requireData(bureau);
   requireData(reports.length === 1);
   const report = reports[0];
-  requireData(fields(report.reportStatus).status === 'SUCCESS');
+  requireData(!reportState(report, false));
   const summary = optionalField(report.summary);
   const date = report.updatedOn ?? report.createdOn;
   requireData(
@@ -109,8 +124,8 @@ export function summarizeReport(data: Fields, task: Claim, now: number): Report 
   requireData(details.length <= 1);
   let score: number | null = null, asOf: string | null = null;
   let factors: string[] = [];
-  if (details.length) {
-    const detail = fields(details[0]);
+  const detail = details[0];
+  if (detail && detail.creditScore != null && detail.reportedDate != null) {
     const value = detail.creditScore;
     requireData(typeof value === 'number' && Number.isInteger(value) && value >= 300 && value <= 850);
     asOf = isoDay(detail.reportedDate);
@@ -132,14 +147,12 @@ export function summarizeReport(data: Fields, task: Claim, now: number): Report 
   };
 }
 
-function observeReport(data: Fields, task: Claim, now: number): Result {
+function observeReport(data: Fields, task: Claim, now: number, partialProfile = false): Result {
   const candidates = requestedReports(data, task);
-  if (!candidates.length) return { reportState: count(data.creditReports) ? 'unavailable' : 'pending' };
+  if (!candidates.length) return { reportState: partialProfile || count(data.creditReports) ? 'unavailable' : 'pending' };
   requireData(candidates.length === 1);
-  const status = optionalField(candidates[0].reportStatus).status;
-  if (status === 'FROZEN_REPORT') return { reportState: 'frozen' };
-  if (status !== 'SUCCESS') return { reportState: 'unavailable' };
-  return { report: summarizeReport(data, task, now) };
+  const state = reportState(candidates[0], partialProfile);
+  return state ? { reportState: state } : { report: summarizeReport(data, task, now) };
 }
 
 async function bytes(response: Response, max: number) {
@@ -191,26 +204,32 @@ export function spinwheelSandbox({ apiKey, phone, request = fetch, now = Date.no
         ...(body ? { body: JSON.stringify(body) } : {}),
       });
     }
-    async function json(path: string, method = 'GET', body?: Fields) {
+    async function receiveJson(path: string, method: string, body?: Fields) {
       const res = await send(path, method, body);
       requireData(res.headers.get('content-type')?.split(';')[0].trim().toLowerCase() === 'application/json');
-      const doc = fields(JSON.parse(new TextDecoder().decode(await bytes(res, 8 * 1024 * 1024))));
+      return {
+        httpStatus: res.status,
+        doc: fields(JSON.parse(new TextDecoder().decode(await bytes(res, 8 * 1024 * 1024)))),
+      };
+    }
+    async function json(path: string, method = 'GET', body?: Fields) {
+      const { httpStatus, doc } = await receiveJson(path, method, body);
       const status = fields(doc.status);
       if (
-        action === 'revoke' && res.status === 404 && status.code === 404 &&
+        action === 'revoke' && httpStatus === 404 && status.code === 404 &&
         (status.desc === 'User not found' || (status.desc === 'Not found' && Array.isArray(status.messages) &&
           status.messages.some((m) => optionalField(m).desc === 'User not found')))
       ) return null;
-      const partialProfile = method === 'GET' && path.startsWith('/users?extUserId=') && res.status === 206 &&
+      const partialProfile = method === 'GET' && path.startsWith('/users?extUserId=') && httpStatus === 206 &&
         (status.code === 200 || status.code === 206);
-      requireData(partialProfile || (res.status === (action === 'connect' ? 201 : 200) && status.code === res.status));
-      return method === 'DELETE' ? {} : fields(doc.data);
+      requireData(partialProfile || (httpStatus === (action === 'connect' ? 201 : 200) && status.code === httpStatus));
+      return { data: method === 'DELETE' ? {} : fields(doc.data), partialProfile };
     }
     const byExternalId = '/users?extUserId=' + task.id;
     if (action === 'revoke') {
       // A timeout during creation can leave a remote identity without a
       // local ID. Resolve it using the random per-consent reference first.
-      const existing = await json(byExternalId);
+      const existing = (await json(byExternalId))?.data;
       let id = task.providerUser;
       if (existing) {
         requireData(
@@ -231,7 +250,7 @@ export function spinwheelSandbox({ apiKey, phone, request = fetch, now = Date.no
     if (action === 'connect') {
       try {
         requireData(task.acceptedAt && !task.providerUser && typeof phone === 'string' && /^\+1[2-9]\d{9}$/.test(phone));
-        const data = await json('/users/connect/sms', 'POST', {
+        const response = await json('/users/connect/sms', 'POST', {
           extUserId: task.id,
           phoneNumber: phone,
           // Spinwheel's documented synthetic default identity. The caller
@@ -244,6 +263,7 @@ export function spinwheelSandbox({ apiKey, phone, request = fetch, now = Date.no
             consentType: 'WRITTEN',
           },
         });
+        const data = response?.data;
         requireData(
           data && data.extUserId === task.id && identifier(data.userId) && identifier(data.connectionId) &&
             data.connectionStatus === 'IN_PROGRESS',
@@ -266,7 +286,7 @@ export function spinwheelSandbox({ apiKey, phone, request = fetch, now = Date.no
     const user = '/users/' + task.providerUser;
     if (action === 'verify') {
       requireData(typeof code === 'string' && /^\d{6}$/.test(code));
-      const data = await json(user + '/connect/sms/verify', 'POST', { code });
+      const data = (await json(user + '/connect/sms/verify', 'POST', { code }))?.data;
       requireData(
         data && data.userId === task.providerUser && data.extUserId === task.id &&
           data.connectionId === task.connectionId && data.connectionStatus === 'SUCCESS',
@@ -276,9 +296,9 @@ export function spinwheelSandbox({ apiKey, phone, request = fetch, now = Date.no
     if (action === 'pdf') {
       // The PDF endpoint does not accept a report or bureau selector. The
       // profile must identify exactly one file before asking for its PDF.
-      const data = await json(byExternalId);
-      requireData(data && Array.isArray(data.creditReports) && data.creditReports.length === 1);
-      summarizeReport(data, task, now());
+      const profile = await json(byExternalId);
+      requireData(profile && Array.isArray(profile.data.creditReports) && profile.data.creditReports.length === 1 &&
+        observeReport(profile.data, task, now(), profile.partialProfile).report);
       const response = await send(user + '/creditReport', 'GET', undefined, true);
       requireData(
         response.status === 200 &&
@@ -291,14 +311,26 @@ export function spinwheelSandbox({ apiKey, phone, request = fetch, now = Date.no
       );
       return { pdf };
     }
-    requireData(action === 'pull' || action === 'read');
-    const data = action === 'pull'
-      ? await json(user + '/debtProfile', 'POST', {
+    if (action === 'pull') {
+      const { httpStatus, doc } = await receiveJson(user + '/debtProfile', 'POST', {
         creditReport: { sourceBureau: task.bureau, type: '1_BUREAU.FULL' },
         creditScore: { sourceBureau: task.bureau, model: 'VANTAGE_SCORE_4_0' },
-      })
-      : await json(byExternalId);
-    requireData(data);
-    return observeReport(data, task, now());
+      });
+      if (httpStatus === 429 && doc.status === 429 && doc.error === 'Only one concurrent request is allowed per user') {
+        return { reportState: 'pending' };
+      }
+      const status = fields(doc.status);
+      requireData(status.code === httpStatus);
+      if (httpStatus === 400 && status.desc === 'FROZEN_REPORT') return { reportState: 'frozen' };
+      if ((httpStatus === 400 && (status.desc === 'LOCKED_REPORT' || status.desc === 'MANUAL_REVIEW_REQUIRED')) ||
+          (httpStatus === 404 && status.desc === 'CREDIT_REPORT_NOT_FOUND') ||
+          (httpStatus === 409 && status.desc === 'REFERRED_FILE')) return { reportState: 'unavailable' };
+      requireData(httpStatus === 200);
+      return observeReport(fields(doc.data), task, now());
+    }
+    requireData(action === 'read');
+    const profile = await json(byExternalId);
+    requireData(profile);
+    return observeReport(profile.data, task, now(), profile.partialProfile);
   };
 }
