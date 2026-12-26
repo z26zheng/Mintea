@@ -3,6 +3,7 @@ import path from 'node:path';
 import expoEnv from '@expo/env';
 import appConfig from '../apps/mintea/app.json' with { type: 'json' };
 import { creditProtectionDirectory, creditReportSite } from '../packages/core/src/domain/creditJournal.ts';
+import { checkBuiltWebRevision, stampWebRelease } from './check-client-export.mjs';
 import { escapeHtml } from './web-html.mjs';
 import { writeIosAssociation } from './plaid-ios-association.mjs';
 import { guides } from '../apps/mintea/lib/guideTopics.ts';
@@ -148,6 +149,10 @@ if (!html.includes('id="mintea-opening"')) {
   html = html.replace('<div id="root">', `${opening}\n    <div id="root">`);
 }
 
+const productionWeb = !offlinePreview && process.env.VERCEL_ENV === 'production';
+if (productionWeb) {
+  html = stampWebRelease(html, path.dirname(indexPath), process.env);
+}
 await writeFile(indexPath, html);
 
 function section({ id, title, paragraphs, creditReportLinkLabel }) {
@@ -241,3 +246,4 @@ await Promise.all(Object.entries(publicResources).map(([route, page]) => {
   const resource = normalizeMetadata(publicHtml, metadata).replace('<div id="root">', `${resourceFallback(route, page)}\n    <div id="root">`);
   return writeFile(path.join(resourceDir, `${route}.html`), resource);
 }));
+if (productionWeb) checkBuiltWebRevision(path.dirname(indexPath), process.env);
