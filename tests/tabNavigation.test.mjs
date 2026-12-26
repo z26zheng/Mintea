@@ -1471,6 +1471,7 @@ test('an unmatched search selects the Activity lookup and clearing it returns to
   assert.match(searchRow.props.className, /\bborder-field-outline\b/);
   assert.ok(empty.input.className.includes(searchStyles.searchControlFocus));
   assert.ok(empty.button('Clear search').className.includes(searchStyles.searchControlFocus));
+  assert.ok(empty.button('Close search').className.includes(searchStyles.searchControlFocus));
   assert.equal(empty.input['aria-expanded'], true);
   assert.equal(empty.input['aria-activedescendant'], empty.button('Search transactions').nativeID);
   assert.equal(empty.options.length, 1);
