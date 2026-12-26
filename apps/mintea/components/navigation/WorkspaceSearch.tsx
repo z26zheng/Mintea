@@ -7,7 +7,7 @@ import { useRememberRouteModal } from '../../lib/routeModal';
 import { useTheme } from '../../lib/theme';
 import { useAuth } from '../../lib/auth';
 import { useIosDismissalRecovery } from '../../lib/useIosDismissalRecovery';
-import { TabContent, useTabAccess } from '../../lib/accountAccessBoundary';
+import { TabContent, useAccountAccess, useTabAccess } from '../../lib/accountAccessBoundary';
 import { isWorkspaceSearchShortcut, type WorkspaceCommand } from '../../lib/workspaceCommands';
 import { WorkspaceSearchPanel } from './WorkspaceSearchPanel';
 
@@ -42,7 +42,10 @@ export function WorkspaceSearchProvider({ children }: { children: ReactNode }) {
   const remember = useRememberRouteModal();
   const focused = useIsFocused();
   const { blocked, revision } = useTabAccess() ?? {};
-  const { sessionScope } = useAuth();
+  const { sessionScope, isCurrentSession } = useAuth();
+  const access = useAccountAccess();
+  const monitor = access?.managed ? access.monitor : undefined;
+  const accessRevision = access?.revision;
   const [phase, setPhase] = useState<Phase>('closed');
   const phaseRef = useRef<Phase>('closed');
   const launcherRef = useRef<LauncherRef | undefined>(undefined);
@@ -57,6 +60,9 @@ export function WorkspaceSearchProvider({ children }: { children: ReactNode }) {
   // latest query in memory until it is consumed, superseded or loses scope.
   const activitySearch = useRef<ActivitySearch | undefined>(undefined);
   const nextActivitySearch = useRef(0);
+
+  const canOpenSimplefin = useCallback(() => Boolean(monitor?.verifiedScope() &&
+    monitor.getSnapshot().revision === accessRevision && isCurrentSession()), [accessRevision, isCurrentSession, monitor]);
 
   const clearActivitySearch = useCallback(() => {
     activitySearch.current = undefined;
@@ -117,12 +123,12 @@ export function WorkspaceSearchProvider({ children }: { children: ReactNode }) {
   }, [cancelDestinationFocus, clearActivitySearch]);
 
   const close = useCallback((command?: WorkspaceCommand, activityQuery?: string) => {
-    if (phaseRef.current !== 'open') return;
+    if (phaseRef.current !== 'open' || (command?.id === 'simplefin-access' && !canOpenSimplefin())) return;
     const closing = { command: command ?? null, ...(activityQuery ? { activityQuery } : {}) };
     phaseRef.current = closing;
     if (Platform.OS !== 'web') Keyboard.dismiss();
     setPhase(closing);
-  }, []);
+  }, [canOpenSimplefin]);
 
   const reset = useCallback(() => {
     launcherRef.current = undefined;
@@ -145,7 +151,7 @@ export function WorkspaceSearchProvider({ children }: { children: ReactNode }) {
     afterDismiss.current = requestAnimationFrame(() => {
       afterDismiss.current = null;
       if (phaseRef.current !== 'closed' || !available.current) return;
-      if (command) {
+      if (command && (command.id !== 'simplefin-access' || canOpenSimplefin())) {
         const pathname = typeof command.href === 'string' ? command.href : command.href.pathname;
         if (pathname.startsWith('/(tabs)/')) {
           const planTask = pathname === '/(tabs)/plan' && typeof command.href !== 'string' ? command.href.params?.task : undefined;
@@ -181,7 +187,7 @@ export function WorkspaceSearchProvider({ children }: { children: ReactNode }) {
         AccessibilityInfo.sendAccessibilityEvent(launcher.current, 'focus');
       }
     });
-  }, [focusDestinationTab, remember, reset, router]);
+  }, [canOpenSimplefin, focusDestinationTab, remember, reset, router]);
 
   useLayoutEffect(() => {
     if (!focused || activeSession.current !== sessionScope || activeRevision.current !== revision) clearActivitySearch();

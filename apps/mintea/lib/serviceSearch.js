@@ -12,10 +12,16 @@ const charge = { topic: 'wrong-charge', command: 'dispute-charge' };
 const billHistory = { topic: 'bill-request-status', command: 'bill-requests' };
 const cancelSubscription = { topic: 'subscriptions', command: 'bill-cancellation' };
 const negotiateBill = { topic: 'negotiate-bills', command: 'bill-negotiation' };
+const bankAlternatives = { topic: 'unsupported-bank', command: 'bank-alternatives-guide' };
+const simplefin = { topic: 'simplefin', command: 'simplefin-access' };
 
 /** @param {string} text Lowercase words separated by single spaces. */
 function serviceSearch(text) {
   const phrase = text.split(' ').filter((word) => !filler.has(word)).join(' ');
+  const bankRequest = phrase.replace(/^(?:what (?:is|are)|is there|are there|use|find) /, '');
+  if (/^(?:plaid alternatives?|alternatives? plaid|(?:other|another|alternate|alternative|second) bank (?:providers?|connectors?|connection (?:methods?|options?)))$/.test(bankRequest) ||
+      /^(?:connect|link) (?:bank(?: account)?|account) without plaid$/.test(phrase)) return bankAlternatives;
+  if (/^(?:open|check|manage) simple ?fin(?: bridge)?(?: access| availability| connection)?$/.test(phrase)) return simplefin;
   if (/^(?:(?:add|edit|log|record) )?(?:(?:credit )?report )?review dates?$/.test(phrase)) return journal;
   if (/^dispute (?:(?:debit |credit )?card )?(?:charge|payment|transaction)$/.test(phrase) ||
       /^(?:debit |credit )?card (?:(?:charge|payment|transaction) )?dispute$/.test(phrase) ||

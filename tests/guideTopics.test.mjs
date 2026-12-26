@@ -102,6 +102,23 @@ test('an unsupported bank leads to free statement import across Help and Search'
   }
 });
 
+test('bank alternative searches show public guidance and explicit SimpleFIN searches find the matching help', () => {
+  for (const allowsActivity of [true, false]) {
+    for (const phrase of ['alternative to Plaid', 'Plaid alternative', 'other bank provider', 'another bank connection method',
+      'How can I link my bank without Plaid?']) {
+      const topic = guideResults('help', phrase, allowsActivity)[0];
+      assert.equal(topic?.id, 'unsupported-bank', phrase);
+      assert.match(topic.paragraphs.join(' '), /File imports are free/);
+      if (!allowsActivity) assert.doesNotMatch(topic.paragraphs.join(' '), /subscribe|setup token|preview with SimpleFIN/i);
+    }
+    for (const phrase of ['Open SimpleFIN', 'check my SimpleFIN access', 'manage SimpleFIN connection']) {
+      const topic = guideResults('help', phrase, allowsActivity)[0];
+      assert.equal(topic?.id, 'simplefin', phrase);
+      if (!allowsActivity) assert.match(topic.paragraphs.join(' '), /Manage SimpleFIN connection/);
+    }
+  }
+});
+
 test('Settings and Help distinguish sign-out at one web address from sign-out on other devices', () => {
   for (const [topic, queries] of [
     ['session', [

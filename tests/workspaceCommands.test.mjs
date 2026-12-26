@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { bankConnectionsHref, simplefinImportHref } from '../apps/mintea/lib/bankConnectionNavigation.ts';
 import {
   isWorkspaceSearchShortcut, moveWorkspaceResult, searchWorkspaceCommands, submittedSearchResult, workspaceCommands,
 } from '../apps/mintea/lib/workspaceCommands.ts';
@@ -20,6 +21,31 @@ test('search ranks exact destinations before aliases and handles case, spacing, 
   assert.deepEqual(searchWorkspaceCommands('example private account 123'), []);
   assert.deepEqual(searchWorkspaceCommands('🔒'), []);
   assert.deepEqual(searchWorkspaceCommands('how do I'), []);
+});
+
+test('Search distinguishes alternative bank guidance, a SimpleFIN access check, and ordinary import', () => {
+  for (const native of [false, true]) {
+    const search = query => searchWorkspaceCommands(query, native);
+    const guide = { pathname: '/help', params: { topic: 'unsupported-bank' } };
+    for (const phrase of ['Alternative to Plaid', 'Plaid alternative', 'other bank provider', 'another bank connection method',
+      'Is there an alternative to Plaid?', 'How can I link my bank without Plaid?']) {
+      assert.deepEqual(search(phrase)[0]?.href, guide, phrase);
+      assert.deepEqual(submittedSearchResult(phrase, '', 0, [], search)?.href, guide, phrase);
+    }
+    for (const phrase of ['Open SimpleFIN', 'check my SimpleFIN access', 'Manage SimpleFIN connection', 'check Simple FIN Bridge availability']) {
+      assert.deepEqual(search(phrase)[0]?.href, simplefinImportHref, phrase);
+      assert.deepEqual(submittedSearchResult(phrase, '', 0, [], search)?.href, simplefinImportHref, phrase);
+    }
+    for (const phrase of ['SimpleFIN', 'SimpleFIN Bridge', 'Import transactions', 'QFX', 'can’t find my bank']) {
+      assert.equal(search(phrase)[0]?.href, '/import', phrase);
+    }
+    assert.deepEqual(search('Bank connections')[0]?.href, bankConnectionsHref);
+    assert.equal(search('Record a transfer')[0]?.id, 'record-transfer');
+    for (const phrase of ['alternative payment provider', 'other bank transfer', 'Plaid alternative payout',
+      'open SimpleFIN receipt', 'check my SimpleFIN access reader@example.test']) {
+      assert.ok(!search(phrase).some(({ id }) => id === 'bank-alternatives-guide' || id === 'simplefin-access'), phrase);
+    }
+  }
 });
 
 test('the empty search is curated and every selectable item is a fixed internal destination', () => {
