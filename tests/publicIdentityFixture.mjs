@@ -10,7 +10,7 @@ export function reviewedIdentity(env) {
 }
 
 export function copyPublicVerifier(root, env) {
-  for (const path of ['scripts/check-client-export.mjs', 'scripts/web-html.mjs', 'scripts/plaid-ios-association.mjs',
+  for (const path of ['scripts/check-client-export.mjs', 'scripts/landing-webp.mjs', 'scripts/web-html.mjs', 'scripts/plaid-ios-association.mjs',
     'scripts/plaid-ios-link.cjs', 'scripts/public-client.cjs', 'scripts/production-supabase.json',
     'apps/mintea/app.json', 'apps/mintea/lib/siteUrl.js', 'apps/mintea/lib/publicSupportContact.js']) {
     const destination = join(root, path);

@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { previewBankFeedFixture } from '../tests/fixtures/bank-feed/runner.ts';
+import { checkSubscriptionRates, subscriptionRateFixtureSql } from './local-ledger-subscription-rates.mjs';
 
 const core = new URL('../packages/core/src/', import.meta.url);
 const bankFeedFixtures = new URL('../tests/fixtures/bank-feed/', import.meta.url);
@@ -121,6 +122,7 @@ const fixtureSql = `
 
   ${assistedBillConfirmationFixtureSql()}
   ${savingsActivationFixtureSql()}
+  ${subscriptionRateFixtureSql}
   ${readFileSync(new URL('pilot.sql', bankFeedFixtures), 'utf8')}
   ${readFileSync(new URL('postgrest.sql', bankFeedFixtures), 'utf8')}
 `;
@@ -2229,6 +2231,8 @@ async function checkLedger({ client, readers, memberAgain, service }, signal) {
     setGate: setVisibilityGate, waitForLock: waitForVisibilityLock });
   await checkTellerPilot({ client, readers, memberAgain, service, householdId, account, expense, signal,
     setGate: setVisibilityGate, waitForLock: waitForVisibilityLock });
+  await checkSubscriptionRates({ client, readers, service, householdId, account, expense, shareAccount, loseReply,
+    setGate: setVisibilityGate, waitForLock: waitForVisibilityLock, signal });
 }
 
 function assistedBillConfirmationFixtureSql() {

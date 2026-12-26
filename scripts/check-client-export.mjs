@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { parseArgs, parseEnv } from 'node:util';
 import { assertPublicClient, checkProductionClientTarget, checkReleaseIdentity, checkStorePublicConfig, checkStoreSupportContact, isStoreBuild } from './public-client.cjs';
 import { createRequire } from 'node:module';
+import { landingImagePins, maximumLandingImageBytes } from './landing-webp.mjs';
 import { checkIosAssociation } from './plaid-ios-association.mjs';
 import { configuredPlaidIosLink, PLAID_IOS_CALLBACK_PATH } from './plaid-ios-link.cjs';
 import appConfig from '../apps/mintea/app.json' with { type: 'json' };
@@ -75,10 +76,9 @@ const publishedReturns = authDestinations.flatMap((path) => {
 ]);
 const maximumEntryBytes = 24 * 1024 * 1024;
 const maximumPublicAssets = 24;
-const maximumLandingImageBytes = 512 * 1024;
 // LandingPage's hero image and FinalTeaScene's static fallback. The leaf GLB
 // is an enhancement that can fail independently of these two still images.
-const requiredLandingImages = ['/static/landing/glass-mint-v1.webp', '/static/landing/tea-still-v1.webp'];
+const requiredLandingImages = Object.entries(landingImagePins);
 const releaseAttribute = 'data-mintea-revision';
 const fullRevision = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 const entryIntegrity = /^sha256-[a-zA-Z0-9+/]{43}=$/;
@@ -542,50 +542,6 @@ async function readPublishedBody(response, limit, prefixOnly = false, budget, ha
   }
 }
 
-// Inspect the encoded frame as well as the RIFF wrapper. This runs in the
-// dependency-free publisher, which has no browser or native image decoder.
-function webPFrameSize(type, frame) {
-  if (type === 'VP8L') {
-    // Lossless signature, 14-bit width and height, alpha, three version bits.
-    if (frame.length <= 5 || frame[0] !== 0x2f || (frame[4] & 0xe0)) return null;
-    const dimensions = frame.readUInt32LE(1);
-    return [(dimensions & 0x3fff) + 1, ((dimensions >>> 14) & 0x3fff) + 1];
-  }
-  // Lossy still images require a shown keyframe, a supported VP8 profile,
-  // a valid start code, and data beyond the first partition.
-  if (frame.length <= 10 || (frame[0] & 0x19) !== 0x10 || frame.readUIntBE(3, 3) !== 0x9d012a) return null;
-  const partition = frame.readUIntLE(0, 3) >>> 5;
-  const width = frame.readUInt16LE(6) & 0x3fff;
-  const height = frame.readUInt16LE(8) & 0x3fff;
-  return width && height && partition && 10 + partition < frame.length ? [width, height] : null;
-}
-
-function isStaticWebP(bytes) {
-  if (bytes.length < 20 || bytes.toString('latin1', 0, 4) !== 'RIFF' || bytes.toString('latin1', 8, 12) !== 'WEBP' ||
-      bytes.readUInt32LE(4) !== bytes.length - 8) return false;
-  let offset = 12;
-  let canvas;
-  let image;
-  while (offset + 8 <= bytes.length) {
-    const type = bytes.toString('latin1', offset, offset + 4);
-    const length = bytes.readUInt32LE(offset + 4);
-    const end = offset + 8 + length;
-    if (end > bytes.length || (length % 2 && bytes[end] !== 0)) return false;
-    if (type === 'VP8X') {
-      if (offset !== 12 || length !== 10 || (bytes[offset + 8] & 0xc3) || bytes.readUIntLE(offset + 9, 3)) return false;
-      canvas = [bytes.readUIntLE(offset + 12, 3) + 1, bytes.readUIntLE(offset + 15, 3) + 1];
-    } else if (type === 'ANIM' || type === 'ANMF') {
-      return false;
-    } else if (type === 'VP8 ' || type === 'VP8L') {
-      if (image) return false;
-      image = webPFrameSize(type, bytes.subarray(offset + 8, end));
-      if (!image || (canvas && (image[0] !== canvas[0] || image[1] !== canvas[1]))) return false;
-    } else if (!canvas && !image) return false;
-    offset = end + (length % 2);
-  }
-  return offset === bytes.length && Boolean(image);
-}
-
 async function readPublishedLandingImage(response) {
   const reader = response.body?.getReader();
   if (!reader) throw new Error('Missing image response body.');
@@ -640,9 +596,8 @@ async function checkPublishedAsset({ url, kind, label, active, integrity }, requ
     } catch {
       throw new Error(`${label} could not be read within the landing image size limit.`);
     }
-    if (!isStaticWebP(bytes)) throw new Error(`${label} did not return a complete static WebP image.`);
-    if (integrity && assetIntegrity(bytes) !== integrity) {
-      throw new Error(`${label} does not match the verified prebuilt landing image.`);
+    if (assetIntegrity(bytes) !== integrity) {
+      throw new Error(`${label} does not match the pinned, complete static WebP image.`);
     }
     return;
   }
@@ -702,7 +657,7 @@ function assetIntegrity(bytes) {
   return 'sha256-' + createHash('sha256').update(bytes).digest('base64');
 }
 
-function builtLandingImageIntegrity(directory, path) {
+function builtLandingImageIntegrity(directory, path, expectedIntegrity) {
   let fd;
   try {
     fd = openSync(join(directory, path.slice(1)), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -715,11 +670,11 @@ function builtLandingImageIntegrity(directory, path) {
       if (!read) break;
       length += read;
     }
-    const bytes = buffer.subarray(0, length);
-    if (length !== info.size || !isStaticWebP(bytes)) throw new Error('Invalid image.');
-    return assetIntegrity(bytes);
+    const integrity = assetIntegrity(buffer.subarray(0, length));
+    if (length !== info.size || integrity !== expectedIntegrity) throw new Error('Unexpected image bytes.');
+    return integrity;
   } catch {
-    throw new Error(`The built landing image ${path} must be a complete static WebP within the size limit.`);
+    throw new Error(`The built landing image ${path} must match the pinned, complete static WebP within the size limit.`);
   } finally {
     if (fd !== undefined) closeSync(fd);
   }
@@ -799,7 +754,8 @@ export function checkBuiltWebRevision(directory, env) {
     })));
     if (route) publicPages[path] = publicPageFingerprint(html, route, file);
   }
-  const landingImages = requiredLandingImages.map((path) => [path, builtLandingImageIntegrity(directory, path)]);
+  const landingImages = requiredLandingImages.map(([path, integrity]) =>
+    [path, builtLandingImageIntegrity(directory, path, integrity)]);
   return { revision, pages, stylesheets, publicPages, landingImages };
 }
 
@@ -810,11 +766,10 @@ export async function checkPublishedWebRevision(revision, request = fetch, { man
   }
   const expectedImages = manifest?.landingImages;
   if (manifest && (!Array.isArray(expectedImages) || expectedImages.length !== requiredLandingImages.length ||
-      requiredLandingImages.some((path, index) => {
+      requiredLandingImages.some(([path, integrity], index) => {
         const entry = expectedImages[index];
-        return !Array.isArray(entry) || entry.length !== 2 || entry[0] !== path ||
-          typeof entry[1] !== 'string' || !entryIntegrity.test(entry[1]);
-      }))) throw new Error('The verified web manifest must include the required landing images.');
+        return !Array.isArray(entry) || entry.length !== 2 || entry[0] !== path || entry[1] !== integrity;
+      }))) throw new Error('The verified web manifest must include the required landing images with their pinned SHA-256 digests.');
   const signal = AbortSignal.timeout(20_000);
   await Promise.all([canonicalMinteaOrigin, legacyMinteaOrigin].map(async (origin) => {
     const homePages = new Map();
@@ -864,9 +819,9 @@ export async function checkPublishedWebRevision(revision, request = fetch, { man
     }
     const entries = distinctPublishedAssets(byPage.flat(), new URL(origin).host + ' web client');
     const budgets = { script: { remaining: maximumEntryBytes }, style: { remaining: maximumEntryBytes } };
-    const landingImages = requiredLandingImages.map((path, index) => ({
+    const landingImages = requiredLandingImages.map(([path, integrity]) => ({
       url: new URL(path, origin).href, kind: 'landingImage',
-      label: `The published ${new URL(origin).host} landing image ${path}`, integrity: expectedImages?.[index]?.[1],
+      label: `The published ${new URL(origin).host} landing image ${path}`, integrity,
     }));
     await Promise.all([
       ...entries.map((entry) => checkPublishedAsset(entry, request, signal, budgets[entry.kind])),

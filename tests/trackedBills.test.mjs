@@ -997,6 +997,44 @@ test('a manual subscription with a changed charge stays due until its scheduled 
   assert.equal(accepted.events[0].paymentId, charge.id);
 });
 
+test('provider-marked transfers cannot suggest or obscure a subscription price change', () => {
+  const subscription = plan({ classification: 'subscription' });
+  const history = payment({ id: 'known-history', date: '2026-11-23' });
+  const estimate = suggested({ payments: [payment({ id: 'transfer', amountCents: 1900 }), history] });
+  const detectedPlan = { ...subscription, source_payment_id: history.id, evidence_ids: [history.id] };
+  const row = { id: 'transfer', date: TODAY, account_id: 'checking', amount_cents: -1900,
+    currency: 'USD', description: 'Hearth' };
+  const reference = { accounts: [privateChecking], merchants: [], categories: [], groups: [] };
+  for (const plaidCategory of [
+    { primary: 'TRANSFER_IN' },
+    { primary: 'TRANSFER_OUT' },
+    { primary: 'LOAN_PAYMENTS', detailed: 'LOAN_PAYMENTS_CREDIT_CARD_PAYMENT' },
+  ]) {
+    const [transfer] = collectBillPayments([{ ...row, plaid_category: plaidCategory }], reference, TODAY);
+    for (const inputs of [{ plans: [subscription] }, { plans: [detectedPlan], detected: [estimate] }]) {
+      const result = workspace({ ...inputs, ledger: [history, transfer] });
+      assert.equal(subscriptionPriceChange(result.tracked[0]), undefined);
+      assert.ok(result.tracked[0].payments.every(({ id }) => id !== transfer.id));
+      const renewal = result.events.find(({ nominalDate }) => nominalDate === subscription.anchor_date);
+      assert.equal(renewal.status, 'expected');
+      assert.equal(renewal.hasPossibleMatch, undefined);
+    }
+    const genuine = payment({ id: 'purchase', amountCents: 1700 });
+    const aroundRenewal = workspace({ plans: [subscription], ledger: [transfer, genuine] });
+    assert.equal(subscriptionPriceChange(aroundRenewal.tracked[0])?.payment.id, genuine.id);
+    const exactTransfer = { ...transfer, amountCents: subscription.amount_cents };
+    const unpaid = workspace({ plans: [subscription], ledger: [exactTransfer] });
+    assert.equal(unpaid.events[0].status, 'expected');
+  }
+
+  const [loan] = collectBillPayments([
+    { ...row, plaid_category: { primary: 'LOAN_PAYMENTS', detailed: 'LOAN_PAYMENTS_CAR_PAYMENT' } },
+  ], reference, TODAY);
+  const ordinaryBill = plan({ classification: 'bill', amount_cents: 1900 });
+  const paid = workspace({ plans: [ordinaryBill], ledger: [loan] });
+  assert.equal(paid.events[0].paymentId, loan.id);
+});
+
 test('an exact charge settles its own subscription before another can claim it as a price change', () => {
   const first = plan({ classification: 'subscription' });
   const second = { ...first, id: 'second', amount_cents: 2999 };

@@ -75,6 +75,8 @@ function billMutation({ saveBillOccurrence, saveBillPlan, readReviewedFinalBillC
     './billCalendarExport': {},
     './billEstimateReview': {},
     './requestDeadline': { withQueryDeadline, withRequestDeadline: (run, message) => withRequestDeadline(run, message, 10) },
+    './subscriptionRates': { useSubscriptionRateReviews: () => ({ isSuccess: false }),
+      subscriptionRateReviewsKey: ({ userId, householdId }) => ['transactions', 'subscription-rate-reviews', userId, householdId] },
   };
   const exports = {};
   new Function('require', 'exports', moduleText)((name) => {
@@ -161,6 +163,7 @@ function workspace({ historyStatus = 'checking', bills = [], events = [], initia
   const result = {
     data, historyStatus, reviewScope: 'reader.home', hasScope: true, savingsCheck: {}, hasSavedBillSchedules: false,
     verifiedScope: { userId: 'reader', householdId: 'home' },
+    subscriptionRates: { isPending: false },
     resetSave() {}, refetch() { retries++; },
     refetchTracking(options) { trackingRefreshes.push(options); },
     async checkFinalCharge() { return null; },
@@ -235,6 +238,7 @@ function workspace({ historyStatus = 'checking', bills = [], events = [], initia
     '../../components/BillPrivateRequest': elements('BillPrivateRequest'),
     '../../components/DialogFocusReturn': elements('DialogFocusReturn'),
     '../../components/BillSavingsDialog': elements('BillSavingsDialog'),
+    '../../components/SubscriptionRateReviewDialog': elements('SubscriptionRateReviewDialog'),
     '../../components/billCalendarView': calendar,
     '../../components/MissedBillReview': { ...elements('MissedBillReview'), billReviewKey: (event) => event.bill.id },
     '../../components/SubscriptionReview': elements('SubscriptionReview'),
@@ -493,6 +497,43 @@ test('a lost concierge cancellation save cannot be retried on a different schedu
   assert.equal(editor().onReviewAgain, undefined);
   assert.equal(editor().onReload, undefined);
   assert.equal(writes, 1);
+});
+
+test('all bill views share a reviewed first-charge decision without clearing the calendar occurrence', () => {
+  const account = { id: 'private', name: 'Everyday', owner_user_id: 'reader', household_id: 'home', visibility: 'private', currency: 'USD' };
+  const monthly = { ...plan, classification: 'subscription', cadence: 'monthly', account_id: account.id, user_id: 'reader',
+    household_id: 'home', anchor_date: today, amount_cents: 1200, source_payment_id: null };
+  const payment = { id: 'first', date: today, amountCents: 900, updatedAt: 'debit-revision', accountId: account.id, currency: 'USD' };
+  const tracked = { ...bill, accountId: account.id, plan: monthly, estimatedAmountCents: 1200, nextTrackedDue: today,
+    payments: [], cadence: monthly.cadence, possiblePriceChange: payment };
+  const due = { bill: tracked, date: today, nominalDate: today, status: 'expected', hasPossibleMatch: true,
+    possiblePayments: [payment], amountCents: 1200 };
+  const ui = workspace({ historyStatus: 'ready', bills: [tracked], events: [due] });
+  ui.data.accounts = [account];
+  ui.result.savingsCheck.data = true;
+  ui.result.subscriptionSavingsReady = true;
+  const rate = { bill_id: tracked.id, comparable: true, current: true, plan_revision: monthly.updated_at, baseline_cents: 1200,
+    confirmed_cents: 900, first_charge_on: today, currency: 'USD', cadence: 'monthly', payment_id: payment.id,
+    payment_date: today, payment_revision: payment.updatedAt, payment_cents: 900 };
+  assert.equal(ui.render().find('BillEvents').priceReviewFor(tracked).payment.id, payment.id);
+  ui.result.currentSubscriptionRates = [rate];
+  ui.result.subscriptionRateEvidence = { rates: [rate], accounts: [account], scope: ui.result.verifiedScope, ledger: [payment] };
+  assert.equal(ui.render().find('BillEvents').priceReviewFor(tracked), undefined);
+  ui.render().find('Pressable', 'Manage').onPress();
+  assert.equal(ui.render().find('BillScheduleRows').priceReviewFor(tracked), undefined);
+  ui.render().find('Pressable', 'Subscriptions').onPress();
+  const review = ui.render().find('SubscriptionReview');
+  assert.equal(review.queue.count, 0);
+  assert.equal(review.agenda.upcoming[0], due);
+  review.onComparePrices(tracked);
+  const comparison = () => ui.render().find('BillSavingsDialog').bill;
+  assert.equal(comparison().reviewedRatePayment.id, payment.id);
+  assert.equal(comparison().plan.amount_cents, 1200);
+  rate.comparable = false;
+  assert.equal(comparison().reviewedRatePayment, undefined);
+  rate.comparable = true;
+  ui.result.subscriptionRateEvidence = undefined;
+  assert.equal(comparison().reviewedRatePayment, undefined);
 });
 
 test('a private posted-payment review is available from Upcoming and Manage and never outlives its scope', () => {
@@ -905,6 +946,88 @@ test('a disappeared estimate falls back to the repeating payment list on return'
   assert.equal(restored.expansion.id, null);
   ui.flushFrames();
   assert.deepEqual(ui.focusEvents, [[list, 'focus']]);
+});
+
+function postedPaymentVisit(platform = 'web') {
+  const ui = workspace({ platform, width: 320, historyStatus: 'ready' });
+  const target = { month: '2026-11', billId: 'audio', paymentId: 'first-lower-charge' };
+  const spending = { incomplete: false, ambiguous: false, months: [{ month: target.month, currencies: [
+    { currency: 'USD', amountCents: 901n, subscriptions: [{ id: target.billId, name: 'Dew Audio', ended: false,
+      amountCents: 901n, payments: [{ id: target.paymentId, date: '2026-11-29', amountCents: 901, firstChargeAtConfirmedRate: true }] }] },
+  ] }] };
+  ui.result.subscriptionHistory = spending;
+  ui.render().find('Pressable', 'Subscriptions').onPress();
+  const review = ui.render().find('SubscriptionReview');
+  review.onOpenPostedPayment({ ...target, month: '2026-10' });
+  assert.deepEqual(ui.destinations, []);
+  review.onOpenPostedPayment(target);
+  assert.deepEqual(ui.destinations, [{ pathname: '/transaction/[id]', params: { id: target.paymentId } }]);
+  ui.focus(false);
+  ui.result.subscriptionHistory = undefined;
+  ui.render();
+  ui.result.historyStatus = 'checking';
+  ui.focus(true);
+  ui.render();
+  ui.flushFrames();
+  assert.deepEqual(ui.focusEvents, []);
+  return { ui, spending, target };
+}
+
+test('returning from posted spending waits for the rate read and focuses the exact remounted payment', () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const { ui, spending, target } = postedPaymentVisit(platform);
+    ui.result.historyStatus = 'ready';
+    ui.result.subscriptionRates.isFetching = true;
+    ui.result.subscriptionHistory = { ...spending, months: [] };
+    const waiting = ui.render().find('SubscriptionReview').postedPaymentFocus;
+    waiting.section.current = ui.control();
+    ui.flushFrames();
+    assert.deepEqual(ui.focusEvents, [], platform);
+    if (platform === 'web') ui.setActive(ui.document.body);
+    ui.result.subscriptionRates.isFetching = false;
+    ui.result.subscriptionHistory = spending;
+    const current = ui.render().find('SubscriptionReview').postedPaymentFocus;
+    assert.equal(current, waiting);
+    assert.equal(current.month, target.month);
+    assert.equal(current.billId, target.billId);
+    assert.equal(current.paymentId, target.paymentId);
+    const exact = ui.control();
+    current.action.current = exact;
+    ui.flushFrames();
+    assert.deepEqual(ui.focusEvents, [[exact, 'focus']], platform);
+    assert.equal(ui.render().find('SubscriptionReview').postedPaymentFocus, undefined);
+  }
+});
+
+test('posted spending restores the nearest visible disclosure when a verified payment disappears', () => {
+  for (const fallback of ['row', 'section']) {
+    const { ui, spending } = postedPaymentVisit();
+    ui.result.historyStatus = 'ready';
+    ui.result.subscriptionHistory = fallback === 'row' ? spending : { ...spending, months: [] };
+    const current = ui.render().find('SubscriptionReview').postedPaymentFocus;
+    const disclosure = ui.control();
+    current[fallback].current = disclosure;
+    ui.flushFrames();
+    assert.deepEqual(ui.focusEvents, [[disclosure, 'focus']], fallback);
+  }
+});
+
+test('posted spending abandons pending focus after an interaction or a different workspace', () => {
+  for (const [platform, interrupt] of [
+    ['web', (ui) => ui.browserEvent('pointerdown', ui.control())],
+    ['web', (ui) => ui.setActive(ui.control())],
+    ['web', (ui) => { ui.result.reviewScope = 'reader.other'; }],
+    ['android', (ui) => ui.render().find('ScrollView').onTouchStart()],
+    ['ios', (ui) => ui.replaceSession()],
+  ]) {
+    const { ui, spending } = postedPaymentVisit(platform);
+    interrupt(ui);
+    ui.result.historyStatus = 'ready';
+    ui.result.subscriptionHistory = spending;
+    assert.equal(ui.render().find('SubscriptionReview').postedPaymentFocus, undefined);
+    ui.flushFrames();
+    assert.deepEqual(ui.focusEvents, [], platform);
+  }
 });
 
 test('standalone bill guides open public Help with an empty or unavailable workspace and restore the opener', () => {
@@ -2246,6 +2369,26 @@ test('a payment check from a previous workspace cannot publish a late confirmati
   await new Promise(setImmediate);
   assert.doesNotMatch(ui.render().text, /Marked paid\./);
   assert.equal(ui.render().find('Button', 'Review payment'), undefined);
+});
+
+test('paying, moving or editing a bill refreshes the same reader’s saved subscription rates', async () => {
+  const due = { bill, nominalDate: plan.anchor_date };
+  for (const change of [
+    { change: 'occurrence', event: due, status: 'paid' },
+    { change: 'occurrence', event: due, status: 'expected', movedDate: '2026-12-27' },
+    { change: 'save', id: plan.id, editedAt: plan.updated_at, input: plan },
+  ]) {
+    const invalidations = [];
+    const { bills } = billMutation({
+      invalidateQueries: async ({ queryKey }) => { invalidations.push(queryKey); },
+      saveBillOccurrence: async () => {},
+      saveBillPlan: async () => {},
+    });
+    await bills.change(change);
+    assert.deepEqual(invalidations.filter((key) => key[1] === 'subscription-rate-reviews'),
+      [['transactions', 'subscription-rate-reviews', 'reader', 'home']]);
+    assert.ok(invalidations.some(([key]) => key === 'tracking'));
+  }
 });
 
 test('a stalled occurrence RPC or post-write refresh releases the mutation and checks the exact saved mark', async () => {

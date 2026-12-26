@@ -556,6 +556,30 @@ test('missing tracked dates and promotion dates before the offer block compariso
   assert.match(screen.render(), /confirm a first charge on April 30, 2027/);
 });
 
+test('a recent reviewed rate is optional, never edits the schedule and keeps the rest of the comparison', () => {
+  const charge = { id: 'checked', amountCents: 1900, date: '2027-03-10' };
+  const screen = dialog(charge);
+  screen.props.bill.reviewedRatePayment = charge;
+  const label = 'Use confirmed rate · $19.00';
+  assert.match(screen.render(), /reviewed a .*19\.00.*confirmed rate on March 10, 2027/);
+  assert.ok(screen.actions.has(label));
+  assert.equal([...screen.actions.keys()].some((item) => item?.startsWith('Use recent matched charge')), false);
+  assert.equal(screen.props.draft, undefined);
+  screen.enter('Offer price per charge', '16.00');
+  assert.equal(screen.props.draft.current, '24.00');
+  screen.press(label);
+  screen.render();
+  assert.equal(screen.props.draft.current, '19.00');
+  assert.equal(screen.props.draft.offer, '16.00');
+  assert.equal(screen.props.bill.plan.amount_cents, 2400);
+  assert.equal(screen.actions.has(label), false);
+  screen.enter('Current price per charge', '21.00');
+  screen.props.bill.reviewedRatePayment = { ...charge, date: '2026-09-01' };
+  screen.render();
+  assert.equal(screen.actions.has(label), false);
+  assert.equal(screen.props.draft.current, '21.00');
+});
+
 test('uncertain offers, stale payments, and invalidated schedules cannot inform the target', () => {
   const screen = dialog({ date: '2026-12-20', amountCents: 2_550 });
   screen.render();

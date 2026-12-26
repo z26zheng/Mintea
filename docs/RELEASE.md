@@ -8,9 +8,9 @@ its current state. The owner authorizes the [upgrade or retry](#start-the-initia
 after checking recovery. Normal main deployments resume automatically while
 the backend records a published revision.
 Vercel’s Git build can start before GitHub Actions finishes.
-The current candidate requires contract `20261226173000` and the exact build
-revision on the schema and Edge Functions. A clean database has 273 migration
-records. A project with the [Family preview](#family-preview-history) has 276.
+The current candidate requires contract `20261226182000` and the exact build
+revision on the schema and Edge Functions. A clean database has 274 migration
+records. A project with the [Family preview](#family-preview-history) has 277.
 
 ## Backend deployment credentials
 
@@ -209,7 +209,7 @@ corrupt file and a revoked Storage grant.
 
 The final restore checks the owner's Auth identity link, owner and Family
 visibility, denial for an unrelated reader and the bytes behind the Storage
-metadata. The upgrade to 276 records must preserve the original migration
+metadata. The upgrade to 277 records must preserve the original migration
 versions, names and SQL. Each fixture migration uses one statement array
 entry containing the full SQL file. Use the CLI rehearsal to check its own
 statement splitting. The test discards both clusters, files, archives and
@@ -566,7 +566,16 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    check the original date. Reverse a recorded deposit in another session.
    The owner should see the reversal. Verify the check writes nothing,
    rejects a stale revision and reveals no decision to another reader.
-   Require `20261226173000` and a cleared deployment revision before
+   Apply [private rate review](../supabase/migrations/20261226182000_review_self_service_subscription_rate.sql).
+   Save a provider-confirmed amount on a private subscription and check
+   a delayed reply before trying again. Verify that only the reader can
+   select and confirm the first posted charge. Change the linked account's
+   visibility or edit the charge in another session. The old confirmation
+   must no longer support a savings comparison. Check the request IDs,
+   private tables, review functions and triggers with the release probe.
+   Both private tables require the restrictive financial MFA policy for
+   reads and writes. Neither grants direct access to API roles.
+   Require `20261226182000` and a cleared deployment revision before
    deploying workers. Check the authenticated transaction read, hide
    and Undo operations and the purchase-only APIs for installed clients.
    Confirm that private receipt metadata stays inaccessible. Check that an imported refund and a
@@ -780,7 +789,7 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    The readiness probe checks the anonymous version RPC before and after
    15 Edge preflights, including
    `simplefin-connect`. Each result must equal
-   `20261226173000@<full commit SHA>` for the exact build.
+   `20261226182000@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait
@@ -819,10 +828,30 @@ must match the public metadata and fallback content at the bare Home URL
 on that host. The standalone command checks the
 scripts against their declared integrity values and confirms the stylesheets load.
 CI also compares the script and stylesheet paths, full file digests and
-public page content with the verified build. If
-either host fails the check, inspect both aliases and the live backend
-revision before retrying. User sessions, email delivery and bank connections
-require separate verification.
+public page content with the verified build. The production export and the
+responses on both published hosts must match the pinned SHA-256 of each
+fully decoded landing WebP. The standalone check enforces the same pins
+without a prebuilt manifest. If either host fails the check, inspect both
+aliases and the live backend revision before retrying. User sessions, email
+delivery and bank connections require separate verification.
+
+Verify the source images from a trusted checkout with libwebp's `dwebp` on
+`PATH` (the `webp` package on Ubuntu or Homebrew).
+
+```sh
+node scripts/landing-webp.mjs
+```
+
+When replacing an image, give it a new versioned filename so previously
+cached URLs keep serving the same bytes. Update the component and the path in
+[landing-webp.mjs](../scripts/landing-webp.mjs), then run the command below.
+It prints the new SHA-256 pins after fully decoding both source files. Update
+the pins and the release test fixture paths in the same reviewed change, then
+run verification again.
+
+```sh
+node scripts/landing-webp.mjs --print
+```
 
 ## Rehearsal and verification
 

@@ -25,6 +25,7 @@ type SavingsBill = {
   plan: BillPlanRow & { cadence: BillSavingsCadence };
   nextTrackedDue?: string | undefined;
   latestPayment?: BillPayment | undefined;
+  reviewedRatePayment?: BillPayment | undefined;
   marks: readonly BillOccurrenceRow[];
   calendarReady: boolean;
   paymentDates: Parameters<typeof trackedBillComparisonDates>[2];
@@ -202,7 +203,7 @@ type Step = 'edit' | 'review' | 'guide';
 type BillCheck = 'checking' | 'retry' | 'changed';
 
 export function BillSavingsDialog({
-  bill, draft, acceptedQuote, today, visible, issue, onRetry, onDraft, onClose, onConcierge,
+  bill, draft, acceptedQuote, today, visible, issue, onRetry, onDraft, onClose, onConcierge, onTrackRate,
 }: {
   bill?: SavingsBill | undefined;
   draft?: BillSavingsDraft | undefined;
@@ -214,6 +215,7 @@ export function BillSavingsDialog({
   onDraft: (next: BillSavingsDraft) => void;
   onClose: () => void;
   onConcierge?: () => void;
+  onTrackRate?: () => void;
 }) {
   const [step, setStep] = useState<Step>('edit');
   const [returnStep, setReturnStep] = useState<Exclude<Step, 'guide'>>('edit');
@@ -316,7 +318,10 @@ export function BillSavingsDialog({
   const compare = confirmedTerms && offer !== null
     ? compareBillCosts({ ...confirmedTerms, offer: { ...confirmedTerms.offer, cents: offer } }) : null;
   const reviewing = step === 'review' && compare !== null;
-  const latestPrice = bill?.latestPayment;
+  const reviewedPrice = bill?.reviewedRatePayment;
+  const recentReview = reviewedPrice && bill && bill.plan.cadence === form?.currentCadence &&
+    isRecentBillComparisonCharge(reviewedPrice, bill.plan.cadence, today) ? reviewedPrice : undefined;
+  const latestPrice = recentReview && bill?.latestPayment?.id === recentReview.id ? undefined : bill?.latestPayment;
   const useLatest = form && bill && latestPrice && bill.plan.cadence === form.currentCadence && latestPrice.amountCents !== current &&
     isRecentBillComparisonCharge(latestPrice, bill.plan.cadence, today);
   const quote = terms && form && offer !== null && fee !== null
@@ -391,6 +396,10 @@ export function BillSavingsDialog({
     Keyboard.dismiss();
     onConcierge();
   }} /> : null;
+  const rateAction = onTrackRate ? <Button label="Track a confirmed rate" variant="secondary" className={actionWidth} onPress={() => {
+    Keyboard.dismiss();
+    onTrackRate();
+  }} /> : null;
   return (
     <BudgetDialog visible={visible} title={title} subtitle={reviewing ? bill?.plan.name : undefined} close={onClose}
       focusTarget={available && (step === 'guide' || reviewing) ? focusHeading : undefined}
@@ -452,7 +461,7 @@ export function BillSavingsDialog({
             <Button label="Edit terms" className={actionWidth} variant="secondary" onPress={() => setStep('edit')} />
             {returnStep === 'review' && compare ? <Button label="Back to comparison" className={actionWidth} variant="ghost" onPress={() => setStep('review')} /> : null}
           </View>
-          {helpAction ? <View className={actionRow}>{helpAction}</View> : null}
+          {helpAction || rateAction ? <View className={actionRow}>{rateAction}{helpAction}</View> : null}
         </>
       ) : reviewing && compare && current !== null && offer !== null && fee !== null ? (
         <>
@@ -512,6 +521,7 @@ export function BillSavingsDialog({
           <View className={actionRow}>
             <Button label="Edit prices" className={actionWidth} variant="secondary" onPress={() => setStep('edit')} />
             <Button label="Prepare to negotiate" className={actionWidth} variant="ghost" onPress={() => showGuide('review')} />
+            {rateAction}
           </View>
         </>
       ) : (
@@ -536,6 +546,14 @@ export function BillSavingsDialog({
               inputMode="decimal" keyboardType="decimal-pad" maxLength={18}
               returnKeyType="next" submitBehavior="submit" onSubmitEditing={() => currentChargeField.current?.focus()}
               error={attempted && current === null ? MONEY_ERROR : undefined} />
+            {recentReview ? <View className="items-start gap-1">
+              <Text className={SUBTLE}>You reviewed a {formatMoney(recentReview.amountCents, { currency })} charge at your confirmed rate on {formatFullDate(recentReview.date)}. Changing this comparison leaves your schedule unchanged.</Text>
+              {current !== recentReview.amountCents ? <Button label={`Use confirmed rate · ${formatMoney(recentReview.amountCents, { currency })}`}
+                variant="ghost" onPress={() => {
+                  update('current', formatBudgetAmount(recentReview.amountCents));
+                  if (Platform.OS === 'web') currentPriceField.current?.focus();
+                }} /> : null}
+            </View> : null}
             {useLatest && latestPrice ? (
               <Button label={`Use recent matched charge · ${formatMoney(latestPrice.amountCents, { currency })} · ${formatShortDate(latestPrice.date)}`}
                 variant="ghost" className="self-start" onPress={() => {

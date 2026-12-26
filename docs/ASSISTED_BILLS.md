@@ -63,6 +63,15 @@ open the file can read it. The destination calendar controls visibility
 and reminders after import. Mintea creates the file on your device and
 keeps the check-in outside the bill and request records.
 
+## Check the rate you agreed with your provider
+
+If you arranged the change yourself, open the linked private subscription
+in **Subscriptions → Review**. Choose **Track a confirmed rate** after the
+provider agrees. Save the price and first charge date. When the payment
+posts, compare it with the bill and confirm the correct debit. The
+[rate review](roadmap/P4-recurring-bills.md#track-a-confirmed-rate) keeps
+the original schedule and shows a difference only for a comparable charge.
+
 ## Check and track concierge requests
 
 Contact the provider directly for cancellation or a written quote. If you
