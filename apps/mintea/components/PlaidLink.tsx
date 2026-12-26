@@ -119,14 +119,21 @@ export function LinkAccountButton({
   const preferImport = Boolean(failure && statementRecovery === 'import-first' && !savingConnection &&
     !needsConnectionReview && (!itemId || reconnectImport));
   const showSetupActions = Boolean(beforeLink) && !savingConnection && !needsConnectionReview && !preferImport;
+  const connectionDescription = !message && !savingConnection ? description : undefined;
+  const buttonLabel = !itemId && differentBank ? 'Connect a different bank' : label;
   const failurePanel = message && (!itemId || reconnectImport) ? <PlaidLinkFailure message={message} alternatives={savingConnection ? undefined : alternatives}
     reviewConnections={reviewConnections} differentBank={differentBank} showAlternativeActions={!showSetupActions}
     preferImport={preferImport} onImportStatement={reconnectImport} /> : null;
   const link = (
     <View className={beforeLink ? 'gap-1.5 border-t border-ink-100 pt-3 dark:border-ink-800' : undefined}>
       {preferImport ? failurePanel : null}
+      {connectionDescription ? <Text accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+        className="text-sm leading-5 text-ink-600 dark:text-ink-300">
+        {connectionDescription}
+      </Text> : null}
       {!needsConnectionReview || differentBank ? <Button
-        label={!itemId && differentBank ? 'Connect a different bank' : label}
+        label={buttonLabel}
+        accessibilityLabel={connectionDescription ? `${buttonLabel}. ${connectionDescription}` : undefined}
         variant={preferImport ? 'secondary' : reconnectImport ? 'primary' : variant}
         loading={isBusy}
         disabled={disabled || phase === 'restart' || savingConnection}
@@ -139,7 +146,6 @@ export function LinkAccountButton({
       {message && itemId && !failurePanel ? <Text accessibilityLiveRegion="polite" className="mt-2 text-sm text-negative">{message}</Text> : null}
       {!preferImport ? failurePanel : null}
       {savingConnection ? <PlaidConnectionSaving /> : null}
-      {!message && !savingConnection && description ? <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">{description}</Text> : null}
       {statementHelp && !itemId && !message && !isBusy && !exchangePending && phase === 'idle' ? <PlaidStatementHelp /> : null}
       {itemId && notice ? (
         <Text accessibilityLiveRegion="polite" className="mt-2 text-sm text-ink-700 dark:text-ink-200">{notice.message}</Text>

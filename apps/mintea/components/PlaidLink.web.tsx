@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useId, type ReactNode } from 'react';
 import { Text, View } from 'react-native';
 
 import { useWebPlaidFlow } from '../lib/useWebPlaidFlow';
@@ -38,6 +38,7 @@ export function LinkAccountButton({
   fitContent?: boolean;
   statementHelp?: boolean;
 }) {
+  const descriptionId = useId();
   const { error, localError, reviewConnections, exchangePending, statementRecovery, differentBank, notice, isBusy, activeHere, phase, start, cancel } = useWebPlaidFlow();
   const failure = !isBusy && phase === 'idle' ? (itemId ? localError : error) : null;
   const needsConnectionReview = !itemId && Boolean(failure && reviewConnections);
@@ -47,14 +48,19 @@ export function LinkAccountButton({
   const preferImport = Boolean(failure && statementRecovery === 'import-first' && !savingConnection &&
     !needsConnectionReview && (!itemId || reconnectImport));
   const showSetupActions = Boolean(beforeLink) && !savingConnection && !needsConnectionReview && !preferImport;
+  const connectionDescription = !failure && !savingConnection ? description : undefined;
   const failurePanel = failure && (!itemId || reconnectImport) ? <PlaidLinkFailure message={failure} alternatives={savingConnection ? undefined : alternatives}
     reviewConnections={reviewConnections} differentBank={differentBank} showAlternativeActions={!showSetupActions}
     preferImport={preferImport} onImportStatement={reconnectImport} /> : null;
   const link = (
     <View className={beforeLink ? 'gap-1.5 border-t border-ink-100 pt-3 dark:border-ink-800' : undefined}>
       {preferImport ? failurePanel : null}
+      {connectionDescription ? <Text nativeID={descriptionId} aria-hidden className="text-sm leading-5 text-ink-600 dark:text-ink-300">
+        {connectionDescription}
+      </Text> : null}
       {!needsConnectionReview || differentBank ? <Button
         label={!itemId && differentBank ? 'Connect a different bank' : label}
+        describedBy={connectionDescription ? descriptionId : undefined}
         variant={preferImport ? 'secondary' : reconnectImport ? 'primary' : variant}
         loading={isBusy}
         disabled={disabled || savingConnection}
@@ -67,7 +73,6 @@ export function LinkAccountButton({
       {failure && itemId && !failurePanel ? <Text accessibilityLiveRegion="polite" className="mt-2 text-sm text-negative">{failure}</Text> : null}
       {!preferImport ? failurePanel : null}
       {savingConnection ? <PlaidConnectionSaving /> : null}
-      {!failure && !savingConnection && description ? <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">{description}</Text> : null}
       {statementHelp && !itemId && !failure && !isBusy && !exchangePending && phase === 'idle' ? <PlaidStatementHelp /> : null}
       {itemId && notice ? (
         <Text accessibilityLiveRegion="polite" className="mt-2 text-sm text-ink-700 dark:text-ink-200">{notice.message}</Text>

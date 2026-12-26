@@ -728,7 +728,7 @@ test('first-account setup keeps manual and budget actions available while bank a
     '../../lib/usePlaidConnect': { plaidExchangeReviewBusy: (review) => ['exchanging', 'recovering'].includes(review?.phase),
       usePlaidExchangeReview: () => ({ review: exchangeReview }) },
     '../PlaidLink': { LinkAccountButton: ({ label, beforeLink, description, statementHelp }) => createElement('div', null,
-      beforeLink, exchangeReview ? 'Review the interrupted link' : label, description, statementHelp ? 'Can’t find your bank?' : null) }, '../ui': ui,
+      beforeLink, description, exchangeReview ? 'Review the interrupted link' : label, statementHelp ? 'Can’t find your bank?' : null) }, '../ui': ui,
     '../PlaidLinkFailure': { PlaidConnectionSaving: () => createElement('p', { 'aria-live': 'polite' }, 'Saving your bank connection…') },
   });
   const { Welcome, AccountSetupCard } = loadOverview('Welcome.tsx', {
@@ -765,7 +765,7 @@ test('first-account setup keeps manual and budget actions available while bank a
   actions.get('Review bank connections')();
   assert.deepEqual(routes.at(-1), bankConnectionsHref);
   assert.doesNotMatch(render({ data: [{ household_id: 'old-home', owner_user_id: 'self' }], isSuccess: true }), /Connect a bank with Plaid/);
-  assert.match(render({ data: [], isSuccess: true }), /Add manual account.*Connect a bank with Plaid.*Optional.*Can’t find your bank\?.*Open Budget/);
+  assert.match(render({ data: [], isSuccess: true }), /Add manual account.*Optional\. Read-only sync of balances and transactions\..*Connect a bank with Plaid.*Can’t find your bank\?.*Open Budget/);
   assert.match(render({ data: [], isSuccess: true }), /Add your first account.*Import statements.*Credit center shortcut/);
   assert.doesNotMatch(render({ data: [], isSuccess: true }), /Skip for now/);
 
@@ -810,7 +810,7 @@ test('first-account setup keeps manual and budget actions available while bank a
   for (const width of [320, 390]) {
     windowWidth = width;
     const phone = renderSetup({ data: [], isSuccess: true });
-    assert.match(phone, /Add your first account.*Skip for now.*Add manual account.*Import statements.*Connect a bank with Plaid.*Optional.*Add real estate/);
+    assert.match(phone, /Add your first account.*Skip for now.*Add manual account.*Import statements.*Optional.*Connect a bank with Plaid.*Add real estate/);
     for (const action of [/Skip for now/g, /Add manual account/g, /Import statements/g, /Connect a bank with Plaid/g]) {
       assert.equal(phone.match(action)?.length, 1);
     }
@@ -843,7 +843,7 @@ test('Plaid offers a free statement route and gates setup while an exchange save
     const connectionsHref = { pathname: '/(tabs)/settings', params: { section: 'banks', task: 'connections' } };
     const modules = {
       react: {
-        useCallback: (callback) => callback, useEffect: empty, useRef: (current) => ({ current }),
+        useCallback: (callback) => callback, useEffect: empty, useId, useRef: (current) => ({ current }),
         useState(initial) {
           const index = slot++;
           if (!(index in slots)) slots[index] = initial;
@@ -851,8 +851,13 @@ test('Plaid offers a free statement route and gates setup while an exchange save
         },
         useSyncExternalStore: (_subscribe, snapshot) => snapshot(),
       },
-      'react-native': { Platform: { OS: platform }, View: pass, Text: ({ children, ref }) => {
+      'react-native': { Platform: { OS: platform }, View: pass, Text: ({ children, ref, nativeID,
+        'aria-hidden': hidden, accessibilityElementsHidden, importantForAccessibility }) => {
         if (ref) ref.current = heading;
+        if (nativeID || accessibilityElementsHidden) return createElement('span', {
+          id: nativeID, 'aria-hidden': hidden,
+          'data-native-hidden': accessibilityElementsHidden && importantForAccessibility === 'no-hide-descendants' ? 'true' : undefined,
+        }, children);
         return children;
       } },
       'expo-router': {
@@ -900,8 +905,20 @@ test('Plaid offers a free statement route and gates setup while an exchange save
       return renderToStaticMarkup(createElement(LinkAccountButton, { alternatives, ...props }));
     };
     const hook = connect.usePlaidConnect();
-    const discover = render({ beforeLink, statementHelp: true });
-    assert.match(discover, /Add manual account.*Import statements.*Connect an account.*Can’t find your bank\?/);
+    const description = 'Optional. Read-only sync of balances and transactions.';
+    const discover = render({ beforeLink, description, statementHelp: true });
+    assert.match(discover, /Add manual account.*Import statements.*Optional\. Read-only sync of balances and transactions\..*Connect an account.*Can’t find your bank\?/);
+    const connectAction = actions.get('Connect an account');
+    assert.equal(connectAction.accessibilityHint, undefined);
+    if (platform === 'web') {
+      assert.ok(connectAction.describedBy);
+      assert.ok(discover.includes(`id="${connectAction.describedBy}" aria-hidden="true">${description}</span>`));
+      assert.equal(connectAction.accessibilityLabel, undefined);
+    } else {
+      assert.equal(connectAction.describedBy, undefined);
+      assert.equal(connectAction.accessibilityLabel, `Connect an account. ${description}`);
+      assert.ok(discover.includes(`data-native-hidden="true">${description}</span>`));
+    }
     assert.equal(actions.get('Can’t find your bank?').expanded, false);
     assert.equal(actions.has('Import a statement'), false);
     assert.equal(actions.has(simplefinAccessLabel), false);
@@ -921,8 +938,11 @@ test('Plaid offers a free statement route and gates setup while an exchange save
       assert.equal(actions.has(simplefinAccessLabel), false);
     }
     hook.failToOpen();
-    const failed = render({ beforeLink });
+    const failed = render({ beforeLink, description });
     assert.match(failed, /Add manual account.*Import statements.*Connect an account.*Plaid Link could not open.*You can continue without a bank connection/);
+    assert.ok(!failed.includes(description));
+    assert.equal(actions.get('Connect an account').describedBy, undefined);
+    assert.equal(actions.get('Connect an account').accessibilityLabel, undefined);
     assert.doesNotMatch(failed, /Review bank connections/);
     assert.equal(failed.match(/Add manual account/g)?.length, 1);
     assert.equal(failed.match(/Import statements/g)?.length, 1);
@@ -995,9 +1015,12 @@ test('Plaid offers a free statement route and gates setup while an exchange save
     assert.equal(connect.usePlaidExchangeReview().review.phase, 'exchanging');
     for (const remount of [false, true]) {
       if (remount) slots.length = 0;
-      const saving = render({ beforeLink, statementHelp: true });
+      const saving = render({ beforeLink, description, statementHelp: true });
       assert.match(saving, /Saving your bank connection…/);
       assert.equal(actions.get('Connect an account').disabled, true);
+      assert.ok(!saving.includes(description));
+      assert.equal(actions.get('Connect an account').describedBy, undefined);
+      assert.equal(actions.get('Connect an account').accessibilityLabel, undefined);
       if (remount) assert.equal(actions.get('Connect an account').loading, false);
       assert.doesNotMatch(saving, /Add manual account|Import statements|Import a statement|Can’t find your bank/);
       assert.equal(actions.has(simplefinAccessLabel), false);
@@ -1012,8 +1035,9 @@ test('Plaid offers a free statement route and gates setup while an exchange save
     waitingExchange.reject(new Error('Exchange response lost'));
     assert.equal(await savingExchange, null);
     waitingExchange = undefined;
-    const unconfirmed = render({ beforeLink, statementHelp: true });
+    const unconfirmed = render({ beforeLink, description, statementHelp: true });
     assert.match(unconfirmed, /Could not confirm whether this bank connection was saved.*Review bank connections.*Check for a saved connection/);
+    assert.ok(!unconfirmed.includes(description));
     assert.doesNotMatch(unconfirmed, /Add manual account|Import a statement|Import statements|Can’t find your bank|Connect an account/);
     assert.equal(actions.has(simplefinAccessLabel), false);
     const accounts = render({ alternatives: undefined });
