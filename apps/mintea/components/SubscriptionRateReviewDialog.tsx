@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { Platform, Pressable, Text, View } from 'react-native';
 import { useQuery } from '@tanstack/react-query';
 import { getRandomValues, randomUUID } from 'expo-crypto';
 import {
@@ -10,6 +10,7 @@ import {
 
 import { useAuth } from '../lib/auth';
 import { newBillCreationId } from '../lib/billCreationStore';
+import { moveInlineRadio } from '../lib/choiceKeyboard';
 import { decimalFormAmount } from '../lib/formKeyboard';
 import { withQueryDeadline, withRequestDeadline } from '../lib/requestDeadline';
 import { sessionStorage } from '../lib/sessionStorage';
@@ -34,7 +35,8 @@ const choice = 'flex-row items-center gap-2 rounded-xl border border-ink-200 p-3
 function Confirmation({ checked, disabled, onChange, label }: {
   checked: boolean; disabled?: boolean; onChange: () => void; label: string;
 }) {
-  return <Pressable accessibilityRole="checkbox" accessibilityState={{ checked, disabled }} disabled={disabled}
+  return <Pressable accessibilityRole="checkbox" accessibilityLabel={label} aria-checked={checked}
+    accessibilityState={{ checked, disabled }} disabled={disabled}
     className={choice} onPress={onChange}>
     <DecorativeIcon name={checked ? 'checkbox' : 'square-outline'} size={20} color="#379772" />
     <Text className={`${detail} min-w-0 flex-1`}>{label}</Text>
@@ -151,9 +153,11 @@ export function SubscriptionRateReviewDialog({ billId, plan, householdId, userId
   const savings = review ? observedSubscriptionRateSavings(review, plan?.updated_at) : null;
   const candidatePayments = candidates.data ?? [];
   const canChoose = candidatePayments.length > 0 && candidatePayments.length <= candidateLimit && !candidates.isError && !candidates.isFetching;
-  const confirmedCandidate = canChoose && candidatePayments.some(({ payment_id, payment_revision }) =>
-    payment_id === selected?.payment_id && payment_revision === selected.payment_revision) && selected &&
-    selected.payment_id !== review?.payment_id && !hasIndistinguishablePayment(candidatePayments, selected);
+  const selectable = canChoose ? candidatePayments.filter((payment) =>
+    payment.payment_id !== review?.payment_id && !hasIndistinguishablePayment(candidatePayments, payment)) : [];
+  const confirmedCandidate = selectable.find(({ payment_id, payment_revision }) =>
+    payment_id === selected?.payment_id && payment_revision === selected.payment_revision);
+  const tabStop = confirmedCandidate ?? selectable[0];
 
   function resetConsent() {
     setAttested(false);
@@ -247,9 +251,10 @@ export function SubscriptionRateReviewDialog({ billId, plan, householdId, userId
   }
 
   return <BillDialog title={review ? 'Review confirmed rate' : 'Track a confirmed rate'} visible={canUse} busy={working}
+    focusKey={choosing ? 'charges' : removing ? 'remove' : feedback || 'rate'}
     onClose={() => { if (!operation.current) close(); }}>
     {plan ? <Text accessibilityRole="header" aria-level={3} className="text-base font-semibold text-ink-950 dark:text-ink-50">{plan.name}</Text> : null}
-    {feedback ? <Text accessibilityLiveRegion="polite" className={detail}>{feedback}</Text>
+    {feedback ? <Text accessibilityLiveRegion="polite" aria-live="polite" className={detail}>{feedback}</Text>
       : !working && pending?.action === 'create' ? <Text className={detail}>Check the earlier save before entering a new rate.</Text> : null}
     {recoveryStatus === null ? <Loading label="Checking for an earlier rate save…" />
       : recoveryStatus === 'error' ? <ErrorNotice message="Could not check for an earlier rate save on this device."
@@ -286,13 +291,16 @@ export function SubscriptionRateReviewDialog({ billId, plan, householdId, userId
                 : candidates.data?.length === 0 ? <Text className={detail}>No eligible posted charges found near the expected date.</Text>
                   : !canChoose ? <Text className={detail}>There are too many possible charges to review here.</Text> : <>
                     <Text className={detail}>Check your provider’s bill and select the first charge under the confirmed rate.</Text>
-                    <View accessibilityRole="radiogroup" accessibilityLabel="Posted charges" className="gap-2">
+                    <View accessibilityRole="radiogroup" accessibilityLabel="Posted charges" className="gap-2"
+                      {...(Platform.OS === 'web' ? { onKeyDown: moveInlineRadio } : {})}>
                       {candidatePayments.map((payment, index) => {
                         const reviewed = payment.payment_id === review.payment_id;
                         const ambiguous = hasIndistinguishablePayment(candidatePayments, payment);
-                        const checked = payment.payment_id === (selected?.payment_id ?? review.payment_id);
+                        const checked = payment.payment_id === (confirmedCandidate?.payment_id ?? review.payment_id);
                         const disabled = reviewed || ambiguous;
-                        return <Pressable key={payment.payment_id} accessibilityRole="radio" accessibilityState={{ checked, disabled }} disabled={disabled}
+                        return <Pressable key={payment.payment_id} accessibilityRole="radio" aria-checked={checked}
+                          accessibilityState={{ checked, disabled }} disabled={disabled}
+                          tabIndex={Platform.OS === 'web' ? (payment === tabStop ? 0 : -1) : undefined}
                           accessibilityLabel={`${index + 1}. ${payment.description}, ${formatExactMoney(payment.payment_cents, review.currency)}, ${formatFullDate(payment.payment_date)}`}
                           onPress={() => setSelected(payment)} className={choice}>
                           <DecorativeIcon name={checked ? 'radio-button-on' : 'radio-button-off'} size={19} color="#379772" />

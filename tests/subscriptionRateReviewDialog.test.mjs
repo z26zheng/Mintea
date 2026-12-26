@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import test from 'node:test';
 import { QueryClient, QueryObserver } from '@tanstack/react-query';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
 
 import * as budget from '../packages/core/src/domain/budget.ts';
@@ -10,6 +13,7 @@ import * as dates from '../packages/core/src/domain/dates.ts';
 import { formatExactMoney } from '../packages/core/src/domain/money.ts';
 import { addBillDays } from '../packages/core/src/domain/recurring.ts';
 import * as creationIds from '../apps/mintea/lib/billCreationStore.ts';
+import * as choices from '../apps/mintea/lib/choiceKeyboard.ts';
 import * as keyboard from '../apps/mintea/lib/formKeyboard.ts';
 import * as deadlines from '../apps/mintea/lib/requestDeadline.ts';
 import * as recovery from '../apps/mintea/lib/subscriptionRateCreationStore.ts';
@@ -97,7 +101,7 @@ function dialog({ storage = device(), change = async () => {}, finish = async ()
   const modules = {
     react,
     'react/jsx-runtime': { jsx: element, jsxs: element, Fragment: 'Fragment' },
-    'react-native': { Pressable: 'Pressable', Text: 'Text', View: 'View' },
+    'react-native': { Platform: { OS: 'web' }, Pressable: 'Pressable', Text: 'Text', View: 'View' },
     '@tanstack/react-query': { useQuery: () => ({ data: candidates }) },
     'expo-crypto': { randomUUID },
     '@mintea/core': {
@@ -112,6 +116,7 @@ function dialog({ storage = device(), change = async () => {}, finish = async ()
     },
     '../lib/auth': { useAuth: () => auth },
     '../lib/billCreationStore': creationIds,
+    '../lib/choiceKeyboard': choices,
     '../lib/formKeyboard': keyboard,
     '../lib/requestDeadline': deadlines,
     '../lib/sessionStorage': { sessionStorage: storage },
@@ -151,6 +156,7 @@ function dialog({ storage = device(), change = async () => {}, finish = async ()
       date: find('BillDateInput'),
       modal: root.props,
       notice: find('ErrorNotice'),
+      group: nodes.find(({ props }) => props.accessibilityRole === 'radiogroup')?.props,
       radio: (description) => nodes.find(({ type, props }) => type === 'Pressable' && props.accessibilityRole === 'radio' &&
         props.accessibilityLabel.includes(description))?.props,
       text: nodes.filter(({ type }) => type === 'Text').flatMap(({ props }) => props.children).join(' '),
@@ -170,6 +176,48 @@ function enter(view, value = '9,99') {
   view.render().consent(providerTerms).onPress();
   view.render().consent(comparableTerms).onPress();
 }
+
+function assertChecked(control, checked) {
+  const { Pressable } = createRequire(import.meta.url)('react-native-web');
+  const output = renderToStaticMarkup(createElement(Pressable, { ...control, children: null }));
+  assert.equal(control.accessibilityState.checked, checked);
+  assert.ok(output.includes(`role="${control.accessibilityRole}"`));
+  assert.ok(output.includes(`aria-checked="${checked}"`));
+  assert.ok(output.includes(`aria-label="${control.accessibilityLabel}"`));
+}
+
+test('native and web consent follow the visible checkmarks, including resets after edits', async () => {
+  const view = dialog();
+  const initial = await view.open();
+  for (const terms of [providerTerms, comparableTerms]) assertChecked(initial.consent(terms), false);
+  enter(view);
+  for (const terms of [providerTerms, comparableTerms]) assertChecked(view.render().consent(terms), true);
+  view.render().date.onChange('2026-12-27');
+  for (const terms of [providerTerms, comparableTerms]) assertChecked(view.render().consent(terms), false);
+});
+
+test('posted charge selection has one enabled Tab stop and drops a stale payment revision', async () => {
+  const next = { ...posted, payment_id: randomUUID(), description: 'Alternative' };
+  const candidates = [posted, next, { ...next, payment_id: randomUUID(), description: 'Another debit' }];
+  const view = dialog({ candidates });
+  view.props.review = reviewedRate;
+  (await view.open()).button('Change reviewed charge').onPress();
+  const initial = view.render();
+  assert.equal(initial.group.onKeyDown, choices.moveInlineRadio);
+  assertChecked(initial.radio(posted.description), true);
+  assertChecked(initial.radio(next.description), false);
+  const stops = () => candidates.map(({ description }) => view.render().radio(description).tabIndex);
+  assert.deepEqual(stops(), [-1, 0, -1]);
+  initial.radio('Another debit').onPress();
+  assertChecked(view.render().radio(posted.description), false);
+  assertChecked(view.render().radio('Another debit'), true);
+  assert.deepEqual(stops(), [-1, -1, 0]);
+  candidates[2] = { ...candidates[2], payment_revision: 'replaced' };
+  assertChecked(view.render().radio('Another debit'), false);
+  assertChecked(view.render().radio(posted.description), true);
+  assert.deepEqual(stops(), [-1, 0, -1]);
+  assert.equal(view.render().button('Replace reviewed charge').disabled, true);
+});
 
 test('the pending rate store scopes one opaque request to its reader, household and bill', async () => {
   const storage = device();
@@ -402,6 +450,8 @@ test('the picker keeps the current charge visible and prevents confirming it aga
   const picker = view.render();
   assert.match(picker.text, /Currently reviewed charge/);
   assert.deepEqual(picker.radio(posted.description).accessibilityState, { checked: true, disabled: true });
+  assertChecked(picker.radio(posted.description), true);
+  assert.equal(picker.radio(posted.description).tabIndex, -1);
   assert.equal(picker.button('Replace reviewed charge').disabled, true);
   assert.deepEqual(view.requests, []);
 });
