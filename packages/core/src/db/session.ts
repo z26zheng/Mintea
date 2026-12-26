@@ -38,10 +38,10 @@ export const previewAccountDeletion = (client: MinteaClient, accessToken: string
  * because deleting the Auth user needs the service role, which never exists on
  * a client.
  */
-export const deleteAccount = (client: MinteaClient, accessToken: string, reviewRevision: string) =>
+export const deleteAccount = (client: MinteaClient, accessToken: string, reviewRevision: string, signal?: RequestSignal) =>
   invokeFunction<DeleteAccountResult>(client, 'delete-account', { confirm: true, reviewRevision }, {
     Authorization: `Bearer ${accessToken}`,
-  });
+  }, signal);
 
 /**
  * The signed-in user's profile, which carries the `household_id` every write

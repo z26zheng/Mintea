@@ -13,25 +13,63 @@ import { canConfirmDeletion, deletionBlocked, deletionScopeMatches } from '../..
 import { withRequestDeadline } from '../../lib/requestDeadline';
 import { useRouteModal } from '../../lib/routeModal';
 import { useDismiss } from '../../lib/useDismiss';
-import { readDevicePlanCleanup, rememberDevicePlanCleanup, removeDevicePlans } from '../../lib/usePlanningWorkspace';
+import { beginDevicePlanRemoval, readDevicePlanCleanup, rememberDevicePlanCleanup, removeDevicePlans } from '../../lib/usePlanningWorkspace';
+
+type DeletionStatus = 'pending' | 'unconfirmed' | 'deleted';
+type DeviceDeletion = { attempt: object; status: DeletionStatus };
+const deviceCopiesRemoved = 'Saved copies of local goals and cash flow scenarios were removed from this device.';
+const unconfirmedDeletion = 'Mintea couldn’t confirm account deletion.';
+const deletionDeadlineMs = 60_000;
 
 export default function DeleteAccountRoute() {
   const { resume } = useLocalSearchParams<{ resume?: string }>();
   const { session, sessionScope } = useAuth();
+  const router = useRouter();
   const auth = { scope: sessionScope, signedIn: session !== null };
   const currentAuth = useRef(auth);
   currentAuth.current = auth;
   const [scene, setScene] = useState(() => ({ scope: sessionScope, revision: 0 }));
+  const [deviceDeletion, setDeviceDeletion] = useState<DeviceDeletion | null>(null);
   if (scene.scope !== sessionScope) {
     setScene({ scope: sessionScope, revision: scene.revision + 1 });
+    if (session) setDeviceDeletion(null);
     return null;
   }
-  return <RequireAuth><DeletionReview key={scene.revision} resumeOnly={resume === '1'} currentAuth={currentAuth} /></RequireAuth>;
+
+  function trackDeviceDeletion() {
+    const attempt = {};
+    setDeviceDeletion({ attempt, status: 'pending' });
+    return (status: DeletionStatus) => setDeviceDeletion((current) =>
+      current?.attempt === attempt ? { attempt, status } : current);
+  }
+
+  if (!session && deviceDeletion) {
+    const title = deviceDeletion.status === 'deleted' ? 'Account deleted'
+      : deviceDeletion.status === 'pending' ? 'Checking account deletion…' : 'Account deletion unconfirmed';
+    return (
+      <Screen>
+        <ModalHeader title={title} onClose={() => router.replace('/(auth)/sign-in')} />
+        <Card className="m-5 gap-4 p-5">
+          <Text accessibilityLiveRegion="polite" className="text-sm leading-5 text-ink-700 dark:text-ink-200">
+            {deviceCopiesRemoved}
+          </Text>
+          {deviceDeletion.status === 'unconfirmed' ?
+            <Button label="Get help with deletion" onPress={() => router.push('/delete-account')} /> : null}
+          <Button label="Go to sign in" variant="secondary" onPress={() => router.replace('/(auth)/sign-in')} />
+        </Card>
+      </Screen>
+    );
+  }
+
+  return <RequireAuth><DeletionReview key={scene.revision} resumeOnly={resume === '1'} currentAuth={currentAuth}
+    trackDeviceDeletion={trackDeviceDeletion} deviceDeletionStatus={deviceDeletion?.status}
+    clearDeviceDeletion={() => setDeviceDeletion(null)} /></RequireAuth>;
 }
 
 type DeletionReviewResult = { preview: DeleteAccountPreview };
 type Confirmation = { review: DeletionReviewResult; text: string };
-type CompletedDeletion = { userId: string; householdId?: string };
+type CleanupChoice = 'after' | 'before' | 'unverified';
+type CompletedDeletion = { userId: string; householdId?: string; deviceCopiesRemoved: boolean };
 class UnverifiedDevicePlanCleanup extends Error {}
 const changedReview = 'Your deletion details changed. Review them again before confirming.';
 const changedSession = 'Your session changed. Open the deletion review again.';
@@ -45,7 +83,13 @@ const devicePlans = {
   params: { section: 'goals', goalLocation: 'local', ...(Platform.OS === 'ios' ? { fromDeletionReview: '1' } : {}) },
 } as const;
 
-function DeletionReview({ resumeOnly, currentAuth }: { resumeOnly: boolean; currentAuth: RefObject<{ scope: object; signedIn: boolean }> }) {
+function DeletionReview({ resumeOnly, currentAuth, trackDeviceDeletion, deviceDeletionStatus, clearDeviceDeletion }: {
+  resumeOnly: boolean;
+  currentAuth: RefObject<{ scope: object; signedIn: boolean }>;
+  trackDeviceDeletion: () => (status: DeletionStatus) => void;
+  deviceDeletionStatus?: DeletionStatus;
+  clearDeviceDeletion: () => void;
+}) {
   const { client, session, sessionScope, signOut } = useAuth();
   const focused = useIsFocused();
   const router = useRouter();
@@ -64,13 +108,20 @@ function DeletionReview({ resumeOnly, currentAuth }: { resumeOnly: boolean; curr
   const refreshAfterPlan = useRef(false);
   const cleanupStarted = useRef(false);
   const plansCleared = useRef(false);
-  const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
+  const currentConfirmation = useRef<Confirmation | null>(null);
+  const [confirmation, setRenderedConfirmation] = useState<Confirmation | null>(null);
   const [completed, setCompleted] = useState<CompletedDeletion | null>(null);
+  const [removedDeviceCopies, setRemovedDeviceCopies] = useState(false);
   const [finishError, setFinishError] = useState<'plans' | 'session' | null>(null);
   const [finishing, setFinishing] = useState(false);
 
   function sameSessionScope() {
     return currentAuth.current.scope === sessionScope;
+  }
+
+  function setConfirmation(value: Confirmation | null) {
+    currentConfirmation.current = value;
+    setRenderedConfirmation(value);
   }
 
   async function deletionCredential() {
@@ -141,7 +192,7 @@ function DeletionReview({ resumeOnly, currentAuth }: { resumeOnly: boolean; curr
     try {
       // The deletion response identifies the owner of these keys. An SDK
       // refresh can sign out the deleted account before the screen can retry.
-      if (clearPlans && !plansCleared.current) {
+      if (clearPlans && !plansCleared.current && !deletion.deviceCopiesRemoved) {
         try {
           await withRequestDeadline(() => removeDevicePlans(deletion.userId, deletion.householdId),
             'Saved plan cleanup could not be confirmed.', 10_000);
@@ -172,7 +223,7 @@ function DeletionReview({ resumeOnly, currentAuth }: { resumeOnly: boolean; curr
     mutationKey: settingsAccountDeletionKey,
     networkMode: 'always',
     retry: false,
-    mutationFn: async ({ review: reviewed, text, allowUnverifiedCleanup }: Confirmation & { allowUnverifiedCleanup: boolean }) => {
+    mutationFn: async ({ review: reviewed, text, cleanup }: Confirmation & { cleanup: CleanupChoice }) => {
       if (!user || !canConfirmDeletion(reviewed.preview, text, resumeOnly)) {
         throw new Error('Review deletion first.');
       }
@@ -184,22 +235,53 @@ function DeletionReview({ resumeOnly, currentAuth }: { resumeOnly: boolean; curr
       // Pin both requests to the reviewed identity if sign-in changes in another tab.
       const credential = await deletionCredential();
       requireCurrentReview(reviewed);
-      if (Platform.OS !== 'web' && !cleanupHouseholdId && !allowUnverifiedCleanup) {
+      if (Platform.OS !== 'web' && !cleanupHouseholdId && cleanup !== 'unverified') {
         throw new UnverifiedDevicePlanCleanup('Mintea couldn’t check for older plans on this device. Try deleting again to recheck. If you continue without this check, older plan data may remain on this device after your account is deleted.');
       }
       const current = await previewAccountDeletion(client, credential);
       if (!deletionScopeMatches(reviewed.preview, current)) throw new Error(changedReview);
-      if (householdId) {
-        // Keep the legacy cleanup target if a retry has only an Auth identity left.
-        await withRequestDeadline(() => rememberDevicePlanCleanup(user, householdId),
-          'Could not save the cleanup details for this device.', 3_000).catch(() => {});
-      }
       await deletionCredential();
       requireCurrentReview(reviewed);
+      const deviceRemoval = Platform.OS !== 'web' && cleanup === 'before' && cleanupHouseholdId
+        ? beginDevicePlanRemoval(queries, user, cleanupHouseholdId, async () => {
+          await deletionCredential();
+          requireCurrentReview(reviewed);
+        }) : null;
+      let confirmedDeleted = false;
+      let reportDeletion: ReturnType<typeof trackDeviceDeletion> | undefined;
+      try {
+        if (deviceRemoval) {
+          await deviceRemoval.cleared.catch(() => {
+            requireCurrentReview(reviewed);
+            throw new UnverifiedDevicePlanCleanup('Mintea couldn’t confirm removal of saved plans. Try again, or continue with account deletion. Saved copies may remain on this device.');
+          });
+          if (sameSessionScope()) setRemovedDeviceCopies(true);
+          const latest = await previewAccountDeletion(client, await deletionCredential());
+          if (!deletionScopeMatches(reviewed.preview, latest)) throw new Error(changedReview);
+        } else if (householdId) {
+          // Keep the legacy cleanup target if a retry has only an Auth identity left.
+          await withRequestDeadline(() => rememberDevicePlanCleanup(user, householdId),
+            'Could not save the cleanup details for this device.', 3_000).catch(() => {});
+        }
+        await deletionCredential();
+        requireCurrentReview(reviewed);
 
-      const result = await deleteAccount(client, credential, reviewed.preview.reviewRevision);
-      if (result.deleted !== true) throw new Error('Deletion couldn’t be confirmed. Review the current status before retrying.');
-      return { userId: user, householdId: cleanupHouseholdId };
+        if (deviceRemoval || removedDeviceCopies) reportDeletion = trackDeviceDeletion();
+        const { reviewRevision } = reviewed.preview;
+        const result = await (reportDeletion
+          ? withRequestDeadline((signal) => deleteAccount(client, credential, reviewRevision, signal),
+            'Mintea stopped waiting for account deletion. Check its status before retrying.', deletionDeadlineMs)
+          : deleteAccount(client, credential, reviewRevision));
+        if (result.deleted !== true) throw new Error('Deletion couldn’t be confirmed. Review the current status before retrying.');
+        confirmedDeleted = true;
+        reportDeletion?.('deleted');
+        return { userId: user, householdId: cleanupHouseholdId, deviceCopiesRemoved: Boolean(deviceRemoval) };
+      } catch (error) {
+        reportDeletion?.('unconfirmed');
+        throw error;
+      } finally {
+        deviceRemoval?.release(confirmedDeleted && (sameSessionScope() || !currentAuth.current.signedIn));
+      }
     },
     onSuccess: async (result) => {
       if (sameSessionScope()) setCompleted(result);
@@ -213,13 +295,14 @@ function DeletionReview({ resumeOnly, currentAuth }: { resumeOnly: boolean; curr
 
   const needsCleanupDecision = remove.error instanceof UnverifiedDevicePlanCleanup;
 
-  function confirmDeletion(allowUnverifiedCleanup = false) {
-    if (!active.current || !sameSessionScope() || submitting.current || !confirmation || confirmation.review !== review.data ||
+  function confirmDeletion(cleanup: CleanupChoice = 'after') {
+    if (!active.current || !sameSessionScope() || submitting.current || !confirmation || currentConfirmation.current !== confirmation ||
+        confirmation.review !== review.data ||
         review.isFetching || !review.isSuccess || !canConfirmDeletion(preview, confirmationText, resumeOnly) ||
-        (allowUnverifiedCleanup && !needsCleanupDecision)) return;
+        (cleanup === 'unverified' && !needsCleanupDecision)) return;
     submitting.current = true;
     setConfirmation(null);
-    remove.mutate({ ...confirmation, allowUnverifiedCleanup });
+    remove.mutate({ ...confirmation, cleanup });
   }
 
   function refreshReview() {
@@ -231,7 +314,11 @@ function DeletionReview({ resumeOnly, currentAuth }: { resumeOnly: boolean; curr
   function openReviewDestination(destination: Href, opener?: View | null) {
     if (!active.current || !sameSessionScope() || submitting.current) return;
     active.current = false;
-    if (destination === devicePlans) refreshAfterPlan.current = true;
+    if (destination === devicePlans) {
+      refreshAfterPlan.current = true;
+      setRemovedDeviceCopies(false);
+      clearDeviceDeletion();
+    }
     setConfirmation(null);
     if (opener === undefined) router.push(destination);
     else openRouteModal(destination, opener, () => titleRef.current);
@@ -262,6 +349,16 @@ function DeletionReview({ resumeOnly, currentAuth }: { resumeOnly: boolean; curr
           ) : (
             <>
               <Text selectable className="text-sm text-ink-600 dark:text-ink-300">{session?.user.email}</Text>
+              {removedDeviceCopies ? (
+                <Text accessibilityLiveRegion="polite" className="text-sm leading-5 text-ink-700 dark:text-ink-200">
+                  {deviceCopiesRemoved}
+                </Text>
+              ) : null}
+              {deviceDeletionStatus === 'unconfirmed' ? (
+                <Text accessibilityLiveRegion="polite" className="text-sm leading-5 text-ink-700 dark:text-ink-200">
+                  {unconfirmedDeletion}
+                </Text>
+              ) : null}
               {remove.isError ? <ErrorNotice message={remove.error.message} /> : null}
               {review.isFetching ? (
                 <Text className="text-sm text-ink-600 dark:text-ink-300">Checking your deletion status and bank connections…</Text>
@@ -340,6 +437,12 @@ function DeletionReview({ resumeOnly, currentAuth }: { resumeOnly: boolean; curr
                       </View>
                     ) : null}
                   </> : null}
+                  {Platform.OS !== 'web' ? (
+                    <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
+                      You can remove saved copies of local goals and cash flow scenarios before deleting your account.
+                      The copies are removed even if account deletion fails.
+                    </Text>
+                  ) : null}
                   <Field label="Type DELETE to confirm" autoCapitalize="characters" autoCorrect={false}
                     autoComplete="off" value={confirmationText} editable={!busy} onChangeText={(text) => {
                       if (review.data) setConfirmation({ review: review.data, text });
@@ -353,7 +456,11 @@ function DeletionReview({ resumeOnly, currentAuth }: { resumeOnly: boolean; curr
                     {needsCleanupDecision ? <Button label="Delete without verifying device cleanup" variant="danger"
                       accessibilityHint="Older plan data may stay on this device after deletion."
                       disabled={busy || review.isFetching || !canConfirmDeletion(preview, confirmationText, resumeOnly)}
-                      onPress={() => confirmDeletion(true)} /> : null}
+                      onPress={() => confirmDeletion('unverified')} /> : null}
+                    {Platform.OS !== 'web' ? <Button label="Remove device copies and delete account"
+                      variant="danger" accessibilityHint="Saved copies are removed even if account deletion fails."
+                      disabled={busy || review.isFetching || !canConfirmDeletion(preview, confirmationText, resumeOnly)}
+                      onPress={() => confirmDeletion('before')} /> : null}
                     <Button label={needsCleanupDecision ? 'Retry deletion with cleanup check' : preview?.inProgress ? 'Resume deletion' : 'Delete permanently'}
                       variant={needsCleanupDecision ? 'secondary' : 'danger'} loading={busy}
                       disabled={review.isFetching || !canConfirmDeletion(preview, confirmationText, resumeOnly)}

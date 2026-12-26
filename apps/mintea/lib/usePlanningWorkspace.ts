@@ -68,8 +68,10 @@ const pendingCleanupKey = (userId: string) => `mintea.plans.cleanup.${userId}`;
 const householdIdPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const deviceOperations = new Map<string, Promise<void>>();
 const deletedPlanOwners = new Set<string>();
+const planRemovals = new Map<string, { active: boolean }>();
 const CLEANUP_STORAGE_TIMEOUT_MS = 2_000;
 const CLEANUP_STORAGE_ERROR = 'Saved plan cleanup could not be confirmed.';
+const PLAN_REMOVAL_ERROR = 'Device plan saving changed. Review your plans again.';
 
 // Serialize reads, migrations, saves and account deletion across query caches.
 function inDevicePlanOrder<T>(userId: string, operation: () => Promise<T>): Promise<T> {
@@ -100,34 +102,63 @@ export async function readDevicePlanCleanup(userId: string) {
   return householdId && householdIdPattern.test(householdId) ? householdId : undefined;
 }
 
+async function clearDevicePlanStorage(userId: string, householdId: string | undefined, remove: PlanStorage['remove']) {
+  // Start known removals even while the marker is unreadable. Leave the
+  // marker available for a retry if any read or removal fails.
+  const removals = await Promise.allSettled([
+    readDevicePlanCleanup(userId).then((id) => {
+      if (id && id !== householdId) return remove(oldStorageKey(userId, id));
+    }),
+    removeDevicePlanningValue({ ...deviceStorage, remove }, personalStorageKey(userId)),
+    ...(householdId ? [remove(oldStorageKey(userId, householdId))] : []),
+  ]);
+  const failure = removals.find((item) => item.status === 'rejected');
+  if (failure) throw failure.reason;
+  await remove(pendingCleanupKey(userId));
+}
+
 export async function removeDevicePlans(userId: string, householdId?: string) {
   if (Platform.OS === 'web') return;
   // A mutation queued by the deleted account must never recreate these plans.
   deletedPlanOwners.add(userId);
-  await inDevicePlanOrder(userId, async () => {
-    const cleanup = pendingCleanupKey(userId);
-    const remove = (key: string) => withRequestDeadline(() => deviceStorage.remove(key),
-      CLEANUP_STORAGE_ERROR, CLEANUP_STORAGE_TIMEOUT_MS);
-    const remembered = readDevicePlanCleanup(userId);
-    // Start known removals even while the marker is unreadable. Leave the
-    // marker available for a retry if any read or removal fails.
-    const removals = await Promise.allSettled([
-      remembered.then((id) => {
-        if (id && id !== householdId) return remove(oldStorageKey(userId, id));
-      }),
-      removeDevicePlanningValue({ ...deviceStorage, remove }, personalStorageKey(userId)),
-      ...(householdId ? [remove(oldStorageKey(userId, householdId))] : []),
-    ]);
-    const failure = removals.find((item) => item.status === 'rejected');
-    if (failure) throw failure.reason;
-    await remove(cleanup);
-  });
+  const remove = (key: string) => withRequestDeadline(() => deviceStorage.remove(key),
+    CLEANUP_STORAGE_ERROR, CLEANUP_STORAGE_TIMEOUT_MS);
+  await inDevicePlanOrder(userId, () => clearDevicePlanStorage(userId, householdId, remove));
+}
+
+export function beginDevicePlanRemoval(
+  queries: QueryClient,
+  userId: string,
+  householdId: string,
+  verifyReview: () => Promise<void>,
+) {
+  const removal = { active: true };
+  planRemovals.set(userId, removal);
+  const cleared = withRequestDeadline((signal) => inDevicePlanOrder(userId, async () => {
+    signal.throwIfAborted();
+    await verifyReview();
+    signal.throwIfAborted();
+    const key = planningKey(userId);
+    void queries.cancelQueries({ queryKey: key, exact: true });
+    queries.setQueryData<PlanningWorkspace>(key, (prior) => prior && { ...prior, remember: false });
+    // Keep the queue occupied until native deletes settle, even if the screen
+    // stops waiting. A late SecureStore delete must not race a fresh save.
+    await clearDevicePlanStorage(userId, householdId, deviceStorage.remove);
+  }), CLEANUP_STORAGE_ERROR, 10_000);
+
+  return {
+    cleared,
+    release(confirmedDeleted: boolean) {
+      if (confirmedDeleted) deletedPlanOwners.add(userId);
+      removal.active = false;
+    },
+  };
 }
 
 async function loadWorkspace(userId: string, householdId: string, migrate = true): Promise<PlanningWorkspace> {
   if (Platform.OS === 'web') return EMPTY_WORKSPACE;
   return inDevicePlanOrder(userId, async () => {
-    if (deletedPlanOwners.has(userId)) return EMPTY_WORKSPACE;
+    if (deletedPlanOwners.has(userId) || planRemovals.get(userId)?.active) return EMPTY_WORKSPACE;
     const storageKey = personalStorageKey(userId);
     const previousKey = oldStorageKey(userId, householdId);
     const storedPersonal = await readDevicePlanningValue(deviceStorage, storageKey);
@@ -182,9 +213,14 @@ export async function preparePlanningForFamilyJoin(
   householdId: string,
 ): Promise<() => void> {
   const key = planningKey(userId);
+  const removal = planRemovals.get(userId);
   const workspace = queryClient.getQueryData<PlanningWorkspace>(key)
     ?? await loadWorkspace(userId, householdId);
-  return () => queryClient.setQueryData(key, workspace);
+  return () => {
+    if (!deletedPlanOwners.has(userId) && removal === planRemovals.get(userId) && !removal?.active) {
+      queryClient.setQueryData(key, workspace);
+    }
+  };
 }
 
 /**
@@ -224,14 +260,17 @@ export function usePlanningWorkspace({ reviewContributions = false } = {}) {
   });
 
   const queryClient = useQueryClient();
+  const planRemoval = userId ? planRemovals.get(userId) : undefined;
+  type UpdateWorkspace = (previous: PlanningWorkspace) => PlanningWorkspace;
   const change = useMutation({
     meta: { shareChanges: false },
     scope: { id: storageKey ?? 'unscoped-plans' },
-    mutationFn: async (update: (previous: PlanningWorkspace) => PlanningWorkspace) => {
+    mutationFn: async ({ update, removal }: { update: UpdateWorkspace; removal: typeof planRemoval }) => {
       if (!userId || !householdId || !storageKey) throw new Error('Your workspace is still loading.');
       const apply = async () => {
         requireCalendar();
         if (deletedPlanOwners.has(userId)) throw new Error('This account was deleted.');
+        if (removal !== planRemovals.get(userId) || removal?.active) throw new Error(PLAN_REMOVAL_ERROR);
         const previous = queryClient.getQueryData<PlanningWorkspace>(key) ?? EMPTY_WORKSPACE;
         const next = update(previous);
         if (Platform.OS !== 'web') {
@@ -372,7 +411,8 @@ export function usePlanningWorkspace({ reviewContributions = false } = {}) {
     retry: () => profile.isError ? profile.refetch() : workspace.refetch(),
     todayTimezone: profile.data?.timezone ?? 'UTC',
     canRemember: Platform.OS !== 'web',
-    update: change.mutateAsync,
+    update: (update: UpdateWorkspace) => planRemoval?.active ? Promise.reject(new Error(PLAN_REMOVAL_ERROR))
+      : change.mutateAsync({ update, removal: planRemoval }),
     isSaving: change.isPending,
     saveError: change.error,
   };

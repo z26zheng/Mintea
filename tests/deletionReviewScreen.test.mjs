@@ -40,6 +40,7 @@ function deletionScreen({ resume, initial = preview, platform = 'web', profile =
   const requests = [];
   const finishes = [];
   const cleanupMarkers = [];
+  const deviceRemovals = [];
   const destinations = [];
   const routeOpeners = [];
   const replies = [];
@@ -55,6 +56,7 @@ function deletionScreen({ resume, initial = preview, platform = 'web', profile =
   let profileReply = () => ({ data: profile, error: null });
   let cleanupMarkerReply = () => Promise.resolve();
   let rememberedCleanup = () => undefined;
+  let beforeDeleteCleanup = (verify) => verify();
   let refresh;
   let read;
   let mutation;
@@ -68,7 +70,7 @@ function deletionScreen({ resume, initial = preview, platform = 'web', profile =
     const state = slots;
     const index = cursor++;
     if (!(index in state)) state[index] = typeof initial === 'function' ? initial() : initial;
-    return [state[index], (value) => { state[index] = value; }];
+    return [state[index], (value) => { state[index] = typeof value === 'function' ? value(state[index]) : value; }];
   };
   const react = {
     useState,
@@ -139,6 +141,13 @@ function deletionScreen({ resume, initial = preview, platform = 'web', profile =
     } },
     '../../lib/useDismiss': { useDismiss: () => () => {} },
     '../../lib/usePlanningWorkspace': {
+      beginDevicePlanRemoval: (_cache, user, household, verify) => {
+        deviceRemovals.push(['begin', user, household]);
+        return {
+          cleared: Promise.resolve().then(() => beforeDeleteCleanup(verify)),
+          release: (confirmed) => deviceRemovals.push(['release', confirmed]),
+        };
+      },
       readDevicePlanCleanup: async (user) => {
         cleanupMarkerReads.push(user);
         return rememberedCleanup();
@@ -157,14 +166,17 @@ function deletionScreen({ resume, initial = preview, platform = 'web', profile =
     cursor = 0;
     const root = Route();
     if (!root) return render();
-    const child = root.props.children;
-    if (key !== child.key) {
-      key = child.key;
-      inner = [];
+    let tree = root;
+    if (root.type === 'RequireAuth') {
+      const child = root.props.children;
+      if (key !== child.key) {
+        key = child.key;
+        inner = [];
+      }
+      slots = inner;
+      cursor = 0;
+      tree = child.type(child.props);
     }
-    slots = inner;
-    cursor = 0;
-    const tree = child.type(child.props);
     const result = [];
     function visit(item) {
       if (Array.isArray(item)) return item.forEach(visit);
@@ -177,13 +189,14 @@ function deletionScreen({ resume, initial = preview, platform = 'web', profile =
       (typeof match === 'function' ? match(item.props) : !match || item.props.label === match))?.props;
   }
   return {
-    cache, requests, finishes, replies, destinations, routeOpeners, profileReads, cleanupMarkers, cleanupMarkerReads,
+    cache, requests, finishes, replies, destinations, routeOpeners, profileReads, cleanupMarkers, cleanupMarkerReads, deviceRemovals,
     render, setPreview(next) { currentPreview = next; },
     setFocused(next) { focused = next; },
     setDeleteReply(next) { deleteReply = next; },
     setProfileReply(next) { profileReply = next; },
     setCleanupMarkerReply(next) { cleanupMarkerReply = next; },
     setRememberedCleanup(next) { rememberedCleanup = next; },
+    setBeforeDeleteCleanup(next) { beforeDeleteCleanup = next; },
     read: () => read,
     refresh: () => refresh(),
     mutation: () => mutation,
@@ -652,6 +665,137 @@ test('sign-out before the deletion response still clears the deleted reader’s 
   reply.resolve({ deleted: true });
   await screen.mutation();
   assert.deepEqual(screen.finishes, [['plans', 'reader']]);
+});
+
+const beforeDelete = 'Remove device copies and delete account';
+const planHousehold = 'eb33e23b-7ce4-4890-91fb-9510988f9551';
+
+async function nativePlanReview() {
+  const screen = deletionScreen({ platform: 'ios', profile: { id: 'reader', household_id: planHousehold } });
+  screen.render();
+  await screen.read();
+  screen.confirm();
+  return screen;
+}
+
+test('consented device removal finishes before dispatch and remains visible after a lost reply and sign-out', async () => {
+  const screen = await nativePlanReview();
+  assert.ok(screen.render()('Text', ({ children }) => String(children).includes('even if account deletion fails')));
+  const started = Promise.withResolvers();
+  const cleared = Promise.withResolvers();
+  screen.setBeforeDeleteCleanup(async (verify) => {
+    await verify();
+    started.resolve();
+    await cleared.promise;
+  });
+  screen.setDeleteReply(() => {
+    screen.publishSignOut();
+    throw new Error('Response lost after deletion committed');
+  });
+  screen.render()('Button', beforeDelete).onPress();
+  await started.promise;
+  assert.deepEqual(screen.writes, []);
+  cleared.resolve();
+  await screen.mutation();
+  assert.equal(screen.writes.length, 1);
+  assert.deepEqual(screen.cleanupMarkers, []);
+  assert.deepEqual(screen.deviceRemovals, [['begin', 'reader', planHousehold], ['release', false]]);
+  assert.equal(screen.render()('ModalHeader').title, 'Account deletion unconfirmed');
+  assert.ok(screen.render()('Text', ({ children }) => String(children).includes('were removed from this device')));
+  screen.render()('Button', 'Get help with deletion').onPress();
+  assert.deepEqual(screen.destinations, ['/delete-account']);
+});
+
+test('a failed device removal requires fresh consent to retry or continue', async () => {
+  const screen = await nativePlanReview();
+  screen.setBeforeDeleteCleanup(async (verify) => {
+    await verify();
+    throw new Error('SecureStore is locked');
+  });
+  const stale = screen.render()('Button', beforeDelete);
+  stale.onPress();
+  await screen.mutation();
+  assert.deepEqual(screen.writes, []);
+  assert.match(screen.render()('ErrorNotice').message, /Saved copies may remain/);
+  assert.equal(screen.render()('Button', 'Delete without verifying device cleanup').disabled, true);
+  stale.onPress();
+  await screen.mutation();
+  assert.equal(screen.deviceRemovals.length, 2);
+  screen.confirm();
+  screen.render()('Button', 'Delete without verifying device cleanup').onPress();
+  await screen.mutation();
+  assert.equal(screen.writes.length, 1);
+  assert.deepEqual(screen.deviceRemovals, [['begin', 'reader', planHousehold], ['release', false]]);
+});
+
+test('replacing the login before queued removal prevents cleanup and account deletion', async () => {
+  const screen = await nativePlanReview();
+  const waiting = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  let removed = false;
+  screen.setBeforeDeleteCleanup(async (verify) => {
+    waiting.resolve();
+    await release.promise;
+    await verify();
+    removed = true;
+  });
+  screen.render()('Button', beforeDelete).onPress();
+  await waiting.promise;
+  screen.replaceStorage();
+  screen.publishReplacement();
+  release.resolve();
+  await screen.mutation();
+  assert.equal(removed, false);
+  assert.deepEqual(screen.writes, []);
+  assert.equal(screen.render()('Field').value, '');
+});
+
+test('a server rejection after device removal leaves the local result visible to the original login', async () => {
+  const screen = await nativePlanReview();
+  screen.setDeleteReply(() => { throw new Error('The server rejected this deletion.'); });
+  screen.render()('Button', beforeDelete).onPress();
+  await screen.mutation();
+  await screen.read();
+  assert.equal(screen.writes.length, 1);
+  assert.ok(screen.render()('Text', ({ children }) => String(children).includes('were removed from this device')));
+  assert.match(screen.render()('ErrorNotice').message, /server rejected/);
+  assert.equal(screen.render()('Field').value, '');
+  screen.replaceStorage();
+  screen.publishReplacement();
+  assert.equal(screen.render()('Text', ({ children }) => String(children).includes('were removed from this device')), undefined);
+});
+
+test('a stalled deletion reply reports the local result and keeps account deletion unconfirmed', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const screen = await nativePlanReview();
+  const sent = Promise.withResolvers();
+  const reply = Promise.withResolvers();
+  screen.setDeleteReply(() => {
+    sent.resolve();
+    return reply.promise;
+  });
+  screen.render()('Button', beforeDelete).onPress();
+  await sent.promise;
+  screen.publishSignOut();
+  assert.equal(screen.render()('ModalHeader').title, 'Checking account deletion…');
+  t.mock.timers.tick(60_000);
+  await screen.mutation();
+  assert.equal(screen.render()('ModalHeader').title, 'Account deletion unconfirmed');
+  assert.deepEqual(screen.deviceRemovals, [['begin', 'reader', planHousehold], ['release', false]]);
+  reply.resolve({ deleted: true });
+  await new Promise(setImmediate);
+  assert.equal(screen.render()('ModalHeader').title, 'Account deletion unconfirmed');
+});
+
+test('server confirmation after pre-cleanup finishes without repeating storage removal', async () => {
+  const screen = await nativePlanReview();
+  screen.render()('Button', beforeDelete).onPress();
+  await screen.mutation();
+  assert.deepEqual(screen.deviceRemovals, [['begin', 'reader', planHousehold], ['release', true]]);
+  assert.deepEqual(screen.cleanupMarkers, []);
+  assert.deepEqual(screen.finishes, [
+    'sign-out', ['replace', { pathname: '/(auth)/sign-in', params: { status: 'signed-out' } }],
+  ]);
 });
 
 test('offline confirmation settles without queuing a request and requires retyping after reconnect', async () => {

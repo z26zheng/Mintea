@@ -57,7 +57,7 @@ const hook = registerHooks({ resolve(specifier, context, nextResolve) {
   return nextResolve(context.parentURL === moduleUrl && specifier === '@mintea/core' ? helpers : specifier, context);
 } });
 const { readDevicePlanningValue, removeDevicePlanningValue, writeDevicePlanningValue } = await import(moduleUrl);
-const { preparePlanningForFamilyJoin, rememberDevicePlanCleanup, removeDevicePlans, usePlanningWorkspace } = await import(workspaceUrl);
+const { beginDevicePlanRemoval, preparePlanningForFamilyJoin, rememberDevicePlanCleanup, removeDevicePlans, usePlanningWorkspace } = await import(workspaceUrl);
 hook.deregister();
 delete globalThis.minteaPlanDevice;
 
@@ -674,4 +674,87 @@ test('account cleanup cannot finish ahead of an interrupted remembered plan save
   releaseWrite.resolve();
   await Promise.all([saving, deleting, rejected]);
   assert.deepEqual([...store.data.keys()], ['mintea.plans.v2.next-reader']);
+});
+
+test('consented removal drains a prior write, sweeps known copies and rejects stale saves', async () => {
+  const store = memory();
+  const user = 'deleting-with-device-consent';
+  const household = 'eb33e23b-7ce4-4890-91fb-9510988f9551';
+  const prior = 'f7778205-f00e-4750-9abe-851b70ffa7f0';
+  const personal = 'mintea.plans.v2.' + user;
+  const otherUser = 'mintea.plans.v2.someone-else';
+  store.data.set('mintea.plans.v1.' + user + '.' + household, 'current legacy plan');
+  store.data.set('mintea.plans.v1.' + user + '.' + prior, 'prior legacy plan');
+  store.data.set('mintea.plans.cleanup.' + user, prior);
+  store.data.set(otherUser, 'other plan');
+  await writeDevicePlanningValue(store, personal, fixture('a'));
+  const started = Promise.withResolvers();
+  const completeSave = Promise.withResolvers();
+  const client = new QueryClient();
+  native.client = client;
+  native.platform = 'android';
+  native.profile = { id: user, household_id: household };
+  native.storage = { ...store, async write(key, value) {
+    if (key === personal) {
+      started.resolve();
+      await completeSave.promise;
+    }
+    await store.write(key, value);
+  } };
+  const save = (state) => ({ ...state, remember: true });
+  const key = ['personal-plans', user];
+  const oldWorkspace = usePlanningWorkspace();
+  const inProgress = oldWorkspace.update(save);
+  await started.promise;
+  const removal = beginDevicePlanRemoval(client, user, household, async () => {});
+  const duringRemoval = usePlanningWorkspace();
+  const outdated = assert.rejects(oldWorkspace.update(save), /Device plan saving changed/);
+  await assert.rejects(duringRemoval.update(save), /Device plan saving changed/);
+  completeSave.resolve();
+  await Promise.all([inProgress, removal.cleared, outdated]);
+  assert.deepEqual([...store.data], [[otherUser, 'other plan']]);
+  assert.equal(client.getQueryData(key).remember, false);
+  await assert.rejects(usePlanningWorkspace().update(save), /Device plan saving changed/);
+
+  removal.release(false);
+  await assert.rejects(oldWorkspace.update(save), /Device plan saving changed/);
+  await usePlanningWorkspace().update(save);
+  assert.equal(client.getQueryData(key).remember, true);
+  assert.ok(store.data.has(personal));
+  client.clear();
+});
+
+test('a timed-out native removal settles before a later save can reuse the same keys', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const store = memory();
+  const user = 'late-native-plan-removal';
+  const household = 'eb33e23b-7ce4-4890-91fb-9510988f9551';
+  const personal = 'mintea.plans.v2.' + user;
+  const started = Promise.withResolvers();
+  const finishDelete = Promise.withResolvers();
+  const client = new QueryClient();
+  native.client = client;
+  native.profile = { id: user, household_id: household };
+  native.platform = 'ios';
+  native.storage = { ...store, async remove(key) {
+    if (key === personal) {
+      started.resolve();
+      await finishDelete.promise;
+    }
+    await store.remove(key);
+  } };
+  store.data.set(personal, 'prior copy');
+
+  const removal = beginDevicePlanRemoval(client, user, household, async () => {});
+  const timedOut = assert.rejects(removal.cleared, /Saved plan cleanup could not be confirmed/);
+  await started.promise;
+  t.mock.timers.tick(10_000);
+  await timedOut;
+  removal.release(false);
+  const saving = usePlanningWorkspace().update((previous) => ({ ...previous, remember: true }));
+  assert.equal(store.data.get(personal), 'prior copy');
+  finishDelete.resolve();
+  await saving;
+  assert.equal(JSON.parse(store.data.get(personal)).remember, true);
+  client.clear();
 });
