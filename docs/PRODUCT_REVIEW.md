@@ -15,11 +15,25 @@ development environment. Hosted release checks remain separate.
 
 ### Current release candidate
 
+The development build passed 30 PostgreSQL and PostgREST ledger checks and
+six account-deletion checks at contract `20261226062000`. A concierge
+request that waited for provider approval to expire left no case behind.
+A settled test transfer kept its return check when the owner tried to
+remove the goal. The owner could remove it after the last check. The
+[release instructions](RELEASE.md#verify-the-published-web-revision)
+now include a check for mismatched web deployments on the two public hosts.
+
+On desktop in Chrome, returning the fictional $86.42 Cove Market purchase
+to Uncategorized restored June budget room from $781.90 to $868.32.
+Maple Coffee stayed in Shopping, cash flow stayed at $3,732.90 and net
+worth stayed at $76,502.68. The same restore worked at 320, 390 and 667
+pixels. The narrow display also exposed uneven category rows.
+
 An encrypted restore rehearsal on PostgreSQL 17.12 rejected a modified
 archive and recovered the 22-version fictional Family database in a new
 database on the same isolated cluster. With the fixture’s roles already
 present, the restored database preserved shared and private access, then
-passed the upgrade to 262 migration records. The test discarded the archive
+passed the upgrade to 264 migration records. The test discarded the archive
 and encryption key. [Rehearsal instructions](RELEASE.md#family-preview-history)
 
 On December 26 the populated upgrade at `663448b1` applied 257 migrations
