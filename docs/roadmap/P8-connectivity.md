@@ -415,8 +415,13 @@ open preview and clears with it.
 Mintea waits up to 15 seconds for each connection request. Use **Check
 connection** after an interrupted setup or an uncertain Forget result. If
 setup is still pending, wait a minute and check again. If setup remains
-unconfirmed, revoke the prior authorization in SimpleFIN before creating a
-new token. After an interrupted preview, check the connection for the remaining
+unconfirmed, check access in SimpleFIN and revoke any authorization from
+that attempt. Another status check cannot settle an expired request.
+On builds that support setup, confirm that you checked the provider before
+entering a new one-time token. The default mobile builds show the recovery
+instructions and keep file import available.
+
+After an interrupted preview, check the connection for the remaining
 wait. Leaving Import, switching browser windows, hiding the tab, changing
 reader or household, or sending the app to the background clears the preview.
 An account access check that covers the review also clears it. If you already

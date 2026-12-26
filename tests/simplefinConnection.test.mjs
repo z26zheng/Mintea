@@ -144,7 +144,7 @@ function harness(invoke, acceptsChoice = () => true) {
       useRef: (value) => useState(() => ({ current: value }))[0],
     },
     'react-native': {
-      Platform: { get OS() { return ui.platform; } }, Text: 'Text', View: 'View', AppState: {
+      Platform: { get OS() { return ui.platform; } }, Text: 'Text', View: 'View', Pressable: 'Pressable', AppState: {
         currentState: 'active', addEventListener: (_event, change) => {
           callbacks.appState = change;
           return { remove: () => { if (callbacks.appState === change) delete callbacks.appState; } };
@@ -168,8 +168,9 @@ function harness(invoke, acceptsChoice = () => true) {
     }) },
     '../lib/simplefin': adapter,
     '../lib/requestDeadline': { withQueryDeadline },
+    '../lib/theme': { useTheme: () => ({ colors: {} }) },
     './PublicResources': { PublicResourceLink: 'Link' },
-    './ui': { Button: 'Button', ErrorNotice: 'Notice', Field: 'Field' },
+    './ui': { Button: 'Button', DecorativeIcon: 'Icon', ErrorNotice: 'Notice', Field: 'Field' },
   };
   const source = readFileSync(new URL('../apps/mintea/components/SimplefinConnection.tsx', import.meta.url), 'utf8');
   const { outputText } = ts.transpileModule(source, { compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS } });
@@ -185,6 +186,7 @@ function harness(invoke, acceptsChoice = () => true) {
     ui.text = [];
     ui.links = [];
     ui.field = undefined;
+    ui.checkbox = undefined;
     function visit(node) {
       if (node == null || typeof node === 'boolean') return;
       if (Array.isArray(node)) return node.forEach(visit);
@@ -203,6 +205,7 @@ function harness(invoke, acceptsChoice = () => true) {
         ui.accessibleButtons.set(node.props.accessibilityLabel ?? node.props.label, node.props);
       }
       if (node.type === 'Field') ui.field = node.props;
+      if (node.type === 'Pressable' && node.props.accessibilityRole === 'checkbox') ui.checkbox = node.props;
       if (node.type === 'Link') ui.links.push(node.props.href);
       if (node.type === 'Notice') {
         ui.text.push(node.props.message);
@@ -319,18 +322,29 @@ test('boolean true opens the native flow and web stays subject to the service re
   }
 });
 
-test('a native status check leaves an unresolved setup distinct from a missing connection', async () => {
-  for (const claimState of ['pending', 'unconfirmed']) {
-    const app = harness(async () => ok({ ...status, connectionId: null, claimState }));
-    Object.assign(app.ui, { platform: 'android', nativeSimplefin: false });
+test('management-only builds direct unconfirmed setup to provider revocation', async () => {
+  for (const platform of ['ios', 'android']) {
+    const actions = [];
+    const app = harness(async (_name, { body }) => {
+      actions.push(body.action);
+      return ok({ ...status, connectionId: null, claimState: actions.length === 1 ? 'pending' : 'unconfirmed' });
+    });
+    Object.assign(app.ui, { platform, nativeSimplefin: false });
     app.render();
     app.press('Manage SimpleFIN connection');
     app.render();
     await app.settle();
-    assert.match(app.ui.text.join(' '), /Check the connection again/);
+    assert.match(app.ui.text.join(' '), /Wait a minute, then check the connection/);
+    app.press('Check connection');
+    await app.settle();
+    assert.deepEqual(actions, ['status', 'status']);
+    assert.match(app.ui.text.join(' '), /Sign in to SimpleFIN Bridge and revoke any Mintea access/);
     assert.doesNotMatch(app.ui.text.join(' '), /saved SimpleFIN connection/);
-    assert.equal(app.ui.buttons.has('Check connection'), true);
+    assert.equal(app.ui.buttons.has('Check connection'), false);
     assert.equal(app.ui.buttons.has('Forget SimpleFIN connection'), false);
+    assert.equal(app.ui.field, undefined);
+    assert.equal(app.ui.checkbox, undefined);
+    assert.deepEqual(app.ui.links, []);
   }
 });
 
@@ -941,12 +955,14 @@ test('tokens are cleared immediately and a lost claim reply only offers an expli
   assert.deepEqual(requests, ['status', 'claim', 'status']);
 });
 
-test('a provisional setup never accepts a second token until status resolves the original attempt', async () => {
+test('an unresolved setup requires a fresh revocation acknowledgment before a replacement claim', async () => {
   const attempts = [];
   const app = harness(async (_name, { body }) => {
     attempts.push(body.action);
+    if (body.action === 'claim') return ok(status);
     return ok({ ...status, connectionId: null, claimState: attempts.length === 1 ? 'pending' : 'unconfirmed' });
   });
+  app.ui.platform = 'web';
   app.render();
   app.press('Open SimpleFIN');
   app.render();
@@ -957,8 +973,31 @@ test('a provisional setup never accepts a second token until status resolves the
   app.press('Check connection');
   await app.settle();
   assert.deepEqual(attempts, ['status', 'status']);
-  assert.match(app.ui.text.join(' '), /Revoke the previous authorization/);
+  assert.match(app.ui.text.join(' '), /revoke any Mintea access/);
+  assert.deepEqual(app.ui.links, ['https://bridge.simplefin.org/']);
+  assert.equal(app.ui.field, undefined);
+  assert.equal(app.ui.checkbox.accessibilityState.checked, false);
+  app.ui.checkbox.onPress();
+  app.render();
+  assert.equal(app.ui.checkbox.accessibilityState.checked, true);
+  app.ui.field.onChangeText('discarded-token');
+  app.render();
+  const oldSubmit = app.ui.buttons.get('Connect SimpleFIN').onPress;
+  app.ui.checkbox.onPress();
+  app.render();
+  oldSubmit();
+  assert.equal(app.ui.field, undefined);
+  assert.deepEqual(attempts, ['status', 'status']);
+  app.ui.checkbox.onPress();
+  app.render();
   assert.equal(app.ui.field.value, '');
+  oldSubmit();
+  assert.deepEqual(attempts, ['status', 'status']);
+  app.ui.field.onChangeText('replacement-token');
+  app.render();
+  app.press('Connect SimpleFIN');
+  await app.settle();
+  assert.deepEqual(attempts, ['status', 'status', 'claim']);
 });
 
 test('a backgrounded preview aborts and its late reply never reaches a reopened or switched session', async () => {

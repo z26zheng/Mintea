@@ -2,18 +2,19 @@ import { useQuery } from '@tanstack/react-query';
 import Constants from 'expo-constants';
 import { useIsFocused, useNavigation } from 'expo-router';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
-import { AppState, Platform, Text, View } from 'react-native';
+import { AppState, Platform, Pressable, Text, View } from 'react-native';
 import { CSV_IMPORT_ROW_LIMIT, formatExactMoney, formatFullDate, profileQuery, type MinteaClient } from '@mintea/core';
 
 import { useAuth } from '../lib/auth';
 import { useInlineFocus } from '../lib/useInlineFocus';
 import { withQueryDeadline } from '../lib/requestDeadline';
+import { useTheme } from '../lib/theme';
 import {
   allowsSimplefinActivity, requestSimplefin, SimplefinClientError, simplefinWarningCopy, startsSimplefinActivity,
   type SimplefinAction, type SimplefinPreviewAccount, type SimplefinResult, type SimplefinScope, type SimplefinSnapshot,
 } from '../lib/simplefin';
 import { PublicResourceLink } from './PublicResources';
-import { Button, ErrorNotice, Field } from './ui';
+import { Button, DecorativeIcon, ErrorNotice, Field } from './ui';
 
 type SimplefinConnectionProps = {
   disabled: boolean;
@@ -204,7 +205,9 @@ function ConnectionPanel({ client, scope, signal, isCurrent, disabled, onBusyCha
   signal: AbortSignal;
   isCurrent: () => boolean;
 }) {
+  const { colors } = useTheme();
   const [result, setResult] = useState<SimplefinResult | null>(null);
+  const [revocationConfirmedFor, setRevocationConfirmedFor] = useState<SimplefinResult | null>(null);
   const [token, setToken] = useState('');
   const [notice, setNotice] = useState<{ message: string; error?: boolean; action?: SimplefinAction['action'] } | null>(null);
   const [forgetReview, setForgetReview] = useState<ForgetReview | null>(null);
@@ -215,8 +218,8 @@ function ConnectionPanel({ client, scope, signal, isCurrent, disabled, onBusyCha
   const previewOpeners = useRef(new WeakMap<SimplefinPreviewAccount, View>());
   const activeActivity = useRef<AbortController | null>(null);
   const activeForget = useRef<ForgetReview | null>(null);
-  const current = useRef({ isCurrent, disabled, onBusyChange, result, destinations });
-  current.current = { isCurrent, disabled, onBusyChange, result, destinations };
+  const current = useRef({ isCurrent, disabled, onBusyChange, result, destinations, revocationConfirmedFor, token });
+  current.current = { isCurrent, disabled, onBusyChange, result, destinations, revocationConfirmedFor, token };
   const destinationCurrencies = destinations.state === 'ready' ? destinations.currencies : [];
   const hasDestination = destinationCurrencies.length > 0;
   const activityAllowed = canStartActivity();
@@ -229,6 +232,7 @@ function ConnectionPanel({ client, scope, signal, isCurrent, disabled, onBusyCha
     if (activityAllowed && hasDestination) return;
     setToken('');
     if (!activityAllowed) {
+      setRevocationConfirmedFor(null);
       activeActivity.current?.abort();
       setNotice((previous) => previous?.action && startsSimplefinActivity(previous.action) ? null : previous);
     }
@@ -260,7 +264,9 @@ function ConnectionPanel({ client, scope, signal, isCurrent, disabled, onBusyCha
     if (request.action !== 'forget' && activeForget.current) return;
     if (startsActivity &&
         (!verified?.enabled || latestDestinations.state !== 'ready' || !latestDestinations.currencies.length)) return;
-    if (request.action === 'claim' && (verified?.connectionId || verified?.claimState === 'pending')) return;
+    if (request.action === 'claim' && (verified !== result || request.setupToken !== current.current.token ||
+        verified?.connectionId || verified?.claimState === 'pending' ||
+        (verified?.claimState === 'unconfirmed' && current.current.revocationConfirmedFor !== verified))) return;
     if (request.action === 'read' && verified?.refreshAfter && Date.parse(verified.refreshAfter) > Date.now()) return;
     const controller = startsActivity ? new AbortController() : null;
     const abort = () => controller?.abort();
@@ -273,7 +279,7 @@ function ConnectionPanel({ client, scope, signal, isCurrent, disabled, onBusyCha
     current.current.onBusyChange?.(true);
     setNotice(null);
     if (request.action === 'claim') setToken('');
-    if (request.action !== 'status') setResult((previous) => previous && { ...previous, snapshot: null });
+    if (request.action !== 'status') setResult((previous) => previous?.snapshot ? { ...previous, snapshot: null } : previous);
     showForgetReview(null);
     try {
       const answer = await withQueryDeadline(controller?.signal ?? signal,
@@ -340,6 +346,10 @@ function ConnectionPanel({ client, scope, signal, isCurrent, disabled, onBusyCha
 
   const stopped = disabled || busy !== null;
   const connectionId = result?.connectionId;
+  const pendingClaim = result?.claimState === 'pending';
+  const unconfirmedClaim = result?.claimState === 'unconfirmed';
+  const revocationConfirmed = unconfirmedClaim && revocationConfirmedFor === result;
+  const showSetup = activityAllowed && result?.enabled && hasDestination && !connectionId && !pendingClaim;
   const snapshot = activityAllowed && hasDestination ? result?.snapshot : null;
   const showMissingDestinationHelp = Boolean(onAddDestination && snapshot?.accounts.some((account) =>
     account.transactions.length > 0 && account.transactions.length <= CSV_IMPORT_ROW_LIMIT &&
@@ -351,12 +361,12 @@ function ConnectionPanel({ client, scope, signal, isCurrent, disabled, onBusyCha
     <View className="gap-3">
       {visibleNotice ? visibleNotice.error ? <ErrorNotice message={visibleNotice.message} /> :
         <Text accessibilityLiveRegion="polite" className={detail}>{visibleNotice.message}</Text> : null}
-      {result?.claimState ? <Text accessibilityLiveRegion="polite" className={detail}>
-        {!activityAllowed ? 'Check the connection again to verify your earlier request.' : result.claimState === 'pending'
-          ? 'Setup may still be finishing. Wait a minute, then check the connection. Don’t submit the token again.'
-          : 'Mintea couldn’t confirm setup. Revoke the previous authorization in SimpleFIN before creating a new token.'}
+      {pendingClaim || unconfirmedClaim ? <Text accessibilityLiveRegion="polite" className={detail}>
+        {pendingClaim ? 'Setup may still be finishing. Wait a minute, then check the connection. Don’t submit the token again.'
+          : 'Mintea couldn’t confirm setup. Sign in to SimpleFIN Bridge and revoke any Mintea access from this attempt.'}
       </Text> : null}
-      {!result || result.claimState === 'pending' || (!activityAllowed && result.claimState) ? <Button label="Check connection" variant="secondary" onPress={() => void run({ action: 'status' })}
+      {unconfirmedClaim && Platform.OS === 'web' ? <PublicResourceLink href={bridge} label="Manage access in SimpleFIN" /> : null}
+      {!result || pendingClaim ? <Button label="Check connection" variant="secondary" onPress={() => void run({ action: 'status' })}
         disabled={stopped} loading={busy === 'status'} /> : null}
       {result && !result.enabled ? <Text className={detail}>SimpleFIN is currently unavailable in this workspace.</Text> : null}
       {result && !activityAllowed && !result.claimState && !visibleNotice && !busy ? (
@@ -384,11 +394,25 @@ function ConnectionPanel({ client, scope, signal, isCurrent, disabled, onBusyCha
                 current.current.result.claimState !== 'pending') onAddDestination(addDestination.current);
           }} /> : null}
       </View> : null}
-      {activityAllowed && result?.enabled && hasDestination && !connectionId && result.claimState !== 'pending' ? <>
-        {Platform.OS === 'web' ? <PublicResourceLink href={bridge} label="Manage an existing SimpleFIN account" /> : null}
+      {showSetup && unconfirmedClaim ? <Pressable accessibilityRole="checkbox" aria-checked={revocationConfirmed}
+        accessibilityState={{ checked: revocationConfirmed, disabled: stopped }} disabled={stopped}
+        className="min-h-11 flex-row items-center gap-2 rounded-xl border border-ink-200 px-3 py-2 focus-visible:ring-2 focus-visible:ring-mint-500 dark:border-ink-700"
+        onPress={() => {
+          if (!canAct() || !canStartCurrentActivity() || result !== current.current.result) return;
+          setRevocationConfirmedFor(revocationConfirmed ? null : result);
+          setToken('');
+        }}>
+        <DecorativeIcon name={revocationConfirmed ? 'checkbox' : 'square-outline'} size={21} color={revocationConfirmed ? colors.accent : colors.textMuted} />
+        <Text className={`${detail} flex-1`}>I checked SimpleFIN and revoked any Mintea access from this attempt.</Text>
+      </Pressable> : null}
+      {showSetup && (!unconfirmedClaim || revocationConfirmed) ? <>
+        {!unconfirmedClaim && Platform.OS === 'web' ? <PublicResourceLink href={bridge} label="Manage an existing SimpleFIN account" /> : null}
+        {unconfirmedClaim ? <Text className={detail}>Create a new one-time setup token in SimpleFIN for this connection.</Text> : null}
         <Text className={detail}>Mintea saves encrypted read-only access until you disconnect. Only you can request a preview. No transfers or automatic imports.</Text>
         <Field label="One-time SimpleFIN setup token" value={token} onChangeText={(value) => {
-          if (canStartCurrentActivity() && canAct()) setToken(value);
+          const latest = current.current;
+          if (canStartCurrentActivity() && canAct() && latest.result === result &&
+              (!unconfirmedClaim || latest.revocationConfirmedFor === result)) setToken(value);
         }} secureTextEntry
           autoComplete="off" textContentType="none" autoCapitalize="none" autoCorrect={false}
           maxLength={2048} editable={!stopped} />
