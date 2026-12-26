@@ -284,16 +284,32 @@ begin
     end if;
     if exists (
       select 1 from public.transactions entry join public.accounts account on account.id = entry.account_id
+      cross join lateral (
+        select public.normalize_transaction_match(mintea_bank_pilot.mask_description(
+          coalesce(nullif(btrim(entry.original_description), ''), entry.description))) = posting.description_key as same_payee
+      ) evidence
       where entry.household_id = source.household_id and account.household_id = source.household_id and account.owner_user_id = source.owner_id
         and account.type in ('depository', 'credit') and account.currency::text = source.currency
         and account.deleted_at is null and account.merged_into_account_id is null and account.merged_at is null
-        and entry.date between posting.date - 1 and posting.date + 1
-        and entry.amount_cents = posting.cents and entry.currency::text = source.currency
-        and entry.deleted_at is null and entry.parent_id is null
-        -- A matching pending row can settle after this feed's posted copy arrives.
-        and (entry.date = posting.date or (posting.description_key ~ '[[:alpha:]]'
-          and public.normalize_transaction_match(mintea_bank_pilot.mask_description(
-            coalesce(nullif(btrim(entry.original_description), ''), entry.description))) = posting.description_key))
+        and entry.currency::text = source.currency and entry.parent_id is null
+        -- Plaid can remove a hold in an earlier delta than the settlement.
+        -- A reader deletion has no matching provider removal timestamp.
+        and (entry.deleted_at is null or (entry.is_pending and entry.plaid_transaction_id is not null
+          and entry.deleted_at = entry.plaid_pending_removed_at
+          and entry.plaid_pending_removed_at + interval '168 hours' > statement_timestamp()))
+        and (
+          (not entry.is_pending and entry.amount_cents = posting.cents
+            and entry.date between posting.date - 1 and posting.date + 1
+            and (entry.date = posting.date or (posting.description_key ~ '[[:alpha:]]' and evidence.same_payee)))
+          or (entry.is_pending and (
+            -- A tip can change the amount on the purchase or authorization day.
+            (posting.date in (entry.date, entry.authorized_date)
+              and (entry.amount_cents = posting.cents or (sign(entry.amount_cents) = sign(posting.cents) and evidence.same_payee)))
+            or (entry.amount_cents = posting.cents and evidence.same_payee
+              and (entry.date between posting.date - 7 and posting.date + 7
+                or entry.authorized_date between posting.date - 7 and posting.date + 7))
+          ))
+        )
         and not exists (select 1 from mintea_bank_pilot.postings saved where saved.connection_id = source.id and saved.transaction_id = entry.id)
     ) then raise exception 'A fixture posting may already be in the ledger.' using errcode = '40001'; end if;
     new_ids := array_append(new_ids, posting.id);
