@@ -3,7 +3,9 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
-import { checkHostedBackend, recoveryCatalogSql, storageInventorySql } from '../scripts/check-hosted-backend.mjs';
+import {
+  checkHostedBackend, cronInventorySql, recoveryCatalogSql, storageInventorySql, writerCatalogSql, writerLockInventorySql,
+} from '../scripts/check-hosted-backend.mjs';
 import { deployBackend } from '../scripts/deploy-backend.mjs';
 import { canonicalVersions, checkMigrationHistory, historyCatalogSql, legacyBridgeCatalogSql, legacyFiles, pushMigrations } from '../scripts/release/migration-history.mjs';
 import { completed, initial, mixed, preview, reconciled, standard } from './support/hostedHistory.mjs';
@@ -20,9 +22,12 @@ const recoveryCatalog = {
 };
 const emptyStorage = { storage_unfiltered: true, bucket_rows_present: false, object_rows_present: false };
 const bucketOnly = { ...emptyStorage, bucket_rows_present: true };
+const writerCatalog = { in_recovery: false, transaction_read_only: false, cron_installed: true, auth_unfiltered: true };
+const writerLocks = { write_or_maintenance_locks: true };
+const visibleCron = { cron_unfiltered: true, active_jobs_visible: true };
 
 test('the owner can inspect a migration plan without holding writes, changing revisions or deploying', async () => {
-  const output = [], calls = [];
+  const output = [], calls = [], timeouts = [];
   const request = async (url, options) => {
     assert.equal(url, `https://api.supabase.com/v1/projects/${project.projectRef}/database/backups`);
     assert.equal(options.headers.Authorization, 'Bearer ' + token);
@@ -36,20 +41,24 @@ test('the owner can inspect a migration plan without holding writes, changing re
   };
   await checkHostedBackend({
     token, request, log: row => output.push(row),
-    run: args => {
+    run: (args, timeout) => {
       calls.push(args);
+      timeouts.push(timeout);
       if (args.at(-1) === recoveryCatalogSql) return JSON.stringify([{ ...recoveryCatalog, details: 'private' }]);
       if (args.at(-1) === storageInventorySql) {
         return JSON.stringify({ rows: [{ ...bucketOnly, object_rows_present: true, details: 'private' }] });
       }
+      if (args.at(-1) === writerCatalogSql) return JSON.stringify([{ ...writerCatalog, details: 'private' }]);
+      if (args.at(-1) === writerLockInventorySql) return JSON.stringify([{ ...writerLocks, details: 'private' }]);
+      if (args.at(-1) === cronInventorySql) return JSON.stringify({ rows: [{ ...visibleCron, details: 'private' }] });
       return JSON.stringify([args.at(-1) === historyCatalogSql ? standard :
         args.at(-1).includes('json_agg') ? { versions: initial } : state]);
     },
   });
-  assert.equal(calls.length, 7);
+  assert.equal(calls.length, 10);
   assert.deepEqual(calls[0], ['link', '--project-ref', project.projectRef, '--yes']);
   assert.deepEqual(calls[3], ['db', 'push', '--linked', '--dry-run', '--yes']);
-  for (const index of [1, 2, 4, 5, 6]) {
+  for (const index of [1, 2, 4, 5, 6, 7, 8, 9]) {
     assert.deepEqual(calls[index].slice(0, -1), ['db', 'query', '--linked', '--output', 'json', '--agent', 'no']);
     assert.doesNotMatch(calls[index].at(-1), /\b(insert|update|delete|create|drop|alter|grant|revoke|truncate)\b/i);
   }
@@ -62,10 +71,16 @@ test('the owner can inspect a migration plan without holding writes, changing re
   assert.match(storageInventorySql, /exists \(select from storage\.buckets\) as bucket_rows_present/);
   assert.match(storageInventorySql, /exists \(select from storage\.objects\) as object_rows_present/);
   assert.doesNotMatch(storageInventorySql, /count\(|select [*]|select (?:id|name)/i);
+  assert.deepEqual(calls.slice(7).map(args => args.at(-1)), [writerCatalogSql, writerLockInventorySql, cronInventorySql]);
+  assert.deepEqual(timeouts.slice(7), [10_000, 10_000, 10_000]);
+  assert.doesNotMatch(calls.slice(7).map(args => args.at(-1)).join(' '), /\b(pg_stat_activity|command|usename|query|rolname)\b/i);
   assert.match(output.join(' '), /2026-11-01.*initial worker drain/);
   assert.match(output.join(' '), /Storage catalogs contain entries.*backing objects separately/);
   assert.match(output.join(' '), /unfiltered SELECT access.*grants and RLS on the restored database/);
   assert.match(output.join(' '), /has USAGE on the checked source schemas.*has SELECT access to the checked source sequences/);
+  assert.ok(output.includes('Concurrent write or maintenance lock evidence yes'));
+  assert.ok(output.includes('Active entries in the local pg_cron catalog yes'));
+  assert.ok(output.includes('Unfiltered reads of both Auth identity tables yes'));
   assert.doesNotMatch(output.join(' '), /private|test-only|2026-11-11/);
 });
 
@@ -210,7 +225,8 @@ const bridgeReady = {
   migration_permissions: true, archive_permissions: true,
 };
 
-function inventoryFixture({ populated = true, catalog = recoveryCatalog, storage = emptyStorage,
+function inventoryFixture({ populated = true, catalog = recoveryCatalog, storage = emptyStorage, writer = writerCatalog,
+  locks = writerLocks, cron = visibleCron,
   request = async () => new Response(null, { status: 403 }),
 } = {}) {
   const calls = [], output = [];
@@ -228,8 +244,12 @@ function inventoryFixture({ populated = true, catalog = recoveryCatalog, storage
       if (sql === legacyBridgeCatalogSql) return JSON.stringify([bridgeReady]);
       if (sql.includes('json_agg(version')) return JSON.stringify([{ versions: mixed }]);
       if (sql.includes('postgres_17_or_later')) return JSON.stringify([{ ...state, populated }]);
-      if (sql === recoveryCatalogSql || sql === storageInventorySql) {
-        const flags = sql === recoveryCatalogSql ? catalog : storage;
+      const results = new Map([
+        [recoveryCatalogSql, catalog], [storageInventorySql, storage],
+        [writerCatalogSql, writer], [writerLockInventorySql, locks], [cronInventorySql, cron],
+      ]);
+      if (results.has(sql)) {
+        const flags = results.get(sql);
         if (flags instanceof Error) throw flags;
         return typeof flags === 'string' ? flags : JSON.stringify([flags]);
       }
@@ -238,6 +258,53 @@ function inventoryFixture({ populated = true, catalog = recoveryCatalog, storage
   });
   return { check, calls, output };
 }
+
+test('writer preflight distinguishes visible evidence, a filtered negative and an absent local scheduler', async () => {
+  for (const [cron, expected] of [
+    [{ cron_unfiltered: true, active_jobs_visible: false }, 'no'],
+    [{ cron_unfiltered: false, active_jobs_visible: false }, 'unknown'],
+    [{ cron_unfiltered: false, active_jobs_visible: true }, 'yes'],
+  ]) {
+    const { check, output } = inventoryFixture({ cron });
+    await check();
+    assert.ok(output.includes(`Active entries in the local pg_cron catalog ${expected}`));
+  }
+
+  const standby = inventoryFixture({
+    writer: { in_recovery: true, transaction_read_only: true, cron_installed: false, auth_unfiltered: false },
+    locks: { write_or_maintenance_locks: false },
+  });
+  await standby.check();
+  assert.ok(!standby.calls.includes(cronInventorySql));
+  for (const line of [
+    'Connected PostgreSQL server in recovery yes', 'Preflight transaction read-only yes',
+    'Concurrent write or maintenance lock evidence no', 'Local pg_cron extension installed no',
+    'Active entries in the local pg_cron catalog no', 'Unfiltered reads of both Auth identity tables no',
+    'Writer inventory is a point-in-time observation. Verify a continuous writer pause separately.',
+  ]) assert.ok(standby.output.includes(line), line);
+});
+
+test('optional writer probe failures stay unknown and never fail the preflight or expose transport details', async () => {
+  const { check, output } = inventoryFixture({
+    writer: '[{"in_recovery": false, "detail": "private-fixture"}]',
+    locks: Object.assign(new Error('private-fixture lock read'), { stderr: 'private-fixture trace' }),
+  });
+  await check();
+  for (const line of [
+    'Connected PostgreSQL server in recovery unknown', 'Preflight transaction read-only unknown',
+    'Concurrent write or maintenance lock evidence unknown', 'Local pg_cron extension installed unknown',
+    'Active entries in the local pg_cron catalog unknown', 'Unfiltered reads of both Auth identity tables unknown',
+    'Hosted PostgreSQL compatibility check passed.',
+  ]) assert.ok(output.includes(line), line);
+  assert.doesNotMatch(output.join(' '), /private-fixture/);
+
+  const unreadableCron = inventoryFixture({ cron: new Error('private-fixture scheduler catalog') });
+  await unreadableCron.check();
+  assert.ok(unreadableCron.output.includes('Local pg_cron extension installed yes'));
+  assert.ok(unreadableCron.output.includes('Active entries in the local pg_cron catalog unknown'));
+  assert.ok(unreadableCron.output.includes('Concurrent write or maintenance lock evidence yes'));
+  assert.doesNotMatch(unreadableCron.output.join(' '), /private-fixture/);
+});
 
 test('timed-out or malformed backup metadata leaves the read-only preflight available', async () => {
   for (const request of [

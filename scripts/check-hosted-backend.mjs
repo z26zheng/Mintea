@@ -48,9 +48,43 @@ export const storageInventorySql = `
     exists (select from storage.objects) as object_rows_present
 `;
 
-function runCli(args) {
+export const writerCatalogSql = `
+  select pg_catalog.pg_is_in_recovery() as in_recovery,
+    pg_catalog.current_setting('transaction_read_only') = 'on' as transaction_read_only,
+    exists (select from pg_catalog.pg_extension where extname = 'pg_cron') as cron_installed,
+    not exists (
+      select from (values ('users'), ('identities')) as required(table_name)
+      where not exists (
+        select from pg_catalog.pg_class relation
+        join pg_catalog.pg_namespace source on source.oid = relation.relnamespace
+        where source.nspname = 'auth' and relation.relname = required.table_name
+          and relation.relkind in ('r', 'p')
+          and pg_catalog.has_schema_privilege(source.oid, 'USAGE')
+          and pg_catalog.has_table_privilege(relation.oid, 'SELECT')
+          and not pg_catalog.row_security_active(relation.oid::regclass)
+      )
+    ) as auth_unfiltered
+`;
+
+export const cronInventorySql = `
+  select not pg_catalog.row_security_active('cron.job'::regclass) as cron_unfiltered,
+    exists (select from cron.job where active) as active_jobs_visible
+`;
+
+export const writerLockInventorySql = `
+  select exists (
+    select from pg_catalog.pg_locks
+    where database = (select oid from pg_catalog.pg_database where datname = pg_catalog.current_database())
+      and pid is distinct from pg_catalog.pg_backend_pid()
+      and locktype = 'relation'
+      and mode in ('RowExclusiveLock', 'ShareUpdateExclusiveLock', 'ShareLock',
+        'ShareRowExclusiveLock', 'ExclusiveLock', 'AccessExclusiveLock')
+  ) as write_or_maintenance_locks
+`;
+
+function runCli(args, timeout = 90_000) {
   return execFileSync('supabase', args, {
-    encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 90_000,
+    encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout,
   });
 }
 
@@ -65,6 +99,38 @@ function readInventoryFlags(run, sql, fields) {
     // Report the missing verification without SQL, values or server output.
   }
   throw new Error('Could not verify the hosted recovery inventory.');
+}
+
+function readOptionalInventoryFlags(run, sql, fields) {
+  try {
+    return readInventoryFlags(run, sql, fields);
+  } catch {
+    return {};
+  }
+}
+
+function reportWriterInventory(run, log) {
+  const catalog = readOptionalInventoryFlags(run, writerCatalogSql, [
+    'in_recovery', 'transaction_read_only', 'cron_installed', 'auth_unfiltered',
+  ]);
+  const locks = readOptionalInventoryFlags(run, writerLockInventorySql, ['write_or_maintenance_locks']);
+  let activeJobs = catalog.cron_installed === false ? false : undefined;
+  if (catalog.cron_installed) {
+    const cron = readOptionalInventoryFlags(run, cronInventorySql, ['cron_unfiltered', 'active_jobs_visible']);
+    if (cron.active_jobs_visible || cron.cron_unfiltered) activeJobs = cron.active_jobs_visible;
+  }
+
+  const report = (label, observation) => {
+    const value = observation === undefined ? 'unknown' : observation ? 'yes' : 'no';
+    log(`${label} ${value}`);
+  };
+  log('Writer inventory is a point-in-time observation. Verify a continuous writer pause separately.');
+  report('Connected PostgreSQL server in recovery', catalog.in_recovery);
+  report('Preflight transaction read-only', catalog.transaction_read_only);
+  report('Concurrent write or maintenance lock evidence', locks.write_or_maintenance_locks);
+  report('Local pg_cron extension installed', catalog.cron_installed);
+  report('Active entries in the local pg_cron catalog', activeJobs);
+  report('Unfiltered reads of both Auth identity tables', catalog.auth_unfiltered);
 }
 
 function checkRecoveryInventory(run, log, populated) {
@@ -133,10 +199,10 @@ export async function checkHostedBackend({ token, request = fetch, run = runCli,
     log('Backup metadata was unavailable. Confirm a recovery point separately.');
   }
 
-  const checkedRun = (args) => {
+  const checkedRun = (args, timeout) => {
     const step = args[0] === 'link' ? 'project link' : args[1] === 'push' ? 'migration dry run' : 'catalog check';
     try {
-      return run(args);
+      return run(args, timeout);
     } catch (error) {
       const reason = String(error.stderr ?? '');
       const hint = /unauthorized|invalid access token|invalid jwt/i.test(reason) ? ' Check the deployment token.'
@@ -147,6 +213,7 @@ export async function checkHostedBackend({ token, request = fetch, run = runCli,
   };
   const state = checkBackendTarget(checkedRun, log);
   checkRecoveryInventory(checkedRun, log, state.populated);
+  reportWriterInventory(args => checkedRun(args, 10_000), log);
   log('Hosted PostgreSQL compatibility check passed.');
   log('Verified the project, migration plan, PostgreSQL collation and gateway configuration.');
   if (!state.populated) log('The initial account schema is absent.');
