@@ -3661,11 +3661,16 @@ test('a narrow Mint preview stacks signs and focuses review after the account ch
   ].join('\n'), dimensions);
   await view.show().button('Choose statement file').onPress();
   view.show().accountPicker.onSelect(account);
+  const resize = (width) => view.show().formatLayout.onLayout({ nativeEvent: { layout: { width } } });
+  resize(256);
   const phone = view.show();
   assert.equal(phone.control('direction-column').columns, 1);
   assert.equal(phone.section('Amount signs').level, 3);
   assert.equal(phone.section('Review the import').headingRef, undefined);
   dimensions.width = 720;
+  // A wide viewport can still have a narrow card until layout reports its width.
+  assert.equal(view.show().control('direction-column').columns, 1);
+  resize(640);
   assert.equal(view.show().control('direction-column').columns, undefined);
   dimensions.fontScale = 2;
   assert.equal(view.show().control('direction-column').columns, 1);
