@@ -1684,6 +1684,10 @@ export type Database = {
           p_due_date: string; p_account_id: string | null };
         Returns: string;
       };
+      check_reviewed_final_bill_charge_request: {
+        Args: { p_household_id: string; p_request_id: string };
+        Returns: 'saved' | 'missing' | 'deleted';
+      };
       read_reviewed_final_bill_charge: {
         Args: { p_household_id: string; p_subscription_id: string; p_plan_revision: string; p_cancellation_date: string };
         Returns: string | null;

@@ -66,6 +66,53 @@ revoke all on function public.read_reviewed_final_bill_charge(uuid, uuid, timest
 grant execute on function public.read_reviewed_final_bill_charge(uuid, uuid, timestamptz, date)
   to authenticated;
 
+-- A request can outlive its bill. Only a confirmed absence can allow the same ID to be retried.
+create function public.check_reviewed_final_bill_charge_request(p_household_id uuid, p_request_id uuid)
+returns text language plpgsql volatile security definer set search_path = '' as $$
+declare
+  scope record;
+  viewer record;
+  receipt record;
+  unavailable constant text := 'Could not verify the final charge. Check your Bills workspace.';
+begin
+  if p_household_id is null or p_request_id is null then
+    raise exception 'The pending final charge request is required.' using errcode = '22023';
+  end if;
+  -- Wait behind a save that is committing this request. A fresh snapshot after
+  -- the writer's household lock prevents a pending receipt looking absent.
+  select * into scope from public.lock_ledger_bulk_scope();
+  if scope.household_id is distinct from p_household_id then
+    raise exception '%', unavailable using errcode = '42501';
+  end if;
+  select member.user_id, member.membership_token into viewer from public.family_bill_member(p_household_id) member
+    where member.membership_token = scope.membership_token;
+  if not found then raise exception '%', unavailable using errcode = '42501'; end if;
+
+  select request.household_id, request.membership_token, request.bill_id, request.subscription_id into receipt
+  from public.reviewed_final_bill_charge_requests request
+  where request.reader_id = viewer.user_id and request.request_id = p_request_id;
+  if not found then return 'missing'; end if;
+  if receipt.household_id is distinct from p_household_id or receipt.membership_token is distinct from viewer.membership_token then
+    raise exception '%', unavailable using errcode = '40001';
+  end if;
+  if receipt.bill_id is null then return 'deleted'; end if;
+  if receipt.bill_id <> p_request_id or receipt.subscription_id = p_request_id or not exists (
+    select 1 from public.recurring_bill_plans bill
+    where bill.id = receipt.bill_id and bill.household_id = p_household_id and bill.user_id = viewer.user_id
+      and bill.state = 'tracked' and bill.card_account_id is null
+      and (bill.account_id is null or exists (
+        select 1 from public.accounts account where account.id = bill.account_id and account.household_id = p_household_id
+          and account.id in (select public.current_visible_account_ids()) and not account.is_hidden
+      ))
+  ) then raise exception '%', unavailable using errcode = '40001'; end if;
+  return 'saved';
+end;
+$$;
+
+revoke all on function public.check_reviewed_final_bill_charge_request(uuid, uuid)
+  from public, anon, authenticated, service_role;
+grant execute on function public.check_reviewed_final_bill_charge_request(uuid, uuid) to authenticated;
+
 do $release$
 begin
   update mintea_deploy.backend set contract = '20261226083000', revision = null

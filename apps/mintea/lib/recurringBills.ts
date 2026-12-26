@@ -8,6 +8,7 @@ import {
   calendarReminders,
   buildRecurringWorkspace,
   canCompareBill,
+  checkReviewedFinalBillChargeRequest,
   fetchAccounts,
   fetchActiveAccountsForExport,
   fetchBillPlan,
@@ -51,6 +52,7 @@ import {
 import { billHistoryStatus, billWorkspaceNeedsProfile } from '../components/billCalendarView';
 import { useAuth } from './auth';
 import { verifyBillCalendar } from './billCalendarExport';
+import type { BillCreationKind } from './billCreationStore';
 import { reviewedBillSource, sameBillEstimate } from './billEstimateReview';
 import { withQueryDeadline, withRequestDeadline } from './requestDeadline';
 
@@ -221,15 +223,34 @@ export function useRecurringBills(
     }, unavailable);
   }
 
-  async function checkManualBill(creationId: string) {
+  async function visibleFinalCharge(id: string, signal: AbortSignal, unavailable: string) {
+    if (signal.aborted) throw new Error(unavailable);
+    const plan = await fetchBillPlan(client, scope, id, signal);
+    if (signal.aborted || !plan || plan.id !== id || plan.user_id !== userId || plan.household_id !== householdId ||
+        plan.state !== 'tracked' || plan.card_account_id) throw new Error(unavailable);
+    if (plan.account_id) {
+      const accounts = await fetchAccounts(client, signal);
+      if (!accounts.some((account) => account.id === plan.account_id && account.household_id === householdId &&
+          isActiveBillAccount(account))) throw new Error(unavailable);
+    }
+    return plan;
+  }
+
+  async function checkManualBill(creationId: string, kind: BillCreationKind = 'manual') {
     const changed = 'Could not verify your Bills workspace. Try again.';
     if (!hasScope) throw new Error(changed);
-    return withRequestDeadline(async (signal) => {
-      await verifyWorkspaceScope(changed);
-      if (signal.aborted) throw new Error(changed);
+    return withRequestDeadline<BillPlanRow | 'deleted' | null>(async (signal) => {
+      await verifyWorkspaceScope(changed, signal);
+      if (kind === 'final-charge') {
+        // A private account can hide a committed plan from the ordinary row lookup.
+        const status = await checkReviewedFinalBillChargeRequest(client, scope, creationId, signal);
+        const plan = status === 'saved' ? await visibleFinalCharge(creationId, signal, changed) : null;
+        await verifyWorkspaceScope(changed, signal);
+        return status === 'deleted' ? 'deleted' : plan;
+      }
       const plan = await fetchBillPlan(client, scope, creationId, signal);
       if (signal.aborted) throw new Error(changed);
-      await verifyWorkspaceScope(changed);
+      await verifyWorkspaceScope(changed, signal);
       return plan;
     }, 'Could not check the latest bill schedule. Try again.');
   }
@@ -240,16 +261,7 @@ export function useRecurringBills(
     return withQueryDeadline(signal, async (requestSignal) => {
       await verifyWorkspaceScope(unavailable, requestSignal);
       const id = await readReviewedFinalBillCharge(client, scope, reviewed, requestSignal);
-      const plan = id === null ? null : await fetchBillPlan(client, scope, id, requestSignal);
-      if (id !== null && (!plan || plan.id !== id || plan.user_id !== userId || plan.household_id !== householdId ||
-          plan.state !== 'tracked' || plan.card_account_id)) {
-        throw new Error(unavailable);
-      }
-      if (plan?.account_id) {
-        const accounts = await fetchAccounts(client, requestSignal);
-        if (!accounts.some((account) => account.id === plan.account_id && account.household_id === householdId &&
-            isActiveBillAccount(account))) throw new Error(unavailable);
-      }
+      const plan = id === null ? null : await visibleFinalCharge(id, requestSignal, unavailable);
       await verifyWorkspaceScope(unavailable, requestSignal);
       return plan;
     }, unavailable);
@@ -508,6 +520,7 @@ export function useRecurringBills(
     offline,
     historyStatus,
     historyError: historyStatus === 'unavailable',
+    trackingUpdatedAt: tracking.dataUpdatedAt,
     hasSavedBillSchedules: trackingReady && tracking.data
       ? tracking.data.plans.some(({ state }) => state === 'tracked' || state === 'hidden') : undefined,
     subscriptionSavingsReady: historyStatus === 'ready' && trackingReady,

@@ -515,6 +515,21 @@ export async function saveBillPlan(
   if (error) throw new Error('Could not save the bill. Refresh and try again.');
 }
 
+export async function checkReviewedFinalBillChargeRequest(
+  client: MinteaClient, scope: PlanScope, requestId: string, signal?: RequestSignal,
+): Promise<'saved' | 'missing' | 'deleted'> {
+  const unavailable = 'Could not verify the final charge. Check your Bills workspace.';
+  if (signal?.aborted) throw new Error(unavailable);
+  const request = client.rpc('check_reviewed_final_bill_charge_request', {
+    p_household_id: scope.householdId, p_request_id: requestId,
+  });
+  const { data, error } = await (signal ? request.abortSignal(signal) : request);
+  if (signal?.aborted || error || (data !== 'saved' && data !== 'missing' && data !== 'deleted')) {
+    throw new Error(unavailable);
+  }
+  return data;
+}
+
 export async function readReviewedFinalBillCharge(
   client: MinteaClient, scope: PlanScope, reviewed: FinalBillReview, signal?: RequestSignal,
 ): Promise<string | null> {

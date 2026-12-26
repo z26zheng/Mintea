@@ -49,6 +49,7 @@ const savingsQueueRpc = 'public.automated_savings_review_queue_page(uuid,text)';
 const chargeReadRelease = '20261226083000';
 const chargeReadMigration = 'supabase/migrations/20261226083000_read_final_bill_charge.sql';
 const chargeReadRpc = 'public.read_reviewed_final_bill_charge(uuid,uuid,timestamptz,date)';
+const chargeRequestRpc = 'public.check_reviewed_final_bill_charge_request(uuid,uuid)';
 const plannedUndoRelease = '20261226075000';
 const plannedUndoMigration = 'supabase/migrations/20261226075000_reverse_planned_savings_contribution.sql';
 const planEntries = 'public.savings_contribution_plan_entries';
@@ -360,6 +361,7 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
       assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${finalChargeRelease}'`));
       assert.ok(args.at(-1).includes(finalChargeRpc));
       assert.ok(args.at(-1).includes(chargeReadRpc));
+      assert.ok(args.at(-1).includes(chargeRequestRpc));
       assert.ok(args.at(-1).includes(finalChargeReceipt));
       assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${lateCardRelease}'`));
       assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${walletPaymentRelease}'`));
@@ -1910,7 +1912,9 @@ $$;
       .match(/create function public\.save_reviewed_final_bill_charge[\s\S]+?\$\$;/)[0]
       .replace('create function', 'create or replace function');
     const chargeReader = readFileSync(chargeReadMigration, 'utf8').split('do $release$')[0]
-      .replace('create function', 'create or replace function');
+      .replaceAll('create function', 'create or replace function');
+    const receiptCheck = 'request.reader_id = viewer.user_id and request.request_id = p_request_id';
+    assert.ok(chargeReader.includes(receiptCheck));
     const membershipCheck = 'saved_charge.membership_token is distinct from viewer.membership_token';
     assert.ok(chargeReader.includes(membershipCheck));
     const staleCheck = 'subscription.updated_at is distinct from p_plan_revision';
@@ -1919,6 +1923,18 @@ $$;
     for (const drift of [
       `delete from supabase_migrations.schema_migrations where version = '${finalChargeRelease}'`,
       `delete from supabase_migrations.schema_migrations where version = '${chargeReadRelease}'`,
+      `drop function ${chargeRequestRpc}`,
+      `revoke execute on function ${chargeRequestRpc} from authenticated`,
+      `grant execute on function ${chargeRequestRpc} to anon`,
+      `grant execute on function ${chargeRequestRpc} to service_role`,
+      `alter function ${chargeRequestRpc} security invoker`,
+      `alter function ${chargeRequestRpc} reset search_path`,
+      `alter function ${chargeRequestRpc} strict`,
+      `alter function ${chargeRequestRpc} stable`,
+      'alter function public.lock_ledger_bulk_scope() stable',
+      'grant execute on function public.lock_ledger_bulk_scope() to authenticated',
+      'alter function public.lock_ledger_bulk_scope() security definer',
+      chargeReader.replace(receiptCheck, 'request.request_id = p_request_id'),
       `drop function ${chargeReadRpc}`,
       `revoke execute on function ${chargeReadRpc} from authenticated`,
       `grant execute on function ${chargeReadRpc} to anon`,

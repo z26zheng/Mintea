@@ -300,7 +300,11 @@ It never infers a match from the amount or the provider’s name.
 **Back to cancellation** returns to the confirmation. **Done** closes
 it without adding a charge. You can add a one-time bill later. If Mintea
 has a previous unconfirmed save, open **Add bill** and check that attempt
-first. The check looks up the saved bill by its request ID before any retry.
+first. **Check latest** uses the original request ID, even after a
+restart. If the account became private or the check fails, the save
+stays unconfirmed. Check access, refresh Bills and try the check again.
+If someone deleted the saved bill, review the cancellation again before
+adding a replacement. Mintea never reuses the deleted bill’s request.
 A saved final charge is a separate bill. Review it in Manage if
 the provider later changes the cancellation.
 

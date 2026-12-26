@@ -57,6 +57,9 @@ const fixtureSql = `
     for each row when (old.cancellation_effective_date is distinct from new.cancellation_effective_date)
     execute function public.qa_pause_capture_visibility_change();
 
+  create trigger qa_pause_final_bill_receipt after insert on public.reviewed_final_bill_charge_requests
+    for each row execute function public.qa_pause_capture_visibility_change();
+
   create table public.qa_final_bill_charge_failures (request_id uuid primary key);
   revoke all on public.qa_final_bill_charge_failures from public, anon, authenticated;
   create function public.qa_reject_final_bill_charge_receipt() returns trigger
@@ -344,7 +347,7 @@ async function checkPlannedContributionUndo({ client, readers, householdId, sign
 
 async function checkFinalBillCharge({ client, readers, memberAgain, service, householdId, outsiderHome, account, setGate, waitForLock, signal }) {
   const { updateAccount } = await import(new URL('db/accounts.ts', core));
-  const { fetchBillPlan, saveBillPlan, saveReviewedFinalBillCharge, updateSubscriptionReview } =
+  const { checkReviewedFinalBillChargeRequest, fetchBillPlan, saveBillPlan, saveReviewedFinalBillCharge, updateSubscriptionReview } =
     await import(new URL('db/recurring.ts', core));
   const owner = client(readers.owner);
   const freshOwner = client(readers.owner);
@@ -420,6 +423,8 @@ async function checkFinalBillCharge({ client, readers, memberAgain, service, hou
 
   // Force the second insert to fail. The one-time bill must roll back too.
   const id = randomUUID();
+  const recover = (reader = freshOwner, requestedScope = scope) =>
+    checkReviewedFinalBillChargeRequest(reader, requestedScope, id, signal);
   const failures = () => service.from('qa_final_bill_charge_failures');
   resultData(await failures().insert({ request_id: id }).abortSignal(signal));
   try {
@@ -429,15 +434,31 @@ async function checkFinalBillCharge({ client, readers, memberAgain, service, hou
     assert.equal(await read(owner, id), null);
     assert.deepEqual(await counts(id), { bills: 0, receipts: 0 });
     assert.equal(resultData(await lookup(freshOwner, freshReview)), null);
+    assert.equal(await recover(), 'missing');
   } finally {
     resultData(await failures().delete().eq('request_id', id).abortSignal(signal));
   }
 
   const lost = loseReply('save_reviewed_final_bill_charge');
-  await assert.rejects(saveReviewedFinalBillCharge(client(readers.owner, lost.adapt), scope, freshReview, input, id, signal),
-    /Could not confirm the final charge/);
+  await setGate(true);
+  const lostWrite = saveReviewedFinalBillCharge(client(readers.owner, lost.adapt), scope, freshReview, input, id, signal)
+    .then(() => null, error => error);
+  let checking;
+  try {
+    await waitForLock('held', 'The fixture did not hold the final charge before commit');
+    checking = recover().catch(error => error);
+    await waitForLock('blocked', 'The recovery check did not wait for the original charge');
+  } finally {
+    if (!signal.aborted) await setGate(false);
+  }
+  assert.match((await lostWrite)?.message ?? '', /Could not confirm the final charge/);
   assert.equal(lost.committed, true);
+  assert.equal(await checking, 'saved');
   assert.equal(resultData(await lookup(freshOwner, freshReview)), id);
+  assert.equal(await recover(), 'saved');
+  assert.equal(await recover(member), 'missing');
+  for (const reader of [outsider, anon, service]) await assert.rejects(recover(reader), /Could not verify the final charge/);
+  await assert.rejects(recover(freshOwner, { ...scope, householdId: outsiderHome }), /Could not verify the final charge/);
   const saved = await read(freshOwner, id);
   assert.deepEqual({
     id: saved.id, name: saved.name, amount: saved.amount_cents, currency: saved.currency,
@@ -474,8 +495,11 @@ async function checkFinalBillCharge({ client, readers, memberAgain, service, hou
   for (const { id: accountId } of [subscriptionAccount, chargeAccount]) {
     await updateAccount(owner, accountId, { is_hidden: true });
     assert.equal((await lookup(freshOwner, freshReview)).error?.code, stale.code);
+    if (accountId === chargeAccount.id) await assert.rejects(recover(), /Could not verify the final charge/);
+    else assert.equal(await recover(), 'saved');
     await updateAccount(owner, accountId, { is_hidden: false });
     assert.equal(resultData(await lookup(freshOwner, freshReview)), id);
+    assert.equal(await recover(), 'saved');
   }
   assert.deepEqual(await counts(id), { bills: 1, receipts: 1 });
 
@@ -484,7 +508,8 @@ async function checkFinalBillCharge({ client, readers, memberAgain, service, hou
   assert.equal(resultData(await lookup(freshOwner, freshReview)), null);
   assert.equal(await read(freshOwner, id), null);
   assert.deepEqual(await counts(id), { bills: 0, receipts: 1 });
-  console.log('Passed the final bill charge race, rollback, authorized lookup, duplicate recovery, hidden accounts and deletion replay protection.');
+  assert.equal(await recover(), 'deleted');
+  console.log('Passed the final bill charge race, rollback, authorized lookup, request recovery, hidden accounts and deletion replay protection.');
 }
 
 async function checkReviewedBillPayments({ client, readers, householdId, account, expense, shareAccount, signal }) {

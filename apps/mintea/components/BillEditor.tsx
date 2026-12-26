@@ -42,8 +42,8 @@ export function BillDialog({ title, onClose, children, visible = true, busy = fa
 }
 
 export type BillCreationCheck =
-  | { status: 'unconfirmed'; error?: boolean }
-  | { status: 'checking' | 'missing' }
+  | { status: 'unconfirmed'; error?: boolean | 'final-charge' }
+  | { status: 'checking' | 'missing' | 'deleted' }
   | { status: 'found'; plan: BillPlanRow };
 
 export function BillEditor({
@@ -149,6 +149,15 @@ export function BillEditor({
       month_anchor_day: isCalendarBillCadence(draft.cadence) ? draft.month_anchor_day ?? null : null });
   }
 
+  if (creationCheck?.status === 'deleted') return (
+    <BillDialog title="Final charge deleted" onClose={onClose} visible={visible} focusKey="deleted">
+      <Text className="text-sm leading-5 text-ink-700 dark:text-ink-200">
+        This charge was saved and later deleted. Review the cancellation again before adding another charge.
+      </Text>
+      <Button label={backLabel ?? 'Close'} onPress={onClose} />
+    </BillDialog>
+  );
+
   if (discardAsked) return (
     <BillDialog title="Discard this draft?" onClose={() => setDiscardAsked(false)} visible={visible}>
       <Text className="text-sm leading-5 text-ink-700 dark:text-ink-200">Your draft changes will be lost.</Text>
@@ -177,9 +186,11 @@ export function BillEditor({
       ) : null}
       {mustCheckCreation ? (
         <View className="gap-2">
-          <ErrorNotice message={creationCheck.status === 'unconfirmed' && creationCheck.error
-            ? 'Could not check the latest schedule. Try again.'
-            : 'The save could not be confirmed. Check whether the schedule was created before saving again.'} />
+          <ErrorNotice message={creationCheck.status === 'unconfirmed' && creationCheck.error === 'final-charge'
+            ? 'Could not verify the final charge. Check your account access and refresh Bills before checking again.'
+            : creationCheck.status === 'unconfirmed' && creationCheck.error
+              ? 'Could not check the latest schedule. Try again.'
+              : 'The save could not be confirmed. Check whether the schedule was created before saving again.'} />
           {creationRecoveryTemporary ? <Text className="text-sm leading-5 text-ink-700 dark:text-ink-200">
             Recovery may be lost if you reload or restart. Check the schedule here first.
           </Text> : null}

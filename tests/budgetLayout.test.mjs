@@ -3104,6 +3104,13 @@ test('checking an uncertain manual bill save preserves edited amount and date fo
   assert.match(view.render({ ...props, creationCheck: { status: 'unconfirmed', error: true } }), /Could not check the latest schedule/);
   assert.equal(view.buttons.has('Save bill'), false);
 
+  assert.match(view.render({ ...props, creationCheck: { status: 'unconfirmed', error: 'final-charge' } }),
+    /Could not verify the final charge.*account access/);
+  assert.equal(view.buttons.has('Save bill'), false);
+  assert.match(view.render({ ...props, creationCheck: { status: 'deleted' } }), /saved and later deleted/);
+  assert.equal(view.buttons.has('Save bill'), false);
+  assert.equal(view.buttons.has('Check latest'), false);
+
   assert.match(view.render({ ...props, creationCheck: { status: 'found', plan } }),
     /Schedule already saved.*Internet.*\$20\.00.*Monthly.*December 24, 2026/);
   assert.equal(focus.at(-1), 'found');

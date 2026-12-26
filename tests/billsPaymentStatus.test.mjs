@@ -27,7 +27,8 @@ const plan = { id: 'phone', name: 'Phone', state: 'tracked', classification: 'bi
   anchor_date: '2026-12-23', account_id: null, currency: 'USD', updated_at: 'revision', cadence: 'once', evidence_ids: [] };
 const bill = { id: plan.id, name: plan.name, plan, accountId: '', currency: 'USD' };
 
-function billMutation({ saveBillOccurrence, saveBillPlan, readReviewedFinalBillCharge, saveReviewedFinalBillCharge, updateSubscriptionReview,
+function billMutation({ saveBillOccurrence, saveBillPlan, readReviewedFinalBillCharge, checkReviewedFinalBillChargeRequest,
+  saveReviewedFinalBillCharge, updateSubscriptionReview,
   invalidateQueries, refetch, fetchAccounts, fetchBillPlan, fetchProfile }) {
   const profile = { id: 'reader', household_id: 'home', timezone: 'UTC' };
   const queryClient = new QueryClient({ defaultOptions: { mutations: { networkMode: 'always', gcTime: 0 } } });
@@ -64,6 +65,7 @@ function billMutation({ saveBillOccurrence, saveBillPlan, readReviewedFinalBillC
       saveBillOccurrence,
       saveBillPlan,
       readReviewedFinalBillCharge,
+      checkReviewedFinalBillChargeRequest,
       saveReviewedFinalBillCharge,
       updateSubscriptionReview,
     },
@@ -248,6 +250,7 @@ function workspace({ historyStatus = 'checking', bills = [], events = [], initia
     focus(value) { focused = value; },
     unmount() { for (const slot of slots) slot?.cleanup?.(); },
     endSession() { currentSession = false; },
+    resumeSession() { currentSession = true; },
     get retries() { return retries; },
     get followUpRefreshes() { return followUpRefreshes; },
     render() {
@@ -2647,6 +2650,67 @@ test('the bill mutation sends a reviewed final charge through the checked writer
   assert.deepEqual(writes, [{ scope: { userId: 'reader', householdId: 'home' }, review, input, requestId: 'final-bill' }]);
 });
 
+test('request recovery requires the exact visible final charge in the same Bills workspace', async () => {
+  const saved = { ...plan, id: 'request', user_id: 'reader', household_id: 'home', account_id: 'family' };
+  const scope = { userId: 'reader', householdId: 'home' };
+  const account = { id: 'family', household_id: 'home' };
+  let accounts = [account];
+  let result = saved;
+  let status = 'saved';
+  let signal;
+  let reads = 0;
+  let changeAfterLookup = false;
+  let profiles = 0;
+  let stalled;
+  const { bills } = billMutation({
+    fetchProfile: async () => ({ id: changeAfterLookup && ++profiles === 2 ? 'another-reader' : 'reader', household_id: 'home', timezone: 'UTC' }),
+    checkReviewedFinalBillChargeRequest: async (_client, actualScope, id, requestSignal) => {
+      assert.deepEqual(actualScope, scope);
+      assert.equal(id, saved.id);
+      signal = requestSignal;
+      return stalled?.promise ?? status;
+    },
+    fetchBillPlan: async (_client, actualScope, id, requestSignal) => {
+      reads++;
+      assert.equal(requestSignal, signal);
+      assert.deepEqual(actualScope, scope);
+      assert.equal(id, saved.id);
+      return result;
+    },
+    fetchAccounts: async (_client, requestSignal) => {
+      assert.equal(requestSignal, signal);
+      return accounts;
+    },
+  });
+  const check = () => bills.checkManualBill(saved.id, 'final-charge');
+  assert.equal(await check(), saved);
+  for (const unavailable of [null, { ...saved, user_id: 'other' }, { ...saved, household_id: 'other' },
+    { ...saved, id: 'another-plan' }, { ...saved, state: 'hidden' }, { ...saved, card_account_id: 'card' }]) {
+    result = unavailable;
+    await assert.rejects(check(), /Could not verify your Bills workspace/);
+  }
+  result = saved;
+  for (const rows of [[], [{ ...account, household_id: 'other' }], [{ ...account, is_hidden: true }],
+    [{ ...account, deleted_at: 'yesterday' }], [{ ...account, merged_into_account_id: 'other' }]]) {
+    accounts = rows;
+    await assert.rejects(check(), /Could not verify your Bills workspace/);
+  }
+  const before = reads;
+  status = 'missing';
+  assert.equal(await check(), null);
+  status = 'deleted';
+  assert.equal(await check(), 'deleted');
+  changeAfterLookup = true;
+  await assert.rejects(check(), /Could not verify your Bills workspace/);
+  changeAfterLookup = false;
+  stalled = Promise.withResolvers();
+  await assert.rejects(check(), /Could not check the latest bill schedule/);
+  assert.equal(signal.aborted, true);
+  stalled.resolve('saved');
+  await new Promise(setImmediate);
+  assert.equal(reads, before, 'Abandoned or absent requests cannot open a schedule');
+});
+
 test('the final charge lookup verifies the exact bill and current reader and aborts on dismissal', async () => {
   const reviewed = { billId: 'original', cancellationDate: '2027-01-15', revision: 'reviewed cancellation' };
   const scope = { userId: 'reader', householdId: 'home' };
@@ -2885,6 +2949,20 @@ test('the charge transport distinguishes the linked conflict and preserves a sta
     scope, review, input, 'request'), { code: 'final-charge-conflict' });
   await assert.rejects(api.saveReviewedFinalBillCharge(client('23505', 'duplicate key value violates unique constraint'),
     scope, review, input, 'request'), { code: '23505' });
+  const check = (reply) => api.checkReviewedFinalBillChargeRequest({
+    rpc: (name, args) => {
+      assert.equal(name, 'check_reviewed_final_bill_charge_request');
+      assert.deepEqual(args, { p_household_id: 'home', p_request_id: 'request' });
+      return Promise.resolve(reply);
+    },
+  }, scope, 'request');
+  for (const status of ['saved', 'missing', 'deleted']) assert.equal(await check({ data: status }), status);
+  for (const reply of [{}, { data: null }, { data: 'unknown' }, { data: ['saved'] },
+    { data: 'missing', error: { code: '42501', message: 'Private response detail' } }]) {
+    await assert.rejects(check(reply), { message: 'Could not verify the final charge. Check your Bills workspace.' });
+  }
+  await assert.rejects(api.checkReviewedFinalBillChargeRequest({}, scope, 'request', AbortSignal.abort()),
+    /Could not verify the final charge/);
   await assert.rejects(api.readReviewedFinalBillCharge(client('40001', 'Sensitive server detail'), scope, review),
     { code: '40001', message: 'Could not check the final charge. Refresh Bills and try again.' });
 });
@@ -2897,7 +2975,8 @@ test('an unconfirmed final charge save still checks the original request before 
     attempts.push(creationId);
     throw new Error('Connection closed before the result arrived');
   };
-  ui.result.checkManualBill = async (requestId) => {
+  ui.result.checkManualBill = async (requestId, kind) => {
+    assert.equal(kind, 'final-charge');
     assert.equal(requestId, attempts[0]);
     return { ...saved, id: requestId };
   };
@@ -2945,6 +3024,137 @@ test('a reloaded pending final charge can check its saved schedule without reusi
   assert.equal(writes.length, 1);
   assert.notEqual(writes[0].creationId, id);
   assert.equal(writes[0].finalCharge, undefined);
+});
+
+test('an inaccessible saved final charge keeps its request after a reload until the reader can verify it', async () => {
+  const storage = billDevice();
+  const id = 'b1111111-0000-4000-8000-000000000208';
+  const store = billCreationStore.createBillCreationStore(storage);
+  await store.reserve('reader.home', id, 'final-charge', new AbortController().signal);
+  const ui = workspace({ historyStatus: 'ready', storage });
+  const editor = () => ui.render().find('BillEditor');
+  let queries = 0;
+  const writes = [];
+  ui.result.change = async (input) => { writes.push(input); };
+  ui.result.checkManualBill = async (requestId, kind) => {
+    assert.equal(requestId, id);
+    assert.equal(kind, 'final-charge');
+    if (++queries === 1) throw new Error('Private response detail');
+    return { ...plan, id, account_id: 'family' };
+  };
+  ui.render().find('Pressable', 'Add bill').onPress();
+  await new Promise(setImmediate);
+  editor().onCheckCreation();
+  await new Promise(setImmediate);
+  assert.deepEqual(editor().creationCheck, { status: 'unconfirmed', error: 'final-charge' });
+  assert.doesNotMatch(editor().error ?? '', /Private response detail|No final charge/);
+  editor().onSave({ ...editor().initial, name: 'Another bill', amount_cents: 999 });
+  assert.deepEqual(writes, []);
+  assert.equal(storage.values.size, 1);
+  ui.data.accounts = [{ id: 'family' }];
+  editor().onCheckCreation();
+  await new Promise(setImmediate);
+  assert.equal(editor().creationCheck.status, 'found');
+  assert.equal(editor().creationCheck.plan.id, id);
+  ui.data.accounts = [];
+  assert.deepEqual(editor().creationCheck, { status: 'unconfirmed', error: 'final-charge' });
+  assert.equal(editor().onReviewCreated, undefined);
+  editor().onClose();
+  await new Promise(setImmediate);
+  assert.equal(storage.values.size, 1);
+  assert.deepEqual(writes, []);
+});
+
+test('a stale found charge must be checked again after refresh, access loss or a paused login', async () => {
+  const storage = billDevice();
+  const id = 'b1111111-0000-4000-8000-000000000209';
+  await billCreationStore.createBillCreationStore(storage).reserve('reader.home', id, 'final-charge', new AbortController().signal);
+  const ui = workspace({ historyStatus: 'ready', storage });
+  const editor = () => ui.render().find('BillEditor');
+  const saved = { ...plan, id, user_id: 'reader', household_id: 'home', account_id: 'visible', updated_at: 'original revision' };
+  ui.data.accounts = [{ id: 'visible' }];
+  ui.result.trackingUpdatedAt = 1;
+  const nextRead = Promise.withResolvers();
+  let reads = 0;
+  ui.result.checkManualBill = async (requestId, kind) => {
+    assert.equal(requestId, id);
+    assert.equal(kind, 'final-charge');
+    if (++reads === 1) return nextRead.promise;
+    if (reads === 4) throw new Error('The bill has moved to a private account');
+    if (reads > 5) return { ...saved, name: 'Current bill', updated_at: 'new revision' };
+    return saved;
+  };
+  ui.render().find('Pressable', 'Add bill').onPress();
+  await new Promise(setImmediate);
+  editor().onCheckCreation();
+  assert.equal(editor().creationCheck.status, 'checking');
+  ui.endSession();
+  nextRead.resolve(saved);
+  await new Promise(setImmediate);
+  ui.resumeSession();
+  assert.equal(editor().creationCheck.status, 'unconfirmed');
+  editor().onCheckCreation();
+  await new Promise(setImmediate);
+  const oldOpen = editor().onReviewCreated;
+  assert.equal(editor().creationCheck.status, 'found');
+
+  // The old account is still visible, but an updated list no longer includes the bill.
+  ui.result.trackingUpdatedAt = 2;
+  assert.deepEqual(editor().creationCheck, { status: 'unconfirmed', error: 'final-charge' });
+  oldOpen();
+  await new Promise(setImmediate);
+  assert.equal(reads, 2);
+  assert.equal(storage.values.size, 1);
+  editor().onCheckCreation();
+  await new Promise(setImmediate);
+  assert.equal(editor().creationCheck.status, 'found');
+  editor().onReviewCreated();
+  await new Promise(setImmediate);
+  assert.equal(editor().creationCheck.status, 'unconfirmed');
+  assert.equal(storage.values.size, 1);
+
+  editor().onCheckCreation();
+  await new Promise(setImmediate);
+  editor().onReviewCreated();
+  await new Promise(setImmediate);
+  assert.equal(editor().creationCheck.plan.name, 'Current bill');
+  assert.equal(editor().creating, true);
+  assert.equal(storage.values.size, 1);
+  editor().onReviewCreated();
+  await new Promise(setImmediate);
+  assert.equal(editor().creating, false);
+  assert.equal(editor().initial.name, 'Current bill');
+  assert.equal(storage.values.size, 0);
+});
+
+test('a deleted final charge retires the request before returning to the cancellation', async () => {
+  const storage = billDevice();
+  const { ui, cancellation } = recordedCancellationWorkspace({ storage });
+  const writes = [];
+  ui.result.change = async ({ creationId }) => { writes.push(creationId); throw new Error('Reply lost'); };
+  ui.result.checkManualBill = async (id, kind) => {
+    assert.equal(id, writes[0]);
+    assert.equal(kind, 'final-charge');
+    return 'deleted';
+  };
+  await cancellation().onReviewFinalCharge();
+  const editor = () => ui.render().find('BillEditor');
+  const input = { ...editor().initial, anchor_date: '2027-01-25', amount_cents: 700 };
+  editor().onSave(input);
+  await new Promise(setImmediate);
+  editor().onCheckCreation();
+  await new Promise(setImmediate);
+  assert.equal(editor().creationCheck.status, 'deleted');
+  editor().onSave(input);
+  assert.equal(writes.length, 1);
+  editor().onClose();
+  await new Promise(setImmediate);
+  assert.equal(storage.values.size, 0);
+  await cancellation().onReviewFinalCharge();
+  editor().onSave(input);
+  await new Promise(setImmediate);
+  assert.equal(writes.length, 2);
+  assert.notEqual(writes[0], writes[1]);
 });
 
 test('the final charge handoff preserves another bill draft with an unconfirmed save', async () => {

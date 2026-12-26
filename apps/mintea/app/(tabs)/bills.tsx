@@ -126,7 +126,7 @@ type CalendarStatusFocus = {
 };
 type BillAlertArrival = { request: string; origin: HTMLElement | null; cancelled: boolean; cancel: () => void };
 type ManualBillAttempt = { scope: string; id: string; kind: BillCreationKind; check: BillCreationCheck;
-  input?: BillPlanInput; finalCharge?: FinalBillReview; deviceOnly?: boolean; error?: string };
+  input?: BillPlanInput; finalCharge?: FinalBillReview; deviceOnly?: boolean; error?: string; trackingUpdatedAt?: number };
 type FinalCharge = Pick<FinalBillReview, 'billId' | 'cancellationDate'> & { revision?: string };
 type FinalChargeLookup = { key: string; session: AbortController; status: 'checking' | 'failed' | 'missing' | 'unavailable' };
 type CancellationRecovery = { date: string } & (
@@ -302,7 +302,7 @@ export default function Bills() {
   billReader.current = reviewScope;
   if (paymentScope.current.scope !== reviewScope) paymentScope.current = { scope: reviewScope, attempt: null };
   const pendingPayment = paymentRecovery?.attempt === paymentScope.current.attempt ? paymentRecovery : null;
-  const pendingManual = manualAttempt?.scope === reviewScope ? manualAttempt : null;
+  const scopedAttempt = manualAttempt?.scope === reviewScope ? manualAttempt : null;
   const paymentFeedback = typeof feedback !== 'string' && feedback?.target.scope === reviewScope ? feedback : null;
   const feedbackMessage = typeof feedback === 'string' ? feedback : paymentFeedback?.message;
   const updatedPayment = paymentFeedback && focused && !recurring.isError ? data?.events.find((event) =>
@@ -380,6 +380,27 @@ export default function Bills() {
   const reviewDetail = `${queue.count.toLocaleString()} ${queue.count === 1 ? 'schedule needs' : 'schedules need'} attention` +
     (queue.duplicates.length ? ' · Possible duplicates' : '');
   const visibleAccounts = new Set(data?.accounts.map(({ id }) => id));
+  const confirmedCharge = scopedAttempt?.kind === 'final-charge' && scopedAttempt.check.status === 'found'
+    ? scopedAttempt.check.plan : null;
+  const refreshedCharge = confirmedCharge ? ownedTrackedBill(confirmedCharge.id)?.plan : null;
+  const shouldRecheck = Boolean(confirmedCharge && (
+    recurring.isError || !recurring.hasScope ||
+    (confirmedCharge.account_id && (!historyChecked || !visibleAccounts.has(confirmedCharge.account_id))) ||
+    (scopedAttempt?.trackingUpdatedAt !== recurring.trackingUpdatedAt && (!refreshedCharge ||
+      refreshedCharge.state !== 'tracked' || refreshedCharge.account_id !== confirmedCharge.account_id ||
+      refreshedCharge.updated_at !== confirmedCharge.updated_at))
+  ));
+  const pendingManual = useMemo<ManualBillAttempt | null>(() => shouldRecheck && scopedAttempt
+    ? { ...scopedAttempt, check: { status: 'unconfirmed', error: 'final-charge' } } : scopedAttempt,
+  [scopedAttempt, shouldRecheck]);
+  useLayoutEffect(() => {
+    if (shouldRecheck) setManualAttempt((previous) => previous === scopedAttempt ? pendingManual : previous);
+  }, [shouldRecheck, scopedAttempt, pendingManual]);
+  const currentManual = useRef<{ attempt: ManualBillAttempt; dialog: number; ready: boolean;
+    visibleAccounts: ReadonlySet<string>; trackingUpdatedAt: number } | null>(null);
+  currentManual.current = focused && activeDialog && dialog?.kind === 'schedule' && dialog.manual && pendingManual
+    ? { attempt: pendingManual, dialog: activeDialog.id, ready: !recurring.isError && recurring.hasScope && !recurring.isSaving,
+      visibleAccounts, trackingUpdatedAt: recurring.trackingUpdatedAt } : null;
   const dialogAccount = dialog?.kind === 'schedule' ? dialog.manual ? null : dialog.input.account_id
     : dialog?.kind === 'remove' ? dialog.plan.account_id
       : dialog?.kind === 'move' || dialog?.kind === 'payment-match' ? dialog.event.bill.accountId
@@ -1042,7 +1063,7 @@ export default function Bills() {
     if (changing.current || recurring.isSaving) return;
     if (dialog?.kind === 'cancel-subscription') cancellationSession.current?.abort();
     if (dialog?.kind === 'schedule' && dialog.manual && pendingManual && (pendingManual.check.status === 'found' ||
-        (pendingManual.kind === 'final-charge' && pendingManual.check.status === 'missing'))) {
+        (pendingManual.kind === 'final-charge' && (pendingManual.check.status === 'missing' || pendingManual.check.status === 'deleted')))) {
       setManualAttempt(null);
       void billCreationStore.forget(reviewScope, pendingManual.id).catch(() => {});
     }
@@ -1153,27 +1174,46 @@ export default function Bills() {
     }
   }
 
-  async function checkManualBill(attempt: ManualBillAttempt) {
-    if (changing.current || recurring.isSaving || !recurring.hasScope || attempt.check.status !== 'unconfirmed') return;
+  async function checkManualBill(attempt: ManualBillAttempt, opening?: BillPlanRow) {
+    if (changing.current || recurring.isSaving || !recurring.hasScope || attempt.scope !== billReader.current ||
+        !isCurrentSession() || currentManual.current?.attempt !== attempt || currentManual.current.dialog !== activeDialog?.id) return;
+    if (opening ? attempt.kind !== 'final-charge' || attempt.check.status !== 'found' || attempt.check.plan !== opening
+      : attempt.check.status !== 'unconfirmed') return;
     changing.current = true;
-    setManualAttempt({ ...attempt, check: { status: 'checking' } });
+    const checking: ManualBillAttempt = { ...attempt, check: { status: 'checking' } };
+    setManualAttempt(checking);
+    const retry: BillCreationCheck = { status: 'unconfirmed', error: attempt.kind === 'final-charge' ? 'final-charge' : true };
     let check: BillCreationCheck;
     try {
-      const plan = await recurring.checkManualBill(attempt.id);
-      check = plan ? { status: 'found', plan } : { status: 'missing' };
+      const plan = await recurring.checkManualBill(attempt.id, attempt.kind);
+      check = plan === 'deleted' ? { status: 'deleted' } : plan ? { status: 'found', plan } : opening ? retry : { status: 'missing' };
     } catch {
-      check = { status: 'unconfirmed', error: true };
+      check = retry;
     } finally {
       changing.current = false;
     }
-    if (check.status === 'missing' && attempt.kind === 'final-charge' && !attempt.finalCharge) {
-      if (billReader.current !== attempt.scope) return;
-      setManualAttempt((previous) => previous?.scope === attempt.scope && previous.id === attempt.id ? null : previous);
-      void billCreationStore.forget(attempt.scope, attempt.id).catch(() => {});
-      setManualSaveError('No final charge was found. Open the original subscription to review its cancellation before trying again.');
+    const current = currentManual.current;
+    if (billReader.current !== attempt.scope || !isCurrentSession() || !current || current.dialog !== activeDialog?.id ||
+        (current.attempt !== attempt && current.attempt !== checking)) {
+      setManualAttempt((previous) => previous === checking ? { ...checking, check: retry } : previous);
       return;
     }
-    setManualAttempt((previous) => previous?.scope === attempt.scope && previous.id === attempt.id ? { ...previous, check } : previous);
+    if (opening && check.status === 'found' && check.plan.id === opening.id &&
+        check.plan.updated_at === opening.updated_at && check.plan.account_id === opening.account_id && current.ready &&
+        (!opening.account_id || current.visibleAccounts.has(opening.account_id))) {
+      reviewCreatedBill(check.plan);
+      return;
+    }
+    if ((check.status === 'missing' || check.status === 'deleted') && attempt.kind === 'final-charge' && !attempt.finalCharge) {
+      setManualAttempt((previous) => previous === checking ? null : previous);
+      void billCreationStore.forget(attempt.scope, attempt.id).catch(() => {});
+      setManualSaveError(check.status === 'deleted'
+        ? 'The saved final charge was deleted. Open the original subscription to review its cancellation before adding another.'
+        : 'No final charge was found. Open the original subscription to review its cancellation before trying again.');
+      return;
+    }
+    setManualAttempt((previous) => previous === checking
+      ? { ...checking, check, trackingUpdatedAt: current.trackingUpdatedAt } : previous);
   }
 
   function reviewCreatedBill(plan: BillPlanRow) {
@@ -2173,7 +2213,8 @@ export default function Bills() {
                   creationCheck={manual?.check} onCheckCreation={manual ? () => void checkManualBill(manual) : undefined}
                   creationRecoveryTemporary={manual?.deviceOnly}
                   onReviewCreated={createdPlan && !recurring.isError && (!createdPlan.account_id || (historyChecked && visibleAccounts.has(createdPlan.account_id)))
-                    ? () => reviewCreatedBill(createdPlan) : undefined}
+                    ? () => manual?.kind === 'final-charge' ? void checkManualBill(manual, createdPlan) : reviewCreatedBill(createdPlan)
+                    : undefined}
                   onReload={offerEditor ? undefined : latestSchedule ? () => openDialog({ ...dialog, editedAt: latestSchedule.updated_at, input: editablePlan(latestSchedule),
                     title: latestSchedule.classification === 'subscription' ? 'Edit subscription' : 'Edit bill' }, 'replace')
                     : latestEstimate ? () => openDialog(estimateDialog(latestEstimate, dialog.input.classification ?? 'bill', (dialog.draftVersion ?? 0) + 1), 'replace') : undefined}

@@ -247,7 +247,9 @@ const subscriptionPriceDigest = migrationDigest(renewalMigration, 'record_manual
 const receiptUploadDigest = migrationDigest('20261225165000_signal_retired_receipt_upload.sql', 'reserve_transaction_receipt_upload_v2');
 const receiptRetirementDigest = migrationDigest('20261221012610_bind_receipt_upload_requests.sql', 'retire_receipt_upload_request');
 const finalChargeDigest = migrationDigest('20261225235000_review_final_bill_charge.sql', 'save_reviewed_final_bill_charge');
-const finalChargeReadDigest = migrationDigest('20261226083000_read_final_bill_charge.sql', 'read_reviewed_final_bill_charge');
+const finalChargeReadMigration = '20261226083000_read_final_bill_charge.sql';
+const finalChargeReadDigest = migrationDigest(finalChargeReadMigration, 'read_reviewed_final_bill_charge');
+const finalChargeRequestDigest = migrationDigest(finalChargeReadMigration, 'check_reviewed_final_bill_charge_request');
 const billMemberDigest = migrationDigest('20261221032000_review_family_bill_sharing.sql', 'family_bill_member');
 const statementDigest = migrationDigest('20261225231000_review_apple_card_statements.sql', 'import_reviewed_bank_statement');
 const savingsReviewQueueDigest = migrationDigest('20261222121000_automated_savings_recovery.sql', 'automated_savings_review_queue');
@@ -1068,19 +1070,21 @@ export const releasedSchemaSql = `
       select 1 from supabase_migrations.schema_migrations where version = '20261225235000'
     ) and exists (
       select 1 from supabase_migrations.schema_migrations where version = '20261226083000'
-    ) and 2 = (
+    ) and 3 = (
       select count(*) from (values
         ('public.save_reviewed_final_bill_charge(uuid,uuid,uuid,timestamptz,date,text,bigint,text,date,uuid)',
           array['p_household_id','p_request_id','p_subscription_id','p_plan_revision','p_cancellation_date',
-            'p_name','p_amount_cents','p_currency','p_due_date','p_account_id'], 'v', '${finalChargeDigest}'),
+            'p_name','p_amount_cents','p_currency','p_due_date','p_account_id'], 'v', 'uuid'::regtype, '${finalChargeDigest}'),
         ('public.read_reviewed_final_bill_charge(uuid,uuid,timestamptz,date)',
-          array['p_household_id','p_subscription_id','p_plan_revision','p_cancellation_date'], 's', '${finalChargeReadDigest}')
-      ) as required(signature, argument_names, volatility, digest)
+          array['p_household_id','p_subscription_id','p_plan_revision','p_cancellation_date'], 's', 'uuid'::regtype, '${finalChargeReadDigest}'),
+        ('public.check_reviewed_final_bill_charge_request(uuid,uuid)',
+          array['p_household_id','p_request_id'], 'v', 'text'::regtype, '${finalChargeRequestDigest}')
+      ) as required(signature, argument_names, volatility, result_type, digest)
       join pg_catalog.pg_proc rpc on rpc.oid = to_regprocedure(required.signature)
       join pg_catalog.pg_language lang on lang.oid = rpc.prolang
       where lang.lanname = 'plpgsql' and rpc.prokind = 'f' and rpc.provolatile::text = required.volatility
         and rpc.prosecdef and not rpc.proretset and not rpc.proisstrict
-        and rpc.prorettype = 'uuid'::regtype
+        and rpc.prorettype = required.result_type
         and rpc.proargnames = required.argument_names
         and rpc.proargmodes is null and rpc.pronargdefaults = 0 and rpc.provariadic = 0
         and rpc.proconfig = array['search_path=""']
@@ -1090,6 +1094,20 @@ export const releasedSchemaSql = `
         and not exists (select 1 from pg_catalog.pg_proc other where other.pronamespace = rpc.pronamespace
           and other.proname = rpc.proname and other.oid <> rpc.oid)
         and encode(sha256(convert_to(replace(rpc.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = required.digest
+    ) and exists (
+      select 1 from pg_catalog.pg_proc guard
+      join pg_catalog.pg_language lang on lang.oid = guard.prolang
+      where guard.oid = to_regprocedure('public.lock_ledger_bulk_scope()')
+        and lang.lanname = 'plpgsql' and guard.prokind = 'f' and guard.provolatile = 'v'
+        and not guard.prosecdef and guard.proretset and not guard.proisstrict
+        and guard.prorettype = 'record'::regtype and guard.proconfig = array['search_path=""']
+        and guard.proargnames = array['household_id','membership_token']
+        and guard.proargmodes = '{t,t}'::"char"[]
+        and guard.proallargtypes::regtype[] = array['uuid','uuid']::regtype[]
+        and not has_function_privilege('authenticated', guard.oid, 'EXECUTE')
+        and not has_function_privilege('anon', guard.oid, 'EXECUTE')
+        and encode(sha256(convert_to(replace(guard.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') =
+          '${migrationDigest('20261221014800_restore_ledger_undo_side_effects.sql', 'lock_ledger_bulk_scope')}'
     ) and exists (
       select 1 from pg_catalog.pg_proc member
       join pg_catalog.pg_language lang on lang.oid = member.prolang
