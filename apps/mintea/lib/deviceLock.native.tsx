@@ -349,12 +349,6 @@ function LockedDevice({ userId, controls, exit, isCurrentExit, changeExit }: {
                 {switching ? ' You can then sign in with another account.' : ''}
               </Text>
               {exit.phase === 'failed' ? <ErrorNotice message="Could not sign out. Try again." /> : null}
-              <View className="gap-2">
-                <Button label="Cancel" variant="secondary" disabled={leaving} onPress={cancelExit} />
-                <Button label={switching ? 'Switch account' : 'Sign out'} disabled={exitDisabled}
-                  accessibilityLabel={leaving ? (switching ? 'Switching accounts…' : 'Signing out…') : undefined}
-                  loading={leaving} onPress={() => { void leave(exit); }} />
-              </View>
             </>
           ) : (
             <>
@@ -379,30 +373,38 @@ function LockedDevice({ userId, controls, exit, isCurrentExit, changeExit }: {
                   )}
                 </>
               )}
-              <View className="gap-2">
-                <Button ref={switchButton} label="Switch account" variant="secondary" disabled={exitDisabled}
-                  onPress={() => reviewExit('switch-account')} />
-                <Button ref={signOutButton} label="Sign out" variant="secondary" disabled={exitDisabled}
-                  onPress={() => reviewExit('signed-out')} />
-              </View>
-              <View className="gap-2">
-                <Button label="Trouble unlocking?" variant="ghost" expanded={helpOpen} className="self-start"
-                  onPress={() => setHelpOpen(!helpOpen)} />
-                {helpOpen ? (
-                  <View className="gap-2 rounded-2xl bg-white p-3 dark:bg-ink-900">
-                    <Text className="text-sm leading-5 text-ink-700 dark:text-ink-200">
-                      {Platform.OS === 'ios'
-                        ? 'Check Face ID & Passcode or Touch ID & Passcode in Settings. Return to Mintea, tap Unlock Mintea, and use your device passcode if iOS offers it.'
-                        : 'Check Screen lock in Android Settings. Return to Mintea, tap Unlock Mintea, and use your device PIN, pattern or password if Android offers it.'}
-                    </Text>
-                    <Text className="text-sm leading-5 text-ink-700 dark:text-ink-200">
-                      If you see Retry device lock, unlock your device first, then try again. Enter your device code only in the system prompt.
-                    </Text>
-                  </View>
-                ) : null}
-              </View>
             </>
           )}
+          <View className="gap-2">
+            {/* Keep the opener mounted as Cancel so Android hardware focus stays on it. */}
+            {status !== 'signed-out' ? <Button ref={switchButton} label={switching ? 'Cancel' : 'Switch account'}
+              variant="secondary" disabled={switching ? leaving : exitDisabled}
+              onPress={switching ? cancelExit : () => reviewExit('switch-account')} /> : null}
+            {!switching ? <Button ref={signOutButton} label={status ? 'Cancel' : 'Sign out'}
+              variant="secondary" disabled={status ? leaving : exitDisabled}
+              onPress={status ? cancelExit : () => reviewExit('signed-out')} /> : null}
+            {exit ? <Button label={switching ? 'Switch account' : 'Sign out'} disabled={exitDisabled}
+              accessibilityLabel={leaving ? (switching ? 'Switching accounts…' : 'Signing out…') : undefined}
+              loading={leaving} onPress={() => { void leave(exit); }} /> : null}
+          </View>
+          {!exit ? (
+            <View className="gap-2">
+              <Button label="Trouble unlocking?" variant="ghost" expanded={helpOpen} className="self-start"
+                onPress={() => setHelpOpen(!helpOpen)} />
+              {helpOpen ? (
+                <View className="gap-2 rounded-2xl bg-white p-3 dark:bg-ink-900">
+                  <Text className="text-sm leading-5 text-ink-700 dark:text-ink-200">
+                    {Platform.OS === 'ios'
+                      ? 'Check Face ID & Passcode or Touch ID & Passcode in Settings. Return to Mintea, tap Unlock Mintea, and use your device passcode if iOS offers it.'
+                      : 'Check Screen lock in Android Settings. Return to Mintea, tap Unlock Mintea, and use your device PIN, pattern or password if Android offers it.'}
+                  </Text>
+                  <Text className="text-sm leading-5 text-ink-700 dark:text-ink-200">
+                    If you see Retry device lock, unlock your device first, then try again. Enter your device code only in the system prompt.
+                  </Text>
+                </View>
+              ) : null}
+            </View>
+          ) : null}
         </View>
       </ScrollView>
     </SafeAreaView>

@@ -76,7 +76,8 @@ function setup(platform = 'web') {
         if (props.onKeyDown) screen.key = props.onKeyDown;
         if (props.nativeID === 'profile-session-actions') screen.sessionActions = props;
         if (props.testID === 'settings-identity-card') screen.identityCard = props;
-        if (props.testID === 'settings-identity-content') screen.identityContent = props;
+        if (props.testID === 'settings-identity-text-scale') screen.identityTextScale = props;
+        else if (props.testID === 'settings-identity-content') screen.identityContent = props;
         else if (props.onLayout) screen.layout = props;
         if (props.onAccessibilityEscape) screen.accessibilityEscape = props.onAccessibilityEscape;
         return props.children;
@@ -609,6 +610,29 @@ test('Profile keeps both labeled actions in the identity card and stacks them wh
     assert.match(ui.buttons.get(label).className, /min-h-11/);
     assert.equal(ui.buttons.get(label).disabled, false);
   }
+  assert.deepEqual(ui.events, []);
+});
+
+test('Profile reflows the account actions for browser text enlargement at the same viewport width', () => {
+  const ui = setup('web');
+  const measured = (width) => ({ nativeEvent: { layout: { width } } });
+  ui.screen.width = 750;
+  ui.render();
+  ui.screen.identityContent.onLayout(measured(596));
+  ui.render();
+  const classes = (label) => ui.buttons.get(label).className.split(/\s+/);
+  assert.ok(!classes('Switch account').includes('grow'));
+
+  ui.screen.identityTextScale.onLayout(measured(32));
+  ui.render();
+  assert.ok(classes('Switch account').includes('grow'));
+  assert.ok(classes('Sign out').includes('grow'));
+
+  ui.screen.width = 390;
+  ui.screen.identityContent.onLayout(measured(294));
+  assert.match(ui.render(), /Taylor.*taylor@example\.test.*Switch account.*Sign out/);
+  assert.ok(classes('Switch account').includes('w-full'));
+  assert.ok(classes('Sign out').includes('w-full'));
   assert.deepEqual(ui.events, []);
 });
 

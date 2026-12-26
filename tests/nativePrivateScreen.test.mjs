@@ -299,24 +299,51 @@ function lockedScreen(platform, {
     render() {
       slot = 0;
       const buttons = new Map();
+      const buttonPaths = new Map();
       const nodes = [];
       const text = [];
-      function visit(element) {
-        if (Array.isArray(element)) { element.forEach(visit); return; }
+      function visit(element, path = []) {
+        if (Array.isArray(element)) { element.forEach((child, index) => visit(child, [...path, index])); return; }
         if (typeof element === 'string') { text.push(element); return; }
         if (!element?.props) return;
-        if (typeof element.type === 'function') { visit(element.type(element.props)); return; }
+        if (typeof element.type === 'function') { visit(element.type(element.props), path); return; }
         nodes.push(element);
-        if (element.type === 'Button') buttons.set(element.props.label, element.props);
-        visit(element.props.children);
+        if (element.type === 'Button') {
+          buttons.set(element.props.label, element.props);
+          buttonPaths.set(element.props.label, path);
+        }
+        visit(element.props.children, path);
       }
       visit(exports.DeviceLockProvider({}));
-      return { buttons, text: text.join(' '), node: (type) => nodes.find((node) => node.type === type)?.props };
+      return { buttons, buttonPaths, text: text.join(' '), node: (type) => nodes.find((node) => node.type === type)?.props };
     },
   };
 }
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+test('the Android lock keeps the focused exit opener as Cancel, before confirmation in Tab order', async () => {
+  for (const label of ['Switch account', 'Sign out']) {
+    const screen = lockedScreen('android', {
+      authenticate: async () => assert.fail('A session exit does not authenticate the device.'),
+      signOut: async () => assert.fail('Opening or canceling the review does not end the session.'),
+    });
+    await screen.preference;
+    const initial = screen.render();
+    const opener = initial.buttons.get(label);
+    opener.onPress();
+    const review = screen.render();
+    assert.deepEqual([...review.buttons.keys()], ['Cancel', label]);
+    assert.equal(review.buttons.get('Cancel').ref, opener.ref);
+    assert.deepEqual(review.buttonPaths.get('Cancel'), initial.buttonPaths.get(label));
+    review.buttons.get('Cancel').onPress();
+    const returned = screen.render();
+    assert.equal(returned.buttons.get(label).ref, opener.ref);
+    assert.deepEqual(returned.buttonPaths.get(label), initial.buttonPaths.get(label));
+    assert.equal(screen.covered(), true);
+    assert.deepEqual(screen.destinations, []);
+  }
+});
 
 test('native lock help stays inside the cover and keeps unlock, retry and exits ahead of the disclosure', async () => {
   for (const platform of ['ios', 'android']) {
