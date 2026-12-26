@@ -141,10 +141,12 @@ const bridgeReady = {
   migration_permissions: true, archive_permissions: true,
 };
 
-function inventoryFixture({ populated = true, catalog = recoveryCatalog, storage = emptyStorage } = {}) {
+function inventoryFixture({ populated = true, catalog = recoveryCatalog, storage = emptyStorage,
+  request = async () => new Response(null, { status: 403 }),
+} = {}) {
   const calls = [], output = [];
   const check = () => checkHostedBackend({
-    token, request: async () => new Response(null, { status: 403 }), log: line => output.push(line),
+    token, request, log: line => output.push(line),
     run: args => {
       const sql = args.at(-1);
       calls.push(sql);
@@ -167,6 +169,25 @@ function inventoryFixture({ populated = true, catalog = recoveryCatalog, storage
   });
   return { check, calls, output };
 }
+
+test('timed-out or malformed backup metadata leaves the read-only preflight available', async () => {
+  for (const request of [
+    async () => { throw new DOMException('private-fixture response', 'TimeoutError'); },
+    async () => new Response('private-fixture body', { status: 200 }),
+    async () => Response.json({ backups: 'private-fixture inventory' }),
+  ]) {
+    const { check, calls, output } = inventoryFixture({ request });
+    await check();
+    assert.equal(calls.includes(recoveryCatalogSql), true);
+    assert.equal(calls.includes(storageInventorySql), true);
+    assert.equal(output[0], 'Backup metadata was unavailable. Confirm a recovery point separately.');
+    assert.match(output.join(' '), /Hosted PostgreSQL compatibility check passed/);
+    assert.doesNotMatch(output.join(' '), /private-fixture|No completed backup was visible/);
+  }
+  const empty = inventoryFixture({ request: async () => Response.json({ backups: [] }) });
+  await empty.check();
+  assert.equal(empty.output[0], 'No completed backup was visible. Confirm a recovery point separately.');
+});
 
 test('recovery inventory distinguishes empty Storage, absent catalogs and incomplete source access', async () => {
   const populated = inventoryFixture({ catalog: { ...recoveryCatalog, source_tables_readable: false, standard_roles_present: false } });

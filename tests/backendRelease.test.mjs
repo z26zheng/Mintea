@@ -300,7 +300,7 @@ test('maintenance handles CORS without acknowledging an unprocessed webhook', as
 
 function harness({ populated = true, upgraded = false, fenced = upgraded, published = upgraded, fail, compatible = true,
   hook = true, postgres17 = true, activityCollation = true, agentEnvelope = false, recoveryRevision = revision,
-  mainMovesAfter } = {}) {
+  mainMovesAfter, runAttempt = '1' } = {}) {
   const order = [];
   const temps = [];
   const stdout = (rows) => JSON.stringify(agentEnvelope ? { rows } : rows);
@@ -451,7 +451,7 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
   const checkMain = () => {
     if (order.includes(mainMovesAfter)) throw new Error('The deployment checkout is no longer the current main revision.');
   };
-  const deployment = { ...env, MINTEA_RECOVERY_REVISION: recoveryRevision };
+  const deployment = { ...env, MINTEA_RECOVERY_REVISION: recoveryRevision, GITHUB_RUN_ATTEMPT: runAttempt };
   return { order, run: () => deployBackend({ env: deployment, run, check, checkMain, wait: async (ms) => { order.push(ms); } }),
     clean: () => temps.every((dir) => !existsSync(dir)) };
 }
@@ -487,6 +487,19 @@ test('a populated unpublished deployment needs approval even after its deploymen
   const unclear = harness({ upgraded: true, published: null, recoveryRevision: '' });
   await assert.rejects(unclear.run(), /Could not verify whether the populated backend has a published revision/);
   assert.deepEqual(unclear.order, ['link', 'dry-run', 'check-publication']);
+});
+
+test('a rerun cannot reuse recovery approval for an original or partially upgraded installation', async () => {
+  for (const options of [{}, { upgraded: true, fenced: false, published: false }, { upgraded: true, published: false }]) {
+    const rerun = harness({ ...options, runAttempt: '2' });
+    assert.equal(await rerun.run(), false);
+    assert.deepEqual(rerun.order, ['link', 'dry-run', ...(options.upgraded ? ['check-publication'] : [])]);
+  }
+  for (const options of [{ populated: false }, { upgraded: true }]) {
+    const ordinary = harness({ ...options, runAttempt: '2' });
+    assert.equal(await ordinary.run(), true);
+    assert.equal(ordinary.order.at(-1), 'confirm-revision');
+  }
 });
 
 test('initial populated rollout verifies maintenance before and after the drain, then releases the schema and handlers', async () => {

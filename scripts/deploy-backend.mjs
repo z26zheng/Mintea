@@ -1321,7 +1321,9 @@ export function checkBackendTarget(run, log) {
 
 export async function deployBackend({ run = cli, check = checkRegions, wait = delay, checkMain = checkCurrentMain, env = process.env } = {}) {
   const revision = releaseRevision(env);
-  if (env.MINTEA_RECOVERY_REVISION && env.MINTEA_RECOVERY_REVISION !== revision) {
+  // GitHub carries workflow inputs forward when rerunning the same dispatch.
+  const recoveryRevision = (env.GITHUB_RUN_ATTEMPT ?? '1') === '1' ? env.MINTEA_RECOVERY_REVISION : undefined;
+  if (recoveryRevision && recoveryRevision !== revision) {
     throw new DeploymentError('The recovery check must refer to this exact main revision.');
   }
   const expected = release + '@' + revision;
@@ -1330,10 +1332,10 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
   // A migration creates the deployment table before worker verification.
   // Only a recorded publication permits an unattended rollout on populated data.
   const initial = state.populated && !state.upgraded;
-  if (state.populated && env.MINTEA_RECOVERY_REVISION !== revision &&
+  if (state.populated && recoveryRevision !== revision &&
       (!state.upgraded || !hasPublishedRevision(run))) {
     const title = initial ? 'Initial upgrade deferred' : 'Unpublished deployment deferred';
-    console.log(`::notice title=${title}::Preflight passed. Verify recovery and run CI with the current main revision. This run completed read-only checks.`);
+    console.log(`::notice title=${title}::Preflight passed. Verify recovery and start a new owner dispatch for the current main revision. This run completed read-only checks.`);
     return false;
   }
   // Invalidate the public deployment before maintenance. Retrying an

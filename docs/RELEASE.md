@@ -40,9 +40,10 @@ metadata without deploying** in the manual CI workflow. Select protected
 uses the existing deployment token for a backup metadata lookup, project
 link, migration dry run and catalog read. It never holds writes, applies
 migrations, changes the revision or deploys workers. Check the preflight
-job itself succeeded. A skipped job is inconclusive. Missing backup metadata
-requires a separate recovery check. The newest completed backup is not a
-restore test. [Preflight](../scripts/check-hosted-backend.mjs)
+job itself succeeded. A skipped job is inconclusive. When backup metadata
+is unavailable, the job can still check the hosted schema and migration plan.
+Verify the recovery point separately, including an isolated restore.
+[Preflight](../scripts/check-hosted-backend.mjs)
 
 While recovery remains unverified, use this read-only preflight for the hosted
 project and continue upgrade and restore rehearsals on isolated fixtures.
@@ -126,10 +127,11 @@ authorizing the upgrade.
 After verifying recovery and the target, the repository owner can run **CI**
 on protected `main`. Leave **Check the hosted database** off and supply the
 current full main commit as `recovery_revision`. This records the operator’s
-decision for one revision. It does not inspect a backup. Both the original
-and rerunning actors must be the owner. A different revision fails before
-linking. The job repeats preflight and checks the remote main tip before
-maintenance, after the drain before any write hold or migration push, and
+decision for the first attempt of that dispatch. For a recovery-sensitive
+retry, recheck the recovery point and start a new owner dispatch. A
+different revision fails before linking on the first attempt. The job
+repeats the target and migration checks. It verifies the remote main tip
+before maintenance, after the drain before any write hold or migration push, and
 before deploying workers and recording their verified revision. If main
 advances during the run, review any changes already applied and follow
 [Recovery](#recovery) from the new main revision.

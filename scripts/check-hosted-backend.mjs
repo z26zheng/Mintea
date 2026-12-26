@@ -85,14 +85,20 @@ function checkRecoveryInventory(run, log, populated) {
 
 export async function checkHostedBackend({ token, request = fetch, run = runCli, log = console.log }) {
   if (!token) throw new Error('The Supabase access token is missing.');
-  const response = await request(`https://api.supabase.com/v1/projects/${project.projectRef}/database/backups`, {
-    headers: { Authorization: 'Bearer ' + token },
-    redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(15_000),
-  });
-  if (response.status === 401) throw new Error('Supabase rejected the deployment token.');
-  if (response.ok) {
-    const metadata = await response.json();
-    const times = (Array.isArray(metadata?.backups) ? metadata.backups : [])
+  let response;
+  let metadata;
+  try {
+    response = await request(`https://api.supabase.com/v1/projects/${project.projectRef}/database/backups`, {
+      headers: { Authorization: 'Bearer ' + token },
+      redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(15_000),
+    });
+    if (response.ok) metadata = await response.json();
+  } catch {
+    // Backup metadata is optional. Keep transport and response details private.
+  }
+  if (response?.status === 401) throw new Error('Supabase rejected the deployment token.');
+  if (Array.isArray(metadata?.backups)) {
+    const times = metadata.backups
       .filter(item => item?.status === 'COMPLETED')
       .map(item => Date.parse(item.inserted_at))
       .filter(Number.isFinite);
