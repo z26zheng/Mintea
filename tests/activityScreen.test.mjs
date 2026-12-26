@@ -3502,6 +3502,7 @@ test('compact Activity reserves space for the measured date and first result as 
     screen.render();
     const controls = () => screen.find(({ props }) => props.testID === 'activity-controls').props;
     assert.equal(controls().style.maxHeight, 72);
+    assert.equal(screen.list().props.stickySectionHeadersEnabled, true);
 
     const find = (id) => screen.find(({ props }) => props.testID === id).props;
     const scrolls = [];
@@ -3519,10 +3520,13 @@ test('compact Activity reserves space for the measured date and first result as 
     assert.equal(controls().style.maxHeight, 44);
     assert.ok(screen.action('Show results'));
     assert.equal(screen.action('Search transactions').props.ref, search.ref);
-    assert.equal(screen.list().props.stickySectionHeadersEnabled, true);
+    assert.equal(screen.list().props.stickySectionHeadersEnabled, false, 'the pinned date would cover the result');
     search.onBlur();
     screen.render();
     assert.equal(Boolean(screen.action('Show results')), platform === 'web');
+    screen.measure(320, 260);
+    screen.render();
+    assert.equal(screen.list().props.stickySectionHeadersEnabled, true, 'pin dates again after the keyboard closes');
   }
 
   const desktop = activityScreen({ platform: 'web', width: 1280, wide: true });
@@ -3565,6 +3569,7 @@ test('keyboard users can leave empty search and activate Show results in a short
   screen.render();
   screen.paint();
   assert.equal(document.activeElement, results);
+  assert.equal(screen.list().props.stickySectionHeadersEnabled, false);
   assert.equal(screen.action('Search transactions').props.value, '');
   assert.equal(screen.filters().search, undefined);
 });

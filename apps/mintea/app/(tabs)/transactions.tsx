@@ -2537,7 +2537,8 @@ function Transactions({ accountActivity }: { accountActivity?: AccountActivity }
                 <RefreshControl refreshing={page.isRefetching} onRefresh={refreshTransactions}
                   tintColor={colors.accent} colors={[colors.accent]} />
               ) : undefined}
-              stickySectionHeadersEnabled
+              // A pinned date must leave room for the complete focused purchase.
+              stickySectionHeadersEnabled={!cramped}
               style={{ flex: 1, minHeight: 0 }}
               contentContainerStyle={{ paddingHorizontal: isCompact ? 16 : 0, paddingBottom: 32 }}
               onEndReached={() => {
