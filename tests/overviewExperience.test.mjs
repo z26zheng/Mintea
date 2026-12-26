@@ -3412,6 +3412,68 @@ test('no included balances is unavailable while zero is still a recorded amount'
   assert.doesNotMatch(stale, /View accounts/);
 });
 
+test('Overview explains a shorter balance comparison within the selected range', () => {
+  const reading = (date, cents, coverage = {}) => {
+    const metric = {
+      eligibleAccounts: 1, coveredAccounts: 1, recordedAccounts: 1, lastRecordedDate: date, ...coverage,
+    };
+    return { date, netCents: cents, assetsCents: cents, cashFlowCents: 0, balanceCoverage: { netWorth: metric, assets: metric } };
+  };
+  const june = { date: '2026-06-26', netCents: null, assetsCents: null, cashFlowCents: 0, balanceCoverage: null };
+  const september = reading('2026-09-26', 25000);
+  const december = reading('2026-12-26', 30000);
+  for (const platform of ['web', 'ios']) {
+    const { TrendPanel } = loadOverview('TrendPanel.tsx', {
+      'react-native': {
+        Platform: { OS: platform }, View: pass, useWindowDimensions: () => ({ width: 320, height: 568, fontScale: 2 }),
+        Text: ({ children, className, accessibilityLiveRegion, 'aria-live': live }) => createElement('span', {
+          className, 'aria-live': live, 'data-live-region': accessibilityLiveRegion,
+        }, children),
+        Pressable: ({ children, accessibilityLabel, 'aria-checked': checked }) =>
+          createElement('button', { 'aria-label': accessibilityLabel, 'aria-checked': checked }, children),
+      },
+      '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
+      '@mintea/core': { ...financialCharts, formatFullDate, formatShortDate, formatMoney, RANGE_PRESETS: ['3M', '6M'] },
+      '../../lib/theme': { useTheme: () => ({ colors: {} }) },
+      '../../lib/useMotionAllowed': { useMotionAllowed: () => false },
+      '../../lib/choiceKeyboard': { moveInlineRadio: empty },
+      '../ui': { Card: pass, ErrorNotice: empty, Money: empty },
+      '../FinancialChart': {
+        FinancialChart: ({ comparison, headlineLabel }) => createElement('div', { 'data-headline': headlineLabel }, comparison),
+        balancePointStatus: (point, carriedLabel) => point.coverage?.recordedAccounts ? 'Recorded' : carriedLabel,
+      },
+      './TrendControls': { TrendControls: empty },
+    });
+    const render = (overrides = {}) => renderToStaticMarkup(createElement(TrendPanel, {
+      data: [june, september, december], preset: '6M', currency: 'USD', currencies: ['USD', 'CAD'],
+      summary: { netCents: 30000, assetsCents: 30000, liabilitiesCents: 0 }, openAccounts: empty,
+      ...overrides,
+    })).replaceAll('<!-- -->', '');
+    const short = render();
+    const note = 'This comparison starts at the first available balance.';
+    assert.match(short, /aria-label="6M chart range" aria-checked="true"/);
+    assert.match(short, /\+\$50\.00 \(20\.0%\).*Sep 26 – Dec 26/);
+    assert.equal(short.split(note).length - 1, 1);
+    assert.match(short, /dark:text-ink-300[^>]*aria-live="polite" data-live-region="polite">This comparison starts/);
+
+    const carry = reading('2026-06-26', 10000, { recordedAccounts: 0, lastRecordedDate: '2026-06-18' });
+    const complete = render({ data: [carry, september, december] });
+    assert.match(complete, /Jun 26 – Dec 26/);
+    assert.doesNotMatch(complete, /first available balance|Available balances begin/);
+
+    const unverified = reading('2026-07-02', null, { recordedAccounts: 0, coveredAccounts: 0, lastRecordedDate: null, unverifiedAccounts: 1 });
+    const asset = render({ data: [june, unverified, september, december], currency: 'CAD', display: { metric: 'assets', chart: 'bar' } });
+    assert.match(asset, /Verified assets, December 26, 2026.*Available balances begin September 26, 2026.*verified CAD balances only/);
+    assert.doesNotMatch(asset, /20\.0%|first available balance/);
+
+    const lastUnverified = { ...unverified, date: '2026-12-26' };
+    const endingGap = render({ data: [carry, september, lastUnverified], currency: 'CAD' });
+    assert.match(endingGap, /Verified net worth, September 26, 2026.*No verified CAD balance for December 26, 2026/);
+    assert.doesNotMatch(endingGap, /first available balance|Available balances begin/);
+    assert.doesNotMatch(render({ display: { metric: 'cashFlow', chart: 'line' } }), /first available balance|Available balances begin/);
+  }
+});
+
 test('Overview shows one amount before and after the first balance date, with ranges to find earlier observations', () => {
   const actions = new Map();
   const todayTrigger = { current: null };
