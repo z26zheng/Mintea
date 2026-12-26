@@ -41,6 +41,7 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
   const focus = [];
   const accessibilityEvents = [];
   const headingLabels = [];
+  const liveNotices = [];
   const hiddenNotices = [];
   const animations = [];
   const scrolls = [];
@@ -177,7 +178,8 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
         onLayout?.({ nativeEvent: { layout: viewport } });
         return children;
       },
-      Text: ({ children, className, ref, accessibilityRole, accessibilityLabel }) => {
+      Text: ({ children, className, ref, accessibilityRole, accessibilityLabel, 'aria-live': live }) => {
+        if (live === 'polite') liveNotices.push(children);
         if (ref) ref.current = platform === 'web' ? { focus: empty } : accessibilityLabel ?? children;
         if (accessibilityRole === 'header') headingLabels.push(accessibilityLabel ?? children);
         classes.push(className);
@@ -335,7 +337,7 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
   }
   const exports = load(path);
   return {
-    actions, tapTargets, fields, calls, links, classes, images, focus, animations, accessibilityEvents, scrolls, headingLabels, hiddenNotices,
+    actions, tapTargets, fields, calls, links, classes, images, focus, animations, accessibilityEvents, scrolls, headingLabels, hiddenNotices, liveNotices,
     listeners, browserListeners, frames,
     moveSampleScroll(y) { onSampleScroll({ nativeEvent: { contentOffset: { y } } }); },
     setActivityRowBounds(label, y, height) { activityRowBounds.set(label, { y, height }); },
@@ -367,6 +369,7 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
       classes.length = 0;
       images.length = 0;
       headingLabels.length = 0;
+      liveNotices.length = 0;
       hiddenNotices.length = 0;
       const Component = exports.LandingPage ?? exports.NativeSampleHousehold ?? exports.default;
       const markup = renderToStaticMarkup(createElement(Component, { configured, signedIn }));
@@ -1688,12 +1691,14 @@ test('an expired signup link can be resent by email with its family invitation i
   assert.notEqual(screen.actions.get('Go to sign in').disabled, true);
   assertAuthResources(screen, false);
   assert.deepEqual(requests.map((args) => args.slice(0, 2)), [['reader@example.test', invite]]);
+  assert.ok(screen.liveNotices.includes(''), 'the status region exists before the response');
   pending.resolve();
   await request;
 
   const inbox = screen.render();
   assert.match(inbox, /If this address still needs confirmation, look for a Mintea email\. Open the newest link in this browser\./);
   assert.doesNotMatch(inbox, /This link has expired/);
+  assert.equal(screen.liveNotices.filter((text) => /Open the newest link in this browser/.test(text)).length, 1);
   assert.equal(screen.actions.get('Resend in 60s').disabled, true);
   assertAuthResources(screen);
   await screen.fields.get('Email address').onSubmitEditing();
