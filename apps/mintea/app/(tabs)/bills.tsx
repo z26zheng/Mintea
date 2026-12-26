@@ -516,7 +516,7 @@ export default function Bills() {
         return;
       }
       function arrive(y?: number) {
-        if (!interrupted && heading === headingRef.current && isCurrentSession()) {
+        if (!interrupted && heading && heading === headingRef.current && isCurrentSession()) {
           if (y !== undefined) scroll.current?.scrollTo({ y: Math.max(0, y - 12), animated: false });
           AccessibilityInfo.sendAccessibilityEvent(heading, 'focus');
         }
