@@ -15,25 +15,43 @@ development environment. Hosted release checks remain separate.
 
 ### Current release candidate
 
-The development build passed 30 PostgreSQL and PostgREST ledger checks and
-six account-deletion checks at contract `20261226062000`. A concierge
+The development build passed 31 PostgreSQL and PostgREST ledger checks and
+six account-deletion checks at contract `20261226064500`. A scheduled
+contribution review checked one recent amount match and rejected an older
+goal revision after Undo. A separate database fixture verified that a
+matching deposit is still found after 501 older entries. A concierge
 request that waited for provider approval to expire left no case behind.
 A settled test transfer kept its return check when the owner tried to
 remove the goal. The owner could remove it after the last check. The
 [release instructions](RELEASE.md#verify-the-published-web-revision)
 now include a check for mismatched web deployments on the two public hosts.
 
+The statement review now blocks a pending or currency warning above a
+recognizable CSV header before the reader can map that warning as column
+names. Web Back and the iOS swipe both offer to keep or discard a previous
+draft. An eligible SimpleFIN subscriber can add a first destination after
+previewing the currency. Tests use fictional accounts and provider replies.
+
+A native photo test finished validating the main image at 29 seconds.
+A stalled preview crossed the original 30-second deadline. The image
+remained usable when the separate thumbnail deadline expired. Cancel
+during that same interval still discarded the result and cleaned up
+the late temporary file.
+
 On desktop in Chrome, returning the fictional $86.42 Cove Market purchase
 to Uncategorized restored June budget room from $781.90 to $868.32.
 Maple Coffee stayed in Shopping, cash flow stayed at $3,732.90 and net
 worth stayed at $76,502.68. The same restore worked at 320, 390 and 667
-pixels. The narrow display also exposed uneven category rows.
+pixels. A second browser pass in the updated grid verified one, two and
+three category columns at those widths. Groceries showed a checkmark and
+announced its selected state. Subscriptions kept its over-limit warning.
+Restoring the category returned the budget to $868.32 at each width.
 
 An encrypted restore rehearsal on PostgreSQL 17.12 rejected a modified
 archive and recovered the 22-version fictional Family database in a new
 database on the same isolated cluster. With the fixture’s roles already
 present, the restored database preserved shared and private access, then
-passed the upgrade to 264 migration records. The test discarded the archive
+passed the upgrade to 265 migration records. The test discarded the archive
 and encryption key. [Rehearsal instructions](RELEASE.md#family-preview-history)
 
 On December 26 the populated upgrade at `663448b1` applied 257 migrations

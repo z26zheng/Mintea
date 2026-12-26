@@ -459,9 +459,12 @@ This option looks for a single header in the first 16 lines and 16,384
 characters. It requires a consistent number of fields and a date on each
 transaction. Mintea recognizes simple titles, date ranges, standard account
 labels, masked account numbers and plain opening or closing balances.
-It keeps currency and pending status declarations out of automatic header
-recovery. For those files or files with multiple tables, export one account at a
-time with the currency and other identifying fields in the table.
+When a recognizable header follows a pending or currency warning, Mintea
+stops before column mapping. Export posted activity for one account at a time
+and include the currency and other identifying fields in the table. A file
+with custom column names on the first line can still use manual mapping.
+If you go back while replacing a draft, choose whether to keep or discard
+the earlier edits.
 
 Amounts can use spaces to group thousands, including nonbreaking and
 narrow nonbreaking spaces. Keep the same spacing throughout each amount
@@ -794,6 +797,13 @@ Its [quickstart](https://teller.io/docs/guides/quickstart/) requires an
 application ID. Confirm current enrollment, permitted use, pricing and
 institution overlap before choosing a second provider. Keep test
 connections in the provider's sandbox. Neither candidate is connected.
+
+Teller’s [institution directory](https://teller.io/docs/api/institutions/)
+lists provider IDs and products. On December 26 the public endpoint timed
+out from the test network. An unavailable list leaves coverage unknown.
+Even a matching institution name and a transactions product require a
+separate check of the specific account type and consent on the approved
+tenant. Keep unverified listings out of the [coverage comparison](../INSTITUTION_COVERAGE.md).
 
 ### Provider-neutral schema, done first
 

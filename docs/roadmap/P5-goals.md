@@ -170,7 +170,10 @@ reviewed amount to add it to the contribution history and saved total. If the
 same amount was recorded on this goal in the last 24 hours, check the earlier
 entry before choosing **Record a separate deposit**. Skip the due date if it
 was the same deposit or you missed the contribution. An undone contribution
-does not count as a match. If the history check is unavailable, retry it
+does not count as a match. The
+[recent contribution lookup](../../supabase/migrations/20261226064500_find_recent_savings_contribution.sql)
+checks the amount and current goal revision together. It returns only the
+most recent matching entry’s identifier and time. If the check is unavailable, retry it
 before recording. If the goal changed, check the current plan and reopen the
 due review.
 History shows the original planned date alongside the time the addition was
