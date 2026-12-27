@@ -89,10 +89,12 @@ function TransactionRules() {
     networkMode: 'always',
     mutationFn: async (input: { rule: TransactionRuleRow; action: 'delete'; panelId: number }
       | { rule: TransactionRuleRow; action: 'toggle'; enabled: boolean }) => {
+      if (!isCurrentSession()) throw new Error('Your sign-in changed. Reopen the rule before making changes.');
       if (input.action === 'delete') await deleteTransactionRule(client, input.rule.id, input.rule.updated_at);
       else await setTransactionRuleEnabled(client, input.rule.id, input.enabled, input.rule.updated_at);
     },
     onSuccess: async (_, input) => {
+      if (!isCurrentSession()) return;
       if (input.action === 'delete') {
         closePanel(input.panelId, true);
         if (input.rule.id === ruleId) router.setParams({ ruleId: undefined });
@@ -216,7 +218,7 @@ function TransactionRules() {
                       (account?.visibility !== 'private' || !account.is_manual || account.plaid_item_id || account.plaid_account_id))}
                     busy={change.isPending || panelMatchesRoute || (rule.manual_account_only && !manualRuleReady)}
                     onToggle={(enabled) => {
-                      if (!rule.manual_account_only || (manualRuleReady && isCurrentSession())) change.mutate({ rule, enabled, action: 'toggle' });
+                      if ((!rule.manual_account_only || manualRuleReady) && isCurrentSession()) change.mutate({ rule, enabled, action: 'toggle' });
                     }}
                     onRequestDelete={() => showPanel({ section: 'delete', rule })}
                     onEditConditions={() => showPanel({ section: 'conditions', rule, currency: account?.currency })}
@@ -268,7 +270,8 @@ function TransactionRules() {
             showPanel({ section: 'conditions', rule: open.rule, currency: accountById.get(open.rule.account_id ?? '')?.currency });
           } : undefined}
           onDelete={() => {
-            if (open.section !== 'delete' || stale || !panelVerified || busyPanel.current !== null) return;
+            if (open.section !== 'delete' || stale || !panelVerified || currentPanel.current?.id !== open.id ||
+                busyPanel.current !== null || !isCurrentSession()) return;
             busyPanel.current = open.id;
             change.mutate({ rule: open.rule, panelId: open.id, action: 'delete' });
           }} />

@@ -202,10 +202,11 @@ test('a failed split refresh leaves Cancel reachable and preserves the reviewed 
   assert.ok(find(render(), ({ type, props }) => type === 'ErrorNotice' && props.message === 'Could not load this split.'));
 });
 
-test('a rule revision stays fixed and a late completion cannot dismiss a new tag-source panel', async () => {
+async function ruleReview({ manual = false } = {}) {
   const react = hooks();
-  const account = { id: 'account', currency: 'USD', name: 'Card' };
-  const rule = { id: 'rule', account_id: account.id, household_id: 'home', match_description: 'Card debit', updated_at: 'r1' };
+  const account = { id: 'account', currency: 'USD', name: 'Card', owner_user_id: 'reader', is_manual: manual, visibility: 'private' };
+  const rule = { id: 'rule', account_id: account.id, household_id: 'home', match_description: 'Card debit', updated_at: 'r1',
+    manual_account_only: manual };
   const data = {
     account: [account], rules: [rule], merchants: [], categories: [], tags: [], suggestions: [],
     source: { source_revision: 'source-revision', rule_id: null, household_id: 'home',
@@ -215,6 +216,8 @@ test('a rule revision stays fixed and a late completion cannot dismiss a new tag
   let focusEffect;
   let tagSource;
   let settings;
+  let current = true;
+  const changes = [];
   const { default: Route } = component('app/rules/index.tsx', {
     react: react.imports,
     'react-native': { Platform: { OS: 'web' }, Text: 'Text', View: 'View', ScrollView: 'ScrollView' },
@@ -225,7 +228,7 @@ test('a rule revision stays fixed and a late completion cannot dismiss a new tag
       useIsFocused: () => true,
     },
     '@tanstack/react-query': {
-      useMutation: () => ({ reset() {} }),
+      useMutation: () => ({ reset() {}, mutate: (request) => changes.push(request) }),
       useQueryClient: () => ({ invalidateQueries: async () => {} }),
       useQuery: ({ queryKey: [key] }) => ({ data: data[key === 'transaction-rule-tag-source' ? 'source'
         : key === 'transaction-rule-suggestions' ? 'suggestions' : key], refetch, isSuccess: true, isFetchedAfterMount: true }),
@@ -235,7 +238,7 @@ test('a rule revision stays fixed and a late completion cannot dismiss a new tag
       merchantsQuery: () => ({ queryKey: ['merchants'] }), categoriesQuery: () => ({ queryKey: ['categories'] }),
       tagsQuery: () => ({ queryKey: ['tags'] }), queryKeys: { transactionRules: ['rules'] },
     },
-    '../../lib/auth': { useAuth: () => ({ client: {}, session: { user: { id: 'reader' } } }) },
+    '../../lib/auth': { useAuth: () => ({ client: {}, session: { user: { id: 'reader' } }, isCurrentSession: () => current }) },
     '../../lib/breakpoints': { useBreakpoint: () => ({ isLarge: false }) },
     '../../lib/useDismiss': { useDismiss: () => () => {} },
     '../../lib/formKeyboard': keyboard,
@@ -246,19 +249,40 @@ test('a rule revision stays fixed and a late completion cannot dismiss a new tag
   focusEffect();
   await Promise.resolve();
   await Promise.resolve();
-  const card = find(render(), ({ type }) => type === 'TransactionRuleCard');
-  card.props.onEditConditions();
+  const card = () => find(render(), ({ type }) => type === 'TransactionRuleCard');
   const dialog = () => find(render(), ({ type }) => type?.name === 'RulePanelDialog');
+  return { card, dialog, rule, data, changes, setTagSource: (id) => { tagSource = id; render(); },
+    settings: () => settings, endSession: () => { current = false; } };
+}
+
+test('a rule revision stays fixed and a late completion cannot dismiss a new tag-source panel', async () => {
+  const { card, dialog, data, rule, setTagSource, settings } = await ruleReview();
+  card().props.onEditConditions();
   const prior = dialog();
   assert.equal(prior.props.open.rule.updated_at, 'r1');
   data.rules = [{ ...rule, updated_at: 'r2' }];
   assert.equal(dialog().props.stale, true);
   assert.equal(dialog().props.open.rule.updated_at, 'r1');
 
-  tagSource = 'new-entry';
-  render();
+  setTagSource('new-entry');
   assert.equal(dialog().props.open.section, 'new');
   prior.props.onSaved('Saved');
   assert.equal(dialog().props.open.source.transactionId, 'new-entry');
-  assert.equal(settings, undefined);
+  assert.equal(settings(), undefined);
+});
+
+test('a session switch blocks already rendered controls for a private manual rule', async () => {
+  const { card, dialog, changes, endSession } = await ruleReview({ manual: true });
+  const controls = card().props;
+  assert.equal(controls.busy, false);
+  controls.onToggle(true);
+  assert.equal(changes.length, 1);
+  controls.onRequestDelete();
+  const confirmation = dialog().props;
+  assert.equal(confirmation.verified, true);
+  endSession();
+  controls.onToggle(false);
+  confirmation.onDelete();
+  assert.equal(changes.length, 1);
+  assert.equal(dialog().props.verified, false);
 });
