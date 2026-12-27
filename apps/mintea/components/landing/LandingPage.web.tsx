@@ -265,8 +265,9 @@ function BalanceStory() {
 }
 
 const questions = [
-  ['How much does Mintea cost?', 'Mintea is free to use today. You can create an account without a payment card. Start with a statement import or a manual account. Rules can organize activity in private manual cash, bank or credit card accounts. You can budget, track bills and savings goals, and export your records. Bank connections are optional. Where available, SimpleFIN Bridge is a separate paid service.'],
-  ['Do I have to connect my bank?', 'No. Add balances and transactions by hand or import a CSV, OFX, QFX, QBO or CAMT.053 file. If you choose to use Plaid, availability depends on your institution.'],
+  ['How much does Mintea cost?', 'Mintea is free to use today. When signups are open, you can create an account without a payment card. Start with a statement import or a manual account. Rules can organize activity in private manual cash, bank or credit card accounts. You can budget, track bills and savings goals, and export your records. Bank connections are optional. SimpleFIN Bridge is a separate paid service. Check availability in Mintea on the web before subscribing.'],
+  ['Do I have to connect my bank?', 'No. Add balances and transactions by hand or import a CSV, OFX, QFX, QBO or CAMT.053 file. Plaid availability depends on your institution and whether connections are open for your household.'],
+  ['How do I join a Family?', 'Accept the invitation before you set up accounts or import records. Mintea can’t merge two households with financial records. New members who need an account can join when signups are open.'],
   ['What will my household see?', 'Family accounts are visible to household members. Private accounts and their activity are visible only to their owner in Mintea. Category limits are shared, so review amounts before saving them.'],
   ['Can Mintea pay or cancel a bill?', 'Mintea helps you spot upcoming charges and keep track of them. Marking a bill paid only updates your list. Pay or cancel directly with the provider.'],
   ['Can I take my data with me?', 'Yes. Export accounts and transactions as CSV files. The export includes the records you have access to, with a separate ledger amount to keep transaction splits from counting twice.'],
@@ -301,6 +302,7 @@ function FreePlan({ signedIn, pending }: { signedIn: boolean; pending: boolean }
           <h2 id="pricing-title">Mintea Free</h2>
           <p className="mt-plan-rate"><strong>$0</strong> <span>per household<br /> per month</span></p>
           <p>Free today. No trial or payment card.</p>
+          {!signedIn && !pending ? <p className="mt-plan-availability">If signups are paused, you can still try the demo.</p> : null}
           <AccountActionSlot labels={['Create free account', 'Open app']} className="mt-pill mt-green" arrow>
             {pending ? null : signedIn ? (
               <LandingLink key="open" href="/dashboard" data-landing-account="open-app" className="mt-pill mt-green">Open app<Arrow /></LandingLink>
@@ -311,11 +313,11 @@ function FreePlan({ signedIn, pending }: { signedIn: boolean; pending: boolean }
         </div>
         <div className="mt-plan-details">
           <ul>
-            <li><b>Track spending without a bank login.</b> Import statements or enter purchases by hand. Split transactions, add tags and save rules.</li>
+            <li><b>Track spending without a bank login.</b> Import statements or enter purchases by hand. Split transactions, add tags and save rules for private manual accounts.</li>
             <li><b>Plan together.</b> Share a budget, track bills and set savings goals. Each person gets a separate login and can keep accounts private.</li>
             <li><b>Take your records with you.</b> Review reports and export your accounts and transactions as CSV files.</li>
           </ul>
-          <p>Bank connections are optional. Availability varies by institution. SimpleFIN Bridge requires a separate paid subscription.</p>
+          <p>Bank connections are optional. SimpleFIN Bridge requires a separate paid subscription. Check availability in Mintea on the web before subscribing.</p>
         </div>
       </div>
     </section>

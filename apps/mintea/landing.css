@@ -722,6 +722,7 @@
   line-height: .95;
 }
 .mt-plan-summary .mt-account-slot { margin-top: 24px; }
+.mt-plan-summary .mt-plan-availability { max-width: 34ch; margin-top: 10px; font-size: 1rem; }
 .mt-plan-details ul { padding: 0; margin: 0; list-style: none; }
 .mt-plan-details li {
   padding: 18px 0 18px 1.85em;

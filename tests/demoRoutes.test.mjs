@@ -2506,9 +2506,10 @@ test('Pricing shows only the current free household plan and keeps account actio
     const section = html.match(/<section [^>]*id="pricing"[^>]*>.*?<\/section>/)?.[0] ?? '';
     assert.match(section, /tabindex="-1" aria-labelledby="pricing-title"/i);
     assert.match(section, /Mintea Free.*\$0.*per household.*per month.*No trial or payment card/);
-    assert.match(section, /without a bank login.*Import statements.*Split transactions.*save rules/);
+    assert.match(section, /without a bank login.*Import statements.*Split transactions.*save rules for private manual accounts/);
     assert.match(section, /Share a budget.*separate login.*private.*export.*CSV/);
-    assert.match(section, /optional.*SimpleFIN Bridge requires a separate paid subscription/);
+    assert.match(section, /optional.*SimpleFIN Bridge requires a separate paid subscription.*on the web before subscribing/);
+    assert.equal(section.includes('If signups are paused'), !props.isAuthenticated && !props.authPending);
     assert.doesNotMatch(section, /checkout|4\.99|49\.99|forever|free trial|unlimited/i);
     if (action) assert.match(section, action);
     else assert.doesNotMatch(section, /<a /);
@@ -2522,12 +2523,13 @@ test('the public FAQ answers what Mintea costs and how to get started', () => {
   const Landing = loadLanding();
   const page = renderToStaticMarkup(createElement(Landing));
   const faq = /<details><summary>How much does Mintea cost\?<span[^>]*><\/span><\/summary><p>([^<]+)<\/p><\/details>/.exec(page)?.[1];
-  assert.match(faq, /free to use today.*without a payment card/);
+  assert.match(faq, /free to use today.*When signups are open.*without a payment card/);
   assert.match(faq, /Start with a statement import or a manual account.*Rules can organize activity in private manual cash, bank or credit card accounts.*export your records/);
   assert.match(faq, /Bank connections are optional.*SimpleFIN Bridge is a separate paid service/);
   const bank = /<details><summary>Do I have to connect my bank\?<span[^>]*><\/span><\/summary><p>([^<]+)<\/p><\/details>/.exec(page)?.[1];
   assert.match(bank, /Add balances and transactions by hand or import a CSV, OFX, QFX, QBO or CAMT\.053 file/);
-  assert.match(bank, /If you choose to use Plaid, availability depends on your institution/);
+  assert.match(bank, /Plaid availability depends on your institution.*connections are open for your household/);
+  assert.match(page, /Accept the invitation before you set up accounts or import records.*when signups are open/);
 });
 
 test('compact Welcome navigation opens its section links and dismisses with focus in the right place', () => {
