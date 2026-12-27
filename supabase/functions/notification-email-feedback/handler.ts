@@ -1,5 +1,6 @@
 import { Webhook } from 'npm:standardwebhooks@1.1.1';
 import { alertUnsubscribeDigest, alertUnsubscribePublicPath, alertUnsubscribeToken, alertUnsubscribeWorkerPath } from '../_shared/alertUnsubscribe.ts';
+import { isNotificationDeliveryReference, NOTIFICATION_DELIVERY_TAG } from '../_shared/email.ts';
 
 const MAX_BODY_BYTES = 64 * 1024;
 const MAX_UNSUBSCRIBE_BODY_BYTES = 2 * 1024;
@@ -12,6 +13,7 @@ type Feedback = {
   providerId: string;
   email: string;
   reason: 'hard-bounce' | 'complaint';
+  reference?: string;
 };
 
 function response(status: number, headers: Record<string, string> = {}) {
@@ -38,6 +40,10 @@ function pickFeedback(value: unknown): Feedback | 'invalid' | null {
 
   const data = object(event.data);
   if (!data) return 'invalid';
+  const tags = object(data.tags);
+  if (data.tags != null && !tags) return 'invalid';
+  const reference = tags && Object.hasOwn(tags, NOTIFICATION_DELIVERY_TAG) ? tags[NOTIFICATION_DELIVERY_TAG] : undefined;
+  if (reference !== undefined && !isNotificationDeliveryReference(reference)) return 'invalid';
   if (event.type === 'email.bounced') {
     const bounce = object(data.bounce);
     if (typeof bounce?.type !== 'string' || !bounce.type) return 'invalid';
@@ -53,6 +59,7 @@ function pickFeedback(value: unknown): Feedback | 'invalid' | null {
     providerId: data.email_id.toLowerCase(),
     email,
     reason: event.type === 'email.bounced' ? 'hard-bounce' : 'complaint',
+    ...(reference === undefined ? {} : { reference }),
   };
 }
 

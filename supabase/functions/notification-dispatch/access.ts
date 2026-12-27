@@ -1,4 +1,4 @@
-import { prepareEmail, type EmailConfig } from '../_shared/email.ts';
+import { notificationDeliveryReference, prepareEmail, type EmailConfig } from '../_shared/email.ts';
 import { emailOrigin } from '../_shared/emailOrigin.ts';
 import { accessNoticeEmail, type AccessNoticeKind } from '../_shared/emailTemplates.ts';
 import type { SupabaseClient } from '../_shared/supabase.ts';
@@ -56,6 +56,7 @@ export async function dispatchAccessNotices(
       ...accessNoticeEmail(appUrl, notice.kind),
       to: email,
       idempotencyKey: 'access/' + notice.id,
+      deliveryReference: await notificationDeliveryReference(notice.id, 1),
     }, { config, fetcher }) : null;
     const attempt = { p_id: notice.id, p_recipient_id: notice.recipient_id, p_attempt: notice.attempts + 1 };
     const { data: decision, error: claimError } = await admin.rpc('begin_access_notice_handoff', {

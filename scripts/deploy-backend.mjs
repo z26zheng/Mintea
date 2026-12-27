@@ -14,6 +14,7 @@ import { connectBalanceGuard } from './release/connect-balance.mjs';
 import { connectPlaidRetirementGuard } from './release/connect-plaid-retirement.mjs';
 import { connectBillingGuard } from './release/connect-billing.mjs';
 import { creditConsentGuard } from './release/credit-consent.mjs';
+import { accessNoticeGuard } from './release/access-notices.mjs';
 import { familyRoleGuard } from './release/family-role.mjs';
 import { familyVisibilityGuard } from './release/family-visibility.mjs';
 import { deletionReceiptGuard } from './release/deletion-receipts.mjs';
@@ -462,6 +463,7 @@ export const releasedSchemaSql = `
     (${receiptBudgetGuard(migrationDigest)}) as receipt_budget_guard,
     (${connectBalanceGuard(migrationDigest)}) as connect_balance_guard,
     (${notificationEmailGuard(migrationDigest)}) as notification_email_guard,
+    (${accessNoticeGuard(migrationDigest)}) as access_notice_guard,
     (${familyRoleGuard(migrationDigest)}) as family_role_guard,
     (${familyVisibilityGuard(migrationDigest)}) as family_visibility_guard,
     (${deletionReceiptGuard(migrationDigest)}) as deletion_receipt_guard,
@@ -2125,6 +2127,9 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
   }
   if (schema[0].family_role_guard !== true) {
     throw new DeploymentError('Could not verify Family role changes and owner authority. Keep the current workers in place.');
+  }
+  if (schema[0].access_notice_guard !== true) {
+    throw new DeploymentError('Could not verify Family access notifications and scheduler permissions. Keep the current workers in place.');
   }
   if (schema[0].notification_email_guard !== true) {
     throw new DeploymentError('Could not verify alert email limits and unsubscribe permissions. Keep dispatch paused.');

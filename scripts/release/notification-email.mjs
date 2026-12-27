@@ -17,6 +17,7 @@ const functions = [
   ['mintea_mail', 'assign_consent', '', '', 'trigger', false],
   ['mintea_mail', 'bind_consent', '', '', 'trigger', false],
   ['mintea_mail', 'due', 'uuid,uuid,timestamptz', 'p_recipient_user_id,p_household_id,p_at', 'jsonb', false],
+  ['mintea_mail', 'prune_handoffs', 'timestamptz', 'moment', 'integer', false],
   ['mintea_mail', 'reserve', handoffArgs, handoffNames, 'text', false],
   ['public', 'cancel_disabled_alert_email', '', '', 'trigger', false, oldCancel],
   ['public', 'notification_dispatch_status', 'uuid,uuid,integer,integer,text',
@@ -45,7 +46,9 @@ export function notificationEmailGuard(migrationDigest) {
             where c.conrelid = t.oid and c.contype = 'p' and c.convalidated
               and pg_get_constraintdef(c.oid) = 'PRIMARY KEY (recipient_id, delivery_id, version)')
           and not exists (select 1 from (values
-            ('UNIQUE (token_digest)'), ('UNIQUE (provider_id)'),
+            ('UNIQUE (token_digest)'), ('UNIQUE (provider_id)'), ('UNIQUE (feedback_reference)'),
+            ('CHECK ((((admitted_attempts IS NULL) = (address_binding IS NULL)) AND ((admitted_attempts IS NULL) OR (((cardinality(admitted_attempts) >= 1) AND (cardinality(admitted_attempts) <= 5)) AND (admitted_attempts <@ ARRAY[1, 2, 3, 4, 5]) AND (admitted_attempts[cardinality(admitted_attempts)] = attempt)))))'),
+            ('CHECK ((((feedback_reference IS NULL) = (address_binding IS NULL)) AND ((feedback_reference IS NULL) OR (feedback_reference = encode(sha256(convert_to((((''mintea-mail:v1:''::text || (delivery_id)::text) || '':''::text) || (version)::text), ''UTF8''::name)), ''hex''::text)))))'),
             ('CHECK ((version > 0))'), ('CHECK ((attempt >= 0))'), ('CHECK ((last_at >= first_at))'),
             ('CHECK ((octet_length(address_binding) = 32))'),
             ('CHECK ((payload_digest ~ ''^[a-f0-9]{64}$''::text))'),
@@ -66,6 +69,7 @@ export function notificationEmailGuard(migrationDigest) {
           and not exists (select 1 from (values ('recipient_id','uuid',true), ('delivery_id','uuid',true),
               ('version','integer',true), ('attempt','integer',true), ('first_at','timestamptz',true),
               ('last_at','timestamptz',true), ('token_digest','text',false), ('address_binding','bytea',false),
+              ('feedback_reference','text',false), ('admitted_attempts','integer[]',false),
               ('payload_digest','text',false), ('consents','jsonb',false), ('provider_id','uuid',false),
               ('bounced_at','timestamptz',false), ('complained_at','timestamptz',false))
             field(name,type,required) where not exists (

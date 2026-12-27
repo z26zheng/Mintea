@@ -46,7 +46,7 @@ function worker(
 }
 
 Deno.test('access notices prepare the exact immutable message and send only after authorization', async () => {
-  const notice = row(1, 'shared-reader', 2);
+  const notice = { ...row(1, 'shared-reader', 2), id: id(1).toUpperCase() };
   const statuses = new Map([[id(2), 'skipped'], [id(3), 'held'], [id(4), 'failed']]);
   let providerRequests = 0;
   let digest: string | undefined;
@@ -64,10 +64,11 @@ Deno.test('access notices prepare the exact immutable message and send only afte
       assert.equal(typeof init?.body, 'string');
       const body = String(init?.body);
       assert.equal(digest, createHash('sha256').update(body).digest('hex'));
-      const { to, subject, html, text, headers } = JSON.parse(body);
+      const { to, subject, html, text, headers, tags } = JSON.parse(body);
       assert.equal(to, 'recipient@example.test');
       assert.equal(subject, 'Mintea security notice');
       assert.equal(headers, undefined);
+      assert.deepEqual(tags, [{ name: 'mintea_delivery', value: createHash('sha256').update(`mintea-mail:v1:${id(1)}:1`).digest('hex') }]);
       for (const content of [html, text]) {
         assert.match(content, /Mintea/);
         assert.match(content, /https:\/\/mintea-ai\.app\/family/);

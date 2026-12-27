@@ -72,6 +72,42 @@ Deno.test('verified permanent bounces and complaints record only the correlated 
   ]);
 });
 
+Deno.test('verified Resend tags pass one exact delivery reference and leave untagged feedback compatible', async () => {
+  const { handler, calls } = fixture();
+  const reference = 'bc'.repeat(32);
+  for (const type of ['email.bounced', 'email.complained']) {
+    const tagged = JSON.stringify(example(type, { tags: { mintea_delivery: reference, ignored: 'private' } }));
+    const tampered = tagged.replace(reference, 'ab'.repeat(32));
+    assert.equal((await handler(signedRequest(tagged, { replacement: tampered }))).status, 401);
+    assert.equal((await handler(signedRequest(tagged))).status, 200);
+  }
+  for (const tags of [null, {}, { other: reference }]) {
+    assert.equal((await handler(signedRequest(JSON.stringify(example('email.complained', { tags }))))).status, 200);
+  }
+  assert.deepEqual(calls, [
+    { providerId, email: address.toLowerCase(), reason: 'hard-bounce', reference },
+    { providerId, email: address.toLowerCase(), reason: 'complaint', reference },
+    ...Array.from({ length: 3 }, () => ({ providerId, email: address.toLowerCase(), reason: 'complaint' })),
+  ]);
+});
+
+Deno.test('malformed delivery tags cannot fall back to provider-ID feedback', async () => {
+  const { handler, calls } = fixture();
+  const reference = 'bc'.repeat(32);
+  const tags = [
+    ...[null, 123, ['wrong'], {}, '', reference.slice(1), reference.toUpperCase(), reference + '\n', 'z'.repeat(64)]
+      .map((value) => ({ mintea_delivery: value })),
+    [{ name: 'mintea_delivery', value: reference }],
+    reference,
+  ];
+  for (const value of tags) {
+    const result = await handler(signedRequest(JSON.stringify(example('email.complained', { tags: value }))));
+    assert.equal(result.status, 400);
+    assert.equal(await result.text(), '');
+  }
+  assert.deepEqual(calls, []);
+});
+
 Deno.test('transient, temporary, unsupported and multiple-recipient events have no effects', async () => {
   const { handler, calls } = fixture();
   const events = [
@@ -134,15 +170,17 @@ Deno.test('missing config and malformed or unverifiable requests never reach sto
 });
 
 Deno.test('a temporary storage failure or early callback receives an empty retry response', async () => {
-  const body = JSON.stringify(example('email.complained'));
   for (const record of [
     () => Promise.resolve('retry' as const),
     () => Promise.reject(new Error(`Storage could not write ${address}`)),
   ]) {
     const handler = createEmailFeedbackHandler({ getSigningSecret: () => secret, record, unsubscribe: unexpectedUnsubscribe });
-    const result = await handler(signedRequest(body));
-    assert.equal(result.status, 503);
-    assert.equal(await result.text(), '');
+    for (const tags of [undefined, { mintea_delivery: 'ab'.repeat(32) }]) {
+      const body = JSON.stringify(example('email.complained', { tags }));
+      const result = await handler(signedRequest(body));
+      assert.equal(result.status, 503);
+      assert.equal(await result.text(), '');
+    }
   }
 });
 

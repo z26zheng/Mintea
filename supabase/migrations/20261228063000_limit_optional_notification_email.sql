@@ -15,10 +15,22 @@ create table mintea_mail.handoffs (
   payload_digest text constraint mail_payload check (payload_digest ~ '^[a-f0-9]{64}$'),
   consents jsonb,
   provider_id uuid unique,
+  feedback_reference text unique,
+  admitted_attempts integer[],
   bounced_at timestamptz,
   complained_at timestamptz,
   access_notice boolean not null default false,
   primary key (recipient_id, delivery_id, version),
+  -- A lookup failure can consume an attempt without ever authorizing a POST.
+  -- Preserve the exact set so a late success is accepted only for a real handoff.
+  constraint mail_admitted check (
+    (admitted_attempts is null) = (address_binding is null)
+    and (admitted_attempts is null or (
+      cardinality(admitted_attempts) between 1 and 5 and admitted_attempts <@ array[1,2,3,4,5]
+      and admitted_attempts[cardinality(admitted_attempts)] = attempt))),
+  constraint mail_reference check ((feedback_reference is null) = (address_binding is null)
+    and (feedback_reference is null or feedback_reference =
+      encode(sha256(convert_to('mintea-mail:v1:' || delivery_id::text || ':' || version::text, 'UTF8')), 'hex'))),
   constraint mail_access_notice check (not access_notice or token_digest is null),
   constraint mail_consent check ((token_digest is null) = (consents is null)),
   constraint mail_evidence check ((address_binding is null) = (payload_digest is null and provider_id is null)
@@ -131,6 +143,39 @@ begin
 end;
 $$;
 
+create function mintea_mail.prune_handoffs(moment timestamptz)
+returns integer language plpgsql set search_path = '' as $$
+declare
+  minimized integer;
+  purged integer;
+begin
+  -- Expire unsubscribe evidence separately from feedback correlation. Keep
+  -- accepted receipts while the exact sent version exists, and for at least
+  -- 90 days from handoff if the outbox row is deleted or reused.
+  update mintea_mail.handoffs h set token_digest = null, consents = null, payload_digest = null
+    where (h.recipient_id,h.delivery_id,h.version) in (
+      select expired.recipient_id,expired.delivery_id,expired.version from mintea_mail.handoffs expired
+      where expired.last_at <= moment - interval '45 days' and expired.provider_id is not null
+        and expired.payload_digest is not null
+      order by expired.last_at limit 50 for update skip locked
+    );
+  get diagnostics minimized = row_count;
+  delete from mintea_mail.handoffs h where (h.recipient_id,h.delivery_id,h.version) in (
+    select expired.recipient_id,expired.delivery_id,expired.version from mintea_mail.handoffs expired
+    where expired.last_at <= moment - case when expired.provider_id is null then interval '45 days' else interval '90 days' end
+      and (expired.provider_id is null or not exists (
+        select 1 from public.notification_deliveries sent where sent.id = expired.delivery_id
+          and sent.recipient_user_id = expired.recipient_id and sent.notification_version = expired.version
+          and sent.channel = 'email' and sent.status = 'sent' and sent.provider_id = expired.provider_id::text
+      ))
+    order by expired.last_at limit 50 for update skip locked
+  );
+  get diagnostics purged = row_count;
+  return minimized + purged;
+end;
+$$;
+revoke all on function mintea_mail.prune_handoffs(timestamptz) from public, anon, authenticated, service_role;
+
 -- This helper is private. The only worker entry point first locks the reader,
 -- verifies the head of the queue and claims that exact version and attempt.
 create function mintea_mail.reserve(
@@ -210,7 +255,8 @@ begin
       or prior.payload_digest is distinct from p_payload_digest
     then return 'suppressed'; end if;
     if quiet then return 'quiet'; end if;
-    update mintea_mail.handoffs set last_at = moment, attempt = p_attempt
+    update mintea_mail.handoffs set last_at = moment, attempt = p_attempt,
+      admitted_attempts = array_append(admitted_attempts, p_attempt)
       where recipient_id = p_recipient_user_id and delivery_id = p_delivery_id and version = p_version;
     return 'ready';
   end if;
@@ -224,28 +270,11 @@ begin
   if quiet then return 'quiet'; end if;
 
   insert into mintea_mail.handoffs
-    (recipient_id, delivery_id, version, attempt, first_at, last_at, token_digest, address_binding, payload_digest, consents)
-  values (p_recipient_user_id, p_delivery_id, p_version, p_attempt, moment, moment, p_token_digest, binding, p_payload_digest, choices);
-  -- Expire unsubscribe evidence separately from feedback correlation. Keep
-  -- accepted receipts while the exact sent version exists, and for at least
-  -- 90 days from handoff if the outbox row is deleted or reused.
-  update mintea_mail.handoffs h set token_digest = null, consents = null, payload_digest = null
-    where (h.recipient_id,h.delivery_id,h.version) in (
-      select expired.recipient_id,expired.delivery_id,expired.version from mintea_mail.handoffs expired
-      where expired.last_at <= moment - interval '45 days' and expired.provider_id is not null
-        and expired.payload_digest is not null
-      order by expired.last_at limit 50 for update skip locked
-    );
-  delete from mintea_mail.handoffs h where (h.recipient_id,h.delivery_id,h.version) in (
-    select expired.recipient_id,expired.delivery_id,expired.version from mintea_mail.handoffs expired
-    where expired.last_at <= moment - case when expired.provider_id is null then interval '45 days' else interval '90 days' end
-      and (expired.provider_id is null or not exists (
-        select 1 from public.notification_deliveries sent where sent.id = expired.delivery_id
-          and sent.recipient_user_id = expired.recipient_id and sent.notification_version = expired.version
-          and sent.channel = 'email' and sent.status = 'sent' and sent.provider_id = expired.provider_id::text
-      ))
-    order by expired.last_at limit 50 for update skip locked
-  );
+    (recipient_id, delivery_id, version, attempt, first_at, last_at, token_digest, address_binding, payload_digest,
+      consents, admitted_attempts, feedback_reference)
+  values (p_recipient_user_id, p_delivery_id, p_version, p_attempt, moment, moment, p_token_digest, binding, p_payload_digest,
+    choices, array[p_attempt], encode(sha256(convert_to('mintea-mail:v1:' || p_delivery_id::text || ':' || p_version::text, 'UTF8')), 'hex'));
+  perform mintea_mail.prune_handoffs(moment);
   return 'ready';
 end;
 $$;
@@ -314,12 +343,12 @@ begin
   update mintea_mail.handoffs set provider_id = p_provider_id
     where recipient_id = p_recipient_user_id and delivery_id = p_delivery_id and version = p_version
       and not access_notice
-      and attempt = p_attempt and (provider_id = p_provider_id or (provider_id is null and payload_digest is not null));
+      and p_attempt = any(admitted_attempts) and (provider_id = p_provider_id or (provider_id is null and payload_digest is not null));
   if not found then return false; end if;
   update public.notification_deliveries
     set status = 'sent', provider_id = p_provider_id::text, sent_at = clock_timestamp(), last_error = null
     where id = p_delivery_id and recipient_user_id = p_recipient_user_id and notification_version = p_version
-      and channel = 'email' and status = 'sending' and attempts = p_attempt;
+      and channel = 'email' and status in ('sending','failed','pending') and attempts >= p_attempt;
   return true;
 end;
 $$;

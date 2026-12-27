@@ -1,0 +1,263 @@
+import assert from 'node:assert/strict';
+import { createHash, randomUUID } from 'node:crypto';
+import { EventEmitter, once } from 'node:events';
+import test from 'node:test';
+import { withLedgerFixture } from '../scripts/local-ledger-fixture.mjs';
+import { dispatchAccessNotices } from '../supabase/functions/notification-dispatch/access.ts';
+import { dispatchRecipient } from '../supabase/functions/notification-dispatch/delivery.ts';
+
+const local = { skip: process.env.MINTEA_LOCAL_LEDGER_QA !== '1', timeout: 120_000 };
+const config = { deliveryMode: 'send', from: 'Mintea <alerts@example.test>', apiKey: 'local-only' };
+const env = name => ({
+  MINTEA_APP_URL: 'https://mintea.example.com',
+  SUPABASE_URL: 'https://mintea-project.example.com',
+  MINTEA_ALERT_UNSUBSCRIBE_SECRET: 'ab'.repeat(32),
+})[name];
+const data = result => {
+  assert.ifError(result.error);
+  return result.data;
+};
+
+// The clock and address changes model recovery without making a real Auth or provider request.
+const fixtureSql = `
+  create function public.fixture_access_due(p_id uuid) returns void
+  language sql security definer set search_path = '' as $$
+    update mintea_mail.access_outbox set available_at = clock_timestamp() - interval '1 second' where id = p_id;
+  $$;
+  create function public.fixture_access_address(p_user uuid, p_email text) returns void
+  language sql security definer set search_path = '' as $$
+    update auth.users set email = p_email where id = p_user;
+  $$;
+  create function public.fixture_access_state(p_id uuid) returns jsonb
+  language sql stable security definer set search_path = '' as $$
+    select jsonb_build_object('state', a.state, 'attempts', a.attempts,
+      'provider_id', h.provider_id, 'has_unsubscribe', h.token_digest is not null)
+    from mintea_mail.access_outbox a
+    left join mintea_mail.handoffs h on h.delivery_id = a.id and h.recipient_id = a.recipient_id and h.version = 1
+    where a.id = p_id;
+  $$;
+  revoke all on function public.fixture_access_due(uuid), public.fixture_access_address(uuid,text),
+    public.fixture_access_state(uuid) from public;
+  grant execute on function public.fixture_access_due(uuid), public.fixture_access_address(uuid,text),
+    public.fixture_access_state(uuid) to service_role;
+`;
+
+const runFixture = (run, signal) => withLedgerFixture(run, signal, { serviceAccess: true, fixtureSql });
+const authResponse = (id, email) => ({ data: { user: { id, email, email_confirmed_at: new Date().toISOString() } }, error: null });
+const result = (counts = {}) => ({ attempted: 0, sent: 0, skipped: 0, held: 0, failed: 0, uncertain: 0, ...counts });
+
+function localProvider(respond = () => Response.json({ id: randomUUID() })) {
+  const requests = [];
+  const fetcher = async (url, init) => {
+    requests.push({ url, key: new Headers(init.headers).get('idempotency-key'), body: init.body });
+    return respond(requests.length);
+  };
+  return { requests, fetcher };
+}
+
+async function accessFixture({ client, readers, service }) {
+  const { owner, member } = readers;
+  const { household_id: householdId } = data(await service.from('profiles').select('household_id').eq('id', owner.id).single());
+  const rpc = (name, args) => service.rpc(name, args).then(data);
+  const view = client(owner);
+  const changeRole = async (role) => {
+    assert.deepEqual(data(await view.rpc('update_family_member_role', { p_user_id: member.id, p_role: role })),
+      [{ user_id: member.id, role }]);
+    const page = await rpc('access_notice_page');
+    assert.deepEqual(page.map(({ recipient_id, household_id, kind, attempts }) => ({ recipient_id, household_id, kind, attempts })),
+      [{ recipient_id: member.id, household_id: householdId, kind: 'role', attempts: 0 }]);
+    return page[0].id;
+  };
+  const checks = [];
+  let address = member.email;
+  const admin = {
+    from: service.from.bind(service), rpc: service.rpc.bind(service),
+    auth: { admin: { async getUserById(id) {
+      checks.push(id);
+      return authResponse(id, id === member.id ? address : undefined);
+    } } },
+  };
+  return {
+    householdId, changeRole, checks, admin,
+    due: id => rpc('fixture_access_due', { p_id: id }),
+    state: id => rpc('fixture_access_state', { p_id: id }),
+    changeAddress: async email => { await rpc('fixture_access_address', { p_user: member.id, p_email: email }); address = email; },
+    dispatch: (fetcher, options = {}) => dispatchAccessNotices(admin, config, { env, fetcher, ...options }),
+  };
+}
+
+test('competing access schedulers send one private email without consuming the optional allowance', local, async ({ signal }) => {
+  await runFixture(async (fixture) => {
+    const { client, readers: { owner, member }, service } = fixture;
+    const scope = await accessFixture(fixture);
+    const { householdId } = scope;
+    const id = await scope.changeRole('owner');
+    const claim = {
+      p_id: id, p_recipient_id: member.id, p_household_id: householdId, p_kind: 'role', p_attempt: 1,
+      p_email: member.email, p_payload_digest: createHash('sha256').update('fixture').digest('hex'),
+    };
+    assert.equal((await client(member).rpc('begin_access_notice_handoff', claim)).error?.code, '42501');
+    assert.equal(data(await service.rpc('begin_access_notice_handoff', { ...claim, p_recipient_id: owner.id, p_email: owner.email })), 'skipped');
+    assert.deepEqual(await scope.state(id), { state: 'pending', attempts: 0, provider_id: null, has_unsubscribe: false });
+
+    const providerId = randomUUID();
+    const access = localProvider(() => Response.json({ id: providerId }));
+    const gate = new EventEmitter();
+    const bothChecking = once(gate, 'checking', { signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]) });
+    const getUserById = scope.admin.auth.admin.getUserById;
+    scope.admin.auth.admin.getUserById = async (id) => {
+      const response = await getUserById(id);
+      if (scope.checks.length >= 2) gate.emit('checking');
+      await bothChecking;
+      return response;
+    };
+    const runs = await Promise.all([scope.dispatch(access.fetcher), scope.dispatch(access.fetcher)]);
+    scope.admin.auth.admin.getUserById = getUserById;
+    assert.deepEqual(runs.sort((a, b) => b.sent - a.sent), [result({ attempted: 1, sent: 1 }), result({ skipped: 1 })]);
+    assert.deepEqual(scope.checks, [member.id, member.id]);
+    assert.equal(access.requests.length, 1);
+    const [send] = access.requests;
+    assert.equal(send.url, 'https://api.resend.com/emails');
+    assert.equal(send.key, 'access/' + id);
+    const body = JSON.parse(send.body);
+    assert.equal(body.to, member.email);
+    assert.equal(body.subject, 'Mintea security notice');
+    assert.equal(Object.keys(body.headers ?? {}).some(key => key.toLowerCase().startsWith('list-unsubscribe')), false);
+    for (const content of [body.html, body.text]) {
+      assert.match(content, /https:\/\/mintea\.example\.com\/family/);
+      assert.doesNotMatch(content, /unsubscribe|notifications\?pane=preferences/i);
+      for (const privateValue of [householdId, owner.id, owner.email, member.id, member.email]) {
+        assert.equal(content.includes(privateValue), false);
+      }
+    }
+    assert.deepEqual(await scope.state(id), { state: 'sent', attempts: 1, provider_id: providerId, has_unsubscribe: false });
+
+    data(await service.from('notification_preferences').upsert({
+      user_id: member.id, notification_kind: 'family-membership', email_enabled: true,
+    }));
+    const seedOptional = () => service.from('notifications').insert({
+      household_id: householdId, recipient_user_id: member.id, notification_key: 'fixture:' + randomUUID(),
+      notification_class: 'event', notification_kind: 'family-membership', severity: 'info', icon: 'people',
+      title: 'Fixture', message: 'Fixture', action_label: 'Open', href: '/family',
+    }).then(data);
+    const optional = localProvider();
+    const dispatchOptional = () => dispatchRecipient({ admin: scope.admin, userId: member.id, householdId },
+      config, { env, fetcher: optional.fetcher });
+    await seedOptional();
+    assert.equal((await dispatchOptional()).sent, 1);
+    assert.equal(JSON.parse(optional.requests[0].body).headers['List-Unsubscribe-Post'], 'List-Unsubscribe=One-Click');
+    await seedOptional();
+    assert.equal((await dispatchOptional()).suppressed, 1);
+    assert.equal(optional.requests.length, 1);
+
+    await scope.changeRole('member');
+    const anotherAccess = localProvider();
+    assert.deepEqual(await scope.dispatch(anotherAccess.fetcher), result({ attempted: 1, sent: 1 }));
+    assert.equal(anotherAccess.requests.length, 1, 'optional caps cannot block an access notice');
+  }, signal);
+});
+
+test('access retries retain the original bytes and hold a changed message or destination', local, async ({ signal }) => {
+  await runFixture(async (fixture) => {
+    const scope = await accessFixture(fixture);
+    const receipt = randomUUID();
+    const provider = localProvider(attempt => {
+      if (attempt === 1) return new Response(null, { status: 503 });
+      if (attempt === 2) throw new Error('Fixture lost the provider response after acceptance');
+      return Response.json({ id: receipt });
+    });
+    const id = await scope.changeRole('owner');
+    for (const attempts of [1, 2]) {
+      assert.deepEqual(await scope.dispatch(provider.fetcher), result({ attempted: 1, failed: 1 }));
+      assert.deepEqual(await scope.state(id), { state: 'pending', attempts, provider_id: null, has_unsubscribe: false });
+      assert.deepEqual(await scope.dispatch(provider.fetcher), result(), 'respect retry backoff');
+      await scope.due(id);
+    }
+    assert.deepEqual(await scope.dispatch(provider.fetcher), result({ attempted: 1, sent: 1 }));
+    assert.deepEqual(await scope.state(id), { state: 'sent', attempts: 3, provider_id: receipt, has_unsubscribe: false });
+    assert.equal(provider.requests.length, 3);
+    assert.equal(provider.requests[0].key, 'access/' + id);
+    assert.deepEqual(provider.requests[1], provider.requests[0]);
+    assert.deepEqual(provider.requests[2], provider.requests[0]);
+
+    const lost = localProvider(() => { throw new Error('Fixture lost the provider response'); });
+    const changedCopy = await scope.changeRole('member');
+    assert.deepEqual(await scope.dispatch(lost.fetcher), result({ attempted: 1, failed: 1 }));
+    await scope.due(changedCopy);
+    const unexpected = localProvider();
+    assert.deepEqual(await scope.dispatch(unexpected.fetcher, {
+      env: name => name === 'MINTEA_APP_URL' ? 'https://changed.example.com' : env(name),
+    }), result({ held: 1 }));
+    assert.deepEqual(await scope.state(changedCopy), { state: 'held', attempts: 1, provider_id: null, has_unsubscribe: false });
+
+    const changedAddress = await scope.changeRole('owner');
+    assert.deepEqual(await scope.dispatch(lost.fetcher), result({ attempted: 1, failed: 1 }));
+    await scope.changeAddress('updated-member@example.test');
+    await scope.due(changedAddress);
+    assert.deepEqual(await scope.dispatch(unexpected.fetcher), result({ held: 1 }));
+    assert.deepEqual(await scope.state(changedAddress), { state: 'held', attempts: 1, provider_id: null, has_unsubscribe: false });
+    assert.equal(lost.requests.length, 2);
+    assert.deepEqual(unexpected.requests, []);
+  }, signal);
+});
+
+test('accepted access feedback suppresses future mail and departure during Auth lookup prevents a handoff', local, async ({ signal }) => {
+  await runFixture(async (fixture) => {
+    const { client, readers: { member, owner }, service } = fixture;
+    const scope = await accessFixture(fixture);
+    const recipient = client(member);
+    const providerId = randomUUID();
+    const provider = localProvider(() => Response.json({ id: providerId }));
+    const sent = await scope.changeRole('owner');
+    assert.deepEqual(await scope.dispatch(provider.fetcher), result({ attempted: 1, sent: 1 }));
+    assert.deepEqual(await scope.state(sent), { state: 'sent', attempts: 1, provider_id: providerId, has_unsubscribe: false });
+
+    // Use the RPC called by the signed provider callback after envelope validation.
+    const feedback = (api, email) => api.rpc('record_notification_email_feedback', {
+      p_provider_id: providerId, p_email: email, p_reason: 'complaint',
+    });
+    const suppressions = () => service.from('notification_email_suppressions').select('email,reason').then(data);
+    assert.equal((await feedback(recipient, member.email)).error?.code, '42501');
+    assert.equal(data(await feedback(service, owner.email)), 'acknowledged');
+    assert.deepEqual(await suppressions(), []);
+    assert.equal(data(await feedback(service, member.email)), 'acknowledged');
+    assert.equal(data(await feedback(service, member.email)), 'acknowledged');
+    assert.deepEqual(await suppressions(), [{ email: member.email, reason: 'complaint' }]);
+    const suppressed = await scope.changeRole('member');
+    assert.deepEqual(await scope.dispatch(provider.fetcher), result({ held: 1 }));
+    assert.deepEqual(await scope.state(suppressed), { state: 'held', attempts: 0, provider_id: null, has_unsubscribe: false });
+    assert.equal(provider.requests.length, 1);
+
+    data(await service.from('notification_email_suppressions').delete().eq('email', member.email));
+    await scope.changeRole('owner');
+    const leaving = await scope.changeRole('member');
+    const gate = new EventEmitter();
+    const bounded = AbortSignal.any([signal, AbortSignal.timeout(10_000)]);
+    const checking = once(gate, 'checking', { signal: bounded });
+    const released = once(gate, 'released', { signal: bounded });
+    const getUserById = scope.admin.auth.admin.getUserById;
+    scope.admin.auth.admin.getUserById = async (id) => {
+      gate.emit('checking');
+      await released;
+      return getUserById(id);
+    };
+    const pending = scope.dispatch(provider.fetcher);
+    let outcome;
+    try {
+      await checking;
+      const review = data(await recipient.rpc('preview_family_exit', { p_household_id: scope.householdId }).single());
+      assert.equal(review.status, 'ready');
+      const moved = data(await recipient.rpc('commit_family_exit', {
+        p_household_id: scope.householdId, p_revision: review.revision,
+      }).single());
+      assert.notEqual(moved.household_id, scope.householdId);
+    } finally {
+      gate.emit('released');
+      outcome = await pending;
+    }
+    assert.deepEqual(outcome, result({ held: 1 }));
+    assert.deepEqual(await scope.state(leaving), { state: 'held', attempts: 0, provider_id: null, has_unsubscribe: false });
+    assert.deepEqual(data(await recipient.from('notifications').select('id').eq('id', leaving)), []);
+    assert.equal(provider.requests.length, 1);
+  }, signal);
+});

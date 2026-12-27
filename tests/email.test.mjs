@@ -6,6 +6,7 @@ import test from 'node:test';
 import {
   EmailDeliveryError,
   getEmailProviderStatus,
+  notificationDeliveryReference,
   prepareEmail,
   sendEmail,
 } from '../supabase/functions/_shared/email.ts';
@@ -68,19 +69,23 @@ test('sendEmail keeps secrets server-side and sends HTML plus plaintext', async 
   assert.equal(request.init.headers.Authorization, 'Bearer server-secret');
   assert.equal(request.init.headers['Idempotency-Key'], 'notification/event-123');
   assert.equal(request.init.headers['User-Agent'], 'Mintea/transactional-email');
-  assert.deepEqual(JSON.parse(request.init.body), {
+  assert.equal(request.init.body, JSON.stringify({
     from: 'Mintea <notifications@example.com>',
     to: 'person@example.com',
     subject: 'Welcome',
     html: '<p>Welcome</p>',
     text: 'Welcome',
     reply_to: 'support@example.com',
-  });
+  }));
 });
 
 test('a delivery fingerprint covers the exact provider body even if the caller changes its inputs', async () => {
   const config = { apiKey: 'local-only', from: 'Mintea <alert@example.test>', replyTo: 'help@example.test' };
-  const message = { to: 'reader@example.test', subject: 'Title', html: '<p>Original</p>', text: 'Original', idempotencyKey: 'first' };
+  const id = 'DD5A0000-0310-4000-A000-000000000001';
+  const reference = await notificationDeliveryReference(id, 3);
+  assert.equal(reference, createHash('sha256').update('mintea-mail:v1:dd5a0000-0310-4000-a000-000000000001:3').digest('hex'));
+  const message = { to: 'reader@example.test', subject: 'Title', html: '<p>Original</p>', text: 'Original',
+    idempotencyKey: 'first', deliveryReference: reference };
   let request;
   const prepared = await prepareEmail(message, { config, fetcher: async (_url, init) => {
     request = init;
@@ -89,6 +94,8 @@ test('a delivery fingerprint covers the exact provider body even if the caller c
   assert.equal(request, undefined);
   message.text = 'Changed';
   message.idempotencyKey = 'different';
+  message.deliveryReference = await notificationDeliveryReference(id, 4);
+  assert.notEqual(message.deliveryReference, reference);
   config.replyTo = 'another@example.test';
   assert.notEqual((await prepareEmail(message, { config })).payloadDigest, prepared.payloadDigest);
   await prepared.send();
@@ -96,6 +103,7 @@ test('a delivery fingerprint covers the exact provider body even if the caller c
   assert.equal(request.headers['Idempotency-Key'], 'first');
   assert.equal(JSON.parse(request.body).reply_to, 'help@example.test');
   assert.equal(JSON.parse(request.body).text, 'Original');
+  assert.deepEqual(JSON.parse(request.body).tags, [{ name: 'mintea_delivery', value: reference }]);
 });
 
 test('getEmailProviderStatus reads the provider lifecycle event without exposing message data', async () => {

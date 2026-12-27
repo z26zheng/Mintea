@@ -1,8 +1,78 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { sendEmail, type EmailConfig } from '../_shared/email.ts';
+import type { Caller } from '../_shared/supabase.ts';
+import { dispatchRecipient } from './delivery.ts';
 import { createNotificationDispatchHandler, isScheduler } from './handler.ts';
 
 const request = (method = 'POST') => new Request('https://example.test/notification-dispatch', { method });
+
+Deno.test('optional dispatch authorizes the frozen tag for the delivery row and current version', async () => {
+  const userId = 'reader';
+  const householdId = 'family';
+  const providerId = '382a0000-0310-4000-a000-000000000001';
+  const delivery = {
+    id: '9AFC0000-0310-4000-A000-000000000001', notification_version: 7, attempts: 2,
+    notification_kind: 'weekly-review', idempotency_key: 'notification/different-notification/7',
+  };
+  const query = {
+    select: () => query, eq: () => query, is: () => query, order: () => query,
+    limit: async () => ({ data: [] }),
+    single: async () => ({ data: { timezone: 'UTC' } }),
+    in: async () => ({ data: ['connection-health', 'budget'].map((notification_kind) =>
+      ({ notification_kind, in_app_enabled: false, email_enabled: false })) }),
+  };
+  const calls: string[] = [];
+  let digest: unknown;
+  let providerRequest: RequestInit | undefined;
+  const admin = {
+    from(table: string) {
+      assert.ok(['notification_preferences', 'notifications', 'households'].includes(table), table);
+      return query;
+    },
+    async rpc(name: string, args: Record<string, unknown>) {
+      if (name === 'refresh_weekly_review_notification') return { data: 0 };
+      if (name === 'notification_email_page') return { data: [delivery] };
+      calls.push(name);
+      assert.equal(args.p_delivery_id, delivery.id);
+      assert.equal(args.p_version, delivery.notification_version);
+      assert.equal(args.p_attempt, 3);
+      if (name === 'begin_notification_email_handoff') {
+        digest = args.p_payload_digest;
+        return { data: 'ready' };
+      }
+      assert.equal(name, 'accept_notification_email_handoff');
+      assert.equal(args.p_provider_id, providerId);
+      return { data: true };
+    },
+    auth: { admin: { getUserById: async () => ({
+      data: { user: { id: userId, email: 'reader@example.test', email_confirmed_at: '2026-12-25T00:00:00Z' } },
+    }) } },
+  } as unknown as Caller['admin'];
+  const settings: Record<string, string> = {
+    MINTEA_APP_URL: 'https://mintea.example.com', SUPABASE_URL: 'https://database.example.com',
+    MINTEA_ALERT_UNSUBSCRIBE_SECRET: 'bc'.repeat(32),
+  };
+  const result = await dispatchRecipient({ admin, userId, householdId },
+    { deliveryMode: 'send', apiKey: 'fixture-key', from: 'dispatch@example.test' }, {
+      env: (name) => settings[name],
+      fetcher: async (_url, init) => {
+        calls.push('provider request');
+        providerRequest = init;
+        return Response.json({ id: providerId });
+      },
+    });
+  assert.deepEqual(calls, ['begin_notification_email_handoff', 'provider request', 'accept_notification_email_handoff']);
+  assert.deepEqual(result, { attempted: 1, sent: 1, suppressed: 0, failed: 0 });
+  assert.ok(providerRequest);
+  const body = String(providerRequest.body);
+  const payload = JSON.parse(body);
+  const reference = createHash('sha256').update('mintea-mail:v1:9afc0000-0310-4000-a000-000000000001:7').digest('hex');
+  assert.deepEqual(payload.tags, [{ name: 'mintea_delivery', value: reference }]);
+  assert.equal(digest, createHash('sha256').update(body).digest('hex'));
+  assert.match(payload.headers['List-Unsubscribe'], /[?]token=[0-9a-f]{64}>$/);
+  assert.equal(new Headers(providerRequest.headers).get('Idempotency-Key'), delivery.idempotency_key);
+});
 
 Deno.test('paused dispatch leaves the same queued delivery available until explicitly enabled for live sending', async () => {
   let enabled = false;

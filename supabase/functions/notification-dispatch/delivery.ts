@@ -1,4 +1,4 @@
-import { getEmailProviderStatus, prepareEmail, type EmailConfig } from '../_shared/email.ts';
+import { getEmailProviderStatus, notificationDeliveryReference, prepareEmail, type EmailConfig } from '../_shared/email.ts';
 import { alertUnsubscribe, requireAlertUnsubscribe } from '../_shared/alertUnsubscribe.ts';
 import { emailOrigin } from '../_shared/emailOrigin.ts';
 import { notificationEmail } from '../_shared/emailTemplates.ts';
@@ -40,6 +40,7 @@ async function prepare(
     text: content.text,
     idempotencyKey: delivery.idempotency_key,
     unsubscribeUrl: optOut.url,
+    deliveryReference: await notificationDeliveryReference(delivery.id, delivery.notification_version),
   }, { config, ...options });
   if (!prepared.payloadDigest) throw new Error('Alert email dispatch is paused');
   return { ...prepared, tokenDigest: optOut.digest };

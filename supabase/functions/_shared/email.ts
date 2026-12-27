@@ -7,6 +7,7 @@ import { alertUnsubscribeHeader } from './alertUnsubscribe.ts';
  * store and use this module only as an email delivery channel.
  */
 const RESEND_EMAILS_URL = 'https://api.resend.com/emails';
+export const NOTIFICATION_DELIVERY_TAG = 'mintea_delivery';
 type Environment = (name: string) => string | undefined;
 
 export type EmailMessage = {
@@ -17,6 +18,7 @@ export type EmailMessage = {
   idempotencyKey: string;
   replyTo?: string;
   unsubscribeUrl?: string;
+  deliveryReference?: string;
 };
 
 export type EmailDelivery = {
@@ -54,6 +56,19 @@ export class EmailDeliveryError extends Error {
     this.name = 'EmailDeliveryError';
     this.status = status;
   }
+}
+
+async function sha256Hex(value: string): Promise<string> {
+  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+export function notificationDeliveryReference(id: string, version: number): Promise<string> {
+  return sha256Hex(`mintea-mail:v1:${id.toLowerCase()}:${version}`);
+}
+
+export function isNotificationDeliveryReference(value: unknown): value is string {
+  return typeof value === 'string' && value.length === 64 && /^[0-9a-f]{64}$/.test(value);
 }
 
 function required(env: Environment, name: string): string {
@@ -161,6 +176,10 @@ export async function prepareEmail(message: EmailMessage, options: DeliveryOptio
   const unsubscribe = message.unsubscribeUrl === undefined
     ? undefined
     : alertUnsubscribeHeader(message.unsubscribeUrl, options.env);
+  const { deliveryReference } = message;
+  if (deliveryReference !== undefined && !isNotificationDeliveryReference(deliveryReference)) {
+    throw new Error('Email delivery reference is invalid');
+  }
 
   const idempotencyKey = message.idempotencyKey;
   const body = JSON.stringify({
@@ -176,9 +195,9 @@ export async function prepareEmail(message: EmailMessage, options: DeliveryOptio
     ...(message.replyTo ?? config.replyTo
       ? { reply_to: message.replyTo ?? config.replyTo }
       : {}),
+    ...(deliveryReference === undefined ? {} : { tags: [{ name: NOTIFICATION_DELIVERY_TAG, value: deliveryReference }] }),
   });
-  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(body));
-  const payloadDigest = Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, '0')).join('');
+  const payloadDigest = await sha256Hex(body);
   return {
     payloadDigest,
     async send() {
