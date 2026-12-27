@@ -5,6 +5,10 @@ const migration = `${release}_limit_optional_notification_email.sql`;
 const applied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${release}')`;
 const oldStatus = '20261221011500_recheck_notification_dispatch.sql';
 const oldCancel = '20261221001600_private_alert_controls.sql';
+const weekly = '20261221012100_private_weekly_review_reminders.sql';
+const scope = '20261221013800_channel_alert_eligibility.sql';
+const currentArgs = 'uuid,uuid,integer,integer';
+const currentNames = 'p_delivery_id,p_recipient_user_id,p_version,p_attempt';
 const handoffArgs = 'uuid,uuid,uuid,integer,integer,text,text,text';
 const handoffNames = 'p_delivery_id,p_recipient_user_id,p_household_id,p_version,p_attempt,p_email,p_token_digest,p_payload_digest';
 const functions = [
@@ -20,6 +24,12 @@ const functions = [
   ['mintea_mail', 'prune_handoffs', 'timestamptz', 'moment', 'integer', false],
   ['mintea_mail', 'reserve', handoffArgs, handoffNames, 'text', false],
   ['public', 'cancel_disabled_alert_email', '', '', 'trigger', false, oldCancel],
+  ['public', 'enqueue_notification_email', '', '', 'trigger', false, weekly],
+  ['public', 'suppress_handled_weekly_review_email', '', '', 'trigger', false, weekly],
+  ['public', 'notification_delivery_is_current', currentArgs, currentNames, 'boolean', true, weekly],
+  ['public', 'notification_delivery_scope_is_current', currentArgs, currentNames, 'boolean', false, scope],
+  ['public', 'notification_dispatch_recipients', 'uuid,integer',
+    'p_after_user_id,p_limit,user_id,household_id', 'record', true, weekly],
   ['public', 'notification_dispatch_status', 'uuid,uuid,integer,integer,text',
     'p_delivery_id,p_recipient_user_id,p_version,p_attempt,p_email', 'text', false, oldStatus],
 ];
@@ -27,7 +37,8 @@ const functions = [
 export function notificationEmailGuard(migrationDigest) {
   const expected = functions.map(([schema, name, args, names, result, worker, file = migration]) =>
     `('${schema}.${name}(${args})','${names}','${result}'::regtype,${worker},${schema === 'public'},
-      ${file === oldStatus || name === 'due' ? "'sql','s'" : "'plpgsql','v'"},'${migrationDigest(file, name, schema)}')`
+      ${file === oldStatus || file === scope || (file === weekly && result !== 'trigger') || name === 'due'
+        ? "'sql','s'" : "'plpgsql','v'"},'${migrationDigest(file, name, schema)}')`
   ).join(',\n        ');
   return `
     (split_part(public.mintea_release_version(), '@', 1) < '${release}' or ${applied})
@@ -77,11 +88,17 @@ export function notificationEmailGuard(migrationDigest) {
                 and a.atttypid = to_regtype(field.type) and not a.attisdropped and a.attnotnull = field.required
                 and not a.atthasdef and a.attnum > 0))
       )
+      and exists (select 1 from pg_catalog.pg_attribute a join pg_catalog.pg_attrdef d
+        on d.adrelid = a.attrelid and d.adnum = a.attnum
+        where a.attrelid = to_regclass('public.notification_preferences') and a.attname = 'email_enabled'
+          and a.atttypid = 'boolean'::regtype and a.attnotnull and not a.attisdropped
+          and a.attgenerated = '' and pg_get_expr(d.adbin,d.adrelid) = 'false')
       and not exists (select 1 from (values ('public.notification_preferences'), ('public.notification_deliveries'))
         expected(relation) where not exists (select 1 from pg_catalog.pg_attribute a
           where a.attrelid = to_regclass(expected.relation) and a.attname = 'email_consent_id'
             and a.atttypid = 'uuid'::regtype and not a.attisdropped and not a.attnotnull and not a.atthasdef))
       and not exists (select 1 from (values
+        ('public.notifications','notifications_enqueue_email',5,'public.enqueue_notification_email()',''),
         ('public.notification_preferences','notification_preferences_assign_consent',23,'mintea_mail.assign_consent()',''),
         ('public.notification_deliveries','notification_deliveries_bind_consent',23,'mintea_mail.bind_consent()',''),
         ('public.notification_preferences','notification_preferences_cancel_email',25,'public.cancel_disabled_alert_email()','3 2 1')
@@ -90,6 +107,15 @@ export function notificationEmailGuard(migrationDigest) {
           and t.tgname = expected.name and t.tgtype = expected.kind and t.tgenabled in ('O','A')
           and t.tgfoid = to_regprocedure(expected.fn) and not t.tgisinternal
           and t.tgqual is null and t.tgnargs = 0 and t.tgattr::text = expected.columns))
+      and exists (select 1 from pg_catalog.pg_trigger t
+        where t.tgrelid = to_regclass('public.notification_states')
+          and t.tgname = 'notification_states_suppress_weekly_review_email'
+          and t.tgenabled in ('O','A') and not t.tgisinternal and t.tgnargs = 0
+          and t.tgfoid = to_regprocedure('public.suppress_handled_weekly_review_email()')
+          -- The function above is checked by OID. Its printed schema varies
+          -- with search_path, while the event, columns and predicate must match.
+          and split_part(pg_get_triggerdef(t.oid),' EXECUTE FUNCTION ',1) =
+            $trigger$CREATE TRIGGER notification_states_suppress_weekly_review_email AFTER INSERT OR UPDATE OF read_at, dismissed_at, dismissed_until ON public.notification_states FOR EACH ROW WHEN (((new.notification_key ~~ 'weekly-review:%'::text) AND ((new.read_at IS NOT NULL) OR (new.dismissed_at IS NOT NULL) OR (new.dismissed_until IS NOT NULL))))$trigger$)
       and not exists (select 1 from pg_catalog.pg_proc p where p.oid =
         to_regprocedure('public.begin_weekly_review_email_handoff(uuid,uuid,integer,integer,text)')
         and has_function_privilege('service_role', p.oid, 'EXECUTE'))
@@ -99,10 +125,14 @@ export function notificationEmailGuard(migrationDigest) {
       where not exists (
         select 1 from pg_catalog.pg_proc p join pg_catalog.pg_language lang on lang.oid = p.prolang
         where p.oid = to_regprocedure(expected.signature) and p.prokind = 'f'
-          and p.prosecdef = expected.definer and not p.proretset and not p.proisstrict and not p.proleakproof
+          and p.prosecdef = expected.definer and not p.proisstrict and not p.proleakproof
           and p.proowner = (select relowner from pg_catalog.pg_class where oid = to_regclass('mintea_mail.handoffs'))
           and p.proargnames is not distinct from string_to_array(nullif(expected.names, ''), ',')
-          and p.proargmodes is null and p.pronargdefaults = 0 and p.provariadic = 0 and p.proconfig = array['search_path=""']
+          and case when expected.result = 'record'::regtype then
+            p.proretset and p.proargmodes = '{i,i,t,t}'::"char"[] and p.proallargtypes = array[
+              'uuid'::regtype::oid,'integer'::regtype::oid,'uuid'::regtype::oid,'uuid'::regtype::oid]
+            else not p.proretset and p.proargmodes is null and p.proallargtypes is null end
+          and p.pronargdefaults = 0 and p.provariadic = 0 and p.proconfig = array['search_path=""']
           and lang.lanname = expected.language and p.provolatile::text = expected.volatility and p.prorettype = expected.result
           and encode(sha256(convert_to(replace(p.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = expected.digest
           and has_function_privilege('service_role', p.oid, 'EXECUTE') = expected.worker

@@ -2627,6 +2627,31 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
       'grant usage on schema mintea_mail to anon',
       'grant select (token_digest) on mintea_mail.handoffs to service_role',
       'alter table public.notification_preferences disable trigger notification_preferences_assign_consent',
+      // Catch inherited opt-in, broken recipient scopes and missing or
+      // conditional event handlers before scheduling any live mail.
+      'alter table public.notification_preferences alter column email_enabled set default true',
+      'alter table public.notification_preferences alter column email_enabled drop not null',
+      'alter table public.notifications disable trigger notifications_enqueue_email',
+      `create or replace function public.enqueue_notification_email()
+        returns trigger language plpgsql security definer set search_path = '' as $$ begin return new; end; $$`,
+      'grant execute on function public.enqueue_notification_email() to authenticated',
+      'revoke execute on function public.notification_dispatch_recipients(uuid,integer) from service_role',
+      'grant execute on function public.notification_dispatch_recipients(uuid,integer) to authenticated',
+      `create or replace function public.notification_dispatch_recipients(p_after_user_id uuid, p_limit integer)
+        returns table (user_id uuid,household_id uuid) language sql stable security definer set search_path = ''
+        as $$ select id,household_id from public.profiles $$`,
+      `create or replace function public.notification_delivery_is_current(p_delivery_id uuid, p_recipient_user_id uuid, p_version integer, p_attempt integer)
+        returns boolean language sql stable security definer set search_path = '' as $$ select true $$`,
+      `create or replace function public.notification_delivery_scope_is_current(p_delivery_id uuid, p_recipient_user_id uuid, p_version integer, p_attempt integer)
+        returns boolean language sql stable security definer set search_path = '' as $$ select true $$`,
+      'alter table public.notification_states disable trigger notification_states_suppress_weekly_review_email',
+      `create or replace function public.suppress_handled_weekly_review_email()
+        returns trigger language plpgsql security definer set search_path = '' as $$ begin return new; end; $$`,
+      `create or replace trigger notifications_enqueue_email after insert on public.notifications
+        for each row when (new.notification_kind <> 'weekly-review') execute function public.enqueue_notification_email()`,
+      `create or replace trigger notification_states_suppress_weekly_review_email
+        after insert or update of read_at, dismissed_at, dismissed_until on public.notification_states
+        for each row when (new.read_at is not null) execute function public.suppress_handled_weekly_review_email()`,
       'alter table public.notification_deliveries disable trigger notification_deliveries_bind_consent',
       'alter table public.notification_preferences disable trigger notification_preferences_cancel_email',
       'alter table mintea_mail.handoffs drop constraint mail_window',

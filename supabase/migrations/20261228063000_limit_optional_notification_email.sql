@@ -97,6 +97,11 @@ revoke all on function mintea_mail.bind_consent() from public, anon, authenticat
 create trigger notification_deliveries_bind_consent before insert or update on public.notification_deliveries
   for each row execute function mintea_mail.bind_consent();
 
+-- Trigger functions never need direct API execution, including for older
+-- installations that used the default PUBLIC execute privilege.
+revoke all on function public.enqueue_notification_email(), public.suppress_handled_weekly_review_email()
+  from public, anon, authenticated, service_role;
+
 -- Old workers cannot authorize a provider call without the new reservation.
 revoke execute on function public.cancel_disabled_alert_email(),
   public.notification_dispatch_status(uuid,uuid,integer,integer,text),
