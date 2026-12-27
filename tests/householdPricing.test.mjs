@@ -956,6 +956,12 @@ test('free launch CLI needs no prices, shows the reserve privately, and rejects 
 
 test('the calculator preserves exact gate meaning in its displays and highlights invalid assumptions', () => {
   const html = cli('--html-input', { scenario: example, evidence: {} }).stdout;
+  assert.match(html, /<a href="#webChannelTitle" id="webChannelLink">Web pricing<\/a>/);
+  assert.match(html, /<h2 id="webChannelTitle" tabindex="-1">Could web subscriptions cost less\?<\/h2>/);
+  for (const id of ['webMonthlyOverhead', 'webPerPayer', 'webSetupCost']) {
+    assert.match(html, new RegExp('<label for="' + id + '">'));
+    assert.match(html, new RegExp('<input id="' + id + '" type="number" min="0" max="1000000000" step="0\\.01"'));
+  }
   const code = html.match(/<script type="module">([\s\S]+?)<\/script>/)[1];
   const fields = [];
   class Element {
@@ -1000,6 +1006,88 @@ test('the calculator preserves exact gate meaning in its displays and highlights
   assert.equal(get('offer32').getAttribute('aria-pressed'), 'true');
   get('offer21').onclick();
   assert.equal(get('offer21').getAttribute('aria-pressed'), 'true');
+  const webMetric = (index, label) => get('webOffers').children
+    .find(line => line.children[0].textContent === label).children[index + 1];
+  const setWebCost = (id, value) => {
+    get(id).value = value;
+    get(id).handlers.get('input')();
+  };
+  assert.equal(get('webChannelLink').hidden, false);
+  assert.equal(get('webComparisonResults').hidden, false);
+  assert.equal(get('webMonthlyOverhead').value, '0');
+  assert.equal(get('webSetupCost').value, '0');
+  assert.match(get('webBaseline').textContent, /1,000 paying households.*\$1,071\.55.*\$1,059\.14/);
+  const headers = get('webTitles').children;
+  assert.deepEqual(headers.map(cell => cell.textContent), ['Web price', '$4.99/mo', '$4.49/mo', '$3.99/mo']);
+  assert.equal(headers[2].children[0].textContent, '$44.99/yr');
+  assert.equal(headers[2].getAttribute('scope'), 'col');
+  assert.equal(headers[2].className, 'match');
+  assert.match(get('webDecision').textContent, /\$4\.49 monthly or \$44\.99/);
+  assert.match(get('webCash').textContent, /1,000 web subscriptions.*\$9,970\.00.*No funding/);
+  assert.equal(webMetric(1, 'Expected monthly profit').textContent, '$1,423.27');
+  assert.equal(webMetric(1, 'Worst 28-day profit').textContent, '$849.66');
+  assert.equal(webMetric(1, 'Monthly web fees').textContent, '$279.00');
+  assert.equal(webMetric(1, 'Fee per charge').textContent, '$0.51 monthly');
+  assert.equal(webMetric(1, 'Fee per charge').children[0].textContent, '$2.16 yearly');
+  assert.equal(webMetric(1, 'Payers for both margins').textContent, '614');
+  assert.equal(webMetric(1, 'Payers to also match app profit').textContent, '855');
+  assert.equal(webMetric(1, 'Cash at that payer count').textContent, '$8,959.35');
+  assert.equal(webMetric(2, 'Payers to also match app profit').textContent, '1,026');
+
+  // The lower comparison count cannot cover cash needed for the entered cohort.
+  set('reserveBudgetUsd', 9000);
+  assert.equal(webMetric(1, 'Cash at that payer count').children[0].textContent, 'Covered by entered cash');
+  assert.match(get('webCash').textContent, /\$970\.00 still to fund/);
+  set('reserveBudgetUsd', 0);
+  setWebCost('webPerPayer', 0.5);
+  assert.equal(webMetric(2, 'Payers to also match app profit').textContent, '1,364');
+  assert.match(get('webDecision').textContent, /None of the lower/);
+  setWebCost('webPerPayer', 0);
+  setWebCost('webSalesTax', 8);
+  assert.equal(webMetric(1, 'Monthly web fees').textContent, '$290.75');
+  assert.equal(webMetric(1, 'Payers to also match app profit').textContent, '860');
+  setWebCost('webSalesTax', 100.01);
+  assert.equal(get('webSalesTax').getAttribute('aria-invalid'), 'true');
+  assert.equal(get('webComparisonResults').hidden, true);
+  setWebCost('webSalesTax', 0);
+
+  const appReserve = get('reserve').textContent;
+  setWebCost('webSetupCost', 40.50);
+  assert.equal(webMetric(1, 'Expected monthly profit').textContent, '$1,423.27');
+  assert.equal(webMetric(1, 'Cash at that payer count').textContent, '$8,999.85');
+  setWebCost('webMonthlyOverhead', 25.75);
+  assert.equal(webMetric(1, 'Expected monthly profit').textContent, '$1,397.52');
+  assert.equal(webMetric(1, 'Cash at that payer count').textContent, '$9,153.77');
+  assert.equal(get('profit').textContent, '$1,071.55');
+  assert.equal(get('reserve').textContent, appReserve);
+  assert.equal(field('monthlyUsd').value, 4.99);
+  assert.equal(field('annualUsd').value, 49.99);
+  assert.equal(field('monthlyBillableItemsCap').value, 2);
+
+  for (const value of ['', -1, 0.001, 1000000000.01]) {
+    setWebCost('webMonthlyOverhead', value);
+    assert.equal(get('webMonthlyOverhead').getAttribute('aria-invalid'), 'true');
+    assert.equal(get('webMonthlyOverhead').getAttribute('aria-describedby'), 'webComparisonError');
+    assert.match(get('webComparisonError').textContent, /whole cents/);
+    assert.equal(get('webComparisonResults').hidden, true);
+    assert.equal(get('webOffers').children.length, 0);
+    assert.equal(get('results').hidden, false);
+  }
+  setWebCost('webMonthlyOverhead', 1000000000);
+  assert.equal(get('webMonthlyOverhead').getAttribute('aria-invalid'), null);
+  assert.equal(get('webComparisonResults').hidden, false);
+  assert.equal(webMetric(1, 'Payers for both margins').textContent, 'Out of reach');
+  assert.equal(webMetric(1, 'Cash at that payer count').textContent, 'Unavailable');
+  setWebCost('webPerPayer', 4);
+  setWebCost('webSalesTax', 10);
+  get('reset').handlers.get('click')();
+  assert.equal(get('webPerPayer').value, '0');
+  assert.equal(get('webSalesTax').value, '0');
+  assert.equal(get('webMonthlyOverhead').value, '0');
+  assert.equal(get('webSetupCost').value, '0');
+  assert.equal(get('webComparisonError').textContent, '');
+  get('offer21').onclick();
+  assert.equal(webMetric(1, 'Cash at that payer count').textContent, '$8,959.35');
   assert.equal(get('offer21').children[1].textContent, '$238.70');
   assert.equal(get('offer22').children[1].textContent, '$158.70');
   assert.equal(get('offer32').children[1].textContent, '-$241.30');
@@ -1174,6 +1262,8 @@ test('the calculator preserves exact gate meaning in its displays and highlights
   assert.equal(get('demandLink').hidden, true);
   assert.equal(get('offersLink').hidden, true);
   assert.equal(get('priceLink').hidden, true);
+  assert.equal(get('webChannelLink').hidden, true);
+  assert.equal(get('webComparisonResults').hidden, true);
   assert.equal(get('connectionLink').hidden, true);
   assert.equal(get('modelConnectionCap').onclick, null);
   assert.equal(get('scaleLink').hidden, true);
@@ -1190,6 +1280,8 @@ test('the calculator preserves exact gate meaning in its displays and highlights
   assert.equal(get('comparisons').children.length, 4);
   set('paying', 0);
   assert.match(get('annualWindow').textContent, /Enter a paid household count/);
+  assert.equal(get('webComparisonResults').hidden, true);
+  assert.match(get('webComparisonStatus').textContent, /Enter a paying household count/);
   get('reset').handlers.get('click')();
   assert.equal(field('includedItems').value, 3);
   assert.equal(field('monthlyBillableItemsCap').value, 3);
