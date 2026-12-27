@@ -31,11 +31,11 @@ const help: readonly GuideTopic[] = [
   {
     id: 'pricing', group: 'Getting started', title: 'How much does Mintea cost?', exactMatchOnly: true,
     paragraphs: [
-      'Mintea is free to use today. When signups are open, you can create an account without a payment card. Manual accounts, statement imports, budgets, bills, savings goals, reports and data exports are included.',
-      'You can record transactions, add memos and tags, create categories, split purchases and track net worth for free.',
+      'Mintea is free to use today. When signups are open, you can create an account without a payment card. There’s no Mintea trial, recurring charge or subscription to cancel. Manual accounts, statement imports, budgets, bills, savings goals, reports and data exports are included.',
+      'You can record transactions, add memos and tags, create categories, split purchases and track net worth for free. Family members can sign in separately and choose which accounts to share.',
       'In Overview, choose Import statements or Add manual account. For a file, look for Download or Export transactions at your bank and choose CSV, OFX, QFX, QBO or CAMT.053. Pick the matching account or add a manual account, then review the entries before saving.',
       'To organize future entries, open a saved purchase or deposit in a private manual cash, bank or credit card account. Under Organize, choose Set up a rule. Rules fill missing details on matching manual entries and supported statement imports in that account.',
-      'Bank connections are optional. Where available, SimpleFIN Bridge is a separate paid service.',
+      'Bank connections are optional. Where available, SimpleFIN Bridge is a separate paid service. Manage that subscription directly with SimpleFIN.',
     ], command: 'import', relatedTopics: ['split-purchase', 'organize-purchase', 'manual-rules'],
   },
   {

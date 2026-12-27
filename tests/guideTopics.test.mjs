@@ -40,16 +40,25 @@ test('pricing searches open the free-use answer in Help on web and mobile', () =
     'Is Mintea free to use?', topic.title, 'do I need to pay to use Mintea', 'Can I use Mintea without paying?',
     'free tier', 'free features', 'What’s included for free?', "What's included for free?", 'is there a free version',
     'How much is Mintea?', 'Is Mintea free or paid?', 'Does Mintea have a free plan?', 'Does Mintea charge?',
-    'Do I need a credit card?', 'Can I sign up without a payment card?', 'Mintea subscription']) {
+    'Do I need a credit card?', 'Can I sign up without a payment card?', 'Mintea subscription', 'Mintea Free',
+    'What’s my Mintea plan?', 'Does Mintea renew automatically?', 'Am I paying for Mintea?',
+    'How do I cancel my Mintea subscription?', 'Mintea billing', 'How can I cancel my Mintea trial?']) {
     assert.equal(guideResults('help', query)[0], topic, query);
     assert.equal(guideResults('help', query, false)[0], topic, query);
     for (const native of [false, true]) {
       const search = (value) => searchWorkspaceCommands(value, native);
       assert.deepEqual(search(query)[0]?.href, href, query);
       assert.deepEqual(submittedSearchResult(query, '', 0, [], search)?.href, href, query);
+      const result = searchSettings(query, native)[0];
+      assert.equal(result?.label, 'Mintea Free', query);
+      assert.equal(result?.section, 'profile', query);
+      assert.deepEqual(result?.path, href, query);
     }
   }
   const answer = topic.paragraphs.join(' ');
+  assert.match(answer, /no Mintea trial, recurring charge or subscription to cancel/);
+  assert.match(answer, /Family members can sign in separately and choose which accounts to share/);
+  assert.match(answer, /Manage that subscription directly with SimpleFIN/);
   assert.match(answer, /free to use today.*When signups are open.*without a payment card/);
   assert.match(answer, /Manual accounts, statement imports, budgets, bills, savings goals, reports and data exports are included/);
   assert.match(answer, /record transactions, add memos and tags, create categories, split purchases and track net worth for free/);
@@ -146,6 +155,7 @@ test('bill and bank cost searches keep their existing results', () => {
       'Manage bank connections', 'transaction rules']) {
       assert.ok(!guideResults('help', query).some(({ id }) => id === 'pricing'), query);
       assert.ok(!searchWorkspaceCommands(query, native).some(({ id }) => id === 'pricing-guide'), query);
+      assert.ok(!searchSettings(query, native).some(({ id }) => id === 'mintea-free'), query);
     }
   }
 });

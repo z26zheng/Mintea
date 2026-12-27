@@ -24,6 +24,11 @@ const organizePurchase = { topic: 'organize-purchase', command: 'organize-purcha
 const pricingRequests = new Set([
   'pricing', 'mintea pricing', 'mintea price', 'price mintea', 'cost mintea', 'mintea cost',
   'mintea subscription', 'mintea subscription cost', 'mintea subscription price',
+  'mintea free', 'mintea plan', 'mintea membership', 'mintea fees', 'mintea billing', 'mintea renewal',
+  'mintea trial', 'is there mintea trial', 'is mintea trial', 'is mintea free trial',
+  'does mintea renew', 'does mintea renew automatically', 'am paying for mintea', 'pay for mintea',
+  'cancel mintea subscription', 'cancel mintea trial', 'cancel mintea plan',
+  'manage mintea subscription', 'what is mintea plan', 'whats mintea plan',
   'free plan', 'mintea free plan', 'what is free', 'whats free', 'what is free in mintea', 'whats free in mintea',
   'free tier', 'mintea free tier', 'free features', 'mintea free features', 'free version', 'mintea free version',
   'is there free plan', 'is there free tier', 'is there free version',
