@@ -179,7 +179,7 @@ after checking the new inputs.
 umask 077
 mkdir -p .artifacts
 node scripts/pricing.mjs --html > .artifacts/household-pricing.html
-node --test tests/householdPricing.test.mjs tests/webPricing.test.mjs
+node --test tests/householdPricing.test.mjs tests/webPricing.test.mjs tests/blendedChannels.test.mjs
 ```
 
 For real assumptions, set `PLAN` to a private file **outside** source
@@ -225,7 +225,7 @@ applicable bank rates, household service costs and overhead first.
 | `acquisitionUsd`, `retainedMonths` | Cost to acquire one paying household and expected paid lifetime. Amortize for operating results. Recheck after churn changes. |
 | `monthlyReplacementPct` | Percentage of paying households replaced each month to sustain the same paid count. Include returning subscribers who incur acquisition costs. Use zero only for a pilot without replacements. |
 | `additionalPaidStarts` | Other paid starts during the reserve window beyond the initial subscribers and the recurring replacement forecast. Include one-time reactivations or other planned starts outside that forecast. The reserve adds these starts to its replacement estimate. |
-| `payoutLagMonths` | Months from first sale to available store proceeds, rounded up. Use the slower store and include settlement delays and holds. |
+| `payoutLagMonths` | Months from first sale to usable proceeds, rounded up. Use the slowest active channel, including web when applicable. Include settlement delays and holds. |
 | `extraBankInvoices`, `otherProviderAdvanceUsd` | Extra full bank invoices and additional cash due to other providers above one month of expense per month of runway. See [invoice timing](#invoice-timing). |
 | `minimumMarginPct`, `reserveBudgetUsd` | Proposed minimum operating margin and separately committed cash reserve. A reserve is funding, never revenue. |
 
@@ -391,7 +391,8 @@ The reference is a comparison only. No integration or processor is selected.
 - In **Web pricing**, enter only additional expenses for this channel.
   `monthlyOverheadUsd` stays fixed across volumes. `perPayerUsd` scales
   monthly support and other incremental costs with web subscribers.
-  `setupUsd` is a one-time cash outlay. At $100 per month plus $200 setup,
+  `setupUsd` covers setup and additional web cash due before payout.
+  Include fees that require a separate advance once. At $100 per month plus $200 setup,
   three months of cash rise by $500. At $0.50 extra per payer alone, the
   $3.99 plan needs 1,364 payers and $14,553.08 to match app profit.
 - Enter `salesTaxPct` for tax collected on top of the advertised price.
@@ -405,12 +406,12 @@ The reference is a comparison only. No integration or processor is selected.
   heavy-use margin. The calculator highlights the lowest tested pair that
   reduces both prices, keeps both margins and preserves expected profit at
   the entered volume. It checks the cash shortfall separately.
-- Model an independent US web cohort only. Reconcile actual discounts,
+- This comparison models a separate US web cohort. Reconcile actual discounts,
   payment failures, fraud, disputes, refunds, payment method and country
   mix, support, retention and acquisition. Include any fees debited before
   settlement and use the actual payout delay. Rerun when adoption or annual
-  billing share changes. Before combining stores and web, model their actual
-  shares, contract minimums and shared costs once across the entire service.
+  billing share changes. Use the [combined model](#combine-web-and-store-subscriptions)
+  when customers can also pay through the stores.
 
 Use the private directory from [Run the model privately](#run-the-model-privately).
 Generate a separate template and set `WEB_PLAN` to your reviewed copy. The
@@ -426,6 +427,124 @@ rules by region, purchase verification, cancellation, refund and shared
 entitlement behavior. Prevent duplicate subscriptions across platforms.
 Complete a separate reconciliation with actual web charges and payouts.
 Keep the free workflows available during every test.
+
+### Combine web and store subscriptions
+
+**Keep one price until the lower web price can cover its extra costs at
+a realistic sales mix.** In the calculator, open **Sales mix**. Adjust
+the share of monthly and annual subscribers who pay on the web and the
+two proposed web prices. The comparison above supplies the extra web
+costs and sales tax. The main result at the top still describes stores alone.
+
+In the fictional 1,000-payer case, 70% buy annual plans. At 50% web
+adoption within both groups, 150 monthly and 350 annual households pay
+directly. The remaining 500 split into 300 Apple and 200 Google Play
+subscriptions. The model applies the fee to each of the six groups.
+It bills bank minimums, hosting, free households and support once. Only
+web buyers incur extra per-subscriber web service costs. The entire
+web setup cost and fixed monthly expense apply even if nobody buys online.
+
+| Same households and bank use | Expected monthly profit | Full use in 28 days | Cash needed |
+|---|---:|---:|---:|
+| Stores alone | $1,071.55 | $238.70 | $9,970 |
+| Half on the web, no extra overhead | $1,247.41 | $544.18 | $9,970 |
+| Half on the web, $250 extra each month | $997.41 | $294.18 | $10,720 |
+| All in stores with web still costing $250 | $821.55 | −$11.30 | $10,720 |
+| No subscribers with web still costing $250 | −$1,250 | −$1,250 | $3,750 |
+
+**Check slower adoption before committing to web costs.** With $250
+in extra overhead and just 500 subscribers split evenly across web and
+stores, expected monthly profit turns into a $126.29 loss. In the short
+month at full use, the loss is $477.91. If all 500 pay in stores while
+the web cost stays, that loss rises to $630.65. The calculator tests these
+cases automatically, rounding half adoption down to whole households.
+Keep $10,720 funded if the service still promises capacity for 1,000
+subscribers.
+
+For this $250 example, **71.08%** web share in both groups matches the
+expected profit from stores alone. At 71.07% it falls short. If only 50%
+of monthly buyers pay directly, at least 75.49% of annual buyers need to.
+If only 50% of annual buyers do, even moving all monthly buyers to web
+falls short. Test the separate shares. A lower store fee can reverse
+the benefit, in which case the calculator shows a maximum share.
+
+Check expected profit, both margins and cash separately. The full-use
+cases test all monthly or all annual at the corresponding entered web share
+and higher commission for remaining store sales. The lowest profit, lowest
+margin and highest cash requirement can occur in different cases. Use the
+largest reserve across those cases and the forecast. The funding display
+rounds up to the nearest $0.0001 the budget accepts. Also test **zero web
+adoption** at committed costs and **zero sales** to size the downside.
+Free rollout uses its [own caps and inventory](#fund-the-free-launch).
+
+**Check when fees leave the account.** The forecast assumes the processor
+deducts them from proceeds. At 10% added sales tax, the example’s 150
+monthly and 350 annual web payments incur $897 in estimated fees on the
+first collection. At the same web shares, all monthly subscribers cost
+$260 in initial fees and all annual subscribers cost $1,170. Check the
+full payment calendar including new starts, renewals, disputes and holds.
+For fees paid separately before settlement, add the maximum extra cash
+needed to `setupUsd` once. Recalculate at every volume and price. Never
+charge that amount to monthly profit again. Include sales tax remittance
+timing and reserve collected tax separately.
+
+Generate a private template and set `MIX_PLAN` to the completed file in
+the private directory from [Run the model privately](#run-the-model-privately).
+
+```sh
+node scripts/pricing.mjs --example-mix > "$REVIEW_DIR/mix-template.json"
+node scripts/pricing.mjs --report-mix < "$MIX_PLAN" > "$REVIEW_DIR/mix-report.json"
+```
+
+The report is research only. Use verified regional terms and a common
+household entitlement before offering payments across channels. Check
+sales by store and billing period, price differences, cost of acquisition,
+retention, refunds and payout dates against actual settlements. Keep an
+offer on hold if the forecast requires an unsupported channel shift, if
+two services bill one household or if any applicable release check fails.
+
+#### Which subscribers would switch?
+
+**Test who would buy on the web before offering a discount.** The savings
+depend on the fees Mintea would otherwise pay. Use the calculator’s **Who
+switches to the web** section, or start with the private example below.
+Each blank field in the calculator or `null` in the example follows the main
+scenario. Changing the web forecast keeps the original store forecast intact.
+
+```sh
+node scripts/pricing.mjs --example-channel-downside
+node scripts/pricing.mjs --report-channel-downside < "$CHANNEL_PLAN"
+```
+
+Here is a separate experiment with 1,000 paying households, 50% of each
+billing group on the web and **$100 in monthly web costs**. Hold the other
+example inputs fixed. The original stores-only profit is $1,071.55 per
+month. Each row changes one assumption from the first row.
+
+| Assumption | Monthly operating profit | Change from stores alone |
+|---|---:|---:|
+| 60% Apple among remaining store buyers, same losses and retention | $1,147.41 | +$75.86 |
+| 400 Google Play buyers and 100 Apple buyers switch, leaving only Apple buyers in stores | $1,015.02 | −$56.53 |
+| Losses average 8% on web sales and 3% in stores | $1,048.13 | −$23.42 |
+| Web subscriptions cost $10 to acquire and 20% need replacement each month | $247.41 | −$824.14 |
+
+Use `remainingIosMonthlyPct` and `remainingIosAnnualPct` for the Apple
+share of **remaining store sales** within each billing period. Check the
+`migrationFeasible` flags. For example, if 600 Apple buyers and 400 Play
+buyers start in stores and 500 move to the web, at least 100 Apple buyers
+must remain. Zero Apple buyers in stores would require a different
+audience. The projected break-even ranges hold the remaining store mix
+fixed. Verify that mix is possible at the web share under consideration.
+
+Use `webLossesPct` and `webWorstLossesPct` for expected and high-use web
+deductions. Count each refund, chargeback and tax absorbed once. Enter
+`webAcquisitionUsd`, `webRetainedMonths` and `webMonthlyReplacementPct`
+separately. A high acquisition cost concentrated among people who leave
+quickly can disappear in an average. In the final row, replacing 100 web
+subscriptions costs $1,000 a month. The three-month launch funding
+requirement rises to $15,270. Recheck channel terms, retention by billing
+period, support needs and actual bank usage before selecting a price.
+Both channels still share the same bank usage model.
 
 ### Fund new bank connections
 
@@ -697,6 +816,43 @@ missing, the calculator and `--report-free` withhold the cost and funding
 estimates, and the launch check holds. Review the payment calendar again
 beyond month three.
 
+### How many extra bank logins can a fixed free cohort fund?
+
+Expand the bank login estimate in **Fund the free launch**, or use the private
+report with the same household count, Item inventory, call limit and costs.
+
+```sh
+node scripts/pricing.mjs --example-free-bank-capacity > "$FREE_DIR/bank-capacity-template.json"
+node scripts/pricing.mjs --report-free-bank-capacity < "$FREE_BANK_PLAN" > "$FREE_DIR/bank-capacity-report.json"
+```
+
+Copy the scenario from the free plan into the private `FREE_BANK_PLAN` file.
+The report replaces the entered `newItemsCap` in its estimates. `financial`
+is the largest additional billable Item count that fits the three-month
+reserve, including existing and pending Items, bank minimums, advances and
+unpaid bills. It shows the recurring monthly cost separately. A zero count
+means the baseline fits without room for another Item. A missing estimate
+means the baseline is unfunded or inputs are incomplete.
+
+In the fictional example, 1,000 households, 10 legacy Items, 5 pending
+Items and one extra bank invoice require $2,024 for 50 new Items. Recurring
+costs are $666 per month at that cap. A 51st Item raises the cash need to
+$2,025.60. This uses the template rates and no unpaid bills or monthly calls.
+
+Enter `remainingItemCapacity` from the provider budget and `dispatchUnitsCap`
+as the higher of the planned and enabled remaining lifetime dispatch units.
+`withinEnteredLimits` takes the lower of the financial estimate and those
+two limits. `dispatchUnitsAboveCap` shows how many entered dispatch units
+exceed that bound. Leave unverified values as `null`. Each dispatch can
+create billable exposure, and all enabled units must fit the reviewed budget.
+`maxFreshPairs` counts how many new two-request setups would fit at most.
+For example, funding 50 potential charges with room for 50 provider Items
+and 50 dispatches covers up to 25 new Link-and-exchange pairs. Pending
+starts, cancellations, household limits and failed attempts can reduce
+the number of successful connections.
+Use the [deployed exposure check](../BANK_COST_RECONCILIATION.md#compare-the-deployed-limits)
+to verify actual limits before enabling links. Keep live Balance off.
+
 ### How many free households can we support?
 
 Use the [private signup capacity report](../BANK_COST_RECONCILIATION.md#size-signup-from-available-cash)
@@ -746,7 +902,7 @@ the corresponding paid operations closed until reviewed.
 The free rollout uses the [funded free-launch check](#fund-the-free-launch).
 The following thresholds apply to introducing or expanding paid services.
 
-1. Confirm current contracts, cohorts, total costs, store mix, comparative
+1. Confirm current contracts, cohorts, total costs, [sales mix](#combine-web-and-store-subscriptions), comparative
    prices, support at full use, funding, [connection costs](#fund-new-bank-connections)
    and active limits. Keep the evidence private. Record the ten UTC
    review dates in `evidence` as `YYYY-MM-DD` and put the current `--id` value

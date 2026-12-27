@@ -34,6 +34,20 @@ fees exceed the bank bill. The web offer earns $351.72 more per month at
 less. Verify fees, tax, refunds, support, conversion and payout timing before
 selecting the channel and price. Keep checkout disabled during research.
 
+[Model the actual Apple, Google Play and web mix](roadmap/P14-pricing.md#combine-web-and-store-subscriptions)
+before offering a discount. At a fictional $250 of extra monthly expense,
+a 50% web share earns $74.14 less than stores alone. Preserving profit
+requires at least 71.08% on web if both billing periods have the same
+share. Check half the expected adoption, zero web sales and no paid
+sales. At 500 subscribers split evenly across web and stores, a full-use
+28-day month would lose $477.91. Verify the timing of web fees before
+committing that cost.
+
+Check [which households switch to web](roadmap/P14-pricing.md#which-subscribers-would-switch).
+At $100 in example monthly web costs, a 50% web share could gain $75.86
+or lose $56.53 per month depending on the store mix left behind. Measure
+refunds, acquisition costs and turnover separately before offering a discount.
+
 Before selling Connect, [fund uncertain bank charges](roadmap/P14-pricing.md#fund-new-bank-connections).
 Verify both logins can be completed and confirm the cost of starting and
 finishing a connection. At the example rates, 118 possible additional
@@ -46,6 +60,10 @@ from three months of cash before counting any subscription sales. At the
 example costs with no bank charges, $2,100 funds 2,500 free households.
 Count existing households, possible Family separations and outstanding
 commitments before opening new places. Recheck support, storage and hosting.
+For a fixed number of free households, [estimate how many additional bank
+charges fit](roadmap/P14-pricing.md#how-many-extra-bank-logins-can-a-fixed-free-cohort-fund).
+A new connection can take two requests. Apply the provider and request
+limits before promising any free connections.
 
 Size the first paid group from [available funding](roadmap/P14-pricing.md#start-with-a-funded-group).
 With the illustrative $600 monthly overhead, the 100-household case loses
