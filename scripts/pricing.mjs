@@ -2,9 +2,9 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { example, validateScenario } from './pricing/households.mjs';
-import { checkEconomics, reviewExample } from './pricing/decision.mjs';
+import { checkEconomics, reviewExample, scenarioId } from './pricing/decision.mjs';
 
-const usage = 'Use --example, --check < private.json, --html or --html-input < private.json.';
+const usage = 'Use --example, --html, or --check, --report, --id or --html-input with a private scenario on standard input.';
 const sample = { scenario: example, evidence: reviewExample };
 
 async function privateInput() {
@@ -51,10 +51,15 @@ async function main() {
     case '--example':
       console.log(JSON.stringify(sample, null, 2));
       return;
+    case '--id':
+      console.log(scenarioId((await privateInput()).scenario));
+      return;
+    case '--report':
     case '--check': {
       const { scenario, evidence } = await privateInput();
       const result = checkEconomics(scenario, evidence);
-      console.log(JSON.stringify(result, null, 2));
+      const { economicsPass, blockers } = result;
+      console.log(JSON.stringify(mode === '--check' ? { economicsPass, blockers } : result, null, 2));
       process.exitCode = result.economicsPass ? 0 : 1;
       return;
     }

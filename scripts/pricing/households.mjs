@@ -7,18 +7,18 @@ export const proposal = Object.freeze({
 
 export const example = Object.freeze({
   households: 10000, paying: 1000, ...proposal,
-  annualPct: 70, iosPct: 60, iosFeePct: 30, androidFeePct: 15, lossesPct: 3,
+  annualPct: 70, iosMonthlyPct: 60, iosAnnualPct: 60, iosFeePct: 30, androidFeePct: 15, lossesPct: 3,
   avgItems: 2, avgCalls: 0.5, itemUsd: 0.40, callUsd: 0.08,
-  legacyItems: 0, minimumUsd: 0, otherProviderUsd: 0,
+  legacyItems: 0, extraCalls: 0, minimumUsd: 0, otherProviderUsd: 0,
   freeServiceUsd: 0.04, paidServiceUsd: 0.15, acquisitionUsd: 4,
-  retainedMonths: 20, fixedUsd: 600,
+  retainedMonths: 20, fixedUsd: 600, reserveBudgetUsd: 0,
 });
 
 const integerRanges = {
-  households: [1, 100000000], paying: [0, 100000000], legacyItems: [0, 1000000000],
+  households: [1, 100000000], paying: [0, 100000000], legacyItems: [0, 1000000000], extraCalls: [0, 1000000000],
   includedItems: [1, 100], includedCalls: [0, 1000], retainedMonths: [1, 240],
 };
-const percentFields = ['annualPct', 'iosPct', 'iosFeePct', 'androidFeePct', 'lossesPct', 'minimumMarginPct'];
+const percentFields = ['annualPct', 'iosMonthlyPct', 'iosAnnualPct', 'iosFeePct', 'androidFeePct', 'lossesPct', 'minimumMarginPct'];
 const ticketFields = ['monthlyUsd', 'annualUsd'];
 const expected = Object.keys(example);
 
@@ -80,16 +80,18 @@ function scenario(input, { fullUse = false, freeBank = false } = {}) {
   // quantities and acquisition amortization. Convert only for display.
   const scale = 12n * basis ** 4n * life;
   const dollars = value => units(value) * (scale / basis);
-  const display = scaled => Number(scaled) / Number(scale);
+  const display = scaled => Number(scaled / scale) + Number(scaled % scale) / Number(scale);
   const annual = pct(input.annualPct);
-  const ios = pct(input.iosPct);
   const annualTicket = dollars(input.annualUsd) / 12n;
   const monthlyTicket = dollars(input.monthlyUsd);
   const gross = fullUse ? min(monthlyTicket, annualTicket) :
     (monthlyTicket * (basis - annual) + annualTicket * annual) / basis;
-  const fee = fullUse ? max(pct(input.iosFeePct), pct(input.androidFeePct)) * basis :
-    ios * pct(input.iosFeePct) + (basis - ios) * pct(input.androidFeePct);
-  const stores = gross * fee / (basis * basis);
+  // Apply each commission to the revenue on that platform. Annual and
+  // monthly households need not have the same platform mix.
+  const fee = ios => pct(ios) * pct(input.iosFeePct) + (basis - pct(ios)) * pct(input.androidFeePct);
+  const stores = fullUse ? gross * max(pct(input.iosFeePct), pct(input.androidFeePct)) / basis :
+    (monthlyTicket * (basis - annual) * fee(input.iosMonthlyPct)
+      + annualTicket * annual * fee(input.iosAnnualPct)) / (basis ** 3n);
   const losses = gross * pct(input.lossesPct) / basis;
   const net = gross - stores - losses;
   const acquisition = dollars(input.acquisitionUsd) / life;
@@ -103,7 +105,7 @@ function scenario(input, { fullUse = false, freeBank = false } = {}) {
   const callRate = dollars(input.callUsd);
   const subscriptions = count => itemRate * (count * links + basis *
     (BigInt(input.legacyItems) + (freeBank ? n - count : 0n))) / basis;
-  const refreshes = count => callRate * count * calls / basis;
+  const refreshes = count => callRate * (count * calls + basis * BigInt(input.extraCalls)) / basis;
   const afterOperations = count => (net - acquisition - paidService) * count - freeService * (n - count) - fixed;
   const beforeBank = afterOperations(paid);
   const linked = subscriptions(paid);
@@ -120,6 +122,8 @@ function scenario(input, { fullUse = false, freeBank = false } = {}) {
   const room = available - linked - refreshed;
   const atTarget = profit * basis >= revenue * target && revenue > 0n;
   const meetingCost = profit >= 0n;
+  const reserve = -afterOperations(0n) + max(spendFloor, subscriptions(0n) + refreshes(0n));
+  const launchReserve = 3n * reserve + paid * dollars(input.acquisitionUsd);
   return {
     grossUsd: display(revenue), storeUsd: display(stores * paid),
     reserveUsd: display(losses * paid), netUsd: display(net * paid),
@@ -133,9 +137,22 @@ function scenario(input, { fullUse = false, freeBank = false } = {}) {
     // A committed minimum can include more calls at no extra cash cost.
     additionalItemsAtTarget: !atTarget || itemRate === 0n || freeBank ? null : Number(min(room / itemRate, n - paid)),
     breakEvenPaying: thresholds(0n, 0n), targetPaying: thresholds(target, 1n),
+    launchReserveUsd: display(launchReserve), reserveCovered: dollars(input.reserveBudgetUsd) >= launchReserve,
     meetsTarget: atTarget, coversCosts: meetingCost,
   };
+}
 
+export function budgetIssues(input, result) {
+  const issues = [];
+  if (input.monthlyUsd >= 7 || input.annualUsd >= 60 || result.annualSavingUsd <= 0) {
+    issues.push('competitive_price_or_annual_discount');
+  }
+  if (!input.itemUsd || (!input.callUsd && (input.includedCalls || input.extraCalls))) issues.push('missing_unit_cost');
+  if (!input.fixedUsd || !input.freeServiceUsd || !input.paidServiceUsd) issues.push('missing_operating_cost');
+  if (input.minimumMarginPct < proposal.minimumMarginPct || !result.base.meetsTarget) issues.push('base_margin');
+  if (!result.full.coversCosts) issues.push('full_allowance_loss');
+  if (!result.base.reserveCovered) issues.push('launch_reserve');
+  return issues;
 }
 
 export function evaluate(input) {
@@ -143,9 +160,10 @@ export function evaluate(input) {
   const base = scenario(input);
   const full = scenario(input, { fullUse: true });
   const freeBank = scenario(input, { freeBank: true });
+  const slow = scenario({ ...input, paying: Math.floor(input.paying / 2) }, { fullUse: true });
   const noSales = scenario({ ...input, paying: 0 });
   return {
-    base, full, freeBank, noSales,
+    base, full, freeBank, slow, noSales,
     annualSavingUsd: Number(units(input.monthlyUsd) * 12n - units(input.annualUsd)) / 10000,
     annualEquivalentUsd: input.annualUsd / 12,
     conversionPct: 100 * input.paying / input.households,

@@ -17,18 +17,19 @@ const groups = [
     ['includedItems', 'Included bank logins'], ['avgItems', 'Average paid logins'],
     ['itemUsd', 'Per login per month ($)'], ['legacyItems', 'Extra billable logins'],
     ['includedCalls', 'Included live calls'], ['avgCalls', 'Average paid calls'],
-    ['callUsd', 'Per live call ($)'], ['minimumUsd', 'Monthly minimum ($)'],
-    ['otherProviderUsd', 'Other providers ($)'],
-  ], 'Logins and calls are per paying household. Add older or sponsored connections once under extra logins. The monthly minimum offsets usage. Other provider charges add to it.'],
+    ['callUsd', 'Per live call ($)'], ['extraCalls', 'Extra live calls'],
+    ['minimumUsd', 'Creditable minimum ($)'], ['otherProviderUsd', 'Additional monthly fees ($)'],
+  ], 'Averages are per paying household. Add legacy or sponsored logins and calls once in the extra counts. Only use the minimum if it offsets both usage charges. Enter additive fees separately.'],
   ['Store fees and losses', [
-    ['iosPct', 'iOS share of payers (%)'], ['iosFeePct', 'iOS fee (%)'],
+    ['iosMonthlyPct', 'iOS share of monthly plans (%)'], ['iosAnnualPct', 'iOS share of annual plans (%)'],
+    ['iosFeePct', 'iOS fee (%)'],
     ['androidFeePct', 'Android fee (%)'], ['lossesPct', 'Reserves and losses (%)'],
   ], 'The rest of the paying households use Android. Include refunds, tax leakage and billing services as a share of gross revenue.'],
   ['Operating costs', [
     ['freeServiceUsd', 'Per free household ($)'], ['paidServiceUsd', 'Per paying household ($)'],
     ['acquisitionUsd', 'Acquire one payer ($)'], ['retainedMonths', 'Paid lifetime (months)'],
-    ['fixedUsd', 'Fixed monthly costs ($)'],
-  ], 'Count hosting, payroll, compliance, support and overhead once. Acquisition spend is spread over the expected paid lifetime.'],
+    ['fixedUsd', 'Fixed monthly costs ($)'], ['reserveBudgetUsd', 'Funded launch reserve ($)'],
+  ], 'Count hosting, payroll, compliance, support and overhead once. Acquisition spend is spread over the expected paid lifetime. The reserve is a separate funding check.'],
 ];
 const controls = new Map();
 function element(tag, text) {
@@ -108,8 +109,8 @@ function plot(input, data) {
   for (const [value, color] of [[data.base.profitUsd, '#008964'], [data.full.profitUsd, '#996132']]) {
     graphNode('circle', { cx:xNow, cy:y(value), r:5, fill:color, stroke:'white', 'stroke-width':2 });
   }
-  const note = count(input.paying) + ' paying households shown. Full use breaks even at ' +
-    (data.full.breakEvenPaying === null ? 'no point in this cohort.' : count(data.full.breakEvenPaying) + ' paying households.');
+  const note = count(input.paying) + ' paying households shown. ' + (data.full.breakEvenPaying === null ?
+    'Full use cannot break even at this scale.' : 'Full use breaks even at ' + count(data.full.breakEvenPaying) + ' paying households.');
   get('curveInfo').textContent = note;
   svg.setAttribute('aria-label', 'Operating result by paying households. ' + note);
 }
@@ -133,11 +134,19 @@ function render() {
   get('margin').textContent = percent(main.marginPct);
   get('breakEven').textContent = count(main.breakEvenPaying);
   get('conversion').textContent = percent(data.conversionPct);
-  const passes = main.meetsTarget && data.full.coversCosts && data.annualSavingUsd > 0;
-  get('result').className = passes ? '' : 'warn';
-  get('result').textContent = !main.meetsTarget ? 'Below the target margin' :
-    !data.full.coversCosts ? 'A loss at full use' : data.annualSavingUsd <= 0 ?
-      'Annual billing offers no saving' : 'Both cost tests pass in this scenario';
+  const issues = budgetIssues(input, data);
+  const explanations = {
+    competitive_price_or_annual_discount: 'Review prices and the annual discount',
+    missing_unit_cost: 'Confirm bank rates',
+    missing_operating_cost: 'Include operating costs',
+    base_margin: 'Below the margin requirement',
+    full_allowance_loss: 'A loss at full use',
+    launch_reserve: 'The launch reserve needs funding',
+  };
+  get('result').className = issues.length ? 'warn' : '';
+  get('result').textContent = issues.length ? explanations[issues[0]] : 'Cost targets met · Review still required';
+  get('review').textContent = (issues.length ? issues.map(code => explanations[code]).join('. ') + '. ' : '') +
+    'Review the plan separately. This calculator does not verify contracts, enrollment, evidence dates or customer demand.';
   get('price').textContent = money(input.monthlyUsd) + ' monthly · ' + money(input.annualUsd) + ' yearly';
   plot(input, data);
   get('decision').textContent = main.targetPaying === null ?
@@ -150,6 +159,7 @@ function render() {
   for (const [label, scenarioData, detail] of [
     ['Everyone stays free', data.noSales, 'Current free business model. Keep existing provider commitments.'],
     ['Expected paid use', main, 'Typical month with the selected plan and store mix.'],
+    ['Half the subscribers at full use', data.slow, count(Math.floor(input.paying / 2)) + ' paying households. Others use the free tier.'],
     ['Full paid allowance', data.full, 'Each paying household uses ' + input.includedItems +
       ' bank logins and ' + input.includedCalls + ' live calls.'],
     ['Sponsor a login for every free household', data.freeBank, 'Adds one bank login per free household on top of all other commitments.'],
@@ -179,10 +189,14 @@ function render() {
     'Monthly bank budget at the target margin is ' + money(main.bankBudgetUsd) +
     '. Expected bank costs are ' + money(main.bankUsd) + '. ' + (main.bankHeadroomUsd >= 0 ?
       money(main.bankHeadroomUsd) + ' remains.' : 'Costs exceed that budget by ' + money(-main.bankHeadroomUsd) + '.');
+  get('reserve').textContent = 'Reserve target of ' + money(main.launchReserveUsd) +
+    ' covers three months without sales and initial acquisition spending. ' +
+    (main.reserveCovered ? 'Covered by the entered budget.' :
+      money(main.launchReserveUsd - input.reserveBudgetUsd) + ' still to fund.');
 }
 
 if (isCustom) {
-  get('intro').textContent = 'Private scenario. The plan is a proposal. Household counts, usage and operating costs are assumptions until verified.';
+  get('intro').textContent = 'Private scenario. This file contains the initial rates and costs. Keep it private. Household counts and usage are assumptions until verified.';
 } else {
   get('intro').textContent = 'Illustrative rates and household counts. Change the assumptions to test a plan. This calculator cannot enable billing.';
 }

@@ -2,12 +2,12 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
-import { checkEconomics, reviewExample } from '../scripts/pricing/decision.mjs';
+import { checkEconomics, reviewExample, scenarioId } from '../scripts/pricing/decision.mjs';
 import { evaluate, example, proposal } from '../scripts/pricing/households.mjs';
 
 const day = new Date('2026-12-27T16:52:51Z');
 const reviews = Object.fromEntries(Object.keys(reviewExample).map(k => [k, '2026-12-27']));
-const viable = { ...example, paying: 2000 };
+const viable = { ...example, paying: 2000, reserveBudgetUsd: 11000 };
 function cli(mode, input) {
   return spawnSync(process.execPath, ['scripts/pricing.mjs', mode], {
     input: typeof input === 'string' ? input : JSON.stringify(input), encoding: 'utf8',
@@ -62,7 +62,7 @@ test('one bank login covers multiple accounts and monthly commitments offset usa
 
 test('thresholds find the first whole payer across a minimum, zero fees, or a fully unprofitable cohort', () => {
   const cases = [
-    { annualPct: 100, iosPct: 100 }, { annualPct: 0, iosPct: 0 },
+    { annualPct: 100, iosAnnualPct: 100 }, { annualPct: 0, iosMonthlyPct: 0 },
     { minimumUsd: 900, paidServiceUsd: 0.5555 }, { minimumUsd: 900, legacyItems: 740 },
     { itemUsd: 1000 }, { freeServiceUsd: 0, fixedUsd: 0, itemUsd: 100 },
     { minimumMarginPct: 99.99, callUsd: 0.0001 }, { freeServiceUsd: 10, minimumUsd: 14 },
@@ -105,9 +105,13 @@ test('invalid input never becomes a zero price, infinite margin or negative free
 });
 
 test('unit economics is an operator check requiring both cost scenarios and dated evidence', () => {
-  const score = (changes, dates = reviews) => checkEconomics({ ...viable, ...changes }, dates, day);
+  const score = (changes, dates = reviews) => {
+    const s = { ...viable, ...changes };
+    return checkEconomics(s, { ...dates, reviewedScenario: scenarioId(s) }, day);
+  };
   assert.equal(score({}).economicsPass, true);
   assert.deepEqual(score({ paying: 1000 }).blockers, ['full_allowance_loss']);
+  assert.deepEqual(score({ reserveBudgetUsd: 10999.99 }).blockers, ['launch_reserve']);
   assert.ok(score({ paying: 0 }).blockers.includes('base_margin'));
   assert.ok(score({ minimumMarginPct: proposal.minimumMarginPct - 0.01 }).blockers.includes('base_margin'));
   for (const prices of [{ monthlyUsd: 7 }, { annualUsd: 60 }, { monthlyUsd: 3.5 }]) {
@@ -116,13 +120,29 @@ test('unit economics is an operator check requiring both cost scenarios and date
   for (const zero of [{ itemUsd: 0 }, { callUsd: 0 }, { paidServiceUsd: 0 }, { fixedUsd: 0 }]) {
     assert.equal(score(zero).economicsPass, false);
   }
-  for (const field of Object.keys(reviewExample)) {
+  for (const field of Object.keys(reviewExample).filter(k => k !== 'reviewedScenario')) {
     for (const missing of [null, '2026-11-26', '2026-12-28', '2026-11-31', 'ok', true]) {
       assert.deepEqual(score({}, { ...reviews, [field]: missing }).blockers, [field]);
     }
   }
   assert.equal(score({}, { ...reviews, ratesReviewedOn: '2026-11-27' }).economicsPass, true);
   assert.throws(() => score({}, { ...reviews, label: 'private' }));
+  const changed = checkEconomics({ ...viable, monthlyUsd: 5 }, { ...reviews, reviewedScenario: scenarioId(viable) }, day);
+  assert.deepEqual(changed.blockers, ['reviewedScenario']);
+  assert.equal(scenarioId(viable), scenarioId(Object.fromEntries(Object.entries(viable).reverse())));
+});
+
+test('store mix is conditional on plan cadence and fees follow the actual revenue', () => {
+  const s = { ...viable, avgItems: 3, avgCalls: 2, fixedUsd: 628.60 };
+  assert.equal(evaluate(s).base.meetsTarget, true);
+  // The same share overall uses iOS, but all monthly buyers pay its higher fee.
+  const split = evaluate({ ...s, iosMonthlyPct: 100, iosAnnualPct: 42.86 });
+  assert.equal(split.base.meetsTarget, false);
+  assert.equal(split.base.marginPct.toFixed(2), '19.46');
+  assert.equal(evaluate({ ...s, iosMonthlyPct: 0, iosAnnualPct: 100 }).base.storeUsd.toFixed(2), '2023.75');
+  assert.equal(split.slow.profitUsd, evaluate({ ...s, paying: 1000 }).full.profitUsd);
+  assert.equal(evaluate({ ...s, extraCalls: 100 }).base.bankUsd - evaluate(s).base.bankUsd, 8);
+  assert.equal(evaluate({ ...s, extraCalls: 100 }).base.launchReserveUsd, 3 * (400 + 628.60 + 8) + 8000);
 });
 
 test('CLI keeps unknown keys, malformed values and private dates out of output', () => {
@@ -133,9 +153,12 @@ test('CLI keeps unknown keys, malformed values and private dates out of output',
   assert.equal(JSON.parse(check.stdout).economicsPass, false);
   const today = new Date().toISOString().slice(0, 10);
   const reviewed = { scenario: viable, evidence: Object.fromEntries(Object.keys(reviews).map(k => [k, today])) };
+  reviewed.evidence.reviewedScenario = cli('--id', reviewed).stdout.trim();
   const valid = cli('--check', reviewed);
   assert.equal(valid.status, 0);
   assert.ok(!valid.stdout.includes(today));
+  assert.deepEqual(JSON.parse(valid.stdout), { economicsPass: true, blockers: [] });
+  assert.equal(JSON.parse(cli('--report', reviewed).stdout).base.launchReserveUsd, 11000);
   for (const input of [
     '{"PRIVATE', 'PRIVATE'.repeat(3000),
     { ...reviewed, scenario: { ...viable, private: 'PRIVATE' } },

@@ -7,7 +7,8 @@ Android), Supabase for data/auth, Plaid for bank aggregation, no separate backen
 
 > The architecture is current. Sections 2–4 retain the original milestone plan. Use the
 > [product roadmap](PRODUCT_ROADMAP.md) and [December audit](PRODUCT_REVIEW.md)
-> for current implementation status. The free release defers billing.
+> for current implementation status. Purchases remain off. Verify the
+> [pricing and profitability plan](roadmap/P14-pricing.md) before launch.
 
 ## December implementation notes
 

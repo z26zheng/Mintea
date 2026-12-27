@@ -1,4 +1,5 @@
-import { evaluate, proposal } from './households.mjs';
+import { createHash } from 'node:crypto';
+import { evaluate, budgetIssues, validateScenario } from './households.mjs';
 
 // Deliberately separate the economic decision from store or provider access.
 // Dates describe private evidence reviewed by an operator. No contract,
@@ -6,7 +7,16 @@ import { evaluate, proposal } from './households.mjs';
 export const reviewExample = Object.freeze({
   ratesReviewedOn: null, inventoryReconciledOn: null, overheadReviewedOn: null,
   cohortMeasuredOn: null, competitorPricesReviewedOn: null, limitsTestedOn: null,
+  reviewedScenario: null,
 });
+
+// Bind the operator's review to the exact scenario, independent of JSON key
+// order. This change detector does not authenticate or authorize the reviewer.
+export function scenarioId(input) {
+  validateScenario(input);
+  const ordered = Object.keys(input).sort().map(key => [key, input[key]]);
+  return createHash('sha256').update(JSON.stringify(['household-plan-1', ordered])).digest('hex');
+}
 
 function recent(value, today) {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
@@ -20,18 +30,15 @@ export function checkEconomics(input, evidence, now = new Date()) {
   const result = evaluate(input);
   if (!evidence || typeof evidence !== 'object' || Array.isArray(evidence) ||
       Object.keys(evidence).some(k => !Object.hasOwn(reviewExample, k))) {
-    throw new Error('Use only the six private review dates from the pricing example.');
+    throw new Error('Supply only the fields in the private review example.');
   }
   const blockers = [];
-  for (const key of Object.keys(reviewExample)) {
+  for (const key of Object.keys(reviewExample).filter(k => k !== 'reviewedScenario')) {
     if (!Object.hasOwn(evidence, key) || !recent(evidence[key], now)) blockers.push(key);
   }
-  if (input.monthlyUsd >= 7 || input.annualUsd >= 60 || result.annualSavingUsd <= 0) {
-    blockers.push('competitive_price_or_annual_discount');
+  if (!Object.hasOwn(evidence, 'reviewedScenario') || evidence.reviewedScenario !== scenarioId(input)) {
+    blockers.push('reviewedScenario');
   }
-  if (!input.itemUsd || (!input.callUsd && input.includedCalls > 0)) blockers.push('missing_unit_cost');
-  if (!input.fixedUsd || !input.freeServiceUsd || !input.paidServiceUsd) blockers.push('missing_operating_cost');
-  if (input.minimumMarginPct < proposal.minimumMarginPct || !result.base.meetsTarget) blockers.push('base_margin');
-  if (!result.full.coversCosts) blockers.push('full_allowance_loss');
+  blockers.push(...budgetIssues(input, result));
   return { economicsPass: blockers.length === 0, blockers, ...result };
 }
