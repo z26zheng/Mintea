@@ -99,7 +99,7 @@ list out of the mechanism is what lets the gated set change without touching it.
 ## P12.2 — In-app purchase on both platforms
 
 The first and, for now, only way to pay. StoreKit on iOS and Play Billing on
-Android, both through RevenueCat.
+Android. RevenueCat is the proposed integration, subject to review.
 
 - **Planned** — RevenueCat's SDK with products configured in App Store Connect
   and Play Console
@@ -122,27 +122,21 @@ Android, both through RevenueCat.
 - **Planned** — restore purchases, and reconciliation for the case where one
   household ends up with two live subscriptions
 
-**Why IAP rather than linking out to the web.** Apple's 0% commission on US
-external links makes link-out look free, but the conversion cost exceeds the
-commission. RevenueCat's A/B testing puts native IAP trial starts at about 27%
-against 18% for a web link-out, and found web subscriptions returned roughly
-$0.93 for every $1.00 through IAP *after* the full fee saving. On Android the
-trade is worse still: Google charges a service fee on external purchases anyway,
-so link-out saves roughly the 5% billing fee while paying the same friction
-penalty. Link-out is also a bet on a live Supreme Court question.
+**Start with store checkout.** Check current regional rules, customer
+conversion, cancellation and net proceeds for each store. A web purchase
+path needs its own economics, support and policy review. No trial or
+external payment link is part of the proposed launch.
 
-**Why RevenueCat rather than the store SDKs directly.** StoreKit 2 and Play
-Billing are free and both stop at the transaction. Everything after the buy
-button — receipt validation, renewals, grace periods, billing retry, refunds,
-upgrades, proration — is ours to build twice, against two state machines that
-disagree. RevenueCat is free under $2,500 monthly tracked revenue and 1% after,
-and maintains an Expo SDK, which matters in a project that cannot currently ship
-`expo-file-system` without a native rebuild.
+**Evaluate the billing service.** [RevenueCat](https://www.revenuecat.com/pricing)
+can handle receipt verification and report subscription lifecycle events.
+Compare its current terms with a direct StoreKit and Play Billing
+implementation. Model fees on the actual tracked revenue measure, including
+annual purchases. Account for integration, reconciliation, support and
+ongoing maintenance in [P14](P14-pricing.md#where-money-goes).
 
-**RevenueCat is a feed, not the source of truth.** It validates receipts and
-reports lifecycle; a webhook writes that into the household entitlement record;
-the app asks our server. That follows the rule below and is what keeps a second
-rail from becoming a second source of truth.
+If selected, verify RevenueCat events on the server and reconcile against
+the store. Only a trusted server operation can update the household record.
+An SDK flag or a successful checkout screen cannot grant access.
 
 The mismatch to design around: an App Store subscription belongs to an Apple ID
 and a Play subscription to a Google account. Neither knows what a household is,
@@ -165,10 +159,14 @@ The cost of IAP-only is therefore narrower than it first looks: the integration
 can be finished and tested while the store submission is still outstanding, and
 only the first real charge waits.
 
-The [current proposal](P14-pricing.md) is $4.99 monthly or $44.99 annually
+The [current proposal](P14-pricing.md) is $4.99 monthly or $49.99 annually
 for a household, with permanent free access and no introductory trial.
 Verify provider economics, store price points, product identifiers and
-regional terms before configuring products.
+regional terms before configuring products. Bind the exact purchased terms
+to a versioned store product and preserve them through renewal, restore,
+cancellation and household changes. The [two pilot offers](../PRICING_ACTUALS.md)
+have the same prices and different allowances. An amount alone cannot
+identify an entitlement.
 
 ## P12.3 — Web billing, deferred
 
@@ -298,7 +296,7 @@ from the other side; whichever package ships second implements it.
 ## Success measures
 
 - No feature checks entitlement anywhere except through the single helper.
-- A household that lapses can still read and export everything it had.
+- A household that lapses can still add entries, import statements, budget, share its plan, and read and export its history.
 - A billing webhook replayed twice changes nothing the second time, and an
   unsigned one changes nothing at all.
 - Adding a second rail later requires no change to the entitlement record or to

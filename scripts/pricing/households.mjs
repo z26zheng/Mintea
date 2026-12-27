@@ -1,30 +1,36 @@
 // USD, one calendar month, one subscription per household. No customer records.
 // The public example is invented. Keep contract prices and observed cohorts private.
 export const proposal = Object.freeze({
-  monthlyUsd: 4.99, annualUsd: 44.99, includedItems: 3, includedCalls: 2,
+  monthlyUsd: 4.99, annualUsd: 49.99, includedItems: 3, includedCalls: 2,
+  monthlyBillableItemsCap: 3, monthlyBillableCallsCap: 2,
   minimumMarginPct: 20,
 });
+
+// These floors are release criteria. Scenario inputs can raise the expected
+// margin target but cannot reduce the protection against heavy use.
+export const stressPolicy = Object.freeze({ marginPct: 5, retainedMonths: 12 });
 
 export const example = Object.freeze({
   households: 10000, paying: 1000, ...proposal,
   annualPct: 70, iosMonthlyPct: 60, iosAnnualPct: 60, iosFeePct: 30, androidFeePct: 15, lossesPct: 3,
   avgItems: 2, avgCalls: 0.5, itemUsd: 0.40, callUsd: 0.08,
-  legacyItems: 0, extraCalls: 0, minimumUsd: 0, otherProviderUsd: 0,
+  legacyItems: 0, extraCalls: 0, minimumUsd: 0, itemMinimumUsd: 0, callMinimumUsd: 0, otherProviderUsd: 0,
   freeServiceUsd: 0.04, paidServiceUsd: 0.15, acquisitionUsd: 4,
-  retainedMonths: 20, fixedUsd: 600, reserveBudgetUsd: 0,
+  retainedMonths: 20, fixedUsd: 600, pendingCostsUsd: 0, reserveBudgetUsd: 0, payoutLagMonths: 2,
 });
 
 export const freeExample = Object.freeze({
   households: example.households,
   legacyItems: 0, pendingItems: 0, newItemsCap: 0, monthlyCallCap: 0,
-  itemUsd: example.itemUsd, callUsd: example.callUsd, minimumUsd: 0, otherProviderUsd: 0,
+  itemUsd: example.itemUsd, callUsd: example.callUsd, minimumUsd: 0, itemMinimumUsd: 0, callMinimumUsd: 0, otherProviderUsd: 0,
   freeServiceUsd: example.freeServiceUsd, fixedUsd: example.fixedUsd,
   pendingCostsUsd: 0, reserveBudgetUsd: 0,
 });
 
 const integerRanges = {
   households: [1, 100000000], paying: [0, 100000000], legacyItems: [0, 1000000000], extraCalls: [0, 1000000000],
-  includedItems: [1, 100], includedCalls: [0, 1000], retainedMonths: [1, 240],
+  includedItems: [1, 100], monthlyBillableItemsCap: [1, 1000], includedCalls: [0, 1000], retainedMonths: [1, 240],
+  monthlyBillableCallsCap: [0, 100000], payoutLagMonths: [0, 24],
   pendingItems: [0, 1000000000], newItemsCap: [0, 1000000000], monthlyCallCap: [0, 1000000000],
 };
 const percentFields = ['annualPct', 'iosMonthlyPct', 'iosAnnualPct', 'iosFeePct', 'androidFeePct', 'lossesPct', 'minimumMarginPct'];
@@ -56,18 +62,36 @@ function validateFields(input, template, name) {
       throw inputError(`Check ${key}. Use a number from ${min} to ${max} with up to ${precision} decimal places.`, [key]);
     }
   }
+  if (input.minimumUsd && (input.itemMinimumUsd || input.callMinimumUsd)) {
+    throw inputError('Use a shared provider minimum or separate login and call minimums. Enter additive fees separately.',
+      ['minimumUsd', 'itemMinimumUsd', 'callMinimumUsd']);
+  }
 }
 
 export function validateScenario(input) {
+  if (Object.hasOwn(input ?? {}, 'includedItems') && !Object.hasOwn(input, 'monthlyBillableItemsCap')) {
+    throw inputError('Enter monthlyBillableItemsCap, the most bank logins billed in one month per paying household, including replacements.',
+      ['monthlyBillableItemsCap']);
+  }
+  if (Object.hasOwn(input ?? {}, 'includedCalls') && !Object.hasOwn(input, 'monthlyBillableCallsCap')) {
+    throw inputError('Enter monthlyBillableCallsCap, the most calls billed per paying household in a provider month.',
+      ['monthlyBillableCallsCap']);
+  }
   validateFields(input, example, 'pricing');
   if (input.paying > input.households) {
     throw inputError('Paying households cannot exceed all households.', ['paying', 'households']);
   }
-  if (input.avgItems > input.includedItems) {
-    throw inputError('Average paid logins cannot exceed included bank logins.', ['avgItems', 'includedItems']);
+  if (input.monthlyBillableItemsCap < input.includedItems) {
+    throw inputError('The monthly billed login ceiling must cover all included simultaneous logins.', ['monthlyBillableItemsCap', 'includedItems']);
   }
-  if (input.avgCalls > input.includedCalls) {
-    throw inputError('Average paid calls cannot exceed included live calls.', ['avgCalls', 'includedCalls']);
+  if (input.avgItems > input.monthlyBillableItemsCap) {
+    throw inputError('Average billed logins cannot exceed the monthly billed login ceiling.', ['avgItems', 'monthlyBillableItemsCap']);
+  }
+  if (input.monthlyBillableCallsCap < input.includedCalls) {
+    throw inputError('The billed call ceiling must cover every included live call.', ['monthlyBillableCallsCap', 'includedCalls']);
+  }
+  if (input.avgCalls > input.monthlyBillableCallsCap) {
+    throw inputError('Average paid calls cannot exceed the billed call ceiling.', ['avgCalls', 'monthlyBillableCallsCap']);
   }
   if (max(pct(input.iosFeePct), pct(input.androidFeePct)) + pct(input.lossesPct) >= basis) {
     const fee = input.iosFeePct >= input.androidFeePct ? 'iosFeePct' : 'androidFeePct';
@@ -88,12 +112,24 @@ const max = (a, b) => a > b ? a : b;
 const min = (a, b) => a < b ? a : b;
 const ceil = (a, b) => (a + b - 1n) / b;
 
+// A shared minimum absorbs both products. A product-specific minimum
+// applies only to its own usage. Keep the same formula for both launches.
+function billing(input, dollars) {
+  const shared = dollars(input.minimumUsd);
+  const items = dollars(input.itemMinimumUsd);
+  const calls = dollars(input.callMinimumUsd);
+  return {
+    shared, items, calls,
+    bill: (linked, refreshed) => max(shared, max(items, linked) + max(calls, refreshed)),
+  };
+}
+
 export function evaluateFreeLaunch(input) {
   validateFreeScenario(input);
   const billableItems = input.legacyItems + input.pendingItems + input.newItemsCap;
   const itemCost = BigInt(billableItems) * units(input.itemUsd);
   const callCost = BigInt(input.monthlyCallCap) * units(input.callUsd);
-  const bank = max(units(input.minimumUsd), itemCost + callCost);
+  const bank = billing(input, units).bill(itemCost, callCost);
   const service = BigInt(input.households) * units(input.freeServiceUsd);
   const fixed = units(input.fixedUsd) + units(input.otherProviderUsd);
   const monthly = bank + service + fixed;
@@ -118,8 +154,8 @@ export function evaluateFreeLaunch(input) {
   };
 }
 
-// Both inequalities must hold: revenue covers usage AND the contractual
-// minimum. This also handles zero contribution and unreachable targets.
+// Revenue must cover every applicable linear combination of fees and
+// minimums. This also handles zero contribution and unreachable targets.
 function payingRequired(total, afterCostsAt, minimumCount) {
   const atZero = afterCostsAt(0n);
   const atOne = afterCostsAt(1n);
@@ -159,33 +195,47 @@ function scenario(input, { fullUse = false, freeBank = false } = {}) {
   const acquisition = dollars(input.acquisitionUsd) / life;
   const paidService = dollars(input.paidServiceUsd);
   const freeService = dollars(input.freeServiceUsd);
-  const spendFloor = dollars(input.minimumUsd);
+  const floors = billing(input, dollars);
   const fixed = dollars(input.fixedUsd) + dollars(input.otherProviderUsd);
-  const links = units(fullUse ? input.includedItems : input.avgItems);
-  const calls = units(fullUse ? input.includedCalls : input.avgCalls);
+  const billableItems = units(fullUse ? input.monthlyBillableItemsCap : input.avgItems);
+  const calls = units(fullUse ? input.monthlyBillableCallsCap : input.avgCalls);
   const itemRate = dollars(input.itemUsd);
   const callRate = dollars(input.callUsd);
-  const subscriptions = count => itemRate * (count * links + basis *
+  const subscriptions = count => itemRate * (count * billableItems + basis *
     (BigInt(input.legacyItems) + (freeBank ? n - count : 0n))) / basis;
   const refreshes = count => callRate * (count * calls + basis * BigInt(input.extraCalls)) / basis;
   const afterOperations = count => (net - acquisition - paidService) * count - freeService * (n - count) - fixed;
   const beforeBank = afterOperations(paid);
   const linked = subscriptions(paid);
   const refreshed = refreshes(paid);
-  const bank = max(spendFloor, linked + refreshed);
+  const bank = floors.bill(linked, refreshed);
   const profit = beforeBank - bank;
   const revenue = gross * paid;
   const target = pct(input.minimumMarginPct);
   const thresholds = (margin, minimumCount) => payingRequired(n, count => {
     const room = afterOperations(count) - gross * count * margin / basis;
-    return [room - spendFloor, room - subscriptions(count) - refreshes(count)];
+    const items = subscriptions(count);
+    const calls = refreshes(count);
+    return [room - floors.shared, room - items - calls, room - floors.items - calls,
+      room - items - floors.calls, room - floors.items - floors.calls];
   }, minimumCount);
   const available = beforeBank - revenue * target / basis;
-  const room = available - linked - refreshed;
+  const room = available - linked - max(floors.calls, refreshed);
   const atTarget = profit * basis >= revenue * target && revenue > 0n;
   const meetingCost = profit >= 0n;
-  const reserve = -afterOperations(0n) + max(spendFloor, subscriptions(0n) + refreshes(0n));
-  const launchReserve = 3n * reserve + paid * dollars(input.acquisitionUsd);
+  // Cash can be tightest after sign-ups. Until a payout arrives, revenue
+  // cannot fund those banks or the households using them. At fixed capacity
+  // the monthly cash bill is convex in paying count (linear expenses plus
+  // the maximum of provider minimums and usage). Either endpoint is worst.
+  const noSalesCost = -afterOperations(0n) + floors.bill(subscriptions(0n), refreshes(0n));
+  const fullUsageCost = fixed + (n - paid) * freeService + paid * paidService + floors.bill(
+    itemRate * (paid * BigInt(input.monthlyBillableItemsCap) + BigInt(input.legacyItems) + (freeBank ? n - paid : 0n)),
+    callRate * (paid * BigInt(input.monthlyBillableCallsCap) + BigInt(input.extraCalls)),
+  );
+  const reserveMonths = Math.max(3, input.payoutLagMonths);
+  const launchReserve = BigInt(reserveMonths) * max(noSalesCost, fullUsageCost)
+    + paid * dollars(input.acquisitionUsd) + dollars(input.pendingCostsUsd);
+  const funded = dollars(input.reserveBudgetUsd);
   return {
     grossUsd: display(revenue), storeUsd: display(stores * paid),
     reserveUsd: display(losses * paid), netUsd: display(net * paid),
@@ -194,25 +244,145 @@ function scenario(input, { fullUse = false, freeBank = false } = {}) {
     freeServiceUsd: display((n - paid) * freeService), paidServiceUsd: display(paidService * paid),
     acquisitionUsd: display(acquisition * paid), fixedUsd: display(fixed),
     profitUsd: display(profit), marginPct: revenue > 0n ? 100 * Number(profit) / Number(revenue) : null,
-    perPaidNetUsd: display(net), perPaidBankUsd: display((itemRate * links + callRate * calls) / basis),
+    perPaidNetUsd: display(net), perPaidBankUsd: display((itemRate * billableItems + callRate * calls) / basis),
     bankBudgetUsd: display(available), bankHeadroomUsd: display(available - bank),
-    // A committed minimum can include more calls at no extra cash cost.
+    // Extra Items can consume unused shared or Item commitments, but
+    // never the unspent portion of a separate live-call commitment.
     additionalItemsAtTarget: !atTarget || itemRate === 0n || freeBank ? null : Number(min(room / itemRate, n - paid)),
     breakEvenPaying: thresholds(0n, 0n), targetPaying: thresholds(target, 1n),
-    launchReserveUsd: display(launchReserve), reserveCovered: dollars(input.reserveBudgetUsd) >= launchReserve,
+    reserveMonths, noSalesCostUsd: display(noSalesCost), fullUsageCostUsd: display(fullUsageCost),
+    launchReserveUsd: display(launchReserve), reserveCovered: funded >= launchReserve,
+    shortfallUsd: display(max(0n, launchReserve - funded)),
     meetsTarget: atTarget, coversCosts: meetingCost,
+  };
+}
+
+const monthlyCeiling = 7;
+const annualCeiling = 60;
+
+function requiredCostFields(input) {
+  return {
+    missing_unit_cost: ['itemUsd', ...(input.monthlyBillableCallsCap || input.extraCalls ? ['callUsd'] : [])],
+    missing_operating_cost: ['fixedUsd', 'freeServiceUsd', 'paidServiceUsd'],
+    missing_store_fee: ['iosFeePct', 'androidFeePct'],
+  };
+}
+
+export function costIssues(input) {
+  const required = requiredCostFields(input);
+  return Object.keys(required).filter(code => required[code].some(key => !input[key]));
+}
+
+function stressScenario(input) {
+  return scenario({
+    ...input, retainedMonths: Math.min(input.retainedMonths, stressPolicy.retainedMonths),
+    minimumMarginPct: stressPolicy.marginPct,
+  }, { fullUse: true });
+}
+
+function withMarginFloor(input) {
+  return { ...input, minimumMarginPct: Math.max(input.minimumMarginPct, proposal.minimumMarginPct) };
+}
+
+// The two limits are independent negotiations. Raise one unit price at
+// a time, keeping the other fixed. Rounding up a quoted rate could turn
+// a failing offer into an apparent pass, so search units of $0.0001.
+export function bankRateCeilings(input) {
+  validateScenario(input);
+  if (costIssues(input).length) return { reason: 'missing_costs' };
+  if (!input.paying) return { reason: 'no_subscribers' };
+  const plan = withMarginFloor(input);
+  function ceiling(key) {
+    const feasible = units => {
+      const test = { ...plan, [key]: units / 10000 };
+      return scenario(test).meetsTarget && stressScenario(test).meetsTarget;
+    };
+    if (!feasible(1)) return null;
+    let low = 1;
+    let high = fieldSpec(key).max * 10000;
+    while (low < high) {
+      const middle = Math.ceil((low + high) / 2);
+      if (feasible(middle)) low = middle;
+      else high = middle - 1;
+    }
+    return low / 10000;
+  }
+  const base = scenario(plan);
+  const stress = stressScenario(plan);
+  return {
+    itemUsd: ceiling('itemUsd'),
+    callUsd: plan.monthlyBillableCallsCap || plan.extraCalls ? ceiling('callUsd') : null,
+    sponsoredItems: Math.min(base.additionalItemsAtTarget ?? 0, stress.additionalItemsAtTarget ?? 0),
+  };
+}
+
+// Find a smaller launch allowance before suggesting a price rise. Keep
+// current usage, replacement room and every live balance call in the test.
+export function affordableLoginLimit(input) {
+  validateScenario(input);
+  if (costIssues(input).length) return { reason: 'missing_costs' };
+  if (!input.paying) return { reason: 'no_subscribers' };
+  const plan = withMarginFloor(input);
+  if (!scenario(plan).meetsTarget) return { reason: 'base_margin' };
+  const replacements = input.monthlyBillableItemsCap - input.includedItems;
+  let low = Math.max(1, Math.ceil(input.avgItems) - replacements);
+  let high = input.includedItems;
+  const at = count => stressScenario({ ...plan, includedItems: count, monthlyBillableItemsCap: count + replacements });
+  if (!at(low).meetsTarget) return { reason: 'stress_margin' };
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2);
+    if (at(middle).meetsTarget) low = middle;
+    else high = middle - 1;
+  }
+  const stress = at(low);
+  return { includedItems: low, monthlyBillableItemsCap: low + replacements,
+    stressProfitUsd: stress.profitUsd, stressMarginPct: stress.marginPct, launchReserveUsd: stress.launchReserveUsd };
+}
+
+// Hold demand and store mix fixed. Search whole cents, checking the exact
+// operating result, including any binding provider minimum. At fixed usage
+// the expected-margin inequality is linear in the annual ticket. It can
+// slope down if annual buyers face unusually high fees. With positive
+// costs, the stress test can only pass if higher prices improve its result.
+export function annualPriceWindow(input) {
+  validateScenario(input);
+  if (costIssues(input).length) return { reason: 'missing_costs' };
+  if (!input.paying) return { reason: 'no_subscribers' };
+  if (input.monthlyUsd >= monthlyCeiling) return { reason: 'monthly_ceiling' };
+  const highest = Math.min(annualCeiling * 100, 12 * Math.round(input.monthlyUsd * 100)) - 1;
+  const { minimumMarginPct } = withMarginFloor(input);
+  const at = cents => ({ ...input, annualUsd: cents / 100, minimumMarginPct });
+  const covers = cents => stressScenario(at(cents)).meetsTarget;
+  const meets = cents => scenario(at(cents)).meetsTarget;
+  function first(low, high, passes) {
+    while (low < high) {
+      const middle = Math.floor((low + high) / 2);
+      if (passes(middle)) high = middle;
+      else low = middle + 1;
+    }
+    return low;
+  }
+  if (!covers(highest)) return { reason: 'stress_margin' };
+  const floor = first(1, highest, covers);
+  const lower = meets(floor);
+  const upper = meets(highest);
+  if (!lower && !upper) return { reason: 'base_margin' };
+  return {
+    minimumUsd: (lower ? floor : first(floor, highest, meets)) / 100,
+    maximumUsd: (upper ? highest : first(floor, highest, cents => !meets(cents)) - 1) / 100,
+    minimumMarginPct, stressMarginPct: stressPolicy.marginPct,
   };
 }
 
 export function budgetIssues(input, result) {
   const issues = [];
-  if (input.monthlyUsd >= 7 || input.annualUsd >= 60 || result.annualSavingUsd <= 0) {
+  if (input.monthlyUsd >= monthlyCeiling || input.annualUsd >= annualCeiling || result.annualSavingUsd <= 0) {
     issues.push('competitive_price_or_annual_discount');
   }
-  if (!input.itemUsd || (!input.callUsd && (input.includedCalls || input.extraCalls))) issues.push('missing_unit_cost');
-  if (!input.fixedUsd || !input.freeServiceUsd || !input.paidServiceUsd) issues.push('missing_operating_cost');
+  issues.push(...costIssues(input));
   if (input.minimumMarginPct < proposal.minimumMarginPct || !result.base.meetsTarget) issues.push('base_margin');
   if (!result.full.coversCosts) issues.push('full_allowance_loss');
+  else if (!result.stress.meetsTarget) issues.push('stress_margin');
   if (!result.base.reserveCovered) issues.push('launch_reserve');
   return issues;
 }
@@ -221,11 +391,12 @@ export function evaluate(input) {
   validateScenario(input);
   const base = scenario(input);
   const full = scenario(input, { fullUse: true });
+  const stress = stressScenario(input);
   const freeBank = scenario(input, { freeBank: true });
-  const slow = scenario({ ...input, paying: Math.floor(input.paying / 2) }, { fullUse: true });
+  const slow = stressScenario({ ...input, paying: Math.floor(input.paying / 2) });
   const noSales = scenario({ ...input, paying: 0 });
   return {
-    base, full, freeBank, slow, noSales,
+    base, full, stress, freeBank, slow, noSales,
     annualSavingUsd: Number(units(input.monthlyUsd) * 12n - units(input.annualUsd)) / 10000,
     annualEquivalentUsd: input.annualUsd / 12,
     conversionPct: 100 * input.paying / input.households,

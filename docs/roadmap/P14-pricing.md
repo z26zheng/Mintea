@@ -7,9 +7,17 @@ rollout, fund the free service, set limits on provider spend and prove which
 capabilities can sustain a paid plan. Prices below are a US proposal. The app
 collects no card, starts no trial and charges no household.
 
+**Recommendation.** Make day-to-day money management free and charge for
+automatic bank updates only when they can pay for the free tier. Test one
+optional household subscription. A lower-priced service with clear limits
+is easier to fund than unlimited refreshes. Compare the [monthly cost of
+the free service](#fund-the-free-launch) and the [paid model](#what-the-numbers-mean)
+separately. Review [two closed months of actual results](../PRICING_ACTUALS.md)
+before expanding paid access.
+
 ## What a household gets
 
-| | Free · $0 | Connect · proposed $4.99 monthly or $44.99 annually |
+| | Free · $0 | Connect · proposed $4.99 monthly or $49.99 annually |
 |---|---|---|
 | Household | One shared plan with separate logins, private accounts and selective sharing | Same household, one subscription and no per-person fees |
 | Money management | Manual balances and activity, reviewed statement imports, categories and rules, splits, tags, custom budgets and rollover, reports, net worth, recurring bills, goals and payoff scenarios | All free tools |
@@ -25,11 +33,40 @@ transaction sync and reconnecting the same login do not buy another refresh.
 An uncertain paid request can consume an allowance. Show the date of the
 last balance and fall back to cached data when needed. No overage charges.
 
-Charging **$44.99 once per year** saves **$14.89** against twelve monthly
+**Three billable bank logins per household per provider month.** Count
+every login carried into the month and every new billable connection.
+A login closed after the provider bills it still counts that month. For
+example, after using all three, a household can disconnect at any time,
+repair an existing login or import a file. It can connect a different bank
+when a slot opens at the next reset. Show that date **before** disconnection.
+Reserve a slot for uncertain creations until reconciled. A repair keeping
+the same billable connection uses no new slot. The current pilot limits
+new requests separately and cannot enforce this paid allowance.
+
+**Two live balance requests per household each month.** Keep automatic
+transaction updates and cached balances available. Identify which bank will
+use each live request and show the remaining count. Default to cached data
+when requests run out. Verify how the provider month lines up with UTC.
+If one invoice can include two resets, budget both allowances or align the
+limits before advertising this price.
+
+Charging **$49.99 once per year** saves **$9.89** against twelve monthly
 payments of $4.99. Show the full renewal amount and date alongside the
-roughly $3.75 monthly equivalent. Keep the permanent free tier as the way
+roughly $4.17 monthly equivalent. Keep the permanent free tier as the way
 to try Mintea. Exclude a card-required trial, pay-per-click upsells, data
 sales and advertising from this proposal.
+
+Reconsider the earlier $44.99 annual proposal if provider or store costs
+fall and the two margin tests still pass. Recheck adoption at that price.
+Before adding a fourth bank slot, rerun the model with four billed logins
+and include any same-month replacements allowed on top of those four.
+
+**If the quote is too high, test two logins at the same price before
+raising it.** One login can cover multiple accounts. Measure how many
+households can connect the banks they actually need and whether they
+keep paying. Choose the allowance before selling a plan. Preserve the
+terms already purchased. If neither offer can fund the free service, keep
+the free tools and hold the paid pilot.
 
 **A lapse preserves the free product.** Keep adding entries, editing budgets,
 importing files and exporting history. Explain which automatic updates
@@ -53,20 +90,22 @@ a public comparison.
 
 | Product | Published price | How to interpret it |
 |---|---|---|
-| [Monarch Core](https://www.monarch.com/pricing) | $14.99 monthly or $99.99 annually | Mintea's proposal saves $10 per month or $55 per year at those list prices. Monarch also lists Plus at $199.99 annually. |
+| [Monarch Core](https://www.monarch.com/pricing) | $14.99 monthly or $99.99 annually | Mintea's proposal saves $10 per month or $50 per year at those list prices. Monarch advertised 50% off the first year of Core for eligible direct purchasers, close to Mintea’s proposed renewal price. |
 | [Rocket Money](https://www.rocketmoney.com/learn/personal-finance/how-much-does-rocket-money-cost) | Free, Premium typically $7–$14 monthly, Premium+ $15 monthly | The proposal is $2.01 below the low end of the stated typical monthly Premium range. Actual offers vary. |
 | [YNAB](https://www.ynab.com/pricing) | $14.99 monthly or $109 annually | Compare budgeting workflows and household sharing. |
 | [Lunch Money](https://lunchmoney.app/pricing) | $10 monthly, annual choices from $60 | Sets a second annual comparison point. |
-| [Quicken Simplifi](https://www.quicken.com/products/simplifi/) | Listed $6.99 per month billed annually, with a $3.99 first-year offer displayed | Check the checkout total. A first-year discount can differ from both the renewal rate and twelve times the displayed figure. |
+| [Quicken Simplifi](https://www.quicken.com/products/simplifi/) | Listed $6.99 per month billed annually, with a $50.33 first year displayed | The introductory total is only $0.34 above the proposal. Compare actual checkout totals and renewal dates. Offers vary. |
 
-Rocket Money specifically lists [rules, splits, export, net worth and
-unlimited custom budgets](https://www.rocketmoney.com/learn/personal-finance/how-much-does-rocket-money-cost)
-in Premium. Mintea should let a free household complete each of these tasks.
-Its free offer is stronger for people who want control over their files.
-Rocket Money also lists free account linking. Our proposal does **not**
-promise that advantage. Do not advertise broader bank coverage or blanket
-feature parity. Verify a full week of free use on all three platforms and
-publish a dated, feature-by-feature comparison only when those checks pass.
+Rocket Money’s [feature table](https://www.rocketmoney.com/learn/personal-finance/how-much-does-rocket-money-cost)
+reserves manual transactions, tags, notes, splits, transaction rules,
+exports, custom categories, net worth and sharing with a partner for
+paying customers. Test each workflow in Mintea Free with no bank login
+or payment method. Rocket Money also offers free bank linking. Mintea
+should make that difference clear. Never advertise blanket parity or a
+guaranteed lowest price. Verify a full week on web, iOS and Android before
+publishing individual feature comparisons.
+Include a statement, a manual purchase, a future rule and an explicit
+category override in that test. Automatic bank linking must stay optional.
 
 ## Where money goes
 
@@ -81,6 +120,11 @@ publish a dated, feature-by-feature comparison only when those checks pass.
   Compute recurring bills locally from posted data. Do not add a recurring
   data product when enabling Transactions. Use the actual billed unit for
   every alternative provider, including setup fees, minimums and support.
+- On December 27, the Plaid dashboard displayed separate pay-as-you-go
+  estimates for Transactions per Item-month and Balance per call. Billing
+  showed UTC cycles and no invoices. Verify the business agreement and
+  billing boundaries before launch. An individual Trial and an estimator
+  cannot establish commercial terms. Keep rates and invoices private.
 - [Apple subscriptions](https://developer.apple.com/app-store/subscriptions/)
   generally yield 70% in the first paid year and 85% after, before tax
   adjustments. Use 30% expense until a lower rate is confirmed. The
@@ -105,6 +149,10 @@ publish a dated, feature-by-feature comparison only when those checks pass.
 
 Use Node 22 from the repository root. The self-contained calculator works
 offline. Its built-in example is fictional, including **all provider rates**.
+Generate both templates again when updating an earlier review. They now
+separate provider minimums. Paid reviews also need both billing ceilings,
+one-time costs, payout delays and a funding date. Recalculate the review IDs
+after checking the new inputs.
 
 ```sh
 umask 077
@@ -118,11 +166,15 @@ control, shared folders and CI. Start from `node scripts/pricing.mjs --example`
 and replace all illustrative inputs. No account identifiers or credentials
 belong in the scenario. Store provider agreements separately. A custom HTML
 file embeds its starting assumptions. Keep the file and reports private.
+Use a fresh private directory outside Git for the outputs. Only the check
+is suitable for a shared terminal.
 
 ```sh
-node scripts/pricing.mjs --html-input < "$PLAN" > .artifacts/private-pricing.html
-node scripts/pricing.mjs --id < "$PLAN"
-node scripts/pricing.mjs --report < "$PLAN"
+umask 077
+REVIEW_DIR=$(mktemp -d)
+node scripts/pricing.mjs --html-input < "$PLAN" > "$REVIEW_DIR/private-pricing.html"
+node scripts/pricing.mjs --id < "$PLAN" > "$REVIEW_DIR/scenario-id.txt"
+node scripts/pricing.mjs --report < "$PLAN" > "$REVIEW_DIR/paid-report.json"
 node scripts/pricing.mjs --check < "$PLAN"
 ```
 
@@ -130,6 +182,9 @@ The report includes modeled amounts. Thresholds use exact arithmetic before
 formatting the results. The check prints a decision and blocker names only.
 Both return 0 for passing economics, 1 for a hold, and 2 for invalid input.
 A pass never enables billing or provider access.
+If a required cost is zero, the calculator withholds paid results and the
+private report omits its projections. Enter both store commissions, the
+applicable bank rates, household service costs and overhead first.
 
 | Input | Meaning |
 |---|---|
@@ -137,12 +192,15 @@ A pass never enables billing or provider access.
 | `monthlyUsd`, `annualUsd`, `annualPct` | US ticket prices and the percentage of subscribers billed annually. |
 | `iosMonthlyPct`, `iosAnnualPct` | iOS percentage **within each billing period**. Android receives the remaining share in that group. Web checkout needs its own model. |
 | `iosFeePct`, `androidFeePct`, `lossesPct` | Store commissions and additional gross revenue deductions. Use realized statements for taxes, refunds, billing fees and reserves. |
-| `includedItems`, `includedCalls`, `avgItems`, `avgCalls` | Enforced caps and actual monthly averages per paying household. Model provider attempts, including lost responses. |
+| `includedItems`, `monthlyBillableItemsCap`, `avgItems` | Simultaneous logins, maximum billed logins in one provider month and average billed logins per paying household. The proposal caps both at three. A policy that permits an immediate fourth billable login needs a ceiling of at least four. |
+| `includedCalls`, `monthlyBillableCallsCap`, `avgCalls` | Live requests offered per household per UTC month, the maximum billed per provider month and the average billed. Include retries, overlapping limits and attempts with uncertain responses. |
 | `itemUsd`, `callUsd` | Price per Item-month and live call. Read the current price sheet privately. The public example is unsuitable for contracting or forecasting. |
 | `legacyItems`, `extraCalls` | Additional billable connections and calls outside those averages, including grandfathered activity. Reconcile the inventory first. Avoid double counting existing subscribers. |
-| `minimumUsd`, `otherProviderUsd` | The first is a monthly floor creditable against **both** modeled usage charges. Put additive fees or independently computed commitments in the second. Rerun separate provider and volume scenarios if usage buckets have different minimums. |
+| `minimumUsd`, `itemMinimumUsd`, `callMinimumUsd` | Use one shared monthly minimum covering both charges, **or** model each product's own minimum. Set unused minimums to zero. A $100 login minimum with $80 of logins and $30 of calls costs $130. The same usage with a shared $100 minimum costs $110. |
+| `otherProviderUsd`, `pendingCostsUsd` | Add monthly commitments outside these products and any outstanding one-time cash expenses respectively. Count each cost once. Review stepped pricing and annual commitments separately before relying on a monthly estimate. |
 | `freeServiceUsd`, `paidServiceUsd`, `fixedUsd` | Monthly operating cost per household of each kind and fixed overhead for the entire business. Exclude amounts counted elsewhere. |
 | `acquisitionUsd`, `retainedMonths` | Cost to acquire one paying household and expected paid lifetime. Amortize for operating results. Recheck after churn changes. |
+| `payoutLagMonths` | Months from first sale to available store proceeds, rounded up. Use the slower store and include settlement delays and holds. |
 | `minimumMarginPct`, `reserveBudgetUsd` | Proposed minimum operating margin and separately committed cash reserve. A reserve is funding, never revenue. |
 
 ### What the numbers mean
@@ -155,11 +213,56 @@ calculation fixes the total household count and finds the first whole number
 of subscribers covering both the usage and minimum obligations. It reports
 an unreachable target explicitly. At zero revenue the margin is undefined.
 
-**Example only.** At 10,000 households, 1,000 paying, the public example
-earns about $859 per month at expected use. Filling every allowance at the
-lowest yield and highest store fee loses about $158. The example fails the
-release check. Giving every free household a provider connection is a separate
-sensitivity test. Never fund that benefit out of unused trial slots.
+The calculator and `--report` show which annual prices meet both targets.
+Require **20% expected operating margin** or a higher chosen target. Require
+**5% at full use** with the lower monthly yield, higher store fee and a
+paid lifetime of 12 months or the entered lifetime if shorter. A shorter
+lifetime raises monthly acquisition costs. A safety margin reduces exposure
+to invoice corrections and support costs. These are proposed business
+thresholds. Validate demand, channel fees and available store prices separately.
+
+**Illustration with invented costs.** At 10,000 households, 1,000 paying,
+70% on annual billing and 60% on iOS in each group, the example assumes
+$0.40 per login, $0.08 per call, $600 fixed costs and 20 months of paid
+retention. All inputs, including labor and acquisition, need real evidence.
+
+| Monthly outcome | Operating result | Decision |
+|---|---:|---|
+| Expected use, two billed logins and half a live call on average | +$1,071.55 | 24.28% margin. Ordinary break-even is 483 paying households. |
+| Three billed logins and two live calls, 20 paid months | +$121.11 | Too little room to depend on this result. |
+| Same full use with 12 paid months | −$12.23 | Hold. Both margin targets require at least 1,283 paying households at these prices. |
+| Two billed logins and two live calls with 12 paid months | +$387.78 | 9.31% margin under heavy use. Check that a smaller offer can still attract the assumed 1,000 paying households. |
+| Half the expected payers, three billed logins and two live calls with 12 paid months | −$506.11 | Cut acquisition spend if conversion slips. Review the runway immediately. |
+| Four billed logins with 12 paid months | −$412.23 | Do not promise unlimited replacements. |
+| One extra bank login for every free household at expected paid use | −$2,528.45 | Keep free manual entry and imports. |
+
+At 1,000 paying households the illustrated annual range is $54.26–$59.87.
+Before raising prices, use `bankRateCeilings` to negotiate. At the $49.99
+target and $0.08 per call, the example can pay up to $0.3264 per billed
+login. Each ceiling holds the other rate fixed. A `null` means no positive
+rate fits at four-decimal precision, or that calls are unused. Never combine
+both ceilings without rerunning the tests. `sponsoredItems` is the smaller
+of the extra login counts each scenario can sustain, at most one per free
+household. It excludes additional calls and replacement costs. Review those
+and reserve funding before offering any subsidy. Trial capacity is finite.
+
+The calculator's **Model 2 bank logins** option and the report's
+`affordableLoginLimit` test the largest allowance up to the entered
+proposal that meets both margins. The calculation keeps the same number
+of extra billable replacements, average billed use and live calls. It
+cannot reduce the ceiling below the measured average or predict lost
+conversions. Review pricing, funding, contracts and demand separately.
+
+**Cash before the first payout.** Hold at least three months of operating
+costs, or more if the payout delay is longer. Use the higher monthly cost
+of zero sales and maximum usage by the planned cohort. Add acquisition
+for the initial cohort and outstanding cash obligations once. In this
+example the three-login plan needs **$11,410** at 1,000 payers, including
+three months at $2,470 and $4,000 in initial acquisition. The two-login
+case needs $10,210. This assumes commissions and revenue deductions come
+from payouts, and further acquisition can pause. Include cash refunds,
+extra customer acquisition commitments and any separate debits due before
+settlement in outstanding costs. Never count unpaid store proceeds as cash.
 
 ## Fund the free launch
 
@@ -169,7 +272,10 @@ and [balance request caps](../PLAID_BALANCE_COSTS.md) on the deployed
 workers. These controls start disabled. Pilot units count outbound attempts
 and cannot substitute for the provider’s billable Item count. Compare
 [hosting capacity](../STATIC_HOSTING.md#estimate-the-monthly-traffic-budget)
-with expected traffic separately. An exhausted free service can interrupt
+with expected traffic separately. Check [receipt storage and downloads](../RECEIPT_CAPACITY.md)
+over the full time people may keep attachments. Budget property estimates
+at their service cap or leave them off. Include these costs once in overhead
+or the appropriate service cost. An exhausted free service can interrupt
 access even with a fully funded cash budget.
 
 Run the free-launch check on its own private scenario before public rollout.
@@ -178,9 +284,11 @@ calculator’s **Fund the free launch** panel uses the shared household, cost
 and reserve assumptions and the separate free-launch limits from its controls.
 
 ```sh
-node scripts/pricing.mjs --example-free
-node scripts/pricing.mjs --id-free < "$FREE_PLAN"
-node scripts/pricing.mjs --report-free < "$FREE_PLAN"
+umask 077
+FREE_DIR=$(mktemp -d)
+node scripts/pricing.mjs --example-free > "$FREE_DIR/template.json"
+node scripts/pricing.mjs --id-free < "$FREE_PLAN" > "$FREE_DIR/scenario-id.txt"
+node scripts/pricing.mjs --report-free < "$FREE_PLAN" > "$FREE_DIR/free-report.json"
 node scripts/pricing.mjs --check-free < "$FREE_PLAN"
 ```
 
@@ -197,7 +305,7 @@ actual provider inventory, available cash and server caps separately.
 | `households`, `freeServiceUsd`, `fixedUsd` | Upper planned household count, monthly service cost per free household and fixed monthly overhead. Include inactive households with ongoing costs. Both costs are required. |
 | `legacyItems`, `pendingItems`, `newItemsCap` | Already billable connections, unresolved connections that can still become billable and the largest number of additional Items that could be billed in any month of the runway. Include replacements charged in the same month even if an earlier Item was disconnected. A monthly creation cap can accumulate Items across months. |
 | `monthlyCallCap` | Maximum monthly billable calls across legacy activity, unresolved attempts, retry behavior and extra calls the launch enables. Count upstream attempts, including a lost response that may still be billed. |
-| `itemUsd`, `callUsd`, `minimumUsd`, `otherProviderUsd` | Confirm rates for any counted Items and calls. Use the minimum only if both usage charges count toward it. Budget separate commitments and other provider costs in addition. |
+| `itemUsd`, `callUsd`, `minimumUsd`, `itemMinimumUsd`, `callMinimumUsd`, `otherProviderUsd` | Confirm rates for counted Items and calls. Choose shared or separate minimums as above. Include additional provider commitments. |
 | `pendingCostsUsd`, `reserveBudgetUsd` | Unpaid invoices, setup and other one-time cash expenses outside the monthly model, and cash committed for free launch. Count every liability once. |
 
 Spend at the entered limits must fit within three months of funded service
@@ -216,29 +324,36 @@ The free rollout uses the [funded free-launch check](#fund-the-free-launch).
 The following thresholds apply to introducing or expanding paid services.
 
 1. Confirm current contracts, cohorts, total costs, store mix, comparative
-   prices and active limits. Keep the evidence private. Record the six UTC
+   prices, funding and active limits. Keep the evidence private. Record the seven UTC
    review dates in `evidence` as `YYYY-MM-DD` and put the current `--id` value
    in `reviewedScenario` after review. Dates expire after 30 days. A change
    to any scenario field invalidates the previous review. These fields record
    operator review and cannot establish that evidence independently.
-2. Require at least **20% modeled operating margin** and no loss if all paying
-   households use the full allowance at the lowest revenue per month and
-   highest store fee. Require a real annual saving, a monthly price below $7
+2. Require at least **20% expected margin** and **5% in the heavy-use case**
+   with up to 12 paid months. Require a real annual saving, a monthly price below $7
    and an annual price below $60. If the limits fail, first reduce expensive
    calls, negotiate provider rates or simplify the paid offer.
-3. Examine half the expected conversion at full use. Fund at least three
-   months at zero sales plus initial acquisition spend for the modeled cohort.
-   Budget additional cash for setup, vendor commitments, cancellation delays
-   and refunds. The check covers only the stated minimum. Stop expansion if
-   a measured downside would exhaust the funded runway.
-4. Test both server caps under concurrent use and a lost response. Reconcile
+3. Examine half the expected conversion at full use with up to 12 paid
+   months. Fund the higher of zero sales and full-use costs until payouts
+   arrive, for at least three months. Include acquisition for the modeled
+   cohort and unpaid costs. Review refunds and continuing provider charges.
+   Stop expansion if a measured downside would exhaust the funded runway.
+4. Test the concurrent and provider-month login limits and the household
+   and service call limits. Include competing links, interrupted replies,
+   quota resets, replacement, repair and disconnection. Reconcile
    every billable Item and invoice before allowing more live connections.
    Verify free use, consent, receipt validation, restore, refund, downgrade,
    revocation and deletion on web and signed store clients. Block enrollment
    first during a cost incident. Preserve cleanup, recovery and free work.
-5. Before wider release, compare actual household retention, conversion,
-   support time, store proceeds, API costs and cash spending against the
-   model for two billing cycles. Recheck after any provider, price, feature
+5. Before wider release, run the [combined forecast and closed-month check](../PRICING_ACTUALS.md#match-the-forecast-before-expansion)
+   with `node scripts/pricing-actuals.mjs --check-rollout`.
+   Match the price, concurrent and monthly login limits, replacement
+   policy and live request limits to the offer being expanded. Start a
+   new two-month window if any term changes. Keep distinct cohorts separate.
+   Require 20% operating margin before credits in each. Compare household
+   retention, conversion, support time, store proceeds,
+   API costs and cash spending to the model. Check annual renewals separately
+   when due. Recheck after any provider, price, feature
    or commission change. Keep [billing infrastructure](P12-subscriptions.md)
    and [customer experience](P13-subscription-experience.md) disabled until
    their separate purchase and disclosure requirements pass.

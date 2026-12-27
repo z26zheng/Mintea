@@ -18,6 +18,10 @@ Household members can keep accounts private. Optional authenticator checks,
 private receipts, personal alerts, reviewed statement imports and scoped CSV
 and JSON exports are included in the development branch.
 
+The [household pricing plan](docs/roadmap/P14-pricing.md) explains what
+stays free, how to test the cost of bank updates and which evidence is
+needed before a paid pilot. The current app has no checkout.
+
 ## What the development candidate includes
 
 The current development candidate requires schema contract `20261227080000`

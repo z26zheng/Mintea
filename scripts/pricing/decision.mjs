@@ -1,12 +1,13 @@
 import { createHash } from 'node:crypto';
-import { evaluate, evaluateFreeLaunch, budgetIssues, validateScenario, validateFreeScenario } from './households.mjs';
+import { evaluate, evaluateFreeLaunch, budgetIssues, costIssues, annualPriceWindow, bankRateCeilings, affordableLoginLimit,
+  validateScenario, validateFreeScenario } from './households.mjs';
 
 // Deliberately separate the economic decision from store or provider access.
 // Dates describe private evidence reviewed by an operator. No contract,
 // payment record, customer identifier or approval token belongs in this file.
 export const reviewExample = Object.freeze({
   ratesReviewedOn: null, inventoryReconciledOn: null, overheadReviewedOn: null,
-  cohortMeasuredOn: null, competitorPricesReviewedOn: null, limitsTestedOn: null,
+  cohortMeasuredOn: null, competitorPricesReviewedOn: null, limitsTestedOn: null, fundingReviewedOn: null,
   reviewedScenario: null,
 });
 
@@ -23,11 +24,11 @@ function idFor(input, model) {
 }
 
 export function scenarioId(input) {
-  return idFor(validateScenario(input), 'household-plan-1');
+  return idFor(validateScenario(input), 'household-plan-4');
 }
 
 export function freeScenarioId(input) {
-  return idFor(validateFreeScenario(input), 'free-household-launch-1');
+  return idFor(validateFreeScenario(input), 'free-household-launch-2');
 }
 
 function recent(value, today) {
@@ -56,7 +57,9 @@ function reviewIssues(evidence, template, id, now) {
 export function checkEconomics(input, evidence, now = new Date()) {
   const result = evaluate(input);
   const blockers = [...reviewIssues(evidence, reviewExample, scenarioId(input), now), ...budgetIssues(input, result)];
-  return { economicsPass: blockers.length === 0, blockers, ...result };
+  return { economicsPass: blockers.length === 0, blockers, annualPriceWindow: annualPriceWindow(input),
+    bankRateCeilings: bankRateCeilings(input), affordableLoginLimit: affordableLoginLimit(input),
+    ...(costIssues(input).length ? {} : result) };
 }
 
 export function checkFreeLaunch(input, evidence, now = new Date()) {

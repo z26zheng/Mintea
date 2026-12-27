@@ -11,16 +11,27 @@ The weekly check-in is the test. Can I tell what changed, whether I have room in
 ## Release priority · Fund the free tier
 
 The proposed **Connect** plan covers one household for **$4.99 monthly or
-$44.99 annually**, with up to three automatic bank logins and two live balance
+$49.99 annually**, with up to three automatic bank logins and two live balance
 requests per month. Keep manual accounts, imports, transaction rules and
 splits, custom budgets, goals, net worth, household sharing and exports free.
 Preserve existing connections during review. No price or purchase is live.
+If three logins cost too much, test two at the same price before considering
+a price increase. Check the effect on demand before making an offer.
+
+Count replacements within the three billable logins each provider month.
+Show the next available date before someone gives up a slot. Review a
+fourth billed login as a separate cost scenario. The [calculator](roadmap/P14-pricing.md#what-the-numbers-mean)
+finds affordable bank rates and annual prices at a 20% expected margin
+and a 5% margin under heavy use. Confirm the paid connection limits and
+the cost of [receipts](RECEIPT_CAPACITY.md), property estimates and
+hosting before rollout. Verify each free workflow without a bank login.
 
 | Milestone | Evidence needed |
 |---|---|
 | [Competitive value](roadmap/P14-pricing.md#competitive-check) | Recheck US list prices and offers. Demonstrate the free workflows on web, iOS and Android. Spell out differences in bank connectivity. |
 | [Fund the free service](roadmap/P14-pricing.md#fund-the-free-launch) | Reconcile active and pending connections, billable calls, support and hosting. Cover three months of service at enforced limits plus unpaid costs before expanding access. |
-| [Verify profitability](roadmap/P14-pricing.md#release-criteria) | Run the [offline calculator](roadmap/P14-pricing.md#run-the-model-privately) on private evidence. Target at least 20% operating margin, no loss at full paid use and a funded downside plan. Check actual performance for two billing cycles before broad rollout. |
+| [Model the paid pilot](roadmap/P14-pricing.md#release-criteria) | Verify rates and fees. Require 20% operating margin at expected usage and 5% at maximum usage with the higher store fee, lower monthly yield and at most 12 paid months. Fund the larger of zero-sales and full-use costs for at least three months and through the first payout. |
+| [Prove profitability](PRICING_ACTUALS.md) | Reconcile both latest closed UTC months at 20% or better before credits in each. Compare adoption, support and cash flow with the plan. Verify annual retention when renewals arrive. |
 
 ## Release priority · Verify every production integration
 

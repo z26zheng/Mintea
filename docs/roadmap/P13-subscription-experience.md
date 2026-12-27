@@ -23,24 +23,23 @@ names the other rather than restating it.
 
 ## The state model
 
-Subscription UX is a state machine, and most implementations are wrong in the
-states nobody demoed. Every screen below must be defined for all seven, from
-both an owner's and a non-owner member's point of view.
+Keep the free tools available in every state. The household’s status
+controls the purchased bank automation allowance. It never changes who
+can see a private account.
 
-| State | How it is reached | What the household can do | What it must be told |
-|---|---|---|---|
-| **Free** | Never subscribed | Everything not gated | What paying would add, without nagging |
-| **Trialing** | Started a trial | Everything | Days left, and the exact date and amount of the first charge |
-| **Active** | Paying | Everything | Next renewal date and amount |
-| **Cancelling** | Cancelled, still inside the paid period | Everything | The date access ends, and how to undo |
-| **Past due** | A payment failed, retries pending | Everything | That payment failed, what to fix, and when access ends if it is not |
-| **Lapsed** | Grace expired, or a future trial ended unpaid | Full free tier, including new entries and exports | When automatic updates stop and how to use statement import |
-| **Refunded** | Refund or chargeback | Full free tier, including new entries and exports | Confirm the change and show how to get help |
+| State | Household access | What to show |
+|---|---|---|
+| **Free** | Manual accounts, imports, rules, budgets, reports, planning, family sharing and exports | How to get started for free. Preserve earlier bank connections during review. |
+| **Active** | Free tools and the purchased Connect allowance | Billing owner, remaining usage, next renewal date and amount |
+| **Cancelling** | All purchased benefits until the paid period ends | End date, which updates will stop and how to resume |
+| **Past due** | Free tools and any verified remaining grace period | Reason for the problem, how to resolve it and the last date of coverage |
+| **Lapsed** | Full free tier, including new entries and exports | When automatic updates stop and how to use statement import |
+| **Refunded** | Full free tier after the store confirms revocation | Effective date and where to get help |
+| **Trialing** · deferred | Only the benefits and period the store confirms | Days left and exact date and amount of any first charge |
 
-Two rules cut across the table. **A gate is never a dead end** — a gated feature
-explains what it is and offers the upgrade, rather than vanishing or erroring.
-And **a lapsed household keeps read access and export forever**, because getting
-your data out is a trust guarantee rather than a paid feature.
+Keep an unavailable action understandable. Explain why it is unavailable
+and make the free alternative easy to find. An unknown subscription status
+must never prompt someone to pay twice.
 
 ## P13.1 — What paid buys, and the paywall
 
@@ -49,6 +48,13 @@ Show the free path first. Describe a bank login, how live balance requests
 work and which updates stop if the household cancels. The price covers
 everyone in the household. Show the full annual renewal next to any monthly
 equivalent. Keep free imports and manual updates available after a lapse.
+
+Before a new connection, show the household's purchased allowance,
+remaining monthly logins and exact reset date. A billed login counts
+until the reset even after removal. Explain this before removal and always let
+the owner disconnect. Offer a repair for the same login when possible.
+Identify the bank and remaining live requests before a paid balance refresh.
+When the limit is reached, show the time of the last cached balance.
 
 Three constraints on whatever the list becomes:
 
