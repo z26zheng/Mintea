@@ -661,7 +661,11 @@ otherwise readable transactions that match the selected destination currency.
 An out-of-currency transaction or a statement subtotal can leave the date
 order ambiguous, in which case choose the order before previewing.
 If a file provides both transaction and clearing dates, check the mapped
-date against the dates in the destination account before importing.
+date against the dates in the destination account before importing. CSV
+posting timestamps can separate `YYYY-MM-DD` and `HH:mm:ss` with a `T` or
+a space. Fractional seconds and a time-zone offset are optional. Mintea
+uses the calendar date written in the statement, including when the time
+falls on a different day in UTC.
 
 For Monarch-style exports, a blank merchant can fall back to the original
 statement text. Detailed Rocket Money-style headers can preserve the custom

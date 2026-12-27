@@ -426,13 +426,13 @@ function hasStatementDeclaration(cells: string[], tableHeader: boolean, datedRow
 }
 
 function hasCsvDate(cells: string[]) {
-  return cells.some(cell => csvDatePattern.test(cell.trim()));
+  return cells.some(cell => isCsvDateField(cell.trim()));
 }
 
 function hasStatementRowDate(row: string[], columns: ColumnMapping, headings: readonly string[]) {
   if (columns.date === undefined) return hasCsvDate(row);
   const date = row[columns.date]?.trim() ?? '';
-  if (date) return csvDatePattern.test(date);
+  if (date) return isCsvDateField(date);
   // A pending transaction may have a transaction date before it has a posted date.
   if (row.length !== headings.length || !POSTED_DATE_HEADERS.includes(normalizedHeader(headings[columns.date] ?? '')) ||
       !readCsvRowState(row, columns).pending) return false;
@@ -499,10 +499,10 @@ function isStatementSection(row: string[], columns?: ColumnMapping, headings?: r
         ? '' : field) : fields;
     if (hasStatementDeclaration(declaration, false)) return true;
   }
-  const leading = fields.findIndex((field) => field && !csvDatePattern.test(field));
+  const leading = fields.findIndex((field) => field && !isCsvDateField(field));
   const hasIndependentPurchase = (labelIndex: number) => dated && !mappedColumns.includes(labelIndex) &&
     memoColumns.some((index) => index !== undefined && Boolean(fields[index])) && hasMappedAmount();
-  const pairValue = (field: string) => Boolean(field) && !csvDatePattern.test(field) && !hasCsvAmount(field);
+  const pairValue = (field: string) => Boolean(field) && !isCsvDateField(field) && !hasCsvAmount(field);
   const currencyValue = (field: string) => /[\p{L}\p{Sc}]/u.test(field) && pairValue(field);
   const nextValueAfter = followingStatementValue(fields, pairValue);
   const nextCurrencyAfter = followingStatementValue(fields, currencyValue);
@@ -1069,6 +1069,11 @@ function pad(value: number): string {
 }
 
 const csvDatePattern = /^(\d{1,2}|\d{4})([/\-.])(\d{1,2})\2(\d{1,2}|\d{4})$/;
+const csvTimestampPattern = /^(\d{4}-\d{2}-\d{2})[T ](?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?(?:Z|[+-](?:(?:0\d|1[0-3]):[0-5]\d|14:00))?$/i;
+
+function isCsvDateField(value: string) {
+  return csvDatePattern.test(value) || csvTimestampPattern.test(value);
+}
 
 function shortYearNeedsCorrection(raw: string, reportingYear: number | undefined) {
   if (reportingYear === undefined) return false;
@@ -1078,7 +1083,10 @@ function shortYearNeedsCorrection(raw: string, reportingYear: number | undefined
 
 /** An ISO date, or null if the text is not a date in the given order. */
 export function parseCsvDate(raw: string, order: DateOrder): string | null {
-  const match = csvDatePattern.exec(raw.trim());
+  const value = raw.trim();
+  // A posting timestamp's offset describes its clock. Keep the calendar
+  // date shown by the statement without converting it to UTC.
+  const match = csvDatePattern.exec(value) ?? csvDatePattern.exec(csvTimestampPattern.exec(value)?.[1] ?? '');
   if (!match) return null;
 
   const [, a, , b, c] = match as unknown as [string, string, string, string, string];

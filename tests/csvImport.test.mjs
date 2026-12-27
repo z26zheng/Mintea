@@ -2346,6 +2346,32 @@ test('bank statements default to the posted date when both transaction and post 
   assert.equal(withReviewedDateColumn.rows[0].date, '2026-12-19');
 });
 
+test('statement posting timestamps preserve the calendar date and keep pending rows out of totals', () => {
+  const file = [
+    'Statement period: 2026-07-01 to 2026-08-31',
+    'Transaction Date,Posted Date,Description,Amount,Currency,Status',
+    '2026-07-30,2026-07-31T23:45:00-07:00,Fixture kiosk,-12.30,USD,Posted',
+    '2026-07-31,2026-08-01 00:15:00.12+02:00,Fixture refund,6.00,USD,Posted',
+    '2026-08-01T10:11:12Z,,Fixture authorization,-500.00,USD,Pending',
+  ].join('\n');
+  const { grid, lines, headerLine } = parseTransactionCsvForReview(file);
+  assert.equal(headerLine, 2);
+  const result = buildImportRows(grid, detectColumns(grid[0]), { lines, currency: 'USD', amountSign: 'positive-inflow' });
+  assert.equal(result.dateOrder, 'iso');
+  assert.equal(result.dateOrderAssumed, false);
+  assert.deepEqual(result.rows.map(({ line, date, amountCents }) => [line, date, amountCents]), [
+    [3, '2026-07-31', -1230], [4, '2026-08-01', 600],
+  ]);
+  assert.deepEqual(sumImportAmounts(result.rows), { inflow: 600n, outflow: 1230n, net: -630n });
+  assert.deepEqual(result.problems.map(({ line }) => line), [5]);
+  assert.match(result.problems[0].reason, /Pending transaction/);
+
+  for (const timestamp of ['2026-02-30T13:00:00Z', '2026-07-31T24:00:00Z', '2026-07-31T13:00:00+14:01',
+    '2026-07-31T13:00:00Z trailing text', '07/31/2026 13:00:00']) {
+    assert.equal(parseCsvDate(timestamp, 'mdy'), null, timestamp);
+  }
+});
+
 test('card numbers printed in bank exports separate cards before any rows can import', () => {
   const capitalOne = parseCsv([
     'Transaction Date,Posted Date,Card No.,Description,Category,Debit,Credit',

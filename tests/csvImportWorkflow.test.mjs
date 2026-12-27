@@ -3281,7 +3281,7 @@ const bankLetterhead = [
   'Account;"Private account; 123456789"',
   '',
   'Date;Description;Amount',
-  '2026-12-19;"Train; ticket";-12,80',
+  '2026-12-19T23:45:00-08:00;"Train; ticket";-12,80',
   '2026-12-20;"Book\nshop";-24,50',
   '2026-12-21;Lunch;-8,70',
 ].join('\n');
@@ -3313,7 +3313,9 @@ test('confirming a later CSV header keeps the original line numbers and privatel
     const { input, approval } = view.requests[0];
     assert.equal(approval, undefined);
     assert.doesNotMatch(JSON.stringify(input), /123456789|Private account|Statement for December/);
-    assert.deepEqual(input.rows.map(({ line, amountCents }) => [line, amountCents]), [[5, -1280], [6, -2450], [8, -870]]);
+    assert.deepEqual(input.rows.map(({ line, date, amountCents }) => [line, date, amountCents]), [
+      [5, '2026-12-19', -1280], [6, '2026-12-20', -2450], [8, '2026-12-21', -870],
+    ]);
   }
 });
 
