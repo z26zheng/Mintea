@@ -8,6 +8,25 @@ Updated December 27, 2026. [Product and design review](PRODUCT_REVIEW.md) · [Co
 
 The weekly check-in is the test. Can I tell what changed, whether I have room in my plan and what needs attention before the next payday? Can I open the rows behind each answer, correct a mistake and see all affected totals update? Does the answer stay correct for a partner with different account access?
 
+## Engineering order for the first public release
+
+The first release covers **manual accounts, reviewed file imports and the
+Free planning tools**. New bank enrollment, paid plans, bureau pulls,
+automatic transfers and staff-assisted bill work each need a separate
+release decision. Their implementation and testing can proceed in parallel.
+
+| Order | Deliverable | Evidence needed to proceed |
+|---|---|---|
+| 1 | Fund and protect Free | Confirm business hosting eligibility, a funded signup limit, tested recovery and the deployment permissions. Rehearse the populated Family upgrade, withdrawal, interrupted saves and deletion with fictional records. [Release procedure](RELEASE.md#before-the-first-upgrade) |
+| 2 | Upgrade the backend | Run the authorized worker drain and write hold. Verify migration history, access controls, the release marker and all 20 workers against one revision. Keep new paid and restricted operations off. [Backend checks](RELEASE.md#inspect-the-deployed-integrations) |
+| 3 | Publish and verify web | Verify both hosts, real Help, Privacy, Terms and deletion pages, support replies, email delivery and sign-in returns. Exercise signup at capacity, a reviewed import, exports, logout, switching and deletion. [Public URLs](STORE_SUBMISSION.md#public-urls) |
+| 4 | Test and submit iOS and Android independently | Resolve Apple membership and Play identity in parallel. Check the signed app and widget, TestFlight and Play internal testing, device behavior, declarations, synthetic review access and the verified web and backend deployment. [Mobile plan](IOS_ANDROID_PLAN.md#release-gates) |
+| 5 | Open optional services individually | Verify each partner, price, consent, retention, support, recovery and reversal path. Before the first sale, prove purchase, entitlement, renewal, refund and payout reconciliation for that channel. [Integration evidence](PRODUCTION_INTEGRATIONS.md) |
+
+The December 27 hosted preflight left production unchanged. The installed
+database and site still predate the release contract. A successful merge
+or local rehearsal alone cannot qualify a client for distribution.
+
 ## Before release · Verify pricing on web, iOS, Android and server
 
 Use the [household strategy and cost scenarios](CONNECT_STRATEGY.md) to
@@ -182,10 +201,9 @@ diligence application shows **Pending Mastercard review**. Production
 product approval is a separate step. The [bank rollout](PRODUCTION_INTEGRATIONS.md#mastercard-and-other-bank-connections)
 covers verified coverage gaps, consent, data accuracy and revocation.
 
-**When can I install it?** Neither store has released Mintea. Apple first
-showed a processing notice. Its latest dashboard offers enrollment again,
-so [confirm the original application](STORE_SUBMISSION.md#verify-the-organization-record)
-before starting another one. Google
+**When can I install it?** Neither store has released Mintea. Apple Developer
+Support acknowledged one inquiry about the [original organization enrollment](STORE_SUBMISSION.md#verify-the-organization-record).
+The membership decision is pending. Google
 Play verified the contact mailboxes and organization website, received
 the organization certificate and saved the Trader declaration. Google is reviewing the
 representative’s identity. Phone verification and app creation are locked.
@@ -198,7 +216,9 @@ Open it to check the original purchases and refunds. Use **Reports** to
 see all categories. Refunds that exceed purchases show a net credit.
 
 **Can I continue after trying the demo?** On a narrow screen with sign-in
-enabled, **Create account** and **Sign in** appear before the sample tasks.
+enabled, **Check signup availability** and **Sign in** appear before the sample tasks.
+The web app checks capacity before requesting credentials. When new accounts
+are paused, you can still sign in, resend a confirmation or use the demo.
 Browser Back restores focus to the link you used. Your sample changes
 stay separate from a new account.
 

@@ -120,7 +120,7 @@ cost of current connections and a worst-case month before expanding access.
 ## Services shared by web and mobile
 
 The [deployment diagnostic](RELEASE.md#inspect-the-deployed-integrations)
-compares all 17 worker revisions and the database marker with one Git
+compares all 20 worker revisions and the database marker with one Git
 commit. It reports public Auth flags even on an older installation.
 Confirm delivery and each provider's access independently.
 
@@ -141,7 +141,7 @@ deployment stay unchanged during the offline rehearsal.
 | **Receipts and Apple Wallet** | Receipt recognition runs locally on both platforms. Saving a file sends it to private Storage. Optional Wallet review stays on device. | Validate access after a reader change, deletion, offline behavior and signed file pickers. Verify the optional entitlement and user-selected data on a supported iPhone before enabling Wallet. Physical tests remain deferred. |
 | **Search and diagnostics** | Workspace search and Ask Mintea run locally. Activity search sends text and filters to Supabase. | Verify log retention, signed application traffic and SDK disclosures against the [privacy worksheet](store/privacy-worksheet.md). Exclude search text, identifiers and financial values from diagnostics. |
 | **Vercel, DNS and public pages** | Search Console and Play verified the domain. Both public hosts still serve the older client. | Confirm [hosting eligibility](RELEASE.md) for business use. Verify both hosts, support, privacy, signed-out deletion, auth returns and the exact published revision. Preserve mail and ownership records. |
-| **Expo EAS, Apple and Google Play** | All six EAS production settings matched after reload. Apple showed a processing notice, then offered enrollment again. No membership has been confirmed. Google is reviewing identity. | Check the original Apple application before resubmitting. Complete Play phone verification when enabled. Verify the seller, signing, privacy and financial declarations, reviewer access and exact artifacts through [store submission](STORE_SUBMISSION.md). A build or a verified domain alone does not publish an app. |
+| **Expo EAS, Apple and Google Play** | All six EAS production settings matched after reload. Apple Support acknowledged an inquiry about the original organization enrollment. Membership remains unconfirmed. Google is reviewing identity. | Follow the existing Apple case. Complete Play phone verification when enabled. Verify the seller, signing, privacy and financial declarations, reviewer access and exact artifacts through [store submission](STORE_SUBMISSION.md). |
 
 ## Evidence and operating limits
 

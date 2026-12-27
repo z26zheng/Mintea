@@ -18,8 +18,11 @@ Match the listing, sign-in methods and privacy disclosures to the exact
 | Signed production build verification | [Store build procedure](STORE_BUILDS.md) |
 
 Run `node scripts/check-store-listings.mjs` after editing the paste-ready
-English fields. It matches both names to the Mintea app configuration
-and checks each character or UTF-8 byte budget and Apple keyword formatting.
+English fields. It matches both names to the Mintea app configuration,
+checks each character or UTF-8 byte budget and validates Apple keywords.
+It also checks the Free review paths and flags common claims about
+unavailable services. Read the final copy alongside the build. A text
+check cannot establish which features the server allows.
 
 The [local checks](PRODUCT_REVIEW.md#current-release-candidate) at
 `1448b110` covered both app labels, switching households, sign-out after
@@ -202,17 +205,15 @@ from the device profile before selecting a store upload slot.
 The built-in sample opens from **Explore a sample household** on the signed-out
 native welcome screen. It uses fictional records and resets when the reviewer
 leaves. It covers balances, activity, budgets, bills, cash flow and a savings
-goal. Saved personal records, bank connection and account deletion need
-separate review access. The sample is a walkthrough alongside that access.
+goal. Saved personal records and account deletion need separate review
+access. The sample is a walkthrough alongside that access.
 [Native welcome](../apps/mintea/components/landing/LandingPage.tsx) · [Native fictional sample](../apps/mintea/components/sample/NativeSampleHousehold.tsx)
 
 Prepare an authorized, already confirmed review account with synthetic records
 only. Keep maintainer test accounts and vault credentials out of the review
 submission. The dedicated account should remain available throughout review
 and avoid an inaccessible email confirmation or MFA challenge. Enter access
-details in the platforms' designated review fields. For bank-link review use
-authorized synthetic access in a household confirmed as Plaid Sandbox before
-any Link session. Use a separate expendable account
+details in the platforms' designated review fields. Use a separate expendable account
 for testing deletion if reviewers need to exercise the complete flow. Keep
 the deployment and reviewer access working until review concludes. Apple
 allows a fully functional built-in demo in lieu of an account for a legal or
@@ -229,14 +230,28 @@ account deletion and that flow has passed signed-device verification. The iOS
 Google and Apple switch is for builds outside the store profile.
 [Store sign-in configuration](STORE_BUILDS.md#native-provider-sign-in)
 
-The candidate uses read-only Plaid account sync, manual credit records and
-savings goal tracking. Free imports accept supported CSV, OFX, QFX and
-CAMT.053 files, plus QuickBooks Web Connect (.qbo) bank and credit card
-statements. Check the listing's bank-link claim against the funded
-enrollment scope on the deployed backend. Tell reviewers which accounts can
-link a new bank and provide authorized Sandbox access for that flow.
-Spinwheel and Dwolla run in restricted test configurations.
-Verify they remain unavailable to ordinary production accounts.
+### Free review on both platforms
+
+Use an ordinary Free household with no bank connection, payment method or
+pilot permissions. In **Accounts** choose **Add manual account**, or use
+a prepared private USD checking account. In **Settings → Tools → Import
+transactions**, preview the [fictional CSV](store/apple-review-statement.csv).
+Confirm the two purchases of $18.75 and $4.25, then reopen the same file
+to check duplicate review. Verify that a second preview alone leaves
+Activity unchanged. Also test a supported OFX, QFX, QBO or CAMT.053
+statement using a compatible account.
+
+Verify **Settings → Profile → Household plan** shows Mintea Free. The
+submission must work with new public Plaid enrollment, SimpleFIN setup,
+Connect purchases, in-app bureau reports, automated transfers and staffed
+bill intake disabled. Keep manual credit records and savings plans usable.
+Test the release backend and the exact signed build together.
+
+If a distributed track exposes existing read-only bank activity or recovery
+of a saved authorization, disclose it and supply a separate synthetic
+review fixture. Before starting any Link session, have a maintainer confirm
+the household is in Plaid Sandbox. Document new enrollment only if a later
+approved release offers it. Give reviewers specific access for that release.
 [Native sign-in guard](../apps/mintea/app/(auth)/sign-in.tsx) · [Apple login rules, §4.8](https://developer.apple.com/app-store/review/guidelines/#login-services) · [Plaid connection](../supabase/functions/plaid-link-token/index.ts) · [Statement import](../apps/mintea/app/import/index.tsx)
 
 In the dedicated review account, open **More → Credit center** on a phone or
@@ -418,10 +433,10 @@ legal organization and developer display name in their respective fields.
 Apple displayed a processing notice after the organization submission.
 On December 27 the account dashboard showed **Enroll today** again. The
 enrollment page returned to organization selection, and a check of the
-work inbox found no approval. This does not establish approval, rejection
-or a new enrollment requirement. Confirm the original submission with
-Apple Developer Support before resubmitting or paying. Keep the existing
-enrollment reference private.
+work inbox found no approval. Apple Developer Support acknowledged one
+inquiry about the original submission. Await the decision on that case
+before resubmitting or paying. Keep enrollment and case references private.
+
 Google Play matched the same entity and added a separate organization
 payments profile. Both contact mailboxes passed verification. Play
 Console showed **Submitted** for the organization certificate and
