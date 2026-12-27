@@ -1,0 +1,54 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import { checkStoreListings } from '../scripts/check-store-listings.mjs';
+
+const listing = file => readFileSync(new URL(`../docs/store/${file}`, import.meta.url), 'utf8');
+const apple = 'apple.en-US.md';
+const play = 'google-play.en-US.md';
+
+function change(file, field, edit) {
+  return checkStoreListings(name => {
+    const source = listing(name);
+    if (file !== name) return source;
+    const start = '## ' + field + '\n\n```text\n';
+    const parts = source.split(start);
+    assert.equal(parts.length, 2);
+    const end = parts[1].indexOf('\n```');
+    assert.ok(end > 0);
+    return parts[0] + start + edit(parts[1].slice(0, end)) + parts[1].slice(end);
+  });
+}
+
+test('both Free store listings pass with reviewed imports and self-service options', () => {
+  const report = checkStoreListings();
+  assert.equal(report.length, 11);
+  assert.deepEqual(checkStoreListings(file => listing(file).replaceAll('\n', '\r\n')), report);
+  // The separate paid review runbook is outside the Free fields.
+  assert.deepEqual(checkStoreListings(file => listing(file) + '\nFor a paid review, subscribe to Connect.\n'), report);
+  assert.doesNotThrow(() => change(play, 'Release notes', () =>
+    'Open a cancellation guide. Compare your bill with a quote or record a transfer between your accounts.'));
+});
+
+test('store fields reject directions to use unavailable Free services, including the old bank pitch', () => {
+  for (const [file, field, copy, error] of [
+    [apple, 'Description', 'Connect a supported U.S. bank to sync account activity.', /bank enrollment/],
+    [play, 'Release notes', 'Link your bank.', /bank enrollment/],
+    [apple, 'App Review notes', 'Open Plaid\nLink.', /bank enrollment/],
+    [play, 'App access notes', 'Upgrade to Mintea Connect.', /paid enrollment/],
+    [apple, 'Promotional text', 'Pull your credit report.', /credit pulls/],
+    [play, 'Full description', 'Automatically transfer money to savings.', /money movement/],
+    [play, 'Release notes', 'We will negotiate your bills.', /staffed bill services/],
+  ]) assert.throws(() => change(file, field, text => text + ' ' + copy), error);
+});
+
+test('reviewers can find the actual Free plan, statement import and deletion paths', () => {
+  for (const [file, field] of [[apple, 'App Review notes'], [play, 'App access notes']]) {
+    for (const missing of [/Mintea Free/g, /Household plan/g, /Import\w*/gi, /Review account deletion/g]) {
+      assert.throws(() => change(file, field, text => text.replace(missing, '...')), /direct reviewers/);
+    }
+  }
+  assert.throws(() => change(play, 'Full description', () => 'Mintea Free is available.'), /manual entry and imports/);
+  assert.throws(() => change(apple, 'Keywords', () => 'é'.repeat(51)), /102 of 100 bytes/);
+  assert.throws(() => change(play, 'Short description', () => '🪴'.repeat(81)), /81 of 80 characters/);
+});
