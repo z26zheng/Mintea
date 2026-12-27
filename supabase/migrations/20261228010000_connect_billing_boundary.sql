@@ -96,8 +96,8 @@ create table mintea_billing.subscriptions (
   -- Stripe needs its subscription ID to look up an existing customer.
   -- The digest remains reserved after deletion; the raw reference does not.
   source_reference text check (source = 'stripe'),
-  offer text not null default 'connect-us-499-4999-2-logins-1-call'
-    check (offer = 'connect-us-499-4999-2-logins-1-call'),
+  offer text not null default 'connect-us-499-4999-2-logins-1-check-v1'
+    check (offer = 'connect-us-499-4999-2-logins-1-check-v1'),
   cadence text not null check (cadence in ('monthly','annual')),
   status text not null check (status in ('pending','active','cancelling','past_due','lapsed','refunded','revoked')),
   verified_at timestamptz not null,
