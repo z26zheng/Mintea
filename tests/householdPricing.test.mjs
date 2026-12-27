@@ -7,8 +7,8 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { checkEconomics, checkFreeLaunch, freeReviewExample, freeScenarioId, reviewExample, scenarioId } from '../scripts/pricing/decision.mjs';
-import { affordableLoginLimit, annualPriceWindow, bankRateCeilings, evaluate, evaluateFreeLaunch, example, freeExample,
-  proposal, stressPolicy } from '../scripts/pricing/households.mjs';
+import { affordableLoginLimit, annualPriceWindow, bankRateCeilings, compareSmallerPlan, evaluate,
+  evaluateFreeLaunch, example, freeExample, proposal, stressPolicy } from '../scripts/pricing/households.mjs';
 
 const day = new Date('2026-12-27T16:52:51Z');
 const reviews = Object.fromEntries(Object.keys(reviewExample).map(k => [k, '2026-12-27']));
@@ -253,6 +253,103 @@ test('holding the price keeps replacement room, measured usage and live calls in
       assert.equal(limit.includedItems, options.at(-1));
       if (limit.includedItems) assert.equal(limit.monthlyBillableItemsCap - limit.includedItems, extra);
     }
+  }
+});
+
+test('a smaller offer separates the release margin floor from expected profit parity', () => {
+  const at = (paying, avgItems = 2) => compareSmallerPlan(example, { includedItems: 2, paying, avgItems });
+  const margin = at(848);
+  assert.equal(margin.marginPaying, 848);
+  assert.equal(margin.parityPaying, 1000);
+  assert.equal(margin.meetsMargins, true);
+  assert.equal(margin.preservesProfit, false);
+  assert.equal(margin.profitUsd.toFixed(2), '756.68');
+  assert.equal(margin.profitChangeUsd.toFixed(2), '-314.88');
+  assert.equal(margin.stressProfitUsd, 176.8332);
+  assert.equal(margin.launchReserveUsd, 9114.08);
+  assert.equal(at(847).meetsMargins, false);
+  assert.equal(at(999).preservesProfit, false);
+  assert.equal(at(1000).profitChangeUsd, 0);
+  assert.equal(at(1000).preservesProfit, true);
+
+  const lowerUse = at(963, 1.8);
+  assert.equal(lowerUse.marginPaying, 848);
+  assert.equal(lowerUse.parityPaying, 963);
+  assert.equal(lowerUse.preservesProfit, true);
+  assert.equal(at(962, 1.8).preservesProfit, false);
+  const higherMargin = compareSmallerPlan({ ...example, minimumMarginPct: 25 }, { includedItems: 2, paying: 1000, avgItems: 2 });
+  assert.equal(higherMargin.marginPaying, 1033);
+  assert.equal(higherMargin.parityPaying, 1033);
+  assert.equal(higherMargin.meetsMargins, false);
+  assert.equal(higherMargin.preservesProfit, true);
+  assert.equal(compareSmallerPlan({ ...example, minimumMarginPct: 0 }, { includedItems: 2, paying: 848, avgItems: 2 }).marginPaying, 848);
+});
+
+test('comparing an offer preserves replacements, provider window, commitments and reserve terms', () => {
+  const input = { ...example, monthlyBillableItemsCap: 4, monthlyBillableCallsCap: 4, itemUsd: 0.2,
+    itemMinimumUsd: 10, callMinimumUsd: 12, pendingCostsUsd: 25 };
+  const overrides = { includedItems: 2, paying: 850, avgItems: 2.25 };
+  const smaller = { ...input, ...overrides, monthlyBillableItemsCap: 3 };
+  const outcome = compareSmallerPlan(input, overrides);
+  const { base, stress } = evaluate(smaller);
+  assert.equal(outcome.monthlyBillableItemsCap, smaller.monthlyBillableItemsCap);
+  assert.equal(outcome.marginPaying, 821);
+  assert.equal(outcome.parityPaying, 1021);
+  assert.equal(outcome.profitUsd, base.profitUsd);
+  assert.equal(outcome.stressProfitUsd, stress.profitUsd);
+  assert.equal(outcome.stressMarginPct, stress.marginPct);
+  assert.equal(outcome.launchReserveUsd, base.launchReserveUsd);
+  assert.equal(compareSmallerPlan(input, { ...overrides, paying: 1020 }).preservesProfit, false);
+  assert.equal(compareSmallerPlan(input, { ...overrides, paying: 1021 }).preservesProfit, true);
+  assert.throws(() => compareSmallerPlan(input, { ...overrides, avgItems: 3.0001 }), /Average billed logins/);
+});
+
+test('smaller offer thresholds handle no sales, provider minimums and unreachable parity', () => {
+  const overrides = { includedItems: 2, paying: 0, avgItems: 0 };
+  const noSales = compareSmallerPlan({ ...example, paying: 0 }, overrides);
+  assert.equal(noSales.marginPaying, 848);
+  assert.equal(noSales.parityPaying, 848);
+  assert.equal(noSales.stressMarginPct, null);
+  assert.equal(noSales.meetsMargins, false);
+  assert.equal(noSales.preservesProfit, true);
+
+  const possible = { ...example, households: 1000, paying: 1000, avgItems: 1.8 };
+  const noParity = compareSmallerPlan(possible, { ...overrides, paying: 1000, avgItems: 2 });
+  assert.equal(noParity.marginPaying, 543);
+  assert.equal(noParity.parityPaying, null);
+  assert.equal(noParity.meetsMargins, true);
+  assert.equal(noParity.preservesProfit, false);
+
+  const expensive = { ...example, households: 10, paying: 10, minimumUsd: 10, itemUsd: 4 };
+  const at = paying => compareSmallerPlan(expensive, { ...overrides, paying, avgItems: 1 });
+  assert.ok(at(3).profitUsd > at(0).profitUsd && at(3).profitUsd > at(10).profitUsd);
+  assert.equal(at(3).marginPaying, null);
+  assert.equal(at(3).parityPaying, null);
+  assert.equal(at(3).preservesProfit, true);
+});
+
+test('smaller offer profit parity is exact even when the displayed profits coincide', () => {
+  const input = { ...example, households: 100, paying: 1, avgItems: 0, itemUsd: 0.0001, fixedUsd: 1e9 };
+  const outcome = compareSmallerPlan(input, { includedItems: 2, paying: 1, avgItems: 0.0001 });
+  assert.equal(outcome.profitUsd, evaluate(input).base.profitUsd);
+  assert.equal(outcome.profitChangeUsd, -0.00000001);
+  assert.equal(outcome.preservesProfit, false);
+});
+
+test('smaller plan comparison requires complete valid overrides and costs', () => {
+  const overrides = { includedItems: 2, paying: 1000, avgItems: 2 };
+  for (const field of Object.keys(overrides)) {
+    const missing = { ...overrides };
+    delete missing[field];
+    assert.throws(() => compareSmallerPlan(example, missing));
+  }
+  for (const patch of [
+    { includedItems: 3 }, { includedItems: 4 }, { includedItems: 0 }, { includedItems: 1.5 }, { includedItems: '2' },
+    { paying: -1 }, { paying: 0.5 }, { paying: 10001 }, { avgItems: 2.0001 }, { avgItems: 1.23456 },
+    { avgItems: null }, { avgItems: Infinity }, { monthlyBillableItemsCap: 2 },
+  ]) assert.throws(() => compareSmallerPlan(example, { ...overrides, ...patch }));
+  for (const unknownCost of [{ itemUsd: 0 }, { callUsd: 0 }, { fixedUsd: 0 }, { iosFeePct: 0 }]) {
+    assert.deepEqual(compareSmallerPlan({ ...example, ...unknownCost }, overrides), { reason: 'missing_costs' });
   }
 });
 

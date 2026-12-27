@@ -170,7 +170,11 @@ function payingRequired(total, afterCostsAt, minimumCount) {
   return Number(needed);
 }
 
-function scenario(input, { fullUse = false, freeBank = false } = {}) {
+function scenario(input, options) {
+  return scenarioModel(input, options).result;
+}
+
+function scenarioModel(input, { fullUse = false, freeBank = false } = {}) {
   const n = BigInt(input.households);
   const paid = BigInt(input.paying);
   const life = BigInt(input.retainedMonths);
@@ -212,8 +216,8 @@ function scenario(input, { fullUse = false, freeBank = false } = {}) {
   const profit = beforeBank - bank;
   const revenue = gross * paid;
   const target = pct(input.minimumMarginPct);
-  const thresholds = (margin, minimumCount) => payingRequired(n, count => {
-    const room = afterOperations(count) - gross * count * margin / basis;
+  const thresholds = (margin, minimumCount, minimumProfit = 0n) => payingRequired(n, count => {
+    const room = afterOperations(count) - gross * count * margin / basis - minimumProfit;
     const items = subscriptions(count);
     const calls = refreshes(count);
     return [room - floors.shared, room - items - calls, room - floors.items - calls,
@@ -236,7 +240,7 @@ function scenario(input, { fullUse = false, freeBank = false } = {}) {
   const launchReserve = BigInt(reserveMonths) * max(noSalesCost, fullUsageCost)
     + paid * dollars(input.acquisitionUsd) + dollars(input.pendingCostsUsd);
   const funded = dollars(input.reserveBudgetUsd);
-  return {
+  const result = {
     grossUsd: display(revenue), storeUsd: display(stores * paid),
     reserveUsd: display(losses * paid), netUsd: display(net * paid),
     itemUsd: display(linked), callUsd: display(refreshed),
@@ -255,6 +259,7 @@ function scenario(input, { fullUse = false, freeBank = false } = {}) {
     shortfallUsd: display(max(0n, launchReserve - funded)),
     meetsTarget: atTarget, coversCosts: meetingCost,
   };
+  return { result, profit, display, thresholds };
 }
 
 const monthlyCeiling = 7;
@@ -337,6 +342,42 @@ export function affordableLoginLimit(input) {
   const stress = at(low);
   return { includedItems: low, monthlyBillableItemsCap: low + replacements,
     stressProfitUsd: stress.profitUsd, stressMarginPct: stress.marginPct, launchReserveUsd: stress.launchReserveUsd };
+}
+
+export function compareSmallerPlan(input, overrides) {
+  validateScenario(input);
+  validateFields(overrides, { includedItems: 2, paying: example.paying, avgItems: example.avgItems }, 'smaller plan');
+  if (overrides.includedItems >= input.includedItems) {
+    throw inputError('Choose fewer included bank logins than in the current plan.', ['includedItems']);
+  }
+  const replacements = input.monthlyBillableItemsCap - input.includedItems;
+  const monthlyBillableItemsCap = overrides.includedItems + replacements;
+  const smaller = withMarginFloor({ ...input, ...overrides, monthlyBillableItemsCap });
+  validateScenario(smaller);
+  if (costIssues(input).length) return { reason: 'missing_costs' };
+
+  const current = scenarioModel(input);
+  const expected = scenarioModel(smaller);
+  const stress = stressScenario(smaller);
+  const expectedPaying = expected.result.targetPaying;
+  const stressPaying = stress.targetPaying;
+  // With positive operating costs, any applicable margin inequality starts
+  // below target at zero payers. Once both margins pass they continue to pass.
+  const marginPaying = expectedPaying === null || stressPaying === null ?
+    null : Math.max(expectedPaying, stressPaying);
+  // Both expected profits share the same scale because retention is unchanged.
+  // Search at or above the margin floor and test all provider commitments again.
+  const parityPaying = marginPaying === null ? null :
+    expected.thresholds(0n, BigInt(marginPaying), current.profit);
+  const profitChange = expected.profit - current.profit;
+  return {
+    marginPaying, parityPaying,
+    profitUsd: expected.result.profitUsd, profitChangeUsd: expected.display(profitChange),
+    stressProfitUsd: stress.profitUsd, stressMarginPct: stress.marginPct,
+    meetsMargins: expected.result.meetsTarget && stress.meetsTarget,
+    preservesProfit: profitChange >= 0n, launchReserveUsd: expected.result.launchReserveUsd,
+    monthlyBillableItemsCap,
+  };
 }
 
 // Hold demand and store mix fixed. Search whole cents, checking the exact
