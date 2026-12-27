@@ -1573,6 +1573,8 @@ export type ImportPlan = {
   /** The source updated a previously imported posting. Never a user-overridable match. */
   changedPostings?: ParsedRow[];
   possibleMatches: ParsedRow[];
+  /** Server fingerprints for the possible matches in an ordinary CSV preview. */
+  possibleMatchEvidence?: Readonly<Record<string, string>>;
   pendingMatches: (ParsedRow & { retryAfter?: string })[];
   rows: ClassifiedRow[];
 };

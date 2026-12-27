@@ -831,6 +831,11 @@ does not import anything. Only include a second charge after confirming
 it is separate. Keep the app open because the file stays in memory.
 This shortcut is unavailable during a live SimpleFIN preview.
 
+When you include a possible match in an ordinary CSV, Mintea rechecks the
+matching postings before saving. If the evidence changed, review the
+refreshed rows and choose which ones to include again. This also applies
+when keeping categories from the file.
+
 With the [purchase date check](../../supabase/migrations/20261224040000_match_posted_csv_authorizations.sql),
 a posted bank charge can also appear in **Possible matches** when the
 statement uses the bank’s authorization date. The original description

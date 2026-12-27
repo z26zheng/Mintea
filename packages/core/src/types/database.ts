@@ -2577,6 +2577,15 @@ export type Database = {
         };
         Returns: Database['public']['Functions']['import_reviewed_csv_transactions_v3']['Returns'];
       };
+      import_reviewed_csv_transactions_v5: {
+        Args: Database['public']['Functions']['import_reviewed_csv_transactions_v3']['Args'] & {
+          p_category_review?: Json;
+          p_override_evidence?: Json;
+        };
+        Returns: (Database['public']['Functions']['import_reviewed_csv_transactions_v3']['Returns'][number] & {
+          possible_match_evidence: Json;
+        })[];
+      };
       read_csv_purchase_overlaps: {
         Args: { p_account_id: string; p_start: string; p_end: string };
         Returns: { evidence: string; entries: Json }[];

@@ -1615,6 +1615,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
     setError(null);
     const controller = new AbortController();
     importController.current = controller;
+    const chosenOverrides = new Set(overrides);
     run.mutate({
       controller, attempt: reviewAttempt,
       input,
@@ -1632,6 +1633,10 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
         reviewedPossible: plan.possibleMatches.map(({ line }) => line).sort((a, b) => a - b),
         reviewedPending: plan.pendingMatches.map(({ line }) => line).sort((a, b) => a - b),
         overrides,
+        ...(plan.possibleMatchEvidence && overrides.length ? {
+          reviewedOverrideEvidence: Object.fromEntries(Object.entries(plan.possibleMatchEvidence)
+            .filter(([line]) => chosenOverrides.has(Number(line)))),
+        } : {}),
         ...csvCategoryApproval(selected, kept.assignments),
       } } : {}),
     });

@@ -417,6 +417,11 @@ const adjacentCsvDigest = migrationDigest(adjacentCsvMigration, 'import_reviewed
 const csvMatcherDigest = migrationDigest(adjacentCsvMigration, 'review_csv_rows', 'mintea_statement_import');
 const csvStatementDigest = migrationDigest(statementMigration, 'import_reviewed_bank_statement', 'public', (body) =>
   withManualRules(withoutBridge(body)).replace(adjacentCsvSource.split('$previous$')[1], adjacentCsvSource.split('$statement$')[1]));
+const csvOverrideRelease = '20261227180000';
+const csvOverrideMigration = `${csvOverrideRelease}_bind_csv_override_evidence.sql`;
+const csvOverrideApplied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${csvOverrideRelease}')`;
+const csvOverrideEvidenceDigest = migrationDigest(csvOverrideMigration, 'csv_override_evidence', 'mintea_statement_import');
+const csvOverrideImportDigest = migrationDigest(csvOverrideMigration, 'import_reviewed_csv_transactions_v5');
 
 const ruleCategoryDigest = migrationDigest('20261221051000_review_csv_import_categories.sql', 'import_reviewed_csv_transactions_v4',
   'public', withManualRules);
@@ -837,7 +842,35 @@ export const releasedSchemaSql = `
           select 1 from pg_catalog.pg_proc other
           where other.pronamespace = rpc.pronamespace and other.proname = rpc.proname and other.oid <> rpc.oid
         )
-    )) as csv_guard,
+    )) and (
+      (not ${csvOverrideApplied} and split_part(public.mintea_release_version(), '@', 1) < '${csvOverrideRelease}')
+      or (${csvOverrideApplied} and not exists (
+        select 1 from (values
+          ('mintea_statement_import.csv_override_evidence(uuid,text,jsonb,integer[])', 'sql', 0, false, 'jsonb'::regtype,
+            array['p_account_id','p_currency','p_rows','p_possible_lines'], '${csvOverrideEvidenceDigest}'),
+          ('public.import_reviewed_csv_transactions_v5(uuid,text,jsonb,integer[],integer[],integer[],integer[],jsonb,jsonb)',
+            'plpgsql', 6, true, 'record'::regtype, array['p_account_id','p_currency','p_rows','p_approved_lines',
+              'p_reviewed_possible_lines','p_override_lines','p_reviewed_pending_lines','p_category_review','p_override_evidence',
+              'new_lines','exact_match_lines','possible_match_lines','pending_match_lines','pending_match_deadlines',
+              'inserted_count','preview_changed','possible_match_evidence'], '${csvOverrideImportDigest}')
+        ) expected(signature, language, defaults, returns_set, return_type, argnames, digest)
+        left join pg_catalog.pg_proc rpc on rpc.oid = to_regprocedure(expected.signature)
+        left join pg_catalog.pg_language lang on lang.oid = rpc.prolang
+        where rpc.oid is null or rpc.prokind <> 'f' or lang.lanname <> expected.language
+          or rpc.provolatile <> 'v' or rpc.prosecdef or rpc.proisstrict or rpc.provariadic <> 0
+          or rpc.proretset <> expected.returns_set or rpc.prorettype <> expected.return_type
+          or rpc.pronargdefaults <> expected.defaults or rpc.proargnames is distinct from expected.argnames
+          or rpc.proconfig is distinct from array['search_path=""']
+          or encode(sha256(convert_to(replace(rpc.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') <> expected.digest
+          or not has_function_privilege('authenticated', rpc.oid, 'EXECUTE')
+          or has_function_privilege('authenticated', rpc.oid, 'EXECUTE WITH GRANT OPTION')
+          or has_function_privilege('anon', rpc.oid, 'EXECUTE') or has_function_privilege('service_role', rpc.oid, 'EXECUTE')
+          or exists (
+            select 1 from pg_catalog.pg_proc other
+            where other.pronamespace = rpc.pronamespace and other.proname = rpc.proname and other.oid <> rpc.oid
+          )
+      ))
+    ) as csv_guard,
     (${manualRuleGuard(migrationDigest)}) as manual_account_rule_guard,
     exists (
       select 1 from supabase_migrations.schema_migrations where version = '20261224050000'

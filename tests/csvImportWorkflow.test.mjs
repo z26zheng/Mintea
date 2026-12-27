@@ -4432,6 +4432,29 @@ test('check a possible match in the destination without discarding the file or s
   }
 });
 
+test('a changed CSV match clears the override and sends only newly reviewed evidence on retry', async () => {
+  const original = 'a'.repeat(64);
+  const replacement = 'b'.repeat(64);
+  const unchecked = 'c'.repeat(64);
+  const { view, plan } = await previewExitFile('web', (rows) => ({ possibleMatches: rows,
+    possibleMatchEvidence: { 2: original, 3: unchecked } }));
+  view.show().preview.onOverride(2);
+  const save = view.show().button('Import 1 transaction');
+  save.onPress();
+  assert.deepEqual(view.requests.at(-1).approval, {
+    approved: [2], reviewedPossible: [2, 3], reviewedPending: [], overrides: [2], reviewedOverrideEvidence: { 2: original },
+  });
+  await view.complete({ plan: { ...plan, possibleMatchEvidence: { 2: replacement, 3: unchecked } }, imported: 0, changed: true });
+  const refreshed = view.show();
+  assert.match(refreshed.error.message, /The ledger changed since your preview/);
+  assert.deepEqual(refreshed.preview.overrides, []);
+  save.onPress();
+  assert.equal(view.requests.length, 2);
+  refreshed.preview.onOverride(2);
+  view.show().button('Import 1 transaction').onPress();
+  assert.deepEqual(view.requests.at(-1).approval.reviewedOverrideEvidence, { 2: replacement });
+});
+
 test('file review can reopen Activity after Back during a covered account check', async () => {
   for (const os of ['web', 'ios', 'android']) {
     const { view } = await previewExitFile(os, (rows) => ({ possibleMatches: rows }));
