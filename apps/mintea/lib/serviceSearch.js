@@ -19,6 +19,8 @@ const noBank = { topic: 'manual', command: 'no-bank-guide' };
 const manualRules = { topic: 'manual-rules', command: 'manual-rules-guide' };
 const editRules = { topic: 'manual-rules', command: 'rules' };
 const statementImport = { topic: 'import', command: 'import' };
+const splitPurchase = { topic: 'split-purchase', command: 'split-purchase-guide' };
+const organizePurchase = { topic: 'organize-purchase', command: 'organize-purchase-guide' };
 const pricingRequests = new Set([
   'pricing', 'mintea pricing', 'mintea price', 'price mintea', 'cost mintea', 'mintea cost',
   'mintea subscription', 'mintea subscription cost', 'mintea subscription price',
@@ -57,6 +59,10 @@ function serviceSearch(text) {
   }
   if (/^(?:manage|edit|change|pause|resume|delete) (?:saved |manual (?:account |transaction )?)rules?$/.test(phrase)) return editRules;
   if (manualRulesRequests.has(phrase) || /^(?:(?:free|private) )?manual (?:transaction |account )?rules?$/.test(phrase)) return manualRules;
+  if (/^(?:split (?:transactions?|purchases?|expenses?)|(?:add|edit) (?:(?:transaction|purchase|expense) )?split(?:(?: for)? (?:transaction|purchase|expense))?)$/.test(phrase)) return splitPurchase;
+  if (/^(?:add|edit|write|change) (?:(?:purchase|transaction) )?(?:notes?|memos?|tags?)(?:(?: for| in)? (?:purchase|transaction))?$/.test(phrase) ||
+      phrase === 'add memo tag or category' || phrase === 'add memo or tag') return organizePurchase;
+  if (/^(?:add|create|make) (?:new |custom )?categor(?:y|ies)$/.test(phrase)) return { topic: 'organize-purchase', command: 'categories' };
   const bankRequest = phrase.replace(/^(?:what (?:is|are)|is there|are there|use|find) /, '');
   if (/^(?:plaid alternatives?|alternatives? plaid|(?:other|another|alternate|alternative|second) bank (?:providers?|connectors?|connection (?:methods?|options?)))$/.test(bankRequest) ||
       /^(?:connect|link) (?:bank(?: account)?|account) without plaid$/.test(phrase)) return bankAlternatives;

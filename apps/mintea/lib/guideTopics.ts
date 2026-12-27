@@ -11,6 +11,7 @@ export type GuideTopic = {
   exactAliases?: readonly string[];
   exactMatchOnly?: boolean;
   command?: string;
+  relatedTopics?: readonly string[];
   billGuide?: 'cancel' | 'negotiate';
   creditReportLinkLabel?: string;
 };
@@ -30,11 +31,12 @@ const help: readonly GuideTopic[] = [
   {
     id: 'pricing', group: 'Getting started', title: 'How much does Mintea cost?', exactMatchOnly: true,
     paragraphs: [
-      'Mintea is free to use today. You can create an account without a payment card. Manual accounts, statement imports, budgets, bills, savings goals, reports and data exports are included.',
+      'Mintea is free to use today. When signups are open, you can create an account without a payment card. Manual accounts, statement imports, budgets, bills, savings goals, reports and data exports are included.',
+      'You can record transactions, add memos and tags, create categories, split purchases and track net worth for free.',
       'In Overview, choose Import statements or Add manual account. For a file, look for Download or Export transactions at your bank and choose CSV, OFX, QFX, QBO or CAMT.053. Pick the matching account or add a manual account, then review the entries before saving.',
       'To organize future entries, open a saved purchase or deposit in a private manual cash, bank or credit card account. Under Organize, choose Set up a rule. Rules fill missing details on matching manual entries and supported statement imports in that account.',
       'Bank connections are optional. Where available, SimpleFIN Bridge is a separate paid service.',
-    ], command: 'import',
+    ], command: 'import', relatedTopics: ['split-purchase', 'organize-purchase', 'manual-rules'],
   },
   {
     id: 'manual-rules', group: 'Getting started', title: 'How do rules work without a bank connection?',
@@ -188,6 +190,21 @@ const help: readonly GuideTopic[] = [
       'Your edits can stay in Mintea after a bank refresh. Open a posted purchase in your own private connected account. Save or reset any draft. Under Details → Bank import, choose Review bank amount or Review bank date.',
       'Compare the values and restore one field at a time. That field will follow future bank updates. Other edits stay in place. Restoring a value changes only your records in Mintea.',
       'Pending charges, transfers, splits and some purchases linked to bills are ineligible. Older purchases may have no verified bank value yet. Check your statement if there’s no comparison available.',
+    ], command: 'transactions',
+  },
+  {
+    id: 'split-purchase', group: 'Accounts and activity', title: 'How do I split a transaction?',
+    paragraphs: [
+      'In Activity, open a saved purchase. Choose Actions → Add split. Enter amounts or percentages for at least two parts, choose a category for each and select Save split. The parts must add up to the purchase total.',
+      'To change the parts later, open the original transaction and choose Actions → Edit split. Transfers can’t be split.',
+    ], command: 'transactions', relatedTopics: ['receipt-prices'],
+  },
+  {
+    id: 'organize-purchase', group: 'Accounts and activity', title: 'How do I add a memo, tag or category?', exactMatchOnly: true,
+    paragraphs: [
+      'When recording a purchase by hand, open Add tags or memo to enter a note or choose tags. In the tag picker, type a name to find an existing tag or create a new one.',
+      'For a saved purchase, open Details in Activity. Use Memo to add a note. Under Organize, choose tags or a category and save your changes.',
+      'To make a custom category, open Categories, choose a group and select Add category. Then choose the new category on your transaction.',
     ], command: 'transactions',
   },
   {

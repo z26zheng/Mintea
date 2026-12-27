@@ -50,12 +50,31 @@ test('pricing searches open the free-use answer in Help on web and mobile', () =
     }
   }
   const answer = topic.paragraphs.join(' ');
-  assert.match(answer, /free to use today.*without a payment card/);
+  assert.match(answer, /free to use today.*When signups are open.*without a payment card/);
   assert.match(answer, /Manual accounts, statement imports, budgets, bills, savings goals, reports and data exports are included/);
+  assert.match(answer, /record transactions, add memos and tags, create categories, split purchases and track net worth for free/);
   assert.match(answer, /In Overview, choose Import statements or Add manual account.*Download or Export transactions.*CSV, OFX, QFX, QBO or CAMT\.053.*review the entries before saving/);
   assert.match(answer, /private manual cash, bank or credit card account.*Under Organize, choose Set up a rule.*matching manual entries and supported statement imports in that account/);
   assert.match(answer, /Bank connections are optional.*SimpleFIN Bridge is a separate paid service/);
   assert.equal(workspaceCommands.find(({ id }) => id === topic.command)?.href, '/import');
+});
+
+test('plain split and purchase organization searches work in Help and the workspace', () => {
+  for (const [id, queries] of [
+    ['split-purchase', ['split transaction', 'How do I split a purchase?', 'Add split', 'edit transaction split']],
+    ['organize-purchase', ['add a note', 'add a memo to my purchase', 'add tags to a transaction', 'edit transaction memo']],
+  ]) {
+    const topic = guideTopic('help', id);
+    for (const query of [topic.title, ...queries]) {
+      assert.equal(guideResults('help', query)[0], topic, query);
+      for (const native of [false, true]) {
+        assert.deepEqual(searchWorkspaceCommands(query, native)[0]?.href, { pathname: '/help', params: { topic: id } }, query);
+      }
+    }
+  }
+  assert.equal(guideResults('help', 'split purchase using a receipt')[0]?.id, 'receipt-prices');
+  assert.equal(guideResults('help', 'create a custom category')[0]?.id, 'organize-purchase');
+  assert.equal(searchWorkspaceCommands('create a custom category')[0]?.href, '/categories');
 });
 
 test('no-bank and manual rule questions open the relevant Help on web and mobile', () => {
