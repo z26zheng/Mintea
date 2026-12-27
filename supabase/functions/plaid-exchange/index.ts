@@ -3,7 +3,7 @@ import { handler, json, readJson, HttpError } from '../_shared/http.ts';
 import { PlaidEnrollmentPaused, plaidEnrollmentPausedResponse } from '../_shared/plaidEnrollment.ts';
 import { householdPlaidEnvironment, loadItemForCaller, requireCaller, requireCallerSession } from '../_shared/supabase.ts';
 import { finishPlaidSetup } from '../_shared/plaidSetup.ts';
-import { beginOrResumeExchange } from './exchange.ts';
+import { beginOrResumeExchange, PlaidLinkConfirmationPending } from './exchange.ts';
 import { recoverSavedAuthorization, recoveryAction } from './recovery.ts';
 import { isExchangeStatusRequest, readExchangeStatus } from './status.ts';
 
@@ -50,6 +50,11 @@ Deno.serve(handler(async (req) => {
     attempt = await beginOrResumeExchange(caller.admin, scope, publicToken, req.signal);
   } catch (error) {
     if (error instanceof PlaidEnrollmentPaused) return plaidEnrollmentPausedResponse();
+    if (error instanceof PlaidLinkConfirmationPending) {
+      const response = json({ code: 'PLAID_LINK_CONFIRMATION_PENDING', error: error.message }, error.status);
+      response.headers.set('Cache-Control', 'private, no-store');
+      return response;
+    }
     throw error;
   }
 

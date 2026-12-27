@@ -36,6 +36,7 @@ function bankAction(file, component, platform = 'web', support = {}) {
   let exchangeReview = null;
   let enrollmentPaused = false;
   let statusReply = async () => 'none';
+  let retryConfirmation = async () => null;
   const makeExchangeStore = () => ({
     read: () => exchangeReview,
     isEnrollmentPaused: () => enrollmentPaused,
@@ -112,8 +113,11 @@ function bankAction(file, component, platform = 'web', support = {}) {
       return { client, sessionScope, session: { user: { id: 'reader' } }, isCurrentSession: () => scope === sessionScope };
     } },
     '../../lib/accountDisambiguation': { accountTypeLabels },
+    '../../lib/accountAccessBoundary': { useAccountAccess: () => null },
+    '../../lib/deviceLock': { useDeviceLock: () => null },
     '../../lib/requestDeadline': deadlines,
     '../../lib/usePlaidConnect': { plaidExchangeReviewBusy: (review) => review?.phase === 'exchanging' || review?.phase === 'recovering',
+      usePlaidConnect: () => ({ retryConfirmation }),
       usePlaidExchangeReview: () => ({ review: exchangeReview, enrollmentPaused, checkStatus: statusReply, store: exchangeStore }) },
     './SavedBankAuthorization': { SavedBankAuthorization: 'SavedBankAuthorization', bankConnectionSnapshot: JSON.stringify },
     '../../lib/routeModal': { useRouteModal: () => (...args) => routes.push(args) },
@@ -165,6 +169,7 @@ function bankAction(file, component, platform = 'web', support = {}) {
     setExchangeReview(value) { exchangeReview = value; },
     pauseEnrollment() { enrollmentPaused = true; },
     setStatusReply(value) { statusReply = value; },
+    setRetryConfirmation(value) { retryConfirmation = value; },
     setFocused(value) { focused = value; },
     changeSession() { sessionScope = {}; exchangeReview = null; enrollmentPaused = false; exchangeStore = makeExchangeStore(); },
     find: (props, ...args) => { cursor = 0; return find(loaded[component](props), ...args); } };
@@ -453,6 +458,36 @@ test('an unconfirmed exchange needs a fresh in-scope read and explicit acknowled
   action('I’ve reviewed the connections').onPress();
   assert.equal(bank.exchangeReview(), null);
   assert.equal(action('Import statements').disabled, false);
+  bank.queryClient.clear();
+});
+
+test('Bank connections offers the exact pending confirmation and retires its action when the reader leaves', async () => {
+  const bank = bankAction('BankSettings', 'BankSettings');
+  const props = { topic: 'connections', phoneDrafts: {} };
+  const action = label => bank.find(props, 'Button', label);
+  const review = { phase: 'awaiting-confirmation' };
+  bank.reads.set('profile', { isSuccess: true, data: { id: 'reader', household_id: 'household' } });
+  bank.reads.set('plaid-items', { isSuccess: true, isFetchedAfterMount: true, data: [], refetch: async () => ({ isSuccess: true, data: [] }) });
+  bank.setExchangeReview(review);
+  bank.setRetryConfirmation(async (current, maySend) => {
+    assert.equal(current, review);
+    assert.equal(maySend(), true);
+    bank.requests.push('retry pending confirmation');
+    bank.setFocused(false);
+    bank.find(props, 'Button', 'Retry this bank connection');
+    assert.equal(maySend(), false);
+    return null;
+  });
+  assert.equal(action('Retry this bank connection').disabled, false);
+  assert.equal(action('Continue to connect a different bank'), undefined);
+  const press = action('Retry this bank connection').onPress;
+  press();
+  await flush();
+  press();
+  await flush();
+  assert.deepEqual(bank.requests, ['retry pending confirmation']);
+  bank.setExchangeReview({ phase: 'pending' });
+  assert.equal(action('Retry this bank connection'), undefined);
   bank.queryClient.clear();
 });
 

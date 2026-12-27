@@ -18,13 +18,13 @@ const linkClock = Date.parse('2027-02-28T21:00:00.000Z');
 const linkLifetimeMs = (4 * 60 * 60 + 30) * 1000;
 const linkExpiration = new Date(linkClock + linkLifetimeMs).toISOString();
 
-function load(path, modules = {}, deno) {
+function load(path, modules = {}, deno, schedule = setTimeout) {
   const source = readFileSync(new URL(`../supabase/functions/${path}`, import.meta.url), 'utf8');
   const { outputText } = ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   });
   const exports = {};
-  new Function('require', 'exports', 'Deno', outputText)((name) => modules[name], exports, deno);
+  new Function('require', 'exports', 'Deno', 'setTimeout', outputText)((name) => modules[name], exports, deno, schedule);
   return exports;
 }
 const http = load('_shared/http.ts', { './release.ts': { workerRelease: 'fixture' } });
@@ -97,7 +97,7 @@ function fixture(endpoint, { environment = 'production', readerId = owner, setti
     },
     './exchange.ts': load('plaid-exchange/exchange.ts', {
       '../_shared/http.ts': http, '../_shared/plaid.ts': plaid, '../_shared/plaidEnrollment.ts': admission, './persist.ts': persist,
-    }),
+    }, deno, queueMicrotask),
     './status.ts': status,
     './recovery.ts': recovery,
   };
@@ -310,4 +310,24 @@ test('production exchange exposes the same pause and preserves status and saved 
     'begin_plaid_exchange', 'attach_plaid_exchange',
   ]);
   assert.equal(existing.settingsRead.some((name) => name.startsWith('MINTEA_PLAID_PRODUCTION_')), false);
+});
+
+test('only explicit no-lease confirmation exhaustion offers an exact client retry', async () => {
+  const publicToken = 'synthetic-confirmation-token';
+  for (const [claim, retryable] of [
+    [{ phase: 'pending', claim_id: null, dispatch_budget_ms: null }, true],
+    [{ phase: 'pending', claim_id: 'ambiguous-lease', dispatch_budget_ms: null }, false],
+    [{ phase: 'pending', claim_id: null }, false],
+  ]) {
+    const worker = fixture('exchange', { settings: pilot, exchangeClaim: { data: claim } });
+    const reply = await worker.send({ publicToken });
+    assert.equal(reply.status, 409);
+    const body = await reply.json();
+    assert.equal(body.code, retryable ? 'PLAID_LINK_CONFIRMATION_PENDING' : undefined);
+    if (retryable) assert.equal(reply.headers.get('Cache-Control'), 'private, no-store');
+    assert.equal(JSON.stringify(body).includes(publicToken), false);
+    assert.deepEqual(worker.calls.map(({ name }) => name),
+      ['begin_plaid_exchange', ...Array(retryable ? 6 : 1).fill('claim_plaid_pilot_exchange_v2')]);
+    assert.equal(JSON.stringify(worker.calls).includes(publicToken), false);
+  }
 });
