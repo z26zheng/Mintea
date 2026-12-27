@@ -444,8 +444,11 @@ test('native management-only Help retains free imports and existing access contr
   assert.equal(guideResults('privacy', 'SimpleFIN Bridge', false)[0], privacy);
   assert.equal(guideResults('help', 'OFX', false)[0].id, 'import');
   assert.equal(bank.command, 'import');
-  assert.match(bank.paragraphs.join(' '), /CSV, OFX, QFX, QBO or CAMT\.053.*File imports are free/);
-  assert.match(bank.paragraphs.join(' '), /support address is configured.*Prepare bank coverage email/);
+  const guidance = bank.paragraphs.join(' ');
+  assert.match(guidance, /CSV, OFX, QFX, QBO or CAMT\.053/);
+  assert.match(guidance, /File imports are free/);
+  assert.match(guidance, /only offers PDFs, record transactions by hand in Activity/);
+  assert.match(guidance, /support address is configured.*Prepare bank coverage email/);
   assert.match(help.paragraphs.join(' '), /Manage SimpleFIN connection.*Forget SimpleFIN connection.*imported transactions and private import receipts stay/);
   assert.match(privacy.paragraphs.join(' '), /Previously imported transactions stay.*check or forget access/);
   assert.match(privacy.paragraphs.join(' '), /receipt stays after you delete the transaction or forget the connection.*removes the receipt when your membership in that household ends/);
