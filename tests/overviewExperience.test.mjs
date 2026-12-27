@@ -70,6 +70,7 @@ function loadOverview(file, modules, globals = {}) {
 const removalQueries = loadOverview('../../lib/recentManualAccountRemovals.ts', {
   '@tanstack/react-query': { infiniteQueryOptions: (options) => options }, '@mintea/core': {},
 });
+const spendingDisplay = loadOverview('../reports/spendingDisplay.ts', { '@mintea/core': { formatMoney } });
 
 test('balance cards and chart groups disambiguate accounts and keep the exact detail opener and history targets', () => {
   const viewerId = 'owner';
@@ -106,7 +107,7 @@ test('balance cards and chart groups disambiguate accounts and keep the exact de
     '../../lib/auth': { useClient: empty },
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../../lib/routeModal': { useRouteModal: () => (href, opener, fallback) => opened.push({ href, opener, fallback }) },
-    '../ui': { Card: pass, Money: empty, DecorativeIcon: empty }, '../SpendingTransactions': {},
+    '../ui': { Card: pass, Money: empty, DecorativeIcon: empty }, '../SpendingTransactions': {}, '../reports/spendingDisplay': spendingDisplay,
     './Activity': { SectionTop: ({ heading }) => { heading.current = balancesHeading; return null; } },
   };
   const { BalanceChanges } = loadOverview('BalanceChanges.tsx', modules);
@@ -129,6 +130,73 @@ test('balance cards and chart groups disambiguate accounts and keep the exact de
     assert.deepEqual(opened.pop().href, { pathname: '/account/history', params: { id: entry.id, from: first.date, to: last.date } });
   }
   assert.doesNotMatch(renderToStaticMarkup(createElement(AccountBalances, { accounts, labels, stale: true, currency: 'USD' })), /Maple/);
+});
+
+test('Overview identifies offset spending and opens its posted expense and credit', () => {
+  const name = 'Community garden annual maintenance and supplies';
+  const category = { id: 'garden', name };
+  const purchase = { id: 'purchase', category, amount_cents: -12525 };
+  const refund = { id: 'refund', category, amount_cents: 12525 };
+  const rows = reports.breakdownByCategory([purchase, refund], new Map()).rows;
+  const buttons = new Map();
+  const texts = new Map();
+  let open = null;
+  let evidence;
+  let reportOpened = false;
+  const { TopSpending } = loadOverview('OverviewDetails.tsx', {
+    react: { useState: () => [open, (next) => { open = next; }] },
+    'react-native': {
+      View: ({ children, className }) => createElement('div', { className }, children),
+      Text: (props) => {
+        texts.set(props.children, props);
+        return createElement('span', null, props.children);
+      },
+      Pressable: (props) => {
+        buttons.set(props.accessibilityLabel ?? props.accessibilityHint, props);
+        return createElement('button', { 'aria-expanded': props['aria-expanded'] }, props.children);
+      },
+    },
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: empty },
+    '@mintea/core': {},
+    '../../lib/theme': { useTheme: () => ({ colors: {} }) },
+    '../../lib/routeModal': {},
+    './Activity': { SectionTop: empty },
+    '../ui': { Card: pass },
+    '../reports/spendingDisplay': spendingDisplay,
+    '../SpendingTransactions': { SpendingTransactions: (props) => { evidence = props; return 'Posted entries'; } },
+  });
+  const render = (entries) => {
+    evidence = undefined;
+    buttons.clear();
+    texts.clear();
+    return renderToStaticMarkup(createElement(TopSpending, {
+      rows: entries, currency: 'CAD', month: 'December', onReport: () => { reportOpened = true; },
+    }));
+  };
+  assert.match(render([]), /No posted expenses or credits in December yet/);
+  const offsetOnly = render(rows);
+  assert.match(offsetOnly, /No categories with net spending in December.*Community garden annual maintenance and supplies.*CA\$0\.00.*Offset by credits/);
+  assert.doesNotMatch(offsetOnly, /No posted expenses|Share of positive net spending|Other categories/);
+  assert.equal(texts.get(name).numberOfLines, undefined);
+  assert.match(offsetOnly, /flex-row flex-wrap items-center justify-between/);
+  const buttonName = `${name}, CA$0.00, Offset by credits`;
+  assert.deepEqual(buttons.get(buttonName).accessibilityState, { expanded: false });
+  buttons.get(buttonName).onPress();
+  assert.match(render(rows), /aria-expanded="true".*Posted entries/);
+  assert.deepEqual(evidence, { transactions: [purchase, refund], currency: 'CAD', showContext: true });
+  buttons.get(buttonName).onPress();
+  assert.doesNotMatch(render(rows), /Posted entries/);
+
+  const secondOffset = { ...rows[0], id: 'other-offset', label: 'Other offset' };
+  const credit = { ...rows[0], id: 'credit', label: 'Travel', amountCents: -500 };
+  const expense = { ...rows[0], id: 'expense', label: 'Groceries', amountCents: 6000, share: 1 };
+  const mixed = render([expense, ...rows, secondOffset, credit]);
+  assert.match(mixed, /Share of positive net spending.*Groceries.*100%.*Travel.*\+CA\$5\.00.*Net credit.*Offset by credits.*Other categories/);
+  assert.doesNotMatch(mixed, /Other offset/);
+  buttons.get('Opens the spending breakdown in Reports').onPress();
+  assert.equal(reportOpened, true);
+  assert.match(render([{ ...expense, amountCents: NaN }, ...rows]), /category totals are out of range/);
+  assert.equal(buttons.size, 0);
 });
 
 test('the Overview editor names the web dialog, focuses its heading on every platform and tracks its opener', () => {

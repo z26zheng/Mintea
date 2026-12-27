@@ -691,6 +691,7 @@ test('a verified test file is hidden after a failed status refresh while withdra
 
 const testPdfGrant = { phase: 'available', mode: 'spinwheel-sandbox', id: 'fictional-session',
   bureau: 'Equifax', expiresAt: '2099-01-01T00:15:00Z' };
+const testFileRevision = 'r1.' + '34'.repeat(32);
 
 test('an available grant can return provider guidance and later open a report without a score', async () => {
   const ready = reportStatus(testPdfGrant);
@@ -700,7 +701,7 @@ test('an available grant can return provider guidance and later open a report wi
     { data: { reportState: 'pending' } }, ready,
     { data: { reportState: 'frozen' } }, ready,
     { data: { reportState: 'unavailable' } }, ready,
-    { data: { report: noScore } }, ready]);
+    { data: { report: { ...noScore, fileRevision: testFileRevision } } }, ready]);
 
   for (const progress of ['pending', 'frozen', 'unavailable']) {
     await screen.press('Button', 'Read existing test report');
@@ -725,7 +726,7 @@ test('an available grant can return provider guidance and later open a report wi
 test('an available provider file separates its timestamp from an older score and saves without pulling again', async () => {
   const ready = reportStatus(testPdfGrant);
   const report = { bureau: 'Equifax', model: 'VANTAGE_SCORE_4_0', reportedOn: '2026-12-24',
-    fileDateKind: 'updated', score: 724, asOf: '2026-11-29', factors: [] };
+    fileDateKind: 'updated', fileRevision: testFileRevision, score: 724, asOf: '2026-11-29', factors: [] };
   const pdf = new Blob(['%PDF-fictional\n%%EOF'], { type: 'application/pdf' });
   const screen = await testReportWorkspace([ready, { data: { report } }, ready, { data: pdf }, ready, ready], 'web');
 
@@ -738,6 +739,9 @@ test('an available provider file separates its timestamp from an older score and
 
   await screen.press('Button', 'Save available test PDF');
   assert.equal(screen.files.length, 1);
+  assert.deepEqual(screen.requests[3], {
+    viewer: 'test-reader', action: 'pdf', id: testPdfGrant.id, fileRevision: testFileRevision,
+  });
   assert.deepEqual(screen.requests.map(({ action }) => action), ['status', 'read', 'status', 'pdf', 'status', 'status']);
   assert.ok(screen.query('Text', 'VantageScore 4.0 · Score as of 2026-11-29'));
 });
@@ -774,11 +778,68 @@ test('a lost pull reply recovers the existing request without offering or issuin
 
 async function openTestPdf(platform, ...responses) {
   const ready = reportStatus(testPdfGrant);
-  const report = { bureau: 'Equifax', model: 'VANTAGE_SCORE_4_0', reportedOn: '2026-12-24', factors: [] };
+  const report = { bureau: 'Equifax', model: 'VANTAGE_SCORE_4_0', reportedOn: '2026-12-24',
+    fileRevision: testFileRevision, factors: [] };
   const screen = await testReportWorkspace([ready, { data: { report } }, ready, ...responses], platform);
   await screen.press('Button', 'Read existing test report');
   return screen;
 }
+
+test('a report from a worker without a supported revision remains readable with no PDF action', async () => {
+  const ready = reportStatus(testPdfGrant);
+  for (const fileRevision of [undefined, 'r2.' + '12'.repeat(32), testFileRevision + '\n']) {
+    const report = { bureau: 'Equifax', model: 'VANTAGE_SCORE_4_0', reportedOn: '2026-12-24', fileRevision, factors: [] };
+    const current = { ...report, reportedOn: '2026-12-25', fileRevision: testFileRevision };
+    const screen = await testReportWorkspace([ready, { data: { report } }, ready, { data: { report: current } }, ready]);
+    await screen.press('Button', 'Read existing test report');
+    assert.ok(screen.query('Text', 'Provider file timestamp 2026-12-24'));
+    assert.ok(screen.query('Text', 'PDF download is unavailable for this test report.'));
+    assert.equal(screen.query('Button', 'Save available test PDF'), undefined);
+    assert.deepEqual(screen.requests.map(({ action }) => action), ['status', 'read', 'status']);
+    await screen.press('Button', 'Read existing test report');
+    assert.ok(screen.query('Text', 'Provider file timestamp 2026-12-25'));
+    assert.ok(screen.query('Button', 'Save available test PDF'));
+    assert.deepEqual(screen.requests.map(({ action }) => action), ['status', 'read', 'status', 'read', 'status']);
+  }
+});
+
+test('manual refresh preserves the reviewed summary only for the same available grant', async () => {
+  for (const change of [{}, { id: 'replacement' }, { bureau: 'TransUnion' },
+    { expiresAt: '2000-01-01T00:15:00Z' }, { phase: 'close' }]) {
+    const screen = await openTestPdf('ios', reportStatus({ ...testPdfGrant, ...change }));
+    await screen.press('Button', 'Refresh session status');
+    assert.equal(Boolean(screen.query('Button', 'Save available test PDF')), Object.keys(change).length === 0);
+    assert.deepEqual(screen.requests.map(({ action }) => action), ['status', 'read', 'status', 'status']);
+  }
+  const recovered = await openTestPdf('ios', lostReply, reportStatus(testPdfGrant));
+  await recovered.press('Button', 'Refresh session status');
+  assert.equal(recovered.query('Button', 'Save available test PDF'), undefined);
+  assert.ok(recovered.query('Button', 'Read existing test report'));
+  assert.deepEqual(recovered.requests.map(({ action }) => action), ['status', 'read', 'status', 'status', 'status']);
+});
+
+test('a changed file clears the old summary and saves only after reviewing the latest file', async () => {
+  const ready = reportStatus(testPdfGrant);
+  const newRevision = 'r1.' + '19'.repeat(32);
+  const report = { bureau: 'Equifax', model: 'VANTAGE_SCORE_4_0', reportedOn: '2026-12-25', fileRevision: newRevision, factors: [] };
+  const pdf = new Blob(['%PDF-fictional\n%%EOF'], { type: 'application/pdf' });
+  const screen = await openTestPdf('web', { data: { pdfState: 'review-required' } }, ready,
+    { data: { report } }, ready, { data: pdf }, ready, ready);
+
+  await screen.press('Button', 'Save available test PDF');
+  assert.equal(screen.files.length, 0);
+  assert.equal(screen.query('Button', 'Save available test PDF'), undefined);
+  assert.equal(screen.query('Text', 'Provider file timestamp 2026-12-24'), undefined);
+  assert.ok(screen.query('Text', 'This test file must be reviewed again. Read the existing test report before saving a PDF.'));
+  assert.deepEqual(screen.requests.map(({ action }) => action), ['status', 'read', 'status', 'pdf', 'status']);
+
+  await screen.press('Button', 'Read existing test report');
+  assert.ok(screen.query('Text', 'Provider file timestamp 2026-12-25'));
+  await screen.press('Button', 'Save available test PDF');
+  assert.equal(screen.files.length, 1);
+  assert.deepEqual(screen.requests.filter(({ action }) => action === 'pdf').map(({ fileRevision }) => fileRevision),
+    [testFileRevision, newRevision]);
+});
 
 test('a slow test PDF still has time to verify its grant before handoff', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
@@ -819,7 +880,9 @@ test('a stalled test PDF stops at its fetch deadline and ignores a late file', a
   t.mock.timers.tick(1);
   await new Promise(setImmediate);
   assert.equal(screen.signals[3].aborted, true);
-  assert.ok(screen.query('Text', 'Couldn’t prepare this file. Reopen your report to check access.'));
+  assert.ok(screen.query('Text', 'Couldn’t prepare this file. You can try saving the PDF again.'));
+  assert.ok(screen.query('Button', 'Save available test PDF'));
+  assert.ok(screen.query('Button', 'Read existing test report'));
 
   pdf.resolve({ data: new Blob(['%PDF-fictional\n%%EOF']) });
   await new Promise(setImmediate);
@@ -879,7 +942,7 @@ test('the test PDF refuses a revoked or replaced grant before sharing', async ()
     reportStatus({ ...testPdfGrant, id: 'replacement' }),
     lostReply,
   ]) {
-    const screen = await openTestPdf('ios', { data: new Blob(['%PDF-fictional']) }, latest, latest);
+    const screen = await openTestPdf('ios', { data: new Blob(['%PDF-fictional']) }, latest, reportStatus(testPdfGrant));
     await screen.press('Button', 'Save available test PDF');
     assert.equal(screen.files.length, 0);
     assert.equal(screen.query('Button', 'Save available test PDF'), undefined);

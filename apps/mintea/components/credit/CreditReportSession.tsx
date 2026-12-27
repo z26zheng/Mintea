@@ -19,10 +19,12 @@ import { CreditOptions, detail, emphasis, OfficialLink, ring, Section } from './
 type Report = {
   bureau: CreditSource; model: 'VANTAGE_SCORE_4_0'; score: number | null; asOf: string | null; reportedOn: string;
   fileDateKind?: 'created' | 'updated';
+  fileRevision?: string;
   inquiries: number | null; bankruptcies: number | null; secured: number | null; unsecured: number | null; factors: string[];
 };
 type Action = 'status' | 'connect' | 'verify' | 'pull' | 'read' | 'pdf' | 'revoke';
 type ReviewedTest = { mode: NonNullable<CreditStatus['mode']>; bureau: CreditSource };
+type PdfOutcome = 'handed-off' | 'cancelled' | 'review-required' | 'failed' | 'unverified';
 const sources = [{ id: 'TransUnion', name: 'TransUnion' }, { id: 'Equifax', name: 'Equifax' }] as const;
 const disclosure = '2026-12-22';
 const serverPhases: readonly CreditStatus['phase'][] = ['off', 'busy', 'verification', 'verified', 'requested', 'available', 'close'];
@@ -79,6 +81,9 @@ export function CreditReportSession({ viewer, reveal }: { viewer: string; reveal
   const moveFocus = () => setFocus(count => count + 1);
   const testMode = status?.phase === 'off' ? status.mode : null;
   const consent = reviewedTest && reviewedTest.mode === testMode && reviewedTest.bureau === source ? reviewedTest : null;
+  const revision = report?.fileRevision;
+  const fileRevision = typeof revision === 'string' && revision.length === 67 && /^r1\.[a-f0-9]{64}$/.test(revision)
+    ? revision : null;
 
   // No private response or verification code survives a route or visibility change.
   useLayoutEffect(() => () => operations.cancel(), [operations]);
@@ -186,13 +191,14 @@ export function CreditReportSession({ viewer, reveal }: { viewer: string; reveal
     return () => { clearTimeout(timer); clearTimeout(timeout); request?.cancel(); };
   }, [report, status, expired, busy, operations, read, lostAccess]);
 
-  async function downloadPdf(grant: CreditStatus, requestSignal: AbortSignal) {
-    if (!monitor || !grant.id || grant.phase !== 'available' || grant.mode !== 'spinwheel-sandbox') return false;
+  async function downloadPdf(grant: CreditStatus, fileRevision: string, requestSignal: AbortSignal): Promise<PdfOutcome> {
+    if (!monitor || !grant.id || grant.phase !== 'available' || grant.mode !== 'spinwheel-sandbox') return 'cancelled';
     const { revision } = monitor.getSnapshot();
     const resume = device?.getSnapshot().nativeResumeGeneration;
     const controller = new AbortController();
     const { signal } = controller;
     const browser = Platform.OS === 'web';
+    let verifying = false;
     let verified: CreditStatus | null = null;
     const retire = () => controller.abort();
     const isCurrent = () => {
@@ -206,7 +212,7 @@ export function CreditReportSession({ viewer, reveal }: { viewer: string; reveal
             (lock.appState !== 'active' || lock.nativeResumeGeneration !== resume || deviceLockCoversSession(lock, viewer)))) retire();
       return !signal.aborted;
     };
-    if (!isCurrent()) return false;
+    if (!isCurrent()) return 'cancelled';
 
     checkPendingPdf.current = isCurrent;
     requestSignal.addEventListener('abort', retire, { once: true });
@@ -236,23 +242,26 @@ export function CreditReportSession({ viewer, reveal }: { viewer: string; reveal
     const cancelDownload = () => downloadController.abort();
     signal.addEventListener('abort', cancelDownload, { once: true });
     try {
-      if (!isCurrent()) return false;
+      if (!isCurrent()) return 'cancelled';
       const { data, error } = await withRequestDeadline((downloadSignal) =>
-        client.functions.invoke<Blob>('credit-report', {
-          body: { viewer, action: 'pdf', id: grant.id }, signal: downloadSignal,
+        client.functions.invoke<Blob | { pdfState: 'review-required' }>('credit-report', {
+          body: { viewer, action: 'pdf', id: grant.id, fileRevision }, signal: downloadSignal,
         }), 'Couldn’t prepare this file.', pdfDownloadTimeoutMs, downloadController);
-      if (!isCurrent()) return false;
-      if (error || !(data instanceof Blob)) throw new Error('Unavailable');
-      return await saveReceiptFile('mintea-test-credit.pdf', data, 'application/pdf', isCurrent, async (verifySignal) => {
+      if (!isCurrent()) return 'cancelled';
+      if (error || !data) return 'failed';
+      if (!(data instanceof Blob)) return data.pdfState === 'review-required' ? 'review-required' : 'failed';
+      const handedOff = await saveReceiptFile('mintea-test-credit.pdf', data, 'application/pdf', isCurrent, async (verifySignal) => {
         if (verifySignal.aborted || !isCurrent()) return;
+        verifying = true;
         const latest = await read(verifySignal);
         if (verifySignal.aborted || !isCurrent()) return;
         if (!sameReport(grant, latest, Date.now())) throw new Error('Unavailable');
         verified = latest;
       }, { signal, timeoutMs: pdfHandoffTimeoutMs, onHandoff: stopWatching });
-    } catch (problem) {
-      if (signal.aborted) return false;
-      throw problem;
+      return handedOff ? 'handed-off' : 'cancelled';
+    } catch {
+      if (signal.aborted) return 'cancelled';
+      return verifying && !verified ? 'unverified' : 'failed';
     } finally {
       signal.removeEventListener('abort', cancelDownload);
       stopWatching();
@@ -263,7 +272,7 @@ export function CreditReportSession({ viewer, reveal }: { viewer: string; reveal
     if (!isCurrentSession()) return;
     const connectionReview = action === 'connect' ? consent : null;
     if (action === 'connect' && !connectionReview) return;
-    if (action === 'pdf' && (!status || !report)) return;
+    if (action === 'pdf' && (!status || !fileRevision)) return;
     if (action === 'revoke' && !status?.id) return;
     const request = operations.start(action === 'revoke' ? 'withdraw' : 'action');
     if (!request) return;
@@ -290,10 +299,14 @@ export function CreditReportSession({ viewer, reveal }: { viewer: string; reveal
     setCode('');
     setReviewedTest(null);
     try {
-      let fetched: Report | null = null;
+      let fetched = action === 'status' ? report : null;
       let progress: ReportProgress | undefined;
+      let pdfOutcome: PdfOutcome | undefined;
       if (action === 'pdf') {
-        if (!status || !await downloadPdf(status, signal) || !current()) return;
+        if (!status || !fileRevision) return;
+        pdfOutcome = await downloadPdf(status, fileRevision, signal);
+        if (pdfOutcome === 'cancelled' || !current()) return;
+        if (pdfOutcome === 'handed-off' || pdfOutcome === 'failed') fetched = report;
       } else if (action !== 'status') {
         const body = connectionReview ? { bureau: connectionReview.bureau, disclosure, reviewedMode: connectionReview.mode }
           : action === 'verify' ? { id: status?.id, code }
@@ -320,9 +333,16 @@ export function CreditReportSession({ viewer, reveal }: { viewer: string; reveal
       const checkedAt = Date.now();
       setNow(checkedAt);
       setStatus(next);
-      if (action === 'pdf') fetched = report;
-      if (fetched && sameReport(status, next, checkedAt) && fetched.bureau === next.bureau &&
-          fetched.model === 'VANTAGE_SCORE_4_0') setReport(fetched);
+      const available = sameReport(status, next, checkedAt);
+      const reviewed = fetched && available && fetched.bureau === next.bureau && fetched.model === 'VANTAGE_SCORE_4_0';
+      if (reviewed) setReport(fetched);
+      if (pdfOutcome === 'review-required' && available) {
+        setError('This test file must be reviewed again. Read the existing test report before saving a PDF.');
+      } else if (pdfOutcome === 'failed' || pdfOutcome === 'unverified') {
+        setError(reviewed
+          ? 'Couldn’t prepare this file. You can try saving the PDF again.'
+          : 'Couldn’t prepare this file. Reopen your report to check access.');
+      }
       // The server preserves an already available grant even when a later
       // provider read cannot return its file. Use the result of this read.
       if (progress && sameReportRequest(status, next, checkedAt)) setNotice(progressMessage(progress));
@@ -425,11 +445,14 @@ export function CreditReportSession({ viewer, reveal }: { viewer: string; reveal
         report ? (
           <>
             <Summary report={report} sample={sample} />
-            {!sample ? <>
+            {!sample && fileRevision ? <>
               <Text className={detail}>Spinwheel supplies the latest PDF for this test user. Check the bureau and date in the file. Any saved copy remains after this session closes.</Text>
               <Button label="Save available test PDF" variant="secondary" loading={busy === 'pdf'}
                 disabled={!!busy || accountStatus !== 'ready'} onPress={() => void perform('pdf')} />
-            </> : null}
+            </> : !sample ? <Text className={detail}>PDF download is unavailable for this test report.</Text> : null}
+            {!sample && (!fileRevision || error) ? (
+              <Button variant="secondary" label="Read existing test report" disabled={!!busy} onPress={() => void perform('read')} />
+            ) : null}
           </>
         ) : <Button variant="secondary" label="Read existing test report" loading={busy === 'read'} disabled={!!busy} onPress={() => void perform('read')} />
       ) : null}

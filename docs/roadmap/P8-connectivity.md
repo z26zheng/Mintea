@@ -961,9 +961,9 @@ candidate can connect the affected account types. Compare actual freshness,
 required permissions, duplicate handling and the price at expected volume
 before enabling automatic aggregation. Verify current developer access
 and commercial terms directly with [MX](https://docs.mx.com/).
-The December 26 dashboard offered a login. MX also offers a
-[demo request](https://www.mx.com/request-demo/). We have no evidence
-of access to an approved Mintea tenant.
+The December 26 dashboard offered a login and a
+[demo request](https://www.mx.com/request-demo/). An access inquiry is
+outstanding. An approved MX tenant remains unverified.
 
 The [MX Integration check](../MX_INTEGRATION.md) verifies an exact
 institution against its catalog detail and reports available products,
@@ -983,14 +983,18 @@ catalog can omit institutions that appear in production.
 
 Start with the [Quick Start Guide](https://developer.mastercard.com/open-finance-us/documentation/quick-start-guide/).
 It describes a Sandbox project, testing customer and FinBank profiles.
-Use only an approved Sandbox project and fictional identity. Link one
-USD checking account in FinBank, complete the initial refresh there and
-verify its identifiers privately. No approved Mintea tenant has been
-verified. An offline check cannot establish additional institution coverage.
+Use only an approved Sandbox project and fictional identity. On December 27,
+Mintea [verified testing access](../INSTITUTION_COVERAGE.md#verify-mastercard-testing-access)
+and linked one fictional USD checking account in FinBank. After the initial
+refresh, the previous 30 completed UTC days contained seven posted credits
+and no debits. No entries were imported. We still need a known debit, a
+page boundary and evidence for each real institution and account type.
 
 The [read-only check](../../scripts/check-finicity-sandbox.mjs) uses a
-short-lived application token. Inject these operator settings privately
-for one invocation. Keep them out of client builds, shell history and logs.
+short-lived application token. For the [account type check](../INSTITUTION_COVERAGE.md#observe-account-types-for-a-fictional-finbank-login),
+pass `--accounts` and omit the account ID and date range. For transaction
+history include all fields below. Inject the settings privately for one
+invocation. Keep them out of client builds, shell history and logs.
 
 | Settings | What they identify |
 |---|---|

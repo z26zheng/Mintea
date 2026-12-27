@@ -57,13 +57,19 @@ Set up a monthly budget, track upcoming bills, and follow savings goals. Explore
 ## App access notes
 
 ```text
-Try Explore a sample household without sign-in. It uses fictional data and resets when you leave. Use the secure App access details to sign in. Open Credit center from More or the sidebar. Add fictional scores, switch bureau/model histories, then add, edit and clear a bureau review date. Signed-out Help links to AnnualCreditReport.com for external report requests. Settings > Access > Review account deletion opens the deletion review.
+Choose Sign in and use the review email and password in App access. Explore a sample household is available signed out. Open Credit center from More or the sidebar to add fictional scores and report review dates. Signed-out Help links to AnnualCreditReport.com. See the bank review instructions in App access. To test permanent deletion, use the separate deletion account and go to Settings > Access > Review account deletion.
 ```
 
 Declare that **some functionality is restricted**. Provide usable, durable
-access to the signed-in paths even though the sample is public. Supply account
-details through the console's secure form. Explain any access restrictions
-truthfully and use a separate expendable review account for a deletion test.
+access to the signed-in paths even though the sample is public. In the
+console's secure form, supply a confirmed Mintea email and password for a
+dedicated review account with fictional records and no MFA challenge.
+Include prelinked synthetic activity for the reviewer to inspect or provide
+separately labeled access to a verified Plaid Sandbox household for new bank
+linking. For a new link, guide the reviewer to **Settings → Banks → Connect a
+bank**, then into Plaid Link with the Sandbox institution and credentials.
+Use **Refresh banks** to import activity if needed. Label the separate,
+expendable Mintea account for permanent deletion testing.
 If the exact candidate includes optional paid SimpleFIN access, update the
 review notes and declarations after confirming the release configuration and
 platform payments treatment.

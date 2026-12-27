@@ -142,6 +142,8 @@ function Preview({ signedIn, authPending = false }: { signedIn: boolean; authPen
   }, [navigation]);
   const canRevealChart = width < BREAKPOINTS.md || (width < BREAKPOINTS.lg && isShortOverviewLandscape(width, height, textScale));
   const heading = useRef<Text>(null);
+  const signInButton = useRef<View>(null);
+  const createAccountButton = useRef<View>(null);
   const categoryAmounts = useId();
   const sampleNotice = useId();
   const opener = useRef<unknown>(null);
@@ -153,6 +155,21 @@ function Preview({ signedIn, authPending = false }: { signedIn: boolean; authPen
     focusHeading.current = false;
     AccessibilityInfo.sendAccessibilityEvent(heading.current, 'focus');
   }, [page, notice, editing]);
+  useFocusEffect(useCallback(() => {
+    if (!session) return;
+    const frame = requestAnimationFrame(() => {
+      if (!navigation.isFocused()) return;
+      const action = session.takeAccountOpener(route.key);
+      if (!action) return;
+      const headingNode = heading.current;
+      focusReturnedControl({
+        opener: action === 'sign-in' ? signInButton.current : createAccountButton.current,
+        fallback: () => headingNode,
+        replaceFocus: headingNode instanceof HTMLElement ? headingNode : null,
+      }, document);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [navigation, route.key, session]));
   useFocusEffect(useCallback(() => {
     if (!isWeb || editing) return;
     const frame = requestAnimationFrame(() => {
@@ -278,18 +295,17 @@ function Preview({ signedIn, authPending = false }: { signedIn: boolean; authPen
     router.dismissTo('/');
   };
   // The child handler lets Expo compose this with its normal in-app navigation.
-  const discardOnExitLink: NonNullable<LinkProps['onPress']> = (event) => {
+  const discardOnExitLink = (event: Parameters<NonNullable<LinkProps['onPress']>>[0], action?: 'sign-in' | 'sign-up') => {
     if (event.defaultPrevented || !('button' in event) || event.button !== 0 ||
         event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     const target = event.currentTarget.target;
-    if (!target || target === '_self') session?.reset();
+    if (!target || target === '_self') session?.reset(action ? { key: route.key, action } : undefined);
   };
   const accountDestination = signedIn ? '/(tabs)/dashboard' : { pathname: '/(auth)/sign-in', params: { mode: 'sign-up' } } as const;
   const showAccountActions = isSupabaseConfigured && !authPending;
   const showAccountSetup = showAccountActions && !signedIn;
-  const compactDemoHeader = isWeb && readableWidth < 400;
-  const headerSignIn = !compactDemoHeader || readableWidth >= 295;
-  const headerAccountLink = !compactDemoHeader || (signedIn && headerSignIn);
+  const accountSetupInHeading = showAccountSetup && isWeb && readableWidth < 480;
+  const headerAccountLink = !accountSetupInHeading && (!isWeb || readableWidth >= 295);
   const categorize = (category: string) => {
     const updated = changeSampleCategory(assignments, row, category);
     if (updated === assignments) return;
@@ -297,8 +313,8 @@ function Preview({ signedIn, authPending = false }: { signedIn: boolean; authPen
     returnTo(previous, sampleCategoryNotice(row.name, category, sampleSpending(sampleRows(updated), limits), category === row.originalCategory));
   };
   const primaryExit = (
-    <Pressable accessibilityRole={isSupabaseConfigured ? 'link' : 'button'}
-      onPress={isSupabaseConfigured ? discardOnExitLink : exitDemo}
+    <Pressable ref={showAccountSetup ? createAccountButton : undefined} accessibilityRole={isSupabaseConfigured ? 'link' : 'button'}
+      onPress={isSupabaseConfigured ? (event) => discardOnExitLink(event, showAccountSetup ? 'sign-up' : undefined) : exitDemo}
       aria-describedby={showAccountSetup ? sampleNotice : undefined}
       className={`${touchSize} max-w-full justify-center rounded-full px-4 ${focus} ${!headerAccountLink && showAccountActions
         ? 'border border-mint-200 bg-mint-50 hover:bg-mint-100 dark:border-mint-800 dark:bg-mint-950 dark:hover:bg-mint-900'
@@ -311,7 +327,7 @@ function Preview({ signedIn, authPending = false }: { signedIn: boolean; authPen
   );
   const signInLink = showAccountSetup ? (
     <Link href="/(auth)/sign-in" asChild>
-      <Pressable accessibilityRole="link" onPress={discardOnExitLink}
+      <Pressable ref={signInButton} accessibilityRole="link" onPress={(event) => discardOnExitLink(event, 'sign-in')}
         className={`${touchSize} max-w-full justify-center rounded-xl px-2 ${focus}`}>
         <Text className="text-sm font-semibold text-ink-700 dark:text-ink-200 web:[overflow-wrap:anywhere]">Sign in</Text>
       </Pressable>
@@ -321,9 +337,9 @@ function Preview({ signedIn, authPending = false }: { signedIn: boolean; authPen
     <Link href={accountDestination} push={!signedIn} replace={signedIn} asChild>{primaryExit}</Link>
   ) : null;
   const compactAccountActions = !headerAccountLink && accountLink ? (
-    <View role="group" accessibilityLabel="Demo account options" className="flex-row flex-wrap items-center gap-2 self-start">
+    <View role="group" accessibilityLabel="Demo account options" className="max-w-full flex-row flex-wrap items-center gap-2 self-start">
       {accountLink}
-      {!headerSignIn ? signInLink : null}
+      {signInLink}
     </View>
   ) : null;
   const accounts = (
@@ -363,7 +379,7 @@ function Preview({ signedIn, authPending = false }: { signedIn: boolean; authPen
               <Ionicons name="refresh-outline" size={16} color={colors.textMuted} accessible={false} />
               <Text className="text-sm font-medium text-ink-600 dark:text-ink-300">Reset</Text>
             </Pressable>
-            {headerSignIn ? signInLink : null}
+            {headerAccountLink ? signInLink : null}
             {!isSupabaseConfigured ? primaryExit : headerAccountLink ? accountLink : null}
           </View>
         </View>
@@ -381,6 +397,7 @@ function Preview({ signedIn, authPending = false }: { signedIn: boolean; authPen
                   ? 'Fictional data. Account setup clears sample edits.'
                   : 'Fictional data. Edits stay here.'}
               </Text>
+              {accountSetupInHeading ? compactAccountActions : null}
             </View>
             {page === 'overview'
               ? <SampleActions width={width} readableWidth={readableWidth} onOpen={go} />
@@ -409,7 +426,7 @@ function Preview({ signedIn, authPending = false }: { signedIn: boolean; authPen
                     revealChart={canRevealChart ? revealChart : undefined}
                     onCurrency={() => {}} preset={preset} onPreset={setPreset} error={false} retry={reset} openAccounts={(event) => go('accounts', event.currentTarget)} />
                 </View>
-                {compactAccountActions}
+                {signedIn ? compactAccountActions : null}
                 <View className={`gap-4 sm:gap-5 ${wide ? 'min-w-0 flex-1' : pairedCards ? 'flex-row' : ''}`}>
                   <View className={pairedCards ? 'min-w-0 flex-1' : 'grow'}>
                     <BudgetSnapshot total={budget} month="June" overLimitCount={overLimitCount} onPress={(event) => go('budget', event.currentTarget)} navigationHint="Opens the sample budget" />
@@ -705,7 +722,7 @@ function Preview({ signedIn, authPending = false }: { signedIn: boolean; authPen
             </Card>
           ) : null}
           {page !== 'overview' ? <>
-            {compactAccountActions}
+            {signedIn ? compactAccountActions : null}
             <Button variant="ghost" label={backLabel} onPress={() => returnTo(previous)} />
           </> : null}
         </View>

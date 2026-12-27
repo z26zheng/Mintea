@@ -89,10 +89,13 @@ const publishedRevisionPages = [
     '/family/accept', '/link/oauth', PLAID_IOS_CALLBACK_PATH].map((path) => ({ path, file: 'index.html', privateReturn: true })),
   { path: deletionReviewPath, file: 'index.html' },
 ];
-// Home returns share the built Home document. Vercel applies a separate
-// privacy rule for each query key, so probe each one on both live aliases.
-const promotionPages = [...publishedRevisionPages,
-  ...legacyHomeReturns.map((path) => ({ path, route: 'home', privateReturn: true })),
+// Bare paths are already covered by the manifest. Probe the submitted and
+// returned query variants too, using the same built document for each path.
+const promotionPages = [
+  ...publishedRevisionPages,
+  ...publishedReturns.filter((path) => path.includes('?')).map((path) => ({
+    path, route: path.startsWith('/?') ? 'home' : undefined, privateReturn: true,
+  })),
 ];
 const publishedAssetTypes = {
   script: { label: 'JavaScript', file: /^\/_expo\/static\/js\/web\/[\w.+-]+\.js$/, accept: 'text/javascript, application/javascript',
@@ -367,7 +370,8 @@ function publicFallback(fallback, route, contact) {
         attributes.get('data-mintea-resource') !== (home ? undefined : route)) continue;
     let complete = false, deletionReview = false;
     for (const element of htmlElements(main, true)) {
-      if (element.tag === 'a' && element.attributes.get('href') === deletionReviewPath && exactText(element.node).trim()) {
+      if (element.tag === 'a' && element.attributes.get('href') === deletionReviewPath &&
+          !element.attributes.has('download') && exactText(element.node).trim()) {
         deletionReview = true;
       }
       if (element.tag !== 'section' || !(home ? element.attributes.get('id') === 'about' :
@@ -441,8 +445,11 @@ function checkPublicPage(html, route, { origin, contact }) {
   if (!contact && (markers || mailLinks || bylines)) {
     throw new Error('The ' + path + ' page still contains a publisher or support contact. Rebuild the personal site.');
   }
+  if (contact && route === 'delete-account' && (!fallback.deletionReview ||
+      [...htmlElements(document)].some(({ tag, attributes }) => tag === 'base' && attributes.has('href')))) {
+    throw new Error(`The ${path} page is missing a direct link to the browser deletion review.`);
+  }
   checkPublicPageMetadata(document, path, publicPageTitles[route]);
-  return fallback;
 }
 
 function checkSiteMode(entries, expectPublisher) {
@@ -867,8 +874,8 @@ export async function checkPublishedWebRevision(revision, request = fetch, { man
     const byPage = await Promise.all(promotionPages.map(async ({ path, route, privateReturn }) => {
       const pageUrl = new URL(path, origin);
       const pageKey = pageUrl.pathname;
-      const queryKey = pageUrl.searchParams.keys().next().value;
-      const page = pageUrl.host + pageKey + (queryKey ? ` (${queryKey})` : '');
+      const queryKeys = [...pageUrl.searchParams.keys()];
+      const page = pageUrl.host + pageKey + (queryKeys.length ? ` (${queryKeys.join(', ')})` : '');
       const { html, headers } = await readPublishedPage(pageUrl, page, request, signal);
       if (privateReturn && !privateReturnHeaders(headers)) {
         throw new Error(`The published ${page} return page must set Cache-Control no-store and Referrer-Policy no-referrer.`);
@@ -1043,12 +1050,7 @@ export async function checkPublishedStorePages(env, request = fetch, { iosBankRe
     if (privateReturn && !privateReturnHeaders(headers)) {
       throw new Error(`The published ${page} return page must set Cache-Control no-store and Referrer-Policy no-referrer.`);
     }
-    if (information) {
-      const fallback = checkPublicPage(html, route, config);
-      if (route === 'delete-account' && !fallback?.deletionReview) {
-        throw new Error('The published /delete-account page is missing the link to the browser deletion review.');
-      }
-    }
+    if (information) checkPublicPage(html, route, config);
     const document = parsePage(html);
     const { entries, hasScript, hasStylesheet } = publishedAppEntries(document, pageUrl, page);
     const checkedEntries = revision === undefined ? entries : entries.map((entry) =>

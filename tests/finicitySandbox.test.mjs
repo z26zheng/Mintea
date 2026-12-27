@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { FinicityReadError, finicityReadErrorCode, readFinicitySandboxTransactions } from '../scripts/bank-feed/finicity-sandbox.ts';
-import { summarizeFinBankActivity } from '../scripts/check-finicity-sandbox.mjs';
+import { summarizeFinBankAccounts, summarizeFinBankActivity } from '../scripts/check-finicity-sandbox.mjs';
 
 const customer = { id: '123', username: 'mock-user-1', type: 'testing' };
 const lookup = { customers: [customer], moreAvailable: false, displaying: 1 };
@@ -15,6 +15,12 @@ const account = {
 const options = {
   customerId: customer.id, testUsername: customer.username, accountId: account.id, institutionId: account.institutionId,
   institutionLoginId: '551', firstDate: '2024-02-01', throughDate: '2024-02-29',
+};
+const env = {
+  MINTEA_FINICITY_SANDBOX_QA: '1', MINTEA_FINICITY_SANDBOX_APP_KEY: 'fictional-key',
+  MINTEA_FINICITY_SANDBOX_APP_TOKEN: 'fictional-token', MINTEA_FINICITY_TEST_CUSTOMER: customer.id,
+  MINTEA_FINICITY_TEST_INSTITUTION: account.institutionId, MINTEA_FINICITY_TEST_USERNAME: customer.username,
+  MINTEA_FINICITY_TEST_LOGIN: '551',
 };
 const start = Date.parse('2024-02-01T00:00:00Z') / 1000;
 const end = Date.parse('2024-03-01T00:00:00Z') / 1000 - 1;
@@ -177,19 +183,70 @@ test('FinBank suppresses diagnostics, redirects, stalled requests and excessive 
   await assert.rejects(read([], { signal: AbortSignal.abort(new Error('private reason')) }), expect('cancelled'));
 });
 
+test('FinBank counts account types for one reviewed login without an account ID or transaction window', async () => {
+  const { calls, transport } = scripted([customer, { accounts: [
+    account,
+    { ...account, id: '457', type: 'savings', balance: 1234.56 },
+    { ...account, id: '458', type: 'creditCard', name: 'private description' },
+    { ...account, id: '459', type: 'cd' },
+    { ...account, id: '460', type: 'moneyMarket' },
+    { ...account, id: '461', type: 'lineOfCredit' },
+    { ...account, id: '462', type: 'studentLoanAccount' },
+    { ...account, id: '463', type: '401k' },
+    { ...account, id: '464', type: 'constructor' },
+    { ...account, id: '465', type: 'savings', currency: 'CAD' },
+    { ...account, id: '466', type: 'loan', status: 'pending' },
+    { ...account, id: '467', type: 'loan', aggregationStatusCode: 1 },
+    { ...account, id: '468', type: 'loan', authorizationExpires: true, authorizationEndDate: '2024-03-01T00:00:00Z' },
+  ] }]);
+  assert.deepEqual(await summarizeFinBankAccounts(env, transport), {
+    observedAccounts: 13, accountTypes: { checking: 1, savings: 1, 'credit-card': 1, 'other-depository': 2,
+      'line-of-credit': 1, loan: 1, investment: 1 }, unclassified: 1, nonUsd: 1, notReady: 3,
+  });
+  assert.deepEqual(calls.map(({ url }) => [url.origin, url.pathname, Object.fromEntries(url.searchParams)]), [
+    ['https://api.finicity.com', '/aggregation/v1/customers', { type: 'testing', username: customer.username, limit: '1' }],
+    ['https://api.finicity.com', '/aggregation/v1/customers/123/institutionLogins/551/accounts', {}],
+  ]);
+  for (const { init } of calls) {
+    assert.equal(init.method, 'GET');
+    assert.equal(init.redirect, 'error');
+    assert.equal(init.credentials, 'omit');
+    assert.equal(init.body, undefined);
+  }
+  assert.deepEqual(await summarizeFinBankAccounts(env, scripted([customer, { accounts: [] }]).transport), {
+    observedAccounts: 0, accountTypes: {}, unclassified: 0, nonUsd: 0, notReady: 0,
+  });
+});
+
+test('FinBank account inspection refuses out-of-scope, repeated and malformed accounts', async () => {
+  const unverified = scripted([{ ...lookup, customers: [{ ...customer, type: 'active' }] }]);
+  await assert.rejects(summarizeFinBankAccounts(env, unverified.transport), expect('wrong_environment'));
+  assert.equal(unverified.calls.length, 1);
+  for (const bad of [{ customerId: '999' }, { institutionId: '101' }, { institutionLoginId: 888 },
+    { id: 457 }, { currency: undefined }, { type: 4 }]) {
+    const { transport } = scripted([customer, { accounts: [account, { ...account, id: '457', ...bad }] }]);
+    await assert.rejects(summarizeFinBankAccounts(env, transport), expect('invalid_response'));
+  }
+  for (const [accounts, code] of [[null, 'invalid_response'], [[account, account], 'invalid_response'],
+    [Array(101).fill(account), 'too_large']]) {
+    const { transport } = scripted([customer, { accounts }]);
+    await assert.rejects(summarizeFinBankAccounts(env, transport), expect(code));
+  }
+  const disabled = scripted([]);
+  await assert.rejects(summarizeFinBankAccounts({ ...env, MINTEA_FINICITY_SANDBOX_QA: '0' }, disabled.transport), expect('invalid_request'));
+  assert.equal(disabled.calls.length, 0);
+});
+
 test('opt-in command uses only pinned read routes, discards all details and never prints credentials', async () => {
-  const env = {
-    MINTEA_FINICITY_SANDBOX_QA: '1', MINTEA_FINICITY_SANDBOX_APP_KEY: 'fictional-key',
-    MINTEA_FINICITY_SANDBOX_APP_TOKEN: 'fictional-token', MINTEA_FINICITY_TEST_CUSTOMER: '123',
-    MINTEA_FINICITY_TEST_ACCOUNT: '456', MINTEA_FINICITY_TEST_INSTITUTION: '789',
-    MINTEA_FINICITY_TEST_USERNAME: customer.username, MINTEA_FINICITY_TEST_LOGIN: '551', MINTEA_FINICITY_FIRST_DATE: '2024-02-01', MINTEA_FINICITY_THROUGH_DATE: '2024-02-29',
+  const activityEnv = { ...env, MINTEA_FINICITY_TEST_ACCOUNT: account.id,
+    MINTEA_FINICITY_FIRST_DATE: '2024-02-01', MINTEA_FINICITY_THROUGH_DATE: '2024-02-29',
   };
   const { calls, transport } = scripted([customer, account, page([debit, { ...debit, id: 42, amount: 0 }, credit]), account]);
   for (const bad of [{ MINTEA_FINICITY_SANDBOX_QA: '' }, { MINTEA_FINICITY_SANDBOX_APP_TOKEN: '' }, { NODE_TLS_REJECT_UNAUTHORIZED: '0' }]) {
-    await assert.rejects(summarizeFinBankActivity({ ...env, ...bad }, transport), expect('invalid_request'));
+    await assert.rejects(summarizeFinBankActivity({ ...activityEnv, ...bad }, transport), expect('invalid_request'));
   }
   assert.equal(calls.length, 0);
-  const result = await summarizeFinBankActivity(env, transport);
+  const result = await summarizeFinBankActivity(activityEnv, transport);
   assert.deepEqual(result, { posted: 2, credits: 1, debits: 1, shadows: 0, zeroAmounts: 1, outsideWindow: 0 });
   assert.equal(calls.length, 4);
   for (const { url, init } of calls) {
@@ -217,4 +274,26 @@ test('FinBank command diagnostics use only allowlisted codes', () => {
   assert.equal(result.status, 1);
   assert.equal(result.stdout, '');
   assert.deepEqual(JSON.parse(result.stderr), { error: 'invalid_request' });
+});
+
+test('FinBank --accounts prints only counts with a fictional operator environment', () => {
+  const command = fileURLToPath(new URL('../scripts/check-finicity-sandbox.mjs', import.meta.url));
+  const preload = `
+    const fixtures = new Map([
+      ['https://api.finicity.com/aggregation/v1/customers?type=testing&username=mock-user-1&limit=1', ${JSON.stringify(lookup)}],
+      ['https://api.finicity.com/aggregation/v1/customers/123/institutionLogins/551/accounts', ${JSON.stringify({ accounts: [account] })}],
+    ]);
+    globalThis.fetch = async (url, init) => {
+      if (init.method !== 'GET' || !fixtures.has(url)) throw new Error('Unexpected fixture request.');
+      const body = fixtures.get(url);
+      fixtures.delete(url);
+      return Response.json(body);
+    };
+  `;
+  const result = spawnSync(process.execPath, ['--experimental-strip-types', '--disable-warning=MODULE_TYPELESS_PACKAGE_JSON',
+    '--import', `data:text/javascript,${encodeURIComponent(preload)}`, command, '--accounts'], { env, encoding: 'utf8', timeout: 2000 });
+  assert.equal(result.status, 0);
+  assert.equal(result.stderr, '');
+  assert.equal(result.stdout, 'Observed account types for one fictional login. ' +
+    '{"observedAccounts":1,"accountTypes":{"checking":1},"unclassified":0,"nonUsd":0,"notReady":0}\n');
 });

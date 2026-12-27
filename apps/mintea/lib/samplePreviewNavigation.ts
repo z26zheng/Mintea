@@ -27,11 +27,13 @@ export function previewStack(routes: readonly Route[], key: string) {
 type Notice = { page: PreviewPage; text: string };
 type SampleState = { edits: SampleEdits; revision: number; notice: Notice | null };
 type BudgetOpener = { category: string } | 'unplanned';
+type AccountOpener = { key: string; action: 'sign-in' | 'sign-up' };
 
 function createSession(params: PreviewParams) {
   let snapshot: SampleState = { edits: sampleStoryEdits(params), revision: 0, notice: null };
   const listeners = new Set<() => void>();
   const budgetOpeners = new Map<string, BudgetOpener>();
+  let accountOpener: AccountOpener | undefined;
   function write(next: SampleState) {
     snapshot = next;
     listeners.forEach((listener) => listener());
@@ -47,8 +49,15 @@ function createSession(params: PreviewParams) {
       budgetOpeners.delete(key);
       return opener;
     },
-    reset() {
+    takeAccountOpener(key: string) {
+      if (accountOpener?.key !== key) return undefined;
+      const { action } = accountOpener;
+      accountOpener = undefined;
+      return action;
+    },
+    reset(returnToAccountLink?: AccountOpener) {
       budgetOpeners.clear();
+      accountOpener = returnToAccountLink;
       write({ edits: createSampleEdits(), revision: snapshot.revision + 1, notice: null });
     },
   };

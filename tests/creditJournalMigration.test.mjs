@@ -159,6 +159,47 @@ async function fixture(db,ids) {
   await db.query("insert into auth.sessions values ($1,$2,'aal2')",[session,alice]);
   await db.query("insert into mintea_credit.testers values ($1,'spinwheel-sandbox',now()+interval '1 day')",[alice]);
 }
+
+test('the service can inspect current Sandbox enrollment without creating a session, report or consent', () =>
+  withDatabase(async (db, ids) => {
+    const check = tester => first(db, 'inspect_credit_sandbox($1)', [tester]);
+    const inspect = async tester => {
+      await db.exec('set role service_role');
+      try { return await check(tester); } finally { await db.exec('reset role'); }
+    };
+    const none = { enrolled: false, eligibleHousehold: false, verifiedFactor: false };
+    const ready = { enrolled: true, eligibleHousehold: true, verifiedFactor: true };
+    await fixture(db, ids);
+    await asUser(db, alice, () => assert.rejects(check(alice), { code: '42501' }));
+    await db.exec('set role anon');
+    await assert.rejects(check(alice), { code: '42501' });
+    await db.exec('reset role');
+    assert.deepEqual(await inspect(null), none);
+    assert.deepEqual(await inspect(bob), none);
+    assert.deepEqual(await inspect(alice), ready);
+    await db.exec('delete from auth.sessions');
+    assert.deepEqual(await inspect(alice), ready, 'this check cannot verify an active second-factor session');
+    assert.equal((await status(db)).mode, null);
+    for (const [change, expected] of [
+      [`update mintea_credit.testers set mode='simulator'`, none],
+      [`update mintea_credit.testers set enabled_until=now()-interval '1 day'`, none],
+      [`update auth.mfa_factors set status='unverified'`, { ...ready, verifiedFactor: false }],
+      [`update public.households set plaid_environment='production' where id='${ids[alice]}'`, { ...none, enrolled: true }],
+      [`insert into public.account_deletion_requests(user_id, household_id, outcome)
+        values ('${alice}', '${ids[alice]}', 'left-household')`, { ...none, enrolled: true }],
+    ]) {
+      await db.exec('begin');
+      try {
+        await db.exec(change);
+        assert.deepEqual(await inspect(alice), expected);
+      } finally {
+        await db.exec('rollback');
+      }
+    }
+    assert.equal(await first(db, '(select count(*)::int from mintea_credit.consents)'), 0);
+    assert.equal(await first(db, '(select count(*)::int from auth.sessions)'), 0);
+  }));
+
 const status=(db,s=session)=>first(db,'credit_report_status($1,$2)',[alice,s]);
 const claim=(db,action,id=null,options={})=>first(db,'claim_credit_report_action($1,$2,$3,$4,$5,$6,$7)',[
   alice,options.session??session,options.mode??'spinwheel-sandbox',action,id,options.bureau??'TransUnion',options.version??'2026-12-22',

@@ -2,6 +2,7 @@ import {
   type Bureau,
   type Claim,
   identifier,
+  isFileRevision,
   type Mode,
   type Operation,
   type Provider,
@@ -14,7 +15,8 @@ export type CreditAction =
   | { action: 'connect'; bureau: Bureau; disclosure: string; reviewedMode: Mode }
   | { action: 'pull'; bureau: Bureau; disclosure: string; id: string }
   | { action: 'verify'; id: string; code: string }
-  | { action: 'read' | 'pdf' | 'revoke'; id: string };
+  | { action: 'pdf'; id: string; fileRevision: string }
+  | { action: 'read' | 'revoke'; id: string };
 export type Status = {
   phase: 'off' | 'busy' | 'verification' | 'verified' | 'requested' | 'available' | 'close';
   mode: Mode | null;
@@ -40,7 +42,7 @@ export function parseAction(body: unknown, owner: string): CreditAction {
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw bad();
   const data = body as Record<string, unknown>;
   if (data.viewer !== owner) throw new HttpError(403, 'Your account changed. Reopen Credit.');
-  const { action, id, bureau, disclosure, code, reviewedMode } = data;
+  const { action, id, bureau, disclosure, code, reviewedMode, fileRevision } = data;
   const valid = (...keys: string[]) =>
     Object.keys(data).every((k) => k === 'viewer' || k === 'action' || keys.includes(k));
   if (action === 'status' && valid()) return { action };
@@ -58,7 +60,10 @@ export function parseAction(body: unknown, owner: string): CreditAction {
     if (action === 'verify' && valid('id', 'code') && typeof code === 'string' && /^\d{6}$/.test(code)) {
       return { action, id, code };
     }
-    if ((action === 'read' || action === 'pdf' || action === 'revoke') && valid('id')) return { action, id };
+    if (action === 'pdf' && isFileRevision(fileRevision) && valid('id', 'fileRevision')) {
+      return { action, id, fileRevision };
+    }
+    if ((action === 'read' || action === 'revoke') && valid('id')) return { action, id };
   }
   throw bad();
 }
@@ -102,7 +107,11 @@ export async function executeCreditRequest(
       (!('bureau' in request) || task.bureau === request.bureau)
     ) {
       if (action === 'revoke' && task.remoteCreation === 'none') result = { cleanupOutcome: 'absent' };
-      else if (provider) result = await provider(task, action, action === 'verify' ? request.code : undefined);
+      else if (provider) {
+        const input = action === 'verify' ? { code: request.code }
+          : action === 'pdf' ? { fileRevision: request.fileRevision } : undefined;
+        result = await provider(task, action, input);
+      }
     }
   } catch {
     // Neither the response nor the request may be logged or sent to clients.
@@ -118,13 +127,14 @@ export async function executeCreditRequest(
     );
   }
   if (result.pdf) return { pdf: result.pdf };
+  if (result.pdfState) return { pdfState: result.pdfState };
   if (result.report) return { report: result.report };
   if (result.reportState) return { reportState: result.reportState };
   // Never return connection or provider IDs.
   return { done: true };
 }
 
-export const simulatedReport: Provider = (task, action, code) =>
+export const simulatedReport: Provider = (task, action, input) =>
   Promise.resolve().then(() => {
     if (task.mode !== 'simulator') throw new Error('Invalid mode');
     if (action === 'connect') {
@@ -136,7 +146,7 @@ export const simulatedReport: Provider = (task, action, code) =>
         },
       };
     }
-    if (action === 'verify' && code !== '000000') throw new Error('Sample code mismatch');
+    if (action === 'verify' && input?.code !== '000000') throw new Error('Sample code mismatch');
     if (action === 'pull' || action === 'read') {
       if (!task.bureau || !task.acceptedAt) throw new Error('Sample consent is unavailable');
       const date = new Date(task.acceptedAt).toISOString().slice(0, 10);

@@ -44,6 +44,17 @@ const homeReturns = ['/?code=mintea-static-check', '/?error=access_denied', '/?e
   '/?provider_token=mintea-static-check',
   '/?provider_refresh_token=mintea-static-check',
 ];
+const attempt = '00000000-0000-4000-8000-000000000000';
+const queryReturns = [
+  `/auth/callback?flow=signup&attempt=mail.${attempt}`,
+  `/auth/callback?flow=oauth&attempt=${attempt}`,
+  `/reset-password?flow=recovery&attempt=mail.${attempt}`,
+  `/reset-password?flow=recovery&attempt=signed-in.${attempt}`,
+].flatMap((path) => [path, `${path}&code=mintea-static-check`, `${path}&error=access_denied`]).concat([
+  '/auth/email-change?code=mintea-static-check',
+  '/auth/email-change?error=access_denied',
+  '/link/oauth?oauth_state_id=mintea-static-check',
+]);
 
 function pageDocument(path, template = stamped, contact = false) {
   const resource = publicRoutes[path];
@@ -222,7 +233,7 @@ test('the build checker can emit a manifest and keeps its original standalone ou
 
 test('the public probe checks public and SPA pages and downloads each required asset once per host', async (t) => {
   const verifiedManifest = checkBuiltWebRevision(writeExport(t), { GITHUB_SHA: revision });
-  const pageUrls = origins.flatMap((origin) => [...pages, ...homeReturns].map((path) => origin + path));
+  const pageUrls = origins.flatMap((origin) => [...pages, ...homeReturns, ...queryReturns].map((path) => origin + path));
   const assetUrls = origins.flatMap((origin) => [entryPath, stylesheetPath, ...landingImages.keys()].map((path) => origin + path));
   const calls = [];
   await checkPublishedRelease(revision, async (url, options) => {
@@ -328,6 +339,31 @@ test('both aliases keep sign-in, recovery and bank returns private after promoti
       if (url === host + path) response.headers.delete(missing);
       return response;
     }), { message: `The published ${new URL(host).host + path} return page must set Cache-Control no-store and Referrer-Policy no-referrer.` });
+  }
+});
+
+test('promotion checks privacy, redirects and the built app entry on query-bearing returns', async (t) => {
+  const manifest = checkBuiltWebRevision(writeExport(t), { GITHUB_SHA: revision });
+  for (const origin of origins) {
+    const target = origin + queryReturns[1];
+    const alternateEntry = '/_expo/static/js/web/alternate-entry.js';
+    const serve = (altered) => async (url) => {
+      if (url === target) return altered();
+      if (url.endsWith(entryPath)) return javascript(entry);
+      if (url.endsWith(stylesheetPath)) return stylesheet();
+      return html(pageDocument(new URL(url).pathname));
+    };
+    for (const header of ['cache-control', 'referrer-policy']) {
+      await assert.rejects(checkPublishedWebRevision(revision, serve(() => {
+        const response = html(stamped);
+        response.headers.delete(header);
+        return response;
+      }), { manifest }), /must set Cache-Control no-store and Referrer-Policy no-referrer/);
+    }
+    await assert.rejects(checkPublishedWebRevision(revision,
+      serve(() => Response.redirect(origin + '/auth/callback')), { manifest }), /must return HTTP 200 HTML directly/);
+    await assert.rejects(checkPublishedWebRevision(revision,
+      serve(() => html(stamped.replace(entryPath, alternateEntry))), { manifest }), /does not match the verified prebuilt entry manifest/);
   }
 });
 

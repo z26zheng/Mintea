@@ -74,11 +74,15 @@ builds and verify the destination of each hosted email before distribution.
 Keep native provider sign-in and email changes off until their separate
 return paths are ready.
 
-The Mintea Expo project exists. Its production environment now has the
-project ID used to check the build target. No store package was uploaded
-during setup. Apple is reviewing the organization enrollment. Google
-matched the organization record. The Play developer account still needs
-a verified public contact number. See [publisher setup](STORE_SUBMISSION.md#publisher-setup-and-remaining-gates).
+On December 27, Expo Production had six verified project settings.
+The project ID, publisher, support address, site origin, Supabase URL and
+public client key each appeared once after reloading. The public values
+passed the local target checks. Signing and distribution remain separate.
+No store package was uploaded during setup. Apple is reviewing the organization enrollment. Google
+received the organization certificate and saved the Trader declaration.
+Play Console confirmed [website ownership](STORE_SUBMISSION.md#verify-the-organization-website).
+Google is reviewing the representative's identity. Phone verification
+and app creation were still locked at the latest check.
 
 The development candidate includes Apple Card and other CSV files, OFX,
 QFX, QBO and CAMT.053 statement pickers, private Credit center scores and review dates, and
@@ -106,8 +110,14 @@ signature and permission checks. The emulator kept the first session
 after Back and Cancel, opened only the second household after switching
 and restarted signed out after logout. Both apps used fictional data.
 
-Store signing, enrollment,
-hosted release validation and hardware verification remain open.
+On December 27 the iPhone 17e simulator and Android API 36 emulator
+passed a [private plan and deletion test](PRODUCT_REVIEW.md#current-release-candidate).
+Both kept local saving paused after a lost deletion response, including
+after restarting. Only a confirmed recovery allowed saving again. Android
+used a test-only loopback exception for the fictional service.
+
+Store signing, enrollment, hosted release validation and hardware
+verification remain open.
 
 ### Daily tasks to verify on both platforms
 

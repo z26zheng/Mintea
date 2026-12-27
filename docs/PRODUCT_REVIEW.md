@@ -193,6 +193,59 @@ the credit entry available for date review.
 
 ### Current release candidate
 
+At `da9ce506`, a local Chrome check used two fictional households.
+**Profile → Switch account** returned to a blank sign-in form. After a
+second reader signed in and reloaded, only the second household's activity
+was present. **Profile → Sign out** returned to sign-in and stayed signed
+out on reload. The test used a local Auth substitute and PostgREST.
+
+At 320 × 568, 390 × 844 and 667 × 375, the sample offered account creation
+and sign-in before scrolling through the tasks. Back restored focus to the
+chosen link at each width. In the signed-in Overview, a $24.99 purchase and
+equal refund remained visible under **Offset by credits**. A $10 purchase
+and $15.25 refund showed a $5.25 net credit. The detail rows accounted for
+both results.
+
+On December 27, the [FinBank Sandbox check](INSTITUTION_COVERAGE.md#verify-mastercard-testing-access)
+observed one mock checking account and seven credits. The [Dwolla check](AUTOMATED_SAVINGS.md#verify-dwolla-sandbox-api-access)
+verified an application token and the Sandbox API root. The
+[mobile configuration](IOS_ANDROID_PLAN.md#current-state) matched the
+public release settings. No customer data, transfers or store uploads
+were part of these checks.
+
+On December 27, Google Search Console confirmed ownership of the public
+domain. The linked Play account showed **Website verified** and **Trader**
+after reload. Google was still reviewing the uploaded documents. The
+account could not yet verify phone numbers or create an app. Domain
+ownership establishes who controls the site. The [public links](STORE_SUBMISSION.md#public-urls)
+and signed builds need separate checks before submission.
+
+On December 27, a local iPhone 17e simulator build at `2d326438` kept
+monthly adjustments across restart and cleared the deletion confirmation
+when the device-copy choice changed. After the single simulated deletion
+request lost its reply, the app kept saving paused through another restart,
+a pending status, a malformed response and a failed check. The next valid
+status restored saving. A second fictional reader could not see the
+original plans. The test removed its local credentials and shut down the
+simulator.
+
+On Android API 36 at `e211f9bb`, an ARM64 test build used a local fixture
+with a test-only loopback exception. A saved goal and a monthly scenario
+survived a cold start and stayed private from a second reader. Changing
+the device-copy choice cleared the typed confirmation. After one simulated
+deletion lost its reply, the app kept saving paused across a restart and
+three inconclusive checks. The fourth check restored the option to save
+without restoring either removed item. No real account was deleted.
+The test removed its login and shut down the emulator.
+
+At `3715deb3`, an isolated PostgreSQL 17 and PostgREST installation
+applied 286 migrations and passed 40 ledger and seven deletion cases.
+The populated Family preview upgraded from 22 to 289 migration records.
+The service-only credit check returned configuration flags and counts.
+Tests denied both anonymous and signed-in users, rejected expired and
+simulator-only enrollment, and kept the check separate from report consent.
+These tests used fictional identities.
+
 At `d06af960`, the isolated PostgreSQL 17 and PostgREST stack applied
 275 migrations and passed 39 ledger cases. A fictional private purchase
 had three matching category corrections. A second reader and an

@@ -92,6 +92,8 @@ const legacySavingsReturnRelease = '20261227020000';
 const legacySavingsReturnMigration = 'supabase/migrations/20261227020000_recheck_legacy_dwolla_returns.sql';
 const simplefinReviewBindingRelease = '20261227021000';
 const simplefinReviewBindingMigration = 'supabase/migrations/20261227021000_bind_simplefin_changed_preview_evidence.sql';
+const creditSandboxRelease = '20261227030500';
+const creditSandboxMigration = 'supabase/migrations/20261227030500_inspect_credit_sandbox.sql';
 const finalReturnCheckRpc = 'public.record_automated_savings_observation(uuid,uuid,text,text,boolean,boolean)';
 const suggestionLockRelease = '20261227001000';
 const suggestionLockMigration = 'supabase/migrations/20261227001000_reject_busy_category_suggestions.sql';
@@ -240,7 +242,7 @@ test('the release check recognizes the changed SimpleFIN review and rejects over
     await db.query('insert into supabase_migrations.schema_migrations select unnest($1::text[])', [canonicalVersions]);
     const read = async () => (await rows(db, releasedSchemaSql))[0];
     const clean = await read();
-    assert.equal(clean.contract, simplefinReviewBindingRelease);
+    assert.equal(clean.contract, creditSandboxRelease);
     assert.equal(clean.simplefin_posting_guard, true);
     for (const drift of [
       `delete from supabase_migrations.schema_migrations where version = '${simplefinReviewBindingRelease}'`,
@@ -268,7 +270,7 @@ test('the release check recognizes the changed SimpleFIN review and rejects over
   }));
 
 test('web promotion verifies the exact schema and all client endpoints without sending a user session', async () => {
-  assert.equal(release, simplefinReviewBindingRelease);
+  assert.equal(release, creditSandboxRelease);
   const observed = [];
   const request = async (url, options) => {
     assert.equal(options.redirect, 'error');
@@ -490,7 +492,7 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
         savingsAttentionRelease, publicationRelease, simplefinPostingRelease, simplefinReceiptRelease, simplefinRecheckRelease,
         simplefinLedgerLockRelease, versionedUndoRelease, scheduleReviewRelease, plannedOutcomeRelease, rateRelease, suggestionRelease,
         suggestionLockRelease, simplefinOverlapRelease, finalReturnCheckRelease, pendingFactsRelease, legacySavingsReturnRelease,
-        simplefinReviewBindingRelease]) {
+        simplefinReviewBindingRelease, creditSandboxRelease]) {
         assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${marker}'`));
       }
       assert.ok(args.at(-1).includes('bill_concierge.revise_provider_scope()'));
@@ -1013,7 +1015,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         // New RPCs keep the prior contract until their release step confirms
         // the complete set and required permissions.
-        const expected = step >= legacySavingsReturnRelease ? legacySavingsReturnRelease
+        const expected = step >= simplefinReviewBindingRelease ? simplefinReviewBindingRelease
+          : step >= legacySavingsReturnRelease ? legacySavingsReturnRelease
           : step >= pendingFactsRelease ? pendingFactsRelease
           : step >= finalReturnCheckRelease ? finalReturnCheckRelease
           : step >= simplefinOverlapRelease ? simplefinOverlapRelease
@@ -1194,6 +1197,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           [finalReturnCheckRelease, pendingFactsMigration, simplefinOverlapRelease],
           [pendingFactsRelease, legacySavingsReturnMigration, finalReturnCheckRelease],
           [legacySavingsReturnRelease, simplefinReviewBindingMigration, pendingFactsRelease],
+          [simplefinReviewBindingRelease, creditSandboxMigration, legacySavingsReturnRelease],
         ];
         const upgrade = upgrades.find(([current]) => current === step);
         if (upgrade) {
@@ -2236,6 +2240,18 @@ $$;
       'grant select on mintea_credit.reviews to service_role',
       'grant update (reviewed_on) on mintea_credit.reviews to authenticated',
       'alter table mintea_credit.entries disable row level security',
+      `delete from supabase_migrations.schema_migrations where version = '${creditSandboxRelease}'`,
+      'grant execute on function public.inspect_credit_sandbox(uuid) to authenticated',
+      'grant execute on function public.inspect_credit_sandbox(uuid) to anon',
+      'revoke execute on function public.inspect_credit_sandbox(uuid) from service_role',
+      'alter function public.inspect_credit_sandbox(uuid) volatile',
+      'alter function public.inspect_credit_sandbox(uuid) reset search_path',
+      'alter function public.inspect_credit_sandbox(uuid) security invoker',
+      'create function public.inspect_credit_sandbox(text) returns jsonb language sql as $$ select null::jsonb $$',
+      `do $drift$ begin
+        execute replace(pg_get_functiondef('public.inspect_credit_sandbox(uuid)'::regprocedure),
+          't.enabled_until > statement_timestamp()', 'true');
+      end; $drift$`,
       'alter table mintea_credit.reviews alter column reviewed_on set not null',
       'alter table mintea_credit.reviews alter column revision drop not null',
       'alter table mintea_credit.reviews alter column revision set default 2',

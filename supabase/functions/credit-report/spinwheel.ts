@@ -1,7 +1,8 @@
 // Deliberately sandbox-only. No production host or user-provided destination.
 // References: docs.spinwheel.io/reference/{connect-with-sms,verify-code,
 // fetch-debt-profile,get-user-profile,get-credit-report-pdf,delete}.
-import { isDeepStrictEqual } from 'node:util';
+import { createHmac, timingSafeEqual } from 'node:crypto';
+import { Buffer } from 'node:buffer';
 
 export type Bureau = 'Equifax' | 'TransUnion';
 export type Mode = 'simulator' | 'spinwheel-sandbox';
@@ -27,6 +28,7 @@ export type Report = {
   // This date records provider file activity. The score has its own date.
   reportedOn: string;
   fileDateKind?: 'created' | 'updated';
+  fileRevision?: string;
   inquiries: number | null;
   bankruptcies: number | null;
   secured: number | null;
@@ -40,14 +42,23 @@ export type Result = {
   cleanupOutcome?: 'deleted' | 'absent' | 'confirmed-absent';
   report?: Report;
   reportState?: ReportState;
+  pdfState?: 'review-required';
   pdf?: Uint8Array;
 };
-export type Provider = (task: Claim, operation: Operation, code?: string) => Promise<Result>;
+type ProviderInput = { code?: string; fileRevision?: string };
+export type Provider = (task: Claim, operation: Operation, input?: ProviderInput) => Promise<Result>;
 
 type Fields = Record<string, unknown>;
 const origin = 'https://sandbox-api.spinwheel.io/v1';
 export function identifier(value: unknown): value is string {
   return typeof value === 'string' && /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(value);
+}
+export function isFileRevision(value: unknown): value is string {
+  return typeof value === 'string' && value.length === 67 && /^r1\.[a-f0-9]{64}$/.test(value);
+}
+export function creditReviewKey(secret: string | undefined, ...otherKeys: (string | undefined)[]) {
+  if (!secret || secret.length !== 64 || !/^[a-f0-9]+$/.test(secret) || otherKeys.includes(secret)) return undefined;
+  return Buffer.from(secret, 'hex');
 }
 function requireData(valid: unknown): asserts valid {
   if (!valid) throw new Error('Credit request could not be verified');
@@ -161,6 +172,29 @@ function observeReport(data: Fields, task: Claim, now: number, partialProfile = 
   return state ? { reportState: state } : { report: summarizeReport(data, task, now) };
 }
 
+function canonicalFile(value: unknown): string {
+  if (Array.isArray(value)) return '[' + value.map(canonicalFile).join(',') + ']';
+  if (value && typeof value === 'object') {
+    const record = value as Fields;
+    const entries = Object.keys(record).sort().map((name) => JSON.stringify(name) + ':' + canonicalFile(record[name]));
+    return '{' + entries.join(',') + '}';
+  }
+  if (typeof value === 'number') return Object.is(value, -0) ? '-0' : String(value);
+  return JSON.stringify(value);
+}
+
+function fileRevision(key: Uint8Array, session: string, task: Claim, file: unknown) {
+  // Object keys have stable ordering and report entries keep their sequence.
+  // The opaque marker keeps the scope and credit file server-side.
+  const scope = [session, task.id, task.mode, task.bureau, task.expiresAt, task.providerUser, task.connectionId];
+  return 'r1.' + createHmac('sha256', key)
+    .update('mintea:spinwheel:pdf-review:v1\0')
+    .update(JSON.stringify(scope))
+    .update('\0')
+    .update(canonicalFile(file))
+    .digest('hex');
+}
+
 async function bytes(response: Response, max: number) {
   const reader = response.body?.getReader();
   requireData(reader);
@@ -187,9 +221,16 @@ async function bytes(response: Response, max: number) {
   return output;
 }
 
-type Options = { apiKey: string; phone?: string; request?: typeof fetch; now?: () => number };
-export function spinwheelSandbox({ apiKey, phone, request = fetch, now = Date.now }: Options): Provider {
-  return async (task, action, code) => {
+type Options = {
+  apiKey: string;
+  phone?: string;
+  reviewKey?: Uint8Array;
+  reviewSession?: string | null;
+  request?: typeof fetch;
+  now?: () => number;
+};
+export function spinwheelSandbox({ apiKey, phone, reviewKey, reviewSession, request = fetch, now = Date.now }: Options): Provider {
+  return async (task, action, input) => {
     requireData(task.mode === 'spinwheel-sandbox' && identifier(task.id) && !!apiKey && !/\s/.test(apiKey));
     let connectDispatched = false;
     // The client reserves 30 seconds for the entire download, including
@@ -233,6 +274,16 @@ export function spinwheelSandbox({ apiKey, phone, request = fetch, now = Date.no
         (status.code === 200 || status.code === 206);
       requireData(partialProfile || (httpStatus === (action === 'connect' ? 201 : 200) && status.code === httpStatus));
       return { data: method === 'DELETE' ? {} : fields(doc.data), partialProfile };
+    }
+    function reviewReport(data: Fields, partialProfile = false): Result {
+      const result = observeReport(data, task, now(), partialProfile);
+      // The PDF endpoint takes a user ID. Only a profile with one full file
+      // can offer a download.
+      if (result.report && reviewKey && identifier(reviewSession) &&
+          Array.isArray(data.creditReports) && data.creditReports.length === 1) {
+        result.report.fileRevision = fileRevision(reviewKey, reviewSession, task, data.creditReports[0]);
+      }
+      return result;
     }
     const byExternalId = '/users?extUserId=' + task.id;
     if (action === 'revoke') {
@@ -294,6 +345,7 @@ export function spinwheelSandbox({ apiKey, phone, request = fetch, now = Date.no
     requireData(identifier(task.providerUser) && identifier(task.connectionId));
     const user = '/users/' + task.providerUser;
     if (action === 'verify') {
+      const code = input?.code;
       requireData(typeof code === 'string' && /^\d{6}$/.test(code));
       const data = (await json(user + '/connect/sms/verify', 'POST', { code }))?.data;
       requireData(
@@ -303,16 +355,27 @@ export function spinwheelSandbox({ apiKey, phone, request = fetch, now = Date.no
       return {};
     }
     if (action === 'pdf') {
-      // This sandbox endpoint takes a user ID, not a file selector. Reject
-      // changes during download even when the score summary is unchanged.
-      // Neither observation proves the identity of the bytes for live use.
-      async function currentFile() {
+      const reviewed = input?.fileRevision;
+      requireData(isFileRevision(reviewed));
+      if (!reviewKey || !identifier(reviewSession)) return { pdfState: 'review-required' };
+      const reviewedBytes = Buffer.from(reviewed);
+      // Check the file the tester reviewed on both sides of the PDF fetch.
+      // The user-scoped endpoint provides no independent PDF revision.
+      async function matchesReview() {
+        // A failed request can be retried. A profile we actually received
+        // must prove the reviewed identity and file again, even on a 200.
         const profile = await json(byExternalId);
-        requireData(profile && !profile.partialProfile && Array.isArray(profile.data.creditReports) &&
-          profile.data.creditReports.length === 1 && observeReport(profile.data, task, now(), false).report);
-        return profile.data.creditReports[0];
+        if (!profile || profile.partialProfile) return false;
+        try {
+          const current = reviewReport(profile.data).report?.fileRevision;
+          return current !== undefined && timingSafeEqual(Buffer.from(current), reviewedBytes);
+        } catch {
+          // Ambiguous files, changed identities and malformed summaries
+          // invalidate the visible review. Never return previously read bytes.
+          return false;
+        }
       }
-      const before = await currentFile();
+      if (!await matchesReview()) return { pdfState: 'review-required' };
       const response = await send(user + '/creditReport', 'GET', undefined, true);
       requireData(
         response.status === 200 &&
@@ -323,10 +386,10 @@ export function spinwheelSandbox({ apiKey, phone, request = fetch, now = Date.no
         new TextDecoder().decode(pdf.slice(0, 5)) === '%PDF-' &&
           new TextDecoder().decode(pdf.slice(-1024)).trimEnd().endsWith('%%EOF'),
       );
-      // JSON object key order can change between otherwise identical reads.
-      requireData(isDeepStrictEqual(await currentFile(), before) && !download?.aborted &&
+      const stillReviewed = await matchesReview();
+      requireData(!download?.aborted &&
         now() < Date.parse(task.leasedUntil) && now() < Date.parse(task.expiresAt));
-      return { pdf };
+      return stillReviewed ? { pdf } : { pdfState: 'review-required' };
     }
     if (action === 'pull') {
       const { httpStatus, doc } = await receiveJson(user + '/debtProfile', 'POST', {
@@ -343,11 +406,11 @@ export function spinwheelSandbox({ apiKey, phone, request = fetch, now = Date.no
           (httpStatus === 404 && status.desc === 'CREDIT_REPORT_NOT_FOUND') ||
           (httpStatus === 409 && status.desc === 'REFERRED_FILE')) return { reportState: 'unavailable' };
       requireData(httpStatus === 200);
-      return observeReport(fields(doc.data), task, now());
+      return reviewReport(fields(doc.data));
     }
     requireData(action === 'read');
     const profile = await json(byExternalId);
     requireData(profile);
-    return observeReport(profile.data, task, now(), profile.partialProfile);
+    return reviewReport(profile.data, profile.partialProfile);
   };
 }

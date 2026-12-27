@@ -160,11 +160,25 @@ an older file or score, and the PDF can reflect a provider update after
 you open the summary.
 
 The [Spinwheel PDF endpoint](https://docs.spinwheel.io/reference/get-credit-report-pdf)
-accepts a user ID without a bureau or file selector. Mintea verifies the
-test identity and checks for one complete report from the selected bureau
-immediately before and after fetching the PDF. A partial profile, changed
-report or failed check blocks export. The checks cannot prove which file
-the PDF bytes represent. This path is restricted to fictional Sandbox users.
+accepts a user ID without a bureau or file selector. The server issues
+an opaque revision for the reviewed file, login session and grant. Mintea
+requires the same revision and one complete matching report before and
+after the PDF request. A changed file requires another review. Choose
+**Read existing test report** to review it without a new pull. After a
+temporary download failure the summary can stay open only if Mintea verifies
+the same grant. Withdrawal, replacement, expiration or a failed access
+check clears the view.
+
+These checks cannot establish which file the PDF bytes represent or rule
+out a temporary change between reads. Only fictional Sandbox users may use
+this path. PDF download requires a server-only `MINTEA_CREDIT_REVIEW_SECRET`
+of 32 random bytes encoded as 64 lowercase hexadecimal characters. Generate
+it independently of provider, Supabase and cleanup credentials. With no
+valid key, testers can still read summaries. After a key rotation, read
+the existing report again before requesting its PDF. If a summary opened
+before PDF support was available, choose **Read existing test report** to
+check the file again. Older installed clients that cannot send a revision
+must upgrade before downloading.
 
 The three provider calls share 24 seconds of the 30-second download budget.
 The 45-second action limit includes a final grant check and local access
@@ -190,6 +204,37 @@ where p.id = :'user_id' and h.plaid_environment = 'sandbox';
 Set `MINTEA_CREDIT_SIMULATOR_ENABLED=true` only on the local Edge server. Serve `credit-report` and `delete-account` with their JWT checks enabled. Use a distinct private `MINTEA_CREDIT_CLEANUP_SECRET` for recovery. Never put a service credential in the public app, a screenshot, a fixture or a command argument.
 
 For Spinwheel Sandbox, an authorized operator uses the `spinwheel-sandbox` tester mode and the server settings `MINTEA_SPINWHEEL_SANDBOX_ENABLED`, `MINTEA_SPINWHEEL_SANDBOX_KEY`, `MINTEA_SPINWHEEL_TESTER_ID` and `MINTEA_SPINWHEEL_TEST_PHONE`. The ID must match the single approved test user. Use only the provider's documented fictional identity and an authorized test phone. The UI has no field for an SSN, birth date or phone number. Keep the key available for cleanup when disabling new connections.
+
+### Check Spinwheel setup without sending a text
+
+An operator can check the deployed worker before opening Credit center.
+Use the server credentials described under [Cleanup and retention](#cleanup-and-retention).
+For the local Supabase CLI gateway run
+
+```sh
+deno run --no-lock --node-modules-dir=none \
+  --allow-env=SUPABASE_URL,SUPABASE_SERVICE_ROLE_KEY,MINTEA_CREDIT_CLEANUP_SECRET \
+  --allow-net=127.0.0.1:54321 scripts/credit-cleanup.ts --check-spinwheel
+```
+
+This GET checks only the tester configured on the server. It returns
+cleanup counts and boolean results. No account ID, phone, provider key
+or report data appears in the response. It makes no call to Spinwheel
+and never falls back to a cleanup pass.
+
+| Result | What to check |
+| --- | --- |
+| `enabled`, `vendorKeyConfigured`, `phoneConfigured`, `testerConfigured` | Check the Sandbox flag, a separate vendor key, the approved U.S. phone format and the lowercase tester UUID. A format check cannot confirm credentials or phone ownership. |
+| `enrolled` | Confirm a current Spinwheel tester enrollment. A simulator entry or expired enrollment does not qualify. |
+| `eligibleHousehold` | After enrollment, check active Sandbox membership and confirm deletion is not pending. |
+| `verifiedFactor` | For an eligible tester, confirm a verified authenticator. A real test still requires a current second-factor session and consent. |
+| `pdfKeyConfigured` | Check the separate review key if you need a PDF. Summaries can work without it. |
+
+Exit 0 means the required settings and enrollment checks passed and the
+cleanup queue was empty. Exit 4 means a required setting or enrollment
+check failed. Cleanup codes 2 and 3 take precedence. Exit 1 includes older
+workers that cannot report these checks. Keep new connections off until
+authorized testing and cleanup operations are ready.
 
 ## Cleanup and retention
 

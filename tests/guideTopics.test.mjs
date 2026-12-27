@@ -459,12 +459,18 @@ test('native management-only Help retains free imports and existing access contr
 });
 
 test('public account deletion explains support for lockouts and records that may remain', () => {
-  assert.match(guideTopic('privacy', 'delete').paragraphs.join(' '), /public Delete account page in a browser.*can’t sign in or finish.*private support contact/);
+  assert.match(guideTopic('privacy', 'delete').paragraphs.join(' '), /public Delete account page in a browser.*can’t sign in or finish.*request account deletion by email/);
   const retention = guideTopic('privacy', 'retention');
   assert.equal(guideResults('privacy', 'retention')[0], retention);
   assert.match(retention.paragraphs.join(' '), /Service logs and backups may retain information.*Copies you downloaded or shared/);
   assert.match(deletionSections.flatMap(({ paragraphs }) => paragraphs).join(' '), /service logs, backups or records held by providers.*outside Mintea/);
-  assert.match(publicContactCopy['delete-account'].description, /private help with your deletion request if you can’t sign in/);
+  assert.match(publicContactCopy['delete-account'].description, /can’t sign in or finish the review.*email this address to request deletion/);
+});
+
+test('privacy describes the search text sent to Supabase and the searches handled on the device', () => {
+  const text = guideTopic('privacy', 'device').paragraphs.join(' ');
+  assert.match(text, /Ask Mintea.*answered on this device.*Help searches also run here/);
+  assert.match(text, /search Activity or Account activity while signed in.*sends your search text to Supabase.*Saving an Activity search stores its filters and search text/);
 });
 
 test('guide topics and task links are allowlisted and never execute a change', () => {
