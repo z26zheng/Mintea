@@ -865,6 +865,35 @@ test('ordinary CSV reviews adjacent dates across a month boundary before saving 
   ]);
 }, { beforeAdjacentCsv: true }));
 
+test('adjacent CSV keeps exact matches and reallocates equivalent postings to cover distinct file rows', () => withDb(async (db) => {
+  await setupBankStatementAccount(db);
+  const [coffee, books] = [id(984), id(985)];
+  await db.query(`insert into transactions(id,household_id,account_id,date,amount_cents,description,original_description,currency)
+    values ($1,$3,$4,'2026-12-20',-2400,'Coffee Shop','POS','CAD'),
+      ($2,$3,$4,'2026-12-20',-2400,'Bookstore','POS','CAD')`, [coffee, books, household, statementDestination]);
+  await asOwner(db);
+  const file = [
+    { ...statementRow(2, -2400, 'Bookstore'), original_description: 'POS' },
+    { ...statementRow(3, -2400, 'Coffee Shop'), date: '2026-12-21', original_description: 'Card purchase' },
+    { ...statementRow(4, -2400, 'Coffee Shop'), date: '2026-12-21', original_description: 'Card purchase' },
+  ];
+  const target = { target: statementDestination };
+  const preview = await applyV3(db, file, target);
+  assert.deepEqual(preview.exact_match_lines, [2]);
+  assert.deepEqual(preview.possible_match_lines, [3]);
+  assert.deepEqual(preview.new_lines, [4]);
+  assert.deepEqual(await applyV3(db, file, { ...target, approved: [3, 4], possible: [], overrides: [], pending: [] }),
+    { ...preview, preview_changed: true });
+
+  await db.exec('reset role');
+  await db.query('delete from transactions where id = $1', [books]);
+  await asOwner(db);
+  const onePosting = await applyV3(db, file, target);
+  assert.deepEqual(onePosting.exact_match_lines, [2]);
+  assert.deepEqual(onePosting.possible_match_lines, []);
+  assert.deepEqual(onePosting.new_lines, [3, 4]);
+}));
+
 test('adjacent CSV assigns each nearby posting once and rechecks an override when the posting changes', () => withDb(async (db) => {
   await setupBankStatementAccount(db);
   const [earlier, later, peerAccount] = [id(975), id(976), id(977)];

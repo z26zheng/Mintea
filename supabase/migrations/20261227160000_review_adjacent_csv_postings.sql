@@ -133,7 +133,8 @@ begin
         and alternative.description_key = posted.description_key
      group by posted.date, posted.cents, posted.description_key
   ), exact_matches as materialized (
-    select candidate.line, posting_groups.ids[candidate.same_description_rank] as id
+    select candidate.line, candidate.date, candidate.cents, candidate.description_key,
+      posting_groups.ids[candidate.same_description_rank] as id
       from incoming_ranked as candidate
       join posting_groups using (date, cents, description_key)
      where candidate.same_description_rank <= cardinality(posting_groups.ids)
@@ -218,8 +219,8 @@ begin
     select candidate.line, candidate.date, candidate.cents, signal.strength, signal.label
     from new_candidates candidate
     cross join lateral (values
-      (2, mintea_statement_import.payee_key(candidate.description_key)),
-      (3, mintea_statement_import.payee_key(candidate.description))
+      (3, mintea_statement_import.payee_key(candidate.description_key)),
+      (4, mintea_statement_import.payee_key(candidate.description))
     ) signal(strength, label)
     where match_nearby and candidate.date between date '1000-01-01' and date '9999-12-31'
       and signal.label ~ '[[:alpha:]]'
@@ -229,13 +230,16 @@ begin
   ), allocation_wanted as materialized (
     select line, date, cents, strength, label from nearby_wanted
     union all
-    -- Preserve which lines have a same-day match, but let them reserve a
-    -- different same-day posting if that frees evidence for a nearby row.
-    select same_day.line, same_day.date, same_day.cents, 1, ''
+    -- Preserve the exact and same-day classifications, but allow them to
+    -- choose another equivalent posting to free evidence for nearby rows.
+    select exact.line, exact.date, exact.cents, 1, exact.description_key
+    from exact_matches exact join nearby_days using (cents, date)
+    union all
+    select same_day.line, same_day.date, same_day.cents, 2, ''
     from same_day_matches same_day join nearby_days using (cents, date)
   ), allocation_posted as materialized (
     select posting.*, row_number() over (order by posting.date, posting.id)::integer as posting_number
-    from unmatched_posted posting join nearby_days using (cents, date)
+    from posted posting join nearby_days using (cents, date)
     where not exists (select 1 from authorization_matches matched where matched.id = posting.id)
   ), allocation_edges as materialized (
     -- Each evidence bucket holds its postings once, including when a file
@@ -246,15 +250,16 @@ begin
       count(*) over (partition by wanted.strength, wanted.date, wanted.cents, wanted.label)::integer as size
     from allocation_posted offered
     cross join lateral (values
-      (1, ''),
-      (2, mintea_statement_import.payee_key(offered.description_key)),
-      (3, mintea_statement_import.payee_key(offered.description))
+      (1, offered.description_key),
+      (2, ''),
+      (3, mintea_statement_import.payee_key(offered.description_key)),
+      (4, mintea_statement_import.payee_key(offered.description))
     ) signal(strength, label)
     cross join (values (-1), (0), (1)) day_offset(days)
     join (select distinct strength, date, cents, label from allocation_wanted) wanted
       on wanted.strength = signal.strength and wanted.label = signal.label
       and wanted.cents = offered.cents and wanted.date = offered.date + day_offset.days
-      and (signal.strength = 1) = (day_offset.days = 0)
+      and (signal.strength <= 2) = (day_offset.days = 0)
   ), allocation_lists as (
     select strength, date, cents, label, min(position) as first_edge
     from allocation_edges group by strength, date, cents, label
@@ -262,7 +267,8 @@ begin
     select wanted.line, array[
       max(first_edge) filter (where wanted.strength = 1),
       max(first_edge) filter (where wanted.strength = 2),
-      max(first_edge) filter (where wanted.strength = 3)
+      max(first_edge) filter (where wanted.strength = 3),
+      max(first_edge) filter (where wanted.strength = 4)
     ] as starts
     from allocation_wanted wanted join allocation_lists using (strength, date, cents, label)
     group by wanted.line
@@ -282,12 +288,12 @@ begin
       candidate_lines, candidate_buckets, bucket_postings, bucket_sizes, posting_count;
 
   if cardinality(candidate_lines) > 0 then
-    -- Exact and authorization matches already reserved their postings.
-    -- Stabilize the same-day amount matches before adding nearby memo and
-    -- payee evidence. An earlier match can move without losing its row.
+    -- Authorization matches stay reserved. Assign exact and same-day amount
+    -- matches before adding nearby memo and payee evidence. Exact and same-day
+    -- matches can move only among their equivalent postings.
     posting_owner := array_fill(0, array[posting_count]);
     line_posting := array_fill(0, array[cardinality(candidate_lines)]);
-    for strength in 1..3 loop
+    for strength in 1..4 loop
       for root in 1..cardinality(candidate_lines) loop
         continue when line_posting[root] <> 0;
         visit := visit + 1;
@@ -360,7 +366,9 @@ begin
             free_posting := old_posting;
             current_line := prior_line[current_line];
           end loop;
-          possible_lines := array_append(possible_lines, candidate_lines[root]);
+          if strength >= 3 then
+            possible_lines := array_append(possible_lines, candidate_lines[root]);
+          end if;
         end if;
       end loop;
     end loop;
