@@ -5,6 +5,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useRouteModal } from '../../lib/routeModal';
 import { useTheme } from '../../lib/theme';
+import { FamilyInvitationFirst } from '../family/FamilyInvitationFirst';
 import { Button, Card, DecorativeIcon, Screen } from '../ui';
 import { PlaidConnectionFeedback } from '../PlaidConnectOptions';
 import { FirstBankAction } from './FirstBankAction';
@@ -119,14 +120,17 @@ export function AccountSetupCard({ householdId, nextFocus, headingRef, recoveryA
         <View className={`min-w-0 gap-3 ${phoneOverview ? 'p-[12px]' : compact ? 'p-[14px]' : 'p-5'}`}>
           {recoveryAction}
           <FirstBankAction householdId={householdId} fitContent={readableWidth >= 404} setupActions={
-            <View className={sideBySide ? 'flex-row items-stretch gap-2.5' : 'gap-2'}>
-              <SetupChoice ref={manual} kind="manual" label="Add manual account" description="Start with a balance."
-                layout={choiceLayout} showIcons={showIcons}
-                onPress={() => open({ pathname: '/account/new', params: { recordActivity: '1' } }, manual.current, () => fallback(manual))} />
-              <SetupChoice ref={csv} kind="statement" label="Import statements" description="Bring in transactions from a file."
-                layout={choiceLayout} showIcons={showIcons}
-                onPress={() => open('/import', csv.current, () => fallback(csv))} />
-            </View>
+            <>
+              {firstAccount ? <FamilyInvitationFirst householdId={householdId} fallback={() => fallback(manual)} /> : null}
+              <View className={sideBySide ? 'flex-row items-stretch gap-2.5' : 'gap-2'}>
+                <SetupChoice ref={manual} kind="manual" label="Add manual account" description="Start with a balance."
+                  layout={choiceLayout} showIcons={showIcons}
+                  onPress={() => open({ pathname: '/account/new', params: { recordActivity: '1' } }, manual.current, () => fallback(manual))} />
+                <SetupChoice ref={csv} kind="statement" label="Import statements" description="Bring in transactions from a file."
+                  layout={choiceLayout} showIcons={showIcons}
+                  onPress={() => open('/import', csv.current, () => fallback(csv))} />
+              </View>
+            </>
           } />
         </View>
       </Card>
