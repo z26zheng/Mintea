@@ -1,4 +1,4 @@
-import { isAssetAccount, mapAccountType, plaid, PlaidApiError, toCents, type InstitutionResponse, type PlaidAccount } from './plaid.ts';
+import { isAssetAccount, mapAccountType, plaid, PlaidApiError, preparePlaidRequest, toCents, type InstitutionResponse, type PlaidAccount } from './plaid.ts';
 import { plaidAutomationDispatchSignal, PlaidAutomationPaused } from './plaidAutomation.ts';
 import type { PlaidEnvironment } from './plaidEnvironment.ts';
 import { HttpError } from './http.ts';
@@ -37,10 +37,9 @@ export async function finishPlaidSetup(
   };
 
   if (current.setup_pending) {
-    const metadataSignal = async () => {
-      const dispatch = await plaidAutomationDispatchSignal(admin, item, signal);
-      const timeout = AbortSignal.timeout(7000);
-      return dispatch ? AbortSignal.any([timeout, dispatch]) : timeout;
+    const readMetadata = async <T>(path: string, body: Record<string, unknown>) => {
+      const request = preparePlaidRequest<T>(path, body, item.plaidEnvironment, { timeoutMs: 7_000 });
+      return request(await plaidAutomationDispatchSignal(admin, item, signal));
     };
     const startedAt = new Date().toISOString();
     let accounts: PlaidAccount[];
@@ -81,16 +80,16 @@ export async function finishPlaidSetup(
 
     if (!current.institution_name) {
       try {
-        const info = await plaid<{ item: { institution_id: string | null } }>(
-          '/item/get', { access_token: item.accessToken }, item.plaidEnvironment, await metadataSignal(),
+        const info = await readMetadata<{ item: { institution_id: string | null } }>(
+          '/item/get', { access_token: item.accessToken },
         );
         args.p_institution_id = info.item.institution_id;
         if (args.p_institution_id) {
-          const institution = await plaid<InstitutionResponse>('/institutions/get_by_id', {
+          const institution = await readMetadata<InstitutionResponse>('/institutions/get_by_id', {
             institution_id: args.p_institution_id,
             country_codes: (Deno.env.get('PLAID_COUNTRY_CODES') ?? 'US').split(',').map((x) => x.trim()).filter(Boolean),
             options: { include_optional_metadata: true },
-          }, item.plaidEnvironment, await metadataSignal());
+          });
           args.p_institution_name = institution.institution.name;
           args.p_institution_logo = institution.institution.logo;
         }

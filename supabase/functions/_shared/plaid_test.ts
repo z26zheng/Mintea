@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { runAccountDeletion } from './accountDeletion.ts';
 import { PlaidApiError, PlaidDispatchWindowClosed, preparePlaidRequest, removePlaidAuthorization } from './plaid.ts';
+import { plaidAutomationSignal, PlaidAutomationPaused } from './plaidAutomation.ts';
 import type { PlaidEnvironment } from './plaidEnvironment.ts';
 
 const fakeEnv: Record<string, string> = { PLAID_CLIENT_ID: 'fixture-client',
@@ -111,6 +112,45 @@ Deno.test('Plaid checks the live dispatch window immediately before fetch', asyn
     const dispatch = prepare(path, {}, 'production', () => assert.fail('Expired admission reached the transport'));
     await assert.rejects(dispatch(undefined, performance.now() - 1), PlaidDispatchWindowClosed);
   }
+});
+
+async function fixtureAutomationSignal(budget: number) {
+  const admin = { rpc: () => ({ abortSignal: () => Promise.resolve({ data: budget }) }) } as unknown as
+    Parameters<typeof plaidAutomationSignal>[0];
+  const signal = await plaidAutomationSignal(admin, 'fixture-household', { id: 'fixture-item', plaidEnvironment: 'production' });
+  assert.ok(signal);
+  return signal;
+}
+
+Deno.test('Plaid does not dispatch past the automation deadline before its timer fires', async () => {
+  const original = Object.getOwnPropertyDescriptor(performance, 'now');
+  let now = 1_000;
+  try {
+    Object.defineProperty(performance, 'now', { configurable: true, value: () => now });
+    for (const budget of [1_000, 395_000]) {
+      const coverage = await fixtureAutomationSignal(budget);
+      const dispatch = prepare('/transactions/sync', {}, 'production', () => assert.fail('Expired coverage reached Plaid'));
+      now += budget + 1;
+      assert.equal(coverage.aborted, false);
+      await assert.rejects(dispatch(coverage), budget === 1_000
+        ? PlaidAutomationPaused : { name: 'PlaidTransportError', code: 'cancelled' });
+    }
+  } finally {
+    if (original) Object.defineProperty(performance, 'now', original);
+    else Reflect.deleteProperty(performance, 'now');
+  }
+});
+
+Deno.test('a provider timeout stays retryable when paid coverage expires before the rejection arrives', async () => {
+  const coverage = await fixtureAutomationSignal(100);
+  const dispatch = prepare('/transactions/sync', {}, 'production', (_request, init) => new Promise((_resolve, reject) => {
+    coverage.addEventListener('abort', () => {
+      assert.ok(init?.signal?.aborted);
+      reject(new Error('Delayed transport rejection'));
+    }, { once: true });
+  }), 10);
+  await assert.rejects(dispatch(coverage), { name: 'PlaidTransportError', code: 'timeout' });
+  assert.ok(coverage.reason instanceof PlaidAutomationPaused);
 });
 
 Deno.test('Plaid exceptions retain only the fields required for recovery and retry', async () => {

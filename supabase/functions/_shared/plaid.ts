@@ -14,6 +14,7 @@
  */
 import { HttpError } from './http.ts';
 import { isAlreadyDisconnected } from './accountDeletion.ts';
+import { checkPlaidAutomationDeadline, PlaidAutomationPaused } from './plaidAutomation.ts';
 import {
   parsePlaidEnvironment,
   plaidHost,
@@ -199,11 +200,12 @@ export function preparePlaidRequest<T>(
   }
 
   return async (callerSignal, dispatchBefore) => {
-    if (callerSignal?.aborted) throw new PlaidTransportError('cancelled');
     const deadline = new AbortController();
     const signal = callerSignal ? AbortSignal.any([deadline.signal, callerSignal]) : deadline.signal;
     const timer = setTimeout(() => deadline.abort(), timeoutMs);
     try {
+      checkPlaidAutomationDeadline(callerSignal);
+      if (callerSignal?.aborted) throw new PlaidTransportError('cancelled');
       if (dispatchBefore !== undefined && performance.now() >= dispatchBefore) throw new PlaidDispatchWindowClosed();
       const response = await request(url, {
         method: 'POST', signal, redirect: 'error', cache: 'no-store', credentials: 'omit',
@@ -215,6 +217,8 @@ export function preparePlaidRequest<T>(
         throw new PlaidTransportError('invalid_response');
       }
       const result = await readPlaidResponse(response, signal);
+      if (!signal.aborted) checkPlaidAutomationDeadline(callerSignal);
+      signal.throwIfAborted();
       if (response.status !== 200) {
         const rejection = new PlaidApiError(response.status, result);
         if (!rejection.code || rejection.hasGrantFields) throw new PlaidTransportError('invalid_response');
@@ -222,9 +226,10 @@ export function preparePlaidRequest<T>(
       }
       return result as T;
     } catch (error) {
-      if (error instanceof PlaidDispatchWindowClosed) throw error;
+      if (error instanceof PlaidDispatchWindowClosed || error instanceof PlaidAutomationPaused) throw error;
+      if (signal.reason instanceof PlaidAutomationPaused) throw signal.reason;
+      if (deadline.signal.aborted && signal.reason === deadline.signal.reason) throw new PlaidTransportError('timeout');
       if (callerSignal?.aborted) throw new PlaidTransportError('cancelled');
-      if (deadline.signal.aborted) throw new PlaidTransportError('timeout');
       if (error instanceof PlaidApiError || error instanceof PlaidTransportError) throw error;
       throw new PlaidTransportError('unavailable');
     } finally {
