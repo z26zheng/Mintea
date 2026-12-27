@@ -84,12 +84,13 @@ create trigger connect_remember_paid_item after update of local_item_id on publi
 
 create function mintea_connect_retirement.paid_time_remains(p_household_id uuid)
 returns boolean language sql set search_path = '' as $$
-  -- Even if the payer left, a still-current paid or grace period is a reason
-  -- to stop and review rather than automatically remove the bank.
+  -- Even after payer departure, keep an Item while a paid period, grace
+  -- period, or previously scheduled storefront charge remains possible.
   select exists (
-    select 1 from mintea_billing.subscriptions s join mintea_billing.subjects b on b.id = s.subject_id
-    where b.household_id = p_household_id and s.environment = 'production'
-      and mintea_billing.subscription_end(s.status, s.paid_through, s.grace_through) > clock_timestamp()
+    select 1 from mintea_billing.subscriptions s join mintea_billing.checkouts c on c.id = s.checkout_id
+    where c.household_id = p_household_id and s.environment = 'production'
+      and (s.store_next_cadence is not null or
+        mintea_billing.subscription_end(s.status, s.paid_through, s.grace_through) > clock_timestamp())
   );
 $$;
 
@@ -102,9 +103,10 @@ $$;
 create function mintea_connect_retirement.terminal_evidence(p_household_id uuid, p_after timestamptz)
 returns boolean language sql set search_path = '' as $$
   select coalesce((
-    select s.provider_closed and s.status in ('lapsed','refunded','revoked') and s.verified_at > p_after
-    from mintea_billing.subscriptions s join mintea_billing.subjects b on b.id = s.subject_id
-    where b.household_id = p_household_id and s.environment = 'production'
+    select s.provider_closed and s.store_next_cadence is null
+      and s.status in ('lapsed','refunded','revoked') and s.verified_at > p_after
+    from mintea_billing.subscriptions s join mintea_billing.checkouts c on c.id = s.checkout_id
+    where c.household_id = p_household_id and s.environment = 'production'
     order by s.verified_at desc limit 1
   ), false);
 $$;

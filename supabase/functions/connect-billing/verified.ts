@@ -7,6 +7,14 @@ export type StripePaymentTerm = {
   end: number;
   disputeWon: boolean;
 };
+export type StoreTermEvidence = {
+  app: string;
+  transaction: string;
+  nextCadence?: Cadence;
+  predecessor?: string;
+  signal?: 'refund' | 'reversal';
+  signalAt?: number;
+};
 export type VerifiedEvent = {
   source: Source;
   eventId: string;
@@ -24,6 +32,7 @@ export type VerifiedEvent = {
   stripeTerm?: StripePaymentTerm;
   /** Present only after the exact native store transaction and base price were verified. */
   storePeriodStart?: string;
+  storeTerm?: StoreTermEvidence;
 };
 
 export type Env = (name: string) => string | undefined;
@@ -48,5 +57,6 @@ export function evidenceArguments(event: VerifiedEvent, restoreId: string | null
     p_paid_through: event.paidThrough, p_grace_through: event.graceThrough, p_provider_closed: event.providerClosed === true,
     ...(event.stripeTerm ? { p_stripe_term: event.stripeTerm } : {}),
     ...(event.storePeriodStart ? { p_store_period_start: event.storePeriodStart } : {}),
+    ...(event.storeTerm ? { p_store_evidence: event.storeTerm } : {}),
   };
 }

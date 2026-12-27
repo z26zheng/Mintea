@@ -27,7 +27,9 @@ const functions = [
     ['p_billing_subject', 'uuid'], ['p_checkout_id', 'uuid'], ['p_restore_id', 'uuid'], ['p_cadence', 'text'],
     ['p_status', 'text'], ['p_purchased_at', 'timestamptz'], ['p_verified_at', 'timestamptz'],
     ['p_paid_through', 'timestamptz'], ['p_grace_through', 'timestamptz'], ['p_provider_closed', 'boolean'], ['p_stripe_term', 'jsonb'],
-    ['p_store_period_start', 'timestamptz']], 'boolean'],
+    ['p_store_period_start', 'timestamptz'], ['p_store_evidence', 'jsonb']], 'boolean'],
+  ['resolve_reviewed_store_transition', [['p_checkout', 'uuid'], ['p_cadence', 'text'],
+    ['p_boundary', 'timestamptz'], ['p_review_digest', 'text']], 'boolean', 'mintea_billing'],
   ['coverage_ends_at', [['p_household_id', 'uuid']], 'timestamptz', 'mintea_billing'],
   ['is_managed', [['p_household_id', 'uuid']], 'boolean', 'mintea_billing', 's'],
   ['checkout_available', [['p_household_id', 'uuid']], 'boolean', 'mintea_billing'],
@@ -60,7 +62,7 @@ export function connectBillingGuard(migrationDigest) {
     const later = closures.some(([key]) => key === name);
     return `('${signature}', '${outputs.length ? 'record' : result}'::regtype, ${schema === 'public'},
       ${schema === 'public' || name === 'observe_departure'}, ${later}, ${outputs.length > 0}, '${volatility}',
-      ${name === 'apply_verified_connect_event' ? 2 : 0},
+      ${name === 'apply_verified_connect_event' ? 3 : 0},
       '${migrationDigest(later ? closureMigration : connectBillingMigration, name, schema)}',
       ${inputs.length ? array(params.map(([key]) => key), 'text') : 'null::text[]'},
       ${outputs.length ? array(params.map(([, type]) => type), 'regtype') : 'null::regtype[]'},
@@ -76,7 +78,7 @@ export function connectBillingGuard(migrationDigest) {
           and not exists (select 1 from (values ('anon'), ('authenticated'), ('service_role')) client(role)
             where has_schema_privilege(client.role, n.oid, 'USAGE,CREATE'))
           and not exists (select 1 from (values ('policy'), ('budget'), ('opening_windows'), ('pacing'), ('subjects'), ('checkouts'),
-            ('restores'), ('subscriptions'), ('events'), ('departures'), ('monitor')) expected(name)
+            ('restores'), ('subscriptions'), ('retired_store_lineages'), ('events'), ('departures'), ('monitor')) expected(name)
               where (expected.name not in ('departures','monitor') or ${closureApplied}) and not exists (
               select 1 from pg_catalog.pg_class r where r.relnamespace = n.oid and r.relname = expected.name
                 and r.relkind = 'r' and r.relrowsecurity and r.relowner = n.nspowner
@@ -91,6 +93,13 @@ export function connectBillingGuard(migrationDigest) {
       and exists (select 1 from pg_catalog.pg_attribute field
         where field.attrelid = to_regclass('mintea_billing.subscriptions') and field.attname = 'store_period_end'
           and field.atttypid = 'timestamptz'::regtype and field.attnum > 0 and not field.attisdropped)
+      and not exists (select 1 from (values ('store_app', 'text'), ('store_transaction', 'text'),
+          ('store_signal', 'text'), ('store_signal_transaction', 'text'), ('store_next_cadence', 'text'),
+          ('store_transition_review', 'jsonb'),
+          ('store_period_start', 'timestamptz'), ('store_signal_at', 'timestamptz'), ('store_service_end', 'timestamptz'))
+        field(name, type) where not exists (select 1 from pg_catalog.pg_attribute column_info
+          where column_info.attrelid = to_regclass('mintea_billing.subscriptions') and column_info.attname = field.name
+            and column_info.atttypid = to_regtype(field.type) and column_info.attnum > 0 and not column_info.attisdropped))
       and not exists (select 1 from (values ${expected})
         expected(signature, return_type, worker, definer, later, returns_table, volatility, defaults, digest, names, types, modes)
         where (not expected.later or ${closureApplied}) and not exists (select 1 from pg_catalog.pg_proc p
@@ -99,7 +108,7 @@ export function connectBillingGuard(migrationDigest) {
             and p.prorettype = expected.return_type and p.proretset = expected.returns_table
             and p.provolatile::text = expected.volatility and p.prosecdef = expected.definer
             and p.proconfig = array['search_path=""'] and p.pronargdefaults = expected.defaults
-            and (expected.defaults = 0 or pg_get_expr(p.proargdefaults, 0) = 'NULL::jsonb, NULL::timestamp with time zone') and p.provariadic = 0 and not p.proisstrict
+            and (expected.defaults = 0 or pg_get_expr(p.proargdefaults, 0) = 'NULL::jsonb, NULL::timestamp with time zone, NULL::jsonb') and p.provariadic = 0 and not p.proisstrict
             and p.proargnames is not distinct from expected.names and p.proallargtypes::regtype[] is not distinct from expected.types
             and p.proargmodes is not distinct from expected.modes
             and encode(sha256(convert_to(replace(p.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = expected.digest

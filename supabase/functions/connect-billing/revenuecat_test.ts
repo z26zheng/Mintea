@@ -212,6 +212,7 @@ Deno.test('replayed and stale notices trigger independent live production reads 
     p_lineage: subscriptionId, p_billing_subject: subject, p_checkout_id: null, p_restore_id: 'fixture-restore',
     p_cadence: 'monthly', p_status: 'active', p_purchased_at: iso(start), p_verified_at: iso(checkedAt),
     p_paid_through: iso(end), p_grace_through: null, p_provider_closed: false, p_store_period_start: iso(start),
+    p_store_evidence: first.storeTerm,
   });
 
   worker.setSubscriptions(list([subscription('apple', 'monthly', { status: 'expired', gives_access: false })]), end + DAY);
@@ -296,13 +297,15 @@ Deno.test('a scheduled store product change keeps only the current verified paid
   const changed = fixture({
     subscriptions: list([subscription('apple', 'monthly', {
       auto_renewal_status: 'will_change_product',
-      pending_changes: { product: { id: store.apple.annual.product }, current_period_starts_at: end },
+      pending_changes: { product: { id: store.apple.annual.product, app_id: store.apple.app,
+        store_identifier: store.apple.annual.storeProduct, type: 'subscription' }, current_period_starts_at: end },
     })]),
   });
   const evidence = await changed.verifier.verify(subject, 'apple');
   assert.equal(evidence?.status, 'active');
   assert.equal(evidence?.cadence, 'monthly');
   assert.equal(evidence?.paidThrough, iso(end));
+  assert.equal(evidence?.storeTerm?.nextCadence, 'annual');
   assert.deepEqual(changed.calls, [customerRead, transactionRead]);
 });
 
@@ -443,4 +446,51 @@ Deno.test('incomplete or invalid provider responses never follow caller-controll
   const missing = fixture({ transactions: list([], 'https://untrusted.example.test/transactions') });
   await assert.rejects(missing.verifier.verify(subject, 'apple'), /verify the store record/);
   assert.deepEqual(missing.calls, [customerRead, transactionRead]);
+});
+
+
+Deno.test('a fully paid successor carries only one supported expired predecessor', async () => {
+  for (const source of ['apple', 'google'] as const) {
+    const predecessor = subscription(source, 'annual', {
+      id: 'sub_fixture_previous', starts_at: start - 365 * DAY, current_period_starts_at: start - 365 * DAY,
+      current_period_ends_at: start, status: 'expired', gives_access: false, auto_renewal_status: 'will_not_renew',
+    });
+    const current = subscription(source);
+    const valid = fixture({ subscriptions: list([predecessor, current]), transactions: list([transaction(source)]) });
+    assert.equal((await valid.verifier.verify(subject, source))?.storeTerm?.predecessor, predecessor.id);
+    for (const rows of [
+      [{ ...predecessor, pending_payment: true }, current],
+      [{ ...predecessor, original_customer_id: 'another-customer' }, current],
+      [{ ...predecessor, current_period_ends_at: start + 1 }, current],
+      [{ ...predecessor, auto_renewal_status: 'will_renew' }, current],
+      [predecessor, { ...predecessor, id: 'sub_fixture_ambiguous' }, current],
+    ]) {
+      const refused = fixture({ subscriptions: list(rows), transactions: list([transaction(source)]) });
+      assert.equal((await refused.verifier.verify(subject, source))?.storeTerm?.predecessor, undefined);
+    }
+    const twoActive = fixture({ subscriptions: list([{ ...predecessor, gives_access: true }, current]),
+      transactions: list([transaction(source)]) });
+    await assert.rejects(twoActive.verifier.verify(subject, source), /verify the store record/);
+  }
+});
+
+Deno.test('Apple refund reversal evidence needs the authenticated notice and its exact live paid transaction', async () => {
+  const occurredAt = checkedAt - 1000;
+  const notice = storeNotice(environment(), event('apple', 'monthly', {
+    type: 'REFUND_REVERSED', event_timestamp_ms: occurredAt,
+  }));
+  assert.ok(notice);
+  const worker = fixture();
+  const proof = await worker.verifier.verify(subject, 'apple', notice);
+  assert.equal(proof?.status, 'active');
+  assert.equal(proof?.storePeriodStart, iso(start));
+  assert.equal(proof?.storeTerm?.signal, 'reversal');
+  assert.equal(proof?.storeTerm?.signalAt, occurredAt);
+  assert.match(proof?.storeTerm?.transaction ?? '', /^[a-f0-9]{64}$/);
+  assert.equal((await worker.verifier.verify(subject, 'apple'))?.storeTerm?.signal, undefined);
+  for (const options of [{ transactionId: 'old-order' }, { occurredAt: undefined }, { occurredAt: checkedAt + 1 }]) {
+    await assert.rejects(worker.verifier.verify(subject, 'apple', { ...notice, ...options }), /verify the store record/);
+  }
+  const inactive = fixture({ subscriptions: list([subscription('apple', 'monthly', { gives_access: false, status: 'expired' })]) });
+  await assert.rejects(inactive.verifier.verify(subject, 'apple', notice), /verify the store record/);
 });

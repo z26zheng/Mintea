@@ -1,5 +1,5 @@
 import { timingSafeEqual } from 'node:crypto';
-import { type Cadence, type Env, isUuid, prices, productIds, record, type Store, type VerifiedEvent } from './verified.ts';
+import { type Cadence, type Env, isUuid, prices, productIds, record, type Store, type StoreTermEvidence, type VerifiedEvent } from './verified.ts';
 
 // The SDK identifies a store customer, never a household entitlement.
 // https://www.revenuecat.com/docs/api-v2/customer/resources
@@ -11,7 +11,8 @@ const storeId = (id: unknown): id is string => typeof id === 'string' && /^sub[A
 const ms = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) &&
   value > 0 && value < 8_640_000_000_000_000;
 const date = (value: number) => new Date(value).toISOString();
-type Notice = { source: Store; subject: string; refund: boolean; transactionId: string | null };
+type Notice = { source: Store; subject: string; refund: boolean; reversal?: boolean;
+  transactionId: string | null; occurredAt?: number };
 type Product = { cadence: Cadence; id: string };
 type Config = { source: Store; project: string; app: string; token: string; products: Product[] };
 
@@ -57,7 +58,15 @@ export function storeNotice(get: Env, input: unknown): Notice | null {
       !config.products.some(product => event.product_id === productIds[source][product.cadence])) return null;
   const refund = event.type === 'CANCELLATION' && event.cancel_reason === 'CUSTOMER_SUPPORT';
   return { source, subject: event.app_user_id, refund,
-    transactionId: typeof event.transaction_id === 'string' ? event.transaction_id : null };
+    transactionId: typeof event.transaction_id === 'string' ? event.transaction_id : null,
+    ...(source === 'apple' && event.type === 'REFUND_REVERSED' ? { reversal: true } : {}),
+    ...((refund || event.type === 'REFUND_REVERSED') && ms(event.event_timestamp_ms) ? { occurredAt: event.event_timestamp_ms } : {}),
+  };
+}
+
+async function storeCharge(id: string) {
+  const digest = await crypto.subtle.digest('SHA-256', encoder.encode(id));
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
 export type StoreVerifier = {
@@ -107,15 +116,24 @@ export function storeVerifier(get: Env, transport: typeof fetch = fetch, now: ()
         period > verified || typeof transactionId !== 'string' || !transactionId ||
         typeof row.gives_access !== 'boolean' || typeof row.pending_payment !== 'boolean') throw invalid();
 
+      const signalAt = notice?.occurredAt;
+      const exactNotice = notice?.transactionId === transactionId;
+      const refunded = notice?.refund && exactNotice;
+      const reversed = source === 'apple' && notice?.reversal && exactNotice;
+      if (notice?.reversal && (!reversed || !ms(signalAt) || signalAt > verified || row.gives_access !== true)) throw invalid();
+      const storeTerm: StoreTermEvidence = { app: config.app, transaction: await storeCharge(transactionId) };
+      if (ms(signalAt) && signalAt <= verified && (refunded || reversed)) {
+        storeTerm.signal = reversed ? 'reversal' : 'refund';
+        storeTerm.signalAt = signalAt;
+      }
       const snapshot = (status: VerifiedEvent['status'], paidThrough: string | null, graceThrough: string | null = null): VerifiedEvent => ({
         source, subject, checkoutId: null, cadence, status, paidThrough, graceThrough,
-        // store_subscription_identifier is the latest transaction ID and
-        // changes at renewal. The RevenueCat subscription ID is stable.
+        // The store identifier is the latest transaction, not the RevenueCat lineage.
         lineage: subscription, eventId: 'rc:' + crypto.randomUUID(),
         purchasedAt: date(started), verifiedAt: date(verified),
         ...(paidThrough === null ? {} : { storePeriodStart: date(period) }),
+        storeTerm,
       });
-      const refunded = notice?.refund && notice.transactionId === transactionId;
       if (row.gives_access === false) {
         if (row.status === 'expired') {
           // Paused and billing-retry subscriptions can still renew, even
@@ -144,6 +162,24 @@ export function storeVerifier(get: Env, transport: typeof fetch = fetch, now: ()
           latest.expiration_date - period < (cadence === 'monthly' ? 27 : 364) * 86_400_000 ||
           latest.expiration_date - period > (cadence === 'monthly' ? 33 : 368) * 86_400_000) throw invalid();
       const expiry = latest.expiration_date;
+      const pending = record(row.pending_changes);
+      const pendingProduct = record(pending?.product);
+      if (row.status === 'active' && row.auto_renewal_status === 'will_change_product' && pendingProduct &&
+          pendingProduct.app_id === config.app && pendingProduct.type === 'subscription' &&
+          (pending?.current_period_starts_at == null || pending.current_period_starts_at === expiry)) {
+        const next = config.products.find(candidate => candidate.id === pendingProduct.id && candidate.cadence !== cadence &&
+          productIds[source][candidate.cadence] === pendingProduct.store_identifier);
+        if (next) storeTerm.nextCadence = next.cadence;
+      }
+      // The database additionally requires the predecessor's previously verified
+      // scheduled product change. Current adjacency alone cannot reassign access.
+      const predecessors = matches.filter(candidate => candidate.product.cadence !== cadence &&
+        storeId(candidate.row.id) && candidate.row.id !== subscription &&
+        ms(candidate.row.starts_at) && candidate.row.starts_at < started &&
+        candidate.row.status === 'expired' && candidate.row.gives_access === false &&
+        candidate.row.pending_payment === false && candidate.row.current_period_ends_at === started &&
+        (candidate.row.auto_renewal_status === 'will_change_product' || candidate.row.auto_renewal_status === 'will_not_renew'));
+      if (predecessors.length === 1) storeTerm.predecessor = predecessors[0].row.id as string;
       if (row.status === 'in_grace_period') {
         // The transaction's effective expiry is optional. An explicit
         // grace state can instead carry its end in the live subscription.

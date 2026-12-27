@@ -83,7 +83,7 @@ begin
         then 'ready' else 'review' end
     from mintea_billing.checkouts c left join mintea_billing.subscriptions s on s.checkout_id = c.id
     where c.subject_id = p_subject and (p_token is null or c.membership_token = p_token)
-      and c.released_at is null and (c.resolved_at is null or s.provider_closed is false)
+      and c.released_at is null and (c.resolved_at is null or s.provider_closed is false or s.store_next_cadence is not null)
     on conflict (checkout_id) do nothing;
 end;
 $$;
@@ -136,7 +136,10 @@ begin
   if not found then raise exception 'No departure to reconcile'; end if;
   update mintea_billing.subscriptions set provider_closed = true, source_reference = null,
     status = case when status in ('refunded','revoked') then status else 'lapsed' end,
-    paid_through = null, grace_through = null, verified_at = clock_timestamp()
+    paid_through = null, grace_through = null, store_next_cadence = null,
+    store_app = null, store_transaction = null, store_period_start = null,
+    store_signal = null, store_signal_at = null, store_signal_transaction = null,
+    verified_at = clock_timestamp()
     where checkout_id = p_checkout;
   if found then
     update mintea_billing.checkouts set stripe_session = null, resolved_at = coalesce(resolved_at, clock_timestamp())
