@@ -606,13 +606,19 @@ test('Bank Settings keeps imports behind review when enrollment paused after Lin
   bank.reads.set('plaid-items', { isSuccess: true, isFetchedAfterMount: true, data: [],
     refetch: async () => ({ isSuccess: true, data: [] }) });
   const staleImport = action('Import statements');
-  bank.setExchangeReview({ phase: 'unconfirmed' });
+  const review = { phase: 'unconfirmed' };
+  bank.setExchangeReview(review);
+  bank.setCheckAvailability(async () => ({ availability: 'available', periodEndsAt: null }));
   bank.pauseEnrollment();
   staleImport.onPress();
   assert.deepEqual(bank.routes, []);
   assert.equal(action('Import statements').disabled, true);
   assert.ok(bank.find(props, 'Text', 'Manual tracking and statement imports are free.'));
   assert.ok(bank.find(props, 'Text', /New live bank connections are paused.*may still count toward a household connection limit/));
+  const availability = bank.find(props, 'BankAvailability');
+  assert.equal(availability.scope, review);
+  assert.equal(availability.reviewRequired, true);
+  assert.equal(availability.enrollment.isEnrollmentPaused(), true);
   bank.setStatusReply(async () => 'pending');
   action('Check bank connections').onPress();
   await flush();

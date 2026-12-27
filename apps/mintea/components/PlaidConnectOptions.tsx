@@ -39,7 +39,7 @@ export function PlaidConnectOptions({
   const alternatives = firstSetup ? firstBankAlternatives : hasManualActions ? undefined : bankAlternatives;
   const navigation = useNavigation();
   const [profileDraft, setProfileDraft] = useState<{ scope: object | undefined; phoneNumber: string } | null>(null);
-  const { review, enrollmentPaused, checkAvailability } = usePlaidExchangeReview();
+  const { review, enrollmentPaused, checkAvailability, store: exchange } = usePlaidExchangeReview();
   const scope = firstSetup?.alternateProfileScope;
   const canKeepDraft = !enrollmentPaused && !review && (!firstSetup || scope !== undefined);
   const canChooseProfile = canKeepDraft && firstSetup?.bankStatus === undefined;
@@ -87,7 +87,7 @@ export function PlaidConnectOptions({
         statementHelp={statementHelp && !hasDraft} hasStatementImport={hasManualActions} />
 
       {(!review || review.differentBank) && firstSetup?.bankStatus === undefined && checkAvailability ? (
-        <BankAvailability check={checkAvailability} scope={review ?? undefined} />
+        <BankAvailability check={checkAvailability} scope={review ?? undefined} enrollment={exchange} />
       ) : null}
 
       {draft ? (

@@ -127,6 +127,8 @@ lost setup response. The check reads the current policy through Mintea.
 It does not contact Plaid, create a Link token or reserve a slot. It
 cannot confirm whether a particular institution supports an account.
 Use **Check bank connections** separately to review interrupted setup.
+When an explicit availability check finds capacity after a pause, setup
+can reopen in the same sign-in. Any unfinished setup still needs its own review.
 
 Only the approved reader can see an active Connect period end. The same
 date appears in the disconnection review when available. A period ending
