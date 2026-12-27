@@ -106,6 +106,8 @@ const propertyEstimateRelease = '20261227100000';
 const propertyEstimateMigration = 'supabase/migrations/20261227100000_limit_property_estimates.sql';
 const cachedCoverageRelease = '20261227110000';
 const cachedCoverageMigration = 'supabase/migrations/20261227110000_record_cached_plaid_balance_coverage.sql';
+const pilotAdmissionRelease = '20261227120000';
+const pilotAdmissionMigration = 'supabase/migrations/20261227120000_require_plaid_link_headroom.sql';
 const cachedBalanceObservationRpc = 'public.apply_plaid_cached_balance_observation(uuid,uuid,timestamptz,jsonb)';
 const propertyEstimateRpc = 'public.claim_rentcast_estimate(uuid,uuid,uuid,text,text,uuid,timestamptz)';
 const manualRuleRpc = 'public.create_manual_account_rule(uuid,timestamptz,uuid,text,uuid,uuid,uuid,boolean)';
@@ -381,14 +383,33 @@ test('the release check verifies the production Plaid connection pilot without r
     await db.query("insert into mintea_plaid_pilot.receipts (household_id, action) values ($1, 'link')", [home]);
     assert.deepEqual(await read(), clean);
 
+    const oldReserve = readFileSync(plaidPilotMigration, 'utf8')
+      .match(/create function mintea_plaid_pilot\.reserve\([\s\S]*?\$\$;/)[0]
+      .replace('create function', 'create or replace function');
+    await db.exec('begin');
+    try {
+      await db.exec(oldReserve);
+      await db.query('delete from supabase_migrations.schema_migrations where version = $1', [pilotAdmissionRelease]);
+      await db.query('update mintea_deploy.backend set contract = $1', [cachedCoverageRelease]);
+      const previous = await read();
+      assert.equal(previous.plaid_exchange_guard, true);
+      assert.equal(previous.plaid_pilot_guard, true);
+      assert.deepEqual(await rows(db, ledgerReadySql), []);
+    } finally {
+      await db.exec('rollback');
+    }
+
     for (const [drift, exchangeChanged = false] of [
       [`delete from supabase_migrations.schema_migrations where version = '${plaidPilotRelease}'`, true],
+      [`delete from supabase_migrations.schema_migrations where version = '${pilotAdmissionRelease}'`],
+      [`update mintea_deploy.backend set contract = '${cachedCoverageRelease}'`],
       [`update mintea_deploy.backend set contract = '${balanceCostRelease}'`],
       [`do $drift$ begin
         execute replace(pg_get_functiondef('${beginPlaidExchangeRpc}'::regprocedure), '$6, false', '$6, true');
       end; $drift$`, true],
+      [oldReserve],
       [`do $drift$ begin
-        execute replace(pg_get_functiondef('${reservePlaidPilot}'::regprocedure), 'limits.spent >=', 'limits.spent >');
+        execute replace(pg_get_functiondef('${reservePlaidPilot}'::regprocedure), 'then 2 else 1', 'then 1 else 1');
       end; $drift$`],
       [`alter function ${beginPlaidPilotExchange} security definer`],
       [`alter function ${claimPlaidPilotLinkRpc} reset search_path`],
@@ -552,7 +573,7 @@ test('each deployed Edge entry point has exactly one release probe', () => {
 });
 
 test('web promotion verifies the exact schema and all client endpoints without sending a user session', async () => {
-  assert.equal(release, cachedCoverageRelease);
+  assert.equal(release, pilotAdmissionRelease);
   const observed = [];
   const request = async (url, options) => {
     assert.equal(options.redirect, 'error');
@@ -604,7 +625,7 @@ test('web promotion verifies the exact schema and all client endpoints without s
     simplefinPostingRelease + '@' + revision, simplefinReceiptRelease + '@' + revision,
     simplefinRecheckRelease + '@' + revision, simplefinOverlapRelease + '@' + revision, simplefinStopRelease + '@' + revision,
     balanceCostRelease + '@' + revision, plaidPilotRelease + '@' + revision, manualRuleRelease + '@' + revision,
-    propertyEstimateRelease + '@' + revision, release, release + '@' + 'a'.repeat(40)]) {
+    propertyEstimateRelease + '@' + revision, cachedCoverageRelease + '@' + revision, release, release + '@' + 'a'.repeat(40)]) {
     // A migration marker with no verified worker revision must not promote.
     assert.equal(await ready(env, async () => Response.json(prior)), false);
   }
@@ -778,11 +799,11 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
         simplefinLedgerLockRelease, versionedUndoRelease, scheduleReviewRelease, plannedOutcomeRelease, rateRelease, suggestionRelease,
         suggestionLockRelease, simplefinOverlapRelease, finalReturnCheckRelease, pendingFactsRelease, legacySavingsReturnRelease,
         simplefinReviewBindingRelease, creditSandboxRelease, simplefinStopRelease, balanceCostRelease, plaidPilotRelease, manualRuleRelease,
-        propertyEstimateRelease, cachedCoverageRelease]) {
+        propertyEstimateRelease, cachedCoverageRelease, pilotAdmissionRelease]) {
         assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${marker}'`));
       }
       assert.ok(args.at(-1).includes('bill_concierge.revise_provider_scope()'));
-      return stdout([{ contract: fail === 'incomplete' ? '20261221047000' : fail === 'previous-contract' ? propertyEstimateRelease : release,
+      return stdout([{ contract: fail === 'incomplete' ? '20261221047000' : fail === 'previous-contract' ? cachedCoverageRelease : release,
         released: fail !== 'held', bill_guard: fail !== 'missing-bill-guard', deletion_guard: fail !== 'missing-deletion-guard',
         deletion_recovery_guard: fail !== 'missing-deletion-recovery-guard',
         capture_guard: fail !== 'missing-capture-guard',
@@ -1353,7 +1374,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         // New RPCs keep the prior contract until their release step confirms
         // the complete set and required permissions.
-        const expected = step >= propertyEstimateRelease ? propertyEstimateRelease
+        const expected = step >= cachedCoverageRelease ? cachedCoverageRelease
+          : step >= propertyEstimateRelease ? propertyEstimateRelease
           : step >= manualRuleRelease ? manualRuleRelease
           : step >= plaidPilotRelease ? plaidPilotRelease
           : step >= balanceCostRelease ? balanceCostRelease
@@ -1550,6 +1572,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           [manualRuleRelease, propertyEstimateMigration, plaidPilotRelease],
 
           [propertyEstimateRelease, cachedCoverageMigration, manualRuleRelease],
+          [cachedCoverageRelease, pilotAdmissionMigration, propertyEstimateRelease],
         ];
         const upgrade = upgrades.find(([current]) => current === step);
         if (upgrade) {

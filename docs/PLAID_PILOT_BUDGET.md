@@ -11,14 +11,15 @@ The budget measures outbound requests that might create a Production Item. A
 new Link token request spends one unit. A fresh public-token exchange spends
 another. A normal Link and exchange can use two units because Mintea cannot
 establish from the client's public token that the two requests share one
-provider creation or charge. Starting Link provides no guarantee that an
-exchange unit will still be available when Link returns.
+provider creation or charge.
 
-Both requests reserve under the same database lock before contacting Plaid. A
-reservation must fit under both the pilot's absolute lifetime allowance and
-the household lifetime cap. An exchange lease and its unit commit together.
-An exact-token retry checks the saved exchange first. A Link retry is a new
-request and is subject to the same budget.
+Both requests reserve under the same database lock before contacting Plaid.
+Starting Link requires two available units under both the pilot lifetime allowance
+and the household cap. It spends one unit. A fresh exchange can use the final
+unit. Another eligible exchange can spend the available unit before Link
+returns. An exchange lease and its unit commit together. An exact-token retry
+checks the saved exchange first. A Link retry is a new request and needs two
+units available again.
 
 Once reserved, a unit stays spent through cancellation, lost replies, invalid
 responses, expiration, disconnect, account deletion, and pause or resume.
@@ -28,10 +29,12 @@ nor bank, device, session, or Item identifiers.
 
 ## Operate the pilot
 
-1. Keep the Edge enrollment setting `off` while deploying the budget migration
-   and both Plaid enrollment workers. Verify the deployed versions and check
-   the available trial quota and existing provider inventory before enabling
-   either gate. An older Link worker only understands the Edge setting.
+1. Keep the Edge enrollment setting `off` while deploying the budget migration,
+   the [Link capacity check](../supabase/migrations/20261227120000_require_plaid_link_headroom.sql),
+   and both Plaid enrollment workers. Verify the deployed versions and wait
+   for workers that predate the budget to drain. Older Link workers only
+   check the Edge setting. Check the available trial quota and existing
+   provider inventory before enabling either gate.
 2. As the database owner, populate `mintea_plaid_pilot.policy` with the approved
    `reader_id`, Production `household_id`, positive `lifetime_limit`, and
    positive `household_lifetime_limit` no greater than the lifetime limit.

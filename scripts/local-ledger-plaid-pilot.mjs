@@ -121,8 +121,23 @@ export async function checkPlaidPilotBudget({ service, client, readers, househol
     assert.deepEqual(await begin(fresh), { phase: 'fresh', claim_id: null });
     assert.deepEqual(await usage(), { spent: 0, receipts: [] });
 
-    await setPolicy(true, 3);
-    assert.equal(await claimLink(), true);
+    await setPolicy(true, 2);
+    await setGate(true);
+    const firstLink = claimLink();
+    try {
+      await waitForLock('held', 'The first pilot Link did not hold its uncommitted receipt');
+      assert.equal(await claimLink(), false);
+    } finally {
+      if (!signal.aborted) await setGate(false);
+    }
+    assert.equal(await firstLink, true);
+    const finalUnitLink = localPlaidLink(service, readers.owner, householdId, true);
+    const deniedLink = await finalUnitLink.send({});
+    assert.equal(deniedLink.status, 503);
+    assert.equal((await deniedLink.json()).code, 'PLAID_PRODUCTION_ENROLLMENT_PAUSED');
+    assert.deepEqual(finalUnitLink.providerCalls, []);
+    assert.deepEqual(await usage(), { spent: 1, receipts: [{ household_id: householdId, action: 'link' }] });
+
     const savedClaim = data(await reserveExchange(saved));
     assert.equal(savedClaim.phase, 'exchange');
     assert.ok(savedClaim.claim_id);
@@ -132,6 +147,7 @@ export async function checkPlaidPilotBudget({ service, client, readers, househol
       p_provider_item_id: 'fictional-pilot-item', p_access_token: providerToken,
     })), true);
 
+    await setPolicy(true, 3);
     const lost = loseReply(exchangeRpc);
     await setGate(true);
     const finalExchange = reserveExchange(uncertain, lost);
@@ -166,7 +182,7 @@ export async function checkPlaidPilotBudget({ service, client, readers, househol
     assert.deepEqual(data(await reserveExchange(exchangeArgs('unrelated', unrelated))), paused);
 
     // Leave room in both allowances so only the paused policy blocks fresh work.
-    await setPolicy(false, 4);
+    await setPolicy(false, 5);
     const blockedLink = localPlaidLink(service, readers.owner, householdId, true);
     const blocked = await blockedLink.send({});
     assert.equal(blocked.status, 503);
