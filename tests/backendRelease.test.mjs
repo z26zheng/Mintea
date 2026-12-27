@@ -141,6 +141,9 @@ const automationRelease = '20261228060000';
 const automationMigration = 'supabase/migrations/20261228060000_fence_paid_plaid_automation.sql';
 const creditConsentRelease = '20261228061000';
 const creditConsentMigration = 'supabase/migrations/20261228061000_bind_credit_consent_to_login.sql';
+const storeRetirementsRelease = '20261228062000';
+const storeRetirementsMigration = 'supabase/migrations/20261228062000_confirm_connect_store_retirements.sql';
+const storeRetirementsRpc = 'public.connect_store_retirements_confirmed(uuid,text,text,text,text[])';
 const retirementRelease = '20261228050000';
 const retirementMigration = 'supabase/migrations/20261228050000_reconcile_lapsed_connect_plaid.sql';
 const closureRelease = '20261228040000';
@@ -1253,7 +1256,7 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
         propertyEstimateRelease, cachedCoverageRelease, pilotAdmissionRelease, skipCaptureRelease, registrationRelease,
         receiptBudgetRelease, adjacentCsvRelease, connectSeatsRelease, csvOverrideRelease, linkPreviewRelease, incompleteCoverageRelease,
         csvPostingLockRelease, privatePlaidItemsRelease, manualRefreshRelease, connectBillingRelease, connectBalanceRelease,
-        initialHistoryRelease, closureRelease, retirementRelease, automationRelease, creditConsentRelease]) {
+        initialHistoryRelease, closureRelease, retirementRelease, automationRelease, creditConsentRelease, storeRetirementsRelease]) {
         assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${marker}'`));
       }
       assert.ok(args.at(-1).includes('bill_concierge.revise_provider_scope()'));
@@ -1853,7 +1856,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         // New RPCs keep the prior contract until their release step confirms
         // the complete set and required permissions.
-        const expected = step >= creditConsentRelease ? creditConsentRelease
+        const expected = step >= storeRetirementsRelease ? storeRetirementsRelease
+          : step >= creditConsentRelease ? creditConsentRelease
           : step >= automationRelease ? automationRelease
           : step >= retirementRelease ? retirementRelease
           : step >= closureRelease ? closureRelease
@@ -2091,6 +2095,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           [closureRelease, retirementMigration, initialHistoryRelease],
           [retirementRelease, automationMigration, closureRelease],
           [automationRelease, creditConsentMigration, retirementRelease],
+          [creditConsentRelease, storeRetirementsMigration, automationRelease],
         ];
         const upgrade = upgrades.find(([current]) => current === step);
         if (upgrade) {
@@ -2123,7 +2128,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           assert.equal(previous.plaid_merge_environment_guard, step >= environmentMergeRelease);
           assert.equal(previous.activity_search_guard, step >= literalSearchRelease);
           assert.equal(previous.receipt_upload_guard, step >= receiptUploadRelease);
-          if (step === automationRelease) assert.equal(previous.credit_review_guard, true);
+          if (step >= automationRelease) assert.equal(previous.credit_review_guard, true);
+          if (step >= creditConsentRelease) assert.equal(previous.connect_billing_guard, true);
           await db.exec('begin');
           try {
             await db.query('update mintea_deploy.backend set contract = $1',
@@ -2453,6 +2459,15 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
     for (const drift of [
       `delete from supabase_migrations.schema_migrations where version = '${connectBillingRelease}'`,
       `delete from supabase_migrations.schema_migrations where version = '${closureRelease}'`,
+      `delete from supabase_migrations.schema_migrations where version = '${storeRetirementsRelease}'`,
+      `grant execute on function ${storeRetirementsRpc} to authenticated`,
+      `revoke execute on function ${storeRetirementsRpc} from service_role`,
+      `alter function ${storeRetirementsRpc} security invoker`,
+      `alter function ${storeRetirementsRpc} volatile`,
+      "create function public.connect_store_retirements_confirmed(uuid) returns boolean language sql as 'select true'",
+      `create or replace function public.connect_store_retirements_confirmed(
+        p_billing_subject uuid,p_source text,p_app text,p_lineage text,p_predecessors text[]
+      ) returns boolean language sql stable security definer set search_path = '' as 'select true'`,
       'alter table mintea_billing.policy disable trigger connect_keep_billing_policy',
       'alter table mintea_billing.subjects disable trigger connect_before_billing_detach',
       'alter table public.household_members disable trigger connect_before_family_departure',
