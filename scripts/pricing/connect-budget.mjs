@@ -52,7 +52,7 @@ function sorted(value) {
 }
 
 function reviewId(input) {
-  return createHash('sha256').update(JSON.stringify(['mintea-initial-connect-budget-v2', connectPilotCode, sorted(input)])).digest('hex');
+  return createHash('sha256').update(JSON.stringify(['mintea-initial-connect-budget-v3', connectPilotCode, sorted(input)])).digest('hex');
 }
 
 function validSnapshot(snapshot) {

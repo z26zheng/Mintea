@@ -343,12 +343,14 @@ function scenarioModel(input, { fullUse = false, freeBank = false, shortMonth = 
   const webLife = profile ? BigInt(fullUse ?
     Math.min(profile.webRetainedMonths, stressPolicy.retainedMonths) : profile.webRetainedMonths) : 1n;
   // An opening can earn less service against the same provider bill.
-  // Expected earnings use a share of a normal month. The downside
-  // uses the longest supported terms, including a clock change.
+  // Connect budgets both provider attempts and the longest verified store
+  // terms. Earlier allowance comparisons retain their calendar-term example.
   const days = BigInt(earnedDays);
   const hours = days * 24n;
-  const monthHours = 31n * 24n + 1n;
-  const yearHours = 366n * 24n + 1n;
+  const connectTerms = input.includedCalls === connectPilot.includedCalls &&
+    input.monthlyBillableCallsCap >= connectPilot.monthlyBillableCallsCap;
+  const monthHours = connectTerms ? 33n * 24n : 31n * 24n + 1n;
+  const yearHours = connectTerms ? 368n * 24n : 366n * 24n + 1n;
   // Exact across term length, commissions, payer mix, unit quantities and
   // acquisition amortization. Convert only for display.
   const serviceScale = shortMonth ? monthHours * yearHours : earnedDays === 28 ? 1n : 28n;
@@ -1214,12 +1216,16 @@ function compareMixedPricing(input, options, overrides) {
   const paid = BigInt(input.paying);
   const half = Math.floor(plan.paying / 2);
   const withoutWebSales = { ...web, mix: { ...mix, monthlyWebPct: 0, annualWebPct: 0 } };
-  // At full capacity buyers can all choose stores while web bills stay due.
-  // Before payouts, store acquisition and service costs are cadence-independent.
+  const withoutStoreSales = { ...web, mix: { ...mix, monthlyWebPct: 100, annualWebPct: 100 } };
+  // Buyers can all choose either route while fixed web bills stay due.
+  // Before payouts, acquisition and service costs are cadence-independent.
   const allStore = scenarioModel(plan, { web: withoutWebSales });
-  const allStoreFunding = {
-    requiredUsd: allStore.fundingUsd, shortfallUsd: allStore.fundingGapUsd, covered: allStore.result.reserveCovered,
-  };
+  const allWeb = scenarioModel(plan, { web: withoutStoreSales });
+  const endpointFunding = model => ({
+    requiredUsd: model.fundingUsd, shortfallUsd: model.fundingGapUsd, covered: model.result.reserveCovered,
+  });
+  const allStoreFunding = endpointFunding(allStore);
+  const allWebFunding = endpointFunding(allWeb);
   const mixedFundingUsd = Math.max(...mixedModels.map(model => model.fundingUsd));
   const mixedFundingGapUsd = Math.max(...mixedModels.map(model => model.fundingGapUsd));
   const mixedReserveCovered = outcomes.every(result => result.reserveCovered);
@@ -1259,14 +1265,16 @@ function compareMixedPricing(input, options, overrides) {
       profitChangeUsd: base.display(change), preservesStoreProfit: input.paying ? change >= 0n : null,
     },
     funding: {
-      requiredUsd: Math.max(mixedFundingUsd, allStoreFunding.requiredUsd),
-      shortfallUsd: Math.max(mixedFundingGapUsd, allStoreFunding.shortfallUsd),
-      covered: mixedReserveCovered && allStoreFunding.covered,
+      requiredUsd: Math.max(mixedFundingUsd, allStoreFunding.requiredUsd, allWebFunding.requiredUsd),
+      shortfallUsd: Math.max(mixedFundingGapUsd, allStoreFunding.shortfallUsd, allWebFunding.shortfallUsd),
+      covered: mixedReserveCovered && allStoreFunding.covered && allWebFunding.covered,
     },
     downside: {
       halfAdoption: mixedDemandCase({ ...alternative, paying: half }, web),
       noWebSales: { ...mixedDemandCase(plan, withoutWebSales, allStore), funding: allStoreFunding },
+      allWebSales: { ...mixedDemandCase(plan, withoutStoreSales, allWeb), funding: allWebFunding },
       halfAdoptionNoWebSales: mixedDemandCase({ ...plan, paying: half }, withoutWebSales),
+      halfAdoptionAllWebSales: mixedDemandCase({ ...plan, paying: half }, withoutStoreSales),
     },
     firstWebFeesUsd: {
       expected: firstWebFees(base, web, paid),

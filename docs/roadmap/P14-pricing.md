@@ -30,9 +30,9 @@ Compare [additional providers](../CONNECT_STRATEGY.md#when-does-a-second-connect
 and [refresh packs](../CONNECT_STRATEGY.md#why-skip-refresh-bundles) separately.
 
 At 10,000 households and 1,000 payers, the current illustrative offer
-earns $1,027.42 per month at expected use and loses $129.54 at full
-use under stress. A simultaneous opening loses $929.54. The steady-state
-model requires 1,473 payers for both margins. These are modeled outcomes.
+earns $1,027.42 per month at expected use and loses $142.97 at full
+use under stress. A simultaneous opening loses $942.97. The steady-state
+model requires 1,500 payers for both margins. These are modeled outcomes.
 No public competitor price establishes Mintea's private cost.
 Check the [full assumptions](../CONNECT_STRATEGY.md#model-decisions).
 
@@ -275,10 +275,11 @@ The calculator and `--report` show which monthly and annual prices meet
 both targets. Test one price at a time. Each range holds the other price
 fixed and keeps a genuine annual discount. Changing both requires a new run.
 Require **20% expected operating margin** or a higher chosen target. Require
-**5% in a 28-day month at full use**. Compare 672 hours of earnings
-across the longest monthly and annual terms, allowing one extra hour for
-a clock change. Take the lower of the monthly price × 672/745 and the annual
-price × 672/8,785. Charge the full provider bill, the higher store fee and
+**5% in a 28-day month at full use**. For Connect, take the lower of the
+monthly price × 28/33 and annual price × 28/368, using the longest terms
+accepted by store verification. Earlier allowance comparisons used
+calendar terms with one extra hour for a clock change, or monthly price ×
+672/745 and annual price × 672/8,785. Charge the full provider bill, the higher store fee and
 the higher deduction rate. Use 12 paid months or the entered lifetime if shorter. A shorter
 lifetime raises monthly acquisition costs. A safety margin reduces exposure
 to invoice corrections and support costs. These are proposed business
@@ -490,6 +491,7 @@ stores, expected monthly profit turns into a $126.29 loss. In the short
 month at full use, the loss is $477.91. If all 500 pay in stores while
 the web cost stays, that loss rises to $630.65. The calculator tests these
 cases automatically, rounding half adoption down to whole households.
+It also tests the entire cohort and the half-adoption cohort on the web.
 Keep $10,720 funded if the service still promises capacity for 1,000
 subscribers.
 
@@ -503,13 +505,15 @@ the benefit, in which case the calculator shows a maximum share.
 Check expected profit, both margins and cash separately. The full-use cases
 test all monthly or all annual at the corresponding entered web share and
 higher commission for remaining store sales. Fund the highest reserve across
-the forecast, full use and all-store sales at the full subscriber count.
-The all-store case keeps committed web setup and overhead and uses the store
-acquisition and replacement costs. The profit forecast can use fractional
+the forecast, full use, all-store sales and all-web sales at the full
+subscriber count. Both endpoints keep committed web setup and overhead
+and use their route's acquisition, replacement and per-subscriber costs.
+The profit forecast can use fractional
 households. For cash, test both adjacent whole-household allocations with
 their own service and acquisition costs. At the example rates, 1,001 subscribers
 with a 50% web share and $0.50 extra service cost per web buyer need $10,728.47
-in cash. The allocation with 501 web buyers sets that target.
+for that mix. The 501-web-buyer allocation sets the mix amount. Fund
+$11,478.47 because all 1,001 buyers can choose web.
 The cash target rounds up to the nearest $0.0001 the budget accepts. Review
 the zero-sales costs before committing to a channel. Free rollout uses its
 [own caps and inventory](#fund-the-free-launch).

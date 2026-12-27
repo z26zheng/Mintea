@@ -804,13 +804,23 @@ function compareSalesMix(input, webCosts) {
       'The profit comparison holds the remaining Apple share fixed as web adoption changes. ' +
       'The all-store downside uses the original store shares.';
   }
-  verdict.className = !requiresNewDemand && mix.meetsMargins && mix.preservesStoreProfit && funding.covered ? 'note' : 'note hold';
+  const downsideCases = [
+    ['Half as many subscribers', downside.halfAdoption],
+    ['Everyone pays through stores', downside.noWebSales],
+    ['Half subscribe, all through stores', downside.halfAdoptionNoWebSales],
+    ['Everyone pays on the web', downside.allWebSales],
+    ['Half subscribe, all on the web', downside.halfAdoptionAllWebSales],
+  ];
+  const downsidePassed = downsideCases.every(([, result]) => result.meetsMargins);
+  verdict.className = !requiresNewDemand && mix.meetsMargins && downsidePassed &&
+    mix.preservesStoreProfit && funding.covered ? 'note' : 'note hold';
   const comparison = !input.paying ? 'No subscriptions. Fixed costs and existing obligations still apply.' :
     mix.profitChangeUsd === 0 ? 'Monthly profit matches selling through stores alone.' :
       money(Math.abs(mix.profitChangeUsd)) + (mix.preservesStoreProfit ? ' more' : ' less') +
       ' monthly profit than stores alone at ' + money(store.profitUsd) + '.';
   verdict.textContent = comparison + (input.paying ? (mix.meetsMargins ?
-    ' Both margin targets are met.' : ' At least one margin falls short.') : '') +
+    ' Both margin targets are met for the modeled mix.' : ' At least one margin falls short for the modeled mix.') +
+    (downsidePassed ? '' : ' At least one downside case falls short.') : '') +
     (funding.covered ? ' Cash target covered.' : ' Cash target unfunded.');
   get('mixProfit').textContent = money(mix.profitUsd);
   get('mixProfit').className = positive(mix.profitUsd);
@@ -823,10 +833,15 @@ function compareSalesMix(input, webCosts) {
     marginText({ marginPct: mix.stressMarginPct, meetsTarget: mix.meetsStressMargin }, stressPolicy.marginPct) + '.' :
     'No paying households';
   const allStoreFunding = downside.noWebSales.funding;
-  const cashScope = allStoreFunding.requiredUsd > mix.stressFundingUsd ? ' if everyone pays through stores.' :
-    ' across ' + count(mix.reserveMonths) + ' months.';
+  const allWebFunding = downside.allWebSales.funding;
+  let cashScope = ' across ' + count(mix.reserveMonths) + ' months.';
+  if (allStoreFunding.requiredUsd > mix.stressFundingUsd && allStoreFunding.requiredUsd > allWebFunding.requiredUsd) {
+    cashScope = ' if everyone pays through stores.';
+  } else if (allWebFunding.requiredUsd > mix.stressFundingUsd && allWebFunding.requiredUsd > allStoreFunding.requiredUsd) {
+    cashScope = ' if everyone pays on the web.';
+  }
   get('mixReserve').textContent = fundingAmount(funding.requiredUsd);
-  get('mixCash').textContent = funding.covered ? 'Covers the forecast, full use and all-store sales.' :
+  get('mixCash').textContent = funding.covered ? 'Covers the forecast, full use, all-store sales and all-web sales.' :
     fundingAmount(funding.shortfallUsd) + ' still to fund' + cashScope;
   get('mixNoSales').textContent = fundingAmount(noSales.noSalesCostUsd);
   get('mixNoSalesCash').textContent = fundingAmount(noSales.launchReserveUsd) + ' needed at launch if nobody pays';
@@ -844,18 +859,14 @@ function compareSalesMix(input, webCosts) {
     ' at this mix, ' + money(firstWebFeesUsd.allMonthly) + ' with only monthly plans or ' +
     money(firstWebFeesUsd.allAnnual) + ' with only annual plans. For separately debited fees, use whole payments and include every collection before the first payout once in web setup.' : '';
   if (input.paying) {
-    for (const [label, result] of [
-      ['Half as many subscribers', downside.halfAdoption],
-      ['Everyone pays through stores', downside.noWebSales],
-      ['Half subscribe, all through stores', downside.halfAdoptionNoWebSales],
-    ]) {
+    for (const [label, result] of downsideCases) {
       const row = element('div');
       row.className = 'compare';
       const description = element('div', label);
       description.append(element('small', count(result.paying) + (result.paying === 1 ? ' paying household' : ' paying households')));
       if (result.funding) description.append(element('small', fundingAmount(result.funding.requiredUsd) + ' cash needed'));
       const amount = element('b', money(result.stressProfitUsd));
-      amount.className = positive(result.stressProfitUsd);
+      amount.className = result.meetsMargins ? 'up' : 'down';
       row.append(description, amount);
       downsideRows.append(row);
     }

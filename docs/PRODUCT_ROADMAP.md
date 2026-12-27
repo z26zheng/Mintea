@@ -34,8 +34,8 @@ must demonstrate these outcomes.
 
 **Current estimate for the proposed bundle.** At the illustrative rates,
 1,000 payers among 10,000 households produce $1,027.42 in monthly operating
-profit at expected use, a $129.54 loss under stress and a $929.54 loss
-under a simultaneous opening. The steady-state model needs 1,473 payers
+profit at expected use, a $142.97 loss under stress and a $942.97 loss
+under a simultaneous opening. The steady-state model needs 1,500 payers
 to meet both margin targets. Actual provider prices, store commissions
 and demand remain unverified. Keep sales closed.
 
@@ -75,8 +75,8 @@ selecting the channel and price. Keep checkout disabled during research.
 before offering a discount. At a fictional $250 of extra monthly expense,
 a 50% web share earns $74.14 less than stores alone. Preserving profit
 requires at least 71.08% on web if both billing periods have the same
-share. Check half the expected adoption, zero web sales and no paid
-sales. At 500 subscribers split evenly across web and stores, a full-use
+share. Check half the expected adoption, all-store and all-web sales, and
+no paid sales. At 500 subscribers split evenly across web and stores, a full-use
 28-day month would lose $477.91. Verify the timing of web fees before
 committing that cost.
 
@@ -84,8 +84,7 @@ Check [which households switch to web](roadmap/P14-pricing.md#which-subscribers-
 At $100 in example monthly web costs, a 50% web share could gain $75.86
 or lose $56.53 per month depending on the store mix left behind. Measure
 refunds, acquisition costs and turnover separately before offering a discount.
-Fund the costlier whole-household split, and check that the reserve also
-covers a full cohort that stays in the stores.
+Fund the costlier whole-household split and both routes at full capacity.
 
 Before selling Connect, [fund uncertain bank charges](roadmap/P14-pricing.md#fund-new-bank-connections).
 Verify both logins can be completed and confirm the cost of starting and
