@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
+import { propertyBudgetFixtureSql } from '../scripts/local-ledger-property-budget.mjs';
 
 const dir = new URL('../supabase/migrations/', import.meta.url);
 const id = (n) => 'd62d0000-0000-4000-8000-' + String(n).padStart(12, '0');
@@ -13,7 +14,7 @@ async function scenario(run) {
   try {
     await db.exec("create role anon; create role authenticated; create role service_role; create schema auth; grant usage on schema auth to anon, authenticated; "
       + "create table auth.mfa_factors (user_id uuid not null, status text not null); "
-      + "create table auth.sessions (id uuid primary key, user_id uuid not null, aal text); "
+      + "create table auth.sessions (id uuid primary key, user_id uuid not null, aal text, not_after timestamptz); "
       + "create table auth.users (id uuid primary key, email text, raw_user_meta_data jsonb default '{}'); "
       + "create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;");
     for (const path of (await readdir(dir)).filter((file) => file.endsWith('.sql')).sort()) {
@@ -132,4 +133,135 @@ test('a failed snapshot rolls back property creation and later manual or RentCas
   assert.deepEqual(await rows(db, 'select valuation_source,rentcast_consent_at,last_valuation_cents from property_details'),
     [{ valuation_source: 'manual', rentcast_consent_at: null, last_valuation_cents: 50000123 }]);
   assert.deepEqual(await rows(db, 'select balance_cents from account_balances where account_id = $1', [saved.account.id]), [{ balance_cents: 50000123 }]);
+}));
+
+const [ownerSession, memberSession, outsiderSession] = [id(101), id(102), id(103)];
+
+async function estimateSessions(db) {
+  await rows(db, "insert into auth.sessions (id, user_id, aal) values ($1,$4,'aal1'),($2,$5,'aal1'),($3,$6,'aal1')",
+    [ownerSession, memberSession, outsiderSession, owner, member, outsider]);
+}
+
+async function claimEstimate(db, { reader = owner, household = home, session = ownerSession, aal = 'aal1',
+  mode = 'preview', account = null, revision = null } = {}) {
+  return (await rows(db, 'select * from public.claim_rentcast_estimate($1,$2,$3,$4,$5,$6,$7)',
+    [reader, household, session, aal, mode, account, revision]))[0];
+}
+
+test('RentCast defaults off and charges both UTC budgets across readers, lost replies and policy toggles', () => scenario(async (db) => {
+  await estimateSessions(db);
+  const merchantHouse = { reader: member, session: memberSession };
+  const otherHouse = { reader: outsider, household: otherHome, session: outsiderSession };
+  assert.deepEqual(await asService(db, () => claimEstimate(db)), { status: 'paused', expires_at: null });
+  assert.deepEqual(await rows(db, 'select * from mintea_property_estimates.service_usage'), []);
+  await assert.rejects(asUser(db, owner, () => claimEstimate(db)), /permission denied/);
+  await assert.rejects(asService(db, () => rows(db, 'select * from mintea_property_estimates.household_usage')), /permission denied/);
+
+  await db.exec(`set time zone 'Pacific/Kiritimati';
+    update mintea_property_estimates.policy set enabled = true, household_monthly_limit = 1, service_monthly_limit = 2;
+    insert into mintea_property_estimates.service_usage values
+      ((date_trunc('month', clock_timestamp() at time zone 'UTC') - interval '1 month')::date, 99)`);
+  const month = (await rows(db, "select date_trunc('month', clock_timestamp() at time zone 'UTC')::date::text as month"))[0].month;
+  const results = await asService(db, async () => {
+    assert.equal((await claimEstimate(db, { household: otherHome })).status, 'scope_changed');
+    assert.equal((await claimEstimate(db, { session: memberSession })).status, 'scope_changed');
+    assert.equal((await claimEstimate(db, { account: id(90) })).status, 'scope_changed');
+    return Promise.all([claimEstimate(db), claimEstimate(db, merchantHouse)]);
+  });
+  assert.equal(results.filter(({ status }) => status === 'granted').length, 1);
+  assert.equal(results.filter(({ status }) => status === 'limited').length, 1);
+  assert.ok(new Date(results.find(({ status }) => status === 'granted').expires_at).valueOf() > Date.now());
+
+  // Discard the granted result without calling a provider. Turning the policy
+  // off and back on does not make that reservation available again.
+  await db.exec('update mintea_property_estimates.policy set enabled = false');
+  assert.equal((await asService(db, () => claimEstimate(db, otherHouse))).status, 'paused');
+  await db.exec('update mintea_property_estimates.policy set enabled = true');
+  await asService(db, async () => {
+    assert.equal((await claimEstimate(db)).status, 'limited');
+    assert.equal((await claimEstimate(db, otherHouse)).status, 'granted');
+  });
+  await db.exec('update mintea_property_estimates.policy set household_monthly_limit = 2');
+  assert.equal((await asService(db, () => claimEstimate(db))).status, 'limited');
+  assert.deepEqual(await rows(db, 'select requests from mintea_property_estimates.service_usage where month_start = $1', [month]),
+    [{ requests: 2 }]);
+  assert.deepEqual(await rows(db, 'select household_id, requests from mintea_property_estimates.household_usage where month_start = $1 order by household_id', [month]),
+    [{ household_id: home, requests: 1 }, { household_id: otherHome, requests: 1 }]);
+}));
+
+test('stored estimate claims check owner, current session, saved revision, bulk consent and freshness before spending', () => scenario(async (db) => {
+  await estimateSessions(db);
+  const saved = await asUser(db, owner, () => create(db));
+  const account = saved.account.id;
+  const revision = saved.property.updated_at;
+  const single = { mode: 'single', account, revision };
+  const bulk = { ...single, mode: 'bulk' };
+  await db.exec('update mintea_property_estimates.policy set enabled = true, household_monthly_limit = 2, service_monthly_limit = 2');
+  await asService(db, async () => {
+    assert.equal((await claimEstimate(db, { ...single, reader: member, session: memberSession })).status, 'scope_changed');
+    assert.equal((await claimEstimate(db, { ...single, revision: '2000-01-01T00:00:00Z' })).status, 'scope_changed');
+    assert.equal((await claimEstimate(db, bulk)).status, 'scope_changed');
+  });
+  await rows(db, "insert into auth.mfa_factors values ($1,'verified')", [owner]);
+  assert.equal((await asService(db, () => claimEstimate(db, single))).status, 'scope_changed');
+  assert.deepEqual(await rows(db, 'select * from mintea_property_estimates.service_usage'), []);
+  await rows(db, "update auth.sessions set aal = 'aal2' where id = $1", [ownerSession]);
+  const strongSingle = { ...single, aal: 'aal2' };
+  assert.equal((await asService(db, () => claimEstimate(db, strongSingle))).status, 'granted');
+  await asService(db, () => automaticValue(db, account, revision, { monthly: true }));
+  const consented = () => rows(db, 'select updated_at::text as revision from property_details where account_id = $1', [account]);
+  const [fresh] = await consented();
+  assert.equal((await asService(db, () => claimEstimate(db, { ...strongSingle, mode: 'bulk', revision: fresh.revision }))).status, 'scope_changed');
+  await rows(db, "update mintea_property_estimates.active_property_requests set expires_at = clock_timestamp() - interval '1 second' where account_id = $1", [account]);
+  await rows(db, "update property_details set last_valued_at = now() - interval '31 days' where account_id = $1", [account]);
+  const [stale] = await consented();
+  const staleSingle = { ...strongSingle, revision: stale.revision };
+  const staleBulk = { ...staleSingle, mode: 'bulk' };
+  assert.equal((await asService(db, () => claimEstimate(db, staleBulk))).status, 'granted');
+  assert.equal((await asService(db, () => claimEstimate(db, staleSingle))).status, 'in_progress');
+  assert.deepEqual(await rows(db, 'select requests from mintea_property_estimates.service_usage'), [{ requests: 2 }]);
+  await assert.rejects(asService(db, () => rows(db, 'select * from mintea_property_estimates.active_property_requests')), /permission denied/);
+
+  // Bulk records a provider failure and advances updated_at. A new revision
+  // still shares the outstanding lease with the failed provider attempt.
+  await rows(db, "update property_details set valuation_error = 'RentCast is limiting requests.' where account_id = $1", [account]);
+  const [failed] = await consented();
+  assert.notEqual(failed.revision, stale.revision);
+  const retrySingle = { ...staleSingle, revision: failed.revision };
+  const retryBulk = { ...retrySingle, mode: 'bulk' };
+  await db.exec('update mintea_property_estimates.policy set household_monthly_limit = 3, service_monthly_limit = 3');
+  assert.equal((await asService(db, () => claimEstimate(db, retryBulk))).status, 'in_progress');
+  assert.equal((await asService(db, () => claimEstimate(db, retrySingle))).status, 'in_progress');
+  assert.deepEqual(await rows(db, 'select requests from mintea_property_estimates.service_usage'), [{ requests: 2 }]);
+
+  await db.exec('update mintea_property_estimates.policy set household_monthly_limit = 2, service_monthly_limit = 2');
+  await rows(db, "update mintea_property_estimates.active_property_requests set expires_at = clock_timestamp() - interval '1 second' where account_id = $1", [account]);
+  assert.equal((await asService(db, () => claimEstimate(db, retrySingle))).status, 'limited');
+  await db.exec('update mintea_property_estimates.policy set household_monthly_limit = 3, service_monthly_limit = 3');
+  assert.equal((await asService(db, () => claimEstimate(db, retrySingle))).status, 'granted');
+  assert.equal((await asService(db, () => claimEstimate(db, retryBulk))).status, 'in_progress');
+
+  // The capped provider feature never gates a reviewed manual value.
+  await rows(db, 'delete from auth.mfa_factors where user_id = $1', [owner]);
+  await asUser(db, owner, () => value(db, account, 49000000, failed.revision));
+  assert.deepEqual(await rows(db, 'select current_balance_cents from accounts where id = $1', [account]),
+    [{ current_balance_cents: 49000000 }]);
+  assert.deepEqual(await rows(db, 'select requests from mintea_property_estimates.service_usage'), [{ requests: 3 }]);
+}));
+
+test('an estimate grant expires with its session and an expired session does not spend another unit', () => scenario(async (db) => {
+  await db.exec(propertyBudgetFixtureSql);
+  const [session] = await asService(db, () => rows(db, 'select qa_start_expiring_property_budget_session($1) as result', [owner]));
+  const scope = { session: session.result.id };
+  await asService(db, () => rows(db, 'select qa_set_property_budget_policy(true,2,2)'));
+  const grant = await asService(db, () => claimEstimate(db, scope));
+  assert.equal(grant.status, 'granted');
+  assert.equal(new Date(grant.expires_at).toISOString(), new Date(session.result.expires_at).toISOString());
+
+  await rows(db, "update auth.sessions set not_after = clock_timestamp() - interval '1 second' where id = $1", [scope.session]);
+  assert.deepEqual(await asService(db, () => claimEstimate(db, scope)), { status: 'scope_changed', expires_at: null });
+  assert.deepEqual(await rows(db, 'select requests from mintea_property_estimates.service_usage'), [{ requests: 1 }]);
+  const [lock] = await asService(db, () => rows(db, 'select qa_property_budget_locks() as state'));
+  assert.equal(lock.state.held, false);
+  assert.equal(lock.state.blocked, false);
 }));

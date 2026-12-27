@@ -1,7 +1,8 @@
 import { deepStrictEqual as equal, ok, rejects } from 'node:assert/strict';
+import { createClient } from 'npm:@supabase/supabase-js@2.120.1';
 import { HttpError } from './http.ts';
 import { searchAddresses } from './geocode.ts';
-import { fetchValueEstimate } from './rentcast.ts';
+import { fetchValueEstimate, reserveRentCastEstimate } from './rentcast.ts';
 import { privatePropertyResponse, PropertyProviderError, readPropertyRequest, requestPropertyProviderJson } from './propertyProviderHttp.ts';
 
 const address = '12 Example Way, Seattle, WA';
@@ -21,7 +22,10 @@ function provider(settings: Record<string, string | undefined>, ...responses: Re
     const response = responses.shift();
     return response ? Promise.resolve(response) : Promise.reject(new Error(address));
   };
-  return { calls, fetcher, env: (name: string) => settings[name], signal: new AbortController().signal };
+  let reservations = 0;
+  return { calls, fetcher, env: (name: string) => settings[name], signal: new AbortController().signal,
+    reserve: () => { reservations++; return Promise.resolve(Date.now() + 10_000); },
+    reservations: () => reservations };
 }
 
 const noMatches = () => Response.json({ features: [] });
@@ -83,6 +87,7 @@ Deno.test('a legacy RentCast key does not enable disclosure, and estimates retur
     const disabled = provider(settings);
     await rejects(fetchValueEstimate({ address }, disabled), isHttpError(503, /Enter the property value manually/));
     equal(disabled.calls, []);
+    equal(disabled.reservations(), 0);
   }
 
   const settings = { [rentCastKey]: 'true', RENTCAST_API_KEY: 'fixture' };
@@ -95,11 +100,68 @@ Deno.test('a legacy RentCast key does not enable disclosure, and estimates retur
     formattedAddress: null, latitude: null, longitude: null,
   });
   const [call] = enabled.calls;
+  equal(enabled.reservations(), 1);
   equal(call.url.origin + call.url.pathname, 'https://api.rentcast.io/v1/avm/value');
   equal([...call.url.searchParams.entries()], [['address', address], ['propertyType', 'Single Family'], ['bedrooms', '3']]);
   equal(call.headers.get('X-Api-Key'), 'fixture');
   const throttled = provider(settings, Response.json({ error: address }, { status: 429 }));
   await rejects(fetchValueEstimate({ address }, throttled), isHttpError(429, /Enter the value manually/));
+  equal(throttled.calls.length, 1);
+  equal(throttled.reservations(), 1);
+});
+
+Deno.test('RentCast never dispatches an expired, malformed, denied or abandoned reservation', async () => {
+  const settings = { [rentCastKey]: 'true', RENTCAST_API_KEY: 'fixture' };
+  const session = { p_session_id: 'fixture-session', p_aal: 'aal1' };
+  const scope = { p_mode: 'preview', p_account_id: null, p_expected_updated_at: null } as const;
+  for (const [response, status] of [
+    [{ status: 'limited', expires_at: null }, 429],
+    [{ status: 'scope_changed', expires_at: null }, 409],
+    [{ status: 'paused', expires_at: null }, 503],
+    [{ status: 'granted', expires_at: 'expired' }, 503],
+    [{ status: 'granted', expires_at: '2000-01-01T00:00:00Z' }, 503],
+    [{ status: 'unknown', expires_at: new Date(Date.now() + 30_000).toISOString() }, 503],
+  ] as const) {
+    const upstream = provider(settings);
+    const admin = createClient('https://fixture-db.example.test', 'fixture', {
+      auth: { persistSession: false, autoRefreshToken: false },
+      global: { fetch: (input, init) => {
+        equal(new URL(String(input)).pathname, '/rest/v1/rpc/claim_rentcast_estimate');
+        equal(JSON.parse(String(init?.body)), { p_owner_id: 'fixture-owner', p_household_id: 'fixture-home', ...session, ...scope });
+        ok(init?.signal);
+        return Promise.resolve(Response.json(response));
+      } },
+    });
+    await rejects(fetchValueEstimate({ address }, { ...upstream, reserve: () =>
+      reserveRentCastEstimate({ admin, userId: 'fixture-owner', householdId: 'fixture-home' }, session, scope, upstream.signal),
+    }), (error: unknown) => error instanceof HttpError && error.status === status);
+    equal(upstream.calls, []);
+  }
+
+  const late = provider(settings);
+  const originalTimeout = AbortSignal.timeout;
+  const deadline = new AbortController();
+  try {
+    AbortSignal.timeout = (timeout) => {
+      equal(timeout, 3_000);
+      return deadline.signal;
+    };
+    const admin = createClient('https://fixture-db.example.test', 'fixture', {
+      auth: { persistSession: false, autoRefreshToken: false },
+      global: { fetch: (_input, init) => {
+        ok(init?.signal);
+        deadline.abort();
+        equal(init.signal.aborted, true);
+        return Promise.resolve(Response.json({ status: 'granted', expires_at: new Date(Date.now() + 30_000).toISOString() }));
+      } },
+    });
+    await rejects(fetchValueEstimate({ address }, { ...late, reserve: () =>
+      reserveRentCastEstimate({ admin, userId: 'fixture-owner', householdId: 'fixture-home' }, session, scope, late.signal),
+    }), isHttpError(503, /Enter the property value manually/));
+    equal(late.calls, []);
+  } finally {
+    AbortSignal.timeout = originalTimeout;
+  }
 });
 
 Deno.test('private property requests and provider responses reject oversized streamed bodies', async () => {

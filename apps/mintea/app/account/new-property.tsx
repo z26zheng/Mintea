@@ -86,6 +86,7 @@ function NewProperty() {
   const [connectionError, setConnectionError] = useState('');
   const [forgetting, setForgetting] = useState(false);
   const checkRequest = useRef<AbortController | null>(null);
+  const estimateRequest = useRef<AbortController | null>(null);
   const liveScope = useRef<{ key: string; session: object } | null>(null);
   useLayoutEffect(() => {
     liveScope.current = focused && scopeKey ? { key: scopeKey, session: sessionScope } : null;
@@ -93,6 +94,8 @@ function NewProperty() {
       liveScope.current = null;
       checkRequest.current?.abort();
       checkRequest.current = null;
+      estimateRequest.current?.abort();
+      estimateRequest.current = null;
     };
   }, [focused, scopeKey, sessionScope]);
   const householdDay = useReportingDate(household?.timezone ?? 'UTC');
@@ -117,7 +120,14 @@ function NewProperty() {
   const [gettingEstimate, setGettingEstimate] = useState(false);
   const [monthly, setMonthly] = useState(false);
   const saving = useRef(false);
-  const estimateRun = useRef(0);
+  useLayoutEffect(() => {
+    setGettingEstimate(false);
+  }, [focused, scopeKey, sessionScope]);
+  useLayoutEffect(() => {
+    setEstimate(null);
+    setEstimateError(null);
+    setMonthly(false);
+  }, [scopeKey, sessionScope]);
 
   const invalidAddress = firstInvalidAddressField(address);
   const addressValid = invalidAddress === null;
@@ -128,6 +138,7 @@ function NewProperty() {
   const measurementsValid = bedCount !== null && bathCount !== null && sqft !== null;
   const typedValue = parseManualAccountAmount(normalizeOpeningBalance(value));
   const useEstimate = estimate !== null && value.trim() === '';
+  const waitingForEstimate = gettingEstimate && !value.trim();
   const marketValue = useEstimate ? estimate.priceCents : typedValue;
   const purchaseCents = parseManualAccountAmount(normalizeOpeningBalance(purchasePrice));
   const purchasePriceValid = !purchasePrice.trim() || (purchaseCents !== null && purchaseCents >= 0);
@@ -190,7 +201,7 @@ function NewProperty() {
       .some((input) => input.trim()) || propertyType || estimate || visibility !== 'private'),
     busy: create.isPending, dismiss,
     onEscape: showLookup ? closeLookup : undefined,
-    onSave: !today || showLookup || gettingEstimate || saveBlocked || recoveryUnavailable ? undefined : submit,
+    onSave: !today || showLookup || waitingForEstimate || saveBlocked || recoveryUnavailable ? undefined : submit,
     pendingSave: pending && !completed && checked !== 'saved' ? { title: 'Close this property form?', leaveLabel: 'Close form' } : undefined,
     message: pending && !completed && checked !== 'saved'
       ? 'The property may already have been added. Reopen this form or check Accounts before entering it again.'
@@ -206,11 +217,16 @@ function NewProperty() {
     if (Platform.OS === 'web') requestAnimationFrame(() => lookup.current?.focus());
   }
 
+  function cancelEstimateRequest() {
+    estimateRequest.current?.abort();
+    estimateRequest.current = null;
+    setGettingEstimate(false);
+  }
+
   function invalidateEstimate() {
-    estimateRun.current += 1;
+    cancelEstimateRequest();
     setEstimate(null);
     setEstimateError(null);
-    setGettingEstimate(false);
     setMonthly(false);
   }
 
@@ -230,21 +246,28 @@ function NewProperty() {
   }
 
   async function requestEstimate() {
-    if (!addressValid || !measurementsValid || gettingEstimate || saving.current) return;
-    const revision = ++estimateRun.current;
+    const reviewed = liveScope.current;
+    if (!reviewed || reviewed.session !== sessionScope || reviewed.key !== scopeKey || !addressValid ||
+        !measurementsValid || gettingEstimate || estimateRequest.current || saving.current || busy || saveBlocked) return;
+    const controller = new AbortController();
+    estimateRequest.current = controller;
+    const current = () => estimateRequest.current === controller && liveScope.current === reviewed;
     setGettingEstimate(true);
     setEstimateError(null);
     try {
-      const next = await previewPropertyValue(client, {
+      const next = await withRequestDeadline((signal) => previewPropertyValue(client, {
         address: addressLine, propertyType, bedrooms: bedCount, bathrooms: bathCount, squareFootage: sqft,
-      });
-      if (revision === estimateRun.current) setEstimate(next);
+      }, signal), 'Could not confirm the estimate. You can enter a value manually.', 15_000, controller);
+      if (current()) setEstimate(next);
     } catch (error) {
-      if (revision === estimateRun.current) {
+      if (current()) {
         setEstimateError(error instanceof Error ? error.message : 'Could not get an estimate. Enter a value manually.');
       }
     } finally {
-      if (revision === estimateRun.current) setGettingEstimate(false);
+      if (current()) {
+        estimateRequest.current = null;
+        setGettingEstimate(false);
+      }
     }
   }
 
@@ -305,7 +328,8 @@ function NewProperty() {
   }
 
   function submit(withoutRecovery = false) {
-    if (saving.current || busy || gettingEstimate || !focused || !household || !today || saveBlocked || !scope ||
+    if (saving.current || busy || !focused || !household || !today || saveBlocked || !scope ||
+        ((gettingEstimate || estimateRequest.current) && !value.trim()) ||
         (withoutRecovery ? !recoveryUnavailable : recoveryUnavailable)) return;
     if (visibility === 'family' && !audience.expectedReaders) return;
     setAttempted(true);
@@ -322,6 +346,7 @@ function NewProperty() {
       return;
     }
     setConnectionError('');
+    cancelEstimateRequest();
     saving.current = true;
     saveFocus.request();
     Keyboard.dismiss();
@@ -432,10 +457,11 @@ function NewProperty() {
                 placeholder={estimate ? 'Leave blank to use the estimate' : '0.00'}
                 error={attempted && (marketValue === null || marketValue <= 0) ? 'Enter a positive amount in USD with up to two decimal places.' : undefined} />
               <Text className="text-sm leading-5 text-ink-600 dark:text-ink-400">
-                An estimate sends the address and any entered property details to RentCast.
+                Enter your own value for free. An optional estimate sends this address and any property measurements to RentCast.
               </Text>
               <Button label="Send address to RentCast" variant="secondary" onPress={() => void requestEstimate()}
-                disabled={!addressValid || !measurementsValid || busy} loading={gettingEstimate} />
+                disabled={!addressValid || !measurementsValid || busy || saveBlocked || !focused} loading={gettingEstimate} />
+              {gettingEstimate ? <Button label="Cancel estimate request" variant="ghost" onPress={cancelEstimateRequest} /> : null}
               {estimateError ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" className="text-sm text-red-700 dark:text-red-300">{estimateError}</Text> : null}
               {estimate ? (
                 <View className="gap-2 rounded-xl bg-mint-50 p-3 dark:bg-mint-950/50">
@@ -503,11 +529,11 @@ function NewProperty() {
                 : 'Property recovery storage is unavailable. Check Accounts before adding a property again if confirmation is interrupted.'} />
               <Button label="Retry recovery storage" variant="secondary" disabled={busy || recovery.isFetching} onPress={() => void reloadRecovery()} />
               {recoveryUnavailable && !earlierAttempt ? (
-                <Button label="Add property without recovery" variant="secondary" onPress={() => submit(true)} disabled={saveBlocked || busy || !today || gettingEstimate} />
+                <Button label="Add property without recovery" variant="secondary" onPress={() => submit(true)} disabled={saveBlocked || busy || !today || waitingForEstimate} />
               ) : null}
             </View> : null}
             {attempted && !canSave ? <Text accessibilityRole="alert" className="text-sm text-red-700 dark:text-red-300">Review the property details and value before saving.</Text> : null}
-            <Button label="Add property" onPress={() => submit()} loading={busy} disabled={saveBlocked || recoveryUnavailable || !today || gettingEstimate ||
+            <Button label="Add property" onPress={() => submit()} loading={busy} disabled={saveBlocked || recoveryUnavailable || !today || waitingForEstimate ||
               (visibility === 'family' && !audience.expectedReaders)} />
           </View>
         </View>

@@ -4,6 +4,7 @@ const costRelease = '20261227070000';
 const costMigration = `${costRelease}_limit_paid_plaid_balances.sql`;
 const costApplied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${costRelease}')`;
 const costSchema = 'mintea_plaid_balance';
+export const propertyEstimateRelease = '20261227100000';
 const itemScope = [['p_item_id', 'uuid'], ['p_household_id', 'uuid']];
 const itemArgs = [...itemScope, ['p_started_at', 'timestamptz']];
 const realtimeArg = ['p_realtime', 'boolean'];
@@ -145,7 +146,51 @@ export function plaidBalanceCostGuard(migrationDigest) {
   ${costApplied}
   and split_part(public.mintea_release_version(), '@', 1) >= '${costRelease}'
   and ${verifyFunctions(productionFunctions, migrationDigest)}
+  and ${monthlyUsageGuard(costSchema)}`;
+}
+
+export function propertyEstimateGuard(migrationDigest) {
+  const functions = [
+    ['claim_rentcast_estimate', propertyEstimateRelease + '_limit_property_estimates.sql', [
+      ['p_owner_id', 'uuid'], ['p_household_id', 'uuid'], ['p_session_id', 'uuid'], ['p_aal', 'text'],
+      ['p_mode', 'text'], ['p_account_id', 'uuid'], ['p_expected_updated_at', 'timestamptz'],
+    ], [['status', 'text'], ['expires_at', 'timestamptz']]],
+  ];
+  return `
+  exists (select 1 from supabase_migrations.schema_migrations where version = '${propertyEstimateRelease}')
+  and split_part(public.mintea_release_version(), '@', 1) >= '${propertyEstimateRelease}'
+  and ${verifyFunctions(functions, migrationDigest)}
+  and ${monthlyUsageGuard('mintea_property_estimates')}
   and exists (
+    select 1 from pg_catalog.pg_class requests
+    join pg_catalog.pg_attribute account on account.attrelid = requests.oid and account.attname = 'account_id'
+    join pg_catalog.pg_attribute expiry on expiry.attrelid = requests.oid and expiry.attname = 'expires_at'
+    where requests.oid = to_regclass('mintea_property_estimates.active_property_requests')
+      and requests.relkind = 'r' and requests.relpersistence = 'p' and requests.relrowsecurity and not requests.relforcerowsecurity
+      and account.atttypid = 'uuid'::regtype and account.attnotnull and not account.attisdropped
+      and expiry.atttypid = 'timestamptz'::regtype and expiry.attnotnull and not expiry.attisdropped
+      and expiry.attgenerated = ''
+      and exists (select 1 from pg_catalog.pg_constraint key where key.conrelid = requests.oid and key.convalidated
+        and key.contype = 'p' and not key.condeferrable and key.conkey = array[account.attnum])
+      and exists (select 1 from pg_catalog.pg_constraint reference
+        join pg_catalog.pg_attribute target on target.attrelid = reference.confrelid and target.attname = 'id'
+        where reference.conrelid = requests.oid and reference.convalidated and reference.contype = 'f'
+          and reference.confrelid = 'public.accounts'::regclass and reference.confdeltype = 'c'
+          and reference.conkey = array[account.attnum] and reference.confkey = array[target.attnum])
+      and not exists (select 1 from pg_catalog.pg_policy policy where policy.polrelid = requests.oid)
+      and not exists (select 1 from pg_catalog.pg_trigger trigger where trigger.tgrelid = requests.oid and not trigger.tgisinternal)
+      and not exists (
+        select 1 from (values ('anon'), ('authenticated'), ('service_role')) api(role)
+        where has_table_privilege(api.role, requests.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')
+          or has_any_column_privilege(api.role, requests.oid, 'SELECT, INSERT, UPDATE, REFERENCES')
+      )
+  )`;
+}
+
+// Provider counters stay separate. Verify their common catalog shape without
+// reading any household data, policy settings, or current usage.
+function monthlyUsageGuard(costSchema) {
+  return `exists (
     select 1 from pg_catalog.pg_namespace private_schema
     where private_schema.nspname = '${costSchema}'
       and not exists (

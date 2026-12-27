@@ -102,6 +102,9 @@ const plaidPilotRelease = '20261227080000';
 const plaidPilotMigration = 'supabase/migrations/20261227080000_limit_live_plaid_connections.sql';
 const manualRuleRelease = '20261227090000';
 const manualRuleMigration = 'supabase/migrations/20261227090000_manual_account_rules.sql';
+const propertyEstimateRelease = '20261227100000';
+const propertyEstimateMigration = 'supabase/migrations/20261227100000_limit_property_estimates.sql';
+const propertyEstimateRpc = 'public.claim_rentcast_estimate(uuid,uuid,uuid,text,text,uuid,timestamptz)';
 const manualRuleRpc = 'public.create_manual_account_rule(uuid,timestamptz,uuid,text,uuid,uuid,uuid,boolean)';
 const beginPlaidExchangeRpc = 'public.begin_plaid_exchange(uuid,uuid,text,text,uuid,text)';
 const claimPlaidPilotLinkRpc = 'public.claim_plaid_pilot_link(uuid,uuid,uuid,text)';
@@ -305,7 +308,7 @@ test('the release check verifies the production Plaid balance limits without rea
     await db.query('insert into supabase_migrations.schema_migrations select unnest($1::text[])', [canonicalVersions]);
     const read = async () => (await rows(db, releasedSchemaSql))[0];
     const clean = await read();
-    assert.equal(clean.contract, manualRuleRelease);
+    assert.equal(clean.contract, release);
     assert.equal(clean.balance_coverage_guard, true);
     assert.equal(clean.plaid_balance_cost_guard, true);
 
@@ -358,7 +361,7 @@ test('the release check verifies the production Plaid connection pilot without r
     await db.query('insert into supabase_migrations.schema_migrations select unnest($1::text[])', [canonicalVersions]);
     const read = async () => (await rows(db, releasedSchemaSql))[0];
     const clean = await read();
-    assert.equal(clean.contract, manualRuleRelease);
+    assert.equal(clean.contract, release);
     assert.equal(clean.plaid_exchange_guard, true);
     assert.equal(clean.plaid_pilot_guard, true);
     assert.deepEqual(await rows(db, ledgerReadySql), [{ ready: 1 }]);
@@ -416,7 +419,7 @@ test('the release check verifies private rule scope, authoring, capture and all 
     await db.query('insert into supabase_migrations.schema_migrations select unnest($1::text[])', [canonicalVersions]);
     const read = async () => (await rows(db, releasedSchemaSql))[0];
     const clean = await read();
-    assert.equal(clean.contract, manualRuleRelease);
+    assert.equal(clean.contract, release);
     assert.equal(clean.manual_account_rule_guard, true);
     assert.deepEqual(await rows(db, ledgerReadySql), [{ ready: 1 }]);
 
@@ -481,6 +484,54 @@ test('the release check verifies private rule scope, authoring, capture and all 
     }
   }));
 
+test('the release check verifies the private property estimate budget without reading its settings or usage', () =>
+  scenario(async (db) => {
+    await db.exec('create schema supabase_migrations; create table supabase_migrations.schema_migrations (version text primary key)');
+    await db.query('insert into supabase_migrations.schema_migrations select unnest($1::text[])', [canonicalVersions]);
+    const read = async () => (await rows(db, releasedSchemaSql))[0];
+    const clean = await read();
+    assert.equal(clean.contract, release);
+    assert.equal(clean.property_estimate_guard, true);
+    await db.exec(`update mintea_property_estimates.policy set enabled = true, household_monthly_limit = 2, service_monthly_limit = 3;
+      insert into mintea_property_estimates.service_usage values ('2026-12-01', 1)`);
+    assert.deepEqual(await read(), clean);
+    for (const drift of [
+      `delete from supabase_migrations.schema_migrations where version = '${propertyEstimateRelease}'`,
+      `update mintea_deploy.backend set contract = '${manualRuleRelease}'`,
+      `alter function ${propertyEstimateRpc} security invoker`,
+      `alter function ${propertyEstimateRpc} reset search_path`,
+      `grant execute on function ${propertyEstimateRpc} to anon`,
+      `grant execute on function ${propertyEstimateRpc} to authenticated`,
+      `revoke execute on function ${propertyEstimateRpc} from service_role`,
+      `grant execute on function ${propertyEstimateRpc} to service_role with grant option`,
+      `do $drift$ begin
+        execute replace(pg_get_functiondef('${propertyEstimateRpc}'::regprocedure),
+          'requests >= limits.household_monthly_limit', 'requests > limits.household_monthly_limit');
+      end; $drift$`,
+      'grant usage on schema mintea_property_estimates to service_role',
+      'grant select on mintea_property_estimates.household_usage to authenticated',
+      'grant update (enabled) on mintea_property_estimates.policy to authenticated',
+      'alter table mintea_property_estimates.policy alter column enabled set default true',
+      'alter table mintea_property_estimates.service_usage disable row level security',
+      'alter table mintea_property_estimates.service_usage drop constraint service_usage_requests_check',
+      'alter table mintea_property_estimates.household_usage drop constraint household_usage_pkey',
+      'create policy extra on mintea_property_estimates.policy for select using (true)',
+      'alter table mintea_property_estimates.active_property_requests disable row level security',
+      'alter table mintea_property_estimates.active_property_requests drop constraint active_property_requests_account_id_fkey',
+      'alter table mintea_property_estimates.active_property_requests alter column expires_at drop not null',
+      'grant update (expires_at) on mintea_property_estimates.active_property_requests to service_role',
+    ]) {
+      await db.exec('begin');
+      try {
+        await db.exec(drift);
+        assert.equal((await read()).property_estimate_guard, false, drift);
+        assert.deepEqual(await rows(db, ledgerReadySql), [], drift);
+      } finally {
+        await db.exec('rollback');
+      }
+    }
+  }));
+
 test('each deployed Edge entry point has exactly one release probe', () => {
   const directory = 'supabase/functions';
   const functions = readdirSync(directory).filter((name) => existsSync(join(directory, name, 'index.ts')));
@@ -491,7 +542,7 @@ test('each deployed Edge entry point has exactly one release probe', () => {
 });
 
 test('web promotion verifies the exact schema and all client endpoints without sending a user session', async () => {
-  assert.equal(release, manualRuleRelease);
+  assert.equal(release, propertyEstimateRelease);
   const observed = [];
   const request = async (url, options) => {
     assert.equal(options.redirect, 'error');
@@ -542,7 +593,7 @@ test('web promotion verifies the exact schema and all client endpoints without s
     chargeReadRelease + '@' + revision, savingsAttentionRelease + '@' + revision, publicationRelease + '@' + revision,
     simplefinPostingRelease + '@' + revision, simplefinReceiptRelease + '@' + revision,
     simplefinRecheckRelease + '@' + revision, simplefinOverlapRelease + '@' + revision, simplefinStopRelease + '@' + revision,
-    balanceCostRelease + '@' + revision, plaidPilotRelease + '@' + revision, release, release + '@' + 'a'.repeat(40)]) {
+    balanceCostRelease + '@' + revision, plaidPilotRelease + '@' + revision, manualRuleRelease + '@' + revision, release, release + '@' + 'a'.repeat(40)]) {
     // A migration marker with no verified worker revision must not promote.
     assert.equal(await ready(env, async () => Response.json(prior)), false);
   }
@@ -621,7 +672,7 @@ test('maintenance handles CORS without acknowledging an unprocessed webhook', as
 
 function harness({ populated = true, upgraded = false, fenced = upgraded, published = upgraded, fail, compatible = true,
   hook = true, postgres17 = true, activityCollation = true, agentEnvelope = false, recoveryRevision = revision,
-  mainMovesAfter, through, runAttempt = '1' } = {}) {
+  mainMovesAfter, through, runAttempt = '1', pauseNames = published ? bankCutoverFunctions : legacyFunctions } = {}) {
   const order = [];
   const temps = [];
   const queryFiles = [];
@@ -715,14 +766,16 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
         savingsAttentionRelease, publicationRelease, simplefinPostingRelease, simplefinReceiptRelease, simplefinRecheckRelease,
         simplefinLedgerLockRelease, versionedUndoRelease, scheduleReviewRelease, plannedOutcomeRelease, rateRelease, suggestionRelease,
         suggestionLockRelease, simplefinOverlapRelease, finalReturnCheckRelease, pendingFactsRelease, legacySavingsReturnRelease,
-        simplefinReviewBindingRelease, creditSandboxRelease, simplefinStopRelease, balanceCostRelease, plaidPilotRelease, manualRuleRelease]) {
+        simplefinReviewBindingRelease, creditSandboxRelease, simplefinStopRelease, balanceCostRelease, plaidPilotRelease, manualRuleRelease,
+        propertyEstimateRelease]) {
         assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${marker}'`));
       }
       assert.ok(args.at(-1).includes('bill_concierge.revise_provider_scope()'));
-      return stdout([{ contract: fail === 'incomplete' ? '20261221047000' : fail === 'previous-contract' ? plaidPilotRelease : release,
+      return stdout([{ contract: fail === 'incomplete' ? '20261221047000' : fail === 'previous-contract' ? manualRuleRelease : release,
         released: fail !== 'held', bill_guard: fail !== 'missing-bill-guard', deletion_guard: fail !== 'missing-deletion-guard',
         deletion_recovery_guard: fail !== 'missing-deletion-recovery-guard',
         capture_guard: fail !== 'missing-capture-guard',
+        property_estimate_guard: fail === 'missing-property-estimate-result' ? undefined : fail !== 'missing-property-estimate-guard',
         manual_account_rule_guard: fail === 'missing-manual-rule-result' ? undefined : fail !== 'missing-manual-rule-guard',
         csv_guard: fail === 'missing-csv-result' ? undefined : fail !== 'missing-csv-guard',
         savings_guard: fail === 'missing-savings-result' ? undefined : fail !== 'missing-savings-guard',
@@ -769,12 +822,11 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
       const base = join(temp, 'supabase');
       assert.deepEqual(readFileSync(join(base, 'config.toml')), readFileSync('supabase/config.toml'));
       assert.equal(existsSync(join(base, '.env.local')), false);
-      if (args.includes('plaid-exchange')) {
-        command = published ? 'pause-banks' : 'pause';
-        const names = published ? bankCutoverFunctions : legacyFunctions;
-        assert.deepEqual(readdirSync(join(base, 'functions')).sort(), [...names].sort());
-        assert.deepEqual(args.slice(-names.length), names);
-        for (const worker of names) {
+      if (args.at(-1) !== temp) {
+        command = published ? 'pause-cutover' : 'pause';
+        assert.deepEqual(readdirSync(join(base, 'functions')).sort(), [...pauseNames].sort());
+        assert.deepEqual(args.slice(-pauseNames.length), pauseNames);
+        for (const worker of pauseNames) {
           const content = readFileSync(join(base, 'functions', worker, 'index.ts'), 'utf8');
           assert.ok(content.includes(maintenanceVersion));
           assert.match(content, /status: 503/);
@@ -813,7 +865,7 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
   const check = async (names, expected) => {
     const paused = expected === maintenanceVersion;
     if (!paused) assert.equal(expected, version);
-    assert.deepEqual(names, !paused ? clientFunctions : published ? bankCutoverFunctions : legacyFunctions);
+    assert.deepEqual(names, paused ? pauseNames : clientFunctions);
     order.push(paused ? 'verify-pause' : 'verify-release');
     return !(fail === 'drain' && order.includes(420000)) && (paused || fail !== 'verify-release');
   };
@@ -945,13 +997,13 @@ test('a stale main checkout stops before maintenance, after the drain or before 
   }
   const exchange = harness({ upgraded: true, fenced: false, mainMovesAfter: 420000 });
   await assert.rejects(exchange.run(), /no longer the current main revision/);
-  assert.deepEqual(exchange.order, [...preflight, 'check-publication', 'invalidate-revision', 'pause-banks', ...drain.slice(1)]);
+  assert.deepEqual(exchange.order, [...preflight, 'check-publication', 'invalidate-revision', 'pause-cutover', ...drain.slice(1)]);
   assert.equal(exchange.clean(), true);
 });
 
 test('a populated upgrade from the old exchange protocol drains bank writers once and resumes safely', async () => {
   assert.deepEqual(bankCutoverFunctions, ['plaid-link-token', 'plaid-exchange', 'plaid-remove', 'delete-account']);
-  const cutover = ['link', 'dry-run', 'check-publication', 'invalidate-revision', 'pause-banks', 'verify-pause', 420000, 'verify-pause'];
+  const cutover = ['link', 'dry-run', 'check-publication', 'invalidate-revision', 'pause-cutover', 'verify-pause', 420000, 'verify-pause'];
   const publish = ['db push', 'verify-schema', 'functions deploy', 'verify-release', 'confirm-revision'];
   for (const agentEnvelope of [false, true]) {
     const first = harness({ upgraded: true, fenced: false, agentEnvelope });
@@ -959,7 +1011,7 @@ test('a populated upgrade from the old exchange protocol drains bank writers onc
     assert.deepEqual(first.order, [...cutover, ...publish]);
     assert.equal(first.clean(), true);
   }
-  for (const fail of ['invalidate-revision', 'pause-banks', 'drain', 'db push', 'missing-fence']) {
+  for (const fail of ['invalidate-revision', 'pause-cutover', 'drain', 'db push', 'missing-fence']) {
     const attempt = harness({ upgraded: true, fenced: false, fail });
     await assert.rejects(attempt.run());
     assert.equal(attempt.order.includes('functions deploy'), false);
@@ -975,6 +1027,25 @@ test('a populated upgrade from the old exchange protocol drains bank writers onc
   const retry = harness({ upgraded: true, fenced: true });
   await retry.run();
   assert.deepEqual(retry.order, ['link', 'dry-run', 'check-publication', 'invalidate-revision', ...publish]);
+});
+
+test('the initial property budget rollout drains the legacy property worker before migrations', async () => {
+  for (const config of [
+    { through: manualRuleRelease, pauseNames: ['property-value'] },
+    { through: camtRelease, fenced: false, pauseNames: [...bankCutoverFunctions, 'property-value'] },
+  ]) {
+    const options = { upgraded: true, ...config };
+    const cutover = ['link', 'dry-run', 'check-publication', 'invalidate-revision', 'pause-cutover',
+      'verify-pause', 420000, 'verify-pause'];
+    const attempt = harness(options);
+    assert.equal(await attempt.run(), true);
+    assert.deepEqual(attempt.order, [...cutover, 'db push', 'verify-schema', 'functions deploy', 'verify-release', 'confirm-revision']);
+
+    const changedWorker = harness({ ...options, fail: 'drain' });
+    await assert.rejects(changedWorker.run(), /changed during the drain/);
+    assert.deepEqual(changedWorker.order, cutover);
+    assert.equal(changedWorker.clean(), true);
+  }
 });
 
 test('database version and collation are required before any deployment writes', async () => {
@@ -1125,6 +1196,11 @@ test('failures and unclear remote state stop before the next deployment step', a
     await assert.rejects(interrupted.run(), /Could not verify the Plaid balance coverage migration and observation receipts/);
     assert.deepEqual(interrupted.order, ['link', 'dry-run', 'check-publication', 'invalidate-revision', 'db push', 'verify-schema']);
   }
+  for (const fail of ['missing-property-estimate-guard', 'missing-property-estimate-result']) {
+    const interrupted = harness({ upgraded: true, fail });
+    await assert.rejects(interrupted.run(), /Could not verify the property estimate limits and private usage records/);
+    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'check-publication', 'invalidate-revision', 'db push', 'verify-schema']);
+  }
   for (const fail of ['missing-manual-rule-guard', 'missing-manual-rule-result']) {
     const interrupted = harness({ upgraded: true, fail });
     await assert.rejects(interrupted.run(), /Could not verify private manual account rules, permissions and capture/);
@@ -1266,7 +1342,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         // New RPCs keep the prior contract until their release step confirms
         // the complete set and required permissions.
-        const expected = step >= plaidPilotRelease ? plaidPilotRelease
+        const expected = step >= manualRuleRelease ? manualRuleRelease
+          : step >= plaidPilotRelease ? plaidPilotRelease
           : step >= balanceCostRelease ? balanceCostRelease
           : step >= simplefinStopRelease ? simplefinStopRelease
           : step >= creditSandboxRelease ? creditSandboxRelease
@@ -1358,7 +1435,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           assert.deepEqual(await rows(db, releasedSchemaSql), [{
             contract: `${step}@${revision}`, released: true, bill_guard: true, deletion_guard: true, deletion_recovery_guard: false, capture_guard: true,
             savings_guard: true, savings_plan_guard: false, savings_goal_scope_guard: false,
-            csv_guard: false, manual_account_rule_guard: false, transaction_edit_guard: false, private_goal_correction_guard: false,
+            csv_guard: false, manual_account_rule_guard: false, property_estimate_guard: false, transaction_edit_guard: false, private_goal_correction_guard: false,
             private_bill_payment_guard: false, chronological_activity_guard: false, activity_search_guard: false, private_bridge_guard: false, simplefin_posting_guard: false, credit_review_guard: false, statement_import_guard: false, final_bill_charge_guard: false, plaid_exchange_guard: false, plaid_pilot_guard: false,
             balance_history_export_guard: false, balance_coverage_guard: false, plaid_balance_cost_guard: false, transaction_move_check_guard: false, service_consent_guard: false, subscription_rate_review_guard: false, receipt_upload_guard: false, savings_recovery_queue_guard: false, savings_return_check_guard: false, savings_attention_guard: false, plaid_merge_environment_guard: false,
           }]);
@@ -1378,7 +1455,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           assert.deepEqual(await rows(db, releasedSchemaSql), [{
             contract: `${step}@${revision}`, released: true, bill_guard: true, deletion_guard: true, deletion_recovery_guard: false, capture_guard: true,
             savings_guard: true, savings_plan_guard: false, savings_goal_scope_guard: false,
-            csv_guard: false, manual_account_rule_guard: false, transaction_edit_guard: false, private_goal_correction_guard: false,
+            csv_guard: false, manual_account_rule_guard: false, property_estimate_guard: false, transaction_edit_guard: false, private_goal_correction_guard: false,
             private_bill_payment_guard: false, chronological_activity_guard: false, activity_search_guard: false, private_bridge_guard: false, simplefin_posting_guard: false, credit_review_guard: false, statement_import_guard: false, final_bill_charge_guard: false, plaid_exchange_guard: false, plaid_pilot_guard: false,
             balance_history_export_guard: false, balance_coverage_guard: false, plaid_balance_cost_guard: false, transaction_move_check_guard: false, service_consent_guard: false, subscription_rate_review_guard: false, receipt_upload_guard: false, savings_recovery_queue_guard: false, savings_return_check_guard: false, savings_attention_guard: false, plaid_merge_environment_guard: false,
           }]);
@@ -1397,7 +1474,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           assert.deepEqual(await rows(db, releasedSchemaSql), [{
             contract: `${step}@${revision}`, released: true, bill_guard: true, deletion_guard: true, deletion_recovery_guard: false, capture_guard: true,
             savings_guard: true, savings_plan_guard: false, savings_goal_scope_guard: false,
-            csv_guard: false, manual_account_rule_guard: false, transaction_edit_guard: false, private_goal_correction_guard: false,
+            csv_guard: false, manual_account_rule_guard: false, property_estimate_guard: false, transaction_edit_guard: false, private_goal_correction_guard: false,
             private_bill_payment_guard: false, chronological_activity_guard: false, activity_search_guard: false, private_bridge_guard: false, simplefin_posting_guard: false, credit_review_guard: false, statement_import_guard: false, final_bill_charge_guard: false, plaid_exchange_guard: false, plaid_pilot_guard: false,
             balance_history_export_guard: false, balance_coverage_guard: false, plaid_balance_cost_guard: false, transaction_move_check_guard: false, service_consent_guard: false, subscription_rate_review_guard: false, receipt_upload_guard: false, savings_recovery_queue_guard: false, savings_return_check_guard: false, savings_attention_guard: false, plaid_merge_environment_guard: false,
           }]);
@@ -1458,6 +1535,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           [simplefinStopRelease, balanceCostMigration, creditSandboxRelease],
           [balanceCostRelease, plaidPilotMigration, simplefinStopRelease],
           [plaidPilotRelease, manualRuleMigration, balanceCostRelease],
+          [manualRuleRelease, propertyEstimateMigration, plaidPilotRelease],
         ];
         const upgrade = upgrades.find(([current]) => current === step);
         if (upgrade) {
@@ -1469,7 +1547,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           assert.equal(previous.balance_coverage_guard, true);
           assert.equal(previous.plaid_balance_cost_guard, step >= balanceCostRelease);
           assert.equal(previous.plaid_pilot_guard, step >= plaidPilotRelease);
-          assert.equal(previous.manual_account_rule_guard, false);
+          assert.equal(previous.manual_account_rule_guard, step >= manualRuleRelease);
+          assert.equal(previous.property_estimate_guard, false);
           if (step === balanceCostRelease) assert.equal(previous.plaid_exchange_guard, true);
           assert.equal(previous.transaction_move_check_guard, step >= versionedMovePatch);
           assert.equal(previous.statement_import_guard, step >= depositoryCreditEvidenceRelease);
@@ -1663,7 +1742,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           assert.deepEqual(await rows(db, releasedSchemaSql), [{
             contract: `${step}@${revision}`, released: true, bill_guard: true, deletion_guard: true, deletion_recovery_guard: false, capture_guard: true,
             savings_guard: true, savings_plan_guard: false, savings_goal_scope_guard: false,
-            csv_guard: false, manual_account_rule_guard: false, transaction_edit_guard: false, private_goal_correction_guard: false,
+            csv_guard: false, manual_account_rule_guard: false, property_estimate_guard: false, transaction_edit_guard: false, private_goal_correction_guard: false,
             private_bill_payment_guard: false, chronological_activity_guard: false, activity_search_guard: false, private_bridge_guard: false, simplefin_posting_guard: false, credit_review_guard: false, statement_import_guard: false, final_bill_charge_guard: false, plaid_exchange_guard: false, plaid_pilot_guard: false,
             balance_history_export_guard: false, balance_coverage_guard: false, plaid_balance_cost_guard: false, transaction_move_check_guard: false, service_consent_guard: false, subscription_rate_review_guard: false, receipt_upload_guard: false, savings_recovery_queue_guard: false, savings_return_check_guard: false, savings_attention_guard: false, plaid_merge_environment_guard: false,
           }]);
@@ -1756,7 +1835,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
       subscription_rate_review_guard: true,
       contract: release, released: true, bill_guard: true, deletion_guard: true, deletion_recovery_guard: true, capture_guard: true,
       savings_guard: true, savings_plan_guard: true, savings_goal_scope_guard: true,
-      csv_guard: true, manual_account_rule_guard: true, transaction_edit_guard: true, private_goal_correction_guard: true,
+      csv_guard: true, manual_account_rule_guard: true, property_estimate_guard: true, transaction_edit_guard: true, private_goal_correction_guard: true,
       private_bill_payment_guard: true, chronological_activity_guard: true, activity_search_guard: true, private_bridge_guard: true, simplefin_posting_guard: true, credit_review_guard: true, statement_import_guard: true, final_bill_charge_guard: true, plaid_exchange_guard: true, plaid_pilot_guard: true,
       balance_history_export_guard: true, balance_coverage_guard: true, plaid_balance_cost_guard: true, transaction_move_check_guard: true, service_consent_guard: true, receipt_upload_guard: true, savings_recovery_queue_guard: true, savings_return_check_guard: true, savings_attention_guard: true, plaid_merge_environment_guard: true,
     };

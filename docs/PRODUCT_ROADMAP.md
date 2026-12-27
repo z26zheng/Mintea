@@ -23,7 +23,7 @@ Show the next available date before someone gives up a slot. Review a
 fourth billed login as a separate cost scenario. The [calculator](roadmap/P14-pricing.md#what-the-numbers-mean)
 finds affordable bank rates and annual prices at a 20% expected margin
 and a 5% margin under heavy use. Confirm the paid connection limits and
-the cost of [receipts](RECEIPT_CAPACITY.md), property estimates
+the cost of [receipts](RECEIPT_CAPACITY.md), [property estimates](PROPERTY_ESTIMATE_COSTS.md)
 and hosting before rollout. Verify that [free rules](roadmap/P1-smart-transactions.md#free-rules-for-manual-accounts)
 work without a bank login.
 
@@ -589,7 +589,7 @@ before importing again.
 The [Teller rehearsal](roadmap/P8-connectivity.md) now separates preview,
 confirmation and read-only recovery. It uses fictional responses.
 
-The release contains 290 migrations plus three earlier records on a Family
+The release contains 291 migrations plus three earlier records on a Family
 preview installation. In an earlier rehearsal, a local database restored an encrypted
 22-record Family fixture and upgraded it to 272 records. The local checks
 passed 35 ledger and six account-deletion scenarios. Both preview and

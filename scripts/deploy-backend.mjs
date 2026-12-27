@@ -9,7 +9,7 @@ import { basename, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import project from './production-supabase.json' with { type: 'json' };
-import { balanceCoverageGuard, plaidBalanceCostGuard } from './release/balance-coverage.mjs';
+import { balanceCoverageGuard, plaidBalanceCostGuard, propertyEstimateGuard, propertyEstimateRelease } from './release/balance-coverage.mjs';
 import { categorySuggestionGuard } from './release/category-suggestion.mjs';
 import { manualRuleGuard, manualRulesApplied, withManualRules } from './release/manual-account-rules.mjs';
 import { checkMigrationHistory, pushMigrations } from './release/migration-history.mjs';
@@ -1683,6 +1683,7 @@ export const releasedSchemaSql = `
     ) as balance_history_export_guard,
     (${balanceCoverageGuard(migrationDigest)}) as balance_coverage_guard,
     (${plaidBalanceCostGuard(migrationDigest)}) as plaid_balance_cost_guard,
+    (${propertyEstimateGuard(migrationDigest)}) as property_estimate_guard,
     (${transactionMoveGuard(migrationDigest)}) as transaction_move_check_guard,
     exists (select 1 from supabase_migrations.schema_migrations where version = '20261226011000')
     and not exists (
@@ -1898,13 +1899,18 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
     invalidateRevision(run);
   }
   const exchange = state.upgraded && !state.exchange_fenced;
-  if (drainLegacy || exchange) {
+  // Old property workers can dispatch without claiming a budget unit.
+  const propertyEstimates = state.populated && state.plan.latest < propertyEstimateRelease;
+  const pausedWorkers = drainLegacy ? legacyFunctions : [
+    ...(exchange ? bankCutoverFunctions : []),
+    ...(propertyEstimates ? ['property-value'] : []),
+  ];
+  if (pausedWorkers.length > 0) {
     await checkMain();
-    const names = drainLegacy ? legacyFunctions : bankCutoverFunctions;
     console.log(drainLegacy ? 'Pausing all legacy Edge handlers before an unpublished account rollout.'
-      : 'Pausing bank connection and removal handlers before replacing the authorization protocol.');
-    deployWorkers(run, deploy, null, names);
-    const paused = () => check(names, maintenanceRelease);
+      : `Pausing ${pausedWorkers.join(', ')} before applying the cutover migrations.`);
+    deployWorkers(run, deploy, null, pausedWorkers);
+    const paused = () => check(pausedWorkers, maintenanceRelease);
     await waitForRelease(paused, 9, wait);
     console.log('Waiting for old Edge requests to finish.');
     await wait(drainMs);
@@ -1994,6 +2000,9 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
   }
   if (schema[0].plaid_balance_cost_guard !== true) {
     throw new DeploymentError('Could not verify the production Plaid balance limits and private usage records. Keep the current workers in place.');
+  }
+  if (schema[0].property_estimate_guard !== true) {
+    throw new DeploymentError('Could not verify the property estimate limits and private usage records. Keep the current workers in place.');
   }
   if (schema[0].transaction_move_check_guard !== true) {
     throw new DeploymentError('Could not verify the transaction move recovery migrations and RPCs. Keep the current workers in place.');

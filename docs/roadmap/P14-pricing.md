@@ -275,7 +275,7 @@ workers. These controls start disabled. Pilot units count outbound attempts
 and cannot substitute for the provider’s billable Item count. Compare
 [hosting capacity](../STATIC_HOSTING.md#estimate-the-monthly-traffic-budget)
 with expected traffic separately. Check [receipt storage and downloads](../RECEIPT_CAPACITY.md)
-over the full time people may keep attachments. Budget property estimates
+over the full time people may keep attachments. Budget [property estimates](../PROPERTY_ESTIMATE_COSTS.md)
 at their service cap or leave them off. Include these costs once in overhead
 or the appropriate service cost. An exhausted free service can interrupt
 access even with a fully funded cash budget.

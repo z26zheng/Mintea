@@ -15,9 +15,9 @@ its current state. The owner authorizes the [upgrade or retry](#start-the-initia
 after checking recovery. Normal main deployments resume automatically while
 the backend records a published revision.
 Vercel’s Git build can start before GitHub Actions finishes.
-The current candidate requires contract `20261227090000` and the exact build
-revision on the schema and Edge Functions. A clean database has 290 migration
-records. A project with the [Family preview](#family-preview-history) has 293.
+The current candidate requires contract `20261227100000` and the exact build
+revision on the schema and Edge Functions. A clean database has 291 migration
+records. A project with the [Family preview](#family-preview-history) has 294.
 
 Track [each integration's production approval](PRODUCTION_INTEGRATIONS.md)
 separately from the release revision. A deployed worker can be disabled,
@@ -267,7 +267,7 @@ corrupt file and a revoked Storage grant.
 
 The final restore checks the owner's Auth identity link, owner and Family
 visibility, denial for an unrelated reader and the bytes behind the Storage
-metadata. The upgrade to 293 records must preserve the original migration
+metadata. The upgrade to 294 records must preserve the original migration
 versions, names and SQL. Each fixture migration uses one statement array
 entry containing the full SQL file. Use the CLI rehearsal to check its own
 statement splitting. The test discards both clusters, files, archives and
@@ -297,10 +297,13 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    |---|---|
    | Populated installation before migration `20261221047000`, including an interrupted upgrade with a deployment table | Pause all eleven original Edge endpoints, including Plaid sync and the webhook. Apply or restore the legacy write guard after the drain. |
    | Populated installation with no published revision at or after `20261221047000` | Repeat the eleven-worker drain even when the bank authorization fence is present. The compatibility upgrade has already removed the guard. |
-   | Published installation before the authorization fence | Pause `plaid-link-token`, `plaid-exchange`, `plaid-remove` and `delete-account`. Skip applying the legacy write guard. |
-   | Fresh empty installation or published installation with the authorization fence in place | Proceed to the remaining migration and verification steps without a drain. |
+   | Published installation before the authorization fence | Pause `plaid-link-token`, `plaid-exchange`, `plaid-remove` and `delete-account`. |
+   | Published installation before the property estimate budget migration `20261227100000` | Pause `property-value` so every provider request is subject to the new budget after cutover. |
+   | Fresh empty installation or published installation with both migrations already applied | Proceed to the remaining migration and verification steps without a drain. |
 
-   For either drain, wait until every paused endpoint reports maintenance
+   For a published installation that needs both cutovers, pause all five
+   endpoints together. Published installations skip the legacy write guard.
+   For every drain, wait until every paused endpoint reports maintenance
    in every region listed by the installed Supabase SDK. Wait 420 seconds,
    past the [400-second worker lifetime](https://supabase.com/docs/guides/functions/limits),
    and check the same endpoints again before changing the database. A response
@@ -706,7 +709,12 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    Check a lost save reply, a matching manual entry and QFX import, and
    an explicitly chosen CSV category. Recheck owner-only access from both
    old and current rule editors after sharing. Verify the four file writers.
-   Require `20261227090000` and a cleared deployment revision before
+   Apply the [property estimate limits](../supabase/migrations/20261227100000_limit_property_estimates.sql).
+   Keep both [RentCast controls](PROPERTY_ESTIMATE_COSTS.md) disabled. Check
+   simultaneous requests for the final household and service units, a lost
+   response, session expiry under lock, a retry after a provider error and
+   manual editing after exhaustion.
+   Require `20261227100000` and a cleared deployment revision before
    deploying workers. Check the authenticated transaction read, hide
    and Undo operations and the purchase-only APIs for installed clients.
    Confirm that private receipt metadata stays inaccessible. Check that an imported refund and a
@@ -921,7 +929,7 @@ key. Verify hosted Auth, Storage and coverage of writes separately.
    all 17 Edge preflights. The push scheduler and email feedback handler
    return the release header on an empty response without reading credentials,
    processing an event or sending anything. Each result must equal
-   `20261227090000@<full commit SHA>` for the exact build.
+   `20261227100000@<full commit SHA>` for the exact build.
    A bare schema version, a different commit or a maintenance response
    cannot promote a client. The check performs
    no bank operations or household queries. An early Git build can wait
@@ -1862,6 +1870,10 @@ consent. Follow the [delivery checklist](roadmap/P11-notifications.md).
   held receipt. A local Item deletion fences later attachment and leaves
   provider revocation unconfirmed. Unknown outcomes retain their evidence.
   Escrow revocation requires operator review and has no scheduled cleanup.
+- **After the property budget migration**, keep the RentCast worker setting
+  off until the matching worker and schema are verified. A legacy worker can
+  send requests outside the new budget. If the original drain is uncertain,
+  reconcile prior use with the provider before enabling estimates.
 - **After a web promotion attempt**, inspect the deployment assigned to each
   alias in Vercel. Check remote main and the live backend revision, including
   the [backend readiness probe](../scripts/verify-production-readiness.mjs),
