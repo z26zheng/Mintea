@@ -1,132 +1,119 @@
-[Roadmap index](../PRODUCT_ROADMAP.md) · [Billing infrastructure](P12-subscriptions.md) · [Pricing proposal](P14-pricing.md)
+[Roadmap index](../PRODUCT_ROADMAP.md) · [Billing infrastructure](P12-subscriptions.md) · [Connect billing](../CONNECT_BILLING.md) · [Pricing proposal](P14-pricing.md)
 
 # P13 — Subscription experience
 
-**December 27, 2026 decision. Keep purchases off.** The free release has
-no checkout, card collection, trial or paid feature gates. P14 sets the
-free features, proposed Connect terms and evidence required for a paid
-pilot. Keep live bureau reports, staffed cancellation and negotiation,
-and automated money movement outside the offer.
-
-**Current free experience.** Open **Settings → Profile → Mintea Free** to
-see included features, the free import route and third-party costs. Search
-for “Mintea billing” or “Cancel my Mintea subscription” to see the same
-answer. A search for “Cancel a subscription” still goes to bill support.
-When purchases launch, replace the free-only label and answer together
-with the household's verified coverage and source-specific controls.
+**December 27, 2026 decision. Keep purchases off.** Open **Settings → Profile
+→ Household plan** to see Mintea Free, import and manual account links, and
+Connect availability. The free release has no Mintea checkout, trial or
+required card. The settings surface also supports verified household coverage
+and gated checkout. The [paid release criteria](P14-pricing.md#release-criteria)
+apply before the first sale. Live bureau reports, staffed cancellation
+and negotiation, and automated money movement are outside the offer.
 
 ## The state model
 
-Household billing controls purchased bank automation. Separate logins
-and existing account visibility continue to govern access to records.
-The complete free tier remains available in every state.
+Household billing governs purchased bank automation. Separate logins and
+account visibility govern access to records. The Free tools continue in
+every billing state.
 
 | State | What to show |
 |---|---|
-| Free | Direct access to manual balances and activity, reviewed imports, rules, budgets, reporting, bills, goals, family sharing, self-service tools and exports. Explain the status of earlier connections where applicable. |
-| Active | Verified coverage, billing owner, remaining allowances, and the next renewal date and amount. |
-| Cancelling | Paid access through the verified end date, the automatic updates that will end and how to manage renewal with the store. |
-| Past due | The store's recovery action and the end of any verified grace period. Free work continues. |
-| Lapsed or refunded | When purchased updates stopped, date of the last cached balance, and direct access to file import, manual updates and exports. |
-| Checking purchase | An unresolved purchase or store check in progress. Offer verification or restore and keep checkout unavailable while the outcome is unclear. |
+| Free | The $0 plan, manual accounts and activity, reviewed imports, rules, budgets, reporting, bills, goals, family sharing, self-service tools and exports. |
+| Active | Verified household coverage and available balance checks. The payer can see the verified term and date plus the U.S. base plan price before tax. The billing provider confirms the actual next charge. |
+| Cancelling | Access through the verified end date, the automation that will end and instructions for the payer to manage renewal with the originating provider. |
+| Past due | The verified grace end date and the payer's provider recovery action. |
+| Lapsed, refunded or revoked | Purchased updates ended. Saved history, manual updates, imports and exports remain available to eligible readers. |
+| Checking purchase | An unresolved attempt or verification in progress. Offer a status check, eligible Stripe resume or native restore as appropriate. Checkout stays unavailable while the purchase is unresolved. |
 
-## P13.1 — What paid buys, and the paywall
+## P13.1 — The offer
 
-For a future approved pilot, show Free first. One optional Connect
-subscription covers the household. The US proposal is $4.99 monthly or
-$49.99 annually, a $9.89 annual saving against twelve monthly payments.
-Show the full annual charge and renewal date alongside any monthly
-equivalent. Use the store’s local currency, price and applicable tax
-disclosure. Keep the free tier available for evaluation.
+One Connect subscription covers the household. The U.S. candidate is $4.99
+monthly or $49.99 annually before applicable tax. Annual saves $9.89
+against twelve monthly payments. Show the full annual charge alongside the
+monthly equivalent, plus the billing interval and automatic renewal before
+purchase. The provider's checkout confirms the total charge and applicable
+tax. The receipt or billing provider confirms the next charge and timing.
 
-Describe the approved allowance, which may cover two or three bank
-logins. One login can include several accounts. Before a link, show the
-remaining concurrent and billed login allowances and how the new link
-would count. Before disconnection, show the exact provider reset date and
-explain that a billed login still counts until then. Keep disconnect
-available and offer repair when the same login can be retained.
+Connect includes two eligible U.S. bank logins. One login can include
+several accounts. Before linking, show remaining concurrent and billed
+login capacity. Explain at disconnection that a billed login can count
+through the bank provider's window. Keep disconnect accessible and offer
+same-login repair when available.
 
-Show the selected bank, reset date and remaining allowance before a live
-balance check. The [launch bundle](../CONNECT_STRATEGY.md) includes one
-completed check per household per UTC month. Ordinary sync and same-login
-repair use cached balances. An uncertain request may cost a provider attempt.
-Offer a read-only status check before a fresh confirmation. Count a saved
-complete result once. If either the benefit or provider capacity runs out,
-show the last cached balance date and continue ordinary sync. No overages.
+The household gets one completed current balance check for one selected
+bank per UTC calendar month with up to two confirmed provider attempts.
+Ordinary sync and same-login repair use cached balances. An uncertain
+request can use an attempt. Check status before asking the user to confirm
+a fresh attempt. A saved complete result uses the monthly benefit once.
+When either limit is reached, show the last cached balance date and
+continue ordinary sync. There are no overage charges.
+[Launch bundle](../CONNECT_STRATEGY.md)
 
-## P13.2 — Subscribing
+## P13.2 — Subscribing and recovering
 
-After server verification of household eligibility, show one checkout
-path through the selected store. Put the charge, period, auto-renewal and
-cancellation details beside the purchase action. Verify the purchase
-before confirming coverage and showing the benefits to the household.
-For a decline, pending payment, store account mismatch or lost reply,
-give the relevant store or recovery action. Offer purchase verification
-or restore before another attempt.
+Offer the current platform's checkout when the server confirms eligibility
+and the exact offer is available. Web opens Stripe hosted checkout, iOS
+opens the App Store purchase sheet and Android opens Google Play. Show the
+charge, term, auto-renewal, terms and cancellation details before opening
+checkout. Confirm coverage after provider verification. A lost reply or
+pending payment calls for a status check. Resume an eligible Stripe checkout
+or restore a native purchase through the originating store before a new
+purchase attempt.
 
 ## P13.3 — Managing the subscription
 
-Show the billing owner, store, purchased terms, verified status and
-renewal or end date. Link to the appropriate store for payment details,
-plan changes, purchase history, receipts and refunds. Show verified
-timing and terms when the store offers a change. Web shows status and these
-management links. Web checkout and invoicing remain deferred.
+Show verified coverage across web and both apps. The payer sees purchase
+source, term and applicable controls. The other household members see
+coverage and the shared benefit. Start management on the matching platform.
+Web purchases open the Stripe billing portal, and native purchases open
+the originating store's subscription management. Direct the payer to that
+provider for payment details, renewal, receipts and refunds.
 
-## P13.4 — Cancelling, lapsing and returning
+## P13.4 — Cancelling, lapsing and leaving
 
-Make store subscription management easy to reach from billing. Before
-sending the payer there, show the verified end date when known, the
-automation that will end, and the free tools they keep. Present the
-same information to covered members. Preserve paid time or verified
-grace. Give owners a clear account-level path to review provider removal
-and retry it when authorized. Keep statement imports, edits and exports
-working after lapse or refund.
+Show the verified coverage end date when known, the automation that will
+end and the Free tools the household keeps. At lapse or revocation, stop
+purchased bank automation and preserve saved records. Make disconnect,
+recovery and export reachable.
 
-In account deletion review, show any active store subscription, its
-amount and where to manage it. Explain that the store can continue to
-bill after Mintea account deletion. Keep the existing deletion path
-available. Use store restore and reconcile existing coverage before
-offering a deliberate new purchase.
+Before payer departure or account deletion, explain the coverage cutoff and
+how to manage the original purchase. Mintea requests Stripe closure for web
+purchases and verifies the outcome separately. The payer cancels an App
+Store or Google Play subscription with that store. Those subscriptions can
+continue to bill after Mintea account deletion or app uninstall. Allow the
+account and household actions to proceed under the existing ownership and
+bank cleanup checks while billing reconciliation continues.
 
-## P13.5 — Family flows
+## P13.5 — Family and cross-platform continuity
 
-Owners see the billing owner and coverage. Other members see their
-household status and the benefits available to them. Keep purchase
-controls out of already-covered households. Before a payer leaves or a
-merge changes coverage, explain which subscription applies and which
-store actions the payers need to take. Preserve account visibility,
-history and free work for both households.
-
-## P13.6 — Cross-platform continuity
-
-After a verified App Store or Play purchase, show the same coverage on
-web and in both apps for the authorized household. Restore the purchase
-on a new device or after reinstallation through the originating store.
-When store management is needed, name the platform and open the correct
-destination.
+Covered households have a single verified plan. Keep personal billing
+details visible only to the payer and continue sharing records according to
+each account's access settings. Review competing coverage before combining
+households. Keep the payer's original subscription binding. After a move
+to a new device or reinstallation, reconcile the existing purchase and use
+native restore on its originating platform when applicable.
 
 ## Acceptance tests
 
-- On the free web build and signed iOS and Android builds, create a
-  fictional household without a bank login or payment method. Import a
-  statement, record a manual entry, apply a saved rule, share selectively
-  and export. Verify checkout and trial controls are absent.
-- In Apple sandbox and Play internal testing, compare the Mintea offer
-  against the actual store sheet for both periods. Verify localized
-  totals, full annual renewal, billing dates, terms and cancellation
-  links. Interrupt confirmation and restore on another device. Confirm
-  the correct coverage appears on web and a second member sees no
-  purchase prompt.
-- Exhaust the billed login allowance and live request allowance. Check
-  that the screen explains both reset dates, preserves disconnect and
-  repair, displays the last cached balance and offers file import. Repeat
-  after an uncertain reply. Confirm that ordinary sync and same-login
-  repair leave the live request count alone.
-- Cancel with paid time left, let grace or paid coverage end, and repeat
-  with a verified refund. On web and both signed apps, check the displayed
-  dates, store links and access to add, edit, import and export. Exercise
-  deletion review and payer departure and check that the explanation and
-  access match each reader’s role and verified purchase state.
+- On web and the exact signed store builds, create a fictional free
+  household without a bank login or payment method. Import a statement,
+  add a manual entry, apply a rule, share selectively and export. Verify
+  checkout and trial controls are absent when purchases are off.
+- Compare both terms in Household plan with Stripe hosted checkout and the
+  signed Apple and Play purchase sheets in isolated testing. Verify totals,
+  tax, full annual renewal, billing dates, terms and cancellation links.
+  Interrupt checkout and recover on the matching platform. Confirm the
+  household sees verified coverage across platforms and other members see
+  neither private billing details nor a second purchase prompt.
+- Exhaust both allowances. Verify separate reset dates, same-login repair,
+  cached balance fallback, file import and disconnection. Repeat after an
+  uncertain reply.
+- Cancel with paid time left, let verified grace expire, and repeat with a
+  verified refund. Check the dates, provider links and Free tools. Exercise
+  payer departure and deletion. Verify disclosure, access, ongoing native
+  billing and Stripe reconciliation using the intended provider configuration.
 
-Use [P14’s release criteria](P14-pricing.md#release-criteria) before
-enabling a paid pilot or expanding it.
+Record signed-device checkout and lifecycle evidence separately from local
+fictional-provider tests. Apply the [store submission checks](../STORE_SUBMISSION.md#connect-paid-review)
+and [paid release criteria](P14-pricing.md#release-criteria) before enabling
+or expanding Connect.

@@ -75,3 +75,25 @@ review notes and declarations after confirming the release configuration and
 platform payments treatment.
 The release notes field allows up to 500 Unicode characters per language.
 [App access](https://support.google.com/googleplay/android-developer/answer/9859455?hl=en) · [Release notes](https://support.google.com/googleplay/android-developer/answer/9859348?hl=en)
+
+## Connect paid app access
+
+For the Free submission, verify that **Settings → Profile → Household plan**
+shows Mintea Free and no purchase action for the review account. Use the
+App access draft above for the signed-in free experience.
+
+For a later Connect submission, provide secure, dedicated synthetic access
+to the gated Android offer. From **Settings → Profile → Household plan**,
+select a term, compare the price and renewal disclosure with the Google Play
+sheet, then purchase and check verified coverage. Explain pending purchases,
+**Check plan status**, **Restore purchase** and **Manage Connect**. Identify
+a separate expendable account for deletion testing. The payer manages any
+ongoing Google Play billing through Play after account deletion.
+
+Verify the subscription, monthly and annual base plans, U.S. prices and
+territory, the actual signed purchase sheet, terms and subscription
+management. Exercise the Play-signed internal-track install with a license
+test account and isolated test services. Verify App access for the exact
+submission and update Data safety and the Financial features declaration
+for what that track distributes.
+[Connect review gates](../STORE_SUBMISSION.md#connect-paid-review) · [Connect billing](../CONNECT_BILLING.md) · [Google Play payments policy](https://support.google.com/googleplay/android-developer/answer/9858738?hl=en)

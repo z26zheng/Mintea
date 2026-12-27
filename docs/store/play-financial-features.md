@@ -33,6 +33,16 @@ transactions. The user confirms what to import and pays SimpleFIN separately.
 Check the provider's role, payment treatment and distribution scope for that
 candidate. [Store submission](../STORE_SUBMISSION.md#optional-simplefin-bridge)
 
+For a later track that exposes Connect purchases, update **Other** to
+describe optional paid automation for read-only Plaid updates, cached
+balances and a limited current balance check. Google Play collects payment
+for the Android subscription. Keep the purchase of a Mintea plan distinct
+from the declared financial features a subscriber can use. Recheck the
+current category wording, the exact distributed track and its reviewer
+access. The Free listing and declaration describe the currently intended
+release configuration.
+[Connect review gates](../STORE_SUBMISSION.md#connect-paid-review) · [Connect billing](../CONNECT_BILLING.md)
+
 Validate the publisher category and any requested licensing or territory
 answers with the publishing organization. The dedicated Sandbox paths use
 test accounts and data. If a distributed test track exposes one, disclose the

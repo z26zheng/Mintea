@@ -83,3 +83,27 @@ out of this draft. If the exact candidate includes optional paid SimpleFIN
 access, update the review notes after confirming the release configuration and
 platform payments treatment. The first version has no **What's New** field.
 [App completeness, §2.1(a)](https://developer.apple.com/app-store/review/guidelines/#app-completeness)
+
+## Connect paid review
+
+For the Free submission, verify that **Settings → Profile → Household plan**
+shows Mintea Free and no purchase action for the review account. Keep the
+listing and review notes focused on the submitted experience.
+
+For a later Connect submission, add the monthly and annual products and
+their required metadata to the App Review submission. Provide secure
+synthetic reviewer access that reaches the gated iOS offer. From
+**Settings → Profile → Household plan**, select a term, compare the
+displayed price and renewal disclosure with the App Store sheet, then
+purchase and check verified coverage. Include directions for an interrupted
+purchase, **Check plan status**, **Restore purchase** and **Manage Connect**.
+Identify a separate expendable account for deletion testing. The payer
+manages any ongoing App Store billing through Apple after account deletion.
+
+Verify both product IDs, U.S. pricing and availability, the subscription
+group, the signed purchase flow and subscription management. Check the
+privacy policy, terms and applicable EULA in the app and App Store metadata.
+Use Apple sandbox with isolated test services for testing and record which
+backend the signed build uses. Verify App Review access for the exact
+submission separately.
+[Connect review gates](../STORE_SUBMISSION.md#connect-paid-review) · [Connect billing](../CONNECT_BILLING.md) · [Apple in-app purchase rules, §3.1](https://developer.apple.com/app-store/review/guidelines/#payments)
