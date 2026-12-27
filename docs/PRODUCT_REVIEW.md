@@ -21,9 +21,17 @@ earlier hosted installation did not report the candidate revision. Hosted
 Auth reported email confirmation and Google sign-in enabled. Delivery to
 external inboxes and signed native sign-in remain separate tests.
 
+The development candidate at `a1c1c68e` passed 41 ledger checks and seven
+account deletion checks on isolated PostgreSQL 17 and PostgREST. A populated
+Family fixture upgraded from 22 to 290 migration records. During a SimpleFIN
+save, a second database client paused the service and waited for the first
+import to commit. An exact retry returned the existing receipt. An outstanding
+review could no longer save, including after reopening. A new review saved
+the second posting once.
+
 A [fictional transfer rehearsal](AUTOMATED_SAVINGS.md) dropped a successful
 reply and revoked enrollment. The operator recovered the original transfer
-and waited for both legs to settle. The test recorded one provider request,
+and waited for both legs to settle. The test recorded one transfer submission,
 one charge against the savings limit and no change to the household ledger.
 This exercises the local integration. [Provider access and approval](PRODUCTION_INTEGRATIONS.md)
 still need separate evidence.

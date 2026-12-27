@@ -541,7 +541,8 @@ currency warning above a recognizable header requires a fresh export.
 [Statement import](roadmap/P8-connectivity.md#review-a-bank-statement)
 
 **Keep bank imports unique.** A [SimpleFIN review](roadmap/P8-connectivity.md#preview-through-simplefin-bridge)
-can approve new transactions for up to two hours. Private receipts prevent
+can approve new transactions for up to two hours. A [service pause](SIMPLEFIN_ACTIVITY.md)
+expires unsaved reviews. Private receipts prevent
 a second import of a saved posting, including after an edit or deletion.
 If the bank changes the date, amount, currency or displayed description,
 compare the change with Activity before correcting the saved transaction.
