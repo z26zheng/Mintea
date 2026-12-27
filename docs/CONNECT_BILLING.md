@@ -172,7 +172,9 @@ release, reviewers, gates, evidence references and the decision.
    costs among available channels for the shared inputs. Avoid double-counting
    shared deductions.
 4. Allow at least 60 minutes per new checkout and the modeled paid days
-   before the earliest provider cutoff. Reserve a separate
+   before the earliest provider cutoff. Fund at least 368 full days after
+   the latest allowed checkout expiry. The daily review also includes a
+   potential renewal and the operator's lead time. Reserve a separate
    `lateApprovalReserveUsd` **within** verified cash for a full-cohort
    opening invoice with zero earnings. The remainder must cover the
    normal opening and payout delay. Use `approved-private-evidence` only

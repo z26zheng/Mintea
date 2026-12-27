@@ -111,10 +111,11 @@ function commitmentIssues({ scenario, opening, plan, approval, evidence, snapsho
   }
   const salesThrough = utcStamp(plan.salesThrough);
   const effectiveReview = effectiveReviewStamp(approval ?? {}, evidence);
-  const coverage = new Date(salesThrough);
-  coverage.setUTCFullYear(coverage.getUTCFullYear() + 1);
+  // The last eligible lease must end by salesThrough. Allow the longest
+  // verified annual term from that instant, regardless of leap year or DST.
+  const coverageThrough = salesThrough + 368 * dayMs;
   if (!(salesThrough > now.getTime() + checkoutMs && salesThrough <= effectiveReview + 30 * dayMs) ||
-      !(utcStamp(state.coverageThrough) >= coverage.getTime() + checkoutMs) ||
+      !(utcStamp(state.coverageThrough) >= coverageThrough) ||
       state.readyHouseholds < plan.checkoutLimit) {
     issues.push('unfunded_paid_coverage');
   }

@@ -261,8 +261,9 @@ returns boolean language sql set search_path = '' as $$
       and budget.reviewed_checkout_through > clock_timestamp()
       and actual.starts_at <= clock_timestamp() and actual.ends_at > clock_timestamp() and actual.reviewed_carry is null
       and actual.ends_at >= budget.reviewed_checkout_through + budget.reviewed_opening_service_days * interval '24 hours'
-      and billing.funded_through >=
-        ((budget.reviewed_checkout_through at time zone 'UTC') + interval '1 year 1 hour') at time zone 'UTC'
+      -- The latest checkout lease ends by this boundary. Cover even the
+      -- longest accepted annual term in absolute hours across DST changes.
+      and billing.funded_through >= budget.reviewed_checkout_through + 368 * interval '24 hours'
   );
 $$;
 

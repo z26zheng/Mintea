@@ -194,6 +194,17 @@ test('late native approvals need a distinct provision from the same verified cas
   assert.ok(checkConnectBudget(input, now).blockers.includes('unfunded_launch_after_late_reserve'));
 });
 
+test('the latest permitted purchase is funded through the longest annual billing period', () => {
+  for (const when of [now, new Date('2028-02-29T09:00:00Z')]) {
+    const review = launch(when);
+    const required = Date.parse(review.plan.salesThrough) + 368 * dayMs;
+    review.snapshot.state.coverageThrough = iso(new Date(required - 1000));
+    assert.ok(checkConnectBudget(review, when).blockers.includes('unfunded_paid_coverage'));
+    review.snapshot.state.coverageThrough = iso(new Date(required));
+    assert.equal(checkConnectBudget(review, when).pass, true);
+  }
+});
+
 test('the offline CLI only emits review SQL on an exact approved plan', () => {
   const review = launch(new Date());
   review.snapshot.snapshotUtc = iso(new Date());
@@ -272,6 +283,16 @@ test('the owner review transaction runs on the schema and rejects changed commit
     assert.deepEqual(await rows(db, `select mintea_billing.opening_is_funded($1) as approved,
       mintea_billing.opening_is_funded($2) as added_after_review`, [home, otherHome]),
     [{ approved: true, added_after_review: false }]);
+
+    const originalFunding = (await rows(db,
+      'select funded_through from mintea_billing.policy where household_id = $1', [home]))[0].funded_through;
+    for (const [seconds, approved] of [[-1, false], [0, true]]) {
+      await db.query(`update mintea_billing.policy set funded_through = $2::timestamptz
+        + 368 * interval '24 hours' + $3::integer * interval '1 second' where household_id = $1`,
+      [home, input.plan.salesThrough, seconds]);
+      assert.deepEqual(await rows(db, 'select mintea_billing.opening_is_funded($1) as approved', [home]), [{ approved }]);
+    }
+    await db.query('update mintea_billing.policy set funded_through = $2 where household_id = $1', [home, originalFunding]);
 
     const session = randomUUID();
     await db.query("insert into auth.sessions (id, user_id, aal) values ($1, $2, 'aal1')", [session, owner]);
