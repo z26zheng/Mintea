@@ -1,0 +1,99 @@
+# Connect renewal funding review
+
+Run the review before opening sales, daily while a production commitment
+exists, and after a provider renewal, funding change, store-policy change or
+provider window rollover. Run sooner if a known charge or window cutoff falls
+inside the operator lead time. A sales pause leaves existing provider
+subscriptions and pending approvals in the review.
+
+## Capture and check
+
+1. In the intended project's owner SQL console, run the SQL from
+   `node scripts/pricing.mjs --sql-connect-renewals`. Save its
+   `connect_renewal_snapshot` result privately. The query runs in a read-only
+   transaction, requires access to the private billing and provider ledgers,
+   and returns aggregate counts and dates. It emits no household, payer,
+   provider or checkout identifiers.
+2. Run `node scripts/pricing.mjs --example-connect-renewals` to get the input
+   shape. Paste the snapshot into `snapshot`, enter the exact independently
+   verified deployment version and revision in `expectedRelease`, and fill the
+   private evidence fields below. Use UTC timestamps to the second and whole
+   USD cents. Keep the evidence, output and forecast outside Git and CI.
+3. Run `node scripts/pricing.mjs --check-connect-renewals < private-review.json`
+   within 15 minutes of capture. Exit 0 means the reviewed runway is covered
+   for that snapshot. Exit 1 means the review is on hold. Resolve its blockers
+   and collect a fresh snapshot. A malformed CLI invocation exits 2. This
+   review has no write or cancellation path and grants no checkout permission.
+
+### Private evidence
+
+| Field | What the operator verifies |
+| --- | --- |
+| `reference`, `reviewedAt` | Opaque identifier for the signed-off private reconciliation of provider accounts, bank inventory, contracts and cash. Verify Stripe, App Store and Play at the storefront, including pending purchases, off-ledger discrepancies, refunds, delayed events and cancellations. Use a review less than 24 hours old. |
+| `operatorLeadDays` | Whole days needed to secure funding, roll a provider window, or carry out a storefront-specific wind-down. Include support and customer notice lead time. |
+| `providerCommittedThrough`, `providerItemsBudgeted` | Latest date through which provider contract and operational capacity have been secured, and the reconciled maximum existing billable Item exposure included in that budget. Count pending removals, unresolved exchanges, saved Items and external invoice evidence. Fund maximum new Items, repair/attempt costs, both balance attempts and overlapping provider billing windows for the covered cohort. |
+| `commitmentsBudgeted`, `cashBudgetThrough` | Number of commitments included in the signed-off cost forecast and the last date it funds. Cover the whole reported runway, including the projected next renewal term and lead time. Budget potential checkout capacity still open under reviewed policy. |
+| `ordinaryServiceCents`, `unpaidAndRetirementCents` | Cash required for the full service and provider forecast, plus distinct outstanding bills and retirement, refund or wind-down costs that are outside the forecast. Include any fixed overhead and cash timing through payout. Base the budget on committed cash and exclude prospective renewal proceeds. |
+| `lateNativePerCheckoutCents`, `lateNativeReservedCents` | Full separate cash provision per possibly late native checkout and the total amount set aside. Price a zero-earned provider opening window at full exposure. Use a conservative per-checkout share covering both storefronts and the most expensive allowed term. The provision is added to ordinary obligations before comparing against available cash. |
+| `cashAvailableCents` | Cash actually available for these obligations after other earmarks. Count only cash the operator can draw during the reviewed horizon. |
+
+## What the check covers
+
+- The verified paid and grace periods remain obligations. Any provider-open
+  production subscription may still bill, including cancelling and past-due
+  subscriptions. Model a whole possible next term using up to 33 days for
+  monthly and 368 days for annual coverage. Renewals may be due immediately
+  when a verified renewal date is missing or overdue.
+- An unresolved checkout may still require a first paid term plus a renewal
+  term. Use the later of its advertised expiry and the snapshot time as the
+  planning start. The same two-term bound applies to available sales through
+  the reviewed checkout deadline. Count possible new sales as native for the
+  late-approval cash provision because the checkout cap is shared across
+  channels. An expired checkout or unresolved departure needs provider
+  evidence even if cash has been reserved.
+- The owner ledger must show household funding through the modeled terms plus
+  lead time. Each relevant household needs a current usable provider window.
+  Pay particular attention to `nextProviderWindowClose`. Fund the longer
+  contractual runway separately because an operational window is only recorded
+  once the previous window reaches its verified cutoff. Review each rollover
+  with the inventory and carried charges before recording the next window.
+- `requiredRunwayThrough` is the conservative aggregate funding date.
+  `nextCheckBy` is the earlier possible collection or provider rollover
+  less the operator lead time, clamped to the snapshot time if action is due.
+  If there are provider liabilities after all subscriptions end, the review
+  still budgets cleanup and disposal during the lead time.
+
+## If coverage is short
+
+Keep new sales paused using the product's Stripe, Apple and Google sales
+switches and household checkout policies. Identify the next possible
+collection and provider cutoff from the private ledger and close the funding
+gap or agree a wind-down with the billing owner. Carry forward all sold
+coverage, provider minimums, pending checkout and approval exposure,
+benefits due, possible refunds and unpaid bills until verified settlement.
+Continue existing paid service and payment management while reconciling.
+
+- **Stripe:** Verify the exact subscription and latest invoice before
+  arranging renewal stop at the end of the paid period through the billing
+  owner or approved Stripe workflow. Confirm the effective stop with Stripe.
+  Reconcile any open Checkout Session separately and verify that it cannot
+  complete before releasing its commitment. Use the existing departure
+  process for detached payers with verified operator evidence.
+- **Apple:** Direct subscribers to Apple subscription management to cancel
+  renewal. Verify the renewal and paid-through state in Apple evidence.
+  Coordinate catalog availability, customer notice and any refund path with
+  App Store Connect and Apple support. Keep budgeting open and pending
+  subscriptions until Apple confirms the outcome.
+- **Google Play:** Direct subscribers to Play subscription management. Where
+  an authorized operator needs to stop renewal, use the supported Play
+  cancellation flow for the exact purchase while preserving the paid period.
+  Verify the effective stop and reconcile pending or delayed approvals in
+  Play before releasing the provision.
+- **Plaid:** Continue carrying every potentially billed Item until provider
+  removal is confirmed. Use the existing retirement review after paid time
+  ends and keep the household's imported ledger and free workflows available.
+  [Connect Plaid retirement](CONNECT_PLAID_RETIREMENT.md)
+
+Re-run the review using a fresh snapshot and verified storefront evidence
+after each intervention. If a provider cannot confirm closure or an already
+sold term remains outstanding, retain its funding and continue monitoring.

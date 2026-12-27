@@ -1,0 +1,118 @@
+clock as (
+  select date_trunc('second', statement_timestamp()) as as_of
+), terms as (
+  select s.checkout_id, coalesce(c.household_id, b.household_id) as household_id, s.source, s.status,
+    s.provider_closed,
+    greatest(s.paid_through, s.grace_through) as sold_through,
+    case when not s.provider_closed then greatest(as_of, s.paid_through) end as next_charge,
+    case
+      when s.provider_closed then greatest(s.paid_through, s.grace_through)
+      else greatest(as_of, s.paid_through, s.grace_through)
+        + interval '24 hours' * (case s.cadence when 'annual' then 368 else 33 end)
+        * (case when s.paid_through is null then 2 else 1 end)
+    end as service_through,
+    s.verified_at > statement_timestamp()
+      or coalesce(not isfinite(s.paid_through), false) or coalesce(not isfinite(s.grace_through), false)
+      or (not s.provider_closed and (
+        (s.status = 'pending' and (c.expires_at <= as_of or not isfinite(c.expires_at)))
+        or (s.status <> 'pending' and (s.paid_through is null
+          or greatest(s.paid_through, s.grace_through) <= as_of
+          or s.status in ('lapsed', 'refunded', 'revoked'))))) as review_required
+  from mintea_billing.subscriptions s
+  join mintea_billing.checkouts c on c.id = s.checkout_id
+  join mintea_billing.subjects b on b.id = s.subject_id
+  cross join clock
+  where s.environment = 'production' and (not s.provider_closed or greatest(s.paid_through, s.grace_through) > as_of)
+), unresolved_checkouts as (
+  select c.household_id, c.source, c.expires_at,
+    greatest(as_of, c.expires_at) + interval '24 hours' * (case c.cadence when 'annual' then 368 else 33 end)
+      * 2 as service_through
+  from mintea_billing.checkouts c cross join clock
+  where c.released_at is null and c.resolved_at is null
+    and not exists (select 1 from terms t where t.checkout_id = c.id)
+), sales as (
+  select
+    least(coalesce(max(b.checkout_limit - b.issued), 0),
+      count(*) filter (where p.checkout_enabled and w.household_id is not null)) as remaining,
+    max(b.reviewed_checkout_through) as reviewed_through
+  from mintea_billing.budget b cross join clock
+  left join mintea_billing.policy p on true
+  left join mintea_billing.opening_windows w on w.household_id = p.household_id and w.reviewed_model = b.reviewed_model
+  where b.singleton and b.reviewed_checkout_through >= as_of + interval '60 minutes'
+), commitments as (
+  select household_id, service_through from terms
+  union all
+  select household_id, service_through from unresolved_checkouts
+  union all
+  select p.household_id, reviewed_through + interval '24 hours' * (2 * 368)
+  from sales join mintea_billing.policy p on p.checkout_enabled
+  join mintea_billing.opening_windows w using (household_id)
+  join mintea_billing.budget b on b.singleton and b.reviewed_model = w.reviewed_model
+  where sales.remaining > 0
+), windows as (
+  select c.household_id, min(w.ends_at) as window_through
+  from (select distinct household_id from commitments where household_id is not null) c
+  join mintea_connect.policy p on p.household_id = c.household_id and p.enabled
+  join mintea_connect.provider_windows w on w.household_id = c.household_id
+  cross join clock
+  where w.starts_at <= as_of and w.ends_at > as_of and mintea_connect.window_evidence_is_consistent(w)
+  group by c.household_id
+  having count(*) = 1
+), household_coverage as (
+  select count(*) filter (where p.funded_through is null or c.service_through is null) as missing_funding,
+    count(*) filter (where w.window_through is null) as missing_provider_window,
+    floor(min(extract(epoch from (p.funded_through - c.service_through)))
+      filter (where p.funded_through is not null and isfinite(c.service_through))) as funding_slack_seconds,
+    min(w.window_through) filter (where w.window_through < c.service_through) as next_window_close,
+    max(c.service_through) as service_through
+  from commitments c
+  left join mintea_billing.policy p on p.household_id = c.household_id
+  left join windows w on w.household_id = c.household_id
+), billing_counts as (
+  select
+    count(*) as terms,
+    count(*) filter (where not provider_closed) as open_subscriptions,
+    count(*) filter (where source = 'stripe' and not provider_closed) as stripe_open,
+    count(*) filter (where source <> 'stripe' and status = 'pending' and not provider_closed) as native_pending,
+    count(*) filter (where review_required) as missing_provider_evidence,
+    max(sold_through) filter (where sold_through > as_of) as sold_through,
+    min(next_charge) as next_charge
+  from terms cross join clock
+), checkout_counts as (
+  select count(*) as unresolved,
+    count(*) filter (where source <> 'stripe') as native_uncertain,
+    count(*) filter (where expires_at <= as_of or not isfinite(expires_at)) as unclear_checkout
+  from unresolved_checkouts cross join clock
+)
+select jsonb_build_object(
+  'schema', 1,
+  'backendRelease', public.mintea_release_version(),
+  'snapshotUtc', to_char(as_of at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+  'commitments', terms + unresolved + remaining,
+  'openSubscriptions', open_subscriptions,
+  'stripeOpenSubscriptions', stripe_open,
+  'unresolvedCheckouts', unresolved,
+  'potentialNewCheckouts', remaining,
+  'lateNativeExposure', native_pending + native_uncertain + remaining,
+  'uncertainProviderCommitments', missing_provider_evidence + unclear_checkout,
+  'unreviewedDepartures', (select count(*) from mintea_billing.departures where state <> 'closed'),
+  'salesEnabledHouseholds', (select count(*) from mintea_billing.policy where checkout_enabled),
+  'providerItemExposure', (inventory.bank_cost_reconciliation#>>'{production,saved_item_candidates}')::bigint
+    + (inventory.bank_cost_reconciliation#>>'{production,known_detached_item_candidates}')::bigint
+    + (inventory.bank_cost_reconciliation#>>'{production,unidentified_open_exchange_receipts}')::bigint
+    + (inventory.bank_cost_reconciliation->>'unattributed_local_removal_fences')::bigint,
+  'unreviewedRetirements', (select count(*) from mintea_connect_retirement.jobs
+    where state in ('review', 'ready', 'dispatching', 'uncertain')),
+  'missingFunding', missing_funding,
+  'missingProviderWindow', missing_provider_window,
+  'fundingSlackSeconds', funding_slack_seconds,
+  'soldThrough', to_char(to_timestamp(ceil(extract(epoch from sold_through))) at time zone 'UTC',
+    'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+  'nextPossibleCharge', to_char(least(next_charge, case when unresolved > 0 or remaining > 0 then as_of end)
+    at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+  'nextProviderWindowClose', to_char(next_window_close at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+  'serviceThrough', to_char(to_timestamp(ceil(extract(epoch from service_through))) at time zone 'UTC',
+    'YYYY-MM-DD"T"HH24:MI:SS"Z"')
+) as connect_renewal_snapshot
+from clock cross join sales cross join billing_counts cross join checkout_counts
+cross join household_coverage cross join inventory;

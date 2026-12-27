@@ -1,0 +1,126 @@
+import { readFileSync } from 'node:fs';
+
+const dayMs = 86_400_000;
+const releasePattern = /^([0-9]{14})@(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
+const counts = ['commitments', 'openSubscriptions', 'stripeOpenSubscriptions', 'unresolvedCheckouts',
+  'potentialNewCheckouts', 'lateNativeExposure', 'uncertainProviderCommitments', 'unreviewedDepartures',
+  'salesEnabledHouseholds', 'providerItemExposure', 'unreviewedRetirements', 'missingFunding', 'missingProviderWindow'];
+const dates = ['soldThrough', 'nextPossibleCharge', 'nextProviderWindowClose', 'serviceThrough'];
+const evidenceFields = ['reviewedAt', 'reference', 'operatorLeadDays', 'providerCommittedThrough',
+  'providerItemsBudgeted', 'commitmentsBudgeted', 'cashBudgetThrough', 'cashAvailableCents',
+  'ordinaryServiceCents', 'unpaidAndRetirementCents', 'lateNativePerCheckoutCents', 'lateNativeReservedCents'];
+
+export const connectRenewalExample = Object.freeze({
+  expectedRelease: null,
+  snapshot: null,
+  evidence: Object.freeze(Object.fromEntries(evidenceFields.map(field => [field, null]))),
+});
+
+function exact(record, fields) {
+  return record !== null && typeof record === 'object' && !Array.isArray(record) &&
+    Object.keys(record).length === fields.length && fields.every(field => Object.hasOwn(record, field));
+}
+
+function utc(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(value)) return NaN;
+  const time = Date.parse(value);
+  return Number.isFinite(time) && new Date(time).toISOString().replace('.000Z', 'Z') === value ? time : NaN;
+}
+
+const timestamp = value => new Date(value).toISOString().replace('.000Z', 'Z');
+const count = value => Number.isSafeInteger(value) && value >= 0;
+const dateOrNull = value => value === null || Number.isFinite(utc(value));
+
+function validSnapshot(snapshot) {
+  return exact(snapshot, ['schema', 'backendRelease', 'snapshotUtc', 'fundingSlackSeconds', ...counts, ...dates]) &&
+    snapshot.schema === 1 && Number.isFinite(utc(snapshot.snapshotUtc)) &&
+    counts.every(field => count(snapshot[field])) && dates.every(field => dateOrNull(snapshot[field])) &&
+    (snapshot.fundingSlackSeconds === null || Number.isSafeInteger(snapshot.fundingSlackSeconds)) &&
+    snapshot.openSubscriptions + snapshot.unresolvedCheckouts + snapshot.potentialNewCheckouts <= snapshot.commitments &&
+    snapshot.stripeOpenSubscriptions <= snapshot.openSubscriptions && snapshot.lateNativeExposure <= snapshot.commitments;
+}
+
+function validEvidence(evidence) {
+  return exact(evidence, evidenceFields) && Number.isFinite(utc(evidence.reviewedAt)) &&
+    typeof evidence.reference === 'string' && /^[A-Za-z][A-Za-z0-9_.-]{2,79}$/.test(evidence.reference) &&
+    count(evidence.operatorLeadDays) && evidence.operatorLeadDays > 0 && evidence.operatorLeadDays <= 365 &&
+    ['providerCommittedThrough', 'cashBudgetThrough'].every(field => dateOrNull(evidence[field])) &&
+    ['providerItemsBudgeted', 'commitmentsBudgeted', 'cashAvailableCents', 'ordinaryServiceCents',
+      'unpaidAndRetirementCents', 'lateNativePerCheckoutCents', 'lateNativeReservedCents'].every(field => count(evidence[field]));
+}
+
+export function checkConnectRenewals(input, now = new Date()) {
+  const { expectedRelease, snapshot, evidence } = input ?? {};
+  if (!exact(input, Object.keys(connectRenewalExample)) || !validSnapshot(snapshot) || !validEvidence(evidence)) {
+    return { pass: false, blockers: ['missing_or_invalid_renewal_inputs'] };
+  }
+
+  const blockers = [];
+  const checkedAt = utc(snapshot.snapshotUtc);
+  const age = now.getTime() - checkedAt;
+  if (!(age >= 0 && age < 15 * 60_000)) blockers.push('stale_renewal_snapshot');
+  const release = typeof expectedRelease === 'string' && releasePattern.exec(expectedRelease);
+  if (!release || release[1] < '20261228060000' || expectedRelease !== snapshot.backendRelease) {
+    blockers.push('unverified_backend_release');
+  }
+  const evidenceAge = now.getTime() - utc(evidence.reviewedAt);
+  if (!(evidenceAge >= 0 && evidenceAge < dayMs)) blockers.push('stale_private_renewal_evidence');
+
+  const leadMs = evidence.operatorLeadDays * dayMs;
+  const hasExposure = snapshot.commitments > 0 || snapshot.providerItemExposure > 0 ||
+    snapshot.unreviewedDepartures > 0 || snapshot.unreviewedRetirements > 0;
+  const serviceThrough = utc(snapshot.serviceThrough);
+  const runwayThrough = Math.max(checkedAt, Number.isFinite(serviceThrough) ? serviceThrough : checkedAt) + leadMs;
+  if (snapshot.commitments && (!(serviceThrough >= checkedAt) ||
+      [snapshot.soldThrough, snapshot.nextPossibleCharge].some(value => value !== null && utc(value) > serviceThrough) ||
+      snapshot.missingFunding ||
+      snapshot.fundingSlackSeconds === null || snapshot.fundingSlackSeconds < leadMs / 1000)) {
+    blockers.push('unfunded_household_commitments');
+  }
+  if (snapshot.uncertainProviderCommitments || snapshot.unreviewedDepartures) blockers.push('unreconciled_provider_billing');
+  if (snapshot.unreviewedRetirements) blockers.push('unreconciled_provider_retirements');
+  if (snapshot.missingProviderWindow) blockers.push('missing_provider_window');
+
+  const cutoff = utc(snapshot.nextProviderWindowClose);
+  if (cutoff <= checkedAt + leadMs) blockers.push('provider_window_rollover_due');
+
+  if (hasExposure && (!(utc(evidence.providerCommittedThrough) >= runwayThrough) ||
+      evidence.providerItemsBudgeted < snapshot.providerItemExposure)) blockers.push('unfunded_provider_runway');
+
+  const lateCash = BigInt(snapshot.lateNativeExposure) * BigInt(evidence.lateNativePerCheckoutCents);
+  if (snapshot.lateNativeExposure && (!evidence.lateNativePerCheckoutCents ||
+      BigInt(evidence.lateNativeReservedCents) < lateCash)) blockers.push('unfunded_late_native_approvals');
+  const cash = BigInt(evidence.ordinaryServiceCents) + BigInt(evidence.unpaidAndRetirementCents) +
+    BigInt(evidence.lateNativeReservedCents);
+  if (hasExposure && (!(utc(evidence.cashBudgetThrough) >= runwayThrough) ||
+      evidence.commitmentsBudgeted < snapshot.commitments || !evidence.ordinaryServiceCents)) {
+    blockers.push('incomplete_cash_runway_review');
+  }
+  if (cash > BigInt(evidence.cashAvailableCents)) blockers.push('unfunded_renewal_cash');
+
+  const nextDecision = Math.min(...[snapshot.nextPossibleCharge, snapshot.nextProviderWindowClose]
+    .filter(value => value !== null).map(utc)) - leadMs;
+  return {
+    pass: blockers.length === 0, blockers,
+    salesPolicyEnabledHouseholds: snapshot.salesEnabledHouseholds,
+    obligations: snapshot.commitments,
+    soldThrough: snapshot.soldThrough,
+    nextPossibleCharge: snapshot.nextPossibleCharge,
+    nextProviderWindowClose: snapshot.nextProviderWindowClose,
+    nextCheckBy: Number.isFinite(nextDecision) ? timestamp(Math.max(checkedAt, nextDecision)) : null,
+    requiredRunwayThrough: hasExposure ? timestamp(runwayThrough) : null,
+    requiredCashCents: cash.toString(),
+    requiredLateNativeCashCents: lateCash.toString(),
+  };
+}
+
+const read = file => readFileSync(new URL(file, import.meta.url), 'utf8').replaceAll('\r\n', '\n');
+
+export function connectRenewalSnapshotSql() {
+  const inventory = read('../bank-cost-reconciliation.sql').split('\n-- begin inventory query\n')[1]
+    ?.split('\n-- end inventory query\n')[0];
+  if (!inventory?.endsWith(';')) throw new Error('Could not prepare the Connect inventory query.');
+  return 'begin read only;\nset local search_path = pg_catalog;\nset local row_security = off;\n' +
+    "set local statement_timeout = '30s';\n" + 'with inventory as (\n' + inventory.slice(0, -1) + '\n),\n' +
+    read('./connect-renewals.sql') + 'rollback;\n';
+}
