@@ -167,6 +167,42 @@ Public Help, cancellation options, negotiation preparation, and the concierge fa
 
 The [guide catalog](../packages/core/src/domain/billProviderGuides.ts) covers direct streaming subscriptions, app stores, internet and TV, wireless, and other subscriptions including software, gaming and memberships. Each entry links to the biller’s own public instructions or billing help. Sources were checked on December 22, 2026 via unauthenticated HTTPS document requests and visible article titles. When updating entries, verify the canonical destination and its guidance. Keep customer details, query parameters, sign-in destinations, direct action endpoints, and provider messaging links out of the catalog.
 
+## Required customer notices
+
+The [financial notices review](FINANCIAL_NOTICES.md) uses the private case
+journal to check notice evidence offline. Each receipt or update is due when
+its event is recorded. Before enabling staffed intake, approve Mintea or the
+service desk as the sender, verify delivery to the request owner’s current
+verified destination and assign a support owner. Keep the review in the
+private operations workspace.
+
+| Case event | Notice evidence |
+| --- | --- |
+| `submitted` | Receipt for the owner’s recorded, versioned authorization. |
+| `quote` or `cancellation_steps` | One review notice after staff publishes the provider’s terms or next step. A quote requires verified terms and recorded contact on the publishing assignment. |
+| `unavailable` | A notice that directs the owner to the signed-in request for options or support. The request contains the verified limitation. |
+| `withdrawn` | Receipt for the owner’s withdrawal. It confirms the end of concierge permission for that case. |
+| `confirmed_cancelled` or `confirmed_offer` | Receipt for the outcome the owner reported. The owner reviews the linked Mintea schedule separately and checks the posted bill for actual charges. |
+| `claim`, `release`, `provider_contacted` or `closed_without_change` | In-app history. |
+
+Use the complete ordered history, beginning with the committed owner
+submission. Check each actor and the exact result or resolution against its
+event. Keep only the event revision, action, role and the facts needed by
+the notice policy. Assign consistent positive local numbers to staff within
+a case to check assignment ownership. For an owner-reported outcome, compare
+its recorded date, action and final revision with the resolution before
+attesting that the evidence matches. The owner, merchant, bill, dates, prices,
+quotes and support references stay in the private record and signed-in view.
+
+A terminal owner decision supersedes earlier notices that invite action on
+the request. Preserve those earlier obligations in the evidence review and
+stop delivery when the case is no longer actionable. Historical gaps go to
+the support owner for review. Use the current desk and signed-in history when
+service pauses, scope expires, eligibility changes or a customer needs further
+help. Those conditions have no committed refusal or escalation event. Public
+guides and templates stay in the app. Rehearse actual delivery, superseded
+notices, refusal, withdrawal and complaints before opening the service.
+
 ## Availability and operation
 
 Intake and desk work start disabled. A new deployment has no providers, approved playbooks, or staff. There is no external vendor, scheduled job, messaging integration, or payment integration. This first version supports monthly quotes with a verified fixed price, currency, taxes, fees, intro rate, term, renewal, and offer deadline. A provider that can’t confirm all material terms can still receive a verified next-step handoff.
