@@ -441,6 +441,28 @@ test('rule focus waits briefly for refresh and falls back to the heading on dele
   }
 });
 
+test('a successful deletion moves focus off its cached Delete button without stealing a new selection', async () => {
+  for (const initial of ['opener', 'scene', 'other']) {
+    const view = await ruleReview();
+    const opener = new view.Element();
+    const other = new view.Element();
+    view.document.activeElement = opener;
+    view.card().props.onRequestDelete({ currentTarget: view.document });
+    view.dialog().props.onDelete();
+    await view.completeDelete();
+    // Closing a web modal can restore focus before the query cache drops the card.
+    view.document.activeElement = { opener, scene: view.scene, other }[initial];
+    view.render();
+    view.tick();
+    assert.equal(view.document.activeElement, initial === 'other' ? other : view.heading, initial);
+    opener.isConnected = false;
+    view.data.rules = [];
+    view.render();
+    view.tick();
+    assert.equal(view.document.activeElement, initial === 'other' ? other : view.heading, initial);
+  }
+});
+
 test('rule focus cannot move to an old opener after navigation, reauthentication or interaction', async () => {
   for (const interrupt of ['blur', 'session', 'new tab stop', 'pointer', 'new dialog']) {
     const view = await ruleReview();

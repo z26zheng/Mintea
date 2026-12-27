@@ -20,7 +20,7 @@ import { focusReturnedControl, routePressOpener } from '../../lib/modalRouteFocu
 
 type RulePanel = { section: 'conditions' | 'history' | 'delete' | 'tag'; rule: TransactionRuleRow; currency?: string }
   | { section: 'new'; target: Extract<RuleTagTarget, { transactionId: string }> };
-type PanelReturnFocus = { opener: unknown; reader: object };
+type PanelReturnFocus = { opener: unknown; reader: object; deleted?: boolean };
 type OpenRulePanel = RulePanel & { id: number; returnFocus: PanelReturnFocus; source?: { transactionId: string; revision: string } };
 const panelTitle = { conditions: 'Edit rule settings', history: 'Review past matches', delete: 'Delete this rule?',
   tag: 'Edit tag action', new: 'Set up a rule' };
@@ -151,7 +151,7 @@ function TransactionRules() {
     if (Platform.OS === 'web' && panel.returnFocus.reader === sessionScope && navigation.isFocused() && isCurrentSession()) {
       // A deleted rule can still be visible in the cache until the list refreshes.
       pendingFocus.current = completed && panel.section === 'delete'
-        ? { opener: null, reader: sessionScope } : panel.returnFocus;
+        ? { ...panel.returnFocus, deleted: true } : panel.returnFocus;
     }
     currentPanel.current = null;
     setOpen(null);
@@ -197,9 +197,13 @@ function TransactionRules() {
       }
       const elapsed = performance.now() - start;
       const title = heading.current as unknown as HTMLElement | null;
-      // The route may have focused its own landmark while the modal closed.
-      const result = focusReturnedControl({ opener: target.opener, fallback: () => title,
-        replaceFocus: title?.closest<HTMLElement>('main.mintea-detail-scene') ?? null, waitIfDisabled: elapsed < 250 });
+      // The modal may already have returned focus to a button about to disappear.
+      // Leave a new selection alone. Only the scene or that exact button can yield focus.
+      const active = document.activeElement as HTMLElement | null;
+      const replaceFocus = target.deleted && active === target.opener
+        ? active : title?.closest<HTMLElement>('main.mintea-detail-scene') ?? null;
+      const result = focusReturnedControl({ opener: target.deleted ? null : target.opener, fallback: () => title,
+        replaceFocus, waitIfDisabled: elapsed < 250 });
       if (result === 'wait' && elapsed < 500) frame = requestAnimationFrame(restore);
       else cancel();
     }
