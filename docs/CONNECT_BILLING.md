@@ -160,6 +160,67 @@ for the identical refunded transaction and a fresh, current paid term.
 Reconcile missing original evidence or any competing purchase before
 changing coverage. Preserve the original refund on stale or ambiguous signals.
 
+## Reconcile collections and payouts
+
+**All three channels remain closed.** The local rehearsals exercise
+Mintea's code with fictional provider responses. No provider sandbox,
+signed purchase or live deposit is established by those tests. Each
+channel needs its own evidence.
+
+| Channel | Before commissioning | Before inviting paying households |
+|---|---|---|
+| Web | Verify Stripe merchant and payout eligibility, tax registration, both prices, card-only checkout and cancellation portal. Rehearse signed notifications, support, renewal, lapse, refund and dispute recovery in a separate test environment. | Match captured cards to paid invoices, balance transactions, fees, refunds, tax liability and the bank payout. Confirm the live endpoint and management path. |
+| iOS | Verify publisher enrollment, paid agreements, banking, tax forms, approved products and RevenueCat mapping. On a signed build test Ask to Buy, Restore, store management, refunds and reversals. | Match Apple order receipts and renewed terms to App Store financial reports, commission, withholding, adjustments and deposits. Verify production notifications. |
+| Android | Verify organization review, payments profile, banking, tax forms, subscriptions, base plans and RevenueCat mapping. Test pending approvals, Restore, grace, pause and refund on a signed Play build. | Match Play orders and renewals to earnings, reversals, service fees, taxes and payouts received. Verify production notifications. |
+
+Keep receipts, approved operator sign-off and the mapping between real
+references and anonymous numbers in restricted storage. A provider
+dashboard or RevenueCat entitlement alone cannot prove cash was received.
+Verify a complete sample for **one channel, one merchant and one evidence
+stage** at a time. Use Node 22 outside shared folders and CI. The example
+contains synthetic values only and intentionally returns a hold.
+
+```sh
+node --experimental-strip-types scripts/connect-settlement.mjs --example
+node --experimental-strip-types scripts/connect-settlement.mjs --check < private-sample.json
+```
+
+1. Set `channel` to `stripe`, `apple` or `google`, `currency` to `USD`, and
+   `stage` to `fixture`, `sandbox`, `signed-test` or `live` from the original
+   evidence. Use an inclusive UTC `asOf` date. Copy the independent counts
+   of sales, successful refunds and payouts from the provider statement.
+   Include each complete related batch, even for a later refund.
+2. Use positive local integer references for every invoice or store order,
+   charge, balance entry and payout. Use a consistent mapping across files.
+   Never supply raw identifiers, account details or free text. Match each
+   verified Mintea paid term to its original invoice or receipt. Record its
+   cadence, base price, tax charged and cumulative successful refunds in
+   `invoices`. A renewal has its own invoice and charge.
+3. Copy each provider sale and refund to `entries` in whole USD cents.
+   Use positive gross amounts including tax. Specify the original charge
+   for refunds. Fees are costs, with negative values for fee credits.
+   `withheldTaxCents` is tax retained by the provider on a sale or returned
+   by the provider on a refund, expressed as a positive amount or zero.
+   Tax retained by Mintea for later remittance stays in cash. Compare
+   signed net proceeds with gross less withheld tax, reversing that
+   difference on refunds, then subtracting fees.
+4. Independently copy each payout's sales gross, refunds, signed fees,
+   signed net tax withheld and net proceeds into `payouts`. Enter the
+   corresponding signed bank posting in `deposits`. Use UTC dates. This
+   check supports exact identification of one posting per payout. Hold
+   unallocated store aggregates, disputes, reserves, currency conversions,
+   batched deposits without a verified split and other adjustments for
+   separate review. Never invent order links to balance a report.
+
+Exit 2 indicates invalid input. Exit 1 lists missing evidence or discrepancies.
+Exit 0 means the supplied live sample matches arithmetically. Review any
+`untested` scenarios separately, including an absent cadence or refund.
+The tool cannot authenticate documents, detect an omitted batch when the
+independent counts are also wrong, certify tax compliance or enable sales.
+Keep commissioning separately authorized. Never create a charge just to
+make this check pass. Keep the [renewal funding review](CONNECT_RENEWALS.md)
+and [closed-month accounting](PRICING_ACTUALS.md) separate.
+
 ## Approve the first cohort
 
 Use a private owner console and reviewed inputs outside the checkout. Each

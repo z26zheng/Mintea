@@ -6,6 +6,12 @@ provider window rollover. Run sooner if a known charge or window cutoff falls
 inside the operator lead time. A sales pause leaves existing provider
 subscriptions and pending approvals in the review.
 
+Before counting receipts as available cash, [match provider transactions
+to bank deposits](CONNECT_BILLING.md#reconcile-collections-and-payouts).
+Unsettled proceeds and missing or disputed payouts stay outside available
+cash. Record outstanding obligations, including refunds and taxes retained
+for remittance. Recheck funding after an adjustment.
+
 ## Capture and check
 
 1. In the intended project's owner SQL console, run the SQL from
