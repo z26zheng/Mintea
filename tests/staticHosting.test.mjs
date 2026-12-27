@@ -21,7 +21,7 @@ const env = {
 const entry = '/_expo/static/js/web/entry.js';
 const css = '/_expo/static/css/entry.css';
 const appRoutes = ['/accounts', '/security/delete-account', '/verify-mfa', '/sign-in', '/family/accept', '/link/ios',
-  '/link/oauth?oauth_state_id=fixture', '/auth/callback?flow=signup&code=fixture',
+  '/link/oauth?oauth_state_id=fixture', '/settings?section=profile&task=household-plan', '/auth/callback?flow=signup&code=fixture',
   '/auth/email-change?code=fixture', '/reset-password?flow=recovery&code=fixture'];
 const assetPaths = [entry, css, '/_expo/static/js/web/%5Bid%5D-fixture.js', '/assets/__node_modules/@expo/image@2x.png',
   '/static/pdfjs/6.5.438/wasm/LICENSE_OPENJPEG', '/.well-known/apple-app-site-association'];

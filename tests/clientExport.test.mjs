@@ -698,6 +698,8 @@ test('Vercel checks production and builds previews offline even with production 
   const cwd = mkdtempSync(join(tmpdir(), 'mintea-vercel-build-'));
   try {
     const nativeSettings = {
+      EXPO_PUBLIC_REVENUECAT_IOS_KEY: 'appl_mintea-demo-fixture',
+      EXPO_PUBLIC_REVENUECAT_ANDROID_KEY: 'goog_mintea-demo-fixture',
       EXPO_PUBLIC_MINTEA_ANDROID_GOOGLE_SIGN_IN: 'true',
       EXPO_PUBLIC_MINTEA_IOS_GOOGLE_APPLE_SIGN_IN: 'true',
       MINTEA_WALLET_PICKER: 'invalid',
@@ -849,7 +851,8 @@ test('Vercel checks production and builds previews offline even with production 
     const syntheticKey = 'sb_publishable_late-route-fixture';
     const fakeJwt = Buffer.from('{"alg":"HS256"}').toString('base64url') + '.' +
       Buffer.from('{"role":"service_role"}').toString('base64url') + '.fixture';
-    for (const credential of [syntheticKey, fakeJwt, production.EXPO_PUBLIC_SUPABASE_URL, 'nativeSimplefin:!0,']) {
+    for (const credential of [syntheticKey, fakeJwt, production.EXPO_PUBLIC_SUPABASE_URL, 'nativeSimplefin:!0,',
+      nativeSettings.EXPO_PUBLIC_REVENUECAT_IOS_KEY, nativeSettings.EXPO_PUBLIC_REVENUECAT_ANDROID_KEY]) {
       assert.deepEqual(run({ ...preview, FIXTURE_DEMO_CHUNK: credential }), [1, 'build\n']);
       assert.match(diagnostics, /provider credential or enabled native configuration/);
       assert.ok(!diagnostics.includes(credential));

@@ -51,6 +51,7 @@ const actionDestinations = [
   '/sign-in',
   '/verify-mfa',
   '/link/oauth?oauth_state_id=mintea-static-check',
+  '/settings?section=profile&task=household-plan',
 ];
 const returns = destinations.flatMap((path) => [
   path,

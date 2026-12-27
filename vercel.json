@@ -67,6 +67,13 @@
       ]
     },
     {
+      "source": "/settings",
+      "headers": [
+        { "key": "Cache-Control", "value": "no-store" },
+        { "key": "Referrer-Policy", "value": "no-referrer" }
+      ]
+    },
+    {
       "source": "/",
       "has": [{ "type": "query", "key": "code" }],
       "headers": [

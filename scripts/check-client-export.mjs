@@ -43,6 +43,8 @@ const publicPageTitles = {
 };
 const publicPageRoutes = Object.keys(publicPageTitles);
 const deletionReviewPath = '/security/delete-account';
+const connectReturnPath = '/settings';
+const connectReturn = connectReturnPath + '?section=profile&task=household-plan';
 const officialStoreOrigin = releaseIdentity.origin;
 // Probe the client destination and both shapes of a provider return.
 // All parameters are constants without a real session or verifier. Never
@@ -74,6 +76,7 @@ const publishedReturns = authDestinations.flatMap((path) => {
   '/sign-in',
   '/verify-mfa',
   '/link/oauth?oauth_state_id=mintea-static-check',
+  connectReturn,
 ]);
 const maximumEntryBytes = 24 * 1024 * 1024;
 const maximumPublicAssets = 24;
@@ -87,7 +90,8 @@ const storeSiteUsage = 'store-site [--revision <full-git-sha>] [--ios-bank-retur
 const publishedRevisionPages = [
   ...publicPageRoutes.map((route) => ({ path: publicPagePath(route), route, file: `static/resources/${route}.html` })),
   ...['/sign-in', '/verify-mfa', '/auth/callback', '/reset-password', '/auth/email-change',
-    '/family/accept', '/link/oauth', PLAID_IOS_CALLBACK_PATH].map((path) => ({ path, file: 'index.html', privateReturn: true })),
+    '/family/accept', '/link/oauth', PLAID_IOS_CALLBACK_PATH, connectReturnPath]
+    .map((path) => ({ path, file: 'index.html', privateReturn: true })),
   { path: deletionReviewPath, file: 'index.html' },
 ];
 // Bare paths are already covered by the manifest. Probe the submitted and
@@ -764,6 +768,7 @@ const demoProviderSettings = [
   /\b(?:access|link|public)-(?:sandbox|development|production)-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/i,
   /\b[0-9][\w-]*\.apps\.googleusercontent\.com\b/,
   /\bAIza[A-Za-z0-9_-]{35}\b/,
+  /\b(?:appl|goog)_[A-Za-z0-9_-]+/,
   /\b(?:nativeSimplefin|iosGoogleAndApple|androidGoogle)["']?\s*:\s*(?:true|!0)(?=[\s,}])/,
   /\b(?:nativePushProjectId|plaidIosLink)["']?\s*:\s*["'][^"']+/,
 ];
