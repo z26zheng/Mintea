@@ -22,12 +22,14 @@ const statementImport = { topic: 'import', command: 'import' };
 const splitPurchase = { topic: 'split-purchase', command: 'split-purchase-guide' };
 const organizePurchase = { topic: 'organize-purchase', command: 'organize-purchase-guide' };
 const pricingRequests = new Set([
+  'billing', 'billing plan', 'billing details', 'billing settings', 'manage billing', 'plan and billing',
   'pricing', 'mintea pricing', 'mintea price', 'price mintea', 'cost mintea', 'mintea cost',
   'mintea subscription', 'mintea subscription cost', 'mintea subscription price',
   'mintea free', 'mintea plan', 'mintea membership', 'mintea fees', 'mintea billing', 'mintea renewal',
   'mintea trial', 'is there mintea trial', 'is mintea trial', 'is mintea free trial',
   'does mintea renew', 'does mintea renew automatically', 'am paying for mintea', 'pay for mintea',
-  'cancel mintea subscription', 'cancel mintea trial', 'cancel mintea plan',
+  'cancel mintea subscription', 'cancel mintea trial', 'cancel mintea plan', 'cancel mintea membership',
+  'end mintea subscription', 'stop mintea subscription', 'manage mintea plan', 'manage mintea billing',
   'manage mintea subscription', 'what is mintea plan', 'whats mintea plan',
   'free plan', 'mintea free plan', 'what is free', 'whats free', 'what is free in mintea', 'whats free in mintea',
   'free tier', 'mintea free tier', 'free features', 'mintea free features', 'free version', 'mintea free version',

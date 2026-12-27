@@ -9,7 +9,29 @@ export const linkPreviewApplied = `exists (select 1 from supabase_migrations.sch
 export function connectSeatsGuard(migrationDigest) {
   const schema = 'mintea_connect';
   const apiRoles = `(values ('anon'::regrole), ('authenticated'::regrole), ('service_role'::regrole)) api(role)`;
-  const registerLinkInputs = 'uuid,text,timestamptz,uuid,uuid,uuid,text';
+  // PostgREST dispatches by input name. Workers decode named table columns.
+  // Neither the regprocedure identity nor a function-body digest covers those.
+  const scope = ['p_owner_id', 'p_household_id', 'p_session_id', 'p_aal'];
+  const rpc = {
+    register_plaid_pilot_link: { args: ['p_reservation_id', 'p_link_fingerprint', 'p_expires_at', ...scope] },
+    confirm_plaid_pilot_link: { args: ['p_link_fingerprint', 'p_public_fingerprint'] },
+    claim_plaid_pilot_link_v2: { args: scope, columns: { admitted: 'boolean', dispatch_budget_ms: 'bigint', reservation_id: 'uuid' } },
+    claim_plaid_pilot_exchange_v2: {
+      args: ['p_owner_id', 'p_household_id', 'p_fingerprint', 'p_environment', 'p_session_id', 'p_aal'],
+      columns: { phase: 'text', claim_id: 'uuid', dispatch_budget_ms: 'bigint' },
+    },
+    read_plaid_pilot_availability_v1: { args: scope, columns: { availability: 'text', period_ends_at: 'timestamptz' } },
+  };
+  function metadata(namespace, name, inputs) {
+    if (namespace !== 'public') return 'null::text[], null::regtype[], null::pg_catalog."char"[]';
+    const { args, columns } = rpc[name];
+    const array = (values, type) => "array['" + values.join("', '") + "']::" + type + '[]';
+    if (!columns) return array(args, 'text') + ', null::regtype[], null::pg_catalog."char"[]';
+    const names = [...args, ...Object.keys(columns)];
+    const types = [...inputs.split(','), ...Object.values(columns)];
+    const modes = names.map((_, index) => index < args.length ? 'i' : 't');
+    return [array(names, 'text'), array(types, 'regtype'), array(modes, 'pg_catalog."char"')].join(', ');
+  }
   const functions = [
     [schema, 'keep_policy', '', 'trigger', 'plpgsql', 'v'],
     [schema, 'keep_provider_window', '', 'trigger', 'plpgsql', 'v'],
@@ -24,7 +46,7 @@ export function connectSeatsGuard(migrationDigest) {
     [schema, 'keep_retirement', '', 'trigger', 'plpgsql', 'v'],
     ['mintea_plaid_pilot', 'reserve_with_deadline', 'uuid,uuid,text,boolean,uuid,text', 'record', 'plpgsql', 'v'],
     ['mintea_plaid_pilot', 'begin_exchange_with_deadline', 'uuid,uuid,text,text,uuid,text,boolean,boolean', 'record', 'plpgsql', 'v'],
-    ['public', 'register_plaid_pilot_link', registerLinkInputs, 'boolean', 'plpgsql', 'v'],
+    ['public', 'register_plaid_pilot_link', 'uuid,text,timestamptz,uuid,uuid,uuid,text', 'boolean', 'plpgsql', 'v'],
     ['public', 'confirm_plaid_pilot_link', 'text,text', 'boolean', 'plpgsql', 'v'],
     ['public', 'claim_plaid_pilot_link_v2', 'uuid,uuid,uuid,text', 'record', 'plpgsql', 'v'],
     ['public', 'claim_plaid_pilot_exchange_v2', 'uuid,uuid,text,text,uuid,text', 'record', 'plpgsql', 'v'],
@@ -39,7 +61,7 @@ export function connectSeatsGuard(migrationDigest) {
       ? `case when ${linkPreviewApplied} then '${migrationDigest(linkPreviewMigration, name, namespace)}' else ${originalDigest} end`
       : originalDigest;
     return `('${namespace}.${name}(${inputs})', '${type}'::regtype, '${language}', '${volatility}', ${namespace === 'public'},
-      ${addedForPreview}, ${digest})`;
+      ${addedForPreview}, ${digest}, ${metadata(namespace, name, inputs)})`;
   }).join(',\n      ');
 
   return `
@@ -52,7 +74,7 @@ export function connectSeatsGuard(migrationDigest) {
     and not exists (
       select 1 from (values
         ${functions}
-      ) as expected(signature, return_type, language, volatility, worker, added_for_preview, digest)
+      ) as expected(signature, return_type, language, volatility, worker, added_for_preview, digest, arg_names, arg_types, arg_modes)
       where (not expected.added_for_preview or ${linkPreviewApplied}) and not exists (
         select 1 from pg_catalog.pg_proc p
         join pg_catalog.pg_language l on l.oid = p.prolang
@@ -62,13 +84,10 @@ export function connectSeatsGuard(migrationDigest) {
           and p.prosecdef = expected.worker and p.proretset = (expected.return_type = 'record'::regtype)
           and p.prorettype = expected.return_type
           and not p.proleakproof and p.proparallel = 'u' and p.proconfig = array['search_path=""']
-          and (expected.signature <> 'public.register_plaid_pilot_link(${registerLinkInputs})' or (
-            p.proargnames = array['p_reservation_id', 'p_link_fingerprint', 'p_expires_at', 'p_owner_id', 'p_household_id', 'p_session_id', 'p_aal']
-            and p.pronargdefaults = 0 and p.provariadic = 0))
-          and (expected.signature <> 'public.read_plaid_pilot_availability_v1(uuid,uuid,uuid,text)' or (
-            p.proargnames = array['p_owner_id', 'p_household_id', 'p_session_id', 'p_aal', 'availability', 'period_ends_at']
-            and p.proallargtypes::regtype[] = array['uuid', 'uuid', 'uuid', 'text', 'text', 'timestamptz']::regtype[]
-            and p.proargmodes = array['i', 'i', 'i', 'i', 't', 't']::pg_catalog."char"[]
+          and (not expected.worker or (
+            p.proargnames = expected.arg_names
+            and p.proallargtypes::regtype[] is not distinct from expected.arg_types
+            and p.proargmodes is not distinct from expected.arg_modes
             and p.pronargdefaults = 0 and p.provariadic = 0 and not p.proisstrict))
           and encode(sha256(convert_to(replace(p.prosrc, chr(13) || chr(10), chr(10)), 'UTF8')), 'hex') = expected.digest
           and not exists (select 1 from ${apiRoles}
