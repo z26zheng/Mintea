@@ -70,6 +70,7 @@ export type BalanceRefreshResult = {
 };
 
 const PAGE_SIZE = 500;
+const PRODUCTION_BALANCE_CLAIM_TIMEOUT_MS = 3_000;
 
 class TransactionSyncError extends Error {
   constructor(readonly stage: 'dispatch' | 'accounts' | 'categories' | 'account-discovery' | 'currency' | 'commit', readonly code?: string) {
@@ -317,12 +318,7 @@ export async function refreshRealtimeBalancesIfDue(
   if (item.plaidEnvironment === 'production') {
     const claim = await claimProductionBalance(admin, item);
     if (claim.cachedOnly) {
-      let accountsUpdated = 0;
-      try {
-        accountsUpdated = await syncCachedBalances(admin, item, now);
-      } catch (failure) {
-        console.warn('Could not sync cached balances after bank refresh', syncFailureInfo(failure));
-      }
+      const accountsUpdated = await syncCachedBalances(admin, item, now);
       return { accountsUpdated, refreshed: false, skipped: false, cachedOnly: true };
     }
     startedAt = claim.startedAt;
@@ -334,6 +330,9 @@ export async function refreshRealtimeBalancesIfDue(
   try {
     const accounts = await loadBalancesFromPlaid(item, '/accounts/balance/get');
     const result = await persistBalances(admin, item, accounts, startedAt, true);
+    if (item.plaidEnvironment === 'production' && !result.applied) {
+      throw new BalanceSyncError('balance-commit');
+    }
     const incomplete = result.applied && result.accounts_expected != null && result.accounts_updated < result.accounts_expected;
     // A disconnect can reject a paid response. Only the applied receipt
     // counts toward resolving an earlier incomplete balance observation.
@@ -361,11 +360,14 @@ export async function refreshRealtimeBalancesIfDue(
 export const balanceRefreshCooldownSeconds = BALANCE_REFRESH_COOLDOWN_SECONDS;
 
 async function claimProductionBalance(admin: SupabaseClient, item: BalanceItem) {
+  const signal = AbortSignal.timeout(PRODUCTION_BALANCE_CLAIM_TIMEOUT_MS);
   const { data, error } = await admin.rpc('claim_plaid_production_balance', {
     p_item_id: item.id, p_household_id: item.householdId,
-  }).single<{ started_at: string | null; expires_at: string | null; cached_only: boolean }>();
+  }).abortSignal(signal).single<{ started_at: string | null; expires_at: string | null; cached_only: boolean }>();
   if (error) console.warn('Could not verify permission for real-time balance refresh', { code: error.code });
-  if (!error && data?.cached_only === false) {
+  // A delayed reply can reflect a committed debit. Do not dispatch or release
+  // that claim after the deadline, even if the response reports permission.
+  if (!signal.aborted && !error && data?.cached_only === false) {
     const { started_at, expires_at } = data;
     if (started_at === null && expires_at === null) return { startedAt: null, cachedOnly: false };
     if (typeof started_at === 'string' && typeof expires_at === 'string' &&

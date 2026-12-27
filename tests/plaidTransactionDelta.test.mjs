@@ -25,7 +25,7 @@ const response = (fields = {}) => ({
 const remove = (transaction_id) => ({ transaction_id });
 
 test('cached-only balance feedback distinguishes saved amounts from a real-time refresh', () => {
-  const result = { connectionsAttempted: 2, transactionsSynced: 2, balanceRefreshes: 1, cachedBalanceFallback: true,
+  const result = { connectionsAttempted: 3, transactionsSynced: 3, balanceRefreshes: 1, cachedBalanceFallback: true,
     balanceRefreshesSkipped: 1, balanceRefreshCooldownSeconds: 3600 };
   const notice = {
     kind: 'balances', severity: 'info', action: null,
@@ -34,10 +34,28 @@ test('cached-only balance feedback distinguishes saved amounts from a real-time 
   const feedback = plaidAccountRefreshFeedback(result);
   assert.deepEqual(feedback.notice, notice);
   assert.equal(feedback.balancesUnresolved, true);
+  assert.deepEqual(syncIssueNotice({ ...result, errors: ['Cached balance information from an older worker'] }), notice);
   assert.deepEqual(plaidConnectionRefreshFeedback(result, { afterReconnect: false }).notice, notice);
-  assert.deepEqual(plaidAccountRefreshFeedback({ connectionsAttempted: 2, transactionsSynced: 2, balanceRefreshes: 2 }, feedback), {
-    connectionsAttempted: 2, balancesUnresolved: false, notice: null,
+  assert.deepEqual(plaidAccountRefreshFeedback({ connectionsAttempted: 3, transactionsSynced: 3, balanceRefreshes: 3 }, feedback), {
+    connectionsAttempted: 3, balancesUnresolved: false, notice: null,
   });
+});
+
+test('mixed cached-only refreshes keep setup, history, and actionable connection health visible', () => {
+  const cached = { cachedBalanceFallback: true, transactionsSynced: 1, connectionsAttempted: 2 };
+  for (const [flag, kind] of [['pendingSetup', 'setup'], ['pendingHistory', 'history']]) {
+    const feedback = plaidAccountRefreshFeedback({ ...cached, [flag]: 1 });
+    assert.equal(feedback.notice.kind, kind);
+    assert.match(feedback.notice.message, /last available balances/);
+    assert.equal(feedback.balancesUnresolved, true);
+  }
+  const reconnect = syncIssueNotice({ ...cached, balanceRefreshesFailed: 1, reconnectRequired: 1 });
+  assert.equal(reconnect.action, 'connections');
+  const unsupported = syncIssueNotice({ ...cached, balanceRefreshesFailed: 1, unsupportedConnections: 1, unsupportedBalanceConnections: 1 });
+  assert.match(unsupported.message, /can’t refresh some balances/);
+  assert.equal(unsupported.severity, 'warning');
+  const superseded = syncIssueNotice({ balanceRefreshesFailed: 1, supersededSyncs: 1 });
+  assert.equal(superseded.message, 'Some balances could not update. Try refreshing again later.');
 });
 
 test('a pagination mutation restarts from the stored cursor and discards abandoned rows', async () => {

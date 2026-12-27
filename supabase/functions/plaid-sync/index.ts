@@ -201,7 +201,6 @@ Deno.serve(
     const errors = [
       ...(totals.transactionsFailed ? ['Some bank transactions could not refresh.'] : []),
       ...(totals.balanceRefreshesFailed ? ['Some bank balances could not refresh.'] : []),
-      ...(totals.cachedBalanceFallback ? ['Real-time bank balances were unavailable for some connections.'] : []),
     ];
     const allFailed = totals.transactionsFailed > 0 && totals.transactionsFailed === totals.connectionsAttempted;
     return json({
