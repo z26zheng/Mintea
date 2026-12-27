@@ -11,6 +11,7 @@ import * as keyboard from '../apps/mintea/lib/formKeyboard.ts';
 import * as authFlow from '../apps/mintea/lib/authFlow.ts';
 import * as homeShortcuts from '../apps/mintea/lib/homeShortcuts.ts';
 import * as webRecovery from '../apps/mintea/lib/webSignInRecovery.ts';
+import * as requestDeadline from '../apps/mintea/lib/requestDeadline.ts';
 import * as graph from '../apps/mintea/components/landing/sampleGraph.ts';
 import * as sample from '../apps/mintea/lib/sample.ts';
 import * as billCalendarView from '../apps/mintea/components/billCalendarView.ts';
@@ -24,11 +25,17 @@ import { addBillDays, addBillMonths } from '../packages/core/src/domain/recurrin
 const require = createRequire(import.meta.url);
 const pass = ({ children }) => children;
 const empty = () => null;
-class AuthActionError extends Error {}
+class AuthActionError extends Error {
+  constructor(message, needsConfirmation = false, checkRegistration = false) {
+    super(message);
+    this.needsConfirmation = needsConfirmation;
+    this.checkRegistration = checkRegistration;
+  }
+}
 
 function view(path, { params = {}, configured = true, signedIn = false, platform = 'ios', width = 390, height = 844,
   fontScale = 1, insets = {}, canGoBack = false, auth = {}, emailCooldown, dismissKeyboard = empty,
-  deferFrames = false, shortcutInbox = homeShortcuts.createHomeShortcutInbox() } = {}) {
+  deferFrames = false, shortcutInbox = homeShortcuts.createHomeShortcutInbox(), readRegistration = async () => null } = {}) {
   const actions = new Map();
   const tapTargets = [];
   const fields = new Map();
@@ -234,6 +241,7 @@ function view(path, { params = {}, configured = true, signedIn = false, platform
     '../../lib/authFlow': authFlow,
     '../../lib/homeShortcuts': { ...homeShortcuts, homeShortcutInbox: shortcutInbox },
     '../../lib/webSignInRecovery': webRecovery,
+    '../../lib/registrationAvailability': { readRegistrationAvailability: readRegistration },
     '../../components/auth/AuthFrame': {
       AuthFrame: pass, AuthButton: button, AuthTextButton: button, AuthDivider: empty, AuthNotice: pass,
       dismissNativeAuthKeyboard: empty, authKeyboardSubmit: {},
@@ -1644,6 +1652,140 @@ test('stopping signup or leaving the form retires the request and clears the pas
     await submission;
     assert.doesNotMatch(screen.render(), /Check your inbox/);
   }
+});
+
+test('a full pilot leaves returning and pending-confirmation users a clear path on each platform', async () => {
+  for (const platform of ['web', 'ios', 'android']) {
+    const provider = platform === 'ios' ? 'apple' : 'google';
+    let checks = 0;
+    const screen = view('app/(auth)/sign-in.tsx', { platform, width: 320, height: 568, fontScale: 2,
+      params: { mode: 'sign-up' }, readRegistration: async () => { checks++; return false; },
+      auth: { providers: [provider], resumeInvite: empty },
+    });
+    screen.render();
+    await Promise.resolve();
+    assert.match(screen.render(), /New accounts are paused/);
+    assert.ok(screen.headingLabels.some((label) => label.includes('New accounts are paused')));
+    assert.equal(screen.fields.has('Create password'), false);
+    assert.equal(screen.actions.has('Create account'), false);
+    assertAuthResources(screen);
+    screen.actions.get('Explore a sample household').onPress();
+    assert.deepEqual(screen.calls.at(-1), ['push', { pathname: '/preview', params: { from: 'sign-up' } }]);
+    screen.actions.get('Resend confirmation').onPress();
+    assert.match(screen.render(), /Send a new confirmation email/);
+    assert.equal(screen.fields.has('Email address'), true);
+    screen.actions.get('Back to sign in').onPress();
+    assert.match(screen.render(), /Sign in to Mintea/);
+    assert.ok(screen.actions.has(provider === 'apple' ? 'Sign in with Apple' : 'Continue with Google'));
+    assert.ok(screen.actions.has('Forgot your password?'));
+    assert.equal(checks, 1);
+  }
+});
+
+test('rechecking a signup pause reports the result and restores the form for a slot or an unknown result', async () => {
+  for (const available of [true, null]) {
+    const results = [false, false, available];
+    const screen = view('app/(auth)/sign-in.tsx', { platform: 'ios', params: { mode: 'sign-up' },
+      readRegistration: async () => results.shift(),
+    });
+    screen.render();
+    await Promise.resolve();
+    screen.render();
+    const recheck = screen.actions.get('Check availability').onPress;
+    recheck();
+    recheck();
+    assert.match(screen.render(), /Checking signup availability/);
+    await Promise.resolve();
+    assert.match(screen.render(), /New signups are still paused/);
+    assert.ok(screen.accessibilityEvents.some(([kind, text]) => kind === 'announcement' && text === 'New signups are still paused.'));
+    screen.actions.get('Check availability').onPress();
+    await Promise.resolve();
+    assert.match(screen.render(), /Create your account/);
+    assert.equal(screen.actions.get('Create account').disabled, false);
+    assert.deepEqual(results, []);
+  }
+});
+
+test('a rejected signup uses a fresh capacity check while a successful signup keeps confirmation', async () => {
+  for (const scenario of ['last slot', 'unknown status', 'ordinary error', 'pending confirmation']) {
+    const initial = Promise.withResolvers();
+    const response = Promise.withResolvers();
+    let checks = 0;
+    const screen = view('app/(auth)/sign-in.tsx', { platform: 'web', params: { mode: 'sign-up' },
+      readRegistration: () => ++checks === 1 ? initial.promise : Promise.resolve(scenario === 'unknown status' ? null : false),
+      auth: { signUp: () => response.promise },
+    });
+    screen.render();
+    screen.fields.get('Email address').onChangeText('example@example.test');
+    screen.fields.get('Create password').onChangeText('fictional password');
+    screen.render();
+    const submission = screen.actions.get('Create account').onPress();
+    initial.resolve(scenario !== 'pending confirmation');
+    if (scenario === 'pending confirmation') response.resolve({ status: 'confirmation-required' });
+    else if (scenario === 'ordinary error') response.reject(new Error('provider details must stay private'));
+    else response.reject(new AuthActionError('Could not create your account. Try again.', false, true));
+    await submission;
+    const markup = screen.render();
+    assert.doesNotMatch(markup, /provider details|already registered|already exists/);
+    if (scenario === 'last slot') assert.match(markup, /New accounts are paused/);
+    else if (scenario === 'pending confirmation') {
+      assert.match(markup, /Check your inbox/);
+      assert.ok(screen.actions.has('Resend confirmation email'));
+    } else assert.match(markup, /Could not create your account/);
+    assert.equal(checks, scenario === 'last slot' || scenario === 'unknown status' ? 2 : 1);
+  }
+});
+
+test('leaving signup retires an availability read and preserves the Family return', async () => {
+  const reply = Promise.withResolvers();
+  let signal;
+  const calls = [];
+  const invite = 'e3c8544ed83d4139b89b87307f0edc13'.repeat(2);
+  const screen = view('app/(auth)/sign-in.tsx', { platform: 'web', params: { mode: 'sign-up', invite },
+    readRegistration: (controller) => { signal = controller.signal; return reply.promise; },
+    auth: { signInWithProvider: (provider, token) => { calls.push([provider, token]); return false; } },
+  });
+  screen.render();
+  screen.actions.get('Sign in').onPress();
+  screen.render();
+  assert.equal(signal.aborted, true);
+  reply.resolve(false);
+  await Promise.resolve();
+  assert.match(screen.render(), /Sign in to Mintea/);
+  assert.doesNotMatch(screen.render(), /New accounts are paused/);
+  await screen.actions.get('Continue with Google').onPress();
+  assert.deepEqual(calls, [['google', invite]]);
+});
+
+test('the advisory registration RPC sends an anonymous empty request and ignores failures and non-booleans', async () => {
+  const file = new URL('../apps/mintea/lib/registrationAvailability.ts', import.meta.url);
+  const { outputText } = ts.transpileModule(readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } });
+  const exports = {};
+  const client = { env: { EXPO_PUBLIC_SUPABASE_URL: 'https://example.test', EXPO_PUBLIC_SUPABASE_ANON_KEY: 'test-anon' } };
+  const requests = [];
+  let response;
+  new Function('require', 'exports', 'process', 'fetch', outputText)((name) => {
+    assert.equal(name, './requestDeadline');
+    return requestDeadline;
+  }, exports, client, async (...request) => { requests.push(request); return response(); });
+  for (const available of [true, false]) {
+    response = async () => ({ ok: true, json: async () => available });
+    const controller = new AbortController();
+    assert.equal(await exports.readRegistrationAvailability(controller), available);
+    assert.deepEqual(requests.at(-1), ['https://example.test/rest/v1/rpc/mintea_registration_available', {
+      method: 'POST', headers: { apikey: 'test-anon', Authorization: 'Bearer test-anon', 'Content-Type': 'application/json' },
+      body: '{}', credentials: 'omit', redirect: 'error', cache: 'no-store', signal: controller.signal,
+    }]);
+  }
+  response = async () => ({ ok: false, json: async () => false });
+  assert.equal(await exports.readRegistrationAvailability(new AbortController()), null);
+  response = async () => ({ ok: true, json: async () => 'false' });
+  assert.equal(await exports.readRegistrationAvailability(new AbortController()), null);
+  response = async () => { throw new Error('network error'); };
+  assert.equal(await exports.readRegistrationAvailability(new AbortController()), null);
+  client.env.EXPO_PUBLIC_SUPABASE_URL = '';
+  assert.equal(await exports.readRegistrationAvailability(new AbortController()), null);
+  assert.equal(requests.length, 5);
 });
 
 for (const [platform, departure, returnsToSignIn] of [
