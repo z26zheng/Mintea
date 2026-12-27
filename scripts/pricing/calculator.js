@@ -834,16 +834,18 @@ function compareSalesMix(input, webCosts) {
   get('mixMargin').textContent = input.paying ? 'Lowest margin across both plans is ' +
     marginText({ marginPct: mix.stressMarginPct, meetsTarget: mix.meetsStressMargin }, stressPolicy.marginPct) + '.' :
     'No paying households';
-  const allStoreFunding = downside.noWebSales.funding;
-  const allWebFunding = downside.allWebSales.funding;
+  const storeCash = downside.noWebSales.funding.requiredUsd;
+  const webCash = downside.allWebSales.funding.requiredUsd;
   let cashScope = ' across ' + count(mix.reserveMonths) + ' months.';
-  if (allStoreFunding.requiredUsd > mix.stressFundingUsd && allStoreFunding.requiredUsd > allWebFunding.requiredUsd) {
+  if (funding.requiredUsd > Math.max(storeCash, webCash, mix.stressFundingUsd)) {
+    cashScope = ' for the most expensive sales mix.';
+  } else if (storeCash > Math.max(webCash, mix.stressFundingUsd)) {
     cashScope = ' if everyone pays through stores.';
-  } else if (allWebFunding.requiredUsd > mix.stressFundingUsd && allWebFunding.requiredUsd > allStoreFunding.requiredUsd) {
+  } else if (webCash > Math.max(storeCash, mix.stressFundingUsd)) {
     cashScope = ' if everyone pays on the web.';
   }
   get('mixReserve').textContent = fundingAmount(funding.requiredUsd);
-  get('mixCash').textContent = funding.covered ? 'Covers the forecast, full use, all-store sales and all-web sales.' :
+  get('mixCash').textContent = funding.covered ? 'Covers every mix of store and web sales at this subscriber count.' :
     fundingAmount(funding.shortfallUsd) + ' still to fund' + cashScope;
   get('mixNoSales').textContent = fundingAmount(noSales.noSalesCostUsd);
   get('mixNoSalesCash').textContent = fundingAmount(noSales.launchReserveUsd) + ' needed at launch if nobody pays';

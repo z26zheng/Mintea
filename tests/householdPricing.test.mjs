@@ -115,6 +115,21 @@ test('mixed cash funding covers an unrestricted move to web and rounds each card
   assert.deepEqual(result.firstWebFeesUsd, { expected: 900.5, allMonthly: 260, allAnnual: 1175 });
 });
 
+test('cash covers separately rounded replacements at every whole-household sales mix', () => {
+  const plan = { ...pilotExample, ...connectPilot, monthlyReplacementPct: 5 };
+  const assumptions = { ...channelDownsideExample, webAcquisitionUsd: 4.0001 };
+  const compare = reserveBudgetUsd => compareChannelDownside({ ...plan, reserveBudgetUsd }, blendedChannelExample, assumptions);
+  const endpointBudget = compare(10610.11);
+  assert.equal(endpointBudget.downside.noWebSales.funding.covered, true);
+  assert.equal(endpointBudget.downside.allWebSales.funding.covered, true);
+  assert.equal(endpointBudget.blended.stressReserveCovered, true);
+  // With 999 web customers and one store customer, the two channels need
+  // 100 and one replacement starts. Either single-channel mix needs 100.
+  assert.deepEqual(endpointBudget.funding, { requiredUsd: 10614.1099, shortfallUsd: 3.9999, covered: false });
+  assert.equal(compare(10614.1098).funding.shortfallUsd, 0.0001);
+  assert.equal(compare(10614.1099).funding.covered, true);
+});
+
 test('monthly prices keep an annual discount and both margins at exact cent boundaries', () => {
   const held = { ...pilotExample, unsettledItemCap: 118 };
   assert.deepEqual(monthlyPriceWindow(held),
@@ -1214,6 +1229,11 @@ test('the calculator preserves exact gate meaning in its displays and highlights
     assert.equal(get('mixResults').hidden, false);
     assert.equal(field(key).getAttribute('aria-invalid'), null);
   }
+  set('monthlyReplacementPct', 5);
+  set('webAcquisitionUsd', 4.0001);
+  assert.match(get('mixCash').textContent, /still to fund for the most expensive sales mix/);
+  set('webAcquisitionUsd', '');
+  set('monthlyReplacementPct', 0);
   set('paying', 1001);
   setWebCost('webMonthlyOverhead', 0);
   setWebCost('webPerPayer', 0.50);
@@ -1222,6 +1242,7 @@ test('the calculator preserves exact gate meaning in its displays and highlights
   assert.equal(get('mixCash').textContent, '$750.75 still to fund if everyone pays on the web.');
   set('reserveBudgetUsd', 11478.47);
   assert.match(get('mixVerdict').textContent, /Cash target covered/);
+  assert.match(get('mixCash').textContent, /Covers every mix of store and web sales/);
   set('paying', 1000);
   setWebCost('webPerPayer', 0);
   setWebCost('webMonthlyOverhead', 100);
