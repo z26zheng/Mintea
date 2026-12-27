@@ -127,6 +127,8 @@ const incompleteCoverageRelease = '20261227200000';
 const incompleteCoverageMigration = 'supabase/migrations/20261227200000_warn_incomplete_cached_plaid_balances.sql';
 const csvPostingLockRelease = '20261227210000';
 const csvPostingLockMigration = 'supabase/migrations/20261227210000_stabilize_csv_override_postings.sql';
+const privatePlaidItemsRelease = '20261227220000';
+const privatePlaidItemsMigration = 'supabase/migrations/20261227220000_revoke_anonymous_plaid_item_reads.sql';
 const csvMatcherRpc = 'mintea_statement_import.review_csv_rows(uuid,text,jsonb,boolean,integer[],integer[],integer[],integer[])';
 const csvOverrideEvidenceRpc = 'mintea_statement_import.csv_override_evidence(uuid,text,jsonb,integer[])';
 const csvOverrideImportRpc = 'public.import_reviewed_csv_transactions_v5(uuid,text,jsonb,integer[],integer[],integer[],integer[],jsonb,jsonb)';
@@ -395,6 +397,56 @@ test('the release check verifies the production Plaid balance limits without rea
       }
     }
   }));
+
+test('the balance coverage release revokes platform-default anonymous Plaid Item reads', () =>
+  scenario(async (db, applyRemaining) => {
+    await db.exec('create schema supabase_migrations; create table supabase_migrations.schema_migrations (version text primary key)');
+    await db.query('insert into supabase_migrations.schema_migrations select unnest($1::text[])',
+      [canonicalVersions.filter((version) => version < privatePlaidItemsRelease)]);
+    await db.query('update mintea_deploy.backend set revision = $1', [revision]);
+    const read = async () => (await rows(db, releasedSchemaSql))[0];
+    assert.equal((await read()).contract, csvPostingLockRelease + '@' + revision);
+    assert.equal((await read()).balance_coverage_guard, true);
+
+    // Production-style default privileges reach new columns even where
+    // application migrations already removed table writes from anon.
+    await db.exec('grant select on public.plaid_items to anon, public');
+    assert.equal((await read()).balance_coverage_guard, false);
+    await applyRemaining((migration) =>
+      db.query('insert into supabase_migrations.schema_migrations values ($1)', [migration.slice(0, 14)]));
+    assert.equal((await read()).contract, privatePlaidItemsRelease);
+    assert.equal((await read()).balance_coverage_guard, true);
+    assert.deepEqual(await rows(db, ledgerReadySql), [{ ready: 1 }]);
+
+    await db.query(`insert into public.plaid_items
+      (household_id, owner_user_id, plaid_item_id, cached_balance_incomplete)
+      values ($1, $2, 'fixture-advisory', true)`, [home, owner]);
+    await db.exec('set role anon');
+    try {
+      await assert.rejects(rows(db, 'select cached_balance_incomplete from public.plaid_items'), { code: '42501' });
+    } finally {
+      await db.exec('reset role');
+    }
+    await asUser(db, owner, async () => {
+      assert.deepEqual(await rows(db, 'select cached_balance_incomplete from public.plaid_items'),
+        [{ cached_balance_incomplete: true }]);
+    });
+
+    for (const drift of [
+      'grant select on public.plaid_items to anon',
+      'grant select (institution_name) on public.plaid_items to public',
+      `delete from supabase_migrations.schema_migrations where version = '${privatePlaidItemsRelease}'`,
+    ]) {
+      await db.exec('begin');
+      try {
+        await db.exec(drift);
+        assert.equal((await read()).balance_coverage_guard, false, drift);
+        assert.deepEqual(await rows(db, ledgerReadySql), [], drift);
+      } finally {
+        await db.exec('rollback');
+      }
+    }
+  }, { deferFrom: privatePlaidItemsMigration.split('/').at(-1) }));
 
 test('the release check verifies the production Plaid connection pilot without reading live policy', () =>
   scenario(async (db, applyRemaining) => {
@@ -834,7 +886,7 @@ test('each deployed Edge entry point has exactly one release probe', () => {
 });
 
 test('web promotion verifies the exact schema and all client endpoints without sending a user session', async () => {
-  assert.equal(release, csvPostingLockRelease);
+  assert.equal(release, privatePlaidItemsRelease);
   const observed = [];
   const request = async (url, options) => {
     assert.equal(options.redirect, 'error');
@@ -888,7 +940,8 @@ test('web promotion verifies the exact schema and all client endpoints without s
     balanceCostRelease + '@' + revision, plaidPilotRelease + '@' + revision, manualRuleRelease + '@' + revision,
     propertyEstimateRelease + '@' + revision, cachedCoverageRelease + '@' + revision, pilotAdmissionRelease + '@' + revision,
     skipCaptureRelease + '@' + revision, adjacentCsvRelease + '@' + revision, connectSeatsRelease + '@' + revision,
-    linkPreviewRelease + '@' + revision, incompleteCoverageRelease + '@' + revision, release, release + '@' + 'a'.repeat(40)]) {
+    linkPreviewRelease + '@' + revision, incompleteCoverageRelease + '@' + revision, csvPostingLockRelease + '@' + revision,
+    release, release + '@' + 'a'.repeat(40)]) {
     // A migration marker with no verified worker revision must not promote.
     assert.equal(await ready(env, async () => Response.json(prior)), false);
   }
@@ -1064,7 +1117,7 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
         simplefinReviewBindingRelease, creditSandboxRelease, simplefinStopRelease, balanceCostRelease, plaidPilotRelease, manualRuleRelease,
         propertyEstimateRelease, cachedCoverageRelease, pilotAdmissionRelease, skipCaptureRelease, registrationRelease,
         receiptBudgetRelease, adjacentCsvRelease, connectSeatsRelease, csvOverrideRelease, linkPreviewRelease, incompleteCoverageRelease,
-        csvPostingLockRelease]) {
+        csvPostingLockRelease, privatePlaidItemsRelease]) {
         assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${marker}'`));
       }
       assert.ok(args.at(-1).includes('bill_concierge.revise_provider_scope()'));
@@ -1651,7 +1704,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         // New RPCs keep the prior contract until their release step confirms
         // the complete set and required permissions.
-        const expected = step >= incompleteCoverageRelease ? incompleteCoverageRelease
+        const expected = step >= csvPostingLockRelease ? csvPostingLockRelease
+          : step >= incompleteCoverageRelease ? incompleteCoverageRelease
           : step >= linkPreviewRelease ? linkPreviewRelease
           : step >= csvOverrideRelease ? csvOverrideRelease
           : step >= connectSeatsRelease ? connectSeatsRelease
@@ -1868,6 +1922,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           [csvOverrideRelease, linkPreviewMigration, connectSeatsRelease],
           [linkPreviewRelease, incompleteCoverageMigration, csvOverrideRelease],
           [incompleteCoverageRelease, csvPostingLockMigration, linkPreviewRelease],
+          [csvPostingLockRelease, privatePlaidItemsMigration, incompleteCoverageRelease],
         ];
         const upgrade = upgrades.find(([current]) => current === step);
         if (upgrade) {

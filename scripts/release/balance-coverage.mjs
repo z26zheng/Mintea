@@ -9,6 +9,8 @@ const cachedCoverageApplied = `exists (select 1 from supabase_migrations.schema_
 const incompleteCoverageRelease = '20261227200000';
 const incompleteCoverageMigration = `${incompleteCoverageRelease}_warn_incomplete_cached_plaid_balances.sql`;
 const incompleteCoverageApplied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${incompleteCoverageRelease}')`;
+const privatePlaidItemsRelease = '20261227220000';
+const privatePlaidItemsApplied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${privatePlaidItemsRelease}')`;
 const costSchema = 'mintea_plaid_balance';
 export const propertyEstimateRelease = '20261227100000';
 const itemScope = [['p_item_id', 'uuid'], ['p_household_id', 'uuid']];
@@ -104,6 +106,7 @@ export function balanceCoverageGuard(migrationDigest) {
   and (split_part(public.mintea_release_version(), '@', 1) < '${costRelease}' or ${costApplied})
   and (split_part(public.mintea_release_version(), '@', 1) < '${cachedCoverageRelease}' or ${cachedCoverageApplied})
   and (split_part(public.mintea_release_version(), '@', 1) < '${incompleteCoverageRelease}' or ${incompleteCoverageApplied})
+  and (split_part(public.mintea_release_version(), '@', 1) < '${privatePlaidItemsRelease}' or ${privatePlaidItemsApplied})
   and ${verifyFunctions(observationFunctions, migrationDigest)}
   and (not ${cachedCoverageApplied} or ${verifyFunctions([cachedReceiptFunction], migrationDigest)})
   and exists (
@@ -111,6 +114,7 @@ export function balanceCoverageGuard(migrationDigest) {
     join pg_catalog.pg_attribute coverage on coverage.attrelid = item.oid
     where item.oid = to_regclass('public.plaid_items')
       and item.relkind = 'r' and item.relpersistence = 'p' and item.relrowsecurity and not item.relforcerowsecurity
+      and (not ${privatePlaidItemsApplied} or not has_any_column_privilege('anon', item.oid, 'SELECT'))
       and coverage.attname = 'last_balance_observation_expected_count' and coverage.atttypid = 'integer'::regtype
       and coverage.attnum > 0 and not coverage.attisdropped and not coverage.attnotnull and not coverage.atthasdef
       and coverage.attidentity = '' and coverage.attgenerated = ''
