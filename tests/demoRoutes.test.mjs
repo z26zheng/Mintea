@@ -3903,8 +3903,20 @@ function webPreview(section, width = 320, { configured = true, signedIn = false,
     routeName: () => current().name,
     params: () => current().params,
     back: () => move(index - 1), forward: () => move(index + 1),
+    resize(nextWidth) { width = nextWidth; },
     pressLink(href, options = {}) {
       links.get(href).onPress({ button: 0, currentTarget: { target: '' }, ...options });
+    },
+    followAccount(href, label, remount = false) {
+      links.get(href).onPress({ button: 0, currentTarget: control(label) });
+      if (remount) {
+        current().slots = [];
+        current().controls.forEach((node) => { node.isConnected = false; });
+        current().controls.clear();
+      }
+      entries.splice(index + 1, Infinity, { name: '(auth)', key: 'auth', params: {}, slots: [], controls: new Map() });
+      move(index + 1);
+      lastPanel = null;
     },
     followExit() {
       const exit = links.get('/');
@@ -4259,22 +4271,49 @@ test('configured web demos visibly offer Exit demo to return home on small and w
   }
 });
 
-test('the short web demo header leaves room for the first activity without hiding account actions', () => {
-  const narrow = webPreview('overview', 320);
-  const [header, content] = narrow.render().split('<main>');
-  assert.match(header, /Exit demo.*Reset.*Sign in/);
-  assert.doesNotMatch(header, /Create account/);
-  assert.match(content, /Choose a category.*Create account/);
-  assert.equal(narrow.actions.get('Create account').accessibilityRole, 'link');
-
-  const [zoomHeader, zoomContent] = webPreview('overview', 320, { fontScale: 2 }).render().split('<main>');
-  assert.match(zoomHeader, /Exit demo.*Reset/);
-  assert.doesNotMatch(zoomHeader, /Sign in|Create account/);
-  assert.match(zoomContent, /Create account.*Sign in/);
+test('compact web demos group account links near the heading and above sample tasks', () => {
+  for (const [width, fontScale] of [[320, 1], [390, 1], [430, 1], [390, 2]]) {
+    const narrow = webPreview('overview', width, { fontScale, chart: true });
+    const [header, content] = narrow.render().split('<main>');
+    assert.match(header, /Exit demo.*Reset/);
+    assert.doesNotMatch(header, /Sign in|Create account/);
+    assert.match(content, /<h1>Overview<\/h1>.*Create account.*Sign in.*aria-label="Try a change".*Choose a category.*Financial plot/);
+    for (const label of ['Create account', 'Sign in']) {
+      const action = narrow.actions.get(label);
+      assert.equal(action.accessibilityRole, 'link');
+      assert.match(action.className, /\bmin-h-11\b/);
+      assert.equal(content.split(label).length, 2);
+    }
+  }
+  const [, detail] = webPreview('goal', 320, { fontScale: 2 }).render().split('<main>');
+  assert.match(detail, /<h1>Savings goal<\/h1>.*Create account.*Sign in.*Projected completion/);
 
   const [desktopHeader, desktopContent] = webPreview('overview', 1080).render().split('<main>');
   assert.match(desktopHeader, /Exit demo.*Reset.*Sign in.*Create account/);
   assert.doesNotMatch(desktopContent, /Create account/);
+});
+
+test('Back from either auth form restores its demo link even after a remount and layout change', () => {
+  for (const [href, label] of [['/(auth)/sign-in?mode=sign-up', 'Create account'], ['/(auth)/sign-in', 'Sign in']]) {
+    const screen = webPreview('goal', 1080);
+    screen.render();
+    screen.press('$800');
+    assert.match(screen.render(), /2 months/);
+    const originalLink = screen.control(label);
+    originalLink.focus();
+    screen.followAccount(href, label, true);
+    assert.equal(screen.routeName(), '(auth)');
+    screen.resize(320);
+    screen.back();
+    assert.match(screen.render(), /4 months/);
+    assert.equal(originalLink.isConnected, false);
+    assert.equal(screen.active(), screen.control(label));
+    assert.deepEqual(screen.control(label).scrollOptions, { block: 'nearest', inline: 'nearest', behavior: 'instant' });
+
+    screen.press('Back to sample overview');
+    assert.match(screen.render(), /<h1>Overview<\/h1>/);
+    assert.equal(screen.focused.at(-1), 'Overview');
+  }
 });
 
 test('Exit demo returns to the landing entry and Back does not reopen a prior sample panel', () => {
