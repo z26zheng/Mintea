@@ -48,6 +48,7 @@ function view({ existing, respond = async () => ({ data: 'saved-rule', error: nu
   let reader = {};
   const requests = [];
   const routes = [];
+  const focusTargets = [];
   let visibleRule = existing ?? null;
   const props = { source, accountName: 'Everyday', accountRevision: 'account-revision', merchant: 'Bakery', category: 'Food',
     tags: [{ id: 'same-home', household_id: 'home', name: 'Weekend' }, { id: 'unrelated', household_id: 'other', name: 'Unrelated' }],
@@ -80,7 +81,10 @@ function view({ existing, respond = async () => ({ data: 'saved-rule', error: nu
         } });
       },
     },
-    'expo-router': { useRouter: () => ({ push: (destination) => routes.push(destination) }) },
+    '../lib/routeModal': { useRouteModal: () => (destination, opener, fallback) => {
+      routes.push(destination);
+      focusTargets.push({ opener, fallback });
+    } },
     '@mintea/core': { createManualAccountRule, readManualAccountRule, queryKeys: { transactionRules: ['transaction-rules'] } },
     '../lib/auth': { useAuth: () => ({ sessionScope: reader, isCurrentSession: () => true, client: {
       rpc(name, args) {
@@ -111,8 +115,31 @@ function view({ existing, respond = async () => ({ data: 'saved-rule', error: nu
       (node.props.label === label || node.props.accessibilityLabel === label || node.props.children === label ||
         (Array.isArray(node.props.children) && node.props.children.join('') === label)))?.props;
   }
-  return { find, props, requests, routes, changeReader: () => { reader = {}; }, completion: () => completion };
+  return { find, props, requests, routes, focusTargets, changeReader: () => { reader = {}; }, completion: () => completion };
 }
+
+test('Back from rules returns to the editor control even when review closes or the button is replaced', async () => {
+  for (const existing of [{ id: 'existing', manual_account_only: true }, null]) {
+    const screen = view({ existing, respond: async () => ({ data: null, error: { code: '23505' } }) });
+    const trigger = screen.find('Button', existing ? 'Manage saved rule' : 'Set up a rule');
+    const opener = {};
+    trigger.ref.current = opener;
+    trigger.onPress();
+    if (!existing) {
+      screen.find('Switch', 'Flag for review').onValueChange(true);
+      screen.find('Button', 'Create rule').onPress();
+      await screen.completion();
+      screen.find('Button', 'Open Transaction rules').onPress();
+      assert.equal(screen.find('Button', 'Create rule'), undefined);
+    }
+    assert.equal(screen.focusTargets.length, 1);
+    const [target] = screen.focusTargets;
+    assert.equal(target.opener, opener);
+    const replacement = {};
+    trigger.ref.current = replacement;
+    assert.equal(target.fallback(), replacement);
+  }
+});
 
 test('manual rule review submits one exact saved-source request and follows the returned rule ID', async () => {
   const screen = view();

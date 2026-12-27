@@ -1,7 +1,6 @@
 import { useRef, useState } from 'react';
 import { Platform, Pressable, Text, View } from 'react-native';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useRouter } from 'expo-router';
 import {
   createManualAccountRule, queryKeys, readManualAccountRule,
   type ManualAccountRuleSource, type TagRow,
@@ -10,6 +9,7 @@ import {
 import { useAuth } from '../lib/auth';
 import { moveInlineRadio } from '../lib/choiceKeyboard';
 import { withRequestDeadline } from '../lib/requestDeadline';
+import { useRouteModal } from '../lib/routeModal';
 import { DialogFocusReturn } from './DialogFocusReturn';
 import { LedgerActionDialog } from './LedgerActionDialog';
 import { Switch } from './Switch';
@@ -31,7 +31,7 @@ export function ManualAccountRuleAction({ source, accountName, accountRevision, 
   tags: TagRow[]; disabled: boolean; hasUnsavedEdits: boolean; canContinue: () => boolean;
 }) {
   const { client, sessionScope, isCurrentSession } = useAuth();
-  const router = useRouter();
+  const openModal = useRouteModal();
   const cache = useQueryClient();
   const rules = useQuery({
     queryKey: [...queryKeys.transactionRules, source.transactionId, source.revision, accountRevision],
@@ -88,7 +88,8 @@ export function ManualAccountRuleAction({ source, accountName, accountRevision, 
 
   function viewRules(ruleId?: string) {
     if (!isCurrentSession() || inFlight.current || !canContinue()) return;
-    router.push(ruleId ? { pathname: '/rules', params: { ruleId } } : '/rules');
+    openModal(ruleId ? { pathname: '/rules', params: { ruleId } } : '/rules',
+      trigger.current, () => trigger.current);
   }
 
   return (
