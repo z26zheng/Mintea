@@ -7,8 +7,13 @@ import { weeklyReviewEmail } from '../supabase/functions/_shared/weeklyReviewEma
 const site = 'https://accounts.example.com';
 const messages = [
   { email: welcomeEmail(site), title: 'Welcome to Mintea', preview: 'A simple way to get started.', action: 'Open Mintea', path: '/' },
-  { email: notificationEmail(site, '/budget'), title: 'You have a Mintea alert', preview: 'Sign in to Mintea to see the details.',
-    action: 'Open Mintea', path: '/budget' },
+  ...[
+    ['/budget', 'Review this month’s budget', 'Open budget'],
+    ['/family', 'Review Family access', 'Review Family'],
+    ['/settings', 'Check your connections', 'Review connections'],
+    ['/notifications', 'Review your latest alert', 'Open Alerts'],
+  ].map(([path, title, action]) => ({ email: notificationEmail(site, path), subject: 'You have a Mintea alert',
+    title, preview: 'Sign in to Mintea to see the details.', action, path })),
   { email: weeklyReviewEmail(site), title: 'Your Mintea weekly review is ready', preview: 'Open Mintea to see your latest review.',
     action: 'Open weekly review', path: '/review' },
 ];
@@ -36,10 +41,10 @@ function contrast(first, second) {
 }
 
 test('product mail has fixed notification previews and equivalent actions and copy in plain text', () => {
-  for (const { email, title, preview, action, path } of messages) {
+  for (const { email, title, subject = title, preview, action, path } of messages) {
     const nodes = [...elements(parse(email.html))];
     const find = tag => nodes.filter(node => node.tagName === tag);
-    assert.equal(email.subject, title);
+    assert.equal(email.subject, subject);
     assert.deepEqual(find('title').map(text), [title]);
     assert.deepEqual(find('h1').map(text), [title]);
     const [preheader] = nodes.filter(node => attr(node, 'aria-hidden') === 'true');

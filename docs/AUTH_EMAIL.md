@@ -2,7 +2,7 @@
 
 For a local design review, run this from the repository root with Node 22.
 Choose a new output path outside the checkout. The gallery contains all six
-Auth templates, both address-change contexts and the three product messages.
+Auth templates, both address-change contexts and six product message examples.
 Switch between desktop and phone widths or expand a plain text version.
 The sample links are inert. No mail account, credentials or network required.
 

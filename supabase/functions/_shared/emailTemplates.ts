@@ -104,14 +104,41 @@ export function welcomeEmail(appUrl?: string) {
   });
 }
 
-/** Render a reminder without passing the in-app alert or its details to email. */
+// Use only reviewed, static instructions. Never interpolate alert titles,
+// payloads, balances, people or institution names into inbox content.
+const alertCopy = {
+  '/settings': {
+    title: 'Check your connections',
+    body: 'Review the status of your connections before relying on the latest balances. Mintea will show you if you need to reconnect.',
+    label: 'Review connections',
+  },
+  '/budget': {
+    title: 'Review this month’s budget',
+    body: 'Compare recent activity with your plan and see where you might want to adjust it.',
+    label: 'Open budget',
+  },
+  '/family': {
+    title: 'Review Family access',
+    body: 'Your Family membership changed. Check who can see shared accounts and review your sharing choices.',
+    label: 'Review Family',
+  },
+  '/notifications': {
+    title: 'Review your latest alert',
+    body: 'Open Alerts to see what changed and decide what needs your attention.',
+    label: 'Open Alerts',
+  },
+} as const;
+
 export function notificationEmail(appUrl?: string, destination?: string) {
   const path = alertDestinations.find(allowed => allowed === destination) ?? '/notifications';
-  return productEmail(appUrl, {
+  const copy = alertCopy[path];
+  const message = productEmail(appUrl, {
     preheader: 'Sign in to Mintea to see the details.',
-    title: 'You have a Mintea alert',
-    body: 'Sign in to Mintea to review the latest details.',
-    action: { label: 'Open Mintea', path },
-    reason: 'You’re receiving this email because email is enabled for this alert.',
+    title: copy.title,
+    body: copy.body,
+    action: { label: copy.label, path },
+    reason: 'You chose to receive these alerts by email.',
   });
+  // The inbox and lock screen need no hint about the topic.
+  return { ...message, subject: 'You have a Mintea alert' };
 }

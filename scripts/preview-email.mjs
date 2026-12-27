@@ -57,7 +57,10 @@ export async function renderEmailGallery() {
   }));
   messages.push(
     { label: 'Welcome', ...welcomeEmail(fixtureOrigin) },
-    { label: 'Product alert', ...notificationEmail(fixtureOrigin) },
+    { label: 'Connection alert', ...notificationEmail(fixtureOrigin, '/settings') },
+    { label: 'Budget update', ...notificationEmail(fixtureOrigin, '/budget') },
+    { label: 'Family change', ...notificationEmail(fixtureOrigin, '/family') },
+    { label: 'General alert', ...notificationEmail(fixtureOrigin) },
     { label: 'Weekly review', ...weeklyReviewEmail(fixtureOrigin) },
   );
 
@@ -97,7 +100,7 @@ export async function renderEmailGallery() {
   dt { font-weight: 600; }
   dd { margin: 0; overflow-wrap: anywhere; }
   .message { display: block; width: 100%; height: 35rem; margin: 0 auto; border: 1px solid #dfe6e2; border-radius: .5rem; background: #f5f7f6; }
-  main:has(#phone:checked) .message { max-width: 390px; height: 38rem; }
+  main:has(#phone:checked) .message { max-width: 390px; height: 40rem; }
   details { margin-top: 1rem; }
   summary { cursor: pointer; color: #006342; }
   pre { padding: .75rem; background: #f5f7f6; white-space: pre-wrap; overflow-wrap: anywhere; }

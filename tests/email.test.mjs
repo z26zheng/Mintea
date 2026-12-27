@@ -289,11 +289,12 @@ test('Edge email and the client accept the same canonical public site origins', 
 test('notification email uses fixed copy and only known authenticated destinations', () => {
   const site = 'https://mintea.example.com';
   const fallback = notificationEmail(site);
-  for (const destination of ['/budget', '/family', '/settings', '/notifications']) {
+  for (const [destination, label] of [['/budget','Open budget'], ['/family','Review Family'],
+    ['/settings','Review connections'], ['/notifications','Open Alerts']]) {
     const email = notificationEmail(site, destination);
     assert.equal(email.subject, 'You have a Mintea alert');
     assert.ok(email.html.includes(`href="${site}${destination}"`));
-    assert.ok(email.text.includes(`Open Mintea: ${site}${destination}`));
+    assert.ok(email.text.includes(`${label}: ${site}${destination}`));
   }
   for (const destination of ['/budget?account=private', '/family#private', '//elsewhere.example.com/notifications',
     'https://elsewhere.example.com/notifications', 'javascript:alert(1)', '/private/$87.50']) {

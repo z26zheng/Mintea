@@ -5,8 +5,8 @@ export function weeklyReviewEmail(appUrl?: string) {
   return productEmail(appUrl, {
     preheader: 'Open Mintea to see your latest review.',
     title: 'Your Mintea weekly review is ready',
-    body: 'Sign in to see recent activity and follow up on anything that needs your attention.',
+    body: 'Look back at the last seven days, check upcoming bills and decide what to set aside for the week ahead.',
     action: { label: 'Open weekly review', path: '/review' },
-    reason: 'You’re receiving this email because weekly review emails are enabled for your account.',
+    reason: 'You asked for a weekly review reminder.',
   });
 }
