@@ -298,7 +298,7 @@ export type PlaidItemRow = {
 
 export type BankConnection = Omit<PlaidItemRow,
   'plaid_item_id' | 'transactions_cursor' | 'created_at' | 'updated_at'
-> & { plaid_environment?: 'sandbox' | 'production' | null };
+> & { plaid_environment?: 'sandbox' | 'production' | null; initial_history_complete?: boolean | null };
 
 export type ManualAccountRemovalReview = {
   revision: string;
@@ -1597,6 +1597,10 @@ export type Database = {
         Returns: BankConnection[];
       };
       get_visible_bank_connections_with_environment: {
+        Args: Record<string, never>;
+        Returns: BankConnection[];
+      };
+      get_visible_bank_connections_with_history: {
         Args: Record<string, never>;
         Returns: BankConnection[];
       };

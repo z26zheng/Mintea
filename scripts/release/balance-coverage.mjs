@@ -14,6 +14,9 @@ const privatePlaidItemsApplied = `exists (select 1 from supabase_migrations.sche
 const manualRefreshRelease = '20261227230000';
 const manualRefreshMigration = `${manualRefreshRelease}_limit_manual_plaid_refreshes.sql`;
 const manualRefreshApplied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${manualRefreshRelease}')`;
+const initialHistoryRelease = '20261228033000';
+const initialHistoryMigration = `${initialHistoryRelease}_record_plaid_initial_history.sql`;
+const initialHistoryApplied = `exists (select 1 from supabase_migrations.schema_migrations where version = '${initialHistoryRelease}')`;
 const costSchema = 'mintea_plaid_balance';
 export const propertyEstimateRelease = '20261227100000';
 const itemScope = [['p_item_id', 'uuid'], ['p_household_id', 'uuid']];
@@ -21,6 +24,12 @@ const itemArgs = [...itemScope, ['p_started_at', 'timestamptz']];
 const realtimeArg = ['p_realtime', 'boolean'];
 const accountsArg = ['p_accounts', 'jsonb'];
 const savedResult = [['applied', 'boolean'], ['accounts_updated', 'integer']];
+const connections = [
+  ['id', 'uuid'], ['household_id', 'uuid'], ['owner_user_id', 'uuid'],
+  ['plaid_institution_id', 'text'], ['institution_name', 'text'], ['institution_logo', 'text'],
+  ['plaid_phone_number', 'text'], ['status', 'public.plaid_item_status'], ['error_code', 'text'], ['error_message', 'text'],
+  ['last_synced_at', 'timestamptz'], ['last_balance_refreshed_at', 'timestamptz'], ['consent_expires_at', 'timestamptz'],
+];
 const beginObservation = ['begin_plaid_balance_observation', coverageMigration, [...itemScope, realtimeArg], 'timestamptz'];
 const observationFunctions = [
   beginObservation,
@@ -30,12 +39,7 @@ const observationFunctions = [
     ['p_institution_id', 'text'], ['p_institution_name', 'text'], ['p_institution_logo', 'text'], ['p_expected_updated_at', 'timestamptz']], [
     ['accounts_linked', 'integer'], ['accounts_imported', 'integer'], ['setup_pending', 'boolean'], ['institution_name', 'text'],
   ]],
-  ['get_visible_bank_connections', coverageMigration, [], [
-    ['id', 'uuid'], ['household_id', 'uuid'], ['owner_user_id', 'uuid'],
-    ['plaid_institution_id', 'text'], ['institution_name', 'text'], ['institution_logo', 'text'],
-    ['plaid_phone_number', 'text'], ['status', 'public.plaid_item_status'], ['error_code', 'text'], ['error_message', 'text'],
-    ['last_synced_at', 'timestamptz'], ['last_balance_refreshed_at', 'timestamptz'], ['consent_expires_at', 'timestamptz'],
-  ], 'reader'],
+  ['get_visible_bank_connections', coverageMigration, [], connections, 'reader'],
 ];
 const productionFunctions = [
   ['claim_plaid_production_balance', costMigration, itemScope,
@@ -50,6 +54,15 @@ const manualRefreshFunctions = [
     ['p_lease_id', 'uuid'], ['p_reconnect', 'boolean']], [['outcome', 'text'], ['retry_after_seconds', 'integer']]],
   ['finish_manual_plaid_refresh', manualRefreshMigration,
     [['p_item_id', 'uuid'], ['p_lease_id', 'uuid'], ['p_succeeded', 'boolean']], 'boolean'],
+];
+const initialHistoryFunctions = [
+  ['get_visible_bank_connections_with_history', initialHistoryMigration, [],
+    [...connections, ['plaid_environment', 'text'], ['initial_history_complete', 'boolean']], 'reader'],
+  ['apply_reviewed_plaid_transaction_sync_with_history', initialHistoryMigration, [
+    ...itemScope, ['p_start_cursor', 'text'], ['p_next_cursor', 'text'], ['p_started_at', 'timestamptz'],
+    accountsArg, ['p_changes', 'jsonb'], ['p_removed', 'text[]'], ['p_initial_history_complete', 'boolean'],
+  ], [['applied', 'boolean'], ['added', 'integer'], ['modified', 'integer'],
+    ['removed', 'integer'], ['accounts_imported', 'integer'], ['review_required', 'boolean']]],
 ];
 
 const array = (values) => `array[${values.map((value) => `'${value}'`).join(', ')}]`;
@@ -118,6 +131,8 @@ export function balanceCoverageGuard(migrationDigest) {
   and (split_part(public.mintea_release_version(), '@', 1) < '${incompleteCoverageRelease}' or ${incompleteCoverageApplied})
   and (split_part(public.mintea_release_version(), '@', 1) < '${privatePlaidItemsRelease}' or ${privatePlaidItemsApplied})
   and (split_part(public.mintea_release_version(), '@', 1) < '${manualRefreshRelease}' or ${manualRefreshApplied})
+  and (split_part(public.mintea_release_version(), '@', 1) < '${initialHistoryRelease}' or ${initialHistoryApplied})
+  and (not ${initialHistoryApplied} or ${verifyFunctions(initialHistoryFunctions, migrationDigest)})
   and (not ${manualRefreshApplied} or (
     ${verifyFunctions(manualRefreshFunctions, migrationDigest)} and ${manualRefreshTableGuard}
   ))
@@ -132,6 +147,16 @@ export function balanceCoverageGuard(migrationDigest) {
       and coverage.attname = 'last_balance_observation_expected_count' and coverage.atttypid = 'integer'::regtype
       and coverage.attnum > 0 and not coverage.attisdropped and not coverage.attnotnull and not coverage.atthasdef
       and coverage.attidentity = '' and coverage.attgenerated = ''
+      and (not ${initialHistoryApplied} or exists (
+        select 1 from pg_catalog.pg_attribute history
+        join pg_catalog.pg_attrdef initial on initial.adrelid = history.attrelid and initial.adnum = history.attnum
+        where history.attrelid = item.oid and history.attname = 'initial_history_complete'
+          and history.atttypid = 'boolean'::regtype and history.attnum > 0 and not history.attisdropped and history.attnotnull
+          and history.attidentity = '' and history.attgenerated = ''
+          and pg_get_expr(initial.adbin, initial.adrelid) = 'false'
+          and not has_column_privilege('anon', item.oid, history.attnum, 'SELECT, INSERT, UPDATE')
+          and not has_column_privilege('authenticated', item.oid, history.attnum, 'INSERT, UPDATE')
+      ))
       and (not ${incompleteCoverageApplied} or exists (
         select 1 from pg_catalog.pg_attribute advisory
         join pg_catalog.pg_attrdef initial on initial.adrelid = advisory.attrelid and initial.adnum = advisory.attnum

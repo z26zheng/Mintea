@@ -137,6 +137,8 @@ const paidConnectRelease = '20261228020000';
 const paidConnectMigration = 'supabase/migrations/20261228020000_guard_paid_plaid_connect.sql';
 const connectBalanceRelease = '20261228030000';
 const connectBalanceMigration = 'supabase/migrations/20261228030000_connect_current_balance.sql';
+const initialHistoryRelease = '20261228033000';
+const initialHistoryMigration = 'supabase/migrations/20261228033000_record_plaid_initial_history.sql';
 const csvMatcherRpc = 'mintea_statement_import.review_csv_rows(uuid,text,jsonb,boolean,integer[],integer[],integer[],integer[])';
 const csvOverrideEvidenceRpc = 'mintea_statement_import.csv_override_evidence(uuid,text,jsonb,integer[])';
 const csvOverrideImportRpc = 'public.import_reviewed_csv_transactions_v5(uuid,text,jsonb,integer[],integer[],integer[],integer[],jsonb,jsonb)';
@@ -480,6 +482,10 @@ test('the manual Plaid refresh release requires a private lease and exact worker
       'grant select on mintea_plaid_refresh.requests to authenticated',
       `grant execute on function ${claim} to authenticated`,
       `revoke execute on function ${finish} from service_role`,
+      `delete from supabase_migrations.schema_migrations where version = '${initialHistoryRelease}'`,
+      'grant update (initial_history_complete) on public.plaid_items to authenticated',
+      'grant execute on function public.get_visible_bank_connections_with_history() to anon',
+      'alter table public.plaid_items alter column initial_history_complete set default true',
       `do $drift$ begin
         execute replace(pg_get_functiondef('${finish}'::regprocedure), 'request.lease_id = p_lease_id', 'true');
       end; $drift$`,
@@ -1176,7 +1182,8 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
         simplefinReviewBindingRelease, creditSandboxRelease, simplefinStopRelease, balanceCostRelease, plaidPilotRelease, manualRuleRelease,
         propertyEstimateRelease, cachedCoverageRelease, pilotAdmissionRelease, skipCaptureRelease, registrationRelease,
         receiptBudgetRelease, adjacentCsvRelease, connectSeatsRelease, csvOverrideRelease, linkPreviewRelease, incompleteCoverageRelease,
-        csvPostingLockRelease, privatePlaidItemsRelease, manualRefreshRelease, connectBillingRelease, connectBalanceRelease]) {
+        csvPostingLockRelease, privatePlaidItemsRelease, manualRefreshRelease, connectBillingRelease, connectBalanceRelease,
+        initialHistoryRelease]) {
         assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${marker}'`));
       }
       assert.ok(args.at(-1).includes('bill_concierge.revise_provider_scope()'));
@@ -1775,7 +1782,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         // New RPCs keep the prior contract until their release step confirms
         // the complete set and required permissions.
-        const expected = step >= connectBalanceRelease ? connectBalanceRelease
+        const expected = step >= initialHistoryRelease ? initialHistoryRelease
+          : step >= connectBalanceRelease ? connectBalanceRelease
           : step >= paidConnectRelease ? paidConnectRelease
           : step >= connectBillingRelease ? connectBillingRelease
           : step >= manualRefreshRelease ? manualRefreshRelease
@@ -2003,6 +2011,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           [manualRefreshRelease, connectBillingMigration, privatePlaidItemsRelease],
           [connectBillingRelease, paidConnectMigration, manualRefreshRelease],
           [paidConnectRelease, connectBalanceMigration, connectBillingRelease],
+          [connectBalanceRelease, initialHistoryMigration, paidConnectRelease],
         ];
         const upgrade = upgrades.find(([current]) => current === step);
         if (upgrade) {

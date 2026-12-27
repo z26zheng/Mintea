@@ -137,6 +137,7 @@ test('a pagination mutation restarts from the stored cursor and discards abandon
     removed: ['existing'],
     cursor: 'end',
     historyPending: false,
+    initialHistoryComplete: false,
   });
 });
 
@@ -175,13 +176,37 @@ test('initial transaction history can be pending without an error or a cursor', 
   );
   assert.equal(initial.cursor, null);
   assert.equal(initial.historyPending, true);
+  assert.equal(initial.initialHistoryComplete, false);
+  const firstPage = await collectPlaidTransactionDelta(
+    async () => response({ added: [fakeTransaction('recent')], transactions_update_status: 'INITIAL_UPDATE_COMPLETE' }),
+    null,
+    () => false,
+  );
+  assert.equal(firstPage.historyPending, true);
+  assert.equal(firstPage.initialHistoryComplete, false);
   const ready = await collectPlaidTransactionDelta(
     async () => response({ transactions_update_status: 'HISTORICAL_UPDATE_COMPLETE' }),
     'prior',
     () => false,
   );
   assert.equal(ready.historyPending, false);
+  assert.equal(ready.initialHistoryComplete, true);
   assert.equal(ready.cursor, 'end');
+});
+
+test('a one-bank cooldown retains the server retry time for a manual sync or reconnect', () => {
+  const result = {
+    connectionsAttempted: 0,
+    refreshDeferrals: [{ itemId: 'bank', reason: 'recent', retryAfterSeconds: 43 }],
+    errors: ['A bank refresh already finished recently.'],
+  };
+  for (const afterReconnect of [true, false]) {
+    const feedback = plaidConnectionRefreshFeedback(result, { afterReconnect });
+    assert.equal(feedback.afterReconnect, afterReconnect);
+    assert.equal(feedback.notice.kind, 'deferred');
+    assert.equal(feedback.notice.action, null);
+    assert.match(feedback.notice.message, /Wait about 43 seconds/);
+  }
 });
 
 test('foreground feedback distinguishes partial progress without displaying provider diagnostics', () => {

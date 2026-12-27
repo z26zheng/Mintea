@@ -94,7 +94,7 @@ async function refreshFixture(body: unknown, {
         case 'finish_manual_plaid_refresh':
           finishes.push(JSON.parse(String(init?.body)));
           return Promise.resolve(Response.json(true));
-        case 'apply_reviewed_plaid_transaction_sync':
+        case 'apply_reviewed_plaid_transaction_sync_with_history':
           return Promise.resolve(Response.json({ applied: true, added: 0, modified: 0, removed: 0, accounts_imported: 0 }));
         case 'claim_plaid_production_balance':
           // An enabled, funded policy would grant a live dispatch if consulted.

@@ -216,7 +216,7 @@ export async function syncTransactions(
       };
     });
 
-    const { data, error } = await admin.rpc('apply_reviewed_plaid_transaction_sync', {
+    const { data, error } = await admin.rpc('apply_reviewed_plaid_transaction_sync_with_history', {
       p_item_id: item.id,
       p_household_id: item.householdId,
       p_start_cursor: item.cursor,
@@ -237,6 +237,7 @@ export async function syncTransactions(
       })),
       p_changes: changes,
       p_removed: delta.removed,
+      p_initial_history_complete: delta.initialHistoryComplete,
     }).single<{
       applied: boolean;
       added: number;

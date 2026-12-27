@@ -479,7 +479,7 @@ test('native OAuth access verification spends the original two-minute window', a
 });
 
 const newItem = { id: 'saved-item', owner_user_id: 'reader', household_id: 'household',
-  status: 'good', error_code: null, last_synced_at: null };
+  status: 'good', error_code: null, last_synced_at: null, initial_history_complete: false };
 
 function importExchange(initialSync) {
   return { itemId: newItem.id, institutionName: null, accountsLinked: 0, setupPending: true, initialSync };
@@ -504,7 +504,10 @@ test('scheduled Link saves immediately and refreshes the current cache as saved 
       assert.deepEqual(request, { publicToken: 'new-token', initialSync: 'background' });
       return exchange;
     },
-    fetchPlaidItems: async () => ++reads === 1 ? firstRead.promise : [item],
+    fetchPlaidItems: async (_, __, options) => {
+      assert.equal(options.includeInitialHistory, true);
+      return ++reads === 1 ? firstRead.promise : [item];
+    },
     readAccounts: async (filters) => {
       accountReads++;
       assert.deepEqual(filters, { plaid_item_id: newItem.id, owner_user_id: 'reader', household_id: 'household', deleted_at: null });
@@ -537,6 +540,12 @@ test('scheduled Link saves immediately and refreshes the current cache as saved 
   item = { ...newItem, last_synced_at: '2026-12-27T17:30:00Z' };
   t.mock.timers.tick(4_000);
   await flush();
+  assert.match(view.feedback().feedback.notice.message, /still importing/);
+  assert.equal(currentCache.invalidations.length, 1);
+
+  item = { ...item, initial_history_complete: true };
+  t.mock.timers.tick(8_000);
+  await flush();
   assert.equal(view.feedback().feedback, null);
   assert.equal(currentCache.invalidations.length, 2);
   assert.deepEqual(view.syncs, []);
@@ -563,11 +572,12 @@ test('an incomplete replay offers manual sync and ignores saved rows owned by an
   assert.equal(view.feedback().feedback, null);
 });
 
-test('a pending import eventually offers explicit sync when account setup remains incomplete', async (t) => {
+test('a pending import offers explicit sync after partial history has posted', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const view = connectFixture({
     exchangePublicToken: async () => importExchange('scheduled'),
-    fetchPlaidItems: async () => [{ ...newItem, status: 'error', error_code: 'INSTITUTION_DOWN', last_synced_at: '2026-12-27T17:30:00Z' }],
+    fetchPlaidItems: async () => [{ ...newItem, last_synced_at: '2026-12-27T17:30:00Z' }],
+    readAccounts: async () => ({ data: [{ id: 'imported-account' }] }),
   });
   assert.ok(await view.hook.complete('new-token'));
   for (const delay of [1_000, 2_000, 4_000, 8_000, 12_000, 15_000]) {

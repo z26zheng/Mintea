@@ -191,7 +191,7 @@ function refreshFeedback(
   result: BalanceRefreshProgress, previous: PlaidBalanceRefreshState | undefined, reportSkipped: boolean,
 ): PlaidBalanceRefreshState & { notice: PlaidSyncNotice | null } {
   const { connectionsAttempted, balanceObservations } = result;
-  const deferrals = reportSkipped && Array.isArray(result.refreshDeferrals) ? result.refreshDeferrals.filter((item) =>
+  const deferrals = Array.isArray(result.refreshDeferrals) ? result.refreshDeferrals.filter((item) =>
     item && typeof item.itemId === 'string' && item.itemId &&
     (item.reason === 'in_progress' || item.reason === 'recent' || item.reason === 'retry_later') &&
     Number.isSafeInteger(item.retryAfterSeconds) && item.retryAfterSeconds > 0) : [];

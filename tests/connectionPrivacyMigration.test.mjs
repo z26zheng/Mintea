@@ -65,3 +65,38 @@ test('the connection environment is visible only to its owner and never expands 
   await db.query("insert into auth.mfa_factors (user_id,status) values ($1,'verified')", [owner]);
   await asUser(db, owner, async () => assert.deepEqual(await visible(), []));
 }));
+
+test('the owner sees initial history complete only after its verified delta is saved', () => scenario(async (db) => {
+  const [{ id }] = await rows(db, `insert into public.plaid_items
+    (household_id, owner_user_id, plaid_item_id, institution_name, plaid_environment)
+    values ($1,$2,'history-fixture','Example','sandbox') returning id`, [home, owner]);
+  await db.query('update accounts set plaid_item_id=$1 where id=$2', [id, linked]);
+  const visible = () => rows(db, `select last_synced_at is not null as synced, initial_history_complete
+    from public.get_visible_bank_connections_with_history() where id = $1`, [id]);
+  const apply = (start, next, complete) => rows(db, `select applied from
+    public.apply_reviewed_plaid_transaction_sync_with_history($1,$2,$3,$4,now(),'[]','[]','{}',$5)`,
+  [id, home, start, next, complete]);
+  await asUser(db, owner, async () => {
+    assert.deepEqual(await visible(), [{ synced: false, initial_history_complete: false }]);
+    await assert.rejects(apply(null, 'forged', true), { code: '42501' });
+  });
+  await db.exec('set role service_role');
+  try {
+    assert.deepEqual(await apply(null, 'recent-cursor', false), [{ applied: true }]);
+    assert.deepEqual(await apply(null, 'stale-cursor', true), [{ applied: false }]);
+  } finally {
+    await db.exec('reset role');
+  }
+  await asUser(db, owner, async () => assert.deepEqual(await visible(), [{ synced: true, initial_history_complete: false }]));
+
+  await db.exec('set role service_role');
+  try {
+    assert.deepEqual(await apply('recent-cursor', 'history-cursor', true), [{ applied: true }]);
+    assert.deepEqual(await apply('history-cursor', 'later-cursor', false), [{ applied: true }]);
+  } finally {
+    await db.exec('reset role');
+  }
+  await asUser(db, owner, async () => assert.deepEqual(await visible(), [{ synced: true, initial_history_complete: true }]));
+  await asUser(db, member, async () => assert.deepEqual(await visible(), [{ synced: true, initial_history_complete: null }]));
+  await asUser(db, outsider, async () => assert.deepEqual(await visible(), []));
+}));

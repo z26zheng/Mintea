@@ -48,7 +48,7 @@ Deno.test('signed transaction notifications respect paid coverage while signed I
         case 'sync':
           assert.equal(url.pathname, '/transactions/sync');
           return Promise.resolve(Response.json({ added: [], modified: [], removed: [], next_cursor: 'later-cursor', has_more: false }));
-        case 'apply_reviewed_plaid_transaction_sync':
+        case 'apply_reviewed_plaid_transaction_sync_with_history':
           return Promise.resolve(Response.json({ applied: true, added: 0, modified: 0, removed: 0, accounts_imported: 0 }));
         default:
           assert.fail(`Unexpected fixture request ${url.pathname}`);
@@ -78,7 +78,7 @@ Deno.test('signed transaction notifications respect paid coverage while signed I
     assert.equal(active.status, 200);
     assert.equal((await active.json()).applied, true);
     assert.deepEqual(paths, ['plaid_items', 'read_plaid_automation_budget_v1', 'plaid_item_secrets', 'plaid_items',
-      'sync', 'apply_reviewed_plaid_transaction_sync']);
+      'sync', 'apply_reviewed_plaid_transaction_sync_with_history']);
   } finally {
     globalThis.fetch = originalFetch;
     Deno.env.get = originalEnv;

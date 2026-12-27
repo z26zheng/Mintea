@@ -41,21 +41,23 @@ export async function fetchAccounts(
 export async function fetchPlaidItems(
   client: MinteaClient,
   signal?: RequestSignal,
-  { includeEnvironment = false }: { includeEnvironment?: boolean } = {},
+  { includeEnvironment = false, includeInitialHistory = false }:
+    { includeEnvironment?: boolean; includeInitialHistory?: boolean } = {},
 ): Promise<BankConnection[]> {
-  let useLegacyReader = !includeEnvironment;
+  const legacyReader = 'get_visible_bank_connections';
+  const defaultReader = includeEnvironment ? 'get_visible_bank_connections_with_environment' : legacyReader;
+  const historyReader = 'get_visible_bank_connections_with_history';
+  let reader: typeof defaultReader | typeof historyReader = includeInitialHistory ? historyReader : defaultReader;
   return readExportPages(async (cursor, size) => {
-    const read = (rpc: 'get_visible_bank_connections' | 'get_visible_bank_connections_with_environment') => {
-      let request = client.rpc(rpc, {}).order('id').limit(size);
+    for (;;) {
+      let request = client.rpc(reader, {}).order('id').limit(size);
       if (cursor) request = request.gt('id', cursor);
-      return signal ? request.abortSignal(signal) : request;
-    };
-    const result = await read(useLegacyReader ? 'get_visible_bank_connections' : 'get_visible_bank_connections_with_environment');
-    if (!cursor && !useLegacyReader && result.error && ['PGRST202', '42883'].includes(result.error.code)) {
-      useLegacyReader = true;
-      return unwrap(await read('get_visible_bank_connections'));
+      const result = await (signal ? request.abortSignal(signal) : request);
+      if (cursor || reader === legacyReader || !result.error || !['PGRST202', '42883'].includes(result.error.code)) {
+        return unwrap(result);
+      }
+      reader = reader === historyReader ? defaultReader : legacyReader;
     }
-    return unwrap(result);
   }, undefined, { signal });
 }
 
