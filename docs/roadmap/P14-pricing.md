@@ -473,9 +473,14 @@ test all monthly or all annual at the corresponding entered web share and
 higher commission for remaining store sales. Fund the highest reserve across
 the forecast, full use and all-store sales at the full subscriber count.
 The all-store case keeps committed web setup and overhead and uses the store
-acquisition and replacement costs. The cash target rounds up to the nearest
-$0.0001 the budget accepts. Review the zero-sales costs before committing
-to a channel. Free rollout uses its [own caps and inventory](#fund-the-free-launch).
+acquisition and replacement costs. The profit forecast can use fractional
+households. For cash, test both adjacent whole-household allocations with
+their own service and acquisition costs. At the example rates, 1,001 subscribers
+with a 50% web share and $0.50 extra service cost per web buyer need $10,728.47
+in cash. The allocation with 501 web buyers sets that target.
+The cash target rounds up to the nearest $0.0001 the budget accepts. Review
+the zero-sales costs before committing to a channel. Free rollout uses its
+[own caps and inventory](#fund-the-free-launch).
 
 **Check when fees leave the account.** The forecast assumes the processor
 deducts them from proceeds. At 10% added sales tax, the example’s 150

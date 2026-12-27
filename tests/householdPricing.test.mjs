@@ -1132,6 +1132,17 @@ test('the calculator preserves exact gate meaning in its displays and highlights
     assert.equal(get('mixResults').hidden, false);
     assert.equal(field(key).getAttribute('aria-invalid'), null);
   }
+  set('paying', 1001);
+  setWebCost('webMonthlyOverhead', 0);
+  setWebCost('webPerPayer', 0.50);
+  set('reserveBudgetUsd', 10727.72);
+  assert.equal(get('mixReserve').textContent, '$10,728.47');
+  assert.equal(get('mixCash').textContent, '$0.75 still to fund across 3 months.');
+  set('reserveBudgetUsd', 10728.47);
+  assert.match(get('mixVerdict').textContent, /Cash target covered/);
+  set('paying', 1000);
+  setWebCost('webPerPayer', 0);
+  setWebCost('webMonthlyOverhead', 100);
   set('fixedUsd', 20);
   set('acquisitionUsd', 10);
   set('webAcquisitionUsd', 1);
