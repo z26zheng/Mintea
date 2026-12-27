@@ -446,7 +446,7 @@ const privacy: readonly GuideTopic[] = [
     id: 'property-services', group: 'Data and services', title: 'What do address lookup and property estimates share?',
     aliases: 'photon komoot census geocoder rentcast valuation property type bedrooms bathrooms square footage',
     paragraphs: [
-      'You can enter an address and property value manually. If you choose Send search to address providers, Mintea sends what you typed to Photon by Komoot for address matches. If Photon returns no usable match, Mintea sends the same search to the U.S. Census Geocoder.',
+      'You can enter an address and property value manually. If you choose Send search to address providers, Mintea sends what you typed to Photon by Komoot when it is enabled. If Photon returns no usable match or is disabled, Mintea can send the same search to the U.S. Census Geocoder when it is enabled.',
       'When you request a RentCast estimate, Mintea sends the address and any property type, bedroom count, bathroom count and square footage you provided. If you allow monthly estimates, those details can be sent again for refreshes. Open the property to turn off monthly estimates.',
     ],
   },

@@ -1,20 +1,16 @@
-/**
- * Minimal RentCast client.
- *
- * RentCast is the only per-address AVM with instant self-serve access —
- * Zillow's Zestimate API was retired in 2021 and its replacement is MLS-only.
- * The free tier is 50 calls/month, which at one call per property per month is
- * effectively unlimited for this app, so the code is written to be frugal
- * rather than fast.
- *
- * `RENTCAST_API_KEY` is read from the function environment and never leaves it.
- */
 import { HttpError } from './http.ts';
+import { PropertyProviderError, propertyProviderEnabled, requestPropertyProviderJson } from './propertyProviderHttp.ts';
 
 const BASE_URL = 'https://api.rentcast.io/v1';
+const ESTIMATE_UNAVAILABLE = 'RentCast estimates are unavailable. Enter the property value manually.';
 
-export const hasRentCastKey = (): boolean =>
-  Boolean(Deno.env.get('RENTCAST_API_KEY'));
+export function requireRentCast(env = (name: string) => Deno.env.get(name)) {
+  const key = env('RENTCAST_API_KEY')?.trim();
+  if (!propertyProviderEnabled(env('MINTEA_PROPERTY_RENTCAST_ENABLED')) || !key) {
+    throw new HttpError(503, ESTIMATE_UNAVAILABLE);
+  }
+  return key;
+}
 
 export type ValueEstimate = {
   /** Point estimate, in cents. */
@@ -39,15 +35,9 @@ const toCents = (dollars: number): number => Math.round(dollars * 100);
 
 export async function fetchValueEstimate(
   request: ValueEstimateRequest,
+  options: { signal: AbortSignal; env?: (name: string) => string | undefined; fetcher?: typeof fetch },
 ): Promise<ValueEstimate> {
-  const apiKey = Deno.env.get('RENTCAST_API_KEY');
-
-  if (!apiKey) {
-    throw new HttpError(
-      501,
-      'RentCast estimates are unavailable. Enter the property value manually.',
-    );
-  }
+  const apiKey = requireRentCast(options.env);
 
   const params = new URLSearchParams({ address: request.address });
 
@@ -62,36 +52,19 @@ export async function fetchValueEstimate(
     params.set('squareFootage', String(request.squareFootage));
   }
 
-  const response = await fetch(`${BASE_URL}/avm/value?${params}`, {
-    headers: { 'X-Api-Key': apiKey, Accept: 'application/json' },
-    signal: AbortSignal.timeout(12000),
-  }).catch(() => {
-    throw new HttpError(502, 'RentCast could not return a valuation. Enter the property value manually or try again later.');
-  });
-
-  if (!response.ok) {
-    throw new HttpError(
-      response.status === 401
-        ? 502
-        : response.status === 404
-          ? 404
-          : response.status === 429
-            ? 429
-            : 502,
-      describeFailure(response),
-    );
+  let body: { price?: number; priceRangeLow?: number; priceRangeHigh?: number } | null;
+  try {
+    const url = new URL(`${BASE_URL}/avm/value`);
+    url.search = params.toString();
+    body = await requestPropertyProviderJson(url, {
+      ...options, headers: { 'X-Api-Key': apiKey }, timeoutMs: 8_000, maxBytes: 512 * 1024,
+    }) as typeof body;
+  } catch (error) {
+    const status = error instanceof PropertyProviderError ? error.status : 502;
+    throw new HttpError(status === 404 || status === 429 ? status : 502, describeFailure(status));
   }
 
-  const body = (await response.json().catch(() => ({}))) as {
-    price?: number;
-    priceRangeLow?: number;
-    priceRangeHigh?: number;
-    latitude?: number;
-    longitude?: number;
-    formattedAddress?: string;
-  };
-
-  const priceCents = typeof body.price === 'number' ? toCents(body.price) : 0;
+  const priceCents = typeof body?.price === 'number' ? toCents(body.price) : 0;
   if (!Number.isSafeInteger(priceCents) || priceCents <= 0) {
     throw new HttpError(
       404,
@@ -99,28 +72,28 @@ export async function fetchValueEstimate(
     );
   }
 
-  const low = typeof body.priceRangeLow === 'number' ? toCents(body.priceRangeLow) : null;
-  const high = typeof body.priceRangeHigh === 'number' ? toCents(body.priceRangeHigh) : null;
+  const low = typeof body?.priceRangeLow === 'number' ? toCents(body.priceRangeLow) : null;
+  const high = typeof body?.priceRangeHigh === 'number' ? toCents(body.priceRangeHigh) : null;
   return {
     priceCents,
     lowCents: low !== null && Number.isSafeInteger(low) && low >= 0 && low <= priceCents ? low : null,
     highCents: high !== null && Number.isSafeInteger(high) && high >= priceCents ? high : null,
-    formattedAddress: body.formattedAddress ?? null,
-    latitude: typeof body.latitude === 'number' ? body.latitude : null,
-    longitude: typeof body.longitude === 'number' ? body.longitude : null,
+    formattedAddress: null,
+    latitude: null,
+    longitude: null,
   };
 }
 
 /** Turns RentCast's status codes into something worth showing a user. */
-function describeFailure(response: Response): string {
-  switch (response.status) {
+function describeFailure(status: number): string {
+  switch (status) {
     case 401:
-      return 'RentCast estimates are unavailable. Enter the property value manually.';
+      return ESTIMATE_UNAVAILABLE;
     case 404:
       return 'No property found at that address. Check it, or set the value manually.';
     case 429:
-      return 'Monthly RentCast quota reached. Enter the value manually or try next cycle.';
+      return 'RentCast is limiting requests. Enter the value manually or try again later.';
     default:
-      return 'RentCast could not return a valuation. Enter the property value manually or try again later.';
+      return 'RentCast could not return an estimate. Enter the property value manually or try again later.';
   }
 }

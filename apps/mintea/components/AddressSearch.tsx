@@ -39,7 +39,7 @@ export function AddressSearch({ onSelect, onClose }: {
   return (
     <View className="gap-3 rounded-xl border border-ink-200 bg-ink-50 p-3 dark:border-ink-800 dark:bg-ink-950">
       <Text className="text-sm leading-5 text-ink-700 dark:text-ink-300">
-        Address lookup sends the search text to Photon by Komoot and, if needed, the US Census Geocoder.
+        An address search can send the text to Photon by Komoot or the U.S. Census Geocoder. If Photon finds no match, the same search can go to Census.
       </Text>
       <Field autoFocus label="Address search" value={input} maxLength={200} placeholder="Street, city, state"
         autoCorrect={false} onChangeText={(value) => {
