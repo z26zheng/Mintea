@@ -16,6 +16,18 @@ create table mintea_bank_pilot.connections (
   revoked_at timestamptz,
   revision uuid not null default gen_random_uuid(),
   checkpoint text check (checkpoint ~ '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$'),
+  -- A manually provisioned FinBank binding can only produce observed reviews.
+  finbank_source jsonb check (finbank_source is null or (
+    checkpoint is null and currency = 'USD' and jsonb_typeof(finbank_source) = 'object'
+    and finbank_source ?& array['provider', 'environment', 'ownerId', 'connectionId', 'accountId', 'institutionId', 'currency']
+    and finbank_source = jsonb_build_object('provider', 'finicity', 'environment', 'sandbox', 'currency', 'USD',
+      'ownerId', finbank_source->>'ownerId', 'connectionId', finbank_source->>'connectionId',
+      'institutionId', finbank_source->>'institutionId', 'accountId', external_account_id)
+    and external_account_id ~ '^[1-9][0-9]{0,15}$'
+    and (finbank_source->>'ownerId' ~ '^[1-9][0-9]{0,15}$') is true
+    and (finbank_source->>'connectionId' ~ '^[1-9][0-9]{0,15}$') is true
+    and (finbank_source->>'institutionId' ~ '^[1-9][0-9]{0,15}$') is true
+  )),
   foreign key (household_id, owner_id) references public.household_members(household_id, user_id) on delete cascade,
   unique (owner_id, household_id, provider, environment, external_account_id)
 );
@@ -23,7 +35,7 @@ create table mintea_bank_pilot.connections (
 create table mintea_bank_pilot.batches (
   connection_id uuid not null references mintea_bank_pilot.connections(id) on delete cascade,
   id uuid not null,
-  next_checkpoint text not null,
+  next_checkpoint text,
   session_id uuid not null,
   inserted integer not null check (inserted >= 0),
   primary key (connection_id, id),
@@ -37,7 +49,7 @@ create table mintea_bank_pilot.reviews (
   source_snapshot jsonb not null,
   start_date date not null,
   through_date date not null,
-  next_checkpoint text not null,
+  next_checkpoint text,
   expires_at timestamptz not null,
   postings jsonb not null,
   new_ids text[] not null
@@ -60,6 +72,11 @@ revoke all on all tables in schema mintea_bank_pilot from public, anon, authenti
 create function mintea_bank_pilot.revise_connection() returns trigger
 language plpgsql set search_path = '' as $$
 begin
+  if (old.finbank_source is not null or new.finbank_source is not null)
+    and (old.finbank_source, old.account_id, old.owner_id, old.household_id)
+      is distinct from (new.finbank_source, new.account_id, new.owner_id, new.household_id) then
+    raise exception 'A FinBank source binding cannot be reassigned.' using errcode = '22023';
+  end if;
   new.revision := gen_random_uuid();
   delete from mintea_bank_pilot.reviews where connection_id = old.id;
   return new;
@@ -222,7 +239,8 @@ language sql set search_path = '' as $$
     'currency', source.currency, 'checkpoint', source.checkpoint,
     'destinationId', account.id, 'destinationName', account.name,
     'calendar', household.timezone, 'reportingDay', mintea_bank_pilot.reporting_day(source.household_id)
-  )
+  ) || case when source.finbank_source is null then '{}'::jsonb else
+    jsonb_build_object('finbankSource', source.finbank_source, 'destinationRevision', extract(epoch from account.updated_at)::text) end
   from public.accounts account join public.households household on household.id = account.household_id
   where account.id = source.account_id
 $$;
@@ -318,29 +336,24 @@ begin
 end;
 $$;
 
-create function public.stage_bank_feed_pilot(
-  p_owner uuid, p_household uuid, p_session uuid, p_aal text, p_connection uuid,
-  p_source jsonb, p_next_checkpoint text, p_complete boolean, p_start_date date, p_through_date date, p_postings jsonb
-) returns jsonb language plpgsql security definer set search_path = '' as $$
+create function mintea_bank_pilot.normalize_postings(p_postings jsonb, p_currency text, p_observed boolean)
+returns jsonb language plpgsql set search_path = '' as $$
 declare
-  source mintea_bank_pilot.connections%rowtype;
-  review mintea_bank_pilot.reviews%rowtype;
-  observed jsonb;
-  new_ids text[];
+  keys text[] := array['id', 'date', 'amountCents', 'currency', 'description', 'posted'];
 begin
-  if p_complete is not true or p_next_checkpoint is null or p_next_checkpoint !~ '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$'
-    or jsonb_typeof(p_source) is distinct from 'object' or octet_length(p_source::text) > 65536
-    or p_start_date is null or p_through_date is null or not isfinite(p_start_date) or not isfinite(p_through_date)
-    or p_start_date < date '1900-01-01' or p_through_date - p_start_date not between 0 and 30
-    or jsonb_typeof(p_postings) is distinct from 'array' or octet_length(p_postings::text) > 1048576 then
-    raise exception 'Provide a complete fixture posting batch.' using errcode = '22023';
+  if jsonb_typeof(p_postings) is distinct from 'array' or octet_length(p_postings::text) > 1048576 then
+    raise exception 'The fixture batch contains invalid postings.' using errcode = '22023';
+  end if;
+  if p_observed then
+    keys := array_append(keys, 'transactionDate');
   end if;
   if jsonb_array_length(p_postings) > 500 or exists (
     select 1 from jsonb_array_elements(p_postings) item
-    where jsonb_typeof(item) <> 'object' or not (item ?& array['id', 'date', 'amountCents', 'currency', 'description', 'posted'])
-      or item - array['id', 'date', 'amountCents', 'currency', 'description', 'posted'] <> '{}'::jsonb
+    where jsonb_typeof(item) <> 'object' or not (item ?& keys) or item - keys <> '{}'::jsonb
       or jsonb_typeof(item->'id') <> 'string' or item->>'id' !~ '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$'
       or jsonb_typeof(item->'date') <> 'string' or item->>'date' !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+      or (p_observed and item->'transactionDate' <> 'null'::jsonb
+        and (jsonb_typeof(item->'transactionDate') <> 'string' or item->>'transactionDate' !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))
       or jsonb_typeof(item->'amountCents') <> 'number' or item->>'amountCents' !~ '^-?[0-9]{1,13}$'
       or jsonb_typeof(item->'currency') <> 'string' or item->>'currency' !~ '^[A-Z]{3}$'
       or jsonb_typeof(item->'description') <> 'string' or length(btrim(item->>'description')) not between 1 and 512
@@ -349,21 +362,9 @@ begin
     raise exception 'The fixture batch contains invalid postings.' using errcode = '22023';
   end if;
 
-  source := mintea_bank_pilot.lock_source(p_owner, p_household, p_session, p_aal, p_connection);
-  observed := mintea_bank_pilot.source_snapshot(source);
-  if observed is distinct from p_source then
-    raise exception 'The fixture feed source or destination changed.' using errcode = '40001';
-  end if;
-  if p_next_checkpoint is not distinct from source.checkpoint or exists (
-    select 1 from mintea_bank_pilot.batches where connection_id = source.id and next_checkpoint = p_next_checkpoint
-  ) then raise exception 'The fixture feed checkpoint changed.' using errcode = '40001'; end if;
-  if p_through_date > (observed->>'reportingDay')::date then
-    raise exception 'The fixture posting window ends after the reporting day.' using errcode = '22023';
-  end if;
   if exists (select 1 from jsonb_array_elements(p_postings) item
-    where item->>'currency' is distinct from source.currency
+    where item->>'currency' is distinct from p_currency
       or abs((item->>'amountCents')::bigint) not between 1 and 1000000000000
-      or (item->>'date')::date not between p_start_date and p_through_date
   ) then raise exception 'The fixture posting date, currency or amount is unsupported.' using errcode = '22023'; end if;
 
   select coalesce(jsonb_agg(jsonb_set(item, '{description}', to_jsonb(mintea_bank_pilot.mask_description(item->>'description')))
@@ -372,6 +373,18 @@ begin
   if exists (select 1 from jsonb_array_elements(p_postings) item where item->>'description' = '') then
     raise exception 'The fixture batch contains invalid postings.' using errcode = '22023';
   end if;
+  return p_postings;
+end;
+$$;
+
+create function mintea_bank_pilot.stage_review(
+  source mintea_bank_pilot.connections, p_session uuid, observed jsonb,
+  p_next_checkpoint text, p_start_date date, p_through_date date, p_postings jsonb
+) returns jsonb language plpgsql set search_path = '' as $$
+declare
+  review mintea_bank_pilot.reviews%rowtype;
+  new_ids text[];
+begin
   new_ids := mintea_bank_pilot.new_postings(source, p_postings);
   if source.consent_expires_at <= clock_timestamp() then
     raise exception 'The fixture feed consent expired.' using errcode = '40001';
@@ -389,9 +402,46 @@ begin
     'destination', jsonb_build_object('id', source.account_id, 'name', observed->>'destinationName', 'currency', source.currency),
     'rows', (select coalesce(jsonb_agg(jsonb_build_object(
       'date', item->'date', 'amountCents', item->'amountCents', 'currency', item->'currency', 'description', item->'description',
-      'status', case when item->>'id' = any(new_ids) then 'new' else 'already-recorded' end) order by position), '[]'::jsonb)
+      'status', case when item->>'id' = any(new_ids) then 'new' else 'already-recorded' end)
+      || case when item ? 'transactionDate' then jsonb_build_object('transactionDate', item->'transactionDate') else '{}'::jsonb end
+      order by position), '[]'::jsonb)
       from jsonb_array_elements(p_postings) with ordinality posting(item, position))
   );
+end;
+$$;
+
+create function public.stage_bank_feed_pilot(
+  p_owner uuid, p_household uuid, p_session uuid, p_aal text, p_connection uuid,
+  p_source jsonb, p_next_checkpoint text, p_complete boolean, p_start_date date, p_through_date date, p_postings jsonb
+) returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  source mintea_bank_pilot.connections%rowtype;
+  observed jsonb;
+begin
+  if p_complete is not true or p_next_checkpoint is null or p_next_checkpoint !~ '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$'
+    or jsonb_typeof(p_source) is distinct from 'object' or octet_length(p_source::text) > 65536
+    or p_start_date is null or p_through_date is null or not isfinite(p_start_date) or not isfinite(p_through_date)
+    or p_start_date < date '1900-01-01' or p_through_date - p_start_date not between 0 and 30 then
+    raise exception 'Provide a complete fixture posting batch.' using errcode = '22023';
+  end if;
+
+  source := mintea_bank_pilot.lock_source(p_owner, p_household, p_session, p_aal, p_connection);
+  observed := mintea_bank_pilot.source_snapshot(source);
+  if observed is distinct from p_source or source.finbank_source is not null then
+    raise exception 'The fixture feed source or destination changed.' using errcode = '40001';
+  end if;
+  if p_next_checkpoint is not distinct from source.checkpoint or exists (
+    select 1 from mintea_bank_pilot.batches where connection_id = source.id and next_checkpoint = p_next_checkpoint
+  ) then raise exception 'The fixture feed checkpoint changed.' using errcode = '40001'; end if;
+  if p_through_date > (observed->>'reportingDay')::date then
+    raise exception 'The fixture posting window ends after the reporting day.' using errcode = '22023';
+  end if;
+
+  p_postings := mintea_bank_pilot.normalize_postings(p_postings, source.currency, false);
+  if exists (select 1 from jsonb_array_elements(p_postings) item
+    where (item->>'date')::date not between p_start_date and p_through_date
+  ) then raise exception 'The fixture posting date, currency or amount is unsupported.' using errcode = '22023'; end if;
+  return mintea_bank_pilot.stage_review(source, p_session, observed, p_next_checkpoint, p_start_date, p_through_date, p_postings);
 end;
 $$;
 
@@ -412,7 +462,7 @@ begin
   end if;
   select * into review from mintea_bank_pilot.reviews
     where connection_id = source.id and id = p_review and session_id = p_session;
-  if not found or review.expires_at <= clock_timestamp()
+  if not found or (review.next_checkpoint is null) <> (source.finbank_source is not null) or review.expires_at <= clock_timestamp()
     or review.source_snapshot is distinct from mintea_bank_pilot.source_snapshot(source) then
     raise exception 'Review the current fixture feed preview.' using errcode = '40001';
   end if;
@@ -456,7 +506,11 @@ begin
   end if;
   insert into mintea_bank_pilot.batches (connection_id, id, next_checkpoint, session_id, inserted)
     values (source.id, review.id, review.next_checkpoint, p_session, inserted);
-  update mintea_bank_pilot.connections set checkpoint = review.next_checkpoint where id = source.id;
+  if review.next_checkpoint is null then
+    delete from mintea_bank_pilot.reviews where connection_id = source.id;
+  else
+    update mintea_bank_pilot.connections set checkpoint = review.next_checkpoint where id = source.id;
+  end if;
   return jsonb_build_object('inserted', inserted, 'replayed', false);
 end;
 $$;
