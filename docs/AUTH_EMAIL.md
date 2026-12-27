@@ -1,5 +1,18 @@
 # Verify production Auth email
 
+For a local design review, run this from the repository root with Node 22.
+Choose a new output path outside the checkout. The gallery contains all six
+Auth templates, both address-change contexts and the three product messages.
+Switch between desktop and phone widths or expand a plain text version.
+The sample links are inert. No mail account, credentials or network required.
+
+```sh
+node --experimental-strip-types scripts/preview-email.mjs --output /tmp/mintea-email-preview.html
+```
+
+Follow the [customer email release plan](roadmap/P11-notifications.md#customer-email-release-plan)
+for the delivery schedule, limits and required financial notices.
+
 Use the pinned production Supabase project from `scripts/production-supabase.json`.
 In a private operator process, set `SUPABASE_PROJECT_REF`,
 `SUPABASE_ACCESS_TOKEN`, `EXPO_PUBLIC_SUPABASE_URL`, and

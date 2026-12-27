@@ -23,8 +23,11 @@ retention rules require separate work.
 The December 27 audit found six Auth templates, one welcome message, one
 general alert and one weekly reminder. The previous dispatcher deduplicated
 each event but could process 25 different emails for one person in a batch.
-Custom Auth SMTP, product scheduling and delivery to real inboxes are
-unverified. The [release sequence](../PRODUCT_ROADMAP.md#before-release--customer-email)
+The candidate now shares the limit across topics. Two dispatchers running
+against the same 25-alert queue produced one request to a simulated
+provider. A second member had a separate allowance. The test used local
+PostgreSQL and PostgREST. Custom Auth SMTP, product scheduling and
+delivery to real inboxes remain unverified. The [release sequence](../PRODUCT_ROADMAP.md#before-release--customer-email)
 makes each channel prove its own readiness.
 
 ### What reaches the inbox
@@ -67,6 +70,28 @@ from a bank is different from a transfer Mintea initiated.
 - Include a visible preferences link and a one-click unsubscribe for
   optional mail. Verify that link scanners cannot change consent with
   a GET. Never put unsubscribe controls on a password reset.
+
+Migration [20261228063000](../../supabase/migrations/20261228063000_limit_optional_notification_email.sql)
+stores a private receipt per delivery version, bound to a recipient and
+an address digest. The dispatcher prioritizes an outstanding retry, a
+critical connection, the weekly review, other connections, Family and
+budget within each page. It skips an initial send for an event at least
+24 hours old. A retry uses the same key for less than 23 hours after the
+first handoff. It extends the quiet period from the latest attempt.
+Changing the unsubscribe secret can block a pending retry. Reconcile any
+ambiguous handoff before rotating that secret.
+
+The optional alert headers use [RFC 8058](https://www.rfc-editor.org/rfc/rfc8058).
+A POST to `/functions/v1/notification-email-feedback/unsubscribe` must carry
+the original opaque query token and the one-click marker. Configure gateway
+and proxy logs to exclude query strings. The 45-day link stops the recipient's
+alert subscriptions active when issued and preserves later opt-ins. Replays
+cannot undo a subsequent choice. GET and OPTIONS never change consent.
+The worker stores only a digest of the token. Dispatch prunes expired
+receipts in bounded batches. Deleting the Auth identity removes its history.
+Keep this route available when alert sending is paused. In received mail,
+verify the sending domain signs both List-Unsubscribe headers with DKIM.
+The visible preference link works independently of inbox support.
 
 ### How to sign off
 
@@ -286,9 +311,10 @@ needs somewhere to appear.
   must match a sent notification and its recipient's current email. Temporary
   bounces and unrecognized messages are ignored. Supabase Auth email and
   welcome mail use their existing sending paths.
-- **Planned** — a separation between messages a user may switch off and messages
-  they may not. Security, authentication and account-lifecycle mail always
-  sends; alerts and digests are optional and carry `List-Unsubscribe`
+- **Implemented locally** — one alert email budget across all topics,
+  an all-off control in Alerts and one-click unsubscribe headers. Auth uses
+  a separate channel. Account lifecycle and provider receipts still require
+  the [event checks](#what-reaches-the-inbox).
 - **Implemented locally** — a protected scheduler entry point on
   `notification-dispatch`. An authenticated app request evaluates only
   the caller. The server path reads up to five opted-in members per page

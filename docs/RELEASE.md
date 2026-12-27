@@ -1986,7 +1986,13 @@ before enabling the corresponding service.
 
 Keep notification email paused during the upgrade. After verifying the
 sending domain, feedback signature, suppression and test recipient, configure
-`RESEND_API_KEY` and `EMAIL_FROM` in the Edge environment. Dispatch requires
+`RESEND_API_KEY`, `EMAIL_FROM` and the approved reply address in the Edge
+environment. Set `RESEND_NOTIFICATION_WEBHOOK_SECRET` for feedback and an
+independent `MINTEA_ALERT_UNSUBSCRIBE_SECRET` of 32 random bytes encoded
+as 64 hex characters. Keep these settings out of clients and logs.
+Verify that `SUPABASE_URL` is the same project's public HTTPS origin and
+that the [unsubscribe checks](roadmap/P11-notifications.md#optional-mail-budget)
+pass. Test both signed headers in a received message. Dispatch requires
 both `MINTEA_NOTIFICATION_EMAIL_ENABLED=true` and `EMAIL_DELIVERY_MODE=send`.
 A paused or log-only dispatch returns HTTP 503 with a 60-second retry
 interval and leaves queued messages untouched. Review pending reminders

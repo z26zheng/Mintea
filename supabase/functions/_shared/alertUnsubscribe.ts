@@ -29,17 +29,27 @@ export async function alertUnsubscribeDigest(token: string): Promise<string> {
   return lowerHex(await crypto.subtle.digest('SHA-256', encoder.encode(token)));
 }
 
+function unsubscribeSettings(env: Environment) {
+  const origin = unsubscribeOrigin(env);
+  const secret = env('MINTEA_ALERT_UNSUBSCRIBE_SECRET');
+  if (secret?.length !== 64 || !/^[a-f0-9]{64}$/i.test(secret)) {
+    throw new Error('Alert unsubscribe requires a configured 32-byte secret');
+  }
+  return { origin, secret };
+}
+
+/** Check settings before reading recipients or changing queue state. */
+export function requireAlertUnsubscribe(env: Environment = edgeEnv): void {
+  unsubscribeSettings(env);
+}
+
 /** Generates a stable one-click credential without including the reader or address in the URL. */
 export async function alertUnsubscribe({ userId, idempotencyKey, email }: {
   userId: string;
   idempotencyKey: string;
   email: string;
 }, env: Environment = edgeEnv): Promise<{ url: string; digest: string }> {
-  const origin = unsubscribeOrigin(env);
-  const secret = env('MINTEA_ALERT_UNSUBSCRIBE_SECRET');
-  if (secret?.length !== 64 || !/^[a-f0-9]{64}$/i.test(secret)) {
-    throw new Error('Alert unsubscribe requires a configured 32-byte secret');
-  }
+  const { origin, secret } = unsubscribeSettings(env);
   const address = email.trim().toLowerCase();
   if (!userId.trim() || userId.length > 128 || !idempotencyKey.trim() || idempotencyKey.length > 256 ||
       address.length > 254 || !/^[^\s@]+@[^\s@]+$/.test(address) || /\p{C}/u.test(address)) {
