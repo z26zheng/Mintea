@@ -898,6 +898,7 @@ test('first-account setup keeps manual and budget actions available while bank a
   const client = {};
   const sessionScope = {};
   const draftScope = {};
+  let openedScope = null;
   let exchangeReview = null;
   const profileDraft = [];
   let draftSlot = 0;
@@ -941,7 +942,7 @@ test('first-account setup keeps manual and budget actions available while bank a
     './ui': { ...ui, Field: (props) => { phoneField = props; return props.label; } },
   });
   const { FirstBankAction } = loadOverview('FirstBankAction.tsx', {
-    react: { useMemo: () => draftScope },
+    react: { useMemo: () => draftScope, useState: () => [openedScope, (next) => { openedScope = next; }] },
     '@tanstack/react-query': { useQuery(options) {
       bankQuery = options;
       return { isFetchedAfterMount: true, refetch: () => { retries++; }, ...bankRead };
@@ -952,11 +953,12 @@ test('first-account setup keeps manual and budget actions available while bank a
       requests.push({ ...request, signal });
       return request.promise;
     } },
-    'expo-router': { useRouter: () => router }, 'react-native': { Text: pass, View: pass },
+    'expo-router': { useRouter: () => router }, 'react-native': { Platform: platform, Text: pass, View: pass },
     '../../lib/auth': { useAuth: () => ({ client, session: { user: { id: 'self' } }, queryViewer: 'self', sessionScope }) },
     '../../lib/accountAccessBoundary': { useAccountAccess: () => ({ status: 'ready', monitor: { lastVerifiedHousehold: () => 'home' } }) },
     '../../lib/bankConnectionNavigation': { bankConnectionsHref, bankConnectionIntent: { clear: empty } },
     '../../lib/requestDeadline': deadlines,
+    '../../lib/useInlineFocus': { useInlineFocus: () => ({ request: empty, target: () => empty }) },
     '../../lib/usePlaidConnect': { plaidExchangeReviewBusy: (review) => ['exchanging', 'recovering'].includes(review?.phase),
       usePlaidExchangeReview },
     '../PlaidConnectOptions': { PlaidConnectOptions }, '../PlaidLink': { LinkAccountButton }, '../ui': ui,
@@ -1005,7 +1007,13 @@ test('first-account setup keeps manual and budget actions available while bank a
     actions.clear();
     return renderToStaticMarkup(createElement(Welcome, { householdId: 'home', page: 'Accounts' }, 'Credit center shortcut'));
   };
-  assert.match(render({ data: [], isSuccess: true, isFetching: true }), /Add manual account.*Checking bank connections.*Open Budget/);
+  const initial = render({ data: [], isFetching: true });
+  assert.match(initial, /Add manual account.*Import statements.*Bank linking \(optional\).*Open Budget/);
+  assert.doesNotMatch(initial, /Checking bank connections|Connect a bank with Plaid|Use a different Plaid profile/);
+  assert.equal(bankQuery.enabled, false);
+  actions.get('Bank linking (optional)')();
+  assert.match(render({ data: [], isSuccess: true, isFetching: true }), /Add manual account.*Optional bank connection.*Checking bank connections.*Open Budget/);
+  assert.equal(bankQuery.enabled, true);
   const failed = render({ data: [], isError: true });
   assert.match(failed, /Add manual account.*Import statements.*Couldn’t check bank connections.*Retry bank connections.*Open Budget/);
   assert.equal(failed.match(/Add manual account/g)?.length, 1);
@@ -1028,7 +1036,7 @@ test('first-account setup keeps manual and budget actions available while bank a
   const ready = { data: [], isSuccess: true };
   assert.match(render({ ...ready, isFetchedAfterMount: false }), /Checking bank connections/);
   assert.doesNotMatch(render({ ...ready, isFetchedAfterMount: false }), /Connect a bank with Plaid|Use a different Plaid profile/);
-  assert.match(render(ready), /Add manual account.*Optional\. Read-only sync of balances and transactions\..*Connect a bank with Plaid.*Can’t find your bank\?.*Use a different Plaid profile.*Open Budget/);
+  assert.match(render(ready), /Add manual account.*Approve read-only access to balances and transactions through Plaid and your bank.*You don’t need a separate Plaid account.*Connect a bank with Plaid.*Can’t find your bank\?.*Use a different Plaid profile.*Open Budget/);
   actions.get('Use a different Plaid profile')();
   assert.match(render(ready), /Different Plaid account.*Plaid phone number.*Continue with this number.*Cancel/);
   assert.deepEqual(continued, { phoneNumber: undefined, disabled: true });
@@ -1094,7 +1102,7 @@ test('first-account setup keeps manual and budget actions available while bank a
     windowWidth = width;
     fontScale = scale;
     const phone = renderSetup(ready);
-    assert.match(phone, /Account setup.*Add manual accountStart with a balance\..*Import statementsBring in transactions from a file\..*Optional.*Connect a bank with Plaid/);
+    assert.match(phone, /Account setup.*Add manual accountStart with a balance\..*Import statementsBring in transactions from a file\..*Optional bank connection.*Connect a bank with Plaid/);
     assert.match(phone, /Join a family.*Use your invitation before adding accounts or saving a budget.*Add manual account/);
     const invitation = controls.get('Join a family');
     assert.match(invitation.className, /min-h-\[44px\].*android:min-h-\[48px\]/s);
@@ -1123,7 +1131,12 @@ test('first-account setup keeps manual and budget actions available while bank a
   fontScale = 2;
   for (const os of ['ios', 'android']) {
     platform.OS = os;
-    renderSetup(ready);
+    openedScope = null;
+    assert.match(renderSetup(ready), /Add manual account.*Import statements.*Bank linking \(optional\)/);
+    assert.equal(bankQuery.enabled, false);
+    controls.get('Bank linking (optional)').onPress();
+    assert.match(renderSetup(ready), /Optional bank connection.*Connect a bank with Plaid/);
+    assert.equal(bankQuery.enabled, true);
     assert.equal(controls.get('Add manual account').accessibilityHint, 'Start with a balance.');
     assert.equal(controls.get('Import statements').accessibilityHint, 'Bring in transactions from a file.');
     assert.equal(controls.get('Import statements')['aria-describedby'], undefined);
@@ -1166,10 +1179,17 @@ test('first-account setup keeps manual and budget actions available while bank a
 
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const queries = new QueryClient();
+  openedScope = null;
+  render(ready);
   const observer = new QueryObserver(queries, bankQuery);
   const unsubscribe = observer.subscribe(() => {});
   t.after(() => { unsubscribe(); queries.clear(); });
   const renderLive = () => render(observer.getCurrentResult());
+  assert.equal(requests.length, 0);
+  assert.match(renderLive(), /Bank linking \(optional\)/);
+  actions.get('Bank linking (optional)')();
+  renderLive();
+  observer.setOptions(bankQuery);
   assert.equal(requests.length, 1);
   assert.match(renderLive(), /Add manual account.*Import statements.*Checking bank connections/);
   t.mock.timers.tick(15_000);
@@ -1194,17 +1214,19 @@ test('first-account setup keeps manual and budget actions available while bank a
 
 test('first-account bank checks keep setup controls and an open Plaid profile draft focused', async (t) => {
   const { root, document, visibleNodes } = mountDomFixture(t);
+  document.visibilityState = 'visible';
   const actions = ['Add manual account', 'Import statements'];
   const presses = new Map();
   const starts = [];
   const navigation = { addListener(_event, callback) { this.blur = callback; return () => { delete this.blur; }; } };
-  const Text = ({ children }) => createElement('span', null, children);
+  const Text = ({ children, ref, tabIndex }) => createElement('span', { ref, tabIndex }, children);
   const Button = ({ label, ref, onPress, disabled, children }) => {
     presses.set(label ?? children.props.children, onPress);
     return createElement('button', { ref, onClick: onPress, disabled }, label ?? children);
   };
   const views = { View: 'div', Text, Platform: { OS: 'web' }, Pressable: Button };
   let field;
+  const inline = loadOverview('../../lib/useInlineFocus.ts', { 'react-native': views }, { document });
   const ui = { Button, Field: (props) => {
     field = props;
     return createElement('input', { 'aria-label': props.label, autoFocus: props.autoFocus });
@@ -1232,6 +1254,7 @@ test('first-account bank checks keep setup controls and an open Plaid profile dr
     'expo-router': { useRouter: empty }, '../../lib/auth': { useAuth: () => auth },
     '../../lib/accountAccessBoundary': { useAccountAccess: () => access },
     '../../lib/bankConnectionNavigation': {}, '../../lib/requestDeadline': deadlines,
+    '../../lib/useInlineFocus': inline,
     '../../lib/usePlaidConnect': { usePlaidExchangeReview, plaidExchangeReviewBusy: () => false },
   });
   const button = (label) => visibleNodes().find(node => node.tagName === 'BUTTON' && node.textContent === label);
@@ -1245,12 +1268,22 @@ test('first-account bank checks keep setup controls and an open Plaid profile dr
   const ready = { data: [], isSuccess: true, isFetchedAfterMount: true };
   await render({ ...ready, isFetching: true });
   const [manual, importer] = actions.map(button);
+  const openBankOptions = () => act(() => presses.get('Bank linking (optional)')());
+  const bankOptions = button('Bank linking (optional)');
+  bankOptions.focus();
+  await openBankOptions();
+  assert.equal(document.activeElement.textContent, 'Optional bank connection');
+  assert.deepEqual(starts, []);
   manual.focus();
   assert.equal(button('Connect a bank with Plaid'), undefined);
   await render(ready);
   assert.equal(document.activeElement, manual);
   assert.equal(button(actions[0]), manual);
   assert.ok(button('Use a different Plaid profile'));
+  assert.deepEqual(starts, []);
+  await act(() => presses.get('Connect a bank with Plaid')());
+  assert.deepEqual(starts.map(({ phoneNumber }) => phoneNumber), [undefined]);
+  starts.length = 0;
 
   importer.focus();
   for (const status of [
@@ -1268,6 +1301,7 @@ test('first-account bank checks keep setup controls and an open Plaid profile dr
   const phoneField = () => visibleNodes().find((node) => node.tagName === 'INPUT');
   const press = (label) => act(() => presses.get(label)());
   async function enterNumber() {
+    if (button('Bank linking (optional)')) await openBankOptions();
     await press(profile);
     assert.equal(field.value, '');
     await act(() => field.onChangeText('(202) 555-0100'));
@@ -1391,9 +1425,9 @@ test('Plaid offers a free statement route and gates setup while an exchange save
       return renderToStaticMarkup(createElement(LinkAccountButton, { alternatives, ...props }));
     };
     const hook = connect.usePlaidConnect();
-    const description = 'Optional. Read-only sync of balances and transactions.';
+    const description = 'Approve read-only access to balances and transactions through Plaid and your bank. You don’t need a separate Plaid account.';
     const discover = render({ beforeLink, description, statementHelp: true });
-    assert.match(discover, /Add manual account.*Import statements.*Optional\. Read-only sync of balances and transactions\..*Connect an account.*Can’t find your bank\?/);
+    assert.match(discover, /Add manual account.*Import statements.*Approve read-only access to balances and transactions through Plaid and your bank.*You don’t need a separate Plaid account.*Connect an account.*Can’t find your bank\?/);
     const connectAction = actions.get('Connect an account');
     assert.equal(connectAction.accessibilityHint, undefined);
     if (platform === 'web') {
