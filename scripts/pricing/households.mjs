@@ -191,7 +191,7 @@ function scenario(input, options) {
   return scenarioModel(input, options).result;
 }
 
-function scenarioModel(input, { fullUse = false, freeBank = false, shortMonth = false } = {}) {
+function scenarioModel(input, { fullUse = false, freeBank = false, shortMonth = false, replacementStartRate } = {}) {
   const n = BigInt(input.households);
   const paid = BigInt(input.paying);
   const life = BigInt(input.retainedMonths);
@@ -218,7 +218,8 @@ function scenarioModel(input, { fullUse = false, freeBank = false, shortMonth = 
       + annualTicket * annual * fee(input.iosAnnualPct)) / (basis ** 3n);
   const losses = gross * pct(fullUse ? Math.max(input.lossesPct, input.worstLossesPct) : input.lossesPct) / basis;
   const net = gross - stores - losses;
-  const acquisition = dollars(input.acquisitionUsd) / life;
+  const startCost = dollars(input.acquisitionUsd);
+  const acquisition = startCost / life;
   const heavyService = dollars(input.paidServiceUsd) + dollars(input.extraSupportUsd);
   const paidService = fullUse ? heavyService : dollars(input.paidServiceUsd);
   const freeService = dollars(input.freeServiceUsd);
@@ -269,7 +270,9 @@ function scenarioModel(input, { fullUse = false, freeBank = false, shortMonth = 
   const advances = max(noSalesBank, fullUsageBank) * BigInt(input.extraBankInvoices) + dollars(input.otherProviderAdvanceUsd);
   // Acquisition is paid up front. Replacing a churned subscriber can
   // spend another acquisition even if the peak paid count is unchanged.
-  const launchAcquisition = (paid + BigInt(input.additionalPaidStarts)) * dollars(input.acquisitionUsd);
+  const measuredReplacements = replacementStartRate ?
+    ceil(paid * BigInt(reserveMonths - 1) * replacementStartRate.numerator, replacementStartRate.denominator) : 0n;
+  const launchAcquisition = (paid + max(BigInt(input.additionalPaidStarts), measuredReplacements)) * startCost;
   const launchReserve = BigInt(reserveMonths) * max(noSalesCost, fullUsageCost)
     + launchAcquisition + dollars(input.pendingCostsUsd) + advances;
   const funded = dollars(input.reserveBudgetUsd);
@@ -294,11 +297,11 @@ function scenarioModel(input, { fullUse = false, freeBank = false, shortMonth = 
     shortfallUsd: display(max(0n, launchReserve - funded)),
     meetsTarget: atTarget, coversCosts: meetingCost,
   };
-  // Apply the observed fraction of a month to earnings only. Preserve
-  // fractions down to the second, including when paid capacity binds.
+  // Preserve earned service down to the second, including when paid
+  // capacity binds. Ordinary expenses still cover every household served.
   function supportsPaidService(observed) {
     const { factor, divisor, monthSeconds, monthlySeconds, annualSeconds, monthlyPrice, annualPrice,
-      grossCents, storeFeesCents, lossesCents } = observed;
+      grossCents, storeFeesCents, lossesCents, replacementStarts = 0n } = observed;
     const seconds = monthlySeconds + annualSeconds;
     const period = monthSeconds * divisor;
     if (seconds <= 0n || seconds * factor > paid * period || grossCents <= 0n) return false;
@@ -318,8 +321,12 @@ function scenarioModel(input, { fullUse = false, freeBank = false, shortMonth = 
     const commission = max(stores * grossCents, storeFeesCents * gross);
     const deductions = max(losses * grossCents, lossesCents * gross);
     const room = (basis - target) * rateScale - basis * (commission + deductions);
-    const expenses = net * paid - profit;
-    return projected * room >= expenses * basis * rateScale * period * priceScale;
+    // The measured pace per earned month times projected earned months
+    // equals observed replacements scaled by the same cohort ratio.
+    const forecastAcquisition = acquisition * paid;
+    const comparedExpenses = (net * paid - profit - forecastAcquisition) * divisor +
+      max(forecastAcquisition * divisor, startCost * replacementStarts * factor);
+    return projected * room * divisor >= comparedExpenses * basis * rateScale * period * priceScale;
   }
   return { result, profit, display, thresholds, supportsPaidService };
 }
@@ -421,6 +428,13 @@ export function observedMarginIssues(input, served, observed) {
   if (!scenarioModel(plan).supportsPaidService(observed)) issues.push('base_margin');
   if (!stressModel(plan).supportsPaidService(observed)) issues.push('stress_margin');
   return issues;
+}
+
+export function coversObservedAcquisitionReserve(input, { replacementStarts, monthSeconds, paidSeconds }) {
+  if (paidSeconds <= 0n) return false;
+  return scenario(input, { replacementStartRate: {
+    numerator: replacementStarts * monthSeconds, denominator: paidSeconds,
+  } }).reserveCovered;
 }
 
 // The two limits are independent negotiations. Raise one unit price at

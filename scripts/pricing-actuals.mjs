@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 import { fileURLToPath } from 'node:url';
 import { checkEconomics } from './pricing/decision.mjs';
-import { connectOffers, matchesOffer, observedCostIssues, observedMarginIssues } from './pricing/households.mjs';
+import {
+  connectOffers, coversObservedAcquisitionReserve, matchesOffer, observedCostIssues, observedMarginIssues,
+} from './pricing/households.mjs';
 
 const minimumMarginPct = 20n;
 const maxCents = 1_000_000_000_000;
@@ -305,7 +307,7 @@ export function evaluatePricingActuals(input, now = new Date()) {
 
 // Apply each observed rate to the planned population. Limit projected new
 // sales, but never treat that cap as a release from existing obligations.
-function checkObservedDemand(scenario, month) {
+function checkObservedDemand(scenario, month, precedingMonth) {
   if (month.households > scenario.households || month.payingHouseholds > scenario.paying) {
     return ['capacity_exceeded'];
   }
@@ -317,17 +319,26 @@ function checkObservedDemand(scenario, month) {
   const served = limited ? capacity : (projected + population - 1n) / population;
   const seconds = name => month.revenueByCadence[name].terms
     .reduce((sum, term) => sum + BigInt(term.serviceSeconds), 0n);
+  const monthlySeconds = seconds('monthly');
+  const annualSeconds = seconds('annual');
+  const monthSeconds = secondsInMonth(month.period);
+  const growth = precedingMonth ? Math.max(0, month.payingHouseholds - precedingMonth.payingHouseholds) : 0;
+  const replacementStarts = precedingMonth && month.paidStarts != null ?
+    BigInt(Math.max(0, month.paidStarts - growth)) : 0n;
+  const costs = observedCostIssues(scenario, month);
+  if (replacementStarts > 0n && !coversObservedAcquisitionReserve(scenario, {
+    replacementStarts, monthSeconds, paidSeconds: monthlySeconds + annualSeconds,
+  })) costs.push('acquisition_reserve');
   const margins = observedMarginIssues(scenario, Number(served), {
     factor: limited ? capacity : BigInt(scenario.households),
     divisor: limited ? subscribers : population,
-    monthSeconds: secondsInMonth(month.period),
-    monthlySeconds: seconds('monthly'), annualSeconds: seconds('annual'),
+    monthSeconds, monthlySeconds, annualSeconds, replacementStarts,
     monthlyPrice: realizedPrice(month.revenueByCadence.monthly, monthlyPriceCents),
     annualPrice: realizedPrice(month.revenueByCadence.annual, annualPriceCents),
     grossCents: BigInt(month.grossCents), storeFeesCents: BigInt(month.storeFeesCents),
     lossesCents: BigInt(month.lossesCents),
   });
-  return [...observedCostIssues(scenario, month), ...margins];
+  return [...costs, ...margins];
 }
 
 // Re-evaluate the original inputs together. Neither two passing reports nor
@@ -346,7 +357,8 @@ export function checkPricingRollout(input, now = new Date()) {
   }
   if (blockers.length === 0) {
     for (const [i, month] of actuals.months.entries()) {
-      blockers.push(...checkObservedDemand(scenario, month).map(code => 'observed_month_' + (i + 1) + '_' + code));
+      blockers.push(...checkObservedDemand(scenario, month, actuals.months[i - 1])
+        .map(code => 'observed_month_' + (i + 1) + '_' + code));
     }
   }
   return { rolloutPass: blockers.length === 0, blockers };

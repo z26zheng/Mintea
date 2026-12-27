@@ -117,11 +117,27 @@ The first month is the older one. Each code below has the prefix
 |---|---|
 | `capacity_exceeded` | Increase the funded household or subscriber count. Resolve past obligations before relying on a smaller cohort. |
 | `missing_paid_starts`, `acquisition_cost` | Reconcile acquisition spending to first or returning paid starts in the same cohort. Budget for the observed acquisition cost before expanding. |
+| `acquisition_reserve` | Fund the later month's replacement-start pace at full paid capacity over the remaining reserve period. |
 | `missing_provider_usage` | Supply both billed quantities and the bank subtotal. Earlier records without these totals can still produce a standalone margin report. |
 | `provider_cost` | Reconcile actual login, call and minimum charges at observed quantities and the remaining nonbank provider charges. Allow one rounding up to cents per subtotal. |
 | `provider_volume` | The forecast needs higher usage or extra commitments. Include retries, replacements and billed connections outside paid allowances. |
 | `operating_cost` | Compare actual service costs at observed household counts and the fixed overhead with the forecast. Escalate the forecast before relying on a saving. |
 | `base_margin`, `stress_margin` | Revisit adoption, paid time, recognized prices, commissions, refunds, service and provider limits. |
+
+The acquisition downside credits later-month starts toward any increase in
+the number of distinct households served. It treats the remaining starts as
+replacements and divides them by earned paid household-months across monthly
+and annual terms. Two months with the same paid headcount can have entirely
+different cohorts. Aggregate headcounts cannot distinguish churn, gaps in
+service, or growth alongside departures. Review renewal and retention separately.
+
+For the later month's margin checks, price those replacements at the reviewed
+acquisition cost per start and scale them with the projected paid service.
+Use the higher of this expense and the forecast's acquisition amortization.
+The launch reserve already funds an initial start for each paid household.
+For the rest of the runway, apply the observed replacement pace to the full
+funded paid capacity and round the cumulative start count up once. Use the
+higher of this count and the worksheet's additional paid starts.
 
 For example, 200 billed logins at $0.40 and 50 live requests at $0.08 cost
 $84 without minimums. A reconciled $124 invoice at those quantities requires a

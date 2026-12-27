@@ -289,8 +289,8 @@ function forecast(changes = {}, now = day) {
   return { scenario, evidence };
 }
 
-// Fully reconciled fictional pilot. Keep ordinary discounts, customer
-// counts and each billed quantity consistent when the mix changes.
+// Fully reconciled fictional pilot with an established paid cohort. Tests
+// that model enrollment supply the starts and costs for that period.
 function closedMonth({ period, reconciledOn }, { selected = pilotPlan, paying = 100, households = paying * 10,
   annual = 0, fee = 24, losses = 3, loginCents = 40, missingSeconds = 0, fixedCents = 2000 } = {}) {
   const monthSeconds = daysInMonth(period) * secondsPerDay;
@@ -304,9 +304,9 @@ function closedMonth({ period, reconciledOn }, { selected = pilotPlan, paying = 
   const billedCalls = Math.floor(paying / 2);
   const bankCents = loginCents * billedLogins + 8 * billedCalls;
   return {
-    period, reconciledOn, households, payingHouseholds: paying, paidStarts: Math.ceil(paying / 20), plan: selected,
+    period, reconciledOn, households, payingHouseholds: paying, paidStarts: 0, plan: selected,
     providerCents: bankCents, providerUsage: { billedLogins, billedCalls, bankCents },
-    acquisitionCents: 10 * paying, serviceCents: 4 * (households - paying) + 15 * paying, overheadCents: fixedCents,
+    acquisitionCents: 0, serviceCents: 4 * (households - paying) + 15 * paying, overheadCents: fixedCents,
     grossCents, storeFeesCents: Math.floor(fee * grossCents / 100), lossesCents: Math.floor(losses * grossCents / 100),
     revenueByCadence: {
       monthly: monthly ? { households: monthly, grossCents: monthlyGross,
@@ -546,6 +546,84 @@ test('reconciles acquisition spend against attributable paid starts rather than 
   assert.equal(run(15).rolloutPass, true);
   assert.equal(run(0, 0).rolloutPass, true);
   for (const value of [-1, 101, '3', 2.5]) assert.throws(() => run(value), /paid starts/);
+});
+
+function acquisitionForecast(changes = {}) {
+  return forecast({ ...pilotScenario, iosFeePct: 15, androidFeePct: 15, fixedUsd: 100,
+    acquisitionUsd: 2.50, reserveBudgetUsd: 10000, ...changes });
+}
+
+function acquisitionMonth(period, paidStarts, { paying = 1000, annual = 0, missingSeconds = 0 } = {}) {
+  const month = closedMonth(period, { paying, annual, missingSeconds, households: 10000, fee: 15, losses: 0, fixedCents: 5000 });
+  const bankCents = paying * 40;
+  return { ...month, paidStarts, acquisitionCents: 250 * paidStarts, serviceCents: paying * 10,
+    providerCents: bankCents, providerUsage: { billedLogins: paying, billedCalls: 0, bankCents } };
+}
+
+function acquisitionRollout(months, changes) {
+  const actuals = { source: 'reconciled', plan: pilotPlan, months };
+  assert.equal(evaluatePricingActuals(actuals, day).actualsPass, true);
+  return checkPricingRollout({ forecast: acquisitionForecast(changes), actuals }, day);
+}
+
+test('the combined check budgets replacement starts even at an unchanged paid headcount', () => {
+  const earlier = acquisitionMonth(november, 1000);
+  const later = acquisitionMonth(december, 1000);
+  const reviewed = acquisitionForecast();
+  const estimated = checkEconomics(reviewed.scenario, reviewed.evidence, day);
+  assert.equal(estimated.economicsPass, true);
+  assert.equal(estimated.base.acquisitionUsd, 125);
+  assert.equal(estimated.base.launchReserveUsd, 6970);
+  // Each book records $2,500 in acquisition and still clears 20%.
+  const actuals = { source: 'reconciled', plan: pilotPlan, months: [earlier, later] };
+  assert.deepEqual(evaluatePricingActuals(actuals, day).months.map(month => month.operatingMarginPct), ['23.87', '23.87']);
+  assert.deepEqual(acquisitionRollout([earlier, later]).blockers, [
+    'observed_month_2_acquisition_reserve', 'observed_month_2_base_margin', 'observed_month_2_stress_margin',
+  ]);
+  assert.deepEqual(acquisitionRollout([earlier, later], { reserveBudgetUsd: 11969.99 }).blockers, [
+    'observed_month_2_acquisition_reserve', 'observed_month_2_base_margin', 'observed_month_2_stress_margin',
+  ]);
+  assert.deepEqual(acquisitionRollout([earlier, later], { reserveBudgetUsd: 11970 }).blockers,
+    ['observed_month_2_base_margin', 'observed_month_2_stress_margin']);
+});
+
+test('net paid growth and a month without starts leave the modeled acquisition floors in place', () => {
+  const initial = acquisitionMonth(november, 600, { paying: 600 });
+  const growth = acquisitionMonth(december, 400);
+  assert.deepEqual(acquisitionRollout([initial, growth], { reserveBudgetUsd: 6970 }), { rolloutPass: true, blockers: [] });
+  const stable = [acquisitionMonth(november, 0), acquisitionMonth(december, 0)];
+  assert.deepEqual(acquisitionRollout(stable, { reserveBudgetUsd: 6970 }), { rolloutPass: true, blockers: [] });
+});
+
+test('reserve counts annual paid time and rounds cumulative replacement starts once', () => {
+  const earlier = acquisitionMonth(november, 0, { annual: 750 });
+  const full = acquisitionMonth(december, 1, { annual: 750 });
+  const partial = acquisitionMonth(december, 1, { annual: 750, missingSeconds: 1 });
+  // At full time the two future months need two replacement starts. A
+  // shortfall of one paid second rounds the cumulative count up to three.
+  assert.equal(acquisitionRollout([earlier, full], { reserveBudgetUsd: 6975 }).rolloutPass, true);
+  assert.deepEqual(acquisitionRollout([earlier, partial], { reserveBudgetUsd: 6975 }).blockers,
+    ['observed_month_2_acquisition_reserve']);
+  assert.equal(acquisitionRollout([earlier, partial], { reserveBudgetUsd: 6977.50 }).rolloutPass, true);
+  assert.equal(acquisitionRollout([earlier, partial], { additionalPaidStarts: 4, reserveBudgetUsd: 6980 }).rolloutPass, true);
+});
+
+test('partial service earns less revenue while the projected cost of each replacement stays whole', () => {
+  const earlier = acquisitionMonth(november, 0);
+  const full = acquisitionMonth(december, 400);
+  const partial = acquisitionMonth(december, 400, { missingSeconds: 1000 * 6 * secondsPerDay });
+  assert.equal(acquisitionRollout([earlier, full]).rolloutPass, true);
+  assert.deepEqual(acquisitionRollout([earlier, partial]).blockers,
+    ['observed_month_2_base_margin', 'observed_month_2_stress_margin']);
+});
+
+test('a later month without paid time cannot support an acquisition comparison', () => {
+  const later = acquisitionMonth(december, 1);
+  later.grossCents = 0;
+  later.revenueByCadence.monthly = { households: later.payingHouseholds, grossCents: 0, terms: [] };
+  const actuals = { source: 'reconciled', plan: pilotPlan, months: [acquisitionMonth(november, 0), later] };
+  assert.deepEqual(checkPricingRollout({ forecast: acquisitionForecast(), actuals }, day).blockers,
+    ['actuals_month_2_inconsistent_cadence_service', 'actuals_month_2_zero_gross']);
 });
 
 test('one lost second in a ten-payer pilot is not a lost household-month', () => {
