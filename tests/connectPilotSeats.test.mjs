@@ -151,6 +151,29 @@ test('Connect seats are an opt-in cap on fresh admissions while the pilot and es
     }
   }));
 
+test('fresh exchanges respect both the provider cutoff and the recovery lease, even outside Connect', () =>
+  scenario(async db => {
+    const session = randomUUID();
+    await db.query("insert into auth.sessions (id,user_id,aal) values ($1,$2,'aal1')", [session, owner]);
+    await db.query("update households set plaid_environment = 'production' where id = $1", [home]);
+    await db.query(`update mintea_plaid_pilot.policy set enabled = true, reader_id = $1, household_id = $2,
+      lifetime_limit = 12, household_lifetime_limit = 12`, [owner, home]);
+    const claim = async digit => (await rows(db,
+      "select * from claim_plaid_pilot_exchange_v2($1,$2,$3,'production',$4,'aal1')",
+      [owner, home, fingerprint(digit), session]))[0];
+    const ordinary = await claim('a');
+    assert.equal(ordinary.phase, 'exchange');
+    assert.ok(ordinary.dispatch_budget_ms > 0 && ordinary.dispatch_budget_ms <= 60_000);
+    await db.query('insert into mintea_connect.policy (household_id) values ($1)', [home]);
+    await db.query(`insert into mintea_connect.provider_windows (household_id, starts_at, ends_at, carried_slots)
+      values ($1, clock_timestamp() - interval '29 days', clock_timestamp() + interval '45 seconds', 1)`, [home]);
+    await db.query('update mintea_connect.policy set enabled = true where household_id = $1', [home]);
+    const closeToCutoff = await claim('b');
+    assert.equal(closeToCutoff.phase, 'exchange');
+    assert.ok(closeToCutoff.dispatch_budget_ms > 0 && closeToCutoff.dispatch_budget_ms <= 15_000);
+    assert.deepEqual(await claim('b'), { phase: 'busy', claim_id: null, dispatch_budget_ms: null });
+  }));
+
 test('a post-cutoff removal cannot erase unreviewed carry before the successor window opens', () =>
   scenario(async db => {
     const session = randomUUID();
@@ -187,7 +210,8 @@ test('a post-cutoff removal cannot erase unreviewed carry before the successor w
     const [granted] = await rows(db, "select * from claim_plaid_pilot_exchange_v2($1,$2,$3,'production',$4,'aal1')",
       [owner, home, fingerprint('1'), session]);
     assert.equal(granted.phase, 'exchange');
-    assert.ok(granted.dispatch_budget_ms > 0);
+    assert.ok(granted.dispatch_budget_ms > 0 && granted.dispatch_budget_ms <= 60_000,
+      'leave time to exchange and stage before an operator can close an expired lease');
     assert.equal((await rows(db, `select close_plaid_exchange_without_grant($1,$2,$3,'not_dispatched') as closed`,
       [owner, fingerprint('1'), granted.claim_id]))[0].closed, true);
     assert.equal(await claim('1'), 'review', 'exact retry cannot issue a second dispatch lease');

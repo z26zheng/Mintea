@@ -14,7 +14,7 @@ const providerError = (status: number, code: string, requestId: string | undefin
   new PlaidApiError(status, { error_type: 'INVALID_INPUT', error_code: code, request_id: requestId });
 
 function fixture({ prepareError, dispatchError, cancelAfterClaim = false, cancelBeforeClaim = false, phase,
-  stageFailures = 0, exchangeScope = scope, permitsEnrollment, closeResult = true, pilotPhase = 'exchange', lostPilotClaim = false, pilotBudget = null, claimDelay = 0 }: {
+  stageFailures = 0, exchangeScope = scope, permitsEnrollment, closeResult = true, pilotPhase = 'exchange', lostPilotClaim = false, pilotBudget = 60_000, claimDelay = 0 }: {
   prepareError?: Error; dispatchError?: Error; cancelAfterClaim?: boolean; cancelBeforeClaim?: boolean;
   phase?: string; stageFailures?: number; exchangeScope?: ExchangeScope;
   permitsEnrollment?: (environment: ExchangeScope['p_environment'], ownerId: string) => boolean;
@@ -174,7 +174,7 @@ Deno.test('an admitted live exchange dispatches once and preserves an in-flight 
 
 Deno.test('a late live exchange closes its lease without dispatching and exact retry only reads the receipt', async () => {
   const live = { ...scope, p_environment: 'production' } as const;
-  for (const [pilotBudget, claimDelay] of [[0, 0], ['1000', 0], [1, 20]] as const) {
+  for (const [pilotBudget, claimDelay] of [[null, 0], [0, 0], ['1000', 0], [60_001, 0], [1, 20]] as const) {
     const worker = fixture({ exchangeScope: live, permitsEnrollment: () => true, pilotBudget, claimDelay });
     await assert.rejects(worker.run(), PlaidEnrollmentPaused);
     assert.deepEqual(names(worker.calls), ['begin_plaid_exchange', 'claim_plaid_pilot_exchange_v2', 'close_plaid_exchange_without_grant']);

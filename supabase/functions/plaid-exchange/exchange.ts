@@ -60,7 +60,11 @@ export async function beginOrResumeExchange(
       .single<Claim & { dispatch_budget_ms: number | null }>();
     if (error || !reserved || reserved.phase === 'paused') throw new PlaidEnrollmentPaused();
     claim = reserved;
-    dispatchBefore = plaidDispatchBefore(reserved.dispatch_budget_ms, claimStartedAt);
+    // Every new live attempt has a 90-second lease, even without a
+    // Connect policy. Reject stale worker/database combinations that
+    // omit the lease limit or return only a far-future provider cutoff.
+    const budget = reserved.dispatch_budget_ms;
+    dispatchBefore = budget === null || budget > 60_000 ? claimStartedAt : plaidDispatchBefore(budget, claimStartedAt);
   }
   if (claim.phase === 'busy') throw new HttpError(409, 'This bank is already being linked. Try again shortly.');
   if (!claim.claim_id || (claim.phase !== 'exchange' && claim.phase !== 'resume')) {

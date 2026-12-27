@@ -338,7 +338,15 @@ begin
     (owner_user_id, token_fingerprint, household_id, environment, session_id, membership_token, attempt_id, lease_expires_at)
   values (p_owner_id, p_fingerprint, p_household_id, p_environment, p_session_id, current_membership, gen_random_uuid(),
     clock_timestamp() + interval '90 seconds') returning * into receipt;
-  return query select 'exchange', receipt.attempt_id, claim.dispatch_budget_ms;
+  -- A response can arrive after the operator has reconciled an expired
+  -- lease. Even without a Connect window, never dispatch a fresh exchange
+  -- that lacks the transport timeout plus five seconds for staging. LEAST
+  -- ignores the null provider cutoff for ordinary pilot households.
+  return query select 'exchange', receipt.attempt_id,
+    case when p_environment = 'production' and p_timed_worker then
+      least(claim.dispatch_budget_ms,
+        floor(extract(epoch from (receipt.lease_expires_at - clock_timestamp() - interval '30 seconds')) * 1000)::bigint)
+    else null::bigint end;
 end;
 $$;
 
