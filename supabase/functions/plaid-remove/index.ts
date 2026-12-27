@@ -3,7 +3,6 @@ import { handler, json, readJson, HttpError } from '../_shared/http.ts';
 import { removePlaidAuthorization, PlaidApiError } from '../_shared/plaid.ts';
 import { parsePlaidEnvironment } from '../_shared/plaidEnvironment.ts';
 import { requireCaller } from '../_shared/supabase.ts';
-import { isAlreadyDisconnected } from '../_shared/accountDeletion.ts';
 import { parseDisconnectRequest, type Mode } from './disconnectRequest.ts';
 
 type Outcome = { mode: Mode; accounts_kept: number; accounts_removed: number };
@@ -54,12 +53,10 @@ Deno.serve(handler(async (req) => {
         await removePlaidAuthorization(claim.access_token,
           parsePlaidEnvironment(claim.environment), AbortSignal.timeout(25000));
       } catch (failure) {
-        if (!(failure instanceof PlaidApiError && isAlreadyDisconnected(failure.code))) {
-          // Release early only after an explicit refusal. An ambiguous response
-          // may have reached Plaid and gets the full lease before another call.
-          releaseAttempt = failure instanceof PlaidApiError && failure.status >= 400 && failure.status < 500;
-          throw new HttpError(502, 'The bank disconnection could not be confirmed. Try the same option again shortly.');
-        }
+        // Release early only after an explicit refusal. An ambiguous response
+        // may have reached Plaid and gets the full lease before another call.
+        releaseAttempt = failure instanceof PlaidApiError && failure.status >= 400 && failure.status < 500;
+        throw new HttpError(502, 'The bank disconnection could not be confirmed. Try the same option again shortly.');
       }
 
       const confirmed = await caller.admin.rpc('record_plaid_disconnect_provider', attempt);

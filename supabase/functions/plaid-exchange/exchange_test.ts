@@ -119,6 +119,5 @@ Deno.test('a bank disconnection needs explicit provider confirmation', async () 
     await assert.rejects(removePlaidAuthorization('fixture-access', 'sandbox', signal, () => Promise.resolve(reply)), /did not confirm/);
   }
   const alreadyRemoved = new PlaidApiError(400, { error_code: 'ITEM_NOT_FOUND' });
-  await assert.rejects(removePlaidAuthorization('fixture-access', 'sandbox', signal, () => Promise.reject(alreadyRemoved)),
-    (error) => error === alreadyRemoved);
+  await removePlaidAuthorization('fixture-access', 'sandbox', signal, () => Promise.reject(alreadyRemoved));
 });

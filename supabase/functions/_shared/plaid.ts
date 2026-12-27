@@ -13,6 +13,7 @@
  * from Node, which cannot import this file.
  */
 import { HttpError } from './http.ts';
+import { isAlreadyDisconnected } from './accountDeletion.ts';
 import {
   parsePlaidEnvironment,
   plaidHost,
@@ -64,25 +65,93 @@ export function plaidSecret(environment: PlaidEnvironment): string {
   );
 }
 
-export type PlaidErrorBody = {
-  error_type?: string;
-  error_code?: string;
-  error_message?: string;
-  display_message?: string | null;
-  request_id?: string;
-};
+const plaidPaths = new Set([
+  '/accounts/balance/get', '/accounts/get', '/institutions/get_by_id',
+  '/item/get', '/item/public_token/exchange', '/item/remove', '/link/token/create',
+  '/transactions/sync', '/webhook_verification_key/get',
+]);
+const maximumRequestBytes = 256 * 1024;
+const maximumResponseBytes = 8 * 1024 * 1024;
+const maximumErrorBytes = 64 * 1024;
+const requestTimeoutMs = 25_000;
+const encoder = new TextEncoder();
+const errorIdentifier = /^[A-Z0-9_]{1,60}$/;
+
+function identifier(value: unknown): string | null {
+  return typeof value === 'string' && errorIdentifier.test(value) ? value : null;
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
 
 export class PlaidApiError extends Error {
-  constructor(
-    readonly status: number,
-    readonly body: PlaidErrorBody,
-  ) {
-    super(body.error_message ?? `Plaid request failed (${status})`);
-    this.name = 'PlaidApiError';
-  }
+  readonly status: number;
+  readonly code: string | null;
+  readonly type: string | null;
+  readonly hasRequestId: boolean;
+  readonly hasGrantFields: boolean;
 
-  get code(): string | null {
-    return this.body.error_code ?? null;
+  constructor(status: number, body: unknown) {
+    super('Plaid rejected the request.');
+    this.name = 'PlaidApiError';
+    this.status = status;
+    const fields = isObject(body) ? body : {};
+    this.code = identifier(fields.error_code);
+    this.type = identifier(fields.error_type);
+    this.hasRequestId = typeof fields.request_id === 'string' && /^[A-Za-z0-9_-]{1,96}$/.test(fields.request_id);
+    // Exchange recovery still needs to detect contradictory replies without
+    // retaining any grant, Item ID or raw provider message on the exception.
+    this.hasGrantFields = Object.hasOwn(fields, 'access_token') || Object.hasOwn(fields, 'item_id');
+  }
+}
+
+type TransportFailure = 'cancelled' | 'timeout' | 'unavailable' | 'invalid_response' | 'response_too_large';
+
+class PlaidTransportError extends Error {
+  readonly code: TransportFailure;
+
+  constructor(code: TransportFailure) {
+    super('Could not verify the Plaid response.');
+    this.name = 'PlaidTransportError';
+    this.code = code;
+  }
+}
+
+async function readPlaidResponse(response: Response, signal: AbortSignal) {
+  const limit = response.status === 200 ? maximumResponseBytes : maximumErrorBytes;
+  if (Number(response.headers.get('content-length')) > limit) {
+    void response.body?.cancel().catch(() => {});
+    throw new PlaidTransportError('response_too_large');
+  }
+  if (!response.body) throw new PlaidTransportError('invalid_response');
+
+  const reader = response.body.getReader();
+  const cancel = () => { void reader.cancel().catch(() => {}); };
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  const parts: string[] = [];
+  let size = 0;
+  signal.addEventListener('abort', cancel, { once: true });
+  try {
+    for (;;) {
+      signal.throwIfAborted();
+      const { done, value } = await reader.read();
+      signal.throwIfAborted();
+      if (done) break;
+      size += value.byteLength;
+      if (size > limit) throw new PlaidTransportError('response_too_large');
+      parts.push(decoder.decode(value, { stream: true }));
+    }
+    const body: unknown = JSON.parse(parts.join('') + decoder.decode());
+    if (!isObject(body)) throw new PlaidTransportError('invalid_response');
+    return body;
+  } catch (error) {
+    if (error instanceof PlaidTransportError) throw error;
+    throw new PlaidTransportError('invalid_response');
+  } finally {
+    signal.removeEventListener('abort', cancel);
+    cancel();
+    reader.releaseLock();
   }
 }
 
@@ -105,7 +174,11 @@ export function preparePlaidRequest<T>(
   path: string,
   body: Record<string, unknown>,
   environment: PlaidEnvironment,
+  { request = fetch, timeoutMs = requestTimeoutMs }: { request?: typeof fetch; timeoutMs?: number } = {},
 ): (signal?: AbortSignal) => Promise<T> {
+  if (!plaidPaths.has(path) || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > requestTimeoutMs) {
+    throw new HttpError(500, 'Invalid Plaid request configuration.');
+  }
   const env = parsePlaidEnvironment(environment);
   const url = `${plaidHost(env)}${path}`;
   const payload = JSON.stringify({
@@ -114,14 +187,40 @@ export function preparePlaidRequest<T>(
     client_id: requireEnv('PLAID_CLIENT_ID'),
     secret: plaidSecret(env),
   });
-  return async (signal) => {
-    const response = await fetch(url, {
-      method: 'POST', signal,
-      headers: { 'Content-Type': 'application/json' }, body: payload,
-    });
-    const result = await response.json();
-    if (!response.ok) throw new PlaidApiError(response.status, result as PlaidErrorBody);
-    return result as T;
+  if (encoder.encode(payload).byteLength > maximumRequestBytes) {
+    throw new HttpError(500, 'Plaid request exceeded the size limit.');
+  }
+
+  return async (callerSignal) => {
+    if (callerSignal?.aborted) throw new PlaidTransportError('cancelled');
+    const deadline = new AbortController();
+    const signal = callerSignal ? AbortSignal.any([deadline.signal, callerSignal]) : deadline.signal;
+    const timer = setTimeout(() => deadline.abort(), timeoutMs);
+    try {
+      const response = await request(url, {
+        method: 'POST', signal, redirect: 'error', cache: 'no-store', credentials: 'omit',
+        referrerPolicy: 'no-referrer', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: payload,
+      });
+      if (signal.aborted || response.redirected || (response.url && response.url !== url) ||
+        (response.status !== 200 && response.status < 400)) {
+        void response.body?.cancel().catch(() => {});
+        throw new PlaidTransportError('invalid_response');
+      }
+      const result = await readPlaidResponse(response, signal);
+      if (response.status !== 200) {
+        const rejection = new PlaidApiError(response.status, result);
+        if (!rejection.code || rejection.hasGrantFields) throw new PlaidTransportError('invalid_response');
+        throw rejection;
+      }
+      return result as T;
+    } catch (error) {
+      if (callerSignal?.aborted) throw new PlaidTransportError('cancelled');
+      if (deadline.signal.aborted) throw new PlaidTransportError('timeout');
+      if (error instanceof PlaidApiError || error instanceof PlaidTransportError) throw error;
+      throw new PlaidTransportError('unavailable');
+    } finally {
+      clearTimeout(timer);
+    }
   };
 }
 
@@ -129,7 +228,14 @@ export async function removePlaidAuthorization(
   accessToken: string, environment: PlaidEnvironment, signal?: AbortSignal,
   request = plaid<{ removed?: boolean; request_id?: string; error_code?: string; error_type?: string }>,
 ): Promise<void> {
-  const outcome = await request('/item/remove', { access_token: accessToken }, environment, signal);
+  let outcome;
+  try {
+    outcome = await request('/item/remove', { access_token: accessToken }, environment, signal);
+  } catch (error) {
+    if (error instanceof PlaidApiError && (error.status === 400 || error.status === 404) &&
+      isAlreadyDisconnected(error.code) && !error.hasGrantFields) return;
+    throw error;
+  }
   // Plaid API 2020-09-14 removed the boolean on successful responses.
   // The transport throws on non-2xx. Require the current receipt or an
   // affirmative legacy response, and reject contradictory payloads.

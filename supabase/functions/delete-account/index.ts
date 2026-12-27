@@ -5,12 +5,11 @@
  */
 import {
   deletionBlockedMessage,
-  isAlreadyDisconnected,
   isDeletionRevision,
   runAccountDeletion,
 } from '../_shared/accountDeletion.ts';
 import { handler, json, readJson, HttpError } from '../_shared/http.ts';
-import { removePlaidAuthorization, PlaidApiError } from '../_shared/plaid.ts';
+import { removePlaidAuthorization } from '../_shared/plaid.ts';
 import { parsePlaidEnvironment } from '../_shared/plaidEnvironment.ts';
 import { RECEIPT_BUCKET } from '../_shared/receiptStorage.ts';
 import { requireUser } from '../_shared/supabase.ts';
@@ -80,11 +79,9 @@ Deno.serve(
         try {
           await removePlaidAuthorization(secret.access_token,
             parsePlaidEnvironment(item.plaid_environment));
-        } catch (error) {
-          if (!(error instanceof PlaidApiError && isAlreadyDisconnected(error.code))) {
-            throw new HttpError(502,
-              'A bank connection could not be disconnected. Your account data is still here. Retry deletion.');
-          }
+        } catch {
+          throw new HttpError(502,
+            'A bank connection could not be disconnected. Your account data is still here. Retry deletion.');
         }
 
         const { error } = await admin.rpc('record_account_deletion_disconnect', { ...args, p_item_id: itemId });
