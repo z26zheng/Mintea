@@ -365,7 +365,13 @@ and public web publisher. The Google Play developer display name can differ
 if a brand name is taken. Use **Mintea** for both app listings. Keep the
 legal organization and developer display name in their respective fields.
 
-On December 27, Apple was still processing the organization application.
+Apple displayed a processing notice after the organization submission.
+On December 27 the account dashboard showed **Enroll today** again. The
+enrollment page returned to organization selection, and a check of the
+work inbox found no approval. This does not establish approval, rejection
+or a new enrollment requirement. Confirm the original submission with
+Apple Developer Support before resubmitting or paying. Keep the existing
+enrollment reference private.
 Google Play matched the same entity and added a separate organization
 payments profile. Both contact mailboxes passed verification. Play
 Console showed **Submitted** for the organization certificate and
