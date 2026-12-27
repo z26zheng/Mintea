@@ -10,7 +10,7 @@ import { ignoreLegacyProduction } from '../scripts/ignore-legacy-production.mjs'
 import { ledgerReadySql } from '../scripts/local-ledger-fixture.mjs';
 import { bankCutoverFunctions, checkRegions, confirmRevision, deployBackend, edgeRegions, readUpgradeState, releasedSchemaSql } from '../scripts/deploy-backend.mjs';
 import { checkWorkers, clientFunctions, legacyFunctions, origin, ready, release, releaseRevision, waitForRelease } from '../scripts/verify-production-readiness.mjs';
-import { scenario, asUser, owner, home, cash, rows } from './support/household.mjs';
+import { scenario as householdScenario, asUser, owner, home, cash, rows } from './support/household.mjs';
 
 const previousBillRelease = '20261224070000';
 const firstActivityRelease = '20261224080000';
@@ -110,6 +110,8 @@ const pilotAdmissionRelease = '20261227120000';
 const pilotAdmissionMigration = 'supabase/migrations/20261227120000_require_plaid_link_headroom.sql';
 const skipCaptureRelease = '20261227130000';
 const skipCaptureMigration = 'supabase/migrations/20261227130000_skip_manual_rules_for_capture.sql';
+const registrationRelease = '20261227140000';
+const registrationMigration = 'supabase/migrations/20261227140000_limit_new_registrations.sql';
 const cachedBalanceObservationRpc = 'public.apply_plaid_cached_balance_observation(uuid,uuid,timestamptz,jsonb)';
 const propertyEstimateRpc = 'public.claim_rentcast_estimate(uuid,uuid,uuid,text,text,uuid,timestamptz)';
 const manualRuleRpc = 'public.create_manual_account_rule(uuid,timestamptz,uuid,text,uuid,uuid,uuid,boolean)';
@@ -196,6 +198,12 @@ const revision = '01234567'.repeat(5);
 const version = release + '@' + revision;
 const env = { GITHUB_SHA: revision, EXPO_PUBLIC_SUPABASE_URL: origin, EXPO_PUBLIC_SUPABASE_ANON_KEY: 'sb_publishable_fixture' };
 const clientHeaders = { 'X-Mintea-Release': version };
+
+const scenario = (run, options) => householdScenario(async (db, upgrade) => {
+  // The shared fixture seeds its fictional users with the bootstrap disabled.
+  await db.exec('alter table auth.users enable trigger on_auth_user_created');
+  await run(db, upgrade);
+}, options);
 
 test('release instructions match the current backend contract and both supported migration histories', () => {
   const summary = readFileSync(new URL('../docs/RELEASE.md', import.meta.url), 'utf8').split(/^## /m)[0];
@@ -582,6 +590,77 @@ test('the release check verifies the private property estimate budget without re
     }
   }));
 
+test('registration release verifies the Auth trigger and status permissions without reading the allowance', () =>
+  scenario(async (db) => {
+    await db.exec('create schema supabase_migrations; create table supabase_migrations.schema_migrations (version text primary key)');
+    await db.query('insert into supabase_migrations.schema_migrations select unnest($1::text[])', [canonicalVersions]);
+    const read = async () => (await rows(db, releasedSchemaSql))[0];
+    const status = async () => (await rows(db, 'select public.mintea_registration_available() as available'))[0].available;
+    const baseline = await read();
+    assert.equal(baseline.registration_budget_guard, true);
+    assert.deepEqual(await rows(db, ledgerReadySql), [{ ready: 1 }]);
+    assert.equal(await status(), true);
+
+    await db.exec("update mintea_registration.policy set activated = true, lifetime_limit = 2");
+    const reader = 'd1148000-0000-4000-8000-000000000001';
+    await db.query("insert into auth.users (id, email) values ($1, 'funded-signup@example.test')", [reader]);
+    assert.deepEqual(await rows(db, 'select used from mintea_registration.policy'), [{ used: 1 }]);
+    assert.equal(await status(), true);
+    await db.exec('update mintea_registration.policy set lifetime_limit = 0');
+    assert.equal(await status(), false);
+    await assert.rejects(db.exec('update mintea_registration.policy set used = 0'), /allowance cannot be reset/);
+    await assert.rejects(db.exec('update mintea_registration.policy set activated = false, lifetime_limit = null, used = 0'),
+      /allowance cannot be reset/);
+    assert.deepEqual(await read(), baseline);
+
+    for (const brokenPolicy of [
+      'delete from mintea_registration.policy',
+      `alter table mintea_registration.policy drop constraint policy_check;
+        update mintea_registration.policy set lifetime_limit = null`,
+    ]) {
+      await db.exec('begin');
+      try {
+        await db.exec(brokenPolicy);
+        assert.equal(await status(), false);
+        await assert.rejects(db.exec("insert into auth.users (id, email) values (gen_random_uuid(), 'denied@example.test')"),
+          /New accounts are unavailable/);
+      } finally {
+        await db.exec('rollback');
+      }
+    }
+
+    for (const drift of [
+      `delete from supabase_migrations.schema_migrations where version = '${registrationRelease}'`,
+      `update mintea_deploy.backend set contract = '${skipCaptureRelease}'`,
+      'alter table auth.users disable trigger on_auth_user_created',
+      'alter table mintea_registration.policy disable trigger registration_keep_lifetime_usage',
+      'alter table mintea_registration.policy disable row level security',
+      'alter table mintea_registration.policy alter column activated set default true',
+      'alter table mintea_registration.policy drop constraint policy_pkey',
+      'grant select (used) on mintea_registration.policy to service_role',
+      'grant usage on schema mintea_registration to anon',
+      'grant execute on function mintea_registration.claim() to service_role',
+      'grant execute on function public.handle_new_user() to authenticated',
+      'grant execute on function public.mintea_registration_available() to service_role',
+      'revoke execute on function public.mintea_registration_available() from anon',
+      'alter function public.mintea_registration_available() volatile',
+      'create function public.mintea_registration_available(integer) returns boolean language sql as $$ select true $$',
+      `do $$ begin
+        execute replace(pg_get_functiondef('public.handle_new_user()'::regprocedure),
+          'if not mintea_registration.claim() then', 'if false then');
+      end $$`,
+    ]) {
+      await db.exec('begin');
+      try {
+        await db.exec(drift);
+        assert.equal((await read()).registration_budget_guard, false, drift);
+        assert.deepEqual(await rows(db, ledgerReadySql), [], drift);
+      } finally {
+        await db.exec('rollback');
+      }
+    }
+  }));
+
 test('each deployed Edge entry point has exactly one release probe', () => {
   const directory = 'supabase/functions';
   const functions = readdirSync(directory).filter((name) => existsSync(join(directory, name, 'index.ts')));
@@ -592,7 +671,7 @@ test('each deployed Edge entry point has exactly one release probe', () => {
 });
 
 test('web promotion verifies the exact schema and all client endpoints without sending a user session', async () => {
-  assert.equal(release, skipCaptureRelease);
+  assert.equal(release, registrationRelease);
   const observed = [];
   const request = async (url, options) => {
     assert.equal(options.redirect, 'error');
@@ -645,7 +724,7 @@ test('web promotion verifies the exact schema and all client endpoints without s
     simplefinRecheckRelease + '@' + revision, simplefinOverlapRelease + '@' + revision, simplefinStopRelease + '@' + revision,
     balanceCostRelease + '@' + revision, plaidPilotRelease + '@' + revision, manualRuleRelease + '@' + revision,
     propertyEstimateRelease + '@' + revision, cachedCoverageRelease + '@' + revision, pilotAdmissionRelease + '@' + revision,
-    release, release + '@' + 'a'.repeat(40)]) {
+    skipCaptureRelease + '@' + revision, release, release + '@' + 'a'.repeat(40)]) {
     // A migration marker with no verified worker revision must not promote.
     assert.equal(await ready(env, async () => Response.json(prior)), false);
   }
@@ -819,12 +898,13 @@ function harness({ populated = true, upgraded = false, fenced = upgraded, publis
         simplefinLedgerLockRelease, versionedUndoRelease, scheduleReviewRelease, plannedOutcomeRelease, rateRelease, suggestionRelease,
         suggestionLockRelease, simplefinOverlapRelease, finalReturnCheckRelease, pendingFactsRelease, legacySavingsReturnRelease,
         simplefinReviewBindingRelease, creditSandboxRelease, simplefinStopRelease, balanceCostRelease, plaidPilotRelease, manualRuleRelease,
-        propertyEstimateRelease, cachedCoverageRelease, pilotAdmissionRelease, skipCaptureRelease]) {
+        propertyEstimateRelease, cachedCoverageRelease, pilotAdmissionRelease, skipCaptureRelease, registrationRelease]) {
         assert.ok(args.at(-1).includes(`supabase_migrations.schema_migrations where version = '${marker}'`));
       }
       assert.ok(args.at(-1).includes('bill_concierge.revise_provider_scope()'));
-      return stdout([{ contract: fail === 'incomplete' ? '20261221047000' : fail === 'previous-contract' ? pilotAdmissionRelease : release,
+      return stdout([{ contract: fail === 'incomplete' ? '20261221047000' : fail === 'previous-contract' ? skipCaptureRelease : release,
         released: fail !== 'held', bill_guard: fail !== 'missing-bill-guard', deletion_guard: fail !== 'missing-deletion-guard',
+        registration_budget_guard: fail === 'missing-registration-result' ? undefined : fail !== 'missing-registration-guard',
         deletion_recovery_guard: fail !== 'missing-deletion-recovery-guard',
         capture_guard: fail !== 'missing-capture-guard',
         property_estimate_guard: fail === 'missing-property-estimate-result' ? undefined : fail !== 'missing-property-estimate-guard',
@@ -1263,6 +1343,11 @@ test('failures and unclear remote state stop before the next deployment step', a
     await assert.rejects(interrupted.run(), /Could not verify the production Plaid connection limits and private receipts/);
     assert.deepEqual(interrupted.order, ['link', 'dry-run', 'check-publication', 'invalidate-revision', 'db push', 'verify-schema']);
   }
+  for (const fail of ['missing-registration-guard', 'missing-registration-result']) {
+    const interrupted = harness({ upgraded: true, fail });
+    await assert.rejects(interrupted.run(), /Could not verify the registration allowance and status permissions/);
+    assert.deepEqual(interrupted.order, ['link', 'dry-run', 'check-publication', 'invalidate-revision', 'db push', 'verify-schema']);
+  }
   for (const fail of ['missing-plaid-balance-cost-guard', 'missing-plaid-balance-cost-result']) {
     const interrupted = harness({ upgraded: true, fail });
     await assert.rejects(interrupted.run(), /Could not verify the production Plaid balance limits and private usage records/);
@@ -1394,7 +1479,8 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         assert.deepEqual(await rows(db, "select to_regprocedure('public.mintea_hold_upgrade_writes()') as guard"), [{ guard: null }]);
         // New RPCs keep the prior contract until their release step confirms
         // the complete set and required permissions.
-        const expected = step >= pilotAdmissionRelease ? pilotAdmissionRelease
+        const expected = step >= skipCaptureRelease ? skipCaptureRelease
+          : step >= pilotAdmissionRelease ? pilotAdmissionRelease
           : step >= cachedCoverageRelease ? cachedCoverageRelease
           : step >= propertyEstimateRelease ? propertyEstimateRelease
           : step >= manualRuleRelease ? manualRuleRelease
@@ -1489,7 +1575,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
         if (step === '20261224040000') {
           assert.deepEqual(await rows(db, releasedSchemaSql), [{
             contract: `${step}@${revision}`, released: true, bill_guard: true, deletion_guard: true, deletion_recovery_guard: false, capture_guard: true,
-            savings_guard: true, savings_plan_guard: false, savings_goal_scope_guard: false,
+            registration_budget_guard: false, savings_guard: true, savings_plan_guard: false, savings_goal_scope_guard: false,
             csv_guard: false, manual_account_rule_guard: false, property_estimate_guard: false, transaction_edit_guard: false, private_goal_correction_guard: false,
             private_bill_payment_guard: false, chronological_activity_guard: false, activity_search_guard: false, private_bridge_guard: false, simplefin_posting_guard: false, credit_review_guard: false, statement_import_guard: false, final_bill_charge_guard: false, plaid_exchange_guard: false, plaid_pilot_guard: false,
             balance_history_export_guard: false, balance_coverage_guard: false, plaid_balance_cost_guard: false, transaction_move_check_guard: false, service_consent_guard: false, subscription_rate_review_guard: false, receipt_upload_guard: false, savings_recovery_queue_guard: false, savings_return_check_guard: false, savings_attention_guard: false, plaid_merge_environment_guard: false,
@@ -1509,7 +1595,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           await db.query('update mintea_deploy.backend set revision = $1', [revision]);
           assert.deepEqual(await rows(db, releasedSchemaSql), [{
             contract: `${step}@${revision}`, released: true, bill_guard: true, deletion_guard: true, deletion_recovery_guard: false, capture_guard: true,
-            savings_guard: true, savings_plan_guard: false, savings_goal_scope_guard: false,
+            registration_budget_guard: false, savings_guard: true, savings_plan_guard: false, savings_goal_scope_guard: false,
             csv_guard: false, manual_account_rule_guard: false, property_estimate_guard: false, transaction_edit_guard: false, private_goal_correction_guard: false,
             private_bill_payment_guard: false, chronological_activity_guard: false, activity_search_guard: false, private_bridge_guard: false, simplefin_posting_guard: false, credit_review_guard: false, statement_import_guard: false, final_bill_charge_guard: false, plaid_exchange_guard: false, plaid_pilot_guard: false,
             balance_history_export_guard: false, balance_coverage_guard: false, plaid_balance_cost_guard: false, transaction_move_check_guard: false, service_consent_guard: false, subscription_rate_review_guard: false, receipt_upload_guard: false, savings_recovery_queue_guard: false, savings_return_check_guard: false, savings_attention_guard: false, plaid_merge_environment_guard: false,
@@ -1528,7 +1614,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           await db.query('update mintea_deploy.backend set revision = $1', [revision]);
           assert.deepEqual(await rows(db, releasedSchemaSql), [{
             contract: `${step}@${revision}`, released: true, bill_guard: true, deletion_guard: true, deletion_recovery_guard: false, capture_guard: true,
-            savings_guard: true, savings_plan_guard: false, savings_goal_scope_guard: false,
+            registration_budget_guard: false, savings_guard: true, savings_plan_guard: false, savings_goal_scope_guard: false,
             csv_guard: false, manual_account_rule_guard: false, property_estimate_guard: false, transaction_edit_guard: false, private_goal_correction_guard: false,
             private_bill_payment_guard: false, chronological_activity_guard: false, activity_search_guard: false, private_bridge_guard: false, simplefin_posting_guard: false, credit_review_guard: false, statement_import_guard: false, final_bill_charge_guard: false, plaid_exchange_guard: false, plaid_pilot_guard: false,
             balance_history_export_guard: false, balance_coverage_guard: false, plaid_balance_cost_guard: false, transaction_move_check_guard: false, service_consent_guard: false, subscription_rate_review_guard: false, receipt_upload_guard: false, savings_recovery_queue_guard: false, savings_return_check_guard: false, savings_attention_guard: false, plaid_merge_environment_guard: false,
@@ -1595,6 +1681,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           [propertyEstimateRelease, cachedCoverageMigration, manualRuleRelease],
           [cachedCoverageRelease, pilotAdmissionMigration, propertyEstimateRelease],
           [pilotAdmissionRelease, skipCaptureMigration, cachedCoverageRelease],
+          [skipCaptureRelease, registrationMigration, pilotAdmissionRelease],
         ];
         const upgrade = upgrades.find(([current]) => current === step);
         if (upgrade) {
@@ -1603,6 +1690,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           await db.query('update mintea_deploy.backend set revision = $1', [revision]);
           const [previous] = await rows(db, releasedSchemaSql);
           assert.equal(previous.contract, step + '@' + revision);
+          assert.equal(previous.registration_budget_guard, false);
           assert.equal(previous.balance_coverage_guard, true);
           assert.equal(previous.plaid_balance_cost_guard, step >= balanceCostRelease);
           assert.equal(previous.plaid_pilot_guard, step >= plaidPilotRelease);
@@ -1801,7 +1889,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
           await db.query('update mintea_deploy.backend set revision = $1', [revision]);
           assert.deepEqual(await rows(db, releasedSchemaSql), [{
             contract: `${step}@${revision}`, released: true, bill_guard: true, deletion_guard: true, deletion_recovery_guard: false, capture_guard: true,
-            savings_guard: true, savings_plan_guard: false, savings_goal_scope_guard: false,
+            registration_budget_guard: false, savings_guard: true, savings_plan_guard: false, savings_goal_scope_guard: false,
             csv_guard: false, manual_account_rule_guard: false, property_estimate_guard: false, transaction_edit_guard: false, private_goal_correction_guard: false,
             private_bill_payment_guard: false, chronological_activity_guard: false, activity_search_guard: false, private_bridge_guard: false, simplefin_posting_guard: false, credit_review_guard: false, statement_import_guard: false, final_bill_charge_guard: false, plaid_exchange_guard: false, plaid_pilot_guard: false,
             balance_history_export_guard: false, balance_coverage_guard: false, plaid_balance_cost_guard: false, transaction_move_check_guard: false, service_consent_guard: false, subscription_rate_review_guard: false, receipt_upload_guard: false, savings_recovery_queue_guard: false, savings_return_check_guard: false, savings_attention_guard: false, plaid_merge_environment_guard: false,
@@ -1892,6 +1980,7 @@ test('a populated upgrade pauses direct, service and security-definer writes unt
     try { assert.deepEqual(await rows(db, 'select public.mintea_release_version() as version'), [{ version: release }]); }
     finally { await db.exec('reset role'); }
     const expectedSchema = {
+      registration_budget_guard: true,
       subscription_rate_review_guard: true,
       contract: release, released: true, bill_guard: true, deletion_guard: true, deletion_recovery_guard: true, capture_guard: true,
       savings_guard: true, savings_plan_guard: true, savings_goal_scope_guard: true,

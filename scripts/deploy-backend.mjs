@@ -14,6 +14,7 @@ import { categorySuggestionGuard } from './release/category-suggestion.mjs';
 import { manualCaptureSkipApplied, manualRuleGuard, manualRulesApplied, withManualRules } from './release/manual-account-rules.mjs';
 import { checkMigrationHistory, pushMigrations } from './release/migration-history.mjs';
 import { plaidExchangeGuard, plaidPilotGuard } from './release/plaid-exchange.mjs';
+import { registrationBudgetGuard } from './release/registration-budget.mjs';
 import { serviceConsentGuard } from './release/service-consent.mjs';
 import { subscriptionRateReviewGuard } from './release/subscription-rate-review.mjs';
 import { transactionMoveGuard } from './release/transaction-move.mjs';
@@ -439,6 +440,7 @@ const deletionRecoveryMigration = '20261226231500_fence_interrupted_native_accou
 export const releasedSchemaSql = `
   select public.mintea_release_version() as contract,
     to_regprocedure('public.mintea_hold_upgrade_writes()') is null as released,
+    (${registrationBudgetGuard(migrationDigest)}) as registration_budget_guard,
     exists (
       select 1 from pg_catalog.pg_trigger
       where tgrelid = 'public.recurring_bill_plans'::regclass
@@ -1972,6 +1974,9 @@ export async function deployBackend({ run = cli, check = checkRegions, wait = de
   if (schema.length !== 1 || schema[0]?.contract !== release || schema[0]?.released !== true
       || schema[0]?.bill_guard !== true || schema[0]?.deletion_guard !== true || schema[0]?.capture_guard !== true) {
     throw new DeploymentError('The expected Mintea schema was not released. Keep the current workers in place.');
+  }
+  if (schema[0].registration_budget_guard !== true) {
+    throw new DeploymentError('Could not verify the registration allowance and status permissions. Keep the current workers in place.');
   }
   if (schema[0].deletion_recovery_guard !== true) {
     throw new DeploymentError('Could not verify interrupted account deletion recovery. Keep the current workers in place.');
