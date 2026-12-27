@@ -789,12 +789,17 @@ test('a report from a worker without a supported revision remains readable with 
   const ready = reportStatus(testPdfGrant);
   for (const fileRevision of [undefined, 'r2.' + '12'.repeat(32), testFileRevision + '\n']) {
     const report = { bureau: 'Equifax', model: 'VANTAGE_SCORE_4_0', reportedOn: '2026-12-24', fileRevision, factors: [] };
-    const screen = await testReportWorkspace([ready, { data: { report } }, ready]);
+    const current = { ...report, reportedOn: '2026-12-25', fileRevision: testFileRevision };
+    const screen = await testReportWorkspace([ready, { data: { report } }, ready, { data: { report: current } }, ready]);
     await screen.press('Button', 'Read existing test report');
     assert.ok(screen.query('Text', 'Provider file timestamp 2026-12-24'));
     assert.ok(screen.query('Text', 'PDF download is unavailable for this test report.'));
     assert.equal(screen.query('Button', 'Save available test PDF'), undefined);
     assert.deepEqual(screen.requests.map(({ action }) => action), ['status', 'read', 'status']);
+    await screen.press('Button', 'Read existing test report');
+    assert.ok(screen.query('Text', 'Provider file timestamp 2026-12-25'));
+    assert.ok(screen.query('Button', 'Save available test PDF'));
+    assert.deepEqual(screen.requests.map(({ action }) => action), ['status', 'read', 'status', 'read', 'status']);
   }
 });
 
@@ -877,6 +882,7 @@ test('a stalled test PDF stops at its fetch deadline and ignores a late file', a
   assert.equal(screen.signals[3].aborted, true);
   assert.ok(screen.query('Text', 'Couldn’t prepare this file. You can try saving the PDF again.'));
   assert.ok(screen.query('Button', 'Save available test PDF'));
+  assert.ok(screen.query('Button', 'Read existing test report'));
 
   pdf.resolve({ data: new Blob(['%PDF-fictional\n%%EOF']) });
   await new Promise(setImmediate);

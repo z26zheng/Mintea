@@ -232,6 +232,10 @@ test('Spinwheel diagnostics distinguish incomplete configuration from queued cle
   for (const value of ['fixture-server', 'fixture-credit', 'fixture-anon', 'has space', '']) {
     assert.equal(spinwheelConfiguration(env({ ...testConfig, MINTEA_SPINWHEEL_SANDBOX_KEY: value })).apiKey, undefined);
   }
+  const reused = spinwheelConfiguration(env({ ...testConfig,
+    MINTEA_CREDIT_REVIEW_SECRET: '01'.repeat(32), MINTEA_SPINWHEEL_SANDBOX_KEY: '01'.repeat(32) }));
+  assert.equal(reused.apiKey, undefined);
+  assert.equal(reused.reviewKey, undefined);
   const revoke = spinwheelConfiguration(env({ ...testConfig, MINTEA_SPINWHEEL_SANDBOX_ENABLED: 'false' }));
   assert.equal(revoke.enabled, false);
   assert.equal(revoke.apiKey, 'fixture-vendor', 'the configured key stays available for withdrawal');

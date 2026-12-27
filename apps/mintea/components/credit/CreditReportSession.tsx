@@ -450,6 +450,9 @@ export function CreditReportSession({ viewer, reveal }: { viewer: string; reveal
               <Button label="Save available test PDF" variant="secondary" loading={busy === 'pdf'}
                 disabled={!!busy || accountStatus !== 'ready'} onPress={() => void perform('pdf')} />
             </> : !sample ? <Text className={detail}>PDF download is unavailable for this test report.</Text> : null}
+            {!sample && (!fileRevision || error) ? (
+              <Button variant="secondary" label="Read existing test report" disabled={!!busy} onPress={() => void perform('read')} />
+            ) : null}
           </>
         ) : <Button variant="secondary" label="Read existing test report" loading={busy === 'read'} disabled={!!busy} onPress={() => void perform('read')} />
       ) : null}

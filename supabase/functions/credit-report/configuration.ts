@@ -6,15 +6,16 @@ type Env = (name: string) => string | undefined;
 // credential or recovery secret to the vendor, including during revocation.
 export function spinwheelConfiguration(env: Env) {
   const key = env('MINTEA_SPINWHEEL_SANDBOX_KEY');
+  const review = env('MINTEA_CREDIT_REVIEW_SECRET');
   const otherKeys = [env('SUPABASE_SERVICE_ROLE_KEY'), env('SUPABASE_ANON_KEY'), env('MINTEA_CREDIT_CLEANUP_SECRET')];
   const phone = env('MINTEA_SPINWHEEL_TEST_PHONE');
   const tester = env('MINTEA_SPINWHEEL_TESTER_ID');
   return {
     enabled: env('MINTEA_SPINWHEEL_SANDBOX_ENABLED') === 'true',
-    apiKey: key && !/\s/.test(key) && !otherKeys.includes(key) ? key : undefined,
+    apiKey: key && !/\s/.test(key) && key !== review && !otherKeys.includes(key) ? key : undefined,
     tester: identifier(tester) && tester === tester.toLowerCase() ? tester : undefined,
     phone: phone && /^\+1[2-9]\d{9}$/.test(phone) ? phone : undefined,
-    reviewKey: creditReviewKey(env('MINTEA_CREDIT_REVIEW_SECRET'), key, ...otherKeys),
+    reviewKey: creditReviewKey(review, key, ...otherKeys),
   };
 }
 

@@ -281,7 +281,7 @@ Deno.test('PDF is gated on rechecking the matching profile, MIME, size and file 
     await rejects(mock(reply(profile), invalid).send(task, 'pdf', pdfReview));
   }
   const mismatch = mock(reply({ ...profile, userId: owner }));
-  await rejects(mismatch.send(task, 'pdf', pdfReview));
+  equal(await mismatch.send(task, 'pdf', pdfReview), { pdfState: 'review-required' });
   equal(mismatch.calls.length, 1);
 });
 Deno.test('PDF accepts reordered object fields but requires the original sequence of report entries', async () => {
@@ -310,6 +310,28 @@ Deno.test('PDF requires a fresh review after an invisible file change, without o
   equal(calls.map((call) => [call.method, call.url]), [
     ['GET', cache], ['GET', cache], ['GET', cache], ['GET', user + '/creditReport'], ['GET', cache],
   ]);
+});
+
+Deno.test('An ambiguous or malformed profile requires a fresh review on either side of a PDF request', async () => {
+  for (const evidence of [
+    { ...profile, creditReports: [report, report] },
+    { ...profile, creditReports: [{ ...report, updatedOn: 'invalid' }] },
+    { ...profile, creditReports: [null] },
+    { ...profile, creditReports: {} },
+    { ...profile, userId: owner },
+  ]) {
+    const before = mock(reply(evidence));
+    equal(await before.send(task, 'pdf', pdfReview), { pdfState: 'review-required' });
+    equal(before.calls.map(call => call.url), [cache]);
+    const after = mock(reply(profile), new Response('%PDF-1.7\nfixture\n%%EOF\n', {
+      headers: { 'content-type': 'application/pdf' },
+    }), reply(evidence));
+    equal(await after.send(task, 'pdf', pdfReview), { pdfState: 'review-required' });
+    equal(after.calls.map(call => call.url), [cache, user + '/creditReport', cache]);
+  }
+  const unavailable = mock(new Response(null, { status: 503 }));
+  await rejects(unavailable.send(task, 'pdf', pdfReview));
+  equal(unavailable.calls.map(call => call.url), [cache]);
 });
 
 Deno.test('A PDF review cannot be replayed under another grant, session, or signing key', async () => {

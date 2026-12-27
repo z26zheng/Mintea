@@ -362,10 +362,18 @@ export function spinwheelSandbox({ apiKey, phone, reviewKey, reviewSession, requ
       // Check the file the tester reviewed on both sides of the PDF fetch.
       // The user-scoped endpoint provides no independent PDF revision.
       async function matchesReview() {
+        // A failed request can be retried. A profile we actually received
+        // must prove the reviewed identity and file again, even on a 200.
         const profile = await json(byExternalId);
-        requireData(profile);
-        const current = reviewReport(profile.data, profile.partialProfile).report?.fileRevision;
-        return current !== undefined && timingSafeEqual(Buffer.from(current), reviewedBytes);
+        if (!profile || profile.partialProfile) return false;
+        try {
+          const current = reviewReport(profile.data).report?.fileRevision;
+          return current !== undefined && timingSafeEqual(Buffer.from(current), reviewedBytes);
+        } catch {
+          // Ambiguous files, changed identities and malformed summaries
+          // invalidate the visible review. Never return previously read bytes.
+          return false;
+        }
       }
       if (!await matchesReview()) return { pdfState: 'review-required' };
       const response = await send(user + '/creditReport', 'GET', undefined, true);
