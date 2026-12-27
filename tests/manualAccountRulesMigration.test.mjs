@@ -132,9 +132,9 @@ async function reviewedCsvCategory(db) {
     type: 'depository' }, assignments: [{ line: 2, ...category }] };
 }
 
-function categorizedCsv(db, data, reviewed, approved) {
+function categorizedCsv(db, data, reviewed, approved, { possible = [], overrides = [] } = {}) {
   return one(db, 'select * from import_reviewed_csv_transactions_v4($1,$2,$3,$4,$5,$6,$7,$8)',
-    [cash, 'USD', JSON.stringify(data), approved, [], [], [], JSON.stringify(reviewed)]);
+    [cash, 'USD', JSON.stringify(data), approved, possible, overrides, [], JSON.stringify(reviewed)]);
 }
 
 function file(db, { account = cash, format = 'ofx', request, data, approved = null }) {
@@ -351,7 +351,14 @@ test('CSV, reviewed bank files and Apple Card apply only to their newly inserted
 
   const reviewed = await reviewedCsvCategory(db);
   const categorized = [line(2, '2026-03-07'), line(3, '2026-03-09', 'Transfer again', 'Cafe Example', { transfer_candidate: true })];
-  const result = await categorizedCsv(db, categorized, reviewed, [2, 3]);
+  const preview = await csv(db, categorized);
+  assert.deepEqual(preview.possible_match_lines, [2, 3]);
+  const stale = await categorizedCsv(db, categorized, reviewed, [2, 3]);
+  assert.equal(stale.preview_changed, true);
+  assert.equal(stale.inserted_count, 0);
+  const result = await categorizedCsv(db, categorized, reviewed, [2, 3], {
+    possible: preview.possible_match_lines, overrides: [2, 3],
+  });
   assert.equal(result.inserted_count, 2);
   assert.deepEqual(await getPosted(db, cash, '2026-03-07'), { ...entry, category_id: otherCategory, category_overridden: true });
   assert.deepEqual(await getPosted(db, cash, '2026-03-09'), { ...unchanged, needs_review: true });
