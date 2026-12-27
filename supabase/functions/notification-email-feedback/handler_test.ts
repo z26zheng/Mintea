@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { Webhook } from 'npm:standardwebhooks@1.1.1';
+import { withServicePreflight } from '../_shared/servicePreflight.ts';
 import { createEmailFeedbackHandler } from './handler.ts';
 
 const secret = 'whsec_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=';
@@ -7,6 +9,7 @@ const id = 'msg_synthetic_test';
 const providerId = '56761188-7520-42d8-8898-ff6fc54ce618';
 const address = 'Subscriber+Alerts@Example.test';
 const signer = new Webhook(secret);
+const unexpectedUnsubscribe = (): never => { throw new Error('Must not unsubscribe during provider feedback'); };
 
 function example(type: string, overrides: Record<string, unknown> = {}) {
   return {
@@ -46,6 +49,7 @@ function fixture() {
   const calls: unknown[] = [];
   const handler = createEmailFeedbackHandler({
     getSigningSecret: () => secret,
+    unsubscribe: unexpectedUnsubscribe,
     record: (value) => {
       calls.push(value);
       return Promise.resolve('acknowledged');
@@ -105,12 +109,12 @@ Deno.test('valid signatures cannot make malformed feedback eligible', async () =
 Deno.test('missing config and malformed or unverifiable requests never reach storage', async () => {
   const { handler, calls } = fixture();
   const original = JSON.stringify(example('email.complained'));
-  const noConfig = createEmailFeedbackHandler({ getSigningSecret: () => undefined, record: () => {
+  const noConfig = createEmailFeedbackHandler({ getSigningSecret: () => undefined, unsubscribe: unexpectedUnsubscribe, record: () => {
     throw new Error('Storage must not be called');
   } });
   assert.equal((await noConfig(signedRequest(original))).status, 503);
 
-  const invalidConfig = createEmailFeedbackHandler({ getSigningSecret: () => 'not-a-secret', record: () => {
+  const invalidConfig = createEmailFeedbackHandler({ getSigningSecret: () => 'not-a-secret', unsubscribe: unexpectedUnsubscribe, record: () => {
     throw new Error('Storage must not be called');
   } });
   assert.equal((await invalidConfig(signedRequest(original))).status, 503);
@@ -135,9 +139,96 @@ Deno.test('a temporary storage failure or early callback receives an empty retry
     () => Promise.resolve('retry' as const),
     () => Promise.reject(new Error(`Storage could not write ${address}`)),
   ]) {
-    const handler = createEmailFeedbackHandler({ getSigningSecret: () => secret, record });
+    const handler = createEmailFeedbackHandler({ getSigningSecret: () => secret, record, unsubscribe: unexpectedUnsubscribe });
     const result = await handler(signedRequest(body));
     assert.equal(result.status, 503);
     assert.equal(await result.text(), '');
   }
+});
+
+const token = 'ca'.repeat(32);
+const optOutPath = '/notification-email-feedback/unsubscribe';
+const optOutUrl = `https://example.test/functions/v1${optOutPath}?token=${token}`;
+const body = 'List-Unsubscribe=One-Click';
+
+function optOutRequest(url = optOutUrl, value: BodyInit = body, contentType?: string) {
+  return new Request(url, {
+    method: 'POST', body: value,
+    headers: value instanceof FormData ? undefined : { 'content-type': contentType ?? 'application/x-www-form-urlencoded' },
+  });
+}
+
+function optOutFixture(result: (digest: string) => Promise<boolean> = () => Promise.resolve(true)) {
+  const calls: string[] = [];
+  const signedFeedback: unknown[] = [];
+  const handler = withServicePreflight(createEmailFeedbackHandler({
+    getSigningSecret: () => secret,
+    record: (value) => { signedFeedback.push(value); return Promise.resolve('acknowledged'); },
+    unsubscribe: (digest) => { calls.push(digest); return result(digest); },
+  }));
+  return { handler, calls, signedFeedback };
+}
+
+Deno.test('one-click opts out on exact URL-encoded or multipart POSTs without revealing whether the token matched', async () => {
+  const expectedDigest = createHash('sha256').update(token, 'ascii').digest('hex');
+  for (const known of [true, false]) {
+    const { handler, calls, signedFeedback } = optOutFixture(() => Promise.resolve(known));
+    const multipart = new FormData();
+    multipart.append('List-Unsubscribe', 'One-Click');
+    const responses = await Promise.all([
+      handler(optOutRequest()),
+      handler(optOutRequest(`https://example.test${optOutPath}?token=${token}`, multipart)),
+    ]);
+    for (const reply of responses) {
+      assert.equal(reply.status, 204);
+      assert.equal(reply.body, null);
+      assert.deepEqual([...reply.headers], [['cache-control', 'no-store']]);
+    }
+    assert.deepEqual(calls, [expectedDigest, expectedDigest]);
+    assert.deepEqual(signedFeedback, []);
+  }
+});
+
+Deno.test('one-click ignores scanner methods, lookalike paths, invalid tokens, and malformed or oversized forms', async () => {
+  const { handler, calls, signedFeedback } = optOutFixture();
+  for (const method of ['GET', 'HEAD', 'DELETE', 'PUT', 'OPTIONS']) {
+    const reply = await handler(new Request(optOutUrl, { method }));
+    assert.equal(reply.status, method === 'OPTIONS' ? 204 : 405);
+    assert.equal(reply.headers.get('Access-Control-Allow-Origin'), null);
+  }
+  for (const path of [`${optOutPath}/`, `${optOutPath}-recent`, '/unsubscribe', '/notification-email-feedback']) {
+    assert.equal((await handler(optOutRequest(`https://example.test/functions/v1${path}?token=${token}`))).status, 415);
+  }
+  for (const query of ['', '?token=', '?token=' + token.toUpperCase(), `?token=${token}&token=${token}`,
+    `?token=${token}&extra=value`, `?other=${token}`, `?token=%63${token.slice(1)}`]) {
+    assert.equal((await handler(optOutRequest(`https://example.test${optOutPath}${query}`))).status, 400);
+  }
+  for (const invalid of ['', 'List-Unsubscribe=one-click', 'list-unsubscribe=One-Click', `${body}&user=private`, `${body}&${body}`]) {
+    assert.equal((await handler(optOutRequest(optOutUrl, invalid))).status, 400);
+  }
+  const multipart = new FormData();
+  multipart.append('List-Unsubscribe', new Blob(['One-Click']), 'marker.txt');
+  assert.equal((await handler(optOutRequest(optOutUrl, multipart))).status, 400);
+  assert.equal((await handler(optOutRequest(optOutUrl, body, 'multipart/form-data'))).status, 400);
+  assert.equal((await handler(optOutRequest(optOutUrl, body, 'application/json'))).status, 415);
+  assert.equal((await handler(optOutRequest(optOutUrl, `a`.repeat(2049)))).status, 413);
+  assert.equal((await handler(new Request(optOutUrl, { method: 'POST', body, headers: {
+    'content-type': 'application/x-www-form-urlencoded', 'content-length': '2049',
+  } }))).status, 413);
+  assert.deepEqual(calls, []);
+  assert.deepEqual(signedFeedback, []);
+});
+
+Deno.test('an unavailable one-click store gets an empty retry while the signed webhook still verifies its own request', async () => {
+  const { handler, calls, signedFeedback } = optOutFixture(() => Promise.reject(new Error(`private token ${token}`)));
+  const reply = await handler(optOutRequest());
+  assert.equal(reply.status, 503);
+  assert.equal(reply.body, null);
+  assert.deepEqual([...reply.headers], [['cache-control', 'no-store']]);
+  assert.equal(calls.length, 1);
+  const signed = JSON.stringify(example('email.complained'));
+  assert.equal((await handler(signedRequest(signed, { replacement: signed + ' ' }))).status, 401);
+  assert.equal((await handler(signedRequest(signed))).status, 200);
+  assert.deepEqual(signedFeedback, [{ providerId, email: address.toLowerCase(), reason: 'complaint' }]);
+  assert.equal(calls.length, 1);
 });

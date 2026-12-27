@@ -1,3 +1,5 @@
+import { alertUnsubscribeHeader } from './alertUnsubscribe.ts';
+
 /**
  * P11 boundary: this module is delivery infrastructure, not a notification
  * generator. The authenticated welcome endpoint is the only current direct-
@@ -14,6 +16,7 @@ export type EmailMessage = {
   text: string;
   idempotencyKey: string;
   replyTo?: string;
+  unsubscribeUrl?: string;
 };
 
 export type EmailDelivery = {
@@ -122,13 +125,14 @@ export async function sendEmail(
   options: {
     config?: EmailConfig;
     fetcher?: typeof fetch;
+    env?: Environment;
   } = {},
 ): Promise<EmailDelivery> {
   if (!message.idempotencyKey.trim() || message.idempotencyKey.length > 256) {
     throw new Error('Email idempotencyKey must contain 1 to 256 characters');
   }
 
-  const config = options.config ?? emailConfigFromEnv();
+  const config = options.config ?? emailConfigFromEnv(options.env);
   const deliveryMode = config.deliveryMode ?? (options.config ? 'send' : 'log');
 
   if (deliveryMode === 'log') {
@@ -143,6 +147,9 @@ export async function sendEmail(
   if (!apiKey) throw new Error('RESEND_API_KEY is not configured');
   const from = config.from?.trim();
   if (!from) throw new Error('EMAIL_FROM is not configured');
+  const unsubscribe = message.unsubscribeUrl === undefined
+    ? undefined
+    : alertUnsubscribeHeader(message.unsubscribeUrl, options.env);
 
   const payload = await requestProvider(RESEND_EMAILS_URL, {
     method: 'POST',
@@ -158,6 +165,10 @@ export async function sendEmail(
       subject: message.subject,
       html: message.html,
       text: message.text,
+      ...(unsubscribe ? { headers: {
+        'List-Unsubscribe': unsubscribe,
+        'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+      } } : {}),
       ...(message.replyTo ?? config.replyTo
         ? { reply_to: message.replyTo ?? config.replyTo }
         : {}),

@@ -13,4 +13,9 @@ Deno.serve(withServicePreflight(createEmailFeedbackHandler({
     if (error || (data !== 'acknowledged' && data !== 'retry')) throw new Error('Email feedback unavailable');
     return data;
   },
+  unsubscribe: async (digest) => {
+    const { data, error } = await serviceClient().rpc('unsubscribe_notification_email', { p_token_digest: digest });
+    if (error || typeof data !== 'boolean') throw new Error('Alert unsubscribe unavailable');
+    return data;
+  },
 })));

@@ -1,6 +1,8 @@
 import { Webhook } from 'npm:standardwebhooks@1.1.1';
+import { alertUnsubscribeDigest, alertUnsubscribePublicPath, alertUnsubscribeToken, alertUnsubscribeWorkerPath } from '../_shared/alertUnsubscribe.ts';
 
 const MAX_BODY_BYTES = 64 * 1024;
+const MAX_UNSUBSCRIBE_BODY_BYTES = 2 * 1024;
 const PROVIDER_EMAIL_ID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const MESSAGE_ID = /^[A-Za-z0-9_-]{1,128}$/;
 const LOCAL_PART = /^[a-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[a-z0-9!#$%&'*+/=?^_`{|}~-]+)*$/i;
@@ -54,16 +56,16 @@ function pickFeedback(value: unknown): Feedback | 'invalid' | null {
   };
 }
 
-async function readOriginalPayload(request: Request): Promise<string | null> {
+async function readOriginalPayload(request: Request, maximumBytes = MAX_BODY_BYTES): Promise<string | null> {
   const reader = request.body?.getReader();
   if (!reader) return '';
-  const body = new Uint8Array(MAX_BODY_BYTES);
+  const body = new Uint8Array(maximumBytes);
   let size = 0;
   try {
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
-      if (size + value.length > MAX_BODY_BYTES) {
+      if (size + value.length > maximumBytes) {
         // Cancellation can wait on the HTTP producer. Reject promptly.
         void reader.cancel().catch(() => {});
         return null;
@@ -79,13 +81,51 @@ async function readOriginalPayload(request: Request): Promise<string | null> {
   return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(body.subarray(0, size));
 }
 
+async function handleUnsubscribe(request: Request, url: URL, unsubscribe: (digest: string) => Promise<boolean>) {
+  if (request.method !== 'POST') return response(405, { Allow: 'POST' });
+  const token = alertUnsubscribeToken(url.search);
+  if (!token || url.hash) return response(400);
+
+  const contentType = request.headers.get('content-type');
+  const mediaType = contentType?.split(';', 1)[0].trim().toLowerCase();
+  if (!contentType || contentType.length > 256 ||
+      (mediaType !== 'application/x-www-form-urlencoded' && mediaType !== 'multipart/form-data')) return response(415);
+  const contentLength = request.headers.get('content-length');
+  if (contentLength !== null && (!/^\d+$/.test(contentLength) || Number(contentLength) > MAX_UNSUBSCRIBE_BODY_BYTES)) {
+    return response(413);
+  }
+
+  try {
+    const body = await readOriginalPayload(request, MAX_UNSUBSCRIBE_BODY_BYTES);
+    if (body === null) return response(413);
+    const entries = [...await new Response(body, { headers: { 'content-type': contentType } }).formData()];
+    if (entries.length !== 1 || entries[0][0] !== 'List-Unsubscribe' || entries[0][1] !== 'One-Click') return response(400);
+  } catch {
+    return response(400);
+  }
+
+  try {
+    const result = await unsubscribe(await alertUnsubscribeDigest(token));
+    return response(typeof result === 'boolean' ? 204 : 503);
+  } catch {
+    return response(503);
+  }
+}
+
 export function createEmailFeedbackHandler({
-  getSigningSecret, record,
+  getSigningSecret, record, unsubscribe,
 }: {
   getSigningSecret: () => string | undefined;
   record: (feedback: Feedback) => Promise<'acknowledged' | 'retry'>;
+  unsubscribe: (digest: string) => Promise<boolean>;
 }) {
   return async (request: Request): Promise<Response> => {
+    const url = new URL(request.url);
+    // The public gateway uses /functions/v1. The worker can receive the slug-prefixed path without it.
+    if (url.pathname === alertUnsubscribeWorkerPath || url.pathname === alertUnsubscribePublicPath) {
+      return handleUnsubscribe(request, url, unsubscribe);
+    }
+
     if (request.method !== 'POST') return response(405, { Allow: 'POST' });
     const secret = getSigningSecret()?.trim();
     if (!secret || secret.length > 512 || !/^whsec_[A-Za-z0-9+/]+={0,2}$/.test(secret)) return response(503);
