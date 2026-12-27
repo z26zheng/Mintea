@@ -161,11 +161,13 @@ export function TrendPanel({
     singleObservation.coverage.recordedAccounts === singleObservation.coverage.eligibleAccounts ? singleObservation : null;
   const partialSingleBalance = singleObservation && partialCoverage &&
     singleObservation.coverage.recordedAccounts === singleObservation.coverage.coveredAccounts ? singleObservation : null;
+  const separateCurrentNetWorth = metric === 'netWorth' && summary && !balancesStale && !startingHistory && !partialSingleBalance &&
+    (error || total === null || partialCoverage || summary.netCents !== total) ? summary : null;
   const compactBalance = startingHistory || singleBalance !== null || partialSingleBalance !== null;
   const duplicateTotals = singleBalance && summary?.netCents === singleBalance.cents &&
     summary.assetsCents === singleBalance.cents && summary.liabilitiesCents === 0;
   const accountTotals = startingHistory || duplicateTotals ? null : summary;
-  const showCurrentTotals = Boolean(partialCoverage || singleBalance);
+  const showCurrentTotals = Boolean(partialCoverage || singleBalance || (separateCurrentNetWorth && total !== null));
   const motionAllowed = useMotionAllowed(historyScope !== undefined);
   const scope = useMemo(() => JSON.stringify([historyScope, currency]), [currency, historyScope]);
   const [expandedScope, setExpandedScope] = useState<string | null>(null);
@@ -266,6 +268,7 @@ export function TrendPanel({
     <View className="gap-0.5">
       {change && start ? (
         <View className="flex-row flex-wrap items-center gap-x-2">
+          {separateCurrentNetWorth ? <Text className="text-sm text-ink-600 dark:text-ink-300">Chart change</Text> : null}
           <Text className={`max-w-full text-sm font-semibold tabular-nums web:[overflow-wrap:anywhere] ${!change.changeCents
             ? 'text-ink-600 dark:text-ink-300' : favorable ? 'text-positive dark:text-mint-300' : 'text-negative dark:text-red-300'}`}>
             {formatMoney(change.changeCents, { currency, signDisplay: 'exceptZero' })}
@@ -379,11 +382,15 @@ export function TrendPanel({
       </View>
     ),
   } : undefined;
+  const chartBalanceLabel = separateCurrentNetWorth ? 'Chart closing balance' : definition.periodLabel;
+  const spokenChartBalance = unverifiedNotice
+    ? `Verified ${separateCurrentNetWorth ? 'chart closing balance' : definition.label.toLowerCase()}` : chartBalanceLabel;
   const plot = total === null ? null : (
     <FinancialChart key={canPreview ? scope : `${scope}-${view}`}
       series={series} label={definition.label} headlineCents={total} headlineLabel={latest
-        ? `${unverifiedNotice ? `Verified ${definition.label.toLowerCase()}` : definition.periodLabel}, ${formatFullDate(latest.date)}` : definition.periodLabel}
+        ? `${spokenChartBalance}, ${formatFullDate(latest.date)}` : chartBalanceLabel}
       chartType={chart} granularity={granularity} currency={currency} featured webTextScale={webTextScale} comparison={comparison}
+      secondaryBalanceHeadline={Boolean(separateCurrentNetWorth)}
       overviewPreview={preview} overviewDisclosure={disclosure}
       onOverviewAxisReady={revealChart ? revealAxis : undefined}
       onExplorePreview={preview ? openPreview : undefined} height={preview ? previewHeight : canPreview && isShortOverviewLandscape(windowWidth, windowHeight, fontScale)
@@ -422,6 +429,12 @@ export function TrendPanel({
           if (currency !== next) pendingTransition.current = null;
           onCurrency(next);
         }} onCombined={openCombined} />
+      {separateCurrentNetWorth ? (
+        <View className="mx-3 mb-2 min-w-0 gap-0.5 border-b border-ink-100 px-1 pb-2 pt-1 dark:border-ink-800 sm:mx-4">
+          <Text className="text-sm font-medium text-ink-600 dark:text-ink-300">Current net worth</Text>
+          <FittedAccountBalance cents={separateCurrentNetWorth.netCents} currency={currency} />
+        </View>
+      ) : null}
       {!canPreview && !inlineRanges ? selector : null}
       {error && !balancesStale && !noBalanceScope ? <ErrorNotice message={data ? 'History couldn’t refresh. Showing the last loaded values.' : 'History couldn’t load.'} onRetry={retry} /> : null}
       {balancesStale ? (
@@ -441,7 +454,8 @@ export function TrendPanel({
           {!conciseStart ? <Text className="text-sm font-medium text-ink-600 dark:text-ink-300">
             {singleBalance ? `Recorded ${formatFullDate(singleBalance.date)}` : 'Current total'}
           </Text> : null}
-          <FittedAccountBalance cents={singleBalance?.cents ?? summary?.netCents ?? null} currency={currency} />
+          <FittedAccountBalance cents={singleBalance?.cents ?? summary?.netCents ?? null} currency={currency}
+            size={separateCurrentNetWorth ? 'detail' : 'hero'} />
           <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">
             {partialSingleBalance ? `History covers ${partialSingleBalance.coverage.coveredAccounts} of ${partialSingleBalance.coverage.eligibleAccounts} accounts on ${formatFullDate(partialSingleBalance.date)}.`
               : singleBalance ? 'A second balance date starts the trend.'
@@ -451,7 +465,7 @@ export function TrendPanel({
       ) : data === undefined ? error ? null : (
         <View aria-live="polite" accessibilityLiveRegion="polite" className="gap-2 px-4 pb-4">
           <Text className="text-sm text-ink-500 dark:text-ink-400">Loading history…</Text>
-          <View aria-hidden className="h-12 w-48 max-w-full rounded-xl bg-ink-100 dark:bg-ink-800" />
+          {!separateCurrentNetWorth ? <View aria-hidden className="h-12 w-48 max-w-full rounded-xl bg-ink-100 dark:bg-ink-800" /> : null}
           <View aria-hidden style={{ height: 44 * fontScale }} />
           <View aria-hidden className="justify-center" style={{ height: plotHeight + 44 }}>
             <View className="border-t border-dashed border-ink-200 dark:border-ink-700" />
@@ -463,7 +477,6 @@ export function TrendPanel({
         </Text>
       ) : total === null ? (
         <View className="gap-2 px-4 py-5">
-          {metric === 'netWorth' && summary && !unverifiedNotice ? <FittedAccountBalance cents={summary.netCents} currency={currency} /> : null}
           <Text className="text-sm leading-5 text-ink-600 dark:text-ink-300">{unverifiedNotice ?? definition.emptyMessage}</Text>
         </View>
       ) : plot}

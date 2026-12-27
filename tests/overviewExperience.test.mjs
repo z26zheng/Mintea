@@ -16,6 +16,7 @@ import * as dates from '../packages/core/src/domain/dates.ts';
 import { formatCompactDate, formatFullDate, formatMonthLabel, formatShortDate } from '../packages/core/src/domain/dates.ts';
 import { BUDGET_CURRENCY, isBudgetCategory, monthlyBudget } from '../packages/core/src/domain/budget.ts';
 import * as financialCharts from '../packages/core/src/domain/financialCharts.ts';
+import { summarizeNetWorth } from '../packages/core/src/domain/accounts.ts';
 import * as manualAccounts from '../packages/core/src/domain/manualAccounts.ts';
 import { formatExactMoney, formatMoney } from '../packages/core/src/domain/money.ts';
 import { normalizePlaidPhoneNumber } from '../packages/core/src/domain/phone.ts';
@@ -4004,7 +4005,7 @@ test('Overview explains a shorter balance comparison within the selected range',
 
     const lastUnverified = { ...unverified, date: '2026-12-26' };
     const endingGap = render({ data: [carry, september, lastUnverified], currency: 'CAD' });
-    assert.match(endingGap, /Verified net worth, September 26, 2026.*No verified CAD balance for December 26, 2026/);
+    assert.match(endingGap, /Verified chart closing balance, September 26, 2026.*No verified CAD balance for December 26, 2026/);
     assert.doesNotMatch(endingGap, /first available balance|Available balances begin/);
     assert.doesNotMatch(render({ display: { metric: 'cashFlow', chart: 'line' } }), /first available balance|Available balances begin/);
   }
@@ -4409,12 +4410,12 @@ test('a phone trend preview keeps verified dates and amounts and expands in the 
     '../../lib/theme': { useTheme: () => ({ colors: {} }) },
     '../../lib/useMotionAllowed': { useMotionAllowed: () => motion },
     '../../lib/choiceKeyboard': { moveInlineRadio: empty },
-    '../ui': { Card: pass, ErrorNotice: empty, Money: empty },
+    '../ui': { Card: pass, ErrorNotice: empty, Money: ({ cents, currency }) => cents === null ? 'Out of range' : formatMoney(cents, { currency }) },
     '../FinancialChart': { FinancialChart: (props) => {
       chart = props;
       const disclosure = props.overviewDisclosure;
       controlledChart = disclosure ? { nativeID: disclosure.id, children: props.overviewPreview ? null : disclosure.ranges } : undefined;
-      return createElement('div', null, formatMoney(props.headlineCents), props.comparison, disclosure?.trigger, controlledChart?.children);
+      return createElement('div', null, formatMoney(props.headlineCents, { currency: props.currency }), props.comparison, disclosure?.trigger, controlledChart?.children);
     }, balancePointStatus: (point, carriedLabel) => point.coverage?.recordedAccounts ? 'Recorded' : carriedLabel },
     './TrendControls': { TrendControls: ({ balanceAction }) => balanceAction },
   });
@@ -4509,6 +4510,28 @@ test('a phone trend preview keeps verified dates and amounts and expands in the 
     assert.doesNotMatch(render(overrides), /Explore chart|Collapse chart/);
     assert.notEqual(chart?.overviewPreview, true);
   }
+
+  const partial = (date, cents) => reading(date, cents, { eligibleAccounts: 3, coveredAccounts: 2, recordedAccounts: 2 });
+  const history = [partial(first.date, 384677), partial(last.date, 432198)];
+  const accounts = [
+    account('cash', { currency: 'CAD', deleted_at: null, current_balance_cents: 300000 }),
+    account('hidden-savings', { currency: 'CAD', is_hidden: true, deleted_at: null, current_balance_cents: 132198 }),
+    account('linked-card', { currency: 'CAD', is_asset: false, deleted_at: null, current_balance_cents: 3813 }),
+    account('excluded', { currency: 'CAD', include_in_net_worth: false, deleted_at: null, current_balance_cents: 100000 }),
+  ];
+  const summary = summarizeNetWorth(accounts);
+  let openedAccounts = false;
+  const mixed = { data: history, summary, currency: 'CAD', openAccounts: () => { openedAccounts = true; } };
+  assert.match(render(mixed), /Current net worth.*CA\$4,360\.11.*CA\$4,321\.98.*Chart change.*\+CA\$475\.21.*Net credit.*CA\$38\.13.*View accounts in CAD/);
+  assert.equal(chart.headlineCents, 432198);
+  assert.equal(chart.secondaryBalanceHeadline, true);
+  assert.deepEqual(chart.series.map(({ date, valueCents }) => [date, valueCents]), [[first.date, 384677], [last.date, 432198]]);
+  accountsLink.onPress();
+  assert.equal(openedAccounts, true);
+  assert.match(render({ ...mixed, balancesStale: true }), /Last loaded net worth.*CA\$4,360\.11/);
+  assert.doesNotMatch(render({ ...mixed, balancesStale: true }), /Current net worth|Chart change/);
+  assert.match(render({ ...mixed, summary: { ...summary, netCents: null } }), /Current net worth.*Out of range.*CA\$4,321\.98/);
+  assert.match(render({ ...mixed, data: undefined }), /Current net worth.*CA\$4,360\.11.*Loading history/);
 });
 
 function renderBalanceChart(platform, options = {}, fontScale = 1) {
@@ -4906,11 +4929,11 @@ test('Overview separates current account totals from the partial chart and keeps
   assert.doesNotMatch(render(0), /2 of 5 accounts/);
   assert.doesNotMatch(render(1), /2 of 5 accounts/);
   assert.match(render(2), /Current total.*\$200\.00.*History covers 2 of 5 accounts on December 22, 2026/);
-  for (const recorded of [0, 1]) {
-    assert.match(render(recorded, 2), /Latest assets/);
-    assert.doesNotMatch(render(recorded, 2), /Current account totals|2 of 2 accounts/);
+  for (const recorded of [0, 1, 2]) {
+    assert.match(render(recorded, 2), /Current net worth.*\$200\.00.*Current account totals.*Assets.*\$215\.00.*Liabilities.*\$15\.00/);
+    assert.doesNotMatch(render(recorded, 2), /2 of 2 accounts/);
   }
-  assert.match(render(2, 2), /Recorded December 22, 2026.*\$100\.00.*Current account totals.*Assets.*\$215\.00.*Liabilities.*\$15\.00/);
+  assert.match(render(2, 2), /Current net worth.*\$200\.00.*Recorded December 22, 2026.*\$100\.00/);
   assert.match(render(1), /1 of 2 balances updated/);
   assert.match(render(0), /Latest reading Dec 21/);
 });
