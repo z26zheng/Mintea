@@ -18,8 +18,10 @@ export function withManualRules(body) {
       body.split(declarations).length !== 2) throw new Error('Check the file import projection for manual rules.');
   const [[original, columns, rows]] = matches;
   if (!sourceProjection.test(rows)) throw new Error('Check the source rows for manual rules.');
-  const markedRows = rows.replace(sourceProjection, (_, source, alias) =>
-    `, ${alias}.transfer_candidate is not distinct from 'true'::jsonb${source}, transfer_candidate jsonb)`);
+  const markedRows = rows.replace(sourceProjection, (_, source, alias) => {
+    const payment = source.includes('card_payment boolean') ? ` or ${alias}.card_payment is true` : '';
+    return `, (${alias}.transfer_candidate is not distinct from 'true'::jsonb${payment})${source}, transfer_candidate jsonb)`;
+  });
   const defaults = columns.includes('category_id') ? '' : ', null::uuid as category_id, false as category_overridden';
   const values = [columns, markedRows, defaults];
   return body.replace(original, () => projection.replace(/%s/g, () => values.shift()))

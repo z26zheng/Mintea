@@ -333,9 +333,12 @@ begin
     insertion := regexp_match(definition, insertion_pattern);
     source_projection := regexp_match(insertion[2], source_pattern);
     if source_projection is null then raise exception 'Could not verify source rows in %', target; end if;
+    -- The reviewed Apple Card writer already projects a typed payment
+    -- flag. Keep it after the reader changes or clears the category.
     marked_rows := replace(insertion[2], source_projection[1] || ')', format(
-      ', %s.transfer_candidate is not distinct from ''true''::jsonb%s, transfer_candidate jsonb)',
-      source_projection[2], source_projection[1]));
+      ', (%s.transfer_candidate is not distinct from ''true''::jsonb%s)%s, transfer_candidate jsonb)',
+      source_projection[2], case when position('card_payment boolean' in source_projection[1]) > 0
+        then format(' or %s.card_payment is true', source_projection[2]) else '' end, source_projection[1]));
     defaults := case when position('category_id' in insertion[1]) = 0
       then ', null::uuid as category_id, false as category_overridden' else '' end;
     replacement := format($insert$  with file_rows (%s, source_transfer) as (

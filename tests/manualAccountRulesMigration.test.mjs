@@ -313,8 +313,8 @@ test('CSV, reviewed bank files and Apple Card apply only to their newly inserted
 
   const matchedRule = (transaction) => rows(db, 'select * from read_manual_account_rule($1,$2)',
     [transaction.id, transaction.updated_at]);
-  const snapshot = async (date) => {
-    const { id: transactionId } = await one(db, 'select id from transactions where account_id = $1 and date = $2', [cash, date]);
+  const snapshot = async (date, account = cash) => {
+    const { id: transactionId } = await one(db, 'select id from transactions where account_id = $1 and date = $2', [account, date]);
     return (await one(db, 'select * from read_reviewed_transaction_edit_snapshot($1)', [transactionId])).transaction;
   };
   for (const date of ['2026-03-08', '2026-03-09']) {
@@ -339,12 +339,26 @@ test('CSV, reviewed bank files and Apple Card apply only to their newly inserted
     data: [line(2, '2026-03-12', 'Wallet Store', 'Wallet Store')] };
   assert.equal((await file(db, wallet)).inserted_count, 1);
   assert.deepEqual(await getPosted(db, card, '2026-03-12'), { ...entry, merchant_id: null });
+  assert.equal((await snapshot('2026-03-12', card)).source_transfer, false);
   await createRule(db, { tx: walletPaymentSource, account: card, raw: 'Wallet Payment', merchant: null, category: null });
   const payment = { ...wallet, request: id(202),
     data: [line(2, '2026-03-13', 'Wallet Payment', 'Wallet Payment', { amount_cents: 900, card_payment: true })] };
   assert.equal((await file(db, payment)).inserted_count, 1);
   assert.deepEqual(await getPosted(db, card, '2026-03-13'), { ...unchanged, category_id: walletPaymentCategory,
     category_overridden: true, needs_review: true });
+  const savedPayment = await snapshot('2026-03-13', card);
+  assert.equal(savedPayment.source_transfer, true);
+  await db.exec('reset role');
+  await rows(db, 'update transactions set category_id = null where id = $1', [savedPayment.id]);
+  await asReader(db);
+  const cleared = await snapshot('2026-03-13', card);
+  assert.equal(cleared.category_id, null);
+  assert.equal(cleared.source_transfer, true);
+  assert.deepEqual(await matchedRule(cleared), []);
+  await assert.rejects(createRule(db, { tx: cleared.id, revision: cleared.updated_at, account: card,
+    raw: 'Wallet Payment', merchant: null, category: null }), { code: '40001', message: /saved transaction changed/ });
+  assert.equal((await file(db, payment)).statement_saved, true);
+  assert.equal((await snapshot('2026-03-13', card)).category_id, null);
 }));
 
 test('both CSV writers accept the transfer marker before upgrade and retry without reclassifying those rows', () => withLedger(async (db) => {

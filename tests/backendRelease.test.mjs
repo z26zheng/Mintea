@@ -468,6 +468,7 @@ test('the release check verifies private rule scope, authoring, capture and all 
       ...changes.map((sql) => [sql, 'manual_account_rule_guard']),
       ...importRpcs.map((fn) => [projected(fn), 'csv_guard']),
       ...[statementRpc, walletRpc].map((fn) => [projected(fn), 'statement_import_guard']),
+      [change(walletRpc, ' or r.card_payment is true', ''), 'statement_import_guard'],
     ]) {
       await db.exec('begin');
       try {

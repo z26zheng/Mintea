@@ -454,8 +454,8 @@ review. Select **Create rule**. No bank login is required.
 Rules fill missing details on future entries and new rows approved from
 CSV, OFX, QFX, CAMT and supported Apple Card files. A category or tag
 you choose takes priority. The description must match after normalizing
-case and spacing. Transfers, including CSV rows marked as transfers in
-the source file, hidden activity, pending entries, splits, linked feeds
+case and spacing. Transfers, including marked CSV rows and Apple Card
+payments, hidden activity, pending entries, splits, linked feeds
 and SimpleFIN posting are excluded. New file imports retain the source
 transfer marker so these rows cannot be used to create a rule later.
 Older imports did not keep this marker. Check the original statement
