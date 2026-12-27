@@ -51,7 +51,7 @@ const currentSchedules = (item, revision = item.schedule_review_revision) => ({
 
 function harness(file, { platform = 'web', providers = [provider], cases = [ready], openRequestId = null, detailCase = null,
   resolveOutcome, readRequest, prepareSave, openShare, configured = true, readHistory, historyState = {}, followUpState = {},
-  olderHistoryState = {}, submitOutcome, readOptions, intakeDeadline, now, timeZone = 'UTC' } = {}) {
+  olderHistoryState = {}, submitOutcome, readOptions, intakeDeadline, now, timeZone = 'UTC', calendarUUID = () => calendarUid } = {}) {
   const state = [];
   const refs = [];
   const effects = [];
@@ -170,7 +170,8 @@ function harness(file, { platform = 'web', providers = [provider], cases = [read
       }),
     },
     'expo-crypto': { randomUUID: () => {
-      if (file !== 'AssistedBillIntake') return file === 'PersonalCheckInCalendar' ? calendarUid : 'fixture-request-id';
+      if (file === 'PersonalCheckInCalendar') return calendarUUID();
+      if (file !== 'AssistedBillIntake') return 'fixture-request-id';
       const id = calls.uuids.length ? `fixture-request-id-${calls.uuids.length + 1}` : 'fixture-request-id';
       calls.uuids.push(id);
       return id;
@@ -1168,6 +1169,62 @@ test('the optional import check-in suggests next month and saves only one generi
       'CLASS:PRIVATE', 'TRANSP:TRANSPARENT', 'END:VEVENT', 'END:VCALENDAR', '',
     ]);
     screen.press('Done');
+    screen.unmount();
+  }
+});
+
+test('saving the same calendar review again reuses its file, and a fresh review gets a new event', async () => {
+  const scenarios = [['statement', 'web'], ['statement', 'ios'], ['statement', 'android'], ['bill', 'web']];
+  for (const [purpose, platform] of scenarios) {
+    let issued = 0;
+    const screen = calendarView({ platform, purpose, now: '2026-12-24T12:00:00Z',
+      calendarUUID: () => `00000000-0000-4000-8000-${String(++issued).padStart(12, '0')}`,
+    });
+    const savedUid = () => screen.calls.saves.at(-1)[1].match(/^UID:[^\r\n]+/m)[0];
+    screen.review();
+    screen.save();
+    await flush();
+    const originalUid = savedUid();
+    screen.clock.instant = '2026-12-24T12:30:00Z';
+    screen.save();
+    await flush();
+    assert.equal(screen.calls.saves.length, 2);
+    assert.deepEqual(screen.calls.saves[1], screen.calls.saves[0]);
+    assert.equal(issued, 1);
+
+    const staleSave = screen.button(screen.action).onPress;
+    screen.press('Change date');
+    screen.date().onChange('2027-01-05');
+    screen.press('Review check-in');
+    staleSave();
+    assert.equal(screen.calls.saves.length, 2);
+    screen.save();
+    await flush();
+    assert.match(screen.calls.saves[2][1], /DTSTART;VALUE=DATE:20270105/);
+    const changedUid = savedUid();
+    assert.notEqual(changedUid, originalUid);
+
+    screen.press('Done');
+    screen.review('2027-01-05');
+    screen.save();
+    await flush();
+    const reopenedUid = savedUid();
+    assert.notEqual(reopenedUid, changedUid);
+
+    const previousReaderSave = screen.button(screen.action).onPress;
+    screen.viewer.scope = {};
+    screen.viewer.id = 'next-reader';
+    screen.device.userId = screen.viewer.id;
+    screen.render();
+    previousReaderSave();
+    assert.equal(screen.button(screen.action), undefined);
+    assert.equal(screen.calls.saves.length, 4);
+    screen.review('2027-01-05');
+    screen.save();
+    await flush();
+    assert.equal(screen.calls.saves.length, 5);
+    assert.notEqual(savedUid(), reopenedUid);
+    assert.doesNotMatch(screen.calls.saves.at(-1)[1], /private-user|next-reader/);
     screen.unmount();
   }
 });

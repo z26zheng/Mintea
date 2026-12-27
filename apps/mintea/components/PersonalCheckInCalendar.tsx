@@ -18,7 +18,7 @@ import { Button, ErrorNotice } from './ui';
 
 const detail = 'text-sm leading-5 text-ink-600 dark:text-ink-300';
 const filename = 'mintea-personal-check-in.ics';
-type Draft = { step: 'date' | 'review'; day: string };
+type Draft = { step: 'date'; day: string } | { step: 'review'; day: string; contents: string };
 type Preparation = { controller: AbortController; started: boolean; resumeGeneration: number | undefined };
 
 export function PersonalCheckInCalendar({ viewer, sessionScope, isCurrentSession, purpose = 'bill', disabled = false }: {
@@ -112,20 +112,26 @@ export function PersonalCheckInCalendar({ viewer, sessionScope, isCurrentSession
 
   function review() {
     if (draft?.step !== 'date' || currentDraft.current !== draft || !canPresent()) return;
-    if (!isFutureCheckInDay(draft.day, todayIso())) {
+    const latestDay = todayIso();
+    if (!isFutureCheckInDay(draft.day, latestDay)) {
       setError('Choose a future date in YYYY-MM-DD format.');
       return;
     }
-    focus.request('review');
-    show({ ...draft, step: 'review' });
+    try {
+      // Each reviewed date has one calendar identity, even after a second file handoff.
+      const contents = personalCheckInCalendar(draft.day, latestDay, randomUUID(), new Date());
+      focus.request('review');
+      show({ step: 'review', day: draft.day, contents });
+    } catch {
+      setError('Could not prepare the calendar file. Try again.');
+    }
   }
 
   async function save() {
     if (draft?.step !== 'review' || currentDraft.current !== draft || preparation.current || !canPresent()) return;
-    const latestDay = todayIso();
-    if (!isFutureCheckInDay(draft.day, latestDay)) {
+    if (!isFutureCheckInDay(draft.day, todayIso())) {
       focus.request('date');
-      show({ ...draft, step: 'date' });
+      show({ step: 'date', day: draft.day });
       setError('Choose a date after today.');
       return;
     }
@@ -145,8 +151,7 @@ export function PersonalCheckInCalendar({ viewer, sessionScope, isCurrentSession
       return ready;
     };
     try {
-      const contents = personalCheckInCalendar(draft.day, latestDay, randomUUID(), new Date());
-      const prepared = await saveTextFile(filename, contents, 'text/calendar', current, undefined, {
+      const prepared = await saveTextFile(filename, draft.contents, 'text/calendar', current, undefined, {
         signal: controller.signal, timeoutMs: 15_000, onHandoff() {
           if (preparation.current !== operation) return;
           operation.started = true;
@@ -206,7 +211,7 @@ export function PersonalCheckInCalendar({ viewer, sessionScope, isCurrentSession
             <Button label="Change date" variant="ghost" disabled={saving} onPress={() => {
               if (currentDraft.current !== draft || preparation.current) return;
               focus.request('date');
-              show({ ...draft, step: 'date' });
+              show({ step: 'date', day: draft.day });
             }} />
           </>}
           <Button label={feedback ? 'Done' : nextImport ? 'Cancel check-in' : 'Cancel follow-up'}

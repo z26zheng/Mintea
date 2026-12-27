@@ -3183,17 +3183,19 @@ test('review asks for an ambiguous date and can revisit possible matches after i
   assert.deepEqual(view.requests[2].input.rows, preview.input.rows);
 });
 
-async function previewCheckInStatement(platform, { skipped = false } = {}) {
-  const csv = [
-    'Date,Description,Amount,Currency',
+async function previewCheckInStatement(platform, { skipped = false, labelledSource = false } = {}) {
+  const header = 'Date,Description,Amount,Currency';
+  const transactions = [
     '2026-12-14,Private store,-12.65,USD',
     '2026-12-15,Private refund,4.00,USD',
     ...(skipped ? ['2026-12-16,Skipped charge,-3.00,EUR'] : []),
-  ].join('\n');
+  ];
+  const csv = (labelledSource ? [header + ',Account', ...transactions.map((row) => row + ',Checking')]
+    : [header, ...transactions]).join('\n');
   const view = workflow([account], csv, { width: 320, fontScale: 2 }, platform);
   await view.show().button('Choose statement file').onPress();
   view.show().accountPicker.onSelect(account);
-  view.show().singleAccount.onPress();
+  if (!labelledSource) view.show().singleAccount.onPress();
   view.show().control('positive-inflow').onChange('positive-inflow');
   view.show().button('Preview import').onPress();
   assert.equal(view.show().checkIn, undefined);
@@ -3227,6 +3229,15 @@ test('only a confirmed complete single-account bank CSV exposes an optional chec
     assert.equal(isCurrentSession(), false);
     assert.equal(view.show().checkIn, undefined);
   }
+});
+
+test('a complete CSV with an account column can be imported without offering a check-in', async () => {
+  const { view, plan } = await previewCheckInStatement('web', { labelledSource: true });
+  await view.complete({ plan, imported: 0, changed: false });
+  view.show().button('Import 2 transactions').onPress();
+  await view.complete({ plan, imported: 2, changed: false });
+  assert.ok(view.show().section('Imported 2 transactions'));
+  assert.equal(view.show().checkIn, undefined);
 });
 
 test('skipped rows, pending review, and uncertain or incomplete saves never offer a check-in', async () => {

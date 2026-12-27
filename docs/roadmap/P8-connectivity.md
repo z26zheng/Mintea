@@ -249,7 +249,10 @@ After an eligible single-account bank or card file import completes,
 when that month is shorter. Choose a date, review the event and save the
 one-time calendar file. Its event is titled **Personal check-in** and
 contains no statement or account details. Import the file into your own
-calendar to use it. Mintea needs no calendar permission.
+calendar to use it. Saving again from the same review gives you the same
+event file. Mintea needs no calendar permission. The check-in is available
+for supported bank statement formats and clean CSVs you confirm as one
+account. CSVs that group rows by an account column can still be imported.
 
 The OFX reader skips well-formed XML comments. Text resembling a bank
 transaction inside a comment never becomes an entry.

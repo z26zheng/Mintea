@@ -1605,7 +1605,7 @@ function ImportWorkflow({ client, readerId, householdId, sessionScope, today, pr
       scope: { key: reviewKey, destination: { id: selected.id, name: selected.name, currency: selected.currency,
         identity: csvImportDestinationIdentity(selected) }, sourceKey: resolvedSourceValue,
         sourceName, skipped: parsed.problems.length - (appleExcluded?.size ?? 0),
-        // Account-scoped CSV exports and provider feeds have their own import workflows.
+        // An account column identifies rows, but cannot distinguish bank CSVs from aggregator exports.
         statementCheckIn: input.bankStatement?.format !== 'simplefin' && !fromMintea && !sourceAccounts &&
           (selected.type === 'depository' || selected.type === 'credit'),
         ...(appleExcluded?.size ? { appleSkipped: appleExcluded.size } : {}) },
