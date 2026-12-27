@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Platform,
@@ -21,9 +21,20 @@ import {
   type TagRow,
 } from '@mintea/core';
 
-import { useClient } from '../lib/auth';
+import { useAuth } from '../lib/auth';
+import { RequestDeadlineError, withRequestDeadline } from '../lib/requestDeadline';
 import { useTheme } from '../lib/theme';
 import { PickerModal, usePickerReturnFocus } from './PickerModal';
+
+type TagCreation = {
+  visit: object;
+  householdId: string;
+  name: string;
+  isCurrentReader: () => boolean;
+  attach: (tag: TagRow) => void;
+};
+
+const unconfirmed = 'Couldn’t confirm the new tag. Search for it before trying again.';
 
 /**
  * Chooses which tags a transaction carries, and creates new ones inline.
@@ -47,7 +58,7 @@ export function TagPicker({
   draftTags?: TagRow[];
   onStageTag?: (name: string) => string;
 }) {
-  const client = useClient();
+  const { client, queryViewer, sessionScope, isCurrentSession } = useAuth();
   const restoreFocus = usePickerReturnFocus(visible);
   const queryClient = useQueryClient();
   const { colors } = useTheme();
@@ -58,6 +69,15 @@ export function TagPicker({
   const [search, setSearch] = useState('');
   const searchInput = useRef<TextInput>(null);
   const [error, setError] = useState<string | null>(null);
+  const visit = useRef<object | null>(null);
+  const inFlight = useRef(false);
+  const householdId = profile.isSuccess && !profile.isPaused && !profile.isPlaceholderData && profile.data.id === queryViewer
+    ? profile.data.household_id : undefined;
+  useLayoutEffect(() => {
+    if (!visible) return;
+    visit.current = {};
+    return () => { visit.current = null; };
+  }, [visible, sessionScope, householdId]);
 
   const all = useMemo(() => [...(tags.data ?? []), ...(draftTags ?? [])], [tags.data, draftTags]);
   const selectedSet = useMemo(() => new Set(selected), [selected]);
@@ -72,31 +92,49 @@ export function TagPicker({
   const problem = normalized ? validateTagName(search, all) : null;
   // Offer creation only when the typed name is new and valid — an exact
   // existing match should select it, not offer a duplicate.
-  const canCreate = normalized !== null && problem === null;
+  const canCreate = normalized !== null && problem === null && Boolean(onStageTag || householdId);
 
   const create = useMutation({
-    mutationFn: async () => {
-      if (!profile.data) throw new Error('Profile not loaded yet');
-      if (!normalized) throw new Error('Enter a tag name');
-
-      return createTag(client, {
-        householdId: profile.data.household_id,
-        name: normalized,
-      });
-    },
-    onSuccess: async (tag: TagRow) => {
+    networkMode: 'always', retry: false, gcTime: 0,
+    mutationFn: ({ householdId, name }: TagCreation) => withRequestDeadline(
+      (signal) => createTag(client, { householdId, name }, signal), unconfirmed,
+    ),
+    onSuccess: (tag, request) => {
+      if (visit.current !== request.visit || !request.isCurrentReader() || tag.household_id !== request.householdId) return;
       setSearch('');
       setError(null);
-      onChange([...selected, tag.id]);
-      await queryClient.invalidateQueries({ queryKey: ['tags'] });
+      request.attach(tag);
     },
-    onError: (caught) =>
-      setError(
-        caught instanceof Error ? caught.message : 'Could not create that tag',
-      ),
+    onError: (caught, request) => {
+      if (visit.current !== request.visit || !request.isCurrentReader()) return;
+      setError(caught instanceof RequestDeadlineError ? unconfirmed : 'Couldn’t create that tag. Try again.');
+    },
+    onSettled: (_tag, _error, request) => {
+      inFlight.current = false;
+      if (request.isCurrentReader()) void queryClient.invalidateQueries({ queryKey: ['tags'] });
+    },
   });
+  const creating = create.isPending;
+
+  function close() {
+    if (!inFlight.current) onClose();
+  }
+
+  function createSelection() {
+    if (!canCreate || !normalized || !visit.current || inFlight.current || !isCurrentSession()) return;
+    if (onStageTag) {
+      onChange([...selected, onStageTag(normalized)]);
+      setSearch('');
+    } else if (householdId) {
+      inFlight.current = true;
+      setError(null);
+      create.mutate({ visit: visit.current, householdId, name: normalized, isCurrentReader: isCurrentSession,
+        attach: ({ id }) => onChange([...selected, id]) });
+    }
+  }
 
   const toggle = (id: string) => {
+    if (inFlight.current) return;
     const next = new Set(selectedSet);
     if (next.has(id)) next.delete(id);
     else next.add(id);
@@ -110,14 +148,15 @@ export function TagPicker({
       visible={visible}
       animationType="slide"
       transparent={false}
-      onRequestClose={onClose}
+      onRequestClose={close}
       onDismiss={restoreFocus}
     >
       <View accessibilityViewIsModal className="flex-1 bg-ink-50 dark:bg-ink-950">
         <View className="flex-row items-center justify-between px-4 h-14 border-b border-ink-200 dark:border-ink-800">
           <Pressable
-            onPress={() => onChange([])}
-            disabled={selected.length === 0}
+            onPress={() => { if (!inFlight.current) onChange([]); }}
+            disabled={creating || selected.length === 0}
+            accessibilityState={{ disabled: creating || selected.length === 0 }}
             hitSlop={8}
             accessibilityRole="button"
           >
@@ -136,7 +175,8 @@ export function TagPicker({
             Tags
           </Text>
 
-          <Pressable onPress={onClose} hitSlop={8} accessibilityRole="button">
+          <Pressable onPress={close} disabled={creating} accessibilityState={{ disabled: creating }} hitSlop={8} accessibilityRole="button"
+            className="disabled:opacity-50">
             <Text className="text-base font-semibold text-mint-600 dark:text-mint-400">
               Done
             </Text>
@@ -151,9 +191,11 @@ export function TagPicker({
                 ref={searchInput}
                 value={search}
                 onChangeText={(value) => {
+                  if (inFlight.current) return;
                   setSearch(value);
                   setError(null);
                 }}
+                editable={!creating}
                 placeholder="Search or create a tag"
                 placeholderTextColor={colors.textMuted}
                 autoCapitalize="words"
@@ -164,10 +206,13 @@ export function TagPicker({
               {search ? (
                 <Pressable
                   onPress={() => {
+                    if (inFlight.current) return;
                     setSearch('');
+                    setError(null);
                     if (Platform.OS === 'web') searchInput.current?.focus();
                   }}
                   hitSlop={8}
+                  disabled={creating}
                   accessibilityRole="button"
                   accessibilityLabel="Clear search"
                 >
@@ -186,8 +231,11 @@ export function TagPicker({
               </Text>
             ) : null}
 
+            {creating ? (
+              <Text role="status" accessibilityLiveRegion="polite" className="mt-2 text-sm text-ink-600 dark:text-ink-300">Saving tag…</Text>
+            ) : null}
             {error ? (
-              <Text className="text-sm text-negative mt-2">{error}</Text>
+              <Text role="alert" accessibilityLiveRegion="polite" className="text-sm text-negative mt-2">{error}</Text>
             ) : null}
           </View>
 
@@ -202,14 +250,10 @@ export function TagPicker({
             >
               {canCreate ? (
                 <Pressable
-                  onPress={() => {
-                    if (onStageTag && normalized) {
-                      onChange([...selected, onStageTag(normalized)]);
-                      setSearch('');
-                    } else create.mutate();
-                  }}
-                  disabled={create.isPending}
+                  onPress={createSelection}
+                  disabled={creating}
                   accessibilityRole="button"
+                  accessibilityLabel={`Create tag ${normalized}`}
                   className="flex-row items-center gap-3 px-4 py-3.5 active:bg-ink-100 dark:active:bg-ink-800"
                 >
                   <Ionicons name="add-circle" size={22} color={colors.accent} />
@@ -217,8 +261,8 @@ export function TagPicker({
                     Create{' '}
                     <Text className="font-semibold">"{normalized}"</Text>
                   </Text>
-                  {create.isPending ? (
-                    <ActivityIndicator size="small" color={colors.accent} />
+                  {creating ? (
+                    <ActivityIndicator size="small" color={colors.accent} accessible={false} />
                   ) : null}
                 </Pressable>
               ) : null}
@@ -238,8 +282,9 @@ export function TagPicker({
                   <Pressable
                     key={tag.id}
                     onPress={() => toggle(tag.id)}
+                    disabled={creating}
                     accessibilityRole="checkbox"
-                    accessibilityState={{ checked }}
+                    accessibilityState={{ checked, disabled: creating }}
                     aria-checked={checked}
                     accessibilityLabel={tag.name}
                     className="flex-row items-center gap-3 px-4 py-3 active:bg-ink-100 dark:active:bg-ink-800"

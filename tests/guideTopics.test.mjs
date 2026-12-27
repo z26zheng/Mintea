@@ -40,22 +40,52 @@ test('pricing searches open the free-use answer in Help on web and mobile', () =
     'Is Mintea free to use?', topic.title, 'do I need to pay to use Mintea', 'Can I use Mintea without paying?',
     'free tier', 'free features', 'What’s included for free?', "What's included for free?", 'is there a free version',
     'How much is Mintea?', 'Is Mintea free or paid?', 'Does Mintea have a free plan?', 'Does Mintea charge?',
-    'Do I need a credit card?', 'Can I sign up without a payment card?', 'Mintea subscription']) {
+    'Do I need a credit card?', 'Can I sign up without a payment card?', 'Mintea subscription', 'Mintea Free',
+    'What’s my Mintea plan?', 'Does Mintea renew automatically?', 'Am I paying for Mintea?',
+    'How do I cancel my Mintea subscription?', 'Mintea billing', 'How can I cancel my Mintea trial?',
+    'Billing', 'my billing details', 'billing settings', 'plan and billing', 'How do I manage billing?',
+    'Stop my Mintea subscription', 'End my Mintea subscription', 'cancel my Mintea membership']) {
     assert.equal(guideResults('help', query)[0], topic, query);
     assert.equal(guideResults('help', query, false)[0], topic, query);
     for (const native of [false, true]) {
       const search = (value) => searchWorkspaceCommands(value, native);
       assert.deepEqual(search(query)[0]?.href, href, query);
       assert.deepEqual(submittedSearchResult(query, '', 0, [], search)?.href, href, query);
+      const result = searchSettings(query, native)[0];
+      assert.equal(result?.label, 'Mintea Free', query);
+      assert.equal(result?.section, 'profile', query);
+      assert.deepEqual(result?.path, href, query);
     }
   }
   const answer = topic.paragraphs.join(' ');
-  assert.match(answer, /free to use today.*without a payment card/);
+  assert.match(answer, /no Mintea trial, recurring charge or subscription to cancel/);
+  assert.match(answer, /Family members can sign in separately and choose which accounts to share/);
+  assert.match(answer, /Manage that subscription directly with SimpleFIN/);
+  assert.match(answer, /free to use today.*When signups are open.*without a payment card/);
   assert.match(answer, /Manual accounts, statement imports, budgets, bills, savings goals, reports and data exports are included/);
+  assert.match(answer, /record transactions, add memos and tags, create categories, split purchases and track net worth for free/);
   assert.match(answer, /In Overview, choose Import statements or Add manual account.*Download or Export transactions.*CSV, OFX, QFX, QBO or CAMT\.053.*review the entries before saving/);
   assert.match(answer, /private manual cash, bank or credit card account.*Under Organize, choose Set up a rule.*matching manual entries and supported statement imports in that account/);
   assert.match(answer, /Bank connections are optional.*SimpleFIN Bridge is a separate paid service/);
   assert.equal(workspaceCommands.find(({ id }) => id === topic.command)?.href, '/import');
+});
+
+test('plain split and purchase organization searches work in Help and the workspace', () => {
+  for (const [id, queries] of [
+    ['split-purchase', ['split transaction', 'How do I split a purchase?', 'Add split', 'edit transaction split']],
+    ['organize-purchase', ['add a note', 'add a memo to my purchase', 'add tags to a transaction', 'edit transaction memo']],
+  ]) {
+    const topic = guideTopic('help', id);
+    for (const query of [topic.title, ...queries]) {
+      assert.equal(guideResults('help', query)[0], topic, query);
+      for (const native of [false, true]) {
+        assert.deepEqual(searchWorkspaceCommands(query, native)[0]?.href, { pathname: '/help', params: { topic: id } }, query);
+      }
+    }
+  }
+  assert.equal(guideResults('help', 'split purchase using a receipt')[0]?.id, 'receipt-prices');
+  assert.equal(guideResults('help', 'create a custom category')[0]?.id, 'organize-purchase');
+  assert.equal(searchWorkspaceCommands('create a custom category')[0]?.href, '/categories');
 });
 
 test('no-bank and manual rule questions open the relevant Help on web and mobile', () => {
@@ -108,6 +138,7 @@ test('requests to import a file or edit a saved rule lead to the action and its 
 test('the public import guide explains what a migration CSV brings over', () => {
   const topic = guideTopic('help', 'import');
   const answer = topic.paragraphs.join(' ');
+  assert.match(answer, /Plan next import.*Monthly for 6 months.*Review the dates and import the calendar file yourself/);
   assert.match(answer, /File imports are free and work without bank linking.*transaction CSV from your bank, Monarch Money or Rocket Money/);
   assert.match(answer, /review one account at a time.*keep matching categories after preview.*Notes and tags stay in your file.*Enter balances separately/);
   assert.equal(workspaceCommands.find(({ id }) => id === topic.command)?.href, '/import');
@@ -123,9 +154,11 @@ test('bill and bank cost searches keep their existing results', () => {
     assert.equal(searchWorkspaceCommands('bank fee', native)[0]?.id, 'import');
     for (const query of ['tracked subscription prices', 'bank fees', 'Where can I get a free credit score without a credit card?',
       'Get a free credit report', 'Do I need a credit card for SimpleFIN?', 'Can I connect my bank without Plaid?',
-      'Manage bank connections', 'transaction rules']) {
+      'Manage bank connections', 'transaction rules', 'billing error', 'billing cycle', 'cancel my subscription',
+      'Cancel my internet subscription', 'phone bill', 'SimpleFIN billing']) {
       assert.ok(!guideResults('help', query).some(({ id }) => id === 'pricing'), query);
       assert.ok(!searchWorkspaceCommands(query, native).some(({ id }) => id === 'pricing-guide'), query);
+      assert.ok(!searchSettings(query, native).some(({ id }) => id === 'mintea-free'), query);
     }
   }
 });

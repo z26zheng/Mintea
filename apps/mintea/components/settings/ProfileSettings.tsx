@@ -12,7 +12,7 @@ import { LeafContours } from '../overview/MonthlyCards';
 import { Button, Card, Divider, ErrorNotice, Field, Skeleton } from '../ui';
 import { SessionSettings } from './SessionSettings';
 import { SettingsDisclosure, SettingsHeading, SettingsLinks, type SettingsPanelProps } from './SettingsLinks';
-import { familyLinks, settingsTopics } from './settingsCatalog';
+import { profileLinks, settingsTopics } from './settingsCatalog';
 import { sameSettingsProfile, type NameDraft, type TimeZoneDraft } from './settingsDrafts';
 
 function Identity({ name, email, inline, headingRef }: { name: string; email: string; inline: boolean; headingRef: Ref<Text> }) {
@@ -322,8 +322,8 @@ export function ProfileSettings({ topic, onTopic, targetRef, revealSession, iden
         {notice ? <Text accessibilityLiveRegion="polite" aria-live="polite" className="text-sm text-mint-700 dark:text-mint-300">{notice}</Text> : null}
       </View>
       <View className="gap-2">
-        <SettingsHeading>Sharing and alerts</SettingsHeading>
-        <SettingsLinks items={familyLinks} disabled={busy} />
+        <SettingsHeading>Plan, sharing and alerts</SettingsHeading>
+        <SettingsLinks items={profileLinks} disabled={busy} />
       </View>
     </View>
   );

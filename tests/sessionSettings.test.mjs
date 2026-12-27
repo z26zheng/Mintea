@@ -581,7 +581,7 @@ test('Profile always offers both actions once, including pending, failed and sta
 test('Profile keeps both labeled actions in the identity card and stacks them when large type needs the space', () => {
   const ui = setup();
   const text = ui.render();
-  assert.match(text, /Taylor.*taylor@example\.test.*Switch account.*Sign out.*Preferences.*Sharing and alerts/);
+  assert.match(text, /Taylor.*taylor@example\.test.*Switch account.*Sign out.*Preferences.*Plan, sharing and alerts/);
   assert.match(ui.screen.identityCard.className, /bg-mint-50.*dark:bg-mint-900/);
   assert.deepEqual(ui.screen.sessionActions.children.filter(isValidElement).map(({ props }) => props.accessibilityLabel),
     ['Switch account', 'Sign out']);

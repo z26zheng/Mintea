@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import test from 'node:test';
+import { createClient } from '@supabase/supabase-js';
 
 const coreSource = new URL('../packages/core/src/', import.meta.url).href;
 const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
@@ -8,7 +9,7 @@ const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
   return nextResolve(coreImport ? `${specifier}.ts` : specifier, context);
 } });
 const { fetchCategories, fetchCategoryGroups, fetchTransactionMerchantOptions } = await import('../packages/core/src/db/categories.ts');
-const { fetchTagsWithUsage } = await import('../packages/core/src/db/tags.ts');
+const { createTag, fetchTagsWithUsage } = await import('../packages/core/src/db/tags.ts');
 const { fetchSavedReports } = await import('../packages/core/src/db/savedReports.ts');
 const { fetchFamilyReports } = await import('../packages/core/src/db/familyReports.ts');
 const { fetchTransactionRules } = await import('../packages/core/src/db/transactionRules.ts');
@@ -55,6 +56,33 @@ test('reference catalogs continue after short pages and include rows beyond 1,00
   assert.equal(tags.length, COUNT);
   assert.equal(tags[0].id, catalog.at(-1).id);
   assert.equal(tags[0].transactionCount, 5);
+});
+
+test('a new tag passes its deadline through the Supabase insert and returns the selected row', async () => {
+  const controller = new AbortController();
+  const row = { id: 'tag-id', household_id: 'fictional-home', name: 'Books', color: 'teal' };
+  const calls = [];
+  const client = createClient('https://local.example.test', 'synthetic-key', {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    global: { fetch: async (url, opts) => {
+      calls.push({ route: new URL(url).pathname, method: opts.method, body: JSON.parse(opts.body), signal: opts.signal });
+      return Response.json(row);
+    } },
+  });
+  for (const signal of [controller.signal, undefined]) {
+    const created = await createTag(client, { householdId: row.household_id, name: row.name }, signal);
+    assert.deepEqual(created, row);
+    const request = calls.at(-1);
+    assert.equal(request.route, '/rest/v1/tags');
+    assert.equal(request.method, 'POST');
+    assert.deepEqual(request.body, { household_id: row.household_id, name: row.name });
+    if (signal) {
+      assert.ok(request.signal);
+      controller.abort();
+      assert.equal(request.signal.aborted, true);
+    }
+  }
+  assert.equal(calls.length, 2);
 });
 
 test('a tag usage mismatch does not display an unknown count as zero', async () => {

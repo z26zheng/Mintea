@@ -17,6 +17,7 @@ import { formatExactMoney } from '../packages/core/src/domain/money.ts';
 import { formatFullDate, isValidIsoDate } from '../packages/core/src/domain/dates.ts';
 import * as manualAccounts from '../packages/core/src/domain/manualAccounts.ts';
 import { eligibleManualRuleAccount } from '../packages/core/src/domain/manualAccountRule.ts';
+import * as tags from '../packages/core/src/domain/tags.ts';
 
 function load(name, modules, browser, extra = '', timers = { setTimeout, clearTimeout }) {
   const source = readFileSync(new URL(`../apps/mintea/${name}`, import.meta.url), 'utf8');
@@ -244,8 +245,56 @@ function draftScreen(os, { link = null, width = 390, fontScale = 1, locale, cate
     queue.forEach((effect) => effect());
     return get;
   }
+
+  let pickerComponent;
+  let tagRequest;
+  function renderTagPicker(writeTag) {
+    const tagPicker = render()('TagPicker');
+    pickerComponent ??= load('components/TagPicker.tsx', {
+      ...common,
+      react: { ...react, useMemo: (callback) => callback() },
+      'react-native': { ...rn, ActivityIndicator: 'ActivityIndicator', TextInput: 'TextInput' },
+      '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Icon' },
+      '@mintea/core': { ...tags, profileQuery: () => ({ key: 'profile' }), tagsQuery: () => ({ key: 'tags' }), createTag: writeTag },
+      '@tanstack/react-query': {
+        useQuery: ({ key }) => key === 'profile' ? profile : { isSuccess: true, data: [] },
+        useQueryClient: () => cache,
+        useMutation: (options) => ({
+          isPending: tagRequest !== undefined,
+          mutate(input) {
+            tagRequest = options.mutationFn(input).then((tag) => {
+              options.onSuccess(tag, input);
+              options.onSettled(tag, null, input);
+            }, (error) => {
+              options.onError(error, input);
+              options.onSettled(undefined, error, input);
+            }).finally(() => { tagRequest = undefined; });
+          },
+        }),
+      },
+      '../lib/auth': { useAuth: () => {
+        const reader = sessionScope;
+        return { client: {}, queryViewer: 'reader', sessionScope, isCurrentSession: () => reader === sessionScope };
+      } },
+      '../lib/requestDeadline': load('lib/requestDeadline.ts', {}, browser, '', timers),
+      '../lib/theme': { useTheme: () => ({ colors: {} }) },
+      './PickerModal': { PickerModal: 'PickerModal', usePickerReturnFocus: () => () => {} },
+    }, browser).TagPicker;
+    queue = [];
+    const tree = pickerComponent(tagPicker);
+    queue.forEach((effect) => effect());
+    const items = [];
+    function walk(element) {
+      if (Array.isArray(element)) return element.forEach(walk);
+      if (!element?.props) return;
+      items.push(element);
+      walk(element.props.children);
+    }
+    walk(tree);
+    return (type, predicate = () => true) => items.find((item) => item.type === type && predicate(item.props))?.props;
+  }
   return {
-    render, commands, requests, catalog, profile, categories, modalOpeners, handoff, persisted, cleared, captured,
+    render, renderTagPicker, waitForTag: () => tagRequest, commands, requests, catalog, profile, categories, modalOpeners, handoff, persisted, cleared, captured,
     expectAccountSetupOutcome() {
       const setup = { token: accountSetupReturn, accountId: link,
         scope: { viewerId: 'reader', householdId: profile.data.household_id, revision: accessRevision, sessionScope } };
@@ -2132,6 +2181,78 @@ function fillRecording(screen) {
   get('Field', 'Description').onChangeText('Coffee');
   return screen.render();
 }
+
+test('a slow new tag locks the picker and is attached before recording on web and Android', async () => {
+  for (const os of ['web', 'android']) {
+    const screen = draftScreen(os, { link: 'checking' });
+    let finishTag;
+    const writes = [];
+    const writeTag = (_client, input) => {
+      writes.push(input);
+      return new Promise((resolve) => { finishTag = resolve; });
+    };
+    fillRecording(screen)('Pressable', 'Add tags or memo').onPress();
+    screen.render()('PickerField', 'Tags (optional)').onPress();
+    screen.renderTagPicker(writeTag)('TextInput').onChangeText('Trip');
+    let picker = screen.renderTagPicker(writeTag);
+    const create = picker('Pressable', ({ accessibilityLabel }) => accessibilityLabel === 'Create tag Trip');
+    create.onPress();
+    create.onPress();
+    assert.deepEqual(writes, [{ householdId: 'household', name: 'Trip' }]);
+
+    picker = screen.renderTagPicker(writeTag);
+    const done = picker('Pressable', ({ children }) => children?.props?.children === 'Done');
+    assert.equal(done.disabled, true);
+    assert.ok(picker('Text', ({ children, role }) => children === 'Saving tag…' && role === 'status'));
+    done.onPress();
+    picker('PickerModal').onRequestClose();
+    screen.render()('Header').onSave();
+    assert.deepEqual(screen.requests, []);
+
+    finishTag({ id: 'trip', household_id: 'household', name: 'Trip' });
+    await screen.waitForTag();
+    assert.deepEqual(screen.render()('TagPicker').selected, ['trip']);
+    picker = screen.renderTagPicker(writeTag);
+    picker('Pressable', ({ children }) => children?.props?.children === 'Done').onPress();
+    screen.render()('Header').onSave();
+    assert.equal(screen.requests.length, 1);
+    assert.deepEqual(screen.requests[0].input.tagIds, ['trip']);
+  }
+});
+
+test('a late tag response cannot update the draft after its picker visit ends', async () => {
+  const screen = draftScreen('web', { link: 'checking' });
+  let finishTag;
+  const writeTag = () => new Promise((resolve) => { finishTag = resolve; });
+  fillRecording(screen)('Pressable', 'Add tags or memo').onPress();
+  screen.render()('PickerField', 'Tags (optional)').onPress();
+  screen.renderTagPicker(writeTag)('TextInput').onChangeText('Before leaving');
+  screen.renderTagPicker(writeTag)('Pressable', ({ accessibilityLabel }) => accessibilityLabel === 'Create tag Before leaving').onPress();
+
+  screen.focus(false);
+  assert.equal(screen.renderTagPicker(writeTag)('PickerModal').visible, false);
+  screen.focus(true);
+  screen.renderTagPicker(writeTag);
+  finishTag({ id: 'old-tag', household_id: 'household', name: 'Before leaving' });
+  await screen.waitForTag();
+  assert.deepEqual(screen.render()('TagPicker').selected, []);
+});
+
+test('an unconfirmed tag releases the activity form and asks the user to check before retrying', async () => {
+  const screen = draftScreen('web', { link: 'checking' });
+  const writeTag = () => new Promise(() => {});
+  fillRecording(screen)('Pressable', 'Add tags or memo').onPress();
+  screen.render()('PickerField', 'Tags (optional)').onPress();
+  screen.renderTagPicker(writeTag)('TextInput').onChangeText('Trip');
+  screen.renderTagPicker(writeTag)('Pressable', ({ accessibilityLabel }) => accessibilityLabel === 'Create tag Trip').onPress();
+  screen.expireTimers();
+  await screen.waitForTag();
+  const released = screen.renderTagPicker(writeTag);
+  assert.match(released('Text', ({ role }) => role === 'alert').children, /Search for it before trying again/);
+  assert.equal(released('Pressable', ({ children }) => children?.props?.children === 'Done').disabled, false);
+  assert.deepEqual(screen.render()('TagPicker').selected, []);
+  assert.deepEqual(screen.requests, []);
+});
 
 test('Android focus scrolling uses a viewport above system navigation for the inputs and receipt action', () => {
   for (const bottomInset of [48, 24, 0]) {

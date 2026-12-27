@@ -121,9 +121,13 @@ test. Automatic bank linking must stay optional.
 
 The [mobile setup check](../IOS_ANDROID_PLAN.md#starting-without-a-bank-connection)
 covered fictional households on both platforms. In the current candidate,
-search Help or the workspace for “What’s included for free?”, “no bank
-connection” or “manual rules”. Check that each answer offers a next step
-without payment. The public FAQ explains the supported file formats and
+open **Settings → Profile → Mintea Free** or search Settings, Help or the
+workspace for “What’s included for free?”. Confirm the answer explains
+Family sharing, the absence of renewal charges and separate third-party
+subscriptions. Check “no bank connection”, “split a purchase” and “manual
+rules” in Help. After a statement import, try the optional [calendar
+check-ins](P8-connectivity.md). A household can plan six monthly updates
+without a paid feed. Check that the file excludes account details. The public FAQ explains the supported file formats and
 distinguishes SimpleFIN Bridge's separate subscription.
 
 ## Where money goes
