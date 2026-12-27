@@ -32,6 +32,7 @@ function bankAction(file, component, platform = 'web', support = {}) {
   let reply;
   let accountReply;
   let focused = true;
+  let accountAccess = null;
   const navigation = { isFocused: () => focused, addListener: () => () => {} };
   let sessionScope = {};
   let exchangeReview = null;
@@ -94,7 +95,7 @@ function bankAction(file, component, platform = 'web', support = {}) {
       },
     },
     '@mintea/core': {
-      queryKeys: { accounts: ['accounts'], plaidItems: ['plaid-items'] },
+      queryKeys: { accounts: ['accounts'], plaidItems: ['plaid-items'], profile: ['profile'] },
       profileQuery: () => ({ queryKey: ['profile'] }),
       assessConnection,
       fetchPlaidItems: (_client, signal, options) => { requests.push(options); signals.push(signal); return Promise.resolve([]); },
@@ -115,7 +116,7 @@ function bankAction(file, component, platform = 'web', support = {}) {
       return { client, sessionScope, session: { user: { id: 'reader' } }, isCurrentSession: () => scope === sessionScope };
     } },
     '../../lib/accountDisambiguation': { accountTypeLabels },
-    '../../lib/accountAccessBoundary': { useAccountAccess: () => null },
+    '../../lib/accountAccessBoundary': { useAccountAccess: () => accountAccess },
     '../../lib/deviceLock': { useDeviceLock: () => null },
     '../../lib/requestDeadline': deadlines,
     '../../lib/usePlaidConnect': { plaidExchangeReviewBusy: (review) => review?.phase === 'exchanging' || review?.phase === 'recovering',
@@ -137,6 +138,7 @@ function bankAction(file, component, platform = 'web', support = {}) {
     './SettingsLinks': { SettingsDisclosure: 'SettingsDisclosure', SettingsHeading: 'SettingsHeading' },
     './bankReviewState': { bankReviewStatus },
     './DisconnectBank': { DisconnectBank: 'DisconnectBank' },
+    './ConnectBankBalance': { ConnectBankBalance: 'ConnectBankBalance' },
     './settingsDrafts': { sameSettingsConnection },
     './settingsMutations': mutations,
     './settingsCatalog': { settingsTopics: { connect: { label: 'Connect a bank' } } },
@@ -163,7 +165,8 @@ function bankAction(file, component, platform = 'web', support = {}) {
     if (tree?.type === failure.SimplefinBankOption || tree?.type === failure.BankCoverageRequest) {
       return find(tree.type(tree.props), type, label);
     }
-    if (tree?.type === type && (!label || tree.props.label === label || tree.props.accessibilityLabel === label ||
+    const sameType = tree?.type === type || (type === 'Bank' && tree?.type?.name === 'Bank');
+    if (sameType && (!label || tree.props.label === label || tree.props.accessibilityLabel === label ||
       tree.props.children === label || (label instanceof RegExp && label.test([tree.props.children].flat().join(''))))) return tree.props;
     for (const child of [tree?.props?.children ?? []].flat(Infinity)) {
       const found = find(child, type, label);
@@ -178,6 +181,7 @@ function bankAction(file, component, platform = 'web', support = {}) {
     setStatusReply(value) { statusReply = value; },
     setCheckAvailability(value) { checkAvailability = value; },
     setRetryConfirmation(value) { retryConfirmation = value; },
+    setAccountAccess(value) { accountAccess = value; },
     setFocused(value) { focused = value; },
     changeSession() { sessionScope = {}; exchangeReview = null; enrollmentPaused = false; exchangeStore = makeExchangeStore(); },
     find: (props, ...args) => { cursor = 0; return find(loaded[component](props), ...args); } };
@@ -209,6 +213,67 @@ test('a pending bank phone save allows local exit and can only clear its submitt
 });
 
 const item = { id: 'bank-item', owner_user_id: 'reader', household_id: 'household', status: 'good' };
+
+test('the balance request targets only the expanded, freshly verified Production login owned by the reader', async (t) => {
+  const production = { ...item, plaid_environment: 'production', institution_name: 'Example Bank', error_code: null };
+  const variants = [
+    ['owner', production],
+    ['other reader', { ...production, owner_user_id: 'other' }],
+    ['Sandbox', { ...production, plaid_environment: 'sandbox' }],
+    ['legacy environment', { ...production, plaid_environment: undefined }],
+    ['unsupported balance', { ...production, status: 'error', error_code: 'BALANCE_REFRESH_UNSUPPORTED' }],
+    ['expired consent', { ...production, consent_expires_at: '2000-01-01T00:00:00Z' }],
+    ['ambiguous bank', { ...production, institution_name: null }],
+  ];
+  for (const platform of ['web', 'ios', 'android']) {
+    for (const [kind, connection] of variants) {
+      const bank = bankAction('BankSettings', 'BankSettings', platform);
+      t.after(() => bank.queryClient.clear());
+      const snapshot = { status: 'ready', revision: 1, cache: bank.queryClient };
+      bank.setAccountAccess({ ...snapshot, managed: true,
+        monitor: { getSnapshot: () => snapshot, lastVerifiedHousehold: () => 'household' } });
+      const fresh = { isSuccess: true, isFetchedAfterMount: true, isPaused: false, isFetching: false };
+      bank.reads.set('profile', { ...fresh, data: bank.queryClient.setQueryData(['profile'], { id: 'reader', household_id: 'household' }) });
+      const itemKey = ['plaid-items', 'settings', 'reader'];
+      bank.reads.set('plaid-items', { ...fresh, data: bank.queryClient.setQueryData(itemKey, [connection]) });
+      bank.reads.set('plaid-disconnect-progress', { ...fresh, data: bank.queryClient.setQueryData(['plaid-disconnect-progress', 'reader'], []) });
+      const props = { topic: null, onTopic() {}, phoneDrafts: {} };
+      const collapsed = bank.find(props, 'Bank');
+      assert.equal(collapsed.canCheckCurrentBalance(), false);
+      collapsed.onToggle();
+      const expanded = bank.find(props, 'Bank');
+      assert.equal(expanded.canCheckCurrentBalance(), kind === 'owner', `${platform}: ${kind}`);
+      if (kind === 'owner') {
+        bank.setFocused(false);
+        assert.equal(expanded.canCheckCurrentBalance(), false);
+        bank.setFocused(true);
+        assert.equal(expanded.canCheckCurrentBalance(), true);
+        snapshot.status = 'checking';
+        assert.equal(expanded.canCheckCurrentBalance(), false);
+        snapshot.status = 'ready';
+        assert.equal(expanded.canCheckCurrentBalance(), true);
+        await bank.queryClient.invalidateQueries({ queryKey: itemKey, refetchType: 'none' });
+        assert.equal(expanded.canCheckCurrentBalance(), false);
+      }
+    }
+  }
+});
+
+test('the selected-bank balance control passes one owned Item and drops its old authorization on sign-in change', (t) => {
+  const bank = bankAction('BankSettings', 'Bank');
+  t.after(() => bank.queryClient.clear());
+  const props = { item: { ...item, institution_name: 'Example Bank' }, label: 'Example Bank',
+    expanded: true, verifiedStatus: true, canCheckCurrentBalance: () => true };
+  const control = bank.find(props, 'ConnectBankBalance');
+  assert.deepEqual(control.target, { itemId: item.id, ownerId: item.owner_user_id, householdId: item.household_id });
+  assert.equal(control.mayAct(), true);
+  bank.changeSession();
+  bank.find(props, 'ConnectBankBalance');
+  assert.equal(control.mayAct(), false);
+  assert.equal(bank.find({ ...props, expanded: false }, 'ConnectBankBalance'), undefined);
+  assert.equal(bank.find({ ...props, pendingMode: 'keep' }, 'ConnectBankBalance'), undefined);
+  assert.equal(bank.find({ ...props, item: { ...props.item, owner_user_id: 'other-reader' } }, 'ConnectBankBalance'), undefined);
+});
 
 test('bank settings reads the saved environments in a separate viewer cache under the connections prefix', async (t) => {
   const bank = bankAction('BankSettings', 'BankSettings');

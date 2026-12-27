@@ -2,6 +2,7 @@ import { Fragment, useId, useLayoutEffect, useRef, useState, type Ref } from 're
 import { Platform, Pressable, Text, View } from 'react-native';
 import { useIsFocused, useNavigation, type Href } from 'expo-router';
 import { DisconnectBank } from './DisconnectBank';
+import { ConnectBankBalance } from './ConnectBankBalance';
 import { PlaidActivityReviews } from './PlaidActivityReviews';
 import { bankConnectionSnapshot, SavedBankAuthorization, type CheckedSavedAuthorization } from './SavedBankAuthorization';
 import { onlineManager, useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -108,7 +109,7 @@ function LinkedBankAccounts({ item, fallback }: { item: BankConnection; fallback
 }
 
 function Bank({ item, label, timeZone, onDisconnected, expanded, onToggle, busy, pendingMode, phoneDraft, onPhoneDraft, targetRef,
-  refreshing, verifiedStatus, refreshStatus, onImport, showOwnerDetails, linkedAccountsFallback }: {
+  refreshing, verifiedStatus, refreshStatus, onImport, showOwnerDetails, linkedAccountsFallback, canCheckCurrentBalance }: {
   expanded: boolean;
   onToggle: () => void;
   busy: boolean;
@@ -126,6 +127,7 @@ function Bank({ item, label, timeZone, onDisconnected, expanded, onToggle, busy,
   onImport?: (opener: unknown) => void;
   showOwnerDetails?: boolean;
   linkedAccountsFallback?: () => Text | null;
+  canCheckCurrentBalance?: () => boolean;
 }) {
   const { client, session, sessionScope } = useAuth();
   const queries = useQueryClient();
@@ -263,6 +265,11 @@ function Bank({ item, label, timeZone, onDisconnected, expanded, onToggle, busy,
         </Text> : null}
       </View>
       {expanded && owner && showOwnerDetails ? <LinkedBankAccounts item={item} fallback={linkedAccountsFallback} /> : null}
+      {expanded && owner && !action && !pendingMode && !needsCheck && canCheckCurrentBalance?.() ? (
+        <ConnectBankBalance target={{ itemId: item.id, ownerId: item.owner_user_id, householdId: item.household_id }} label={label} sessionScope={sessionScope}
+          mayAct={() => reviewedScope.current?.session === sessionScope && reviewedScope.current.itemId === item.id &&
+            !queries.getQueryData(uncertaintyKey) && canCheckCurrentBalance()} />
+      ) : null}
       {!owner ? <Text className="text-sm text-ink-500 dark:text-ink-400">Managed by the family member who connected this bank.</Text>
         : needsCheck ? <View className="gap-2">
           <ErrorNotice message={checkError ?? unconfirmedDisconnect} />
@@ -361,6 +368,7 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
   const { client, session, isCurrentSession } = useAuth();
   const focused = useIsFocused();
   const navigation = useNavigation();
+  const queries = useQueryClient();
   const { review: exchangeReview, enrollmentPaused, store: exchange, checkStatus: checkExchangeStatus, checkAvailability } = usePlaidExchangeReview();
   const access = useAccountAccess();
   const device = useDeviceLock();
@@ -379,17 +387,19 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
   const importButton = useRef<View>(null);
   const simplefinButton = useRef<View>(null);
   const openModal = useRouteModal();
+  const itemsKey = [...queryKeys.plaidItems, 'settings', session?.user.id] as const;
+  const disconnectProgressKey = ['plaid-disconnect-progress', session?.user.id] as const;
   const items = useQuery({
     refetchOnMount: 'always',
     // Keep the owner-only projection separate from the basic connection list.
-    queryKey: [...queryKeys.plaidItems, 'settings', session?.user.id],
+    queryKey: itemsKey,
     queryFn: ({ signal }) => withQueryDeadline(signal, (current) =>
       fetchPlaidItems(client, current, { includeEnvironment: true }), 'Could not load bank connections.'),
     networkMode: 'always', retry: false, gcTime: 0,
   });
   const { refetch: refetchItems } = items;
   const progress = useQuery({
-    queryKey: ['plaid-disconnect-progress', session?.user.id],
+    queryKey: disconnectProgressKey,
     queryFn: ({ signal }) => withQueryDeadline(signal, (current) => fetchPlaidDisconnectProgress(client, current), 'Could not check bank disconnections.'),
     enabled: Boolean(session),
     refetchOnMount: 'always',
@@ -518,6 +528,26 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
 
   const showOwnerDetails = focused && settled && items.isFetchedAfterMount && !profile.isFetching &&
     !profile.isPlaceholderData && isCurrentSession();
+  function canCheckCurrentBalance(item: BankConnection) {
+    const monitor = access?.monitor;
+    const current = monitor?.getSnapshot();
+    const lock = device?.getSnapshot();
+    if (!showOwnerDetails || !verifiedStatus || progress.isFetching || busy || !householdId || !userId ||
+        !navigation.isFocused() || !isCurrentSession() || displayedBank !== item.id || topic === 'connect' ||
+        !access?.managed || current?.cache !== queries || current.status !== 'ready' || current.revision !== access.revision ||
+        monitor?.lastVerifiedHousehold() !== householdId ||
+        (Platform.OS === 'web' && typeof document !== 'undefined' && document.visibilityState !== 'visible') ||
+        (lock && (lock.appState !== 'active' || deviceLockCoversSession(lock, userId)))) return false;
+    if (item.owner_user_id !== userId || item.household_id !== householdId || item.plaid_environment !== 'production' ||
+        item.status !== 'good' || item.error_code !== null || !item.institution_name?.trim() || pendingModes.has(item.id) ||
+        (item.consent_expires_at && !(Date.parse(item.consent_expires_at) > Date.now()))) return false;
+    function stillVerified(key: readonly unknown[], data: unknown) {
+      const read = queries.getQueryState(key);
+      return read?.status === 'success' && read.fetchStatus === 'idle' && !read.isInvalidated && read.data === data;
+    }
+    return stillVerified(queryKeys.profile, profile.data) && stillVerified(itemsKey, items.data) &&
+      stillVerified(disconnectProgressKey, progress.data);
+  }
   const canSync = verifiedStatus && !!visibleItems?.some((item) => item.owner_user_id === userId && !pendingModes.has(item.id));
   const listUnavailable = items.isError || items.isPaused;
   const verifiedHousehold = householdId && !profile.isPaused && !profile.isPlaceholderData;
@@ -591,6 +621,7 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
                   linkedAccountsFallback={() => connectionsHeading.current}
                   refreshing={items.isFetching || progress.isFetching}
                   verifiedStatus={verifiedStatus}
+                  canCheckCurrentBalance={() => canCheckCurrentBalance(item)}
                   refreshStatus={refreshStatus}
                   onImport={canImport && !listUnavailable && !exchangeReview && !checkingExchange ? importFromBank : undefined}
                   targetRef={topic === 'connections' && bankTarget === item.id ? targetRef : undefined}
