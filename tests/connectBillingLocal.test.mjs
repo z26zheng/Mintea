@@ -242,6 +242,12 @@ for (const store of stores) test(`${store.label} Connect billing scopes and veri
       assert.deepEqual(rc.calls, ['subscriptions', 'subscriptions', 'subscriptions', 'transactions']);
       const paid = await send(owner, { action: 'status' });
       assert.equal(paid.status, 'active');
+      // Opening the same household on several devices must survive NOWAIT
+      // profile contention without refreshing a provider or starting a sale.
+      const providerCount = rc.calls.length;
+      const simultaneous = await Promise.all(Array.from({ length: 3 }, () => send(owner, { action: 'status' })));
+      for (const result of simultaneous) assert.deepEqual(result, paid);
+      assert.equal(rc.calls.length, providerCount);
       assert.equal(paid.available, false);
       assert.equal(paid.isBillingOwner, true);
       assert.equal(paid.source, source);
@@ -251,6 +257,15 @@ for (const store of stores) test(`${store.label} Connect billing scopes and veri
       assert.equal(paid.balanceStatus, 'available');
       assert.equal((await bank()).availability, 'available');
       assert.deepEqual(await send(owner, { action: 'manage' }), { source });
+      await rehearsal({ ...configuration, MINTEA_RC_READ_KEY: '' }, async ({ send: paused }) => {
+        const status = await paused(owner, { action: 'status' });
+        assert.equal(status.canManage, true);
+        assert.equal(status.canRestore, false);
+        assert.deepEqual(await paused(owner, { action: 'manage' }), { source });
+        await paused(member, { action: 'manage' }, 409);
+        await paused(owner, { action: 'manage', source: source === 'apple' ? 'google' : 'apple' }, 409);
+        await paused(owner, { action: 'confirm' }, 409);
+      });
       const restore = await send(owner, { action: 'restore' });
       assert.equal(restore.subject, grant.subject);
       assert.ok(restore.restoreId);

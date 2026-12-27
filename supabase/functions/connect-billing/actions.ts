@@ -89,8 +89,7 @@ export async function billingAction(req: Request, service: Service): Promise<Res
     const account = providerReady && (eligible || (same && !open) ||
       (native && !waiting && !plan.coverage_ends_at)) ? await owner() : null;
     const canRestore = native && Boolean(account) && (!plan.coverage_ends_at || same);
-    const canManage = Boolean(!waiting && plan.provider_open && same && account &&
-      (native || account.source_reference));
+    const canManage = Boolean(!waiting && plan.provider_open && same && (native || account?.source_reference));
     const available = Boolean(eligible && account && (native || (stripe && await verifiedDisplayPrice(stripe))));
     const quota = plan.coverage_ends_at ? await db.one<Quota>('read_connect_balance_quota', scope) : null;
     // Never disclose a payment customer, checkout ID, bank, payer identity
@@ -113,6 +112,12 @@ export async function billingAction(req: Request, service: Service): Promise<Res
 
   const plan = await read();
   if (action === 'status') return display(plan);
+  // Opening the native subscriptions screen needs no RevenueCat request.
+  // Keep cancellation reachable during a verifier outage or a sales pause.
+  if (action === 'manage' && source !== 'stripe') {
+    if (!plan.is_billing_owner || !plan.provider_open || pendingStatus(plan) || plan.purchase_source !== source) throw conflict();
+    return privateReply({ source });
+  }
   if (!providerReady) throw conflict();
   if (!await db.check('reserve_connect_billing_request', { ...scope, p_action: action })) {
     throw new HttpError(429, 'Wait a moment, then check the plan status.');
@@ -157,8 +162,7 @@ export async function billingAction(req: Request, service: Service): Promise<Res
   const subject = account.billing_subject;
   if (action === 'manage') {
     if (!plan.is_billing_owner || !plan.provider_open || pendingStatus(plan) || plan.purchase_source !== source) throw conflict();
-    if (source !== 'stripe') return privateReply({ source });
-    if (!stripe || !account.source_reference) throw conflict();
+    if (source !== 'stripe' || !stripe || !account.source_reference) throw conflict();
     const url = await stripe.manage({ subject, subscriptionId: account.source_reference });
     const live = await owner();
     if (live?.billing_subject !== subject || live.source_reference !== account.source_reference) throw conflict();

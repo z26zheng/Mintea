@@ -224,10 +224,12 @@ export async function restoreStorePlan(subject: string, current: StoreCurrent): 
 
 export async function manageStorePlan(current: StoreCurrent): Promise<void> {
   if (!current()) return;
-  const config = storeConfig();
-  if (!config) return;
+  // A payer can always open their store's subscription manager even if
+  // new SDK operations have been disabled for this build.
+  const source = storeSource();
+  if (!source || !process.env.EXPO_PUBLIC_SUPABASE_URL || !process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY) return;
   try {
-    await Linking.openURL(managementUrl[config.source]);
+    await Linking.openURL(managementUrl[source]);
   } catch {
     throw new Error('Could not open your store subscriptions.');
   }

@@ -139,8 +139,12 @@ test('native installs are lazy and Expo Go, demo, absent bridge, and invalid key
     assert.equal(await api.verifyStoreOffer(subject, current), false);
     await assert.rejects(api.buyStorePlan(subject, 'monthly', current), /unavailable/);
     await assert.rejects(api.restoreStorePlan(subject, current), /unavailable/);
-    await api.manageStorePlan(current);
     assert.deepEqual(api.calls, []);
+    await api.manageStorePlan(current);
+    if (!api.storeSource() || options.env?.EXPO_PUBLIC_SUPABASE_URL === '') assert.deepEqual(api.calls, []);
+    else assert.deepEqual(api.calls, [['open', api.storeSource() === 'apple'
+      ? 'https://apps.apple.com/account/subscriptions'
+      : 'https://play.google.com/store/account/subscriptions?sku=mintea_connect&package=com.mintea.app']]);
   }
   const inactive = fixture();
   for (const value of ['invalid', subject + '\n', '$RCAnonymousID:fixture']) {
