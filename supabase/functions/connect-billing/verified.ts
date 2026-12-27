@@ -22,6 +22,8 @@ export type VerifiedEvent = {
   /** Explicit evidence the provider cannot renew this subscription. */
   providerClosed?: boolean;
   stripeTerm?: StripePaymentTerm;
+  /** Present only after the exact native store transaction and base price were verified. */
+  storePeriodStart?: string;
 };
 
 export type Env = (name: string) => string | undefined;
@@ -45,5 +47,6 @@ export function evidenceArguments(event: VerifiedEvent, restoreId: string | null
     p_cadence: event.cadence, p_status: event.status, p_purchased_at: event.purchasedAt, p_verified_at: event.verifiedAt,
     p_paid_through: event.paidThrough, p_grace_through: event.graceThrough, p_provider_closed: event.providerClosed === true,
     ...(event.stripeTerm ? { p_stripe_term: event.stripeTerm } : {}),
+    ...(event.storePeriodStart ? { p_store_period_start: event.storePeriodStart } : {}),
   };
 }

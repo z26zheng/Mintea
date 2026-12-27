@@ -40,6 +40,15 @@ const fixtureSql = `
   end;
   $$;
 
+  create function public.qa_connect_store_delay(p_household_id uuid)
+  returns void language sql security definer set search_path = '' as $$
+    update mintea_billing.checkouts set created_at = created_at - interval '2 days',
+      expires_at = expires_at - interval '2 days'
+      where household_id = p_household_id and source in ('apple','google') and resolved_at is null;
+  $$;
+  revoke all on function public.qa_connect_store_delay(uuid) from public, anon, authenticated;
+  grant execute on function public.qa_connect_store_delay(uuid) to service_role;
+
   create function public.qa_connect_billing_pause(p_household_id uuid)
   returns void language sql security definer set search_path = '' as $$
     update mintea_billing.policy set checkout_enabled = false where household_id = p_household_id;
@@ -239,6 +248,10 @@ for (const store of stores) test(`${store.label} Connect billing scopes and veri
       assert.equal((await bank()).availability, 'unavailable');
       assert.equal((await send(owner, { action: 'status' })).status, 'checkout_pending');
 
+      // Ask to Buy and delayed Play approvals may settle after the app
+      // has closed. The original checkout remains the only authorization.
+      data(await service.rpc('qa_connect_store_delay', { p_household_id: householdId }));
+      assert.equal((await send(owner, { action: 'status' })).canResume, false);
       rc.set(active);
       assert.deepEqual(await webhook(storeNotice(grant.subject, purchasedAt, endsAt)), { received: true });
       assert.deepEqual(rc.calls, ['subscriptions', 'subscriptions', 'subscriptions', 'transactions']);

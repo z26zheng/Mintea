@@ -112,6 +112,7 @@ export function storeVerifier(get: Env, transport: typeof fetch = fetch, now: ()
         // changes at renewal. The RevenueCat subscription ID is stable.
         lineage: subscription, eventId: 'rc:' + crypto.randomUUID(),
         purchasedAt: date(started), verifiedAt: date(verified),
+        ...(paidThrough === null ? {} : { storePeriodStart: date(period) }),
       });
       const refunded = notice?.refund && notice.transactionId === transactionId;
       if (row.gives_access === false) {

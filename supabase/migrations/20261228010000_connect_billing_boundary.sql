@@ -134,6 +134,8 @@ create table mintea_billing.subscriptions (
   provider_closed boolean not null default false,
   -- Store the last verified Stripe period and a one-way charge fingerprint.
   stripe_payment_term jsonb check (source = 'stripe' or stripe_payment_term is null),
+  -- Retain the last fully verified native period across a lapse or a refund.
+  store_period_end timestamptz check (store_period_end is null or (source <> 'stripe' and isfinite(store_period_end))),
   check (not provider_closed or status in ('lapsed','refunded','revoked')),
   primary key (source, environment, lineage_digest)
 );
@@ -496,7 +498,7 @@ create function public.apply_verified_connect_event(
   p_source text, p_environment text, p_event_id text, p_lineage text, p_billing_subject uuid,
   p_checkout_id uuid, p_restore_id uuid, p_cadence text, p_status text, p_purchased_at timestamptz,
   p_verified_at timestamptz, p_paid_through timestamptz, p_grace_through timestamptz, p_provider_closed boolean,
-  p_stripe_term jsonb default null
+  p_stripe_term jsonb default null, p_store_period_start timestamptz default null
 ) returns boolean language plpgsql security definer set search_path = '' as $$
 declare
   subject mintea_billing.subjects%rowtype;
@@ -514,6 +516,7 @@ declare
   same_stripe_term boolean := false;
   later_stripe_term boolean := false;
   restores_paid_term boolean := false;
+  later_store_term boolean := false;
 begin
   if p_source is null or p_source not in ('stripe','apple','google')
     or p_environment is distinct from 'production'
@@ -529,6 +532,17 @@ begin
       or p_paid_through > p_verified_at + interval '2 years'))
     or (p_grace_through is not null and (not isfinite(p_grace_through) or p_paid_through is null
       or p_grace_through < p_paid_through or p_grace_through > p_paid_through + interval '90 days')) then return false; end if;
+
+  -- Only the server verifier can supply a positive store payment period.
+  -- Do not infer one from a pending notification, SDK result or restore.
+  if p_store_period_start is not null and (
+      p_source = 'stripe' or p_status not in ('active','cancelling','past_due')
+      or not isfinite(p_store_period_start) or p_store_period_start < p_purchased_at
+      or p_store_period_start > p_verified_at or p_paid_through is null
+      or extract(epoch from p_paid_through - p_store_period_start) not between
+        case when p_cadence = 'monthly' then 27 else 364 end * 86400 and
+        case when p_cadence = 'monthly' then 33 else 368 end * 86400
+    ) then return false; end if;
 
   if p_stripe_term is not null then
     if p_source <> 'stripe' or jsonb_typeof(p_stripe_term) is distinct from 'object'
@@ -552,7 +566,7 @@ begin
   event_key := sha256(convert_to(jsonb_build_array(p_source, p_environment, p_event_id)::text, 'UTF8'));
   snapshot := sha256(convert_to(jsonb_build_array(p_lineage, p_billing_subject, p_cadence, p_status, p_provider_closed,
     extract(epoch from p_purchased_at), extract(epoch from p_verified_at), extract(epoch from p_paid_through),
-    extract(epoch from p_grace_through), p_stripe_term)::text, 'UTF8'));
+    extract(epoch from p_grace_through), p_stripe_term, extract(epoch from p_store_period_start))::text, 'UTF8'));
   select * into subject from mintea_billing.subjects s where s.id = p_billing_subject;
   if not found or subject.household_id is null or subject.payer_id is null then return false; end if;
 
@@ -573,7 +587,7 @@ begin
     where s.source = p_source and s.environment = p_environment and s.lineage_digest = lineage for update;
   existing := found;
   if existing then
-    if subscription.subject_id <> subject.id or subscription.cadence <> p_cadence
+    if subscription.subject_id <> subject.id
       or (p_checkout_id is not null and subscription.checkout_id <> p_checkout_id) then return false; end if;
     if p_restore_id is not null and not exists (
       select 1 from mintea_billing.restores r where r.id = p_restore_id and r.subject_id = subject.id
@@ -582,6 +596,14 @@ begin
     select e.snapshot_digest into previous from mintea_billing.events e where e.event_digest = event_key;
     if found then return previous = snapshot; end if;
     if p_verified_at <= subscription.verified_at or (subscription.provider_closed and not p_provider_closed) then return false; end if;
+    -- A store may change cadence at renewal without a second in-app
+    -- checkout. It must be the same lineage and a new, non-overlapping
+    -- full-price paid period. A replay cannot shorten the verified period.
+    later_store_term := p_store_period_start is not null and subscription.store_period_end is not null
+      and p_store_period_start >= subscription.store_period_end;
+    if (subscription.cadence <> p_cadence and not later_store_term)
+      or (subscription.store_period_end is not null and p_status in ('active','cancelling','past_due')
+        and (p_store_period_start is null or p_paid_through < subscription.store_period_end)) then return false; end if;
     if stripe_term is not null and subscription.stripe_payment_term is not null then
       same_stripe_term := stripe_term = subscription.stripe_payment_term;
       later_stripe_term := (stripe_term->>'start')::bigint >= (subscription.stripe_payment_term->>'end')::bigint
@@ -593,23 +615,28 @@ begin
       -- independent later payment or Stripe winning the exact disputed
       -- charge can cover a subscription that still bills under this lineage.
       restores_paid_term := p_status <> 'pending' and p_paid_through is not null and
-        (later_stripe_term or (same_stripe_term and subscription.status = 'revoked' and
+        (later_store_term or later_stripe_term or (same_stripe_term and subscription.status = 'revoked' and
           (p_stripe_term->>'disputeWon')::boolean));
       if restores_paid_term is not true then return false; end if;
     end if;
     select * into strict checkout from mintea_billing.checkouts c where c.id = subscription.checkout_id;
   else
-    -- Initial grants require checkout proof. Native events bind to the
-    -- original purchase instant even when delivery is late. The checkout
-    -- records the owner authorization. The same membership can complete it
-    -- after a role change, and a matched pending lineage can finish later.
-    if p_restore_id is not null or member.membership_token is null or member.role not in ('owner','member')
+    -- The one-hour lease limits starting a purchase. Ask to Buy and Play
+    -- pending orders can complete later. Bind a fully verified native charge
+    -- only to the original, still-unresolved owner authorization. A restore
+    -- cannot replace it, change stores or claim another household's payment.
+    if member.membership_token is null or member.role not in ('owner','member')
       or (p_source = 'stripe' and p_checkout_id is null) then return false; end if;
+    if p_restore_id is not null and (p_store_period_start is null or not exists (
+      select 1 from mintea_billing.restores r where r.id = p_restore_id and r.subject_id = subject.id
+        and r.source = p_source and r.membership_token = member.membership_token and r.expires_at > clock_timestamp()
+    )) then return false; end if;
     select * into checkout from mintea_billing.checkouts c
       where c.subject_id = subject.id and c.household_id = subject.household_id
         and c.membership_token = member.membership_token and c.source = p_source and c.cadence = p_cadence
         and (p_checkout_id is null or c.id = p_checkout_id)
-        and date_trunc('second', c.created_at) <= p_purchased_at and p_purchased_at < c.expires_at
+        and date_trunc('second', c.created_at) <= p_purchased_at
+        and (p_purchased_at < c.expires_at or p_store_period_start is not null)
         and c.released_at is null and c.resolved_at is null;
     if not found then return false; end if;
   end if;
@@ -633,16 +660,18 @@ begin
     update mintea_billing.subscriptions s set status =
       case when subscription.status in ('refunded','revoked') and restores_paid_term is not true
           and (p_source <> 'stripe' or p_status <> 'refunded') then subscription.status else p_status end,
-      provider_closed = p_provider_closed, verified_at = p_verified_at,
+      provider_closed = p_provider_closed, verified_at = p_verified_at, cadence = p_cadence,
+      store_period_end = case when p_store_period_start is not null then p_paid_through else subscription.store_period_end end,
       stripe_payment_term = coalesce(stripe_term, subscription.stripe_payment_term),
       paid_through = p_paid_through, grace_through = p_grace_through
       where s.source = p_source and s.environment = p_environment and s.lineage_digest = lineage;
   else
     insert into mintea_billing.subscriptions
       (source, environment, lineage_digest, subject_id, checkout_id, source_reference, cadence, status, verified_at,
-        paid_through, grace_through, provider_closed, stripe_payment_term)
+        paid_through, grace_through, provider_closed, stripe_payment_term, store_period_end)
       values (p_source, p_environment, lineage, subject.id, checkout.id, case when p_source = 'stripe' then p_lineage end,
-        p_cadence, p_status, p_verified_at, p_paid_through, p_grace_through, p_provider_closed, stripe_term);
+        p_cadence, p_status, p_verified_at, p_paid_through, p_grace_through, p_provider_closed, stripe_term,
+        case when p_store_period_start is not null then p_paid_through end);
   end if;
   if p_status <> 'pending' then
     update mintea_billing.checkouts c set stripe_session = null, resolved_at = coalesce(c.resolved_at, clock_timestamp()) where c.id = checkout.id;
@@ -663,7 +692,7 @@ revoke all on function public.read_connect_billing(uuid,uuid,uuid,text),
   public.reserve_connect_billing_request(uuid,uuid,uuid,text,text),
   public.connect_sales_funded(uuid,uuid,uuid,text,text),
   public.begin_connect_restore(uuid,uuid,uuid,text,text),
-  public.apply_verified_connect_event(text,text,text,text,uuid,uuid,uuid,text,text,timestamptz,timestamptz,timestamptz,timestamptz,boolean,jsonb)
+  public.apply_verified_connect_event(text,text,text,text,uuid,uuid,uuid,text,text,timestamptz,timestamptz,timestamptz,timestamptz,boolean,jsonb,timestamptz)
   from public, anon, authenticated, service_role;
 grant execute on function public.read_connect_billing(uuid,uuid,uuid,text),
   public.begin_connect_checkout(uuid,uuid,uuid,text,text,text),
@@ -674,7 +703,7 @@ grant execute on function public.read_connect_billing(uuid,uuid,uuid,text),
   public.reserve_connect_billing_request(uuid,uuid,uuid,text,text),
   public.connect_sales_funded(uuid,uuid,uuid,text,text),
   public.begin_connect_restore(uuid,uuid,uuid,text,text),
-  public.apply_verified_connect_event(text,text,text,text,uuid,uuid,uuid,text,text,timestamptz,timestamptz,timestamptz,timestamptz,boolean,jsonb)
+  public.apply_verified_connect_event(text,text,text,text,uuid,uuid,uuid,text,text,timestamptz,timestamptz,timestamptz,timestamptz,boolean,jsonb,timestamptz)
   to service_role;
 
 do $release$

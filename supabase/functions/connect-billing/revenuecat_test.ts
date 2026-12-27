@@ -211,7 +211,7 @@ Deno.test('replayed and stale notices trigger independent live production reads 
     p_source: 'apple', p_environment: 'production', p_event_id: first.eventId,
     p_lineage: subscriptionId, p_billing_subject: subject, p_checkout_id: null, p_restore_id: 'fixture-restore',
     p_cadence: 'monthly', p_status: 'active', p_purchased_at: iso(start), p_verified_at: iso(checkedAt),
-    p_paid_through: iso(end), p_grace_through: null, p_provider_closed: false,
+    p_paid_through: iso(end), p_grace_through: null, p_provider_closed: false, p_store_period_start: iso(start),
   });
 
   worker.setSubscriptions(list([subscription('apple', 'monthly', { status: 'expired', gives_access: false })]), end + DAY);
@@ -376,6 +376,8 @@ Deno.test('renewal uses the stable RevenueCat subscription ID while verifying th
   assert.equal(second.lineage, first.lineage);
   assert.equal(second.purchasedAt, first.purchasedAt);
   assert.equal(second.paidThrough, iso(nextEnd));
+  assert.equal(second.storePeriodStart, iso(end));
+  assert.equal(first.storePeriodStart, iso(start));
   assert.notEqual(second.eventId, first.eventId);
   assert.deepEqual(renewed.calls, [customerRead, transactionRead]);
 });
