@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useIsFocused, useNavigation } from 'expo-router';
 import { AppState, Platform, Text, View } from 'react-native';
 import type { PlaidLinkAvailability } from '@mintea/core';
@@ -7,6 +7,7 @@ import { useAccountAccess } from '../lib/accountAccessBoundary';
 import { useAuth } from '../lib/auth';
 import { useDeviceLock } from '../lib/deviceLock';
 import { deviceLockCoversSession } from '../lib/deviceLockState';
+import type { PlaidExchangeStore } from '../lib/usePlaidConnect';
 import { Button } from './ui';
 
 type CheckAvailability = () => Promise<PlaidLinkAvailability>;
@@ -16,16 +17,20 @@ const otherOptions = 'You can still import statements, reconnect or disconnect. 
 const unknownAvailability: PlaidLinkAvailability = { availability: 'unknown', periodEndsAt: null };
 const availabilityLifetimeMs = 60_000;
 const maxTimerDelayMs = 2_147_483_647;
+const noSubscription = () => () => {};
+const initialPauseRevision = () => 0;
 const utcDateTime = new Intl.DateTimeFormat('en-US', {
   timeZone: 'UTC', year: 'numeric', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit',
 });
 const detail = 'min-w-0 text-sm leading-5 text-ink-600 dark:text-ink-300 web:[overflow-wrap:anywhere]';
 
-export function BankAvailability({ check, automatic = false, scope, disabled = false }: {
+export function BankAvailability({ check, automatic = false, scope, disabled = false, enrollment, reviewRequired = false }: {
   check?: CheckAvailability;
   automatic?: boolean;
   scope?: object;
   disabled?: boolean;
+  enrollment?: Pick<PlaidExchangeStore, 'subscribe' | 'getEnrollmentPauseRevision' | 'clearEnrollmentPause'>;
+  reviewRequired?: boolean;
 }) {
   const { queryViewer, sessionScope, isCurrentSession } = useAuth();
   const access = useAccountAccess();
@@ -35,9 +40,12 @@ export function BankAvailability({ check, automatic = false, scope, disabled = f
   const readLock = device?.getSnapshot;
   const monitor = access?.monitor;
   const revision = access?.revision;
+  const readPauseRevision = enrollment?.getEnrollmentPauseRevision ?? initialPauseRevision;
+  const pauseRevision = useSyncExternalStore(enrollment?.subscribe ?? noSubscription, readPauseRevision, initialPauseRevision);
   const ready = !!check && !disabled && focused && !!queryViewer && access?.status === 'ready' &&
     access.recoveryExit?.scope !== sessionScope && (!device || (device.appState === 'active' && !deviceLockCoversSession(device, queryViewer)));
-  const view = useMemo(() => ({}), [ready, queryViewer, sessionScope, monitor, revision, scope, device?.nativeResumeGeneration]);
+  const view = useMemo(() => ({}), [ready, queryViewer, sessionScope, monitor, revision, scope,
+    device?.nativeResumeGeneration, automatic, enrollment, pauseRevision]);
   const visible = useRef<object | null>(null);
   const pending = useRef<object | null>(null);
   const latest = useRef({ check, isCurrentSession, view });
@@ -53,7 +61,8 @@ export function BankAvailability({ check, automatic = false, scope, disabled = f
       const lock = readLock?.();
       const foreground = Platform.OS === 'web' ? typeof document !== 'undefined' && document.visibilityState === 'visible'
         : AppState.currentState === 'active';
-      return latest.current.view === view && visible.current === view && navigation.isFocused() && foreground && latest.current.isCurrentSession() &&
+      return latest.current.view === view && visible.current === view && readPauseRevision() === pauseRevision &&
+        navigation.isFocused() && foreground && latest.current.isCurrentSession() &&
         current?.status === 'ready' && current.revision === revision && current.recoveryExit?.scope !== sessionScope &&
         (!lock || (lock.appState === 'active' && !deviceLockCoversSession(lock, queryViewer)));
     };
@@ -69,8 +78,13 @@ export function BankAvailability({ check, automatic = false, scope, disabled = f
     }
     if (pending.current !== attempt) return;
     pending.current = null;
-    setState(isCurrent() ? { view, result, checkedAt: Date.now() } : null);
-  }, [monitor, navigation, queryViewer, readLock, revision, sessionScope, view]);
+    if (!isCurrent()) {
+      setState(null);
+      return;
+    }
+    if (!automatic && result.availability === 'available') enrollment?.clearEnrollmentPause(pauseRevision);
+    setState({ view, result, checkedAt: Date.now() });
+  }, [automatic, enrollment, monitor, navigation, pauseRevision, queryViewer, readLock, readPauseRevision, revision, sessionScope, view]);
 
   useLayoutEffect(() => {
     if (!ready) return;
@@ -113,7 +127,7 @@ export function BankAvailability({ check, automatic = false, scope, disabled = f
   const period = periodEnd > now
     ? `The current period ends ${utcDateTime.format(periodEnd)} UTC. Availability needs review after it ends.` : '';
   const status = expiresAt <= now ? '' : result?.availability === 'available'
-    ? 'Setup was available at this check. Mintea checks again when you start.'
+    ? `Setup was available at this check. ${reviewRequired ? 'Review the earlier connection before starting again.' : 'Mintea checks again when you start.'}`
     : result?.availability === 'unavailable' ? `New bank setup was unavailable at this check. ${otherOptions}`
       : `Couldn’t verify bank availability. ${otherOptions}`;
   const message = automatic ? period : [status, period].filter(Boolean).join(' ');

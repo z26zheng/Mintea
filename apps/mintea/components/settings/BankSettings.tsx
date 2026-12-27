@@ -628,8 +628,8 @@ export function BankSettings({ topic, onTopic, targetRef, phoneDrafts, onPhoneDr
             disabled={busy || !settled || checkingExchange === exchange} onPress={() => void retryBankConfirmation()} /> : null}
           {!exchangeBusy ? <Button label="Check bank connections" variant="secondary"
             disabled={busy || items.isFetching || !householdId} loading={!!exchange && checkingExchange === exchange} onPress={() => void checkExchange()} /> : null}
-          {reviewingIssuance && checkAvailability ? <BankAvailability check={checkAvailability}
-            scope={exchangeReview} disabled={busy || !householdId} /> : null}
+          {!exchangeBusy && exchangeReview && checkAvailability ? <BankAvailability check={checkAvailability}
+            scope={exchangeReview} enrollment={exchange} reviewRequired disabled={busy || !householdId} /> : null}
           <SavedBankAuthorization check={checked?.saved ?? null}
             snapshot={!unavailable && items.isSuccess && !items.isPlaceholderData && visibleItems ? bankConnectionSnapshot(visibleItems) : undefined}
             ready={focused && topic === 'connections' && !busy && checkingExchange !== exchange && !!householdId}

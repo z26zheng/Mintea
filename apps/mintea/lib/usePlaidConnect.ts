@@ -132,6 +132,7 @@ function createExchangeReview() {
   let current: PlaidExchangeReview | null = null;
   let prior: PlaidExchangeReview | null = null;
   let enrollmentPaused = false;
+  let enrollmentPauseRevision = 0;
   // The credential stays private to the in-memory store. No status read
   // dispatches it. Each explicit retry must recheck the exact server receipt.
   let confirmation: PendingConfirmation | null = null;
@@ -139,10 +140,11 @@ function createExchangeReview() {
   let unsubscribeAccess: (() => void) | undefined;
   let revision = 0;
   const listeners = new Set<() => void>();
+  const notify = () => listeners.forEach((listener) => listener());
   function publish(next: PlaidExchangeReview | null) {
     current = next;
     revision++;
-    listeners.forEach((listener) => listener());
+    notify();
   }
   function clearConfirmation() {
     confirmation = null;
@@ -170,11 +172,22 @@ function createExchangeReview() {
   return {
     read: () => current,
     isEnrollmentPaused: () => enrollmentPaused,
+    getEnrollmentPauseRevision: () => enrollmentPauseRevision,
     pauseEnrollment() {
-      if (enrollmentPaused) return;
+      // A later denial retires earlier checks even if setup was already paused.
+      enrollmentPauseRevision++;
+      if (enrollmentPaused) {
+        notify();
+        return;
+      }
       enrollmentPaused = true;
       // Suppress new Links. The original token can still check its receipt.
       publish(current);
+    },
+    clearEnrollmentPause(checkedRevision: number) {
+      if (!enrollmentPaused || checkedRevision !== enrollmentPauseRevision) return;
+      enrollmentPaused = false;
+      notify();
     },
     getRevision: () => revision,
     requireIssuanceReview(expectedRevision: number | undefined) {

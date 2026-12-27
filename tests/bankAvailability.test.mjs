@@ -57,6 +57,7 @@ function view(platform = 'web') {
       useCallback: (callback, deps) => useMemo(() => callback, deps),
       useEffect,
       useLayoutEffect: useEffect,
+      useSyncExternalStore: (_subscribe, read) => read(),
     },
     'react/jsx-runtime': { jsx: node, jsxs: node, Fragment: 'Fragment' },
     'expo-router': { useIsFocused: () => focused, useNavigation: () => navigation },
@@ -139,6 +140,46 @@ test('the disconnect review automatically shows a verified full UTC date without
   assert.equal(ui.show(props).status, undefined);
 });
 
+test('only a current, explicit positive check can clear an enrollment pause', async (t) => {
+  const ui = view();
+  t.after(ui.dispose);
+  let revision = 1;
+  const cleared = [];
+  const enrollment = {
+    subscribe: () => () => {}, getEnrollmentPauseRevision: () => revision,
+    clearEnrollmentPause: (value) => cleared.push(value),
+  };
+  const positive = { availability: 'available', periodEndsAt: null };
+  const reply = Promise.withResolvers();
+  const results = [positive, { availability: 'unavailable', periodEndsAt: null }, undefined, reply.promise, positive];
+  const props = { enrollment, reviewRequired: true, async check() { return results.shift(); } };
+
+  ui.show({ ...props, automatic: true });
+  await flush();
+  assert.deepEqual(cleared, []);
+
+  for (const message of [/New bank setup was unavailable/, /Couldn’t verify/]) {
+    ui.show(props).button.onPress();
+    await flush();
+    assert.match(ui.show(props).status, message);
+    assert.deepEqual(cleared, []);
+  }
+
+  ui.show(props).button.onPress();
+  revision++;
+  reply.resolve(positive);
+  await flush();
+  assert.equal(ui.show(props).status, undefined);
+  assert.deepEqual(cleared, []);
+
+  ui.show(props).button.onPress();
+  await flush();
+  assert.deepEqual(cleared, [2]);
+  assert.match(ui.show(props).status, /Setup was available.*Review the earlier connection/);
+  revision++;
+  assert.equal(ui.show(props).status, undefined);
+});
+
 test('availability and the verified period expire separately without polling', async (t) => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: new Date('2027-10-03T14:05:06.000Z') });
   const ui = view();
@@ -164,7 +205,11 @@ test('availability replies are discarded after blur, access changes, reader chan
     const ui = view(retire === 'lock' ? 'ios' : 'web');
     t.after(ui.dispose);
     const reply = Promise.withResolvers();
-    const props = { check: () => reply.promise };
+    const enrollment = {
+      subscribe: () => () => {}, getEnrollmentPauseRevision: () => 1,
+      clearEnrollmentPause: () => assert.fail('A stale view cannot clear the pause'),
+    };
+    const props = { check: () => reply.promise, enrollment };
     ui.show(props).button.onPress();
     ui[retire]();
     ui.show(props);

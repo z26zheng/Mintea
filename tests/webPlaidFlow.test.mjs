@@ -1583,3 +1583,28 @@ test('a bank availability check cannot survive an intervening user, session or h
     assert.equal(view.precise('create').length, 0);
   }
 });
+
+test('a checked pause can be cleared without settling the existing bank review', async () => {
+  const view = page();
+  const { checkAvailability, store } = view.exchangeReview();
+  const review = store.observe(null, 'pending');
+  store.pauseEnrollment();
+  const firstPause = store.getEnrollmentPauseRevision();
+  assert.equal((await checkAvailability()).availability, 'available');
+  assert.equal(view.exchangeReview().enrollmentPaused, true);
+
+  store.pauseEnrollment();
+  store.clearEnrollmentPause(firstPause);
+  assert.equal(view.exchangeReview().enrollmentPaused, true);
+
+  const latestPause = store.getEnrollmentPauseRevision();
+  assert.equal((await checkAvailability()).availability, 'available');
+  store.clearEnrollmentPause(latestPause);
+  assert.equal(view.exchangeReview().enrollmentPaused, false);
+  assert.equal(view.exchangeReview().review, review);
+  assert.equal(view.connect().canLinkNewBank(), false);
+  store.acknowledge(review, 'none');
+  assert.equal(view.connect().canLinkNewBank(), true);
+  assert.equal(view.precise('create').length, 0);
+  assert.equal(view.precise('exchange').length, 0);
+});
