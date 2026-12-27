@@ -18,6 +18,7 @@ export type StripeOutcome =
       verifiedAt: string;
       paidThrough: string | null;
       graceThrough: string | null;
+      providerClosed?: boolean;
     };
   };
 
@@ -74,18 +75,25 @@ function isoSeconds(timestamp: number): string | null {
   return new Date(timestamp * 1000).toISOString();
 }
 
-export function subscriptionBinding(subscription: Stripe.Subscription, offers: Record<Cadence, Offer>) {
+/** The originating purchase stays bound even when Stripe changes the current item. */
+export function subscriptionIdentity(subscription: Stripe.Subscription) {
   const binding = readBinding(subscription.metadata);
+  const customer = stripeId(subscription.customer, 'cus_');
+  return binding && customer && subscription.livemode === true && subscription.test_clock === null &&
+      stripeId(subscription.id, 'sub_') && isoSeconds(subscription.start_date)
+    ? { binding, customer }
+    : null;
+}
+
+function subscriptionItem(subscription: Stripe.Subscription, offer: Offer) {
   const item = subscription.items?.data[0];
   if (
-    !binding || subscription.livemode !== true || subscription.test_clock !== null ||
-    !stripeId(subscription.id, 'sub_') || !stripeId(subscription.customer, 'cus_') ||
     !item?.price || subscription.items.has_more || subscription.items.data.length !== 1 || item.quantity !== 1 ||
-    !priceMatches(item.price, offers[binding.cadence]) || !isoSeconds(subscription.start_date) ||
+    !priceMatches(item.price, offer) ||
     !isoSeconds(item.current_period_start) || !isoSeconds(item.current_period_end) ||
     item.current_period_start < subscription.start_date || item.current_period_end <= item.current_period_start
   ) return null;
-  return { binding, item, offer: offers[binding.cadence] };
+  return item;
 }
 
 export function invoiceSubscription(invoice: Stripe.Invoice) {
@@ -220,14 +228,15 @@ export async function subscriptionOutcome(
   offers: Record<Cadence, Offer>,
   verifiedAt: Date,
 ): Promise<StripeOutcome> {
-  const source = subscriptionBinding(subscription, offers);
+  const identity = subscriptionIdentity(subscription);
   const checkout = checkoutBinding(session);
   if (
-    !source || !checkout || session.status !== 'complete' ||
+    !identity || !checkout || session.status !== 'complete' ||
     stripeId(session.subscription, 'sub_') !== subscription.id ||
-    stripeId(session.customer, 'cus_') !== stripeId(subscription.customer, 'cus_') || session.recovered_from !== null
+    stripeId(session.customer, 'cus_') !== identity.customer || session.recovered_from !== null
   ) return ignored;
-  const { binding, item, offer } = source;
+  const { binding } = identity;
+  const offer = offers[binding.cadence];
   if (
     checkout.subject !== binding.subject || checkout.checkoutId !== binding.checkoutId ||
     checkout.cadence !== binding.cadence ||
@@ -241,11 +250,17 @@ export async function subscriptionOutcome(
     session.customer_details?.address?.country === 'US' &&
     session.collected_information?.shipping_details?.address.country === 'US' &&
     session.automatic_tax?.enabled === true && session.automatic_tax.status === 'complete';
-  if (!eligible && session.payment_status === 'paid') return ignored;
-  const coverage = eligible && session.payment_status === 'paid'
+  const item = subscriptionItem(subscription, offer);
+  const providerClosed = subscription.status === 'canceled' || subscription.status === 'incomplete_expired';
+  const ended = providerClosed || subscription.status === 'unpaid' || subscription.status === 'paused';
+  if (!eligible && session.payment_status === 'paid' && !providerClosed) return ignored;
+  // An unexpected renewal price cannot extend coverage. It also cannot hide
+  // a definitive end reported for the exact previously bound purchase.
+  if (!item && !ended) return ignored;
+  const coverage = eligible && session.payment_status === 'paid' && item
     ? await currentCoverage(client, subscription, item, offer, verifiedAt)
     : withoutCoverage(
-      subscription.status === 'canceled' || subscription.status === 'incomplete_expired' ? 'lapsed' : 'pending',
+      ended ? 'lapsed' : 'pending',
     );
   const event = {
     source: 'stripe' as const,
@@ -254,6 +269,7 @@ export async function subscriptionOutcome(
     purchasedAt,
     verifiedAt: verifiedAt.toISOString(),
     ...coverage,
+    ...(providerClosed ? { providerClosed: true } : {}),
   };
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(event)));
   const eventId = 'stripe:v1:' +

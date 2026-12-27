@@ -10,7 +10,7 @@ import {
   priceMatches,
   stripeId,
   type StripeOutcome,
-  subscriptionBinding,
+  subscriptionIdentity,
   subscriptionOutcome,
   uuid,
 } from './stripeEvidence.ts';
@@ -20,6 +20,7 @@ export type { StripeOutcome } from './stripeEvidence.ts';
 type CheckoutInput = { subject: string; checkoutId: string; expiresAt: string; cadence: Cadence };
 type SubscriptionInput = { subject: string; subscriptionId: string };
 type InspectInput = { subject: string; checkoutId: string; sessionId: string };
+type RecoveredCheckout = { sessionId: string; outcome: StripeOutcome };
 
 export interface StripeAdapter {
   verifyPrices(): Promise<boolean>;
@@ -29,10 +30,12 @@ export interface StripeAdapter {
   reconcile(input: SubscriptionInput): Promise<StripeOutcome>;
   inspect(input: InspectInput): Promise<StripeOutcome>;
   resume(input: InspectInput & { cadence: Cadence }): Promise<string>;
+  recover(input: CheckoutInput): Promise<RecoveredCheckout | null>;
 }
 
 const returnUrl = 'https://mintea-ai.app/settings?section=profile&task=household-plan';
 const webhookToleranceSeconds = 300;
+const checkoutLifetimeSeconds = 60 * 60;
 
 function hostedUrl(value: string | null, origin: string, path: string, exact = false) {
   let url: URL;
@@ -106,19 +109,22 @@ export function stripeAdapter(get: (name: string) => string | undefined, deps: {
       : null;
   }
 
-  async function inspectSession(
-    sessionId: string,
+  async function checkoutOutcome(
+    session: Stripe.Checkout.Session,
     verifiedAt: Date,
     expected?: Pick<InspectInput, 'subject' | 'checkoutId'>,
   ) {
-    const session = await client.checkout.sessions.retrieve(sessionId);
-    if (session.id !== sessionId) return ignored;
     const binding = checkoutBinding(session);
     if (
       !binding || (expected && (binding.subject !== expected.subject || binding.checkoutId !== expected.checkoutId))
     ) return ignored;
     if (session.status === 'expired' && session.subscription === null) {
-      return { kind: 'expired', subject: binding.subject, checkoutId: binding.checkoutId, sessionId } as const;
+      return {
+        kind: 'expired',
+        subject: binding.subject,
+        checkoutId: binding.checkoutId,
+        sessionId: session.id,
+      } as const;
     }
     const subscriptionId = stripeId(session.subscription, 'sub_');
     if (session.status !== 'complete' || !subscriptionId) return ignored;
@@ -128,10 +134,19 @@ export function stripeAdapter(get: (name: string) => string | undefined, deps: {
       : ignored;
   }
 
+  async function inspectSession(
+    sessionId: string,
+    verifiedAt: Date,
+    expected?: Pick<InspectInput, 'subject' | 'checkoutId'>,
+  ) {
+    const session = await client.checkout.sessions.retrieve(sessionId);
+    return session.id === sessionId ? checkoutOutcome(session, verifiedAt, expected) : ignored;
+  }
+
   async function reconcileSubscription(subscriptionId: string, verifiedAt: Date, subject?: string) {
     const subscription = await client.subscriptions.retrieve(subscriptionId);
     if (subscription.id !== subscriptionId) return ignored;
-    const checkout = subscriptionBinding(subscription, offers);
+    const checkout = subscriptionIdentity(subscription);
     if (!checkout || (subject && checkout.binding.subject !== subject)) return ignored;
     const session = await checkoutSession(subscriptionId);
     return session ? subscriptionOutcome(client, subscription, session, offers, verifiedAt) : ignored;
@@ -224,11 +239,11 @@ export function stripeAdapter(get: (name: string) => string | undefined, deps: {
         throw new Error('The Mintea subscription could not be verified.');
       }
       const subscription = await client.subscriptions.retrieve(subscriptionId);
-      const checkout = subscription.id === subscriptionId ? subscriptionBinding(subscription, offers) : null;
-      const customer = stripeId(subscription.customer, 'cus_');
-      if (!checkout || checkout.binding.subject !== subject || !customer) {
+      const checkout = subscription.id === subscriptionId ? subscriptionIdentity(subscription) : null;
+      if (!checkout || checkout.binding.subject !== subject) {
         throw new Error('The Mintea subscription could not be verified.');
       }
+      const { customer } = checkout;
       const [original, config] = await Promise.all([
         checkoutSession(subscriptionId),
         client.billingPortal.configurations.retrieve(portalId),
@@ -237,6 +252,8 @@ export function stripeAdapter(get: (name: string) => string | undefined, deps: {
       if (
         !binding || binding.subject !== subject || binding.checkoutId !== checkout.binding.checkoutId ||
         binding.cadence !== checkout.binding.cadence || stripeId(original.customer, 'cus_') !== customer ||
+        original.recovered_from !== null || subscription.start_date < original.created ||
+        subscription.start_date >= original.expires_at ||
         !activePortal(config, portalId)
       ) throw new Error('Stripe billing management is unavailable.');
       const portal = await client.billingPortal.sessions.create({
@@ -259,13 +276,39 @@ export function stripeAdapter(get: (name: string) => string | undefined, deps: {
       const binding = checkoutBinding(checkout);
       const items = checkout.line_items;
       const item = items?.data[0];
-      if (checkout.id !== sessionId || binding?.subject !== subject || binding.checkoutId !== checkoutId ||
+      if (
+        checkout.id !== sessionId || binding?.subject !== subject || binding.checkoutId !== checkoutId ||
         binding.cadence !== cadence || checkout.status !== 'open' || checkout.subscription !== null ||
         checkout.expires_at * 1000 <= now().valueOf() || !item || !item.price || items?.has_more ||
-        items?.data.length !== 1 || item.quantity !== 1 || !priceMatches(item.price, offers[cadence], true)) {
+        items?.data.length !== 1 || item.quantity !== 1 || !priceMatches(item.price, offers[cadence], true)
+      ) {
         throw new Error('The original checkout is no longer open.');
       }
       return hostedUrl(checkout.url, 'https://checkout.stripe.com', '/c/pay/' + sessionId, true);
+    },
+    async recover({ subject, checkoutId, expiresAt, cadence }) {
+      const expires = Math.floor(Date.parse(expiresAt) / 1000);
+      if (
+        !uuid.test(subject) || !uuid.test(checkoutId) || !Number.isSafeInteger(expires) ||
+        expires <= checkoutLifetimeSeconds || (cadence !== 'monthly' && cadence !== 'annual')
+      ) return null;
+      const verifiedAt = now();
+      const created = { gte: expires - checkoutLifetimeSeconds, lt: expires };
+      function matches(session: Stripe.Checkout.Session) {
+        const binding = checkoutBinding(session);
+        return binding?.subject === subject && binding?.checkoutId === checkoutId && binding?.cadence === cadence &&
+          session.expires_at === expires && Number.isSafeInteger(session.created) &&
+          session.created >= created.gte && session.created < created.lt &&
+          session.recovered_from === null;
+      }
+      // Stripe does not read by idempotency key. Search only the original DB
+      // issuance window, and never infer non-creation from an absent record.
+      const listed = await client.checkout.sessions.list({ created, limit: 100 });
+      const candidates = listed.data.filter(matches);
+      if (listed.has_more !== false || candidates.length !== 1) return null;
+      const session = await client.checkout.sessions.retrieve(candidates[0].id);
+      if (session.id !== candidates[0].id || !matches(session)) return null;
+      return { sessionId: session.id, outcome: await checkoutOutcome(session, verifiedAt) };
     },
     inspect({ subject, checkoutId, sessionId }) {
       if (!uuid.test(subject) || !uuid.test(checkoutId) || !stripeId(sessionId, 'cs_live_')) {

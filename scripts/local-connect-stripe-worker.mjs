@@ -76,7 +76,12 @@ const fake = {
       }
       return session;
     },
-    list: ({ subscription }) => ({ data: [...sessions.values()].filter(item => item.subscription === subscription), has_more: false }),
+    list: ({ subscription, created }) => ({
+      data: [...sessions.values()].filter(item => subscription
+        ? item.subscription === subscription
+        : created && item.created >= created.gte && item.created < created.lt),
+      has_more: false,
+    }),
     retrieve: id => sessions.get(id),
   } },
   subscriptions: { retrieve: id => terms.get(id).subscription },

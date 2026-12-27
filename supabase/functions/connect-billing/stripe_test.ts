@@ -184,6 +184,7 @@ function fixture(cadence: 'monthly' | 'annual' = 'monthly') {
   const calls: Array<readonly unknown[]> = [];
   let time = now * 1000;
   let lastInvoice = invoice;
+  let sessionList = { has_more: false, data: [checkout] };
   const client = {
     webhooks: Stripe.webhooks,
     prices: {
@@ -217,7 +218,7 @@ function fixture(cadence: 'monthly' | 'annual' = 'monthly') {
       sessions: {
         list: (input: Stripe.Checkout.SessionListParams) => {
           calls.push(['checkout list', input]);
-          return Promise.resolve({ has_more: false, data: [checkout] });
+          return Promise.resolve(sessionList);
         },
         retrieve: (id: string) => {
           calls.push(['checkout read', id]);
@@ -295,6 +296,9 @@ function fixture(cadence: 'monthly' | 'annual' = 'monthly') {
     setLatest(invoice: typeof lastInvoice) {
       lastInvoice = invoice;
       subscription.latest_invoice = invoice.id;
+    },
+    setSessionList(data: typeof sessionList.data, hasMore = false) {
+      sessionList = { data, has_more: hasMore };
     },
     inspect: () => adapter.inspect({ subject, checkoutId, sessionId }),
     reconcile: () => adapter.reconcile({ subject, subscriptionId }),
@@ -420,6 +424,80 @@ Deno.test('portal requires the bound customer and safe config and keeps archived
   assert.equal(view.calls.filter(([name]) => name === 'portal create').length, 1);
 });
 
+Deno.test('renewal price drift cannot extend paid coverage or prevent the bound payer from managing cancellation', async () => {
+  const view = fixture();
+  assert.equal(event(await view.reconcile()).status, 'active');
+  const item = view.subscription.items.data[0];
+  item.price = { ...item.price, id: 'price_replacement_fixture', unit_amount: 1299 };
+  item.quantity = 2;
+  assert.deepEqual(await view.reconcile(), { kind: 'ignored' });
+  assert.equal(
+    await view.adapter.manage({ subject, subscriptionId }),
+    'https://billing.stripe.com/p/session/live_fixture',
+  );
+  const cancelled = await signed('customer.subscription.deleted', { id: subscriptionId });
+  view.subscription.status = 'canceled';
+  const ended = event(await view.adapter.webhook(cancelled.raw, cancelled.signature));
+  assert.equal(ended.status, 'lapsed');
+  assert.equal(ended.paidThrough, null);
+  assert.equal(ended.providerClosed, true);
+  view.checkout.customer = 'cus_different_customer';
+  await assert.rejects(view.adapter.manage({ subject, subscriptionId }), /management is unavailable/);
+});
+
+Deno.test('a lost create response can recover one exact open or expired Stripe session without creating another', async () => {
+  const view = fixture();
+  const expiresAt = new Date(view.checkout.expires_at * 1000).toISOString();
+  const input = { subject, checkoutId, cadence: 'monthly', expiresAt } as const;
+  view.checkout.status = 'open';
+  view.checkout.subscription = null;
+  view.time((view.checkout.expires_at - 20 * 60) * 1000);
+  assert.deepEqual(await view.adapter.recover(input), { sessionId, outcome: { kind: 'ignored' } });
+  assert.deepEqual(view.calls.slice(0, 2), [
+    ['checkout list', { created: { gte: view.checkout.created, lt: view.checkout.expires_at }, limit: 100 }],
+    ['checkout read', sessionId],
+  ]);
+  view.checkout.status = 'expired';
+  view.time(view.checkout.expires_at * 1000 + day);
+  assert.deepEqual(await view.adapter.recover(input), {
+    sessionId,
+    outcome: { kind: 'expired', subject, checkoutId, sessionId },
+  });
+  assert.ok(view.calls.every(([name]) => name === 'checkout list' || name === 'checkout read'));
+});
+
+Deno.test('recovery never infers non-creation from absent, mismatched, duplicate, or truncated session results', async () => {
+  const view = fixture();
+  const expiresAt = new Date(view.checkout.expires_at * 1000).toISOString();
+  const input = { subject, checkoutId, cadence: 'monthly', expiresAt } as const;
+  for (
+    const [rows, hasMore] of [
+      [[], false],
+      [[{ ...view.checkout, metadata: { ...view.checkout.metadata, mintea_subject: otherSubject } }], false],
+      [[view.checkout, { ...view.checkout, id: 'cs_live_other_fixture' }], false],
+      [[view.checkout], true],
+      [[{ ...view.checkout, expires_at: view.checkout.expires_at + 1 }], false],
+    ] as const
+  ) {
+    view.setSessionList([...rows], hasMore);
+    assert.equal(await view.adapter.recover(input), null);
+  }
+  assert.ok(view.calls.every(([name]) => name === 'checkout list'));
+});
+
+Deno.test('recovery validates the original payment from the re-read session before granting the verified term', async () => {
+  const view = fixture();
+  const expiresAt = new Date(view.checkout.expires_at * 1000).toISOString();
+  const input = { subject, checkoutId, cadence: 'monthly', expiresAt } as const;
+  const result = await view.adapter.recover(input);
+  assert.ok(result);
+  assert.equal(event(result.outcome).paidThrough, view.paidThrough);
+  // The list result can be stale. An exact fetch with a different binding must not be accepted.
+  view.setSessionList([structuredClone(view.checkout)]);
+  view.checkout.metadata.mintea_subject = otherSubject;
+  assert.equal(await view.adapter.recover(input), null);
+});
+
 Deno.test('paid coverage requires one matching captured card charge and uses the actual paid term', async () => {
   for (const cadence of ['monthly', 'annual'] as const) {
     const view = fixture(cadence);
@@ -436,9 +514,29 @@ Deno.test('paid coverage requires one matching captured card charge and uses the
     view.subscription.cancel_at_period_end = true;
     const cancellation = event(await view.reconcile());
     assert.equal(cancellation.status, 'cancelling');
+    assert.equal(cancellation.providerClosed, undefined);
     assert.equal(cancellation.paidThrough, view.paidThrough);
     assert.notEqual(cancellation.eventId, verified.eventId);
     assert.match(cancellation.eventId, /^stripe:v1:[0-9a-f]{64}$/);
+  }
+});
+
+Deno.test('only cancellation or an expired incomplete subscription proves Stripe cannot bill again', async () => {
+  for (
+    const [status, closed] of [
+      ['canceled', true],
+      ['incomplete_expired', true],
+      ['unpaid', undefined],
+      ['paused', undefined],
+      ['active', undefined],
+    ] as const
+  ) {
+    const view = fixture();
+    view.subscription.status = status;
+    // A successful refund by itself does not close an active subscription.
+    view.charge.amount_refunded = 100;
+    const result = event(await view.reconcile());
+    assert.equal(result.providerClosed, closed);
   }
 });
 
