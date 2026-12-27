@@ -3650,6 +3650,23 @@ test('detailed Rocket Money import requires explicit selection when rows lack ac
   assert.equal(blocked.requests.length, 0);
 });
 
+test('a mixed Rocket account type leaves no review or import action for the ambiguous source', async () => {
+  const view = workflow([account], [
+    'Date,Original Date,Account Type,Account Name,Account Number,Institution Name,Name,Amount,Description',
+    '12/16/2026,12/14/2026,checking,Daily,9981,Harbor Bank,Market,19.27,POS MARKET',
+    '12/17/2026,12/15/2026,savings,Daily,9981,Harbor Bank,Tea,4.25,POS TEA',
+    '12/18/2026,12/16/2026,checking,Daily,9981,,Refund,-4.70,POS REFUND',
+  ].join('\n'));
+  await view.show().button('Choose statement file').onPress();
+  view.show().accountPicker.onSelect(account);
+  const blocked = view.show();
+  assert.ok(blocked.button('Choose original bank statement'));
+  assert.equal(blocked.button('Review unassigned rows'), undefined);
+  assert.equal(blocked.button('Choose source account'), undefined);
+  assert.equal(blocked.button('Preview import'), undefined);
+  assert.equal(view.requests.length, 0);
+});
+
 test('Rocket recovery requires per-row verification and previews the same original file values', async () => {
   const header = 'Date,Original Date,Account Type,Account Name,Account Number,Institution Name,Name,Amount,Description';
   const complete = '12/16/2026,12/14/2026,checking,Checking,912345679981,Harbor Bank,Market,19.27,POS MARKET';

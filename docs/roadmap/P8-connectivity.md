@@ -685,12 +685,18 @@ previewing. Money in, money out and net totals are available once the format
 is confirmed. Identical source names or account endings at different
 institutions require a distinguishing source column or separate files.
 
-When a detailed Rocket Money export uses the account number, name and
-institution together, Mintea excludes rows with missing details even if
-there is just one complete source. The review shows how many were excluded
-and where to look in the file. Re-export or verify missing details before
-correcting the source. Two accounts with identical details need a distinct
-account ID or separate exports.
+In a detailed Rocket Money export, Mintea first checks the account number,
+name and institution together. A row missing one of these starts excluded.
+Choose the source, destination and amount format, then open **Review
+unassigned rows** if the other two fields identify one source. Check each
+line against the original statement. Selecting a line still requires the
+usual currency, posting and duplicate checks.
+
+If complete rows share all three fields but disagree on account type or
+card number, Mintea blocks that source. Other unambiguous accounts in
+the same file remain available. For example, two accounts named Daily
+at one bank can share a masked ending. Use an export with distinct
+account IDs or a separate statement for each account.
 
 Mintea skips explicitly pending, voided, and unfamiliar posting statuses.
 The importer recognizes Status, Transaction Status, Posting Status, Pending

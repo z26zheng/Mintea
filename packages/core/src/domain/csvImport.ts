@@ -243,6 +243,7 @@ function rocketIdentityConflict(headings: readonly string[]) {
   const fields = [
     { label: 'account number', aliases: ACCOUNT_NUMBER_HEADERS },
     { label: 'account name', aliases: ACCOUNT_NAME_HEADERS },
+    { label: 'account type', aliases: ['account type'] },
     { label: 'institution', aliases: INSTITUTION_HEADERS },
   ];
   return fields.find(({ aliases }) => headings.filter((heading) => aliases.includes(heading)).length > 1)?.label;
@@ -832,10 +833,10 @@ export function csvSourceAccounts(grid: string[][], mapping: ColumnMapping) {
     return column === rocketNumberColumn ? JSON.stringify(details) : value;
   }
   // A protected ID already identifies the account. Other selections must
-  // agree with every available name, masked number and institution.
+  // agree with every available name, masked number, institution and Rocket account type.
   const identityHeaders = new Set([...ACCOUNT_NAME_HEADERS, ...ACCOUNT_NUMBER_HEADERS, ...INSTITUTION_HEADERS]);
+  if (requiresRocketAccountDetails) identityHeaders.add('account type');
   const qualifiers = headings.flatMap((name, index) => identityHeaders.has(name) || isCardNumberHeader(name) ? [index] : []);
-  const reviewQualifiers = requiresRocketAccountDetails ? [...qualifiers, headings.indexOf('account type')] : qualifiers;
   const values = new Map<string, { labels: Map<number, Set<string>>; count: number }>();
   let unassigned = 0;
   let missingAccountDetails = 0;
@@ -847,7 +848,7 @@ export function csvSourceAccounts(grid: string[][], mapping: ColumnMapping) {
       continue;
     }
     const group = values.get(value) ?? { labels: new Map<number, Set<string>>(), count: 0 };
-    for (const qualifier of reviewQualifiers) {
+    for (const qualifier of qualifiers) {
       const raw = cells[qualifier] ?? '';
       const label = (isMinteaExport ? minteaExportText(raw) : raw).trim();
       if (!label) continue;
@@ -890,7 +891,7 @@ export function csvSourceAccounts(grid: string[][], mapping: ColumnMapping) {
     if (!group) return undefined;
     // Preserve additional source evidence, such as a card column.
     const labels = values.get(group.value)?.labels;
-    return reviewQualifiers.every((index) => index === rocketNumberColumn || index === nameColumn ||
+    return qualifiers.every((index) => index === rocketNumberColumn || index === nameColumn ||
       index === institutionColumn || !cells[index]?.trim() || labels?.get(index)?.has(cells[index]!.trim()))
       ? group.value : undefined;
   }
@@ -1311,7 +1312,9 @@ export function buildImportRows(
   if ((!accountScope && options.sourceAccountValue !== undefined) ||
     (accountScope && (!selectedSource || selectedSource.ambiguous))) {
     const groupCount = accountScope?.groups.length ?? 0;
-    const reason = selectedSource?.ambiguous ? 'This source value matches multiple account names, numbers, or institutions. Choose a column that separates them or split the CSV by account.'
+    const reason = selectedSource?.ambiguous ? (header && isDetailedRocketStatement(header.map(normalizedHeader))
+      ? 'This source combines different account types or other conflicting account details. Use a separate statement for each account.'
+      : 'This source value matches multiple account names, numbers, or institutions. Choose a column that separates them or split the CSV by account.')
       : !accountScope ? 'Choose a source account column for this selection.'
       : groupCount > 1 ? 'This file contains more than one account. Choose a source account to import.'
         : groupCount ? 'Choose the source account to import.'
