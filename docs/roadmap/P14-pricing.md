@@ -61,6 +61,13 @@ fall and the two margin tests still pass. Recheck adoption at that price.
 Before adding a fourth bank slot, rerun the model with four billed logins
 and include any same-month replacements allowed on top of those four.
 
+**If the quote is too high, test two logins at the same price before
+raising it.** One login can cover multiple accounts. Measure how many
+households can connect the banks they actually need and whether they
+keep paying. Choose the allowance before selling a plan. Preserve the
+terms already purchased. If neither offer can fund the free service, keep
+the free tools and hold the paid pilot.
+
 **A lapse preserves the free product.** Keep adding entries, editing budgets,
 importing files and exporting history. Explain which automatic updates
 will end and when. Honor paid time, obtain any needed authority to end a
@@ -144,8 +151,8 @@ Use Node 22 from the repository root. The self-contained calculator works
 offline. Its built-in example is fictional, including **all provider rates**.
 Generate both templates again when updating an earlier review. They now
 separate provider minimums. Paid reviews also need both billing ceilings,
-one-time costs and a funding date. Recalculate the review IDs after checking
-the new inputs.
+one-time costs, payout delays and a funding date. Recalculate the review IDs
+after checking the new inputs.
 
 ```sh
 umask 077
@@ -159,11 +166,15 @@ control, shared folders and CI. Start from `node scripts/pricing.mjs --example`
 and replace all illustrative inputs. No account identifiers or credentials
 belong in the scenario. Store provider agreements separately. A custom HTML
 file embeds its starting assumptions. Keep the file and reports private.
+Use a fresh private directory outside Git for the outputs. Only the check
+is suitable for a shared terminal.
 
 ```sh
-node scripts/pricing.mjs --html-input < "$PLAN" > .artifacts/private-pricing.html
-node scripts/pricing.mjs --id < "$PLAN"
-node scripts/pricing.mjs --report < "$PLAN"
+umask 077
+REVIEW_DIR=$(mktemp -d)
+node scripts/pricing.mjs --html-input < "$PLAN" > "$REVIEW_DIR/private-pricing.html"
+node scripts/pricing.mjs --id < "$PLAN" > "$REVIEW_DIR/scenario-id.txt"
+node scripts/pricing.mjs --report < "$PLAN" > "$REVIEW_DIR/paid-report.json"
 node scripts/pricing.mjs --check < "$PLAN"
 ```
 
@@ -186,6 +197,7 @@ A pass never enables billing or provider access.
 | `otherProviderUsd`, `pendingCostsUsd` | Add monthly commitments outside these products and any outstanding one-time cash expenses respectively. Count each cost once. Review stepped pricing and annual commitments separately before relying on a monthly estimate. |
 | `freeServiceUsd`, `paidServiceUsd`, `fixedUsd` | Monthly operating cost per household of each kind and fixed overhead for the entire business. Exclude amounts counted elsewhere. |
 | `acquisitionUsd`, `retainedMonths` | Cost to acquire one paying household and expected paid lifetime. Amortize for operating results. Recheck after churn changes. |
+| `payoutLagMonths` | Months from first sale to available store proceeds, rounded up. Use the slower store and include settlement delays and holds. |
 | `minimumMarginPct`, `reserveBudgetUsd` | Proposed minimum operating margin and separately committed cash reserve. A reserve is funding, never revenue. |
 
 ### What the numbers mean
@@ -216,6 +228,8 @@ retention. All inputs, including labor and acquisition, need real evidence.
 | Expected use, two billed logins and half a live call on average | +$1,071.55 | 24.28% margin. Ordinary break-even is 483 paying households. |
 | Three billed logins and two live calls, 20 paid months | +$121.11 | Too little room to depend on this result. |
 | Same full use with 12 paid months | −$12.23 | Hold. Both margin targets require at least 1,283 paying households at these prices. |
+| Two billed logins and two live calls with 12 paid months | +$387.78 | 9.31% margin under heavy use. Check that a smaller offer can still attract the assumed 1,000 paying households. |
+| Half the expected payers, three billed logins and two live calls with 12 paid months | −$506.11 | Cut acquisition spend if conversion slips. Review the runway immediately. |
 | Four billed logins with 12 paid months | −$412.23 | Do not promise unlimited replacements. |
 | One extra bank login for every free household at expected paid use | −$2,528.45 | Keep free manual entry and imports. |
 
@@ -228,6 +242,24 @@ both ceilings without rerunning the tests. `sponsoredItems` is the smaller
 of the extra login counts each scenario can sustain, at most one per free
 household. It excludes additional calls and replacement costs. Review those
 and reserve funding before offering any subsidy. Trial capacity is finite.
+
+The calculator's **Model 2 bank logins** option and the report's
+`affordableLoginLimit` test the largest allowance up to the entered
+proposal that meets both margins. The calculation keeps the same number
+of extra billable replacements, average billed use and live calls. It
+cannot reduce the ceiling below the measured average or predict lost
+conversions. Review pricing, funding, contracts and demand separately.
+
+**Cash before the first payout.** Hold at least three months of operating
+costs, or more if the payout delay is longer. Use the higher monthly cost
+of zero sales and maximum usage by the planned cohort. Add acquisition
+for the initial cohort and outstanding cash obligations once. In this
+example the three-login plan needs **$11,410** at 1,000 payers, including
+three months at $2,470 and $4,000 in initial acquisition. The two-login
+case needs $10,210. This assumes commissions and revenue deductions come
+from payouts, and further acquisition can pause. Include cash refunds,
+extra customer acquisition commitments and any separate debits due before
+settlement in outstanding costs. Never count unpaid store proceeds as cash.
 
 ## Fund the free launch
 
@@ -249,9 +281,11 @@ calculator’s **Fund the free launch** panel uses the shared household, cost
 and reserve assumptions and the separate free-launch limits from its controls.
 
 ```sh
-node scripts/pricing.mjs --example-free
-node scripts/pricing.mjs --id-free < "$FREE_PLAN"
-node scripts/pricing.mjs --report-free < "$FREE_PLAN"
+umask 077
+FREE_DIR=$(mktemp -d)
+node scripts/pricing.mjs --example-free > "$FREE_DIR/template.json"
+node scripts/pricing.mjs --id-free < "$FREE_PLAN" > "$FREE_DIR/scenario-id.txt"
+node scripts/pricing.mjs --report-free < "$FREE_PLAN" > "$FREE_DIR/free-report.json"
 node scripts/pricing.mjs --check-free < "$FREE_PLAN"
 ```
 
@@ -296,11 +330,11 @@ The following thresholds apply to introducing or expanding paid services.
    with up to 12 paid months. Require a real annual saving, a monthly price below $7
    and an annual price below $60. If the limits fail, first reduce expensive
    calls, negotiate provider rates or simplify the paid offer.
-3. Examine half the expected conversion at full use. Fund at least three
-   months at zero sales plus acquisition for the modeled cohort and unpaid
-   one-time expenses. Budget extra for payout and cancellation delays, remaining
-   provider subscriptions and refunds. The check covers only the stated minimum. Stop expansion if
-   a measured downside would exhaust the funded runway.
+3. Examine half the expected conversion at full use with up to 12 paid
+   months. Fund the higher of zero sales and full-use costs until payouts
+   arrive, for at least three months. Include acquisition for the modeled
+   cohort and unpaid costs. Review refunds and continuing provider charges.
+   Stop expansion if a measured downside would exhaust the funded runway.
 4. Test the concurrent and provider-month login limits and the household
    and service call limits. Include competing links, interrupted replies,
    quota resets, replacement, repair and disconnection. Reconcile
@@ -309,7 +343,8 @@ The following thresholds apply to introducing or expanding paid services.
    revocation and deletion on web and signed store clients. Block enrollment
    first during a cost incident. Preserve cleanup, recovery and free work.
 5. Before wider release, review [two closed billing months](../PRICING_ACTUALS.md).
-   Compare household retention, conversion, support time, store proceeds,
+   Require 20% operating margin before credits in each. Compare household
+   retention, conversion, support time, store proceeds,
    API costs and cash spending to the model. Check annual renewals separately
    when due. Recheck after any provider, price, feature
    or commission change. Keep [billing infrastructure](P12-subscriptions.md)

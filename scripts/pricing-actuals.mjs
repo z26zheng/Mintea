@@ -1,19 +1,24 @@
 #!/usr/bin/env node
 import { fileURLToPath } from 'node:url';
+import { proposal } from './pricing/households.mjs';
 
 const minimumMarginPct = 20n;
 const maxCents = 1_000_000_000_000;
+const monthlyPriceCents = BigInt(Math.round(proposal.monthlyUsd * 100));
+const plan = 'connect-us-' + monthlyPriceCents + '-' + Math.round(proposal.annualUsd * 100);
 const costs = [
   'storeFeesCents', 'lossesCents', 'providerCents', 'acquisitionCents', 'serviceCents', 'overheadCents',
 ];
-const required = ['period', 'reconciledOn', 'households', 'payingHouseholds', 'grossCents', ...costs];
+const coreCosts = ['storeFeesCents', 'providerCents', 'serviceCents', 'overheadCents'];
+const totals = ['households', 'payingHouseholds', 'grossCents', ...costs];
+const required = ['period', 'reconciledOn', ...totals];
 const cashFields = ['receivedCents', 'paidCents'];
 const usage = 'Use --example or provide private JSON on standard input with --report or --check.';
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const hasFields = (value, keys, optional = []) => record(value) &&
   keys.every(key => Object.hasOwn(value, key)) && Object.keys(value).every(key => keys.includes(key) || optional.includes(key));
-const cents = value => Number.isSafeInteger(value) && Math.abs(value) <= maxCents;
 const count = value => Number.isSafeInteger(value) && value >= 0;
+const cents = value => count(value) && value <= maxCents;
 
 function utcMonth(now, prior) {
   const start = new Date(now);
@@ -29,22 +34,26 @@ function calendarDate(value) {
 }
 
 function checkMonthShape(month) {
-  if (!hasFields(month, required, ['cash'])) throw new Error('Use the monthly fields in the example.');
+  if (!hasFields(month, required, ['creditsCents', 'cash'])) throw new Error('Use the monthly fields in the example.');
   if (typeof month.period !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month.period)) {
     throw new Error('Use YYYY-MM for each UTC month.');
   }
   if (month.reconciledOn !== null && !calendarDate(month.reconciledOn)) {
     throw new Error('Use a valid UTC reconciliation date or null.');
   }
-  if (!count(month.households) || month.households === 0 ||
-      !count(month.payingHouseholds) || month.payingHouseholds > month.households) {
-    throw new Error('Use a positive total household count and a paying count within that total.');
+  const { households, payingHouseholds } = month;
+  if ((households !== null && (!count(households) || households === 0)) ||
+      (payingHouseholds !== null && (!count(payingHouseholds) || (households !== null && payingHouseholds > households)))) {
+    throw new Error('Use a positive total household count and a paying count within that total, or null while preparing.');
   }
-  if (!cents(month.grossCents) || month.grossCents < 0 || !costs.every(key => cents(month[key]))) {
-    throw new Error('Use whole USD cents for revenue and each cost, within the documented range.');
+  if (['grossCents', ...costs].some(key => month[key] !== null && !cents(month[key]))) {
+    throw new Error('Use nonnegative whole USD cents for revenue and each cost, or null while preparing.');
+  }
+  if (Object.hasOwn(month, 'creditsCents') && !cents(month.creditsCents)) {
+    throw new Error('Use nonnegative whole USD cents for credits, or omit the field.');
   }
   if (Object.hasOwn(month, 'cash') && (!hasFields(month.cash, cashFields) ||
-      !cashFields.every(key => cents(month.cash[key]) && month.cash[key] >= 0))) {
+      !cashFields.every(key => cents(month.cash[key])))) {
     throw new Error('Supply both cash fields in nonnegative whole USD cents, or omit cash.');
   }
 }
@@ -59,29 +68,54 @@ function percent(numerator, denominator) {
   return (rounded < 0n ? '-' : '') + absolute / 100n + '.' + String(absolute % 100n).padStart(2, '0');
 }
 
+function grossCeiling(month) {
+  const lastDay = new Date(month.period + '-01T00:00:00Z');
+  lastDay.setUTCMonth(lastDay.getUTCMonth() + 1, 0);
+  // A monthly charge spread over the shortest billing period permits the
+  // highest daily rate. Round up once per household for cent allocation.
+  const perHousehold = (monthlyPriceCents * BigInt(lastDay.getUTCDate()) + 27n) / 28n;
+  return perHousehold * BigInt(month.payingHouseholds);
+}
+
 function summarizeMonth(month, position, today, blockers) {
   const prefix = 'month_' + position;
   if (!month.reconciledOn || month.reconciledOn.slice(0, 7) <= month.period || month.reconciledOn > today) {
     blockers.push(prefix + '_unreconciled');
   }
-  if (!month.payingHouseholds) blockers.push(prefix + '_zero_paying_households');
-  const totalCosts = costs.reduce((sum, key) => sum + BigInt(month[key]), 0n);
+  const netCashMovementCents = month.cash ? month.cash.receivedCents - month.cash.paidCents : null;
+  if (totals.some(key => month[key] === null)) {
+    blockers.push(prefix + '_missing_totals');
+    return {
+      ...month, adoptionPct: null, totalCostCents: null, operatingResultCents: null,
+      operatingMarginPct: null, marginBeforeCreditsPct: null, netCashMovementCents,
+    };
+  }
+  if (month.payingHouseholds === 0) blockers.push(prefix + '_zero_paying_households');
+  if (coreCosts.some(key => month[key] === 0)) blockers.push(prefix + '_missing_core_cost');
+  const costBeforeCredits = costs.reduce((sum, key) => sum + BigInt(month[key]), 0n);
+  const totalCosts = costBeforeCredits - BigInt(month.creditsCents ?? 0);
   const gross = BigInt(month.grossCents);
   const operatingResult = gross - totalCosts;
+  const resultBeforeCredits = gross - costBeforeCredits;
   if (gross === 0n) blockers.push(prefix + '_zero_gross');
-  else if (operatingResult * 100n < gross * minimumMarginPct) blockers.push(prefix + '_below_margin');
+  else {
+    if (month.payingHouseholds && gross > grossCeiling(month)) blockers.push(prefix + '_gross_above_plan_ceiling');
+    if (resultBeforeCredits * 100n < gross * minimumMarginPct) blockers.push(prefix + '_below_margin');
+  }
   return {
     ...month,
     adoptionPct: percent(BigInt(month.payingHouseholds), BigInt(month.households)),
     totalCostCents: Number(totalCosts),
     operatingResultCents: Number(operatingResult),
     operatingMarginPct: percent(operatingResult, gross),
-    netCashMovementCents: month.cash ? month.cash.receivedCents - month.cash.paidCents : null,
+    marginBeforeCreditsPct: percent(resultBeforeCredits, gross),
+    netCashMovementCents,
   };
 }
 
 export function evaluatePricingActuals(input, now = new Date()) {
-  if (!hasFields(input, ['source', 'months']) || !['illustration', 'reconciled'].includes(input.source) ||
+  if (!hasFields(input, ['source', 'plan', 'months']) || !['illustration', 'reconciled'].includes(input.source) ||
+      (input.plan !== null && input.plan !== plan) ||
       !Array.isArray(input.months) || input.months.length > 2) {
     throw new Error('Use the example format with up to two months.');
   }
@@ -91,6 +125,7 @@ export function evaluatePricingActuals(input, now = new Date()) {
   const ordered = [...input.months].sort((a, b) => a.period.localeCompare(b.period));
   const blockers = [];
   if (input.source === 'illustration') blockers.push('illustrative_data');
+  if (input.plan === null) blockers.push('plan_unconfirmed');
   if (ordered.length !== 2) blockers.push('two_months_required');
   else if (ordered[0].period === ordered[1].period) blockers.push('duplicate_periods');
   else if (ordered.some((month, index) => month.period !== expectedPeriods[index])) blockers.push('latest_closed_periods_required');
@@ -101,11 +136,10 @@ export function evaluatePricingActuals(input, now = new Date()) {
 function example(now = new Date()) {
   return {
     source: 'illustration',
+    plan: null,
     months: [2, 1].map(prior => ({
-      period: utcMonth(now, prior), reconciledOn: null, households: 10000, payingHouseholds: prior === 2 ? 1150 : 1200,
-      grossCents: 500000, storeFeesCents: 125000, lossesCents: 7500, providerCents: 100000,
-      acquisitionCents: 12500, serviceCents: 25000, overheadCents: 100000,
-      cash: { receivedCents: 390000, paidCents: 310000 },
+      period: utcMonth(now, prior), reconciledOn: null,
+      ...Object.fromEntries(totals.map(key => [key, null])),
     })),
   };
 }

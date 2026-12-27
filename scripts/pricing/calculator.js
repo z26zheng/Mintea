@@ -45,8 +45,8 @@ const groups = [
     ['freeServiceUsd', 'Per free household ($)'], ['paidServiceUsd', 'Per paying household ($)'],
     ['acquisitionUsd', 'Acquire one payer ($)'], ['retainedMonths', 'Paid lifetime (months)'],
     ['fixedUsd', 'Fixed monthly costs ($)'], ['pendingCostsUsd', 'Unpaid one-time costs ($)'],
-    ['reserveBudgetUsd', 'Funded launch reserve ($)'],
-  ], 'Count hosting, payroll, compliance, support and overhead once. Acquisition spend is spread over the expected paid lifetime. The reserve is a separate funding check.'],
+    ['payoutLagMonths', 'Months until payout'], ['reserveBudgetUsd', 'Funded launch reserve ($)'],
+  ], 'Count hosting, payroll, compliance, support and overhead once. Round payout delays up to whole months. Budget for at least three months of service and the cost of acquiring the initial subscribers.'],
   ['Free launch costs and limits', [
     ['pendingItems', 'Pending bank logins'], ['newItemsCap', 'Most extra logins billed in a month'],
     ['monthlyCallCap', 'Total monthly billable calls'],
@@ -189,6 +189,30 @@ function renderFree(input) {
 }
 
 function ratesAndAlternatives(input, data) {
+  const offer = affordableLoginLimit(input);
+  const trial = get('trial');
+  trial.hidden = !offer.includedItems || offer.includedItems === input.includedItems;
+  const allowanceAdvice = {
+    missing_costs: 'Include the bank, store and operating costs to check the login allowance.',
+    no_subscribers: 'Enter a paid household count to check the login allowance.',
+    base_margin: 'Reducing the limit alone cannot fix the expected margin at current average use.',
+    stress_margin: 'No smaller login allowance covers current average use and the full-use margin. Try better rates or a larger paying cohort.',
+  };
+  get('allowance').textContent = offer.reason ? allowanceAdvice[offer.reason] :
+    (trial.hidden ? 'The full login allowance meets both margins. ' :
+      'Test ' + count(offer.includedItems) + (offer.includedItems === 1 ? ' login' : ' logins') +
+      ' instead, with a monthly billing ceiling of ' + count(offer.monthlyBillableItemsCap) + '. ') +
+    'At full use that leaves ' + money(offer.stressProfitUsd) + ' per month (' + percent(offer.stressMarginPct) +
+    '). The reserve target is ' + money(offer.launchReserveUsd) + '. Recheck demand before changing the offer.';
+  if (!trial.hidden) {
+    trial.textContent = 'Model ' + count(offer.includedItems) + (offer.includedItems === 1 ? ' bank login' : ' bank logins');
+    trial.onclick = () => {
+      controls.get('includedItems').value = offer.includedItems;
+      controls.get('monthlyBillableItemsCap').value = offer.monthlyBillableItemsCap;
+      render();
+      get('allowance').focus();
+    };
+  } else trial.onclick = null;
   const bounds = bankRateCeilings(input);
   const quote = value => '$' + value.toLocaleString('en-US', { minimumFractionDigits: 4, maximumFractionDigits: 4 });
   for (const name of ['item', 'call']) {
@@ -268,6 +292,7 @@ function render() {
     competitive_price_or_annual_discount: 'Review prices and the annual discount',
     missing_unit_cost: 'Confirm bank rates',
     missing_operating_cost: 'Include operating costs',
+    missing_store_fee: 'Confirm both app store commissions',
     base_margin: input.minimumMarginPct < proposal.minimumMarginPct ?
       'The required target is at least ' + percent(proposal.minimumMarginPct) : 'Below the margin requirement',
     full_allowance_loss: 'A loss at full use',
@@ -312,7 +337,8 @@ function render() {
   for (const [label, scenarioData, detail] of [
     ['Zero subscribers', data.noSales, 'Paid plan with no sales. Includes extra logins and calls. See Fund the free launch for the separate free service limits.'],
     ['Expected paid use', main, 'Typical month with the selected plan and store mix.'],
-    ['Half the subscribers at full use', data.slow, count(Math.floor(input.paying / 2)) + ' paying households. ' + fullUsage],
+    ['Half the subscribers at full use', data.slow, count(Math.floor(input.paying / 2)) + ' paying households with a paid lifetime of ' +
+      count(Math.min(input.retainedMonths, stressPolicy.retainedMonths)) + ' months. ' + fullUsage],
     ['Full paid usage', data.full, fullUsage],
     ['Sponsor a login for every free household', data.freeBank, 'Adds one bank login per free household on top of all other commitments.'],
   ]) {
@@ -342,9 +368,11 @@ function render() {
     '. Expected bank costs are ' + money(main.bankUsd) + '. ' + (main.bankHeadroomUsd >= 0 ?
       money(main.bankHeadroomUsd) + ' remains.' : 'Costs exceed that budget by ' + money(-main.bankHeadroomUsd) + '.');
   get('reserve').textContent = 'Reserve target of ' + money(main.launchReserveUsd) +
-    ' covers three months without sales, initial acquisition spending and unpaid one-time costs. ' +
+    ' covers ' + count(main.reserveMonths) + ' months before payouts, initial acquisition and unpaid costs. ' +
+    'Budget for the higher monthly cost of zero sales (' + money(main.noSalesCostUsd) +
+    ') or full use (' + money(main.fullUsageCostUsd) + '). ' +
     (main.reserveCovered ? 'Covered by the entered budget.' :
-      money(main.launchReserveUsd - input.reserveBudgetUsd) + ' still to fund.');
+      money(main.shortfallUsd) + ' still to fund.');
 }
 
 if (isCustom) {

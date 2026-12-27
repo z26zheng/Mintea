@@ -15,6 +15,8 @@ $49.99 annually**, with up to three automatic bank logins and two live balance
 requests per month. Keep manual accounts, imports, transaction rules and
 splits, custom budgets, goals, net worth, household sharing and exports free.
 Preserve existing connections during review. No price or purchase is live.
+If three logins cost too much, test two at the same price before considering
+a price increase. Check the effect on demand before making an offer.
 
 Count replacements within the three billable logins each provider month.
 Show the next available date before someone gives up a slot. Review a
@@ -28,8 +30,8 @@ hosting before rollout. Verify each free workflow without a bank login.
 |---|---|
 | [Competitive value](roadmap/P14-pricing.md#competitive-check) | Recheck US list prices and offers. Demonstrate the free workflows on web, iOS and Android. Spell out differences in bank connectivity. |
 | [Fund the free service](roadmap/P14-pricing.md#fund-the-free-launch) | Reconcile active and pending connections, billable calls, support and hosting. Cover three months of service at enforced limits plus unpaid costs before expanding access. |
-| [Model the paid pilot](roadmap/P14-pricing.md#release-criteria) | Verify rates and fees. Require 20% operating margin at expected usage and 5% at maximum usage with the higher store fee, lower monthly yield and at most 12 paid months. Confirm a funded reserve before accepting payment. |
-| [Prove profitability](PRICING_ACTUALS.md) | Reconcile both latest closed UTC months at 20% or better each before expanding. Compare adoption, support and actual cash flow with the plan. Verify annual retention when renewals arrive. |
+| [Model the paid pilot](roadmap/P14-pricing.md#release-criteria) | Verify rates and fees. Require 20% operating margin at expected usage and 5% at maximum usage with the higher store fee, lower monthly yield and at most 12 paid months. Fund the larger of zero-sales and full-use costs for at least three months and through the first payout. |
+| [Prove profitability](PRICING_ACTUALS.md) | Reconcile both latest closed UTC months at 20% or better before credits in each. Compare adoption, support and cash flow with the plan. Verify annual retention when renewals arrive. |
 
 ## Release priority · Verify every production integration
 
